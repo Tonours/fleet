@@ -1,3 +1,4 @@
+use super::pulls::PrReading;
 use super::*;
 
 enum BreakerEvent {
@@ -293,86 +294,25 @@ impl Threads {
         Ok(Some((done, report)))
     }
 
-    pub(super) async fn read_pr(
+    /// Records what a PR read answered and acts on it. False when nothing was
+    /// recorded: the read failed, or the thread changed while it ran. A `shared`
+    /// answer is only recorded: a push can have come since it was read.
+    pub(super) async fn settle_pr(
         self: &Rc<Self>,
         thread: &ThreadRecord,
         branch: &str,
         gh: &str,
-    ) -> CallResult<()> {
-        let current = self
-            .storage
-            .thread(&thread.id)?
-            .unwrap_or_else(|| thread.clone());
-        let open = self.open_session(&current)?;
-        let awake_now = match &open {
-            None => false,
-            Some(_) if current.state == ThreadState::Sleeping => false,
-            Some(open) => !self
-                .storage
-                .pending_wakes(&thread.id)?
-                .iter()
-                .any(|wake| wake.session_id.as_deref() == Some(open.id.as_str())),
-        };
-        let cwd = if thread.repo.is_some() && !std::path::Path::new(&thread.dir).exists() {
-            thread.repo.clone().unwrap_or_default()
-        } else {
-            thread.dir.clone()
-        };
-        let read_at = iso_string(now_ms());
-        let target = self.storage.thread_pr_target(&thread.id)?;
-        let fields = if awake_now { PR_FIELDS } else { WAKE_FIELDS };
-        let answer = match target {
-            Some(url) => self
-                .gh_read(
-                    gh,
-                    &[
-                        "pr",
-                        "view",
-                        &url,
-                        "--json",
-                        &format!("{fields},headRefName"),
-                    ],
-                    &cwd,
-                )
-                .await
-                .and_then(|output| {
-                    let value: Value = serde_json::from_str(&output).map_err(|e| e.to_string())?;
-                    let mut issues = Issues(Vec::new());
-                    let pr = parse_pr(&mut issues, "", &value);
-                    if !issues.0.is_empty() {
-                        return Err(format!("unexpected gh output: {}", prettify(&issues)));
-                    }
-                    let pr = pr.ok_or_else(|| "missing assigned PR".to_string())?;
-                    if pr
-                        .status_check_rollup
-                        .iter()
-                        .flatten()
-                        .any(|check| !check.has_observation())
-                    {
-                        return Err("assigned PR contains a check without an observed state".into());
-                    }
-                    if !pr.is_cross_repository
-                        && pr.url.eq_ignore_ascii_case(&url)
-                        && pr_ref(&url).is_some_and(|(number, _)| number == pr.number)
-                        && value["headRefName"].as_str() == Some(branch)
-                    {
-                        Ok(Some(pr))
-                    } else {
-                        Err("assigned PR identity or branch changed".into())
-                    }
-                }),
-            None => self
-                .gh_read(
-                    gh,
-                    &[
-                        "pr", "list", "--head", branch, "--state", "all", "--json", fields,
-                        "--limit", "100",
-                    ],
-                    &cwd,
-                )
-                .await
-                .and_then(|output| thread_pr(&output)),
-        };
+        reading: PrReading,
+        answer: Result<Option<GhPr>, String>,
+        shared: bool,
+    ) -> CallResult<bool> {
+        let PrReading {
+            current,
+            awake_now,
+            cwd,
+            read_at,
+            ..
+        } = reading;
         let found = match answer {
             Ok(found) => found,
             Err(error) => {
@@ -384,7 +324,7 @@ impl Threads {
                     &text,
                     &format!("thread {}: cannot read its PR: {text}", thread.id),
                 );
-                return Ok(());
+                return Ok(false);
             }
         };
         self.pr_errors.borrow_mut().remove(&thread.id);
@@ -393,7 +333,7 @@ impl Threads {
                 || stored.state != current.state
                 || stored.session_id != current.session_id
         }) {
-            return Ok(());
+            return Ok(false);
         }
         use crate::storage::db::CiChecks;
         let observed = found.as_ref().and_then(|pr| {
@@ -509,8 +449,11 @@ impl Threads {
             ));
         }
         let Some(found) = found else {
-            return Ok(());
+            return Ok(true);
         };
+        if shared {
+            return Ok(true);
+        }
         if found.state != PrState::Open {
             let cause = if found.state == PrState::Merged {
                 ThreadResolution::Merged
@@ -524,10 +467,11 @@ impl Threads {
             {
                 return Err(error);
             }
-            return Ok(());
+            return Ok(true);
         }
         if awake_now {
-            return self.fall_asleep(thread, branch, &found).await;
+            self.fall_asleep(thread, branch, &found).await?;
+            return Ok(true);
         }
         let head = format!(":{}", found.head_ref_oid);
         self.storage.snapshot(true, || -> CallResult<()> {
@@ -574,7 +518,8 @@ impl Threads {
             })?;
             self.publish_breaker(&current, events);
         }
-        self.wake(&thread.id).await
+        self.wake(&thread.id).await?;
+        Ok(true)
     }
 
     pub(super) fn delegated_url(&self, url: &str) -> CallResult<bool> {

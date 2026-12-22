@@ -1,0 +1,971 @@
+mod common;
+#[path = "common/threads.rs"]
+mod support;
+
+use common::support::{FakeGh, fake_gh, run};
+use fleet::storage::db::{PrState, ThreadPr, ThreadState};
+use serde_json::{Value, json};
+use std::process::Command;
+use support::{Env, project, setup_with};
+
+const OFFLINE: &str = "error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com";
+
+struct T {
+    env: Env,
+    gh: FakeGh,
+}
+
+fn url(number: usize) -> String {
+    format!("https://github.com/acme/app/pull/{number}")
+}
+
+fn pull(number: usize, conclusion: &str) -> Value {
+    json!({
+        "number": number,
+        "url": url(number),
+        "state": "OPEN",
+        "headRefOid": format!("{number:040x}"),
+        "headRefName": format!("feat/{number}"),
+        "isCrossRepository": false,
+        "isDraft": false,
+        "reviewDecision": "",
+        "statusCheckRollup": [{"name": "test", "status": "COMPLETED", "conclusion": conclusion}],
+        "author": {"login": "owner"},
+        "reviews": [],
+    })
+}
+
+fn on_branch(number: usize, conclusion: &str) -> Value {
+    json!({
+        "argv": ["pr", "list", "--head", format!("feat/{number}")],
+        "stdout": json!([pull(number, conclusion)]).to_string(),
+    })
+}
+
+fn git(dir: &str, args: &[&str]) {
+    let status = Command::new("git").arg("-C").arg(dir).args(args).status();
+    assert!(status.expect("git").success(), "{args:?}");
+}
+
+/// Three sleeping threads `t1` to `t3`, each on the open PR of its number.
+/// Fleet knows the PR of `t3` by its address, the others by their branch.
+/// Each was already read alone, with a PR that awaits a review.
+async fn setup() -> T {
+    let t = setup_quiet(0);
+    t.github(&[1, 2, 3].map(|number| pull(number, "SUCCESS")));
+    t.sweep().await;
+    t.gh.forget_calls();
+    t
+}
+
+fn setup_quiet(quiet_pr_ms: u64) -> T {
+    let gh = fake_gh();
+    let env = setup_with(vec![project()], |deps| {
+        deps.gh = Some(gh.binary.to_string_lossy().into_owned());
+        deps.quiet_pr_ms = Some(quiet_pr_ms);
+    });
+    for number in 1..=3 {
+        let id = format!("t{number}");
+        env.record(&id, "p1");
+        env.storage
+            .prepare_thread(&id, Some((&format!("feat/{number}"), "main")))
+            .expect("branch");
+        env.storage
+            .set_thread_pr(
+                &id,
+                Some(&ThreadPr {
+                    number: number as i64,
+                    url: url(number),
+                    state: PrState::Open,
+                    waiting: None,
+                }),
+            )
+            .expect("pr");
+        env.storage
+            .set_thread_state(&id, ThreadState::Sleeping, &Default::default())
+            .expect("sleep");
+    }
+    let raw = rusqlite::Connection::open(format!("{}/fleet.sqlite", env.dir)).expect("open");
+    raw.execute("UPDATE threads SET dir = ?", [&env.dir])
+        .expect("dir");
+    raw.execute(
+        "INSERT INTO thread_pr_targets(thread, url) VALUES ('t3', ?)",
+        [url(3)],
+    )
+    .expect("target");
+    git(&env.dir, &["init", "-q"]);
+    let origin = "https://github.com/acme/app.git";
+    git(&env.dir, &["remote", "add", "origin", origin]);
+    T { env, gh }
+}
+
+impl T {
+    async fn sweep(&self) {
+        self.env.threads.pr_sweep().await.expect("sweep");
+    }
+
+    fn state(&self, id: &str, state: ThreadState) {
+        self.env
+            .storage
+            .set_thread_state(id, state, &Default::default())
+            .expect("state");
+    }
+
+    fn github(&self, prs: &[Value]) {
+        self.gh.set(&json!({ "prs": prs }));
+    }
+
+    fn waiting(&self, id: &str) -> Option<String> {
+        self.env.thread(id).pr.and_then(|pr| pr.waiting)
+    }
+
+    fn kinds(&self) -> Vec<String> {
+        let words = |call: &Value| {
+            let argv = call["argv"].as_array().expect("argv");
+            format!("{} {}", argv[0], argv[1]).replace('"', "")
+        };
+        self.gh.calls().iter().map(words).collect()
+    }
+}
+
+#[test]
+fn one_call_tells_that_no_pr_changed() {
+    run(async {
+        let t = setup().await;
+        t.sweep().await;
+        assert_eq!(t.kinds(), ["api graphql"]);
+        // `gh` would otherwise ask the host it is set to use by default.
+        let asked = &t.gh.calls()[0]["argv"];
+        assert_eq!([&asked[2], &asked[3]], ["--hostname", "github.com"]);
+    });
+}
+
+#[test]
+fn only_the_prs_that_changed_are_read_alone() {
+    run(async {
+        let t = setup().await;
+        let mut running = pull(3, "");
+        running["statusCheckRollup"][0]["status"] = json!("IN_PROGRESS");
+        t.github(&[pull(1, "SUCCESS"), pull(2, "FAILURE"), running]);
+        t.sweep().await;
+        assert_eq!(t.kinds(), ["api graphql", "pr list", "pr view"]);
+        assert_eq!(t.waiting("t1").as_deref(), Some("awaiting review"));
+        assert_eq!(t.waiting("t2").as_deref(), Some("checks failed"));
+        assert_eq!(t.waiting("t3").as_deref(), Some("checks running"));
+    });
+}
+
+#[test]
+fn a_check_that_ends_well_while_another_runs_is_no_change() {
+    run(async {
+        let t = setup().await;
+        let mut running = pull(1, "");
+        running["statusCheckRollup"][0]["status"] = json!("QUEUED");
+        running["statusCheckRollup"][0]["completedAt"] = json!("0001-01-01T00:00:00Z");
+        t.github(&[running.clone(), pull(2, "SUCCESS"), pull(3, "SUCCESS")]);
+        t.sweep().await;
+        t.gh.forget_calls();
+        let ended = pull(1, "SUCCESS")["statusCheckRollup"][0].clone();
+        let checks = running["statusCheckRollup"].as_array_mut().expect("checks");
+        checks.push(ended);
+        t.github(&[running, pull(2, "SUCCESS"), pull(3, "SUCCESS")]);
+        t.sweep().await;
+        assert_eq!(t.kinds(), ["api graphql"]);
+        assert_eq!(t.waiting("t1").as_deref(), Some("checks running"));
+    });
+}
+
+/// The check that failed was started again before the turn of the thread.
+#[test]
+fn an_answer_shared_with_others_wakes_nothing_by_itself() {
+    run(async {
+        let t = setup().await;
+        t.gh.set(&json!({
+            "prs": [pull(1, "FAILURE"), pull(2, "SUCCESS"), pull(3, "SUCCESS")],
+            "routes": [on_branch(1, "SUCCESS")],
+        }));
+        t.sweep().await;
+        assert_eq!(t.kinds(), ["api graphql", "pr list"]);
+        assert_eq!(t.waiting("t1").as_deref(), Some("awaiting review"));
+        assert!(t.env.log().iter().all(|line| !line.contains("woken")));
+    });
+}
+
+#[test]
+fn a_thread_is_read_alone_first() {
+    run(async {
+        let t = setup_quiet(0);
+        t.github(&[1, 2, 3].map(|number| pull(number, "SUCCESS")));
+        t.sweep().await;
+        assert_eq!(t.kinds(), ["pr list", "pr list", "pr view"]);
+    });
+}
+
+#[test]
+fn a_pr_github_does_not_find_is_the_only_one_read_alone() {
+    run(async {
+        let t = setup().await;
+        t.github(&[pull(1, "SUCCESS"), pull(2, "SUCCESS")]);
+        t.sweep().await;
+        assert_eq!(t.kinds(), ["api graphql", "pr view"]);
+    });
+}
+
+#[test]
+fn a_check_without_a_result_is_read_alone() {
+    run(async {
+        let t = setup().await;
+        let mut unsettled = pull(1, "");
+        unsettled["statusCheckRollup"][0]["conclusion"] = Value::Null;
+        t.gh.set(&json!({
+            "prs": [unsettled, pull(2, "SUCCESS"), pull(3, "SUCCESS")],
+            "routes": [on_branch(1, "FAILURE")],
+        }));
+        t.sweep().await;
+        assert_eq!(t.kinds(), ["api graphql", "pr list"]);
+        assert_eq!(t.waiting("t1").as_deref(), Some("checks failed"));
+    });
+}
+
+/// `gh` chooses the repository of a followed branch from the checkout.
+#[test]
+fn a_checkout_on_another_repository_is_read_alone() {
+    run(async {
+        for (remotes, expected) in [
+            (
+                vec![("origin", "git@github.com:Acme/App.git")],
+                vec!["api graphql"],
+            ),
+            // `gh` finds no PR from a checkout without a remote.
+            (vec![], vec!["pr list", "pr list"]),
+            (
+                vec![("origin", "https://github.com/acme/moved.git")],
+                vec!["pr list", "pr list"],
+            ),
+            (
+                vec![
+                    ("origin", "https://github.com/acme/app.git"),
+                    ("upstream", "https://github.com/other/app.git"),
+                ],
+                vec!["pr list", "pr list"],
+            ),
+            // `gh` reads this name as "github".
+            (
+                vec![
+                    ("origin", "https://github.com/acme/app.git"),
+                    ("gİthub", "https://github.com/other/app.git"),
+                ],
+                vec!["pr list", "pr list"],
+            ),
+            // The logins of `gh` decide between two hosts.
+            (
+                vec![
+                    ("origin", "https://github.com/acme/app.git"),
+                    ("mirror", "https://github.example.com/acme/app.git"),
+                ],
+                vec!["pr list", "pr list"],
+            ),
+        ] {
+            let t = setup().await;
+            git(&t.env.dir, &["remote", "remove", "origin"]);
+            for (name, url) in &remotes {
+                git(&t.env.dir, &["remote", "add", name, url]);
+            }
+            t.gh.set(&json!({
+                "prs": [pull(1, "SUCCESS"), pull(2, "SUCCESS"), pull(3, "SUCCESS")],
+                "routes": [on_branch(1, "SUCCESS"), on_branch(2, "SUCCESS")],
+            }));
+            t.sweep().await;
+            // `t3` is known by its address: its checkout does not matter.
+            let kinds: Vec<_> = t
+                .kinds()
+                .into_iter()
+                .filter(|kind| kind != "pr view")
+                .collect();
+            assert_eq!(kinds, expected, "{remotes:?}");
+        }
+    });
+}
+
+/// Each worktree can have its own `origin`, and Git rewrites addresses.
+#[test]
+fn the_repository_of_a_worktree_is_the_one_gh_would_read() {
+    run(async {
+        let rewrites = |base: &str| format!("url.{base}.insteadOf");
+        let filter = |remote: &str| format!("remote.{remote}.partialCloneFilter");
+        for (settings, expected) in [
+            (vec![], vec!["api graphql"]),
+            (
+                vec![(rewrites("git@github.com:"), "https://github.com/")],
+                vec!["api graphql"],
+            ),
+            (
+                vec![(
+                    rewrites("https://github.com/fork/"),
+                    "https://github.com/acme/",
+                )],
+                vec!["pr list", "pr list"],
+            ),
+            (
+                vec![
+                    (
+                        rewrites("https://github.com/fork/"),
+                        "https://github.com/acme/",
+                    ),
+                    (
+                        rewrites("https://github.com/acme/"),
+                        "https://github.com/acme/",
+                    ),
+                ],
+                vec!["pr list", "pr list"],
+            ),
+            (
+                vec![("remote.origin.gh-resolved".to_string(), "base")],
+                vec!["pr list", "pr list"],
+            ),
+            // Git prints the filter of a partial clone after the address.
+            (vec![(filter("origin"), "blob:none")], vec!["api graphql"]),
+            (
+                vec![
+                    (
+                        "remote.upstream.url".to_string(),
+                        "https://github.com/acme/main.git",
+                    ),
+                    (filter("upstream"), "blob:none"),
+                ],
+                vec!["pr list", "pr list"],
+            ),
+            (
+                vec![(
+                    "remote.upstream.pushurl".to_string(),
+                    "https://github.com/acme/main.git",
+                )],
+                vec!["pr list", "pr list"],
+            ),
+            (
+                vec![(
+                    "remote.origin.url".to_string(),
+                    "https://github.com/acme/moved.git",
+                )],
+                // The address of the repository comes first, and `gh` reads that one.
+                vec!["api graphql"],
+            ),
+        ] {
+            let t = setup().await;
+            let repo = format!("{}/repo", t.env.dir);
+            let worktree = format!("{}/worktree", t.env.dir);
+            std::fs::create_dir(&repo).expect("repo");
+            let origin = "https://github.com/acme/app.git";
+            git(&repo, &["init", "-q"]);
+            git(&repo, &["remote", "add", "origin", origin]);
+            git(&repo, &["config", "extensions.worktreeConfig", "true"]);
+            let author = ["-c", "user.name=t", "-c", "user.email=t@t"];
+            let commit = ["commit", "-q", "--allow-empty", "-m", "first"];
+            git(&repo, &[&author[..], &commit[..]].concat());
+            git(&repo, &["worktree", "add", "-q", &worktree]);
+            for (key, value) in &settings {
+                git(&worktree, &["config", "--worktree", key, value]);
+            }
+            rusqlite::Connection::open(format!("{}/fleet.sqlite", t.env.dir))
+                .expect("open")
+                .execute("UPDATE threads SET repo = ?, dir = ?", [&repo, &worktree])
+                .expect("place");
+            t.gh.set(&json!({
+                "prs": [pull(1, "SUCCESS"), pull(2, "SUCCESS"), pull(3, "SUCCESS")],
+                "routes": [on_branch(1, "SUCCESS"), on_branch(2, "SUCCESS")],
+            }));
+            t.sweep().await;
+            let kinds: Vec<_> = t
+                .kinds()
+                .into_iter()
+                .filter(|kind| kind != "pr view")
+                .collect();
+            assert_eq!(kinds, expected, "{settings:?}");
+        }
+    });
+}
+
+#[test]
+fn an_offline_sweep_costs_one_call_and_the_next_one_catches_up() {
+    run(async {
+        let t = setup().await;
+        t.gh.set(&json!({ "prs": [], "graphql": { "stderr": OFFLINE } }));
+        t.sweep().await;
+        t.sweep().await;
+        assert_eq!(t.kinds(), ["api graphql", "api graphql"]);
+        let told: Vec<_> = t
+            .env
+            .log()
+            .into_iter()
+            .filter(|line| line.contains("cannot read its PR"))
+            .collect();
+        assert_eq!(
+            told,
+            ["t1", "t2", "t3"].map(|id| format!("thread {id}: cannot read its PR: {OFFLINE}"))
+        );
+        t.github(&[pull(1, "FAILURE"), pull(2, "SUCCESS"), pull(3, "SUCCESS")]);
+        t.sweep().await;
+        assert_eq!(t.kinds()[2..], ["api graphql", "pr list"]);
+        assert_eq!(t.waiting("t1").as_deref(), Some("checks failed"));
+    });
+}
+
+#[test]
+fn an_answer_dropped_because_the_thread_changed_is_asked_again() {
+    run(async {
+        let t = setup_quiet(3_600_000);
+        for id in ["t2", "t3"] {
+            t.state(id, ThreadState::Resolved);
+        }
+        let mut answer = on_branch(1, "SUCCESS");
+        answer["delayMs"] = json!(400);
+        t.gh.set(&json!({ "routes": [answer] }));
+        let change = async {
+            while t.gh.calls().is_empty() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            t.state("t1", ThreadState::Working);
+        };
+        tokio::join!(t.sweep(), change);
+        assert_eq!(t.waiting("t1"), None);
+        t.state("t1", ThreadState::Sleeping);
+        t.sweep().await;
+        assert_eq!(t.waiting("t1").as_deref(), Some("awaiting review"));
+        t.sweep().await;
+        assert_eq!(t.kinds(), ["pr list", "pr list"]);
+    });
+}
+
+/// GitHub can be back by the turn of the next thread.
+#[test]
+fn an_offline_read_of_one_thread_says_nothing_of_the_others() {
+    run(async {
+        let t = setup().await;
+        // Only `t3` has a PR Fleet knows, so the three are read one by one.
+        for id in ["t1", "t2"] {
+            t.env.storage.set_thread_pr(id, None).expect("no pr");
+        }
+        let found = pull(3, "FAILURE").to_string();
+        t.gh.set(&json!({ "routes": [
+            { "argv": ["pr", "list"], "stderr": OFFLINE, "exit": 1 },
+            { "argv": ["pr", "view"], "stdout": found },
+        ] }));
+        t.sweep().await;
+        assert_eq!(t.kinds(), ["pr list", "pr list", "pr view"]);
+        assert_eq!(t.waiting("t3").as_deref(), Some("checks failed"));
+    });
+}
+
+/// `gh pr view` always prints these, even for an author GitHub no longer has.
+#[test]
+fn a_pr_without_an_expected_field_is_read_alone() {
+    run(async {
+        for field in ["author", "isDraft"] {
+            let t = setup().await;
+            let mut partial = pull(2, "SUCCESS");
+            partial[field] = Value::Null;
+            t.gh.set(&json!({
+                "prs": [pull(1, "SUCCESS"), partial, pull(3, "SUCCESS")],
+                "routes": [on_branch(2, "FAILURE")],
+            }));
+            t.sweep().await;
+            assert_eq!(t.kinds(), ["api graphql", "pr list"], "{field}");
+            assert_eq!(t.waiting("t2").as_deref(), Some("checks failed"));
+        }
+    });
+}
+
+fn reviewed(number: usize) -> Value {
+    let mut pull = pull(number, "SUCCESS");
+    pull["reviews"] = json!([{
+        "id": format!("r{number}"),
+        "author": { "login": "bob" },
+        "state": "COMMENTED",
+        "submittedAt": "2099-01-01T00:00:00Z",
+        "body": "Please rename it.",
+    }]);
+    pull
+}
+
+#[test]
+fn a_refused_reviewer_check_does_not_stop_the_other_reads() {
+    run(async {
+        let t = setup().await;
+        t.gh.set(&json!({
+            "prs": [reviewed(1), pull(2, "SUCCESS"), pull(3, "FAILURE")],
+            "trust": { "stderr": OFFLINE },
+        }));
+        t.sweep().await;
+        let kinds = ["api graphql", "pr list", "api graphql", "pr view"];
+        assert_eq!(t.kinds(), kinds);
+        assert_eq!(t.waiting("t3").as_deref(), Some("checks failed"));
+    });
+}
+
+/// Threads are read in the same order as one by one, so the calls GitHub still
+/// allows go to the same ones.
+#[test]
+fn an_older_thread_is_read_before_the_others_are_read_together() {
+    run(async {
+        let t = setup().await;
+        t.env.storage.set_thread_pr("t1", None).expect("no pr");
+        let mut merged = pull(1, "SUCCESS");
+        merged["state"] = json!("MERGED");
+        let mut found = on_branch(1, "SUCCESS");
+        found["stdout"] = json!(json!([merged]).to_string());
+        t.gh.set(&json!({
+            "routes": [found],
+            "graphql": { "stderr": "API rate limit exceeded" },
+        }));
+        t.sweep().await;
+        assert_eq!(t.kinds(), ["pr list", "api graphql"]);
+        let seen = t.env.thread("t1").pr.map(|pr| pr.state);
+        assert_eq!(seen, Some(PrState::Merged));
+    });
+}
+
+/// `t3` could be read with `t1`, but its review must not use the last calls
+/// GitHub allows before `t2` is read.
+#[test]
+fn a_thread_to_read_alone_ends_the_group() {
+    run(async {
+        let t = setup().await;
+        t.env.storage.set_thread_pr("t2", None).expect("no pr");
+        let mut merged = pull(2, "SUCCESS");
+        merged["state"] = json!("MERGED");
+        let mut found = on_branch(2, "SUCCESS");
+        found["stdout"] = json!(json!([merged]).to_string());
+        t.gh.set(&json!({
+            "prs": [pull(1, "SUCCESS"), reviewed(3)],
+            "routes": [on_branch(1, "SUCCESS"), found],
+            "trust": { "stderr": "API rate limit exceeded" },
+        }));
+        t.sweep().await;
+        let seen = t.env.thread("t2").pr.map(|pr| pr.state);
+        assert_eq!(seen, Some(PrState::Merged), "{:?}", t.kinds());
+    });
+}
+
+impl T {
+    /// How many PRs each shared call asked for.
+    fn asked_together(&self) -> Vec<usize> {
+        let calls = self.gh.calls();
+        let calls = calls.iter().filter(|call| call["argv"][1] == "graphql");
+        calls
+            .map(|call| call.to_string().matches("pullRequest(number:").count())
+            .collect()
+    }
+
+    /// Runs a sweep, and `change` while its first call is still going.
+    async fn sweep_while(&self, change: impl std::future::Future<Output = ()>) {
+        let change = async {
+            while self.gh.calls().is_empty() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            change.await;
+        };
+        tokio::join!(self.sweep(), change);
+    }
+}
+
+/// Without its worktree, `gh` follows the branch in the thread's repository,
+/// which can be another one.
+#[test]
+fn a_worktree_removed_during_the_call_is_read_from_its_repository() {
+    run(async {
+        let t = setup().await;
+        let worktree = format!("{}/worktree", t.env.dir);
+        std::fs::create_dir(&worktree).expect("worktree");
+        rusqlite::Connection::open(format!("{}/fleet.sqlite", t.env.dir))
+            .expect("open")
+            .execute(
+                "UPDATE threads SET repo = dir, dir = ? WHERE id = 't1'",
+                [&worktree],
+            )
+            .expect("dir");
+        let mut merged = pull(1, "SUCCESS");
+        merged["state"] = json!("MERGED");
+        t.gh.set(&json!({
+            "prs": [merged, pull(2, "SUCCESS"), pull(3, "SUCCESS")],
+            "graphql": { "delayMs": 400 },
+            "routes": [on_branch(1, "FAILURE")],
+        }));
+        t.sweep_while(async { std::fs::remove_dir(&worktree).expect("removed") })
+            .await;
+        assert_eq!(t.kinds(), ["api graphql", "pr list"]);
+        assert_eq!(t.waiting("t1").as_deref(), Some("checks failed"));
+    });
+}
+
+#[test]
+fn a_thread_can_be_paused_while_it_is_read_with_others() {
+    run(async {
+        let t = setup().await;
+        t.env.session("s2", "t2", "worker");
+        t.env
+            .storage
+            .set_thread_state(
+                "t2",
+                ThreadState::Working,
+                &fleet::storage::db::ThreadFields {
+                    session_id: Some("s2".into()),
+                    error: None,
+                },
+            )
+            .expect("working");
+        t.gh.set(&json!({
+            "prs": [pull(1, "SUCCESS"), pull(2, "SUCCESS"), pull(3, "SUCCESS")],
+            "graphql": { "delayMs": 400 },
+        }));
+        let read = |t: &T| -> Vec<String> {
+            let raw = rusqlite::Connection::open(format!("{}/fleet.sqlite", t.env.dir));
+            let raw = raw.expect("open");
+            let mut rows = raw
+                .prepare("SELECT read_at FROM ci_reads ORDER BY thread")
+                .expect("reads");
+            let rows = rows.query_map([], |row| row.get(0)).expect("rows");
+            rows.map(|row| row.expect("read")).collect()
+        };
+        let before = read(&t);
+        assert_eq!(before.len(), 3);
+        t.sweep_while(async {
+            t.env.storage.set_paused(true).expect("pause");
+            t.env
+                .threads
+                .interrupted(async { vec!["s2".into()] })
+                .wait()
+                .await;
+        })
+        .await;
+        assert_eq!(read(&t), before);
+        assert_eq!(t.env.thread("t2").state, ThreadState::Sleeping);
+        let wakes = t.env.storage.pending_wakes("t2").expect("wakes");
+        assert_eq!(wakes.len(), 1);
+    });
+}
+
+#[test]
+fn an_answer_too_large_to_read_makes_the_next_groups_smaller() {
+    run(async {
+        let t = setup().await;
+        let reads = [
+            on_branch(1, "SUCCESS"),
+            on_branch(2, "SUCCESS"),
+            json!({ "argv": ["pr", "view"], "stdout": pull(3, "SUCCESS").to_string() }),
+        ];
+        let mut routes = reads.to_vec();
+        routes.push(json!({ "argv": ["api", "graphql"], "stdout": "x".repeat(2 << 20) }));
+        t.gh.set(&json!({ "routes": routes }));
+        t.sweep().await;
+        assert_eq!(t.kinds(), ["api graphql", "pr list", "pr list", "pr view"]);
+        t.sweep().await;
+        assert_eq!(t.asked_together(), [3]);
+    });
+}
+
+#[test]
+fn a_group_github_is_too_slow_for_makes_the_next_ones_smaller_for_a_while() {
+    run(async {
+        let t = setup().await;
+        let prs = [pull(1, "SUCCESS"), pull(2, "SUCCESS"), pull(3, "SUCCESS")];
+        t.gh.set(&json!({ "prs": prs, "graphql": { "stderr": "gh: HTTP 504" } }));
+        t.sweep().await;
+        t.github(&prs);
+        for _ in 0..10 {
+            t.sweep().await;
+        }
+        // One PR at a time is no group, and the next failure is ten sweeps away.
+        assert_eq!(t.asked_together(), [3]);
+        t.sweep().await;
+        assert_eq!(t.asked_together(), [3, 2]);
+    });
+}
+
+/// GitHub can refuse a whole query and still print JSON.
+#[test]
+fn a_group_github_refuses_as_a_whole_makes_the_next_ones_smaller() {
+    run(async {
+        let t = setup().await;
+        let refused = json!({ "data": null, "errors": [{ "message": "Something went wrong" }] });
+        t.gh.set(&json!({ "routes": [
+            on_branch(1, "SUCCESS"),
+            on_branch(2, "SUCCESS"),
+            { "argv": ["pr", "view"], "stdout": pull(3, "SUCCESS").to_string() },
+            { "argv": ["api", "graphql"], "stdout": refused.to_string(), "exit": 1 },
+        ] }));
+        t.sweep().await;
+        assert_eq!(t.kinds(), ["api graphql", "pr list", "pr list", "pr view"]);
+        t.sweep().await;
+        assert_eq!(t.asked_together(), [3]);
+    });
+}
+
+/// A resolution removes the worktree, and a closed PR can be reopened before
+/// the turn of its thread comes.
+#[test]
+fn a_pr_seen_closed_with_others_is_read_alone_before_its_thread_ends() {
+    run(async {
+        let t = setup().await;
+        let mut closed = pull(2, "SUCCESS");
+        closed["state"] = json!("CLOSED");
+        t.gh.set(&json!({
+            "prs": [pull(1, "SUCCESS"), closed, pull(3, "SUCCESS")],
+            "routes": [on_branch(2, "FAILURE")],
+        }));
+        t.sweep().await;
+        assert_eq!(t.kinds(), ["api graphql", "pr list"]);
+        assert_ne!(t.env.thread("t2").state, ThreadState::Resolved);
+        assert_eq!(t.waiting("t2").as_deref(), Some("checks failed"));
+
+        let mut merged = on_branch(2, "SUCCESS");
+        closed["state"] = json!("MERGED");
+        merged["stdout"] = json!(json!([closed]).to_string());
+        t.gh.set(&json!({
+            "prs": [pull(1, "SUCCESS"), closed, pull(3, "SUCCESS")],
+            "routes": [merged],
+        }));
+        t.sweep().await;
+        assert_eq!(t.env.thread("t2").state, ThreadState::Resolved);
+    });
+}
+
+/// The first thread takes a while. The answers of the others do not wait for it,
+/// so they are not asked again, and what comes later is seen by the next sweep.
+#[test]
+fn a_slow_read_does_not_make_the_others_be_asked_again() {
+    run(async {
+        let t = setup().await;
+        let mut slow = on_branch(1, "FAILURE");
+        slow["delayMs"] = json!(2_500);
+        let github = |second: Value| {
+            t.gh.set(&json!({
+                "prs": [pull(1, "FAILURE"), second, pull(3, "SUCCESS")],
+                "routes": [slow.clone()],
+            }));
+        };
+        github(pull(2, "SUCCESS"));
+        t.sweep().await;
+        assert_eq!(t.kinds(), ["api graphql", "pr list"]);
+        github(pull(2, "FAILURE"));
+        t.sweep().await;
+        assert_eq!(t.waiting("t2").as_deref(), Some("checks failed"));
+    });
+}
+
+#[test]
+fn threads_that_just_woke_are_read_together_again() {
+    run(async {
+        let t = setup().await;
+        t.github(&[1, 2, 3].map(reviewed));
+        t.sweep().await;
+        t.sweep().await;
+        t.gh.forget_calls();
+        t.sweep().await;
+        assert_eq!(t.kinds(), ["api graphql"]);
+    });
+}
+
+/// The draft had no check, so it was not failing or waiting for one.
+#[test]
+fn the_first_check_of_a_draft_that_passes_wakes_its_thread() {
+    run(async {
+        let t = setup().await;
+        let draft = |checks: Value| {
+            let mut draft = pull(2, "SUCCESS");
+            draft["isDraft"] = json!(true);
+            draft["statusCheckRollup"] = checks;
+            t.github(&[pull(1, "SUCCESS"), draft, pull(3, "SUCCESS")]);
+        };
+        let woken = || t.env.log().iter().any(|line| line.contains("t2 woken"));
+        draft(json!([]));
+        t.sweep().await;
+        assert!(!woken());
+        draft(pull(2, "SUCCESS")["statusCheckRollup"].clone());
+        t.sweep().await;
+        assert!(woken(), "{:?}", t.env.log());
+    });
+}
+
+/// `t2` becomes due while `t1` and `t3` are read together.
+#[test]
+fn a_thread_is_read_with_others_once_in_a_sweep() {
+    run(async {
+        let t = setup_quiet(1_000);
+        let prs = [1, 2, 3].map(|number| pull(number, "SUCCESS"));
+        t.github(&prs);
+        t.state("t1", ThreadState::Blocked);
+        t.state("t3", ThreadState::Blocked);
+        t.sweep().await;
+        t.gh.forget_calls();
+        t.gh.set(&json!({ "prs": prs, "graphql": { "delayMs": 1_100 } }));
+        t.sweep().await;
+        assert_eq!(t.kinds(), ["api graphql", "pr list"]);
+    });
+}
+
+/// `t2` lost its session, and GitHub did not say whether the reviewer counts.
+#[test]
+fn a_review_waits_for_the_rights_of_its_author_on_a_blocked_thread_too() {
+    run(async {
+        let t = setup().await;
+        t.state("t2", ThreadState::Blocked);
+        let prs = [pull(1, "SUCCESS"), reviewed(2), pull(3, "SUCCESS")];
+        t.gh.set(&json!({ "prs": prs, "trust": { "stderr": "HTTP 502", "exit": 1 } }));
+        t.sweep().await;
+        let woken = |t: &T| t.env.log().iter().any(|line| line.contains("t2 woken"));
+        assert!(!woken(&t));
+        t.github(&prs);
+        t.sweep().await;
+        assert!(woken(&t), "{:?}", t.env.log());
+    });
+}
+
+/// The answer describes a repository the checkout has just left.
+#[test]
+fn a_checkout_moved_to_another_repository_during_the_call_is_read_alone() {
+    run(async {
+        let t = setup().await;
+        t.gh.set(&json!({
+            "prs": [pull(1, "SUCCESS"), pull(2, "SUCCESS"), pull(3, "SUCCESS")],
+            "graphql": { "delayMs": 400 },
+            "routes": [on_branch(1, "SUCCESS"), on_branch(2, "FAILURE")],
+        }));
+        let moved = "https://github.com/acme/other.git";
+        t.sweep_while(async { git(&t.env.dir, &["remote", "set-url", "origin", moved]) })
+            .await;
+        assert_eq!(t.kinds(), ["api graphql", "pr list", "pr list"]);
+        assert_eq!(t.waiting("t2").as_deref(), Some("checks failed"));
+    });
+}
+
+/// The review of `t2` must not use the last calls GitHub allows before `t1`,
+/// that the shared answer does not settle, is read alone.
+#[test]
+fn a_pr_to_read_again_alone_goes_before_the_answers_after_it() {
+    run(async {
+        let t = setup().await;
+        let mut newer = pull(9, "SUCCESS");
+        newer["headRefName"] = json!("feat/1");
+        newer["state"] = json!("MERGED");
+        let mut found = on_branch(1, "SUCCESS");
+        found["stdout"] = json!(json!([pull(1, "SUCCESS"), newer]).to_string());
+        t.gh.set(&json!({
+            "prs": [pull(1, "SUCCESS"), newer, reviewed(2), pull(3, "SUCCESS")],
+            "routes": [found],
+            "trust": { "stderr": "API rate limit exceeded" },
+        }));
+        t.sweep().await;
+        let kinds = ["api graphql", "pr list", "pr list", "api graphql"];
+        assert_eq!(t.kinds(), kinds);
+        assert_eq!(t.env.thread("t1").pr.map(|pr| pr.number), Some(9));
+    });
+}
+
+#[test]
+fn github_out_of_reach_does_not_stop_the_reads_of_another_host() {
+    run(async {
+        let t = setup().await;
+        let elsewhere = format!("{}/elsewhere", t.env.dir);
+        git(&t.env.dir, &["init", "-q", &elsewhere]);
+        let url = "https://github.example.com/acme/app.git";
+        git(&elsewhere, &["remote", "add", "origin", url]);
+        rusqlite::Connection::open(format!("{}/fleet.sqlite", t.env.dir))
+            .expect("open")
+            .execute("UPDATE threads SET dir = ? WHERE id = 't2'", [&elsewhere])
+            .expect("dir");
+        t.gh.set(&json!({
+            "prs": [],
+            "graphql": { "stderr": OFFLINE },
+            "routes": [on_branch(2, "FAILURE")],
+        }));
+        t.sweep().await;
+        assert_eq!(t.kinds(), ["api graphql", "pr list"]);
+        assert_eq!(t.waiting("t2").as_deref(), Some("checks failed"));
+    });
+}
+
+/// A sleeping thread that was read too recently when the sweep began.
+#[test]
+fn a_thread_due_by_the_time_of_its_turn_is_read() {
+    run(async {
+        let t = setup_quiet(1_000);
+        let mut first = reviewed(1);
+        first["statusCheckRollup"][0] = json!({ "name": "test", "status": "IN_PROGRESS" });
+        t.github(&[first.clone(), pull(2, "SUCCESS"), pull(3, "SUCCESS")]);
+        t.sweep().await;
+        assert_eq!(t.waiting("t2").as_deref(), Some("awaiting review"));
+        first["reviews"][0]["id"] = json!("later");
+        let mut alone = on_branch(1, "SUCCESS");
+        alone["stdout"] = json!(json!([first]).to_string());
+        alone["delayMs"] = json!(1_100);
+        t.gh.set(&json!({
+            "prs": [first, pull(2, "FAILURE"), pull(3, "SUCCESS")],
+            "routes": [alone],
+        }));
+        t.sweep().await;
+        let seen = t.waiting("t2");
+        assert_eq!(seen.as_deref(), Some("checks failed"), "{:?}", t.kinds());
+    });
+}
+
+#[test]
+fn a_newer_pr_on_the_branch_is_followed_the_same_sweep() {
+    run(async {
+        let t = setup().await;
+        let mut newer = pull(9, "FAILURE");
+        newer["headRefName"] = json!("feat/1");
+        t.gh.set(&json!({
+            "prs": [pull(1, "SUCCESS"), newer, pull(2, "SUCCESS"), pull(3, "SUCCESS")],
+            "routes": [{
+                "argv": ["pr", "list", "--head", "feat/1"],
+                "stdout": json!([pull(1, "SUCCESS"), newer]).to_string(),
+            }],
+        }));
+        t.sweep().await;
+        assert_eq!(t.kinds(), ["api graphql", "pr list"]);
+        assert_eq!(t.env.thread("t1").pr.map(|pr| pr.number), Some(9));
+        assert_eq!(t.waiting("t1").as_deref(), Some("checks failed"));
+    });
+}
+
+#[test]
+fn a_pr_that_left_the_branch_it_was_assigned_on_is_refused() {
+    run(async {
+        let t = setup().await;
+        let mut moved = pull(3, "SUCCESS");
+        moved["headRefName"] = json!("other");
+        t.gh.set(&json!({
+            "prs": [pull(1, "SUCCESS"), pull(2, "SUCCESS"), moved],
+            "routes": [{ "argv": ["pr", "view"], "stdout": moved.to_string() }],
+        }));
+        t.sweep().await;
+        // Read alone before it is refused, in case it just moved back.
+        assert_eq!(t.kinds(), ["api graphql", "pr view"]);
+        let refused = "thread t3: cannot read its PR: assigned PR identity or branch changed";
+        assert!(t.env.log().iter().any(|line| line == refused));
+    });
+}
+
+#[test]
+fn a_review_read_with_others_wakes_its_thread_once() {
+    run(async {
+        let t = setup().await;
+        t.github(&[pull(1, "SUCCESS"), reviewed(2), pull(3, "SUCCESS")]);
+        t.sweep().await;
+        t.sweep().await;
+        let woken: Vec<_> = t
+            .env
+            .log()
+            .into_iter()
+            .filter(|line| line.contains("woken"))
+            .collect();
+        assert_eq!(woken, ["thread t2 woken: review-commented"]);
+        // The shared call, then the PR alone and the reviewer's rights. The
+        // second pass has the wake to follow, so it reads the PR alone again.
+        let first = ["api graphql", "pr list", "api graphql"];
+        assert_eq!(
+            t.kinds(),
+            [&first[..], &["api graphql", "pr list"]].concat()
+        );
+    });
+}

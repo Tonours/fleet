@@ -19,7 +19,75 @@ const argv = process.argv.slice(2);
 const routed = (state.routes ?? []).find((route) =>
 	route.argv.every((arg, index) => argv[index] === arg),
 );
-if (!routed && argv[0] === "api" && argv[1] === "graphql") {
+const graphql = !routed && argv[0] === "api" && argv[1] === "graphql";
+const page = (nodes) => ({ totalCount: nodes.length, nodes });
+const asked = graphql
+	? [
+			...argv
+				.find((arg) => arg.startsWith("query="))
+				.matchAll(
+					/(t\d+): repository\(owner: "(.*?)", name: "(.*?)"\) \{ pullRequest\(number: (\d+)\)(?:(?!t\d+: ).)*/g,
+				),
+		]
+	: [];
+if (asked.length > 0 && state.graphql) {
+	const { delayMs = 0, stderr } = state.graphql;
+	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delayMs);
+	if (stderr) {
+		process.stderr.write(stderr);
+		process.exit(1);
+	}
+}
+if (asked.length > 0) {
+	const data = {};
+	for (const [text, alias, owner, name, number] of asked) {
+		const url = `https://github.com/${owner}/${name}/pull/${number}`;
+		const pr = state.prs.find(
+			(item) => item.url.toLowerCase() === url.toLowerCase(),
+		);
+		const branch = /headRefName: "(.*?)"/.exec(text)?.[1];
+		const { statusCheckRollup, reviews, reviewDecision, ...rest } = pr ?? {};
+		// The API answers null where `gh` prints an empty text or the year 1.
+		const checks = (statusCheckRollup ?? []).map((check) => ({
+			...check,
+			conclusion: check.conclusion || null,
+			completedAt: check.completedAt?.startsWith("0001-")
+				? null
+				: check.completedAt,
+		}));
+		data[alias] = {
+			pullRequest: pr && {
+				...Object.fromEntries(
+					Object.entries(rest).filter(([name]) => text.includes(` ${name} `)),
+				),
+				reviewDecision: reviewDecision || null,
+				reviews: page(reviews ?? []),
+				commits: {
+					nodes: [
+						{
+							commit: {
+								statusCheckRollup: { contexts: page(checks) },
+							},
+						},
+					],
+				},
+			},
+			pullRequests: page(state.prs.filter((item) => item.headRefName === branch)),
+		};
+	}
+	const errors = Object.keys(data)
+		.filter((alias) => !data[alias].pullRequest)
+		.map((alias) => ({ type: "NOT_FOUND", path: [alias, "pullRequest"] }));
+	const missing = errors.length > 0;
+	process.stdout.write(JSON.stringify(missing ? { data, errors } : { data }));
+	if (missing) process.stderr.write("gh: Could not resolve to a PullRequest");
+	process.exit(missing ? 1 : 0);
+}
+if (graphql && state.trust) {
+	process.stderr.write(state.trust.stderr);
+	process.exit(1);
+}
+if (graphql) {
 	const number = Number(
 		argv.find((arg) => arg.startsWith("number="))?.slice("number=".length) ?? 0,
 	);
@@ -36,6 +104,24 @@ if (!routed && argv[0] === "api" && argv[1] === "graphql") {
 	);
 	process.exit(0);
 }
+// `gh pr view <url>` and `gh pr list --head <branch>`, for the PRs that say so.
+// Like `gh`, they only tell the fields that were asked.
+const fields = (argv[argv.indexOf("--json") + 1] ?? "").split(",");
+const told = (item) =>
+	Object.fromEntries(
+		Object.entries(item).filter(([name]) => fields.includes(name)),
+	);
+const headed = argv[argv.indexOf("--head") + 1];
+const viewed = (state.prs ?? []).find((item) => item.url === argv[2]);
+const listed = (state.prs ?? []).filter((item) => item.headRefName === headed);
+const found =
+	argv[0] !== "pr"
+		? undefined
+		: argv[1] === "view"
+			? viewed && told(viewed)
+			: argv[1] === "list" && listed.length > 0
+				? listed.map(told)
+				: undefined;
 const answer = routed ?? state;
 if (routed?.once) {
 	state.routes.splice(state.routes.indexOf(routed), 1);
@@ -50,6 +136,6 @@ if (routed?.becomes) {
 }
 setTimeout(() => {
 	if (answer.stderr !== undefined) process.stderr.write(answer.stderr);
-	process.stdout.write(answer.stdout ?? JSON.stringify(state.prs ?? []));
+	process.stdout.write(answer.stdout ?? JSON.stringify(found ?? state.prs ?? []));
 	process.exitCode = answer.exit ?? 0;
 }, answer.delayMs ?? state.delayMs ?? 0);

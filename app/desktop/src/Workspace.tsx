@@ -61,9 +61,9 @@ import { isRecent, Personal } from './Work';
 /**
  * Keeps native disclosure state and scroll anchors mounted while hidden. A hidden
  * space is redrawn after the visible one when the owner moves, so that it only has
- * to appear when it is asked for. What the daemon says (`from`) is drawn at once.
+ * to appear when it is asked for. A change of `from` is drawn at once.
  */
-function Tab({ active, from, children }: { active: boolean; from: Props; children: React.ReactNode }) {
+function Tab({ active, from, children }: { active: boolean; from: object; children: React.ReactNode }) {
   const later = useDeferredValue(children);
   const drawn = useDeferredValue(from);
   return active || from !== drawn || !later ? children : later;
@@ -262,6 +262,11 @@ export const Workspace = memo(function Workspace(props: Props) {
   const drawn = useDeferredValue(space);
   const [direct, setDirect] = useState(true);
   const settled = direct ? space : drawn;
+  const [moves, setMoves] = useState(0);
+  const unsettled = moves !== useDeferredValue(moves);
+  const settling = useRef(false);
+  const [finished, finish] = useState(0);
+  const from = useMemo(() => ({ props, finished }), [props, finished]);
   // The other spaces wait for the first paint of this one.
   const [complete, setComplete] = useState(false);
   useEffect(() => {
@@ -350,6 +355,8 @@ export const Workspace = memo(function Workspace(props: Props) {
   const positions = useRef<Partial<Record<Space, Position>>>({});
   const move = useRef(false);
   const landed = useRef<{ focus: Element | null; top: number }>(null);
+  // A space not redrawn yet still holds the actions of an earlier drawing.
+  const shown = useRef(space);
   const [picked, pick] = useState<QuestionEntry | undefined>(() =>
     pending ? undefined : present(board).questionEntries[0],
   );
@@ -459,14 +466,27 @@ export const Workspace = memo(function Workspace(props: Props) {
     defer(quiet);
     setAbsent(undefined);
     setBlockedBySend(undefined);
-    if (to === space || !main.current) return;
+    const from = shown.current;
+    if (to === from) {
+      if (inside) setDirect(true);
+      return;
+    }
+    if (!main.current) return;
+    // Each space sees every move: one that is left and asked for again before
+    // it was redrawn would otherwise not know, and would not read its facts again.
+    if (settling.current) {
+      flushSync(() => {
+        setDirect(true);
+        finish((n) => n + 1);
+      });
+    }
     const active = dialog === 'search' ? before.current : document.activeElement;
     const focus =
       active instanceof HTMLElement && main.current.contains(active)
         ? active
-        : positions.current[space]?.focus;
-    positions.current[space] = remember(main.current, focus);
-    if (space === 'chief') {
+        : positions.current[from]?.focus;
+    positions.current[from] = remember(main.current, focus);
+    if (from === 'chief') {
       setRevealComposer(false);
       visitAlerts(0);
     }
@@ -475,6 +495,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     setComplete(true);
     landed.current = null;
     setDirect(inside);
+    setMoves((n) => n + 1);
     setSpace(to);
   }
 
@@ -732,15 +753,27 @@ export const Workspace = memo(function Workspace(props: Props) {
     }
   }
 
-  useLayoutEffect(() => announce(spaces[space]), [space, announce]);
+  useLayoutEffect(() => {
+    shown.current = space;
+    announce(spaces[space]);
+  }, [space, announce]);
+  useLayoutEffect(() => {
+    settling.current = unsettled;
+  }, [unsettled]);
   useLayoutEffect(() => {
     if (!move.current || !main.current) return;
     // What the space draws once settled can move the reading position. It is
     // placed again, unless the reader has moved in between.
     const at = landed.current;
-    if (!at || (at.focus === document.activeElement && at.top === main.current.scrollTop)) {
+    const focus = document.activeElement;
+    // The row that had the focus may have left the list meanwhile.
+    const lost = !!at && focus === document.body && at.focus !== focus;
+    const { scrollTop: top, scrollHeight, clientHeight } = main.current;
+    // A list that got shorter brings the end up to the reader, who has not moved.
+    const still = !!at && (at.top === top || (top < at.top && scrollHeight - clientHeight - top < 1));
+    if (!at || ((lost || at.focus === focus) && still)) {
       restore(main.current, positions.current[space]);
-    }
+    } else if (lost) main.current.focus({ preventScroll: true });
     landed.current = settled === space ? null : { focus: document.activeElement, top: main.current.scrollTop };
     move.current = settled !== space;
   }, [space, settled, main]);
@@ -1082,7 +1115,7 @@ export const Workspace = memo(function Workspace(props: Props) {
             </button>,
             prioritySlot,
         )}
-        <Tab active={space === 'chief'} from={props}>
+        <Tab active={space === 'chief'} from={from}>
         <div data-anchor className="mb-2 flex min-h-11 flex-wrap items-center justify-between gap-1 short:mb-1.5 short:min-h-8">
           <div className="flex items-center gap-2 text-[0.8125rem] text-muted-foreground">
             <h1 className="m-0 text-sm font-medium tracking-tight">Fleet</h1>
@@ -1291,7 +1324,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       </section>
 
       <section hidden={space !== 'personal'} aria-label="Mes PR">
-        <Tab active={space === 'personal' && (settled === 'personal' || !complete)} from={props}>
+        <Tab active={space === 'personal' && (settled === 'personal' || !complete)} from={from}>
           {(complete || space === 'personal') && (
             <Personal
               visible={settled === 'personal'}
@@ -1310,7 +1343,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       </section>
 
       <section hidden={space !== 'reviews'} aria-label="Reviews">
-        <Tab active={space === 'reviews' && (settled === 'reviews' || !complete)} from={props}>
+        <Tab active={space === 'reviews' && (settled === 'reviews' || !complete)} from={from}>
           {(complete || space === 'reviews') && (
           <Reviews
             {...props}

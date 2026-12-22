@@ -658,9 +658,6 @@ export function Decision({
   const loading = useRef(false);
   const sending = useRef(false);
   const reading = useRef(0);
-  const poll = usePoll(!idle);
-  /** The poll whose board this decision was last read with. */
-  const read = useRef<typeof poll>(undefined);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
   const [unsaved, setUnsaved] = useState(false);
@@ -800,7 +797,6 @@ export function Decision({
         onConflict?.(id);
       } else if (result.state === 'open') {
         setConflict(undefined);
-        read.current = poll;
         const current = returned?.id === id && returned.draft ? returned.draft.detail : view;
         if (result.revision !== current?.revision) {
           // Preserve the decoded comparison and its open zoom across a change in timing alone.
@@ -852,9 +848,8 @@ export function Decision({
     setConflict(returned.conflict);
     setRefused(returned.refused);
   }, [idle, returned]);
+  const poll = usePoll(!idle);
   useLayoutEffect(() => {
-    // Back from another space before a newer board: nothing says this decision changed.
-    if (!receipt && !operation && read.current === poll) return;
     if (!receipt || receipt.recipients.some((r) => r.state === 'pending')) void load();
   }, [scope.board, poll, scope.disabled, idle]);
   useLayoutEffect(() => {

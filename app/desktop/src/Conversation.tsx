@@ -906,7 +906,9 @@ export function Conversation({
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
   }, [draft]);
-  const scroller = () => transcript.current?.closest('main') ?? undefined;
+  // Behind another space, `main` shows and scrolls that one.
+  const hidden = () => !!transcript.current && !transcript.current.getClientRects().length;
+  const scroller = () => (hidden() ? undefined : transcript.current?.closest('main') ?? undefined);
   useLayoutEffect(() => {
     const list = transcript.current;
     const main = list?.closest('main');
@@ -976,8 +978,6 @@ export function Conversation({
     const distance = () => main.scrollHeight - main.clientHeight - main.scrollTop;
     let pinned = distance() < 48;
     const composer = main.querySelector<HTMLElement>('[data-part=composer]');
-    // Behind another space, `main` shows and scrolls that one.
-    const hidden = () => !list.getClientRects().length;
     const onScroll = () => {
       if (hidden()) return;
       pinned = distance() < 48;

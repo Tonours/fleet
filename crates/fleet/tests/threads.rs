@@ -3064,6 +3064,35 @@ fn refuses_a_discussion_a_workers_own_start_and_a_ninth_open_worker() {
     });
 }
 
+// it: reads the PRs of a named branch while it fetches the base, and refuses a taken branch without a worktree
+#[test]
+fn reads_the_prs_of_a_named_branch_while_it_fetches_the_base() {
+    run(async {
+        let repo = repos();
+        let gh = fake_gh();
+        let fetched = format!("{}/.git/FETCH_HEAD", repo.clone);
+        let _ = fs::remove_file(&fetched);
+        gh.set(&json!({ "prs": [], "awaits": fetched }));
+        let binary = gh.binary.to_string_lossy().into_owned();
+        let env = setup_with(
+            vec![project_with(|spec| spec.repos = vec![repo.clone.clone()])],
+            |deps| deps.gh = Some(binary),
+        );
+        let named =
+            |slug: &str, branch: &str| params(&[("slug", json!(slug)), ("branch", json!(branch))]);
+        let began = started(&env, &named("free", "feat/eng-1-free")).await;
+        assert_eq!(began.branch.as_deref(), Some("feat/eng-1-free"));
+        gh.set(&json!({ "prs": [{ "number": 12 }] }));
+        let text = refused(&env, &owner(), &named("taken", "feat/eng-2-taken")).await;
+        assert!(text.ends_with("already has PR #12"), "{text}");
+        assert!(!git(&repo.clone, &["worktree", "list"]).contains("taken"));
+        assert_eq!(
+            git(&repo.clone, &["branch", "--list", "feat/eng-2-taken"]),
+            ""
+        );
+    });
+}
+
 // it: names the branch from --branch after checking it has no PR, and refuses a bad name, a branch without a repo or without gh
 #[test]
 fn names_the_branch_after_checking_it_has_no_pr_and_refuses_bad_names() {

@@ -10,6 +10,7 @@ fn retry_row(row: &Row<'_>) -> rusqlite::Result<SlackReviewRetry> {
         attempt: row.get("attempt")?,
         due_at: row.get("due_at")?,
         result: row.get("result")?,
+        stale_report: row.get("stale_report")?,
     })
 }
 
@@ -20,11 +21,11 @@ pub(super) fn take_over_on(conn: &Connection, from: &str, review: &SlackReview) 
     conn.execute_batch("PRAGMA defer_foreign_keys = ON")?;
     if execute(
         conn,
-        "UPDATE slack_reviews SET thread = ?, head = ?, reviewer = ?, verify_started_at = NULL, result = NULL
+        &format!("UPDATE slack_reviews SET thread = ?, head = ?, reviewer = ?, verify_started_at = NULL, result = NULL
          WHERE thread = ? AND reaction = 'pending' AND lower(repo) = lower(?) AND number = ?
          AND thread IN (SELECT thread FROM slack_review_retries WHERE due_at IS NOT NULL)
          AND thread NOT IN (SELECT id FROM threads WHERE state NOT IN ('failed', 'resolved')
-           OR state = 'resolved' AND done_at IS NULL AND resolve_reason IS NOT 'superseded')",
+           OR state = 'resolved' AND done_at IS NULL AND resolve_reason IS NOT '{FREED_FOR_RETRY}')"),
         params![
             review.thread,
             review.head,
@@ -46,7 +47,7 @@ pub(super) fn take_over_on(conn: &Connection, from: &str, review: &SlackReview) 
     )?;
     execute(
         conn,
-        "UPDATE slack_review_retries SET thread = ?, due_at = NULL WHERE thread = ?",
+        "UPDATE slack_review_retries SET thread = ?, due_at = NULL, stale_report = 0 WHERE thread = ?",
         params![review.thread, from],
     )?;
     execute(
@@ -130,8 +131,10 @@ impl Storage {
             transaction(conn, true, || {
                 execute(
                     conn,
-                    "UPDATE slack_review_retries SET due_at = NULL WHERE thread = ?",
-                    [thread],
+                    "UPDATE slack_review_retries SET due_at = NULL, stale_report = stale_report
+                       OR EXISTS (SELECT 1 FROM slack_reviews WHERE thread = ?1 AND head <> ?2)
+                     WHERE thread = ?1",
+                    params![thread, head],
                 )?;
                 execute(
                     conn,

@@ -237,6 +237,8 @@ fn a_paused_fleet_keeps_the_attempt_for_later() {
         rig.storage.set_paused(true).unwrap();
         sweep_at(&rig, 90).await;
         assert_eq!(starts().len(), 1);
+        let retry = rig.storage.slack_review_retry("th-2").unwrap().unwrap();
+        assert_eq!(retry.due_at, Some(iso_string(T0 + 90 * 60_000)));
         rig.storage.set_paused(false).unwrap();
         sweep_at(&rig, 91).await;
         assert_eq!(starts().len(), 2);
@@ -437,7 +439,7 @@ fn a_shortcut_gets_the_verdict_after_an_attempt_that_never_opened() {
 #[test]
 fn a_review_stopped_during_the_github_reading_does_not_start_again() {
     run(async {
-        for (reason, expected) in [(None, 1), (Some("superseded"), 2)] {
+        for (reason, expected) in [(None, 1), (Some("superseded"), 1), (Some("retried"), 2)] {
             let rig = rig();
             requested(&rig).await;
             fail(&rig, "th-2");
@@ -517,5 +519,113 @@ fn comments_of_the_last_lost_run_are_no_verdict_with_auto_verdict() {
             assert_eq!(review_diagnostics(&rig).len(), usize::from(auto_verdict));
             rig.slack.stop().await;
         }
+    });
+}
+
+// it: an approval read on a later commit, then revoked, does not lend that commit the report of the
+// earlier one
+#[test]
+fn a_report_never_speaks_for_a_later_commit() {
+    run(async {
+        let rig = rig();
+        requested(&rig).await;
+        let posted = |answer| POSTED_REVIEW.with(|slot| *slot.borrow_mut() = Ok(answer));
+        posted(held(7, PostedVerdict::Approved));
+        APPROVALS.with(|answers| answers.borrow_mut().push_back(Ok(Approval::Moved)));
+        finish_review_report(&rig, &review_report("clean"), true);
+        sweep_at(&rig, 0).await;
+        silent(&rig);
+        push(SECOND_HEAD);
+        sweep_at(&rig, 1).await;
+        silent(&rig);
+        posted(None);
+        sweep_at(&rig, 2).await;
+        silent(&rig);
+        sweep_at(&rig, 60).await;
+        assert_eq!(starts().len(), 2);
+        confirm_approval();
+        finish_thread_report(&rig, "th-2-2", &review_report("approved"), true);
+        sweep_at(&rig, 61).await;
+        assert_eq!(shown_on(&rig, "5.1"), ["white_check_mark"]);
+        rig.slack.stop().await;
+    });
+}
+
+// it: a review asked again while an old attempt reads GitHub keeps its new time when that attempt
+// cannot start
+#[test]
+fn a_late_reading_does_not_end_a_review_asked_again() {
+    run(async {
+        let rig = rig();
+        requested(&rig).await;
+        fail(&rig, "th-2");
+        sweep_at(&rig, 0).await;
+        let late = 72 * 60 + 1;
+        let storage = Rc::clone(&rig.storage);
+        ACTIVITY_HANDLER.with(|handler| {
+            *handler.borrow_mut() = Some(Rc::new(move |_, _| {
+                let asked = iso_string(T0 + late * 60_000);
+                storage
+                    .hasten_slack_review_retry("o/r", 7, "me", &asked)
+                    .unwrap();
+                Box::pin(async { Ok(pr_activity(FIRST_HEAD, None)) })
+            }));
+        });
+        REFUSE_REVIEW.with(|refuse| refuse.set(Some(7)));
+        sweep_at(&rig, late).await;
+        silent(&rig);
+        REFUSE_REVIEW.with(|refuse| refuse.set(None));
+        sweep_at(&rig, late).await;
+        assert_eq!(starts().len(), 2);
+        silent(&rig);
+        rig.slack.stop().await;
+    });
+}
+
+// it: an attempt planned close to the third day does not put off the end of the review
+#[test]
+fn a_planned_attempt_does_not_outlive_the_three_days() {
+    run(async {
+        for paused in [true, false] {
+            let rig = rig();
+            requested(&rig).await;
+            fail(&rig, "th-2");
+            sweep_at(&rig, 0).await;
+            rusqlite::Connection::open(rig._db.path().join("fleet.sqlite"))
+                .unwrap()
+                .execute(
+                    "UPDATE slack_review_retries SET attempt = 3, due_at = NULL",
+                    [],
+                )
+                .unwrap();
+            sweep_at(&rig, 72 * 60 - 1).await;
+            silent(&rig);
+            rig.storage.set_paused(paused).unwrap();
+            sweep_at(&rig, 72 * 60 + 1).await;
+            assert_eq!(review_diagnostics(&rig).len(), usize::from(paused));
+            assert_eq!(starts().len(), 2 - usize::from(paused));
+            rig.slack.stop().await;
+        }
+    });
+}
+
+// it: with auto-verdict, a review the owner stops while it waits ends without a verdict, whatever
+// comments the lost run left
+#[test]
+fn comments_of_a_stopped_review_are_no_verdict_with_auto_verdict() {
+    run(async {
+        AUTO_VERDICT.with(|auto| auto.set(true));
+        let rig = rig();
+        requested(&rig).await;
+        POSTED_REVIEW.with(|answer| *answer.borrow_mut() = Ok(held(7, PostedVerdict::Commented)));
+        fail(&rig, "th-2");
+        sweep_at(&rig, 0).await;
+        silent(&rig);
+        finish_review_report(&rig, "", false);
+        sweep_at(&rig, 1).await;
+        assert_eq!(starts().len(), 1);
+        assert_eq!(shown_on(&rig, "5.1"), ["x"]);
+        assert_eq!(review_diagnostics(&rig).len(), 1);
+        rig.slack.stop().await;
     });
 }

@@ -6127,6 +6127,27 @@ fn a_waiting_review_is_not_a_failed_thread() {
         (after["waiting"].as_str(), after["settled"].as_str()),
         ("starting", "failed")
     );
+
+    // An attempt nothing starts, or a failure nothing read, is told like any other.
+    let hidden = |minutes: i64| {
+        let ago = fleet::time::iso_string(fleet::time::now_ms() - minutes * 60_000);
+        storage
+            .schedule_slack_review_retry("waiting", &ago, "e", true)
+            .unwrap();
+        let failed = ids(storage.failed_threads("2026-01-01").unwrap());
+        assert_eq!(failed, ids(storage.failed_threads_for_decider().unwrap()));
+        !failed.contains(&"waiting".to_string())
+    };
+    assert_eq!((hidden(-120), hidden(9), hidden(11)), (true, true, false));
+    let db = rusqlite::Connection::open(db_path(&dir)).unwrap();
+    db.execute("DELETE FROM slack_review_retries", []).unwrap();
+    assert_eq!(storage.failed_threads("2026-01-01").unwrap().len(), 2);
+    db.execute(
+        "UPDATE threads SET updated_at = '2026-12-01T00:00:00.000Z'",
+        [],
+    )
+    .unwrap();
+    assert_eq!(storage.failed_threads("2026-01-01").unwrap().len(), 3);
 }
 
 // it: (no TS counterpart) a database file written by the TS build opens and reads back

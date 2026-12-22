@@ -178,7 +178,7 @@ impl Threads {
         ))
     }
 
-    async fn resolve_record(
+    pub(super) async fn resolve_record(
         self: &Rc<Self>,
         thread: ThreadRecord,
         no_report: bool,
@@ -191,9 +191,10 @@ impl Threads {
             return Err(CallError::Other(format!("thread {id} is starting")));
         }
         if thread.state == ThreadState::Resolved && thread.kept.is_none() {
-            // A reason given late, or lost to a stop after the resolve, still lands.
-            if let Some(reason) = &reason {
-                self.storage.set_resolve_reason(&id, Some(reason))?;
+            // A reason given late, or lost to a stop after the resolve, still lands. The
+            // owner also stops here a review that waits for its next attempt.
+            if reason.is_some() || thread.resolve_reason.as_deref() == Some(FREED_FOR_RETRY) {
+                self.storage.set_resolve_reason(&id, reason.as_deref())?;
             }
             return Ok(ThreadResolveResult::already(&thread));
         }

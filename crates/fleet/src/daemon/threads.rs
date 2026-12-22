@@ -66,12 +66,12 @@ use crate::peer::caller::Caller;
 use crate::peer::native::{fd_path, open_at, unlink_at};
 use crate::runtime::{AgentStatus, code as runtime_code};
 use crate::storage::db::{
-    AskRecord, DeferredHandover, DeferredHandoverState, Handover, MemoryScope, NewDeferredHandover,
-    NewQuestion, NewQueuedStart, NewWake, PrState, QuestionFrom, QuestionOption, QuestionRecord,
-    QueuedStart, QueuedStartState, RelayPhase, Resolved, SessionRecord, SlackKind, Storage,
-    StorageError, THREAD_ASK, THREAD_RESOLVED, ThreadFields, ThreadKind, ThreadPr, ThreadRecord,
-    ThreadResolution, ThreadState, TicketPatch, TicketRecord, TicketState, WakeRecord,
-    WakeRuleName,
+    AskRecord, DeferredHandover, DeferredHandoverState, FREED_FOR_RETRY, Handover, MemoryScope,
+    NewDeferredHandover, NewQuestion, NewQueuedStart, NewWake, PrState, QuestionFrom,
+    QuestionOption, QuestionRecord, QueuedStart, QueuedStartState, RelayPhase, Resolved,
+    SessionRecord, SlackKind, Storage, StorageError, THREAD_ASK, THREAD_RESOLVED, ThreadFields,
+    ThreadKind, ThreadPr, ThreadRecord, ThreadResolution, ThreadState, TicketPatch, TicketRecord,
+    TicketState, WakeRecord, WakeRuleName,
 };
 use crate::time::{iso_string, now_ms, parse_ms};
 use regex::Regex;

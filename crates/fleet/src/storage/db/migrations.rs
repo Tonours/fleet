@@ -1254,7 +1254,8 @@ CREATE INDEX ticks_ended ON ticks (ended_at);"##,
         thread TEXT PRIMARY KEY REFERENCES slack_reviews(thread) ON DELETE CASCADE,
         attempt INTEGER NOT NULL,
         due_at TEXT,
-        result TEXT NOT NULL
+        result TEXT NOT NULL,
+        stale_report INTEGER NOT NULL DEFAULT 0
     );"##,
 ];
 

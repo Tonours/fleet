@@ -353,7 +353,8 @@ impl Slack {
             let no_verdict =
                 failure.filter(|_| self.auto_verdict && result.verdict == Verdict::Commented);
             if result.is_error() || no_verdict.is_some() {
-                match (self.try_again_later(&run, &result)?, no_verdict) {
+                let ended = no_verdict.as_ref().unwrap_or(&result);
+                match (self.try_again_later(&run, ended)?, no_verdict) {
                     (After::Planned, _) => return self.deliver_review(item).await,
                     (After::Exhausted, Some(failure)) => result = failure,
                     _ => {}
@@ -447,7 +448,13 @@ impl Slack {
             )));
         }
         let project = Path::new(&thread.dir).parent().and_then(Path::parent);
+        // A verdict read on a later commit does not make this report about it.
+        let stale = self
+            .storage
+            .slack_review_retry(&run.thread)?
+            .is_some_and(|retry| retry.stale_report);
         let report = project
+            .filter(|_| !stale)
             .and_then(|project| project.to_str())
             .map(|project| report_path(project, &thread.id, &thread.slug));
         let result = report

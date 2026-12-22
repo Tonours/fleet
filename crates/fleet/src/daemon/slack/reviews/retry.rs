@@ -5,7 +5,7 @@ use super::{
     StorageError, ThreadState, Verdict, iso_string, parse_ms, review_link,
 };
 use crate::daemon::prs::Posted;
-use crate::storage::db::SlackReviewRetry;
+use crate::storage::db::{FREED_FOR_RETRY, SlackReviewRetry};
 use serde_json::json;
 
 const MINUTE_MS: i64 = 60_000;
@@ -79,7 +79,7 @@ impl Slack {
             let age = parse_ms(&run.created_at).map_or(0, |asked| now - asked);
             (age / 2).clamp(DELAYS_MS[0], DELAYS_MS[3])
         };
-        let due = iso_string(now + delay);
+        let due = due_at(run, now + delay);
         let text = serde_json::to_string(result).expect("serializable review result");
         // Withdrawn first: the messages it reacted to are cleaned with it.
         if !self
@@ -130,6 +130,9 @@ impl Slack {
         let paused = self.storage.paused()?;
         if paused || crate::daemon::gh::paused() {
             if !expired(run, now) {
+                // Kept due: a wait nothing handles is told as a failure.
+                self.storage
+                    .postpone_slack_review_retry(&run.thread, &iso_string(now))?;
                 return Ok(Next::Wait);
             }
             let reason = if paused {
@@ -235,12 +238,17 @@ impl Slack {
         retry: &SlackReviewRetry,
         error: &str,
     ) -> std::result::Result<Next, StorageError> {
+        // The owner may have asked again while GitHub was read.
+        let asked = self.storage.slack_review(&run.thread)?;
+        if asked.is_none_or(|current| current.created_at != run.created_at) {
+            return Ok(Next::Wait);
+        }
         let now = (self.now)();
         if expired(run, now) {
             return self.give_up(run, retry, Some(&format!("Relance impossible : {error}")));
         }
         self.storage
-            .postpone_slack_review_retry(&run.thread, &iso_string(now + UNREACHABLE_MS))?;
+            .postpone_slack_review_retry(&run.thread, &due_at(run, now + UNREACHABLE_MS))?;
         self.once(
             &format!("review-retry:{}", run.thread),
             &format!(
@@ -276,9 +284,15 @@ impl Slack {
         Ok(self.storage.thread(thread)?.is_some_and(|thread| {
             thread.state == ThreadState::Resolved
                 && thread.done_at.is_none()
-                && thread.resolve_reason.as_deref() != Some("superseded")
+                && thread.resolve_reason.as_deref() != Some(FREED_FOR_RETRY)
         }))
     }
+}
+
+/// No wait outlives the request: its end is told on time.
+fn due_at(run: &SlackReview, at: i64) -> String {
+    let limit = parse_ms(&run.created_at).map_or(at, |asked| asked + GIVE_UP_MS);
+    iso_string(at.min(limit))
 }
 
 fn expired(run: &SlackReview, now: i64) -> bool {

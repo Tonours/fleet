@@ -208,15 +208,16 @@ impl Threads {
             if !delivered {
                 continue;
             }
-            self.resolve(Some(&json!({
-                "id": holder.id,
-                "noReport": true,
-                "reason": "superseded",
-            })))
-            .await?;
+            let id = holder.id.clone();
+            let reason = if retried == Some(id.as_str()) {
+                FREED_FOR_RETRY
+            } else {
+                "superseded"
+            };
+            self.resolve_record(holder, true, Some(reason.into()), false)
+                .await?;
             self.log(&format!(
-                "thread {}: its review round is over, {project}/{slug} is free for the next round",
-                holder.id
+                "thread {id}: its review round is over, {project}/{slug} is free for the next round"
             ));
         }
         Ok(())

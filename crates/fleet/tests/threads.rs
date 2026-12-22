@@ -1781,10 +1781,23 @@ fn a_review_that_starts_again_frees_its_own_slug_only() {
         let old = env.thread(&first.thread);
         assert_eq!(
             (old.state, old.resolve_reason.as_deref()),
-            (ThreadState::Resolved, Some("superseded"))
+            (ThreadState::Resolved, Some("retried"))
         );
         let next = started(&env, &council()).await;
         assert_ne!(next.thread, first.thread);
+
+        // The owner cannot give that reason, and stops the wait by resolving it too.
+        let resolve = |reason: Option<&str>| {
+            let mut fields = json!({"id": first.thread});
+            if let Some(reason) = reason {
+                fields["reason"] = json!(reason);
+            }
+            let threads = env.threads.clone();
+            async move { threads.resolve(Some(&fields)).await }
+        };
+        assert!(resolve(Some("retried")).await.is_err());
+        assert!(resolve(None).await.expect("already resolved").already);
+        assert_eq!(env.thread(&first.thread).resolve_reason, None);
     });
 }
 

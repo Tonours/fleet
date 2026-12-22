@@ -1,0 +1,3 @@
+# Test binaries link faster without full debug data, and backtraces keep their file and line.
+[profile.dev]
+debug = "line-tables-only"

@@ -51,6 +51,7 @@ export async function open(
     due,
     eligible = privateApi,
     prepare,
+    snapshotMs = 0,
   }: {
     dist?: string;
     now?: number;
@@ -59,6 +60,8 @@ export async function open(
     eligible?: boolean;
     /** Shape the private peer before the first read. */
     prepare?: (chat: ReturnType<typeof dialogue>) => void;
+    /** How long the daemon takes to answer a snapshot. */
+    snapshotMs?: number;
   } = {},
 ) {
   const chat = dialogue(now, { eligible });
@@ -141,7 +144,8 @@ export async function open(
     if (chat.queue.enabled || chat.access.enabled || chat.blockages.enabled)
       board.daemon = chat.queue.daemon;
     adjust?.(board);
-    return options.legacy ? { ...board, desktop: null } : board;
+    const answer = options.legacy ? { ...board, desktop: null } : board;
+    return snapshotMs ? new Promise((resolve) => setTimeout(resolve, snapshotMs, answer)) : answer;
   };
   // Use a secure origin for the same Web Crypto image checks as the native client.
   await page.route('https://fleet.test/**', async (route) => {

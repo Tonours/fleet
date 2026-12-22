@@ -1489,6 +1489,7 @@ fn fails_when_the_handoff_is_over_its_bound_and_when_the_threads_folder_cannot_b
             git(&repo.clone, &["worktree", "list"]).split('\n').count(),
             1
         );
+        assert!(!Path::new(&repo.clone).join(".git/FETCH_HEAD").exists());
         let error = start(&env, &owner(), &params(&[("project", json!("p2"))]))
             .await
             .expect_err("blocked");
@@ -3072,7 +3073,28 @@ fn reads_the_prs_of_a_named_branch_while_it_fetches_the_base() {
         let gh = fake_gh();
         let fetched = format!("{}/.git/FETCH_HEAD", repo.clone);
         let _ = fs::remove_file(&fetched);
+        // Each side waits for the other to have begun: one after the other, neither ends.
         gh.set(&json!({ "prs": [], "awaits": fetched }));
+        let asked = gh.binary.with_file_name("gh-calls.jsonl");
+        let upload = Path::new(&repo.clone).join("upload-pack.sh");
+        fs::write(
+            &upload,
+            format!(
+                "#!/bin/sh\ni=0\nwhile [ ! -s '{}' ]; do i=$((i + 1)); [ $i -lt 250 ] || exit 1; sleep 0.02; done\ntouch '{fetched}'\nexec git-upload-pack \"$@\"\n",
+                asked.display()
+            ),
+        )
+        .expect("write upload-pack");
+        fs::set_permissions(&upload, fs::Permissions::from_mode(0o755)).expect("chmod");
+        git(
+            &repo.clone,
+            &[
+                "config",
+                "remote.origin.uploadpack",
+                &upload.to_string_lossy(),
+            ],
+        );
+        let head = repo.commit("two");
         let binary = gh.binary.to_string_lossy().into_owned();
         let env = setup_with(
             vec![project_with(|spec| spec.repos = vec![repo.clone.clone()])],
@@ -3082,6 +3104,7 @@ fn reads_the_prs_of_a_named_branch_while_it_fetches_the_base() {
             |slug: &str, branch: &str| params(&[("slug", json!(slug)), ("branch", json!(branch))]);
         let began = started(&env, &named("free", "feat/eng-1-free")).await;
         assert_eq!(began.branch.as_deref(), Some("feat/eng-1-free"));
+        assert_eq!(git(&repo.clone, &["rev-parse", "feat/eng-1-free"]), head);
         gh.set(&json!({ "prs": [{ "number": 12 }] }));
         let text = refused(&env, &owner(), &named("taken", "feat/eng-2-taken")).await;
         assert!(text.ends_with("already has PR #12"), "{text}");

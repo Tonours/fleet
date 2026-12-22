@@ -94,30 +94,31 @@ impl Threads {
             return Ok(());
         };
         let base = self.base_of(repo).await?;
+        let named = branch.is_some();
+        let new = branch.map_or_else(
+            || format!("fleet/{}-{}", thread.id, thread.slug),
+            str::to_string,
+        );
+        let mut with_branch = Placed::from(thread);
+        with_branch.branch = Some(new.clone());
+        with_branch.base = Some(base.clone());
+        self.handoff_of(&with_branch, project)?;
         let name = &base["origin/".len()..];
         let refspec = format!("+refs/heads/{name}:refs/remotes/origin/{name}");
         let fetch = ["-C", repo, "fetch", "--quiet", "origin", &refspec];
         // Both ask GitHub and neither needs the other. A refusal still waits for the
         // fetch: killing git there can leave a lock that blocks every later fetch.
         let (free, fetched) = tokio::join!(self.without_pr(repo, branch), self.git(&fetch));
-        free?;
-        let named = branch.is_some();
-        let branch = branch.map_or_else(
-            || format!("fleet/{}-{}", thread.id, thread.slug),
-            str::to_string,
-        );
-        *placed = Some((branch.clone(), base.clone()));
-        let mut with_branch = Placed::from(thread);
-        with_branch.branch = Some(branch.clone());
-        with_branch.base = Some(base.clone());
-        self.handoff_of(&with_branch, project)?;
-        if let Err(error) = fetched {
+        let branch = new;
+        if let Err(error) = &fetched {
             self.log(&format!(
                 "thread {}: cannot fetch {base}, starting from the local ref: {}",
                 thread.id,
-                short(&error)
+                short(error)
             ));
         }
+        free?;
+        *placed = Some((branch.clone(), base.clone()));
         let resumed = named && self.local_branch(repo, &branch).await;
         let added = if resumed {
             self.log(&format!(

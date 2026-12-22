@@ -1808,6 +1808,7 @@ export function Conversation({
           ) : paging ? null : (
             <div
               data-part="composer"
+              data-sticky={main || stickyComposer ? '' : undefined}
               className={cn(
                 'relative mt-auto bg-background pt-3 pb-4 short:py-2',
                 (main || stickyComposer) && 'bottom-0 z-10 [@media(min-height:30rem)]:sticky',

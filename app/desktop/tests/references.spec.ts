@@ -174,6 +174,33 @@ test('Revealing the resume control never moves the reader', { tag: '@flow' }, as
   await expect(resume).toBeInViewport({ ratio: 0.9 });
 });
 
+test('Revealing the resume control leaves the reader in place while a decision is on screen', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const rig = await open(page, undefined, true, true);
+  seedMessages(rig.chat, 3);
+  await rig.refresh();
+  const main = page.getByRole('main');
+  const resume = page.getByRole('button', { name: 'Dernier message' });
+  await page.getByRole('textbox', { name: 'Message à Fleet' }).fill('Ligne\n'.repeat(12));
+  await page.locator('input[type=file]').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('x') });
+  const composer = page.locator('[data-part=composer]');
+  await expect(composer).toContainText('notes.txt');
+  await composer.getByRole('textbox').blur();
+  // The decision keeps the composer in the flow: leave it just below the edge, so only its control shows.
+  let held = 0;
+  await expect(async () => {
+    held = await main.evaluate(el => {
+      const top = el.querySelector('[data-part=composer]')!.getBoundingClientRect().top;
+      return el.scrollTop += Math.round(top - el.getBoundingClientRect().bottom) - 4;
+    });
+    await expect(composer).toHaveCSS('position', 'relative', { timeout: 500 });
+    await expect(resume).toBeInViewport({ ratio: 1, timeout: 500 });
+  }).toPass();
+  await resume.evaluate(el => el.scrollIntoView({ block: 'nearest' }));
+  expect(await main.evaluate(el => el.scrollTop)).toBeCloseTo(held, 0);
+  await expect(resume).toBeInViewport({ ratio: 1 });
+});
+
 test('The wide Fleet overview tracks actual agents without moving the conversation', { tag: '@flow' }, async ({ page }) => {
   let running = true;
   await page.setViewportSize({width: 1680,height:850});

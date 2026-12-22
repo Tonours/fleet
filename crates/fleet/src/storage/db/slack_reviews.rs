@@ -156,6 +156,18 @@ impl Storage {
         })
     }
 
+    /// The verdict is settled: a later outage waits its full delay again.
+    pub fn end_slack_review_verification(&self, thread: &str) -> Result<(), StorageError> {
+        self.with("end slack review verification", |conn| {
+            execute(
+                conn,
+                "UPDATE slack_reviews SET verify_started_at = NULL WHERE thread = ? AND verify_started_at IS NOT NULL",
+                [thread],
+            )?;
+            Ok(())
+        })
+    }
+
     pub fn set_slack_review_result(&self, thread: &str, result: &str) -> Result<(), StorageError> {
         self.with("set slack review result", |conn| {
             execute(

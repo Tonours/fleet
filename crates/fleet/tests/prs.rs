@@ -1846,6 +1846,14 @@ fn slack_approval_requires_a_new_actual_approval_by_the_actor_on_the_unchanged_h
             (
                 json!([[
                     review(6, "APPROVED", "me", HEAD),
+                    review(7, "DISMISSED", "me", "old-head")
+                ]]),
+                HEAD.to_string(),
+                Approval::Pending,
+            ),
+            (
+                json!([[
+                    review(6, "APPROVED", "me", HEAD),
                     review(7, "APPROVED", "me", "old-head")
                 ]]),
                 HEAD.to_string(),
@@ -1977,6 +1985,21 @@ fn posted_review_returns_the_verdict_the_reviewer_holds_on_the_reviewed_commit()
                 ]]),
                 &moved,
                 None,
+            ),
+            (
+                "a dismissal on the pushed commit drops the older approval",
+                json!([[
+                    review(6, "APPROVED", "me"),
+                    on(8, "DISMISSED", "me", &moved)
+                ]]),
+                HEAD,
+                None,
+            ),
+            (
+                "an approval on the pushed commit keeps the older one",
+                json!([[review(6, "APPROVED", "me"), on(8, "APPROVED", "me", &moved)]]),
+                HEAD,
+                posted(6, Approved),
             ),
             (
                 "a comment on the pushed commit keeps the requested changes",

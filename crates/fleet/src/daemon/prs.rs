@@ -2642,9 +2642,9 @@ impl Prs {
             .filter(|(_, _, reviewed)| *reviewed)
             .map(|&(id, state, _)| (id, state))
             .collect();
-        let Some(&(newest, _)) = reviews.last() else {
+        if reviews.is_empty() {
             return Ok(None);
-        };
+        }
         let posted = |id: i64, verdict| {
             Some(Posted {
                 url: format!(
@@ -2677,7 +2677,11 @@ impl Prs {
         if let Some(id) = blocking {
             return Ok(posted(id, PostedVerdict::ChangesRequested));
         }
-        if let Some(&(id, "APPROVED")) = decision {
+        let standing = submitted
+            .iter()
+            .rev()
+            .find(|(_, state, reviewed)| decides(state) && (*reviewed || *state != "APPROVED"));
+        if let Some(&(id, "APPROVED", _)) = standing {
             return Ok(posted(id, PostedVerdict::Approved));
         }
         let me = self.gh(&["api", "user", "--jq", ".login"]).await?;
@@ -2687,7 +2691,9 @@ impl Prs {
         {
             return Ok(None);
         }
-        Ok(posted(newest, PostedVerdict::Commented))
+        // An approval a later decision lifted is no comment to answer either.
+        let comment = reviews.iter().rev().find(|(_, state)| *state != "APPROVED");
+        Ok(comment.and_then(|&(id, _)| posted(id, PostedVerdict::Commented)))
     }
 
     pub async fn slack_approval(&self, run: &SlackReview) -> Result<Approval, String> {
@@ -2698,12 +2704,12 @@ impl Prs {
         let latest = reviews
             .iter()
             .filter(|review| {
-                // Another commit's approval says nothing of this one, but its
-                // request for changes stands whatever the commit.
+                // Another commit's approval says nothing of this one, but a
+                // request for changes or a dismissal stands whatever the commit.
                 submitted_since(run, review)
                     && review["state"].as_str().is_some_and(decides)
                     && (run.executor == SlackReviewExecutor::Watcher
-                        || review["state"] == "CHANGES_REQUESTED"
+                        || review["state"] != "APPROVED"
                         || review["commit_id"].as_str() == Some(run.head.as_str()))
             })
             .max_by_key(|review| review["id"].as_i64());

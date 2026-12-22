@@ -5572,6 +5572,14 @@ fn v38_slack_rows_and_review_delivery_state_survive_upgrade_and_reopen() {
         Some("2026-11-02T01:00:00.000Z")
     );
     assert_eq!(restored.result.as_deref(), Some("first result"));
+    reopened.end_slack_review_verification("review-2").unwrap();
+    let waiting = || {
+        let review = reopened.slack_review("review-1").unwrap().unwrap();
+        review.verify_started_at
+    };
+    assert!(waiting().is_some(), "another review keeps its wait");
+    reopened.end_slack_review_verification("review-1").unwrap();
+    assert_eq!(waiting(), None);
     reopened
         .insert_slack_post(&NewSlackPost {
             channel: "C2".into(),

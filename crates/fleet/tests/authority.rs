@@ -503,7 +503,19 @@ fn a_session_may_run_what_its_agents_allow_list_admits() {
         t.session(name, false, Some(name), None);
     }
     t.session("worker", true, None, None);
+    for (id, agent) in [
+        ("pi-open", Some("open")),
+        ("pi-listed", Some("listed")),
+        ("pi-worker", None),
+    ] {
+        t.storage
+            .begin_session(id, t.run, "pi", None, agent, None, None)
+            .expect("session");
+    }
     for (session, expected) in [
+        ("pi-open", false),
+        ("pi-listed", true),
+        ("pi-worker", false),
         ("open", true),
         ("listed", true),
         ("limited", false),

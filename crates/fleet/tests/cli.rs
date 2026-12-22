@@ -157,6 +157,15 @@ fn logs_sends_its_filters_without_a_session_and_refuses_bad_ones_before_connecti
             assert_eq!(fleet(&args, &count.env()).await.status, 2, "{args:?}");
         }
         assert_eq!(count.connections(), 0);
+        // This daemon runs, and hangs up: its log is not the answer.
+        let cut = fleet(&["logs", "--no-follow"], &count.env()).await;
+        assert_eq!(cut.status, 1);
+        assert!(
+            cut.stderr.starts_with("fleet: daemon unreachable: ")
+                && !cut.stderr.contains("fleet logs"),
+            "{}",
+            cut.stderr
+        );
         let dir = temp_dir();
         let missing = fleet(
             &["logs", "--no-follow"],
@@ -1091,11 +1100,10 @@ fn rejects_bad_usage_with_exit_2_before_connecting() {
 fn a_usage_error_prints_the_usage_of_its_own_command_only() {
     run(async {
         let counting = counting_server();
-        let more = "`fleet --help` lists every command";
         let cases: [(&[&str], &str); 5] = [
             (
                 &["nope"],
-                "fleet: unknown command nope\nusage: fleet <command>\n",
+                "fleet: unknown command nope\nusage: fleet <command>\n`fleet --help` lists every command\n",
             ),
             (
                 &["note"],
@@ -1117,7 +1125,7 @@ fn a_usage_error_prints_the_usage_of_its_own_command_only() {
         for (args, stderr) in cases {
             let ran = fleet(args, &counting.env()).await;
             assert_eq!(ran.status, 2, "{args:?}");
-            assert_eq!(ran.stderr, format!("{stderr}{more}\n"), "{args:?}");
+            assert_eq!(ran.stderr, stderr, "{args:?}");
         }
         let bare = fleet(&[], &counting.env()).await;
         assert_eq!(bare.status, 2);

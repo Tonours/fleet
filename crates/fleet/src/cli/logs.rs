@@ -87,10 +87,12 @@ pub fn journal(
                 return 1;
             }
             Err(error) if !follow => {
-                output.stderr(&format!(
-                    "fleet: {}{SEE_DAEMON_LOG}\n",
-                    unreachable_text(&error)
-                ));
+                let next = if error.is_unreachable() {
+                    SEE_DAEMON_LOG
+                } else {
+                    ""
+                };
+                output.stderr(&format!("fleet: {}{next}\n", unreachable_text(&error)));
                 return 1;
             }
             Err(error) => {

@@ -146,8 +146,10 @@ fn usage_of(argv: &[String]) -> String {
     if lines.is_empty() {
         lines = lines_of(name);
     }
+    if lines.is_empty() {
+        lines.push("`fleet --help` lists every command");
+    }
     lines.insert(0, "usage: fleet <command>");
-    lines.push("`fleet --help` lists every command");
     lines.join("\n")
 }
 

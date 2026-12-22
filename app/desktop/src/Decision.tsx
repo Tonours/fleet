@@ -13,6 +13,7 @@ import { Kbd } from '#components/ui/kbd';
 import { Textarea } from '#components/ui/textarea';
 import { cn } from '#lib/utils';
 import { exchange, operationId } from './dialogue';
+import { takeFirstDecision } from './firstDecision';
 import {
   compare,
   compatibleImages,
@@ -780,7 +781,8 @@ export function Decision({
       }
       const result = !op && verified
         ? verified
-        : await exchange(scope, 'decision', op ? { epoch, operation: op } : { epoch, id });
+        : await ((!op && takeFirstDecision(id)) ||
+            exchange(scope, 'decision', op ? { epoch, operation: op } : { epoch, id }));
       if (!live.current || request !== reading.current) return;
       if (!op && (!('id' in result) || result.id !== id || !['open', 'conflict'].includes(result.state)))
         throw new Error('Unexpected decision');

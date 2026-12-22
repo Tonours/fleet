@@ -883,7 +883,7 @@ fn source_recall_and_ask_reads_are_private_to_recipients_and_controllers() {
         )
         .expect_err("a chief one-shot reads colleagues' text")
         .message()
-        .contains("steers it")
+        .ends_with("or its coordinator steers it")
     );
     steer(
         &db,

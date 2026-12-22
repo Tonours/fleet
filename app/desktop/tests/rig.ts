@@ -52,6 +52,7 @@ export async function open(
     eligible = privateApi,
     prepare,
     snapshotMs = 0,
+    drawn = true,
   }: {
     dist?: string;
     now?: number;
@@ -62,6 +63,8 @@ export async function open(
     prepare?: (chat: ReturnType<typeof dialogue>) => void;
     /** How long the daemon takes to answer a snapshot. */
     snapshotMs?: number;
+    /** False for a page that has no board to draw yet. */
+    drawn?: boolean;
   } = {},
 ) {
   const chat = dialogue(now, { eligible });
@@ -170,7 +173,7 @@ export async function open(
     };
   });
   await page.goto('https://fleet.test');
-  await expect(page.getByRole('navigation')).toBeVisible();
+  if (drawn) await expect(page.getByRole('navigation')).toBeVisible();
   const refresh = async () => {
     const button = page.getByRole('button', { name: 'Actualiser', exact: true });
     await button.click();

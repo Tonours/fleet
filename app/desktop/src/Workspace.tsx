@@ -15,6 +15,7 @@ import {
 import {
   Fragment,
   memo,
+  startTransition,
   useCallback,
   useContext,
   useEffect,
@@ -251,6 +252,18 @@ export function Workspace(props: Props) {
   const d = board.desktop;
   const outbox = useChiefQueue(props);
   const [space, setSpace] = useState<Space>('chief');
+  // The other spaces wait for the first paint of this one.
+  const [complete, setComplete] = useState(false);
+  useEffect(() => {
+    let later: ReturnType<typeof setTimeout>;
+    const frame = requestAnimationFrame(() => {
+      later = setTimeout(() => startTransition(() => setComplete(true)));
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(later);
+    };
+  }, []);
   const [committed, setCommitted] = useState<string[]>([]);
   const [pinnedDecision, setPinnedDecision] = useState<
     | { id: string; text: string; kind: 'receipt' | 'conflict' }
@@ -326,7 +339,9 @@ export function Workspace(props: Props) {
   const [notice, setNotice] = useState(d.feed.reset);
   const positions = useRef<Partial<Record<Space, Position>>>({});
   const move = useRef(false);
-  const [picked, pick] = useState<QuestionEntry>();
+  const [picked, pick] = useState<QuestionEntry | undefined>(() =>
+    pending ? undefined : present(board).questionEntries[0],
+  );
   const loaded = useRef<Loaded[]>([]);
   // What had the focus when the palette opened: the palette owns it from then on.
   const before = useRef<Element>(null);
@@ -445,6 +460,8 @@ export function Workspace(props: Props) {
       visitAlerts(0);
     }
     move.current = true;
+    // A space that has been opened stays mounted: leaving it at once must not reset it.
+    setComplete(true);
     setSpace(to);
   }
 
@@ -481,6 +498,8 @@ export function Workspace(props: Props) {
 
   function search() {
     before.current = document.activeElement;
+    // The palette lists what the spaces have loaded, once, when it opens.
+    if (!complete) flushSync(() => setComplete(true));
     setDialog('search');
   }
 
@@ -1249,30 +1268,34 @@ export function Workspace(props: Props) {
       </section>
 
       <section hidden={space !== 'personal'} aria-label="Mes PR">
-        <Tab active={space === 'personal'} access={JSON.stringify([props.disabled, d.dialogue, d.personalDetail, d.proofs, d.reviewRequest])}>
-          <Personal
-            visible={space === 'personal'}
-            {...props}
-            active={space === 'personal' && !result}
-            recent={recent}
-            setRecent={setRecent}
-            resetFilter={personalReset}
-            jump={personalJump}
-            inspect={inspect}
-            consult={consult}
-            talkAbout={discussion}
-          />
+        <Tab active={space === 'personal'} access={JSON.stringify([props.disabled, d.dialogue, d.personalDetail, d.proofs, d.reviewRequest, complete])}>
+          {(complete || space === 'personal') && (
+            <Personal
+              visible={space === 'personal'}
+              {...props}
+              active={space === 'personal' && !result}
+              recent={recent}
+              setRecent={setRecent}
+              resetFilter={personalReset}
+              jump={personalJump}
+              inspect={inspect}
+              consult={consult}
+              talkAbout={discussion}
+            />
+          )}
         </Tab>
       </section>
 
       <section hidden={space !== 'reviews'} aria-label="Reviews">
-        <Reviews
-          {...props}
-          active={space === 'reviews'}
-          loaded={loaded}
-          jump={reviewJump}
-          talkAbout={discussion}
-        />
+        {(complete || space === 'reviews') && (
+          <Reviews
+            {...props}
+            active={space === 'reviews'}
+            loaded={loaded}
+            jump={reviewJump}
+            talkAbout={discussion}
+          />
+        )}
       </section>
     </div>
     </ThreadLinks.Provider>

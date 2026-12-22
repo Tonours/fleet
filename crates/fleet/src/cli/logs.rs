@@ -9,7 +9,7 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use serde_json::{Map, Value, json};
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{self, ErrorKind, Read, Seek, SeekFrom};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -87,12 +87,17 @@ pub fn journal(
                 return 1;
             }
             Err(error) if !follow => {
-                output.stderr(&format!("fleet: {}\n", unreachable_text(&error)));
+                let next = if error.is_unreachable() {
+                    SEE_DAEMON_LOG
+                } else {
+                    ""
+                };
+                output.stderr(&format!("fleet: {}{next}\n", no_answer_text(&error)));
                 return 1;
             }
             Err(error) => {
                 if !told {
-                    output.stderr(&format!("fleet: {}, retrying\n", unreachable_text(&error)));
+                    output.stderr(&format!("fleet: {}, retrying\n", no_answer_text(&error)));
                     told = true;
                 }
             }
@@ -104,9 +109,15 @@ pub fn journal(
     }
 }
 
-fn unreachable_text(error: &ClientError) -> String {
-    format!("daemon unreachable: {error}")
+fn no_answer_text(error: &ClientError) -> String {
+    match error {
+        ClientError::Timeout(reason) => format!("daemon is busy: {reason}"),
+        _ => format!("daemon unreachable: {error}"),
+    }
 }
+
+/// Ends an unreachable daemon's error: its log is a file, read without it.
+pub const SEE_DAEMON_LOG: &str = "; the owner can check `fleet logs daemon --no-follow`";
 
 /// The `timeline` params: the filters, then the cursor once a page came.
 pub fn params(filter: &Map<String, Value>, cursor: &Cursor) -> Value {
@@ -170,30 +181,33 @@ pub fn format(event: &Value, zone: &TimeZone, colour: bool) -> Option<String> {
 
 /// Prints the last lines of the daemon log, then its new lines every 500 ms
 /// while following. A truncated or replaced file is read again from its
-/// start; a missing one is told once.
+/// start; a missing or unreadable one is told once.
 pub fn daemon_log(path: &Path, follow: bool, output: &mut dyn Output) -> i32 {
     let mut log = LogFile::new(path.to_path_buf());
-    let mut told = false;
+    let mut told = None;
     loop {
         match log.poll() {
-            Some(lines) => {
+            Ok(lines) => {
                 lines
                     .iter()
                     .for_each(|line| output.stdout(&format!("{line}\n")));
-                told = false;
+                told = None;
             }
-            None if !follow => {
-                output.stderr(&format!("fleet: no daemon log at {}\n", path.display()));
-                return 1;
+            Err(error) => {
+                let why = if error.kind() == ErrorKind::NotFound {
+                    format!("no daemon log at {}", path.display())
+                } else {
+                    format!("cannot read the daemon log at {}: {error}", path.display())
+                };
+                if !follow {
+                    output.stderr(&format!("fleet: {why}\n"));
+                    return 1;
+                }
+                if told.as_ref() != Some(&why) {
+                    output.stderr(&format!("fleet: {why}, waiting\n"));
+                    told = Some(why);
+                }
             }
-            None if !told => {
-                output.stderr(&format!(
-                    "fleet: no daemon log at {}, waiting\n",
-                    path.display()
-                ));
-                told = true;
-            }
-            None => {}
         }
         if !follow {
             return 0;
@@ -224,22 +238,21 @@ impl LogFile {
 
     /// The lines to print now: the last [`LOG_ROWS`] on the first read, the
     /// complete new lines after it, every line of a new or truncated file.
-    /// None when the file cannot be read; the file that comes back is then
+    /// The error when the file cannot be read; the file that comes back is then
     /// read from its start, even on a reused inode.
-    pub fn poll(&mut self) -> Option<Vec<String>> {
+    pub fn poll(&mut self) -> io::Result<Vec<String>> {
         let opened = File::open(&self.path).and_then(|file| Ok((file.metadata()?, file)));
-        let Ok((meta, mut file)) = opened else {
+        let (meta, mut file) = opened.inspect_err(|_| {
             self.offset = 0;
             self.partial.clear();
-            return None;
-        };
+        })?;
         let identity = (meta.dev(), meta.ino());
         let length = meta.len();
         let Some(known) = self.identity else {
             let lines = tail_of(&mut file, length, LOG_ROWS)?;
             self.identity = Some(identity);
             self.offset = length;
-            return Some(lines);
+            return Ok(lines);
         };
         if known != identity || length < self.offset {
             self.identity = Some(identity);
@@ -247,26 +260,21 @@ impl LogFile {
             self.partial.clear();
         }
         if length == self.offset {
-            return Some(Vec::new());
+            return Ok(Vec::new());
         }
-        file.seek(SeekFrom::Start(self.offset)).ok()?;
+        file.seek(SeekFrom::Start(self.offset))?;
         let mut bytes = std::mem::take(&mut self.partial);
-        let read = file
-            .take(length - self.offset)
-            .read_to_end(&mut bytes)
-            .ok()?;
+        let read = file.take(length - self.offset).read_to_end(&mut bytes)?;
         self.offset += read as u64;
         let complete = bytes
             .iter()
             .rposition(|byte| *byte == b'\n')
             .map_or(0, |at| at + 1);
         self.partial = bytes.split_off(complete);
-        Some(
-            String::from_utf8_lossy(&bytes)
-                .lines()
-                .map(printable)
-                .collect(),
-        )
+        Ok(String::from_utf8_lossy(&bytes)
+            .lines()
+            .map(printable)
+            .collect())
     }
 }
 
@@ -284,6 +292,18 @@ mod tests {
             "seq": seq, "at": "2026-12-02T09:05:07.123Z", "kind": "ask",
             "thread": thread, "slug": slug, "project": null, "subject": null, "text": text,
         })
+    }
+
+    #[test]
+    fn a_slow_daemon_is_busy_and_not_unreachable() {
+        assert_eq!(
+            no_answer_text(&ClientError::Timeout("no answer within 10000 ms".into())),
+            "daemon is busy: no answer within 10000 ms"
+        );
+        assert_eq!(
+            no_answer_text(&ClientError::Unreachable("no socket".into())),
+            "daemon unreachable: no socket"
+        );
     }
 
     #[test]
@@ -367,22 +387,22 @@ mod tests {
             file.write_all(text.as_bytes()).unwrap();
         };
         let mut log = LogFile::new(path.clone());
-        assert_eq!(log.poll(), None);
+        assert_eq!(log.poll().unwrap_err().kind(), ErrorKind::NotFound);
         let backlog: String = (1..=60).map(|n| format!("old {n}\n")).collect();
         append(&backlog);
         let first = log.poll().unwrap();
         assert_eq!(first.len(), LOG_ROWS);
         assert_eq!(first[0], "old 11");
-        assert_eq!(log.poll(), Some(Vec::new()));
+        assert_eq!(log.poll().unwrap(), Vec::<String>::new());
         append("new 1\npart");
-        assert_eq!(log.poll(), Some(vec!["new 1".to_string()]));
+        assert_eq!(log.poll().unwrap(), vec!["new 1".to_string()]);
         append("ial\x07\n");
-        assert_eq!(log.poll(), Some(vec!["partial".to_string()]));
+        assert_eq!(log.poll().unwrap(), vec!["partial".to_string()]);
         std::fs::write(&path, "short\n").unwrap();
-        assert_eq!(log.poll(), Some(vec!["short".to_string()]));
+        assert_eq!(log.poll().unwrap(), vec!["short".to_string()]);
         std::fs::remove_file(&path).unwrap();
-        assert_eq!(log.poll(), None);
+        assert_eq!(log.poll().unwrap_err().kind(), ErrorKind::NotFound);
         append("again\n");
-        assert_eq!(log.poll(), Some(vec!["again".to_string()]));
+        assert_eq!(log.poll().unwrap(), vec!["again".to_string()]);
     }
 }

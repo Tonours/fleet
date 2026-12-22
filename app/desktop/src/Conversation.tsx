@@ -994,6 +994,9 @@ export function Conversation({
     };
     onScroll();
     const observer = new ResizeObserver(() => {
+      // The scroll padding of main must stop below the button that hangs from the composer:
+      // revealing a button inside it would scroll to the end and remove the button.
+      if (composer) main.style.setProperty('--composer', `${composer.offsetHeight}px`);
       if (pinned && !main.querySelector('details[open]:focus-within') && distance() > 0)
         main.scrollTop = main.scrollHeight;
       onScroll();
@@ -1813,6 +1816,7 @@ export function Conversation({
           ) : paging ? null : (
             <div
               data-part="composer"
+              data-sticky={main || stickyComposer ? '' : undefined}
               className={cn(
                 'relative mt-auto bg-background pt-3 pb-4 short:py-2',
                 (main || stickyComposer) && 'bottom-0 z-10 [@media(min-height:30rem)]:sticky',

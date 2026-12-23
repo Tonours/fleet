@@ -576,33 +576,80 @@ fn a_report_never_speaks_for_a_later_commit() {
     });
 }
 
-// it: a review asked again while an old attempt reads GitHub keeps its new time when that attempt
-// cannot start
+// it: a review asked again while an old attempt reads GitHub is not ended by that reading, whether
+// it is too old by then or the PR was closed
 #[test]
 fn a_late_reading_does_not_end_a_review_asked_again() {
+    run(async {
+        for (late, open) in [(72 * 60 + 1, true), (1, false)] {
+            let rig = rig();
+            requested(&rig).await;
+            fail(&rig, "th-2");
+            sweep_at(&rig, 0).await;
+            let asks = |open: bool| {
+                let storage = Rc::clone(&rig.storage);
+                ACTIVITY_HANDLER.with(|handler| {
+                    *handler.borrow_mut() = Some(Rc::new(move |_, _| {
+                        let asked = iso_string(T0 + late * 60_000 + 1);
+                        storage
+                            .hasten_slack_review_retry("o/r", 7, "me", &asked)
+                            .unwrap();
+                        let read = fleet::daemon::prs::ReviewActivity {
+                            open,
+                            ..pr_activity(FIRST_HEAD, None)
+                        };
+                        Box::pin(async { Ok(read) })
+                    }));
+                });
+            };
+            asks(open);
+            REFUSE_REVIEW.with(|refuse| refuse.set(Some(7)));
+            sweep_at(&rig, late).await;
+            silent(&rig);
+            REFUSE_REVIEW.with(|refuse| refuse.set(None));
+            asks(true);
+            sweep_at(&rig, late + 1).await;
+            assert_eq!(starts().len(), 2, "{open}");
+            silent(&rig);
+            rig.slack.stop().await;
+        }
+    });
+}
+
+// it: asking again after stopping a waiting review starts it, on the commit pushed meanwhile
+#[test]
+fn a_stopped_review_asked_again_starts() {
     run(async {
         let rig = rig();
         requested(&rig).await;
         fail(&rig, "th-2");
         sweep_at(&rig, 0).await;
-        let late = 72 * 60 + 1;
-        let storage = Rc::clone(&rig.storage);
-        ACTIVITY_HANDLER.with(|handler| {
-            *handler.borrow_mut() = Some(Rc::new(move |_, _| {
-                let asked = iso_string(T0 + late * 60_000);
-                storage
-                    .hasten_slack_review_retry("o/r", 7, "me", &asked)
-                    .unwrap();
-                Box::pin(async { Ok(pr_activity(FIRST_HEAD, None)) })
-            }));
-        });
-        REFUSE_REVIEW.with(|refuse| refuse.set(Some(7)));
-        sweep_at(&rig, late).await;
-        silent(&rig);
-        REFUSE_REVIEW.with(|refuse| refuse.set(None));
-        sweep_at(&rig, late).await;
+        rig.storage
+            .resolve_thread(
+                "th-2",
+                &fleet::storage::db::Resolved {
+                    resolution: fleet::storage::db::ThreadResolution::Owner,
+                    head: None,
+                    kept: None,
+                },
+            )
+            .unwrap();
+        rig.storage
+            .set_resolve_reason("th-2", Some("abandoned"))
+            .unwrap();
+        let waiting = rig
+            .storage
+            .hasten_slack_review_retry("o/r", 7, "me", &iso_string(T0))
+            .unwrap();
+        assert_eq!(waiting.as_deref(), Some("th-2"));
+        push(SECOND_HEAD);
+        sweep_at(&rig, 0).await;
         assert_eq!(starts().len(), 2);
         silent(&rig);
+        assert_eq!(
+            rig.storage.pending_slack_reviews().unwrap()[0].head,
+            SECOND_HEAD
+        );
         rig.slack.stop().await;
     });
 }

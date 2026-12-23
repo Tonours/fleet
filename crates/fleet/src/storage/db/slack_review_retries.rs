@@ -156,7 +156,8 @@ impl Storage {
     }
 
     /// The owner asked for a review of this PR again: the request already waiting
-    /// for its next attempt starts it now, with all its attempts and time back.
+    /// for its next attempt starts it now, with all its attempts and time back, even one
+    /// the owner stopped before asking.
     pub fn hasten_slack_review_retry(
         &self,
         repo: &str,
@@ -183,6 +184,11 @@ impl Storage {
                         conn,
                         "UPDATE slack_reviews SET created_at = ? WHERE thread = ?",
                         params![now, thread],
+                    )?;
+                    execute(
+                        conn,
+                        "UPDATE threads SET resolve_reason = ? WHERE id = ? AND state = 'resolved'",
+                        params![FREED_FOR_RETRY, thread],
                     )?;
                 }
                 Ok(waiting)

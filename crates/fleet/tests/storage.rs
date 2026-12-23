@@ -6074,6 +6074,25 @@ fn asking_again_starts_the_waiting_review_now() {
     };
     assert_eq!(row("waiting"), (0, Some(now.to_string())));
     assert_eq!(row("neighbor"), (1, Some(DUE.to_string())));
+
+    for id in ["waiting", "neighbor"] {
+        fail_thread(&storage, id);
+        storage
+            .resolve_thread(
+                id,
+                &Resolved {
+                    resolution: ThreadResolution::Owner,
+                    head: None,
+                    kept: None,
+                },
+            )
+            .unwrap();
+        storage.set_resolve_reason(id, Some("abandoned")).unwrap();
+    }
+    ask(7, "me");
+    let reason = |id: &str| storage.thread(id).unwrap().unwrap().resolve_reason;
+    assert_eq!(reason("waiting").as_deref(), Some("retried"));
+    assert_eq!(reason("neighbor").as_deref(), Some("abandoned"));
 }
 
 // it: a failed review whose request is pending raises nothing and reads as starting while it

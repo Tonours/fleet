@@ -159,7 +159,11 @@ impl Slack {
             },
             auto_verdict: self.auto_verdict,
         };
-        match (self.actions.review_posted)(attempt.run.clone()).await {
+        let posted = (self.actions.review_posted)(attempt.run.clone()).await;
+        if self.asked_again(run)? {
+            return Ok(Next::Wait);
+        }
+        match posted {
             Ok(Some(posted)) if attempt.answered_by(&posted) => {
                 return self.settle(run, &head, Some(posted));
             }
@@ -238,9 +242,7 @@ impl Slack {
         retry: &SlackReviewRetry,
         error: &str,
     ) -> std::result::Result<Next, StorageError> {
-        // The owner may have asked again while GitHub was read.
-        let asked = self.storage.slack_review(&run.thread)?;
-        if asked.is_none_or(|current| current.created_at != run.created_at) {
+        if self.asked_again(run)? {
             return Ok(Next::Wait);
         }
         let now = (self.now)();
@@ -257,6 +259,14 @@ impl Slack {
             ),
         );
         Ok(Next::Wait)
+    }
+
+    /// The owner asked again while GitHub was read: that reading decides nothing.
+    fn asked_again(&self, run: &SlackReview) -> std::result::Result<bool, StorageError> {
+        Ok(self
+            .storage
+            .slack_review(&run.thread)?
+            .is_none_or(|current| current.created_at != run.created_at))
     }
 
     fn give_up(

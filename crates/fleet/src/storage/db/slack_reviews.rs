@@ -99,15 +99,19 @@ impl Storage {
         })
     }
 
+    /// The review a new one would duplicate: at the same head or, for a review the owner
+    /// `asked` for, one at an older head whose discussion is still open: it restarts on the
+    /// current one, and a new discussion of that PR would be refused.
     pub fn pending_slack_review_for(
         &self,
         repo: &str,
         number: i64,
         head: &str,
         reviewer: &str,
+        asked: bool,
     ) -> Result<Option<SlackReview>, StorageError> {
         self.with("read active slack review", |conn| {
-            query_one(conn, "SELECT * FROM slack_reviews WHERE lower(repo) = lower(?) AND number = ? AND head = ? AND lower(reviewer) = lower(?) AND reaction = 'pending' AND executor = 'thread' ORDER BY created_at LIMIT 1", params![repo,number,head,reviewer], slack_review_row)
+            query_one(conn, "SELECT * FROM slack_reviews WHERE lower(repo) = lower(?1) AND number = ?2 AND (head = ?3 OR (?5 AND result IS NULL AND EXISTS (SELECT 1 FROM threads t WHERE t.id = slack_reviews.thread AND t.state <> 'resolved'))) AND lower(reviewer) = lower(?4) AND reaction = 'pending' AND executor = 'thread' ORDER BY head = ?3 DESC, created_at LIMIT 1", params![repo,number,head,reviewer,asked], slack_review_row)
         })
     }
 

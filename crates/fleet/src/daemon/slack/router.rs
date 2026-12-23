@@ -848,12 +848,20 @@ impl Slack {
             return Ok(());
         }
         // The chief's ✅ on this message would read as an approval once it
-        // anchors the review.
-        self.enqueue(Request::Unreact {
-            channel: row.channel.clone(),
-            ts: row.ts.clone(),
-            name: "white_check_mark",
-        });
+        // anchors the review. The verdict of an earlier review stays: the new one
+        // replaces it once it starts.
+        if !self
+            .storage
+            .slack_message_reviews(&row.channel, &row.ts)?
+            .iter()
+            .any(|review| review.reaction == "done")
+        {
+            self.enqueue(Request::Unreact {
+                channel: row.channel.clone(),
+                ts: row.ts.clone(),
+                name: "white_check_mark",
+            });
+        }
         match self.start_from("review", &row, ts, true).await {
             Ok(label) => self.reply_plain(channel, ts, &format!("Started {label}"), None),
             Err(error) => self.reply_plain(

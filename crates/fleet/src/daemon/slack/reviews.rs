@@ -1117,6 +1117,12 @@ impl Slack {
                 .unwrap_or(now);
             self.storage.open_review_followup(run, started_at, now)?;
         }
+        if matches!(
+            result.verdict,
+            Verdict::ChangesRequested | Verdict::Commented
+        ) {
+            self.storage.keep_asked_followup(&run.thread)?;
+        }
         Ok(())
     }
 }

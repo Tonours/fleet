@@ -3145,7 +3145,7 @@ fn a_clear_foreign_pr_gets_one_review_request_and_nothing_is_stored() {
         assert!(!reply.contains("verification cap"), "{reply}");
         assert!(
             rig.storage
-                .pending_slack_review_for("o/r", 7, HEAD, "me")
+                .pending_slack_review_for("o/r", 7, HEAD, "me", false)
                 .unwrap()
                 .is_none()
         );
@@ -3671,7 +3671,7 @@ fn a_run_that_starts_after_the_second_read_cannot_be_seen_and_is_seen_by_the_nex
         assert_eq!(posts(&rig), 1);
         assert!(
             rig.storage
-                .pending_slack_review_for("o/r", 7, HEAD, "me")
+                .pending_slack_review_for("o/r", 7, HEAD, "me", false)
                 .unwrap()
                 .is_none()
         );
@@ -3730,7 +3730,7 @@ fn an_accepted_post_whose_answer_was_never_read_is_not_sent_twice_after_a_restar
         assert_eq!(posts(&rig), 1, "one POST in total");
         assert!(
             rig.storage
-                .pending_slack_review_for("o/r", 7, HEAD, "me")
+                .pending_slack_review_for("o/r", 7, HEAD, "me", false)
                 .unwrap()
                 .is_none()
         );

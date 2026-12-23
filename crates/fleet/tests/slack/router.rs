@@ -292,6 +292,14 @@ fn acting(
                     Err::<fleet::daemon::slack::ReviewStarted, String>("PR fermée".into())
                 });
             }
+            if WATCH_REVIEW.with(Cell::get) {
+                return Box::pin(async {
+                    Ok(fleet::daemon::slack::ReviewStarted {
+                        label: "Review confiée au watcher".into(),
+                        thread: String::new(),
+                    })
+                });
+            }
             let head = REVIEW_HEAD.with(|head| head.borrow().clone());
             if let Some(Err(error)) = origin.retry.as_ref().map(|retry| {
                 retry.check(
@@ -304,7 +312,7 @@ fn acting(
             if origin.retry.is_none()
                 && JOIN_REVIEWS.with(Cell::get)
                 && let Some(existing) = storage
-                    .pending_slack_review_for(&repo, number, &head, "me")
+                    .pending_slack_review_for(&repo, number, &head, "me", origin.asked())
                     .unwrap()
             {
                 return Box::pin(async move {
@@ -504,6 +512,7 @@ fn acting(
         }),
     };
     JOIN_REVIEWS.with(|join| join.set(false));
+    WATCH_REVIEW.with(|watch| watch.set(false));
     REFUSE_REVIEW.with(|refuse| refuse.set(None));
     actions
 }
@@ -515,6 +524,7 @@ thread_local! {
     static INVESTIGATE_GATE: RefCell<Option<Rc<tokio::sync::Notify>>> = const { RefCell::new(None) };
     static JOIN_REVIEWS: Cell<bool> = const { Cell::new(false) };
     static REFUSE_REVIEW: Cell<Option<i64>> = const { Cell::new(None) };
+    static WATCH_REVIEW: Cell<bool> = const { Cell::new(false) };
     /// The next review is admitted, then no pane opens for it.
     static LAUNCH_FAILS: Cell<bool> = const { Cell::new(false) };
     static APPROVAL_HANDLER: RefCell<Option<fleet::daemon::slack::ReviewApprovalFn>> = const { RefCell::new(None) };
@@ -1709,6 +1719,73 @@ fn source_shortcut() -> Value {
         "message_ts":"1794245000.000001","action_ts":"1794245100.000100","trigger_id":"1.2.shortcut","message":{"text":"https://github.com/o/r/pull/7"},
         "response_url":"https://hooks.slack.com/app-actions/T123/123/SecretReturn123"
     }})
+}
+
+// it: a review asked by shortcut runs even when Slack refuses the owner's DM, and says where to look
+#[test]
+fn a_shortcut_starts_its_review_without_the_owner_dm() {
+    run(async {
+        for (method, unfollowed) in [
+            ("conversations.open", None),
+            ("chat.postMessage", None),
+            (
+                "conversations.open",
+                Some("Review non démarrée : PR fermée"),
+            ),
+            ("conversations.open", Some("Review confiée au watcher")),
+        ] {
+            let rig = rig();
+            rig.queue(method, r#"{"ok":false,"error":"channel_not_found"}"#, "200");
+            match unfollowed {
+                Some("Review confiée au watcher") => WATCH_REVIEW.with(|watch| watch.set(true)),
+                Some(_) => REFUSE_REVIEW.with(|number| number.set(Some(7))),
+                None => {}
+            }
+            rig.send(source_shortcut()).await;
+            let hooks = rig.sent("SecretReturn123");
+            assert_eq!(hooks.len(), 1, "{method}");
+            assert_eq!(hooks[0]["response_type"], "ephemeral");
+            let said = hooks[0]["text"].as_str().unwrap();
+            if let Some(expected) = unfollowed {
+                assert_eq!(said, expected);
+                assert!(starts().is_empty());
+                rig.slack.stop().await;
+                continue;
+            }
+            assert_eq!(
+                said,
+                "Review lancée. Ton DM Fleet ne répond pas : suis-la dans Fleet ou sur la PR."
+            );
+            assert_eq!(starts().len(), 1, "{method}");
+            let review = rig.storage.slack_review("th-2").unwrap().unwrap();
+            assert_eq!(review.channel, "");
+            assert!(
+                rig.storage
+                    .slack_review_sources("th-2")
+                    .unwrap()
+                    .iter()
+                    .any(|source| source.channel == "D123HUMAN")
+            );
+            // The selected message gets the verdict, and the review settles without the DM.
+            finish_review_report(
+                &rig,
+                r#"fleet-review-result: {"verdict":"clean","summary":"rien","review_url":null}"#,
+                true,
+            );
+            sweep_review(&rig).await;
+            sweep_review(&rig).await;
+            assert_eq!(
+                rig.storage.slack_review("th-2").unwrap().unwrap().reaction,
+                "done"
+            );
+            assert_eq!(rig.sent("SecretReturn123").len(), 2, "{method}");
+            // A second delivery of the same use changes nothing.
+            rig.send(source_shortcut()).await;
+            assert_eq!(starts().len(), 1);
+            assert!(!rig.log().contains("SecretReturn123"));
+            rig.slack.stop().await;
+        }
+    });
 }
 
 // it: Slack delivering one shortcut use twice starts one review, and a new use starts another
@@ -8180,6 +8257,86 @@ fn a_new_click_after_a_joined_review_ended_starts_one_review() {
                 .unwrap()
                 .request_ts,
             "7.5"
+        );
+        rig.slack.stop().await;
+    });
+}
+
+// it: a click that starts nothing leaves the verdict of the review the message already carries
+#[test]
+fn a_refused_click_keeps_the_verdict_of_the_earlier_review() {
+    run(async {
+        let (rig, _chief) = chief_rig(Some(interlocutor()), says("It is risky."));
+        rig.slack.start();
+        rig.send(message(
+            "U0OWNER",
+            "7.5",
+            "is <https://github.com/o/r/pull/7> risky?",
+            json!({}),
+        ))
+        .await;
+        rig.settled().await;
+        let unchecked = || {
+            rig.sent("reactions.remove")
+                .iter()
+                .filter(|body| body["name"] == "white_check_mark" && body["timestamp"] == "7.5")
+                .count()
+        };
+        rig.send(click("U0OWNER", "7.6", "review:7.5")).await;
+        rig.settled().await;
+        assert_eq!(unchecked(), 1, "the chief's check mark goes");
+        // A message that shows no verdict yet has only the chief's check mark.
+        REFUSE_REVIEW.with(|number| number.set(Some(7)));
+        rig.send(click("U0OWNER", "7.65", "review:7.5")).await;
+        rig.settled().await;
+        assert_eq!(unchecked(), 2, "no verdict yet");
+        approvals_answer(true);
+        finish_review_report(
+            &rig,
+            r#"fleet-review-result: {"verdict":"approved","summary":"ok","review_url":"https://github.com/o/r/pull/7#pullrequestreview-7"}"#,
+            true,
+        );
+        sweep_review(&rig).await;
+        sweep_review(&rig).await;
+        assert_eq!(
+            rig.storage.slack_review("th-2").unwrap().unwrap().reaction,
+            "done"
+        );
+        let settled = unchecked();
+        rig.send(click("U0OWNER", "7.7", "review:7.5")).await;
+        rig.settled().await;
+        assert_eq!(starts().len(), 1);
+        assert_eq!(unchecked(), settled);
+        rig.slack.stop().await;
+    });
+}
+
+// it: a review asked again after a push joins the one still running, which was refused before
+#[test]
+fn a_request_after_a_push_joins_the_running_review() {
+    run(async {
+        let rig = rig();
+        JOIN_REVIEWS.with(|join| join.set(true));
+        let ask = |ts: &'static str| {
+            message(
+                "U0OWNER",
+                ts,
+                "review https://github.com/o/r/pull/7",
+                json!({}),
+            )
+        };
+        rig.send(ask("7.1")).await;
+        rig.settled().await;
+        REVIEW_HEAD.with(|head| *head.borrow_mut() = "b".repeat(40));
+        rig.send(ask("7.2")).await;
+        rig.settled().await;
+        assert_eq!(starts().len(), 1);
+        assert!(
+            rig.storage
+                .slack_review_sources("th-2")
+                .unwrap()
+                .iter()
+                .any(|source| source.ts == "7.2")
         );
         rig.slack.stop().await;
     });

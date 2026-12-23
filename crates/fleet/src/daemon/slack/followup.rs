@@ -27,7 +27,10 @@ pub(super) fn is_message(request_ts: &str) -> bool {
 
 impl Slack {
     pub(super) async fn follow_reviews(&self) -> Result<(), StorageError> {
-        let followups = self.storage.open_review_followups()?;
+        // A request made in the terminal needs no Slack call.
+        let slack = self.reaches_slack().await;
+        let mut followups = self.storage.open_review_followups()?;
+        followups.retain(|followup| slack || followup.channel.is_empty());
         for chunk in followups.chunks(4) {
             if self.stopped.get() || super::super::gh::paused() {
                 break;
@@ -104,6 +107,14 @@ impl Slack {
         }
         let changed =
             followup.head != followup.verified_head || followup.replied_at > followup.verified_at;
+        // A terminal request is not followed further than the push it asked about, and any review
+        // of that push answers it. A Slack thread waits for its own.
+        if followup.channel.is_empty()
+            && (followup.head == followup.verified_head
+                || self.storage.followup_answered(&followup)?)
+        {
+            return self.close_followup(&followup, "reviewed");
+        }
         // A run started now would join a review that no session runs.
         let held = running
             || self
@@ -155,12 +166,16 @@ impl Slack {
         self.show_on_previous_messages(&followup, &previous)
     }
 
-    /// The new run shows its status on the request message and wherever the previous run did.
+    /// The new run shows its status on the request message and wherever the previous run did. One
+    /// asked in the terminal posts no verdict, so those messages keep the one they got.
     fn show_on_previous_messages(
         &self,
         followup: &ReviewFollowup,
         previous: &str,
     ) -> Result<(), StorageError> {
+        if followup.channel.is_empty() {
+            return Ok(());
+        }
         if followup.request_ts != followup.root_ts {
             self.storage.attach_slack_review_source(
                 &followup.thread,

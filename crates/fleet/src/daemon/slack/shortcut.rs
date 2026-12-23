@@ -113,9 +113,6 @@ impl Slack {
             }
             return Ok(());
         };
-        let Some(dm) = self.dm_channel().await? else {
-            return Ok(());
-        };
         // Slack may deliver one use of the shortcut twice, and each delivery would start a review.
         if !self.storage.claim_reaction_trigger(
             &shortcut.channel,
@@ -128,40 +125,34 @@ impl Slack {
             "Review de https://github.com/{repo}/pull/{number}\n{}",
             shortcut.link
         );
-        let body = json!({"channel":dm,"text":text,"unfurl_links":false,"unfurl_media":false});
-        let build = || {
-            Ok(Some(Built {
-                method: "chat.postMessage",
-                body: body.clone(),
-                rev: 0,
-                closed: false,
-            }))
-        };
-        let response = match self.deliver(&build).await? {
-            Delivery::Sent { response, .. } => response,
-            _ => return Ok(()),
-        };
-        let Some(anchor) = response["ts"].as_str() else {
-            return Ok(());
-        };
+        // The review runs even when Slack refuses the message that would carry it.
+        let anchor = self.anchor_in_dm(&text).await?;
         let return_url = shortcut.response.filter(|_| {
-            shortcut.channel != dm && (self.now)() < shortcut.received_at + 30 * 60_000
+            anchor
+                .as_ref()
+                .is_none_or(|(dm, _)| *dm != shortcut.channel)
+                && (self.now)() < shortcut.received_at + 30 * 60_000
         });
-        if let Some(url) = &return_url {
+        let answer = return_url.clone();
+        if anchor.is_some()
+            && let Some(url) = &return_url
+        {
             let _ = self.api.respond(url, &json!({"response_type":"ephemeral","text":"Demande reçue. Le suivi est dans ton DM Fleet."})).await;
         }
-        let started = (self.actions.review)(
-            json!({"repo":repo,"number":number}),
-            ReviewOrigin {
+        let created_at = iso_string((self.now)());
+        let origin = match &anchor {
+            Some((dm, ts)) => ReviewOrigin {
                 channel: dm.clone(),
-                root_ts: anchor.into(),
-                request_ts: anchor.into(),
-                created_at: iso_string((self.now)()),
+                root_ts: ts.clone(),
+                request_ts: ts.clone(),
+                created_at,
                 again: false,
                 retry: None,
             },
-        )
-        .await;
+            None => ReviewOrigin::local(created_at),
+        };
+        let started = (self.actions.review)(json!({"repo":repo,"number":number}), origin).await;
+        let followed = started.as_ref().is_ok_and(|s| !s.thread.is_empty());
         let message = match started {
             Ok(started) => {
                 if !started.thread.is_empty() {
@@ -194,14 +185,56 @@ impl Slack {
             }
             Err(reason) => format!("Review non démarrée : {reason}"),
         };
-        self.enqueue(Request::Reply {
-            channel: dm,
-            thread_ts: anchor.into(),
-            parts: vec![message],
-            style: ReplyStyle::Plain,
-            ack: None,
-            private: false,
-        });
+        if let Some((channel, thread_ts)) = anchor {
+            self.enqueue(Request::Reply {
+                channel,
+                thread_ts,
+                parts: vec![message],
+                style: ReplyStyle::Plain,
+                ack: None,
+                private: false,
+            });
+            return Ok(());
+        }
+        (self.log)(&format!("slack: shortcut without owner dm: {message}"));
+        if let Some(url) = answer {
+            let text = if followed {
+                "Review lancée. Ton DM Fleet ne répond pas : suis-la dans Fleet ou sur la PR."
+                    .to_string()
+            } else {
+                message
+            };
+            let _ = self
+                .api
+                .respond(&url, &json!({"response_type":"ephemeral","text":text}))
+                .await;
+        }
         Ok(())
+    }
+
+    /// Posts the message a review hangs on in the owner's DM; `None` when Slack refuses it.
+    async fn anchor_in_dm(&self, text: &str) -> Result<Option<(String, String)>, StorageError> {
+        let Some(dm) = self.dm_channel().await? else {
+            return Ok(None);
+        };
+        let body = json!({"channel":dm,"text":text,"unfurl_links":false,"unfurl_media":false});
+        let build = || {
+            Ok(Some(Built {
+                method: "chat.postMessage",
+                body: body.clone(),
+                rev: 0,
+                closed: false,
+            }))
+        };
+        Ok(match self.deliver(&build).await? {
+            Delivery::Sent { response, .. } => {
+                response["ts"].as_str().map(|ts| (dm, ts.to_string()))
+            }
+            Delivery::Failed(error) => {
+                self.dropped("shortcut", &error);
+                None
+            }
+            Delivery::Skipped => None,
+        })
     }
 }

@@ -24,14 +24,14 @@ Elsewhere, only the owner's mentions run, and the owner's :eyes: reaction in the
 - A council task specifies a structured final report line: preserve it before `fleet thread done`. Free-text approval claims do not count.
 - A completed review with PR feedback sends its summary to Slack in write-direct: one short French sentence with the outcome or the remaining action, everyday engineering English. A review with no finding is `clean` (👌) and never reads as an approval.
 - A run of another author's PR that ends without a verdict starts again by itself after 1, 5, 30 then 120 minutes: 👀 stays, nothing is posted, do not restart it by hand. Asking again starts the waiting attempt within about a minute.
-- After the last attempt, an inconclusive or failed run sends only a generic error to the source thread. The diagnostic and the daemon error go to the configured owner channel (keep it private, such as #fleet) or the owner DM; auth, login and recovery details stay out of the source thread. Keep the full execution details in the report.
+- After the last attempt, an inconclusive or failed run sets ⚠️ or ❌ in a channel and sends only a generic error in a DM. A `fleet review` request posts neither. The diagnostic and the daemon error go to the configured owner channel (keep it private, such as #fleet) or the owner DM; auth, login and recovery details stay out of the source thread. Keep the full execution details in the report.
 - To adjust Fleet's own reactions on a Slack message by hand (for example swapping 🏓 to ✅), the owner or any open fleet session runs `fleet react <slack-message> --remove <emoji> --add <emoji>`, where `<slack-message>` is the permalink or `<channel>:<ts>`.
 
 ### Review follow-up
 
 - A Slack review that ends with 🏓 keeps following its PR every minute: a new head or a new author comment/review restarts a 5-minute quiet wait, then runs the same review again in the same Slack thread (one run per PR at a time).
 - The follow-up updates the reaction on the original request and parent: 🏓 while findings remain, or 👌 when the review is clean. A run without a report alerts only the owner and keeps 🏓 until the next push.
-- It stops when a review is clean and the PR still has that head, when the owner approves the current head on GitHub, when the PR is merged or closed, after 7 quiet days, after 5 automatic runs, or if the route hands the PR to `review-watch`. The owner's own PRs and terminal `fleet review` requests are not followed.
+- It stops when a review is clean and the PR still has that head, when the owner approves the current head on GitHub, when the PR is merged or closed, after 7 quiet days, after 5 automatic runs, or if the route hands the PR to `review-watch`. The owner's own PRs are not followed. A review asked again after a push, while it runs, gets that push reviewed too, even when it ends 👌 or was asked with `fleet review`; its verdict goes to the Slack thread of the review that ran, if it has one. Do not ask a third time.
 
 ### Review fixed notice
 

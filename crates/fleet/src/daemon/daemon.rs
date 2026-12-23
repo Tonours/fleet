@@ -2820,6 +2820,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                                         number,
                                         &target.head,
                                         &target.reviewer,
+                                        by_owner,
                                     )
                                     .map_err(|e| e.message().to_string())?
                                     .map(|run| run.thread);

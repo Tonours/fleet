@@ -1127,6 +1127,72 @@ fn a_discard_does_not_stop_a_review_that_starts_again() {
     });
 }
 
+// it: an owner's stop of a review asked again after a push also stops the review of that push; the
+// follow-up of earlier findings goes on, and a discard stops neither
+#[test]
+fn a_stop_ends_the_follow_up_of_a_review_asked_again() {
+    run(async {
+        // The review whose findings opened a follow-up in the Slack thread of the request.
+        let (none, same, earlier) = (None, Some("t1"), Some("t0"));
+        for (button, discard, ended, findings, open) in [
+            (false, false, false, none, 0),
+            (true, false, false, none, 0),
+            (false, false, true, none, 0),
+            (false, false, false, same, 1),
+            (false, false, false, earlier, 1),
+            (false, true, true, none, 1),
+        ] {
+            let case = format!("{button} {discard} {ended} {findings:?}");
+            let t = setup(None, false);
+            asked_review(&t.t.storage);
+            let row = t.t.storage.slack_review("t1").expect("row").expect("t1");
+            if let Some(thread) = findings {
+                let reviewed = SlackReview {
+                    thread: thread.into(),
+                    channel: "C1".into(),
+                    root_ts: "1.0".into(),
+                    request_ts: "1.1".into(),
+                    ..row.clone()
+                };
+                t.t.storage
+                    .open_review_followup(&reviewed, 1, 1)
+                    .expect("findings");
+            }
+            let asked = SlackReview {
+                channel: "C1".into(),
+                root_ts: "1.0".into(),
+                request_ts: "1.2".into(),
+                head: "b".repeat(40),
+                ..row
+            };
+            t.t.storage
+                .hasten_slack_review_retry(&asked, "2026-12-22T10:01:00.000Z")
+                .expect("asked");
+            let followups = || t.t.storage.open_review_followups().expect("open").len();
+            assert_eq!(followups(), 1, "{case}");
+            let threads = (t.t.restart)(&|_| {});
+            if ended {
+                rusqlite::Connection::open(format!("{}/fleet.sqlite", t.t.dir))
+                    .expect("open")
+                    .execute(
+                        "UPDATE threads SET state = 'resolved', kept = 'worktree kept: x', resolve_reason = 'retried' WHERE id = 't1'",
+                        [],
+                    )
+                    .expect("ended");
+            }
+            let params = json!({ "id": "t1", "noReport": true, "discard": discard });
+            if button {
+                threads.resolve(Some(&params)).await
+            } else {
+                let owner = fleet::peer::caller::Caller::Owner;
+                threads.resolve_for(&owner, Some(&params)).await
+            }
+            .expect("stop");
+            assert_eq!(followups(), open, "{case}");
+        }
+    });
+}
+
 // it: an owner's stop that waited while its review moved to a new discussion stops that one
 #[test]
 fn a_stop_follows_the_review_that_moved_while_it_waited() {

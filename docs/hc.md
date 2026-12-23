@@ -2,23 +2,6 @@
 
 fleet runs its panes on herdr-core (`hc`) when `runtime = "hc"`, and on herdr by default. herdr-core is the terminal core split off the herdr TUI; the herdr desktop app is one of its clients.
 
-The daemon runs its `hc connect` children lazily. Reads (`terminal.get`,
-`terminal.list`, `terminal.read`, `server.status`, `server.info`) share one.
-Mutations use up to four more, one for each terminal being written to: a
-terminal that is still printing delays only its own writes, unless more than
-four are written to at once and share a child. Writes to one terminal keep
-their order, and a timed-out write is never replayed. A
-read reset by another read's timeout is sent once more on the next connection,
-within its own deadline. A
-`terminal.send` that waits keeps its own one-shot process.
-Reads have a 10 s deadline including admission and transport, with at most 64
-pending callers. Cancelling a caller leaves the other reads and partial reply
-frames intact. A failed connection settles its pending reads and reaps the child
-before the next read can reconnect; daemon shutdown awaits that cleanup before
-closing storage. Each connection generation accepts at most 16 MiB of output,
-with a 16 KiB stderr tail and at most 4096 diagnostic characters shown.
-An EOF failure includes captured stderr and an exit status when already available.
-
 ```toml
 timezone = "Europe/Paris"
 runtime = "hc"
@@ -32,6 +15,15 @@ claude = "/opt/me/.local/bin/claude"
 ```
 
 Then run `fleet restart`. fleet is tested with `hc` 0.1.0 to 0.1.17. A newer 0.1 patch still runs and logs one warning on stderr, because its output or flags may have changed. Any other series is refused: fleet will not start a pane on it.
+
+## Connections
+
+The daemon starts its `hc connect` children when it first needs them.
+
+- **Reads** (`terminal.get`, `terminal.list`, `terminal.read`, `server.status`, `server.info`) share one child. They have a 10 s deadline including admission and transport, with at most 64 pending callers. Cancelling a caller leaves the other reads and partial reply frames intact. A read reset by another read's timeout is sent once more on the next connection, within its own deadline.
+- **Writes** use up to four more, one for each terminal being written to: a terminal that is still printing delays only its own writes, unless more than four are written to at once and share a child. Writes to one terminal keep their order, and a timed-out write is never replayed. A `terminal.send` that waits keeps its own one-shot process.
+- **Failures**: a failed connection settles its pending reads and reaps the child before the next read can reconnect; daemon shutdown awaits that cleanup before closing storage. An EOF failure includes captured stderr and an exit status when already available.
+- **Limits**: each `hc connect` child takes no new request once it has printed 16 MiB on stdout. Those already accepted can still finish, and the next request starts a new child. Errors keep a 16 KiB stderr tail and at most 4096 diagnostic characters shown.
 
 ## What changes
 
@@ -92,7 +84,7 @@ The layout has no status row, so the **Spaces** heading carries the count: `3 à
 { "id": "fleet-bar", "type": "block", "content": { "mod": "fleet", "props": { "view": "bar" } }, "size": { "px": 28 } }
 ```
 
-The bar reads `2 questions · 1 PR · 1 review`: the questions and proposals, the PRs flagged for you, the reviews requested from you, then `autre` for a trust need, an unknown effect, a blocked pane or a need the board left out. With nothing waiting it says how many threads are active. It says `fleet illisible` when no board could be read, and adds `fleet pas à jour` when the last one is over 30 s old. A click opens the window.
+The bar reads `2 questions · 1 PR · 1 review`: the questions and proposals, the PRs flagged for you, the reviews requested from you, then `autre` for a trust need, an unknown effect, a blocked pane or a need the board left out. With nothing waiting it says how many threads are active. It says `fleet ≠ mod : format` when it cannot read this fleet's board format, `fleet illisible` when no board could be read, and adds `fleet pas à jour` when the last one is over 30 s old. A click opens the window.
 
 The window opens from the bar, from **Fleet** in the command palette, or from a key you bind in `~/.config/herdr-app/keys.json` (setup leaves that file alone):
 
@@ -100,9 +92,15 @@ The window opens from the bar, from **Fleet** in the command palette, or from a 
 { "global": { "cmd-shift-f": "mod.open:fleet" } }
 ```
 
-On Linux `ctrl-shift-f` is the app's terminal search, so pick another key. Each tab counts its rows: `À toi (3)`, `PR (10)`, `Chantiers (4)`. The window shows the bound key; the same key closes it, and so do Esc and its **✕**. Its search field takes the keyboard when the window opens and on every press inside it, so typing filters the open tab at once: a case-insensitive part of the text a row shows (a thread's slug, `#<number>`, project, state or note; a PR's repo, number or title; the title and subject of what waits on you). The query stays when you switch tabs and goes when the window closes. A project under **Chantiers** shows while one of its threads matches, unfolded, with the counts of the whole project; a tab with no match says `Aucun résultat.`, and the `autres dans fleet topo` lines wait for an empty query. Esc clears a query first, then closes the window. A reply field keeps its own text. Its tabs:
+On Linux `ctrl-shift-f` is the app's terminal search, so pick another key. The window shows the bound key; the same key closes it, and so do Esc and its **✕**.
 
-- **À toi**: questions, with their options and a reply field; proposals, with the exact arguments, **Approuver** and **Rejeter** (then a reason); your flagged PRs; the reviews requested from you (the 50 oldest); then everything else that waits, each with its command. A reply carries the `seen` token of the question as it read when you began to type, so Fleet refuses it if the question changed since; edit the reply to send it to the new text. A question or proposal the feed cannot show exactly has no button, only its command.
+Its search field takes the keyboard when the window opens and on every press inside it, so typing filters the open tab at once: a case-insensitive part of the text a row shows (a thread's slug, `#<number>`, project, state or note; a PR's repo, number or title; the title and subject of what waits on you). The query stays when you switch tabs and goes when the window closes. Esc clears a query first, then closes the window.
+
+A project under **Chantiers** shows while one of its threads matches, unfolded, with the counts of the whole project; a tab with no match says `Aucun résultat.`, and the `autres dans fleet topo` lines wait for an empty query. A reply field keeps its own text.
+
+Each tab shows its total, before any search: `À toi (3)`, `PR (10)`, `Chantiers (4)`.
+
+- **À toi**: questions, with their options and a reply field; proposals, with the exact arguments, **Approuver** and **Rejeter** (then a reason); your flagged PRs; the reviews requested from you (the 50 oldest); then everything else that waits, each with its command. A reply carries the `seen` token of the question as it read when you began to type, so Fleet refuses it if the question changed since; edit the reply to send it to the new text. A question or proposal the feed cannot show exactly has no button, only its command. A decision with several linked questions has no reply field here: answer it in [Fleet Desktop](desktop.md#decisions).
 - **PR**: the reviews requested from you and your open PRs by next action, a red dot on those that wait on you. A click opens the PR.
 - **Chantiers**: the live threads by project, folded at first. A click on a thread focuses its terminal, when a local one is live. A click on a sleeping thread wakes it with a `fleet thread steer` asking for its status, then focuses its terminal once it is live (`réveil…` meanwhile; after 90 s without one, the row says so). On hover, a row shows **Mettre en sleep** (a working thread with a local terminal: `fleet thread sleep`) and **Clore**, which asks **Terminé** or **Abandonné** before it runs `fleet thread resolve --reason done|abandoned`.
 
@@ -110,9 +108,23 @@ On Linux `ctrl-shift-f` is the app's terminal search, so pick another key. Each 
 
 Anything the board left out of a list is counted as `autres dans fleet topo`. A refused action shows its error on the item.
 
-The spaces list groups the spaces as Fleet sees them: **Fleet** for agents without a project (the chief of staff), then each project in the order its spaces appear with its threads only (one that failed or resolved is left out unless it needs you), then **Other spaces**, folded by default, for project agents, spaces fleet did not label and spaces on other machines. A space row shows its mark as the app draws it, a color dot or, with **Space marks: Letter** in Settings > Look, its first letter on a colored square. A thread row shows a branch icon and its slug (a custom name stays as is); while the board is fresh, it shows its PR number at the right and the hover tooltip adds the PR state. The oldest live labelled terminal of a space names it (an ended one when none is live). The mark on the right, **●**, shows only on a row that needs you: a live terminal asks, its pane is blocked, or its PR is flagged for you. A group heading counts the rows that need you, folded or not. A click selects the space, a right click opens the app's space menu, and **+** creates one. Groups fold and stay folded. On macOS, outside full screen, the app's **Search or run** field stays above the list, as in the shipped one. Under 160 px (the rail, 76 px on macOS and 44 px elsewhere) the sidebar draws one cell per space with its mark, folded groups shown, as the shipped list does.
+### The spaces list
 
-The grouping is visual: the app's space order is unchanged, so dragging spaces stays in the shipped list. Every copy reads `fleet topo --json` every 5 s, sharing one read between copies, and names unnamed spaces and tabs after their Fleet labels. When a proposal, an unknown effect or a trust need appears, the app toasts it once: the toast says to run `fleet topo` and to act with `fleet approve`, `reject` or `settle`, and gives each trust need its step, `cd <repo> && claude`, accepted once. `pane.go` reaches the list (`"focusable": true`); of the bound keys it answers only `fleet.focus`.
+The list groups the spaces as Fleet sees them:
+
+- **Fleet**, for agents without a project (the chief of staff).
+- Each project, in the order its spaces appear, with its threads only. One that failed or resolved is left out unless it needs you.
+- **Other spaces**, folded by default, for project agents, spaces fleet did not label and spaces on other machines.
+
+A space row shows its mark as the app draws it, a color dot or, with **Space marks: Letter** in Settings > Look, its first letter on a colored square. A thread row shows a branch icon and its slug (a custom name stays as is); while the board is fresh, it shows its PR number at the right and the hover tooltip adds the PR state. The oldest live labelled terminal of a space names it (an ended one when none is live).
+
+The mark on the right, **●**, shows only on a row that needs you: a live terminal asks, its pane is blocked, or its PR is flagged for you. A group heading counts the rows that need you, folded or not. A click selects the space, a right click opens the app's space menu, and **+** creates one. Groups fold and stay folded.
+
+On macOS, outside full screen, the app's **Search or run** field stays above the list, as in the shipped one. Under 160 px (the rail, 76 px on macOS and 44 px elsewhere) the sidebar draws one cell per space with its mark, folded groups shown, as the shipped list does.
+
+The grouping is visual: the app's space order is unchanged, so dragging spaces stays in the shipped list. Every copy reads `fleet topo --json` every 5 s, sharing one read between copies, and names unnamed spaces and tabs after their Fleet labels.
+
+When a proposal, an unknown effect or a trust need appears after the app's first read, the app toasts it once: the toast says to run `fleet topo` and to act with `fleet approve`, `reject` or `settle`, and gives each trust need its step, `cd <repo> && claude`, accepted once. With [coordinated silence](desktop.md#watches-and-silence) on, only a new unknown effect raises that toast. `pane.go` reaches the list (`"focusable": true`); of the bound keys it answers only `fleet.focus`.
 
 Decisions are taken in the window, on the CLI ([`fleet control`](control.md), [`fleet topo`](cli.md), `fleet answer-question`, `fleet approve`, `fleet reject`, `fleet settle`) or in Slack. The window runs `answer-question`, `approve`, `reject`, `thread steer`, `thread sleep` and `thread resolve`; unknown effects, trust needs and blocked panes are settled on the CLI. Pause, resume, fresh chief, restart and update are `fleet pause`, `fleet resume`, `fleet fresh`, `fleet restart` and `fleet-service update`.
 

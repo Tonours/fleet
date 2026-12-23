@@ -1,7 +1,8 @@
 # Output-compression pilot
 
-The pilot provides an explicit file-based tool on the owner's Mac. It does not
-change Fleet, agent settings, models, effort, endpoints, hooks or active sessions.
+An optional pilot: a command that shortens a large log or JSON file before an
+agent reads it. It is installed by hand on the owner's Mac, and Fleet works
+without it. It does not change Fleet, agent settings, models, effort, endpoints, hooks or active sessions.
 It never runs the command that produced a file. Keep that command's exit status.
 
 ## Selective Caveman reads
@@ -23,8 +24,7 @@ The reader captures a regular file once (maximum 8 MiB). UTF-8 inputs from 16 Ki
 are candidates. It selects a view only when its notice and full raw-recovery
 command fit 3500 bytes and 1000 lines, and reduce bytes by at least 20%. These
 bounds already imply a larger minimum reduction; 20% is a declared policy, not a
-measured provider-token or billing break-even. Stderr is one short metadata line,
-at most 480 bytes. Binary, unhelpful, overlarge or failed views refuse with empty
+measured provider-token or billing break-even. Stderr is one short metadata line. Binary, unhelpful, overlarge or failed views refuse with empty
 stdout and a targeted-read hint. Small complete text fitting the bounds is raw.
 
 Exit 0 means a complete input/view/page. Runtime refusal is 1; usage error is 2.
@@ -45,7 +45,7 @@ native Engine instructions never grant effect authority.
 
 ### Activation
 
-Normal Fleet releases ship the route to the reader in `skills/fleet/SKILL.md`; there is no separate overlay to install.
+Normal Fleet releases ship the route to the reader in `skills/fleet/references/output.md`, which `skills/fleet/SKILL.md` points to; there is no separate overlay to install.
 
 ### Recovery
 

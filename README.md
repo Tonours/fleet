@@ -33,7 +33,7 @@ The chief and the coordinators answer what fleet, its memory, Linear, GitHub and
 - [herdr](https://herdr.dev) 0.9.0 or later (or `herdr-core` with the herdr desktop app), and git (`xcode-select --install`).
 - At least one harness, logged in: Claude Code, Codex or Pi.
 - `gh`, logged in, for threads to follow their PRs.
-- A stable Rust toolchain ([rustup](https://rustup.rs)): each Mac builds `main` from source, unless a prebuilt `dist` binary matches your checkout ([Operations](docs/operations.md#prebuilt-from-the-dist-branch)).
+- A stable Rust toolchain ([rustup](https://rustup.rs)), to build `main` from source. You can skip it when a [prebuilt binary](docs/operations.md#prebuilt-from-the-dist-branch) matches your checkout.
 
 ## Quick start
 
@@ -58,6 +58,8 @@ The chief and the coordinators answer what fleet, its memory, Linear, GitHub and
 
 5. Check: `fleet status` answers. With `agents/chief-of-staff.md` configured, the chief of staff waits in `fleet:chief-of-staff`: tell it what you need. For a Codex-only or Pi-only setup, create that agent yourself ([Configuration](docs/configuration.md#agents)).
 
+6. Register a project, then start a thread in it: [your first thread](docs/install.md#8-start-a-first-thread).
+
 [Install](docs/install.md) has every step, including [installing with `herdr-core` only](docs/install.md#install-without-herdr) and working on a linked checkout.
 
 ## Every day
@@ -71,9 +73,25 @@ The chief and the coordinators answer what fleet, its memory, Linear, GitHub and
 | "Where is the login thread?" | `fleet context` |
 | "On its question, go with option a." | `fleet answer-question` |
 | "Approve that proposal." | `fleet approve` |
-| "Review this PR: `<pr-url>`." It posts its findings on GitHub as comments and never approves the PR. | `fleet review` |
+| "Review this PR: `<pr-url>`." By default it [only comments](docs/agents.md#pr-reviews) on the PR. | `fleet review` |
 | "The login thread is done, clean it up." | `fleet thread resolve` |
 | "Pause everything." Then "Resume." | `fleet pause`, `fleet resume` |
+
+### In a window
+
+Fleet Desktop is an optional window on the same daemon. Its interface is in French.
+
+<p align="center">
+  <img src="assets/docs/desktop-tour.gif" alt="Animated tour of Fleet Desktop: the Fleet space lists what needs you first, and you answer a question there; Mes PR shows each of your pull requests with its checks and reviews; from there you ask for a review, reread the message and send it to Slack." width="100%">
+</p>
+
+| Space | Key | What you do there |
+| --- | --- | --- |
+| **Fleet** | `1` | Answer what waits for you, see what changed, talk to the chief. |
+| **Mes PR** | `P` | See which of your PRs can move and what blocks the others. |
+| **Reviews** | `2` | Handle the PRs that colleagues sent you. |
+
+You build it from this repository. [Fleet Desktop](docs/desktop.md) has the steps and a demo with synthetic data that runs without fleet installed.
 
 ### By hand
 
@@ -81,7 +99,6 @@ You can also look and decide without the chief (run CLI commands from a terminal
 
 | I want to | Open |
 | --- | --- |
-| Rehearse Fleet Desktop on isolated data | [Window and recovery checklist](docs/desktop-rehearsal.md) |
 | Decide from the herdr desktop app | [The Spaces list and Fleet window](docs/hc.md#the-herdr-app-mod) |
 | Decide from a live cockpit | `fleet control` |
 | See what needs me, with the command for each item | `fleet topo` |
@@ -96,7 +113,7 @@ All off by default.
 | Feature | What it adds |
 | --- | --- |
 | [Linear intake](docs/linear.md) | Takes the tickets assigned to you to a ready PR. Shadow mode first; in live mode each start waits for your approval. |
-| [Slack](docs/slack.md) | What needs you lands in a DM. Answer, approve and start threads from your phone, or mention `@fleet` in a channel. React :eyes: to a PR announcement to review it and follow findings until a review is clean or you approve; a colleague whose feedback is fixed is told. |
+| [Slack](docs/slack.md) | What needs you lands in a DM. Answer, approve and start threads from your phone, or mention `@fleet` in a channel to ask, investigate or [fix a bug](docs/slack.md#commands-in-a-mention). React :eyes: to a PR announcement to review it and follow findings until a review is clean or you approve; a colleague whose feedback is fixed is told. |
 | [PR reviews](docs/agents.md) | Reviews the PRs awaiting yours and saves a local report. |
 | [Automations](docs/automations.md) | Rules that press a Slack DM button for you. |
 | [Source routing](docs/superagent.md) | Sends Slack, GitHub or Linear events to the threads that follow them. |
@@ -104,22 +121,23 @@ All off by default.
 | [Acting Ahead](docs/superagent.md) | Prepares a private fix for a failed workflow or a labelled issue. You inspect it, publish a draft PR, or settle an unknown publication from GitHub. |
 | [Daily improvement](docs/daily-improvement.md) | Proposes at most three improvements a day. |
 
+From a message to a PR. This needs Slack and a project whose Linear team is in live mode. The message below names no ticket and no repo, so it also needs the `linear-ticket-create` skill and `[slack] investigate_project` or `review_project` ([what `fix` needs](docs/slack.md#fix)):
+
+<p align="center">
+  <img src="assets/docs/slack-fix.gif" alt="Animated diagram: you write @fleet fix empty export in a Slack channel; fleet creates a Linear ticket and links it in the thread; a worker opens a PR; the PR is ready, and you merge." width="100%">
+</p>
+
 ## How it is built
 
 One daemon holds the state. Sessions are disposable.
 
-```
- you ─► chief ─► fleet command ────┐
- threads, agents ► fleet command ──┤
-                                   ▼
-                fleet-daemon (launchd) ──► fleet.sqlite
-                                   │
-                                   │  herdr, git, gh, harnesses
-                   ┌───────────────┴───────────────┐
-                   ▼                               ▼
-             pane sessions                  one-shot sessions
-   interlocutor, threads, discussions    ticks, asks, reviews
-```
+<p align="center">
+  <img src="assets/docs/architecture.gif" alt="Animated diagram: the chief, Fleet Desktop, Slack, herdr and the terminal all reach one fleet daemon; it keeps its state in SQLite and runs threads, agents and reviews; sessions stop and start again while the state stays." width="100%">
+</p>
+
+- **The daemon** runs under launchd. It alone writes the SQLite database and drives herdr, git, `gh` and the harnesses.
+- **Pane sessions** stay open while they work: the chief, threads and discussions.
+- **One-shot sessions** end with their answer: ticks, asks and reviews.
 
 The configuration lives in `~/.config/fleet/`: `fleet.toml`, one file per agent, one per project. The docs call the chief of staff the *interlocutor*. [How fleet works](docs/concepts.md) explains each piece.
 
@@ -131,7 +149,7 @@ The configuration lives in `~/.config/fleet/`: `fleet.toml`, one file per agent,
 | [Install](docs/install.md) | Install, update, remove. |
 | [Configuration](docs/configuration.md) | `fleet.toml`, agents, projects, safe changes. |
 | [The board](docs/board.md) | What needs you, deciding from the CLI, interruptions, the brief. |
-| [Fleet desktop](docs/desktop.md) | Follow missions, talk to Fleet and try the offline demo. |
+| [Fleet Desktop](docs/desktop.md) | The window: its three spaces, decisions, PRs, reviews and the demo. |
 | [The control cockpit](docs/control.md) | `fleet control`: read and decide in one terminal view. |
 | [The interlocutor](docs/interlocutor.md) | The exchange and its rotation. |
 | [Threads and discussions](docs/threads.md) | Workers, queues, PRs, sleep, wakes, rotation, token alerts, resolution. |
@@ -145,6 +163,8 @@ The configuration lives in `~/.config/fleet/`: `fleet.toml`, one file per agent,
 | [CLI reference](docs/cli.md) | Every command. |
 | [Socket protocol](docs/protocol.md) | The daemon's versioned local JSON interface. |
 | [herdr-core](docs/hc.md) | Run panes on herdr-core (`hc`) instead of herdr, and decide from the herdr desktop app. |
+| [Output compression](docs/context-compression.md) | Read large logs and JSON for fewer tokens. |
+| [Speed](docs/performance.md) | Six timings to compare two versions of fleet. |
 | [Development](docs/development.md) | Build, test, release. |
 
 The glossary is [`CONTEXT.md`](CONTEXT.md), and the decisions are in [`docs/adr/`](docs/adr/) (see [ADR 0042](docs/adr/0042-fleet-keeps-what-the-harnesses-do-not-give.md) for what fleet keeps alongside harness-native features). LLM sessions use the [`fleet` skill](skills/fleet/SKILL.md).
@@ -155,7 +175,7 @@ The glossary is [`CONTEXT.md`](CONTEXT.md), and the decisions are in [`docs/adr/
 sh scripts/check.sh
 ```
 
-You need macOS, a stable Rust toolchain and node 24. See [Development](docs/development.md).
+You need a stable Rust toolchain, Node 24 and jq, on macOS 14 or later or on Linux. See [Development](docs/development.md).
 
 ## License
 

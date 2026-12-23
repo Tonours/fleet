@@ -29,7 +29,23 @@ When this version runs again, each routine repeats at most one message: an incid
 
 The daemon logs to `~/Library/Logs/fleet/daemon.log`. Start there. It says why a configuration does not load, why a thread stays awake, why a wake failed. A failure that repeats is logged once in a row, not at every sweep.
 
-Each refusal also leaves one line `friction <source> rule=<rule> [method=<m> | tool=<t>] caller=<kind> [session=<id>]` in `daemon.log`, so you can count refusals by rule and caller kind (`grep -E '^[^ ]+ fleet: friction (socket|hook) rule=' ~/Library/Logs/fleet/daemon.log`; `fleet logs daemon` shows only the last 50 lines). `source` is `socket` (a method refused: `rule` is `owner`, `owner-terminal`, `session`, `claim`, `bad-claim` or `handler`) or `hook` (`fleet hook` denied a tool: `rule` is `anti-poll` or `allow`). `caller` is `session`, `owner`, `unknown` or `unclassified` (the refusal came before the caller was classified). A line never holds a command, a path or a caller's text. A hook's report is self-reported: a hook that cannot reach the daemon within half a second is not counted, and a local process can send one no hook denied. A `tool` outside Claude's built-in tool names is counted as `other`. `ask` and `answer` authorization refusals (an agent that may not ask the callee, a session that is not the callee) are `refused` and counted; bad input stays `invalid` (or `error` for a missing or mistyped field) and is not counted.
+Each refusal also leaves one line, so you can count refusals by rule and caller kind (`fleet logs daemon` shows only the last 50 lines):
+
+```sh
+grep -E '^[^ ]+ fleet: friction (socket|hook) rule=' ~/Library/Logs/fleet/daemon.log
+```
+
+The line is `friction <source> rule=<rule> [method=<m> | tool=<t>] caller=<kind> [session=<id>]`. It never holds a command, a path or a caller's text.
+
+| Field | Values |
+| --- | --- |
+| `source` | `socket` (a method was refused) or `hook` (`fleet hook` denied a tool). |
+| `rule` | From the socket: `owner`, `owner-terminal`, `session`, `claim`, `bad-claim` or `handler`. From the hook: `anti-poll` or `allow`. |
+| `tool` | A built-in Claude tool name, else `other`. |
+| `caller` | `session`, `owner`, `unknown`, or `unclassified` when the refusal came before the caller was classified. |
+
+- `ask` and `answer` authorization refusals (an agent that may not ask the callee, a session that is not the callee) are `refused` and counted. Bad input stays `invalid`, or `error` for a missing or mistyped field, and is not counted.
+- Hook counts are a signal, not an audit: a hook that cannot reach the daemon within half a second is not counted, and a local process can send a line no hook denied.
 
 Each entry fits on one line: a newline shows as ` ⏎ `, and an entry past 2000 characters is cut with `… (<n> more chars)`. A pane that fails to start names its subject: `pane session <id> for thread <thread> failed to start: <error>`, or `for agent <name>`.
 
@@ -37,53 +53,24 @@ When `gh` answers with the GitHub API rate limit, the log says once `gh: GitHub 
 
 ## Health counters
 
-`fleet metrics --since 24h` flushes and reads the daemon's health counters.
-The log also reports calls taking at least 1000 ms, at most once per bounded
-key per 60 seconds. These lines contain the key, duration and outcome only.
+`fleet metrics --since 24h` flushes and reads the daemon's health counters. The log also reports each call that takes at least 1000 ms, at most once per key every 60 seconds, with the key, duration and outcome only.
 
-One recorder belongs to each daemon and is cloned explicitly into its call
-paths. No global or thread-local recorder is used. The instrumentation is:
-
-| Layer | Recorded paths |
+| Layer | What it counts |
 | --- | --- |
-| `host` | hc JSON-RPC calls (`terminal.*`, `server.status`, `agent.focus`); unknown methods become `other`. |
-| `command` | Complete `exec_file` one-shots through hc, legacy Herdr, host idle commands, daemon Git/GitHub reads in threads/prune, asks, PRs and reviews, Linear curl/Keychain and Slack curl/Keychain/response URLs; persistent hc creation uses `.spawn`. |
-| `socket` | dispatch of every registered daemon method, refusals and failed/unknown/malformed requests; unknown keys become `other`. |
-| `board` | snapshot stages: `sessions`, `pane_states`, `threads`, `activity_signals` and `rest`; these measure board work, not additional host calls. |
+| `host` | hc JSON-RPC calls (`terminal.*`, `server.status`, `agent.focus`). |
+| `command` | Whole one-shot commands: hc, herdr, host idle commands, git and `gh` reads, and the `curl` and Keychain calls of Linear and Slack. A persistent hc process counts its spawn only, under `command.<binary>.spawn`, never its lifetime. |
+| `socket` | Every daemon method, with refused, failed and malformed requests. |
+| `board` | Snapshot stages: `sessions`, `pane_states`, `threads`, `activity_signals` and `rest`. They measure board work, not more host calls. |
 
-These are layered observations, so a single hc request can produce a host
-observation and a command observation. No args, output, environment values,
-URLs, tokens or request IDs are used as keys. A recorder admits at most 32
-binary basenames and 256 named keys overall; excess or invalid keys use the
-category's `other`. The reserved `.spawn` suffix adds at most one process-spawn
-key per admitted binary (plus `other.spawn`), sharing the same basename admission.
-Each daemon has independent counters and reloads the retained admitted keys on
-restart, so restarting does not bypass the key caps.
-Standalone setup/service/CLI/watchdog processes have no daemon recorder.
-Long harness one-shots and the separate bounded process-group GitHub
-comparison used by `metrics` are outside `exec_file` and outside command
-coverage. Persistent hc reads use a Send `CommandSpawnSink`:
-it records only the real `Command::spawn()` duration and outcome under
-`command.<basename>.spawn`, never the lifetime of the process. The sink holds
-only bounded hour aggregates and its already admitted key; query, periodic
-flush and close merge it even after the last caller was cancelled. One-shot
-`exec_file` commands retain their complete-command duration.
+How to read them:
 
-The daemon stores the counters as UTC hour buckets with summed duration and maximum.
-The daemon flushes them transactionally every 60 s, before a metrics query,
-and before closing storage. It removes a pending batch only after commit;
-a failed transaction retains it for retry without double counting. A flush
-failure is returned by a query/close and logged by the periodic timer; it is
-not a successful empty sample. A failed close leaves the connection open.
-Buckets wholly older than 30 days are pruned; an intersecting hour remains.
-Pending observations older than retention are discarded as well.
-
-An abrupt daemon death can lose the unflushed last minute under normal
-successful flushing. An ongoing storage failure or stalled daemon can extend
-that gap; retained counters resume flushing after recovery. Graceful shutdown
-flushes even before the first minute. The aligned `health.since`/`until`
-coverage may include time outside the exact requested metrics window and
-periods when the daemon was stopped. It is not proof of uninterrupted uptime.
+- **The layers overlap.** One hc request can count under both `host` and `command`.
+- **Not covered**: setup, service, CLI and watchdog processes, long harness one-shots, and the GitHub comparison `metrics` itself runs.
+- **Private by design**: no argument, output, environment value, URL, token or request ID is used as a key.
+- **Bounded**: at most 32 binary names and 256 named keys. Unknown or extra keys count as `other`. The kept keys are reloaded at restart, so restarting does not bypass the caps.
+- **Kept 30 days** in UTC hour buckets, with summed duration and maximum. A bucket that starts before the limit and ends after it stays.
+- **Flushed** every 60 s, before a metrics query and at a graceful shutdown. A failed flush keeps the batch and retries without counting twice. A query returns the failure and the timer logs it, rather than showing an empty sample.
+- **Gaps are possible.** An abrupt daemon death can lose the last minute, more when storage was failing or the daemon stalled. The aligned `health.since` and `until` may include time outside the requested window or when the daemon was stopped: they do not prove uninterrupted uptime.
 
 ## The service
 
@@ -105,21 +92,34 @@ On SIGTERM the daemon stops its parts one after another within 12 s in total. A 
 5. It unloads the old agent if loaded, and bootstraps the new one (`launchctl bootstrap gui/$UID`).
 6. It waits up to 15 s for the daemon to answer `status`. Otherwise it puts the previous plist back and fails with `fleet setup: the daemon did not answer status on <socket> within 15000 ms; <outcome>; see <log>`.
 
-Setup keeps existing configuration and agent files, so an upgrade leaves your `chief-of-staff.md` as it is ([Configuration](configuration.md#the-interlocutors-harness) shows how to update it). It refreshes the skill links and plist. It refuses before any write when a daemon outside launchd serves the socket (`fleet setup: a fleet daemon outside launchd already serves <socket> (pid <n>); stop it first`), or when it cannot tell what serves it.
+Setup keeps existing configuration and agent files, so an upgrade leaves your `chief-of-staff.md` as it is ([Configuration](configuration.md#the-interlocutors-harness) shows how to update it). It refreshes the skill links and plist. Run it again when the plugin moves to a new folder or when you change `[binaries]` by hand, since the plist pins both.
 
-When `[superagent.watchdog] enabled` is true, setup and every `activate` (so each `update`) then manage a second job, `com.tonours.fleet.watchdog`, after the daemon answers: its plist runs `<checkout>/bin/fleet watchdog` with `RunAtLoad`, `KeepAlive`, the same `FLEET_CONFIG_DIR` and `FLEET_DATA_DIR`, and its log in `~/Library/Logs/fleet/watchdog.log`. `setup` always restarts it, `activate` only when the plist changed, which a new snapshot does. When `enabled` is false, setup and activate unload the job and delete its plist when it exists, and `fleet: remove service` removes it too (a later `activate` does not bring it back while the daemon's plist is absent). Editing `enabled` in `fleet.toml` takes effect at the next setup or activate; until then a disabled watchdog exits and launchd restarts it about every 10 s. A job that fails to start is rolled back on its own (a job you loaded by hand from another plist is not restarted) and the command fails with `<launchctl error>; the watchdog job did not start; <outcome>`; the daemon keeps running and the next activation retries. A watchdog job you loaded by hand under the same label is replaced while it is enabled; remove its own plist copy so it does not return at login. The job is skipped under a `FLEET_SERVICE_LABEL` override. Its plist carries a `PATH` made of the configured binaries' folders and the system ones. On a linked checkout the plist path never changes, so `activate` leaves a running watchdog on the old build and only `setup` restarts it.
+It refuses before any write when a daemon outside launchd serves the socket (`fleet setup: a fleet daemon outside launchd already serves <socket> (pid <n>); stop it first`), or when it cannot tell what serves it.
 
-The daily improvement job (`com.tonours.fleet-improvement`) is not managed by `fleet-service`: it is installed and updated by `scripts/daily-improvement/install.mjs` (`stage`, `npm ci --ignore-scripts`, `activate`), and removed with its `rollback` command. See [Daily improvement](daily-improvement.md).
+### The watchdog job
 
-Run setup again when the plugin moves to a new folder or when you change `[binaries]` by hand. The plist pins both.
+When `[superagent.watchdog] enabled` is true, setup and every `activate` (so each `update`) also manage the job `com.tonours.fleet.watchdog`, once the daemon answers. Its plist runs `<checkout>/bin/fleet watchdog` with `RunAtLoad`, `KeepAlive`, the daemon's `FLEET_CONFIG_DIR` and `FLEET_DATA_DIR`, and a `PATH` made of the configured binaries' folders and the system ones. It logs to `~/Library/Logs/fleet/watchdog.log`.
 
-The launch agent runs with launchd's `Interactive` process type. `fleet metrics`
-reports event-loop scheduling delays under `health.runtime.loop_delay` and the daemon
-logs delays of at least one second. Every slow probe (at most one per second, so not rate limited like the first line) also logs `health: loop stalled <ms> ms; socket call <method> held one poll for <ms> ms` or `...; loop <name> held one poll for <ms> ms`, when the longest single poll since the previous probe lasted at least half the delay. The named loops are the daemon timers and sweeps (`prune`, `review_watch`, `ticks`, `tokens`, `exchange`, `threads`, `threads_prs`, `automations`, `briefs`, `ahead`, `ladder`, `decider`, `routines`, `interruptions`, `event_router`, `reviews`, `prs`, `linear`) and the Slack `slack_writer`, `slack_reader`, `slack_chief`, `slack_sessions` and `slack_sweep` loops, and the `pane_reaping` loop. Otherwise the line says no socket call or named loop poll accounts for it: an unnamed task (per-connection tasks, per-pane observation tasks, one-shot tasks) or a blocking call outside any poll held the thread.
+- **Restart**: `setup` always restarts it. `activate` does only when the plist changed, which a new installed copy does. On a linked checkout the plist path never changes, so `activate` leaves a running watchdog on the old build: run `setup`.
+- **Turn it off**: `enabled = false` takes effect at the next setup or activate, which unloads the job and deletes its plist. Until then the disabled watchdog exits and launchd restarts it about every 10 s. `fleet: remove service` removes it too, and a later `activate` does not bring it back while the daemon's plist is absent.
+- **A failed start** is rolled back on its own, and the command fails with `<launchctl error>; the watchdog job did not start; <outcome>`. The daemon keeps running and the next activation retries. A job you loaded by hand from another plist is not restarted.
+- **A job you loaded by hand** under the same label is replaced while the watchdog is enabled. Remove its own plist copy so it does not return at login.
+- The job is skipped under a `FLEET_SERVICE_LABEL` override.
 
-A request that needs the caller's identity waits up to 7 seconds for any pending process scan to publish its discoveries. It starts no full scan. The daemon then reads the caller's parent and session ancestry synchronously. If the wait times out, the caller stays unverified. If a scan fails while Fleet tracks processes, verification stays unavailable between scans until a full scan succeeds or tracking ends. Calls that require verification, including `context`, return `unavailable` so the client can retry.
+### The daily improvement job
 
-`fleet metrics` reports the wait under `health.runtime.caller_scan`. This is usually near zero when no scan is running. It excludes the ancestry walk. The `failed` and `timeouts` counters distinguish read failures from expired waits.
+`com.tonours.fleet-improvement` is not managed by `fleet-service`: it is installed and updated by `scripts/daily-improvement/install.mjs` (`stage`, `npm ci --ignore-scripts`, `activate`), and removed with its `rollback` command. See [Daily improvement](daily-improvement.md).
+
+### Delays
+
+The launch agent runs with launchd's `Interactive` process type. `fleet metrics` reports event-loop scheduling delays under `health.runtime.loop_delay`, and the daemon logs delays of at least one second. Each slow probe, at most one per second, also says what held the thread when one poll lasted at least half the delay:
+
+- `health: loop stalled <ms> ms; socket call <method> held one poll for <ms> ms`
+- `health: loop stalled <ms> ms; loop <name> held one poll for <ms> ms`, the name being a daemon timer or sweep (such as `prs`, `ticks` or `slack_writer`)
+
+Otherwise the line says no socket call or named loop poll accounts for it: an unnamed task (one per connection, pane observation or one-shot) or a blocking call outside any poll held the thread.
+
+A request that needs the caller's identity waits up to 7 seconds for a pending process scan, and starts none. `fleet metrics` reports that wait, usually near zero, under `health.runtime.caller_scan`, `failed` counting read failures and `timeouts` expired waits. It leaves out the lookup of the caller's parent processes, which runs after the wait. After a timeout the caller stays unverified. If a scan fails while Fleet tracks processes, verification stays unavailable until a full scan succeeds or tracking ends. Calls that require it, `context` included, return `unavailable` so the client can retry.
 
 A configuration that breaks later makes launchd restart the daemon every 10 s. The log says why.
 
@@ -133,11 +133,13 @@ Startup rereads the effective values and logs `open files limit: soft=<n> hard=<
 
 For the optional Fleet Desktop window, follow the [recovery sequence](desktop-rehearsal.md#return-to-the-previous-controls). Closing the window alone leaves the daemon, watches and already confirmed delegations running.
 
-When it opens an existing database whose `user_version` is older than its schema, the daemon first writes a consistent copy (`VACUUM INTO`) to `backups/fleet.sqlite.pre-<ms>-v<from>` in the data directory and keeps the newest copy for each source version, at most five, never removing the copy it just wrote. If the copy fails, the migration does not run. A fresh or current database gets no copy. This is a safety net, not the rollback: the rollback below still needs the matching previous binaries. When `fleet setup` or an activation rolls back and the restarted previous daemon does not answer `status`, the message says so and points at this directory: a previous version refuses a database this one migrated, so stop the service and restore the matching `backups/fleet.sqlite.pre-*-v<from>` copy, where `<from>` is the schema version the previous binaries support.
+**The automatic copy.** When the daemon opens a database older than its schema, it first writes a consistent copy (`VACUUM INTO`) to `backups/fleet.sqlite.pre-<ms>-v<from>` in the data directory, `<from>` being the schema version it had. It keeps the newest copy of each version, at most five, and never removes the one it just wrote. If the copy fails, the migration does not run. A fresh or current database gets no copy.
 
-Before installing a version with a new database schema, keep an SQLite online backup and the matching previous binaries. To roll back, stop the service and restore that database together with its matching binaries: an older daemon or watchdog refuses a database newer than its supported schema, so the daemon, CLI, watchdog and plugin move together. Do not lower `user_version` by hand.
+**After a failed activation.** A previous version refuses a database this one migrated. When `fleet setup` or an activation rolls back and the previous daemon does not answer `status`, the message points at that directory: stop the service and restore the `backups/fleet.sqlite.pre-*-v<from>` copy whose version the previous binaries support.
 
-The watchdog is also a database reader: `watchdog.rs::sweep_with_launchctl` opens through `storage/routing.rs::Storage::open_read_only`, which rejects any version other than its compiled schema. Updating only the daemon can strand an enabled older watchdog: on a schema mismatch the continuous watchdog logs the refusal and exits with code 3, so launchd's `KeepAlive` relaunches it on whatever binary is installed (launchd throttles the relaunches, 10 s by default, until that binary matches; the refusal is in `~/Library/Logs/fleet/watchdog.log` when the job comes from `fleet watchdog --print-plist`), while a transient open failure is retried in place. Restoring only a database main file can lose committed WAL rows even when `user_version` matches.
+**A planned rollback.** The copy is a safety net, not the rollback. Before installing a version with a new schema, keep an SQLite online backup and the matching previous binaries. To roll back, stop the service and restore both together. The daemon, CLI, watchdog and plugin move together, since an older one refuses a newer database. Do not lower `user_version` by hand. Restoring only the main database file can lose committed WAL rows even when `user_version` matches.
+
+**The watchdog reads the database too**, and accepts only its own schema version. If you update only the daemon, an older enabled watchdog logs the refusal to `~/Library/Logs/fleet/watchdog.log` and exits with code 3, and launchd relaunches it (every 10 s by default) until the installed binary matches. A transient open failure is retried in place.
 
 Inventory and retain these as one rollback generation, recording the resolved paths, hashes or commit and which jobs were enabled:
 
@@ -149,11 +151,19 @@ Inventory and retain these as one rollback generation, recording the resolved pa
 | Watchdog | The launchd job `com.tonours.fleet.watchdog` and its plist, which `setup` and `activate` install while the watchdog is enabled, plus any manually loaded watchdog job and its binary or script. |
 | Plugin and mod | The resolved `~/.local/state/herdr/plugins/fleet/fleet.sh`, the plugin installation root and commit, `herdr-plugin.toml` and the installed app mod, `main.js` included. Old windows keep old code until reloaded. |
 
-Rehearse on a populated scratch copy of the previous schema with the previous generation's binaries and plugin, its enabled watchdog included. Stop the relevant jobs and readers, make the online backup, activate the new complete generation, and verify `status`, the board, metrics, session and wake continuity and the new watchdog. Then stop the new jobs and restore the backup with its matching previous binaries, plugin and plists before restarting the previously enabled jobs. Move the failed database and its sidecars aside together before restoring, and never replay a failed generation's WAL over the restored main file. Verify the same sessions and wakes with the old readers. Repeat the paired procedure in production only after the rehearsal succeeds, and record the actual backup paths.
+Rehearse on a populated scratch copy of the previous schema, with the previous generation's binaries and plugin, its enabled watchdog included:
+
+1. Stop the relevant jobs and readers, and make the online backup.
+2. Activate the complete new generation. Verify `status`, the board, metrics, session and wake continuity, and the new watchdog.
+3. Stop the new jobs. Move the failed database and its sidecars aside together, and never replay a failed generation's WAL over the restored main file.
+4. Restore the backup with its matching previous binaries, plugin and plists, then restart the previously enabled jobs.
+5. Verify the same sessions and wakes with the old readers.
+
+Repeat the procedure in production only after the rehearsal succeeds, and record the actual backup paths.
 
 ### Remove
 
-`fleet: remove service` (or `bin/fleet-service remove`) unloads the agent and deletes the plist. Configuration and data stay. It does not touch the daily improvement job; remove that one with `node scripts/daily-improvement/install.mjs rollback --home <home>` ([Daily improvement](daily-improvement.md)).
+`fleet: remove service` (or `bin/fleet-service remove`) unloads the agent and the watchdog job, and deletes their plists. The watchdog is `<label>.watchdog`, with its plist of the same name in `~/Library/LaunchAgents`: one you installed there by hand goes too. Only a watchdog with its own label and its own file name is left alone. Configuration and data stay. It does not touch the daily improvement job; remove that one with `node scripts/daily-improvement/install.mjs rollback --home <home>` ([Daily improvement](daily-improvement.md)).
 
 `FLEET_SERVICE_LABEL` replaces the label `com.tonours.fleet`, for tests and rehearsals only.
 
@@ -165,7 +175,7 @@ The plugin is the checkout itself (`herdr-plugin.toml`). Every action goes throu
 | --- | --- |
 | `fleet-setup` | Activates the plugin, then sets the launchd agent up. |
 | `fleet-update` | Updates and activates the new version. |
-| `fleet-remove-service` | Removes the launchd agent. |
+| `fleet-remove-service` | Removes the launchd agent and the watchdog job. |
 | `fleet-jump`, `fleet-pause`, `fleet-resume`, `fleet-fresh`, `fleet-restart` | Run the CLI command of the same name. |
 
 An action shows its last line as a herdr notification, with a sound only on failure.
@@ -181,7 +191,17 @@ At each herdr start, the `[[startup]]` hook links `plugin/fleet.sh` into the plu
 > [!NOTE]
 > GitHub Releases offer [Apple silicon archives](development.md#release) for manual download. The plugin's automatic build lookup still uses `dist`. Publish that branch with `sh scripts/publish-dist.sh <commit>` when an exact-checkout prebuilt plugin install is needed. A cold source build can exceed the 600 s `fleet: update` allows.
 
-The script builds with `$HOME` remapped to `/build`, so no local path reaches the binaries, and commits `dist` under the author and committer of the published commit. Before it pushes, it reads each binary with `strings` and refuses one that still holds `$HOME`, `/<user>/`, `/Users/` or a line of the deny file. The deny file is required: `FLEET_DIST_DENY`, `~/Library/Caches/fleet/deny` by default, one extended regular expression per line, matched without case, blank lines ignored. The script refuses to build without a term in it. The path check reads the raw strings. Before the deny check only, the optional allow file (`FLEET_DIST_ALLOW`, `~/Library/Caches/fleet/allow` by default) removes exact substrings: each line is a count, a tab and the text, and at most that many occurrences are removed per binary, in file order, so list a longer string before a shorter one it contains. A malformed line stops the script. The same pass lists every token that holds an `@` between other characters in the raw strings (quoted, bracketed and non-ASCII addresses included) and refuses any that the optional email file (`FLEET_DIST_EMAIL`, `~/Library/Caches/fleet/email` by default; one extended regular expression per line, matched without case) and the built-in `@example.invalid`, `@example.com`, `@example.org` and `git@github.com` do not allow. List the owner's public address there. Keep any private term, including one that only an old commit still holds, in the deny file, never in the repository.
+The script publishes only a commit whose push CI on `main` is green ([Release](development.md#release)). It works in its own clone under `~/Library/Caches/fleet/`, which it cleans first, and builds with `$HOME` remapped to `/build`. It then force-pushes `dist` as one commit without a parent, under the author and committer of the published commit.
+
+Before it pushes, it reads each binary with `strings` and refuses one that still holds `$HOME`, `/<user>/` or `/Users/`, a line of the deny file, or an email address it does not know. The refusal prints the text it found in your terminal:
+
+| File in `~/Library/Caches/fleet/` | Variable | Content |
+| --- | --- | --- |
+| `deny`, required | `FLEET_DIST_DENY` | Private terms: one extended regular expression per line, matched without case, blank lines ignored. The script refuses to build without one. |
+| `allow` | `FLEET_DIST_ALLOW` | Exact text removed before the deny check only. Each line is a count, a tab and the text: at most that many occurrences are removed per binary, in file order, so list a longer text before a shorter one it contains. A malformed line stops the script. |
+| `email` | `FLEET_DIST_EMAIL` | Addresses the binaries may hold, such as the owner's public one: one extended regular expression per line, matched without case. `@example.invalid`, `@example.com`, `@example.org` and `git@github.com` are built in. |
+
+Any token with an `@` between other characters counts as an address, quoted, bracketed and non-ASCII ones included. The path and address checks read the raw strings. Keep any private term, including one that only an old commit still holds, in the deny file, never in the repository.
 
 The build fetches `dist` from `origin`. It never waits on a prompt: ssh runs in batch mode with a 20 s connect timeout, and a stalled transfer is abandoned after 30 s. It installs those binaries when:
 
@@ -261,7 +281,7 @@ In the same pass, in each `fleet:` workspace with an open session, it closes the
 
 When a session ends, the daemon closes its workspace. If the workspace holds another pane than idle shells, such as one you split there, it closes only the session's pane: `pane session <id>: closed its pane <pane>, leaving workspace <workspace> to its other panes`.
 
-A session's processes that outlive that close, such as a script cleaning up on SIGHUP or a detached child, get SIGTERM and 30 s to exit, then SIGKILL. A daemon stop sends SIGKILL at once, and so does a daemon start that finds a session's pane taken by another shell. The session stays open until they are gone, so a call from one of them still counts as the session's, and a resolve or a handover waits for them. A process still there 2 s after SIGKILL is logged: `pane session <id>: [<pids>] outlive SIGKILL`.
+A session's processes can outlive that close, such as a script cleaning up on SIGHUP or a detached child. They get SIGTERM and 30 s to exit, then SIGKILL. A daemon stop sends SIGKILL at once, and so does a daemon start that finds a session's pane taken by another shell. The session stays open until they are gone: a call from one of them still counts as the session's, and a resolve or a handover waits for them. A process still there 2 s after SIGKILL is logged: `pane session <id>: [<pids>] outlive SIGKILL`.
 
 ### Database
 

@@ -1,6 +1,6 @@
 # The control cockpit
 
-`fleet control` is your cockpit: a full-screen view of the daemon's `board` snapshot, where you also decide what needs you. For terminal requirements and `--once`, see the [CLI reference](cli.md#fleet-control---once).
+`fleet control` is your cockpit: a full-screen view of the daemon's `board` snapshot, where you also decide what needs you. The [CLI reference](cli.md#fleet-control---once) lists the main keys, what each tab shows, the terminal requirements and `--once`.
 
 ## Inspecting an agent
 
@@ -11,8 +11,8 @@
 ## Answering in the Inbox
 
 - Press `i` from any cockpit tab. Choose a question and press `enter`. From an open question, `ctrl-t` opens its thread before you start writing.
-- Move between options with the arrows or press the shown number. Use Page Up and Page Down to read long questions in either mode. Pick **Write a reply** to enter your own text and press `tab` to return to the choices. A question without options opens directly in text entry.
-- Review the reply with `enter` and send it with `y`. Fleet shows the accepted reply, then `esc` returns to the Inbox or the inspector you opened it from. The Inbox shows replies sent during the current Control session.
+- Move between options with the arrows or press the shown number (`0` for the tenth). Use Page Up and Page Down to read long questions in either mode. Pick **Write a reply** to enter your own text and press `tab` to return to the choices. A question without options opens directly in text entry.
+- Review the reply with `enter` and send it with `y`. Fleet shows the accepted reply, then `esc` returns to the Inbox or the inspector you opened it from. The Inbox shows up to five of the latest replies sent during the current Control session.
 
 ## Deciding
 
@@ -27,7 +27,7 @@
 Once `fleet.toml` has [modes](configuration.md#modes), the header shows `mode <name>` (`mode base` with no mode file), `mode pending restart` while the mode file names a mode the daemon does not run yet, `mode held: <reason>` while a mode fails to load, and `<n> to move` while open sessions still have to move onto the running mode.
 
 - `m` arms a switch to the next mode in name order (the first one from the base config) and shows how many open sessions it would move: `switch to mode <name>: <n> open session(s) move · y confirms, any other key cancels`. With no modes, `m` says `no modes: fleet.toml has no [modes]`.
-- `y` sends `mode-set` with the armed name and the mode it was armed under, which the daemon refuses once another mode runs; any other key cancels (`mode switch cancelled`). The reply shows in the footer: the daemon restarts, `restart the daemon to apply it` without launchd, or `already in mode <name>`.
+- `y` sends `mode-set` with the armed name and the mode it was armed under, which the daemon refuses once another mode runs; any other key cancels (`mode switch cancelled`). The reply shows in the footer: `mode <name>: the daemon restarts; open sessions move when idle`, `mode <name> saved: restart the daemon to apply it` without launchd, or `already in mode <name>`.
 - `mode-set` is owner-terminal: a `fleet control` run inside a fleet pane gets its refusal as the notice. Run it from your own terminal, or use `fleet mode <name>` there.
 
 ## What is refused

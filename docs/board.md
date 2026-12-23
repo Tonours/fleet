@@ -40,8 +40,11 @@ The board is one list, grouped by stage in this order. A stage with no topic is 
 | `Other panes` | Panes that belong to no topic and are not blocked. |
 | `Pull requests  <total> · <n> for you` | Your open PRs grouped by their next action ([below](#pull-requests)). |
 | `Agents` | Last run of each agent, its last tick or its last other one-shot (an ask, a triage, a decider run, marked `one-shot`), then its open asks and last failed tick. |
-| `Reviews` | The PR reviews ([Agents](agents.md#pr-reviews)), shown when the daemon reports `review-watch`, plus the active Slack review requests (`slack requests`): one row each with the PR, its stage (`worker <state>`, `verifying`, or the reported verdict, followed by ` · reactions pending` or ` · reactions unavailable` while Slack has not shown it) and the head's short SHA, at most 15 and then `+N more`; requests past the loaded page count as `N not loaded`. A row stays a warning when its watcher run failed, its review was inconclusive, its worker failed or its reactions are unavailable. `fleet topo` and Slack `topo` list the same rows. |
+| `Reviews` | The PR reviews ([Agents](agents.md#pr-reviews)) that `review-watch` reports, fleet's own ones (`fleet`) and the active Slack requests (`slack requests`). |
+| `Routines  <n>` | With `[sources] routines` set, each routine's state, last run, missed slots and next slot, the ones that need attention first ([Operations](operations.md#the-routines-view)). |
 | `Brief` | The latest one (below), shown when there is one. |
+
+A Slack review request is one row: the PR, its stage and the head's short SHA. The stage is `worker <state>`, `verifying` or the reported verdict, followed by ` · reactions pending` or ` · reactions unavailable` while Slack has not shown it. At most 15 rows show, then `+N more`; requests past the loaded page count as `N not loaded`. A row stays a warning when its watcher run failed, its review was inconclusive, its worker failed or its reactions are unavailable. `fleet topo` and Slack `topo` list the same rows.
 
 ### One row per topic
 
@@ -123,8 +126,33 @@ A list the snapshot cut at 100 ends with `<kind>: <n> more not listed`. A trust 
 ## Other outputs
 
 - `fleet topo [<topic>]` prints the same text without a model. With a topic, it keeps the topics whose ticket identifier, title, slug or project contain it, case-insensitive, and ends with one `PR <url>` line per PR of those topics. When none does, it prints `no topic matches <topic>; topics: <a>, <b>` on stderr and exits 1.
-- `fleet topo --json` prints the board as one JSON line for machine clients and always exits 0 within 2 s: what needs you with each decision (a question's full text, options and recommendation, and `seen`, the token `fleet answer-question --seen` takes) and, for a proposal or an unknown effect, `proposal` (`summary`, `tool`, `agent`, `project`, `expiresAt`, and `args` as indented JSON), the other stages (each topic with its `ticketState` and its threads in `members`: `id`, `project`, `slug`, `state`, `stage`, `fact`, `branch`, `session` (the thread session ID when present in the snapshot panes, otherwise `null`), `pr` (`number`, `state`, `waiting`, `url`), `ticket` (`identifier`, `title`) and the live signals `activity` (`tool` name only, never its input, and `null` before the first tool call; `running`; `at`, the transcript's last movement; `toolAt`, when the last tool call ran, if the transcript dates it; `stalled`; `minutes` since `at`; `null` unless the pane works and the transcript is readable), `wake` (the wake still pending delivery, such as `review by alice`), `checks` (`running` or `failed`, as GitHub reported; `null` otherwise, including for a PR without checks) and `review` (`awaiting`, `changes-requested`, `approved`), and `note` with `noteAt`, the thread's progress line and when it wrote it (`null` for none and for a finished thread)), panes outside topics, agents, the brief, the counts of hidden needs, decided items and reviews, and the decided items themselves (`decidedItems`: `at`, `by`, `what`, `answer`, and `kind` (`question` or `proposal`), `project`, `from` (the asking agent or thread) and `note` (the answer's own text beside the option picked, or the proposal's note) when known). Only an absent or refused socket prints `{"ok":false,"error":"down","detail":<cause>}`. Socket and total-board deadlines print `"error":"timeout"`; permission, resource, protocol and other board failures print `"error":"error"`; `detail` is the cause on one line, at most 300 characters. `seen` is `null` when the text or an option label holds a character that draws as nothing or as something else; `args` is `null` for the same reason in the args or the summary, or above 4000 characters. Decide those with the commands under [Decide](#decide). `prs.requests` lists the open PRs whose review is requested from you (`repo`, `number`, `title`, `author`, `createdAt`), oldest first: the 50 oldest, less those outside the orgs of `[github] orgs`; `null` until a read carried them, which takes a watched repository.
+- `fleet topo --json` prints the board as one JSON line for machine clients. It waits 2 s for the daemon, and exits 0 even when the read fails ([The JSON feed](#the-json-feed)).
 
+### The JSON feed
+
+The feed holds the stages, what needs you with each decision, the panes outside topics, the agents, the brief, the PRs, the decided items, and the counts of hidden needs, decided items and reviews.
+
+| Part | Fields |
+| --- | --- |
+| Topic | `workId` (a stable identity), `ticketState`, `ciHistory`, `decisions`, `proposal`, `members`, and `nextActor`: who acts next and the evidence for it, `unknown` when nothing proves it. |
+| Question, in `decisions` | Its full text (extra spaces inside a line removed), options and recommendation, and `seen`, the token `fleet answer-question --seen` takes. |
+| `proposal`, for a proposal or an unknown effect | `summary`, `tool`, `agent`, `project`, `expiresAt`, and `args` as indented JSON. |
+| Thread, in `members` | `id`, `project`, `slug`, `state`, `stage`, `fact`, `branch`, `limitedUntil`, `kept`, `pr` (`number`, `state`, `waiting`, `url`), `ticket` (`identifier`, `title`), and `session` and `pane` (`null` when the snapshot has no pane for it). |
+| Thread `activity` | `tool` (the name only, never its input; `null` before the first call), `running`, `at` (the transcript's last movement), `toolAt` (the last tool call, if the transcript dates it), `stalled` and `minutes` since `at`. `null` unless the pane works and the transcript is readable. |
+| Thread live signals | `wake` (the wake still pending delivery, such as `review by alice`), `checks` (`running` or `failed`, else `null`, also for a PR without checks), `review` (`awaiting`, `changes-requested`, `approved`), `note` and `noteAt` (the progress line and its time, `null` for none and for a finished thread). |
+| `decidedItems` | `at`, `by`, `what`, `answer`, and when known `kind` (`question` or `proposal`), `project`, `from` (the asking agent or thread) and `note` (the answer's own text beside the option picked, or the proposal's note). |
+| `prs.requests` | The open PRs whose review is requested from you (`repo`, `number`, `title`, `author`, `createdAt`): the 50 oldest, oldest first, less those outside the orgs of `[github] orgs`. `null` until a read carried them, which takes a watched repository. |
+
+Two fields are `null` when a client must not decide in place; use the commands under [Decide](#decide) instead:
+
+- `seen`, when the text or an option label holds a character that draws as nothing or as something else, when two options look the same, or when the question belongs to a group;
+- `args`, for the same reason in the args or the summary, or above 4000 characters.
+
+A failure prints `{"ok":false,"error":<word>,"detail":<cause>}`, the cause on one line of at most 300 characters:
+
+- `down`: the socket is absent or refused;
+- `timeout`: the socket or the whole board passed its deadline;
+- `error`: any other failure (permission, resource, protocol, board).
 
 A successful feed carries `ok: true` and integer `version: 1`. Version 1
 identifies the `fleet topo --json` feed independently of the daemon's
@@ -139,7 +167,20 @@ A thread row also tells its last tool call and, when its pane works but its tran
 
 A one-shot run (a tick, an ask, a decider, a Slack run, a ticket triage or another run) is a row while it runs and for 30 minutes after it ends: `<agent> · <kind>`, `Running 3m`, then `Done in 4m`, `Interrupted after 2m` (an ask delivered again at the next start) or `Failed (<outcome>) after 2m`. The daemon sends them as `oneShots` (at most 100, newest first; an ask's run records the ask it answers, other kinds come from the session's chain). An ask's request shows as a one-line excerpt of at most 120 characters in the text board (under the row) and the JSON `excerpt`; Slack `topo` never carries it, since the request can quote private text. Other kinds carry no request. A one-shot that ended `ok` or `interrupted` is in Done, the others in Failed / stopped. A run with no recorded ask shows as its chain's kind.
 
-**Source freshness.** The snapshot carries `sources`, one entry per polled source the daemon expects: `github` (the PR poll, every 2 minutes), `linear` (the ticket poll, every 5) and `watcher` (the review watcher's folder, which fleet reads at each board snapshot; it turns stale only when that folder stays unreadable past its limit, and a fresh read does not prove the watcher itself still runs). Each has `readAt` (the last successful read, `null` before the first), `limitMs` and `stale`. The limit is twice the source's poll interval (4, 10 and 10 minutes); a source is `stale` when its last read is older than that, or, never read, when it has been expected for longer than that. A paused daemon, a failed search or an unreadable watcher folder stop the clock, so the source turns stale. With no repository to watch, fleet asks GitHub nothing and drops the `github` entry until a search runs again. Reads are kept in memory: a restart begins a new expectation. Ages use the wall clock, like every fleet time: setting the clock back delays a stale flag by that much. `fleet topo` prints `GitHub read <age> ago · stale` only once the read is stale; for a fresh read, `sources.readAt` in `fleet topo --json` gives its time. Neither a successful read nor the daemon's clock proves that the facts upstream are current.
+**Source freshness.** The snapshot carries `sources`, one entry per polled source the daemon expects:
+
+| Source | What is read | Stale after |
+| --- | --- | --- |
+| `github` | The PR poll, every 2 minutes | 4 minutes |
+| `linear` | The ticket poll, every 5 minutes | 10 minutes |
+| `watcher` | The review watcher's folder, at each board snapshot | 10 minutes |
+
+Each has `readAt` (the last successful read, `null` before the first), `limitMs` and `stale`. A source never read is stale once it has been expected for longer than its limit. A paused daemon (for GitHub and Linear), a failed search or an unreadable watcher folder stop the reads, so the source turns stale. `fleet topo` prints `GitHub read <age> ago · stale` only once the read is stale; for a fresh read, use `sources.readAt` in `fleet topo --json`.
+
+- With no repository to watch, fleet asks GitHub nothing and drops the `github` entry until a search runs again.
+- Reads are kept in memory: a restart begins a new expectation.
+- Ages use the wall clock, like every fleet time: setting the clock back delays a stale flag by that much.
+- A fresh read does not prove that the facts upstream are current, nor that the watcher itself still runs.
 
 A family of threads keeps its shared status and adds `· N stalled`. The daemon reads a transcript only for a working pane, and not again until the file changes. A row whose activity cannot be read shows none; the rest of the board still answers. `checks` and `review` both come from the PR's one waiting state, so a PR with running checks shows no review state until they end.
 
@@ -149,7 +190,9 @@ The *Reviews* group lists active/queued `review-watch` observations and pending 
 
 A watcher status is an observation, not proof that the external executor ran: a worker council can register that state too. `Launched as verify` can internally fall back to a full council. `Run finished` never means GitHub approval. A worker's unposted result remains `Verifying reported result`, even if its raw report says approved. After guarded Slack publication or completed reactions, an `approved` outcome has exact-requested-head GitHub proof; changes-requested/commented remain reported outcomes, not independently verified GitHub states. Native reports are explicitly local and not published by Fleet. A recorded verdict is neither current-head freshness nor permission to merge.
 
-The JSON feed exposes stable `workId` identities, `limitedUntil` and `pane` facts per member and independent `reviewDetails`, additively for older clients. Review details include watcher launch `mode`/`updatedAt` and `requests`: at most 100 Slack review records, pending first, then outcomes whose reactions completed in the last 24 hours. `requestsMore` reports omissions. This allowlisted projection contains no raw Slack sources, receipt bodies, reviewer identities or result summaries. Publication and reaction delivery are separate; pending delivery may still have a guarded published outcome. Older daemons/boards without request data show unavailable coverage rather than an empty proven queue. Counts describe loaded tracking records, not model executions or exhaustive history. It also carries `at` (snapshot time, not upstream freshness) and `moreWork`, the number of omitted thread/ticket/recent records, with `moreLive` the part that is live threads and tickets (tickets closed in the last day included, since the page does not split them), apart from recent families and one-shots. When it is nonzero, the counts describe loaded subjects only. `sources` adds each polled source's read time and `stale` flag (see Source freshness). No progress percentage, dependency or next actor is inferred from missing data.
+The JSON feed carries `reviewDetails`, with the watcher's launch `mode`/`updatedAt`, fleet's own reviews (`records`) and `requests`: at most 100 Slack review records, pending first, then outcomes whose reactions completed in the last 24 hours. `requestsMore` reports omissions. This allowlisted projection contains no raw Slack sources, receipt bodies, reviewer identities or result summaries. Publication and reaction delivery are separate; pending delivery may still have a guarded published outcome. Older daemons/boards without request data show unavailable coverage rather than an empty proven queue. Counts describe loaded tracking records, not model executions or exhaustive history.
+
+The feed also carries `at` (snapshot time, not upstream freshness) and `moreWork`, the number of omitted thread/ticket/recent records, with `moreLive` the part that is live threads and tickets (tickets closed in the last day included, since the page does not split them), apart from recent families and one-shots. When it is nonzero, the counts describe loaded subjects only. No progress percentage, dependency or next actor is inferred from missing data.
 
 ## Sidebar tokens
 
@@ -169,7 +212,7 @@ It also names the pane in herdr's sidebar: the thread's slug, else the session's
 
 ## Interruptions
 
-The daemon checks at start, then every minute. On macOS it uses native Fleet notifications once Fleet is authorized; otherwise it keeps the existing Herdr or osascript sender. Each item interrupts once.
+The daemon checks at start, then every minute. On macOS it uses native Fleet notifications once Fleet is authorized; otherwise it keeps the existing Herdr or osascript sender. Each item interrupts once. Several new items about the same subject make one notification, `fleet: <n> updates`, with the request sound if one of them has it.
 
 Native banners show Fleet's apricot `f_` icon, a short action with a status emoji such as **👀 Ready for review**, **✅ PR approved**, **❓ Question for you** or **❌ CI failed**, then the PR or topic as a subtitle. Their body, grouping and request/done sound classes stay the same. macOS controls their appearance, previews, Focus behavior and sound settings.
 
@@ -187,7 +230,6 @@ Then enable banners and sounds under **System Settings > Notifications > Fleet**
 "${FLEET_DATA_DIR:-$HOME/Library/Application Support/fleet}/Fleet.app/Contents/MacOS/fleet-notify" --status
 ```
 
-
 | Notification | When | Sound |
 | --- | --- | --- |
 | `fleet: question for you · <topic>` | A question is escalated to you, or open for 15 min without an answer. The body is the escalation text. | request |
@@ -200,7 +242,7 @@ Then enable banners and sounds under **System Settings > Notifications > Fleet**
 | `fleet: PR #<n> · <repo> merged` (or `closed`) | One of your PRs is merged or closed. | done |
 | `fleet: pane blocked · <name>` | herdr reports a pane `blocked` for 5 min. | request |
 | `fleet: thread idle · <name>` | herdr reports a thread's pane idle for 30 min while the thread (not a discussion) is `working`. Closed once the pane works again, the thread leaves `working`, or the session ends. The same idle also starts the [idle ladder](threads.md#idle-ladder). | request |
-| `fleet: thread failed · <slug>` | A thread failed. | request |
+| `fleet: thread failed · <slug>` | A thread failed and there is no interlocutor. With one, the [decider](interlocutor.md#the-decider) takes the failure first, and you get a question if it cannot settle it. | request |
 | `fleet: ticket <state> · <IDENTIFIER>` | A Linear ticket failed, or is `starting` for 10 min. | request |
 | `fleet: thread over budget · <slug>` | A thread's pane sessions have run for more than 4 h since its start or last `Extend`. It keeps running. | request |
 | `fleet: thread over its daily tokens · <slug>` | A thread's fresh tokens since local midnight pass `[alerts] thread_tokens_per_day`. One per thread and local day; it keeps running ([Token alert](threads.md#token-alert)). | request |
@@ -211,6 +253,7 @@ A question that is not escalated gets no notification in its first 15 minutes. P
 
 - While herdr is not running, the daemon logs `interruptions: <n> not shown, retried next sweep` and shows them once it is back.
 - Pausing the fleet does not silence interruptions.
+- **Silence coordonné** in the desktop app, off by default, holds ordinary notifications; budget, token and other operational alerts still show ([Desktop](desktop.md#watches-and-silence)).
 
 ## The brief
 

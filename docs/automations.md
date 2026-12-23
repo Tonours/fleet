@@ -29,8 +29,9 @@ Every 30 s, for each open owner event of its kind, a rule:
 
 1. skips an event created before the rule was first seen, so a new rule never acts on the backlog. Turning a rule `off` forgets it; turning it on again starts from that moment. Switching `shadow` to `live` keeps the date, and an event already shadowed is never acted on;
 2. skips a `feedback`, `red` or `conflict` event that already has its thread, an event a [specialist](agents.md#event-wakes) tick took, and an event it already handled. On a specialist's repo, a live rule acts before the specialist, which gets the event only when the rule leaves it or its start fails;
-3. in `shadow`, records `shadowed`;
-4. in `live`, checks the limits and the pause, takes the event as a Slack click does, and runs the action: `start` starts the fix thread on the PR's branch with the same task as the button (or links the live thread that already has that branch), `retry` relaunches the thread or the ticket and closes the event `Relaunched`.
+3. on `feedback`, waits for a comment or review from a person GitHub identifies as an owner, member or collaborator of the repository, or from a bot. Feedback from anyone else stays for the Slack button;
+4. in `shadow`, records `shadowed`;
+5. in `live`, checks the limits and the pause, takes the event as a Slack click does, and runs the action: `start` starts the fix thread on the PR's branch with the same task as the button (or links the live thread that already has that branch), `retry` relaunches the thread or the ticket and closes the event `Relaunched`.
 
 A live rule reserves the event and one slot in each limit together. Another rule or a Slack click has to wait while the action runs. A refusal before dispatch records `failed` and frees the event. After a successful retry, Fleet records `acted` and closes the event as `Relaunched` together. For a PR start, the dispatcher records the worker it started or confirmed on that exact PR. A branch match observed by polling leaves the outcome unverified.
 

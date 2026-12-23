@@ -269,7 +269,15 @@ The window does not update itself. Quit it, then:
 - **macOS**: move `Fleet Desktop.app` to the Trash, then install the new one as above.
 - **Linux**: install the new file as above.
 
-To remove it, move the app to the Trash, run `sudo apt remove fleet-desktop`, or delete `~/.local/bin/fleet-desktop` and its menu entry. Closing or removing the window leaves the daemon running. Before you change an active deployment, follow the [rollback procedure](desktop-rehearsal.md#return-to-the-previous-controls).
+To remove it, move the app to the Trash on a Mac, or run `sudo apt remove fleet-desktop` for the `.deb`. For the archive, delete the four paths it installed:
+
+```sh
+rm -r ~/.local/bin/fleet-desktop ~/.local/lib/"Fleet Desktop" \
+  ~/.local/share/applications/"Fleet Desktop.desktop" \
+  ~/.local/share/icons/hicolor/64x64/apps/fleet-desktop.png
+```
+
+Closing or removing the window leaves the daemon running. Before you change an active deployment, follow the [rollback procedure](desktop-rehearsal.md#return-to-the-previous-controls).
 
 ### Build a desktop package
 

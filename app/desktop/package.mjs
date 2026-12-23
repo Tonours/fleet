@@ -10,6 +10,8 @@ if (!mac && process.platform !== 'linux') throw new Error('Build on Linux or mac
 // Stage just the window crate and keep CLI manifest edits out of the checkout.
 const target = resolve('src-tauri/target');
 const output = resolve(target, 'release/bundle', mac ? 'macos' : 'deb');
+const version = readFileSync('../../Cargo.toml', 'utf8').match(/^version = "(.+)"$/m)?.[1];
+if (!version) throw new Error('No version in the root Cargo.toml');
 const stage = mkdtempSync(resolve('node_modules/.fleet-package-'));
 try {
   rmSync(output, { recursive: true, force: true });
@@ -22,7 +24,7 @@ try {
   }
   execFileSync(resolve('node_modules/.bin/tauri'), [
     'build', '--ci', '--no-sign', '--bundles', mac ? 'app' : 'deb',
-    '--config', JSON.stringify({ bundle: { active: true } }),
+    '--config', JSON.stringify({ version, bundle: { active: true } }),
     '--', '--locked',
   ], {
     cwd: stage,

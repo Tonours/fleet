@@ -2084,6 +2084,14 @@ fn posted_review_returns_the_verdict_the_reviewer_holds_on_the_reviewed_commit()
                 "a draft, {state}"
             );
         }
+        let mut run = slack_review();
+        run.reviewer = "former".into();
+        approval_answers(&rig, json!([[review(6, "COMMENTED", "former")]]), HEAD);
+        assert_eq!(
+            rig.prs.posted_review(&run).await.unwrap(),
+            posted(6, Commented),
+            "gh signed in to another account since"
+        );
     });
 }
 

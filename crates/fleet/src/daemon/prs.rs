@@ -2690,8 +2690,7 @@ impl Prs {
         if let Some(&(id, "APPROVED", _)) = standing {
             return Ok(posted(id, PostedVerdict::Approved));
         }
-        let me = self.gh(&["api", "user", "--jq", ".login"]).await?;
-        if current["state"] != "OPEN" || !js_trim(&me).eq_ignore_ascii_case(&run.reviewer) {
+        if current["state"] != "OPEN" {
             return Ok(None);
         }
         let commented = if current["isDraft"] == false {

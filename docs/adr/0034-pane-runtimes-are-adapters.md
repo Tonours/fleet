@@ -44,6 +44,8 @@ A process launched inside a Fleet session must never be classified as
 access. Phase 0 compiles the library on Linux. The Linux peer credential
 path keeps daemon startup disabled until phase 4 validates Linux caller
 authorization.
+[ADR 0053](0053-on-linux-the-owner-is-told-by-ancestry-and-environment.md)
+brings that authorization and lets the daemon start on Linux.
 
 ## Considered Options
 

@@ -841,6 +841,7 @@ pub async fn read_command_or_partial(
         cwd: options.and_then(|options| options.cwd.clone()),
         env: options.and_then(|options| options.env.clone()),
         stdin: options.and_then(|options| options.stdin.clone().map(String::into_bytes)),
+        ..ExecOptions::default()
     };
     let nothing = String::new();
     match exec_file(binary, args, &exec).await {

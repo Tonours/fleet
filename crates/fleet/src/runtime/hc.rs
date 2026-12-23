@@ -495,6 +495,7 @@ impl Hc {
             max_buffer: MAX_BUFFER_BYTES,
             cwd: None,
             env: self.env(),
+            unset: super::NOT_INHERITED,
             stdin,
         };
         let shown = command_line(binary, args);
@@ -1941,6 +1942,9 @@ async fn connection_supervisor(
             command
                 .env_clear()
                 .envs(env.iter().map(|(key, value)| (key, value)));
+        }
+        for name in super::NOT_INHERITED {
+            command.env_remove(name);
         }
         let started = std::time::Instant::now();
         let spawned = command.spawn();

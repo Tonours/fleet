@@ -3147,3 +3147,20 @@ fn remove_also_removes_the_watchdog_job() {
         assert!(!watchdog_plist(&m).exists(), "no daemon, so no watchdog");
     });
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn refuses_on_linux_before_it_writes_anything() {
+    let home = temp_dir();
+    let env = [("HOME".to_string(), text(home.path()))];
+    for verb in ["setup", "activate", "update", "remove"] {
+        let ran = common::support::capture(
+            Path::new(env!("CARGO_BIN_EXE_fleet-service")),
+            &[verb],
+            &env,
+        );
+        assert_eq!(ran.status, Some(1), "{verb}");
+        assert!(ran.stderr.contains("not supported yet"), "{}", ran.stderr);
+        assert_eq!(fs::read_dir(home.path()).expect("home").count(), 0);
+    }
+}

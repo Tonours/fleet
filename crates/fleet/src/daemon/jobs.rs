@@ -4,6 +4,7 @@ use super::tasks::{Done, spawn_tracked};
 use super::threads::ID_CHARS;
 pub(crate) use crate::config::schema::valid_resource;
 use crate::ids::random_bytes;
+use crate::peer::marks::JOB_MARK;
 use crate::peer::native::{ProcessInfo, kill};
 use crate::storage::db::{NewWake, Storage, StorageError, ThreadState, WakeRuleName};
 use crate::time::{iso_string, now_ms};
@@ -489,6 +490,9 @@ impl Jobs {
             .stdout(Stdio::from(file))
             .stderr(Stdio::from(errors))
             .process_group(0);
+        if cfg!(target_os = "linux") {
+            process.env(JOB_MARK, &id);
+        }
         let child = process.spawn().map_err(|error| {
             CallError::refused(format!("run refused: cannot start {}: {error}", command[0]))
         })?;
@@ -830,6 +834,16 @@ impl Jobs {
             .map(|job| job.id.clone())
     }
 
+    /// Running, or cut with processes left to kill.
+    pub fn is_live(&self, id: &str) -> bool {
+        self.running.borrow().contains_key(id)
+            || self
+                .ending
+                .borrow()
+                .iter()
+                .any(|job| job.id == id && !job.ended.is_done())
+    }
+
     pub async fn stop_job(
         &self,
         caller: &crate::peer::caller::Caller,
@@ -946,7 +960,7 @@ impl Jobs {
 
     async fn watch(self: Rc<Self>, job: Rc<Job>, mut child: tokio::process::Child) {
         let mut reaped = false;
-        let first = tokio::select! {
+        let mut first = tokio::select! {
             biased;
             status = child.wait() => {
                 reaped = true;
@@ -955,6 +969,14 @@ impl Jobs {
             () = tokio::time::sleep(Duration::from_millis(self.max_ms)) => End::Timeout,
             () = job.cancel.notified() => End::Cut(Cut::Resolve),
         };
+        if cfg!(target_os = "linux")
+            && !reaped
+            && matches!(job.cut.get(), Some(Cut::Stop))
+            && let Ok(Some(status)) = child.try_wait()
+        {
+            reaped = true;
+            first = End::Exit(Some(status));
+        }
         let end = match (first, job.cut.get()) {
             (End::Exit(status), Some(Cut::Stop) | None) => End::Exit(status),
             (_, Some(cut)) => End::Cut(cut),

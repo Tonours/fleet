@@ -46,12 +46,12 @@ if (argv[0] === "__hang") {
 	request(argv[1], (response) => process.stdout.write(response));
 } else if (argv[0] === "__orphan-intermediate") {
 	setTimeout(() => {
-		grandchild(["__orphan-grandchild", argv[1]]);
+		grandchild(["__orphan-grandchild", argv[1], String(process.pid)]);
 		process.exit(0);
 	}, 300);
 } else if (argv[0] === "__orphan-grandchild") {
 	const wait = setInterval(() => {
-		if (process.ppid !== 1) return;
+		if (process.ppid === Number(argv[2])) return;
 		clearInterval(wait);
 		request(argv[1], (response) => {
 			log({ role: "orphan", response });

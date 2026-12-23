@@ -135,14 +135,14 @@ const roles = {
 	"__orphan-intermediate"([pane, method]) {
 		watchdog();
 		setTimeout(() => {
-			child("__orphan-grandchild", [pane, method]);
+			child("__orphan-grandchild", [pane, method, String(process.pid)]);
 			process.exit(0);
 		}, 300);
 	},
-	"__orphan-grandchild"([pane, method]) {
+	"__orphan-grandchild"([pane, method, parent]) {
 		watchdog();
 		const wait = setInterval(() => {
-			if (process.ppid !== 1) return;
+			if (process.ppid === Number(parent)) return;
 			clearInterval(wait);
 			request(method, (response) =>
 				writeJson(join(pane, "orphan.json"), { pid: process.pid, response }),

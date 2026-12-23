@@ -36,6 +36,12 @@ use tokio::time::timeout;
 const MAX_REPLY: u64 = 16 * 1024 * 1024;
 // Allow SSH setup (5 s) and two caller scans (7 s each) plus framing.
 const DEADLINE: Duration = Duration::from_secs(25);
+/// Where the daemon of this machine keeps its data, from the home folder.
+const DEFAULT_DATA_DIR: &str = if cfg!(target_os = "macos") {
+    "Library/Application Support/fleet"
+} else {
+    ".local/share/fleet"
+};
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -78,7 +84,7 @@ pub(crate) fn local_data_dir() -> Result<PathBuf, Failure> {
         return Ok(parent.to_path_buf());
     }
     dir("FLEET_DATA_DIR")
-        .or_else(|| std::env::home_dir().map(|home| home.join("Library/Application Support/fleet")))
+        .or_else(|| std::env::home_dir().map(|home| home.join(DEFAULT_DATA_DIR)))
         .ok_or(Failure::Offline)
 }
 

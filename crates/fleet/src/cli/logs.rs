@@ -241,7 +241,13 @@ impl LogFile {
     /// The error when the file cannot be read; the file that comes back is then
     /// read from its start, even on a reused inode.
     pub fn poll(&mut self) -> io::Result<Vec<String>> {
-        let opened = File::open(&self.path).and_then(|file| Ok((file.metadata()?, file)));
+        let opened = File::open(&self.path).and_then(|file| {
+            let meta = file.metadata()?;
+            if meta.is_dir() {
+                return Err(io::Error::from_raw_os_error(libc::EISDIR));
+            }
+            Ok((meta, file))
+        });
         let (meta, mut file) = opened.inspect_err(|_| {
             self.offset = 0;
             self.partial.clear();

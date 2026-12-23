@@ -1,5 +1,6 @@
 //! Who is behind a socket connection, from the peer pid and its ancestry.
 
+use super::marks::shown_reason;
 use super::native::ProcessInfo;
 use std::collections::HashSet;
 
@@ -19,6 +20,13 @@ pub type IsSession<'a> = &'a dyn Fn(i32, f64) -> Option<String>;
 /// The job id of a process (pid and start time), when it is a fleet job's
 /// own.
 pub type IsJob<'a> = &'a dyn Fn(i32, &ProcessInfo) -> Option<String>;
+
+/// What a caller that cannot be verified is told. The log has every reason; the
+/// caller only sees one it can act on.
+pub fn cannot_verify(action: &str, reason: &str) -> String {
+    let shown = shown_reason(reason).map_or_else(String::new, |reason| format!(" ({reason})"));
+    format!("{action} refused: cannot verify the caller{shown}")
+}
 
 fn unknown(reason: String) -> Caller {
     Caller::Unknown { reason }

@@ -58,6 +58,7 @@ use crate::host::idle::{IDLE_TIMEOUT_MS, create_idle_reader, local_idle};
 use crate::ids::uuid_v4;
 use crate::paths::LABEL;
 use crate::peer::caller::{Caller, classify_caller};
+use crate::peer::marks::{Live, refuse_marked};
 use crate::peer::native::{Native, ProcessTable, load_native};
 use crate::runtime::{PaneRuntime, RuntimeOptions};
 use crate::sources::review_watch::{ReviewWatch, read_watchers_in_orgs};
@@ -744,7 +745,13 @@ fn self_check(path: &Path, native: &dyn Native) -> Option<String> {
     let observed = match std::os::unix::net::UnixStream::connect(path) {
         Err(error) => error.to_string(),
         Ok(client) => match native.peer_pid(client.as_raw_fd()) {
-            Ok(pid) if pid as u32 == std::process::id() => return None,
+            Ok(pid) if pid as u32 == std::process::id() => {
+                match native.peer_alive(client.as_raw_fd()) {
+                    Ok(alive) if alive.as_ref().is_none_or(|alive| alive()) => return None,
+                    Ok(_) => "the peer reads as gone".to_string(),
+                    Err(error) => error.to_string(),
+                }
+            }
             Ok(pid) => format!("peer pid {pid}, expected {}", std::process::id()),
             Err(error) => error.to_string(),
         },
@@ -1532,6 +1539,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                 panes.matches(pid, started)
             };
             let peer = native.peer_pid(fd).map_err(|error| error.to_string())?;
+            let alive = native.peer_alive(fd).map_err(|error| error.to_string())?;
             let snapshot = core
                 .scanner
                 .caller_snapshot(peer)
@@ -1551,8 +1559,33 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                 &is_session,
                 &is_job,
                 &|pid| snapshot.get(&pid).copied(),
-                connection.connected_at_ms,
+                if alive.is_some() {
+                    f64::INFINITY
+                } else {
+                    connection.connected_at_ms
+                },
             );
+            let marked = match (&caller, native.environments()) {
+                (Caller::Owner, Some(table)) => refuse_marked(
+                    peer,
+                    table,
+                    &|pid| snapshot.get(&pid).copied(),
+                    &Live {
+                        session: &|id| {
+                            sessions.iter().any(|session| session.id == id)
+                                || core.running.borrow().iter().any(|(open, _)| open == id)
+                        },
+                        job: &|id| jobs.is_live(id),
+                    },
+                ),
+                _ => None,
+            };
+            let caller = marked.map_or(caller, |reason| Caller::Unknown { reason });
+            if !matches!(caller, Caller::Unknown { .. }) && alive.is_some_and(|alive| !alive()) {
+                return Ok(Caller::Unknown {
+                    reason: format!("caller {peer} exited before it was verified"),
+                });
+            }
             Ok(socket_authority(caller, &core.running.borrow()))
         })
     };

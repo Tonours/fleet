@@ -90,6 +90,7 @@ This table lists the ADRs that another one changes, and the one on hold:
 | [0029](adr/0029-a-queued-start-keeps-its-starter.md) | Amended by [0044](adr/0044-a-held-queue-keeps-a-sleeping-threads-slot.md) |
 | [0030](adr/0030-a-thread-asks-the-agents-its-project-lists.md) | Amended by [0031](adr/0031-a-threads-controller-steers-it.md) |
 | [0032](adr/0032-fleet-follows-two-review-watchers-and-requests-the-owner-as-reviewer.md) | Amended by [0038](adr/0038-retire-pr-review-watch.md) |
+| [0034](adr/0034-pane-runtimes-are-adapters.md) | Amended by [0053](adr/0053-on-linux-the-owner-is-told-by-ancestry-and-environment.md) |
 | [0036](adr/0036-fleet-control-is-the-owners-terminal-surface.md) | Amended by [0041](adr/0041-the-herdr-app-window-takes-decisions.md) |
 | [0039](adr/0039-the-daemon-hands-the-chief-what-it-cannot-settle.md) | Amended by [0047](adr/0047-fleet-desktop-centers-on-an-actionable-chief-of-staff-and-three-spaces.md) |
 | [0046](adr/0046-fleet-desktop-owns-a-tailwind-and-shadcn-design-system.md) | Amended by [0047](adr/0047-fleet-desktop-centers-on-an-actionable-chief-of-staff-and-three-spaces.md) |

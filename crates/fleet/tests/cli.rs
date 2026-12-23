@@ -217,22 +217,27 @@ fn logs_daemon_tells_an_unreadable_log_from_an_absent_one() {
     run(async {
         let home = temp_dir();
         let path = fleet::service::daemon_log(home.path());
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
         // A directory in its place fails to read for root too, unlike a mode.
-        fs::create_dir_all(&path).unwrap();
-        let unreadable = fleet(
-            &["logs", "daemon", "--no-follow"],
-            &[("HOME", text(home.path()))],
-        )
-        .await;
-        assert_eq!(unreadable.status, 1);
-        assert_eq!(unreadable.stdout, "");
-        let cause = format!("fleet: cannot read the daemon log at {}: ", path.display());
-        assert!(
-            unreadable.stderr.starts_with(&cause) && unreadable.stderr.len() > cause.len() + 1,
-            "{}",
-            unreadable.stderr
-        );
-        assert!(!unreadable.stderr.contains("no daemon log"));
+        let folders = [home.path(), Path::new("/proc/self")];
+        for folder in folders.into_iter().filter(|folder| folder.exists()) {
+            std::os::unix::fs::symlink(folder, &path).unwrap();
+            let unreadable = fleet(
+                &["logs", "daemon", "--no-follow"],
+                &[("HOME", text(home.path()))],
+            )
+            .await;
+            assert_eq!(unreadable.status, 1, "{}", folder.display());
+            assert_eq!(unreadable.stdout, "");
+            let cause = format!("fleet: cannot read the daemon log at {}: ", path.display());
+            assert!(
+                unreadable.stderr.starts_with(&cause) && unreadable.stderr.len() > cause.len() + 1,
+                "{}",
+                unreadable.stderr
+            );
+            assert!(!unreadable.stderr.contains("no daemon log"));
+            fs::remove_file(&path).unwrap();
+        }
     });
 }
 
@@ -1756,6 +1761,12 @@ fn runs_the_owner_s_proposal_commands_against_the_daemon() {
     });
 }
 
+const DEFAULT_DATA_DIR: &str = if cfg!(target_os = "linux") {
+    ".local/share/fleet"
+} else {
+    "Library/Application Support/fleet"
+};
+
 // it: names the socket it cannot reach, from FLEET_SOCKET, FLEET_DATA_DIR or the default
 #[test]
 fn names_the_socket_it_cannot_reach_from_fleet_socket_fleet_data_dir_or_the_default() {
@@ -1774,7 +1785,7 @@ fn names_the_socket_it_cannot_reach_from_fleet_socket_fleet_data_dir_or_the_defa
             ),
             (
                 vec![("HOME", d.clone())],
-                format!("{d}/Library/Application Support/fleet/fleet.sock"),
+                format!("{d}/{DEFAULT_DATA_DIR}/fleet.sock"),
                 true,
             ),
         ];

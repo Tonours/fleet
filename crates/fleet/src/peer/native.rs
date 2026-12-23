@@ -71,6 +71,11 @@ pub trait ProcessTable {
     fn process_started_at_ms(&self, pid: i32) -> Option<f64> {
         self.process_info(pid).map(|info| info.started_at_ms)
     }
+    /// Now, on the clock that `started_at_ms` is read from.
+    fn now_ms(&self) -> f64 {
+        crate::time::now_ms() as f64
+    }
+
     fn list_pids(&self) -> Result<Vec<i32>, NativeError>;
 
     fn snapshot(&self) -> Result<ProcessSnapshot, NativeError> {
@@ -87,8 +92,38 @@ pub trait ProcessTable {
     }
 }
 
+/// Whether the process that opened a connection still runs.
+pub type PeerAlive = Box<dyn Fn() -> bool>;
+
 pub trait Native: ProcessTable {
     fn peer_pid(&self, fd: RawFd) -> Result<i32, NativeError>;
+
+    /// Bound to the peer's process, not to its number, so a reused pid never
+    /// passes. `None` where the platform offers no such handle.
+    fn peer_alive(&self, _fd: RawFd) -> Result<Option<PeerAlive>, NativeError> {
+        Ok(None)
+    }
+
+    /// `None` where ancestry alone decides who the owner is.
+    fn environments(&self) -> Option<&dyn EnvironmentTable> {
+        None
+    }
+}
+
+pub struct Environment {
+    pub entries: Vec<u8>,
+    /// The process wrote a title over its arguments and past their end, where
+    /// its environment starts.
+    pub is_titled: bool,
+}
+
+pub trait EnvironmentTable {
+    /// The whole environment `pid` was started with, or an error: `info` is
+    /// what the ancestry read, and another process under that number fails.
+    fn environ(&self, pid: i32, info: &ProcessInfo) -> io::Result<Environment>;
+
+    /// Whether another user runs `pid`; `None` when that cannot be read.
+    fn is_foreign(&self, pid: i32) -> Option<bool>;
 }
 
 /// The real process table and peer lookup.
@@ -114,6 +149,11 @@ impl ProcessTable for LibcNative {
         process_started_at_ms(pid)
     }
 
+    #[cfg(target_os = "linux")]
+    fn now_ms(&self) -> f64 {
+        linux::now_ms().unwrap_or_else(|| crate::time::now_ms() as f64)
+    }
+
     fn list_pids(&self) -> Result<Vec<i32>, NativeError> {
         list_pids()
     }
@@ -130,6 +170,16 @@ impl ProcessTable for LibcNative {
 impl Native for LibcNative {
     fn peer_pid(&self, fd: RawFd) -> Result<i32, NativeError> {
         peer_pid(fd)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn peer_alive(&self, fd: RawFd) -> Result<Option<PeerAlive>, NativeError> {
+        linux::peer_alive(fd).map(Some)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn environments(&self) -> Option<&dyn EnvironmentTable> {
+        Some(&linux::Proc)
     }
 }
 

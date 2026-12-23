@@ -1,8 +1,8 @@
 name: release
 
 on:
-  release:
-    types: [published]
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
 
 permissions:
   contents: read
@@ -23,6 +23,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
         with:
           toolchain: stable
+      - name: Check that the tag names the version
+        run: |
+          if ! grep -qxF "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml; then
+            echo "The tag $GITHUB_REF_NAME does not match the version in Cargo.toml." >&2
+            exit 1
+          fi
       - name: Build macOS binaries
         run: cargo build --release --locked --bins
       - name: Package Apple silicon binaries
@@ -49,8 +55,85 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  desktop-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: stable
+      - name: Install the native dependencies
+        run: |
+          # All native dependencies come from Ubuntu. Avoid unrelated vendor feeds on the runner.
+          ubuntu=/etc/apt/sources.list.d/ubuntu.sources
+          if [[ ! -s "$ubuntu" ]]; then ubuntu=/etc/apt/sources.list; fi
+          test -s "$ubuntu"
+          sources=(-o "Dir::Etc::sourcelist=$ubuntu" -o Dir::Etc::sourceparts=-)
+          sudo apt-get "${sources[@]}" update
+          sudo apt-get "${sources[@]}" install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+      - name: Build the Debian package
+        run: |
+          cd app/desktop
+          npm ci --no-fund --no-audit
+          npm run package
+          sh tests/deb.sh
+      - name: Name the Linux files
+        run: |
+          mkdir "$RUNNER_TEMP/desktop"
+          cp app/desktop/src-tauri/target/release/bundle/deb/*_amd64.deb "$RUNNER_TEMP/desktop/fleet-desktop-linux-amd64.deb"
+          # The same files for the distributions that do not install a .deb.
+          ar p "$RUNNER_TEMP/desktop/fleet-desktop-linux-amd64.deb" data.tar.gz > "$RUNNER_TEMP/desktop/fleet-desktop-linux-amd64.tar.gz"
+          tar -tzf "$RUNNER_TEMP/desktop/fleet-desktop-linux-amd64.tar.gz" usr/bin/fleet-desktop
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fleet-desktop-linux
+          path: ${{ runner.temp }}/desktop
+          if-no-files-found: error
+          retention-days: 7
+
+  desktop-macos:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: stable
+      - name: Build the macOS application
+        run: |
+          cd app/desktop
+          npm ci --no-fund --no-audit
+          npm run package
+      - name: Archive the macOS application
+        run: |
+          app="app/desktop/src-tauri/target/release/bundle/macos/Fleet Desktop.app"
+          lipo "$app/Contents/MacOS/fleet-desktop" -verify_arch arm64
+          mkdir "$RUNNER_TEMP/desktop"
+          ditto -c -k --keepParent "$app" "$RUNNER_TEMP/desktop/fleet-desktop-macos-arm64.zip"
+          ditto -x -k "$RUNNER_TEMP/desktop/fleet-desktop-macos-arm64.zip" "$RUNNER_TEMP/unpacked"
+          codesign --verify --strict "$RUNNER_TEMP/unpacked/Fleet Desktop.app"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fleet-desktop-macos
+          path: ${{ runner.temp }}/desktop
+          if-no-files-found: error
+          retention-days: 7
+
   publish:
-    needs: macos
+    needs: [macos, desktop-linux, desktop-macos]
     runs-on: ubuntu-latest
     timeout-minutes: 120
     permissions:
@@ -60,8 +143,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: fleet-macos-arm64
           path: ${{ runner.temp }}/release
+          merge-multiple: true
       - name: Wait for the main CI run of the tagged commit
         env:
           GH_TOKEN: ${{ github.token }}
@@ -87,8 +170,17 @@ jobs:
             echo "CI run $run attempt $attempt: run and macos job $verdict, latest attempt $latest, newest run $newest. Re-run all jobs of the newest CI run, then of this workflow." >&2
             exit 1
           fi
-      - name: Attach archive to the release
+      - name: Publish the release with its files
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload --repo "$GITHUB_REPOSITORY" -- "$RELEASE_TAG" "$RUNNER_TEMP/release/fleet-macos-arm64.tar.gz"
+        run: |
+          cd "$RUNNER_TEMP/release"
+          files=(fleet-macos-arm64.tar.gz fleet-desktop-macos-arm64.zip fleet-desktop-linux-amd64.deb fleet-desktop-linux-amd64.tar.gz)
+          sha256sum "${files[@]}" > SHA256SUMS
+          tagged="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF" --jq .sha)"
+          if [ "$tagged" != "$GITHUB_SHA" ]; then
+            echo "The tag $GITHUB_REF_NAME moved to $tagged since this build of $GITHUB_SHA." >&2
+            exit 1
+          fi
+          # gh keeps the release a draft until every file is uploaded, and deletes the draft when one fails.
+          gh release create --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes -- "$GITHUB_REF_NAME" "${files[@]}" SHA256SUMS

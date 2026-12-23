@@ -398,10 +398,11 @@ fn releases_only_a_commit_whose_main_ci_run_passed() {
         .keys()
         .map(|key| key.as_str().expect("trigger"))
         .collect();
-    assert_eq!(triggers, ["release"]);
+    assert_eq!(triggers, ["push"]);
     assert_eq!(
-        release["on"]["release"]["types"],
-        serde_yaml_ng::to_value(["published"]).expect("types")
+        release["on"]["push"],
+        serde_yaml_ng::from_str::<serde_yaml_ng::Value>("tags: ['v[0-9]+.[0-9]+.[0-9]+']")
+            .expect("tags")
     );
     assert_eq!(pairs(&release["permissions"]), [("contents", "read")]);
     assert!(release["env"].is_null());
@@ -412,14 +413,14 @@ fn releases_only_a_commit_whose_main_ci_run_passed() {
         .keys()
         .map(|name| name.as_str().expect("job name"))
         .collect();
-    assert_eq!(jobs, ["macos", "publish"]);
-    let build = &release["jobs"]["macos"];
+    let builds = ["macos", "desktop-linux", "desktop-macos"];
+    assert_eq!(jobs, [&builds[..], &["publish"]].concat());
     let publish = &release["jobs"]["publish"];
-    assert!(
-        build["permissions"].is_null(),
-        "build with read-only contents"
+    assert_eq!(
+        publish["needs"],
+        serde_yaml_ng::to_value(builds).expect("needs"),
+        "a release gets every file or none"
     );
-    assert_eq!(publish["needs"].as_str(), Some("macos"));
     assert_eq!(publish["runs-on"].as_str(), Some("ubuntu-latest"));
     assert_eq!(
         pairs(&publish["permissions"]),
@@ -429,14 +430,14 @@ fn releases_only_a_commit_whose_main_ci_run_passed() {
             ("checks", "read")
         ]
     );
-    let build_steps = steps(&release, "macos");
     let publish_steps = steps(&release, "publish");
-    for (name, job) in [("macos", build), ("publish", publish)] {
+    for name in jobs {
         for key in ["if", "continue-on-error", "env"] {
-            assert!(job[key].is_null(), "{key} on {name}");
+            assert!(release["jobs"][name][key].is_null(), "{key} on {name}");
         }
     }
-    for step in build_steps.iter().chain(&publish_steps) {
+    let all = builds.iter().flat_map(|name| steps(&release, name));
+    for step in all.chain(publish_steps.clone()) {
         for key in ["if", "continue-on-error", "shell", "working-directory"] {
             assert!(step[key].is_null(), "{key} on {step:?}");
         }
@@ -448,31 +449,54 @@ fn releases_only_a_commit_whose_main_ci_run_passed() {
             );
         }
     }
-    let checkout = &build_steps[0];
-    assert!(
-        checkout["uses"]
-            .as_str()
-            .is_some_and(|action| action.starts_with("actions/checkout@"))
-    );
-    assert_eq!(checkout["with"]["ref"].as_str(), Some("${{ github.sha }}"));
-    assert!(
-        build_steps
-            .iter()
-            .all(|step| !step["run"].as_str().unwrap_or_default().contains("gh ")),
-        "the build job runs the tagged commit's code, so it never touches the release"
-    );
-    let stored = build_steps.last().expect("artifact upload");
-    assert!(
-        stored["uses"]
-            .as_str()
-            .is_some_and(|action| action.starts_with("actions/upload-artifact@"))
-    );
-    assert_eq!(stored["with"]["name"].as_str(), Some("fleet-macos-arm64"));
-    assert_eq!(
-        stored["with"]["path"].as_str(),
-        Some("${{ runner.temp }}/fleet-macos-arm64.tar.gz")
-    );
-    assert_eq!(stored["with"]["if-no-files-found"].as_str(), Some("error"));
+    for (name, artifact, path) in [
+        (
+            "macos",
+            "fleet-macos-arm64",
+            "${{ runner.temp }}/fleet-macos-arm64.tar.gz",
+        ),
+        (
+            "desktop-linux",
+            "fleet-desktop-linux",
+            "${{ runner.temp }}/desktop",
+        ),
+        (
+            "desktop-macos",
+            "fleet-desktop-macos",
+            "${{ runner.temp }}/desktop",
+        ),
+    ] {
+        assert!(
+            release["jobs"][name]["permissions"].is_null(),
+            "{name} builds with read-only contents"
+        );
+        let build_steps = steps(&release, name);
+        let checkout = &build_steps[0];
+        assert!(
+            checkout["uses"]
+                .as_str()
+                .is_some_and(|action| action.starts_with("actions/checkout@"))
+        );
+        assert_eq!(checkout["with"]["ref"].as_str(), Some("${{ github.sha }}"));
+        assert_eq!(
+            checkout["with"]["persist-credentials"].as_bool(),
+            Some(false)
+        );
+        assert!(
+            build_steps.iter().all(|step| step["env"].is_null()
+                && !step["run"].as_str().unwrap_or_default().contains("gh ")),
+            "{name} runs the tagged commit's code, so it never touches the release"
+        );
+        let stored = build_steps.last().expect("artifact upload");
+        assert!(
+            stored["uses"]
+                .as_str()
+                .is_some_and(|action| action.starts_with("actions/upload-artifact@"))
+        );
+        assert_eq!(stored["with"]["name"].as_str(), Some(artifact));
+        assert_eq!(stored["with"]["path"].as_str(), Some(path));
+        assert_eq!(stored["with"]["if-no-files-found"].as_str(), Some("error"));
+    }
 
     let kinds: Vec<&str> = publish_steps
         .iter()
@@ -489,13 +513,17 @@ fn releases_only_a_commit_whose_main_ci_run_passed() {
         [
             "actions/download-artifact",
             "Wait for the main CI run of the tagged commit",
-            "Attach archive to the release"
+            "Publish the release with its files"
         ],
         "publish runs no code from the tagged commit and checks CI right before the upload"
     );
+    assert!(
+        publish_steps[0]["with"]["name"].is_null(),
+        "publish takes every build"
+    );
     assert_eq!(
-        publish_steps[0]["with"]["name"].as_str(),
-        Some("fleet-macos-arm64")
+        publish_steps[0]["with"]["merge-multiple"].as_bool(),
+        Some(true)
     );
     assert_eq!(
         publish_steps[0]["with"]["path"].as_str(),
@@ -537,18 +565,28 @@ fn releases_only_a_commit_whose_main_ci_run_passed() {
         "the release gate, line by line"
     );
     let upload = &publish_steps[2];
+    assert_eq!(pairs(&upload["env"]), [("GH_TOKEN", "${{ github.token }}")]);
+    let lines: Vec<&str> = upload["run"]
+        .as_str()
+        .expect("publish script")
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.starts_with('#'))
+        .collect();
     assert_eq!(
-        pairs(&upload["env"]),
+        lines,
         [
-            ("GH_TOKEN", "${{ github.token }}"),
-            ("RELEASE_TAG", "${{ github.event.release.tag_name }}")
-        ]
-    );
-    assert_eq!(
-        upload["run"].as_str(),
-        Some(
-            r#"gh release upload --repo "$GITHUB_REPOSITORY" -- "$RELEASE_TAG" "$RUNNER_TEMP/release/fleet-macos-arm64.tar.gz""#
-        )
+            r#"cd "$RUNNER_TEMP/release""#,
+            "files=(fleet-macos-arm64.tar.gz fleet-desktop-macos-arm64.zip fleet-desktop-linux-amd64.deb fleet-desktop-linux-amd64.tar.gz)",
+            r#"sha256sum "${files[@]}" > SHA256SUMS"#,
+            r#"tagged="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF" --jq .sha)""#,
+            r#"if [ "$tagged" != "$GITHUB_SHA" ]; then"#,
+            r#"echo "The tag $GITHUB_REF_NAME moved to $tagged since this build of $GITHUB_SHA." >&2"#,
+            "exit 1",
+            "fi",
+            r#"gh release create --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes -- "$GITHUB_REF_NAME" "${files[@]}" SHA256SUMS"#,
+        ],
+        "one command creates the release with every file"
     );
 }
 

@@ -2,7 +2,12 @@
 
 This page takes a Mac from nothing to a first running thread. You install the herdr plugin, which fetches or builds the binaries. Its setup action then writes a starter configuration and runs the daemon under launchd.
 
-No herdr terminal app on this Mac? Follow [Install without herdr](#install-without-herdr) in place of steps 1 and 2, and skip step 5. For the optional window, see [Fleet Desktop](#fleet-desktop).
+| You have or want | Follow |
+| --- | --- |
+| herdr on this Mac | Steps 1 to 8 |
+| The herdr app, without the herdr terminal app | [Install without herdr](#install-without-herdr) in place of steps 1 and 2, then steps 3 to 8 without step 5 |
+| The optional window, on macOS or Linux | [Fleet Desktop](#fleet-desktop) |
+| A Mac that already runs fleet | [Update](#update), for each kind of install |
 
 ## Prerequisites
 
@@ -13,7 +18,7 @@ No herdr terminal app on this Mac? Follow [Install without herdr](#install-witho
 - `gh`, logged in. It is optional, but without it threads do not follow their PRs and never sleep for them, so the `checks-failed` and `review-commented` wakes never fire.
 - A stable Rust toolchain ([rustup](https://rustup.rs)), unless published binaries match your version. The build first tries the `dist` branch, whose binaries must come from your exact clean commit and run on your Mac. Otherwise it compiles from source. `FLEET_BUILD=source` forces the compile ([Operations](operations.md#prebuilt-from-the-dist-branch)).
 
-GitHub Releases also provide [Apple silicon archives](development.md#release) for manual download.
+Each GitHub release also carries the five binaries for Apple silicon, for [manual use](development.md#release). The plugin does not read them.
 
 ## 1. Install the plugin
 
@@ -149,7 +154,14 @@ With the interlocutor running, you can ask for the same thing in plain words in 
 
 ## Update
 
-Run the action `fleet: update`:
+| Installed with | Update with |
+| --- | --- |
+| The herdr plugin | The action `fleet: update`, below |
+| A linked checkout | [By hand](#update-a-linked-checkout) |
+| `scripts/install`, without herdr | `bin/fleet-service update`, from the [clone](#install-without-herdr) |
+| Fleet Desktop | [A new download](#update-or-remove-the-window) |
+
+With the plugin, run the action `fleet: update`:
 
 ```sh
 herdr plugin action invoke fleet-update --plugin fleet
@@ -159,7 +171,7 @@ It runs `herdr plugin update fleet --yes`, then activates the new version, which
 
 Each update fetches the published binaries or builds from source, as at install. If the build fails, herdr keeps the installed version. Read the build error, fix the local requirement and retry.
 
-A linked checkout updates by hand:
+### Update a linked checkout
 
 ```sh
 git pull --ff-only
@@ -202,11 +214,87 @@ When the build fails, the clone goes back to the commit it was on, unless it cha
 
 ## Fleet Desktop
 
-[Fleet Desktop](desktop.md) is a separate window on the daemon, for macOS or Linux. The plugin does not install it: build it from this repository. Try its [demo](desktop.md#try-the-demo) first, then follow the [staged rehearsal](desktop-rehearsal.md) before you connect it to a real daemon.
+[Fleet Desktop](desktop.md) is a separate window on a running daemon, for macOS or Linux. The plugin does not install it. Each [release](https://github.com/Tonours/fleet/releases/latest) carries it ready to run, and these links always give the latest one:
+
+| System | File |
+| --- | --- |
+| macOS 13.3 or later, Apple silicon | [`fleet-desktop-macos-arm64.zip`](https://github.com/Tonours/fleet/releases/latest/download/fleet-desktop-macos-arm64.zip) |
+| Ubuntu 24.04 or later, Debian 13 or later (x86-64) | [`fleet-desktop-linux-amd64.deb`](https://github.com/Tonours/fleet/releases/latest/download/fleet-desktop-linux-amd64.deb) |
+| Another Linux distribution with glibc 2.39 or later (x86-64), such as Arch or Fedora | [`fleet-desktop-linux-amd64.tar.gz`](https://github.com/Tonours/fleet/releases/latest/download/fleet-desktop-linux-amd64.tar.gz) |
+
+On an Intel Mac or an ARM Linux machine, [build it](#build-a-desktop-package).
+
+The window holds neither the daemon nor the CLI. Keep it on the same version as the daemon: a window hides the commands its daemon does not support. To look around without a daemon, try the [demo](desktop.md#try-the-demo). Before you rely on it for a daemon in service, follow the [staged rehearsal](desktop-rehearsal.md).
+
+### On macOS
+
+```sh
+curl -fLO https://github.com/Tonours/fleet/releases/latest/download/fleet-desktop-macos-arm64.zip
+ditto -x -k fleet-desktop-macos-arm64.zip /Applications
+open "/Applications/Fleet Desktop.app"
+```
+
+The app carries a local signature and Apple has not notarized it. A copy downloaded with a browser is blocked at its first launch: open **System Settings > Privacy & Security** and choose **Open Anyway**. `curl` does not mark the file, so the commands above skip that step.
+
+### On Linux
+
+On Ubuntu or Debian, `apt` installs the libraries it needs:
+
+```sh
+curl -fLO https://github.com/Tonours/fleet/releases/latest/download/fleet-desktop-linux-amd64.deb
+sudo apt install ./fleet-desktop-linux-amd64.deb
+```
+
+Elsewhere, install WebKitGTK 4.1 and GTK 3 from your distribution (`webkit2gtk-4.1` on Arch), then unpack the archive in your home:
+
+```sh
+curl -fLO https://github.com/Tonours/fleet/releases/latest/download/fleet-desktop-linux-amd64.tar.gz
+mkdir -p ~/.local
+tar -xzf fleet-desktop-linux-amd64.tar.gz -C ~/.local --strip-components=1
+fleet-desktop
+```
+
+`~/.local/bin` must be on your `PATH`, and on the one of your graphical session for the entry the archive adds to the application menu.
+
+The daemon runs on macOS only, so on Linux the window reads a Mac over SSH. It needs:
+
+- the OpenSSH client, at `/usr/bin/ssh`;
+- on the Mac, **System Settings > General > Sharing > Remote Login**, on for the account that runs fleet;
+- a host named `macbook-work` in your `~/.ssh/config`, a name fixed in the code, that connects without a prompt. `ssh macbook-work true` checks it.
+
+Then choose **macbook-work** as the [source](desktop.md#read-a-real-daemon) in the header.
+
+### Check a download
+
+`SHA256SUMS` lists every file of its release. Fetch it right after the file:
+
+```sh
+curl -fLO https://github.com/Tonours/fleet/releases/latest/download/SHA256SUMS
+shasum -a 256 --check --ignore-missing SHA256SUMS
+```
+
+On Linux, use `sha256sum` in place of `shasum -a 256`.
+
+### Update or remove the window
+
+The window does not update itself. Quit it, then:
+
+- **macOS**: move `Fleet Desktop.app` to the Trash, then install the new one as above.
+- **Linux**: install the new file as above.
+
+To remove it, move the app to the Trash on a Mac, or run `sudo apt remove fleet-desktop` for the `.deb`. For the archive, delete the four paths it installed:
+
+```sh
+rm -r ~/.local/bin/fleet-desktop ~/.local/lib/"Fleet Desktop" \
+  ~/.local/share/applications/"Fleet Desktop.desktop" \
+  ~/.local/share/icons/hicolor/64x64/apps/fleet-desktop.png
+```
+
+Closing or removing the window leaves the daemon running. Before you change an active deployment, follow the [rollback procedure](desktop-rehearsal.md#return-to-the-previous-controls).
 
 ### Build a desktop package
 
-On the target operating system, with the [desktop prerequisites](desktop.md#run), from the repository root:
+On the target operating system, with the [build tools](desktop.md#run), from the repository root:
 
 ```sh
 cd app/desktop
@@ -214,12 +302,10 @@ npm ci
 npm run package
 ```
 
-The package holds only the window. The daemon and the CLI keep their own installation. CI builds the packages and uploads none.
+- On Linux, the package is under `src-tauri/target/release/bundle/deb/`. Inspect its dependencies with `dpkg-deb --info`. Build on the oldest distribution you intend to support.
+- On macOS, the app is `src-tauri/target/release/bundle/macos/Fleet Desktop.app`. The build signs it locally and checks the signature. Keep the separate Fleet notification helper in place.
 
-- On Linux, find the native Debian package under `src-tauri/target/release/bundle/deb/`. Inspect its dependencies with `dpkg-deb --info` before using it on a compatible system. Build on the oldest distribution you intend to support.
-- On macOS, find `src-tauri/target/release/bundle/macos/Fleet Desktop.app`. The build signs it locally and checks the signature. Keep the separate Fleet notification helper in place. Public distribution still needs Developer ID signing and notarization.
-
-For handoff, record the source revision, operating system and architecture. Archive the Mac app with `ditto -c -k --keepParent "Fleet Desktop.app" Fleet-Desktop.zip` from its bundle directory. Run `shasum -a 256` on each archive and compare the digest after transfer. To discard a test build, remove its package. Closing the window leaves the daemon running. Follow the [rollback procedure](desktop-rehearsal.md#return-to-the-previous-controls) before changing an active deployment.
+To hand over a build of your own, record its commit, operating system and architecture. Archive the Mac app from its folder with `ditto -c -k --keepParent "Fleet Desktop.app" Fleet-Desktop.zip`.
 
 ## Remove
 

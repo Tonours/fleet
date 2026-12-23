@@ -106,7 +106,7 @@ Three paths review a PR. The first two exclude each other:
 | --- | --- | --- | --- |
 | [Review watcher](#review-watch) | A GitHub review request, or `fleet review` | `[sources] review-watch` | The watcher posts it on GitHub. |
 | [Fleet's own reviews](#fleets-own-reviews) | A GitHub review request from a trusted user | `[reviews] agent` | Stays in fleet: nothing is posted. |
-| [Slack review](slack.md#commands-in-a-mention) | A Slack mention, or `fleet review` without a watcher | `[slack]` | A review discussion posts its findings on the PR, and nothing when it has none. The verdict goes to the Slack thread that asked; `fleet review` posts none. |
+| [Slack review](slack.md#commands-in-a-mention) | A Slack mention, or `fleet review` without a watcher | `[slack]` | A review discussion posts its findings on the PR, and nothing when it has none. A verdict goes to the Slack thread that asked; `fleet review` posts none. |
 
 `fleet review` always refuses your own PRs.
 

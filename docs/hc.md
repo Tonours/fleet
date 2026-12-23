@@ -23,7 +23,7 @@ The daemon starts its `hc connect` children when it first needs them.
 - **Reads** (`terminal.get`, `terminal.list`, `terminal.read`, `server.status`, `server.info`) share one child. They have a 10 s deadline including admission and transport, with at most 64 pending callers. Cancelling a caller leaves the other reads and partial reply frames intact. A read reset by another read's timeout is sent once more on the next connection, within its own deadline.
 - **Writes** use up to four more, one for each terminal being written to: a terminal that is still printing delays only its own writes, unless more than four are written to at once and share a child. Writes to one terminal keep their order, and a timed-out write is never replayed. A `terminal.send` that waits keeps its own one-shot process.
 - **Failures**: a failed connection settles its pending reads and reaps the child before the next read can reconnect; daemon shutdown awaits that cleanup before closing storage. An EOF failure includes captured stderr and an exit status when already available.
-- **Limits**: each `hc connect` child takes no new request once it has printed 16 MiB. It finishes those already accepted, then a new child starts from zero. Errors keep a 16 KiB stderr tail and at most 4096 diagnostic characters shown.
+- **Limits**: each `hc connect` child takes no new request once it has printed 16 MiB on stdout. Those already accepted can still finish, and the next request starts a new child. Errors keep a 16 KiB stderr tail and at most 4096 diagnostic characters shown.
 
 ## What changes
 

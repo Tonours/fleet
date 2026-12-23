@@ -121,7 +121,7 @@ All off by default.
 | [Acting Ahead](docs/superagent.md) | Prepares a private fix for a failed workflow or a labelled issue. You inspect it, publish a draft PR, or settle an unknown publication from GitHub. |
 | [Daily improvement](docs/daily-improvement.md) | Proposes at most three improvements a day. |
 
-From a message to a PR. This needs Slack and a project whose Linear team is in live mode. To write a new ticket from a message that names no repo, it also needs the `linear-ticket-create` skill and `[slack] investigate_project` or `review_project` ([what `fix` needs](docs/slack.md#fix)):
+From a message to a PR. This needs Slack and a project whose Linear team is in live mode. The message below names no ticket and no repo, so it also needs the `linear-ticket-create` skill and `[slack] investigate_project` or `review_project` ([what `fix` needs](docs/slack.md#fix)):
 
 <p align="center">
   <img src="assets/docs/slack-fix.gif" alt="Animated diagram: you write @fleet fix empty export in a Slack channel; fleet creates a Linear ticket and links it in the thread; a worker opens a PR; the PR is ready, and you merge." width="100%">

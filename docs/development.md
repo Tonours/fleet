@@ -123,7 +123,7 @@ The other workflows:
 | [`desktop.yml`](../.github/workflows/desktop.yml) | A pull request or a push to `main` that changes the paths at its top | Checks, tests and packages the desktop window on Ubuntu and macOS. |
 | [`desktop-visual.yml`](../.github/workflows/desktop-visual.yml) | Each pull request | Compares screenshots of the desktop interface before and after the change, and uploads them as an artifact. |
 | [`cli-contract.yml`](../.github/workflows/cli-contract.yml) | Daily and on demand | Checks the harness flags fleet passes, as below. |
-| [`release.yml`](../.github/workflows/release.yml) | A published GitHub release | Builds and attaches the macOS binaries ([Release](#release)). |
+| [`release.yml`](../.github/workflows/release.yml) | A published GitHub release | Builds the macOS binaries and Fleet Desktop for macOS and Linux, then attaches them ([Release](#release)). |
 
 `cli-contract` installs the latest public release of `claude`, `codex` and `pi` from npm on an Ubuntu runner, with read-only `contents` permission, no checkout credentials, pinned actions and no secret. It checks that each flag and subcommand fleet passes still appears in that CLI's `--help` output (`codex exec --help` for Codex flags). It makes no API call. `hc` is not checked: it is not publicly installable.
 
@@ -239,7 +239,7 @@ Each case starts its own core under a scratch `/tmp/fh-*` root: its own `HOME`, 
 
 Run the herdr smoke test before tagging the commit to release. Tag a commit that was the tip of a push to `main`, such as a merged pull request: GitHub starts a CI run for the tip of each push only, and none when the push skips CI (`[skip ci]`).
 
-The release workflow builds the binaries in its `macos` job, which has no write access. Its `publish` job then runs on a fresh runner, without the tagged commit's code: it waits for that commit's newest CI run on `main` and attaches the archive only when the latest attempt of that run succeeded with its `macos` job. Otherwise it attaches nothing: re-run all jobs of that CI run (GitHub allows it for 30 days), then all jobs of the release workflow, or release a newer commit that has a CI run.
+The release workflow builds in three jobs without write access: `macos` for the binaries, `desktop-macos` and `desktop-linux` for the window. Once all three pass, its `publish` job runs on a fresh runner, without the tagged commit's code: it waits for that commit's newest CI run on `main` and attaches the files only when the latest attempt of that run succeeded with its `macos` job. Otherwise it attaches nothing: re-run all jobs of that CI run (GitHub allows it for 30 days), then all jobs of the release workflow, or release a newer commit that has a CI run.
 
 GitHub runs the release workflow of the tagged commit, so the gate stops a release of a commit whose CI failed, not of a commit that changes its own release workflow. A release of a commit older than this gate builds without it, so run the native checks by hand first:
 
@@ -248,7 +248,19 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked --no-fail-fast
 ```
 
-Create a version tag and publish its GitHub Release with release notes. The [release workflow](../.github/workflows/release.yml) builds the tagged commit on a GitHub-hosted Apple silicon runner and attaches `fleet-macos-arm64.tar.gz`. The archive contains the five executables in `bin/` and the source SHA in `COMMIT`.
+That gate reads `ci.yml` alone. Check by hand that the last [desktop run](../.github/workflows/desktop.yml) on `main` passed: it starts only when its paths change.
+
+Raise `version` in the root `Cargo.toml` first: the desktop packages take it too, and `apt` compares it. Then create the tag `v<version>` and publish its GitHub release with notes. About half an hour later, the [release workflow](../.github/workflows/release.yml) has attached:
+
+| File | Content |
+| --- | --- |
+| `fleet-macos-arm64.tar.gz` | The five executables in `bin/` and the source SHA in `COMMIT`. |
+| `fleet-desktop-macos-arm64.zip` | `Fleet Desktop.app`, signed locally and not notarized. |
+| `fleet-desktop-linux-amd64.deb` | The window for Ubuntu and Debian, built on Ubuntu 24.04. |
+| `fleet-desktop-linux-amd64.tar.gz` | The content of that package, for the other distributions. |
+| `SHA256SUMS` | The digest of the four files. |
+
+The names hold no version, so the [install links](install.md#fleet-desktop) to the latest release never change. They fail between the publication and the end of the workflow.
 
 ```sh
 gh release download <tag> --repo Tonours/fleet --pattern fleet-macos-arm64.tar.gz

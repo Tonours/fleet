@@ -27,7 +27,15 @@ fleet is a daemon for your Mac. It runs Claude Code, Codex or Pi through [herdr]
 
 The chief and the coordinators answer what fleet, its memory, Linear, GitHub and the code can settle. Only the rest reaches you. Only a thread's own branch and its PR leave the machine without a decision.
 
-## Prerequisites
+## Install
+
+| You want | Where | Follow |
+| --- | --- | --- |
+| fleet itself: the daemon and the `fleet` command | macOS | [Quick start](#quick-start), below |
+| fleet with the herdr app, without the herdr terminal app | macOS | [Install without herdr](docs/install.md#install-without-herdr) |
+| The window, Fleet Desktop (optional) | macOS or Linux | [Install Fleet Desktop](#install-fleet-desktop), below |
+
+### Prerequisites
 
 - A Mac, Apple silicon or Intel.
 - [herdr](https://herdr.dev) 0.9.0 or later (or `herdr-core` with the herdr desktop app), and git (`xcode-select --install`).
@@ -35,7 +43,7 @@ The chief and the coordinators answer what fleet, its memory, Linear, GitHub and
 - `gh`, logged in, for threads to follow their PRs.
 - A stable Rust toolchain ([rustup](https://rustup.rs)), to build `main` from source. You can skip it when a [prebuilt binary](docs/operations.md#prebuilt-from-the-dist-branch) matches your checkout.
 
-## Quick start
+### Quick start
 
 1. Install the plugin:
 
@@ -60,7 +68,27 @@ The chief and the coordinators answer what fleet, its memory, Linear, GitHub and
 
 6. Register a project, then start a thread in it: [your first thread](docs/install.md#8-start-a-first-thread).
 
-[Install](docs/install.md) has every step, including [installing with `herdr-core` only](docs/install.md#install-without-herdr) and working on a linked checkout.
+[Install](docs/install.md) has every step, including [installing with `herdr-core` only](docs/install.md#install-without-herdr) and working on a linked checkout. To update later: `herdr plugin action invoke fleet-update --plugin fleet`.
+
+### Install Fleet Desktop
+
+Fleet Desktop is an optional window on a running daemon. Download it from the [latest release](https://github.com/Tonours/fleet/releases/latest):
+
+| System | File |
+| --- | --- |
+| macOS 13.3 or later, Apple silicon | [`fleet-desktop-macos-arm64.zip`](https://github.com/Tonours/fleet/releases/latest/download/fleet-desktop-macos-arm64.zip) |
+| Ubuntu 24.04 or later, Debian 13 or later (x86-64) | [`fleet-desktop-linux-amd64.deb`](https://github.com/Tonours/fleet/releases/latest/download/fleet-desktop-linux-amd64.deb) |
+| Another Linux distribution (x86-64) | [`fleet-desktop-linux-amd64.tar.gz`](https://github.com/Tonours/fleet/releases/latest/download/fleet-desktop-linux-amd64.tar.gz) |
+
+On a Mac, from a terminal:
+
+```sh
+curl -fLO https://github.com/Tonours/fleet/releases/latest/download/fleet-desktop-macos-arm64.zip
+ditto -x -k fleet-desktop-macos-arm64.zip /Applications
+open "/Applications/Fleet Desktop.app"
+```
+
+The daemon runs on macOS only: on Linux, the window reads a Mac over SSH. The app is not notarized by Apple, so macOS blocks a copy downloaded with a browser until you allow it. [Install Fleet Desktop](docs/install.md#fleet-desktop) covers that, Linux, updates and Intel Macs.
 
 ## Every day
 
@@ -91,7 +119,7 @@ Fleet Desktop is an optional window on the same daemon. Its interface is in Fren
 | **Mes PR** | `P` | See which of your PRs can move and what blocks the others. |
 | **Reviews** | `2` | Handle the PRs that colleagues sent you. |
 
-You build it from this repository. [Fleet Desktop](docs/desktop.md) has the steps and a demo with synthetic data that runs without fleet installed.
+[Install it](#install-fleet-desktop) from the latest release. [Fleet Desktop](docs/desktop.md) is its guide, with a demo on synthetic data that runs without fleet installed.
 
 ### By hand
 

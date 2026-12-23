@@ -16,7 +16,9 @@ On this page: [run it](#run), [the window](#the-window), [keyboard](#keyboard-sh
 
 ## Run
 
-No binary is published: build the window from this repository. You need Node 24, npm and stable Rust.
+To use the window, [install it](install.md#fleet-desktop) from the latest release, open it, then [choose the source](#read-a-real-daemon).
+
+To run it from this repository, for the demo or a change of your own, you need Node 24, npm and stable Rust.
 
 - **macOS**: version 13.3 or later, with the Xcode command line tools.
 - **Linux**: a graphical session with WebKitGTK 4.1, GTK 3 and their development files. The [desktop CI job](../.github/workflows/desktop.yml) lists the Ubuntu packages. The daemon itself needs macOS, so on Linux you run the demo or read a Mac over SSH.
@@ -38,7 +40,7 @@ npm run demo
 
 ### Read a real daemon
 
-From `app/desktop`, run `npm ci` once, then `npm run desktop`, then choose the source in the header.
+Open the installed window, or run `npm ci` once then `npm run desktop` from `app/desktop`. Then choose the source in the header.
 
 - **Ce poste** uses the local Unix socket: a nonempty `FLEET_SOCKET` first, then `FLEET_DATA_DIR/fleet.sock`, then `~/Library/Application Support/fleet/fleet.sock`.
 - **macbook-work** is an SSH host alias, fixed in the code. Define it in your SSH configuration. Your SSH client must already know the host and connect without a prompt. The remote shell needs `/usr/bin/nc -U` and access to the Fleet socket. Socket overrides are read in the remote noninteractive environment. Nothing is installed there and no socket is published over TCP.

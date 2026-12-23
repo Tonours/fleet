@@ -34,8 +34,6 @@ pub struct RetriedReview {
     /// Its head is the commit on which GitHub was seen to hold no verdict: only that one starts.
     pub run: SlackReview,
     pub auto_verdict: bool,
-    /// Whether it starts by itself, rather than because the owner asked again.
-    pub automatic: bool,
 }
 
 impl RetriedReview {
@@ -51,8 +49,7 @@ impl RetriedReview {
 
     /// Whether a new run would post again the comments `posted` holds, on a PR that is a draft now.
     pub(super) fn held_by_draft(&self, posted: &Posted) -> bool {
-        self.automatic
-            && review_link(&posted.url, &self.run)
+        review_link(&posted.url, &self.run)
             && !self.auto_verdict
             && posted.verdict == PostedVerdict::CommentedOnDraft
     }

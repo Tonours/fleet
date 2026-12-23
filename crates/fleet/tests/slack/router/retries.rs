@@ -344,6 +344,32 @@ fn a_failed_followup_run_starts_again() {
     });
 }
 
+// it: an attempt that never opens leaves the author's reply for a later follow-up run
+#[test]
+fn an_attempt_that_never_opened_keeps_the_author_reply() {
+    run(async {
+        let rig = rig();
+        reviewed_with_findings(&rig).await;
+        push(SECOND_HEAD);
+        sweep_at(&rig, 1).await;
+        sweep_at(&rig, 6).await;
+        fail(&rig, "th-2-2");
+        sweep_at(&rig, 7).await;
+        PR_ACTIVITY.with(|answer| {
+            *answer.borrow_mut() = Ok(pr_activity(SECOND_HEAD, Some(T0 + 7 * 60_000)));
+        });
+        LAUNCH_FAILS.with(|fails| fails.set(true));
+        sweep_at(&rig, 8).await;
+        assert_eq!(starts().len(), 3);
+        for minute in [0, 1, 2] {
+            sweep_at(&rig, 73 * 60 + minute).await;
+        }
+        assert_eq!(review_diagnostics(&rig).len(), 1);
+        assert_eq!(starts().len(), 4);
+        rig.slack.stop().await;
+    });
+}
+
 // it: a pause or a GitHub hold longer than three days ends the review; a shorter one does not
 #[test]
 fn a_pause_longer_than_three_days_ends_the_review() {
@@ -766,28 +792,39 @@ fn a_comment_on_a_draft_delays_the_new_start() {
     });
 }
 
-// it: the owner who asks again gets a run at once, whatever a lost run posted on the draft
+// it: the owner who asks again gets a run at once, whatever the lost run posted before: a verdict,
+// or comments on a draft that is ready since
 #[test]
-fn asking_again_reviews_a_commented_draft() {
+fn asking_again_does_not_settle_for_what_the_lost_run_posted() {
     run(async {
-        let rig = rig();
-        requested(&rig).await;
-        fail(&rig, "th-2");
-        POSTED_REVIEW.with(|answer| {
-            *answer.borrow_mut() = Ok(held(7, PostedVerdict::CommentedOnDraft));
-        });
-        LATE_REVIEW.with(|late| *late.borrow_mut() = held(7, PostedVerdict::CommentedOnDraft));
-        for minute in [0, 1] {
-            sweep_at(&rig, minute).await;
-            assert_eq!(starts().len(), 1);
+        for posted in [
+            PostedVerdict::CommentedOnDraft,
+            PostedVerdict::Commented,
+            PostedVerdict::ChangesRequested,
+        ] {
+            let rig = rig();
+            requested(&rig).await;
+            fail(&rig, "th-2");
+            sweep_at(&rig, 0).await;
+            POSTED_HANDLER.with(|handler| {
+                *handler.borrow_mut() = Some(Rc::new(move |run| {
+                    let new = run.baseline_review < 7;
+                    Box::pin(async move { Ok(new.then(|| held(7, posted)).flatten()) })
+                }));
+            });
+            let asked = fleet::storage::db::SlackReview {
+                baseline_review: 7,
+                ..again()
+            };
+            let waiting = rig
+                .storage
+                .hasten_slack_review_retry(&asked, &iso_string(T0 + 30_000));
+            assert_eq!(waiting.unwrap().as_deref(), Some("th-2"));
+            sweep_at(&rig, 1).await;
+            assert_eq!(starts().len(), 2, "{posted:?}");
+            silent(&rig);
+            rig.slack.stop().await;
         }
-        let asked = iso_string(T0 + 2 * 60_000);
-        let waiting = rig.storage.hasten_slack_review_retry(&again(), &asked);
-        assert_eq!(waiting.unwrap().as_deref(), Some("th-2"));
-        sweep_at(&rig, 2).await;
-        assert_eq!(starts().len(), 2);
-        silent(&rig);
-        rig.slack.stop().await;
     });
 }
 

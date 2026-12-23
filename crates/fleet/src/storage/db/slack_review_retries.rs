@@ -253,7 +253,8 @@ impl Storage {
     /// The owner asks for the review `asked` of a PR that may have one. A review that runs
     /// on that commit answers it. Else the request waiting for its next attempt starts it
     /// now, with all its attempts and time back; so does one that failed or that the owner
-    /// stopped, as long as nothing told it to Slack.
+    /// stopped, as long as nothing told it to Slack. What GitHub held when the owner asked is
+    /// no answer to that request.
     pub fn hasten_slack_review_retry(
         &self,
         asked: &SlackReview,
@@ -309,8 +310,8 @@ impl Storage {
                     }
                     execute(
                         conn,
-                        "UPDATE slack_reviews SET created_at = ?, result = NULL, verify_started_at = NULL WHERE thread = ?",
-                        params![now, thread],
+                        "UPDATE slack_reviews SET created_at = ?, baseline_review = max(baseline_review, ?), result = NULL, verify_started_at = NULL WHERE thread = ?",
+                        params![now, asked.baseline_review, thread],
                     )?;
                     execute(
                         conn,

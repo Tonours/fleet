@@ -5,7 +5,7 @@ use super::{
     StorageError, ThreadState, Verdict, iso_string, parse_ms,
 };
 use crate::daemon::prs::Posted;
-use crate::storage::db::{FREED_FOR_RETRY, SlackReviewRetry};
+use crate::storage::db::{FREED_FOR_RETRY, ReviewFollowup, SlackReviewRetry};
 use serde_json::json;
 
 const MINUTE_MS: i64 = 60_000;
@@ -162,7 +162,6 @@ impl Slack {
                 ..run.clone()
             },
             auto_verdict: self.auto_verdict,
-            automatic: retry.attempt > 0,
         };
         let posted = (self.actions.review_posted)(attempt.run.clone()).await;
         if self.asked_again(run)? {
@@ -197,6 +196,11 @@ impl Slack {
             }
             None => {}
         }
+        let followup = self
+            .storage
+            .open_review_followups()?
+            .into_iter()
+            .find(|followup| followup.thread == run.thread);
         let origin = ReviewOrigin {
             channel: run.channel.clone(),
             root_ts: run.root_ts.clone(),
@@ -228,6 +232,13 @@ impl Slack {
                     });
                 if let Some(moved) = moved {
                     self.move_source_returns(&run.thread, &moved.thread);
+                    // Nothing was read: a push or a reply still waits for a follow-up run.
+                    if let Some(followup) = followup {
+                        self.storage.save_review_followup(&ReviewFollowup {
+                            thread: moved.thread,
+                            ..followup
+                        })?;
+                    }
                 }
                 Ok(Next::Moved)
             }

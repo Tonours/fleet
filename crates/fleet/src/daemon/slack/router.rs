@@ -376,7 +376,8 @@ impl Slack {
         let in_channel =
             self.config.channel.is_some() && plain("channel") == self.config.channel.as_deref();
         if !(mention || plain("type") == Some("message"))
-            || plain("user") != Some(&self.config.owner)
+            || plain("user").is_none()
+            || !(mention || plain("user") == Some(&self.config.owner))
             || !(im || in_channel || mention)
             || ["bot_id", "bot_profile", "subtype", "edited"]
                 .iter()

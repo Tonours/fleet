@@ -22,7 +22,7 @@ The daemon connects out to Slack over Socket Mode, so the Mac needs no public UR
 
 Three rules hold everywhere:
 
-- **Only you act.** Messages, mentions, reactions and clicks of anyone else run nothing.
+- **Everyone acts.** A mention from anyone runs as you, on your Mac, with your tokens. Messages, reactions and clicks of anyone else still run nothing, for now.
 - **Only results are public.** Outside the DM, everyone sees the chief's answer, `topo`, `Activity` lines, a review verdict, a ticket's link and the [fixed notice](#review-fixed-notice). Every other reply goes to your DM ([Where replies go](#where-replies-go)). If you pick a channel for notifications, its members read those too.
 - **Nothing runs twice.** A command cut by a restart is never replayed ([Safe to restart](#safe-to-restart)).
 
@@ -212,7 +212,7 @@ A reaction already there counts as done. The `Review` button offer adds none, an
 
 Invite the bot to a channel (`/invite @fleet`), then mention it there, at the top or in a thread: `@fleet peux tu résumer le bug remonté ici`. fleet runs the chief once and posts its reply in the thread of your mention, with :eyes: then :white_check_mark: or :x:. When it has no answer, only you see why.
 
-- **Only your own mentions count.** A mention by anyone else, an edited message or a bot's message runs nothing. A mention in the configured `[slack] channel` is that channel's message.
+- **Every mention counts.** Sharing is caring. An edited message or a bot's message runs nothing. A mention in the configured `[slack] channel` is that channel's message.
 - **It answers, it does not act.** The run has no tools and records no decision: it cannot start, ask or steer a thread, and it reads no fleet state beyond what its prompt holds. Ask in the DM for an action, or use one of the [five commands](#commands-in-a-mention). `topo`, `pause` and `resume` are plain text in such a channel.
 - **Name an agent first** (`@fleet @backend status?`) to run it instead, in its own folder, without tools either. The reply follows its name in bold. An agent on Codex is refused like a Codex chief.
 - **Follow up** in the same thread with another mention: Slack sends fleet only the messages that mention it.

@@ -277,7 +277,7 @@ It prints `{"tokens","transcript","at"}` and exits 0. It exits 1 when no size is
 
 After a reboot or a herdr restart, herdr restores its workspaces and restarts their agents with its own arguments, outside fleet. Every 60 s, the daemon closes each `fleet:` workspace whose last session has ended. It keeps the workspace when an open session uses it, when a pane start is in flight, or when it holds a pane other than that session's or idle shells. It logs `pane session <id>: closed workspace <workspace>, which herdr kept or restored after the session ended`.
 
-In the same pass, in each `fleet:` workspace with an open session, it closes the tabs whose panes are all idle shells, such as a tab a thread opened for a command and left behind. A suspended job keeps its tab.
+In the same pass, in each `fleet:` workspace with an open session, it closes the tabs whose panes were all idle shells at two passes in a row, such as a tab a thread opened for a command and left behind. A suspended job keeps its tab.
 
 When a session ends, the daemon closes its workspace. If the workspace holds another pane than idle shells, such as one you split there, it closes only the session's pane: `pane session <id>: closed its pane <pane>, leaving workspace <workspace> to its other panes`.
 

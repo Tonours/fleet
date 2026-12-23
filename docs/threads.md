@@ -283,6 +283,8 @@ When the relay does not converge, it asks you:
 - **6 adversary runs with a verdict and no go**: `pass`, `change` or `stop` on the READY plan, with the adversary's last findings (chain `relay:runs:`). `change` with your text amends the plan and gives the adversary 6 new runs. A hand-back to the planner resets the count too.
 - **3 failed runs in a row**: `retry`, `pass` or `stop`, with the last error (chain `relay:failed:`). A crash, a timeout, a spawn error or a contest with no findings gives no verdict and spends no run: the plan is judged again. This count lives in the daemon and restarts with it.
 
+While the adversary runs, a tab `relay:<profile>` in the thread's workspace follows it: its messages and the commands it starts, without their output. The tab only shows the run. Closing it does not stop the adversary, and a tab that cannot open is logged as `relay: no tab for …`. A sleeping thread has no workspace, so no tab. Once the run ends, the [cleanup pass](operations.md#herdr-workspaces) closes the tab within about two minutes. The same text stays in `<thread folder>.adversary.log`, which the next run starts over and which goes with the worktree.
+
 What else touches a relay:
 
 - A question withdrawn because the plan changed restarts the contest count.

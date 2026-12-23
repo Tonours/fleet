@@ -98,6 +98,26 @@ async fn reads_the_version_and_whether_the_server_runs() {
     assert!(!herdr.server_running().await.expect("status"));
 }
 
+// it: runs a whole line in a pane as one argument
+#[tokio::test(flavor = "current_thread")]
+async fn runs_a_whole_line_in_a_pane_as_one_argument() {
+    let (fake, herdr) = setup();
+    let cwd = temp_dir();
+    let created = herdr
+        .workspace_create(&text(cwd.path()), "fleet:a", &[])
+        .await
+        .expect("create");
+    herdr
+        .pane_run(&created.pane_id, "sh -c 'a b' c")
+        .await
+        .expect("run");
+    assert_eq!(
+        last_call(&fake),
+        strings(&["pane", "run", &created.pane_id, "sh -c 'a b' c"])
+    );
+    assert_eq!(code(herdr.pane_run("gone", "a").await), "pane_not_found");
+}
+
 // it: shows a notification with the title first, a body starting with a dash behind a space, and succeeds on any stdout
 #[tokio::test(flavor = "current_thread")]
 async fn shows_a_notification_with_the_title_first() {

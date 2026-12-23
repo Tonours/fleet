@@ -455,6 +455,22 @@ impl PaneRuntime for FakeRuntime {
         })
     }
 
+    fn pane_run<'a>(
+        &'a self,
+        pane_id: &'a str,
+        line: &'a str,
+    ) -> LocalFuture<'a, Result<(), RuntimeError>> {
+        Box::pin(async move {
+            let mut state = self.state.borrow_mut();
+            state.call_log.push("pane_run".to_string());
+            let Some(pane) = state.panes.get_mut(pane_id) else {
+                return Err(err("pane_not_found", format!("pane {pane_id} not found")));
+            };
+            pane.transcript.push(line.to_string());
+            Ok(())
+        })
+    }
+
     fn agent_start<'a>(
         &'a self,
         start: AgentStart<'a>,

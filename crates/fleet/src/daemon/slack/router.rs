@@ -897,6 +897,7 @@ impl Slack {
                 request_ts: row.ts.clone(),
                 created_at: iso_string((self.now)()),
                 again,
+                retry: None,
             },
         )
         .await?;

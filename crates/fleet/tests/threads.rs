@@ -14,7 +14,7 @@ use fixtures::storage_error;
 use fleet::config::schema::{HarnessKind, HarnessProfile, LinearMode, ProjectLinear};
 use fleet::daemon::daemon::start_daemon;
 use fleet::daemon::exchange::INTERLOCUTOR;
-use fleet::daemon::panes::{PanePromptResult, PaneStartResult, PaneStatus};
+use fleet::daemon::panes::{PanePromptResult, PaneRequest, PaneStartResult, PaneStatus};
 use fleet::daemon::shows::hook_settings;
 use fleet::daemon::socket::CallError;
 use fleet::daemon::tasks::{Done, spawn_eager};
@@ -26,9 +26,9 @@ use fleet::peer::caller::Caller;
 use fleet::runtime::AgentStatus;
 use fleet::storage::db::{
     NewQuestion, NewSlackPost, NewThread, NewTicket, PaneFields, QuestionAnswer, QuestionFrom,
-    Resolved, SessionOutcome, SlackInboxKind, SlackInboxRow, SlackInboxState, SlackKind,
-    SlackReview, SlackReviewExecutor, ThreadFields, ThreadKind, ThreadResolution, ThreadState,
-    TicketPatch, TicketState,
+    Resolved, SessionEnd, SessionOutcome, SlackInboxKind, SlackInboxRow, SlackInboxState,
+    SlackKind, SlackReview, SlackReviewExecutor, ThreadFields, ThreadKind, ThreadResolution,
+    ThreadState, TicketPatch, TicketState,
 };
 use platform::{fake_herdr, install_fake_harness, node_path, wait_for};
 use regex::Regex;
@@ -1602,7 +1602,7 @@ fn supersede_settled_review_frees_the_slug_of_a_round_with_a_verdict_only() {
             let threads = env.threads.clone();
             async move {
                 threads
-                    .supersede_settled_review("p1", "r-7-council", repo, number)
+                    .supersede_settled_review("p1", "r-7-council", repo, number, None)
                     .await
                     .expect("supersede");
             }
@@ -1681,6 +1681,302 @@ fn supersede_settled_review_frees_the_slug_of_a_round_with_a_verdict_only() {
             .expect("closed");
         supersede("o/r", 7).await;
         assert_eq!(env.thread(&next.thread).state, ThreadState::Resolved);
+    });
+}
+
+// it: the reason is stored before the thread is resolved, so a stop in between cannot lose it; it
+// goes away when the resolve fails, and an earlier one never stands for a later resolve
+#[test]
+fn a_resolve_reason_is_stored_before_the_resolve() {
+    run(async {
+        let env = setup(vec![project()]);
+        let council = || params(&[("slug", json!("r-7")), ("discussion", json!(true))]);
+        let resolve = |id: &str, reason: Option<&str>| {
+            let mut fields = json!({"id": id, "noReport": true});
+            if let Some(reason) = reason {
+                fields["reason"] = json!(reason);
+            }
+            let threads = env.threads.clone();
+            async move { threads.resolve(Some(&fields)).await }
+        };
+        let started_one = started(&env, &council()).await.thread;
+        *env.panes.end_error.borrow_mut() = Some("no answer".into());
+        assert!(resolve(&started_one, Some("superseded")).await.is_err());
+        assert_eq!(env.thread(&started_one).resolve_reason, None);
+        *env.panes.end_error.borrow_mut() = None;
+        env.storage
+            .set_resolve_reason(&started_one, Some("superseded"))
+            .unwrap();
+        resolve(&started_one, None).await.expect("resolve");
+        assert_eq!(env.thread(&started_one).resolve_reason, None);
+
+        let next = started(&env, &council()).await.thread;
+        rusqlite::Connection::open(format!("{}/fleet.sqlite", env.dir))
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER reason_first BEFORE UPDATE OF state ON threads
+                 WHEN NEW.state = 'resolved' AND NEW.resolve_reason IS NULL
+                 BEGIN SELECT RAISE(ABORT, 'no reason yet'); END;",
+            )
+            .unwrap();
+        resolve(&next, Some("superseded")).await.expect("resolve");
+        let old = env.thread(&next);
+        assert_eq!(
+            (old.state, old.resolve_reason.as_deref()),
+            (ThreadState::Resolved, Some("superseded"))
+        );
+    });
+}
+
+// it: a review about to start again gives its name without a verdict, unless it runs or another
+// discussion holds that name
+#[test]
+fn a_review_that_starts_again_frees_its_own_slug_only() {
+    run(async {
+        let env = setup(vec![project()]);
+        let council = || params(&[("slug", json!("r-7-council")), ("discussion", json!(true))]);
+        let first = started(&env, &council()).await;
+        env.storage
+            .insert_slack_review(&SlackReview {
+                thread: first.thread.clone(),
+                channel: "D0DMCHAN".into(),
+                root_ts: "1.0".into(),
+                request_ts: "1.0".into(),
+                repo: "o/r".into(),
+                number: 7,
+                head: "a".repeat(40),
+                reviewer: "me".into(),
+                own: false,
+                baseline_review: 0,
+                executor: SlackReviewExecutor::Thread,
+                receipt: None,
+                created_at: "2026-12-04T08:00:00.000Z".into(),
+                verify_started_at: None,
+                result: None,
+                reaction: "pending".into(),
+                reacted_at: None,
+            })
+            .expect("review row");
+        let supersede = |retried: String| {
+            let threads = env.threads.clone();
+            async move {
+                threads
+                    .supersede_settled_review("p1", "r-7-council", "o/r", 7, Some(&retried))
+                    .await
+                    .expect("supersede");
+            }
+        };
+        let set_state = |state| {
+            env.storage
+                .set_thread_state(&first.thread, state, &ThreadFields::default())
+                .expect("state");
+        };
+        set_state(ThreadState::Working);
+        supersede(first.thread.clone()).await;
+        assert_eq!(env.thread(&first.thread).state, ThreadState::Working);
+        set_state(ThreadState::Failed);
+        supersede("another".into()).await;
+        assert_eq!(env.thread(&first.thread).state, ThreadState::Failed);
+        supersede(first.thread.clone()).await;
+        let old = env.thread(&first.thread);
+        assert_eq!(
+            (old.state, old.resolve_reason.as_deref()),
+            (ThreadState::Resolved, Some("retried"))
+        );
+
+        // The start that needed the name failed: the discussion is failed again, and the
+        // next attempt frees its name again.
+        let due = "2026-12-04T09:01:00.000Z";
+        assert!(
+            env.storage
+                .schedule_slack_review_retry(&first.thread, due, "{}", true)
+                .expect("waiting")
+        );
+        env.storage
+            .postpone_slack_review_retry(&first.thread, due)
+            .expect("postponed");
+        assert_eq!(env.thread(&first.thread).state, ThreadState::Failed);
+        supersede(first.thread.clone()).await;
+        assert_eq!(env.thread(&first.thread).state, ThreadState::Resolved);
+        let next = started(&env, &council()).await;
+        assert_ne!(next.thread, first.thread);
+
+        // The owner cannot give that reason, and stops the wait by resolving it too.
+        let resolve = |reason: Option<&str>| {
+            let mut fields = json!({"id": first.thread});
+            if let Some(reason) = reason {
+                fields["reason"] = json!(reason);
+            }
+            let threads = env.threads.clone();
+            async move { threads.resolve(Some(&fields)).await }
+        };
+        assert!(resolve(Some("retried")).await.is_err());
+        assert!(resolve(None).await.expect("already resolved").already);
+        assert_eq!(
+            env.thread(&first.thread).resolve_reason.as_deref(),
+            Some("abandoned")
+        );
+    });
+}
+
+// it: another attempt of a review that a pause stops before its session fails, so that GitHub is
+// read again before the next one; so does one a stopped daemon left there; any other start resumes
+#[test]
+fn a_review_attempt_paused_before_its_session_fails() {
+    run(async {
+        for (attempt, restarted, interrupted) in [
+            (true, false, false),
+            (true, true, false),
+            (true, false, true),
+            (true, true, true),
+            (false, false, false),
+            (false, false, true),
+        ] {
+            let env = setup(vec![project()]);
+            let path = format!("{}/fleet.sqlite", env.dir);
+            let waits = move |thread: &str| {
+                rusqlite::Connection::open(&path)
+                    .expect("open")
+                    .execute(
+                        "INSERT INTO slack_review_retries (thread, attempt, result) VALUES (?, 1, '{}')",
+                        [thread],
+                    )
+                    .expect("attempt");
+            };
+            let (storage, run_id) = (Rc::clone(&env.storage), env.run_id);
+            let interrupt = move |request: &PaneRequest| {
+                let pane = PaneFields {
+                    agent_name: request.name.clone(),
+                    cwd: request.cwd.clone(),
+                    thread: request.thread.clone(),
+                };
+                storage
+                    .begin_session("cut", run_id, "claude", Some(&pane), None, None, None)
+                    .expect("session");
+                let end = SessionEnd {
+                    outcome: SessionOutcome::Interrupted,
+                    exit_code: None,
+                    tokens: None,
+                };
+                storage.end_session("cut", &end).expect("end");
+            };
+            let storage = Rc::clone(&env.storage);
+            let record = move |thread: &str| {
+                storage
+                    .insert_slack_review(&SlackReview {
+                        thread: thread.into(),
+                        channel: "D0DMCHAN".into(),
+                        root_ts: "1.0".into(),
+                        request_ts: "1.0".into(),
+                        repo: "o/r".into(),
+                        number: 7,
+                        head: "a".repeat(40),
+                        reviewer: "me".into(),
+                        own: false,
+                        baseline_review: 0,
+                        executor: SlackReviewExecutor::Thread,
+                        receipt: None,
+                        created_at: "2026-12-04T08:00:00.000Z".into(),
+                        verify_started_at: None,
+                        result: None,
+                        reaction: "pending".into(),
+                        reacted_at: None,
+                    })
+                    .expect("review row");
+            };
+            let marks = waits.clone();
+            *env.panes.start_hook.borrow_mut() = Some(Rc::new(move |request| {
+                let thread = request.thread.as_deref().expect("thread");
+                record(thread);
+                if interrupted {
+                    interrupt(request);
+                }
+                if attempt && !restarted {
+                    marks(thread);
+                }
+                Some(PaneStartResult::Paused)
+            }));
+            let council = params(&[("slug", json!("r-7-council")), ("discussion", json!(true))]);
+            let result = start(&env, &owner(), &council).await;
+            assert_eq!(result.is_err(), attempt && !restarted);
+            *env.panes.start_hook.borrow_mut() = None;
+            let starting = env.storage.starting_threads().expect("starting");
+            assert_eq!(starting.len(), usize::from(result.is_ok()));
+            let Some(thread) = starting.first().map(|thread| thread.id.clone()) else {
+                continue;
+            };
+            if attempt {
+                waits(&thread);
+            }
+            env.threads.sweep().await.expect("sweep");
+            let thread = env.thread(&thread);
+            assert_eq!(thread.state == ThreadState::Failed, attempt);
+            assert_eq!(thread.session_id.is_some(), !attempt);
+        }
+    });
+}
+
+// it: resolving a requested review that has no verdict yet stops it, even once its session ended;
+// a settled one and a review of the owner's own PR get no such reason
+#[test]
+fn resolving_a_review_without_a_verdict_says_the_owner_stopped_it() {
+    run(async {
+        for (own, settled, expected) in [
+            (false, false, Some("abandoned")),
+            (false, true, None),
+            (true, false, None),
+        ] {
+            let env = setup(vec![project()]);
+            let round = started(
+                &env,
+                &params(&[("slug", json!("r-7-council")), ("discussion", json!(true))]),
+            )
+            .await;
+            env.storage
+                .insert_slack_review(&SlackReview {
+                    thread: round.thread.clone(),
+                    channel: "D0DMCHAN".into(),
+                    root_ts: "1.0".into(),
+                    request_ts: "1.0".into(),
+                    repo: "o/r".into(),
+                    number: 7,
+                    head: "a".repeat(40),
+                    reviewer: "me".into(),
+                    own,
+                    baseline_review: 0,
+                    executor: SlackReviewExecutor::Thread,
+                    receipt: None,
+                    created_at: "2026-12-04T08:00:00.000Z".into(),
+                    verify_started_at: None,
+                    result: None,
+                    reaction: "pending".into(),
+                    reacted_at: None,
+                })
+                .expect("review row");
+            if settled {
+                rusqlite::Connection::open(format!("{}/fleet.sqlite", env.dir))
+                    .expect("open")
+                    .execute("UPDATE slack_reviews SET reaction = 'done'", [])
+                    .expect("settled");
+            }
+            assert!(
+                env.storage
+                    .mark_thread_done(&round.thread, "2026-12-04T09:00:00.000Z")
+                    .expect("done")
+            );
+            env.threads
+                .resolve(Some(&json!({"id": round.thread, "noReport": true})))
+                .await
+                .expect("resolved");
+            let thread = env.thread(&round.thread);
+            assert_eq!(thread.state, ThreadState::Resolved);
+            assert!(thread.done_at.is_some());
+            assert_eq!(
+                thread.resolve_reason.as_deref(),
+                expected,
+                "{own} {settled}"
+            );
+        }
     });
 }
 

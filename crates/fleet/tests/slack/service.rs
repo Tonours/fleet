@@ -194,6 +194,7 @@ fn rig_over(db: TempDir, config: SlackConfig) -> Rig {
             fake.path("security").to_str().expect("path"),
         ),
         config,
+        auto_verdict: false,
         timezone: "UTC".to_string(),
         log: {
             let lines = Rc::clone(&lines);

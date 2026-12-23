@@ -1,4 +1,4 @@
-98
+99
 index|ahead_jobs_state|ahead_jobs|CREATE INDEX ahead_jobs_state ON ahead_jobs (state, created_at)
 index|ahead_runs_started|ahead_runs|CREATE INDEX ahead_runs_started ON ahead_runs (started_at)
 index|asks_from|asks|CREATE INDEX asks_from ON asks (from_agent, created_at)
@@ -192,6 +192,7 @@ index|sqlite_autoindex_slack_notification_routes_1|slack_notification_routes|
 index|sqlite_autoindex_slack_origins_1|slack_origins|
 index|sqlite_autoindex_slack_posts_1|slack_posts|
 index|sqlite_autoindex_slack_posts_2|slack_posts|
+index|sqlite_autoindex_slack_review_retries_1|slack_review_retries|
 index|sqlite_autoindex_slack_review_sources_1|slack_review_sources|
 index|sqlite_autoindex_slack_reviews_1|slack_reviews|
 index|sqlite_autoindex_slack_reviews_2|slack_reviews|
@@ -791,6 +792,14 @@ table|slack_posts|slack_posts|CREATE TABLE "slack_posts" (
         mode TEXT NOT NULL DEFAULT 'buttons' CHECK (mode IN ('buttons','confirm','reasons')),
         posted_at TEXT NOT NULL, closed_at TEXT,
         PRIMARY KEY (channel, ts), UNIQUE (kind, item, generation)
+    )
+table|slack_review_retries|slack_review_retries|CREATE TABLE slack_review_retries (
+        thread TEXT PRIMARY KEY REFERENCES slack_reviews(thread) ON DELETE CASCADE,
+        attempt INTEGER NOT NULL,
+        due_at TEXT,
+        result TEXT NOT NULL,
+        stale_report INTEGER NOT NULL DEFAULT 0,
+        earlier TEXT NOT NULL DEFAULT '[]'
     )
 table|slack_review_sources|slack_review_sources|CREATE TABLE slack_review_sources (
         id INTEGER PRIMARY KEY AUTOINCREMENT,

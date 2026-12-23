@@ -104,7 +104,7 @@ impl Storage {
                          0 AS posted,0 AS settled,NULL AS delivery,0 AS verifying
                     FROM reviews WHERE {native_scope} {native} ORDER BY seen_at DESC,id DESC LIMIT ?4
                 ), request_page AS (
-                  SELECT 'request:'||r.thread,r.repo,r.number,r.head,r.created_at,t.state,NULL,NULL,
+                  SELECT 'request:'||r.thread,r.repo,r.number,r.head,r.created_at,{REVIEW_THREAD_STATE},NULL,NULL,
                          CASE WHEN json_valid(r.result) THEN json_extract(r.result,'$.verdict') END,
                          p.item IS NOT NULL, p.item IS NOT NULL OR r.reaction!='pending',
                          CASE WHEN r.channel='' THEN NULL ELSE r.reaction END,

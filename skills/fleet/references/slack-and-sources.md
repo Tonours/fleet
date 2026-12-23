@@ -18,12 +18,13 @@ Elsewhere, only the owner's mentions run, and the owner's :eyes: reaction in the
 
 ### Review verdicts in the thread
 
-- The final verdict returns in the original Slack thread: no finding 👌; changes or nonblocking comments 🏓 (any remaining feedback, however minor); inconclusive ⚠️; failed run ❌, on both the owner's request and the parent PR message. Progress is 👀 on both; fleet removes only its own eyes. ✅ only marks an approval GitHub confirmed for a review started before Fleet stopped approving. `Started` is not an approval.
+- The final verdict returns in the original Slack thread: no finding 👌; changes or nonblocking comments 🏓 (any remaining feedback, however minor); inconclusive ⚠️; failed run ❌, on both the owner's request and the parent PR message. Progress is 👀 on both; fleet removes only its own eyes. ✅ only marks an approval GitHub holds for the reviewed commit. `Started` is not an approval.
 - A message carrying several reviews shows one aggregate reaction: 👀 while any is pending, else 🏓 if any has feedback, else ❌ or ⚠️, else 👌 if any is clean, else ✅. With several PRs in one request, each verdict reply starts with its PR link.
 - A requested security check is ChangesRequested even with zero code findings. Keep Inconclusive for an unreliable review result.
 - A council task specifies a structured final report line: preserve it before `fleet thread done`. Free-text approval claims do not count.
 - A completed review with PR feedback sends its summary to Slack in write-direct: one short French sentence with the outcome or the remaining action, everyday engineering English. A review with no finding is `clean` (👌) and never reads as an approval.
-- An inconclusive or failed run sends only a generic error to the source thread. The diagnostic and the daemon error go to the configured owner channel (keep it private, such as #fleet) or the owner DM; auth, login and recovery details stay out of the source thread. Keep the full execution details in the report.
+- A run of another author's PR that ends without a verdict starts again by itself after 1, 5, 30 then 120 minutes: 👀 stays, nothing is posted, do not restart it by hand. Asking again starts the waiting attempt within about a minute.
+- After the last attempt, an inconclusive or failed run sends only a generic error to the source thread. The diagnostic and the daemon error go to the configured owner channel (keep it private, such as #fleet) or the owner DM; auth, login and recovery details stay out of the source thread. Keep the full execution details in the report.
 - To adjust Fleet's own reactions on a Slack message by hand (for example swapping 🏓 to ✅), the owner or any open fleet session runs `fleet react <slack-message> --remove <emoji> --add <emoji>`, where `<slack-message>` is the permalink or `<channel>:<ts>`.
 
 ### Review follow-up

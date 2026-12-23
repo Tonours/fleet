@@ -124,6 +124,15 @@ impl Threads {
         });
     }
 
+    /// Fails another attempt of a review that is still starting: its next one reads
+    /// GitHub again, where a verdict may have come since.
+    pub(super) fn refuse_late_attempt(&self, id: &str) -> TResult<()> {
+        if self.storage.slack_review_retry(id)?.is_some() {
+            return Err(self.fail(id, "fleet stopped or paused before its session opened"));
+        }
+        Ok(())
+    }
+
     pub(super) async fn launch(
         self: &Rc<Self>,
         thread: &ThreadRecord,
@@ -160,6 +169,7 @@ impl Threads {
                 ));
             }
             PaneStartResult::Paused => {
+                self.refuse_late_attempt(&thread.id)?;
                 return Ok(Self::result(thread, StartOutcome::Paused, None));
             }
             PaneStartResult::Started { session_id } => (session_id, false),

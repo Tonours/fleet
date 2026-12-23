@@ -172,14 +172,16 @@ impl Threads {
     /// so no render rebuilds it; without one, the round's Slack delivery is
     /// over. The slug drops the repo's owner, so a round of another PR is
     /// kept, and so is a round still running, relaunched by hand, or still to
-    /// diagnose: the start then refuses as before. A paused fleet keeps it
-    /// too, since the start will refuse.
+    /// diagnose: the start then refuses as before. The round `retried` starts
+    /// again and delivers nothing itself, so it gives its slug too. A paused
+    /// fleet keeps it, since the start will refuse.
     pub async fn supersede_settled_review(
         self: &Rc<Self>,
         project: &str,
         slug: &str,
         repo: &str,
         number: i64,
+        retried: Option<&str>,
     ) -> CallResult<()> {
         if self.storage.paused()? {
             return Ok(());
@@ -194,26 +196,28 @@ impl Threads {
             {
                 continue;
             }
-            let delivered = match self.storage.slack_post_of(
-                SlackKind::Review,
-                &holder.id,
-                super::super::slack::DIAGNOSTIC,
-            )? {
-                Some(diagnostic) => diagnostic.closed_at.is_some(),
-                None => run.reaction != "pending",
-            };
+            let delivered = retried == Some(holder.id.as_str())
+                || match self.storage.slack_post_of(
+                    SlackKind::Review,
+                    &holder.id,
+                    super::super::slack::DIAGNOSTIC,
+                )? {
+                    Some(diagnostic) => diagnostic.closed_at.is_some(),
+                    None => run.reaction != "pending",
+                };
             if !delivered {
                 continue;
             }
-            self.resolve(Some(&json!({
-                "id": holder.id,
-                "noReport": true,
-                "reason": "superseded",
-            })))
-            .await?;
+            let id = holder.id.clone();
+            let reason = if retried == Some(id.as_str()) {
+                FREED_FOR_RETRY
+            } else {
+                "superseded"
+            };
+            self.resolve_record(holder, true, Some(reason.into()), false)
+                .await?;
             self.log(&format!(
-                "thread {}: its review round has a verdict, {project}/{slug} is free for the next round",
-                holder.id
+                "thread {id}: its review round is over, {project}/{slug} is free for the next round"
             ));
         }
         Ok(())
@@ -1025,7 +1029,8 @@ impl Threads {
         };
         if let Some(
             crate::storage::db::SlackStart::Review(review)
-            | crate::storage::db::SlackStart::ReviewAgain(review),
+            | crate::storage::db::SlackStart::ReviewAgain(review)
+            | crate::storage::db::SlackStart::ReviewRetry { review, .. },
         ) = &mut slack
         {
             review.thread = id.clone();

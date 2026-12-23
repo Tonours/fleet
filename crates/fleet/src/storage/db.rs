@@ -253,6 +253,7 @@ mod reviews;
 mod runs_sessions;
 mod slack;
 mod slack_origins;
+mod slack_review_retries;
 mod slack_reviews;
 mod slack_tickets;
 pub use slack_tickets::{FixCreated, SlackTicket, TicketFix};
@@ -1069,6 +1070,19 @@ string_enum!(SlackReviewExecutor {
     Watcher => "watcher",
 });
 
+/// A review that ended without a verdict and starts again by itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SlackReviewRetry {
+    /// How many times it started again, the waiting one included.
+    pub attempt: i64,
+    /// When it starts again; `None` while that attempt runs.
+    pub due_at: Option<String>,
+    /// The error that asked for it: resolving the failed discussion clears its own.
+    pub result: String,
+    /// The request moved to a later commit than the one its discussion reviewed.
+    pub stale_report: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SlackReviewSource {
     pub id: i64,
@@ -1085,6 +1099,11 @@ pub enum SlackStart {
     Review(Box<SlackReview>),
     /// The same, for a message whose earlier review of the PR it replaces.
     ReviewAgain(Box<SlackReview>),
+    /// Another attempt of the pending review `from`, whose request it takes over.
+    ReviewRetry {
+        from: String,
+        review: Box<SlackReview>,
+    },
     /// A discussion started by a Slack command: its questions stay in the owner's DM.
     Origin,
     /// A ticket discussion started by a Slack command, as `Origin`, that owes its Slack
@@ -2224,6 +2243,11 @@ fn insert_slack_review_on(conn: &Connection, row: &SlackReview, again: bool) -> 
             row.receipt
         ],
     )?;
+    anchor_slack_review_on(conn, row, asked_again)
+}
+
+/// Gives the request and root messages of `row` to it, whichever review showed on them.
+fn anchor_slack_review_on(conn: &Connection, row: &SlackReview, asked_again: bool) -> Res<()> {
     // An anchor insertion is also a fresh assignment when that message was another review's
     // source or anchor (including a legacy watcher row sharing the same parent message).
     if !row.channel.is_empty() {
@@ -2494,6 +2518,22 @@ fn query_one<T>(
     let mut statement = conn.prepare_cached(sql)?;
     Ok(statement.query_row(params, map).optional()?)
 }
+
+/// Why a discussion was resolved when its review only needed its name for another attempt.
+/// No caller of `thread-resolve` can give it.
+pub const FREED_FOR_RETRY: &str = "retried";
+
+/// On `threads t`: no Slack review request handles its failure. One whose attempt is long due,
+/// or whose failure nothing read, is stuck (no Slack token) and its failure must show.
+const NOT_A_PENDING_REVIEW: &str = "NOT EXISTS (SELECT 1 FROM slack_reviews p
+    LEFT JOIN slack_review_retries w ON w.thread = p.thread
+    WHERE p.thread = t.id AND p.reaction = 'pending' AND p.executor = 'thread' AND p.own = 0
+    AND julianday(coalesce(w.due_at, t.updated_at)) > julianday('now', '-10 minutes'))";
+
+/// The state shown for the discussion `t` of review request `r`: one waiting for its next
+/// attempt is starting, or failed when nothing starts it, whatever became of the previous one.
+const REVIEW_THREAD_STATE: &str = "coalesce((SELECT CASE WHEN julianday(w.due_at) > julianday('now', '-10 minutes') THEN 'starting' ELSE 'failed' END
+    FROM slack_review_retries w WHERE w.thread = r.thread AND w.due_at IS NOT NULL), t.state)";
 
 /// One column of the first row, `None` without a row.
 fn query_value<T: FromSql>(conn: &Connection, sql: &str, params: impl Params) -> Res<Option<T>> {

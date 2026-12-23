@@ -15,14 +15,58 @@ use std::path::Path;
 use std::pin::Pin;
 use std::rc::Rc;
 
+mod retry;
+
+use retry::{After, Next};
+
 const PREFIX: &str = "fleet-review-result: ";
 const VERIFY_MS: i64 = 10 * 60_000;
 pub(crate) const DIAGNOSTIC: &str = "diagnostic";
 const PUBLIC_ERROR: &str = "Une erreur est survenue pendant la review";
 const POSTED: &str = "Des retours sont postés sur la PR";
 const POSTED_APPROVAL: &str = "La PR est approuvée sur GitHub";
+const COMMENTED_DRAFT: &str = "la PR commentée est repassée en brouillon";
 const FOLLOWUP_DONE: &str = "\nToutes les corrections sont vérifiées, le suivi s'arrête.";
 const FOLLOWUP_CLEAN: &str = "\nLe suivi s'arrête, sauf si la PR a bougé depuis.";
+
+/// A review that ended without a verdict and starts again.
+pub struct RetriedReview {
+    /// Its head is the commit on which GitHub was seen to hold no verdict: only that one starts.
+    pub run: SlackReview,
+    pub auto_verdict: bool,
+}
+
+impl RetriedReview {
+    /// Whether `posted`, read on GitHub, ends this review with no other run.
+    pub(super) fn answered_by(&self, posted: &Posted) -> bool {
+        review_link(&posted.url, &self.run)
+            && match posted.verdict {
+                PostedVerdict::Approved | PostedVerdict::ChangesRequested => true,
+                PostedVerdict::Commented | PostedVerdict::CommentedBefore => !self.auto_verdict,
+                PostedVerdict::CommentedOnDraft => false,
+            }
+    }
+
+    /// Whether a new run would post again the comments `posted` holds, on a PR that is a draft now.
+    pub(super) fn held_by_draft(&self, posted: &Posted) -> bool {
+        review_link(&posted.url, &self.run)
+            && !self.auto_verdict
+            && posted.verdict == PostedVerdict::CommentedOnDraft
+    }
+
+    /// Refuses a start when a push or an answer came since: the next pass reads GitHub again.
+    pub fn check(&self, head: &str, posted: Option<&Posted>) -> std::result::Result<(), String> {
+        if self.run.head != head {
+            Err("la PR a changé pendant la relance".into())
+        } else if posted.is_some_and(|posted| self.answered_by(posted)) {
+            Err("un verdict vient d'arriver sur la PR".into())
+        } else if posted.is_some_and(|posted| self.held_by_draft(posted)) {
+            Err(COMMENTED_DRAFT.into())
+        } else {
+            Ok(())
+        }
+    }
+}
 
 pub struct ReviewOrigin {
     pub channel: String,
@@ -31,6 +75,8 @@ pub struct ReviewOrigin {
     pub created_at: String,
     /// The message may already have a review of this PR, which this one replaces.
     pub again: bool,
+    /// The review whose request this one takes over.
+    pub retry: Option<RetriedReview>,
 }
 
 impl ReviewOrigin {
@@ -44,6 +90,7 @@ impl ReviewOrigin {
             request_ts,
             created_at,
             again: false,
+            retry: None,
         }
     }
 
@@ -252,7 +299,7 @@ impl Slack {
     async fn stage_review(&self, item: &str) -> std::result::Result<(), StorageError> {
         // What an earlier pass prepared and could not send is read again here.
         *self.prepared.borrow_mut() = None;
-        let Some(run) = self.storage.slack_review(item)? else {
+        let Some(mut run) = self.storage.slack_review(item)? else {
             return Ok(());
         };
         if run.reaction != "pending" {
@@ -264,6 +311,18 @@ impl Slack {
             .is_some()
         {
             return self.deliver_review(item).await;
+        }
+        let mut found = None;
+        let mut last_error = None;
+        match self.next_attempt(&run).await? {
+            Next::None => {}
+            Next::Wait => return self.deliver_review(item).await,
+            Next::Moved => return Ok(()),
+            Next::Settle(current, posted) => {
+                run = *current;
+                found = posted;
+            }
+            Next::GiveUp(result) => last_error = Some(result),
         }
         let stored = match run.result.as_deref().map(serde_json::from_str::<Result>) {
             Some(Err(_)) => return Ok(()),
@@ -285,14 +344,19 @@ impl Slack {
         }
         // The verdict and its link come from one reading. A stored error is
         // final: its reaction may already show.
-        let (result, link) = match stored {
+        let mut unfinished = None;
+        let (mut result, link) = match last_error.or(stored) {
             Some(result) if result.is_error() => (result, None),
             stored => {
                 let reported = self.completed_review(&run).await?;
                 if reported.is_none() && stored.is_none() {
                     return self.deliver_review(item).await;
                 }
-                match self.posted_instead(&run, reported, stored.clone()).await {
+                unfinished = Some(reported.clone().filter(Result::is_error));
+                match self
+                    .posted_instead(&run, reported, stored.clone(), found)
+                    .await
+                {
                     Reading::Held(result, link) => (result, link),
                     Reading::Gone => return self.withdraw_result(item).await,
                     Reading::Unread => match self.unconfirmed(&run)? {
@@ -302,9 +366,24 @@ impl Slack {
                 }
             }
         };
-        let Some(result) = self.verify_result(&run, result).await? else {
-            return self.withdraw_result(item).await;
+        result = match self.verify_result(&run, result).await? {
+            Some(result) => result,
+            None => return self.withdraw_result(item).await,
         };
+        // Under auto-verdict a finished run approves or requests changes: the
+        // comment a failed one left is no verdict.
+        if let Some(failure) = unfinished {
+            let no_verdict =
+                failure.filter(|_| self.auto_verdict && result.verdict == Verdict::Commented);
+            if result.is_error() || no_verdict.is_some() {
+                let ended = no_verdict.as_ref().unwrap_or(&result);
+                match (self.try_again_later(&run, ended)?, no_verdict) {
+                    (After::Planned, _) => return self.deliver_review(item).await,
+                    (After::Exhausted, Some(failure)) => result = failure,
+                    _ => {}
+                }
+            }
+        }
         if !result.is_error() {
             self.storage.end_slack_review_verification(item)?;
         }
@@ -392,7 +471,13 @@ impl Slack {
             )));
         }
         let project = Path::new(&thread.dir).parent().and_then(Path::parent);
+        // A verdict read on a later commit does not make this report about it.
+        let stale = self
+            .storage
+            .slack_review_retry(&run.thread)?
+            .is_some_and(|retry| retry.stale_report);
         let report = project
+            .filter(|_| !stale)
             .and_then(|project| project.to_str())
             .map(|project| report_path(project, &thread.id, &thread.slug));
         let result = report
@@ -416,6 +501,7 @@ impl Slack {
         run: &SlackReview,
         reported: Option<Result>,
         stored: Option<Result>,
+        found: Option<Posted>,
     ) -> Reading {
         let Some(result) = reported.clone().or(stored.clone()) else {
             return Reading::Gone;
@@ -435,22 +521,35 @@ impl Slack {
                 .filter(|result| !result.is_error())
                 .or(stored.clone().filter(|result| !decision(result)))
         };
-        match (self.actions.review_posted)(run.clone()).await {
+        let unposted = || {
+            undecided()
+                .or(reported.clone())
+                .map_or(Reading::Gone, |result| Reading::Held(result, None))
+        };
+        let posted = match found {
+            Some(posted) => Ok(Some(posted)),
+            None => (self.actions.review_posted)(run.clone()).await,
+        };
+        match posted {
             Ok(Some(Posted { url, verdict })) if review_link(&url, run) => {
+                let proof = (verdict != PostedVerdict::CommentedBefore).then(|| url.clone());
                 let (verdict, summary) = match verdict {
                     PostedVerdict::Approved => (Verdict::Approved, POSTED_APPROVAL),
                     PostedVerdict::ChangesRequested => (Verdict::ChangesRequested, POSTED),
-                    PostedVerdict::Commented => match undecided() {
-                        Some(result) => return Reading::Held(result, Some(url)),
-                        None => (Verdict::Commented, POSTED),
-                    },
+                    PostedVerdict::Commented | PostedVerdict::CommentedBefore => {
+                        match undecided() {
+                            Some(result) => return Reading::Held(result, proof),
+                            None => (Verdict::Commented, POSTED),
+                        }
+                    }
+                    PostedVerdict::CommentedOnDraft => return unposted(),
                 };
                 if result.verdict == verdict {
                     let result = Result {
-                        review_url: Some(url.clone()),
+                        review_url: proof.clone(),
                         ..result
                     };
-                    return Reading::Held(result, Some(url));
+                    return Reading::Held(result, proof);
                 }
                 (self.log)(&format!(
                     "slack: review {} reported {:?} but GitHub holds {verdict:?} at {url}",
@@ -459,13 +558,11 @@ impl Slack {
                 let result = Result {
                     verdict,
                     summary: summary.to_string(),
-                    review_url: Some(url.clone()),
+                    review_url: proof.clone(),
                 };
-                Reading::Held(result, Some(url))
+                Reading::Held(result, proof)
             }
-            Ok(_) => undecided()
-                .or(reported)
-                .map_or(Reading::Gone, |result| Reading::Held(result, None)),
+            Ok(_) => unposted(),
             Err(error) => {
                 (self.log)(&format!(
                     "slack: review {} posted review lookup failed: {error}",
@@ -1008,7 +1105,16 @@ impl Slack {
         };
         if opens {
             let now = (self.now)();
-            let started_at = parse_ms(&run.created_at).unwrap_or(now);
+            // Asking again moves the date of the request, not what the run already read.
+            let started = self
+                .storage
+                .thread(&run.thread)?
+                .and_then(|thread| parse_ms(&thread.created_at));
+            let started_at = started
+                .into_iter()
+                .chain(parse_ms(&run.created_at))
+                .min()
+                .unwrap_or(now);
             self.storage.open_review_followup(run, started_at, now)?;
         }
         Ok(())

@@ -90,7 +90,7 @@ impl Storage {
                     return Err(Failure::Message(status.fact().into()));
                 }
             }
-            if matches!(slack, Some(SlackStart::Review(review) | SlackStart::ReviewAgain(review)) if review.thread != thread.id || thread.kind != Some(ThreadKind::Discussion)) {
+            if matches!(slack, Some(SlackStart::Review(review) | SlackStart::ReviewAgain(review) | SlackStart::ReviewRetry { review, .. }) if review.thread != thread.id || thread.kind != Some(ThreadKind::Discussion)) {
                 return Err(Failure::Message("a Slack review must bind its admitted discussion".into()));
             }
             let at = now();
@@ -142,6 +142,9 @@ impl Storage {
                 Some(SlackStart::Review(review)) => insert_slack_review_on(conn, review, false)?,
                 Some(SlackStart::ReviewAgain(review)) => {
                     insert_slack_review_on(conn, review, true)?;
+                }
+                Some(SlackStart::ReviewRetry { from, review }) => {
+                    slack_review_retries::take_over_on(conn, from, review)?;
                 }
                 Some(SlackStart::Origin) => {
                     execute(
@@ -508,13 +511,16 @@ impl Storage {
 
     /// Unresolved `failed` threads that have no open question and no handled
     /// `decider_incidents` row for their current `(id, updated_at)` failure
-    /// generation. Never reads or mutates `threads.decider_at`.
+    /// generation. Never reads or mutates `threads.decider_at`. A pending review starts
+    /// again by itself, so it is left out.
     pub fn failed_threads_for_decider(&self) -> Result<Vec<ThreadRecord>, StorageError> {
         self.with("read failed threads for decider", |conn| {
             query_all(
                 conn,
-                "SELECT t.* FROM threads t
+                &format!(
+                    "SELECT t.* FROM threads t
                  WHERE t.state = 'failed'
+                   AND {NOT_A_PENDING_REVIEW}
                    AND NOT EXISTS (
                        SELECT 1 FROM questions q
                        WHERE q.from_thread = t.id AND q.status = 'open'
@@ -526,7 +532,8 @@ impl Storage {
                          AND d.generation = t.updated_at
                          AND d.handled_at IS NOT NULL
                    )
-                 ORDER BY t.updated_at, t.rowid",
+                 ORDER BY t.updated_at, t.rowid"
+                ),
                 [],
                 thread_row,
             )
@@ -928,8 +935,8 @@ impl Storage {
         })
     }
 
-    /// Records why the chief resolved a thread.
-    pub fn set_resolve_reason(&self, id: &str, reason: &str) -> Result<(), StorageError> {
+    /// Records why a thread is resolved; `None` drops the reason of an earlier resolve.
+    pub fn set_resolve_reason(&self, id: &str, reason: Option<&str>) -> Result<(), StorageError> {
         self.with("set resolve reason", |conn| {
             execute(
                 conn,

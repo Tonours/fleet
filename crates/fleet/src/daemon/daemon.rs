@@ -2707,6 +2707,16 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                 let number = params["number"].as_i64().unwrap_or_default();
                 let key = format!("{repo}#{number}");
                 let asked = std::time::Instant::now();
+                // It joins a review that runs: a later failure starts again for it too.
+                let by_owner = origin.asked();
+                let renew = |thread: &str| {
+                    if !by_owner {
+                        return Ok(());
+                    }
+                    storage
+                        .renew_slack_review(thread, &crate::time::iso_string(crate::time::now_ms()))
+                        .map_err(|e| e.message().to_string())
+                };
                 // Another entry is admitting this PR: wait for it, then the
                 // dedupe below links its request instead of refusing this one.
                 let mut waited = 0;
@@ -2720,10 +2730,11 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                 let joined = admitted
                     .borrow()
                     .get(&key)
-                    .filter(|(at, _)| *at >= asked)
+                    .filter(|(at, _)| *at >= asked && origin.retry.is_none())
                     .map(|(_, thread)| thread.clone());
                 if let Some(thread) = joined {
                     admission.borrow_mut().remove(&key);
+                    renew(&thread)?;
                     return Ok(super::slack::ReviewStarted {
                         label: format!(
                             "Review déjà suivie : https://github.com/{repo}/pull/{number}"
@@ -2737,9 +2748,14 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                     }
                     let prs = prs.ok_or("gh is not set up.")?;
                     let target = prs.review_target(&repo, number).await?;
+                    if let Some(retry) = &origin.retry {
+                        let posted = prs.posted_review(&retry.run).await?;
+                        retry.check(&target.head, posted.as_ref())?;
+                    }
                     // Another author's PR goes through the review watcher: a
                     // review request on GitHub, nothing stored (works without [slack]).
                     if !target.own
+                        && origin.retry.is_none()
                         && let Some(dir) = watcher_dir.as_deref()
                     {
                         let label = prs.request_watcher_review(&target, Path::new(dir)).await?;
@@ -2762,18 +2778,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                             "fleet review needs [slack] configured to settle its result".into()
                         );
                     }
-                    if let Some(run) = storage
-                        .pending_slack_review_for(&repo, number, &target.head, &target.reviewer)
-                        .map_err(|e| e.message().to_string())?
-                    {
-                        return Ok(super::slack::ReviewStarted {
-                            label: format!(
-                                "Review déjà suivie : https://github.com/{repo}/pull/{number}"
-                            ),
-                            thread: run.thread,
-                        });
-                    }
-                    let asked = origin.asked();
+                    let asked = origin.asked() || origin.retry.is_some();
                     let row = SlackReview {
                         thread: String::new(),
                         channel: origin.channel,
@@ -2793,7 +2798,52 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                         reaction: "pending".into(),
                         reacted_at: None,
                     };
-                    let review = if origin.again {
+                    let followed = if origin.retry.is_some() {
+                        None
+                    } else {
+                        // The owner asks again: a review of this PR that runs answers it,
+                        // or one waiting for its next attempt starts now.
+                        let waiting = if by_owner {
+                            storage.hasten_slack_review_retry(
+                                &row,
+                                &crate::time::iso_string(crate::time::now_ms()),
+                            )
+                        } else {
+                            Ok(None)
+                        };
+                        match waiting.map_err(|e| e.message().to_string())? {
+                            Some(thread) => Some(thread),
+                            None => {
+                                let running = storage
+                                    .pending_slack_review_for(
+                                        &repo,
+                                        number,
+                                        &target.head,
+                                        &target.reviewer,
+                                    )
+                                    .map_err(|e| e.message().to_string())?
+                                    .map(|run| run.thread);
+                                if let Some(thread) = &running {
+                                    renew(thread)?;
+                                }
+                                running
+                            }
+                        }
+                    };
+                    if let Some(thread) = followed {
+                        return Ok(super::slack::ReviewStarted {
+                            label: format!(
+                                "Review déjà suivie : https://github.com/{repo}/pull/{number}"
+                            ),
+                            thread,
+                        });
+                    }
+                    let review = if let Some(retry) = &origin.retry {
+                        crate::storage::db::SlackStart::ReviewRetry {
+                            from: retry.run.thread.clone(),
+                            review: Box::new(row),
+                        }
+                    } else if origin.again {
                         crate::storage::db::SlackStart::ReviewAgain(Box::new(row))
                     } else {
                         crate::storage::db::SlackStart::Review(Box::new(row))
@@ -2813,6 +2863,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                             params["slug"].as_str().unwrap_or_default(),
                             &repo,
                             number,
+                            origin.retry.as_ref().map(|retry| retry.run.thread.as_str()),
                         )
                         .await
                         .map_err(|e| e.message().to_string())?;
@@ -3031,6 +3082,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
             api: super::slack::api::SlackApi::from_binaries(&config.binaries)
                 .with_health(health.clone()),
             config: slack.clone(),
+            auto_verdict: config.council.auto_verdict,
             source_policy: config.superagent.sources.get("slack").cloned(),
             timezone: config.timezone.clone(),
             log: Rc::clone(&log),

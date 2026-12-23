@@ -104,7 +104,12 @@ impl Slack {
         }
         let changed =
             followup.head != followup.verified_head || followup.replied_at > followup.verified_at;
-        if running || !changed || now - followup.last_event_at < QUIET_MS {
+        // A run started now would join a review that no session runs.
+        let held = running
+            || self
+                .storage
+                .slack_review_attempt_waits(&followup.repo, followup.number)?;
+        if held || !changed || now - followup.last_event_at < QUIET_MS {
             if &followup != original {
                 self.storage.save_review_followup(&followup)?;
             }
@@ -122,6 +127,7 @@ impl Slack {
             request_ts: format!("{RUN_PREFIX}{}", crate::ids::uuid_v4()),
             created_at: iso_string(now),
             again: false,
+            retry: None,
         };
         let params = json!({"repo": followup.repo, "number": followup.number});
         let started = match (self.actions.review)(params, origin).await {

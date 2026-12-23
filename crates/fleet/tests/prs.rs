@@ -1732,10 +1732,18 @@ fn approval_answers(rig: &Rig, reviews: Value, head: &str) {
 }
 
 fn pr_answers(rig: &Rig, reviews: Value, head: &str, state: &str) {
+    view_answers(
+        rig,
+        reviews,
+        json!({"state":state,"isDraft":false,"headRefOid":head}),
+    );
+}
+
+fn view_answers(rig: &Rig, reviews: Value, view: Value) {
     rig.gh.set(&json!({"routes":[
         {"argv":["api","repos/o/r/pulls/7/reviews?per_page=100","--paginate","--slurp"],"stdout":reviews.to_string()},
-        {"argv":["pr","view","7","--repo","o/r","--json","headRefOid"],"stdout":json!({"headRefOid":head}).to_string()},
-        {"argv":["pr","view","7","--repo","o/r","--json","state,isDraft,headRefOid"],"stdout":json!({"state":state,"isDraft":false,"headRefOid":head}).to_string()},
+        {"argv":["pr","view","7","--repo","o/r","--json","headRefOid"],"stdout":json!({"headRefOid":view["headRefOid"]}).to_string()},
+        {"argv":["pr","view","7","--repo","o/r","--json","state,isDraft,headRefOid"],"stdout":view.to_string()},
         {"argv":["api","user","--jq",".login"],"stdout":"me\n"},
     ]}));
 }
@@ -1897,7 +1905,9 @@ fn slack_approval_requires_a_new_actual_approval_by_the_actor_on_the_unchanged_h
 fn posted_review_returns_the_verdict_the_reviewer_holds_on_the_reviewed_commit() {
     use fleet::daemon::prs::{
         Posted,
-        PostedVerdict::{self, Approved, ChangesRequested, Commented},
+        PostedVerdict::{
+            self, Approved, ChangesRequested, Commented, CommentedBefore, CommentedOnDraft,
+        },
     };
     run(async {
         let rig = rig(&[]);
@@ -2060,6 +2070,32 @@ fn posted_review_returns_the_verdict_the_reviewer_holds_on_the_reviewed_commit()
                 "merged since, {state}"
             );
         }
+        for (state, expected) in [
+            ("APPROVED", posted(6, Approved)),
+            ("CHANGES_REQUESTED", posted(6, ChangesRequested)),
+            ("COMMENTED", posted(6, CommentedOnDraft)),
+        ] {
+            view_answers(
+                &rig,
+                json!([[review(6, state, "me")]]),
+                json!({"state":"OPEN","isDraft":true,"headRefOid":HEAD}),
+            );
+            rig.gh.forget_calls();
+            assert_eq!(
+                rig.prs.posted_review(&slack_review()).await.unwrap(),
+                expected,
+                "a draft, {state}"
+            );
+            assert!(!rig.gh.calls().iter().any(|call| call["argv"][1] == "user"));
+        }
+        let mut run = slack_review();
+        run.reviewer = "former".into();
+        approval_answers(&rig, json!([[review(6, "COMMENTED", "former")]]), HEAD);
+        assert_eq!(
+            rig.prs.posted_review(&run).await.unwrap(),
+            posted(6, CommentedBefore),
+            "gh signed in to another account since"
+        );
     });
 }
 
@@ -2213,6 +2249,36 @@ fn starts_a_council_review_on_a_head_the_account_already_reviewed() {
                 "{state}"
             );
         }
+    });
+}
+
+// it: a review the account still writes is no review of an earlier request: once sent, it answers
+#[test]
+fn a_review_still_being_written_is_not_part_of_the_baseline() {
+    run(async {
+        let rig = rig(&["o/r"]);
+        let review = |id: i64, who: &str, state: &str| json!({"id": id, "state": state, "commit_id": HEAD, "user": {"login": who}});
+        let mut routes = vec![
+            json!({
+                "argv": ["pr", "view", "7", "--repo", "o/r", "--json", COUNCIL],
+                "stdout": json!({
+                    "state": "OPEN", "author": {"login": "someone"}, "headRefName": "fix-7",
+                    "headRefOid": HEAD, "url": "https://github.com/o/r/pull/7",
+                }).to_string(),
+            }),
+            json!({ "argv": ["api", "user", "--jq", ".login"], "stdout": "me\n" }),
+        ];
+        routes.push(json!({
+            "argv": ["api", "repos/o/r/pulls/7/reviews?per_page=100", "--paginate", "--slurp"],
+            "stdout": json!([[
+                review(9, "Me", "COMMENTED"),
+                review(12, "me", "PENDING"),
+                review(15, "other", "APPROVED"),
+            ]]).to_string(),
+        }));
+        rig.gh.set(&json!({ "routes": routes }));
+        let target = rig.prs.review_target("o/r", 7).await.unwrap();
+        assert_eq!(target.baseline_review, 9);
     });
 }
 

@@ -242,6 +242,10 @@ pub enum PostedVerdict {
     Approved,
     ChangesRequested,
     Commented,
+    /// Comments on a PR that is a draft now: no verdict to tell, but they are posted.
+    CommentedOnDraft,
+    /// Comments of an account `gh` no longer uses: they end the review, with no proof to publish.
+    CommentedBefore,
 }
 
 /// A later comment leaves the reviewer's decision standing.
@@ -2355,17 +2359,23 @@ impl Prs {
             .ok_or("gh answered no PR author")?
             .eq_ignore_ascii_case(reviewer);
         let reviews = self.review_history(repo, number).await?;
+        let by_reviewer = |review: &&Value| {
+            review["user"]["login"]
+                .as_str()
+                .is_some_and(|who| who.eq_ignore_ascii_case(reviewer))
+        };
+        // A pending review keeps its id once sent: it then answers this request.
         let baseline_review = reviews
             .iter()
+            .filter(by_reviewer)
+            .filter(|review| review["state"].as_str() != Some("PENDING"))
             .filter_map(|review| review["id"].as_i64())
             .max()
             .unwrap_or(0);
         let reviewed_at_head = reviews.iter().any(|review| {
             review["commit_id"].as_str() == Some(head)
                 && review["state"].as_str() != Some("PENDING")
-                && review["user"]["login"]
-                    .as_str()
-                    .is_some_and(|who| who.eq_ignore_ascii_case(reviewer))
+                && by_reviewer(&review)
         });
         let approved_at_head = reviews
             .iter()
@@ -2375,9 +2385,7 @@ impl Prs {
                         review["state"].as_str(),
                         Some("APPROVED" | "CHANGES_REQUESTED" | "DISMISSED")
                     )
-                    && review["user"]["login"]
-                        .as_str()
-                        .is_some_and(|who| who.eq_ignore_ascii_case(reviewer))
+                    && by_reviewer(review)
             })
             .max_by_key(|review| review["id"].as_i64().unwrap_or(0))
             .is_some_and(|review| review["state"].as_str() == Some("APPROVED"));
@@ -2684,16 +2692,25 @@ impl Prs {
         if let Some(&(id, "APPROVED", _)) = standing {
             return Ok(posted(id, PostedVerdict::Approved));
         }
-        let me = self.gh(&["api", "user", "--jq", ".login"]).await?;
-        if current["state"] != "OPEN"
-            || current["isDraft"] != false
-            || !js_trim(&me).eq_ignore_ascii_case(&run.reviewer)
-        {
+        if current["state"] != "OPEN" {
             return Ok(None);
         }
         // An approval a later decision lifted is no comment to answer either.
-        let comment = reviews.iter().rev().find(|(_, state)| *state != "APPROVED");
-        Ok(comment.and_then(|&(id, _)| posted(id, PostedVerdict::Commented)))
+        let Some(&(id, _)) = reviews.iter().rev().find(|(_, state)| *state != "APPROVED") else {
+            return Ok(None);
+        };
+        if current["isDraft"] != false {
+            return Ok(posted(id, PostedVerdict::CommentedOnDraft));
+        }
+        let me = self.gh(&["api", "user", "--jq", ".login"]).await?;
+        Ok(posted(
+            id,
+            if js_trim(&me).eq_ignore_ascii_case(&run.reviewer) {
+                PostedVerdict::Commented
+            } else {
+                PostedVerdict::CommentedBefore
+            },
+        ))
     }
 
     pub async fn slack_approval(&self, run: &SlackReview) -> Result<Approval, String> {

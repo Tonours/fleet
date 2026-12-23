@@ -76,6 +76,26 @@ impl Storage {
         })
     }
 
+    /// The session of `thread` reviews `head` with every reply made before `now`, unless a
+    /// dialog still keeps its task from it.
+    pub fn cover_review_followups(
+        &self,
+        thread: &str,
+        head: &str,
+        now: i64,
+    ) -> Result<(), StorageError> {
+        self.with("cover review follow-ups", |conn| {
+            execute(
+                conn,
+                "UPDATE review_followups SET verified_head = ?, verified_at = ?, updated_at = ?
+                 WHERE thread = ? AND state = 'open'
+                 AND thread IN (SELECT id FROM threads WHERE state <> 'starting')",
+                params![head, now, iso_string(now_ms()), thread],
+            )?;
+            Ok(())
+        })
+    }
+
     /// Closes the open follow-up of this Slack thread and PR; `false` when none was open.
     pub fn close_review_followup(
         &self,

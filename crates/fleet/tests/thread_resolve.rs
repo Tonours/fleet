@@ -18,8 +18,8 @@ use fleet::daemon::socket::CallError;
 use fleet::daemon::tasks::Done;
 use fleet::daemon::threads::ThreadResolveResult;
 use fleet::storage::db::{
-    NewQuestion, NewThread, PaneFields, QuestionFrom, Resolved, ThreadFields, ThreadResolution,
-    ThreadState,
+    NewQuestion, NewThread, PaneFields, QuestionFrom, Resolved, SlackReview, SlackReviewExecutor,
+    Storage, ThreadFields, ThreadResolution, ThreadState,
 };
 use platform::{fake_herdr, install_fake_harness, node_path, wait_for};
 use regex::Regex;
@@ -1021,6 +1021,162 @@ fn waits_for_a_busy_thread_before_resolving_it_and_refuses_past_the_wait() {
         let (_, second) = resolve_while_busy(5_000, 200, false).await;
         assert_eq!(second.err().as_deref(), busy);
         assert!(started.elapsed() < Duration::from_secs(5));
+    });
+}
+
+/// The owner asked for the review `t1` runs.
+fn asked_review(storage: &Storage) {
+    storage
+        .insert_slack_review(&SlackReview {
+            thread: "t1".into(),
+            channel: String::new(),
+            root_ts: String::new(),
+            request_ts: "local-1".into(),
+            repo: "o/r".into(),
+            number: 7,
+            head: "a".repeat(40),
+            reviewer: "me".into(),
+            own: false,
+            baseline_review: 0,
+            executor: SlackReviewExecutor::Thread,
+            receipt: None,
+            created_at: "2026-12-22T10:00:00.000Z".into(),
+            verify_started_at: None,
+            result: None,
+            reaction: "pending".into(),
+            reacted_at: None,
+        })
+        .expect("review");
+}
+
+/// The next attempt of that review runs in `t2`.
+fn move_review(database: &str) {
+    rusqlite::Connection::open(database)
+        .expect("open")
+        .execute_batch(
+            "UPDATE slack_reviews SET thread = 't2';
+             INSERT INTO slack_review_retries (thread, attempt, result, earlier) VALUES ('t2', 1, '', '[\"t1\"]');",
+        )
+        .expect("move");
+}
+
+// it: a stop by the identifier the review first had reaches the discussion that runs it now, from
+// the command and from the Slack button; a discard stays on the discussion it names
+#[test]
+fn a_stop_by_the_first_identifier_reaches_the_running_review() {
+    run(async {
+        for (button, discard) in [(true, false), (false, false), (false, true)] {
+            let t = setup(None, false);
+            t.new_thread("t2", "next", &format!("{}/threads/t2", t.project_dir));
+            fs::create_dir_all(format!("{}/threads/t2", t.project_dir)).expect("mkdir");
+            t.t.storage
+                .set_thread_state("t2", ThreadState::Working, &ThreadFields::default())
+                .expect("state");
+            asked_review(&t.t.storage);
+            let threads = (t.t.restart)(&|_| {});
+            threads
+                .resolve(Some(&json!({ "id": "t1", "noReport": true })))
+                .await
+                .expect("first");
+            move_review(&format!("{}/fleet.sqlite", t.t.dir));
+            let asked = json!({ "id": "t1", "noReport": true, "discard": discard });
+            let stopped = if button {
+                threads.resolve(Some(&asked)).await
+            } else {
+                let owner = fleet::peer::caller::Caller::Owner;
+                threads.resolve_for(&owner, Some(&asked)).await
+            };
+            let next = if discard {
+                ThreadState::Working
+            } else {
+                assert_eq!(stopped.expect("stop").thread, "t2");
+                ThreadState::Resolved
+            };
+            assert_eq!(t.state("t2"), next, "{button} {discard}");
+        }
+    });
+}
+
+// it: a discard of the kept folder of a review that starts again by itself does not stop it
+#[test]
+fn a_discard_does_not_stop_a_review_that_starts_again() {
+    run(async {
+        let t = setup(None, false);
+        asked_review(&t.t.storage);
+        let threads = (t.t.restart)(&|_| {});
+        threads
+            .resolve(Some(&json!({ "id": "t1", "noReport": true })))
+            .await
+            .expect("first");
+        rusqlite::Connection::open(format!("{}/fleet.sqlite", t.t.dir))
+            .expect("open")
+            .execute(
+                "UPDATE threads SET kept = 'worktree kept: x', resolve_reason = 'retried' WHERE id = 't1'",
+                [],
+            )
+            .expect("kept");
+        for discard in [true, false] {
+            threads
+                .resolve(Some(&json!({ "id": "t1", "discard": discard })))
+                .await
+                .expect("again");
+            let reason = t.t.thread("t1").resolve_reason;
+            let expected = if discard { "retried" } else { "abandoned" };
+            assert_eq!(reason.as_deref(), Some(expected));
+        }
+    });
+}
+
+// it: an owner's stop that waited while its review moved to a new discussion stops that one
+#[test]
+fn a_stop_follows_the_review_that_moved_while_it_waited() {
+    run(async {
+        for moves in [true, false] {
+            let t = setup(None, false);
+            t.new_thread("t2", "next", &format!("{}/threads/t2", t.project_dir));
+            fs::create_dir_all(format!("{}/threads/t2", t.project_dir)).expect("mkdir");
+            t.t.storage
+                .set_thread_state("t2", ThreadState::Working, &ThreadFields::default())
+                .expect("state");
+            asked_review(&t.t.storage);
+            let threads = (t.t.restart)(&|deps| deps.busy_wait_ms = Some(5_000));
+            let gate = Done::new();
+            *t.t.panes.end_gate.borrow_mut() = Some(gate.clone());
+            let first = {
+                let threads = Rc::clone(&threads);
+                tokio::task::spawn_local(async move {
+                    threads.resolve(Some(&json!({ "id": "t1" }))).await
+                })
+            };
+            wait_for(|| !t.ended().is_empty(), 5000).await;
+            let database = format!("{}/fleet.sqlite", t.t.dir);
+            tokio::task::spawn_local(async move {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                if moves {
+                    move_review(&database);
+                }
+                gate.finish();
+            });
+            let stopped = tokio::time::timeout(
+                Duration::from_secs(10),
+                threads.resolve_for(
+                    &fleet::peer::caller::Caller::Owner,
+                    Some(&json!({ "id": "t1", "noReport": true })),
+                ),
+            )
+            .await
+            .expect("bounded wait")
+            .expect("stop");
+            first.await.expect("join").expect("first");
+            assert_eq!(stopped.thread, if moves { "t2" } else { "t1" });
+            assert_eq!(stopped.already, !moves);
+            let next = if moves {
+                ThreadState::Resolved
+            } else {
+                ThreadState::Working
+            };
+            assert_eq!(t.state("t2"), next);
+        }
     });
 }
 

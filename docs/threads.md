@@ -158,7 +158,7 @@ On Pi, a draft between the editor rules holds the handover. On hc, Fleet recogni
 
 A crash between ending the old session and starting the new one is finished by the next sweep.
 
-A `working` thread with no open session (no session reference, a missing session row, or one ended or crashed) on 2 sweeps in a row is relaunched: a `resumed` wake gives it a new session with its handoff, note and git state. The third loss within a day fails it with `session lost`; `fleet thread handover` restarts it, as any `failed` thread. A step in flight, a handover or a pending wake other than a relaunch holds it, so a relaunch whose new session dies before its handoff still counts; a `blocked` thread is left alone. The daily count survives a handover.
+A `working` thread with no open session (no session reference, a missing session row, or one ended or crashed) on 2 sweeps in a row is relaunched: a `resumed` wake gives it a new session with its handoff, note and git state. The third loss within a day fails it with `session lost`; `fleet thread handover` restarts it, as any `failed` thread. A step in flight, a handover or a pending wake other than a relaunch holds it, so a relaunch whose new session dies before its handoff still counts; a `blocked` thread is left alone. The daily count survives a handover. A pending review of another author's PR is not relaunched: it [starts again by itself](slack.md#review-verdicts-in-the-thread).
 
 ### Worker updates
 

@@ -82,12 +82,17 @@ impl Threads {
             return Err(CallError::Refused(DISCARD_OWNER_ONLY.into()));
         }
         super::super::routing::check_resolve_target(&self.storage, &role, &thread)?;
-        if self.inflight.borrow().contains(&thread.id) {
-            self.free(&thread.id).await;
+        let asked = thread.id.clone();
+        let busy = self.inflight.borrow().contains(&asked);
+        if busy {
+            self.free(&asked).await;
             thread = self
                 .storage
-                .thread(&thread.id)?
-                .ok_or_else(|| CallError::range(format!("unknown thread {}", thread.id)))?;
+                .thread(&asked)?
+                .ok_or_else(|| CallError::range(format!("unknown thread {asked}")))?;
+        }
+        thread = self.follow_review(thread, discard).await?;
+        if busy || thread.id != asked {
             super::super::routing::check_resolve_target(&self.storage, &caller_role()?, &thread)?;
         }
         let is_chief = matches!(role, Actor::Exchange(_));
@@ -107,11 +112,26 @@ impl Threads {
         Ok(res)
     }
 
+    /// The discussion that runs now the review `thread` started: a stop is for it. A discard
+    /// is for the worktree `thread` kept.
+    async fn follow_review(&self, thread: ThreadRecord, discard: bool) -> CallResult<ThreadRecord> {
+        let mut current = thread;
+        while !discard && let Some(next) = self.storage.slack_review_moved_to(&current.id)? {
+            self.free(&next).await;
+            current = self
+                .storage
+                .thread(&next)?
+                .ok_or_else(|| CallError::range(format!("unknown thread {next}")))?;
+        }
+        Ok(current)
+    }
+
     pub async fn resolve(
         self: &Rc<Self>,
         params: Option<&Value>,
     ) -> CallResult<ThreadResolveResult> {
         let (thread, no_report, reason, discard) = self.resolve_target(params)?;
+        let thread = self.follow_review(thread, discard).await?;
         self.resolve_record(thread, no_report, reason, discard)
             .await
     }
@@ -178,7 +198,7 @@ impl Threads {
         ))
     }
 
-    async fn resolve_record(
+    pub(super) async fn resolve_record(
         self: &Rc<Self>,
         thread: ThreadRecord,
         no_report: bool,
@@ -187,13 +207,21 @@ impl Threads {
     ) -> CallResult<ThreadResolveResult> {
         let id = thread.id.clone();
         let no_report = no_report && thread.kind == ThreadKind::Discussion;
+        // A resolve stops a requested review that has no verdict yet, even once its last
+        // session ended: the reason says so. A discard only drops the worktree.
+        let pending = !discard
+            && self
+                .storage
+                .slack_review(&id)?
+                .is_some_and(|review| !review.own && review.reaction == "pending");
+        let reason = reason.or_else(|| pending.then(|| "abandoned".to_string()));
         if thread.state == ThreadState::Starting && !self.storage.mission_draining(&id)? {
             return Err(CallError::Other(format!("thread {id} is starting")));
         }
         if thread.state == ThreadState::Resolved && thread.kept.is_none() {
             // A reason given late, or lost to a stop after the resolve, still lands.
-            if let Some(reason) = &reason {
-                self.storage.set_resolve_reason(&id, reason)?;
+            if reason.is_some() {
+                self.storage.set_resolve_reason(&id, reason.as_deref())?;
             }
             return Ok(ThreadResolveResult::already(&thread));
         }
@@ -206,13 +234,24 @@ impl Threads {
         if self.inflight.borrow().contains(&id) {
             return Err(CallError::Other(format!("thread {id} is busy; try again")));
         }
+        // Written before the resolve: a stop between the two would leave a review
+        // that starts again looking like one the owner stopped.
+        let before = thread.resolve_reason;
+        let kept = thread.state == ThreadState::Resolved;
+        let reason = reason.or_else(|| before.clone().filter(|_| kept));
+        if reason != before {
+            self.storage.set_resolve_reason(&id, reason.as_deref())?;
+        }
         let step = self
             .held(
                 &id,
                 self.resolve_step(&id, ThreadResolution::Owner, None, no_report, discard),
             )
-            .await?;
-        let Some((done, report)) = step else {
+            .await;
+        if !matches!(step, Ok(Some(_))) && reason != before {
+            self.storage.set_resolve_reason(&id, before.as_deref())?;
+        }
+        let Some((done, report)) = step? else {
             return match self.storage.thread(&id)? {
                 Some(thread) if thread.state == ThreadState::Resolved => {
                     Ok(ThreadResolveResult::already(&thread))
@@ -223,9 +262,6 @@ impl Threads {
                 ))),
             };
         };
-        if let Some(reason) = &reason {
-            self.storage.set_resolve_reason(&id, reason)?;
-        }
         Ok(ThreadResolveResult {
             thread: id,
             resolution: done.resolution,

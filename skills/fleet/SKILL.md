@@ -5,7 +5,7 @@ description: Operates fleet, the owner's daemon of proactive agents and task thr
 
 # fleet
 
-fleet is the owner's daemon of proactive agents and task threads; the configured runtime (Herdr or hc) provides its panes. The `fleet` command talks to the daemon socket and prints JSON, except `fleet topo`, `fleet control` and `fleet logs`. The full behaviour is in the fleet checkout's `docs/` (`docs/cli.md` lists every command).
+fleet is the owner's daemon of proactive agents and task threads; the configured runtime (Herdr or hc) provides its panes. The `fleet` command talks to the daemon socket and prints JSON, except `fleet topo`, `fleet control`, `fleet logs`, `fleet queue`, `fleet followup list` and a `fleet thread handover` that waits or is cancelled, which print text. The full behaviour is in the fleet checkout's `docs/` (`docs/cli.md` lists every command).
 
 ## Go deeper
 

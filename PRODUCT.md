@@ -6,11 +6,11 @@ product
 
 ## Users
 
-The owner of a personal Mac agent orchestration tool, supervising task threads, PRs and decisions from Herdr. Source: README.md.
+The owner of a personal Mac agent orchestration tool, supervising task threads, PRs and decisions from the terminal, the Herdr app or Fleet Desktop. Source: README.md.
 
 ## Product Purpose
 
-Identify work that needs attention, understand its observed state, and open the relevant decision, PR or terminal. `fleet topo` supports comparison and inspection, and ends with the command that takes each pending decision. `fleet control` shows the same snapshot live and takes those decisions.
+Identify work that needs attention, understand its observed state, and open the relevant decision, PR or terminal. `fleet topo` supports comparison and inspection, and ends with the command that takes each pending decision. `fleet control` shows the same snapshot live and takes those decisions. The Herdr app mod counts what waits and answers it in a window. Fleet Desktop is an optional window with three spaces: **Fleet** for decisions and the Chief conversation, **Mes PR** for the owner's PRs, **Reviews** for the reviews agents prepared.
 
 ## Brand Personality
 

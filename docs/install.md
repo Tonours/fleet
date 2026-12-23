@@ -1,28 +1,8 @@
 # Install
 
-You get the fleet daemon running under launchd and a starter configuration. The herdr plugin fetches or builds the binaries, then its `fleet: setup` action installs the service. With Claude Code available, setup also seeds the interlocutor in its herdr workspace.
+This page takes a Mac from nothing to a first running thread. You install the herdr plugin, which fetches or builds the binaries. Its setup action then writes a starter configuration and runs the daemon under launchd.
 
-
-## Optional Fleet Desktop window
-
-Use the [source build and local demo](desktop.md#run) on Linux or macOS. The daemon still runs on macOS. This checkout builds the window separately from the service. Start with the simulated peer. Before connecting a real instance, follow the [staged rehearsal](desktop-rehearsal.md) and verify your previous control and alert routes.
-
-### Build a desktop package
-
-Use the [desktop prerequisites](desktop.md#run) on the target operating system. From the repository root, run
-
-```sh
-cd app/desktop
-npm ci
-npm run package
-```
-
-The build embeds the web assets and packages only the window. Keep the daemon and CLI on their own installation path. The probe remains available through `npm run probe`. CI builds the packages for inspection without uploading or installing them.
-
-- On Linux, find the native Debian package under `src-tauri/target/release/bundle/deb/`. Inspect its dependencies with `dpkg-deb --info` before using it on a compatible system. Build on the oldest distribution you intend to support.
-- On macOS, find `src-tauri/target/release/bundle/macos/Fleet Desktop.app`. The build signs it locally and checks the signature. Keep the separate Fleet notification helper in place. Public distribution still needs Developer ID signing and notarization.
-
-For handoff, record the source revision, operating system and architecture. Archive the Mac app with `ditto -c -k --keepParent "Fleet Desktop.app" Fleet-Desktop.zip` from its bundle directory. Run `shasum -a 256` on each archive and compare the digest after transfer. To discard a test build, remove its package. Closing the window leaves the daemon running. Follow the [rollback procedure](desktop-rehearsal.md#return-to-the-previous-controls) before changing an active deployment.
+No herdr terminal app on this Mac? Follow [Install without herdr](#install-without-herdr) in place of steps 1 and 2. For the optional window, see [Fleet Desktop](#fleet-desktop).
 
 ## Prerequisites
 
@@ -30,9 +10,10 @@ For handoff, record the source revision, operating system and architecture. Arch
 - herdr 0.9.0 or later.
 - The Xcode Command Line Tools, for git: `xcode-select --install`.
 - At least one harness, already logged in: Claude Code, Codex or Pi.
-- `gh`, logged in. It is optional, but without it threads do not follow their PRs and never sleep for them, so the `checks-failed` and `review-commented` wakes never fire. Only reviews by repository peers (owner, member or collaborator) and bots wake a worker; other feedback stays visible as an event.
+- `gh`, logged in. It is optional, but without it threads do not follow their PRs and never sleep for them, so the `checks-failed` and `review-commented` wakes never fire.
+- A stable Rust toolchain ([rustup](https://rustup.rs)), unless published binaries match your version. The build first tries the `dist` branch, whose binaries must come from your exact clean commit and run on your Mac. Otherwise it compiles from source. `FLEET_BUILD=source` forces the compile ([Operations](operations.md#prebuilt-from-the-dist-branch)).
 
-The build first takes the binaries published on the `dist` branch (by `scripts/publish-dist.sh`), when they were built from your exact clean commit and run on your Mac. Otherwise it compiles from source, so install a stable Rust toolchain ([rustup](https://rustup.rs)). `FLEET_BUILD=source` forces the compile. GitHub Releases provide [Apple silicon archives](development.md#release) for manual download.
+GitHub Releases also provide [Apple silicon archives](development.md#release) for manual download.
 
 ## 1. Install the plugin
 
@@ -67,7 +48,9 @@ Without the plugin, run `bin/fleet-service setup` from the checkout, or see [Ins
 4. checks the configuration;
 5. writes `~/Library/LaunchAgents/com.tonours.fleet.plist` and loads it, so the daemon starts now and at each login. When `[superagent.watchdog] enabled` is true it also installs the watchdog job `com.tonours.fleet.watchdog`.
 
-The daily improvement job is separate: `fleet-service` neither installs nor updates it ([Daily improvement](daily-improvement.md)). It keeps your existing configuration and agent files. It refreshes the skill links and launchd plist. Each refusal is one line, shown as a herdr notification. [Operations](operations.md#the-service) has the details.
+Setup keeps an existing configuration and existing agent files. It refreshes the skill links and the launchd plist each time. Each refusal is one line, shown as a herdr notification. [Operations](operations.md#the-service) has the details.
+
+The daily improvement job is separate: `fleet-service` neither installs nor updates it ([Daily improvement](daily-improvement.md)).
 
 ## 3. Review the configuration
 
@@ -126,6 +109,29 @@ Or run `bin/fleet <command>` from the checkout.
 - `fleet control` opens the [cockpit](control.md), a live view of what needs you.
 - With `agents/chief-of-staff.md` configured, the interlocutor waits in the herdr workspace `fleet:chief-of-staff`.
 
+## 8. Start a first thread
+
+A thread works in a project. Create one from a terminal outside fleet, with the path of a clone you have:
+
+```sh
+git -C /opt/me/work/api remote set-head origin --auto
+fleet project add api --goal "Ship the API." --harness claude \
+  --repo /opt/me/work/api --instructions "Run the tests before each commit." \
+  --harness-arg=--permission-mode --harness-arg=acceptEdits \
+  --harness-arg=--allowedTools --harness-arg="Bash(fleet:*)" \
+  --harness-arg="Bash(git:*)" --harness-arg="Bash(gh:*)"
+```
+
+The first command sets the default branch threads start from. [Projects](configuration.md#projects) lists every key. Then start the thread:
+
+```sh
+fleet thread start api --slug login-timeout --task "The login page times out. Find out why and fix it."
+```
+
+It works on its own branch and git worktree, in its own pane. When the outcome is `blocked`, answer the dialog in that pane, often Claude Code's folder trust prompt. Follow it with `fleet topo` or `fleet control`.
+
+With the interlocutor running, you can ask for the same thing in plain words in `fleet:chief-of-staff`. [Threads](threads.md) covers what happens next.
+
 ## Troubleshooting
 
 - **`fleet status` cannot reach the daemon**: read `~/Library/Logs/fleet/daemon.log`, which says why the configuration does not load.
@@ -144,7 +150,7 @@ herdr plugin action invoke fleet-update --plugin fleet
 
 It runs `herdr plugin update fleet --yes`, then activates the new version, which restarts the daemon on it. An update herdr reports as unchanged restarts nothing.
 
-Each update fetches the published binaries or builds from source, as at install. CI runs Node tests, checks Rust formatting and checks that the Rust library compiles on Linux. A published GitHub release attaches the Apple silicon binaries. If the build fails, herdr keeps the installed version. Read the build error, fix the local requirement and retry.
+Each update fetches the published binaries or builds from source, as at install. If the build fails, herdr keeps the installed version. Read the build error, fix the local requirement and retry.
 
 A linked checkout updates by hand:
 
@@ -165,15 +171,52 @@ git clone https://github.com/Tonours/fleet.git "$HOME/Library/Application Suppor
 sh "$HOME/Library/Application Support/fleet/source/scripts/install"
 ```
 
-The script builds that clone (`sh plugin/fleet.sh build`), then runs `bin/fleet-service setup`. Setup copies the clone into `<data dir>/app/<commit>` and the daemon runs that copy, as with the plugin, so a new build that does not start falls back to the previous copy, mod and skill links included. Without herdr, setup writes `runtime = "hc"` with `hc` and `herdr-app`, and installs the [app mod](hc.md#the-herdr-app-mod). `FLEET_DATA_DIR` moves the clone with the data folder, and `FLEET_REPO` and `FLEET_REF` pick another remote or branch for the first clone. `FLEET_SOURCE` points only this script at another clone: setup and `fleet-service update` manage `<data dir>/source` alone, so a clone elsewhere runs as a linked checkout, with no rollback copy, and update refuses it. To move an install, set `FLEET_DATA_DIR`.
+The script builds that clone (`sh plugin/fleet.sh build`), then runs `bin/fleet-service setup`, which:
 
-`fleet-service update` runs the script again: it fast-forwards the clone, builds it, and runs setup, which restarts the daemon. A clone with local changes is refused, and so is a second install while one runs. When the build fails, the clone goes back to the commit it was on, unless it changed meanwhile: then it stays as it is. An install that was stopped leaves its lock; the next one takes it over once no process has that pid, and names the lock when it refuses. The script finds herdr on `PATH`, then in `~/.local/bin`, `~/bin`, `/opt/homebrew/bin` and `/usr/local/bin`.
+- copies the clone into `<data dir>/app/<commit>`, and the daemon runs that copy, as with the plugin. A new build that does not start falls back to the previous copy, mod and skill links included;
+- writes `runtime = "hc"` with `hc` and `herdr-app` when it creates `fleet.toml` without herdr;
+- installs the [app mod](hc.md#the-herdr-app-mod).
 
-The script refuses while herdr lists the fleet plugin, or when herdr cannot list its plugins: one Mac runs one fleet. Update the plugin with `fleet: update`, or remove it first.
+| Variable | Effect |
+| --- | --- |
+| `FLEET_DATA_DIR` | Moves the data folder, and the clone with it. Set it to move an install. |
+| `FLEET_REPO`, `FLEET_REF` | Another remote or branch for the first clone. |
+| `FLEET_SOURCE` | Points only this script at another clone. Setup and `fleet-service update` manage `<data dir>/source` alone, so a clone elsewhere runs as a linked checkout, with no rollback copy, and update refuses it. |
+
+To update, run `bin/fleet-service update` from the clone. It runs the script again: it fast-forwards the clone, builds it, and runs setup, which restarts the daemon.
+
+The script refuses:
+
+- a clone with local changes;
+- a second install while one runs. A stopped install leaves its lock, which the next one takes over once no process has that pid. The refusal names the lock;
+- a Mac where herdr lists the fleet plugin, or cannot list its plugins: one Mac runs one fleet. Update the plugin with `fleet: update`, or remove it first. The script finds herdr on `PATH`, then in `~/.local/bin`, `~/bin`, `/opt/homebrew/bin` and `/usr/local/bin`.
+
+When the build fails, the clone goes back to the commit it was on, unless it changed meanwhile: then it stays as it is.
+
+## Fleet Desktop
+
+[Fleet Desktop](desktop.md) is a separate window on the daemon, for macOS or Linux. The plugin does not install it: build it from this repository. Try its [demo](desktop.md#try-the-demo) first, then follow the [staged rehearsal](desktop-rehearsal.md) before you connect it to a real daemon.
+
+### Build a desktop package
+
+On the target operating system, with the [desktop prerequisites](desktop.md#run), from the repository root:
+
+```sh
+cd app/desktop
+npm ci
+npm run package
+```
+
+The package holds only the window. The daemon and the CLI keep their own installation. CI builds the packages and uploads none.
+
+- On Linux, find the native Debian package under `src-tauri/target/release/bundle/deb/`. Inspect its dependencies with `dpkg-deb --info` before using it on a compatible system. Build on the oldest distribution you intend to support.
+- On macOS, find `src-tauri/target/release/bundle/macos/Fleet Desktop.app`. The build signs it locally and checks the signature. Keep the separate Fleet notification helper in place. Public distribution still needs Developer ID signing and notarization.
+
+For handoff, record the source revision, operating system and architecture. Archive the Mac app with `ditto -c -k --keepParent "Fleet Desktop.app" Fleet-Desktop.zip` from its bundle directory. Run `shasum -a 256` on each archive and compare the digest after transfer. To discard a test build, remove its package. Closing the window leaves the daemon running. Follow the [rollback procedure](desktop-rehearsal.md#return-to-the-previous-controls) before changing an active deployment.
 
 ## Remove
 
-The action `fleet: remove service` (or `bin/fleet-service remove`) unloads the launchd agent and deletes its plist. The configuration and the data folder stay.
+The action `fleet: remove service` (or `bin/fleet-service remove`) unloads the launchd agent, and the watchdog's, and deletes their plists. The configuration and the data folder stay.
 
 ## Several Macs
 

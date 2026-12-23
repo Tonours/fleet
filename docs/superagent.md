@@ -35,7 +35,8 @@ the same conversation. Subscriptions belong to the thread and survive rotation
 and daemon restarts. Only working, blocked or sleeping recipients get messages.
 
 You and the chief can manage subscriptions. A coordinator controls its own
-workers, and a current worker session controls itself. For Slack, a worker or
+workers, a specialist the threads its sessions started, and a current worker
+session controls itself. For Slack, a worker or
 coordinator can only bind a root whose daemon-owned post belongs to the target
 thread. Only you and the chief's exchange pane bind a chief conversation root. GitHub and Linear
 subscriptions may carry context across projects within your source policy.
@@ -62,11 +63,12 @@ fleet thread steer <thread> --request-file /absolute/path/to/direction.txt
 fleet job stop <job-id>
 ```
 
-Run `steer` from your terminal outside Fleet panes or the chief's exchange pane, or ask the chief on Slack. Other Fleet sessions use
+Run `steer` from your terminal outside Fleet panes or the chief's exchange pane, or ask the chief in a Slack DM. The specialist that started the thread, and a coordinator for its own workers, can steer it too, under their own name. Other Fleet sessions use
 `fleet ask thread` instead.
+
 An owner request can enter a working Claude thread after the input box
 is verified empty. Blocked and unknown panes refuse input; Pi and Codex retain
-idle delivery, as do chief requests. The exchange pane is unaffected. Current-session and pause checks
+idle delivery, as do chief, specialist and coordinator requests. The exchange pane is unaffected. Current-session and pause checks
 run again after asynchronous inspection. A job stop checks thread authority,
 kills its process group, and produces one `job-done` wake. Resolving the thread
 takes precedence and suppresses its completion wake.
@@ -206,7 +208,10 @@ configured interval, then re-reads the current lifecycle and rejects changed
 sessions. Screens and the clock-derived stalled flag remain evidence for the
 model; they are not staleness keys. Observation evidence comes from the trusted
 owner process, not from model output, and is not an isolation boundary against a
-compromised owner-UID process. Default action is a deterministic escalated question. With
+compromised owner-UID process.
+
+The default action is a question about the thread. It goes to the
+`chief-of-staff` first when one is configured, and to you directly otherwise. With
 `recover = true`, only failed or idle/gone threads can be handed over through
 the existing guarded lifecycle. A working or blocked pane is escalated. Existing
 breaker stop answers and open questions hold recovery; a persisted per-thread

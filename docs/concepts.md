@@ -79,7 +79,14 @@ With `[linear]` set, the daemon takes the Linear tickets assigned to you to a re
 
 With `[slack]` set, the daemon posts what needs you to your Slack DM, or to the channel you set: escalated questions, the proposals the decider left you, and your own PRs once ready, with new feedback, red CI or a merge conflict. You answer and approve from its buttons, start, pause and resolve threads, read `topo`, and send anything else to the chief, which replies in the thread.
 
-Mention `@fleet` in any other channel and the chief reads that conversation and answers in its thread. A mention carries your rights, like your DM, since you wrote it, although your colleagues wrote part of what it reads. A mention that asks for a review, a ticket or an investigation starts work as you: a review is a discussion that reviews the PR and posts its findings on GitHub as comments, never an approval; a ticket, asked in a thread, is one that finds or creates its Linear ticket; and an investigation, asked in a thread, is one that digs into the bug. See [Slack](slack.md).
+Mention `@fleet` in any other channel and the chief reads that conversation and answers in its thread. A mention carries your rights, like your DM, since you wrote it, although your colleagues wrote part of what it reads. Some mentions start work as you:
+
+- a **review** starts a discussion that reviews the PR and posts its findings on GitHub. It only comments, unless `council.auto-verdict` lets it approve or request changes;
+- a **ticket** starts a discussion that finds or creates the Linear ticket;
+- an **investigation** starts a discussion that digs into the bug;
+- a **fix** is your go on a Linear ticket, written first when there is none, and the Linear intake starts it.
+
+See [Slack](slack.md#commands-in-a-mention).
 
 ## Questions, proposals and effects
 
@@ -88,10 +95,10 @@ Mention `@fleet` in any other channel and the chief reads that conversation and 
 Nothing waits for you by default. The chief and the coordinators act as you, and a one-shot decider decides what is left ([ADR 0019](adr/0019-the-chief-and-coordinators-decide-for-the-owner.md)).
 
 - **Question**: a session asks with `fleet question`. A worker's goes to its coordinator, a top-level thread's or an agent's to the decider. The decider answers from fleet, its memory, Linear, GitHub and the code. When none of them holds the answer, it escalates the question once, rephrased, with a recommendation (`fleet escalate --recommend <key>` or `--recommend-text <text>`; one is required). A discussion's question and the interlocutor's own go straight to you. You answer only an escalated question. Your answer is typed back into the pane, or read from `fleet context`.
-- **Proposal**: anything with an effect is a pending record with its exact arguments. The decider approves or rejects it. A proposal the chief or a coordinator makes is approved at creation. What the decider leaves is yours to approve, reject with a reason, or let expire after 24 hours.
+- **Proposal**: anything with an effect is a pending record with its exact arguments. The decider approves or rejects it. A proposal the chief, a coordinator or a specialist makes is approved at creation, with [two exceptions](agents.md#proposals-and-effects). What the decider leaves is yours to approve, reject with a reason, or let expire after 24 hours.
 - **Effect**: an approved proposal of an effect tool runs at most once ([ADR 0005](adr/0005-effects-run-at-most-once.md)); no effect tool is built in today, and `fleet.remember`, `fleet.project` and `fleet.config` are applied once by the daemon when approved. When the daemon cannot tell whether a retry already applied, the effect stays `unknown`. The decider settles it, or leaves it to you.
 
-The decider also takes the kept worktrees no retry can clean. Every decision records who made it. The decisions of the last 24 hours show in `fleet topo` as `Décidé pour toi`. `fleet pause` stops all of them.
+The decider also takes the kept worktrees no retry can clean, and the failed threads, grouped by project and failure. Every decision records who made it. The decisions of the last 24 hours show in `fleet topo` as `Décidé pour toi`. `fleet pause` stops all of them.
 
 The daemon's own proposals are `fleet.remember` (a memory line), `fleet.project` (a new project) and `fleet.config` (a configuration file change). No built-in effect tool exists, so agents cannot propose any other effect.
 
@@ -103,10 +110,11 @@ The daemon knows who calls from the calling process, never from an argument:
 - any other caller it can classify is you, the owner;
 - a caller it cannot classify is refused owner actions.
 
-Owner actions (decisions, pause, restart and the like) are refused from sessions, with two exceptions that act as you:
+Owner actions (decisions, pause, restart and the like) are refused from sessions, with three exceptions that act as you:
 
 - any open session of the interlocutor, its exchange pane or a one-shot such as the decider;
-- the open pane session of a coordinator, a top-level thread that is `working` or `blocked`.
+- any open session of a [specialist](agents.md#specialists);
+- the open pane session of a coordinator, a top-level thread that is `working` or `blocked` and that no specialist started.
 
 A worker, any other agent and an ended or replaced session stay refused. See [CLI](cli.md#who-may-call-what).
 
@@ -117,8 +125,9 @@ Starting a thread and asking a thread are narrower: the chief makes those calls 
 - **The board**: what needs you, then your topics by stage, panes, agents, PR reviews and the brief. `fleet topo` prints it as text and ends with the command that decides each item that needs you.
 - **The cockpit**: `fleet control` draws the same snapshot live, in tabs, with a journal, activity sparklines and each thread's step trail, and lets you answer, approve or reject from it ([The control cockpit](control.md)).
 - **Needs you** holds only an escalated question, a proposal or an unknown effect the decider left, a blocked dialog and a repository to trust.
-- **Interruptions**, herdr notifications: questions escalated or unanswered for 15 minutes, your PRs becoming ready, feedback, failed CI, PR endings and stuck work. Slack has its own quiet, mute and digest settings. See [Interruptions](board.md#interruptions).
+- **Interruptions**, herdr notifications: questions escalated or unanswered for 15 minutes, your PRs becoming ready or approved, feedback, failed CI, merge conflicts, PR endings and stuck work. Slack has its own quiet, mute and digest settings. See [Interruptions](board.md#interruptions).
 - **The brief**: when you come back after 4 hours or more, what changed, in three lines.
+
 See [The board](board.md).
 
 ## Where things live

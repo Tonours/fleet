@@ -2,18 +2,6 @@
 
 With `[linear]` set, the daemon takes the Linear tickets assigned to you to a ready PR. Every 5 minutes, and again as soon as a triage ends, it reads your tickets in a Todo state of the mapped teams and rates each one. In live mode it starts a thread that plans, implements, reviews and opens the PR. It never merges. See [ADR 0018](adr/0018-the-daemon-takes-assigned-linear-tickets-to-a-ready-pr.md) for the reasons and limits.
 
-## Desktop missions
-
-A [desktop mission](desktop.md#missions-and-plans) is identified by its Linear UUID. A managed issue still goes through triage, trust and the ordinary start decision. While awaiting plan approval it stays outside the four live slots. The grant binds the ticket revision, input, destination, next start and clarification to one plan version and fingerprint. The technical work plan may refine the implementation. A change to the expected result, product rule or scope needs an owner decision. Questions on managed work go directly to the owner.
-
-The two managed worker roles can [report checks](cli.md#report-a-check) against the implementation PR. A linked specialist already running can finish before the next poll. Fleet retains its binding when Linear moves directly to Completed. Before showing a queued plan after a restart Fleet reads its destination, including when returning a prior receipt.
-
-The coordinator starts implementation first and may assign one independent verification worker on its own branch. It cannot count verification as implementation. The project queue limit still applies. With only one slot, checks may wait behind a blocked worker. A specialist runs a single implementation. A tick carrying a managed start runs in a one-shot session bound to that tick, even for an agent with an exchange pane. An approved PR branch can be taken up again when its previous holder has finished. The existing project and repository checks still apply. Work that has no stored binding, managed parent or identifiable ticket reference cannot be associated automatically.
-
-A coordinator that ends without any implementation leaves the mission open. Use **Abandonner** to release its slot.
-
-A mission pause holds new starts and dispatches. A command already sent can finish. Pending work resumes on the next sweep after the source and grant are checked again. A running mission retains its approved scope. A later Linear comment or specialist roster change does not change the running grant. Queued work still uses the current roster. A queued verification waits for capacity and keeps a live coordinator open. Each subsequent start uses a new verification branch. Before the first start, changed inputs require renewed authorization and review. Deferred handovers retain their usual expiry. Abandonment asks Fleet to stop the threads and retains the history. It cannot undo work already performed or delete an issue in Linear.
-
 ## Set it up
 
 1. Create a personal API key in Linear (Settings, Security & access, Personal API keys), then store it in the Keychain of the daemon's Mac. Only `/usr/bin/security` may read it:
@@ -75,8 +63,8 @@ Open Claude once in the intake project's folder and once in each ticket repo, so
 1. A poll reads your assigned issues in an `unstarted` state of the mapped teams, all pages. A ticket labelled `fleet:skip` is skipped.
 2. The triage rates the ticket: Etabli tier (`small`, `standard`, `high-risk`), security, and three confidence axes from 0 to 1 (requirements, repo, scope). It picks the repo and the branch `<type>/<ticket>-<slug>`, the slug cut to its first 3 words. Three bad answers fail the ticket.
 3. Shadow mode stops here. Live mode goes on:
-   - Every ticket asks the owner before it can start. The approval is bound to the ticket ID and content, team, project, repository, branch, the specialist it goes to or its coordinator, start number and ticket revision; a change to any of them, a specialist registered for the repository included, requires a new approval, and a Linear update that changes none of them only makes fleet read the ticket again. A low axis or triage question is included in the prompt. The question reads `<IDENT> "<title>": <triage question> Unsure about <axis> (<value>). go approves this exact ticket revision, repository <repo>, branch <branch>, and starts it as a coordinator thread …` (`hands it to specialist <name>` when one owns the repository), then what `go`, `skip` and a text alone do. Only the owner can answer it; the decider and other sessions may not authorize a start, and a session's `fleet thread start` that names a ticket's branch is held to that approval: it needs the approved project, repository and branch on a ticket fleet has read since Linear last changed it and that waits in the queue, approved, not skipped, stopped or waiting for folder trust; the start makes the ticket the thread's own, so one approval starts one thread. Your own request through the chief of staff carries your right instead: its exchange pane, or the one-shot of your own Slack message ([Slack](slack.md)), starts a ticket thread without the approval, as you do. That start adopts no ticket waiting in the queue, and a `--queue` start it recorded needs the approval once that session has ended. A `fleet thread start --pr` on an open PR resumes existing work and needs no approval, even when the PR's branch names a ticket; it is still refused while another live thread holds that ticket. A ticket handed to a specialist is that specialist's own session's to start, on the approval that names it ([The decider](interlocutor.md#the-decider)).
-     Configuration rejects `ask: false`. `ask: true` is accepted and optional.
+   - Every ticket asks you before it can start, and only you can answer: the decider and other sessions may not authorize a start ([what the approval covers](#what-your-go-covers)). The question reads `<IDENT> "<title>": <triage question> Unsure about <axis> (<value>). go approves this exact ticket revision, repository <repo>, branch <branch>, and starts it as a coordinator thread …` (`hands it to specialist <name>` when one owns the repository), then what `go`, `skip` and a text alone do. It includes the triage question and any axis rated below 0.7.
+   - Configuration rejects `ask: false`. `ask: true` is accepted and optional.
    - A folder Claude has not trusted holds the ticket until it does.
 4. At most 4 tickets run at once. Each gets a coordinator thread in the intake project, on `claude-sonnet-5-5` at effort `medium`; the ticket moves to the team's first started state, retried at later polls after a failure, up to three attempts in all and only while the issue is still unstarted. A non-security ticket on a repo a specialist owns goes to that specialist instead, which starts the worker itself ([Agents](agents.md#its-tickets)).
 5. The coordinator starts one worker on the ticket's branch:
@@ -85,11 +73,24 @@ Open Claude once in the intake project's folder and once in each ticket repo, so
    - Then the worker opens a PR ready for review (not a draft) with the PR body contract and `fixes <ticket>`, runs no council and posts no validator review, ends its turn after each push (fleet wakes it on failed checks and on GitHub review feedback), and fixes CI. Fleet's readiness check marks a same-repository PR ready (drafts are not excluded) when CI is green and no review thread opened by someone else is unresolved.
 6. You review and merge. The merge closes the ticket `done` and resolves its threads.
 
-A ticket changed in Linear before it starts (its text, labels, comments, parent or sub-issues) is triaged again. A started ticket unassigned from you, canceled, or moved back to backlog or triage stops its threads, coordinator first. A closed ticket (`skipped`, `failed`, `stopped`, `done`) is taken again, as a new triage, once it is back in your Todo and changed in Linear: removing `fleet:skip` is such a change. A ticket that already had a thread starts again on a new branch, ending in `-r2`, `-r3` and so on.
+A ticket changed in Linear before it starts (its text, labels, comments, parent or sub-issues) is triaged again. One that leaves Todo, is no longer yours, gets the `fleet:skip` label or moves to an unmapped team before it starts is `skipped`, with the reason in its note.
+
+A started ticket unassigned from you, canceled, or moved back to backlog or triage stops its threads, coordinator first. A closed ticket (`skipped`, `failed`, `stopped`, `done`) is taken again, as a new triage, once it is back in your Todo and changed in Linear: removing `fleet:skip` is such a change. A ticket that already had a thread starts again on a new branch, ending in `-r2`, `-r3` and so on.
 
 When a ticket's thread fails, the ticket stays `started` with a note. Retry the thread or resolve it.
 
 A start fleet refuses is not retried at each poll. `ticket ENG-1 is already on thread <project>/<slug> (<id>)` links the ticket to that thread when it is live, top-level and names the ticket, whatever its project or age. Any other start failure (a refusal, an outage) fails the ticket with `start refused: <cause>`; a start cut by a pause or a stop waits in the queue. Relaunch it (`Relaunch` in Slack, or the ticket retry) once the cause is gone: a failed ticket with a triage goes back to the queue and starts without editing it in Linear.
+
+### What your go covers
+
+The approval is bound to the ticket ID and content, team, project, repository, branch, the specialist it goes to or its coordinator, start number and ticket revision. A change to any of them, a specialist registered for the repository included, requires a new approval. A Linear update that changes none of them only makes fleet read the ticket again.
+
+Who may start a thread on a ticket's branch:
+
+- A session's `fleet thread start` that names the branch is held to your approval. It needs the approved project, repository and branch, on a ticket fleet has read since Linear last changed it and that waits in the queue: approved, not skipped, stopped or waiting for folder trust. The start makes the ticket the thread's own, so one approval starts one thread.
+- A ticket handed to a specialist is that specialist's own session's to start, on the approval that names it ([The decider](interlocutor.md#the-decider)).
+- Your own request through the chief of staff carries your right: its exchange pane, or the one-shot of your own Slack message ([Slack](slack.md)), starts a ticket thread without the approval, as you do. That start adopts no ticket waiting in the queue, and a `--queue` start it recorded needs the approval once that session has ended.
+- A `fleet thread start --pr` on an open PR resumes existing work and needs no approval, even when the PR's branch names a ticket. It is still refused while another live thread holds that ticket.
 
 ## Ticket states
 
@@ -141,9 +142,31 @@ A `@fleet fix` that names no ticket starts a draft-only discussion ([Slack](slac
 1. When the discussion resolves, fleet takes the draft line, checks it (team a live project maps, title and description limits) and reads the team: `Linear has no team ENG.`, `team ENG has no Todo state.`, `Fleet is paused.` refuse; a Linear error waits for the next sweep. The pause, the deadline and the team's mapping are checked again after that read.
 2. It stores a random issue id first, checks the pause, the deadline and the team's mapping again once it read the Linear key, then sends `issueCreate` with that id, the team, the title and the description, and no assignee, priority or label. Only Linear's explicit success with that id stores the key, the URL and the team, title and description Linear returned. An explicit rejection answers `Linear refused to create the ticket.`
 3. A lost answer leaves the create open: each sweep reads the issue by its stored id. Found: fleet posts the link and asks you to fix it by hand (`Fleet created ENG-12 but lost Linear's answer: …`), with no take, since it has no values to compare. Not found twice, 10 minutes apart: `Linear did not create the ticket; send @fleet fix again.`
-4. A created issue is taken, then gets its public link. fleet reads the issue and refuses when its team, title or description differ from what Linear returned at creation, or it has a priority, a comment, a label, a parent, a child or an assignee other than you, plus the usual checks of `@fleet fix`. It then reads the Slack thread again up to now. The pause and the deadline are checked again after that read, the team must still map the same live project, and a Desktop mission or Fleet's own work on the issue still refuses. When the fix is at top level or every message is still yours, it records the grant, which runs from your fix message, and moves the issue as above (direct); a failed move withdraws only that grant, never a newer one. Otherwise it only moves the issue, records no grant, and the intake asks you go or skip (take).
+4. A created issue is taken, then gets its public link:
+   - fleet reads the issue and refuses when its team, title or description differ from what Linear returned at creation, or it has a priority, a comment, a label, a parent, a child or an assignee other than you, plus the usual checks of `@fleet fix`.
+   - It then reads the Slack thread again up to now. The pause and the deadline are checked again after that read, the team must still map the same live project, and a Desktop mission or Fleet's own work on the issue still refuses.
+   - When the fix is at top level or every message is still yours, it records the grant, which runs from your fix message, and moves the issue as above (direct). A failed move withdraws only that grant, never a newer one.
+   - Otherwise it only moves the issue, records no grant, and the intake asks you go or skip (take).
 
 The deadline is 2 hours after your fix message, checked before the create, before the take and right before the grant or the move: past it, `the ticket came over 2 hours after your message`, and a created issue still gets its link. A restart after the take began answers `Not sure Fleet took ENG-12: a restart cut the fix. …` rather than taking twice. A fix whose create is still open keeps its thread's admission and never expires, so Linear down for hours delays the answer instead of letting a second ticket start. Once settled, the row expires like a ticket reply.
+
+## Desktop missions
+
+The current window has no screen to start or approve a mission; this part describes how the daemon treats the ones it holds.
+
+A [desktop mission](desktop.md#missions-and-plans) is identified by its Linear UUID. A managed issue still goes through triage, trust and the ordinary start decision. While awaiting plan approval it stays outside the four live slots. The grant binds the ticket revision, input, destination, next start and clarification to one plan version and fingerprint. The technical work plan may refine the implementation. A change to the expected result, product rule or scope needs an owner decision. Questions on managed work go directly to the owner.
+
+The two managed worker roles can [report checks](cli.md#report-a-check) against the implementation PR. A linked specialist already running can finish before the next poll. Fleet retains its binding when Linear moves directly to Completed. Before showing a queued plan after a restart Fleet reads its destination, including when returning a prior receipt.
+
+The coordinator starts implementation first and may assign one independent verification worker on its own branch. It cannot count verification as implementation. The project queue limit still applies. With only one slot, checks may wait behind a blocked worker. A specialist runs a single implementation. A tick carrying a managed start runs in a one-shot session bound to that tick, even for an agent with an exchange pane. An approved PR branch can be taken up again when its previous holder has finished. The existing project and repository checks still apply. Work that has no stored binding, managed parent or identifiable ticket reference cannot be associated automatically.
+
+A coordinator that ends without any implementation leaves the mission open and its slot taken. The current window has no control to [abandon it](desktop.md#missions-and-plans).
+
+A mission pause holds new starts and dispatches. A command already sent can finish. Pending work resumes on the next sweep after the source and grant are checked again.
+
+A running mission retains its approved scope. A later Linear comment or specialist roster change does not change the running grant. Queued work still uses the current roster. A queued verification waits for capacity and keeps a live coordinator open. Each subsequent start uses a new verification branch. Before the first start, changed inputs require renewed authorization and review. Deferred handovers retain their usual expiry.
+
+Abandonment asks Fleet to stop the threads and retains the history. It cannot undo work already performed or delete an issue in Linear.
 
 ## Troubleshooting
 

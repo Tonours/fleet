@@ -10,9 +10,15 @@ Send one JSON object per line, terminated by a newline (`LF`). Fleet measures
 the 1 MiB limit in UTF-8 bytes after replacing malformed sequences with U+FFFD,
 excluding the terminating `LF`. If a line exceeds this limit, Fleet replies
 with `bad_request` without an `id` and closes the connection. Reconnect before
-sending another request. Fleet serves 64 connections at once and closes any
-further one, keeps up to 16 requests pending per connection, and closes a
-connection with no pending request after 30 idle seconds.
+sending another request.
+
+| Limit | Value |
+| --- | --- |
+| Open connections | 64. Fleet closes any further one. |
+| Pending requests per connection | 16 |
+| Queued request bytes, all connections together | 16 MiB. Fleet stops reading until space frees. |
+| Connection with no pending request | Closed after 30 s |
+| Writing one reply | 5 s, then Fleet closes the connection |
 
 Set `method` to a string and use `params` for its arguments. Fleet echoes an
 optional `id` on replies to requests it can read, with its JSON type intact.
@@ -75,6 +81,17 @@ further checks based on the caller and the target of the request.
 | `owner` | A verified owner or a verified session with the daemon's owner delegation. |
 | `owner-terminal` | A verified owner terminal. Every Fleet session is refused, including sessions with the daemon's owner delegation. |
 | `session` | A verified Fleet session. |
+
+These handlers accept fewer callers than their gate, whatever the target:
+
+| Methods | Who the handler accepts |
+| --- | --- |
+| `board`, `series`, `metrics`, `timeline`, `day`, `schedule-list`, `react`, `desktop-feed`, `desktop-reviews`, `desktop-snapshot` | The owner or any open Fleet session |
+| `item`, `config-show` | The owner or an open session of the chief |
+| `review`, `thread-prune` | The owner or the chief's exchange pane |
+| `schedule-edit`, `watchdog-snapshot`, `watchdog-report` | The owner only |
+
+The [CLI reference](cli.md#who-may-call-what) gives the callers of each command.
 
 ## Mission activity
 
@@ -332,8 +349,8 @@ version. Parameters below are required unless marked optional. Use the
 | `desktop-review` | `owner-terminal` | Epoch, repo, number and action. Local `detail` with optional before. The newest unpaged entry may contain `earlierChoice` with prior request, question ID, text and preview. Owner `retire` takes target and preview, rechecks that exact obsolete choice locally, and atomically withdraws it with a `retired` activity referencing its ID. Only a matching receipt replays after stop. Check history on reply loss. Older clients ignore the optional field. Local `operation` by key. `preview` takes head, seen, route and text. `confirm` adds preview and operation. `check` takes target request and optional Slack ts. `revoke` takes target and its own operation key | Version 1 [outgoing request](desktop.md#first-review-request), exact preview, history or receipt. Delivery and withdrawal are independent. Only confirm can post the first request. Optional watch and activity accompany history. `activity` takes target and before. With a target, `inspect` reads the next manual item and returns a reference and preview. Supplying the preview records that exact source version as handled locally after a fresh read. The preview also serves as its idempotency key. Scope 2 binds an enabled follow-up to a specific plan and audience | `internal` |
 | `desktop-proof-file` | `owner-terminal` | Action `file`, epoch, repo, number, proof id, side, digest and byte offset at a 48 KiB boundary | One base64 chunk with total bytes, side, offset and SHA-256 | `internal` |
 | `proof-report` | `session` | [Worker report](cli.md#report-a-check), detail or operation for an implementation PR | Working or blocked mission worker only. Live head, base tip, epoch and seen on read. Operation receipt on record | `internal` |
-| `desktop-ticket` | `owner-terminal` | Epoch, action (`list`, `teams`, `detail`, `operation`, `import`, `create`, `check`, `retry`), id, idea, operation, stamp or before as applicable | Mission list, mapped destinations, [mission](desktop.md#missions-and-plans) with plan history, or operation outcome | `internal` |
-| `desktop-plan` | `owner-terminal` | Epoch, mission UUID, stamp, operation and action (`authorize`, `propose`, `modify`, `approve`, `pause`, `resume`, `abandon`), feedback for the authorization token or modification | Updated mission or typed refusal such as `changed` or `paused` | `internal` |
+| `desktop-ticket` | `owner-terminal` | Epoch, action (`list`, `teams`, `detail`, `operation`, `import`, `create`, `check`, `retry`), id, idea, operation, stamp or before as applicable | Mission list, mapped destinations, [mission](desktop.md#missions-and-plans) with plan history, or operation outcome; `unconfigured` without `[linear]` | `internal` |
+| `desktop-plan` | `owner-terminal` | Epoch, mission UUID, stamp, operation and action (`authorize`, `propose`, `modify`, `approve`, `pause`, `resume`, `abandon`), feedback for the authorization token or modification | Updated mission or typed refusal such as `changed` or `paused`; `unconfigured` without `[linear]` | `internal` |
 | `desktop-attention` | `owner-terminal` | `epoch` alone, or with `instance` and exactly one of `cursor` or `row` (`kind`, `reference`, `revision`) | [Owner queue](#owner-queue) page, exact selection or `stale` | `internal` |
 | `desktop-access` | `owner-terminal` | `epoch` alone, or with `instance` and exactly one of `cursor` or `row` (`reference`) | [Access checks](#access-checks) page, exact selection, `stale`, `busy` or `timedOut` | `internal` |
 | `desktop-blockages` | `owner-terminal` | `epoch` alone, or with `instance` and `cursor` | [Blocked agents](#blocked-agents) page, `stale` or `busy` | `internal` |
@@ -397,7 +414,7 @@ version. Parameters below are required unless marked optional. Use the
 | `thread-handback` | `any` | `id`, `source`, `key` | Source subscription marked as no longer followed | `internal` |
 | `thread-handover` | `any` | `id`, `step`, optional `harness`, `profile`, `model`, `effort`. Use `id` and `cancel: true` to cancel. | Handover result, deferred request or cancellation | `internal` |
 | `thread-prune` | `owner` | Optional `olderThan`, `dryRun`, `force` and `after` | Matching threads and cleanup outcome | `internal` |
-| `thread-resolve` | `owner` | `id`, optional boolean `noReport`, optional `reason` (`done`, `superseded`, `abandoned` or `moot`) | Thread resolution and any kept paths or report | `internal` |
+| `thread-resolve` | `owner` | `id`, optional boolean `noReport`, optional `reason` (`done`, `superseded`, `abandoned` or `moot`), optional boolean `discard` | Thread resolution and any kept paths or report | `internal` |
 | `thread-start` | `any` | `project`, `slug`, `task` for a new thread. Optional `repo`, `discussion`, `branch`, `pr`, `prRepo`, `model`, `effort`, `harness`, `profile`, `plan`, `implementProfile`, `queue` and `done`. A queued start excludes `pr` and `prRepo`. | Started thread with `outcome` or queue receipt with `queued`, `queue`, `ahead` | `internal` |
 | `thread-sleep` | `owner` | `id` | `id` and the thread `state` (`sleeping`, or `resolved` when it resolved meanwhile) | `internal` |
 | `thread-steer` | `owner` | `id`, `request` | Recorded `event` and `queued: true` | `internal` |

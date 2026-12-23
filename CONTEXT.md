@@ -74,11 +74,11 @@ A named list of thread starts that the daemon runs first in, first out, while fe
 _Avoid_: backlog, scheduler, job queue
 
 **Specialist**:
-A named, permanent owner of one code domain or function that receives the work routed to it, starts and follows its threads, and never writes code itself; it acts as the owner and speaks to the owner only through the interlocutor.
+A named, permanent agent that knows one code domain or function; the interlocutor consults it, it takes the events on its repos that no thread or automation rule takes, starts and follows its own threads, and never writes code itself; it acts as the owner, and speaks to the owner through the interlocutor unless it has its own exchange.
 _Avoid_: bot, persona, domain agent, lead
 
 **Routing line**:
-A specialist's one-line description of the work it owns, which the interlocutor reads to choose where unmatched work goes.
+A specialist's one-line description of the work it knows, which the interlocutor reads to choose whom to consult.
 _Avoid_: bio, persona, tagline
 
 **Handover**:
@@ -102,7 +102,7 @@ The durable facts an agent or a project keeps, given to each new session and cha
 _Avoid_: notes, history, context
 
 **Shared memory**:
-The memory document every specialist reads, holding durable facts that cross domains; one specialist alone writes it.
+The memory document every agent reads, holding durable facts that cross domains; one specialist, `ops`, proposes its lines, and the decider or the owner approves them.
 _Avoid_: company brain, knowledge base, wiki
 
 **Daemon**:
@@ -118,11 +118,11 @@ The rule that stops waking a thread or agent after repeated wakes for the same c
 _Avoid_: retry limit, budget, quota
 
 **Decider**:
-A one-shot run of the interlocutor's agent, every 30 s, that decides at most 10 items waiting for the owner: open questions, pending proposals, unknown effects, kept worktrees no retry can clean.
+A one-shot run of the interlocutor's agent, every 30 s, that decides at most 10 items waiting for the owner: open questions, pending proposals, unknown effects, kept worktrees no retry can clean, groups of failed threads.
 _Avoid_: triager, approver
 
 **Escalation**:
-Handing an open question to the owner, once, rephrased with an optional recommendation (`fleet escalate`). It puts the question in Needs you and sends a notification.
+Handing an open question to the owner, once, rephrased with a recommendation (`fleet escalate`). It puts the question in Needs you and sends a notification.
 _Avoid_: ping, alert
 
 **Topic**:
@@ -156,7 +156,7 @@ A scheduled job with an end that runs outside Fleet and leaves a run record; Fle
 _Avoid_: cron job, agent, automation
 
 **Review**:
-Fleet's own read of one head of a pull request that awaits the owner's review, run one-shot by the configured review agent and reported to the owner, never posted.
+Fleet's own read of one head of a pull request that awaits the owner's review, run one-shot by the configured review agent and reported to the owner, never posted; a review asked for from Slack is another path, which posts on the PR.
 _Avoid_: council, approval
 
 **Resource**:
@@ -188,11 +188,11 @@ The owner's full-screen terminal view of the board (`fleet control`), where the 
 _Avoid_: dashboard, TUI, board pane
 
 **Interruption**:
-A notification for a question escalated or unanswered for 15 minutes (and one reminder for a plan question still open after 2 hours), a ready PR, new feedback, failed CI, a merge conflict, a PR ending, or stuck/high-spend work (a blocked or idle pane, a failed thread, a stuck ticket, a thread over its time budget or a thread over its daily token threshold).
+A notification for a question escalated or unanswered for 15 minutes (and one reminder for a plan question still open after 2 hours), a ready or approved PR, new feedback, failed CI, a merge conflict, a PR ending, or stuck/high-spend work (a blocked or idle pane, a failed thread, a stuck ticket, a thread over its time budget or a thread over its daily token threshold).
 _Avoid_: alert, ping, notification
 
 **Slack bot**:
-fleet's own Slack app, run by the daemon over Socket Mode when `[slack]` is set: it posts what needs the owner to their DM, or to `[slack] channel` when set, the owner's own PRs included, takes the owner's answers, approvals and rejections from its buttons, starts threads, pauses and resolves on the owner's word, and passes the owner's other text to a one-shot of the interlocutor. Elsewhere it answers only the owner's mentions, with a run that decides nothing, unless the mention asks for a review or an investigation, which starts a discussion; the owner's :eyes: on a PR announcement starts its reviews too. In the PR announcement channel it posts only in an announcement's thread: the reactions and verdict reply of a review the owner asked for, and the fixed notice.
+fleet's own Slack app, run by the daemon over Socket Mode when `[slack]` is set: it posts what needs the owner to their DM, or to `[slack] channel` when set, the owner's own PRs included, takes the owner's answers, approvals and rejections from its buttons, starts threads, pauses and resolves on the owner's word, and passes the owner's other text to a one-shot of the interlocutor. Elsewhere it answers only the owner's mentions, with a run that decides nothing, unless the mention asks for a review, a ticket or an investigation, which starts a discussion, or for a fix, which hands a Linear ticket to the intake; the owner's :eyes: on a PR announcement starts its reviews too. In the PR announcement channel it posts only in an announcement's thread: the reactions and verdict reply of a review the owner asked for, and the fixed notice.
 _Avoid_: Slack integration, chatbot, Hermes
 
 **Report**:
@@ -255,9 +255,11 @@ The ticket or root thread behind a work topic. Its work id groups agents and jou
 **Journal cursor**:
 The database epoch, highest issued sequence and fingerprint of that boundary. A reading position never resolves a decision.
 
-**PR verification**. An observation names its mission, repository, PR, tested head, scenario, author and method. The tested comparison commit is historical data. A push leaves past observations readable. It requires fresh checks for the new head. The owner separately approves sharing a capture pair and replacing the verification section. Keeping captures on a separate ref avoids changing the head under test. Each external write has a durable intent and requires readback after an uncertain result.
+**PR verification**:
+An observation names its mission, repository, PR, tested head, scenario, author and method. The tested comparison commit is historical data. A push leaves past observations readable. It requires fresh checks for the new head. The owner separately approves sharing a capture pair and replacing the verification section. Keeping captures on a separate ref avoids changing the head under test. Each external write has a durable intent and requires readback after an uncertain result.
 
-**Outgoing review request**. The owner confirms an exact Slack audience, message, follow-up scope and verified PR revision. Keep a separate delivery record because the ordinary Slack writer may retry when history is empty. A missing acknowledgement leaves this post uncertain until proven. Only a delivery can activate the scope. Withdrawal is permanent and preserves history. Incoming reviews of colleagues’ PRs remain separate.
+**Outgoing review request**:
+The owner confirms an exact Slack audience, message, follow-up scope and verified PR revision. Keep a separate delivery record because the ordinary Slack writer may retry when history is empty. A missing acknowledgement leaves this post uncertain until proven. Only a delivery can activate the scope. Withdrawal is permanent and preserves history. Incoming reviews of colleagues' PRs remain separate.
 
 ### Surfaces
 
@@ -269,4 +271,5 @@ _Avoid_: UI, frontend
 A client that reaches the owner away from the terminal. The daemon's opt-in Slack bot is the current channel.
 _Avoid_: notifier, transport
 
-**Delegated review round**. A confirmed scope binds a mission grant and exact Slack destination to an owner PR. The daemon owns the GitHub reply and reminder receipts. Workers report dispositions for stable source versions. A new head changes the evidence required for the round without creating a reason to remind. Owner decisions advance the minimum evidence sequence, even on an unchanged commit. Receipt keys survive thread cleanup and distinguish recorded intent from proven delivery.
+**Delegated review round**:
+A confirmed scope binds a mission grant and exact Slack destination to an owner PR. The daemon owns the GitHub reply and reminder receipts. Workers report dispositions for stable source versions. A new head changes the evidence required for the round without creating a reason to remind. Owner decisions advance the minimum evidence sequence, even on an unchanged commit. Receipt keys survive thread cleanup and distinguish recorded intent from proven delivery.

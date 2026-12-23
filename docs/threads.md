@@ -15,7 +15,7 @@ Who may call it: you, the interlocutor's exchange or its one-shot that answers y
 
 | Option | Rule |
 | --- | --- |
-| `--slug` | `^[a-z0-9][a-z0-9-]{0,29}$`, unique among the project's live threads (not resolved, or kept): `thread start refused: <project>/<slug> is already a live thread (<id>)`, or for a resolved thread that keeps its worktree, its review checkout or its branch `thread start refused: <project>/<slug> is held by resolved thread <id> (<kept reason>): start it under another slug`. A resolved thread's slug can be used again once nothing is kept. A kept worktree with no commit beyond its base (a thread that never worked, as after a failed start) does not hold it: the start removes that worktree first, with the checks of a [resolve](#resolve) but the handoff note and origin ones, and keeps it, refused as above, when it has uncommitted changes or its folder is gone. A `--queue` start removes nothing when it is queued, only when it runs. A top-level thread (not a worker, not a discussion) whose branch (`<type>/<team>-<n>…`) or slug (`<team>-<n>…`, as the Linear intake's `eng-1760`) names a ticket of a team set in a project's `[linear]` (never a `pr-<n>` one, even on a team `PR`, nor a PR thread's `<repo>-<n>-ci`, `-review` or `-council` slug) is refused while another live top-level thread (not resolved, not failed, not a discussion), of any project, names it: `thread start refused: ticket ENG-1760 is already on thread <project>/<slug> (<id>): ask it, hand it over or resolve it first`. A caller that cannot hand over, steer or resolve that thread (a specialist, for a thread it did not start) is told instead `ask chief-of-staff or the owner with \`fleet question\` first`. |
+| `--slug` | `^[a-z0-9][a-z0-9-]{0,29}$`, unique among the project's live threads and the resolved ones that keep something. See [below](#slug-and-ticket). |
 | `--task` | 1 byte to 128 KiB, inline or from a file. |
 | `--repo` | One of the project's `repos`. Required when it has two or more. With one, that one is used. With none, the thread works in a plain folder. One exception: a specialist's own session starting the worker of a Linear ticket fleet handed it, in the intake project, passes the repo it owns, which the intake project (it has no repos) does not list; any other start naming a repo outside the project is refused. |
 | `--branch` | Names the branch instead of `fleet/<id>-<slug>`. See below. |
@@ -29,13 +29,35 @@ Who may call it: you, the interlocutor's exchange or its one-shot that answers y
 | `--done` | A condition that ends the thread, at most 4096 bytes. The launch prompt (and every handover) says `Done when: <condition>`, and tells the thread to run `fleet thread done --evidence <text>` when it holds and the thread has no open PR ([done claim](#done-claim)). |
 | `--plan` | Adds the [plan gate](#the-plan-gate). Only you, the interlocutor's exchange and a specialist: `thread start refused: only the owner or chief-of-staff starts a thread with --plan` from a thread. |
 
-`--branch` must match `<type>/<ticket>-<slug>` in under 50 characters, `type` being a conventional commit type (`feat/eng-1776-story-scope`). It needs a repo and `[binaries] gh`. The daemon first checks with `gh` that no PR, open or closed, already uses that branch, since it would resolve the new thread (`branch <name> already has PR #<n>`). A local branch of that name is resumed: the worktree checks it out (`thread <id>: resuming the existing branch <name>`) instead of creating it from the base. A resolved thread's worktree on it is removed first, as for `--pr` (when the start runs, not when it is queued). Checked out anywhere else, the start is refused and nothing is recorded: `branch <name> is checked out by thread <project>/<slug> (<id>) at <path>: resolve that thread first`, `… at <path> (the repo's own checkout): switch it to another branch first` or `… at <path> (not a fleet thread): finish or remove that worktree first`, each ending `, or start with another --branch`.
+#### Slug and ticket
+
+- A slug is taken by a thread that is not resolved: `thread start refused: <project>/<slug> is already a live thread (<id>)`.
+- A resolved thread that keeps its worktree, its review checkout or its branch still holds its slug: `thread start refused: <project>/<slug> is held by resolved thread <id> (<kept reason>): start it under another slug`. Once nothing is kept, the slug can be used again.
+- A kept worktree with no commit beyond its base, as after a failed start, does not hold the slug. The start removes that worktree first, with the checks of a [resolve](#resolve) except the handoff note and origin ones. If it has uncommitted changes or its folder is gone, it is kept and the start is refused as above. A `--queue` start removes nothing when it is queued, only when it runs.
+- One live top-level thread per ticket, across projects. A start is refused when its branch (`<type>/<team>-<n>…`) or its slug (`<team>-<n>…`, as the Linear intake's `eng-1760`) names a ticket that another thread already names: `thread start refused: ticket ENG-1760 is already on thread <project>/<slug> (<id>): ask it, hand it over or resolve it first`. A caller that cannot do that (a specialist, for a thread it did not start) is told instead ``ask chief-of-staff or the owner with `fleet question` first``.
+- The ticket rule covers the teams set in a project's `[linear]`. It leaves out workers, discussions and failed threads, `pr-<n>` names (even on a team `PR`), and a PR thread's `<repo>-<n>-ci`, `-review` or `-council` slug.
+
+#### On a new branch
+
+`--branch` must match `<type>/<ticket>-<slug>` in under 50 characters: `type` is a conventional commit type, and the slug part has one to three words (`feat/eng-1776-story-scope`). It needs a repo and `[binaries] gh`.
+
+- Before it creates the worktree, the daemon checks with `gh` that no PR, open or closed, already uses that branch, since it would resolve the new thread. The thread is already recorded then, so a hit fails it: `branch <name> already has PR #<n>`.
+- A local branch of that name is resumed: the worktree checks it out (`thread <id>: resuming the existing branch <name>`) instead of creating it from the base. A resolved thread's worktree on it is removed first, as for `--pr` (when the start runs, not when it is queued).
+- Checked out anywhere else, the start is refused and nothing is recorded: `branch <name> is checked out by thread <project>/<slug> (<id>) at <path>: resolve that thread first`, `… at <path> (the repo's own checkout): switch it to another branch first` or `… at <path> (not a fleet thread): finish or remove that worktree first`, each ending `, or start with another --branch`.
+
+#### On an open PR
 
 `--pr <number|url>`, and `Handle feedback` and `Fix CI` in [Slack](slack.md#your-prs), start a thread on the branch of an open PR instead. It needs a repo and `[binaries] gh`. With the PR's GitHub URL, the daemon picks the project repo whose `origin` is the URL's `<owner>/<repo>`, so a project with several repos needs no `--repo` ([CLI](cli.md#fleet-thread-start)). The daemon checks with `gh pr view` that the PR is open, not from a fork, and on `--branch` when given (it reads the branch otherwise), then creates the worktree on the branch tracking `origin/<branch>`. It refuses a branch checked out in the clone or in a live thread's worktree, and one whose local copy holds commits that are not on origin. A resolved thread's worktree on that branch is removed first, with the same rules as when it [resolves](#resolve): it is kept, and the start refused, when it has uncommitted changes, commits on no branch, or plans it cannot save. A branch held by a live thread is refused with that thread's name: `branch <name> is checked out by thread <project>/<slug> (<id>) at <dir>: resolve that thread first`. The owner, the interlocutor's exchange and a specialist start a thread on a PR; a thread does not.
 
-A thread that checks out another branch in its worktree is followed: at the next PR read, when its recorded branch has no open PR and that branch has an open PR (not from a fork) and no other live thread of the repo records it, the daemon records it as the thread's branch (a thread that is not resolved, failed included, still counts as recording its branch) (`thread <id> follows branch <name>`), so that PR wakes, sleeps and resolves the thread.
+#### When the thread changes branch
 
-Nothing is recorded on a refusal, while paused or while the daemon stops.
+A thread that checks out another branch in its worktree is followed, so the PR of that branch wakes, sleeps and resolves it (`thread <id> follows branch <name>`). The daemon records the new branch at the next PR read when:
+
+- the recorded branch has no open PR;
+- the new branch has an open PR, not from a fork;
+- no other thread of the repo that is not resolved, failed included, records it.
+
+A refused start records nothing, and neither does a start while the fleet is paused or the daemon stops. A preparation that fails later, such as a branch that already has a PR, fails the recorded thread.
 
 ### What happens
 
@@ -104,6 +126,8 @@ A worker is refused:
 - from a worker (workers start no thread);
 - from a thread neither `working` nor `blocked`;
 - past 8 open workers (queue it with `--queue` instead, see [Queue thread starts](#queue-thread-starts)).
+
+A discussion that drafts a [Slack ticket](slack.md) starts no thread at all: `thread start refused: thread <id> drafts a ticket and starts no thread`.
 
 A worker in another project sits in its own project's group in `fleet topo`, and its worker update line reads `<project>/<slug>`.
 
@@ -201,7 +225,7 @@ A coordinator can also ask one of its own workers something with `fleet ask thre
 `fleet thread start ... --queue <name>` records the start instead of running it, and replies `{ queued, queue, ahead }`: the item's id (`q` then 9 characters), its queue, and how many items of that queue wait before it. No thread exists yet. The daemon starts the items of each queue first in, first out, at the end of each thread sweep.
 
 - A queue name is 1 to 64 characters, a letter or digit then letters, digits, `.`, `_` or `-`. A queue exists as long as it has items; nothing creates it.
-- A project's `queue` key ([Configuration](configuration.md#projects)) queues its starts without `--queue`: a start with no `--queue`, `--pr` or `--prRepo` goes to that queue and replies like one, with no way to start it directly.
+- A project's `queue` key ([Configuration](configuration.md#projects)) queues its starts without `--queue`: a start with no `--queue` and no `--pr` goes to that queue and replies like one, with no way to start it directly.
 - A slot is held by the thread a queued start became while that thread is `starting`, `working` or `blocked`. A `sleeping`, `resolved` or `failed` thread frees it, and a thread woken back to `working` holds it again. In a held queue a `sleeping` thread keeps its slot: only `resolved` and `failed` free it. A queue starts its next item only while fewer than its cap of slots are held.
 - The cap is 1 by default. `fleet queue max <name> <n>` sets it from 1 to 8, for anyone who may start a thread. It paces starts; it is not a right, and a thread started directly never counts against it.
 - `fleet queue hold <name> on|off` sets whether a sleeping thread keeps its slot, off by default, for the same callers ([ADR 0044](adr/0044-a-held-queue-keeps-a-sleeping-threads-slot.md)). Use it when a slot stands for something the thread keeps while it sleeps, like a machine of a pool.
@@ -254,7 +278,20 @@ The thread plans only: its prompt tells it to write the root `PLAN.md`, grill yo
 6. `go` hands the thread over to the implement profile, with a step saying the plan passed that adversary on that plan's sha256, followed by its minor findings. `pass` hands it over with a step saying you waived the adversary, and the implementer then runs one. Either applies only if `PLAN.md` still has the judged text; the implementer checks that sha256 again before editing. `change`, or a text alone, is typed into the planner's pane. `stop` ends the relay and leaves the thread on its profile.
 7. While it implements, a `PLAN.md` the implementer set to CHALLENGED hands the thread back to the plan profile, and the whole condition applies again. The third hand-back asks you `continue` or `stop`; the thread keeps implementing while the question waits, and an answer that is text alone gets the question asked again.
 
-After 6 adversary runs that gave a verdict with no go, the relay asks you `pass`, `change` or `stop` on the READY plan, with the adversary's last findings in the question, as for `go` and `contested` (chain `relay:runs:`); `change` with your text amends the plan and gives the adversary 6 new runs. A run that fails (crash, timeout, spawn error, a contest with no findings) is no verdict and spends no run: the plan is judged again, and after 3 failures in a row the relay asks you `retry`, `pass` or `stop`, with the last error in the question (chain `relay:failed:`); the failure count lives in the daemon and restarts with it. `change` and a hand-back to the planner reset the run count. A question withdrawn because the plan changed restarts the contest count. While the relay judges or asks, a planner past its context limit is not rotated: its log reads `thread <id>: rotation waits: its relay is judging` (or `asking`). A note request typed before then, by an earlier daemon, is dropped; the size check asks again once the relay moves on. A manual handover, a fallback or a primary's return never changes the relay's phase. A paused fleet does nothing; a restart while the adversary runs returns the relay to planning and spends no run, so the plan is judged again. A failed thread has its open relay question withdrawn; once retried, its plan is judged again. Each relay thread in `fleet context` carries a `relay` object: `phase`, `adversary`, `runs` and `runCap`, `contests` and `contestCap`, and the open `question`. The relay's questions show in `fleet context` with chains `relay:go:`, `relay:contested:`, `relay:runs:`, `relay:failed:` and `relay:returns:`.
+When the relay does not converge, it asks you:
+
+- **6 adversary runs with a verdict and no go**: `pass`, `change` or `stop` on the READY plan, with the adversary's last findings (chain `relay:runs:`). `change` with your text amends the plan and gives the adversary 6 new runs. A hand-back to the planner resets the count too.
+- **3 failed runs in a row**: `retry`, `pass` or `stop`, with the last error (chain `relay:failed:`). A crash, a timeout, a spawn error or a contest with no findings gives no verdict and spends no run: the plan is judged again. This count lives in the daemon and restarts with it.
+
+What else touches a relay:
+
+- A question withdrawn because the plan changed restarts the contest count.
+- A planner past its context limit is not rotated while the relay judges or asks: `thread <id>: rotation waits: its relay is judging` (or `asking`). A note request typed before then, by an earlier daemon, is dropped; the size check asks again once the relay moves on.
+- A manual handover, a fallback or a primary's return never changes the relay's phase.
+- A paused fleet does nothing. A restart while the adversary runs returns the relay to planning and spends no run, so the plan is judged again.
+- A failed thread has its open relay question withdrawn; once retried, its plan is judged again.
+
+Each relay thread in `fleet context` carries a `relay` object: `phase`, `adversary`, `runs` and `runCap`, `contests` and `contestCap`, and the open `question`. The relay's questions show there with chains `relay:go:`, `relay:contested:`, `relay:runs:`, `relay:failed:` and `relay:returns:`.
 
 #### A project relay
 
@@ -266,11 +303,31 @@ relay: { planProfile: opus-medium, implementProfile: sonnet-medium, go: auto }
 
 A start in that project that passes none of `--profile`, `--harness`, `--model`, `--implement-profile`, `--pr`, `--plan` or `--discussion` gets `--profile <planProfile> --implement-profile <implementProfile>`, then the same checks as a relay asked by hand: with no eligible adversary, the start is refused. Any of those flags keeps the start as given, so `--model` is how a start skips the relay. `--effort` is kept for the first plan session; after a handover, either way, each session runs its profile's own model and effort.
 
-With `go: auto`, an `approve` verdict hands the thread over at once (step 6, same print and family checks) instead of asking you, logged `thread <id> relay: plan adversary <name> approved; handed over without asking (project relay go: auto)`. The second contest hands over too, with the adversary's last findings in the step (past 8 KiB, or past the room the wake leaves under its 256 KiB limit, as much of their start as fits and the path of `<dir>.relay-findings.md`, beside the handoff note, which holds them whole, also past the 32 KiB fleet stores, under a first line naming the adversary run; a reply an older daemon cut at 32 KiB is labeled as such; when even that path does not fit, the handover is refused and the relay waits: `the wake leaves <n> bytes for the adversary findings, too few for the path of their file`); the step says they apply to the final plan's sha256: the implementer folds the valid ones, gives its reason for each one it rejects in `## Review Changes`, and sets the plan to CHALLENGED when one blocks it. That handover logs `contested twice; its findings go to the implementer` in place of `approved`. The run cap and the third hand-back still ask you. The key is read when the verdict is applied, so it also covers a relay started by hand in that project.
+With `go: auto`, the relay hands over without asking you, with the same print and family checks as step 6:
+
+- **`approve`** hands the thread over at once: `thread <id> relay: plan adversary <name> approved; handed over without asking (project relay go: auto)`.
+- **The second contest** hands over too, with the adversary's last findings in the step, logged with `contested twice; its findings go to the implementer` in place of `approved`. The step says they apply to the final plan's sha256: the implementer folds the valid ones, gives its reason for each one it rejects in `## Review Changes`, and sets the plan to CHALLENGED when one blocks it.
+- **The run cap and the third hand-back** still ask you.
+
+Findings past 8 KiB, or past the room the wake leaves under its 256 KiB limit, are cut to the start that fits, followed by the path of `<dir>.relay-findings.md`. That file sits beside the handoff note and holds them whole, also past the 32 KiB fleet stores, under a first line naming the adversary run. A reply an older daemon cut at 32 KiB is labeled as such. When even that path does not fit, the handover is refused and the relay waits: `the wake leaves <n> bytes for the adversary findings, too few for the path of their file`.
+
+The key is read when the verdict is applied, so it also covers a relay started by hand in that project.
 
 ## PRs
 
-With `[binaries] gh`, the daemon reads each thread's PR every 60 s (not while paused), with the daemon's own `gh` login. The open PRs it already knows are checked together, up to 40 per `gh api graphql` call. This call only confirms that a PR is as its thread last read it: a PR with a new commit, wait, failed check, decision or review gets its own read in the same pass, and only that read wakes, sleeps or ends a thread. A group that fails halves the size of the next ones, which doubles again after ten passes without a failure. A thread the daemon has not read since it started, a thread with no known open PR, a PR whose thread is idle long enough to sleep or has a wake or a review to follow, and a PR this call cannot answer get their own read too, in their turn (`gh pr list --head <branch>`, or `gh pr view` for an assigned PR). The thread's PR is the newest one from the same repository. Forks are ignored. A branch followed in a checkout that no longer points at the PR's repository is read alone too, even when it moved during the call. The answers of a group are recorded as soon as they arrive, before the PRs to read alone, so a pass makes at most one more call per group than reading each PR alone. With `GH_REPO` or `GH_HOST` in the environment of the daemon, or a remote on another host (`ssh.github.com` included) in the checkout, a PR followed by its branch is always read alone. When GitHub is out of reach, the one call of a group counts as the read of each of its PRs, and the next pass reads them again.
+With `[binaries] gh`, the daemon reads each thread's PR every 60 s (not while paused), with the daemon's own `gh` login. The thread's PR is the newest one from the same repository; forks are ignored.
+
+To save API calls, the open PRs it already knows are checked together, up to 40 per `gh api graphql` call. That call only confirms that a PR has not changed since its thread last read it. A PR with a new commit, wait, failed check, decision or review gets its own read in the same pass, and only that read wakes, sleeps or ends a thread.
+
+These get their own read every time (`gh pr list --head <branch>`, or `gh pr view` for an assigned PR):
+
+- a thread the daemon has not read since it started, or with no known open PR;
+- a thread idle long enough to sleep, or with a wake or a review to follow;
+- a PR the shared call cannot answer;
+- a branch followed in a checkout that no longer points at the PR's repository;
+- a PR followed by its branch when the daemon's environment sets `GH_REPO` or `GH_HOST`, or when a remote of the checkout is on another host (`ssh.github.com` included).
+
+A group that fails halves the size of the next ones, which doubles again after ten passes without a failure. When GitHub is out of reach, the group's one call counts as the read of each of its PRs, and the next pass reads them again.
 
 A sleeping thread is read every 5 minutes instead, unless its checks are running or a wake waits for it. A merge or a review on a sleeping thread's PR can take up to 5 minutes to show. When GitHub answers with its API rate limit, the daemon stops its own PR reads for 15 minutes ([Operations](operations.md#logs)).
 
@@ -295,7 +352,7 @@ A sleeping thread burns nothing. It goes to sleep when all of these hold:
 
 - it is `working`, and its pane has been `idle` or `done` for 2 minutes;
 - its PR is open, and the PR's head is its branch's head;
-- it has no open question and no undelivered answer.
+- it has no open question, no undelivered answer, no pending wake and no worker's question to answer.
 
 The daemon then closes the thread's session and pane, whatever its harness, and logs `thread <id> sleeping: PR #<n> <what it waits on>`. No pane stays open and no context is cleared: a wake starts a fresh pane from the handoff note. When the PR head is not the branch head, it stays awake (`thread <id> stays awake: the PR head … is not the branch head …`).
 
@@ -303,27 +360,7 @@ You can put a resting thread to sleep yourself with [`fleet thread sleep <id>`](
 
 A coordinator with live workers sleeps the same way once its pane has been idle for 2 minutes, with no open question, no undelivered answer and no pending wake, logged `thread <id> sleeping: waits on its workers`. It needs a top-level thread (not a discussion) with no branch, at least one worker not resolved or failed, and the project's `worker` and `question-answered` wake rules on. A worker change, a question or an answer wakes it.
 
-### Idle ladder
-
-![Animated diagram: an idle thread gets a nudge, 30 minutes later a fresh session, 30 minutes later one question that the decider takes; at most one of each a day.](../assets/docs/idle-ladder.gif)
-
-A `working` thread, not a discussion, whose pane stays `idle` or `done` climbs three steps, 30 minutes apart ([ADR 0039](adr/0039-the-daemon-hands-the-chief-what-it-cannot-settle.md)). It must have no open question, no usage-limit wait, no PR wait and no breaker hold. The project's `idle-ladder` rule must be on (default), and the fleet not paused. The daemon checks every 60 s.
-
-1. Nudge: the daemon types one fixed text into the pane (`ladder: thread <id> nudged`). It is not an owner decision.
-2. Handover: the thread is handed over to a fresh session whose step says what was tried (`ladder: thread <id> handed over`). It is skipped when the watchdog recovered the thread in the last 24 hours. A handover that fails goes straight to the question, which names the failure.
-3. Question: the daemon records one question from the thread, chain `ladder`, not escalated. The [decider](interlocutor.md#the-decider) takes it, and its fallback escalates it if it is left open.
-
-The step never goes back within 24 hours: a thread that works again and idles again resumes at the next step, so it gets at most one nudge, one handover and one question a day. The row (table `ladder`) is dropped when the thread resolves, or after 24 hours with no idle episode.
-
-A thread whose [done claim](#done-claim) is open waits like any thread with an open question; once the chief answers, the ladder starts over.
-
-A discussion gets no nudge and no handover. When its pane is `idle` or `done` for 30 minutes, it is `working` with no `done` mark, it has a non-empty report, and it has no open question, the daemon records one question from it, chain `report`, not escalated. It says the discussion seems finished and offers `fleet thread resolve <id> --reason done`, or an answer that continues it. The question id carries the day, so a discussion gets at most one a day.
-
-### Done claim
-
-A thread that is not a discussion and has no open PR ends by claiming it is done: `fleet thread done --evidence "<what proves it>"`, from its own open session while it is `working` or `blocked`. Evidence is 1 to 4096 bytes. The daemon stores it and records one question from the thread to the chief, chain `done`, with the `--done` condition and the evidence. A new claim while one is open updates the evidence and raises no second question. The chief checks it, then runs `fleet thread resolve <id> --reason done`, or answers with what is missing, which types the answer into the pane. A thread with an open PR is refused: its PR ends it. A discussion is refused too: it ends with its report.
-
-It wakes on these rules:
+A sleeping thread wakes on these rules:
 
 | Rule | Event | Turn off |
 | --- | --- | --- |
@@ -355,6 +392,26 @@ is not truncated by either path.
 - A failed wake is logged once (`thread <id>: cannot wake: <error>`) and retried every 10 s. When its session has failed to start for 10 minutes and at least 3 times, the thread fails: `cannot start its session after <n> attempts: <error>`. `herdr server is not running` does not count. When the failed start had opened a pane, the error ends with its last lines, up to their last 500 characters (`<error>; the pane shows: <line> / <line>`), so the harness's own message, such as a refused model, shows. A delivered wake, a handover, a daemon restart or 2 minutes without a failure (a pause) starts the count again.
 - A thread with a wake pending never sleeps.
 
+### Idle ladder
+
+![Animated diagram: an idle thread gets a nudge, 30 minutes later a fresh session, 30 minutes later one question that the decider takes; at most one of each a day.](../assets/docs/idle-ladder.gif)
+
+A `working` thread, not a discussion, whose pane stays `idle` or `done` climbs three steps, 30 minutes apart ([ADR 0039](adr/0039-the-daemon-hands-the-chief-what-it-cannot-settle.md)). It must have no open question, no usage-limit wait, no PR wait and no breaker hold. The project's `idle-ladder` rule must be on (default), and the fleet not paused. The daemon checks every 60 s.
+
+1. Nudge: the daemon types one fixed text into the pane (`ladder: thread <id> nudged`). It is not an owner decision.
+2. Handover: the thread is handed over to a fresh session whose step says what was tried (`ladder: thread <id> handed over`). It is skipped when the watchdog recovered the thread in the last 24 hours. A handover that fails goes straight to the question, which names the failure.
+3. Question: the daemon records one question from the thread, chain `ladder`, not escalated. The [decider](interlocutor.md#the-decider) takes it, and its fallback escalates it if it is left open.
+
+The step never goes back within 24 hours: a thread that works again and idles again resumes at the next step, so it gets at most one nudge, one handover and one question a day. The row (table `ladder`) is dropped when the thread resolves, or after 24 hours with no idle episode.
+
+A thread whose [done claim](#done-claim) is open waits like any thread with an open question; once the chief answers, the ladder starts over.
+
+A discussion gets no nudge and no handover. When its pane is `idle` or `done` for 30 minutes, it is `working` with no `done` mark, it has a non-empty report, and it has no open question, the daemon records one question from it, chain `report`, not escalated. It says the discussion seems finished and offers `fleet thread resolve <id> --reason done`, or an answer that continues it. The question id carries the day, so a discussion gets at most one a day.
+
+### Done claim
+
+A thread that is not a discussion and has no open PR ends by claiming it is done: `fleet thread done --evidence "<what proves it>"`, from its own open session while it is `working` or `blocked`. Evidence is 1 to 4096 bytes. The daemon stores it and records one question from the thread to the chief, chain `done`, with the `--done` condition and the evidence. A new claim while one is open updates the evidence and raises no second question. The chief checks it, then runs `fleet thread resolve <id> --reason done`, or answers with what is missing, which types the answer into the pane. A thread with an open PR is refused: its PR ends it. A discussion is refused too: it ends with its report.
+
 ### A mode switch
 
 After `fleet mode <name>` ([Configuration](configuration.md#modes)), a thread whose session was started under another mode, and whose launch differs under the new one, moves at its next wake: when its pane is `idle` or `done`, the daemon ends that session (`thread <id>: session <session> ends: the mode switch changes its launch`) and the wake starts a fresh pane from the handoff note, on the new harness or account. A busy pane, or an idle one with typed input or background work on its screen (`thread <id>: session <session> kept until the next wake: <why>`), is kept: the wake goes to it, and a later wake moves it. The thread's record, branch and note stay as they are. When the new mode changes the kind of a thread's profile, the daemon resets the thread's model and effort to the profile's at its start; a start held on a mode that cannot load leaves them as they are.
@@ -369,7 +426,7 @@ A thread started from a PR event, by the `Handle feedback`, `Fix CI` or `Fix con
 
 ## Run a long command
 
-`fleet run --thread <thread> -- <command> [args...]`, from the owner's terminal outside every Fleet pane, hands a long command to the daemon and returns `{ job, log }` at once. Fleet runs the command for the named thread and wakes that thread when it ends, even after a rotation or a sleep. Model sessions run commands through their harness instead; the daemon refuses their `run` calls before it handles command arguments, including calls from sessions delegated other owner actions. That gate reads the caller's process ancestry, so a session child that breaks its parent chain and is reparented to init is classified as the owner again and still passes. Every owner-gated method shares this escape; closing it needs the design tracked in #262.
+`fleet run --thread <thread> -- <command> [args...]`, from the owner's terminal outside every Fleet pane, hands a long command to the daemon and returns `{ job, log }` at once. Fleet runs the command for the named thread and wakes that thread when it ends, even after a rotation or a sleep. Model sessions run commands through their harness instead; the daemon refuses their `run` calls before it handles command arguments, including calls from sessions delegated other owner actions. That gate reads the caller's process ancestry, so a session child that breaks its parent chain and is reparented to init is classified as the owner again and still passes. Every owner-only command shares this gap, and Fleet does not close it yet.
 
 - The command is the argv after `--`, with no shell (`fleet run --thread <thread> -- sh -c '<script>'` for one). Its cwd is the owner's terminal cwd, which must be inside the target thread's folder once both are resolved (`run refused: <cwd> is outside thread <id>'s folder <dir>`). Its environment is exactly the owner's terminal environment, so it carries no `FLEET_THREAD`, unlike a thread's own commands. Its stdin is empty; stdout and stderr are appended to `<data dir>/jobs/<job>.log` (the folder is mode 0700). It is a daemon child in its own process group.
 - Refused: every Fleet session, a missing or ambiguous target thread, a thread that is not working, blocked or sleeping, an empty command, and any run while the fleet is paused (`the fleet is paused`). A pause does not kill a job already running.
@@ -384,7 +441,14 @@ A thread started from a PR event, by the `Handle feedback`, `Fix CI` or `Fix con
 
 ### Project setup
 
-A project's `setup` key ([Configuration](configuration.md#projects)) is a shell command for a fresh worktree. After the start handoff is delivered and the thread is `working` (on the start call, or on a later sweep when the start waited on a dialog), fleet runs `sh -c <setup>` in the worktree as a job of the thread, with the daemon's environment and a pane's additions (the enriched `PATH`, the configured homes) plus `FLEET_THREAD=<thread id>` and `FLEET_REPO=<the project repo>`. Its end wakes the thread like any job: exit code (`127` for a missing command) and the log tail. A daemon stop ends it with the stop wake above. A start whose handoff cannot be sent fails the thread and closes the pane session it opened, so no pane or open session row stays behind. A thread that failed before its start handoff gets its setup on its next handover, with a `setup-notice` wake saying so; fleet records each setup it starts under `<data dir>/jobs/<thread>.setup`, and the thread's resolve removes that record. Discussions, folder threads, rotations and panes that fail to start run no setup. A wake runs setup again when Fleet recorded a cache purge for that thread. A setup that cannot be spawned logs `thread <id>: setup cannot start: <error>` and wakes the thread with a `job-done` wake saying so.
+A project's `setup` key ([Configuration](configuration.md#projects)) is a shell command for a fresh worktree. Once the start handoff is delivered and the thread is `working` (on the start call, or on a later sweep when the start waited on a dialog), fleet runs `sh -c <setup>` in the worktree as a job of the thread.
+
+- **Environment**: the daemon's, with a pane's additions (the enriched `PATH`, the configured homes), plus `FLEET_THREAD=<thread id>` and `FLEET_REPO=<the project repo>`.
+- **End**: it wakes the thread like any job, with the exit code (`127` for a missing command) and the log tail. A daemon stop ends it with the stop wake above. A setup that cannot be spawned logs `thread <id>: setup cannot start: <error>` and wakes the thread with a `job-done` wake saying so.
+- **Again**: a wake runs setup again when Fleet recorded a cache purge for that thread. A thread that failed before its start handoff gets its setup on its next handover, with a `setup-notice` wake saying so.
+- **Never**: discussions, folder threads, rotations and panes that fail to start run no setup.
+
+Fleet records each setup it starts under `<data dir>/jobs/<thread>.setup`, and the thread's resolve removes that record. A start whose handoff cannot be sent fails the thread and closes the pane session it opened, so no pane or open session row stays behind.
 
 ### Worktree files
 

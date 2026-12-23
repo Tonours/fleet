@@ -11,7 +11,7 @@ Run each step as one plain `fleet` command per shell call. Write a long text to 
 
 ## Start a thread on a task
 
-Caller: the owner (when they asked for it), the interlocutor's exchange, or a coordinator thread for a worker.
+Caller: the owner (when they asked for it), the interlocutor's exchange, a specialist, or a coordinator thread for a worker. The chief's one-shot may too, for the owner's own Slack message or Desktop chat turn.
 
 1. `fleet context <project>`: check the project exists, its `repos`, and that no live thread already carries this task.
 2. Write the task to a file: the goal, the acceptance criteria, links, what not to touch. The thread sees nothing else of this conversation.

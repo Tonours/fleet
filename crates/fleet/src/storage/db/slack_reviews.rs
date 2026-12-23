@@ -189,11 +189,12 @@ impl Storage {
         })
     }
 
+    /// Refused while another attempt is due: the owner asked again since this was read.
     pub fn set_slack_review_result(&self, thread: &str, result: &str) -> Result<(), StorageError> {
         self.with("set slack review result", |conn| {
             execute(
                 conn,
-                "UPDATE slack_reviews SET result = ? WHERE thread = ? AND result IS NULL",
+                "UPDATE slack_reviews SET result = ?1 WHERE thread = ?2 AND result IS NULL AND NOT EXISTS (SELECT 1 FROM slack_review_retries WHERE thread = ?2 AND due_at IS NOT NULL)",
                 params![result, thread],
             )?;
             Ok(())
@@ -237,7 +238,7 @@ impl Storage {
                     |row| row.get(0),
                 )?
                 .flatten();
-                if execute(conn, "UPDATE slack_reviews SET result = ? WHERE thread = ? AND NOT EXISTS (SELECT 1 FROM slack_posts WHERE kind='review' AND item=? AND generation='') AND NOT EXISTS (SELECT 1 FROM slack_sending WHERE kind='review' AND item=? AND generation='')", params![result,thread,thread,thread])? != 1 {
+                if execute(conn, "UPDATE slack_reviews SET result = ? WHERE thread = ? AND NOT EXISTS (SELECT 1 FROM slack_posts WHERE kind='review' AND item=? AND generation='') AND NOT EXISTS (SELECT 1 FROM slack_sending WHERE kind='review' AND item=? AND generation='') AND (? IS NULL OR NOT EXISTS (SELECT 1 FROM slack_review_retries WHERE thread=? AND due_at IS NOT NULL))", params![result,thread,thread,thread,result,thread])? != 1 {
                     return Ok(false);
                 }
                 if before.is_some_and(|before| verdict(&before) != result.and_then(verdict)) {

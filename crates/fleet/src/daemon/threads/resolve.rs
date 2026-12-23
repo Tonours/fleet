@@ -82,20 +82,17 @@ impl Threads {
             return Err(CallError::Refused(DISCARD_OWNER_ONLY.into()));
         }
         super::super::routing::check_resolve_target(&self.storage, &role, &thread)?;
-        if self.inflight.borrow().contains(&thread.id) {
-            let request = self.storage.slack_review(&thread.id)?;
-            self.free(&thread.id).await;
-            let id = match request.map(|asked| self.moved_review(&asked)).transpose()? {
-                Some(Some(next)) => {
-                    self.free(&next).await;
-                    next
-                }
-                _ => thread.id,
-            };
+        let asked = thread.id.clone();
+        let busy = self.inflight.borrow().contains(&asked);
+        if busy {
+            self.free(&asked).await;
             thread = self
                 .storage
-                .thread(&id)?
-                .ok_or_else(|| CallError::range(format!("unknown thread {id}")))?;
+                .thread(&asked)?
+                .ok_or_else(|| CallError::range(format!("unknown thread {asked}")))?;
+        }
+        thread = self.follow_review(thread, discard).await?;
+        if busy || thread.id != asked {
             super::super::routing::check_resolve_target(&self.storage, &caller_role()?, &thread)?;
         }
         let is_chief = matches!(role, Actor::Exchange(_));
@@ -115,22 +112,18 @@ impl Threads {
         Ok(res)
     }
 
-    /// The discussion that took over the request `asked` meanwhile: a stop is for it.
-    fn moved_review(&self, asked: &crate::storage::db::SlackReview) -> CallResult<Option<String>> {
-        if asked.reaction != "pending" || self.storage.slack_review(&asked.thread)?.is_some() {
-            return Ok(None);
+    /// The discussion that runs now the review `thread` started: a stop is for it. A discard
+    /// is for the worktree `thread` kept.
+    async fn follow_review(&self, thread: ThreadRecord, discard: bool) -> CallResult<ThreadRecord> {
+        let mut current = thread;
+        while !discard && let Some(next) = self.storage.slack_review_moved_to(&current.id)? {
+            self.free(&next).await;
+            current = self
+                .storage
+                .thread(&next)?
+                .ok_or_else(|| CallError::range(format!("unknown thread {next}")))?;
         }
-        Ok(self
-            .storage
-            .pending_slack_reviews()?
-            .into_iter()
-            .find(|review| {
-                review.channel == asked.channel
-                    && review.request_ts == asked.request_ts
-                    && review.repo.eq_ignore_ascii_case(&asked.repo)
-                    && review.number == asked.number
-            })
-            .map(|review| review.thread))
+        Ok(current)
     }
 
     pub async fn resolve(
@@ -138,6 +131,7 @@ impl Threads {
         params: Option<&Value>,
     ) -> CallResult<ThreadResolveResult> {
         let (thread, no_report, reason, discard) = self.resolve_target(params)?;
+        let thread = self.follow_review(thread, discard).await?;
         self.resolve_record(thread, no_report, reason, discard)
             .await
     }

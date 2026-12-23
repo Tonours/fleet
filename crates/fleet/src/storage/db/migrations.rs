@@ -1255,7 +1255,8 @@ CREATE INDEX ticks_ended ON ticks (ended_at);"##,
         attempt INTEGER NOT NULL,
         due_at TEXT,
         result TEXT NOT NULL,
-        stale_report INTEGER NOT NULL DEFAULT 0
+        stale_report INTEGER NOT NULL DEFAULT 0,
+        earlier TEXT NOT NULL DEFAULT '[]'
     );"##,
 ];
 

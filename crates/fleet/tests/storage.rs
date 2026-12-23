@@ -5914,6 +5914,11 @@ fn another_attempt_takes_over_the_review_request() {
         "a running attempt is not replaced"
     );
 
+    assert_eq!(
+        storage.slack_review_moved_to("first").unwrap().as_deref(),
+        Some("second")
+    );
+    assert!(storage.slack_review_moved_to("second").unwrap().is_none());
     assert!(storage.slack_review("first").unwrap().is_none());
     let moved = storage.slack_review("second").unwrap().unwrap();
     assert_eq!(
@@ -5933,6 +5938,93 @@ fn another_attempt_takes_over_the_review_request() {
     assert_eq!(followup.thread, "second");
     assert_eq!(followup.verified_head, "b".repeat(40));
     assert_eq!(storage.slack_review("neighbor").unwrap().unwrap(), neighbor);
+}
+
+// it: every discussion a request went through leads to the one that carries it, until it settles
+#[test]
+fn every_earlier_discussion_leads_to_the_one_that_runs_the_review() {
+    use fleet::storage::db::{SlackReview, SlackStart, ThreadState};
+    let dir = temp_dir();
+    let storage = open(&db_path(&dir));
+    let first = waiting_review(&storage, "first", 7);
+    for (from, id) in [("first", "second"), ("second", "third")] {
+        storage
+            .set_thread_state(from, ThreadState::Failed, &Default::default())
+            .unwrap();
+        storage
+            .schedule_slack_review_retry(from, DUE, "lost", true)
+            .unwrap();
+        let review = SlackReview {
+            thread: id.into(),
+            ..first.clone()
+        };
+        storage
+            .record_thread_with_slack(
+                &review_discussion(id),
+                Some(&SlackStart::ReviewRetry {
+                    from: from.into(),
+                    review: Box::new(review),
+                }),
+            )
+            .unwrap();
+    }
+    let leads = |id: &str| storage.slack_review_moved_to(id).unwrap();
+    assert_eq!(leads("first").as_deref(), Some("third"));
+    assert_eq!(leads("second").as_deref(), Some("third"));
+    assert!(leads("third").is_none());
+    assert!(
+        storage
+            .finish_slack_review_reaction("third", false, DUE, 0)
+            .unwrap()
+    );
+    assert!(leads("first").is_none());
+}
+
+// it: a request that waits looks only at reviews of its PR asked after it: one without a result, or
+// a clean one of the same commit
+#[test]
+fn only_a_later_review_of_the_same_commit_answers_a_waiting_request() {
+    let dir = temp_dir();
+    let storage = open(&db_path(&dir));
+    let run = waiting_review(&storage, "first", 7);
+    let mut later = waiting_review(&storage, "later", 8);
+    let raw = rusqlite::Connection::open(db_path(&dir)).unwrap();
+    let head = "a".repeat(40);
+    let read = || storage.later_slack_review(&run, &head).unwrap();
+    assert_eq!(read(), None, "another PR");
+    raw.execute(
+        "UPDATE slack_reviews SET number = 7, repo = 'O/R' WHERE thread = 'later'",
+        [],
+    )
+    .unwrap();
+    assert_eq!(read(), None, "asked at the same time");
+    later.created_at = "2026-12-22T10:00:01.000Z".into();
+    raw.execute(
+        "UPDATE slack_reviews SET created_at = ? WHERE thread = 'later'",
+        [&later.created_at],
+    )
+    .unwrap();
+    assert_eq!(read(), Some(None), "it runs");
+    let clean = r#"{"verdict":"clean","summary":"ok","review_url":null}"#;
+    for (result, answers) in [
+        (clean, true),
+        (r#"{"verdict":"failed"}"#, false),
+        ("x", false),
+    ] {
+        raw.execute(
+            "UPDATE slack_reviews SET result = ? WHERE thread = 'later'",
+            [result],
+        )
+        .unwrap();
+        assert_eq!(read(), answers.then(|| Some(clean.to_string())), "{result}");
+    }
+    raw.execute(
+        "UPDATE slack_reviews SET result = ? WHERE thread = 'later'",
+        [clean],
+    )
+    .unwrap();
+    let pushed = storage.later_slack_review(&run, &"b".repeat(40)).unwrap();
+    assert_eq!(pushed, None, "the PR moved");
 }
 
 // it: each scheduled attempt counts, a postponed one does not; a verdict that left for Slack, or
@@ -6187,6 +6279,10 @@ fn asking_again_starts_an_ended_review_nobody_was_told_about() {
             assert_eq!(
                 shown.iter().any(|s| s.reset_status),
                 result.is_some(),
+                "{id}"
+            );
+            assert!(
+                result.is_none() || shown.iter().all(|s| !s.eyes_done),
                 "{id}"
             );
         }

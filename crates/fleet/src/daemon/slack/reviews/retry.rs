@@ -36,8 +36,8 @@ pub(super) enum Next {
     Moved,
     /// No other run is needed: its discussion resumed, or GitHub holds a verdict.
     Settle(Box<SlackReview>, Option<Posted>),
-    /// No other attempt will come.
-    GiveUp(Result),
+    /// No other attempt will come, for this reason or because another review answers it.
+    End(Result),
 }
 
 impl Slack {
@@ -176,6 +176,19 @@ impl Slack {
         if expired(run, (self.now)()) {
             return self.postpone(run, &retry, "la demande a plus de trois jours");
         }
+        match self.storage.later_slack_review(run, &head)? {
+            Some(None) => {
+                return self.postpone(run, &retry, "une autre review de la PR est en cours");
+            }
+            Some(Some(clean)) => {
+                self.storage
+                    .end_slack_review_retry(&run.thread, &head, Some(&clean))?;
+                if let Ok(result) = serde_json::from_str(&clean) {
+                    return Ok(Next::End(result));
+                }
+            }
+            None => {}
+        }
         let origin = ReviewOrigin {
             channel: run.channel.clone(),
             root_ts: run.root_ts.clone(),
@@ -286,7 +299,7 @@ impl Slack {
         let text = serde_json::to_string(&result).expect("serializable review result");
         self.storage
             .end_slack_review_retry(&run.thread, &run.head, Some(&text))?;
-        Ok(Next::GiveUp(result))
+        Ok(Next::End(result))
     }
 
     /// Resolved before its session ended, or with a reason: only the one that frees its

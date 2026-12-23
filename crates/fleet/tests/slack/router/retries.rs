@@ -675,12 +675,106 @@ fn a_review_that_just_failed_asked_again_starts() {
         sweep_at(&rig, 1).await;
         assert_eq!(starts().len(), 2);
         silent(&rig);
+        let before = rig.calls();
+        sweep_at(&rig, 1).await;
+        let on_request: Vec<(String, String)> = (before + 1..=rig.calls())
+            .map(|n| rig.fake.read(&format!("call.{n}")))
+            .filter_map(|call| {
+                let url = crate::support::config_value(&call, "url").remove(0);
+                let body = crate::support::config_value(&call, "data-binary").pop()?;
+                let body: Value = serde_json::from_str(&body).ok()?;
+                let name = body["name"].as_str()?.to_string();
+                (body["timestamp"] == "5.1")
+                    .then(|| (url.rsplit('.').next().unwrap().to_string(), name))
+            })
+            .collect();
+        assert!(on_request.contains(&("remove".into(), "x".into())));
+        assert_eq!(on_request.last().unwrap(), &("add".into(), "eyes".into()));
         approvals_answer(true);
         finish_thread_report(&rig, "th-2-2", &review_report("approved"), true);
         sweep_at(&rig, 2).await;
         assert_eq!(review_results(&rig).len(), 1);
         assert_eq!(shown_on(&rig, "5.1"), ["white_check_mark"]);
         rig.slack.stop().await;
+    });
+}
+
+// it: a review asked again while GitHub confirms the approval of a lost run still gets it
+#[test]
+fn an_approval_confirmed_while_the_review_is_asked_again_is_told() {
+    run(async {
+        let rig = rig();
+        requested(&rig).await;
+        fail(&rig, "th-2");
+        sweep_at(&rig, 0).await;
+        POSTED_REVIEW.with(|answer| {
+            *answer.borrow_mut() = Ok(held(7, PostedVerdict::Approved));
+        });
+        let storage = Rc::clone(&rig.storage);
+        APPROVAL_HANDLER.with(|handler| {
+            *handler.borrow_mut() = Some(Rc::new(move |run| {
+                if run.created_at < iso_string(T0 + 60_000) {
+                    let again = storage
+                        .hasten_slack_review_retry("o/r", 7, "me", &iso_string(T0 + 60_000))
+                        .unwrap();
+                    assert_eq!(again.as_deref(), Some("th-2"));
+                }
+                let url = held(7, PostedVerdict::Approved).unwrap().url;
+                Box::pin(async { Ok(Approval::Confirmed(url)) })
+            }));
+        });
+        sweep_at(&rig, 1).await;
+        silent(&rig);
+        sweep_at(&rig, 2).await;
+        assert_eq!(starts().len(), 1);
+        assert_eq!(review_results(&rig).len(), 1);
+        assert_eq!(shown_on(&rig, "5.1"), ["white_check_mark"]);
+        assert!(rig.storage.pending_slack_reviews().unwrap().is_empty());
+        rig.slack.stop().await;
+    });
+}
+
+// it: a request waiting for its next attempt lets the later review of the PR run, and takes its
+// clean result when it read the current commit
+#[test]
+fn a_later_clean_review_answers_the_request_that_waits() {
+    run(async {
+        for moved in [false, true] {
+            let rig = rig();
+            requested(&rig).await;
+            finish_thread_report(&rig, "th-2", "no report line", true);
+            push(SECOND_HEAD);
+            at_minute(1);
+            rig.send(mention(
+                "U0OWNER",
+                "9.1",
+                "C9",
+                "<@U0BOT> review https://github.com/o/r/pull/7",
+                json!({"thread_ts":"9.0"}),
+            ))
+            .await;
+            assert_eq!(starts().len(), 2);
+            sweep_at(&rig, 1).await;
+            sweep_at(&rig, 2).await;
+            assert_eq!(starts().len(), 2, "the later review runs");
+            finish_thread_report(&rig, "th-2-2", CLEAN_REPORT, true);
+            if moved {
+                push(THIRD_HEAD);
+            }
+            sweep_at(&rig, 3).await;
+            sweep_at(&rig, 10).await;
+            assert_eq!(shown_on(&rig, "9.1"), ["ok_hand"]);
+            if moved {
+                assert_eq!(starts().len(), 3);
+                assert_eq!(shown_on(&rig, "5.1"), ["eyes"]);
+                assert!(review_diagnostics(&rig).is_empty());
+            } else {
+                assert_eq!(starts().len(), 2);
+                assert_eq!(shown_on(&rig, "5.1"), ["ok_hand"]);
+                assert!(rig.storage.pending_slack_reviews().unwrap().is_empty());
+            }
+            rig.slack.stop().await;
+        }
     });
 }
 

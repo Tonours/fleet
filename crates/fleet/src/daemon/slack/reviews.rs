@@ -308,7 +308,7 @@ impl Slack {
                 run = *current;
                 found = posted;
             }
-            Next::GiveUp(result) => last_error = Some(result),
+            Next::End(result) => last_error = Some(result),
         }
         let stored = match run.result.as_deref().map(serde_json::from_str::<Result>) {
             Some(Err(_)) => return Ok(()),

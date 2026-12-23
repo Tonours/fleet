@@ -53,7 +53,7 @@ pub(super) fn take_over_on(conn: &Connection, from: &str, review: &SlackReview) 
     )?;
     execute(
         conn,
-        "UPDATE slack_review_retries SET thread = ?, due_at = NULL, stale_report = 0 WHERE thread = ?",
+        "UPDATE slack_review_retries SET thread = ?1, due_at = NULL, stale_report = 0, earlier = json_insert(earlier, '$[#]', ?2) WHERE thread = ?2",
         params![review.thread, from],
     )?;
     execute(
@@ -75,6 +75,49 @@ impl Storage {
                 "SELECT * FROM slack_review_retries WHERE thread = ?",
                 [thread],
                 retry_row,
+            )
+        })
+    }
+
+    /// The discussion that carries now the pending request `thread` once ran.
+    pub fn slack_review_moved_to(&self, thread: &str) -> Result<Option<String>, StorageError> {
+        self.with("read moved slack review", |conn| {
+            query_one(
+                conn,
+                "SELECT r.thread FROM slack_reviews r JOIN slack_review_retries w ON w.thread = r.thread
+                 WHERE r.reaction = 'pending' AND EXISTS (SELECT 1 FROM json_each(w.earlier) WHERE value = ?)",
+                [thread],
+                |row| row.get(0),
+            )
+        })
+    }
+
+    /// The end of a review of the same PR asked after `run`, which answers it too: `None`
+    /// inside when that review has no result yet, else its clean one at `head`. GitHub
+    /// shows every other verdict.
+    pub fn later_slack_review(
+        &self,
+        run: &SlackReview,
+        head: &str,
+    ) -> Result<Option<Option<String>>, StorageError> {
+        self.with("read later slack review", |conn| {
+            query_one(
+                conn,
+                "SELECT result FROM slack_reviews
+                 WHERE thread <> ? AND lower(repo) = lower(?) AND number = ? AND lower(reviewer) = lower(?)
+                 AND own = 0 AND executor = 'thread' AND created_at > ?
+                 AND (result IS NULL AND reaction = 'pending'
+                   OR head = ? AND iif(json_valid(result), json_extract(result, '$.verdict'), NULL) = 'clean')
+                 ORDER BY result IS NOT NULL LIMIT 1",
+                params![
+                    run.thread,
+                    run.repo,
+                    run.number,
+                    run.reviewer,
+                    run.created_at,
+                    head
+                ],
+                |row| row.get(0),
             )
         })
     }
@@ -198,6 +241,11 @@ impl Storage {
                     )?;
                     if told {
                         reset_statuses(conn, &thread)?;
+                        execute(
+                            conn,
+                            "UPDATE slack_review_sources SET eyes_done = 0 WHERE thread = ?",
+                            [&thread],
+                        )?;
                     }
                     execute(
                         conn,

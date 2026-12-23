@@ -223,7 +223,7 @@ For handoff, record the source revision, operating system and architecture. Arch
 
 ## Remove
 
-The action `fleet: remove service` (or `bin/fleet-service remove`) unloads the launchd agent, and the watchdog that setup installed, and deletes their plists. A watchdog you installed from your own plist stays: unload it yourself. The configuration and the data folder stay.
+The action `fleet: remove service` (or `bin/fleet-service remove`) unloads the launchd agent and the watchdog, and deletes their plists. It removes `~/Library/LaunchAgents/com.tonours.fleet.watchdog.plist` even if you wrote that file yourself: copy it first to keep your changes. A watchdog under another file name stays, so unload it yourself. The configuration and the data folder stay.
 
 ## Several Macs
 

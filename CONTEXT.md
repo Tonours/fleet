@@ -156,7 +156,7 @@ A scheduled job with an end that runs outside Fleet and leaves a run record; Fle
 _Avoid_: cron job, agent, automation
 
 **Review**:
-Fleet's own read of one head of a pull request that awaits the owner's review, run one-shot by the configured review agent and reported to the owner, never posted; a review asked for from Slack is another path, which posts its findings on the PR and its verdict in Slack.
+Fleet's own read of one head of a pull request that awaits the owner's review, run one-shot by the configured review agent and reported to the owner, never posted; a review asked for from Slack is another path, which posts its findings on the PR and, unless the review watcher takes it, its verdict in Slack.
 _Avoid_: council, approval
 
 **Resource**:

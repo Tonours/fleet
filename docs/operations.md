@@ -163,7 +163,7 @@ Repeat the procedure in production only after the rehearsal succeeds, and record
 
 ### Remove
 
-`fleet: remove service` (or `bin/fleet-service remove`) unloads the agent and the watchdog job that setup installed, and deletes their plists. A watchdog loaded from another plist stays. Configuration and data stay. It does not touch the daily improvement job; remove that one with `node scripts/daily-improvement/install.mjs rollback --home <home>` ([Daily improvement](daily-improvement.md)).
+`fleet: remove service` (or `bin/fleet-service remove`) unloads the agent and the watchdog job, and deletes their plists. The watchdog is found by its file name, `<label>.watchdog.plist` in `~/Library/LaunchAgents`, so one you installed there by hand goes too. One under another file name stays. Configuration and data stay. It does not touch the daily improvement job; remove that one with `node scripts/daily-improvement/install.mjs rollback --home <home>` ([Daily improvement](daily-improvement.md)).
 
 `FLEET_SERVICE_LABEL` replaces the label `com.tonours.fleet`, for tests and rehearsals only.
 

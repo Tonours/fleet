@@ -60,7 +60,7 @@ node tests/demo.mjs --app "$D/usr/bin/fleet-desktop"
 
 ## The window
 
-The header holds the source, the connection state and how fresh the last reading is. Choose that indicator to open **Diagnostic**, which dates each source and says what the reading covers. **Aperçu limité** means an older daemon that offers only its board.
+The header holds the source, the connection state and how fresh the last reading is. When it reads **Diagnostic**, choose it to open a panel that dates each source and says what the reading covers. **Aperçu limité** means an older daemon that offers only its board.
 
 - **Refresh.** While the window is visible, it reads again five seconds after the previous reading ends. Hiding it pauses the readings and returning reads at once. **Actualiser** reads now and resets the retry delay. After a refusal or an incompatible reply, the readings stop until you use it.
 - **Waiting signals.** A dot on a space tab says that a decision or a check waits elsewhere.
@@ -419,7 +419,7 @@ The [protocol](protocol.md) describes each operation.
 
 ### Operations and receipts
 
-Every write that returns a receipt carries an operation id, saved on the device before it leaves. The same id with the same content returns the stored receipt, even after a pause or a restart. The same id with another content is refused. **Lu**, the silence setting and a new conversation have no receipt.
+Every write that returns a receipt carries an operation id. The window saves it before sending, except for **Retirer le suivi**: after a lost reply there, reopen the request to see its state. The same id with the same content returns the stored receipt, even after a pause or a restart. The same id with another content is refused. **Lu**, the silence setting and a new conversation have no receipt.
 
 - **Chief messages** need `messageCapability` version 2. `profileIdentity` binds the id, provider, model and fingerprint of the profile. A retry must match the original profile. If the profile changed, `desktop-operation` still reads the receipt.
 - **Decisions** are checked as a whole, then answers, journal, receipt and deliveries are committed in one transaction. A stale revision returns `state=conflict` with the current facts. An older client can still answer one independent question of a group, which invalidates the group. The daemon refuses a partial answer to a grouped multiple choice. Drafts keep option keys and image digests, never the images. A terminal write interrupted before its acknowledgement can repeat after recovery. Reading a receipt never triggers a delivery.

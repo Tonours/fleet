@@ -391,7 +391,7 @@ security add-generic-password -s fleet-slack-user -a fleet -T /usr/bin/security 
 The `fleet:review` message shortcut reviews the PR in a message of a human DM, where Fleet is not a participant. Open the message menu on a message with exactly one GitHub PR (repeated links to the same PR count once) and select `fleet:review`. Fleet reads that message for the URL, never the DM's history. Typing `fleet:review` in a human DM cannot reach a bot absent from it; use the action.
 
 1. The first acknowledgement is visible only to you: `Demande reçue. Le suivi est dans ton DM Fleet.` Fleet keeps a durable anchor in your DM with the bot.
-2. On completion it posts one short public verdict in the selected conversation: status, reviewed commit and PR or review link. Choosing the action authorizes that result for the conversation's participants, a Slack Connect conversation included. Operational diagnostics and model report text are never published there.
+2. On completion, unless the [review watcher](#review-watcher-routing-and-progress) took the review, it posts one short public verdict in the selected conversation: status, reviewed commit and PR or review link. Choosing the action authorizes that result for the conversation's participants, a Slack Connect conversation included. Operational diagnostics and model report text are never published there.
 
 **When the public verdict cannot be posted.** Slack's return URL lasts 30 minutes, and Fleet keeps it only in memory. When it expires, the daemon restarts or Slack refuses the return, the result arrives in your Fleet DM. When Slack refuses the anchor in your DM, the review still runs and the acknowledgement says so: its result is then in Fleet, on the PR when the review has findings, and in the selected conversation as long as the return URL lasts. A review that never reaches a verdict shows only in Fleet then.
 
@@ -453,7 +453,7 @@ A run that failed, crashed, stopped halfway or gave no usable report starts agai
 - **Asking again** starts the waiting attempt on the next pass, with all its attempts and its 72 hours back, even after you stopped it or when the lost run had already posted on the PR. A paused fleet refuses that request.
 - **With [`[council] auto-verdict`](configuration.md#fleettoml)**, a run that left only a comment review has no verdict: it starts again too.
 
-A review ends as inconclusive or failed only when it ran out of attempts or time, when the PR closed, when you stopped its discussion yourself, or when an approval cannot be confirmed: the head moved first, or GitHub did not show it within 10 minutes.
+A review ends as inconclusive or failed only when it ran out of attempts or time, when the PR closed, when you stopped its discussion yourself, or when fleet cannot confirm its verdict: the head moved before an approval, or GitHub could not be read or did not show the approval for 10 minutes.
 
 **What others see of a failure.** In a channel, only the reaction. In the DM, only `Une erreur est survenue pendant la review`. The worker's summary is never copied there.
 

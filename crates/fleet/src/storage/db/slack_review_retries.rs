@@ -125,6 +125,26 @@ impl Storage {
         })
     }
 
+    /// Whether a review of the pull request ended without a verdict and has another
+    /// attempt to come: nothing reviews the pull request there until it starts.
+    pub fn slack_review_attempt_waits(
+        &self,
+        repo: &str,
+        number: i64,
+    ) -> Result<bool, StorageError> {
+        self.with("find a waiting review attempt", |conn| {
+            exists(
+                conn,
+                "SELECT 1 FROM slack_reviews r JOIN threads t ON t.id = r.thread
+                 LEFT JOIN slack_review_retries n ON n.thread = r.thread
+                 WHERE r.reaction = 'pending' AND r.own = 0 AND r.executor = 'thread'
+                 AND lower(r.repo) = lower(?) AND r.number = ?
+                 AND (n.due_at IS NOT NULL OR t.state = 'failed')",
+                params![repo, number],
+            )
+        })
+    }
+
     /// The discussion that carries now the pending request `thread` once ran.
     pub fn slack_review_moved_to(&self, thread: &str) -> Result<Option<String>, StorageError> {
         self.with("read moved slack review", |conn| {

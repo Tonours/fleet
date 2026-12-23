@@ -1032,3 +1032,45 @@ fn comments_of_a_stopped_review_are_no_verdict_with_auto_verdict() {
         rig.slack.stop().await;
     });
 }
+
+// it: a follow-up waits while another request's review of the pull request waits for its next
+// attempt, and starts its own run once the owner stopped that review
+#[test]
+fn a_followup_waits_for_another_reviews_next_attempt() {
+    run(async {
+        let rig = rig();
+        push(FIRST_HEAD);
+        reviewed_with_findings(&rig).await;
+        rig.send(mention(
+            "U0OWNER",
+            "9.1",
+            "C9",
+            "<@U0BOT> review https://github.com/o/r/pull/7",
+            json!({"thread_ts":"9.0"}),
+        ))
+        .await;
+        assert_eq!(starts().len(), 2);
+        fail(&rig, "th-2-2");
+        sweep_at(&rig, 0).await;
+        let later = iso_string(T0 + 600 * 60_000);
+        rig.storage
+            .postpone_slack_review_retry("th-2-2", &later)
+            .unwrap();
+        let replied = pr_activity(FIRST_HEAD, Some(T0 + 60_000));
+        PR_ACTIVITY.with(|answer| *answer.borrow_mut() = Ok(replied));
+        for minute in [2, 8, 60] {
+            sweep_at(&rig, minute).await;
+        }
+        assert_eq!(starts().len(), 2);
+        let held = rig.storage.open_review_followups().unwrap();
+        assert_eq!((held.len(), held[0].runs), (1, 0));
+        assert!(held[0].replied_at > held[0].verified_at);
+
+        finish_thread_report(&rig, "th-2-2", "", false);
+        sweep_at(&rig, 61).await;
+        sweep_at(&rig, 62).await;
+        assert_eq!(starts().len(), 3);
+        assert_eq!(followup_runs(&rig), Some(1));
+        rig.slack.stop().await;
+    });
+}

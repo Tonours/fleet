@@ -1819,6 +1819,76 @@ fn a_review_that_starts_again_frees_its_own_slug_only() {
     });
 }
 
+// it: another attempt of a review that a pause stops before its session fails, so that GitHub is
+// read again before the next one; so does one a stopped daemon left there; any other start resumes
+#[test]
+fn a_review_attempt_paused_before_its_session_fails() {
+    run(async {
+        for (attempt, restarted) in [(true, false), (true, true), (false, false)] {
+            let env = setup(vec![project()]);
+            let path = format!("{}/fleet.sqlite", env.dir);
+            let waits = move |thread: &str| {
+                rusqlite::Connection::open(&path)
+                    .expect("open")
+                    .execute(
+                        "INSERT INTO slack_review_retries (thread, attempt, result) VALUES (?, 1, '{}')",
+                        [thread],
+                    )
+                    .expect("attempt");
+            };
+            let storage = Rc::clone(&env.storage);
+            let record = move |thread: &str| {
+                storage
+                    .insert_slack_review(&SlackReview {
+                        thread: thread.into(),
+                        channel: "D0DMCHAN".into(),
+                        root_ts: "1.0".into(),
+                        request_ts: "1.0".into(),
+                        repo: "o/r".into(),
+                        number: 7,
+                        head: "a".repeat(40),
+                        reviewer: "me".into(),
+                        own: false,
+                        baseline_review: 0,
+                        executor: SlackReviewExecutor::Thread,
+                        receipt: None,
+                        created_at: "2026-12-04T08:00:00.000Z".into(),
+                        verify_started_at: None,
+                        result: None,
+                        reaction: "pending".into(),
+                        reacted_at: None,
+                    })
+                    .expect("review row");
+            };
+            let marks = waits.clone();
+            *env.panes.start_hook.borrow_mut() = Some(Rc::new(move |request| {
+                let thread = request.thread.as_deref().expect("thread");
+                record(thread);
+                if attempt && !restarted {
+                    marks(thread);
+                }
+                Some(PaneStartResult::Paused)
+            }));
+            let council = params(&[("slug", json!("r-7-council")), ("discussion", json!(true))]);
+            let result = start(&env, &owner(), &council).await;
+            assert_eq!(result.is_err(), attempt && !restarted);
+            *env.panes.start_hook.borrow_mut() = None;
+            let starting = env.storage.starting_threads().expect("starting");
+            assert_eq!(starting.len(), usize::from(result.is_ok()));
+            let Some(thread) = starting.first().map(|thread| thread.id.clone()) else {
+                continue;
+            };
+            if attempt {
+                waits(&thread);
+            }
+            env.threads.sweep().await.expect("sweep");
+            let thread = env.thread(&thread);
+            assert_eq!(thread.state == ThreadState::Failed, attempt);
+            assert_eq!(thread.session_id.is_some(), !attempt);
+        }
+    });
+}
+
 // it: resolving a requested review that has no verdict yet stops it, even once its session ended;
 // a settled one and a review of the owner's own PR get no such reason
 #[test]

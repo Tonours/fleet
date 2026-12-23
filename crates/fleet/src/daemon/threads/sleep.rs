@@ -21,6 +21,7 @@ impl Threads {
             }) {
                 return Err(self.fail(&thread.id, "the session ended before the handoff"));
             }
+            self.refuse_late_attempt(&thread.id)?;
             self.launch(thread, &project, setup_of(&project, thread))
                 .await?;
             return Ok(());

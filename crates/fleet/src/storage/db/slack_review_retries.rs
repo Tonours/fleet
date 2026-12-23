@@ -58,8 +58,8 @@ pub(super) fn take_over_on(conn: &Connection, from: &str, review: &SlackReview) 
     )?;
     execute(
         conn,
-        "UPDATE review_followups SET thread = ?, verified_head = ?, verified_at = ? WHERE thread = ?",
-        params![review.thread, review.head, now_ms(), from],
+        "UPDATE review_followups SET thread = ? WHERE thread = ?",
+        params![review.thread, from],
     )?;
     Ok(())
 }

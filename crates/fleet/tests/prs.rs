@@ -2240,6 +2240,36 @@ fn starts_a_council_review_on_a_head_the_account_already_reviewed() {
     });
 }
 
+// it: a review the account still writes is no review of an earlier request: once sent, it answers
+#[test]
+fn a_review_still_being_written_is_not_part_of_the_baseline() {
+    run(async {
+        let rig = rig(&["o/r"]);
+        let review = |id: i64, who: &str, state: &str| json!({"id": id, "state": state, "commit_id": HEAD, "user": {"login": who}});
+        let mut routes = vec![
+            json!({
+                "argv": ["pr", "view", "7", "--repo", "o/r", "--json", COUNCIL],
+                "stdout": json!({
+                    "state": "OPEN", "author": {"login": "someone"}, "headRefName": "fix-7",
+                    "headRefOid": HEAD, "url": "https://github.com/o/r/pull/7",
+                }).to_string(),
+            }),
+            json!({ "argv": ["api", "user", "--jq", ".login"], "stdout": "me\n" }),
+        ];
+        routes.push(json!({
+            "argv": ["api", "repos/o/r/pulls/7/reviews?per_page=100", "--paginate", "--slurp"],
+            "stdout": json!([[
+                review(9, "Me", "COMMENTED"),
+                review(12, "me", "PENDING"),
+                review(15, "other", "APPROVED"),
+            ]]).to_string(),
+        }));
+        rig.gh.set(&json!({ "routes": routes }));
+        let target = rig.prs.review_target("o/r", 7).await.unwrap();
+        assert_eq!(target.baseline_review, 9);
+    });
+}
+
 #[test]
 fn starts_a_council_review_as_a_discussion_pinned_to_the_head() {
     run(async {

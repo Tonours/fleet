@@ -2357,17 +2357,23 @@ impl Prs {
             .ok_or("gh answered no PR author")?
             .eq_ignore_ascii_case(reviewer);
         let reviews = self.review_history(repo, number).await?;
+        let by_reviewer = |review: &&Value| {
+            review["user"]["login"]
+                .as_str()
+                .is_some_and(|who| who.eq_ignore_ascii_case(reviewer))
+        };
+        // A pending review keeps its id once sent: it then answers this request.
         let baseline_review = reviews
             .iter()
+            .filter(by_reviewer)
+            .filter(|review| review["state"].as_str() != Some("PENDING"))
             .filter_map(|review| review["id"].as_i64())
             .max()
             .unwrap_or(0);
         let reviewed_at_head = reviews.iter().any(|review| {
             review["commit_id"].as_str() == Some(head)
                 && review["state"].as_str() != Some("PENDING")
-                && review["user"]["login"]
-                    .as_str()
-                    .is_some_and(|who| who.eq_ignore_ascii_case(reviewer))
+                && by_reviewer(&review)
         });
         let approved_at_head = reviews
             .iter()
@@ -2377,9 +2383,7 @@ impl Prs {
                         review["state"].as_str(),
                         Some("APPROVED" | "CHANGES_REQUESTED" | "DISMISSED")
                     )
-                    && review["user"]["login"]
-                        .as_str()
-                        .is_some_and(|who| who.eq_ignore_ascii_case(reviewer))
+                    && by_reviewer(review)
             })
             .max_by_key(|review| review["id"].as_i64().unwrap_or(0))
             .is_some_and(|review| review["state"].as_str() == Some("APPROVED"));

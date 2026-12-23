@@ -5965,7 +5965,19 @@ fn another_attempt_takes_over_the_review_request() {
     assert_eq!(waiting.result, "lost");
     let followup = storage.open_review_followups().unwrap().pop().unwrap();
     assert_eq!(followup.thread, "second");
-    assert_eq!(followup.verified_head, "b".repeat(40));
+    assert_eq!(
+        followup.verified_head,
+        "a".repeat(40),
+        "nothing is read before the session opens"
+    );
+    storage
+        .cover_review_followups("second", &"b".repeat(40), 9_000)
+        .unwrap();
+    let followup = storage.open_review_followups().unwrap().pop().unwrap();
+    assert_eq!(
+        (followup.verified_head, followup.verified_at),
+        ("b".repeat(40), 9_000)
+    );
     assert_eq!(storage.slack_review("neighbor").unwrap().unwrap(), neighbor);
 }
 

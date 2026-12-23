@@ -5,7 +5,7 @@ use super::{
     StorageError, ThreadState, Verdict, iso_string, parse_ms,
 };
 use crate::daemon::prs::Posted;
-use crate::storage::db::{FREED_FOR_RETRY, ReviewFollowup, SlackReviewRetry};
+use crate::storage::db::{FREED_FOR_RETRY, SlackReviewRetry};
 use serde_json::json;
 
 const MINUTE_MS: i64 = 60_000;
@@ -196,11 +196,7 @@ impl Slack {
             }
             None => {}
         }
-        let followup = self
-            .storage
-            .open_review_followups()?
-            .into_iter()
-            .find(|followup| followup.thread == run.thread);
+        let now = (self.now)();
         let origin = ReviewOrigin {
             channel: run.channel.clone(),
             root_ts: run.root_ts.clone(),
@@ -213,6 +209,11 @@ impl Slack {
         match (self.actions.review)(params, origin).await {
             Ok(started) => {
                 self.move_source_returns(&run.thread, &started.thread);
+                // Only now: a push or a reply still waits when no session opened.
+                if let Some(current) = self.storage.slack_review(&started.thread)? {
+                    self.storage
+                        .cover_review_followups(&current.thread, &current.head, now)?;
+                }
                 (self.log)(&format!(
                     "slack: review {} of {}#{} starts again in {}",
                     run.thread, run.repo, run.number, started.thread
@@ -232,13 +233,6 @@ impl Slack {
                     });
                 if let Some(moved) = moved {
                     self.move_source_returns(&run.thread, &moved.thread);
-                    // Nothing was read: a push or a reply still waits for a follow-up run.
-                    if let Some(followup) = followup {
-                        self.storage.save_review_followup(&ReviewFollowup {
-                            thread: moved.thread,
-                            ..followup
-                        })?;
-                    }
                 }
                 Ok(Next::Moved)
             }

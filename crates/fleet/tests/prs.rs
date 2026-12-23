@@ -2080,11 +2080,13 @@ fn posted_review_returns_the_verdict_the_reviewer_holds_on_the_reviewed_commit()
                 json!([[review(6, state, "me")]]),
                 json!({"state":"OPEN","isDraft":true,"headRefOid":HEAD}),
             );
+            rig.gh.forget_calls();
             assert_eq!(
                 rig.prs.posted_review(&slack_review()).await.unwrap(),
                 expected,
                 "a draft, {state}"
             );
+            assert!(!rig.gh.calls().iter().any(|call| call["argv"][1] == "user"));
         }
         let mut run = slack_review();
         run.reviewer = "former".into();

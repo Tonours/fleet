@@ -546,7 +546,7 @@ impl Slack {
                 };
                 if result.verdict == verdict {
                     let result = Result {
-                        review_url: Some(url),
+                        review_url: proof.clone(),
                         ..result
                     };
                     return Reading::Held(result, proof);
@@ -558,7 +558,7 @@ impl Slack {
                 let result = Result {
                     verdict,
                     summary: summary.to_string(),
-                    review_url: Some(url),
+                    review_url: proof.clone(),
                 };
                 Reading::Held(result, proof)
             }

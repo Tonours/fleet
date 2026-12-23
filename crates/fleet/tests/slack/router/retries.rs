@@ -983,7 +983,15 @@ fn an_attempt_does_not_start_over_a_verdict_just_posted() {
             sweep_at(&rig, 6).await;
             assert_eq!(starts().len(), 2 - usize::from(waits), "{auto} {verdict:?}");
             let told = waits && verdict != PostedVerdict::CommentedOnDraft;
-            assert_eq!(review_results(&rig).len(), usize::from(told));
+            let results = review_results(&rig);
+            assert_eq!(results.len(), usize::from(told));
+            for result in results {
+                assert_eq!(
+                    result.to_string().contains("#pullrequestreview-9"),
+                    verdict != PostedVerdict::CommentedBefore,
+                    "{verdict:?}"
+                );
+            }
             rig.slack.stop().await;
         }
     });

@@ -2695,17 +2695,22 @@ impl Prs {
         if current["state"] != "OPEN" {
             return Ok(None);
         }
-        let me = self.gh(&["api", "user", "--jq", ".login"]).await?;
-        let commented = if current["isDraft"] != false {
-            PostedVerdict::CommentedOnDraft
-        } else if js_trim(&me).eq_ignore_ascii_case(&run.reviewer) {
-            PostedVerdict::Commented
-        } else {
-            PostedVerdict::CommentedBefore
-        };
         // An approval a later decision lifted is no comment to answer either.
-        let comment = reviews.iter().rev().find(|(_, state)| *state != "APPROVED");
-        Ok(comment.and_then(|&(id, _)| posted(id, commented)))
+        let Some(&(id, _)) = reviews.iter().rev().find(|(_, state)| *state != "APPROVED") else {
+            return Ok(None);
+        };
+        if current["isDraft"] != false {
+            return Ok(posted(id, PostedVerdict::CommentedOnDraft));
+        }
+        let me = self.gh(&["api", "user", "--jq", ".login"]).await?;
+        Ok(posted(
+            id,
+            if js_trim(&me).eq_ignore_ascii_case(&run.reviewer) {
+                PostedVerdict::Commented
+            } else {
+                PostedVerdict::CommentedBefore
+            },
+        ))
     }
 
     pub async fn slack_approval(&self, run: &SlackReview) -> Result<Approval, String> {

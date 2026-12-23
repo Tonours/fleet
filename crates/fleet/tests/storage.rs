@@ -6218,8 +6218,8 @@ fn a_review_that_stops_waiting_keeps_the_result_that_closes_it() {
     }
 }
 
-// it: asking again starts the waiting attempt of this PR and reviewer now; another PR and another
-// account are left alone
+// it: asking again starts the waiting attempt of this PR now, for the account gh uses at that time;
+// another PR is left alone
 #[test]
 fn asking_again_starts_the_waiting_review_now() {
     let dir = temp_dir();
@@ -6239,8 +6239,13 @@ fn asking_again_starts_the_waiting_review_now() {
             .hasten_slack_review_retry(&asked_review("O/R", number, reviewer), now)
             .unwrap()
     };
-    assert_eq!(ask(7, "someone"), None);
-    assert_eq!(ask(7, "ME").as_deref(), Some("waiting"));
+    assert_eq!(ask(9, "me"), None);
+    assert_eq!(ask(7, "other").as_deref(), Some("waiting"));
+    let reviewer = |id: &str| storage.slack_review(id).unwrap().unwrap().reviewer;
+    assert_eq!(
+        (reviewer("waiting"), reviewer("neighbor")),
+        ("other".into(), "me".into())
+    );
     let row = |id: &str| {
         let row = storage.slack_review_retry(id).unwrap().unwrap();
         (row.attempt, row.due_at)

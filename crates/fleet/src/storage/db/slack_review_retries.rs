@@ -305,12 +305,12 @@ impl Storage {
                     conn,
                     &format!("SELECT r.thread, w.due_at IS NOT NULL, r.result IS NOT NULL, r.channel = '' FROM slack_reviews r JOIN threads t ON t.id = r.thread
                      LEFT JOIN slack_review_retries w ON w.thread = r.thread
-                     WHERE lower(r.repo) = lower(?) AND r.number = ? AND lower(r.reviewer) = lower(?)
+                     WHERE lower(r.repo) = lower(?) AND r.number = ?
                      AND r.reaction = 'pending' AND r.own = 0 AND r.executor = 'thread'
                      AND (w.due_at IS NOT NULL OR t.state IN ('failed', 'resolved')
                        AND coalesce(iif(json_valid(r.result), json_extract(r.result, '$.verdict'), NULL) IN ('failed', 'inconclusive'), t.state = 'failed' OR {STOPPED}))
                      ORDER BY w.due_at IS NULL, r.created_at"),
-                    params![asked.repo, asked.number, asked.reviewer],
+                    params![asked.repo, asked.number],
                     |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
                 )?;
                 for (thread, waiting, told, local) in ended {
@@ -335,8 +335,8 @@ impl Storage {
                     }
                     execute(
                         conn,
-                        "UPDATE slack_reviews SET created_at = ?, baseline_review = max(baseline_review, ?), result = NULL, verify_started_at = NULL WHERE thread = ?",
-                        params![now, asked.baseline_review, thread],
+                        "UPDATE slack_reviews SET created_at = ?, reviewer = ?, baseline_review = max(baseline_review, ?), result = NULL, verify_started_at = NULL WHERE thread = ?",
+                        params![now, asked.reviewer, asked.baseline_review, thread],
                     )?;
                     execute(
                         conn,

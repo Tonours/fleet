@@ -123,7 +123,7 @@ The other workflows:
 | [`desktop.yml`](../.github/workflows/desktop.yml) | A pull request or a push to `main` that changes the paths at its top | Checks, tests and packages the desktop window on Ubuntu and macOS. |
 | [`desktop-visual.yml`](../.github/workflows/desktop-visual.yml) | Each pull request | Compares screenshots of the desktop interface before and after the change, and uploads them as an artifact. |
 | [`cli-contract.yml`](../.github/workflows/cli-contract.yml) | Daily and on demand | Checks the harness flags fleet passes, as below. |
-| [`release.yml`](../.github/workflows/release.yml) | A pushed `v*` tag | Builds the macOS binaries and Fleet Desktop for macOS and Linux, then publishes the GitHub release with them ([Release](#release)). |
+| [`release.yml`](../.github/workflows/release.yml) | A pushed `v1.2.3` tag | Builds the macOS binaries and Fleet Desktop for macOS and Linux, then publishes the GitHub release with them ([Release](#release)). |
 
 `cli-contract` installs the latest public release of `claude`, `codex` and `pi` from npm on an Ubuntu runner, with read-only `contents` permission, no checkout credentials, pinned actions and no secret. It checks that each flag and subcommand fleet passes still appears in that CLI's `--help` output (`codex exec --help` for Codex flags). It makes no API call. `hc` is not checked: it is not publicly installable.
 
@@ -258,7 +258,7 @@ That gate reads `ci.yml` alone. Check by hand that the last [desktop run](../.gi
    git push origin v<version>
    ```
 
-The [release workflow](../.github/workflows/release.yml) refuses a tag that does not match `Cargo.toml`. It takes about 15 minutes, plus the wait for CI, then publishes the release with generated notes and these files:
+The [release workflow](../.github/workflows/release.yml) runs for `v1.2.3` tags only, not for prereleases, and refuses a tag that does not match `Cargo.toml` or that moved during the build. It takes about 15 minutes, plus the wait for CI, then publishes the release with generated notes and these files:
 
 | File | Content |
 | --- | --- |
@@ -268,7 +268,7 @@ The [release workflow](../.github/workflows/release.yml) refuses a tag that does
 | `fleet-desktop-linux-amd64.tar.gz` | The content of that package, for the other distributions. |
 | `SHA256SUMS` | The digest of the four files. |
 
-The names hold no version, so the [install links](install.md#fleet-desktop) to the latest release never change. The release becomes public once every file is on it: when an upload fails, `gh` deletes the draft, and you re-run the workflow.
+The names hold no version, so the [install links](install.md#fleet-desktop) to the latest release never change. The release becomes public once every file is on it: when an upload fails, `gh` deletes the draft, and you re-run the workflow. If its log says `cleaning up draft failed`, delete the draft by hand first. It never replaces a release already published for the tag.
 
 ```sh
 gh release download <tag> --repo Tonours/fleet --pattern fleet-macos-arm64.tar.gz

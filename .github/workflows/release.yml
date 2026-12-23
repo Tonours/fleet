@@ -2,7 +2,7 @@ name: release
 
 on:
   push:
-    tags: ['v*']
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
 
 permissions:
   contents: read
@@ -177,5 +177,10 @@ jobs:
           cd "$RUNNER_TEMP/release"
           files=(fleet-macos-arm64.tar.gz fleet-desktop-macos-arm64.zip fleet-desktop-linux-amd64.deb fleet-desktop-linux-amd64.tar.gz)
           sha256sum "${files[@]}" > SHA256SUMS
+          tagged="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF" --jq .sha)"
+          if [ "$tagged" != "$GITHUB_SHA" ]; then
+            echo "The tag $GITHUB_REF_NAME moved to $tagged since this build of $GITHUB_SHA." >&2
+            exit 1
+          fi
           # gh keeps the release a draft until every file is uploaded, and deletes the draft when one fails.
           gh release create --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes -- "$GITHUB_REF_NAME" "${files[@]}" SHA256SUMS

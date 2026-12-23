@@ -401,7 +401,8 @@ fn releases_only_a_commit_whose_main_ci_run_passed() {
     assert_eq!(triggers, ["push"]);
     assert_eq!(
         release["on"]["push"],
-        serde_yaml_ng::from_str::<serde_yaml_ng::Value>("tags: ['v*']").expect("tags")
+        serde_yaml_ng::from_str::<serde_yaml_ng::Value>("tags: ['v[0-9]+.[0-9]+.[0-9]+']")
+            .expect("tags")
     );
     assert_eq!(pairs(&release["permissions"]), [("contents", "read")]);
     assert!(release["env"].is_null());
@@ -569,6 +570,7 @@ fn releases_only_a_commit_whose_main_ci_run_passed() {
         .as_str()
         .expect("publish script")
         .lines()
+        .map(str::trim)
         .filter(|line| !line.starts_with('#'))
         .collect();
     assert_eq!(
@@ -577,6 +579,11 @@ fn releases_only_a_commit_whose_main_ci_run_passed() {
             r#"cd "$RUNNER_TEMP/release""#,
             "files=(fleet-macos-arm64.tar.gz fleet-desktop-macos-arm64.zip fleet-desktop-linux-amd64.deb fleet-desktop-linux-amd64.tar.gz)",
             r#"sha256sum "${files[@]}" > SHA256SUMS"#,
+            r#"tagged="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF" --jq .sha)""#,
+            r#"if [ "$tagged" != "$GITHUB_SHA" ]; then"#,
+            r#"echo "The tag $GITHUB_REF_NAME moved to $tagged since this build of $GITHUB_SHA." >&2"#,
+            "exit 1",
+            "fi",
             r#"gh release create --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes -- "$GITHUB_REF_NAME" "${files[@]}" SHA256SUMS"#,
         ],
         "one command creates the release with every file"

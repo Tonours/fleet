@@ -242,6 +242,8 @@ pub enum PostedVerdict {
     Approved,
     ChangesRequested,
     Commented,
+    /// Comments on a PR that is a draft now: no verdict to tell, but they are posted.
+    CommentedOnDraft,
 }
 
 /// A later comment leaves the reviewer's decision standing.
@@ -2685,15 +2687,17 @@ impl Prs {
             return Ok(posted(id, PostedVerdict::Approved));
         }
         let me = self.gh(&["api", "user", "--jq", ".login"]).await?;
-        if current["state"] != "OPEN"
-            || current["isDraft"] != false
-            || !js_trim(&me).eq_ignore_ascii_case(&run.reviewer)
-        {
+        if current["state"] != "OPEN" || !js_trim(&me).eq_ignore_ascii_case(&run.reviewer) {
             return Ok(None);
         }
+        let commented = if current["isDraft"] == false {
+            PostedVerdict::Commented
+        } else {
+            PostedVerdict::CommentedOnDraft
+        };
         // An approval a later decision lifted is no comment to answer either.
         let comment = reviews.iter().rev().find(|(_, state)| *state != "APPROVED");
-        Ok(comment.and_then(|&(id, _)| posted(id, PostedVerdict::Commented)))
+        Ok(comment.and_then(|&(id, _)| posted(id, commented)))
     }
 
     pub async fn slack_approval(&self, run: &SlackReview) -> Result<Approval, String> {

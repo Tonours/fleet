@@ -1,8 +1,8 @@
 //! A review that ends without a verdict starts again by itself: the owner waits for a verdict and
 //! has nothing to restart by hand.
 use super::{
-    Result, RetriedReview, ReviewOrigin, Slack, SlackReview, SlackReviewExecutor, StorageError,
-    ThreadState, Verdict, iso_string, parse_ms,
+    COMMENTED_DRAFT, Result, RetriedReview, ReviewOrigin, Slack, SlackReview, SlackReviewExecutor,
+    StorageError, ThreadState, Verdict, iso_string, parse_ms,
 };
 use crate::daemon::prs::Posted;
 use crate::storage::db::{FREED_FOR_RETRY, SlackReviewRetry};
@@ -162,6 +162,7 @@ impl Slack {
                 ..run.clone()
             },
             auto_verdict: self.auto_verdict,
+            automatic: retry.attempt > 0,
         };
         let posted = (self.actions.review_posted)(attempt.run.clone()).await;
         if self.asked_again(run)? {
@@ -170,6 +171,9 @@ impl Slack {
         match posted {
             Ok(Some(posted)) if attempt.answered_by(&posted) => {
                 return self.settle(run, &head, Some(posted));
+            }
+            Ok(Some(posted)) if attempt.held_by_draft(&posted) => {
+                return self.postpone(run, &retry, COMMENTED_DRAFT);
             }
             Ok(_) => {}
             Err(error) => return self.postpone(run, &retry, &error),

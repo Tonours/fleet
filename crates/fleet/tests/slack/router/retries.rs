@@ -743,6 +743,54 @@ fn a_late_failure_does_not_delay_a_review_asked_again() {
     });
 }
 
+// it: comments a lost run left on a PR that is a draft again are not posted twice: the attempt
+// waits until the PR is ready
+#[test]
+fn a_comment_on_a_draft_delays_the_new_start() {
+    run(async {
+        let rig = rig();
+        requested(&rig).await;
+        fail(&rig, "th-2");
+        let on = |verdict| POSTED_REVIEW.with(|answer| *answer.borrow_mut() = Ok(held(7, verdict)));
+        on(PostedVerdict::CommentedOnDraft);
+        for minute in [0, 1, 6, 11] {
+            sweep_at(&rig, minute).await;
+            assert_eq!(starts().len(), 1);
+            silent(&rig);
+        }
+        on(PostedVerdict::Commented);
+        sweep_at(&rig, 16).await;
+        assert_eq!(starts().len(), 1);
+        assert_eq!(review_results(&rig).len(), 1);
+        rig.slack.stop().await;
+    });
+}
+
+// it: the owner who asks again gets a run at once, whatever a lost run posted on the draft
+#[test]
+fn asking_again_reviews_a_commented_draft() {
+    run(async {
+        let rig = rig();
+        requested(&rig).await;
+        fail(&rig, "th-2");
+        POSTED_REVIEW.with(|answer| {
+            *answer.borrow_mut() = Ok(held(7, PostedVerdict::CommentedOnDraft));
+        });
+        LATE_REVIEW.with(|late| *late.borrow_mut() = held(7, PostedVerdict::CommentedOnDraft));
+        for minute in [0, 1] {
+            sweep_at(&rig, minute).await;
+            assert_eq!(starts().len(), 1);
+        }
+        let asked = iso_string(T0 + 2 * 60_000);
+        let waiting = rig.storage.hasten_slack_review_retry(&again(), &asked);
+        assert_eq!(waiting.unwrap().as_deref(), Some("th-2"));
+        sweep_at(&rig, 2).await;
+        assert_eq!(starts().len(), 2);
+        silent(&rig);
+        rig.slack.stop().await;
+    });
+}
+
 // it: a review started outside Slack that waits answers in the thread of the owner who asks for it
 #[test]
 fn a_waiting_local_review_asked_in_slack_answers_there() {
@@ -878,6 +926,8 @@ fn an_attempt_does_not_start_over_a_verdict_just_posted() {
             (true, PostedVerdict::ChangesRequested, true),
             (false, PostedVerdict::Commented, true),
             (true, PostedVerdict::Commented, false),
+            (false, PostedVerdict::CommentedOnDraft, true),
+            (true, PostedVerdict::CommentedOnDraft, false),
         ] {
             AUTO_VERDICT.with(|on| on.set(auto));
             let rig = rig();
@@ -890,7 +940,8 @@ fn an_attempt_does_not_start_over_a_verdict_just_posted() {
             POSTED_REVIEW.with(|answer| *answer.borrow_mut() = Ok(held(7, verdict)));
             sweep_at(&rig, 6).await;
             assert_eq!(starts().len(), 2 - usize::from(waits), "{auto} {verdict:?}");
-            assert_eq!(review_results(&rig).len(), usize::from(waits));
+            let told = waits && verdict != PostedVerdict::CommentedOnDraft;
+            assert_eq!(review_results(&rig).len(), usize::from(told));
             rig.slack.stop().await;
         }
     });

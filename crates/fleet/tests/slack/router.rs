@@ -11500,6 +11500,36 @@ fn followup_reruns_after_an_author_reply() {
     });
 }
 
+// it: an author reply made while the review runs starts the follow-up run, even when the owner
+// asked for the review again after it
+#[test]
+fn asking_again_keeps_an_author_reply_for_the_followup() {
+    run(async {
+        let rig = self::rig();
+        push(FIRST_HEAD);
+        ask_in_thread(&rig, "5.1", "review https://github.com/o/r/pull/7").await;
+        rusqlite::Connection::open(rig._db.path().join("fleet.sqlite"))
+            .unwrap()
+            .execute(
+                "UPDATE threads SET created_at = ? WHERE id = 'th-2'",
+                [iso_string(T0)],
+            )
+            .unwrap();
+        rig.storage
+            .renew_slack_review("th-2", &iso_string(T0 + 2 * 60_000))
+            .unwrap();
+        PR_ACTIVITY
+            .with(|answer| *answer.borrow_mut() = Ok(pr_activity(FIRST_HEAD, Some(T0 + 60_000))));
+        at_minute(3);
+        finish_thread_report(&rig, "th-2", &review_report("changes-requested"), true);
+        sweep_review(&rig).await;
+        at_minute(9);
+        sweep_review(&rig).await;
+        assert_eq!(starts().len(), 2);
+        rig.slack.stop().await;
+    });
+}
+
 // it: a merged PR, 7 quiet days or 5 runs end the follow-up without a run
 #[test]
 fn followup_ends_on_merge_expiry_and_cap() {

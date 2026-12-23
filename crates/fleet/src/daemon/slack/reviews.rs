@@ -25,6 +25,7 @@ pub(crate) const DIAGNOSTIC: &str = "diagnostic";
 const PUBLIC_ERROR: &str = "Une erreur est survenue pendant la review";
 const POSTED: &str = "Des retours sont postés sur la PR";
 const POSTED_APPROVAL: &str = "La PR est approuvée sur GitHub";
+const COMMENTED_DRAFT: &str = "la PR commentée est repassée en brouillon";
 const FOLLOWUP_DONE: &str = "\nToutes les corrections sont vérifiées, le suivi s'arrête.";
 const FOLLOWUP_CLEAN: &str = "\nLe suivi s'arrête, sauf si la PR a bougé depuis.";
 
@@ -33,13 +34,27 @@ pub struct RetriedReview {
     /// Its head is the commit on which GitHub was seen to hold no verdict: only that one starts.
     pub run: SlackReview,
     pub auto_verdict: bool,
+    /// Whether it starts by itself, rather than because the owner asked again.
+    pub automatic: bool,
 }
 
 impl RetriedReview {
     /// Whether `posted`, read on GitHub, ends this review with no other run.
     pub(super) fn answered_by(&self, posted: &Posted) -> bool {
         review_link(&posted.url, &self.run)
-            && !(self.auto_verdict && posted.verdict == PostedVerdict::Commented)
+            && match posted.verdict {
+                PostedVerdict::Approved | PostedVerdict::ChangesRequested => true,
+                PostedVerdict::Commented => !self.auto_verdict,
+                PostedVerdict::CommentedOnDraft => false,
+            }
+    }
+
+    /// Whether a new run would post again the comments `posted` holds, on a PR that is a draft now.
+    pub(super) fn held_by_draft(&self, posted: &Posted) -> bool {
+        self.automatic
+            && review_link(&posted.url, &self.run)
+            && !self.auto_verdict
+            && posted.verdict == PostedVerdict::CommentedOnDraft
     }
 
     /// Refuses a start when a push or an answer came since: the next pass reads GitHub again.
@@ -48,6 +63,8 @@ impl RetriedReview {
             Err("la PR a changé pendant la relance".into())
         } else if posted.is_some_and(|posted| self.answered_by(posted)) {
             Err("un verdict vient d'arriver sur la PR".into())
+        } else if posted.is_some_and(|posted| self.held_by_draft(posted)) {
+            Err(COMMENTED_DRAFT.into())
         } else {
             Ok(())
         }
@@ -507,6 +524,11 @@ impl Slack {
                 .filter(|result| !result.is_error())
                 .or(stored.clone().filter(|result| !decision(result)))
         };
+        let unposted = || {
+            undecided()
+                .or(reported.clone())
+                .map_or(Reading::Gone, |result| Reading::Held(result, None))
+        };
         let posted = match found {
             Some(posted) => Ok(Some(posted)),
             None => (self.actions.review_posted)(run.clone()).await,
@@ -520,6 +542,7 @@ impl Slack {
                         Some(result) => return Reading::Held(result, Some(url)),
                         None => (Verdict::Commented, POSTED),
                     },
+                    PostedVerdict::CommentedOnDraft => return unposted(),
                 };
                 if result.verdict == verdict {
                     let result = Result {
@@ -539,9 +562,7 @@ impl Slack {
                 };
                 Reading::Held(result, Some(url))
             }
-            Ok(_) => undecided()
-                .or(reported)
-                .map_or(Reading::Gone, |result| Reading::Held(result, None)),
+            Ok(_) => unposted(),
             Err(error) => {
                 (self.log)(&format!(
                     "slack: review {} posted review lookup failed: {error}",
@@ -1084,7 +1105,16 @@ impl Slack {
         };
         if opens {
             let now = (self.now)();
-            let started_at = parse_ms(&run.created_at).unwrap_or(now);
+            // Asking again moves the date of the request, not what the run already read.
+            let started = self
+                .storage
+                .thread(&run.thread)?
+                .and_then(|thread| parse_ms(&thread.created_at));
+            let started_at = started
+                .into_iter()
+                .chain(parse_ms(&run.created_at))
+                .min()
+                .unwrap_or(now);
             self.storage.open_review_followup(run, started_at, now)?;
         }
         Ok(())

@@ -2,7 +2,7 @@
 
 Fleet Desktop is an optional window on a running Fleet daemon. It shows what waits for you, lets you answer it, and lets you talk to the Chief of Staff, your standing agent. Its interface is in French, so this page quotes the labels as they appear.
 
-![Animated tour of Fleet Desktop: the Fleet space lists what needs you first, and you answer a question there; Mes PR shows each of your pull requests with its checks and reviews; Reviews lets you ask for a review, reread it and send it.](../assets/docs/desktop-tour.gif)
+![Animated tour of Fleet Desktop: the Fleet space lists what needs you first, and you answer a question there; Mes PR shows each of your pull requests with its checks and reviews; from there you ask for a review, reread the message and send it to Slack.](../assets/docs/desktop-tour.gif)
 
 The window has three spaces ([ADR 0047](adr/0047-fleet-desktop-centers-on-an-actionable-chief-of-staff-and-three-spaces.md)):
 
@@ -38,7 +38,7 @@ npm run demo
 
 ### Read a real daemon
 
-From `app/desktop`, run `npm run desktop`, then choose the source in the header.
+From `app/desktop`, run `npm ci` once, then `npm run desktop`, then choose the source in the header.
 
 - **Ce poste** uses the local Unix socket: a nonempty `FLEET_SOCKET` first, then `FLEET_DATA_DIR/fleet.sock`, then `~/Library/Application Support/fleet/fleet.sock`.
 - **macbook-work** is an SSH host alias, fixed in the code. Define it in your SSH configuration. Your SSH client must already know the host and connect without a prompt. The remote shell needs `/usr/bin/nc -U` and access to the Fleet socket. Socket overrides are read in the remote noninteractive environment. Nothing is installed there and no socket is published over TCP.
@@ -49,7 +49,7 @@ For a text-only check, run `npm run probe -- local` or `npm run probe -- macbook
 
 ### Build a package
 
-`npm run package` builds a `.deb` on Linux or `Fleet Desktop.app` on macOS. See [Build a desktop package](install.md#build-a-desktop-package). To open the packaged Linux window against the simulated daemon:
+After `npm ci`, `npm run package` builds a `.deb` on Linux or `Fleet Desktop.app` on macOS. See [Build a desktop package](install.md#build-a-desktop-package). To open the packaged Linux window against the simulated daemon:
 
 ```sh
 npm run package
@@ -60,9 +60,9 @@ node tests/demo.mjs --app "$D/usr/bin/fleet-desktop"
 
 ## The window
 
-The header holds the source, the connection state and the time of the last reading. Choose that time to open **Diagnostic**, which dates each source and says what the reading covers. **Aperçu limité** means an older daemon that offers only its board.
+The header holds the source, the connection state and how fresh the last reading is. Choose that indicator to open **Diagnostic**, which dates each source and says what the reading covers. **Aperçu limité** means an older daemon that offers only its board.
 
-- **Refresh.** While the window is visible, it reads again five seconds after the previous reading ends. Hiding it pauses the readings and returning reads at once. **Actualiser** reads now and resets the retry delay.
+- **Refresh.** While the window is visible, it reads again five seconds after the previous reading ends. Hiding it pauses the readings and returning reads at once. **Actualiser** reads now and resets the retry delay. After a refusal or an incompatible reply, the readings stop until you use it.
 - **Waiting signals.** A dot on a space tab says that a decision or a check waits elsewhere.
 - **Places are kept.** Changing space and coming back restores your scroll position, focus and draft.
 - **Zoom.** Ctrl or Command with `+`, `-` or `0`, or Ctrl and the mouse wheel. The zoom returns to 100 percent when the window closes.
@@ -164,7 +164,7 @@ A decision card shows one question with its options.
 - **Autre…** opens a free answer on a single-choice question. When you picked an option, add a note under **Précision (facultative)**. A note never replaces the options a multiple choice requires.
 - The clock shows a documented deadline in local time, and says when it has passed. The bent arrow shows what happens if you wait.
 - Some questions compare two images at the same scale. You can enlarge them without choosing. If an image is missing or does not match its digest, the text choices stay available.
-- [Linked questions](cli.md#linked-questions) go one after the other with **Continuer**, then a review of all answers. Fleet sends them together.
+- [Linked questions](cli.md#linked-questions) go one after the other with **Continuer**, then a review of all answers. Fleet sends them together. The Herdr card only points to this window for them.
 - **Plus tard** or changing space sends nothing. Your draft stays on this device.
 - A card without options to pick is a summary, such as a watchdog or a group of failed threads. Use **En parler au Chief**.
 
@@ -272,11 +272,12 @@ The published section describes the commit it names. It says nothing about a lat
 
 ## First review request
 
-**Demander une review** sends one Slack message about your open, non-draft PR to a [configured destination](slack.md#first-review-request). Publish an up-to-date **Vérifications** section first.
+**Demander une review** sends one Slack message about your open, non-draft PR to a [configured destination](slack.md#first-review-request).
 
-1. Choose the destination and edit the message: one line, up to 1,200 bytes. Mentions, angle brackets, slashes and backslashes are refused, so that no link or path slips in. Fleet adds links to the PR and to its checks.
-2. Read the preview. It names partial checks and missing captures. Make sure that everyone in the channel can open the repository.
-3. **Confirmer l’envoi dans Slack**, then **Envoyer la demande**. This authorizes one message.
+1. In **Mes PR**, open **Voir le résultat** on the PR, publish an up-to-date **Vérifications** section, then choose **Demander une review**.
+2. Choose the destination and edit the message: one line, up to 1,200 bytes. Mentions, angle brackets, slashes and backslashes are refused, so that no link or path slips in. Fleet adds links to the PR and to its checks.
+3. Read the preview. It names partial checks and missing captures. Make sure that everyone in the channel can open the repository.
+4. **Confirmer l’envoi dans Slack**, then **Envoyer la demande**. This authorizes one message.
 
 The preview binds the commit, evidence, audience, text and scope. A push, a changed section or another destination asks for a new review of the draft. The message requests no GitHub reviewer, approves nothing and merges nothing.
 
@@ -286,7 +287,7 @@ The preview binds the commit, evidence, audience, text and scope. A push, a chan
 
 ## Follow an outgoing review
 
-With [review follow-up](slack.md#follow-up-on-your-own-pr) enabled before you confirm a request, Fleet handles the technical feedback on that PR. The preview says so and gives the scope. It applies to a mission whose plan was approved. Without that approval the request ends with its message. You can close the window meanwhile.
+With [review follow-up](slack.md#follow-up-on-your-own-pr) enabled before you confirm a request, Fleet handles the technical feedback on that PR. The preview says so and gives the scope. It then needs an approved plan for the current mission and PR branch: without one, the request is refused. With follow-up off, your confirmation covers the first Slack message and nothing after it. You can close the window meanwhile.
 
 What Fleet does:
 
@@ -312,11 +313,11 @@ Refresh the request. If **Examiner la question précédente** appears, read the 
 Fleet offers this only for the same PR, mission, approved plan, account, project and branch, once the earlier request has stopped, its worker has failed and a new follow-up is active. It is refused while Fleet is paused or the follow-up is disabled. Grouped questions and those asked before the assignment stay protected.
 
 - With an older window, read the question with `fleet context --question <id>`. Use `fleet answer-question` only for a real decision. A failed worker cannot receive it.
-- If Fleet refused a worker report, ask that worker to submit it again: `fleet thread steer <thread> --request 'Recheck the current assignment and retry only the refused report'`. Never replay an external action.
+- If Fleet refused a worker report, check that the assignment is still current, then ask that worker, if it is still active, to submit it again: `fleet thread steer <thread> --request 'Recheck the current assignment and retry only the refused report'`. Never replay an external action.
 
 ## Security and privacy
 
-**Who can connect.** The daemon checks each caller, local or remote, and the window never tests a permission by trying a write. A refusal clears the private view. Only enable remote use on a Mac whose owner you verified.
+**Who can connect.** The daemon checks each caller, local or remote, and the window never tests a permission by trying a write. A private refusal clears the private view and turns off its controls, while the board keeps refreshing. Only enable remote use on a Mac whose owner you verified.
 
 **What a message to the Chief can do.** It starts the selected profile with its tools and the permissions of the host. Fleet checks the owner, the profile and the pending turn, but it does not isolate the provider process from the rest of the machine. Read the profile before you send sensitive content.
 
@@ -418,7 +419,7 @@ The [protocol](protocol.md) describes each operation.
 
 ### Operations and receipts
 
-Every write carries an operation id, saved on the device before it leaves. The same id with the same content returns the stored receipt, even after a pause or a restart. The same id with another content is refused.
+Every write that returns a receipt carries an operation id, saved on the device before it leaves. The same id with the same content returns the stored receipt, even after a pause or a restart. The same id with another content is refused. **Lu**, the silence setting and a new conversation have no receipt.
 
 - **Chief messages** need `messageCapability` version 2. `profileIdentity` binds the id, provider, model and fingerprint of the profile. A retry must match the original profile. If the profile changed, `desktop-operation` still reads the receipt.
 - **Decisions** are checked as a whole, then answers, journal, receipt and deliveries are committed in one transaction. A stale revision returns `state=conflict` with the current facts. An older client can still answer one independent question of a group, which invalidates the group. The daemon refuses a partial answer to a grouped multiple choice. Drafts keep option keys and image digests, never the images. A terminal write interrupted before its acknowledgement can repeat after recovery. Reading a receipt never triggers a delivery.
@@ -515,7 +516,7 @@ Type these words in the terminal that launched `npm run demo`, then refresh. The
 | --- | --- |
 | Decisions (R07, R08) | Answer two linked questions, choose **Plus tard**, reopen them and change the first answer from the review. Send once and check both recipients. Restart the demo for each conflict and type `replace`, `outside` or `withdraw` before sending |
 | Results (R11) | Press `P`, open **Affiner les droits** and its result. Compare the captures, complete the blocked test and review the section. Type `push` and reload: the earlier checks move to the history |
-| Review request (R12) | Preview a message, then type `push`: the old confirmation fails. Type `lost` before confirming, then reopen the request to find the receipt. In another run, type `unknown`, confirm, withdraw, type `found` and check Slack: the late delivery stays withdrawn. `refused` simulates a refusal |
+| Review request (R12) | Preview a message, then type `push`: the old confirmation fails. Reload, repeat a check, publish the section and prepare a new preview. Then type `lost` before confirming, then reopen the request to find the receipt. In another run, type `unknown`, confirm, withdraw, type `found` and check the request: the late delivery stays withdrawn. `refused` simulates a refusal. The receipt is simulated and nothing reaches Slack |
 | Follow-up (R13, R14) | Confirm a request, then type `decision`, `unavailable` and `updated` one at a time. Type `obsolete` before withdrawing, and retire the earlier question from **Examiner la question précédente** |
 
 For real storage, run `cargo test --locked --test thread_questions --test thread_wake -- r07 r08` and `cargo test --locked --test linear` from the repository root.

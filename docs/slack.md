@@ -12,7 +12,7 @@ The daemon connects out to Slack over Socket Mode, so the Mac needs no public UR
 | Ask for anything else, or decide something | Write to the DM: the chief of staff answers | [The chief and other agents](#the-chief-and-other-agents) |
 | Get an answer about a conversation | `@fleet <question>` in its channel or thread | [Mention fleet anywhere](#mention-fleet-anywhere) |
 | Have a bug fixed, a ticket written or a problem investigated | `@fleet fix ENG-12`, `@fleet ticket`, `@fleet analyse ce bug` | [Commands in a mention](#commands-in-a-mention) |
-| Have a PR reviewed | Your :eyes: on its announcement, `@fleet review`, the `fleet:review` shortcut, or its link in the DM | [Review a pull request](#review-a-pull-request) |
+| Have a PR reviewed | Your :eyes: on its announcement, `@fleet review <link>`, the `fleet:review` shortcut, or its link in the DM | [Review a pull request](#review-a-pull-request) |
 | Answer a question, decide a proposal, fix red CI, feedback or a conflict | The buttons of the messages fleet posts | [What you get](#what-you-get) |
 | Choose when messages arrive | `quiet`, `mute`, `digest` | [Quiet, mute and digest](#quiet-mute-and-digest) |
 | List your PRs that are ready to announce | `recap_at` | [PR recap](#pr-recap) |
@@ -255,7 +255,7 @@ The thread's messages go in the task the way the chief reads them: between `<unt
 
 #### Fix
 
-![Animated diagram: you write @fleet fix in a Slack channel; fleet creates a Linear ticket and links it in the thread; a worker opens a PR; the PR is ready, and you merge.](../assets/docs/slack-fix.gif)
+![Animated diagram: you write @fleet fix empty export in a Slack channel; fleet creates a Linear ticket and links it in the thread; a worker opens a PR; the PR is ready, and you merge.](../assets/docs/slack-fix.gif)
 
 Your mention is the go: no approval card is posted for the ticket. fleet assigns it to you when it has no assignee, moves it to its team's first unstarted state (`Todo`) when needed, and wakes the [Linear intake](linear.md#fix-from-slack), which triages and starts it as usual. The reply is `Fixing <KEY>: Fleet starts it after triage.` See [ADR 0051](adr/0051-a-slack-fix-is-the-owners-go-for-a-linear-ticket.md).
 
@@ -324,7 +324,7 @@ It starts a discussion that reads and reports. fleet picks its project in this o
 
 Ask for a review of a colleague's PR, and fleet runs it, posts the findings on GitHub and gives you the verdict in Slack. By default it only comments: the approval stays yours.
 
-![Animated diagram: you mention fleet for a review; without a verdict it tries again after 1 minute, 5 minutes, 30 minutes and 2 hours; it gives one result in the thread, approved, no findings or findings; with findings, a push followed by 5 quiet minutes starts the review again; it ends when nothing is found, you approve or the PR closes.](../assets/docs/review-cycle.gif)
+![Animated diagram: you write @fleet review with the PR link; without a verdict it tries again after 1 minute, 5 minutes, 30 minutes and 2 hours; it gives one result in the thread, approved, no findings or findings; with findings, a push followed by 5 quiet minutes starts the review again; it ends when nothing is found, you approve or the PR closes.](../assets/docs/review-cycle.gif)
 
 | From | Do this |
 | --- | --- |
@@ -342,10 +342,10 @@ What happens next:
 1. fleet puts :eyes: on your request and on the message that starts its thread.
 2. A worker reviews the PR's current head and posts its findings on GitHub.
 3. fleet reads what GitHub holds, answers in the thread with one short sentence, and replaces :eyes: with the [verdict's reaction](#review-verdicts-in-the-thread): :ok_hand:, :table_tennis_paddle_and_ball:, :white_check_mark:, :warning: or :x:.
-4. With findings, fleet [follows the PR](#review-follow-up) and reviews it again after each push.
+4. With findings, fleet [follows the PR](#review-follow-up) and reviews it again once a push or a reply of the author is followed by 5 quiet minutes. It does so 5 times at most, and stops after 7 days without activity.
 5. Without a verdict, it [starts again by itself](#when-a-review-ends-without-a-verdict).
 
-With `[sources] review-watch`, steps 2 to 5 belong to the [review watcher](#review-watcher-routing-and-progress) instead.
+With `[sources] review-watch`, fleet requests your review on GitHub instead, and the [review watcher](#review-watcher-routing-and-progress) does the rest. Slack gets no verdict: follow it on the board or on the PR.
 
 **Several PRs.** Your message identifies the PRs, duplicate links counted once. Without a link in it, fleet looks in the thread's first message and last 29. Each PR gets its own review, 5 at most: more are all refused. A PR refused for its own reasons does not block the others: the reply lists those that started, then `Pas lancée : <repo>#<n> (<reason>)` for each that did not. A link is `https://github.com/<owner>/<repo>/pull/<n>`.
 
@@ -453,7 +453,7 @@ A run that failed, crashed, stopped halfway or gave no usable report starts agai
 - **Asking again** starts the waiting attempt on the next pass, with all its attempts and its 72 hours back, even after you stopped it or when the lost run had already posted on the PR. A paused fleet refuses that request.
 - **With [`[council] auto-verdict`](configuration.md#fleettoml)**, a run that left only a comment review has no verdict: it starts again too.
 
-Only a review that ran out of attempts or time, a closed PR or a discussion you stopped yourself ends as inconclusive or failed.
+A review ends as inconclusive or failed only when it ran out of attempts or time, when the PR closed, when you stopped its discussion yourself, or when an approval cannot be confirmed: the head moved first, or GitHub did not show it within 10 minutes.
 
 **What others see of a failure.** In a channel, only the reaction. In the DM, only `Une erreur est survenue pendant la review`. The worker's summary is never copied there.
 
@@ -489,7 +489,7 @@ The worker is a [discussion](threads.md#discussions) `<repo>-<n>-council` (cut t
 
 1. It pins the PR head at start, and stops without running the review when the head moved before.
 2. It makes a shared clone in its folder (`git clone --shared` of the project's repo, else `gh repo clone`). The task allows that clone and the review's temporary worktrees, nothing else.
-3. It requests `/pr-council-review <url> --post`, which runs Claude Code's built-in `/code-review`.
+3. It requests `/pr-council-review <url> --post`, which runs Claude Code's built-in `/code-review`. With `[council] auto-verdict`, it runs that skill's own runner on the pinned head instead.
 4. It writes the verdict in its report and ends with `fleet thread done`.
 
 | Config | What it may post on GitHub |
@@ -707,7 +707,7 @@ tech_pr_channel = "C01TECHPR"
 
 Fleet reads recent human messages in that channel, including colleagues' announcements and Slack-formatted GitHub links. The links it finds feed the board's *To announce* group ([Pull requests](board.md#pull-requests)) and the [PR recap](#pr-recap).
 
-Fleet posts there only for you, in an announcement's thread:
+Fleet posts there only for you. Everything goes in an announcement's thread, except a [first review request](#first-review-request) you confirmed when this channel is also its destination:
 
 - the [fixed notice](#review-fixed-notice);
 - for a [review you ask for](#review-a-pull-request), its 👀 then verdict reactions and its verdict reply. For a reaction or the shortcut, `Started` and `Not started` go to your DM.

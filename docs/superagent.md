@@ -63,7 +63,7 @@ fleet thread steer <thread> --request-file /absolute/path/to/direction.txt
 fleet job stop <job-id>
 ```
 
-Run `steer` from your terminal outside Fleet panes or the chief's exchange pane, or ask the chief in a Slack DM. The specialist that started the thread, and a coordinator for its own workers, can steer it too, under their own name. Other Fleet sessions use
+Run `steer` from your terminal outside Fleet panes or the chief's exchange pane, or ask the chief in a Slack DM or in Fleet Desktop. The specialist that started the thread, and a coordinator for its own workers, can steer it too, under their own name. Other Fleet sessions use
 `fleet ask thread` instead.
 
 An owner request can enter a working Claude thread after the input box

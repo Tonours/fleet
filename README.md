@@ -82,7 +82,7 @@ The chief and the coordinators answer what fleet, its memory, Linear, GitHub and
 Fleet Desktop is an optional window on the same daemon. Its interface is in French.
 
 <p align="center">
-  <img src="assets/docs/desktop-tour.gif" alt="Animated tour of Fleet Desktop: the Fleet space lists what needs you first, and you answer a question there; Mes PR shows each of your pull requests with its checks and reviews; Reviews lets you ask for a review, reread it and send it." width="100%">
+  <img src="assets/docs/desktop-tour.gif" alt="Animated tour of Fleet Desktop: the Fleet space lists what needs you first, and you answer a question there; Mes PR shows each of your pull requests with its checks and reviews; from there you ask for a review, reread the message and send it to Slack." width="100%">
 </p>
 
 | Space | Key | What you do there |
@@ -121,10 +121,10 @@ All off by default.
 | [Acting Ahead](docs/superagent.md) | Prepares a private fix for a failed workflow or a labelled issue. You inspect it, publish a draft PR, or settle an unknown publication from GitHub. |
 | [Daily improvement](docs/daily-improvement.md) | Proposes at most three improvements a day. |
 
-From a message to a PR, with Slack and Linear on:
+From a message to a PR. This needs Slack, the Linear intake in live mode and, to write a new ticket, the `linear-ticket-create` skill ([what `fix` needs](docs/slack.md#fix)):
 
 <p align="center">
-  <img src="assets/docs/slack-fix.gif" alt="Animated diagram: you write @fleet fix in a Slack channel; fleet creates a Linear ticket and links it in the thread; a worker opens a PR; the PR is ready, and you merge." width="100%">
+  <img src="assets/docs/slack-fix.gif" alt="Animated diagram: you write @fleet fix empty export in a Slack channel; fleet creates a Linear ticket and links it in the thread; a worker opens a PR; the PR is ready, and you merge." width="100%">
 </p>
 
 ## How it is built

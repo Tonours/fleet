@@ -73,7 +73,7 @@ Open Claude once in the intake project's folder and once in each ticket repo, so
    - Then the worker opens a PR ready for review (not a draft) with the PR body contract and `fixes <ticket>`, runs no council and posts no validator review, ends its turn after each push (fleet wakes it on failed checks and on GitHub review feedback), and fixes CI. Fleet's readiness check marks a same-repository PR ready (drafts are not excluded) when CI is green and no review thread opened by someone else is unresolved.
 6. You review and merge. The merge closes the ticket `done` and resolves its threads.
 
-A ticket changed in Linear before it starts (its text, labels, comments, parent or sub-issues) is triaged again. One that leaves Todo, is no longer yours, gets the `fleet:skip` label or moves to an unmapped team before it starts is `skipped`, with the reason in its note.
+A ticket changed in Linear before it starts (its text, labels, comments, parent or sub-issues) is triaged again. One that Linear no longer lets fleet read, leaves the not-started states (such as `Todo`), is no longer yours, gets the `fleet:skip` label or moves to an unmapped team before it starts is `skipped`, with the reason in its note.
 
 A started ticket unassigned from you, canceled, or moved back to backlog or triage stops its threads, coordinator first. A closed ticket (`skipped`, `failed`, `stopped`, `done`) is taken again, as a new triage, once it is back in your Todo and changed in Linear: removing `fleet:skip` is such a change. A ticket that already had a thread starts again on a new branch, ending in `-r2`, `-r3` and so on.
 

@@ -1,6 +1,27 @@
 //! Slack inbox rows and reviews.
 use super::*;
 
+/// The messages of the review, the request and its parent too, may show a verdict that no
+/// longer stands.
+pub(super) fn reset_statuses(conn: &Connection, thread: &str) -> Res<()> {
+    execute(
+        conn,
+        "INSERT OR IGNORE INTO slack_review_sources(thread,channel,ts,eyes_done,reset_status)
+         SELECT thread, channel, ts, 1, 1 FROM (
+             SELECT thread, channel, request_ts AS ts FROM slack_reviews WHERE thread = ?1
+             UNION
+             SELECT thread, channel, root_ts AS ts FROM slack_reviews WHERE thread = ?1
+         ) WHERE channel <> '' AND ts GLOB '[0-9]*'",
+        [thread],
+    )?;
+    execute(
+        conn,
+        "UPDATE slack_review_sources SET reset_status = 1 WHERE thread = ?",
+        [thread],
+    )?;
+    Ok(())
+}
+
 impl Storage {
     /// An update whose result is unknown (a timeout) may still land.
     pub fn slack_set_unsure(&self, channel: &str, ts: &str, at: &str) -> Result<(), StorageError> {
@@ -220,22 +241,7 @@ impl Storage {
                     return Ok(false);
                 }
                 if before.is_some_and(|before| verdict(&before) != result.and_then(verdict)) {
-                    // The request and its parent may show the earlier verdict too.
-                    execute(
-                        conn,
-                        "INSERT OR IGNORE INTO slack_review_sources(thread,channel,ts,eyes_done,reset_status)
-                         SELECT thread, channel, ts, 1, 1 FROM (
-                             SELECT thread, channel, request_ts AS ts FROM slack_reviews WHERE thread = ?1
-                             UNION
-                             SELECT thread, channel, root_ts AS ts FROM slack_reviews WHERE thread = ?1
-                         ) WHERE channel <> '' AND ts GLOB '[0-9]*'",
-                        [thread],
-                    )?;
-                    execute(
-                        conn,
-                        "UPDATE slack_review_sources SET reset_status = 1 WHERE thread = ?",
-                        [thread],
-                    )?;
+                    reset_statuses(conn, thread)?;
                 }
                 Ok(true)
             })
@@ -321,7 +327,7 @@ impl Storage {
         max_id: i64,
     ) -> Result<bool, StorageError> {
         self.with("finish slack review reaction", |conn| {
-            Ok(execute(conn, "UPDATE slack_reviews SET reaction=?, reacted_at=? WHERE thread=? AND reaction='pending' AND NOT EXISTS(SELECT 1 FROM slack_review_sources WHERE thread=? AND id>?)", params![if unavailable { "unavailable" } else { "done" },at,thread,thread,max_id])? == 1)
+            Ok(execute(conn, "UPDATE slack_reviews SET reaction=?, reacted_at=? WHERE thread=? AND reaction='pending' AND NOT EXISTS(SELECT 1 FROM slack_review_sources WHERE thread=? AND id>?) AND NOT EXISTS(SELECT 1 FROM slack_review_retries WHERE thread=? AND due_at IS NOT NULL)", params![if unavailable { "unavailable" } else { "done" },at,thread,thread,max_id,thread])? == 1)
         })
     }
 

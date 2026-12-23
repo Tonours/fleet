@@ -6095,6 +6095,148 @@ fn asking_again_starts_the_waiting_review_now() {
     assert_eq!(reason("neighbor").as_deref(), Some("abandoned"));
 }
 
+// it: asking again starts a review that failed or that the owner stopped, as long as its end was
+// not told and it left no verdict; its end told meanwhile does not close the new request
+#[test]
+fn asking_again_starts_an_ended_review_nobody_was_told_about() {
+    let dir = temp_dir();
+    let storage = open(&db_path(&dir));
+    let now = "2026-12-22T10:00:30.000Z";
+    let failed = r#"{"verdict":"failed","summary":"lost","review_url":null}"#;
+    let approved = r#"{"verdict":"approved","summary":"ok","review_url":null}"#;
+    let cases = [
+        ("failed", Some(failed), None, true),
+        ("lost", None, None, true),
+        ("stopped", None, Some(Some("abandoned")), true),
+        ("ended", Some(failed), Some(None), true),
+        ("approved", Some(approved), None, false),
+        (
+            "approved-stopped",
+            Some(approved),
+            Some(Some("abandoned")),
+            false,
+        ),
+        ("told", Some(failed), None, false),
+        ("telling", Some(failed), None, false),
+    ];
+    for (number, (id, result, resolved, starts)) in (7..).zip(cases) {
+        waiting_review(&storage, id, number);
+        for source in storage.slack_review_sources(id).unwrap() {
+            storage.mark_slack_review_source_reset(source.id).unwrap();
+        }
+        storage
+            .begin_slack_review_verification(id, "2026-12-22T10:00:10.000Z")
+            .unwrap();
+        fail_thread(&storage, id);
+        if let Some(result) = result {
+            storage.set_slack_review_result(id, result).unwrap();
+        }
+        if let Some(reason) = resolved {
+            storage
+                .resolve_thread(
+                    id,
+                    &Resolved {
+                        resolution: ThreadResolution::Owner,
+                        head: None,
+                        kept: None,
+                    },
+                )
+                .unwrap();
+            storage.set_resolve_reason(id, reason).unwrap();
+        }
+        if id == "told" {
+            storage
+                .insert_slack_post(&NewSlackPost {
+                    channel: "C1".into(),
+                    ts: "3.1".into(),
+                    kind: SlackKind::Review,
+                    item: id.into(),
+                    thread: Some(id.into()),
+                    generation: String::new(),
+                    posted_at: DUE.into(),
+                })
+                .unwrap();
+        }
+        if id == "telling" {
+            storage
+                .begin_slack_sending(SlackKind::Review, id, "", "C1", DUE)
+                .unwrap();
+        }
+        let asked = storage
+            .hasten_slack_review_retry("o/r", number, "me", now)
+            .unwrap();
+        assert_eq!(asked.as_deref(), starts.then_some(id), "{id}");
+        let due = storage
+            .slack_review_retry(id)
+            .unwrap()
+            .map(|row| (row.attempt, row.due_at));
+        assert_eq!(due, starts.then(|| (0, Some(now.to_string()))), "{id}");
+        let last = |id: &str| storage.slack_review_sources(id).unwrap().pop().unwrap().id;
+        if starts {
+            let review = storage.slack_review(id).unwrap().unwrap();
+            assert_eq!(
+                (
+                    review.created_at.as_str(),
+                    review.result,
+                    review.verify_started_at
+                ),
+                (now, None, None),
+                "{id}"
+            );
+            let shown = storage.slack_review_sources(id).unwrap();
+            assert_eq!(
+                shown.iter().any(|s| s.reset_status),
+                result.is_some(),
+                "{id}"
+            );
+        }
+        assert_eq!(
+            storage
+                .finish_slack_review_reaction(id, false, DUE, last(id))
+                .unwrap(),
+            !starts,
+            "{id}"
+        );
+    }
+}
+
+// it: asking again for a review that runs gives it all its attempts and time back, not to a
+// neighbor nor to a settled one
+#[test]
+fn asking_again_renews_a_running_review() {
+    let dir = temp_dir();
+    let storage = open(&db_path(&dir));
+    let now = "2026-12-22T10:00:30.000Z";
+    for (id, number) in [("running", 7), ("neighbor", 8), ("settled", 9)] {
+        waiting_review(&storage, id, number);
+        assert!(
+            storage
+                .schedule_slack_review_retry(id, DUE, "e", true)
+                .unwrap()
+        );
+        storage
+            .end_slack_review_retry(id, &"c".repeat(40), None)
+            .unwrap();
+    }
+    let last = storage.slack_review_sources("settled").unwrap()[0].id;
+    assert!(
+        storage
+            .finish_slack_review_reaction("settled", false, DUE, last)
+            .unwrap()
+    );
+    for id in ["running", "settled"] {
+        storage.renew_slack_review(id, now).unwrap();
+    }
+    let row = |id: &str| {
+        let retry = storage.slack_review_retry(id).unwrap().unwrap();
+        let created = storage.slack_review(id).unwrap().unwrap().created_at;
+        (retry.attempt, retry.due_at, created == now)
+    };
+    assert_eq!(row("running"), (0, None, true));
+    assert_eq!(row("neighbor"), (1, None, false));
+    assert!(!row("settled").2);
+}
+
 // it: a failed review whose request is pending raises nothing and reads as starting while it
 // waits; a settled one, and any other failed thread, still show
 #[test]

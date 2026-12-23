@@ -2707,6 +2707,16 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                 let number = params["number"].as_i64().unwrap_or_default();
                 let key = format!("{repo}#{number}");
                 let asked = std::time::Instant::now();
+                // It joins a review that runs: a later failure starts again for it too.
+                let by_owner = origin.asked();
+                let renew = |thread: &str| {
+                    if !by_owner {
+                        return Ok(());
+                    }
+                    storage
+                        .renew_slack_review(thread, &crate::time::iso_string(crate::time::now_ms()))
+                        .map_err(|e| e.message().to_string())
+                };
                 // Another entry is admitting this PR: wait for it, then the
                 // dedupe below links its request instead of refusing this one.
                 let mut waited = 0;
@@ -2724,6 +2734,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                     .map(|(_, thread)| thread.clone());
                 if let Some(thread) = joined {
                     admission.borrow_mut().remove(&key);
+                    renew(&thread)?;
                     return Ok(super::slack::ReviewStarted {
                         label: format!(
                             "Review déjà suivie : https://github.com/{repo}/pull/{number}"
@@ -2772,7 +2783,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                     } else {
                         // A review waiting for its next attempt runs now that the
                         // owner asks again.
-                        let waiting = if origin.asked() {
+                        let waiting = if by_owner {
                             storage.hasten_slack_review_retry(
                                 &repo,
                                 number,
@@ -2784,15 +2795,21 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                         };
                         match waiting.map_err(|e| e.message().to_string())? {
                             Some(thread) => Some(thread),
-                            None => storage
-                                .pending_slack_review_for(
-                                    &repo,
-                                    number,
-                                    &target.head,
-                                    &target.reviewer,
-                                )
-                                .map_err(|e| e.message().to_string())?
-                                .map(|run| run.thread),
+                            None => {
+                                let running = storage
+                                    .pending_slack_review_for(
+                                        &repo,
+                                        number,
+                                        &target.head,
+                                        &target.reviewer,
+                                    )
+                                    .map_err(|e| e.message().to_string())?
+                                    .map(|run| run.thread);
+                                if let Some(thread) = &running {
+                                    renew(thread)?;
+                                }
+                                running
+                            }
                         }
                     };
                     if let Some(thread) = followed {

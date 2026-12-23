@@ -1,9 +1,14 @@
 //! Reviews that ended without a verdict and start again by themselves (migration 99): one row per
 //! request that needed another attempt, moved with it to each new discussion.
+use super::slack_reviews::reset_statuses;
 use super::*;
 
 /// The verdict reply left, or may have: the request can only settle.
 const UNSENT: &str = "NOT EXISTS (SELECT 1 FROM slack_posts WHERE kind='review' AND item=?1 AND generation='') AND NOT EXISTS (SELECT 1 FROM slack_sending WHERE kind='review' AND item=?1 AND generation='')";
+
+/// The owner stopped the discussion `t`: only the reason that frees its name is not a stop.
+const STOPPED: &str =
+    "t.state = 'resolved' AND coalesce(t.resolve_reason <> 'retried', t.done_at IS NULL)";
 
 fn retry_row(row: &Row<'_>) -> rusqlite::Result<SlackReviewRetry> {
     Ok(SlackReviewRetry {
@@ -21,11 +26,12 @@ pub(super) fn take_over_on(conn: &Connection, from: &str, review: &SlackReview) 
     conn.execute_batch("PRAGMA defer_foreign_keys = ON")?;
     if execute(
         conn,
-        &format!("UPDATE slack_reviews SET thread = ?, head = ?, reviewer = ?, verify_started_at = NULL, result = NULL
+        &format!(
+            "UPDATE slack_reviews SET thread = ?, head = ?, reviewer = ?, verify_started_at = NULL, result = NULL
          WHERE thread = ? AND reaction = 'pending' AND lower(repo) = lower(?) AND number = ?
          AND thread IN (SELECT thread FROM slack_review_retries WHERE due_at IS NOT NULL)
-         AND thread NOT IN (SELECT id FROM threads WHERE state NOT IN ('failed', 'resolved')
-           OR state = 'resolved' AND coalesce(resolve_reason <> '{FREED_FOR_RETRY}', done_at IS NULL))"),
+         AND thread NOT IN (SELECT t.id FROM threads t WHERE t.state NOT IN ('failed', 'resolved') OR {STOPPED})"
+        ),
         params![
             review.thread,
             review.head,
@@ -155,9 +161,9 @@ impl Storage {
         })
     }
 
-    /// The owner asked for a review of this PR again: the request already waiting
-    /// for its next attempt starts it now, with all its attempts and time back, even one
-    /// the owner stopped before asking.
+    /// The owner asked for a review of this PR again. The request waiting for its next
+    /// attempt starts it now, with all its attempts and time back; so does one that failed
+    /// or that the owner stopped, as long as nothing told it to Slack.
     pub fn hasten_slack_review_retry(
         &self,
         repo: &str,
@@ -167,22 +173,35 @@ impl Storage {
     ) -> Result<Option<String>, StorageError> {
         self.with("hasten slack review retry", |conn| {
             transaction(conn, true, || {
-                let waiting: Option<String> = query_value(
+                let ended: Vec<(String, bool, bool)> = query_all(
                     conn,
-                    "SELECT r.thread FROM slack_reviews r JOIN slack_review_retries w ON w.thread = r.thread
+                    &format!("SELECT r.thread, w.due_at IS NOT NULL, r.result IS NOT NULL FROM slack_reviews r JOIN threads t ON t.id = r.thread
+                     LEFT JOIN slack_review_retries w ON w.thread = r.thread
                      WHERE lower(r.repo) = lower(?) AND r.number = ? AND lower(r.reviewer) = lower(?)
-                     AND r.reaction = 'pending' AND w.due_at IS NOT NULL ORDER BY r.created_at LIMIT 1",
+                     AND r.reaction = 'pending' AND r.own = 0 AND r.executor = 'thread'
+                     AND (w.due_at IS NOT NULL OR t.state IN ('failed', 'resolved')
+                       AND coalesce(iif(json_valid(r.result), json_extract(r.result, '$.verdict'), NULL) IN ('failed', 'inconclusive'), t.state = 'failed' OR {STOPPED}))
+                     ORDER BY w.due_at IS NULL, r.created_at"),
                     params![repo, number, reviewer],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
                 )?;
-                if let Some(thread) = &waiting {
+                for (thread, waiting, told) in ended {
+                    if !waiting && !exists(conn, &format!("SELECT 1 WHERE {UNSENT}"), [&thread])? {
+                        continue;
+                    }
                     execute(
                         conn,
-                        "UPDATE slack_review_retries SET attempt = 0, due_at = ? WHERE thread = ?",
+                        "INSERT INTO slack_review_retries (thread, attempt, due_at, result)
+                         SELECT thread, 0, ?1, coalesce(result, '') FROM slack_reviews WHERE thread = ?2
+                         ON CONFLICT (thread) DO UPDATE SET attempt = 0, due_at = excluded.due_at",
                         params![now, thread],
                     )?;
+                    if told {
+                        reset_statuses(conn, &thread)?;
+                    }
                     execute(
                         conn,
-                        "UPDATE slack_reviews SET created_at = ? WHERE thread = ?",
+                        "UPDATE slack_reviews SET created_at = ?, result = NULL, verify_started_at = NULL WHERE thread = ?",
                         params![now, thread],
                     )?;
                     execute(
@@ -190,8 +209,29 @@ impl Storage {
                         "UPDATE threads SET resolve_reason = ? WHERE id = ? AND state = 'resolved'",
                         params![FREED_FOR_RETRY, thread],
                     )?;
+                    return Ok(Some(thread));
                 }
-                Ok(waiting)
+                Ok(None)
+            })
+        })
+    }
+
+    /// The owner asked again for a review that runs: if it fails, it has all its attempts
+    /// and time back.
+    pub fn renew_slack_review(&self, thread: &str, now: &str) -> Result<(), StorageError> {
+        self.with("renew slack review", |conn| {
+            transaction(conn, true, || {
+                execute(
+                    conn,
+                    "UPDATE slack_review_retries SET attempt = 0 WHERE thread = ?",
+                    [thread],
+                )?;
+                execute(
+                    conn,
+                    "UPDATE slack_reviews SET created_at = ? WHERE thread = ? AND reaction = 'pending'",
+                    params![now, thread],
+                )?;
+                Ok(())
             })
         })
     }

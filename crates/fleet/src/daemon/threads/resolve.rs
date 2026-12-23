@@ -83,11 +83,19 @@ impl Threads {
         }
         super::super::routing::check_resolve_target(&self.storage, &role, &thread)?;
         if self.inflight.borrow().contains(&thread.id) {
+            let request = self.storage.slack_review(&thread.id)?;
             self.free(&thread.id).await;
+            let id = match request.map(|asked| self.moved_review(&asked)).transpose()? {
+                Some(Some(next)) => {
+                    self.free(&next).await;
+                    next
+                }
+                _ => thread.id,
+            };
             thread = self
                 .storage
-                .thread(&thread.id)?
-                .ok_or_else(|| CallError::range(format!("unknown thread {}", thread.id)))?;
+                .thread(&id)?
+                .ok_or_else(|| CallError::range(format!("unknown thread {id}")))?;
             super::super::routing::check_resolve_target(&self.storage, &caller_role()?, &thread)?;
         }
         let is_chief = matches!(role, Actor::Exchange(_));
@@ -105,6 +113,24 @@ impl Threads {
             );
         }
         Ok(res)
+    }
+
+    /// The discussion that took over the request `asked` meanwhile: a stop is for it.
+    fn moved_review(&self, asked: &crate::storage::db::SlackReview) -> CallResult<Option<String>> {
+        if asked.reaction != "pending" || self.storage.slack_review(&asked.thread)?.is_some() {
+            return Ok(None);
+        }
+        Ok(self
+            .storage
+            .pending_slack_reviews()?
+            .into_iter()
+            .find(|review| {
+                review.channel == asked.channel
+                    && review.request_ts == asked.request_ts
+                    && review.repo.eq_ignore_ascii_case(&asked.repo)
+                    && review.number == asked.number
+            })
+            .map(|review| review.thread))
     }
 
     pub async fn resolve(

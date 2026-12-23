@@ -654,6 +654,36 @@ fn a_stopped_review_asked_again_starts() {
     });
 }
 
+// it: asking again for a review whose failure was decided and not told yet starts it: the new
+// request does not get the end of the earlier one
+#[test]
+fn a_review_that_just_failed_asked_again_starts() {
+    run(async {
+        let rig = rig();
+        requested(&rig).await;
+        fail(&rig, "th-2");
+        sweep_at(&rig, 0).await;
+        let over = json!({"verdict": "inconclusive", "summary": CLOSED, "review_url": null});
+        rig.storage
+            .end_slack_review_retry("th-2", FIRST_HEAD, Some(&over.to_string()))
+            .unwrap();
+        let again = rig
+            .storage
+            .hasten_slack_review_retry("o/r", 7, "me", &iso_string(T0 + 60_000))
+            .unwrap();
+        assert_eq!(again.as_deref(), Some("th-2"));
+        sweep_at(&rig, 1).await;
+        assert_eq!(starts().len(), 2);
+        silent(&rig);
+        approvals_answer(true);
+        finish_thread_report(&rig, "th-2-2", &review_report("approved"), true);
+        sweep_at(&rig, 2).await;
+        assert_eq!(review_results(&rig).len(), 1);
+        assert_eq!(shown_on(&rig, "5.1"), ["white_check_mark"]);
+        rig.slack.stop().await;
+    });
+}
+
 // it: a verdict posted between the reading and the start is read, not reviewed again; a comment
 // review is one only without auto-verdict
 #[test]

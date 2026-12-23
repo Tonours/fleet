@@ -2778,16 +2778,34 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                             "fleet review needs [slack] configured to settle its result".into()
                         );
                     }
+                    let asked = origin.asked() || origin.retry.is_some();
+                    let row = SlackReview {
+                        thread: String::new(),
+                        channel: origin.channel,
+                        root_ts: origin.root_ts,
+                        request_ts: origin.request_ts,
+                        repo: repo.clone(),
+                        number,
+                        head: target.head.clone(),
+                        reviewer: target.reviewer.clone(),
+                        own: target.own,
+                        baseline_review: target.baseline_review,
+                        executor: SlackReviewExecutor::Thread,
+                        receipt: None,
+                        created_at: origin.created_at,
+                        verify_started_at: None,
+                        result: None,
+                        reaction: "pending".into(),
+                        reacted_at: None,
+                    };
                     let followed = if origin.retry.is_some() {
                         None
                     } else {
-                        // A review waiting for its next attempt runs now that the
-                        // owner asks again.
+                        // The owner asks again: a review of this PR that runs answers it,
+                        // or one waiting for its next attempt starts now.
                         let waiting = if by_owner {
                             storage.hasten_slack_review_retry(
-                                &repo,
-                                number,
-                                &target.reviewer,
+                                &row,
                                 &crate::time::iso_string(crate::time::now_ms()),
                             )
                         } else {
@@ -2820,26 +2838,6 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                             thread,
                         });
                     }
-                    let asked = origin.asked() || origin.retry.is_some();
-                    let row = SlackReview {
-                        thread: String::new(),
-                        channel: origin.channel,
-                        root_ts: origin.root_ts,
-                        request_ts: origin.request_ts,
-                        repo: repo.clone(),
-                        number,
-                        head: target.head.clone(),
-                        reviewer: target.reviewer.clone(),
-                        own: target.own,
-                        baseline_review: target.baseline_review,
-                        executor: SlackReviewExecutor::Thread,
-                        receipt: None,
-                        created_at: origin.created_at,
-                        verify_started_at: None,
-                        result: None,
-                        reaction: "pending".into(),
-                        reacted_at: None,
-                    };
                     let review = if let Some(retry) = &origin.retry {
                         crate::storage::db::SlackStart::ReviewRetry {
                             from: retry.run.thread.clone(),

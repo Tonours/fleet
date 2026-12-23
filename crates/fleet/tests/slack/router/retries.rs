@@ -21,6 +21,29 @@ fn fail(rig: &Rig, id: &str) {
         .unwrap();
 }
 
+/// The owner asks for PR 7 again with the message of the first request.
+fn again() -> fleet::storage::db::SlackReview {
+    fleet::storage::db::SlackReview {
+        thread: String::new(),
+        channel: "C9".into(),
+        root_ts: "5.0".into(),
+        request_ts: "5.1".into(),
+        repo: "o/r".into(),
+        number: 7,
+        head: FIRST_HEAD.into(),
+        reviewer: "me".into(),
+        own: false,
+        baseline_review: 5,
+        executor: fleet::storage::db::SlackReviewExecutor::Thread,
+        receipt: None,
+        created_at: iso_string(T0),
+        verify_started_at: None,
+        result: None,
+        reaction: "pending".into(),
+        reacted_at: None,
+    }
+}
+
 async fn sweep_at(rig: &Rig, minute: i64) {
     at_minute(minute);
     sweep_review(rig).await;
@@ -351,9 +374,7 @@ fn asking_again_gives_the_review_its_time_back() {
         sweep_at(&rig, 0).await;
         rig.storage.set_paused(true).unwrap();
         let asked = iso_string(T0 + 71 * 60 * 60_000);
-        let waiting = rig
-            .storage
-            .hasten_slack_review_retry("o/r", 7, "me", &asked);
+        let waiting = rig.storage.hasten_slack_review_retry(&again(), &asked);
         assert_eq!(waiting.unwrap().as_deref(), Some("th-2"));
         sweep_at(&rig, 73 * 60).await;
         silent(&rig);
@@ -591,9 +612,7 @@ fn a_late_reading_does_not_end_a_review_asked_again() {
                 ACTIVITY_HANDLER.with(|handler| {
                     *handler.borrow_mut() = Some(Rc::new(move |_, _| {
                         let asked = iso_string(T0 + late * 60_000 + 1);
-                        storage
-                            .hasten_slack_review_retry("o/r", 7, "me", &asked)
-                            .unwrap();
+                        storage.hasten_slack_review_retry(&again(), &asked).unwrap();
                         let read = fleet::daemon::prs::ReviewActivity {
                             open,
                             ..pr_activity(FIRST_HEAD, None)
@@ -639,7 +658,7 @@ fn a_stopped_review_asked_again_starts() {
             .unwrap();
         let waiting = rig
             .storage
-            .hasten_slack_review_retry("o/r", 7, "me", &iso_string(T0))
+            .hasten_slack_review_retry(&again(), &iso_string(T0))
             .unwrap();
         assert_eq!(waiting.as_deref(), Some("th-2"));
         push(SECOND_HEAD);
@@ -669,7 +688,7 @@ fn a_review_that_just_failed_asked_again_starts() {
             .unwrap();
         let again = rig
             .storage
-            .hasten_slack_review_retry("o/r", 7, "me", &iso_string(T0 + 60_000))
+            .hasten_slack_review_retry(&again(), &iso_string(T0 + 60_000))
             .unwrap();
         assert_eq!(again.as_deref(), Some("th-2"));
         sweep_at(&rig, 1).await;
@@ -699,6 +718,64 @@ fn a_review_that_just_failed_asked_again_starts() {
     });
 }
 
+// it: a failure read while the owner asks again neither delays the new start nor costs it an attempt
+#[test]
+fn a_late_failure_does_not_delay_a_review_asked_again() {
+    run(async {
+        let rig = rig();
+        requested(&rig).await;
+        fail(&rig, "th-2");
+        let storage = Rc::clone(&rig.storage);
+        let asked = iso_string(T0 + 1);
+        let at = asked.clone();
+        POSTED_HANDLER.with(|handler| {
+            *handler.borrow_mut() = Some(Rc::new(move |_| {
+                storage.hasten_slack_review_retry(&again(), &at).unwrap();
+                Box::pin(async { Ok(None) })
+            }));
+        });
+        sweep_at(&rig, 0).await;
+        POSTED_HANDLER.with(|handler| *handler.borrow_mut() = None);
+        let planned = rig.storage.slack_review_retry("th-2").unwrap().unwrap();
+        assert_eq!((planned.attempt, planned.due_at), (0, Some(asked)));
+        silent(&rig);
+        rig.slack.stop().await;
+    });
+}
+
+// it: a review started outside Slack that waits answers in the thread of the owner who asks for it
+#[test]
+fn a_waiting_local_review_asked_in_slack_answers_there() {
+    run(async {
+        let rig = rig();
+        requested(&rig).await;
+        rusqlite::Connection::open(rig._db.path().join("fleet.sqlite"))
+            .unwrap()
+            .execute(
+                "UPDATE slack_reviews SET channel = '', root_ts = 'local-1', request_ts = 'local-1'",
+                [],
+            )
+            .unwrap();
+        fail(&rig, "th-2");
+        sweep_at(&rig, 0).await;
+        let waiting = rig
+            .storage
+            .hasten_slack_review_retry(&again(), &iso_string(T0))
+            .unwrap();
+        assert_eq!(waiting.as_deref(), Some("th-2"));
+        sweep_at(&rig, 0).await;
+        assert_eq!(starts().len(), 2);
+        silent(&rig);
+        finish_thread_report(&rig, "th-2-2", &review_report("changes-requested"), true);
+        sweep_at(&rig, 1).await;
+        assert_eq!(review_results(&rig).len(), 1);
+        for ts in ["5.0", "5.1"] {
+            assert_eq!(shown_on(&rig, ts), ["table_tennis_paddle_and_ball"], "{ts}");
+        }
+        rig.slack.stop().await;
+    });
+}
+
 // it: a review asked again while GitHub confirms the approval of a lost run still gets it
 #[test]
 fn an_approval_confirmed_while_the_review_is_asked_again_is_told() {
@@ -715,7 +792,7 @@ fn an_approval_confirmed_while_the_review_is_asked_again_is_told() {
             *handler.borrow_mut() = Some(Rc::new(move |run| {
                 if run.created_at < iso_string(T0 + 60_000) {
                     let again = storage
-                        .hasten_slack_review_retry("o/r", 7, "me", &iso_string(T0 + 60_000))
+                        .hasten_slack_review_retry(&again(), &iso_string(T0 + 60_000))
                         .unwrap();
                     assert_eq!(again.as_deref(), Some("th-2"));
                 }
@@ -757,6 +834,17 @@ fn a_later_clean_review_answers_the_request_that_waits() {
             sweep_at(&rig, 1).await;
             sweep_at(&rig, 2).await;
             assert_eq!(starts().len(), 2, "the later review runs");
+            // Only the first commit has a review on GitHub, which no longer counts.
+            POSTED_HANDLER.with(|handler| {
+                *handler.borrow_mut() = Some(Rc::new(|run| {
+                    let old = run.head == FIRST_HEAD;
+                    Box::pin(async move {
+                        Ok(old
+                            .then(|| held(7, PostedVerdict::ChangesRequested))
+                            .flatten())
+                    })
+                }));
+            });
             finish_thread_report(&rig, "th-2-2", CLEAN_REPORT, true);
             if moved {
                 push(THIRD_HEAD);
@@ -772,6 +860,8 @@ fn a_later_clean_review_answers_the_request_that_waits() {
                 assert_eq!(starts().len(), 2);
                 assert_eq!(shown_on(&rig, "5.1"), ["ok_hand"]);
                 assert!(rig.storage.pending_slack_reviews().unwrap().is_empty());
+                let answered = rig.storage.slack_review("th-2").unwrap().unwrap();
+                assert_eq!(answered.head, SECOND_HEAD);
             }
             rig.slack.stop().await;
         }

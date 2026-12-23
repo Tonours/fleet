@@ -2243,6 +2243,11 @@ fn insert_slack_review_on(conn: &Connection, row: &SlackReview, again: bool) -> 
             row.receipt
         ],
     )?;
+    anchor_slack_review_on(conn, row, asked_again)
+}
+
+/// Gives the request and root messages of `row` to it, whichever review showed on them.
+fn anchor_slack_review_on(conn: &Connection, row: &SlackReview, asked_again: bool) -> Res<()> {
     // An anchor insertion is also a fresh assignment when that message was another review's
     // source or anchor (including a legacy watcher row sharing the same parent message).
     if !row.channel.is_empty() {

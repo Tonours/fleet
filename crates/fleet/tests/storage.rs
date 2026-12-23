@@ -5816,8 +5816,21 @@ fn fail_thread(storage: &Storage, id: &str) {
 }
 
 fn waiting_review(storage: &Storage, id: &str, number: i64) -> fleet::storage::db::SlackReview {
-    use fleet::storage::db::{SlackReview, SlackReviewExecutor, SlackStart};
-    let review = SlackReview {
+    let review = waiting_review_row(id, number);
+    storage
+        .record_thread_with_slack(
+            &review_discussion(id),
+            Some(&fleet::storage::db::SlackStart::Review(Box::new(
+                review.clone(),
+            ))),
+        )
+        .unwrap();
+    review
+}
+
+fn waiting_review_row(id: &str, number: i64) -> fleet::storage::db::SlackReview {
+    use fleet::storage::db::{SlackReview, SlackReviewExecutor};
+    SlackReview {
         thread: id.into(),
         channel: "C1".into(),
         root_ts: "1.0".into(),
@@ -5835,14 +5848,30 @@ fn waiting_review(storage: &Storage, id: &str, number: i64) -> fleet::storage::d
         result: None,
         reaction: "pending".into(),
         reacted_at: None,
-    };
-    storage
-        .record_thread_with_slack(
-            &review_discussion(id),
-            Some(&SlackStart::Review(Box::new(review.clone()))),
-        )
-        .unwrap();
-    review
+    }
+}
+
+/// A request of the owner in the Slack thread 9.0.
+fn asked_review(repo: &str, number: i64, reviewer: &str) -> fleet::storage::db::SlackReview {
+    fleet::storage::db::SlackReview {
+        thread: String::new(),
+        channel: "C9".into(),
+        root_ts: "9.0".into(),
+        request_ts: "9.1".into(),
+        repo: repo.into(),
+        number,
+        head: "a".repeat(40),
+        reviewer: reviewer.into(),
+        own: false,
+        baseline_review: 42,
+        executor: fleet::storage::db::SlackReviewExecutor::Thread,
+        receipt: None,
+        created_at: "2026-12-22T10:00:30.000Z".into(),
+        verify_started_at: None,
+        result: None,
+        reaction: "pending".into(),
+        reacted_at: None,
+    }
 }
 
 fn review_discussion(id: &str) -> NewThread {
@@ -6135,16 +6164,15 @@ fn a_review_that_stops_waiting_keeps_the_result_that_closes_it() {
     }
 }
 
-// it: asking again starts the waiting attempt of this PR and reviewer now; another PR, another
-// account and a running review are left alone
+// it: asking again starts the waiting attempt of this PR and reviewer now; another PR and another
+// account are left alone
 #[test]
 fn asking_again_starts_the_waiting_review_now() {
     let dir = temp_dir();
     let storage = open(&db_path(&dir));
-    for (id, number) in [("waiting", 7), ("neighbor", 8), ("running", 9)] {
+    for (id, number) in [("waiting", 7), ("neighbor", 8)] {
         waiting_review(&storage, id, number);
-    }
-    for id in ["waiting", "neighbor"] {
+        fail_thread(&storage, id);
         assert!(
             storage
                 .schedule_slack_review_retry(id, DUE, "e", true)
@@ -6154,10 +6182,9 @@ fn asking_again_starts_the_waiting_review_now() {
     let now = "2026-12-22T10:00:30.000Z";
     let ask = |number: i64, reviewer: &str| {
         storage
-            .hasten_slack_review_retry("O/R", number, reviewer, now)
+            .hasten_slack_review_retry(&asked_review("O/R", number, reviewer), now)
             .unwrap()
     };
-    assert_eq!(ask(9, "me"), None);
     assert_eq!(ask(7, "someone"), None);
     assert_eq!(ask(7, "ME").as_deref(), Some("waiting"));
     let row = |id: &str| {
@@ -6168,7 +6195,6 @@ fn asking_again_starts_the_waiting_review_now() {
     assert_eq!(row("neighbor"), (1, Some(DUE.to_string())));
 
     for id in ["waiting", "neighbor"] {
-        fail_thread(&storage, id);
         storage
             .resolve_thread(
                 id,
@@ -6255,7 +6281,7 @@ fn asking_again_starts_an_ended_review_nobody_was_told_about() {
                 .unwrap();
         }
         let asked = storage
-            .hasten_slack_review_retry("o/r", number, "me", now)
+            .hasten_slack_review_retry(&asked_review("o/r", number, "me"), now)
             .unwrap();
         assert_eq!(asked.as_deref(), starts.then_some(id), "{id}");
         let due = storage
@@ -6293,6 +6319,137 @@ fn asking_again_starts_an_ended_review_nobody_was_told_about() {
             !starts,
             "{id}"
         );
+    }
+}
+
+// it: a request joins the review that runs on its commit, which gets its attempts and time back,
+// not the older one that waits; on another commit it starts the waiting one
+#[test]
+fn asking_again_joins_the_review_that_runs_on_its_commit() {
+    for (head, joins) in [("a", true), ("b", false)] {
+        let dir = temp_dir();
+        let storage = open(&db_path(&dir));
+        let now = "2026-12-22T10:00:30.000Z";
+        for id in ["waiting", "running"] {
+            let mut review = waiting_review_row(id, 7);
+            review.request_ts = format!("1.{id}");
+            storage
+                .record_thread_with_slack(
+                    &review_discussion(id),
+                    Some(&fleet::storage::db::SlackStart::Review(Box::new(review))),
+                )
+                .unwrap();
+        }
+        fail_thread(&storage, "waiting");
+        assert!(
+            storage
+                .schedule_slack_review_retry("waiting", DUE, "e", true)
+                .unwrap()
+        );
+        let asked = fleet::storage::db::SlackReview {
+            head: head.repeat(40),
+            ..asked_review("O/R", 7, "ME")
+        };
+        let found = storage.hasten_slack_review_retry(&asked, now).unwrap();
+        let (found_id, other) = if joins {
+            ("running", "waiting")
+        } else {
+            ("waiting", "running")
+        };
+        assert_eq!(found.as_deref(), Some(found_id));
+        let created = |id: &str| storage.slack_review(id).unwrap().unwrap().created_at;
+        assert_eq!(created(found_id), now);
+        assert_ne!(created(other), now);
+        let due = storage
+            .slack_review_retry("waiting")
+            .unwrap()
+            .unwrap()
+            .due_at;
+        assert_eq!(due.as_deref(), Some(if joins { DUE } else { now }));
+    }
+}
+
+// it: a review asked outside Slack that failed answers in the Slack thread that asks for it again,
+// whose message may show an earlier review; one asked in Slack keeps its own thread, and so does
+// one whose message waits for another review
+#[test]
+fn asking_in_slack_takes_over_a_review_asked_outside_it() {
+    let now = "2026-12-22T10:00:30.000Z";
+    for (case, channel, earlier, adopted) in [
+        ("cli", "", None, true),
+        ("slack", "C1", None, false),
+        ("settled", "", Some(true), true),
+        ("pending", "", Some(false), false),
+    ] {
+        let dir = temp_dir();
+        let storage = open(&db_path(&dir));
+        let record = |review: fleet::storage::db::SlackReview| {
+            storage
+                .record_thread_with_slack(
+                    &review_discussion(&review.thread.clone()),
+                    Some(&fleet::storage::db::SlackStart::Review(Box::new(review))),
+                )
+                .unwrap();
+        };
+        if let Some(settled) = earlier {
+            record(fleet::storage::db::SlackReview {
+                thread: "earlier".into(),
+                head: "b".repeat(40),
+                ..asked_review("o/r", 7, "me")
+            });
+            if settled {
+                assert!(
+                    storage
+                        .finish_slack_review_reaction("earlier", false, DUE, 0)
+                        .unwrap()
+                );
+            }
+        }
+        record(fleet::storage::db::SlackReview {
+            channel: channel.into(),
+            ..waiting_review_row("first", 7)
+        });
+        fail_thread(&storage, "first");
+        assert!(
+            storage
+                .schedule_slack_review_retry("first", DUE, "e", true)
+                .unwrap()
+        );
+        let found = storage
+            .hasten_slack_review_retry(&asked_review("o/r", 7, "me"), now)
+            .unwrap();
+        assert_eq!(found.as_deref(), Some("first"), "{case}");
+        let first = storage.slack_review("first").unwrap().unwrap();
+        let anchor = (
+            first.channel.as_str(),
+            first.root_ts.as_str(),
+            first.request_ts.as_str(),
+        );
+        let expected = if adopted {
+            ("C9", "9.0", "9.1")
+        } else {
+            (channel, "1.0", "1.7")
+        };
+        assert_eq!(anchor, expected, "{case}");
+        let shown: Vec<String> = storage
+            .slack_review_sources("first")
+            .unwrap()
+            .into_iter()
+            .filter(|source| source.reset_status && !source.eyes_done)
+            .map(|source| source.ts)
+            .collect();
+        let expected: &[&str] = if adopted { &["9.0", "9.1"] } else { &[] };
+        assert_eq!(shown, expected, "{case}");
+        // A request without a Slack message changes nothing to where it answers.
+        let local = fleet::storage::db::SlackReview {
+            channel: String::new(),
+            root_ts: "local-1".into(),
+            request_ts: "local-1".into(),
+            ..asked_review("o/r", 7, "me")
+        };
+        storage.hasten_slack_review_retry(&local, now).unwrap();
+        let again = storage.slack_review("first").unwrap().unwrap();
+        assert_eq!(again.request_ts, first.request_ts, "{case}");
     }
 }
 

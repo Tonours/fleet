@@ -1097,6 +1097,36 @@ fn a_stop_by_the_first_identifier_reaches_the_running_review() {
     });
 }
 
+// it: a discard of the kept folder of a review that starts again by itself does not stop it
+#[test]
+fn a_discard_does_not_stop_a_review_that_starts_again() {
+    run(async {
+        let t = setup(None, false);
+        asked_review(&t.t.storage);
+        let threads = (t.t.restart)(&|_| {});
+        threads
+            .resolve(Some(&json!({ "id": "t1", "noReport": true })))
+            .await
+            .expect("first");
+        rusqlite::Connection::open(format!("{}/fleet.sqlite", t.t.dir))
+            .expect("open")
+            .execute(
+                "UPDATE threads SET kept = 'worktree kept: x', resolve_reason = 'retried' WHERE id = 't1'",
+                [],
+            )
+            .expect("kept");
+        for discard in [true, false] {
+            threads
+                .resolve(Some(&json!({ "id": "t1", "discard": discard })))
+                .await
+                .expect("again");
+            let reason = t.t.thread("t1").resolve_reason;
+            let expected = if discard { "retried" } else { "abandoned" };
+            assert_eq!(reason.as_deref(), Some(expected));
+        }
+    });
+}
+
 // it: an owner's stop that waited while its review moved to a new discussion stops that one
 #[test]
 fn a_stop_follows_the_review_that_moved_while_it_waited() {

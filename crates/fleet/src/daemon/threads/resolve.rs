@@ -208,11 +208,12 @@ impl Threads {
         let id = thread.id.clone();
         let no_report = no_report && thread.kind == ThreadKind::Discussion;
         // A resolve stops a requested review that has no verdict yet, even once its last
-        // session ended: the reason says so.
-        let pending = self
-            .storage
-            .slack_review(&id)?
-            .is_some_and(|review| !review.own && review.reaction == "pending");
+        // session ended: the reason says so. A discard only drops the worktree.
+        let pending = !discard
+            && self
+                .storage
+                .slack_review(&id)?
+                .is_some_and(|review| !review.own && review.reaction == "pending");
         let reason = reason.or_else(|| pending.then(|| "abandoned".to_string()));
         if thread.state == ThreadState::Starting && !self.storage.mission_draining(&id)? {
             return Err(CallError::Other(format!("thread {id} is starting")));

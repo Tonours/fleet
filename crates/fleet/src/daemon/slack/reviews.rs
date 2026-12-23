@@ -42,7 +42,7 @@ impl RetriedReview {
         review_link(&posted.url, &self.run)
             && match posted.verdict {
                 PostedVerdict::Approved | PostedVerdict::ChangesRequested => true,
-                PostedVerdict::Commented => !self.auto_verdict,
+                PostedVerdict::Commented | PostedVerdict::CommentedBefore => !self.auto_verdict,
                 PostedVerdict::CommentedOnDraft => false,
             }
     }
@@ -532,21 +532,24 @@ impl Slack {
         };
         match posted {
             Ok(Some(Posted { url, verdict })) if review_link(&url, run) => {
+                let proof = (verdict != PostedVerdict::CommentedBefore).then(|| url.clone());
                 let (verdict, summary) = match verdict {
                     PostedVerdict::Approved => (Verdict::Approved, POSTED_APPROVAL),
                     PostedVerdict::ChangesRequested => (Verdict::ChangesRequested, POSTED),
-                    PostedVerdict::Commented => match undecided() {
-                        Some(result) => return Reading::Held(result, Some(url)),
-                        None => (Verdict::Commented, POSTED),
-                    },
+                    PostedVerdict::Commented | PostedVerdict::CommentedBefore => {
+                        match undecided() {
+                            Some(result) => return Reading::Held(result, proof),
+                            None => (Verdict::Commented, POSTED),
+                        }
+                    }
                     PostedVerdict::CommentedOnDraft => return unposted(),
                 };
                 if result.verdict == verdict {
                     let result = Result {
-                        review_url: Some(url.clone()),
+                        review_url: Some(url),
                         ..result
                     };
-                    return Reading::Held(result, Some(url));
+                    return Reading::Held(result, proof);
                 }
                 (self.log)(&format!(
                     "slack: review {} reported {:?} but GitHub holds {verdict:?} at {url}",
@@ -555,9 +558,9 @@ impl Slack {
                 let result = Result {
                     verdict,
                     summary: summary.to_string(),
-                    review_url: Some(url.clone()),
+                    review_url: Some(url),
                 };
-                Reading::Held(result, Some(url))
+                Reading::Held(result, proof)
             }
             Ok(_) => unposted(),
             Err(error) => {

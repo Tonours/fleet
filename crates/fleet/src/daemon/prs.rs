@@ -244,6 +244,8 @@ pub enum PostedVerdict {
     Commented,
     /// Comments on a PR that is a draft now: no verdict to tell, but they are posted.
     CommentedOnDraft,
+    /// Comments of an account `gh` no longer uses: they end the review, with no proof to publish.
+    CommentedBefore,
 }
 
 /// A later comment leaves the reviewer's decision standing.
@@ -2693,10 +2695,13 @@ impl Prs {
         if current["state"] != "OPEN" {
             return Ok(None);
         }
-        let commented = if current["isDraft"] == false {
+        let me = self.gh(&["api", "user", "--jq", ".login"]).await?;
+        let commented = if current["isDraft"] != false {
+            PostedVerdict::CommentedOnDraft
+        } else if js_trim(&me).eq_ignore_ascii_case(&run.reviewer) {
             PostedVerdict::Commented
         } else {
-            PostedVerdict::CommentedOnDraft
+            PostedVerdict::CommentedBefore
         };
         // An approval a later decision lifted is no comment to answer either.
         let comment = reviews.iter().rev().find(|(_, state)| *state != "APPROVED");

@@ -966,6 +966,8 @@ fn an_attempt_does_not_start_over_a_verdict_just_posted() {
             (true, PostedVerdict::ChangesRequested, true),
             (false, PostedVerdict::Commented, true),
             (true, PostedVerdict::Commented, false),
+            (false, PostedVerdict::CommentedBefore, true),
+            (true, PostedVerdict::CommentedBefore, false),
             (false, PostedVerdict::CommentedOnDraft, true),
             (true, PostedVerdict::CommentedOnDraft, false),
         ] {

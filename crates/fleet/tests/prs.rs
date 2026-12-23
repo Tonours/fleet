@@ -1905,7 +1905,9 @@ fn slack_approval_requires_a_new_actual_approval_by_the_actor_on_the_unchanged_h
 fn posted_review_returns_the_verdict_the_reviewer_holds_on_the_reviewed_commit() {
     use fleet::daemon::prs::{
         Posted,
-        PostedVerdict::{self, Approved, ChangesRequested, Commented, CommentedOnDraft},
+        PostedVerdict::{
+            self, Approved, ChangesRequested, Commented, CommentedBefore, CommentedOnDraft,
+        },
     };
     run(async {
         let rig = rig(&[]);
@@ -2089,7 +2091,7 @@ fn posted_review_returns_the_verdict_the_reviewer_holds_on_the_reviewed_commit()
         approval_answers(&rig, json!([[review(6, "COMMENTED", "former")]]), HEAD);
         assert_eq!(
             rig.prs.posted_review(&run).await.unwrap(),
-            posted(6, Commented),
+            posted(6, CommentedBefore),
             "gh signed in to another account since"
         );
     });

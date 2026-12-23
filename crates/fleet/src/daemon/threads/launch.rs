@@ -124,12 +124,10 @@ impl Threads {
         });
     }
 
-    /// Fails another attempt of a review whose session never opened: its next one reads
+    /// Fails another attempt of a review that is still starting: its next one reads
     /// GitHub again, where a verdict may have come since.
     pub(super) fn refuse_late_attempt(&self, id: &str) -> TResult<()> {
-        if self.storage.slack_review_retry(id)?.is_some()
-            && self.storage.thread_sessions(id)?.is_empty()
-        {
+        if self.storage.slack_review_retry(id)?.is_some() {
             return Err(self.fail(id, "fleet stopped or paused before its session opened"));
         }
         Ok(())

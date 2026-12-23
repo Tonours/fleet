@@ -209,7 +209,7 @@ impl Slack {
         match (self.actions.review)(params, origin).await {
             Ok(started) => {
                 self.move_source_returns(&run.thread, &started.thread);
-                // Only now: a push or a reply still waits when no session opened.
+                // Only now: a push or a reply still waits when no session took the task.
                 if let Some(current) = self.storage.slack_review(&started.thread)? {
                     self.storage
                         .cover_review_followups(&current.thread, &current.head, now)?;

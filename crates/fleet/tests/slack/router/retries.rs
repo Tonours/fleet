@@ -320,7 +320,8 @@ fn a_commit_pushed_during_the_review_is_reviewed() {
     });
 }
 
-// it: a follow-up run that fails starts again and keeps following the pull request
+// it: a follow-up run that fails starts again, reads the activity up to its new start and keeps
+// following the pull request
 #[test]
 fn a_failed_followup_run_starts_again() {
     run(async {
@@ -336,6 +337,8 @@ fn a_failed_followup_run_starts_again() {
         assert_eq!(starts().len(), 3);
         assert!(review_diagnostics(&rig).is_empty());
         assert_eq!(followup_runs(&rig), Some(1));
+        let read = rig.storage.open_review_followups().unwrap()[0].verified_at;
+        assert_eq!(read, T0 + 8 * 60_000);
         confirm_approval();
         finish_thread_report(&rig, "th-2-3", &review_report("approved"), true);
         sweep_at(&rig, 9).await;

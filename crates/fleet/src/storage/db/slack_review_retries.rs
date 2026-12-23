@@ -20,14 +20,17 @@ fn retry_row(row: &Row<'_>) -> rusqlite::Result<SlackReviewRetry> {
 }
 
 /// Moves the pending request of `from`, with the messages, attempts and follow-up it
-/// carries, to the discussion `review` admits. Refused when `from` runs, or when the
+/// carries, to the discussion `review` admits. Reviews posted since the request keep
+/// counting, unless another GitHub account reviews now. Refused when `from` runs, or when the
 /// owner stopped it: GitHub was read since that was last checked.
 pub(super) fn take_over_on(conn: &Connection, from: &str, review: &SlackReview) -> Res<()> {
     conn.execute_batch("PRAGMA defer_foreign_keys = ON")?;
     if execute(
         conn,
         &format!(
-            "UPDATE slack_reviews SET thread = ?, head = ?, reviewer = ?, verify_started_at = NULL, result = NULL
+            "UPDATE slack_reviews SET thread = ?, head = ?,
+         baseline_review = CASE WHEN lower(reviewer) = lower(?) THEN baseline_review ELSE ? END,
+         reviewer = ?, verify_started_at = NULL, result = NULL
          WHERE thread = ? AND reaction = 'pending' AND lower(repo) = lower(?) AND number = ?
          AND thread IN (SELECT thread FROM slack_review_retries WHERE due_at IS NOT NULL)
          AND thread NOT IN (SELECT t.id FROM threads t WHERE t.state NOT IN ('failed', 'resolved') OR {STOPPED})"
@@ -35,6 +38,8 @@ pub(super) fn take_over_on(conn: &Connection, from: &str, review: &SlackReview) 
         params![
             review.thread,
             review.head,
+            review.reviewer,
+            review.baseline_review,
             review.reviewer,
             from,
             review.repo,

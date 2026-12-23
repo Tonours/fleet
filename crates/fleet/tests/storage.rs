@@ -5970,15 +5970,57 @@ fn another_attempt_takes_over_the_review_request() {
         "a".repeat(40),
         "nothing is read before the session opens"
     );
-    storage
-        .cover_review_followups("second", &"b".repeat(40), 9_000)
-        .unwrap();
-    let followup = storage.open_review_followups().unwrap().pop().unwrap();
-    assert_eq!(
-        (followup.verified_head, followup.verified_at),
-        ("b".repeat(40), 9_000)
-    );
+    let working = fleet::storage::db::ThreadState::Working;
+    for (delivered, expected) in [
+        (false, ("a".repeat(40), 1)),
+        (true, ("b".repeat(40), 9_000)),
+    ] {
+        if delivered {
+            storage
+                .set_thread_state("second", working, &Default::default())
+                .unwrap();
+        }
+        storage
+            .cover_review_followups("second", &"b".repeat(40), 9_000)
+            .unwrap();
+        let followup = storage.open_review_followups().unwrap().pop().unwrap();
+        assert_eq!((followup.verified_head, followup.verified_at), expected);
+    }
     assert_eq!(storage.slack_review("neighbor").unwrap().unwrap(), neighbor);
+}
+
+// it: an attempt under another GitHub account ignores what that account said before it
+#[test]
+fn another_attempt_by_another_reviewer_has_its_own_baseline() {
+    use fleet::storage::db::{SlackReview, SlackStart, ThreadState};
+    for (reviewer, baseline) in [("ME", 42), ("other", 99)] {
+        let dir = temp_dir();
+        let storage = open(&db_path(&dir));
+        let first = waiting_review(&storage, "first", 7);
+        storage
+            .set_thread_state("first", ThreadState::Failed, &Default::default())
+            .unwrap();
+        storage
+            .schedule_slack_review_retry("first", DUE, "lost", true)
+            .unwrap();
+        let review = SlackReview {
+            thread: "second".into(),
+            reviewer: reviewer.into(),
+            baseline_review: 99,
+            ..first
+        };
+        storage
+            .record_thread_with_slack(
+                &review_discussion("second"),
+                Some(&SlackStart::ReviewRetry {
+                    from: "first".into(),
+                    review: Box::new(review),
+                }),
+            )
+            .unwrap();
+        let moved = storage.slack_review("second").unwrap().unwrap();
+        assert_eq!(moved.baseline_review, baseline, "{reviewer}");
+    }
 }
 
 // it: every discussion a request went through leads to the one that carries it, until it settles

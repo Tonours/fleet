@@ -14,7 +14,7 @@ use fixtures::storage_error;
 use fleet::config::schema::{HarnessKind, HarnessProfile, LinearMode, ProjectLinear};
 use fleet::daemon::daemon::start_daemon;
 use fleet::daemon::exchange::INTERLOCUTOR;
-use fleet::daemon::panes::{PanePromptResult, PaneStartResult, PaneStatus};
+use fleet::daemon::panes::{PanePromptResult, PaneRequest, PaneStartResult, PaneStatus};
 use fleet::daemon::shows::hook_settings;
 use fleet::daemon::socket::CallError;
 use fleet::daemon::tasks::{Done, spawn_eager};
@@ -26,9 +26,9 @@ use fleet::peer::caller::Caller;
 use fleet::runtime::AgentStatus;
 use fleet::storage::db::{
     NewQuestion, NewSlackPost, NewThread, NewTicket, PaneFields, QuestionAnswer, QuestionFrom,
-    Resolved, SessionOutcome, SlackInboxKind, SlackInboxRow, SlackInboxState, SlackKind,
-    SlackReview, SlackReviewExecutor, ThreadFields, ThreadKind, ThreadResolution, ThreadState,
-    TicketPatch, TicketState,
+    Resolved, SessionEnd, SessionOutcome, SlackInboxKind, SlackInboxRow, SlackInboxState,
+    SlackKind, SlackReview, SlackReviewExecutor, ThreadFields, ThreadKind, ThreadResolution,
+    ThreadState, TicketPatch, TicketState,
 };
 use platform::{fake_herdr, install_fake_harness, node_path, wait_for};
 use regex::Regex;
@@ -1824,7 +1824,14 @@ fn a_review_that_starts_again_frees_its_own_slug_only() {
 #[test]
 fn a_review_attempt_paused_before_its_session_fails() {
     run(async {
-        for (attempt, restarted) in [(true, false), (true, true), (false, false)] {
+        for (attempt, restarted, interrupted) in [
+            (true, false, false),
+            (true, true, false),
+            (true, false, true),
+            (true, true, true),
+            (false, false, false),
+            (false, false, true),
+        ] {
             let env = setup(vec![project()]);
             let path = format!("{}/fleet.sqlite", env.dir);
             let waits = move |thread: &str| {
@@ -1835,6 +1842,23 @@ fn a_review_attempt_paused_before_its_session_fails() {
                         [thread],
                     )
                     .expect("attempt");
+            };
+            let (storage, run_id) = (Rc::clone(&env.storage), env.run_id);
+            let interrupt = move |request: &PaneRequest| {
+                let pane = PaneFields {
+                    agent_name: request.name.clone(),
+                    cwd: request.cwd.clone(),
+                    thread: request.thread.clone(),
+                };
+                storage
+                    .begin_session("cut", run_id, "claude", Some(&pane), None, None, None)
+                    .expect("session");
+                let end = SessionEnd {
+                    outcome: SessionOutcome::Interrupted,
+                    exit_code: None,
+                    tokens: None,
+                };
+                storage.end_session("cut", &end).expect("end");
             };
             let storage = Rc::clone(&env.storage);
             let record = move |thread: &str| {
@@ -1864,6 +1888,9 @@ fn a_review_attempt_paused_before_its_session_fails() {
             *env.panes.start_hook.borrow_mut() = Some(Rc::new(move |request| {
                 let thread = request.thread.as_deref().expect("thread");
                 record(thread);
+                if interrupted {
+                    interrupt(request);
+                }
                 if attempt && !restarted {
                     marks(thread);
                 }

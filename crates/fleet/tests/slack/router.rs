@@ -344,6 +344,7 @@ fn acting(
                 reaction: "pending".into(),
                 reacted_at: None,
             };
+            let retried = retry.is_some();
             let review = if let Some(retry) = retry {
                 fleet::storage::db::SlackStart::ReviewRetry {
                     from: retry.run.thread,
@@ -387,6 +388,12 @@ fn acting(
                     .set_thread_state(&id, failed, &fleet::storage::db::ThreadFields::default())
                     .unwrap();
                 return Box::pin(async { Err("no pane".into()) });
+            }
+            if retried {
+                let working = fleet::storage::db::ThreadState::Working;
+                storage
+                    .set_thread_state(&id, working, &fleet::storage::db::ThreadFields::default())
+                    .unwrap();
             }
             Box::pin(async move {
                 Ok(fleet::daemon::slack::ReviewStarted {

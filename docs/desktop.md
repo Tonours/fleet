@@ -20,7 +20,7 @@ To use the window, [install it](install.md#fleet-desktop) from the latest releas
 
 To run it from this repository, for the demo or a change of your own, you need Node 24, npm and stable Rust.
 
-- **macOS**: version 13.3 or later, with the Xcode command line tools.
+- **macOS**: version 13.5 or later, which Node 24 needs, with the Xcode command line tools. The built app runs from 13.3.
 - **Linux**: a graphical session with WebKitGTK 4.1, GTK 3 and their development files. The [desktop CI job](../.github/workflows/desktop.yml) lists the Ubuntu packages. The daemon itself needs macOS, so on Linux you run the demo or read a Mac over SSH.
 
 ### Try the demo

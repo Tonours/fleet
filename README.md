@@ -68,7 +68,7 @@ The chief and the coordinators answer what fleet, its memory, Linear, GitHub and
 
 6. Register a project, then start a thread in it: [your first thread](docs/install.md#8-start-a-first-thread).
 
-[Install](docs/install.md) has every step, including [installing with `herdr-core` only](docs/install.md#install-without-herdr) and working on a linked checkout. To update later: `herdr plugin action invoke fleet-update --plugin fleet`.
+[Install](docs/install.md) has every step, including [installing with `herdr-core` only](docs/install.md#install-without-herdr) and working on a linked checkout. [Update](docs/install.md#update) has the command for each kind of install.
 
 ### Install Fleet Desktop
 
@@ -78,7 +78,7 @@ Fleet Desktop is an optional window on a running daemon. Download it from the [l
 | --- | --- |
 | macOS 13.3 or later, Apple silicon | [`fleet-desktop-macos-arm64.zip`](https://github.com/Tonours/fleet/releases/latest/download/fleet-desktop-macos-arm64.zip) |
 | Ubuntu 24.04 or later, Debian 13 or later (x86-64) | [`fleet-desktop-linux-amd64.deb`](https://github.com/Tonours/fleet/releases/latest/download/fleet-desktop-linux-amd64.deb) |
-| Another Linux distribution (x86-64) | [`fleet-desktop-linux-amd64.tar.gz`](https://github.com/Tonours/fleet/releases/latest/download/fleet-desktop-linux-amd64.tar.gz) |
+| Another Linux distribution with glibc 2.39 or later (x86-64), such as Arch or Fedora | [`fleet-desktop-linux-amd64.tar.gz`](https://github.com/Tonours/fleet/releases/latest/download/fleet-desktop-linux-amd64.tar.gz) |
 
 On a Mac, from a terminal:
 

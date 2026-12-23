@@ -398,10 +398,10 @@ fn releases_only_a_commit_whose_main_ci_run_passed() {
         .keys()
         .map(|key| key.as_str().expect("trigger"))
         .collect();
-    assert_eq!(triggers, ["release"]);
+    assert_eq!(triggers, ["push"]);
     assert_eq!(
-        release["on"]["release"]["types"],
-        serde_yaml_ng::to_value(["published"]).expect("types")
+        release["on"]["push"],
+        serde_yaml_ng::from_str::<serde_yaml_ng::Value>("tags: ['v*']").expect("tags")
     );
     assert_eq!(pairs(&release["permissions"]), [("contents", "read")]);
     assert!(release["env"].is_null());
@@ -512,7 +512,7 @@ fn releases_only_a_commit_whose_main_ci_run_passed() {
         [
             "actions/download-artifact",
             "Wait for the main CI run of the tagged commit",
-            "Attach the files to the release"
+            "Publish the release with its files"
         ],
         "publish runs no code from the tagged commit and checks CI right before the upload"
     );
@@ -564,26 +564,23 @@ fn releases_only_a_commit_whose_main_ci_run_passed() {
         "the release gate, line by line"
     );
     let upload = &publish_steps[2];
+    assert_eq!(pairs(&upload["env"]), [("GH_TOKEN", "${{ github.token }}")]);
+    let lines: Vec<&str> = upload["run"]
+        .as_str()
+        .expect("publish script")
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .collect();
     assert_eq!(
-        pairs(&upload["env"]),
+        lines,
         [
-            ("GH_TOKEN", "${{ github.token }}"),
-            ("RELEASE_TAG", "${{ github.event.release.tag_name }}")
-        ]
+            r#"cd "$RUNNER_TEMP/release""#,
+            "files=(fleet-macos-arm64.tar.gz fleet-desktop-macos-arm64.zip fleet-desktop-linux-amd64.deb fleet-desktop-linux-amd64.tar.gz)",
+            r#"sha256sum "${files[@]}" > SHA256SUMS"#,
+            r#"gh release create --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes -- "$GITHUB_REF_NAME" "${files[@]}" SHA256SUMS"#,
+        ],
+        "one command creates the release with every file"
     );
-    let upload = upload["run"].as_str().expect("upload script");
-    for file in [
-        "fleet-macos-arm64.tar.gz",
-        "fleet-desktop-macos-arm64.zip",
-        "fleet-desktop-linux-amd64.deb",
-        "fleet-desktop-linux-amd64.tar.gz",
-    ] {
-        assert!(upload.contains(file), "{file} is attached");
-    }
-    assert!(upload.contains(r#"sha256sum "${files[@]}" > SHA256SUMS"#));
-    assert!(upload.contains(
-        r#"gh release upload --repo "$GITHUB_REPOSITORY" --clobber -- "$RELEASE_TAG" "${files[@]}" SHA256SUMS"#
-    ));
 }
 
 #[test]

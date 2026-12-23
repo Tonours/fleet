@@ -1,8 +1,8 @@
 name: release
 
 on:
-  release:
-    types: [published]
+  push:
+    tags: ['v*']
 
 permissions:
   contents: read
@@ -23,6 +23,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
         with:
           toolchain: stable
+      - name: Check that the tag names the version
+        run: |
+          if ! grep -qxF "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml; then
+            echo "The tag $GITHUB_REF_NAME does not match the version in Cargo.toml." >&2
+            exit 1
+          fi
       - name: Build macOS binaries
         run: cargo build --release --locked --bins
       - name: Package Apple silicon binaries
@@ -164,13 +170,12 @@ jobs:
             echo "CI run $run attempt $attempt: run and macos job $verdict, latest attempt $latest, newest run $newest. Re-run all jobs of the newest CI run, then of this workflow." >&2
             exit 1
           fi
-      - name: Attach the files to the release
+      - name: Publish the release with its files
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
           cd "$RUNNER_TEMP/release"
           files=(fleet-macos-arm64.tar.gz fleet-desktop-macos-arm64.zip fleet-desktop-linux-amd64.deb fleet-desktop-linux-amd64.tar.gz)
           sha256sum "${files[@]}" > SHA256SUMS
-          # A second run replaces what a failed upload left.
-          gh release upload --repo "$GITHUB_REPOSITORY" --clobber -- "$RELEASE_TAG" "${files[@]}" SHA256SUMS
+          # gh keeps the release a draft until every file is uploaded, and deletes the draft when one fails.
+          gh release create --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes -- "$GITHUB_REF_NAME" "${files[@]}" SHA256SUMS

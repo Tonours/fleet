@@ -7,7 +7,7 @@ This page takes a Mac from nothing to a first running thread. You install the he
 | herdr on this Mac | Steps 1 to 8 |
 | The herdr app, without the herdr terminal app | [Install without herdr](#install-without-herdr) in place of steps 1 and 2, then steps 3 to 8 without step 5 |
 | The optional window, on macOS or Linux | [Fleet Desktop](#fleet-desktop) |
-| A Mac that already runs fleet | [Update](#update) |
+| A Mac that already runs fleet | [Update](#update), for each kind of install |
 
 ## Prerequisites
 
@@ -154,7 +154,14 @@ With the interlocutor running, you can ask for the same thing in plain words in 
 
 ## Update
 
-Run the action `fleet: update`:
+| Installed with | Update with |
+| --- | --- |
+| The herdr plugin | The action `fleet: update`, below |
+| A linked checkout | [By hand](#update-a-linked-checkout) |
+| `scripts/install`, without herdr | `bin/fleet-service update`, from the [clone](#install-without-herdr) |
+| Fleet Desktop | [A new download](#update-or-remove-the-window) |
+
+With the plugin, run the action `fleet: update`:
 
 ```sh
 herdr plugin action invoke fleet-update --plugin fleet
@@ -164,7 +171,7 @@ It runs `herdr plugin update fleet --yes`, then activates the new version, which
 
 Each update fetches the published binaries or builds from source, as at install. If the build fails, herdr keeps the installed version. Read the build error, fix the local requirement and retry.
 
-A linked checkout updates by hand:
+### Update a linked checkout
 
 ```sh
 git pull --ff-only
@@ -213,7 +220,7 @@ When the build fails, the clone goes back to the commit it was on, unless it cha
 | --- | --- |
 | macOS 13.3 or later, Apple silicon | [`fleet-desktop-macos-arm64.zip`](https://github.com/Tonours/fleet/releases/latest/download/fleet-desktop-macos-arm64.zip) |
 | Ubuntu 24.04 or later, Debian 13 or later (x86-64) | [`fleet-desktop-linux-amd64.deb`](https://github.com/Tonours/fleet/releases/latest/download/fleet-desktop-linux-amd64.deb) |
-| Another Linux distribution (x86-64) | [`fleet-desktop-linux-amd64.tar.gz`](https://github.com/Tonours/fleet/releases/latest/download/fleet-desktop-linux-amd64.tar.gz) |
+| Another Linux distribution with glibc 2.39 or later (x86-64), such as Arch or Fedora | [`fleet-desktop-linux-amd64.tar.gz`](https://github.com/Tonours/fleet/releases/latest/download/fleet-desktop-linux-amd64.tar.gz) |
 
 On an Intel Mac or an ARM Linux machine, [build it](#build-a-desktop-package).
 
@@ -247,13 +254,19 @@ tar -xzf fleet-desktop-linux-amd64.tar.gz -C ~/.local --strip-components=1
 fleet-desktop
 ```
 
-`~/.local/bin` must be on your `PATH`. The archive also adds the entry of your application menu.
+`~/.local/bin` must be on your `PATH`, and on the one of your graphical session for the entry the archive adds to the application menu.
 
-The daemon runs on macOS only, so on Linux the window reads a Mac over SSH: [choose the source](desktop.md#read-a-real-daemon).
+The daemon runs on macOS only, so on Linux the window reads a Mac over SSH. It needs:
+
+- the OpenSSH client, at `/usr/bin/ssh`;
+- on the Mac, **System Settings > General > Sharing > Remote Login**, on for the account that runs fleet;
+- a host named `macbook-work` in your `~/.ssh/config`, a name fixed in the code, that connects without a prompt. `ssh macbook-work true` checks it.
+
+Then choose **macbook-work** as the [source](desktop.md#read-a-real-daemon) in the header.
 
 ### Check a download
 
-`SHA256SUMS` in the same release lists every file:
+`SHA256SUMS` lists every file of its release. Fetch it right after the file:
 
 ```sh
 curl -fLO https://github.com/Tonours/fleet/releases/latest/download/SHA256SUMS

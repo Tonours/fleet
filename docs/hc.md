@@ -23,7 +23,7 @@ The daemon starts its `hc connect` children when it first needs them.
 - **Reads** (`terminal.get`, `terminal.list`, `terminal.read`, `server.status`, `server.info`) share one child. They have a 10 s deadline including admission and transport, with at most 64 pending callers. Cancelling a caller leaves the other reads and partial reply frames intact. A read reset by another read's timeout is sent once more on the next connection, within its own deadline.
 - **Writes** use up to four more, one for each terminal being written to: a terminal that is still printing delays only its own writes, unless more than four are written to at once and share a child. Writes to one terminal keep their order, and a timed-out write is never replayed. A `terminal.send` that waits keeps its own one-shot process.
 - **Failures**: a failed connection settles its pending reads and reaps the child before the next read can reconnect; daemon shutdown awaits that cleanup before closing storage. An EOF failure includes captured stderr and an exit status when already available.
-- **Limits**: each connection accepts at most 16 MiB of output, with a 16 KiB stderr tail and at most 4096 diagnostic characters shown.
+- **Limits**: each `hc connect` child accepts at most 16 MiB of output, counted again from zero after a reconnection, with a 16 KiB stderr tail and at most 4096 diagnostic characters shown.
 
 ## What changes
 
@@ -98,7 +98,7 @@ Its search field takes the keyboard when the window opens and on every press ins
 
 A project under **Chantiers** shows while one of its threads matches, unfolded, with the counts of the whole project; a tab with no match says `Aucun résultat.`, and the `autres dans fleet topo` lines wait for an empty query. A reply field keeps its own text.
 
-Each tab counts its rows: `À toi (3)`, `PR (10)`, `Chantiers (4)`.
+Each tab shows its total, before any search: `À toi (3)`, `PR (10)`, `Chantiers (4)`.
 
 - **À toi**: questions, with their options and a reply field; proposals, with the exact arguments, **Approuver** and **Rejeter** (then a reason); your flagged PRs; the reviews requested from you (the 50 oldest); then everything else that waits, each with its command. A reply carries the `seen` token of the question as it read when you began to type, so Fleet refuses it if the question changed since; edit the reply to send it to the new text. A question or proposal the feed cannot show exactly has no button, only its command. A decision with several linked questions has no reply field here: answer it in [Fleet Desktop](desktop.md#decisions).
 - **PR**: the reviews requested from you and your open PRs by next action, a red dot on those that wait on you. A click opens the PR.
@@ -124,7 +124,7 @@ On macOS, outside full screen, the app's **Search or run** field stays above the
 
 The grouping is visual: the app's space order is unchanged, so dragging spaces stays in the shipped list. Every copy reads `fleet topo --json` every 5 s, sharing one read between copies, and names unnamed spaces and tabs after their Fleet labels.
 
-When a proposal, an unknown effect or a trust need appears, the app toasts it once: the toast says to run `fleet topo` and to act with `fleet approve`, `reject` or `settle`, and gives each trust need its step, `cd <repo> && claude`, accepted once. With [coordinated silence](desktop.md#watches-and-silence) on, only a new unknown effect raises that toast. `pane.go` reaches the list (`"focusable": true`); of the bound keys it answers only `fleet.focus`.
+When a proposal, an unknown effect or a trust need appears after the app's first read, the app toasts it once: the toast says to run `fleet topo` and to act with `fleet approve`, `reject` or `settle`, and gives each trust need its step, `cd <repo> && claude`, accepted once. With [coordinated silence](desktop.md#watches-and-silence) on, only a new unknown effect raises that toast. `pane.go` reaches the list (`"focusable": true`); of the bound keys it answers only `fleet.focus`.
 
 Decisions are taken in the window, on the CLI ([`fleet control`](control.md), [`fleet topo`](cli.md), `fleet answer-question`, `fleet approve`, `fleet reject`, `fleet settle`) or in Slack. The window runs `answer-question`, `approve`, `reject`, `thread steer`, `thread sleep` and `thread resolve`; unknown effects, trust needs and blocked panes are settled on the CLI. Pause, resume, fresh chief, restart and update are `fleet pause`, `fleet resume`, `fleet fresh`, `fleet restart` and `fleet-service update`.
 

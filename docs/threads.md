@@ -39,7 +39,7 @@ Who may call it: you, the interlocutor's exchange or its one-shot that answers y
 
 #### On a new branch
 
-`--branch` must match `<type>/<ticket>-<slug>` in under 50 characters: `type` is a conventional commit type, and the slug part has one to three words (`feat/eng-1776-story-scope`). It needs a repo and `[binaries] gh`.
+`--branch` must match `<type>/<ticket>-<slug>` in under 50 characters: `type` is `feat`, `fix`, `chore`, `docs`, `refactor`, `test`, `perf`, `build`, `ci`, `style` or `revert`, and the slug part has one to three words (`feat/eng-1776-story-scope`). It needs a repo and `[binaries] gh`.
 
 - Before it creates the worktree, the daemon checks with `gh` that no PR, open or closed, already uses that branch, since it would resolve the new thread. The thread is already recorded then, so a hit fails it: `branch <name> already has PR #<n>`.
 - A local branch of that name is resumed: the worktree checks it out (`thread <id>: resuming the existing branch <name>`) instead of creating it from the base. A resolved thread's worktree on it is removed first, as for `--pr` (when the start runs, not when it is queued).
@@ -51,7 +51,7 @@ Who may call it: you, the interlocutor's exchange or its one-shot that answers y
 
 #### When the thread changes branch
 
-A thread that checks out another branch in its worktree is followed, so the PR of that branch wakes, sleeps and resolves it (`thread <id> follows branch <name>`). The daemon records the new branch at the next PR read when:
+A thread that checks out another branch in its worktree is followed, unless it was started on a PR, so the PR of that branch wakes, sleeps and resolves it (`thread <id> follows branch <name>`). The daemon records the new branch at the next PR read when:
 
 - the recorded branch has no open PR;
 - the new branch has an open PR, not from a fork;
@@ -315,7 +315,7 @@ The key is read when the verdict is applied, so it also covers a relay started b
 
 ## PRs
 
-With `[binaries] gh`, the daemon reads each thread's PR every 60 s (not while paused), with the daemon's own `gh` login. The thread's PR is the newest one from the same repository; forks are ignored.
+With `[binaries] gh`, the daemon reads the threads' PRs every 60 s (every 5 minutes for a quiet sleeping thread, never while paused), with the daemon's own `gh` login. The thread's PR is the newest one from the same repository; forks are ignored.
 
 To save API calls, the open PRs it already knows are checked together, up to 40 per `gh api graphql` call. That call only confirms that a PR has not changed since its thread last read it. A PR with a new commit, wait, failed check, decision or review gets its own read in the same pass, and only that read wakes, sleeps or ends a thread.
 

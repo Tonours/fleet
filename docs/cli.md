@@ -15,7 +15,7 @@ The socket is `FLEET_SOCKET`, else `$FLEET_DATA_DIR/fleet.sock`, else `~/Library
 | 1 | The daemon refused, cannot be reached, or an input file cannot be read, is not JSON (`propose`) or is out of bounds. The reason is on stderr. |
 | 2 | Usage error. The usage of that command follows, or the whole list when no command is given. |
 
-Results are JSON, except these, which print text: `topo`, `control`, `logs`, `queue`, `followup list`, a `thread handover` that waits or is cancelled, and help. JSON is indented on a terminal, and on one line in a session (`FLEET_SESSION_ID` is set), when stdout is not a terminal, or with `context --index`. `--compact` or `--pretty` forces one of the two.
+Results are JSON, except these, which print text: `topo`, `control`, `logs`, `queue`, `followup list`, a `thread handover` that waits or is cancelled, `watchdog --print-plist` (a launchd plist), and help. JSON is indented on a terminal, and on one line in a session (`FLEET_SESSION_ID` is set), when stdout is not a terminal, or with `context --index`. `--compact` or `--pretty` forces one of the two.
 
 An error says the cause first, then the next step when one holds for the caller: ``fleet: unknown thread t9; `fleet context` lists the live threads``. A session reads ``; `fleet context`, if you may run it, lists the live threads``: what it may run depends on its harness and its `allow` list. These pages quote only the cause.
 
@@ -23,7 +23,7 @@ An error says the cause first, then the next step when one holds for the caller:
 
 When the daemon answers `unavailable` (its process scan was late, so it could not identify the caller and decided nothing), the CLI asks once more after one second. If the second answer is also `unavailable`, it prints the refusal and exits 1. The board feed (`topo --json`) does not retry. A call that meets a late scan twice can therefore take about 18 s (7 s, the pause, then a second full wait); a script around `fleet` should allow for it.
 
-The CLI waits 10 s for an answer. Some commands wait longer: 75 s for `--wait`, `thread prune`, `schedule show` and `schedule edit`, 120 s for `fresh`, and 300 s for the commands that act on threads, reviews, merges, reactions, proofs, jobs and `ahead`. Past that it prints `daemon is busy: no answer within <n> ms; the command may still run: if it changes something, check that before you repeat it` and exits 1. A daemon that is down gives `cannot reach the fleet daemon at <socket>: <reason>`.
+The CLI waits 10 s for an answer. `topo --json` waits 2 s. Some commands wait longer: 75 s for `--wait`, `thread prune`, `schedule show` and `schedule edit`, 120 s for `fresh`, and 300 s for `thread start`, `thread sleep`, `thread cost`, `thread resolve`, `thread handover`, `review`, `react`, `merge`, `proof`, `job stop` and `ahead`. Past that it prints `daemon is busy: no answer within <n> ms; the command may still run: if it changes something, check that before you repeat it` and exits 1. A daemon that is down gives `cannot reach the fleet daemon at <socket>: <reason>`.
 
 ## Who may call what
 
@@ -43,7 +43,7 @@ The daemon identifies the caller from its process, never from an argument. Anyth
 | Owner, and the caller that set the follow-up | `followup cancel` |
 | Owner or the interlocutor's exchange pane | `review`, `thread prune` |
 | Owner, the chief acting on your own request (below), and the specialist or coordinator that controls the thread | `thread steer` |
-| Owner or any open session | `react`, `topo`, `control`, `logs`, `metrics`, `day`, `schedule list`; the `board`, `series` and `timeline` methods behind them. An ended session or an unverified caller is refused. Sessions get the board view; opening an item (a question, a proposal or an unknown effect) goes through `item` and stays with the owner and the interlocutor. |
+| Owner or any open session | `react`, `topo`, `control`, `logs`, `metrics`, `day`, `schedule list <after-routine-name>`; the `board`, `series` and `timeline` methods behind them. An ended session or an unverified caller is refused. Sessions get the board view; opening an item (a question, a proposal or an unknown effect) goes through `item` and stays with the owner and the interlocutor. |
 | OS owner outside Fleet panes | `run`, `mode <name>`, `schedule edit`, `automation acknowledge`, `ahead list`, `ahead show`, `ahead cancel`, `ahead retry`, `ahead settle`, `ahead publish`; the independent `watchdog` process uses owner-only observation methods |
 | Sessions | `proof`, `ask`, `answer`, `question`, `withdraw-question`, `note`, `activity`, `inbox`, `answer-worker`, `propose`, `remember`, `ask thread`, `thread done`; `hook` is for the harness |
 
@@ -53,7 +53,7 @@ Details:
 - A proposal made by a session that acts as the owner (`project add`, `config put`, `config remove`, `remember`) is approved at creation ([Configuration](configuration.md#from-the-interlocutor)).
 - Each decision records who made it: `answered_by`, `decided_via`, `settled_via`.
 - A coordinator thread is a top-level thread or discussion pane that no specialist started, `working` or `blocked`. It runs `thread start` to start its own workers, in any project, and `thread handover` on its own workers only ([Threads](threads.md#worker-threads)).
-- The chief acts for you from three places: its exchange pane, the one-shot of your own Slack message (in your DM, the configured channel or a reply under a fleet post, in a thread that holds a message you sent the chief), and the one-shot of your own Desktop chat turn while that turn is active. Of the chief's sessions, only these run `thread start`, `ask thread` and `thread steer`; any other one-shot (the decider, an ask to the chief, a run with no message of yours in its thread) is refused there. `review` and `thread prune` take the pane only, since a Slack run reads your colleagues' text. A Desktop chat turn calls a fixed list of methods: reads (`status`, `board`, `context`, `topo`, `queue`, `ask-result`, `thread cost`), `ask`, `ask thread`, `thread start`, `thread steer`, `thread handover`, `thread resolve`, `answer-question`, `escalate`, `approve`, `reject`, `settle`, `remember` and `followup`; anything else answers `<method> refused: not permitted for a desktop chief session`.
+- The chief acts for you from three places: its exchange pane, the one-shot of your own Slack message (in your DM, the configured channel or a reply under a fleet post, in a thread that holds a message you sent the chief), and the one-shot of your own Desktop chat turn while that turn is active. Of the chief's sessions, only these run `thread start`, `ask thread` and `thread steer`; any other one-shot (the decider, an ask to the chief, a run with no message of yours in its thread) is refused there. `review` and `thread prune` take the pane only, since a Slack run reads your colleagues' text. A Desktop chat turn calls a fixed list of methods: `hello`, reads (`status`, `board`, `context`, `topo`, `queue`, `ask-result`, `thread cost`), `ask`, `ask thread`, `thread start`, `thread steer`, `thread handover`, `thread resolve`, `answer-question`, `escalate`, `approve`, `reject`, `settle`, `remember` and `followup`; anything else answers `<method> refused: not permitted for a desktop chief session`.
 - `thread start` also takes a specialist's session (a top-level thread, with no cap) and a coordinator's pane. `ask thread` also takes the thread's specialist or the worker's coordinator. `thread handover` takes any one-shot of the chief, and a specialist on its own threads.
 - A plan-review question is answered only by you, through the CLI or Slack. The interlocutor and coordinators cannot answer it.
 - A socket client waits for the response before exiting: a caller already gone is refused owner actions.
@@ -185,7 +185,7 @@ It needs a terminal: without one it prints `fleet control needs a terminal; use 
 | Overview | You (what needs you), a count of threads per stage, Failing (failed or stopped threads and threads whose CI failed, or `none`), then the newest Journal events |
 | Threads | each open topic with its stage and fact. A topic that is exactly one thread also shows up to the last 12 steps it recorded, never backfilled, as a trail such as `Progress > Checks` |
 | PRs | your open PRs by next action, as on the board. The count is red while one waits for you. `no PR read yet` before the first GitHub read, `PRs need a newer daemon` on a daemon without them |
-| Loops | per thread, its CI state when it is `running` or `failed` (an unknown or passing state shows nothing, never a pass), its latest CI recovery incident, its next pending wake, and its live relay as `relay <thread> <phase>`, with ` <runs>/<runCap>` while the relay plans. The count is red while a CI run fails |
+| Loops | per thread, its CI state when it is `running` or `failed` (an unknown or passing state shows nothing, never a pass), its latest CI recovery incident (a failure Fleet followed, not a list of every CI run), its next pending wake, and its live relay as `relay <thread> <phase>`, with ` <runs>/<runCap>` while the relay plans. The count is red while a CI run fails |
 | Activity | the series, then the Journal |
 | Log | the tail of the daemon log (`~/Library/Logs/fleet/daemon.log`) |
 
@@ -234,7 +234,7 @@ are in 0–1 and are `null` without a denominator. Mean delays are milliseconds,
   - `host`, `command`, `socket` and `board` map bounded keys to `calls`, disjoint `ok`, `failed`, `timeouts`, `cancelled`, `totalDurationMs`, `meanMs` and `maxMs`. The mean is summed duration divided by calls. Durations use a monotonic clock and include failed and cancelled calls.
   - `board` records each snapshot stage: `sessions`, `pane_states`, `threads`, `activity_signals` and `rest`. An error belongs to the stage that failed, dropping a snapshot cancels its active stage, and later stages have no observation. These timings do not count additional host requests.
   - Keys ending in `.spawn` measure only process creation when used by a persistent transport; ordinary command keys measure complete one-shot commands. Host methods and the hc command below them are separate layers: do not add the categories to count operations.
-  - Keys contain only binary basenames; unknown methods and excess keys use `other`, never arguments, output, environment values or secrets. A running metrics request appears in the next query.
+  - `command` keys are binary basenames; `host`, `socket` and `board` keys are known method or stage names. Unknown and excess keys use `other`. A key never holds arguments, output, environment values or secrets. A running metrics request appears in the next query.
   - `openFilesLimit` is the daemon's current OS soft limit, never a configured target; it is `null` with `openFilesLimitError` when unavailable.
   - See [Operations](operations.md#health-counters) for what is instrumented, and the persistence and crash limits.
 - `escalations`: questions escalated in the window, answered count and mean
@@ -460,7 +460,7 @@ fleet followup list
 fleet followup cancel <id>
 ```
 
-Sets a reminder for the chief. It takes the callers `thread start` takes. See [ADR 0039](adr/0039-the-daemon-hands-the-chief-what-it-cannot-settle.md).
+Sets a reminder for the chief. The owner, the chief, a specialist and a coordinator can add and list follow-ups. The owner cancels any of them, the others only those added under their own name. See [ADR 0039](adr/0039-the-daemon-hands-the-chief-what-it-cannot-settle.md).
 
 - `add` takes a `--text` (2000 bytes at most) and exactly one trigger, and prints the follow-up with its `id`:
   - `--at` is `<n>m`, `<n>h`, `<n>d` from now, or an RFC 3339 time, in the future and at most 365 days ahead;

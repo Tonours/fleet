@@ -4,7 +4,7 @@ Slack routing, source subscriptions, owner steering, Acting Ahead and the watchd
 
 ## Slack
 
-With `[slack]` configured, the owner uses `start <project> [--repo r] [--slug s] [--pr <number|url>] [--plan | --no-plan] <task>`, `topo [<topic>]`, `pause` or `resume` in the DM or the configured channel. The chief's one-shot answering the owner's own message there, or a reply under a fleet post, may call `fleet thread start`, `fleet ask thread` and `fleet thread steer`. A run that read a channel (a plain mention elsewhere, or a DM sent while viewing a channel) has no tools: it answers from the messages it was given, and any action needs a direct message from the owner.
+With `[slack]` configured, the owner uses `start <project> [--repo r] [--slug s] [--pr <number|url>] [--plan | --no-plan] <task>`, `topo [<topic>]`, `pause` or `resume` in the DM or the configured channel. The chief's one-shot answering the owner's own message there, or a reply under a fleet post, may call `fleet thread start`, `fleet ask thread` and `fleet thread steer`. A run that read a channel (a plain mention elsewhere, or a DM to the chief sent while viewing a channel) has no tools: it answers from the messages it was given, and any action needs a direct message from the owner.
 
 Elsewhere, only the owner's mentions run, and the owner's :eyes: reaction in the review channels. A plain mention gets a tool-less answer from the chief, or from the agent it names; only that final text is public, cut at 100 words. Explicit `start`, review, `fix`, ticket and investigation mentions start work as the owner, in a Slack thread or outside one.
 

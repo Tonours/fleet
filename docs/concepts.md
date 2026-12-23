@@ -79,12 +79,12 @@ With `[linear]` set, the daemon takes the Linear tickets assigned to you to a re
 
 With `[slack]` set, the daemon posts what needs you to your Slack DM, or to the channel you set: escalated questions, the proposals the decider left you, and your own PRs once ready, with new feedback, red CI or a merge conflict. You answer and approve from its buttons, start, pause and resolve threads, read `topo`, and send anything else to the chief, which replies in the thread.
 
-Mention `@fleet` in any other channel and the chief reads that conversation and answers in its thread. A mention carries your rights, like your DM, since you wrote it, although your colleagues wrote part of what it reads. Some mentions start work as you:
+Mention `@fleet` in any other channel and the chief reads that conversation and answers in its thread. That answer runs without tools, since your colleagues wrote part of what it reads. Some mentions are commands and start work as you:
 
-- a **review** starts a discussion that reviews the PR and posts its findings on GitHub. It only comments, unless `council.auto-verdict` lets it approve or request changes;
+- a **review** starts a discussion that reviews the PR and posts its findings on GitHub, or hands the PR to your own review watcher when you configured one. It only comments, unless `council.auto-verdict` lets it approve or request changes;
 - a **ticket** starts a discussion that finds or creates the Linear ticket;
 - an **investigation** starts a discussion that digs into the bug;
-- a **fix** is your go on a Linear ticket, written first when there is none, and the Linear intake starts it.
+- a **fix** is your go on a Linear ticket, written first when there is none, and the Linear intake starts it. When other people wrote in the thread the ticket comes from, fleet asks you before it starts.
 
 See [Slack](slack.md#commands-in-a-mention).
 

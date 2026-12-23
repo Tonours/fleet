@@ -15,7 +15,7 @@ sending another request.
 | Limit | Value |
 | --- | --- |
 | Open connections | 64. Fleet closes any further one. |
-| Pending requests per connection | 16 |
+| Pending requests per connection | 16, plus the one being answered |
 | Queued request bytes, all connections together | 16 MiB. Fleet stops reading until space frees. |
 | Connection with no pending request | Closed after 30 s |
 | Writing one reply | 5 s, then Fleet closes the connection |
@@ -82,7 +82,7 @@ further checks based on the caller and the target of the request.
 | `owner-terminal` | A verified owner terminal. Every Fleet session is refused, including sessions with the daemon's owner delegation. |
 | `session` | A verified Fleet session. |
 
-These handlers accept fewer callers than their gate, whatever the target:
+These handlers accept fewer callers than their gate, whatever the target. A Desktop chat turn is held to its own list first ([CLI](cli.md#who-may-call-what)):
 
 | Methods | Who the handler accepts |
 | --- | --- |

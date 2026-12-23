@@ -2,7 +2,7 @@
 
 This page takes a Mac from nothing to a first running thread. You install the herdr plugin, which fetches or builds the binaries. Its setup action then writes a starter configuration and runs the daemon under launchd.
 
-No herdr terminal app on this Mac? Follow [Install without herdr](#install-without-herdr) in place of steps 1 and 2. For the optional window, see [Fleet Desktop](#fleet-desktop).
+No herdr terminal app on this Mac? Follow [Install without herdr](#install-without-herdr) in place of steps 1 and 2, and skip step 5. For the optional window, see [Fleet Desktop](#fleet-desktop).
 
 ## Prerequisites
 
@@ -61,6 +61,8 @@ Open `~/.config/fleet/fleet.toml` and check the paths. launchd gives the daemon 
 
 Then write your agents and projects. If you use only Codex or Pi, setup creates no starter agents: add `agents/chief-of-staff.md` with your chosen harness to get the interlocutor. [Configuration](configuration.md) covers every key.
 
+The daemon started in step 2 with the first version of the file. After your edits, run setup again: it checks the configuration, refreshes the service with the new paths and restarts the daemon.
+
 ## 4. Let the harnesses run `fleet`
 
 Sessions call the daemon through the `fleet` command, which the daemon puts first on their `PATH`. Each harness has to allow it:
@@ -107,11 +109,11 @@ Or run `bin/fleet <command>` from the checkout.
 - `fleet status` prints the daemon's pid and run.
 - `fleet topo` prints the board, ending with what needs you.
 - `fleet control` opens the [cockpit](control.md), a live view of what needs you.
-- With `agents/chief-of-staff.md` configured, the interlocutor waits in the herdr workspace `fleet:chief-of-staff`.
+- With `agents/chief-of-staff.md` configured, the interlocutor waits in the herdr workspace `fleet:chief-of-staff`, or in a terminal of the herdr app when you installed without herdr.
 
 ## 8. Start a first thread
 
-A thread works in a project. Create one from a terminal outside fleet, with the path of a clone you have:
+A thread works in a project. Create one from a terminal outside fleet, with the path of a clone you have. This example is for Claude Code. With Codex or Pi, name that harness and leave out the `--harness-arg` options, which are Claude Code's:
 
 ```sh
 git -C /opt/me/work/api remote set-head origin --auto
@@ -122,7 +124,12 @@ fleet project add api --goal "Ship the API." --harness claude \
   --harness-arg="Bash(git:*)" --harness-arg="Bash(gh:*)"
 ```
 
-The first command sets the default branch threads start from. [Projects](configuration.md#projects) lists every key. Then start the thread:
+The first command sets the default branch threads start from.
+
+> [!WARNING]
+> The last two arguments let the thread run every `git` and `gh` command with your login and without asking: commits and pushes, but also merges and deletions. Leave them out to approve each command in the pane, or list narrower ones.
+
+[Projects](configuration.md#projects) lists every key. Then start the thread:
 
 ```sh
 fleet thread start api --slug login-timeout --task "The login page times out. Find out why and fix it."
@@ -216,7 +223,7 @@ For handoff, record the source revision, operating system and architecture. Arch
 
 ## Remove
 
-The action `fleet: remove service` (or `bin/fleet-service remove`) unloads the launchd agent, and the watchdog's, and deletes their plists. The configuration and the data folder stay.
+The action `fleet: remove service` (or `bin/fleet-service remove`) unloads the launchd agent, and the watchdog that setup installed, and deletes their plists. A watchdog you installed from your own plist stays: unload it yourself. The configuration and the data folder stay.
 
 ## Several Macs
 

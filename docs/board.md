@@ -126,7 +126,7 @@ A list the snapshot cut at 100 ends with `<kind>: <n> more not listed`. A trust 
 ## Other outputs
 
 - `fleet topo [<topic>]` prints the same text without a model. With a topic, it keeps the topics whose ticket identifier, title, slug or project contain it, case-insensitive, and ends with one `PR <url>` line per PR of those topics. When none does, it prints `no topic matches <topic>; topics: <a>, <b>` on stderr and exits 1.
-- `fleet topo --json` prints the board as one JSON line for machine clients and always exits 0 within 2 s ([The JSON feed](#the-json-feed)).
+- `fleet topo --json` prints the board as one JSON line for machine clients. It waits 2 s for the daemon, and exits 0 even when the read fails ([The JSON feed](#the-json-feed)).
 
 ### The JSON feed
 
@@ -135,7 +135,7 @@ The feed holds the stages, what needs you with each decision, the panes outside 
 | Part | Fields |
 | --- | --- |
 | Topic | `workId` (a stable identity), `ticketState`, `ciHistory`, `decisions`, `proposal`, `members`, and `nextActor`: who acts next and the evidence for it, `unknown` when nothing proves it. |
-| Question, in `decisions` | Its full text, options and recommendation, and `seen`, the token `fleet answer-question --seen` takes. |
+| Question, in `decisions` | Its full text (extra spaces inside a line removed), options and recommendation, and `seen`, the token `fleet answer-question --seen` takes. |
 | `proposal`, for a proposal or an unknown effect | `summary`, `tool`, `agent`, `project`, `expiresAt`, and `args` as indented JSON. |
 | Thread, in `members` | `id`, `project`, `slug`, `state`, `stage`, `fact`, `branch`, `limitedUntil`, `kept`, `pr` (`number`, `state`, `waiting`, `url`), `ticket` (`identifier`, `title`), and `session` and `pane` (`null` when the snapshot has no pane for it). |
 | Thread `activity` | `tool` (the name only, never its input; `null` before the first call), `running`, `at` (the transcript's last movement), `toolAt` (the last tool call, if the transcript dates it), `stalled` and `minutes` since `at`. `null` unless the pane works and the transcript is readable. |
@@ -145,7 +145,7 @@ The feed holds the stages, what needs you with each decision, the panes outside 
 
 Two fields are `null` when a client must not decide in place; use the commands under [Decide](#decide) instead:
 
-- `seen`, when the text or an option label holds a character that draws as nothing or as something else;
+- `seen`, when the text or an option label holds a character that draws as nothing or as something else, when two options look the same, or when the question belongs to a group;
 - `args`, for the same reason in the args or the summary, or above 4000 characters.
 
 A failure prints `{"ok":false,"error":<word>,"detail":<cause>}`, the cause on one line of at most 300 characters:
@@ -175,7 +175,7 @@ A one-shot run (a tick, an ask, a decider, a Slack run, a ticket triage or anoth
 | `linear` | The ticket poll, every 5 minutes | 10 minutes |
 | `watcher` | The review watcher's folder, at each board snapshot | 10 minutes |
 
-Each has `readAt` (the last successful read, `null` before the first), `limitMs` and `stale`. A source never read is stale once it has been expected for longer than its limit. A paused daemon, a failed search or an unreadable watcher folder stop the clock, so the source turns stale. `fleet topo` prints `GitHub read <age> ago · stale` only once the read is stale; for a fresh read, use `sources.readAt` in `fleet topo --json`.
+Each has `readAt` (the last successful read, `null` before the first), `limitMs` and `stale`. A source never read is stale once it has been expected for longer than its limit. A paused daemon (for GitHub and Linear), a failed search or an unreadable watcher folder stop the reads, so the source turns stale. `fleet topo` prints `GitHub read <age> ago · stale` only once the read is stale; for a fresh read, use `sources.readAt` in `fleet topo --json`.
 
 - With no repository to watch, fleet asks GitHub nothing and drops the `github` entry until a search runs again.
 - Reads are kept in memory: a restart begins a new expectation.

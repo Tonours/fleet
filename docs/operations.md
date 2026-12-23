@@ -119,7 +119,7 @@ The launch agent runs with launchd's `Interactive` process type. `fleet metrics`
 
 Otherwise the line says no socket call or named loop poll accounts for it: an unnamed task (one per connection, pane observation or one-shot) or a blocking call outside any poll held the thread.
 
-A request that needs the caller's identity waits up to 7 seconds for a pending process scan, and starts none. `fleet metrics` reports that wait, usually near zero, under `health.runtime.caller_scan`, `failed` counting read failures and `timeouts` expired waits. After a timeout the caller stays unverified. If a scan fails while Fleet tracks processes, verification stays unavailable until a full scan succeeds or tracking ends. Calls that require it, `context` included, return `unavailable` so the client can retry.
+A request that needs the caller's identity waits up to 7 seconds for a pending process scan, and starts none. `fleet metrics` reports that wait, usually near zero, under `health.runtime.caller_scan`, `failed` counting read failures and `timeouts` expired waits. It leaves out the lookup of the caller's parent processes, which runs after the wait. After a timeout the caller stays unverified. If a scan fails while Fleet tracks processes, verification stays unavailable until a full scan succeeds or tracking ends. Calls that require it, `context` included, return `unavailable` so the client can retry.
 
 A configuration that breaks later makes launchd restart the daemon every 10 s. The log says why.
 
@@ -163,7 +163,7 @@ Repeat the procedure in production only after the rehearsal succeeds, and record
 
 ### Remove
 
-`fleet: remove service` (or `bin/fleet-service remove`) unloads the agent and the watchdog job, and deletes their plists. Configuration and data stay. It does not touch the daily improvement job; remove that one with `node scripts/daily-improvement/install.mjs rollback --home <home>` ([Daily improvement](daily-improvement.md)).
+`fleet: remove service` (or `bin/fleet-service remove`) unloads the agent and the watchdog job that setup installed, and deletes their plists. A watchdog loaded from another plist stays. Configuration and data stay. It does not touch the daily improvement job; remove that one with `node scripts/daily-improvement/install.mjs rollback --home <home>` ([Daily improvement](daily-improvement.md)).
 
 `FLEET_SERVICE_LABEL` replaces the label `com.tonours.fleet`, for tests and rehearsals only.
 
@@ -191,9 +191,9 @@ At each herdr start, the `[[startup]]` hook links `plugin/fleet.sh` into the plu
 > [!NOTE]
 > GitHub Releases offer [Apple silicon archives](development.md#release) for manual download. The plugin's automatic build lookup still uses `dist`. Publish that branch with `sh scripts/publish-dist.sh <commit>` when an exact-checkout prebuilt plugin install is needed. A cold source build can exceed the 600 s `fleet: update` allows.
 
-The script publishes only a commit whose push CI on `main` is green ([Release](development.md#release)). It builds with `$HOME` remapped to `/build`, so no local path reaches the binaries, and commits `dist` under the author and committer of the published commit.
+The script publishes only a commit whose push CI on `main` is green ([Release](development.md#release)). It works in its own clone under `~/Library/Caches/fleet/`, which it cleans first, and builds with `$HOME` remapped to `/build`. It then force-pushes `dist` as one commit without a parent, under the author and committer of the published commit.
 
-Before it pushes, it reads each binary with `strings` and refuses one that still holds `$HOME`, `/<user>/` or `/Users/`, a line of the deny file, or an email address it does not know:
+Before it pushes, it reads each binary with `strings` and refuses one that still holds `$HOME`, `/<user>/` or `/Users/`, a line of the deny file, or an email address it does not know. The refusal prints the text it found in your terminal:
 
 | File in `~/Library/Caches/fleet/` | Variable | Content |
 | --- | --- | --- |

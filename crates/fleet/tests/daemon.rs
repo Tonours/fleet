@@ -148,7 +148,6 @@ impl Native for FixedLiveness {
     }
 }
 
-#[cfg(target_os = "macos")]
 #[test]
 fn hello_reports_the_completed_method_table_and_runtime_configuration() {
     run(async {
@@ -1462,7 +1461,6 @@ fn queues_a_start_through_the_socket_and_shows_the_queue_to_a_trusted_reader_onl
     });
 }
 
-#[cfg(target_os = "macos")]
 #[test]
 fn timeline_serves_the_journal_pages_and_refuses_bad_params() {
     run(async {
@@ -1802,7 +1800,6 @@ fn mode_set_validates_refuses_running_one_shots_and_restarts() {
 }
 
 // it: logs one friction line per hook refusal and rejects what no hook sends
-#[cfg(target_os = "macos")]
 #[test]
 fn logs_one_friction_line_per_hook_refusal_and_rejects_what_no_hook_sends() {
     run(async {

@@ -1,11 +1,70 @@
-//! Native macOS sender; legacy transports remain available until Fleet is authorized.
+//! The host's own notifications: Fleet's signed helper on macOS, `notify-send` on
+//! Linux. Legacy transports remain available where neither can show anything.
 
 use crate::exec::{ExecError, ExecOptions, exec_file};
 use crate::runtime::{RuntimeError, Sound};
 use std::path::{Path, PathBuf};
 
+const NOTIFY_SEND: &str = "/usr/bin/notify-send";
+
+/// What posts a notification, each with its own arguments and exit codes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Sender {
+    /// `fleet-notify`, the helper of the signed bundle.
+    Helper(PathBuf),
+    NotifySend(PathBuf),
+}
+
+/// The command that shows a notification for hc when Fleet has no [`Sender`].
+pub const LEGACY_NOTIFIER: &str = if cfg!(target_os = "linux") {
+    NOTIFY_SEND
+} else {
+    "/usr/bin/osascript"
+};
+
+/// What `notify-send` says when nothing was sent: no notification server, or no
+/// bus to ask for one.
+const NOT_SENT: [&str; 5] = [
+    "DBus.Error.ServiceUnknown",
+    "Could not connect: ",
+    "Cannot autolaunch D-Bus",
+    "The given address is empty",
+    "Error calling StartServiceByName",
+];
+
+/// `notify-send` reads C escapes in the body, and the notification server reads
+/// markup in it: both are made literal.
+fn notify_send_args(
+    title: &str,
+    subtitle: &str,
+    body: &str,
+    sound: Sound,
+    link: Option<&str>,
+) -> Vec<String> {
+    let sound = match sound {
+        Sound::Request => "message-new-instant",
+        Sound::Done => "complete",
+    };
+    let body = [subtitle, body, link.unwrap_or_default()]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+        .replace('\\', "\\\\")
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    vec![
+        "--app-name=Fleet".to_string(),
+        format!("--hint=string:sound-name:{sound}"),
+        "--".to_string(),
+        title.to_string(),
+        body,
+    ]
+}
+
 pub(crate) async fn show(
-    binary: &Path,
+    sender: &Sender,
     title: &str,
     subtitle: &str,
     body: &str,
@@ -13,16 +72,26 @@ pub(crate) async fn show(
     link: Option<&str>,
     health: Option<crate::health::Recorder>,
 ) -> Result<bool, RuntimeError> {
-    let sound = match sound {
-        Sound::Request => "request",
-        Sound::Done => "done",
+    let (binary, args, helper) = match sender {
+        Sender::Helper(binary) => {
+            let sound = match sound {
+                Sound::Request => "request",
+                Sound::Done => "done",
+            };
+            // The optional fifth field is the https URL a click on the banner opens.
+            let args = [title, subtitle, body, sound]
+                .into_iter()
+                .chain(link)
+                .map(str::to_string)
+                .collect();
+            (binary, args, true)
+        }
+        Sender::NotifySend(binary) => (
+            binary,
+            notify_send_args(title, subtitle, body, sound, link),
+            false,
+        ),
     };
-    // The optional fifth field is the https URL a click on the banner opens.
-    let args: Vec<String> = [title, subtitle, body, sound]
-        .into_iter()
-        .chain(link)
-        .map(str::to_string)
-        .collect();
     let options = ExecOptions {
         timeout_ms: 10_000,
         max_buffer: 16 * 1024,
@@ -36,7 +105,10 @@ pub(crate) async fn show(
         let result = exec_file(&binary.to_string_lossy(), &args, options).await;
         if let Some(span) = span {
             span.finish(match &result {
-                Ok(_) | Err(ExecError::Exited { code: Some(3), .. }) => crate::health::Outcome::Ok,
+                Ok(_) => crate::health::Outcome::Ok,
+                Err(ExecError::Exited { code: Some(3), .. }) if helper => {
+                    crate::health::Outcome::Ok
+                }
                 Err(ExecError::Killed) => crate::health::Outcome::Timeout,
                 Err(_) => crate::health::Outcome::Failed,
             });
@@ -45,7 +117,7 @@ pub(crate) async fn show(
     };
     let mut result = run(args.clone()).await;
     // Exit 2 is emitted before anything is posted, so a refused link is retried without it.
-    if link.is_some() && matches!(result, Err(ExecError::Exited { code: Some(2), .. })) {
+    if helper && link.is_some() && matches!(result, Err(ExecError::Exited { code: Some(2), .. })) {
         result = run(args[..4].to_vec()).await;
     }
     match result {
@@ -53,7 +125,7 @@ pub(crate) async fn show(
         // Both codes are emitted only when no native notification was accepted.
         Err(ExecError::Exited {
             code: Some(3 | 5), ..
-        }) => Ok(false),
+        }) if helper => Ok(false),
         Err(error) => {
             let (code, message) = match error {
                 ExecError::Killed => (
@@ -70,7 +142,11 @@ pub(crate) async fn show(
                 ExecError::Exited {
                     stderr, message, ..
                 } => (
-                    "notification_failed",
+                    if !helper && NOT_SENT.iter().any(|reason| stderr.contains(reason)) {
+                        crate::runtime::code::NOTIFICATION_NOT_STARTED
+                    } else {
+                        "notification_failed"
+                    },
                     if stderr.trim().is_empty() {
                         message
                     } else {
@@ -89,7 +165,7 @@ pub(crate) async fn show(
 /// Install the signed helper from this build. No Launch Services registration or
 /// permission request occurs here; tests can inspect the extracted bundle safely.
 #[cfg(target_os = "macos")]
-pub fn install(data_dir: &Path) -> std::io::Result<Option<PathBuf>> {
+pub fn install(data_dir: &Path) -> std::io::Result<Option<Sender>> {
     use std::fs;
     use std::io::Write;
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
@@ -147,7 +223,7 @@ pub fn install(data_dir: &Path) -> std::io::Result<Option<PathBuf>> {
         fs::read(target.join("Contents").join(name)).is_ok_and(|existing| existing == *bytes)
     }) {
         fs::set_permissions(&binary, fs::Permissions::from_mode(0o755))?;
-        return Ok(Some(binary));
+        return Ok(Some(Sender::Helper(binary)));
     }
     fs::DirBuilder::new()
         .recursive(true)
@@ -197,10 +273,12 @@ pub fn install(data_dir: &Path) -> std::io::Result<Option<PathBuf>> {
         let _ = fs::remove_dir_all(&staging);
     }
     result?;
-    Ok(Some(binary))
+    Ok(Some(Sender::Helper(binary)))
 }
 
+/// `notify-send` where it is installed; nothing to extract.
 #[cfg(not(target_os = "macos"))]
-pub fn install(_data_dir: &Path) -> std::io::Result<Option<PathBuf>> {
-    Ok(None)
+pub fn install(_data_dir: &Path) -> std::io::Result<Option<Sender>> {
+    let binary = PathBuf::from(NOTIFY_SEND);
+    Ok(crate::peer::native::access_x_ok(&binary).then_some(Sender::NotifySend(binary)))
 }

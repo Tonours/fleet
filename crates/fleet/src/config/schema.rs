@@ -186,9 +186,16 @@ impl Binaries {
         self.curl.as_deref().unwrap_or("/usr/bin/curl")
     }
 
-    /// The `security` the Linear intake reads the Keychain with.
+    /// The command that reads the secrets of `[linear]` and `[slack]`:
+    /// configured, else the system one.
     pub fn security(&self) -> &str {
-        self.security.as_deref().unwrap_or("/usr/bin/security")
+        self.security
+            .as_deref()
+            .unwrap_or(if cfg!(target_os = "linux") {
+                "/usr/bin/secret-tool"
+            } else {
+                "/usr/bin/security"
+            })
     }
 
     /// `binaries[kind]` for a harness kind.

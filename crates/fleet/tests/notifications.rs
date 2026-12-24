@@ -1,6 +1,7 @@
 mod common;
 
 use common::{temp_dir, text};
+use fleet::platform::notify::Sender;
 use fleet::runtime::hc::{HcOptions, create_hc};
 use fleet::runtime::herdr::{HerdrCli, HerdrOptions, create_herdr};
 use fleet::runtime::{PaneRuntime, Sound};
@@ -51,15 +52,19 @@ fn cli_adapter(legacy: &Path) -> HerdrCli {
 }
 
 fn adapter(hc: bool, legacy: &Path, native: PathBuf) -> Rc<dyn PaneRuntime> {
+    with_sender(hc, legacy, Sender::Helper(native))
+}
+
+fn with_sender(hc: bool, legacy: &Path, sender: Sender) -> Rc<dyn PaneRuntime> {
     if hc {
         let herdr = create_hc(HcOptions {
             binary: "/missing-hc".to_string(),
             notifier: text(legacy),
             ..HcOptions::default()
         });
-        Rc::new(herdr.with_native_notifier(native))
+        Rc::new(herdr.with_native_notifier(sender))
     } else {
-        Rc::new(cli_adapter(legacy).with_native_notifier(native))
+        Rc::new(cli_adapter(legacy).with_native_notifier(sender))
     }
 }
 
@@ -201,6 +206,118 @@ async fn a_link_the_helper_refuses_is_dropped_and_the_banner_still_shows() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn notify_send_gets_a_literal_body_with_the_heading_and_the_link_on_both_runtimes() {
+    for hc in [false, true] {
+        let root = temp_dir();
+        let sender = recorder(root.path(), "notify-send", 0);
+        let legacy = recorder(root.path(), "legacy", 0);
+        let herdr = with_sender(hc, &legacy, Sender::NotifySend(sender.clone()));
+        herdr
+            .notification_show_with_heading(
+                "fleet: update",
+                "-a\\nb <b>&\nend",
+                Sound::Request,
+                Some(("-Review é", "équipe · sujet")),
+                Some("https://example.com/pull/1?a=1&b=2"),
+            )
+            .await
+            .expect("sent");
+        assert_eq!(
+            calls(&sender),
+            [
+                "--app-name=Fleet",
+                "--hint=string:sound-name:message-new-instant",
+                "--",
+                "-Review é",
+                "équipe · sujet\n-a\\\\nb &lt;b&gt;&amp;\nend\nhttps://example.com/pull/1?a=1&amp;b=2",
+            ]
+        );
+        herdr
+            .notification_show("fleet: CI failed", "body", Sound::Done)
+            .await
+            .expect("sent");
+        assert_eq!(
+            calls(&sender)[1..],
+            [
+                "--hint=string:sound-name:complete",
+                "--",
+                "CI failed",
+                "body"
+            ]
+        );
+        assert!(calls(&legacy).is_empty());
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_notify_send_that_fails_is_reported_without_a_second_sender() {
+    for hc in [false, true] {
+        for exit in [1, 2, 3, 5] {
+            let root = temp_dir();
+            let sender = recorder(root.path(), "notify-send", exit);
+            let legacy = recorder(root.path(), "legacy", 0);
+            let error = with_sender(hc, &legacy, Sender::NotifySend(sender))
+                .notification_show("title", "body", Sound::Done)
+                .await
+                .expect_err("failure");
+            assert_eq!(error.code, "notification_failed");
+            assert!(calls(&legacy).is_empty());
+        }
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_notify_send_that_finds_no_desktop_leaves_the_notification_to_a_later_try() {
+    for reason in [
+        "GDBus.Error:org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.Notifications was not provided by any .service files",
+        "Could not connect: No such file or directory",
+        "Cannot autolaunch D-Bus without X11 $DISPLAY",
+        "The given address is empty",
+        "Error calling StartServiceByName for org.freedesktop.Notifications: GDBus.Error:org.freedesktop.DBus.Error.Spawn.ChildExited: Process exited with status 1",
+    ] {
+        let root = temp_dir();
+        let sender = recorder(root.path(), "notify-send", 1);
+        fs::write(
+            &sender,
+            format!("#!/bin/sh\necho 'Failed to show notification: {reason}' >&2\nexit 1\n"),
+        )
+        .expect("no server");
+        let error = with_sender(
+            true,
+            &root.path().join("legacy"),
+            Sender::NotifySend(sender),
+        )
+        .notification_show("title", "body", Sound::Done)
+        .await
+        .expect_err("not shown");
+        assert_eq!(error.code, "notification_not_started", "{reason}");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "current_thread")]
+async fn hc_without_a_sender_runs_notify_send_and_never_osascript() {
+    let root = temp_dir();
+    let notifier = recorder(root.path(), "notifier", 0);
+    let hc = |notifier: &Path| {
+        create_hc(HcOptions {
+            binary: "/missing-hc".to_string(),
+            notifier: text(notifier),
+            ..HcOptions::default()
+        })
+    };
+    PaneRuntime::notification_show(&hc(&notifier), "fleet: title", "body", Sound::Done)
+        .await
+        .expect("sent");
+    assert_eq!(calls(&notifier)[2..], ["--", "title", "body"]);
+    let missing = hc(&root.path().join("missing"));
+    let error = PaneRuntime::notification_show(&missing, "title", "body", Sound::Done)
+        .await
+        .expect_err("not installed");
+    assert_eq!(error.code, "notification_not_started");
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn native_deadline_does_not_replay_an_ambiguous_send() {
     let root = temp_dir();
     let native = recorder(root.path(), "native", 0);
@@ -221,9 +338,11 @@ fn embedded_bundle_keeps_its_signature_icon_sounds_and_literal_payload_after_ins
     use std::process::Command;
     let root = temp_dir();
     let data_dir = root.path().join("Application Support/fleet");
-    let binary = fleet::platform::notify::install(&data_dir)
-        .expect("install")
-        .expect("macOS helper");
+    let Some(Sender::Helper(binary)) =
+        fleet::platform::notify::install(&data_dir).expect("install")
+    else {
+        panic!("macOS has its own helper");
+    };
     let bundle = data_dir.join("Fleet.app");
     let before = fs::metadata(&binary)
         .expect("metadata")
@@ -347,7 +466,7 @@ async fn expected_permission_fallback_is_healthy_while_service_rejection_remains
         let legacy = recorder(root.path(), "legacy", 0);
         let herdr: Rc<dyn PaneRuntime> = Rc::new(
             cli_adapter(&legacy)
-                .with_native_notifier(native)
+                .with_native_notifier(Sender::Helper(native))
                 .with_health(health.clone()),
         );
         herdr

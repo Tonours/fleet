@@ -18,6 +18,10 @@ fn ms(iso: &str) -> i64 {
     parse_ms(iso).expect("time")
 }
 
+/// The smallest gap in seconds that makes a birth another process's: Linux
+/// readings of one process can be two seconds apart.
+const ANOTHER_BIRTH: i64 = if cfg!(target_os = "linux") { 3 } else { 1 };
+
 fn born_secs() -> i64 {
     ms("2026-11-18T01:21:40Z") / 1000
 }
@@ -93,7 +97,7 @@ impl Fixture {
             &Reading {
                 dir: self.root.path().to_str().expect("utf8"),
                 timezone,
-                launch_agents: self.agents.path(),
+                agents: self.agents.path(),
                 births,
             },
             previous,
@@ -184,8 +188,14 @@ fn a_running_record_is_alive_by_the_birth_second_of_its_wrapper() {
     };
     assert_eq!(state(Some(born_secs())), RoutineState::Running);
     assert_eq!(state(None), RoutineState::Interrupted);
-    assert_eq!(state(Some(born_secs() + 1)), RoutineState::Interrupted);
-    assert_eq!(state(Some(born_secs() - 1)), RoutineState::Interrupted);
+    assert_eq!(
+        state(Some(born_secs() + ANOTHER_BIRTH)),
+        RoutineState::Interrupted
+    );
+    assert_eq!(
+        state(Some(born_secs() - ANOTHER_BIRTH)),
+        RoutineState::Interrupted
+    );
 }
 
 #[test]
@@ -235,7 +245,7 @@ fn a_wrapper_gone_with_its_command_alive_stays_running() {
     let command = ms("2026-11-18T01:21:41Z") / 1000;
     assert_eq!(f.row(&pids(&[(11, command)])).state, RoutineState::Running);
     assert_eq!(
-        f.row(&pids(&[(11, command + 1)])).state,
+        f.row(&pids(&[(11, command + ANOTHER_BIRTH)])).state,
         RoutineState::Interrupted
     );
 }
@@ -473,6 +483,104 @@ fn the_plist_decides_unwrapped_for_adopt_and_never_for_native() {
     assert_eq!((native.state, native.wrapped), (RoutineState::Ok, None));
 }
 
+#[test]
+fn a_recorded_birth_is_the_one_ps_prints() {
+    let mut child = std::process::Command::new("sleep")
+        .arg("60")
+        .spawn()
+        .expect("sleep");
+    let pid = i64::from(child.id());
+    let printed = std::process::Command::new("ps")
+        .args(["-o", "lstart=", "-p", &pid.to_string()])
+        .env("LC_ALL", "C")
+        .env("TZ", "UTC")
+        .output()
+        .expect("ps");
+    let printed = String::from_utf8_lossy(&printed.stdout);
+    let words: Vec<&str> = printed.split_whitespace().collect();
+    let f = Fixture::new();
+    let ended = ended_ok("2026-11-18T01:22:00Z");
+    let mut last: serde_json::Value = serde_json::from_str(&ended).expect("record");
+    last["state"] = "running".into();
+    last["pid"] = pid.into();
+    last["pid_born"] = words.join(" ").into();
+    last["ended"] = serde_json::Value::Null;
+    last["exit"] = serde_json::Value::Null;
+    f.put("job", &manifest("job", ""), Some(&last.to_string()));
+    let state = f.row(&fleet::sources::routines::kernel_birth).state;
+    child.kill().expect("kill");
+    child.wait().expect("wait");
+    assert_eq!(state, RoutineState::Running, "{last}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_systemd_unit_decides_unwrapped_by_the_command_it_runs() {
+    let f = Fixture::new();
+    f.put(
+        "job",
+        &manifest("job", ""),
+        Some(&ended_ok("2026-11-18T01:22:00Z")),
+    );
+    fs::remove_file(f.agents.path().join("com.x.job.plist")).expect("rm");
+    let unit = f.agents.path().join("com.x.job.service");
+    for (service, wrapped) in [
+        (
+            "ExecStart=/bin/bash /h/routine.sh run job -- /bin/job",
+            true,
+        ),
+        (
+            "ExecStart = /usr/bin/bash \"/a b/routine.sh\" \\\n  run job -- /bin/job",
+            true,
+        ),
+        (
+            "ExecStart=-:/bin/bash '/a \"b/routine.sh' run job -- /bin/job",
+            true,
+        ),
+        ("ExecStart=/bin/job", false),
+        (
+            "ExecStart=/bin/bash /h/routine.sh run other -- /bin/job",
+            false,
+        ),
+        (
+            "# ExecStart=/bin/bash /h/routine.sh run job -- /bin/job\nExecStart=/bin/job",
+            false,
+        ),
+        (
+            "ExecStart=/bin/bash /h/routine.sh run job -- /bin/job\nExecStart=\nExecStart=/bin/job",
+            false,
+        ),
+        (
+            "ExecStart=\"-:/bin/bash\" /h/routine.sh \\\n# why\n  run job -- /bin/job",
+            true,
+        ),
+        (
+            "ExecStartPre=/bin/echo end\\\\\nExecStart=/bin/bash /h/routine.sh run job -- /bin/job",
+            true,
+        ),
+        (
+            "[Install]\n [Service]\nExecStart=/bin/bash /h/routine.sh run job -- /bin/job",
+            true,
+        ),
+        (
+            "ExecStart=/bin/job\n[Install]\nExecStart=/bin/bash /h/routine.sh run job -- /bin/job",
+            false,
+        ),
+        ("", false),
+    ] {
+        fs::write(&unit, format!("[Service]\n{service}\n")).expect("unit");
+        assert_eq!(f.row(&none).wrapped, Some(wrapped), "{service}");
+    }
+    f.put(
+        "job",
+        &manifest("job", ""),
+        Some(&ended_ok("2026-11-18T01:22:00Z")),
+    );
+    assert!(f.agents.path().join("com.x.job.plist").exists());
+    fs::write(&unit, "[Service]\nExecStart=/bin/job\n").expect("unit");
+    assert_eq!(f.row(&none).wrapped, Some(false), "a plist left beside it");
+}
+
 fn xml_args(args: &[&str]) -> String {
     let strings: String = args
         .iter()
@@ -656,7 +764,7 @@ fn a_folder_without_manifest_is_no_routine_and_a_missing_root_is_an_error() {
         &Reading {
             dir: missing.to_str().expect("utf8"),
             timezone: "UTC",
-            launch_agents: Path::new("/nowhere"),
+            agents: Path::new("/nowhere"),
             births: &none,
         },
         &[],

@@ -1490,7 +1490,14 @@ fn needs_executable_curl_and_security_once_linear_is_set() {
         &write_fleet(toml_fixture(plain)).config_dir(),
     ));
     assert_eq!(config.binaries.curl(), "/usr/bin/curl");
-    assert_eq!(config.binaries.security(), "/usr/bin/security");
+    assert_eq!(
+        config.binaries.security(),
+        if cfg!(target_os = "linux") {
+            "/usr/bin/secret-tool"
+        } else {
+            "/usr/bin/security"
+        }
+    );
     assert!(
         config
             .binaries

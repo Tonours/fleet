@@ -31,6 +31,7 @@ use crate::errno;
 use crate::harness::run::read_command;
 use crate::harness::transcripts::resolve_homes;
 use crate::host::alive::alive;
+use crate::host::idle::local_idle;
 use crate::json::js_stringify;
 use crate::paths::{LABEL, default_config_dir, default_data_dir};
 use crate::peer::native::{access_x_ok, current_uid};
@@ -238,9 +239,16 @@ pub fn starter_toml(
         lines.extend(homes);
     }
     lines.push(String::new());
-    lines.push("# On a Mac driven remotely, read the owner's idle time on the laptop too (see docs/configuration.md):".to_string());
+    let host = if cfg!(target_os = "macos") {
+        "Mac"
+    } else {
+        "machine"
+    };
+    lines.push(format!("# On a {host} driven remotely, read the owner's idle time on the laptop too (see docs/configuration.md):"));
     lines.push("# [host]".to_string());
-    lines.push("# idle = [[\"/usr/sbin/ioreg\", \"-c\", \"IOHIDSystem\", \"-d\", \"4\"], [\"/usr/bin/ssh\", \"-o\", \"BatchMode=yes\", \"-o\", \"ConnectTimeout=3\", \"<laptop>\", \"/usr/sbin/ioreg -c IOHIDSystem -d 4\"]]".to_string());
+    let local = local_idle();
+    let local: Vec<String> = local.iter().map(|part| quote(part)).collect();
+    lines.push(format!("# idle = [[{}], [\"/usr/bin/ssh\", \"-o\", \"BatchMode=yes\", \"-o\", \"ConnectTimeout=3\", \"<laptop>\", \"/usr/sbin/ioreg -c IOHIDSystem -d 4\"]]", local.join(", ")));
     lines.push(String::new());
     lines.join("\n")
 }

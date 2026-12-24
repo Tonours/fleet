@@ -137,7 +137,12 @@ impl Producer {
                 ("HOME".into(), self.home.display().to_string()),
                 (
                     "PATH".into(),
-                    "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin".into(),
+                    if cfg!(target_os = "linux") {
+                        "/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin"
+                    } else {
+                        "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin"
+                    }
+                    .into(),
                 ),
                 ("ETABLI_ROUTINES_DIR".into(), self.dir.display().to_string()),
             ]),

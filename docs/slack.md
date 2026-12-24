@@ -88,6 +88,15 @@ Three rules hold everywhere:
    security add-generic-password -s fleet-slack-app -a fleet -T /usr/bin/security -w
    ```
 
+   On Linux the tokens go to your keyring, through the Secret Service (`secret-tool`, from libsecret). It prompts for the value:
+
+   ```sh
+   secret-tool store --label='Fleet Slack bot' service fleet-slack-bot
+   secret-tool store --label='Fleet Slack app' service fleet-slack-app
+   ```
+
+   The keyring must be unlocked when the daemon reads them.
+
 5. Copy your member ID in Slack (your profile, **⋯**, **Copy member ID**, `U…`), then turn it on in `fleet.toml` and `fleet restart`:
 
    ```toml
@@ -384,6 +393,8 @@ To remove your :eyes:, install the `reactions:write` user scope (in the [manifes
 
 ```sh
 security add-generic-password -s fleet-slack-user -a fleet -T /usr/bin/security -w
+# on Linux
+secret-tool store --label='Fleet Slack user' service fleet-slack-user
 ```
 
 ### Review a PR shared in a human DM
@@ -643,7 +654,7 @@ With `[sources] routines` ([Operations](operations.md#the-routines-view)), fleet
 - **Quiet hours apply.** An alert recorded in the quiet window waits for its end, then is posted.
 - A routine report raises no desktop notification.
 
-Fleet reads `ProgramArguments` from the top-level dictionary of the launchd plist, in XML or binary form. A missing wrapper prefix or a plist Fleet cannot read or parse counts as `unwrapped`.
+Fleet reads `ProgramArguments` from the top-level dictionary of the launchd plist, in XML or binary form. On Linux it reads the last `ExecStart` of `~/.config/systemd/user/<label>.service`; drop-ins, linked units and other unit folders are not read. A missing wrapper prefix or a plist Fleet cannot read or parse counts as `unwrapped`.
 
 **Going back to the earlier copy of fleet** ([Operations](operations.md#going-back-to-the-earlier-copy)): put the saved `fleet.toml` back without `[sources] routines`, a key the earlier copy does not know. It prunes routine reports its own way and may put an unsent one in a digest. After you return, a routine whose incident had been open for more than 30 days is announced again, a recovery that waited more than 30 days is lost, and a report that went into a digest is sent again as its own message: one repeated message per routine at worst.
 

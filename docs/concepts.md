@@ -144,7 +144,7 @@ See [The board](board.md).
 | Discussion folder | `<project dir>/discussions/<id>` |
 | Handoff note | `<thread folder>.handoff.md` |
 | Discussion report | `<project dir>/reports/<id>-<slug>.md` |
-| Linear API key | Keychain item `fleet-linear` (or `linear.keychain`) |
-| Slack tokens | Keychain items `fleet-slack-bot` and `fleet-slack-app` (or `slack.bot_keychain`, `slack.app_keychain`) |
+| Linear API key | Keychain item `fleet-linear` (or `linear.keychain`); on Linux, the keyring item with that `service` |
+| Slack tokens | Keychain items `fleet-slack-bot` and `fleet-slack-app` (or `slack.bot_keychain`, `slack.app_keychain`), stored the same way |
 
 Next: [Install](install.md) fleet, then [write your first agent and project](configuration.md).

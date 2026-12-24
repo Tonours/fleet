@@ -10,6 +10,14 @@ With `[linear]` set, the daemon takes the Linear tickets assigned to you to a re
    security add-generic-password -s fleet-linear -a fleet -w '<key>' -T /usr/bin/security
    ```
 
+   On Linux the item goes to your keyring, through the Secret Service (`secret-tool`, from libsecret). It prompts for the value:
+
+   ```sh
+   secret-tool store --label='Fleet Linear' service fleet-linear
+   ```
+
+   The keyring must be unlocked when the daemon reads the key. Any of your processes can read an unlocked keyring.
+
 2. Add the triage agent, a Claude or Pi agent (Codex is refused). Its role leads the triage prompt, and its model rates the tickets. Its own `args` are dropped: the triage runs with no tool, no MCP server and no extension, in a fresh empty folder, so it reads no project file. To move it to Pi, set `kind: pi` and a Pi model.
 
    ```markdown
@@ -120,7 +128,7 @@ Who may start a thread on a ticket's branch:
 
 Approval previews reuse repository origins until the project catalog changes or dispatch checks the origin again. After changing a remote, reload the catalog to refresh previews. Dispatch always checks the live origin and may request a new approval.
 
-The key stays in the Keychain and in daemon memory until a failed request or restart. When rotating the key, revoke the old key or restart the daemon. curl reads it on stdin, with no `.curlrc` and a bare environment. Threads run as you, so one can still read the key with `security`, like any of your processes. The ticket text reaches the coordinator and the worker as data, under the threat model of [ADR 0004](adr/0004-effects-gated-by-proposals-credentials-in-daemon.md).
+The key stays in the Keychain and in daemon memory until a failed request or restart. When rotating the key, revoke the old key or restart the daemon. curl reads it on stdin, with no `.curlrc` and a bare environment. Threads run as you, so one can still read the key with `security` or `secret-tool`, like any of your processes. The ticket text reaches the coordinator and the worker as data, under the threat model of [ADR 0004](adr/0004-effects-gated-by-proposals-credentials-in-daemon.md).
 
 ## Fix from Slack
 
@@ -170,7 +178,7 @@ Abandonment asks Fleet to stop the threads and retains the history. It cannot un
 
 ## Troubleshooting
 
-- `linear: no API key in the Keychain (fleet-linear)`: the item is missing, or not a `lin_api_` key.
+- `linear: no API key in the Keychain (fleet-linear)`: the item is missing, or not a `lin_api_` key. On Linux, also when the keyring is locked.
 - `linear: poll failed: …`: Linear did not answer; the next poll tries again with nothing changed.
 - A ticket stays `trust`: open Claude in the folder its note names.
 - A ticket stays `stopping`, note `waits on <thread> starting`: the thread is stuck starting; resolve it by hand.

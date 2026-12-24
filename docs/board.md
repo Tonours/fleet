@@ -212,7 +212,7 @@ It also names the pane in herdr's sidebar: the thread's slug, else the session's
 
 ## Interruptions
 
-The daemon checks at start, then every minute. On macOS it uses native Fleet notifications once Fleet is authorized; otherwise it keeps the existing Herdr or osascript sender. Each item interrupts once. Several new items about the same subject make one notification, `fleet: <n> updates`, with the request sound if one of them has it.
+The daemon checks at start, then every minute. On macOS it uses native Fleet notifications once Fleet is authorized; otherwise it keeps the existing Herdr or osascript sender. On Linux it uses `notify-send`, whose banner shows the link as text instead of opening it. Each item interrupts once. Several new items about the same subject make one notification, `fleet: <n> updates`, with the request sound if one of them has it.
 
 Native banners show Fleet's apricot `f_` icon, a short action with a status emoji such as **👀 Ready for review**, **✅ PR approved**, **❓ Question for you** or **❌ CI failed**, then the PR or topic as a subtitle. Their body, grouping and request/done sound classes stay the same. macOS controls their appearance, previews, Focus behavior and sound settings.
 

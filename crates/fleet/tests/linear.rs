@@ -616,8 +616,27 @@ fn reads_the_key_from_the_keychain_and_gives_it_to_curl_on_stdin_only() {
 
         assert_eq!(
             fake.file("security.args"),
-            "find-generic-password\n-s\nfleet-linear\n-w\n"
+            if cfg!(target_os = "linux") {
+                "lookup\n--\nservice\nfleet-linear\n"
+            } else {
+                "find-generic-password\n-s\nfleet-linear\n-w\n"
+            }
         );
+        let env = fake.file("security.env");
+        for line in env.lines() {
+            let name = line.split('=').next().unwrap_or_default();
+            assert!(
+                ["PATH", "PWD", "SHLVL", "_", "OLDPWD"].contains(&name)
+                    || cfg!(target_os = "linux")
+                        && ["DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"].contains(&name),
+                "{env}"
+            );
+        }
+        for name in ["DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"] {
+            if let (true, Ok(value)) = (cfg!(target_os = "linux"), std::env::var(name)) {
+                assert!(env.contains(&format!("{name}={value}\n")), "{env}");
+            }
+        }
         let args = fake.file("curl.1.args");
         let args: Vec<&str> = args.lines().collect();
         assert_eq!(
@@ -4836,7 +4855,14 @@ fn successful_polls_reuse_the_key_and_failed_authentication_invalidates_it() {
         linear.poll().await;
         fs::remove_file(fake.bin.join("assigned.fail")).unwrap();
         linear.poll().await;
-        assert!(fake.file("security.args").contains("find-generic-password"));
+        assert_eq!(
+            fake.file("security.args"),
+            if cfg!(target_os = "linux") {
+                "lookup\n--\nservice\nfleet-linear\n"
+            } else {
+                "find-generic-password\n-s\nfleet-linear\n-w\n"
+            }
+        );
     });
 }
 

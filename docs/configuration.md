@@ -59,7 +59,7 @@ idle = [["/usr/sbin/ioreg", "-c", "IOHIDSystem", "-d", "4"]]
 | `binaries.git` | no | Defaults to `/usr/bin/git`. Threads need git 2.18 or later. |
 | `binaries.gh` | no | Lets threads follow their PRs, sleep and wake. Required by `reviews.agent`. |
 | `binaries.claude`, `.codex`, `.pi` | when used | Required once an agent or a project runs that harness. |
-| `binaries.curl`, `.security` | no | Default to `/usr/bin/curl` and `/usr/bin/security`. Used by `[linear]` and `[slack]`. |
+| `binaries.curl`, `.security` | no | Default to `/usr/bin/curl` and `/usr/bin/security`, or `/usr/bin/secret-tool` on Linux. Used by `[linear]` and `[slack]`. |
 | `binaries.node` | no | On macOS, setup preserves a valid legacy Node path on the launchd service's `PATH`. Otherwise setup tries the previous service's `PATH`, then discovery. Fleet itself does not require Node. |
 | `homes.claude`, `.codex`, `.pi` | no | The harness home, when your shell moves it. See [Harness homes](#harness-homes). |
 
@@ -82,7 +82,7 @@ Every binary except `node` must be an executable file. Run setup again after you
 | Key | Required | Meaning |
 | --- | --- | --- |
 | `linear.agent`, `.project` | with `[linear]` | The triage agent (Claude or Pi) and the intake project (no repos). Turns on the [Linear intake](linear.md). |
-| `linear.keychain` | no | The Keychain service of the Linear key, 1 to 64 letters, digits, `.`, `_` or `-`, like the Slack ones. Defaults to `fleet-linear`. |
+| `linear.keychain` | no | The Keychain service of the Linear key (on Linux, the `service` attribute of the keyring item), 1 to 64 letters, digits, `.`, `_` or `-`, like the Slack ones. Defaults to `fleet-linear`. |
 | `slack.owner` | with `[slack]` | Your Slack member ID (`U…` or `W…`). Turns on [Slack](slack.md). |
 | `slack.channel` | no | A channel ID (`C…` or `G…`) the bot posts to and listens in, instead of your DM. Your DM still works. |
 | `slack.users` | no | A table of GitHub login to Slack member ID (`U…` or `W…`), e.g. `[slack.users]` `alice = "U0ALICE"`: who the fixed notice DMs, before any email lookup. Logins are case-insensitive. |
@@ -347,11 +347,25 @@ idle = [
 ]
 ```
 
-- 1 to 8 commands, each an absolute executable and its arguments.
+- 1 to 8 commands, each an absolute executable and its arguments. The output holds `HIDIdleTime`, or the `IdleHint` and `IdleSinceHint` of logind.
 - They all run at each sample, each cut after 5 s. The smallest idle time wins.
 - A failing source next to one that reads is logged once: `host idle: host.idle.<i> unreadable: <error>`.
 - The ssh key must work without a prompt from launchd, which gives no agent socket. Use a dedicated key (`-i` or `IdentityFile`), and put the laptop in `known_hosts` first.
 - While the laptop sleeps or is unreachable, the brief sees no return. A 4-hour outage during remote work counts as one absence.
+
+### On Linux
+
+The default command is `/usr/bin/loginctl show-session auto -p IdleHint -p IdleSinceHint`. Run by the service, it reads the session on your screen, whatever ssh connections are open; with two graphical sessions of yours at once, it reads the one logind shows as `Display` of your user. A daemon you start by hand from an ssh connection reads that connection instead, which never turns idle. logind only knows what your desktop tells it: GNOME sets the hint itself, KDE Plasma not in every version, Sway and Hyprland need an idle daemon. Until something sets it, you always read as present, so no return brief is written. To check yours, run `sleep 900; loginctl show-session auto -p IdleHint` in a terminal of that desktop and leave the machine alone: it must print `IdleHint=yes`. With hypridle:
+
+```
+listener {
+    timeout = 60
+    on-timeout = busctl call org.freedesktop.login1 /org/freedesktop/login1/session/auto org.freedesktop.login1.Session SetIdleHint b true
+    on-resume = busctl call org.freedesktop.login1 /org/freedesktop/login1/session/auto org.freedesktop.login1.Session SetIdleHint b false
+}
+```
+
+logind takes the hint only for a graphical session: `loginctl show-session auto -p Type` must say `wayland` or `x11`. The idle time counts from the hint, so it is short of the real one by the `timeout`. Check that `IdleAction` in `logind.conf` is still `ignore`, its default, or logind acts on the hint too. With no session open, the sample is skipped.
 
 ## Automations
 

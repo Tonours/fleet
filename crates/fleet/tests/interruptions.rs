@@ -24,6 +24,7 @@ use fleet::daemon::interruptions::{
 use fleet::daemon::panes::{PanePromptResult, PaneRequest, PaneStartResult, PaneStatus};
 use fleet::daemon::socket::CallError;
 use fleet::harness::transcripts::{Budget, Homes};
+use fleet::platform::notify::Sender;
 use fleet::runtime::AgentStatus;
 use fleet::runtime::herdr::{HerdrOptions, create_herdr};
 use fleet::storage::db::{
@@ -299,7 +300,7 @@ fn rig_full(
         env: Vec::new(),
     });
     if let Some(binary) = native {
-        herdr = herdr.with_native_notifier(binary);
+        herdr = herdr.with_native_notifier(Sender::Helper(binary));
     }
     let interruptions = create_interruptions(InterruptionsOptions {
         storage: Rc::clone(storage),

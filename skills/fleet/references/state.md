@@ -72,10 +72,10 @@ The decider, a one-shot session, takes these first. The owner sees only what it 
 
 A routine is a scheduled job whose runs leave a record (`docs/operations.md`, The routines view). Fleet reads the record. The owner can edit a registered calendar and description through its installed producer with `fleet schedule edit`.
 
-- `state`: `running` (its wrapper or its command is alive), `ok` or `failed` (the last run, with `exit` and `signal`), `interrupted` (recorded `running` but both processes are gone), `never` (no run since it was adopted), `off` (switched off by an `off` file), `unwrapped` (the launchd plist no longer starts the wrapper, so no record will come) or `unreadable` (`reason` says why; the other fields are empty). `running` wins over `off` and `unwrapped`; `unwrapped` wins over `off`.
+- `state`: `running` (its wrapper or its command is alive), `ok` or `failed` (the last run, with `exit` and `signal`), `interrupted` (recorded `running` but both processes are gone), `never` (no run since it was adopted), `off` (switched off by an `off` file), `unwrapped` (the launchd plist or systemd unit no longer starts the wrapper, so no record will come) or `unreadable` (`reason` says why; the other fields are empty). `running` wins over `off` and `unwrapped`; `unwrapped` wins over `off`.
 - `started`, `ended`, `next` and `missedAt` are UTC times; `ended` is `null` while it runs. `summary` is at most 200 characters. `source` is `adopt`, `install` or `native`. `identity` is `<run>:<state>` for the latest run.
 - `missed` counts the scheduled slots that passed since the last run ended (or since the routine was adopted); `missedAt` lists the first eight. `late` is true at two or more. `scheduleUnknown` is true when the routine's time zone is not fleet's: no slot is computed and it is never late. A routine that is `off` is never late.
-- `wrapped` is `null` for `native`, else whether the plist still names the wrapper.
+- `wrapped` is `null` for `native`, else whether the plist or unit still names the wrapper.
 - `attention` is true for `failed`, `interrupted`, `unreadable`, `unwrapped` and `late`.
 - `settled` is false when the record kept changing while fleet read it: the row is the previous check's, and no alert is decided on it.
 - A failed, late or recovered routine also has a `report` event, which reaches Slack as its own message (`docs/slack.md`, Routine alerts). The chief's prompt carries only the rows with `attention`.

@@ -330,7 +330,7 @@ impl Poller {
     }
 
     pub async fn refresh(&mut self) {
-        use crate::sources::routines::{Reading, kernel_birth, launch_agents_dir, read_routines};
+        use crate::sources::routines::{Reading, agents_dir, kernel_birth, read_routines};
         let dir = self.dir.clone();
         let timezone = self.timezone.clone();
         let previous = self.previous.clone();
@@ -339,7 +339,7 @@ impl Poller {
                 &Reading {
                     dir: &dir,
                     timezone: &timezone,
-                    launch_agents: &launch_agents_dir(),
+                    agents: &agents_dir(),
                     births: &kernel_birth,
                 },
                 &previous,

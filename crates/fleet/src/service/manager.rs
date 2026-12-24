@@ -76,7 +76,7 @@ impl Manager {
         }
     }
 
-    pub(super) fn definitions(&self, home: &Path) -> PathBuf {
+    pub(crate) fn definitions(&self, home: &Path) -> PathBuf {
         match self {
             Self::Launchd(_) => home.join("Library").join("LaunchAgents"),
             Self::Systemd(_) => home.join(".config").join("systemd").join("user"),

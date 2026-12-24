@@ -108,7 +108,7 @@ impl Rig {
     fn hc() -> Option<Self> {
         let core = IsolatedHc::start()?;
         core.install_agent(KIND);
-        let notifier = install_recorder(&core.root, "osascript");
+        let notifier = install_recorder(&core.root, "notifier");
         let app = install_recorder(&core.root, "herdr-app");
         let runtime = create_hc(HcOptions {
             health: None,
@@ -183,7 +183,11 @@ impl Rig {
                 .collect(),
             Backend::Hc { notifier, .. } => recorded(notifier)
                 .into_iter()
-                .map(|args| (args[7].clone(), args[8].clone()))
+                .map(|args| {
+                    let at = if cfg!(target_os = "linux") { 2 } else { 6 };
+                    assert_eq!(args[at], "--");
+                    (args[at + 1].clone(), args[at + 2].clone())
+                })
                 .collect(),
             Backend::Fake(fake) => fake.notifications(),
         }

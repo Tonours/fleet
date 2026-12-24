@@ -16,8 +16,34 @@ use std::process::Command;
 use std::rc::Rc;
 use std::time::SystemTime;
 
+#[cfg(not(target_os = "linux"))]
 const LAUNCHD_PREFIX: &str = "dev.herdr.core.";
 
+/// The user units a core starts for itself (systemd).
+#[cfg(target_os = "linux")]
+fn launchd_jobs() -> BTreeSet<String> {
+    let units = [
+        "list-units",
+        "--user",
+        "--all",
+        "--plain",
+        "--no-legend",
+        "hc-*",
+    ];
+    Command::new("systemctl")
+        .args(units)
+        .output()
+        .map(|output| {
+            String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .filter_map(|line| line.split_whitespace().next())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[cfg(not(target_os = "linux"))]
 fn launchd_jobs() -> BTreeSet<String> {
     let output = Command::new("/bin/launchctl")
         .arg("list")
@@ -147,13 +173,10 @@ async fn runs_the_core_and_its_agents_inside_a_scratch_root_only() {
 
     core.cli(&["server", "status", "--json"])
         .expect("an accidental client call starts a scratch core");
-    assert_eq!(
-        launchd_jobs(),
-        jobs_before,
-        "no launchd job, even on autostart"
-    );
+    let jobs = launchd_jobs();
     core.cli(&["server", "stop", "--json"])
         .expect("stop the scratch core");
+    assert_eq!(jobs, jobs_before, "no launchd job, even on autostart");
     wait_for_sync(
         || std::os::unix::net::UnixStream::connect(core.socket()).is_err(),
         5_000,

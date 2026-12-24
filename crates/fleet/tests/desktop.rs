@@ -1,4 +1,6 @@
 //! Desktop reads over the real storage schema, with no external services.
+mod common;
+
 use fleet::daemon::desktop::{feed, reviews};
 use fleet::storage::db::Storage;
 use rusqlite::{Connection, params};
@@ -154,10 +156,6 @@ fn r02_links_outside_the_live_board_follow_tickets_and_orphans() {
     assert_eq!(mission(), json!({"id":"thread:child","incomplete":true}));
 }
 
-#[cfg(target_os = "macos")]
-mod common;
-
-#[cfg(target_os = "macos")]
 #[test]
 fn r03_the_socket_and_herdr_read_the_same_decisions_and_work() {
     use common::support::{Setup, call, run};

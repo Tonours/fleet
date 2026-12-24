@@ -5,6 +5,7 @@ use fleet::config::schema::{HarnessKind, HarnessProfile};
 use fleet::daemon::daemon::{Daemon, DaemonOptions, start_daemon};
 use fleet::daemon::panes::{PanePromptResult, PaneRequest, PaneStartResult, PaneStatus};
 use fleet::peer::native::{ProcessTable, load_native};
+use fleet::platform::notify::LEGACY_NOTIFIER;
 use fleet::runtime::hc::{HcOptions, create_hc};
 use fleet::runtime::herdr::{HerdrOptions, create_herdr};
 use fleet::runtime::{MetadataReport, PaneRuntime};
@@ -21,8 +22,6 @@ use std::time::{Duration, Instant};
 
 const PROMPT_TIMEOUT_MS: i64 = 180_000;
 const WORK_PROMPT: &str = "Count slowly from 1 to 300, one number per line, and say nothing else.";
-
-const MACOS_NOTIFIER: &str = "/usr/bin/osascript";
 
 struct HcTarget {
     binary: PathBuf,
@@ -247,23 +246,7 @@ impl Smoke {
     }
 
     fn shell_environment(&self) -> Outcome {
-        let output = Command::new("ps")
-            .args([
-                "-E",
-                "-p",
-                &self.shell_pid.get().to_string(),
-                "-o",
-                "command=",
-            ])
-            .output()
-            .map_err(|error| error.to_string())?;
-        if !output.status.success() {
-            return Err(format!(
-                "Command failed: ps -E -p {} -o command=",
-                self.shell_pid.get()
-            ));
-        }
-        let command = String::from_utf8_lossy(&output.stdout);
+        let command = environment_of(self.shell_pid.get())?;
         let id = self.id();
         check(command.contains(&format!("FLEET_SESSION_ID={id}")), || {
             "FLEET_SESSION_ID is missing".into()
@@ -436,7 +419,7 @@ impl Smoke {
             self.descends_from_shell(),
         )
         .await;
-        if self.on_hc {
+        if self.on_hc && !cfg!(target_os = "linux") {
             println!(
                 "SKIP pane shell environment: macOS hides the environment of hc terminal processes from ps (hc_e2e checks it)"
             );
@@ -560,7 +543,7 @@ async fn run_scenarios(
                 health: None,
                 binary: target.binary.to_string_lossy().into_owned(),
                 env: hc_session,
-                notifier: MACOS_NOTIFIER.to_string(),
+                notifier: LEGACY_NOTIFIER.to_string(),
                 app: target
                     .app
                     .as_ref()
@@ -584,6 +567,26 @@ async fn run_scenarios(
     smoke.scenarios().await;
     smoke.cleanup(&daemon_log).await?;
     Ok(!smoke.failed.get())
+}
+
+/// The environment of a process, as text to search in.
+#[cfg(target_os = "linux")]
+fn environment_of(pid: i64) -> Result<String, String> {
+    let path = format!("/proc/{pid}/environ");
+    let bytes = std::fs::read(&path).map_err(|error| format!("{path}: {error}"))?;
+    Ok(String::from_utf8_lossy(&bytes).replace('\0', "\n"))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn environment_of(pid: i64) -> Result<String, String> {
+    let output = Command::new("ps")
+        .args(["-E", "-p", &pid.to_string(), "-o", "command="])
+        .output()
+        .map_err(|error| error.to_string())?;
+    if !output.status.success() {
+        return Err(format!("Command failed: ps -E -p {pid} -o command="));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 fn main() {

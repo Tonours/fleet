@@ -21,6 +21,7 @@ use fleet::daemon::exchange::INTERLOCUTOR;
 use fleet::daemon::socket::{CallError, CallResult};
 use fleet::daemon::ticks::RunOneShot;
 use fleet::harness::run::{OneShotOutcome, OneShotResult};
+use fleet::host::idle::parse_idle;
 use fleet::storage::db::{
     BriefRecord, BriefStatus, BriefSynthesis, EffectEnd, EffectFields, NewBrief, NewProposal,
     NewQuestion, NewThread, NewTick, PrState, ProposalDecision, ProposalStatus, QuestionAnswer,
@@ -821,6 +822,98 @@ fn stores_the_first_input_time_moves_it_forward_only_and_records_a_brief_on_a_re
         );
         h.briefs.sweep().await;
         assert_eq!(h.requests(), 1);
+        assert!(h.fatal.borrow().is_empty());
+    });
+}
+
+/// A harness whose idle time is what `logind` says at the time of its clock.
+fn harness_with_hint() -> (Harness, Rc<RefCell<String>>) {
+    let hint = Rc::new(RefCell::new(hint("no", 0)));
+    let clock: Rc<RefCell<Option<Rc<Cell<i64>>>>> = Rc::default();
+    let h = harness_on(
+        &fresh(),
+        Opts {
+            hid: Some({
+                let (hint, clock) = (Rc::clone(&hint), Rc::clone(&clock));
+                Rc::new(move || {
+                    let now = clock.borrow().as_ref().expect("clock").get();
+                    let idle = parse_idle(&hint.borrow(), now);
+                    Box::pin(async move { idle })
+                })
+            }),
+            ..Opts::default()
+        },
+    );
+    *clock.borrow_mut() = Some(Rc::clone(&h.clock));
+    (h, hint)
+}
+
+fn hint(idle: &str, since: i64) -> String {
+    format!("IdleHint={idle}\nIdleSinceHint={}\n", since * 1000)
+}
+
+#[test]
+fn the_hint_of_logind_records_one_brief_when_the_owner_comes_back() {
+    run(async {
+        let (h, logind) = harness_with_hint();
+        let seen = || h.storage().owner_seen_at().expect("seen");
+        let brief = || h.storage().latest_brief().expect("brief");
+        h.briefs.sweep().await;
+        assert_eq!(seen(), Some(iso(now())));
+
+        *logind.borrow_mut() = hint("yes", now() + HOUR);
+        h.clock.set(now() + 6 * HOUR);
+        h.briefs.sweep().await;
+        assert_eq!(seen(), Some(iso(now() + HOUR)));
+        assert_eq!(brief(), None, "still away");
+
+        *logind.borrow_mut() = hint("yes", 0);
+        h.briefs.sweep().await;
+        assert_eq!(seen(), Some(iso(now() + HOUR)));
+        assert_eq!(brief(), None);
+
+        *logind.borrow_mut() = hint("no", now() + 7 * HOUR);
+        h.clock.set(now() + 7 * HOUR);
+        h.briefs.sweep().await;
+        let recorded = h.latest();
+        assert_eq!(recorded.since, iso(now() + HOUR));
+        assert_eq!(recorded.until, iso(now() + 7 * HOUR));
+        h.briefs.sweep().await;
+        assert_eq!(h.latest().id, recorded.id);
+        assert!(h.fatal.borrow().is_empty());
+    });
+}
+
+#[test]
+fn a_clock_step_while_away_skips_a_sample_or_gives_one_early_brief() {
+    run(async {
+        let (h, logind) = harness_with_hint();
+        let seen = || h.storage().owner_seen_at().expect("seen");
+        let brief = || h.storage().latest_brief().expect("brief");
+        h.briefs.sweep().await;
+
+        *logind.borrow_mut() = hint("yes", now() + HOUR);
+        h.clock.set(now() - HOUR);
+        h.briefs.sweep().await;
+        assert_eq!(seen(), Some(iso(now())));
+        assert_eq!(brief(), None);
+        assert!(
+            h.logged()
+                .iter()
+                .any(|line| line.contains("logind's idle hint is in the future"))
+        );
+
+        h.clock.set(now() + 6 * HOUR);
+        h.briefs.sweep().await;
+        assert_eq!(brief(), None);
+        *logind.borrow_mut() = hint("no", 0);
+        h.briefs.sweep().await;
+        let early = h.latest();
+        h.clock.set(now() + 2 * HOUR);
+        h.briefs.sweep().await;
+        h.clock.set(now() + 7 * HOUR);
+        h.briefs.sweep().await;
+        assert_eq!(h.latest().id, early.id);
         assert!(h.fatal.borrow().is_empty());
     });
 }

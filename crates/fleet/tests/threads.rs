@@ -5597,7 +5597,6 @@ fn resolve_kept(env: &Env, result: &ThreadStartResult) {
         .expect("resolved");
 }
 
-#[cfg(target_os = "macos")]
 #[test]
 fn frees_the_slug_of_a_kept_worktree_that_never_worked() {
     run(async {
@@ -5699,7 +5698,6 @@ fn resumes_an_existing_branch_and_refuses_one_another_checkout_holds() {
     });
 }
 
-#[cfg(target_os = "macos")]
 #[test]
 fn reclaims_an_existing_branch_from_a_resolved_thread() {
     run(async {

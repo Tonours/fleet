@@ -129,7 +129,7 @@ export function Followup({
         {running &&
           (w.due ? ' · Prochaine lecture prévue · ' + dateLabel(w.due, at) : ' · Première lecture prévue')}
       </small>
-      <Disclosure summary="Détails techniques" className="border-0 text-[0.8125rem]">
+      <Disclosure summary="Détails techniques" className="border-0 text-sm">
         {!w.identifier && <p>Mission {w.issue}</p>}
         <p>Révision {w.head}</p>
         {w.phase === 'decision' && (

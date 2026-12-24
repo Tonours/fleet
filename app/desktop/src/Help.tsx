@@ -47,15 +47,15 @@ export function Help({ close }: { close: () => void }) {
   return (
     <Dialog
       label="Raccourcis"
-      header={<h1 className="m-0 text-[0.9375rem]/5 font-semibold">Raccourcis</h1>}
+      header={<h1 className="m-0 text-base font-semibold">Raccourcis</h1>}
       close={close}
       className="w-[min(94vw,40rem)]"
     >
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,15rem),1fr))] gap-x-8 gap-y-5">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,15rem),1fr))] gap-6">
         {groups.map(([title, rows]) => (
           <section key={title}>
             <h2 className="m-0 mb-1 text-xs/5">{title}</h2>
-            <dl className="text-[0.8125rem]/5">
+            <dl className="text-sm">
               {rows.map(([keys, action]) => (
                 <div key={action} className="flex items-start justify-between gap-3 py-1">
                   {/* Read before the action they trigger, shown after it. */}
@@ -71,7 +71,7 @@ export function Help({ close }: { close: () => void }) {
           </section>
         ))}
       </div>
-      <label className="mt-5 flex cursor-pointer items-start gap-2 border-t border-border pt-4 text-[0.8125rem]/5">
+      <label className="mt-6 flex cursor-pointer items-start gap-2 border-t border-border pt-4 text-sm">
         <input
           type="checkbox"
           className="mt-0.75 mb-0 accent-foreground"

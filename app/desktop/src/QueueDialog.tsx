@@ -56,7 +56,7 @@ function Entry({ row, at, busy, open }: { row: QueueRow; at: number; busy: boole
   return (
     <li className="border-t border-border first:border-t-0">
       <Button variant="ghost" size="row" className="scroll-my-1 focus:bg-accent" data-reference={row.reference} aria-disabled={busy} onClick={open}>
-        <span className="grid min-w-0 flex-1 gap-0.5">
+        <span className="grid min-w-0 flex-1 gap-1">
           <span className="flex flex-wrap items-baseline justify-between gap-x-3">
             <StatusLabel tone={tone} className="text-sm/5 font-medium">
               {title}
@@ -102,7 +102,7 @@ function Exact({ scope, selection }: { scope: Scope; selection: QueueSelection }
       <h2 tabIndex={-1} data-part="exact" className="m-0 text-base/6 font-semibold">
         {kinds[row.kind].title}
       </h2>
-      <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-sm/5">
+      <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm/5">
         {facts.map(([name, value]) => (
           <div key={name} className="contents">
             <dt className="text-muted-foreground">{name}</dt>
@@ -117,7 +117,7 @@ function Exact({ scope, selection }: { scope: Scope; selection: QueueSelection }
             : `L’éditeur de décision n’est pas disponible ici. Ouvre Fleet sur ${host}.`}
         </p>
         {known.map((id) => (
-          <code key={id} className="rounded-md bg-secondary px-2.5 py-1.5 text-[0.8125rem]/5 select-all">
+          <code key={id} className="rounded-md bg-secondary px-3 py-2 text-sm select-all">
             {`fleet context ${option} ${id}`}
           </code>
         ))}
@@ -304,7 +304,7 @@ export function Queue({ scope, connection, sending, blocked, trust, decide, open
           <section
             role="note"
             aria-label="Hors de cette liste"
-            className="rounded-xl border px-3.5 py-2.5 text-xs/5 text-muted-foreground"
+            className="rounded-xl border px-4 py-3 text-xs/5 text-muted-foreground"
           >
             <p className="m-0 text-sm/5 text-foreground">
               {apart.length

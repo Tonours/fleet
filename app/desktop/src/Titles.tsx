@@ -98,7 +98,7 @@ export function pullHeading(text: string) {
 export function PullTitle({ text, detail = false }: { text: string; detail?: boolean }) {
   const { subject, context } = pullHeading(text);
   const heading = detail ? (
-    <h2 className="m-0 text-2xl leading-tight font-semibold tracking-tight text-foreground">{subject}</h2>
+    <h2 className="m-0 text-2xl font-semibold tracking-tight text-foreground">{subject}</h2>
   ) : (
     <strong>{subject}</strong>
   );
@@ -141,7 +141,7 @@ export function questionLabel(text: string) {
 }
 
 export const decisionTitle =
-  'mt-3 mb-4 text-[clamp(1.625rem,2.1cqw,2.5625rem)] leading-[1.18] font-semibold tracking-[-0.035em] text-balance';
+  'mt-3 mb-4 text-2xl font-semibold tracking-[-0.035em] text-balance';
 
 export function QuestionHeading({
   text,
@@ -172,14 +172,14 @@ export function QuestionHeading({
         tabIndex={heading ? -1 : undefined}
         className={
           compact
-            ? 'm-0 text-[1.1875rem]/6 font-semibold tracking-[-0.025em] @max-[20rem]:text-base/6 whitespace-pre-wrap text-foreground'
+            ? 'm-0 text-2xl font-semibold tracking-[-0.02em] whitespace-pre-wrap text-foreground'
             : decisionTitle
         }
       >
         {title}
       </Tag>
       {body && (
-        <p className="mb-3 max-w-[65ch] text-[0.9375rem]/6 whitespace-pre-wrap text-foreground">{body}</p>
+        <p className="mb-3 max-w-[65ch] text-base whitespace-pre-wrap text-foreground">{body}</p>
       )}
       {notice && (
         <details key={text} className="mb-5 text-sm text-muted-foreground">

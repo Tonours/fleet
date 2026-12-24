@@ -69,7 +69,7 @@ export function MissionDirectory({
       {desktop && (
         <>
           <div className="flex h-14 shrink-0 items-center justify-between px-3">
-            <strong className="text-[1.0625rem] font-semibold tracking-[-0.02em] text-foreground">
+            <strong className="text-base font-semibold tracking-[-0.02em] text-foreground">
               Avec Fleet
             </strong>
             <span aria-hidden className="text-xs text-muted-foreground tabular-nums">

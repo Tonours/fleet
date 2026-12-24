@@ -16,7 +16,7 @@ function Preview({ item, caption }: { item: Reference; caption?: string }) {
   const Icon = item.kind === 'pull' ? GitPullRequest : CircleDot;
   const title = caption || item.title;
   return (
-    <span className="flex min-w-0 items-start gap-2.5 text-left text-[0.8125rem]/5 text-foreground">
+    <span className="flex min-w-0 items-start gap-2 text-left text-sm text-foreground">
       <span className="flex size-8 shrink-0 items-center justify-center rounded-sm bg-secondary">
         {item.kind === 'linear' ? (
           <svg aria-hidden viewBox="0 0 20 20" className="size-4 fill-current">

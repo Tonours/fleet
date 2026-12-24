@@ -140,9 +140,9 @@ function Outcome({ run, latest }: { run: ReviewRun; latest?: string }) {
   return (
     <div
       data-part="outcome"
-      className="rounded-md border border-border bg-surface-subtle/50 px-3.5 py-2.5"
+      className="rounded-md border border-border bg-surface-subtle/50 px-4 py-3"
     >
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
         <strong className="break-all font-mono text-xs text-foreground">
           {run.head}
           {latest && run.head !== latest && (
@@ -289,7 +289,7 @@ function Review({
         <span className="review-summary">
           <span className="min-w-0">
             <PullTitle text={title || group.pull} />
-            {title && <span className="mt-0.5 block font-mono text-xs text-muted-foreground">{group.pull}</span>}
+            {title && <span className="mt-1 block font-mono text-xs text-muted-foreground">{group.pull}</span>}
           </span>
           {latest ? <time>{requestedAt && 'Demande · '}{dateLabel(latest.at!, at)}</time> : <span aria-hidden />}
           <span className={sentence + ' mt-0 min-[64rem]:mt-0'}>
@@ -501,7 +501,7 @@ export function Reviews({
     lastShown.current = shown;
   }, [shown, readAnother]);
   const missing = selectedPull && !selected && (
-    <p role="status" className="px-5 py-4 text-sm/5">
+    <p role="status" className="px-6 py-4 text-sm/5">
       {items.some(item => pullKey('reviews', item.group) === selectedPull)
         ? 'Cette review ne correspond plus au filtre.'
         : 'Review absente du dernier relevé.'}
@@ -527,26 +527,26 @@ export function Reviews({
       >
         <aside
           aria-label="Liste des reviews"
-          className="sticky top-0 flex h-[calc(100dvh-6.625rem)] flex-col border-r px-3.5 pb-4"
+          className="sticky top-0 flex h-[calc(100dvh-6.625rem)] flex-col border-r pb-4"
         >
-          <div className="flex h-14 shrink-0 items-center justify-between gap-2 px-2">
-            <h1 className="m-0 text-[1.0625rem] font-semibold tracking-[-0.02em] text-foreground">Reviews</h1>
+          <div className="flex h-14 shrink-0 items-center justify-between gap-2 px-6">
+            <h1 className="m-0 text-base font-semibold tracking-[-0.02em] text-foreground">Reviews</h1>
             <span aria-hidden className="text-xs text-muted-foreground tabular-nums">
               {items.length}
             </span>
           </div>
           {!requests && (
-            <StatusLabel as="p" tone="warning" className="mx-1 mb-2 text-sm/5">
+            <StatusLabel as="p" tone="warning" className="mx-6 mb-2 text-sm/5">
               Demandes GitHub indisponibles · {githubDate(board)}
             </StatusLabel>
           )}
           {gaps.length > 0 && (
-            <p data-part="gaps" className="mx-1 mb-2 text-sm/5">
+            <p data-part="gaps" className="mx-6 mb-2 text-sm/5">
               Relevé incomplet · {gaps.join(' · ')}
             </p>
           )}
           {(items.length > 6 || query.length > 0 || onlyCheck) && (
-            <div className="mb-2 shrink-0 space-y-2 px-1">
+            <div className="mb-2 shrink-0 space-y-2 px-6">
               <div className="relative">
                 <Search
                   aria-hidden
@@ -566,7 +566,7 @@ export function Reviews({
                   <Button
                     variant="ghost"
                     aria-pressed={!onlyCheck}
-                    className="h-7 px-2 text-xs aria-pressed:bg-secondary aria-pressed:font-semibold aria-pressed:text-foreground"
+                    className="px-2 aria-pressed:bg-secondary aria-pressed:font-semibold aria-pressed:text-foreground"
                     onClick={() => filter(false)}
                   >
                     Toutes ({items.length})
@@ -574,7 +574,7 @@ export function Reviews({
                   <Button
                     variant="ghost"
                     aria-pressed={onlyCheck}
-                    className="h-7 px-2 text-xs aria-pressed:bg-secondary aria-pressed:font-semibold aria-pressed:text-foreground"
+                    className="px-2 aria-pressed:bg-secondary aria-pressed:font-semibold aria-pressed:text-foreground"
                     onClick={() => filter(true)}
                   >
                     À vérifier ({attentionCount})
@@ -583,12 +583,12 @@ export function Reviews({
               )}
             </div>
           )}
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-0.5">
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
             {sections.map(
               ([name, rows]) =>
                 rows.length > 0 && (
                   <section key={name} className="mb-4">
-                    <h2 className="m-0 mt-2 mb-1.5 flex items-baseline justify-between px-2.5 text-xs font-medium text-muted-foreground">
+                    <h2 className="m-0 mt-2 mb-1 flex items-baseline justify-between px-6 text-xs font-medium text-muted-foreground">
                       <span>{name}</span>
                       <span aria-hidden className="tabular-nums">
                         {rows.length}
@@ -612,7 +612,7 @@ export function Reviews({
                             <span className="truncate">{item.group.repo}</span>
                             <span className="shrink-0 tabular-nums">#{item.group.number}</span>
                           </span>
-                          <span className="mt-0.5 block text-sm/5 font-semibold text-foreground">
+                          <span className="block text-sm/5 font-semibold text-foreground">
                             {item.group.requested?.title ? (
                               <PullTitle text={item.group.requested.title} />
                             ) : (
@@ -629,18 +629,18 @@ export function Reviews({
                 ),
             )}
             {!filtered.length && (
-              <p role="status" className="px-2 py-3 text-xs">
+              <p role="status" className="px-6 py-3 text-xs">
                 Aucune review ne correspond à ce filtre.
               </p>
             )}
           </div>
-          <div className="mt-2 shrink-0 border-t border-border pt-2.5 px-2 text-xs text-muted-foreground">
+          <div className="mt-2 shrink-0 border-t border-border px-6 pt-3 text-xs text-muted-foreground">
             <p className="m-0">{d.history.total} enregistrements conservés</p>
             {error && <p role="status">{error}</p>}
             {next && (
               <Button
                 variant="soft"
-                className="mt-2 h-8 text-xs"
+                className="mt-2"
                 aria-disabled={disabled || busy}
                 onClick={() => void load(archive.length)}
               >
@@ -653,11 +653,11 @@ export function Reviews({
         {selected && group && <Fragment key={pullKey('reviews', group)}>
           <section
             aria-label="Détail de la review"
-            className="min-w-0 px-[clamp(1.5rem,3cqw,4rem)] pb-10 min-h-[calc(100dvh-6.625rem)]"
+            className="min-w-0 px-pane pb-6 min-h-[calc(100dvh-6.625rem)]"
           >
             <div className="mx-auto max-w-[54rem]">
               <div className="flex h-14 items-center justify-between gap-3 text-xs text-muted-foreground">
-                <span className="flex min-w-0 items-center gap-1.5">
+                <span className="flex min-w-0 items-center gap-1">
                   <span className="truncate">{group.repo}</span>
                   <ChevronRight aria-hidden className="size-3.5 shrink-0" />
                   <span className="font-medium text-foreground"><PullLink repo={group.repo} number={group.number} /></span>
@@ -667,23 +667,23 @@ export function Reviews({
               <div className="pt-3 pb-6">
                 <PullTitle text={group.requested?.title || group.pull} detail />
                 {group.requested?.author && (
-                  <p className="mt-1.5 mb-0 text-sm text-muted-foreground">
+                  <p className="mt-1 mb-0 text-sm text-muted-foreground">
                     Auteur de la PR · {group.requested.author}
                   </p>
                 )}
-                <h3 className="mt-5 mb-0 text-base/6 font-semibold text-foreground">{selected.headline}</h3>
-                <p className="mt-1 mb-0 max-w-[65ch] text-[0.9375rem]/6 text-foreground">
+                <h3 className="mt-6 mb-0 text-base/6 font-semibold text-foreground">{selected.headline}</h3>
+                <p className="mt-1 mb-0 max-w-[65ch] text-base text-foreground">
                   {intervention(selected.causes) || 'Aucune alerte dans ce relevé.'}
                 </p>
               </div>
               <ReviewTracking>
-                <h3 className="m-0 mb-5 text-sm font-semibold text-foreground">Suivi automatique</h3>
-                <div className="space-y-5">
+                <h3 className="m-0 mb-4 text-sm font-semibold text-foreground">Suivi automatique</h3>
+                <div className="space-y-4">
                   {group.observations.map((w, i) => {
                     const bad = w.state === 'failed';
                     const ok = w.state === 'done' || w.state === 'reviewed';
                     return (
-                      <div key={'obs:' + i} className="flex items-start gap-3.5">
+                      <div key={'obs:' + i} className="flex items-start gap-3">
                         <ReviewStepIcon status={bad ? 'bad' : ok ? 'ok' : 'wait'} />
                         <div className="min-w-0 flex-1">
                           <div className="flex items-baseline justify-between gap-3">
@@ -692,7 +692,7 @@ export function Reviews({
                             </strong>
                             {w.seenAt && <time className="text-xs">{dateLabel(w.seenAt, board.at)}</time>}
                           </div>
-                          <p className="mt-0.5 mb-0 font-mono text-xs text-muted-foreground">
+                          <p className="mt-1 mb-0 font-mono text-xs text-muted-foreground">
                             {w.sha || 'Révision inconnue'}
                           </p>
                         </div>
@@ -720,28 +720,28 @@ export function Reviews({
           </section>
           <aside
             aria-label="PR d’un collègue"
-            className="sticky top-0 h-[calc(100dvh-6.625rem)] overflow-y-auto overscroll-contain border-l bg-surface-subtle px-[clamp(1.25rem,1.8cqw,2.25rem)] pb-8"
+            className="sticky top-0 h-[calc(100dvh-6.625rem)] overflow-y-auto overscroll-contain border-l bg-surface-subtle px-6 pb-6"
           >
             <div className="flex h-14 items-center gap-2 text-xs text-muted-foreground">
               <GitPullRequest aria-hidden className="size-4" />
               <span>PR d’un collègue</span>
             </div>
-            <h2 className="m-0 mt-2 text-lg font-semibold tracking-tight text-foreground">{group.pull}</h2>
+            <h2 className="m-0 mt-2 text-base font-semibold tracking-tight text-foreground">{group.pull}</h2>
             {group.requested?.title && (
               <div className="mt-1 text-sm text-muted-foreground">
                 <PullTitle text={group.requested.title} />
               </div>
             )}
-            <div className="mt-5 pt-1">
+            <div className="mt-6">
               <h3 className="text-sm font-semibold text-foreground">Révision observée</h3>
               <p className="mt-1 font-mono text-xs text-muted-foreground">{shortSha ?? (selected.candidates.length ? unknownOrder : 'Inconnue')}</p>
             </div>
             {talkAbout && (
-              <div className="mt-5 pt-1">
+              <div className="mt-6">
                 <h3 className="text-sm font-semibold text-foreground">Chief of Staff</h3>
                 <Button
                   variant="soft"
-                  className="mt-2.5"
+                  className="mt-2"
                   onClick={() =>
                     talkAbout.open({
                       label: `Review ${group.pull}`,
@@ -762,7 +762,7 @@ export function Reviews({
 
   return (
     <>
-      <h1 data-anchor data-reviews-wide="">Reviews</h1>
+      <h1 data-anchor data-reviews-wide="" className="text-base">Reviews</h1>
       <p data-anchor>PR de tes collègues</p>
       {desktop && missing}
       {requests ? (

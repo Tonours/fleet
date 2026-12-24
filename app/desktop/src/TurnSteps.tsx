@@ -33,7 +33,7 @@ export function TurnSteps({ steps, active }: { steps: LiveStep[]; active: boolea
               <span
                 className={cn(
                   'min-w-0 truncate',
-                  isThinking ? 'font-medium text-foreground' : 'font-mono text-[0.75rem] text-foreground',
+                  isThinking ? 'font-medium text-foreground' : 'font-mono text-sm text-foreground',
                 )}
               >
                 {isThinking && isRunning ? 'Réflexion en cours…' : step.title}
@@ -42,8 +42,8 @@ export function TurnSteps({ steps, active }: { steps: LiveStep[]; active: boolea
             {step.detail && (
               <p
                 className={cn(
-                  'mt-1.5 mb-0 max-h-40 overflow-y-auto whitespace-pre-wrap wrap-anywhere text-[0.75rem]/5 text-muted-foreground',
-                  !isThinking && 'font-mono text-[0.6875rem]/4',
+                  'mt-1.5 mb-0 max-h-40 overflow-y-auto whitespace-pre-wrap wrap-anywhere text-sm text-muted-foreground',
+                  !isThinking && 'font-mono text-sm',
                 )}
               >
                 {step.detail}

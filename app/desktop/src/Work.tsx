@@ -40,7 +40,7 @@ import {
 } from './desktop';
 
 /** The second line of a row. */
-export const sentence = 'block text-[0.8125rem]/5 text-muted-foreground';
+export const sentence = 'block text-sm text-muted-foreground';
 
 const tones: Record<string, BadgeTone> = { blocked: 'warning', failed: 'destructive', error: 'destructive' };
 
@@ -160,7 +160,7 @@ function Session({ id, harness }: { id: string; harness?: string }) {
   );
 }
 
-export const heading = 'mt-6 mb-1 text-[0.8125rem]/5 font-semibold text-foreground';
+export const heading = 'mt-6 mb-1 text-sm font-semibold text-foreground';
 
 export function Fleet({
   board,
@@ -275,7 +275,7 @@ export function Fleet({
           className="sticky top-0 flex h-[calc(100dvh-6.625rem)] flex-col border-r border-border px-3.5 pb-4"
         >
           <div className="flex h-14 shrink-0 items-center justify-between gap-2 px-2">
-            <h1 className="m-0 text-[1.0625rem] font-semibold tracking-[-0.02em] text-foreground">Flotte</h1>
+            <h1 className="m-0 text-base font-semibold tracking-[-0.02em] text-foreground">Flotte</h1>
             {archive}
           </div>
           {showFilters && (
@@ -383,7 +383,7 @@ export function Fleet({
                               <State value={status} alert={alert} />
                             </span>
                           </span>
-                          <strong className="mt-0.5 block line-clamp-2 text-[0.8125rem]/5 font-semibold text-foreground">
+                          <strong className="mt-0.5 block line-clamp-2 text-sm font-semibold text-foreground">
                             {member.work?.correction || member.work?.nextStep || member.note || statusText(member.fact)}
                           </strong>
                         </Button>
@@ -444,7 +444,7 @@ export function Fleet({
                 <time className="shrink-0">Relevé à {dateLabel(board.at, board.at)}</time>
               </div>
               <div className="pt-3 pb-5">
-                <h2 className="m-0 text-[clamp(1.625rem,2cqw,2.25rem)] leading-tight font-semibold tracking-[-0.03em] text-foreground">
+                <h2 className="m-0 text-2xl font-semibold tracking-[-0.03em] text-foreground">
                   {(() => {
                     if (!chosenMember) return chosenInfo.title;
                     const memberName = chosenMember.pane?.agent || missionTitle(chosenMember.slug);
@@ -454,7 +454,7 @@ export function Fleet({
                       : memberName;
                   })()}
                 </h2>
-                <p className="mt-2 mb-0 max-w-[65ch] text-[0.9375rem]/6 text-muted-foreground">
+                <p className="mt-2 mb-0 max-w-[65ch] text-base text-muted-foreground">
                   {chosenMember
                     ? chosenMember.note || statusText(chosenMember.fact)
                     : statusText(chosenMission.fact) || 'Aucun agent sur cette mission.'}
@@ -566,7 +566,7 @@ export function Fleet({
           </div>
           {chosenMission && chosenInfo && (
             <>
-              <h2 className="m-0 mt-2 text-lg font-semibold tracking-tight text-foreground">{chosenInfo.title}</h2>
+              <h2 className="m-0 mt-2 text-base font-semibold tracking-tight text-foreground">{chosenInfo.title}</h2>
               {chosenInfo.project && <p className="mt-1 text-sm text-muted-foreground">{chosenInfo.project}</p>}
               {chosenInfo.pr && openPr && (
                 <Button
@@ -912,7 +912,7 @@ export function Personal({
   );
   const header = !prs ? (
     <>
-      <h1>Mes PR</h1>
+      <h1 className="text-base">Mes PR</h1>
       <StatusLabel as="p" tone="warning">
         Lecture GitHub indisponible · {githubDate(board)}
       </StatusLabel>
@@ -920,8 +920,8 @@ export function Personal({
   ) : (
     <>
       <div data-anchor className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-        <h1 className="m-0 text-[1.0625rem] tracking-tight">Mes PR</h1>
-        <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
+        <h1 className="m-0 text-base tracking-tight">Mes PR</h1>
+        <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
           <input
             type="checkbox"
             className="m-0 accent-foreground"
@@ -967,27 +967,29 @@ export function Personal({
       >
         <aside
           aria-label="Liste des PR"
-          className="border-b border-border px-3.5 py-4 min-[64rem]:sticky min-[64rem]:top-0 min-[64rem]:h-[calc(100dvh-6.625rem)] min-[64rem]:max-h-[calc(100dvh-6.625rem)] min-[64rem]:overflow-y-auto min-[64rem]:border-r min-[64rem]:border-b-0 overscroll-contain"
+          className="border-b border-border py-4 min-[64rem]:sticky min-[64rem]:top-0 min-[64rem]:h-[calc(100dvh-6.625rem)] min-[64rem]:max-h-[calc(100dvh-6.625rem)] min-[64rem]:overflow-y-auto min-[64rem]:border-r min-[64rem]:border-b-0 overscroll-contain"
         >
-          {header}
-          {collapsible && (
-            <Button
-              ref={toggleRef}
-              variant="outline"
-              aria-expanded={listOpen}
-              className="mt-3 min-[64rem]:hidden"
-              onClick={() => setListOpen(!listOpen)}
-            >
-              {prQuery.trim() ? `PR filtrées · ${rows.length}/${totalListed}` : `Liste des PR · ${rows.length}`}
-              <ChevronDown className={listOpen ? 'size-4 rotate-180' : 'size-4'} />
-            </Button>
-          )}
+          <div className="px-6">
+            {header}
+            {collapsible && (
+              <Button
+                ref={toggleRef}
+                variant="outline"
+                aria-expanded={listOpen}
+                className="mt-3 min-[64rem]:hidden"
+                onClick={() => setListOpen(!listOpen)}
+              >
+                {prQuery.trim() ? `PR filtrées · ${rows.length}/${totalListed}` : `Liste des PR · ${rows.length}`}
+                <ChevronDown className={listOpen ? 'size-4 rotate-180' : 'size-4'} />
+              </Button>
+            )}
+          </div>
           <div className={showList ? 'mt-1 max-[64rem]:max-h-[42dvh] max-[64rem]:overflow-y-auto' : 'hidden min-[64rem]:block'}>
             {groups
               .filter((group) => group.items.length)
               .map((group) => (
                 <section key={group.key}>
-                  <h2 className="mt-5 mb-1.5 flex items-baseline justify-between px-2 text-xs font-semibold text-muted-foreground">
+                  <h2 className="mt-6 mb-1 flex items-baseline justify-between px-6 text-xs font-semibold text-muted-foreground">
                     <span>{actions[group.key] || group.key}</span>
                     <span aria-hidden className="font-normal tabular-nums">
                       {group.items.length}
@@ -1033,9 +1035,9 @@ export function Personal({
                   ))}
                 </section>
               ))}
-            {prs && rows.length === 0 && <p className="px-2 py-3">Aucune PR dans cette sélection.</p>}
+            {prs && rows.length === 0 && <p className="px-6 py-3">Aucune PR dans cette sélection.</p>}
           </div>
-          {requests}
+          {requests && <div className="px-6">{requests}</div>}
         </aside>
         {removed ? (
           <p data-part="missing-pull" role="status" tabIndex={-1} className="m-6 self-start text-sm wrap-anywhere">
@@ -1077,7 +1079,7 @@ export function Personal({
                 data-pull={identity(pr)}
                 summary={
                   <>
-                    <span className="flex flex-wrap items-baseline justify-between gap-x-5">
+                    <span className="flex flex-wrap items-baseline justify-between gap-x-4">
                       <PullTitle text={pr.title} />
                       <time>{pr.updatedAt ? dateLabel(pr.updatedAt, board.at) : 'Date inconnue'}</time>
                     </span>

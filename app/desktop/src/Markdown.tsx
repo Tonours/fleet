@@ -8,7 +8,7 @@ import { marked, type Token, type Tokens } from 'marked';
 export type ThreadLink = (token: string) => (() => void) | null;
 export const ThreadLinks = createContext<ThreadLink | null>(null);
 
-const codeClass = 'rounded-sm bg-secondary px-1.5 py-0.5 font-mono text-[0.8125rem] text-foreground';
+const codeClass = 'rounded-sm bg-secondary px-1 py-0.5 font-mono text-sm text-foreground';
 
 function InlineCode({ text }: { text: string }) {
   const open = useContext(ThreadLinks)?.(text);
@@ -41,7 +41,7 @@ function content(tokens: Token[] = [], context?: string): ReactNode {
         return null;
       case 'heading':
         return (
-          <h4 key={i} className="mt-6 text-[1.0625rem]/6 font-semibold">
+          <h4 key={i} className="mt-6 text-base font-semibold">
             {content(token.tokens, repo)}
           </h4>
         );
@@ -76,7 +76,7 @@ function content(tokens: Token[] = [], context?: string): ReactNode {
         return <WebLink key={i} explicit href={token.href} text={token.text} standalone={tokens.length === 1} />;
       case 'checkbox':
         return (
-          <span key={i} className="relative -ml-5 mr-1.5 inline-flex size-3.5 align-[-0.1em]">
+          <span key={i} className="relative -ml-6 mr-2 inline-flex size-4 align-[-0.15em]">
             <input
               type="checkbox"
               aria-label={token.checked ? 'Tâche terminée' : 'Tâche à faire'}
@@ -93,7 +93,7 @@ function content(tokens: Token[] = [], context?: string): ReactNode {
         return <InlineCode key={i} text={token.text} />;
       case 'code':
         return (
-          <pre key={i} className="overflow-auto rounded-xl border border-border/70 bg-surface-subtle px-4 py-3 font-mono text-[0.8125rem]/[1.55]">
+          <pre key={i} className="overflow-auto rounded-xl border border-border/70 bg-surface-subtle px-4 py-3 font-mono text-sm/6">
             {token.text}
           </pre>
         );
@@ -107,7 +107,7 @@ function content(tokens: Token[] = [], context?: string): ReactNode {
           <List
             key={i}
             start={typeof token.start === 'number' ? token.start : undefined}
-            className="my-3 list-disc space-y-1.5 pl-5 marker:text-muted-foreground [&:is(ol)]:list-decimal"
+            className="my-3 list-disc space-y-1 pl-6 marker:text-muted-foreground [&:is(ol)]:list-decimal"
           >
             {token.items.map((item: Tokens.ListItem, j: number) => (
               <li key={j} className={item.task ? 'list-none' : undefined}>{content(item.tokens, repo)}</li>
@@ -149,13 +149,13 @@ function content(tokens: Token[] = [], context?: string): ReactNode {
 }
 
 const prose =
-  'reading-copy min-w-0 wrap-anywhere text-base/[1.65] text-foreground [&_code]:text-[0.875em] [&_h4]:text-foreground';
+  'reading-copy min-w-0 wrap-anywhere text-base text-foreground [&_code]:text-sm [&_h4]:text-foreground';
 
 export const Markdown = memo(function Markdown({ body, className, repo }: { body: string; className?: string; repo?: string }) {
   try {
     return <div className={prose + (className ? ' ' + className : '')}>{content(marked.lexer(body), repo)}</div>;
   } catch {
-    return <p className="whitespace-pre-wrap text-sm/6 text-foreground">{body}</p>;
+    return <p className="whitespace-pre-wrap text-base text-foreground">{body}</p>;
   }
 });
 

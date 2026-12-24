@@ -220,6 +220,9 @@ test(
     await clean();
     const composer = '[data-part=composer] form';
     expect(await fault(`${composer} { background: #fffdf9 !important }`, tinted)).toHaveLength(1);
+    expect(await fault(`${composer} textarea { font-size: 13px !important }`, shapes)).toEqual([
+      expect.stringContaining('texte 13px'),
+    ]);
     expect(await fault(`${composer} { border-radius: 9px !important }`, shapes)).toEqual([
       expect.stringContaining('coin 9px'),
     ]);

@@ -37,9 +37,9 @@ import {
 import type { Scope } from './desktop';
 
 const title = 'm-0 text-base/6 font-semibold @max-[20rem]:text-sm/5 whitespace-pre-wrap text-foreground';
-const note = 'm-0 text-[0.8125rem]/5 whitespace-pre-wrap text-muted-foreground';
+const note = 'm-0 text-sm whitespace-pre-wrap text-muted-foreground';
 const limit = 'm-0 text-sm/5 whitespace-pre-wrap text-muted-foreground';
-const card = 'grid gap-1 rounded-md border border-border px-3 py-2.5';
+const card = 'grid gap-1 rounded-md border border-border p-3';
 
 function DecisionTiming({ deadline, at }: { deadline?: number | null; at: string }) {
   if (deadline == null || !Number.isFinite(new Date(deadline).getTime())) {
@@ -53,7 +53,7 @@ function DecisionTiming({ deadline, at }: { deadline?: number | null; at: string
     <time
       dateTime={new Date(deadline).toISOString()}
       data-tone="attention"
-      className="flex items-center gap-2 text-[0.9375rem]/5 font-semibold whitespace-normal text-foreground"
+      className="flex items-center gap-2 text-sm font-semibold whitespace-normal text-foreground"
     >
       <Clock3 aria-hidden className="size-4 shrink-0 text-attention" />
       {deadline <= Date.parse(at) ? 'Échéance dépassée · ' : 'À décider avant '}
@@ -225,7 +225,6 @@ function Question({
   const addNote = (
     <Button
       variant="ghost"
-      className="min-h-7 px-2 py-1 text-xs"
       onClick={() => {
         writing.current = true;
         setNoteOpen(true);
@@ -240,7 +239,7 @@ function Question({
   const overMax = multiple && answer.keys.length > maxChoices;
 
   return (
-    <div className="grid gap-3 short:gap-1.5">
+    <div className="grid gap-2 short:gap-1">
       {!desk && (
         <div className="grid gap-1">
           <p className={note}>
@@ -290,8 +289,8 @@ function Question({
                 <label
                   data-part="option"
                   className={cn(
-                    'choice-row relative flex cursor-pointer items-start gap-3 px-3 py-2.5 text-sm/5 text-foreground short:py-1.5',
-                    desk && 'text-[0.9375rem]/5',
+                    'choice-row relative flex cursor-pointer items-start gap-3 px-3 py-2.75 text-sm/5 text-foreground short:py-1.75',
+                    desk && 'text-base',
                     images !== undefined && 'rounded-t-none',
                   )}
                 >
@@ -328,7 +327,7 @@ function Question({
                       )}
                     </span>
                     {isRecommended && q.reason && (
-                      <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm/5 font-normal text-muted-foreground">
+                      <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-sm/5 font-normal text-muted-foreground">
                         <StatusLabel className="shrink-0 text-xs/5 font-normal text-muted-foreground">
                           Recommandé
                         </StatusLabel>
@@ -354,7 +353,7 @@ function Question({
                 <button
                   type="button"
                   data-option-other=""
-                  className="flex cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm/5 text-muted-foreground hover:bg-secondary hover:text-foreground short:py-1.5"
+                  className="flex cursor-pointer items-center gap-3 rounded-xl px-3 py-3 text-left text-sm/5 text-muted-foreground hover:bg-secondary hover:text-foreground short:py-2"
                   onClick={openCustom}
                 >
                   {desk && ordered.length < 9 && (
@@ -367,7 +366,7 @@ function Question({
                   <span className="hidden text-xs text-muted-foreground @min-[28rem]:inline">Répondre librement</span>
                 </button>
               ) : (
-                <label className="grid gap-1.5 text-sm/5 font-medium text-foreground">
+                <label className="grid gap-2 text-sm/5 font-medium text-foreground">
                   <span className="flex items-center gap-2">
                     {desk && ordered.length < 9 && (
                       <Kbd
@@ -390,7 +389,10 @@ function Question({
                   />
                 </label>
               )}
-              {!isCustomActive && !showDetailField && answer.keys.length > 0 && addNote}
+              {/* Its place is kept before the pick: in a narrow window it takes a second line. */}
+              {!isCustomActive && !showDetailField && (
+                <div className={answer.keys.length > 0 ? undefined : 'invisible'}>{addNote}</div>
+              )}
             </div>
           )}
         </div>
@@ -403,7 +405,7 @@ function Question({
       {/* Optional precision for multiple-select or selected single option, or free-text answer when no options exist. */}
       {!isCustomActive &&
         (showDetailField ? (
-          <label key={kind} className="grid gap-1.5 text-sm/5 text-muted-foreground">
+          <label key={kind} className="grid gap-2 text-sm/5 text-muted-foreground">
             {kind === 'Précision' ? 'Précision (facultative)' : kind}
             <Textarea
               ref={field}
@@ -426,9 +428,9 @@ function Version({ name, q }: { name: string; q: Prompt }) {
   return (
     <div>
       <h4 className="m-0 text-xs font-medium text-muted-foreground">{name}</h4>
-      <p className="m-0 text-[0.8125rem]/5 whitespace-pre-wrap text-foreground">{q.text}</p>
+      <p className="m-0 text-sm whitespace-pre-wrap text-foreground">{q.text}</p>
       {q.options.length > 0 && (
-        <ul className="m-0 list-disc pl-5 text-[0.8125rem]/5">
+        <ul className="m-0 list-disc pl-4 text-sm">
           {q.options.map((o) => (
             <li key={o.key}>{o.label}</li>
           ))}
@@ -1019,7 +1021,7 @@ export function Decision({
         {!receipt && !conflict && (
           <QuestionHeading as="h2" heading={inlineHeading} text={current?.text ?? inline} compact />
         )}
-        <div className="mt-2.5 grid gap-3 short:mt-1.5 short:gap-1.5">
+        <div className="mt-3 grid gap-3 short:mt-2 short:gap-2">
           {scope.disabled && view && !operation && (
             <StatusLabel as="p" tone="warning" role="status" className="m-0 text-sm/5">
               Hors connexion · Envoi suspendu
@@ -1047,7 +1049,7 @@ export function Decision({
           )}
 
           {receipt ? (
-            <div className="grid gap-2.5">
+            <div className="grid gap-3">
               <Confirmation receipt={receipt} headingLevel="h2" headingRef={inlineHeading} />
               {previousProject && next?.project && next.project !== previousProject && (
                 <p className={limit}>
@@ -1134,7 +1136,6 @@ export function Decision({
                   <div className="mt-1">
                     <Button
                       variant="outline"
-                      className="h-7 px-2.5 text-xs"
                       aria-label={'Modifier la réponse ' + (i + 1)}
                       onClick={firstClick(() => {
                         setEditingFromReview(true);
@@ -1162,7 +1163,7 @@ export function Decision({
             </div>
           ) : current && draft ? (
             <>
-              <div data-part="decision-context" className="grid gap-1 text-[0.875rem]/5">
+              <div data-part="decision-context" className="grid gap-1 text-sm">
                 {waiting.length > 0 ? (
                   <p className="m-0 text-sm/5 text-muted-foreground">
                     {new Intl.ListFormat('fr').format(waiting)}
@@ -1189,7 +1190,7 @@ export function Decision({
                 </Disclosure>
               )}
               {question}
-              <div className="mt-1 flex flex-wrap items-center gap-2.5">
+              <div className="mt-1 flex flex-wrap items-center gap-2">
                 {retryButton}
                 {count === 1 ? (
                   <Button
@@ -1224,17 +1225,17 @@ export function Decision({
                   </Button>
                 )}
                 {letters && current.options.length > 0 && (
-                  <span className="ml-auto hidden items-center gap-1.5 text-xs text-muted-foreground sm:inline-flex sm:group-focus-within/decision:hidden [body:has(:is(input,textarea):focus)_&]:hidden">
+                  <span className="ml-auto hidden items-center gap-2 text-xs text-muted-foreground sm:inline-flex sm:group-focus-within/decision:hidden [body:has(:is(input,textarea):focus)_&]:hidden">
                     <Kbd aria-hidden>1</Kbd>
                     <span>répondre au clavier</span>
                   </span>
                 )}
                 {current.options.length > 0 && (
-                  <span className="ml-auto hidden items-center gap-1.5 text-xs text-muted-foreground sm:group-has-[:is(h2,[data-option-input],[data-option-other]):focus]/decision:inline-flex">
+                  <span className="ml-auto hidden items-center gap-2 text-xs text-muted-foreground sm:group-has-[:is(h2,[data-option-input],[data-option-other]):focus]/decision:inline-flex">
                     <Kbd aria-hidden>{maxKey === 1 ? '1' : `1–${maxKey}`}</Kbd>
                     <span>choisir</span>
                     {ready(current, draft.answers[draft.step]) && !(count === 1 && sendDisabled) && (
-                      <span className="hidden items-center gap-1.5 group-has-[[data-option-input]:focus]/decision:inline-flex">
+                      <span className="hidden items-center gap-2 group-has-[[data-option-input]:focus]/decision:inline-flex">
                         <Kbd aria-hidden>Entrée</Kbd>
                         <span>{count === 1 ? 'envoyer' : draft.step + 1 === count ? 'relire' : 'continuer'}</span>
                       </span>
@@ -1313,7 +1314,7 @@ export function Decision({
           ref={heading}
           tabIndex={-1}
           aria-live="polite"
-          className="block text-[0.8125rem]/5 font-semibold outline-none"
+          className="block text-sm font-semibold outline-none"
         >
           {view?.title ?? 'Décision'}
           {draft &&
@@ -1331,7 +1332,7 @@ export function Decision({
         )
       }
     >
-      <div className="grid gap-3.5">
+      <div className="grid gap-4">
         {scope.disabled && view && !operation && (
           <StatusLabel as="p" tone="warning" role="status">
             Hors connexion · Envoi suspendu

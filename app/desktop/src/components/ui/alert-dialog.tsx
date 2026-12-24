@@ -35,13 +35,13 @@ export function AlertDialog({
         {/* Base UI draws no veil above another dialog by default. This one also covers the trigger at once. */}
         <Base.Backdrop forceRender className="fixed inset-0 z-50 bg-black/16" />
         <Base.Popup className="fixed top-1/2 left-1/2 z-50 flex max-h-[85vh] w-[min(90vw,30rem)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-md border border-transparent bg-background text-foreground shadow-overlay">
-          <div data-part="dialog-body" className="min-h-0 overflow-y-auto p-5 wrap-anywhere">
+          <div data-part="dialog-body" className="min-h-0 overflow-y-auto p-4 wrap-anywhere">
             <Base.Title className="m-0 text-base font-semibold text-foreground">{title}</Base.Title>
-            <Base.Description render={<div />} className="mt-3 text-[0.8125rem]/5">
+            <Base.Description render={<div />} className="mt-3 text-sm">
               {children}
             </Base.Description>
           </div>
-          <div className="flex flex-wrap justify-end gap-2 rounded-b-md bg-surface-subtle px-5 py-3">
+          <div className="flex flex-wrap justify-end gap-2 rounded-b-md bg-surface-subtle px-4 py-3">
             <Base.Close render={<Button variant="outline" />}>Annuler</Base.Close>
             <Base.Close
               render={<Button variant={variant} disabled={disabled} />}

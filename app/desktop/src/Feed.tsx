@@ -271,7 +271,7 @@ function News({
           <>
             <span className="flex flex-wrap items-baseline justify-between gap-x-5 gap-y-1">
               <strong>{displayTitle}</strong>
-              <span className="flex items-baseline gap-3 text-xs/4 tabular-nums">
+              <span className="flex items-baseline gap-3 text-xs tabular-nums">
                 {entries.length > 1 && <small>{entries.length} événements</small>}
                 <time dateTime={row.at}>{dateLabel(row.at, board.at)}</time>
               </span>

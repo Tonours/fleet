@@ -80,7 +80,7 @@ function Comments({ data, now, repo }: { data: Discussion; now: string; repo: st
   return (
     <div className="divide-y divide-border">
       {data.items.map((row, i) => (
-        <article data-part="pr-comment" tabIndex={-1} className="py-3.5 first:pt-1" key={row.url ?? i}>
+        <article data-part="pr-comment" tabIndex={-1} className="py-4 first:pt-1" key={row.url ?? i}>
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
             <span>
               <strong className="text-foreground">{row.author ?? 'Auteur inconnu'}</strong> ·{' '}
@@ -176,7 +176,7 @@ function CheckIcon({ status }: { status: string }) {
 function CheckRow({ check }: { check: { name: string; status: string; url: string | null } }) {
   return (
     <div className="flex items-center justify-between gap-3 border-b border-border py-2 text-sm last:border-0">
-      <div className="flex min-w-0 items-center gap-2.5">
+      <div className="flex min-w-0 items-center gap-2">
         <CheckIcon status={check.status} />
         <span className="min-w-0 wrap-anywhere text-foreground">{check.name}</span>
       </div>
@@ -375,10 +375,10 @@ export function PersonalDetail({
     >
       <section
         aria-label="Détail GitHub"
-        className="min-w-0 space-y-4 wrap-anywhere px-[clamp(1.25rem,3cqw,4rem)] pb-8"
+        className="min-w-0 space-y-4 wrap-anywhere px-pane pb-6"
       >
         <div className="flex min-h-14 flex-wrap items-center justify-between gap-2 py-2 text-xs text-muted-foreground">
-          <span className="flex items-center gap-1.5">
+          <span className="flex items-center gap-1">
             <span>{pr.repo}</span>
             <ChevronRight aria-hidden className="size-3.5" />
             <span className="font-medium text-foreground"><PullLink repo={pr.repo} number={pr.number} /></span>
@@ -386,7 +386,7 @@ export function PersonalDetail({
           {(detail || problem) && (
             <Button
               variant="ghost"
-              className="h-8 gap-1.5 px-2 text-xs"
+              className="-mr-3"
               disabled={busy || stale}
               onClick={() => {
                 setCommentHead(undefined);
@@ -404,12 +404,12 @@ export function PersonalDetail({
             La révision a changé. Vérifie les commentaires de la nouvelle version.
           </p>
         )}
-        <div className="flex min-h-5 flex-col gap-1.5 pt-1.5 text-xs text-muted-foreground">
+        <div className="flex min-h-5 flex-col gap-1 pt-2 text-xs text-muted-foreground">
           {detail && page?.at ? (
             <p className="m-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
               <GitBranch aria-hidden className="size-3.5 shrink-0" />
               <span className="font-medium text-foreground">{detail.author}</span>
-              <code className="rounded bg-secondary px-1 py-0.5 text-[0.75rem] text-foreground">
+              <code className="rounded bg-secondary px-1 text-sm text-foreground">
                 {detail.branch} → {detail.baseBranch}
               </code>
               <span>· GitHub lu le {dateLabel(page.at, now)}</span>
@@ -455,7 +455,7 @@ export function PersonalDetail({
                   key={name}
                   ref={name === 'CI' ? checksTab : undefined}
                   aria-pressed={section === name}
-                  className="border-0 px-2.5 py-1.5 text-[0.8125rem] font-medium aria-pressed:bg-secondary aria-pressed:font-semibold aria-pressed:text-foreground"
+                  className="aria-pressed:bg-secondary aria-pressed:font-semibold aria-pressed:text-foreground"
                   onClick={() => showSection(name)}
                 >
                   {name}
@@ -559,7 +559,7 @@ export function PersonalDetail({
                   </p>
                 )}
                 {detail.threads.map((thread, i) => (
-                  <div key={i} className="rounded-md border border-border p-3.5">
+                  <div key={i} className="rounded-md border border-border p-4">
                     <p className="m-0 text-sm text-muted-foreground">
                       {thread.path}
                       {thread.line != null
@@ -647,14 +647,14 @@ export function PersonalDetail({
       </section>
       <aside
         aria-label="État de la PR"
-        className="flex flex-col gap-5 px-[clamp(1.25rem,1.8cqw,2.25rem)] pb-8 min-[64rem]:sticky min-[64rem]:top-0 min-[64rem]:h-[calc(100dvh-6.625rem)] min-[64rem]:max-h-[calc(100dvh-6.625rem)] min-[64rem]:overflow-y-auto min-[64rem]:border-l min-[64rem]:bg-surface-subtle overscroll-contain wrap-anywhere"
+        className="flex flex-col gap-6 px-6 pb-6 min-[64rem]:sticky min-[64rem]:top-0 min-[64rem]:h-[calc(100dvh-6.625rem)] min-[64rem]:max-h-[calc(100dvh-6.625rem)] min-[64rem]:overflow-y-auto min-[64rem]:border-l min-[64rem]:bg-surface-subtle overscroll-contain wrap-anywhere"
       >
         <div className="flex h-14 shrink-0 items-center gap-2 text-xs text-muted-foreground">
           <GitPullRequest aria-hidden className="size-4" />
           <h2 className="m-0 text-xs font-medium text-muted-foreground">État de la PR</h2>
         </div>
         <p className="m-0 text-base font-semibold tracking-tight text-foreground">{statusText(pr.fact)}</p>
-        <div className={section === 'CI' ? 'pt-1 max-[64rem]:hidden' : 'pt-1'}>
+        <div className={section === 'CI' ? 'max-[64rem]:hidden' : undefined}>
           <div className="flex items-baseline justify-between gap-2">
             <h3 className="text-sm font-semibold text-foreground">CI GitHub</h3>
             {ciCounts && <span className="text-sm text-muted-foreground tabular-nums">{ciCounts}</span>}
@@ -667,7 +667,7 @@ export function PersonalDetail({
                 : 'Bilan inconnu'}
           </p>
           {inspectorChecks.length > 0 && (
-            <ul className="mt-3 space-y-2 text-[0.8125rem]">
+            <ul className="mt-3 space-y-2 text-sm">
               {inspectorChecks.map((check, i) => (
                 <li key={check.name + ':' + i} className="flex items-start gap-2 text-foreground">
                   <span className="mt-0.5">
@@ -675,7 +675,7 @@ export function PersonalDetail({
                   </span>
                   <span className="min-w-0 flex-1 wrap-anywhere">
                     {check.name}
-                    <span className="ml-1.5 text-xs text-muted-foreground">
+                    <span className="ml-1 text-xs text-muted-foreground">
                       · {checks[check.status] ?? check.status}
                     </span>
                   </span>
@@ -690,7 +690,7 @@ export function PersonalDetail({
           )}
         </div>
         {linkedMission && (
-          <div className="pt-1">
+          <div>
             <h3 className="text-sm font-semibold text-foreground">Mission liée</h3>
             <p className="mt-1 text-xs text-muted-foreground">
               {missionDisplay(linkedMission, scope.board).title} · {statusText(linkedMission.fact)}
@@ -698,12 +698,12 @@ export function PersonalDetail({
           </div>
         )}
         {(talkAbout || (discuss && linkedMission)) && (
-          <div className="pt-1 max-[64rem]:order-first">
+          <div className="max-[64rem]:order-first">
             <h3 className="text-sm font-semibold text-foreground">Chief of Staff</h3>
             <Button
               variant="soft"
               data-part="pr-discussion"
-              className="mt-2.5 scroll-my-2"
+              className="mt-2 scroll-my-2"
               onClick={(event) => {
                 setCommentHead(section === 'Commentaires' && detail ? pr.head ?? undefined : undefined);
                 event.currentTarget.focus({ preventScroll: true });
@@ -721,11 +721,11 @@ export function PersonalDetail({
           </div>
         )}
         {inspect && (
-          <div className="pt-1">
+          <div>
             <h3 className="text-sm font-semibold text-foreground">Vérifications Fleet</h3>
             <Button
               variant="soft"
-              className="mt-2.5"
+              className="mt-2"
               data-part="pr-result"
               onClick={(event) => {
                 setCommentHead(section === 'Commentaires' && detail ? pr.head ?? undefined : undefined);

@@ -290,7 +290,7 @@ export function Palette({
           {openAgents && (
             <Button
               variant="ghost"
-              className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+              className="text-muted-foreground hover:text-foreground"
               onClick={openAgents}
             >
               Activités observées ({agentCount})
@@ -300,7 +300,7 @@ export function Palette({
       }
     >
       <Command label="Destinations" shouldFilter={false} loop vimBindings={false}>
-        <div className="sticky top-0 z-10 flex items-center gap-2 bg-background pt-3.5 pb-2">
+        <div className="sticky top-0 z-10 flex items-center gap-2 bg-background pt-4 pb-2">
           <div className="relative min-w-0 flex-1">
             <Search aria-hidden className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
             {/* `asChild` keeps a real search box: the library would announce a combobox. */}
@@ -313,7 +313,7 @@ export function Palette({
                 aria-labelledby={undefined}
                 aria-expanded={undefined}
                 placeholder="Espace, décision, PR, vérification ou agent"
-                className="py-2.5 pl-9 text-sm"
+                className="h-10 pl-9 text-base max-[32.5rem]:h-11"
               />
             </Command.Input>
           </div>
@@ -342,7 +342,7 @@ export function Palette({
                   key={entry.id}
                   value={entry.id}
                   onSelect={() => go(entry)}
-                  className="relative flex cursor-pointer scroll-mt-18 scroll-mb-12 items-baseline gap-3 rounded-sm px-2.5 py-2 text-sm/5 text-foreground"
+                  className="relative flex cursor-pointer scroll-mt-18 scroll-mb-12 items-baseline gap-3 rounded-sm px-2 py-2 text-sm/5 text-foreground"
                 >
                   <span className="min-w-0 flex-1">{entry.name}</span>
                   {entry.detail && (
@@ -356,7 +356,7 @@ export function Palette({
             </Command.Group>
           ))}
         </Command.List>
-        <p role="status" className="m-0 px-2 py-3 text-[0.8125rem]/5 text-muted-foreground">
+        <p role="status" className="m-0 px-2 py-3 text-sm text-muted-foreground">
           {shown.length === 0
             ? `Aucun résultat pour « ${query.trim()} ».`
             : words.length === 0 && 'Écris un mot pour trouver aussi une PR ou un agent.'}

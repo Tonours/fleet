@@ -113,7 +113,7 @@ test(
     );
     expect(mutations).toBe(0);
 
-    // Preserve typography (16px messages, 19px question) and bottom follow button.
+    // Preserve typography (16px messages, 24px question) and bottom follow button.
     const msgSize = await page
       .locator('[data-part=message] .reading-copy p')
       .last()
@@ -139,7 +139,7 @@ test(
       .locator('[data-part=priority] h2')
       .first()
       .evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
-    expect(questionSize).toBe(19);
+    expect(questionSize).toBe(24);
     await expect(cue).toHaveCount(0);
     const back = page.locator('[data-part=return-reading]');
     await expect(back).toBeVisible();

@@ -73,7 +73,7 @@ export function Requests({
         </StatusLabel>
       )}
       {[...rows.values()].map((pr) => (
-        <div key={identity(pr)} data-pull={identity(pr)} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
+        <div key={identity(pr)} data-pull={identity(pr)} className="flex flex-wrap items-center justify-between gap-2 py-2">
           <strong>
             {pr.repo} #{pr.number}
           </strong>

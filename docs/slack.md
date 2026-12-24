@@ -117,7 +117,7 @@ Three rules hold everywhere:
 6. `fleet status` shows `slack: connected`. Send `topo` to check in the app's **Messages** tab, or `@fleet topo` in the channel.
 
 > [!WARNING]
-> Anyone who holds your Slack account, or its tokens, acts as you for what Slack can do: answer, approve and reject. Run `[slack]` on one Mac only: a second daemon with the same app would split the events between them. In a channel, every member reads what the bot posts, args included, though only you can act.
+> Anyone who holds your Slack account, or its tokens, acts as you for what Slack can do: answer, approve and reject. Run `[slack]` on one machine only: a second daemon with the same app would split the events between them. In a channel, every member reads what the bot posts, args included, though only you can act.
 
 ### Update an app already installed
 
@@ -642,7 +642,7 @@ An agent file with `slack: true` ([Configuration](configuration.md#agents)) post
 
 With `[sources] routines` ([Operations](operations.md#the-routines-view)), fleet sends a message about a routine in three cases, as `Report · routines · <routine> <kind>`, with no button.
 
-- `failed`: the latest run of the routine failed or was interrupted. The text gives the routine and its launchd label, how it ended (`failed with exit code <n>`, `was killed by <signal>` or `was interrupted`), when the run started, and the run's summary (200 characters, redacted).
+- `failed`: the latest run of the routine failed or was interrupted. The text gives the routine and its service label, how it ended (`failed with exit code <n>`, `was killed by <signal>` or `was interrupted`), when the run started, and the run's summary (200 characters, redacted).
 - `late`: two scheduled runs were missed. The text gives the two slots and the last run. fleet must have seen the state for ten minutes without a gap of more than five minutes between its checks, so a Mac that slept through both slots and ran the routine on waking sends nothing. The ten minutes start again whenever the routine is not seen late in a check: its row is unsettled (the record kept changing), its record cannot be read, the routine is missing from the folder, or it ran in time.
 - `recovered`: a run succeeded after a `failed` or `late` message. The text gives the run's start time.
 

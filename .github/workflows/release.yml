@@ -55,6 +55,71 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: stable
+      - name: Check that the tag names the version
+        run: |
+          if ! grep -qxF "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml; then
+            echo "The tag $GITHUB_REF_NAME does not match the version in Cargo.toml." >&2
+            exit 1
+          fi
+      - name: Build Linux binaries
+        run: cargo build --release --locked --bins
+      - name: Package x86-64 binaries
+        run: |
+          stage="$(mktemp -d "$RUNNER_TEMP/fleet.XXXXXX")"
+          trap 'rm -rf "$stage"' EXIT
+          mkdir "$stage/bin"
+          for name in fleet fleet-daemon fleet-service fleet-context-size fleet-smoke-herdr; do
+            readelf -h "target/release/$name" | grep X86-64 >/dev/null
+            install -m 0755 "target/release/$name" "$stage/bin/$name"
+          done
+          git rev-parse HEAD > "$stage/COMMIT"
+          tar -czf "$RUNNER_TEMP/fleet-linux-x86_64.tar.gz" -C "$stage" COMMIT bin
+      - name: Check the packaged files
+        run: |
+          unpacked="$(mktemp -d "$RUNNER_TEMP/unpacked.XXXXXX")"
+          trap 'rm -rf "$unpacked"' EXIT
+          tar --same-permissions -xzf "$RUNNER_TEMP/fleet-linux-x86_64.tar.gz" -C "$unpacked"
+          test "$(cat "$unpacked/COMMIT")" = "$GITHUB_SHA"
+          packed="$(cd "$unpacked" && find . -mindepth 1 -printf '%y %m %P\n' | LC_ALL=C sort)"
+          expected="d 755 bin
+          f 644 COMMIT
+          f 755 bin/fleet
+          f 755 bin/fleet-context-size
+          f 755 bin/fleet-daemon
+          f 755 bin/fleet-service
+          f 755 bin/fleet-smoke-herdr"
+          if [ "$packed" != "$expected" ]; then
+            echo "The archive does not hold what a release needs:" >&2
+            echo "$packed" >&2
+            exit 1
+          fi
+          for name in fleet fleet-daemon fleet-service fleet-context-size fleet-smoke-herdr; do
+            cmp "target/release/$name" "$unpacked/bin/$name"
+          done
+          status=0
+          "$unpacked/bin/fleet" </dev/null >/dev/null 2>&1 || status=$?
+          if [ "$status" -ne 2 ]; then
+            echo "The packaged fleet CLI did not run as expected (exit $status)." >&2
+            exit 1
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fleet-linux-x86_64
+          path: ${{ runner.temp }}/fleet-linux-x86_64.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
   desktop-linux:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -133,7 +198,7 @@ jobs:
           retention-days: 7
 
   publish:
-    needs: [macos, desktop-linux, desktop-macos]
+    needs: [macos, linux, desktop-linux, desktop-macos]
     runs-on: ubuntu-latest
     timeout-minutes: 120
     permissions:
@@ -163,11 +228,11 @@ jobs:
           fi
           gh run watch --repo "$GITHUB_REPOSITORY" "$run" --exit-status --interval 30
           attempt="$(gh run view --repo "$GITHUB_REPOSITORY" "$run" --json attempt --jq .attempt)"
-          verdict="$(gh run view --repo "$GITHUB_REPOSITORY" "$run" --attempt "$attempt" --json conclusion,jobs --jq '"\(.conclusion) \([.jobs[] | select(.name == "macos")][0].conclusion // "missing")"')"
+          verdict="$(gh run view --repo "$GITHUB_REPOSITORY" "$run" --attempt "$attempt" --json conclusion,jobs --jq '"\(.conclusion) \([.jobs[] | select(.name == "macos" or .name == "linux").conclusion] | join(" "))"')"
           latest="$(gh run view --repo "$GITHUB_REPOSITORY" "$run" --json attempt --jq .attempt)"
           newest="$(find_run)"
-          if [ "$verdict" != "success success" ] || [ "$latest" != "$attempt" ] || [ "$newest" != "$run" ]; then
-            echo "CI run $run attempt $attempt: run and macos job $verdict, latest attempt $latest, newest run $newest. Re-run all jobs of the newest CI run, then of this workflow." >&2
+          if [ "$verdict" != "success success success" ] || [ "$latest" != "$attempt" ] || [ "$newest" != "$run" ]; then
+            echo "CI run $run attempt $attempt: run, linux and macos jobs $verdict, latest attempt $latest, newest run $newest. Re-run all jobs of the newest CI run, then of this workflow." >&2
             exit 1
           fi
       - name: Publish the release with its files
@@ -175,7 +240,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd "$RUNNER_TEMP/release"
-          files=(fleet-macos-arm64.tar.gz fleet-desktop-macos-arm64.zip fleet-desktop-linux-amd64.deb fleet-desktop-linux-amd64.tar.gz)
+          files=(fleet-macos-arm64.tar.gz fleet-linux-x86_64.tar.gz fleet-desktop-macos-arm64.zip fleet-desktop-linux-amd64.deb fleet-desktop-linux-amd64.tar.gz)
           sha256sum "${files[@]}" > SHA256SUMS
           tagged="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF" --jq .sha)"
           if [ "$tagged" != "$GITHUB_SHA" ]; then

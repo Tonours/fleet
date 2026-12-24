@@ -44,6 +44,7 @@ function check(t, { system = 'Darwin', macos = '14.0', node = '24', shard = '--s
     jq: 'exit 0',
     'pkg-config': 'exit 0',
     'dpkg-deb': 'exit 0',
+    bwrap: 'exit 0',
     swift: 'record "$@"',
     node: `[ "$1" = -p ] && { echo ${node}; exit; }\n[ "$1" != scripts/test-shard.mjs ] || echo "${shard}"\nrecord "$@"`,
     cargo: '[ -z "${CARGO_TARGET_DIR-}${CARGO_BUILD_TARGET_DIR-}" ] && record "$@"',
@@ -82,7 +83,8 @@ for (const system of ['macOS', 'Linux']) {
     assert.equal(status, 0);
     const [expected, other] = [desktopWorkflow(system), desktopWorkflow(system === 'macOS' ? 'Linux' : 'macOS')];
     assert.ok(expected.includes('app/desktop: npm run package'));
-    assert.equal(expected.includes('app/desktop: node tests/restart.mjs'), system === 'macOS');
+    assert.ok(expected.includes('app/desktop: node tests/restart.mjs'));
+    assert.equal(expected.includes('app/desktop: swift tests/layout.swift'), system === 'macOS');
     assert.equal(expected.includes('app/desktop: sh tests/deb.sh'), system === 'Linux');
     // The format comes first here: it is the cheapest step.
     const format = 'app/desktop/src-tauri: cargo fmt --check';
@@ -93,13 +95,13 @@ for (const system of ['macOS', 'Linux']) {
 
   test(`on ${system} it runs the Rust and helper commands of ci.yml as they are written there`, t => {
     const { commands } = check(t, system === 'macOS' ? {} : linux);
-    const mac = ['macos-lint', 'macos-tests'];
+    const own = system.toLowerCase();
     const expected = [
-      ...workflow('ci.yml', system, '.', ['node', 'format', ...(system === 'macOS' ? mac : ['linux-library'])]),
+      ...workflow('ci.yml', system, '.', ['node', 'format', `${own}-lint`, `${own}-tests`]),
       '.: cargo check --locked -p fleet --lib',
     ].map(command => command.replace(' $targets', ' --shard 1 of 1'));
     assert.ok(expected.includes(helpers));
-    assert.equal(expected.some(command => command.endsWith('--no-fail-fast --shard 1 of 1')), system === 'macOS');
+    assert.ok(expected.some(command => command.endsWith('--no-fail-fast --shard 1 of 1')));
     assert.deepEqual(expected.filter(command => command !== helpers && !commands.includes(command)), []);
     const ran = commands.find(command => command.startsWith('.: node --test '));
     const files = ['scripts', 'scripts/daily-improvement'].flatMap(folder =>
@@ -109,16 +111,15 @@ for (const system of ['macOS', 'Linux']) {
 }
 
 test('it says what it leaves to CI', t => {
-  assert.match(check(t).stdout, /check: passed.*\n.*left to CI, which has Linux: the check of the library there and the build of the desktop app\n.*left to CI on every machine: the secret scan and the visual comparison\n$/);
-  const { stdout, commands } = check(t, linux);
-  assert.match(stdout, /check: passed.*\n.*left to CI.*: the daemon suite, the examples, the doc tests, the layout in WKWebView and the daemon restart\n.*left to CI on every machine: the secret scan and the visual comparison\n$/);
-  assert.ok(!commands.some(command => command.startsWith('.: node scripts/test-shard.mjs')));
+  assert.match(check(t).stdout, /check: passed.*\n.*left to CI, which has Linux: the daemon suite and the build of the desktop app there\n.*left to CI on every machine: the secret scan and the visual comparison\n$/);
+  const { stdout } = check(t, linux);
+  assert.match(stdout, /check: passed.*\n.*left to CI, which has macOS: the daemon suite there and the layout in WKWebView\n.*left to CI on every machine: the secret scan and the visual comparison\n$/);
 });
 
 test('without the window libraries it says so and where to find them', t => {
   const { status, stdout, commands } = check(t, { ...linux, without: [...linux.without, 'pkg-config'] });
   assert.equal(status, 0);
-  assert.match(stdout, /not run: the native window, its demo and its package\. .*desktop\.yml/);
+  assert.match(stdout, /not run: the native window, its demo, the daemon restart and the package\. .*desktop\.yml/);
   assert.ok(!commands.some(command => command.startsWith('app/desktop/src-tauri: cargo clippy')));
 });
 
@@ -177,6 +178,7 @@ for (const [name, options, expected] of [
   ['macOS is too old for the browser', { macos: '13.7.8' }, /macOS 13\.7\.8 has no Chromium.*\n.*macOS 14 or later/],
   ['node is older than in CI', { node: '22' }, /node 22 is not the version CI runs\n.*Node 24: https:\/\/nodejs\.org/],
   ['node is newer than in CI', { node: '26' }, /node 26 is not the version CI runs\n.*Node 24: https:\/\/nodejs\.org/],
+  ['bubblewrap is missing on Linux', { ...linux, without: [...linux.without, 'bwrap'] }, /bubblewrap is missing\n.*bwrap/],
   ['the Command Line Tools are missing', { without: ['xcrun'] }, /Command Line Tools are missing\n.*xcode-select --install/],
 ]) {
   test(`${name}: nothing runs and the message says what to install`, t => {

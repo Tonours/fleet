@@ -10,7 +10,7 @@ Work on a linked checkout ([Install](install.md#1-install-the-plugin)), so the d
 - A stable Rust toolchain with `rustfmt` and `clippy`. macOS builds also use `xcrun swiftc`, `sips`, `iconutil` and `codesign`, supplied by macOS and its Command Line Tools.
 - node 24 with its npm: the fakes in `crates/fleet/tests/fixtures/*.cjs` run on it.
 - [jq](https://jqlang.org/download), which macOS 15 and later include.
-- On Linux, a C compiler, `pkg-config` and OpenSSL's development files: `sudo apt install build-essential pkg-config libssl-dev` on Debian and Ubuntu.
+- On Linux, a C compiler, `pkg-config`, OpenSSL's development files and bubblewrap: `sudo apt install build-essential pkg-config libssl-dev bubblewrap` on Debian and Ubuntu. The suite also uses `python3` and `unshare`, and needs unprivileged user namespaces. Ubuntu blocks them since 24.04: `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` allows them until the next boot.
 - On a minimal Linux, the system libraries of Playwright's Chromium too. After `npm ci` in `app/desktop`, run `npx playwright install-deps chromium` there: it uses `sudo` and `apt`.
 
 ## Code map
@@ -35,7 +35,7 @@ You work in one crate, `crates/fleet`. The entrypoints are in `src/bin/`; the da
 | `harness/`, `runtime/`, `host/` | Harness arguments, output and transcript parsing; the pane runtime adapters (`runtime/herdr.rs`, `runtime/hc.rs`); process liveness and machine idle time. |
 | `board/`, `cli/` | The `fleet topo` text and JSON, and command parsing. |
 | `control/` | The `fleet control` cockpit: tabs, journal, activity series and deciding with a `seen` token. |
-| `service/setup.rs`, `paths.rs` | Setup, activation, updates, launchd and default paths. |
+| `service/`, `paths.rs` | Setup, activation, updates, the service on launchd or systemd, and default paths. |
 
 `plugin/fleet.sh` and `herdr-plugin.toml` connect that build to herdr. `app/mods/fleet` is the herdr app mod, which draws the spaces list, a bar of what waits on you and the window that answers it.
 
@@ -92,7 +92,7 @@ sh scripts/check.sh
 
 The script runs the commands of CI as CI writes them, cheapest first: the format, the helper scripts, clippy, the desktop interface, its native window and its package, then the whole Rust suite. It downloads the npm dependencies and Playwright's Chromium. It stops at the first failure and prints the command to run alone. The secret scan and the visual comparison stay in CI.
 
-Off macOS it leaves out the daemon suite, the examples, the doc tests and the two desktop checks that need macOS. On Linux it builds the native window when the packages that the [desktop CI job](../.github/workflows/desktop.yml) lists are installed, and reads the package when `dpkg-deb` is there. Its last lines say what it left out. CI runs the desktop checks only when a pull request, or a push to `main`, changes the paths listed at the top of that job.
+Each system leaves the checks of the other to CI. On Linux it builds the native window when the packages that the [desktop CI job](../.github/workflows/desktop.yml) lists are installed, and reads the package when `dpkg-deb` is there. Its last lines say what it left out. CI runs the desktop checks only when a pull request, or a push to `main`, changes the paths listed at the top of that job.
 
 While you work, run the test file of what you change: `cargo test --test <file>`, or `npx playwright test tests/<name>.spec.ts` in `app/desktop` after `npm run build`.
 
@@ -106,7 +106,9 @@ While you work, run the test file of what you change: `cargo test --test <file>`
 | --- | --- | --- |
 | `node` | Ubuntu | `node --test scripts/*.test.mjs scripts/daily-improvement/*.test.mjs`, the helper scripts. |
 | `format` | Ubuntu | `cargo fmt --check`. |
-| `linux-library` | Ubuntu | `cargo check --locked -p fleet --lib`, with the architecture and CI policy tests. |
+| `linux-lint` | Ubuntu | `cargo check --locked -p fleet --lib`, clippy as on macOS, the examples and the doc tests. |
+| `linux-tests` | Ubuntu, three machines | The other targets of `cargo test --locked --no-fail-fast`. |
+| `linux` | Ubuntu | Passes when the Linux lint and the three shares passed. |
 | `macos-lint` | macOS | `cargo clippy --locked --all-targets -- -D warnings`, the examples and the doc tests. |
 | `macos-tests` | macOS, three machines | The other targets of `cargo test --locked --no-fail-fast`. |
 | `macos` | Ubuntu | Passes when the lint and the three shares passed. |
@@ -114,7 +116,7 @@ While you work, run the test file of what you change: `cargo test --test <file>`
 
 `scripts/test-shard.mjs` deals the test targets Cargo lists: a new test joins a machine without being declared, and `node scripts/test-shard.mjs 1 3` prints a share.
 
-Deliver a commit whose CI run passed, `macos` job included. A new commit cancels the PR's earlier run. Each `main` commit has its own concurrency group, so newer commits do not replace its running or queued checks.
+Deliver a commit whose CI run passed, `macos` and `linux` jobs included. A new commit cancels the PR's earlier run. Each `main` commit has its own concurrency group, so newer commits do not replace its running or queued checks.
 
 The other workflows:
 
@@ -123,7 +125,7 @@ The other workflows:
 | [`desktop.yml`](../.github/workflows/desktop.yml) | A pull request or a push to `main` that changes the paths at its top | Checks, tests and packages the desktop window on Ubuntu and macOS. |
 | [`desktop-visual.yml`](../.github/workflows/desktop-visual.yml) | Each pull request | Compares screenshots of the desktop interface before and after the change, and uploads them as an artifact. |
 | [`cli-contract.yml`](../.github/workflows/cli-contract.yml) | Daily and on demand | Checks the harness flags fleet passes, as below. |
-| [`release.yml`](../.github/workflows/release.yml) | A pushed `v1.2.3` tag | Builds the macOS binaries and Fleet Desktop for macOS and Linux, then publishes the GitHub release with them ([Release](#release)). |
+| [`release.yml`](../.github/workflows/release.yml) | A pushed `v1.2.3` tag | Builds the binaries and Fleet Desktop for macOS and Linux, then publishes the GitHub release with them ([Release](#release)). |
 
 `cli-contract` installs the latest public release of `claude`, `codex` and `pi` from npm on an Ubuntu runner, with read-only `contents` permission, no checkout credentials, pinned actions and no secret. It checks that each flag and subcommand fleet passes still appears in that CLI's `--help` output (`codex exec --help` for Codex flags). It makes no API call. `hc` is not checked: it is not publicly installable.
 
@@ -131,7 +133,7 @@ The list is `crates/fleet/tests/fixtures/harness-cli-flags.txt`, one `<cli> <tok
 
 ### The notification helper
 
-Cargo's macOS build script compiles the small UserNotifications helper in `app/notifications`, converts the selected `assets/brand/fleet-logo.png` to ICNS and signs its Fleet bundle ad hoc. Glass/Hero are copied from the build Mac's system sounds into the bundle because UserNotifications resolves bundled sound files. The signed bundle is embedded in the Rust binaries, so the existing source and dist build paths need no separate install step. Builds target the Cargo architecture explicitly. Linux sends through `notify-send` and has no helper to build. Non-macOS targets skip helper generation; the rest of Fleet still requires macOS.
+Cargo's macOS build script compiles the small UserNotifications helper in `app/notifications`, converts the selected `assets/brand/fleet-logo.png` to ICNS and signs its Fleet bundle ad hoc. Glass/Hero are copied from the build Mac's system sounds into the bundle because UserNotifications resolves bundled sound files. The signed bundle is embedded in the Rust binaries, so the existing source and dist build paths need no separate install step. Builds target the Cargo architecture explicitly. Linux sends through `notify-send` and has no helper to build. Non-macOS targets skip helper generation.
 
 `cargo test --locked --test notifications --test interruptions --test herdr_cli --test runtime_contract` checks routing, safe fallback, deadlines, producer headings, acknowledgement, signed extraction and literal payloads. The native extraction test runs the helper's `--validate` mode, which neither registers the bundle nor requests notification permission. In-process daemon fixtures keep native delivery off by default. The production `fleet-daemon` entrypoint enables it; `fleet-smoke-herdr` still tests the legacy host contract.
 
@@ -148,11 +150,11 @@ Integration fixtures pass `CARGO_BIN_EXE_fleet` as the daemon's CLI path. The on
 
 ## Docs stay in sync
 
-`crates/fleet/tests/docs.rs` fails when a command of the CLI usage is missing from [docs/cli.md](cli.md) or from `skills/fleet/SKILL.md`, and (on macOS) when the method table of [docs/protocol.md](protocol.md) differs from the methods the daemon's `hello` reports. Document a new command in both files and a new socket method in the table.
+`crates/fleet/tests/docs.rs` fails when a command of the CLI usage is missing from [docs/cli.md](cli.md) or from `skills/fleet/SKILL.md`, and when the method table of [docs/protocol.md](protocol.md) differs from the methods the daemon's `hello` reports. Document a new command in both files and a new socket method in the table.
 
 Run it with `cargo test --locked --test docs`. It checks command names only. Compare options, caller restrictions and defaults with `src/cli/run.rs`, `src/config/schema.rs` and the daemon handlers when changing them. The [skill references](../skills/fleet/references/) need the same update.
 
-The integration tests use fake harnesses, herdr, GitHub, Slack and launchd in temporary folders. Passing them verifies those contracts; real harness behavior needs the smoke test below, and Slack's agent container still needs its [throwaway-app probe](slack.md#agent-container).
+The integration tests use fake harnesses, herdr, GitHub, Slack, launchd and systemd in temporary folders. Passing them verifies those contracts; real harness behavior needs the smoke test below, and Slack's agent container still needs its [throwaway-app probe](slack.md#agent-container).
 
 Fake herdr's detached shells, agents and lingering children hold a connection to their Rust test runner. `cargo test --locked --test fixture_owner` checks this lifetime, and missing or invalid owner channels.
 
@@ -199,7 +201,7 @@ The trust reader depends on `hasTrustDialogAccepted`, a per-project flag in `~/.
 
 ## hc suites
 
-`scripts/hc-e2e.sh` downloads the pinned herdr-core release into `../.hc/<version>/` (or `$HC_CACHE`), checks its SHA-256, and runs three suites against a real `hc`:
+`scripts/hc-e2e.sh` downloads the pinned herdr-core release for this system (Apple silicon or Linux x86-64) into `../.hc/<version>-<system>/` (or `$HC_CACHE`), checks its SHA-256, and runs three suites against a real `hc`:
 
 - `runtime_contract`: one scenario list against the fake herdr and against `hc`, same assertions.
 - `hc_isolation`: the guard below.
@@ -239,7 +241,7 @@ Each case starts its own core under a scratch `/tmp/fh-*` root: its own `HOME`, 
 
 Run the herdr smoke test before tagging the commit to release. Tag a commit that was the tip of a push to `main`, such as a merged pull request: GitHub starts a CI run for the tip of each push only, and none when the push skips CI (`[skip ci]`).
 
-The release workflow builds in three jobs without write access: `macos` for the binaries, `desktop-macos` and `desktop-linux` for the window. Once all three pass, its `publish` job runs on a fresh runner, without the tagged commit's code: it waits for that commit's newest CI run on `main` and publishes the release only when the latest attempt of that run succeeded with its `macos` job. Otherwise it publishes nothing: re-run all jobs of that CI run (GitHub allows it for 30 days), then all jobs of the release workflow, or release a newer commit that has a CI run.
+The release workflow builds in four jobs without write access: `macos` and `linux` for the binaries, `desktop-macos` and `desktop-linux` for the window. Once all four pass, its `publish` job runs on a fresh runner, without the tagged commit's code: it waits for that commit's newest CI run on `main` and publishes the release only when the latest attempt of that run succeeded with its `macos` and `linux` jobs. Otherwise it publishes nothing: re-run all jobs of that CI run (GitHub allows it for 30 days), then all jobs of the release workflow, or release a newer commit that has a CI run.
 
 GitHub runs the release workflow of the tagged commit, so the gate stops a release of a commit whose CI failed, not of a commit that changes its own release workflow. A release of a commit older than this gate builds without it, so run the native checks by hand first:
 
@@ -263,10 +265,11 @@ The [release workflow](../.github/workflows/release.yml) runs for `v1.2.3` tags 
 | File | Content |
 | --- | --- |
 | `fleet-macos-arm64.tar.gz` | The five executables in `bin/` and the source SHA in `COMMIT`. |
+| `fleet-linux-x86_64.tar.gz` | The same for Linux x86-64, built on Ubuntu 24.04: it needs glibc 2.39 or later and OpenSSL 3. |
 | `fleet-desktop-macos-arm64.zip` | `Fleet Desktop.app`, signed locally and not notarized. |
 | `fleet-desktop-linux-amd64.deb` | The window for Ubuntu and Debian, built on Ubuntu 24.04. |
 | `fleet-desktop-linux-amd64.tar.gz` | The content of that package, for the other distributions. |
-| `SHA256SUMS` | The digest of the four files. |
+| `SHA256SUMS` | The digest of the five files. |
 
 The names hold no version, so the [install links](install.md#fleet-desktop) to the latest release never change. The release becomes public once every file is on it: when an upload fails, `gh` deletes the draft, and you re-run the workflow. If its log says `cleaning up draft failed`, delete the draft by hand first. It never replaces a release already published for the tag.
 

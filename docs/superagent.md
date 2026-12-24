@@ -164,7 +164,7 @@ fleet watchdog --print-plist
 ```
 
 The standalone `fleet-watchdog` binary accepts the same options. The last
-command prints an optional launchd definition for the executable that was invoked
+command, on macOS only, prints an optional launchd definition for the executable that was invoked
 (`fleet watchdog` or the standalone binary); it installs nothing. `fleet-service
 setup` and `activate` install the job themselves while `enabled = true` (see
 [the service](operations.md#the-service)); print the definition only for a manual
@@ -173,7 +173,7 @@ job running. Keep it separate from the daemon's job and use the same config/data
 directory variables.
 The definition writes stdout and stderr to `~/Library/Logs/fleet/watchdog.log`
 (the daemon's `daemon.log` folder), where a schema-skew exit or an open error is
-visible. Create that folder first if the daemon has not. A job installed from an
+visible (`~/.local/state/fleet/watchdog.log` for the systemd unit of Linux). Create that folder first if the daemon has not. A job installed from an
 older definition has no log keys: print the definition again and reload the job.
 
 The observer opens Fleet's SQLite database read-only with `query_only`, exact
@@ -182,7 +182,7 @@ Its observations and claimed reports go to its private `watchdog.sqlite` file.
 A missing or unopenable database (a WAL without its `-shm` file right after a
 daemon stop, for instance) is retried at the next pass of a running continuous watchdog (`--once` and a missing data directory at startup exit with code 1). A database on another
 schema version than the watchdog's build makes the continuous watchdog exit with
-code 3 after a graceful stop, so a launchd job with `KeepAlive` restarts it on
+code 3 after a graceful stop, so its launchd job or systemd unit restarts it on
 the binary now installed. Cleanly checkpointed
 databases are readable without sidecars. Lost WAL frames are detectable only when
 their absence changes the schema version; a main-file-only copy may pass that
@@ -227,6 +227,12 @@ PID, and the config and data paths recorded in the launchd job. Run `fleet-servi
 to refresh older daemon plists before enabling this option; it also installs the
 watchdog job. The watchdog rechecks
 liveness and authorization before asking launchd to replace the fixed Fleet job.
+
+On Linux, systemd already starts a dead daemon again after 10 s, so
+`restart_daemon = true` starts nothing there: the watchdog reports the dead
+daemon, and says so when its unit is stopped, which only you undo.
+`restart_stalled_daemon = true` makes the same checks against the systemd unit
+of the daemon, then restarts it only if it still runs.
 
 A healthy response clears the pending observations. The watchdog applies the configured
 confirmation window, one forced restart per run, a ten-minute cooldown and the
@@ -371,8 +377,10 @@ isolation from a compromised owner process.
 
 On Linux bubblewrap builds the sandbox from what it needs only: the system's
 programs and libraries, the `read_paths`, the export and the runtime directory.
-Nothing else of the host exists there, so `HOME`, `/etc` and `/run` are absent,
-and it has its own `/tmp`, `/proc` and `/dev`. A `read_paths` entry that is a
+Nothing else of the host exists there, so `HOME` and `/run` are absent, `/etc`
+holds only the loader cache, the alternatives, the time zone and what
+`read_paths` grants, and it has its own `/tmp`, `/proc` and `/dev`. A
+`read_paths` entry that is a
 protected path, lies inside one, or overlaps `/tmp`, `/var/tmp`, `/proc`, `/dev`,
 `/run`, `/sys` or the temporary directory fails the attempt. A protected file is
 hidden as it is when the command starts: one that is replaced during the run,

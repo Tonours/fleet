@@ -37,7 +37,8 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
 "#;
 
 /// Reads the last argument as the pane and answers from its file. `marks`
-/// counts the commands running together.
+/// counts the commands running together. On Linux one that Fleet killed takes a
+/// moment to go: with `settled`, a slow one counts those still there after 0.2 s.
 const HERDR: &str = r#"#!/bin/sh
 for pane; do :; done
 echo "$1 $2 $pane" >> "$OBS_ROOT/calls"
@@ -53,6 +54,23 @@ if [ -f "$OBS_ROOT/mixed" ]; then
   case "$pane" in
     *0|*5) ;; # Fast panes complete even on a busy runner.
     *) exec sleep 3 ;;
+  esac
+fi
+if [ -f "$OBS_ROOT/settled" ]; then
+  : > "$OBS_ROOT/marks/$$"
+  case "$pane" in
+    *0) ;; # With more fast panes, five commands at once go unseen.
+    *)
+      seen=
+      for mark in "$OBS_ROOT/marks/"*; do
+        if kill -0 "${mark##*/}" 2>/dev/null; then seen="$seen ${mark##*/}"; fi
+      done
+      sleep 0.2
+      n=0
+      for pid in $seen; do if kill -0 "$pid" 2>/dev/null; then n=$((n+1)); fi; done
+      echo "$n" >> "$OBS_ROOT/together"
+      exec sleep 3
+      ;;
   esac
 fi
 file="$OBS_ROOT/$1-$pane"
@@ -1020,7 +1038,12 @@ fn slow_herdr_panes_share_the_budget_and_take_turns() {
         t.shipped();
         // Mix immediate replies with panes that exceed READ. Sleeping on
         // all three commands made success depend on process launch speed.
-        t.file("mixed", "");
+        let mode = if cfg!(target_os = "linux") {
+            "settled"
+        } else {
+            "mixed"
+        };
+        t.file(mode, "");
         let mut asked = std::collections::HashSet::new();
         for _ in 0..2 {
             fs::write(t.dir.path().join("calls"), "").unwrap();

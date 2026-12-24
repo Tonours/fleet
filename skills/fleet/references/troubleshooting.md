@@ -4,12 +4,13 @@ Diagnose before you change anything. Each step reads. The fixes that write belon
 
 ## The daemon does not answer
 
-`fleet: cannot reach the fleet daemon at <socket>: <reason>` (exit 1). The owner can check `fleet logs daemon --no-follow`, which reads the daemon's log file without the daemon. The socket is `~/Library/Application Support/fleet/fleet.sock` (`FLEET_DATA_DIR`, `FLEET_SOCKET`).
+`fleet: cannot reach the fleet daemon at <socket>: <reason>` (exit 1). The owner can check `fleet logs daemon --no-follow`, which reads the daemon's log file without the daemon. The socket is `~/Library/Application Support/fleet/fleet.sock`, `~/.local/share/fleet/fleet.sock` on Linux (`FLEET_DATA_DIR`, `FLEET_SOCKET`).
 
-1. `launchctl print gui/$(id -u)/com.tonours.fleet`: is the launchd agent loaded, its `state`, its last exit code.
-2. `tail -n 50 ~/Library/Logs/fleet/daemon.log`: the daemon's own reason (a configuration that does not load, a crash).
-3. `~/Library/LaunchAgents/com.tonours.fleet.plist` names the daemon it runs; a path that no longer exists means the install moved.
-4. Fix (owner): the herdr action `fleet: setup` (`herdr plugin action invoke fleet-setup --plugin fleet`), or `bin/fleet-service setup` without the plugin, installs or refreshes the agent; `fleet restart` once the daemon answers again.
+1. `launchctl print gui/$(id -u)/com.tonours.fleet`, or `systemctl --user status com.tonours.fleet` on Linux: is the service loaded, its state, its last exit code.
+2. `tail -n 50 ~/Library/Logs/fleet/daemon.log`, or `~/.local/state/fleet/daemon.log` on Linux: the daemon's own reason (a configuration that does not load, a crash).
+3. `~/Library/LaunchAgents/com.tonours.fleet.plist`, or `~/.config/systemd/user/com.tonours.fleet.service` on Linux, names the daemon it runs; a path that no longer exists means the install moved.
+4. On Linux setup refuses without a systemd user session, and the daemon does not start on a kernel older than 6.5. `secret-tool` (Linear key, Slack tokens), `notify-send` (alerts) and `/usr/bin/bwrap` (Acting Ahead) are separate packages, named in `docs/install.md`: a missing one stops only its own feature.
+5. Fix (owner): the herdr action `fleet: setup` (`herdr plugin action invoke fleet-setup --plugin fleet`), or `bin/fleet-service setup` without the plugin, installs or refreshes the agent; `fleet restart` once the daemon answers again.
 
 ## A command is refused
 
@@ -80,7 +81,7 @@ Read its entry under `tickets` in `fleet context`: `state` and `note` say where 
 ## An install or update fails
 
 - `fleet build: no published binaries (<why>) and cargo not found; …`: `dist` does not hold this commit (`dist holds <commit>, not <commit>`: it is published by hand with `scripts/publish-dist.sh`, so it may lag `main`), the checkout has local changes, or git cannot fetch `dist`. Install Rust, then run `fleet: update` again; herdr keeps the installed version meanwhile. Installing Rust (rustup) makes the build compile from source instead.
-- `fleet-service update` refused: the clone has local changes, another install runs (its lock is named), or herdr lists the fleet plugin (one Mac runs one fleet: update the plugin with `fleet: update`).
+- `fleet-service update` refused: the clone has local changes, another install runs (its lock is named), or herdr lists the fleet plugin (one machine runs one fleet: update the plugin with `fleet: update`).
 - `fleet update: the plugin is linked from <root>; …`: a linked checkout updates by hand: `git pull --ff-only`, `sh plugin/fleet.sh build`, `fleet restart`.
 - `left <path>: not a fleet skill link`: setup found something else at `<home>/skills/fleet` and left it; link by hand if wanted (`ln -s <checkout>/skills/fleet <home>/skills/fleet`).
 

@@ -29,15 +29,16 @@ const TOKEN: &str = "xoxb-abcdefghij0123456789";
 const T0: i64 = 1_792_000_000_000;
 const DM: &str = "D0DMCHAN";
 
+/// The lock is not a folder: on Ubuntu 26.04 two `mkdir` at once can both succeed.
 const CURL: &str = r#"#!/bin/sh
 dir="$(dirname "$0")"
-while ! mkdir "$dir/lock" 2>/dev/null; do :; done
+while ! (set -C; : > "$dir/lock") 2>/dev/null; do :; done
 n=$(( $(cat "$dir/n" 2>/dev/null || echo 0) + 1 ))
 # Readers poll n while the writer is running. Publish only complete requests.
-cat > "$dir/call.$n" || { rmdir "$dir/lock"; exit 1; }
+cat > "$dir/call.$n" || { rm "$dir/lock"; exit 1; }
 echo $n > "$dir/n.tmp"
 mv "$dir/n.tmp" "$dir/n"
-rmdir "$dir/lock"
+rm "$dir/lock"
 method=$(sed -n 's/^url = ".*\/api\/\(.*\)"$/\1/p' "$dir/call.$n")
 while [ -f "$dir/hold.$method" ]; do sleep 0.01; done
 queue="$dir/reply.$method"

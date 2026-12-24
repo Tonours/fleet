@@ -32,6 +32,8 @@ if [ "$(uname -s)" = Darwin ]; then
 	version=$(sw_vers -productVersion)
 	[ "${version%%.*}" -ge 14 ] || refuse "macOS $version has no Chromium for the desktop tests" "run it on macOS 14 or later"
 	xcrun --find swiftc >/dev/null 2>&1 || refuse "the Command Line Tools are missing" "run: xcode-select --install"
+else
+	command -v bwrap >/dev/null 2>&1 || refuse "bubblewrap is missing" "install the package that brings /usr/bin/bwrap: Fleet runs the checks of Acting Ahead in it"
 fi
 
 step . 'cargo fmt --check'
@@ -47,11 +49,6 @@ step ./app/desktop 'npx playwright install --only-shell chromium'
 step ./app/desktop 'npm run test:components'
 step ./app/desktop 'npm run test:flows'
 
-if [ "$mac" = false ]; then
-	step . 'cargo test --locked --test architecture --test ci'
-	step . 'cargo test --locked --test docs'
-fi
-
 window=true
 [ "$mac" = true ] || pkg-config --exists webkit2gtk-4.1 ayatana-appindicator3-0.1 librsvg-2.0 2>/dev/null || window=false
 debian=true
@@ -63,30 +60,26 @@ if [ "$window" = true ]; then
 	step ./app/desktop/src-tauri 'cargo test --locked'
 	step ./app/desktop/src-tauri 'cargo build --locked --bins'
 	step ./app/desktop 'node tests/demo.mjs --check'
-	if [ "$mac" = true ]; then
-		step ./app/desktop 'cargo build --manifest-path ../../Cargo.toml --locked --bin fleet-daemon --bin fleet'
-		step ./app/desktop 'node tests/restart.mjs'
-	fi
+	step ./app/desktop 'cargo build --manifest-path ../../Cargo.toml --locked --bin fleet-daemon --bin fleet'
+	step ./app/desktop 'node tests/restart.mjs'
 	step ./app/desktop 'npm run package'
 	[ "$debian" = false ] || step ./app/desktop 'sh tests/deb.sh'
 fi
-if [ "$mac" = true ]; then
-	step . 'cargo build --config .github/cargo.toml --locked --examples'
-	step . 'cargo test --config .github/cargo.toml --locked --no-fail-fast --doc'
-	# Without a target Cargo would run its own selection: an empty list is a failure.
-	step . 'targets="$(node scripts/test-shard.mjs 1 1)" && test -n "$targets" && cargo test --config .github/cargo.toml --locked --no-fail-fast $targets'
-fi
+step . 'cargo build --config .github/cargo.toml --locked --examples'
+step . 'cargo test --config .github/cargo.toml --locked --no-fail-fast --doc'
+# Without a target Cargo would run its own selection: an empty list is a failure.
+step . 'targets="$(node scripts/test-shard.mjs 1 1)" && test -n "$targets" && cargo test --config .github/cargo.toml --locked --no-fail-fast $targets'
 
 echo
 echo "check: passed, with what this machine can run"
 if [ "$mac" = true ]; then
-	echo "check: left to CI, which has Linux: the check of the library there and the build of the desktop app"
+	echo "check: left to CI, which has Linux: the daemon suite and the build of the desktop app there"
 else
-	echo "check: left to CI, which has macOS: the daemon suite, the examples, the doc tests, the layout in WKWebView and the daemon restart"
+	echo "check: left to CI, which has macOS: the daemon suite there and the layout in WKWebView"
 fi
 echo "check: left to CI on every machine: the secret scan and the visual comparison"
 if [ "$window" = false ]; then
-	echo "check: not run: the native window, its demo and its package. Install the packages that .github/workflows/desktop.yml lists"
+	echo "check: not run: the native window, its demo, the daemon restart and the package. Install the packages that .github/workflows/desktop.yml lists"
 elif [ "$mac" = false ] && [ "$debian" = false ]; then
 	echo "check: not run: the reading of the package by dpkg-deb, which is missing here"
 fi

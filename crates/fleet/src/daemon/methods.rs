@@ -1640,7 +1640,7 @@ async fn metrics_gh_read(gh: &str, args: &[String], timeout: Duration) -> Option
         .stderr(std::process::Stdio::null())
         .kill_on_drop(true)
         .process_group(0);
-    let mut child = command.spawn().ok()?;
+    let mut child = crate::exec::spawn(&mut command).await.ok()?;
     let group = child.id().and_then(|pid| i32::try_from(pid).ok());
     let mut stdout = child.stdout.take()?;
     let mut out = Vec::new();

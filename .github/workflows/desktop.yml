@@ -71,7 +71,6 @@ jobs:
           cargo build --locked --bins
       - run: node tests/demo.mjs --check
       - name: Read through a real daemon restart
-        if: runner.os == 'macOS'
         run: |
           cargo build --manifest-path ../../Cargo.toml --locked --bin fleet-daemon --bin fleet
           node tests/restart.mjs

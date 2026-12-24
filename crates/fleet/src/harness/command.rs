@@ -86,7 +86,7 @@ pub async fn run(options: Options) -> Result<Exit, String> {
     if let Some(fence) = options.fence {
         fence(command.as_std_mut());
     }
-    let mut child = match command.spawn() {
+    let mut child = match crate::exec::spawn(&mut command).await {
         Ok(child) => child,
         Err(error) => {
             return Ok(Exit {

@@ -34,10 +34,10 @@ Every command, grouped by who may run it, with its flags and rules. `docs/cli.md
 
 - `fleet topo [<topic> | --json]`: the board as text: Needs you, `Décidé pour toi`, Triage, In progress, Checks, In review, Done, Failed / stopped, Other panes, Pull requests, Agents, Reviews. With a topic (matched case-insensitive on ticket, title, slug or project), only those topics and one `PR <url>` line per PR; no match prints `no topic matches <topic>; topics: …` on stderr, exit 1. Without a topic it ends with the needs list, one line per item with the commands that read and decide it, up to 100 per kind, then `<kind>: <n> more not listed`. Each trust need reads `trust <project>: cd <repo> && claude, accept once`. Relay it as is and name a PR by its full URL. `--json` is for machine readers.
 - `fleet control [--once]`: the owner's full-screen cockpit on the same snapshot, in tabs `1 Overview`, `2 Threads`, `3 PRs`, `4 Loops`, `5 Activity`, `6 Log`. Threads show their step trail and, once enough history exists, an estimate (`~62 % · ~15:10`). The owner decides there: `enter` opens the You list, then an answer, `a` (approve), `x` (reject) or a settle key, each confirmed with `y`. `--once` prints one picture. Detail: `docs/control.md`.
-- `fleet logs [--thread <id>] [--project <slug>] [--since <window>] [--no-follow]`: stream the daemon journal (`HH:MM:SS kind name text`), newest 500 first, then follow every second until Ctrl-C (`--no-follow` prints once). `fleet logs daemon [--no-follow]` tails `~/Library/Logs/fleet/daemon.log` directly without calling the daemon.
+- `fleet logs [--thread <id>] [--project <slug>] [--since <window>] [--no-follow]`: stream the daemon journal (`HH:MM:SS kind name text`), newest 500 first, then follow every second until Ctrl-C (`--no-follow` prints once). `fleet logs daemon [--no-follow]` tails the daemon log directly without calling the daemon.
 - `fleet config show <fleet.toml|agents/<name>.md|projects/<slug>.md>`: `{ file, content }`, `content` null for a missing file.
 - `fleet metrics [--since <window>]`: loop metrics from retained records (default `7d`).
-- `fleet schedule list <after-routine-name>`: the next page of registered Mac routines.
+- `fleet schedule list <after-routine-name>`: the next page of registered routines of the machine.
 
 ## From a session
 

@@ -14,7 +14,7 @@ The daemon loads it once, at start. It refuses unknown keys, and every path must
 
 ## fleet.toml
 
-launchd gives the daemon no shell, so you spell out binaries and homes:
+The service starts the daemon without a shell, so you spell out binaries and homes:
 
 ```toml
 timezone = "Europe/Paris"
@@ -63,7 +63,7 @@ idle = [["/usr/sbin/ioreg", "-c", "IOHIDSystem", "-d", "4"]]
 | `binaries.node` | no | On macOS, setup preserves a valid legacy Node path on the launchd service's `PATH`. Otherwise setup tries the previous service's `PATH`, then discovery. Fleet itself does not require Node. |
 | `homes.claude`, `.codex`, `.pi` | no | The harness home, when your shell moves it. See [Harness homes](#harness-homes). |
 
-Every binary except `node` must be an executable file. Run setup again after you change `[binaries]` by hand, since the launchd plist puts their folders on the daemon's `PATH`.
+Every binary except `node` must be an executable file. Run setup again after you change `[binaries]` by hand, since the service file puts their folders on the daemon's `PATH`.
 
 ### Sources, reviews and GitHub
 
@@ -291,7 +291,7 @@ Tests: `pnpm test`. Commits: conventional, lowercase imperative subject.
 
 ## Harness homes
 
-The daemon uses `~/.claude`, `~/.codex` and `~/.pi/agent` by default. If your shell exports `CLAUDE_CONFIG_DIR`, `CODEX_HOME` or `PI_CODING_AGENT_DIR`, set the same folder in `[homes]`, since launchd does not:
+The daemon uses `~/.claude`, `~/.codex` and `~/.pi/agent` by default. If your shell exports `CLAUDE_CONFIG_DIR`, `CODEX_HOME` or `PI_CODING_AGENT_DIR`, set the same folder in `[homes]`, since the service does not read your shell's:
 
 ```toml
 [homes]
@@ -324,7 +324,7 @@ effort = "medium"
 
 The Claude account follows `homes.claude`: log in once in each home (`CLAUDE_CONFIG_DIR=<home> claude`, then `/login`). Fleet holds no credential. Share `projects/` across the Claude homes (one folder, symlinked into each): a session that has not moved yet keeps writing its transcript under its old home, and the restarted daemon reads transcripts under the new one.
 
-`fleet mode <name>` (or `m` then `y` in `fleet control`) writes the name to `<data dir>/mode` and restarts the daemon under it. No file means the base config. Without the launchd agent nothing restarts: the name waits (`pending`) until you restart the daemon yourself.
+`fleet mode <name>` (or `m` then `y` in `fleet control`) writes the name to `<data dir>/mode` and restarts the daemon under it. No file means the base config. Without the service nothing restarts: the name waits (`pending`) until you restart the daemon yourself.
 
 New sessions start under the mode once the daemon has restarted. A session whose launch differs under it (its harness, model, effort, args, or its harness's home; for an exchange, its `paneProfile` when set) moves later, and keeps its old account and model until then:
 
@@ -333,7 +333,7 @@ New sessions start under the mode once the daemon has restarted. A session whose
 
 Every session row records its mode and its launch as the daemon resolved it at start, so editing a mode after a session started does not hide its move. Editing a mode without switching applies to new sessions only, like a profile edit.
 
-A config change is checked under the base config and every mode. If the named mode cannot load at boot (removed, or a home folder missing), the daemon starts on the base config with launches held: `fleet status` and `fleet mode` show `modeError`, `resume` is refused, and `fleet mode <name>` with a valid mode clears it. Threads keep their profile, model and effort while held. The watchdog judges each thread under the mode, homes and chief-of-staff harness of the daemon that answered its snapshot, so a mode staged for the next start (no launchd agent), or a home or profile edited without a restart, does not apply to it yet.
+A config change is checked under the base config and every mode. If the named mode cannot load at boot (removed, or a home folder missing), the daemon starts on the base config with launches held: `fleet status` and `fleet mode` show `modeError`, `resume` is refused, and `fleet mode <name>` with a valid mode clears it. Threads keep their profile, model and effort while held. The watchdog judges each thread under the mode, homes and chief-of-staff harness of the daemon that answered its snapshot, so a mode staged for the next start (no service), or a home or profile edited without a restart, does not apply to it yet.
 
 ## Owner idle on a remote Mac
 
@@ -350,12 +350,12 @@ idle = [
 - 1 to 8 commands, each an absolute executable and its arguments. The output holds `HIDIdleTime`, or the `IdleHint` and `IdleSinceHint` of logind.
 - They all run at each sample, each cut after 5 s. The smallest idle time wins.
 - A failing source next to one that reads is logged once: `host idle: host.idle.<i> unreadable: <error>`.
-- The ssh key must work without a prompt from launchd, which gives no agent socket. Use a dedicated key (`-i` or `IdentityFile`), and put the laptop in `known_hosts` first.
+- The ssh key must work without a prompt from the service, which has no agent socket. Use a dedicated key (`-i` or `IdentityFile`), and put the laptop in `known_hosts` first.
 - While the laptop sleeps or is unreachable, the brief sees no return. A 4-hour outage during remote work counts as one absence.
 
 ### On Linux
 
-The default command is `/usr/bin/loginctl show-session auto -p IdleHint -p IdleSinceHint`. Run by the service, it reads the session on your screen, whatever ssh connections are open; with two graphical sessions of yours at once, it reads the one logind shows as `Display` of your user. A daemon you start by hand from an ssh connection reads that connection instead, which never turns idle. logind only knows what your desktop tells it: GNOME sets the hint itself, KDE Plasma not in every version, Sway and Hyprland need an idle daemon. Until something sets it, you always read as present, so no return brief is written. To check yours, run `sleep 900; loginctl show-session auto -p IdleHint` in a terminal of that desktop and leave the machine alone: it must print `IdleHint=yes`. With hypridle:
+The default command is `/usr/bin/loginctl show-session auto -p IdleHint -p IdleSinceHint`. Run by the service, it reads the session on your screen, whatever ssh connections are open; with two graphical sessions of yours at once, it reads the one logind shows as `Display` of your user. A daemon you start by hand from an ssh connection reads that connection instead, which never turns idle. logind only knows what your desktop tells it: GNOME sets the hint itself, KDE Plasma not in every version, Sway and Hyprland need an idle daemon. Until something sets it, you always read as present, so no return brief is written. To check yours, run `sleep 1800; loginctl show-session auto -p IdleHint` in a terminal of that desktop, with more seconds if its idle delay is over 25 minutes, and leave the machine alone: it must print `IdleHint=yes`. With hypridle:
 
 ```
 listener {
@@ -428,9 +428,9 @@ It refuses an existing file, a harness whose binary `fleet.toml` does not set, a
 
 ### restart
 
-`fleet restart` runs the checks of a start first. A broken configuration is refused with its errors, and the running daemon keeps going. Otherwise it answers `{ "restarting": true }`, exits, and launchd starts it again (after a delay when it ran under 10 s). Pane sessions survive. Running one-shot sessions are terminated mid-turn (`daemon-stopped`) and must be launched again after restart.
+`fleet restart` runs the checks of a start first. A broken configuration is refused with its errors, and the running daemon keeps going. Otherwise it answers `{ "restarting": true }`, exits, and the service manager starts it again (after a delay when it ran under 10 s). Pane sessions survive. Running one-shot sessions are terminated mid-turn (`daemon-stopped`) and must be launched again after restart.
 
-It works only under the launchd agent. Anywhere else it refuses: `restart needs the launchd agent com.tonours.fleet; restart the daemon yourself`.
+It works only when the daemon runs as the [service](operations.md#the-service). Anywhere else it refuses: `restart needs the launchd agent com.tonours.fleet; restart the daemon yourself` (`the systemd unit com.tonours.fleet.service` on Linux).
 
 ### From the interlocutor
 
@@ -507,7 +507,7 @@ requires `publish = true` and an explicit owner command with the confirmed SHA.
 
 Reload configuration through the [checked change workflow](#change-the-configuration).
 Setting `enabled = true` does not start anything by itself: run `fleet-service
-setup` (or the next `activate`), which installs the watchdog's launchd job beside
+setup` (or the next `activate`), which installs the watchdog's job beside
 the daemon's, and removes it again once `enabled` is false. Recovery and daemon
 restart remain separate opt-ins. Use the [source routing guide](superagent.md) for complete policy,
 watchdog and Acting Ahead examples.

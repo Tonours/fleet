@@ -19,13 +19,14 @@ use tokio_tungstenite::{WebSocketStream, accept_async};
 const BOT_KEY: &str = "xoxb-socketbot0123456789";
 const APP_KEY: &str = "xapp-1-A0SOCKET-0123456789-abcdef";
 
+/// The lock is not a folder: on Ubuntu 26.04 two `mkdir` at once can both succeed.
 const CURL: &str = r#"#!/bin/sh
 dir="$(dirname "$0")"
 printf '%s\n' "$@" >> "$dir/argv"
-while ! mkdir "$dir/lock" 2>/dev/null; do :; done
+while ! (set -C; : > "$dir/lock") 2>/dev/null; do :; done
 n=$(( $(cat "$dir/n" 2>/dev/null || echo 0) + 1 ))
 echo $n > "$dir/n"
-rmdir "$dir/lock"
+rm "$dir/lock"
 cat > "$dir/call.$n"
 method=$(sed -n 's/^url = ".*\/api\/\(.*\)"$/\1/p' "$dir/call.$n")
 case "$method" in

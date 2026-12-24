@@ -262,7 +262,7 @@ pub fn now_ms() -> Option<f64> {
     };
     let code = unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, &raw mut since_boot) };
     (code == 0)
-        .then(|| boot_ms + since_boot.tv_sec as f64 * 1000.0 + since_boot.tv_nsec as f64 / 1e6)
+        .then_some(boot_ms + since_boot.tv_sec as f64 * 1000.0 + since_boot.tv_nsec as f64 / 1e6)
 }
 
 struct ProcessStat {

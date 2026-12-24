@@ -66,7 +66,7 @@ export function Dialog({
   return (
     <Base.Root open onOpenChange={(open) => !open && close()} disablePointerDismissal={!dismissible}>
       <Base.Portal>
-        <Base.Backdrop className="fixed inset-0 z-40 bg-black/35 backdrop-blur-[2px]" />
+        <Base.Backdrop className="fixed inset-0 z-40 bg-black/16" />
         <Base.Popup
           ref={setPopup}
           aria-label={label}
@@ -74,7 +74,8 @@ export function Dialog({
           finalFocus={false}
           className={cn(
             // Its parts follow its width in rem. A media query would ignore the size of the text.
-            '@container fixed inset-0 z-40 m-auto flex h-fit max-h-[min(94vh,48rem)] w-[min(94vw,30rem)] flex-col rounded-2xl border border-border bg-background wrap-anywhere shadow-overlay text-foreground',
+            // The clear border shows in forced colours, where nothing draws the shadow.
+            '@container fixed inset-0 z-40 m-auto flex h-fit max-h-[min(94vh,48rem)] w-[min(94vw,30rem)] flex-col rounded-md border border-transparent bg-background wrap-anywhere shadow-overlay text-foreground',
             whole ? 'overflow-y-auto overscroll-contain' : 'overflow-hidden',
             className,
           )}
@@ -93,7 +94,7 @@ export function Dialog({
               // A 0% basis inside h-fit collapses the body to min-h-16 in macOS WebKit.
               whole ? 'flex-none' : 'flex-auto overflow-y-auto overscroll-contain',
               // A header inside the scroller stays still as its results change.
-              header == null ? 'rounded-t-2xl [scrollbar-gutter:stable]' : 'pt-4',
+              header == null ? 'rounded-t-md [scrollbar-gutter:stable]' : 'pt-4',
               inset,
             )}
           >
@@ -102,7 +103,7 @@ export function Dialog({
           {footer && (
             <div
               className={cn(
-                'flex shrink-0 flex-wrap items-center justify-end gap-2 rounded-b-2xl bg-surface-subtle py-3',
+                'flex shrink-0 flex-wrap items-center justify-end gap-2 rounded-b-md bg-surface-subtle py-3',
                 inset,
               )}
             >

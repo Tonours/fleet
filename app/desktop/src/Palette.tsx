@@ -313,7 +313,7 @@ export function Palette({
                 aria-labelledby={undefined}
                 aria-expanded={undefined}
                 placeholder="Espace, décision, PR, vérification ou agent"
-                className="rounded-xl bg-surface-subtle py-2.5 pl-9 text-sm focus-visible:border-foreground focus-visible:outline-1 focus-visible:-outline-offset-1"
+                className="py-2.5 pl-9 text-sm"
               />
             </Command.Input>
           </div>
@@ -342,7 +342,7 @@ export function Palette({
                   key={entry.id}
                   value={entry.id}
                   onSelect={() => go(entry)}
-                  className="relative flex cursor-pointer scroll-mt-18 scroll-mb-12 items-baseline gap-3 rounded-lg px-2.5 py-2 text-sm/5 text-foreground before:absolute before:inset-y-2 before:left-0 before:w-0.5 before:rounded-full data-[selected=true]:bg-surface-strong data-[selected=true]:before:bg-foreground"
+                  className="relative flex cursor-pointer scroll-mt-18 scroll-mb-12 items-baseline gap-3 rounded-sm px-2.5 py-2 text-sm/5 text-foreground"
                 >
                   <span className="min-w-0 flex-1">{entry.name}</span>
                   {entry.detail && (

@@ -80,7 +80,7 @@ export function MissionDirectory({
             <Button
               variant="ghost"
               aria-current={!currentId ? 'true' : undefined}
-              className="mb-2 flex w-full justify-start rounded-lg px-3 py-2.5 text-sm font-medium text-foreground aria-[current=true]:bg-surface-strong aria-[current=true]:font-semibold"
+              className="mb-2 flex w-full justify-start px-3 py-2.5 text-sm font-medium text-foreground aria-[current=true]:bg-secondary aria-[current=true]:font-semibold"
               onClick={openGeneral}
             >
               Conversation générale
@@ -154,7 +154,7 @@ export function MissionDirectory({
                   variant="ghost"
                   size="row"
                   aria-current={active ? 'true' : undefined}
-                  className="mb-1 block rounded-lg bg-secondary px-3 py-2.5 hover:bg-surface-strong hover:shadow-none aria-[current=true]:bg-surface-strong"
+                  className="mb-1 block px-3 py-2.5 hover:shadow-none focus-visible:shadow-none aria-[current=true]:bg-secondary"
                   onClick={() => discuss(m.id, m.name)}
                 >
                   {(showProject || info.pr) && (

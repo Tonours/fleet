@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { open, reviewChoices, seedMessages } from './rig';
+import { open, readingLine, reviewChoices, seedMessages } from './rig';
 import { personal } from './personal';
 
 // Show the scrollbars, which the runner hides: their width is what used to shift the column.
@@ -458,10 +458,15 @@ test('G4 · the column shows its focus to the keyboard only', { tag: '@flow' }, 
     });
   await page.keyboard.press('p');
   await expect(main).toBeFocused();
+  expect(await outline()).toMatchObject({ visible: true, style: 'none' });
+  expect(await readingLine(page)).toEqual({ height: '1px', ink: true });
+  await page.emulateMedia({ contrast: 'more' });
   expect(await outline()).toEqual({ visible: true, style: 'solid', drawn: true, ink: true });
+  await page.emulateMedia({ contrast: 'no-preference' });
   await nav(page).getByRole('button', { name: 'Reviews', exact: true }).click();
   await expect(main).toBeFocused();
   expect(await outline()).toMatchObject({ visible: false, style: 'none' });
+  expect(await readingLine(page)).toBeNull();
 });
 
 test('the status bar anchors at the bottom on desktop', { tag: '@flow' }, async ({ page }) => {

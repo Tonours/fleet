@@ -6,70 +6,52 @@
 @source not "../tests";
 @source not "../src-tauri";
 
-/* Dark values go through a media query: macOS 13.3 ships Safari 16.4, which lacks the colour function. */
+/* Dark values go through a media query: macOS 13.3 ships Safari 16.4, which lacks the colour function.
+   Greys have no hue. A colour is a sign, a word or a line of code, never the ground behind them. */
 :root {
   color-scheme: light dark;
   --background: #ffffff;
-  --foreground: #212328;
-  --popover: var(--background);
+  --foreground: #171717;
+  --popover: var(--background); /* what floats over the page */
   --popover-foreground: var(--foreground);
   --primary: var(--foreground);
   --primary-foreground: var(--background);
-  --surface-subtle: #f5f6f8; /* left rails, quiet panels, footer */
-  --surface-strong: #e3e6eb; /* the active element of a list */
-  --secondary: #eceef2;
+  --surface-subtle: #fafafa; /* the bar, the column beside what is read, the foot of a dialog */
+  --surface-strong: #e9e9e9; /* the control that has the keyboard */
+  --secondary: #f4f4f4; /* under the pointer, the row in use, what the person wrote */
   --secondary-foreground: var(--foreground);
   --muted: var(--secondary);
-  --muted-foreground: #595f6a;
+  --muted-foreground: #666666;
   --accent: var(--secondary);
   --accent-foreground: var(--foreground);
-  --border: #e5e7ec; /* decorative hairlines */
-  --input: #81858d; /* control outlines, 3:1 or more */
-  --ring: var(--foreground);
-  --attention: #a74715; /* a choice waits for the person, nothing else */
-  --attention-soft: #faf0e8; /* the surface of that choice, once per screen */
-  --warning: #7a5200;
-  --warning-soft: #f8f0da;
-  --destructive: #953f41;
-  --destructive-soft: #fbebe9;
-  --destructive-foreground: #ffffff;
-  --success: #24653f;
-  --success-soft: #e6f2ea;
-  --shadow-color: 20 22 26;
-  --shadow-strength: 0.14;
-  --radius: 0.5625rem;
-  --raised: #fff;
-  --scroll-thumb: #81858d;
-  --lift: 0 1px 3px rgb(22 29 40 / 0.06), 0 0 0 1px rgb(22 29 40 / 0.045);
+  --border: #e8e8e8; /* a line that divides */
+  --edge: #d2d2d2; /* around a choice or an image, the thumb of a scroller */
+  --input: #8a8a8a; /* around a control, 3:1 or more */
+  --ring: var(--foreground); /* only when the system asks for more contrast */
+  --attention: #c8500f; /* a choice waits for the person, nothing else */
+  --warning: #8f5f00;
+  --destructive: #b4322f;
+  --success: #1e774b;
+  --overlay: 0 0 0 1px rgb(0 0 0 / 0.08), 0 12px 32px -8px rgb(0 0 0 / 0.2); /* under what floats, nowhere else */
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --background: #1c1d21;
-    --foreground: #eeefef;
-    --primary: var(--foreground);
-    --primary-foreground: var(--background);
-    --surface-subtle: #16171a;
-    --surface-strong: #34363d;
-    --secondary: #292b31;
-    --muted-foreground: #afb3bd;
-    --border: #303238;
-    --input: #80848f;
-    --attention: #ffb380;
-    --attention-soft: #33271f;
-    --warning: #f0c060;
-    --warning-soft: #312a1b;
-    --destructive: #f59e9a;
-    --destructive-soft: #382423;
-    --destructive-foreground: #1c1d1f;
-    --success: #83dba9;
-    --success-soft: #1f2f26;
-    --shadow-color: 0 0 0;
-    --shadow-strength: 0.55;
-    --raised: #26282e;
-    --popover: #24252b;
-    --scroll-thumb: #80848f;
-    --lift: 0 2px 6px rgb(0 0 0 / 0.14), 0 0 0 1px rgb(255 255 255 / 0.045);
+    --background: #181818;
+    --foreground: #fafafa;
+    --popover: #212121;
+    --surface-subtle: #121212;
+    --surface-strong: #323232;
+    --secondary: #242424;
+    --muted-foreground: #919191;
+    --border: #2a2a2a;
+    --edge: #414141;
+    --input: #707070;
+    --attention: #ff9a57;
+    --warning: #e5b454;
+    --destructive: #f28b82;
+    --success: #6fd19c;
+    --overlay: 0 0 0 1px rgb(255 255 255 / 0.1), 0 16px 40px -8px rgb(0 0 0 / 0.7);
   }
 }
 
@@ -90,22 +72,21 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-border: var(--border);
+  --color-edge: var(--edge);
   --color-input: var(--input);
   --color-ring: var(--ring);
   --color-attention: var(--attention);
-  --color-attention-soft: var(--attention-soft);
   --color-warning: var(--warning);
-  --color-warning-soft: var(--warning-soft);
   --color-destructive: var(--destructive);
-  --color-destructive-soft: var(--destructive-soft);
-  --color-destructive-foreground: var(--destructive-foreground);
   --color-success: var(--success);
-  --color-success-soft: var(--success-soft);
-  /* Floating menus and dialogs. */
-  --shadow-overlay: 0 1px 2px rgb(var(--shadow-color) / 0.08), 0 16px 40px -8px rgb(var(--shadow-color) / var(--shadow-strength));
-  --radius-sm: calc(var(--radius) - 0.25rem);
-  --radius-md: calc(var(--radius) - 0.125rem);
-  --radius-lg: var(--radius);
+  --shadow-overlay: var(--overlay);
+  /* 6 px for a surface, a field or a choice, 4 px for a button or a key, 2 px for a mark. */
+  --radius-xs: 0.125rem;
+  --radius-sm: 0.25rem;
+  --radius-md: 0.375rem;
+  --radius-lg: 0.375rem;
+  --radius-xl: 0.375rem;
+  --radius-2xl: 0.375rem;
 }
 
 /* A scroller spans the window, its content keeps a readable measure. */
@@ -134,11 +115,16 @@
   @media (max-width: 520px) {
     h1 { font-size: 1.1375rem }
   }
-  :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px }
+  /* The tint of a control, the outline of a field and the line of the reading area say it (at the end).
+     « Increase contrast » brings the ring back. */
+  :focus-visible { outline: none }
+  @media (prefers-contrast: more), (forced-colors: active) {
+    :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px }
+  }
   :where(button, summary, [role=option], [role=combobox]) { -webkit-tap-highlight-color: transparent }
   :where(main, aside, [role=listbox], [role=dialog], [class*="overflow-y-auto"], textarea, pre) {
     scrollbar-width: thin;
-    scrollbar-color: var(--scroll-thumb) transparent;
+    scrollbar-color: var(--edge) transparent;
   }
   @media (forced-colors: active) {
     * { scrollbar-color: auto }
@@ -152,60 +138,50 @@
     overflow-y: auto;
     overscroll-behavior: contain;
     padding: 0.375rem;
-    border-radius: 0.875rem;
+    border-radius: 0.375rem;
     background: var(--popover);
-    box-shadow: var(--shadow-overlay), var(--lift);
+    box-shadow: var(--overlay);
   }
   .decision-surface {
     padding: clamp(0.875rem, 2vw, 1.25rem);
-    background: var(--surface-subtle);
-    border-radius: 1.125rem;
+    border: 1px solid var(--border);
+    border-radius: 0.375rem;
     @variant short { padding-block: 0.75rem }
   }
   .choice-row {
-    background: var(--raised);
-    border: 1px solid transparent;
-    border-radius: 0.75rem;
-    box-shadow: var(--lift);
+    background: var(--background);
+    border: 1px solid var(--edge);
+    border-radius: 0.375rem;
   }
-  .choice-row:hover { border-color: var(--scroll-thumb) }
-  .choice-row:active { background: var(--secondary); box-shadow: none }
-  .choice-row:has(:checked) { border-color: currentColor; box-shadow: none }
-  .choice-row:has(input[type=radio]:focus-visible) { outline: 2px solid var(--ring); outline-offset: 1px }
+  .choice-row:is(:hover, :has(:focus-visible)) { background: var(--secondary) }
+  .choice-row:active {
+    --muted-foreground: var(--foreground);
+    background: var(--surface-strong);
+  }
+  .choice-row:has(:checked) { border-color: var(--primary) }
   .composer-box {
-    border-width: 1px;
-    background: var(--raised);
-    border-radius: 1.25rem;
-    box-shadow: 0 2px 4px rgb(var(--shadow-color) / 0.04), 0 6px 24px -6px rgb(var(--shadow-color) / 0.12);
+    border: 1px solid var(--input);
+    border-radius: 0.375rem;
+    background: var(--background);
   }
-  .composer-box:has(textarea:focus) { border-color: var(--ring) }
+  .composer-box:has(textarea:focus) { border-color: var(--muted-foreground) }
+  @media (prefers-contrast: more), (forced-colors: active) {
+    :is(.choice-row, .composer-box):has(:is(input, textarea):focus-visible) { outline: 2px solid var(--ring); outline-offset: 2px }
+  }
 }
 
 @layer utilities {
   /* Pointer navigation and the editor have their own focus treatment. */
   main[data-pointer-focus]:focus-visible,
   .composer-box textarea:focus-visible { outline: none }
-  [role=option]:focus-visible, .composer-box button:focus-visible { outline-offset: -2px }
+  :is([role=option], [role=tabpanel], .composer-box button, .desk-row):focus-visible { outline-offset: -2px }
   .desk-row {
-    position: relative;
     display: block;
     margin-block-end: 0.25rem;
     padding: 0.6875rem 0.8125rem;
-    border-radius: 0.75rem;
   }
-  .desk-row:focus-visible { outline-offset: -2px }
-  .desk-row:hover { background: var(--secondary); box-shadow: none }
-  .desk-row[aria-current] { background: var(--raised); box-shadow: var(--lift) }
-  .desk-row[aria-current]::before {
-    content: "";
-    position: absolute;
-    inset-inline-start: 0;
-    top: calc(50% - 0.625rem);
-    height: 1.25rem;
-    width: 2px;
-    border-radius: 2px;
-    background: currentColor;
-  }
+  .desk-row:is(:hover, [aria-current]) { background: var(--secondary) }
+  .desk-row:is(:hover, :focus-visible) { box-shadow: none }
   @media (min-width: 50rem) {
     /* Consistent bottom status bar across all 3 desktop spaces (Fleet, Mes PR, Reviews). */
     [data-part=status]:has(+ [data-part=split] main > [data-part="workspace"]) {
@@ -280,7 +256,6 @@
       margin: 0;
       padding: 0 0.875rem 1.25rem;
       border-right: 1px solid var(--border);
-      background: var(--surface-subtle);
       display: flex;
       flex-direction: column;
     }
@@ -360,4 +335,42 @@
       translate: 0 2px;
     }
   }
+}
+
+/* Where the keyboard is. A control, or the line of a menu that Enter would choose, takes a grey tint
+   and its muted words turn to ink. A field takes a darker outline, the reading area a line at its top. */
+@layer utilities {
+  :is(button, a, summary, [role=option]):focus-visible,
+  :is([cmdk-item][data-selected=true], [data-highlighted]),
+  label:not(.choice-row):has(> input:is([type=checkbox], [type=radio]):focus-visible) {
+    --muted-foreground: var(--foreground);
+    background: var(--surface-strong);
+  }
+  :is(a, [data-part=web-link]):focus-visible { box-shadow: 2px 0 0 var(--surface-strong), -2px 0 0 var(--surface-strong) }
+  [data-variant=default]:focus-visible {
+    background: var(--primary);
+    box-shadow: inset 0 0 0 1px var(--primary), inset 0 0 0 2px var(--primary-foreground);
+  }
+  :is(input, textarea, select):focus-visible { border-color: var(--muted-foreground) }
+  select:focus-visible { background: var(--surface-strong) }
+  .choice-row:is(:hover, :has(:focus-visible)):not(:has(:checked)) kbd {
+    background: var(--surface-strong);
+    color: var(--foreground);
+  }
+  /* A title, a line or a part of a page that an action leads to, on the page or in a message.
+     One that needs no mark says so with `outline-none`. */
+  [tabindex="-1"]:is(:not([role]), [role=status]):not(button, a, summary, input, .outline-none):focus-visible {
+    --tint: color-mix(in srgb, var(--foreground) 5%, transparent);
+    background: var(--tint);
+    box-shadow: 0 0 0 0.25rem var(--tint);
+  }
+  [data-part=split] > :has(> main:focus-visible:not([data-pointer-focus]))::before {
+    content: "";
+    position: absolute;
+    z-index: 10;
+    inset: -1px 0 auto;
+    height: 1px;
+    background: var(--foreground);
+  }
+  :is([role=tabpanel], ul[tabindex="0"]):focus-visible { box-shadow: inset 0 1px var(--foreground) }
 }

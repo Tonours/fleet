@@ -53,9 +53,9 @@ function DecisionTiming({ deadline, at }: { deadline?: number | null; at: string
     <time
       dateTime={new Date(deadline).toISOString()}
       data-tone="attention"
-      className="flex items-center gap-2 text-[0.9375rem]/5 font-semibold whitespace-normal text-attention"
+      className="flex items-center gap-2 text-[0.9375rem]/5 font-semibold whitespace-normal text-foreground"
     >
-      <Clock3 aria-hidden className="size-4 shrink-0" />
+      <Clock3 aria-hidden className="size-4 shrink-0 text-attention" />
       {deadline <= Date.parse(at) ? 'Échéance dépassée · ' : 'À décider avant '}
       {dateLabel(deadline, at)}
     </time>
@@ -292,6 +292,7 @@ function Question({
                   className={cn(
                     'choice-row relative flex cursor-pointer items-start gap-3 px-3 py-2.5 text-sm/5 text-foreground short:py-1.5',
                     desk && 'text-[0.9375rem]/5',
+                    images !== undefined && 'rounded-t-none',
                   )}
                 >
                   {desk && index < 9 && (
@@ -300,7 +301,7 @@ function Question({
                       data-part="choice-key"
                       className={cn(
                         'mt-0.5 size-5 shrink-0 px-0 tabular-nums',
-                        checked && 'border-foreground bg-foreground text-background shadow-none',
+                        checked && 'bg-foreground text-background',
                       )}
                     >
                       {index + 1}
@@ -321,14 +322,14 @@ function Question({
                     <span className="flex min-w-0 flex-wrap items-start gap-x-2 gap-y-1 font-medium">
                       <Label text={o.label} />
                       {isRecommended && !q.reason && (
-                        <StatusLabel badge className="shrink-0 rounded-full border border-border bg-secondary px-2 text-xs text-foreground">
+                        <StatusLabel className="shrink-0 text-xs/5 font-normal text-muted-foreground">
                           Recommandé
                         </StatusLabel>
                       )}
                     </span>
                     {isRecommended && q.reason && (
                       <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm/5 font-normal text-muted-foreground">
-                        <StatusLabel badge className="shrink-0 rounded-full border border-border bg-secondary px-2 text-xs text-foreground">
+                        <StatusLabel className="shrink-0 text-xs/5 font-normal text-muted-foreground">
                           Recommandé
                         </StatusLabel>
                         <span data-part="recommendation-reason">{q.reason}</span>
@@ -353,7 +354,7 @@ function Question({
                 <button
                   type="button"
                   data-option-other=""
-                  className="flex cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm/5 text-muted-foreground hover:bg-background/70 hover:text-foreground short:py-1.5"
+                  className="flex cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm/5 text-muted-foreground hover:bg-secondary hover:text-foreground short:py-1.5"
                   onClick={openCustom}
                 >
                   {desk && ordered.length < 9 && (
@@ -372,7 +373,7 @@ function Question({
                       <Kbd
                         aria-hidden
                         data-part="choice-key"
-                        className="size-5 shrink-0 border-foreground bg-foreground px-0 text-background tabular-nums shadow-none"
+                        className="size-5 shrink-0 bg-foreground px-0 text-background tabular-nums"
                       >
                         {ordered.length + 1}
                       </Kbd>

@@ -458,7 +458,7 @@ export function AgentDialogue({ scope, contact, summary }: {
         </p>
       )}
       <div ref={list} role="region" aria-label="Conversation de l’agent" tabIndex={0}
-        className="min-h-48 flex-1 overflow-y-auto overscroll-contain border-y pr-2 focus-visible:-outline-offset-2"
+        className="min-h-48 flex-1 overflow-y-auto overscroll-contain border-y pr-2 focus-visible:border-foreground focus-visible:-outline-offset-2"
         onScroll={e => {
           const el = e.currentTarget;
           const bottom = el.scrollHeight - el.clientHeight;
@@ -478,7 +478,7 @@ export function AgentDialogue({ scope, contact, summary }: {
             </article>
           ) : row.kind === 'mine' || row.kind === 'brief' ? (
             <article key={row.key} className="my-4 ml-auto flex w-fit max-w-[84%] flex-col items-end gap-1">
-              <div className="w-full rounded-[1.125rem] bg-secondary px-4 py-2.5 [&_.reading-copy]:mt-0 [&_.reading-copy>:first-child]:mt-0">
+              <div className="w-full rounded-md bg-secondary px-4 py-2.5 [&_.reading-copy]:mt-0 [&_.reading-copy>:first-child]:mt-0">
                 <span className="sr-only">{row.source}</span>
                 {row.kind === 'brief' ? <Brief body={row.body} expand={() => pause(true)} />
                   : <p className="m-0 text-base/[1.65] whitespace-pre-wrap text-foreground">{row.body}</p>}
@@ -518,7 +518,7 @@ export function AgentDialogue({ scope, contact, summary }: {
       {board.paused && <p>Fleet en pause.</p>}
       {unsaved && <p role="status">Brouillon en mémoire uniquement.</p>}
       {pending && <p>{missing ? 'Aucun reçu pour le moment.' : 'Envoi à vérifier.'}</p>}
-      <div className="rounded-[14px] border border-input bg-background px-4 pt-3 pb-2.5 shadow-[0_1px_3px_rgb(var(--shadow-color)/0.06)] has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-offset-2 has-[textarea:focus-visible]:outline-ring">
+      <div className="composer-box px-4 pt-3 pb-2.5">
         <textarea
           spellCheck={false}
           autoCorrect="off"
@@ -584,7 +584,7 @@ export function AgentDialogue({ scope, contact, summary }: {
               <Kbd aria-hidden>Entrée</Kbd>
               <Button
                 variant="default"
-                className="h-8 gap-1.5 rounded-[9px] px-3 text-xs font-medium"
+                className="h-8 gap-1.5 px-3 text-xs font-medium"
                 disabled={locked || loading || !text.trim() || unsaved}
                 onClick={firstClick(() => void send(false))}
               >

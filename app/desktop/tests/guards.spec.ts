@@ -9,8 +9,8 @@ import {
   open,
   result,
   talk,
+  tinted,
   tour,
-  warm,
 } from './rig';
 
 // Rules that hold on every surface.
@@ -265,7 +265,7 @@ for (const colorScheme of ['light', 'dark'] as const)
       await page.emulateMedia({ colorScheme });
       await tour(page, async (name) => {
         const cards = await page.locator('[data-part=priority]:visible').count();
-        expect.soft(await warm(page), name).toEqual({ priority: 0, others: [] });
+        expect.soft(await tinted(page), name).toEqual([]);
         if (name === 'Fleet · décision') expect(cards).toBe(1);
       });
     },

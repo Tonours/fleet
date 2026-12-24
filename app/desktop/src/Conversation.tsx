@@ -215,12 +215,12 @@ function SentAttachmentChip({ item }: { item: ParsedAttachment }) {
     return (
       <figure
         data-part="sent-attachment"
-        className="m-0 overflow-hidden rounded-xl border border-border/70 bg-background/60"
+        className="m-0 overflow-hidden rounded-xl border border-edge has-[button:focus-visible]:border-foreground"
       >
         <ImagePreview
           src={src}
           name={item.name}
-          className="block cursor-zoom-in focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+          className="block cursor-zoom-in focus-visible:-outline-offset-2"
         >
           <img src={src} alt="" className="block max-h-40 min-h-10 max-w-52 min-w-10 object-cover" />
         </ImagePreview>
@@ -328,7 +328,7 @@ function ProfilePicker({
       <div data-part="profile-picker" className="min-w-0">
         <Select.Trigger
           aria-label="Choisir le profil et le modèle"
-          className="flex h-7 max-w-full items-center gap-1.5 rounded-lg px-2 text-xs text-muted-foreground hover:bg-secondary disabled:opacity-50"
+          className="flex h-7 max-w-full items-center gap-1.5 rounded-sm px-2 text-xs text-muted-foreground hover:bg-secondary disabled:opacity-50"
         >
           {selected ? (
             <>
@@ -353,7 +353,7 @@ function ProfilePicker({
             className="picker-list w-[23rem]"
           >
             {staleProfileId && (
-              <Select.Item value="" className="cursor-pointer rounded-md px-2.5 py-2 text-xs font-medium data-highlighted:bg-secondary">
+              <Select.Item value="" className="cursor-pointer rounded-sm px-2.5 py-2 text-xs font-medium">
                 {resetLabel}
               </Select.Item>
             )}
@@ -369,7 +369,7 @@ function ProfilePicker({
                     <Select.Item
                       key={item.id}
                       value={item.id}
-                      className="flex cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-2 text-xs text-foreground data-highlighted:bg-secondary"
+                      className="flex cursor-pointer items-center justify-between gap-2 rounded-sm px-2.5 py-2 text-xs text-foreground"
                     >
                       <span className="min-w-0 flex-1 wrap-anywhere">
                         <Select.ItemText className="block font-medium">{optionModelLabel(item.model)}</Select.ItemText>
@@ -395,10 +395,10 @@ function UserMessageBubble({ raw, sent, at }: { raw: string; sent: number; at: s
   const parsed = parseUserMessage(raw);
   return (
     <div className="ml-auto flex w-fit max-w-[84%] flex-col items-end gap-1">
-      <div className="w-full rounded-[1.125rem] bg-secondary px-4 py-2.5">
+      <div className="w-full rounded-md bg-secondary px-4 py-2.5">
         <h3 className="sr-only">Toi</h3>
         {parsed.ref && (
-          <div className="mb-1.5 inline-flex max-w-full items-center gap-1.5 rounded-md bg-background/60 px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+          <div className="mb-1.5 inline-flex max-w-full items-center gap-1.5 rounded-sm bg-background/60 px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
             <span className="truncate">Réf · <References text={parsed.ref} /></span>
           </div>
         )}
@@ -1748,7 +1748,7 @@ export function Conversation({
                     <h3 className="mb-2.5 flex items-center gap-2 text-sm font-semibold text-foreground">
                       <span
                         aria-hidden
-                        className="inline-flex size-5 items-center justify-center rounded-[5px] bg-secondary font-mono text-[11px] font-bold tracking-tight text-foreground"
+                        className="inline-flex size-5 items-center justify-center rounded-sm bg-surface-strong font-mono text-[11px] font-bold tracking-tight text-foreground"
                       >
                         f_
                       </span>
@@ -1833,7 +1833,7 @@ export function Conversation({
                   data-part="follow-latest"
                   aria-label="Dernier message"
                   title="Revenir au dernier message"
-                  className="absolute -top-10 right-1 flex size-8 min-[56rem]:-right-11 cursor-pointer items-center justify-center rounded-full bg-(--raised) text-foreground shadow-(--shadow-overlay) hover:bg-secondary"
+                  className="absolute -top-10 right-1 flex size-8 min-[56rem]:-right-11 cursor-pointer items-center justify-center rounded-sm bg-popover text-foreground shadow-overlay hover:bg-surface-strong"
                   onClick={() => {
                     const el = scroller();
                     if (el) el.scrollTop = el.scrollHeight;
@@ -1906,7 +1906,7 @@ export function Conversation({
                             type="button"
                             aria-label={`Retirer ${item.name}`}
                             onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== item.id))}
-                            className="absolute top-1 right-1 inline-flex size-4 items-center justify-center rounded-full bg-background/90 text-foreground shadow-xs transition-colors hover:bg-foreground hover:text-background"
+                            className="absolute top-1 right-1 inline-flex size-4 items-center justify-center rounded-sm bg-background/90 text-foreground transition-colors hover:bg-surface-strong"
                           >
                             <X aria-hidden className="size-2.5" />
                           </button>
@@ -1983,7 +1983,7 @@ export function Conversation({
                       title="Joindre des images ou fichiers (ou glisser-déposer)"
                       disabled={!canStageFiles}
                       onClick={() => fileInput.current?.click()}
-                      className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+                      className="inline-flex size-7 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
                     >
                       <Paperclip aria-hidden className="size-4" />
                     </button>
@@ -2014,7 +2014,7 @@ export function Conversation({
                     variant={main ? 'default' : 'outline'}
                     aria-label={queueing ? 'Mettre en file' : 'Envoyer'}
                     title={queueing ? 'Mettre en file après la réponse (Entrée)' : 'Envoyer (Entrée · Maj+Entrée pour une ligne)'}
-                    className="size-8 shrink-0 rounded-full p-0"
+                    className="size-8 shrink-0 p-0"
                     disabled={
                       disabled ||
                       uncertain ||

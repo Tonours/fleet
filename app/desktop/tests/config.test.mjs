@@ -56,11 +56,44 @@ test('G2 · no colour asks the browser to choose between light and dark', () => 
   assert.deepEqual(holding('light-dark('), []);
 });
 
-test('G2 · the warm surface is named by the tokens and the feed alone', () => {
-  const named = holding('attention-soft');
-  assert.ok(named.includes('style.css'));
-  assert.deepEqual(
-    named.filter((file) => !['Feed.tsx', 'style.css'].includes(file)),
-    [],
+// The measures of the flows read what is drawn at rest. This one holds under the pointer and the keyboard too.
+test('G2 · texts and signs read on every ground they can meet', () => {
+  const [light, dark] = [...readFileSync(new URL('style.css', sources), 'utf8').matchAll(/:root \{([^}]*)\}/g)].map(
+    ([, block]) => Object.fromEntries([...block.matchAll(/--([\w-]+): (#[0-9a-f]{6})/g)].map(([, name, hex]) => [name, hex])),
   );
+  const luminance = (hex) =>
+    [1, 3, 5]
+      .map((at) => parseInt(hex.slice(at, at + 2), 16) / 255)
+      .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+      .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+  const ratio = (a, b) => {
+    const [low, high] = [luminance(a), luminance(b)].sort((x, y) => x - y);
+    return (high + 0.05) / (low + 0.05);
+  };
+  const calm = ['background', 'surface-subtle', 'secondary'];
+  for (const theme of [light, { ...light, ...dark }])
+    for (const [names, grounds, least] of [
+      [['foreground', 'warning', 'destructive', 'success'], [...calm, 'surface-strong'], 4.5],
+      // On the tint of the keyboard and of a press, the muted words turn to ink.
+      [['muted-foreground'], calm, 4.5],
+      [['attention'], [...calm, 'surface-strong'], 3],
+      [['input'], calm, 3],
+    ])
+      for (const name of names)
+        for (const ground of grounds) {
+          const value = ratio(theme[name], theme[ground]);
+          assert.ok(value >= least, `${name} on ${ground}, ${theme.background}: ${value.toFixed(2)}`);
+        }
+});
+
+test('G2 · no ground has a colour of its own', () => {
+  for (const tone of ['attention', 'warning', 'destructive', 'success']) {
+    assert.deepEqual(holding(`${tone}-soft`), [], tone);
+    // A dot may be painted, never something that holds a text.
+    assert.deepEqual(
+      holding(`bg-${tone}`).filter((file) => !['App.tsx', 'Workspace.tsx', 'components/agent-row.tsx'].includes(file)),
+      [],
+      tone,
+    );
+  }
 });

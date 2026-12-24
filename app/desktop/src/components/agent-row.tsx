@@ -28,7 +28,7 @@ export function AgentRow({
   return (
     <li className="relative grid min-w-0 gap-1 py-2.5 wrap-anywhere has-[:hover:enabled]:bg-accent/50 motion-safe:transition-colors">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-        <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${dot}`} />
+        <span aria-hidden className={`size-1.5 shrink-0 rounded-xs ${dot}`} />
         {compact || item.route === 'detail' ? (
           <button
             type="button"

@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { open } from './rig';
+import { focusMark, open, readingLine } from './rig';
 import { personal, personalPage } from './personal';
 
 test('Wide windows keep a readable column after switching desks', { tag: '@flow' }, async ({ page }) => {
@@ -257,7 +257,7 @@ test('Fleet formats replies while keeping the original request literal', { tag: 
 });
 
 test(
-  'Desktop keeps a constant bottom status bar across all 3 spaces and hides focus ring on pointer clicks',
+  'Desktop keeps a constant bottom status bar across all 3 spaces and marks its reading area for the keyboard only',
   { tag: '@flow' },
   async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -280,27 +280,25 @@ test(
         pointerFocus: true,
         outlineStyle: 'none',
       });
+      expect(await readingLine(page), key).toBeNull();
     }
     await page.keyboard.press('p');
-    const kb = await page.evaluate(() => {
-      const main = document.querySelector('main')!;
-      const before = {
-        pointerFocus: main.hasAttribute('data-pointer-focus'),
-        focusVisible: main.matches(':focus-visible'),
-        outlineStyle: getComputedStyle(main).outlineStyle,
-      };
-      main.setAttribute('data-pointer-focus', '');
-      const suppressed = {
-        focusVisible: main.matches(':focus-visible'),
-        outlineStyle: getComputedStyle(main).outlineStyle,
-      };
-      main.removeAttribute('data-pointer-focus');
-      return { before, suppressed };
-    });
-    expect(kb).toEqual({
-      before: { pointerFocus: false, focusVisible: true, outlineStyle: 'solid' },
-      suppressed: { focusVisible: true, outlineStyle: 'none' },
-    });
+    const main = page.getByRole('main');
+    const focus = () =>
+      main.evaluate((el) => ({
+        pointerFocus: el.hasAttribute('data-pointer-focus'),
+        focusVisible: el.matches(':focus-visible'),
+        outlineStyle: getComputedStyle(el).outlineStyle,
+      }));
+    expect(await focus()).toEqual({ pointerFocus: false, focusVisible: true, outlineStyle: 'none' });
+    expect(await readingLine(page)).toEqual({ height: '1px', ink: true });
+    // The ring is for a system that asks for more contrast.
+    await page.emulateMedia({ contrast: 'more' });
+    expect(await focus()).toMatchObject({ focusVisible: true, outlineStyle: 'solid' });
+    // A pointer leaves neither of them behind it.
+    await main.evaluate((el) => el.setAttribute('data-pointer-focus', ''));
+    expect(await focus()).toMatchObject({ focusVisible: true, outlineStyle: 'none' });
+    expect(await readingLine(page)).toBeNull();
   },
 );
 
@@ -515,10 +513,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await page.keyboard.press('j');
       const row = page.locator('aside [data-item]:focus-visible');
       await expect(row).toBeVisible({ timeout: 2000 });
-      expect(await row.evaluate((el) => {
-        const s = getComputedStyle(el);
-        return s.outlineStyle === 'solid' && parseFloat(s.outlineWidth) >= 1 && s.outlineColor !== s.backgroundColor;
-      })).toBe(true);
+      expect(await focusMark(page, row)).toMatchObject({ ring: null, asked: { width: 2, ink: true } });
     }
   });
 }
@@ -560,15 +555,24 @@ test('A closed decision selector leaves navigation shortcuts to Fleet', { tag: '
   await expect(question).toContainText('Autoriser une synchronisation manuelle');
 });
 
-test('Keyboard focus changes the composer border without a second outline', { tag: '@flow' }, async ({ page }) => {
+test('Keyboard focus darkens the composer border, without a ring', { tag: '@flow' }, async ({ page }) => {
   await open(page, personal, true, true);
   const form = page.locator('[data-part=composer] form');
   const input = page.getByRole('textbox', { name: 'Message à Fleet' });
   await page.getByRole('main').focus();
-  const rest = await form.evaluate(el => getComputedStyle(el).borderTopColor);
+  const [rest, darker, ink] = await form.evaluate((el) => {
+    const probe = document.body.appendChild(document.createElement('i'));
+    probe.style.color = 'var(--muted-foreground)';
+    const { color } = getComputedStyle(probe);
+    probe.remove();
+    return [getComputedStyle(el).borderTopColor, color, getComputedStyle(document.body).color];
+  });
   await input.focus();
-  const ink = await page.evaluate(() => getComputedStyle(document.body).color);
-  expect(rest).not.toBe(ink);
-  await expect(form).toHaveCSS('border-top-color', ink);
+  expect(rest).not.toBe(darker);
+  await expect(form).toHaveCSS('border-top-color', darker);
+  for (const part of [form, input]) await expect(part).toHaveCSS('outline-style', 'none');
+  // With more contrast asked, one ring, around the whole box.
+  await page.emulateMedia({ contrast: 'more' });
+  await expect(form).toHaveCSS('outline', `2px solid ${ink}`);
   await expect(input).toHaveCSS('outline-style', 'none');
 });

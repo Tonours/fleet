@@ -170,7 +170,7 @@ function DiagnosticsDialog({
       <div className="space-y-4 text-sm">
         <section>
           <h2 className="m-0 mb-1.5 text-xs font-semibold text-muted-foreground">Connexion Fleet</h2>
-          <div className="rounded-xl bg-surface-subtle p-3">
+          <div className="rounded-xl border p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <StatusLabel
                 tone={error || board.paused ? 'warning' : 'success'}
@@ -201,7 +201,7 @@ function DiagnosticsDialog({
         <section>
           <h2 className="m-0 mb-1.5 text-xs font-semibold text-muted-foreground">Fraîcheur des sources</h2>
           {board.sources.length > 0 ? (
-            <ul className="m-0 list-none divide-y divide-border rounded-xl bg-surface-subtle px-3 py-1">
+            <ul className="m-0 list-none divide-y divide-border rounded-xl border px-3 py-1">
               {board.sources.map((source) => (
                 <li key={source.name} className="flex flex-wrap items-baseline justify-between gap-2 py-2">
                   <div className="min-w-0">
@@ -228,7 +228,7 @@ function DiagnosticsDialog({
 
         <section>
           <h2 className="m-0 mb-1.5 text-xs font-semibold text-muted-foreground">Portée du relevé</h2>
-          <div className="rounded-xl bg-surface-subtle p-3 text-sm text-foreground">
+          <div className="rounded-xl border p-3 text-sm text-foreground">
             {freshness.confirmedIdle ? (
               <p className="m-0 text-foreground">
                 Repos confirmé · toutes les sources sont à jour et aucune décision ni vérification n’est en attente.
@@ -301,7 +301,7 @@ export default function App() {
     <PollClock value={clock}>
       <header className="@container flex min-[70rem]:min-h-[3.875rem] flex-wrap items-center gap-x-2 border-b border-border bg-surface-subtle px-[clamp(0.625rem,2.5vw,1.375rem)]">
         <div className="mr-auto flex shrink-0 items-center gap-2 text-sm font-semibold tracking-tight @min-[67rem]:text-[1.0625rem] @min-[67rem]:tracking-[-0.035em]">
-          <img src={logo} alt="" width="20" height="20" className="rounded-md @min-[67rem]:size-6" />
+          <img src={logo} alt="" width="20" height="20" className="rounded-sm @min-[67rem]:size-6" />
           <span className="sr-only @min-[18rem]:not-sr-only">Fleet</span>
         </div>
         <div id="spaces" className="contents" />
@@ -346,7 +346,7 @@ export default function App() {
             tone={error || board?.paused ? 'warning' : undefined}
           >
             {!error && board?.desktop?.dialogue && !board.paused && (
-              <span aria-hidden className="size-1.5 rounded-full bg-success" />
+              <span aria-hidden className="size-1.5 rounded-xs bg-success" />
             )}
             {error
               ? failures[error]
@@ -379,7 +379,7 @@ export default function App() {
                   data-part="diagnostics-trigger"
                   aria-haspopup="dialog"
                   onClick={() => setDiagnosticsOpen(true)}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-0.5 text-xs hover:bg-secondary hover:text-foreground focus-visible:-outline-offset-2"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-sm px-1.5 py-0.5 text-xs hover:bg-secondary hover:text-foreground focus-visible:-outline-offset-2"
                 >
                   <StatusLabel tone={freshness.tone} className="inline-flex items-center">
                     {freshness.label}
@@ -411,12 +411,12 @@ export default function App() {
       )}
       <div data-part="split" className="relative flex min-h-0 flex-1">
       {/* The width of main gives its percentage insets, not the width of the row. */}
-      <div className="@container flex min-w-0 flex-1 flex-col">
+      <div className="@container relative flex min-w-0 flex-1 flex-col">
       <main
         ref={feed}
         tabIndex={0}
         aria-label={board?.desktop && space ? 'Fleet · ' + space : 'Activité Fleet'}
-        className="column min-h-0 min-w-0 flex-1 [@media(min-height:30rem)]:has-[section:not([hidden])_[data-sticky]:not(:focus-within)]:scroll-pb-[calc(var(--composer,10.75rem)+0.25rem)] has-[section:not([hidden])_[data-part=composer]]:pb-0 overflow-y-auto pt-2.5 pb-11 wrap-anywhere focus-visible:outline-1 focus-visible:-outline-offset-1 [overflow-anchor:none] [scrollbar-gutter:stable] [scrollbar-width:thin]"
+        className="column min-h-0 min-w-0 flex-1 [@media(min-height:30rem)]:has-[section:not([hidden])_[data-sticky]:not(:focus-within)]:scroll-pb-[calc(var(--composer,10.75rem)+0.25rem)] has-[section:not([hidden])_[data-part=composer]]:pb-0 overflow-y-auto pt-2.5 pb-11 wrap-anywhere focus-visible:-outline-offset-2 [overflow-anchor:none] [scrollbar-gutter:stable] [scrollbar-width:thin]"
       >
         {board?.desktop ? (
           <ReferenceScope board={board as Reading}>

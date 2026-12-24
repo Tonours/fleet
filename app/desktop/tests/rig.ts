@@ -458,32 +458,193 @@ export function faint(page: Page, what: 'outlines' | 'texts' = 'outlines') {
   }, what);
 }
 
-/** Controls of the top surface that take keyboard focus without an outline in the text colour. */
-export function unmarked(page: Page) {
-  return page.evaluate(() => {
+/**
+ * What takes the focus in the top surface, a control or not, without showing it. Something it
+ * draws changes, without a ring. A system that asks for more contrast gets the ring back.
+ */
+export async function unmarked(page: Page) {
+  await page.mouse.move(0, 0);
+  // A script moves the focus like the keyboard once a key was the last thing pressed.
+  await page.keyboard.press('Shift');
+  const bare = await marks(page, false);
+  await page.emulateMedia({ contrast: 'more' });
+  const ringless = await marks(page, true);
+  await page.emulateMedia({ contrast: 'no-preference' });
+  return [...bare, ...ringless];
+}
+
+/**
+ * How one control says that it has the keyboard: the grey behind it, no ring, then the ring once
+ * the system asks for more contrast, as its width, its offset and whether it is in ink.
+ */
+export async function focusMark(page: Page, control: Locator) {
+  const read = () =>
+    control.evaluate((el) => {
+      const probe = document.body.appendChild(document.createElement('i'));
+      probe.style.color = 'var(--surface-strong)';
+      const tint = getComputedStyle(probe).color;
+      probe.remove();
+      const { backgroundColor, outlineStyle, outlineWidth, outlineOffset, outlineColor } = getComputedStyle(el);
+      return {
+        tinted: backgroundColor === tint,
+        ring:
+          outlineStyle === 'none'
+            ? null
+            : {
+                width: parseFloat(outlineWidth),
+                offset: parseFloat(outlineOffset),
+                ink: outlineColor === getComputedStyle(document.body).color,
+              },
+      };
+    });
+  // The tint may still be on its way.
+  await expect.poll(async () => (await read()).tinted).toBe(true);
+  const calm = await read();
+  await page.emulateMedia({ contrast: 'more' });
+  const asked = await read();
+  await page.emulateMedia({ contrast: 'no-preference' });
+  return { ring: calm.ring, asked: asked.ring };
+}
+
+/** The line that the reading area draws at its top when the keyboard is in it, or null. */
+export const readingLine = (page: Page) =>
+  page.locator('[data-part=split] > :has(> main)').evaluate((el) => {
+    const line = getComputedStyle(el, '::before');
+    if (line.content === 'none') return null;
+    return { height: line.height, ink: line.backgroundColor === getComputedStyle(document.body).color };
+  });
+
+function marks(page: Page, ringed: boolean) {
+  return page.evaluate((ringed) => {
+    const canvas = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
+    function over(colors: string[]) {
+      canvas.globalCompositeOperation = 'copy';
+      canvas.fillStyle = 'white';
+      canvas.fillRect(0, 0, 1, 1);
+      canvas.globalCompositeOperation = 'source-over';
+      for (const color of colors) {
+        canvas.fillStyle = color;
+        canvas.fillRect(0, 0, 1, 1);
+      }
+      return [...canvas.getImageData(0, 0, 1, 1).data].slice(0, 3);
+    }
+    const backdrop = (el: Element | null): string[] =>
+      el ? [...backdrop(el.parentElement), getComputedStyle(el).backgroundColor] : [];
     const dialogs = document.querySelectorAll('[role=dialog], [role=alertdialog]');
     const surface = dialogs[dialogs.length - 1] ?? document.body;
     const ink = getComputedStyle(document.body).color;
+    const main = document.querySelector('main')!;
     const before = document.activeElement as HTMLElement;
-    const top = document.querySelector('main')!.scrollTop;
-    const bare = [...surface.querySelectorAll<HTMLElement>('button, input, textarea, select, summary, main')]
+    const [top, pointer] = [main.scrollTop, main.hasAttribute('data-pointer-focus')];
+    main.removeAttribute('data-pointer-focus');
+    const still = document.head.appendChild(document.createElement('style'));
+    still.textContent = '*, *::before, *::after { transition: none !important }';
+
+    // A field shows it on the box around it, a choice on its row, the reading area over its column,
+    // the edge of a pane on the line inside.
+    const boxes = (el: HTMLElement) =>
+      [el, el.parentElement, el.parentElement?.parentElement, el.firstElementChild].filter((box) => !!box);
+    const ringOf = (el: HTMLElement) =>
+      boxes(el).some((box) => {
+        const { outlineStyle, outlineWidth, outlineColor } = getComputedStyle(box);
+        return outlineStyle === 'solid' && parseFloat(outlineWidth) >= 2 && outlineColor === ink;
+      });
+    const anyRing = (el: HTMLElement) =>
+      boxes(el).some((box) => {
+        const { outlineStyle, outlineWidth } = getComputedStyle(box);
+        return outlineStyle !== 'none' && parseFloat(outlineWidth) > 0;
+      });
+    const look = (el: HTMLElement) =>
+      boxes(el).flatMap((box) =>
+        ['', '::before', '::after'].map((part) => {
+          const style = getComputedStyle(box, part);
+          if (part && style.content === 'none') return { colors: [], shadow: 'none' };
+          const around = backdrop(part ? box : box.parentElement);
+          const ground = [...around, style.backgroundColor];
+          return {
+            colors: [
+              over(ground),
+              ...(['Top', 'Right', 'Bottom', 'Left'] as const).map((side) =>
+                parseFloat(style[`border${side}Width`]) ? over([...ground, style[`border${side}Color`]]) : [],
+              ),
+            ],
+            shadow: style.boxShadow,
+          };
+        }),
+      );
+    /** Eight levels out of 255 on one channel: less than that, nobody sees it. */
+    const differs = (a: number[], b: number[]) =>
+      a.length !== b.length || a.some((v, i) => Math.abs(v - b[i]) >= 8);
+    const bare = [...surface.querySelectorAll<HTMLElement>('button, a[href], input, textarea, select, summary, [tabindex]')]
       .filter((el) => el.checkVisibility() && !el.matches(':disabled'))
-      .filter((el) => {
+      // Base UI hides its guards and the form proxy of a Select. What floats passes the focus on to a control,
+      // and `outline-none` is said by a title that needs no mark.
+      .filter((el) => !el.matches('[aria-hidden=true], [role=dialog], [role=menu], [role=listbox], [cmdk-root], [tabindex="-1"].outline-none'))
+      .flatMap((el) => {
+        const name = el.getAttribute('aria-label') || el.textContent || el.tagName;
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        const rest = look(el);
         el.focus({ preventScroll: true });
-        // A composer draws the outline around its field, not on it.
-        return ![el, el.parentElement!].some((box) => {
-          const { outlineStyle, outlineWidth, outlineColor } = getComputedStyle(box);
-          return outlineStyle === 'solid' && parseFloat(outlineWidth) >= 1 && outlineColor === ink;
-        });
-      })
-      .map((el) => el.getAttribute('aria-label') || el.textContent || el.tagName);
-    before.focus({ preventScroll: true });
-    document.querySelector('main')!.scrollTop = top;
+        if (ringed) return ringOf(el) ? [] : [name + ' · sans anneau'];
+        if (anyRing(el)) return [name + ' · anneau'];
+        const seen = look(el).some(
+          ({ colors, shadow }, i) =>
+            colors.some((color, side) => differs(color, rest[i].colors[side] ?? [])) ||
+            (shadow !== 'none' && shadow !== rest[i].shadow),
+        );
+        return seen ? [] : [name + ' · rien ne change'];
+      });
+    if (before === document.body) (document.activeElement as HTMLElement).blur();
+    else before.focus({ preventScroll: true });
+    still.remove();
+    if (pointer) main.setAttribute('data-pointer-focus', '');
+    main.scrollTop = top;
     return bare;
+  }, ringed);
+}
+
+/**
+ * What breaks the shapes of the app: corners of 6 px, 4 px for a small control and 2 px for a
+ * mark, and a shadow under what floats over the page, nowhere else.
+ */
+export function shapes(page: Page) {
+  return page.evaluate(() => {
+    const floating =
+      '[role=dialog], [role=alertdialog], [role=menu], [role=listbox], [role=tooltip], [data-part=follow-latest]';
+    return [...document.querySelectorAll<HTMLElement>('body, body *')]
+      .filter((el) => el.checkVisibility({ visibilityProperty: true }) && !el.closest('svg'))
+      .flatMap((el) => {
+        const style = getComputedStyle(el);
+        const { width, height } = el.getBoundingClientRect();
+        const name = el.tagName.toLowerCase() + ' · ' + (el.getAttribute('aria-label') || el.textContent!.slice(0, 40));
+        const mark = width <= 12 && height <= 12 && !el.textContent!.trim();
+        const allowed = mark ? ['0px', '2px'] : ['0px', '4px', '6px'];
+        const corner = [
+          style.borderTopLeftRadius,
+          style.borderTopRightRadius,
+          style.borderBottomRightRadius,
+          style.borderBottomLeftRadius,
+        ].find((radius) => !allowed.includes(radius));
+        // Each shadow reads « colour x y blur spread », with `inset` at its end when it is one.
+        const cast = style.boxShadow
+          .split(/,(?![^(]*\))/)
+          .filter((shadow) => shadow !== 'none' && !shadow.includes('inset'))
+          .some((shadow) => {
+            const [, y, blur] = shadow.replace(/^\s*\w+\([^)]*\)/, '').trim().split(/\s+/).map(parseFloat);
+            return y !== 0 || blur > 0;
+          });
+        return [
+          ...(corner && !el.matches('input[type=radio]') ? [name + ' · coin ' + corner] : []),
+          ...(cast && !el.matches(floating) ? [name + ' · ombre'] : []),
+        ];
+      });
   });
 }
 
-/** Text of the visible elements drawn with the attention colour. */
+/**
+ * What wears the attention colour: `pastille` for a dot, the label beside a sign, and
+ * `mots · …` for words, which never do: orange is too light for them on a tinted line.
+ */
 export function attention(page: Page) {
   return page.evaluate(() => {
     const probe = document.body.appendChild(document.createElement('i'));
@@ -491,7 +652,7 @@ export function attention(page: Page) {
     const orange = getComputedStyle(probe).color;
     probe.remove();
     return [...document.querySelectorAll('body *')]
-      .filter((el) => el.checkVisibility() && !el.closest('svg'))
+      .filter((el) => el.checkVisibility() && !el.parentElement!.closest('svg'))
       .filter((el) => {
         const s = getComputedStyle(el);
         return (
@@ -501,27 +662,39 @@ export function attention(page: Page) {
           (s.outlineColor === orange && s.outlineStyle !== 'none')
         );
       })
-      .map((el) => (el.matches('[data-part=dot]') ? 'pastille' : (el.textContent ?? '')));
+      .map((el) =>
+        el.matches('[data-part=dot]') ? 'pastille' : el.matches('svg') ? el.parentElement!.textContent! : 'mots · ' + el.textContent,
+      );
   });
 }
 
 /**
- * Visible elements painted with the warm surface: how many are the pending decision
- * itself, and the text of any other one, its children included.
+ * Visible elements whose ground has a hue. A colour is a sign, a word or a line of code, never
+ * what stands behind them: only a mark without a word, 12 px at most, is painted with one.
  */
-export function warm(page: Page) {
+export function tinted(page: Page) {
   return page.evaluate(() => {
-    const probe = document.body.appendChild(document.createElement('i'));
-    probe.style.backgroundColor = 'var(--attention-soft)';
-    const surface = getComputedStyle(probe).backgroundColor;
-    probe.remove();
-    const found = [...document.querySelectorAll('body, body *')].filter(
-      (el) => el.checkVisibility() && getComputedStyle(el).backgroundColor === surface,
-    );
-    const others = found.filter((el) => !el.matches('[data-part=priority]'));
-    return {
-      priority: found.length - others.length,
-      others: others.map((el) => el.tagName + ' · ' + (el.textContent ?? '').slice(0, 40)),
-    };
+    const canvas = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
+    function hued(color: string) {
+      canvas.globalCompositeOperation = 'copy';
+      canvas.fillStyle = 'white';
+      canvas.fillRect(0, 0, 1, 1);
+      canvas.globalCompositeOperation = 'source-over';
+      canvas.fillStyle = color;
+      canvas.fillRect(0, 0, 1, 1);
+      const [r, g, b] = canvas.getImageData(0, 0, 1, 1).data;
+      return r !== g || g !== b;
+    }
+    return [...document.querySelectorAll<HTMLElement>('body, body *')]
+      .filter((el) => el.checkVisibility() && !el.closest('svg'))
+      .filter((el) => {
+        const { width, height } = el.getBoundingClientRect();
+        if (width <= 12 && height <= 12 && !el.textContent!.trim()) return false;
+        return ['', '::before', '::after'].some((part) => {
+          const style = getComputedStyle(el, part);
+          return (!part || style.content !== 'none') && hued(style.backgroundColor);
+        });
+      })
+      .map((el) => el.tagName.toLowerCase() + ' · ' + el.textContent!.slice(0, 40));
   });
 }

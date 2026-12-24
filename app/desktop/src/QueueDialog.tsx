@@ -304,7 +304,7 @@ export function Queue({ scope, connection, sending, blocked, trust, decide, open
           <section
             role="note"
             aria-label="Hors de cette liste"
-            className="rounded-xl bg-surface-subtle px-3.5 py-2.5 text-xs/5 text-muted-foreground"
+            className="rounded-xl border px-3.5 py-2.5 text-xs/5 text-muted-foreground"
           >
             <p className="m-0 text-sm/5 text-foreground">
               {apart.length

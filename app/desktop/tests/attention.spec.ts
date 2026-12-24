@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { afterWorkspaceResize, attention, faint, filled, open, seedMessages, warm } from './rig';
+import { afterWorkspaceResize, attention, faint, filled, focusMark, open, seedMessages, tinted } from './rig';
 import { personal } from './personal';
 import type { Reading } from '../src/desktop';
 
@@ -224,7 +224,7 @@ test(
     await expect(cue).toContainText('+2 hors relevé');
     // Verifications alone must NEVER use orange (--attention); amber (--warning) only.
     expect(await attention(page)).toEqual([]);
-    expect(await warm(page)).toEqual({ priority: 0, others: [] });
+    expect(await tinted(page)).toEqual([]);
 
     // One action reaches verifications and focuses its heading.
     await cue.click();
@@ -449,21 +449,15 @@ for (const [width, height, colorScheme] of [
       expect(await faint(page, 'texts')).toEqual([]);
       expect(await faint(page, 'outlines')).toEqual([]);
 
-      // Neutral focus ring on offscreen cue and diagnostics trigger.
-      const ink = await page.evaluate(() => getComputedStyle(document.body).color);
+      // A grey tint on the offscreen cue and the diagnostics trigger, a ring for who asks for contrast.
       await page.getByRole('button', { name: 'Actualiser', exact: true }).focus();
       for (const locator of [cue, statusBar(page).locator('[data-part=diagnostics-trigger]')]) {
         await page.keyboard.press('Tab');
         await expect(locator).toBeFocused();
-        await expect(locator).toHaveCSS('outline-style', 'solid');
-        await expect(locator).toHaveCSS('outline-color', ink);
-        const box = await locator.evaluate((el) => {
-          const rect = el.getBoundingClientRect();
-          return { width: rect.width, right: rect.right, ring: parseFloat(getComputedStyle(el).outlineWidth) };
-        });
-        expect(box.ring).toBeGreaterThanOrEqual(2);
+        expect(await focusMark(page, locator)).toMatchObject({ ring: null, asked: { width: 2, ink: true } });
+        const box = (await locator.boundingBox())!;
         expect(box.width).toBeGreaterThan(24);
-        expect(box.right).toBeLessThanOrEqual(width + 1);
+        expect(box.x + box.width).toBeLessThanOrEqual(width + 1);
       }
 
       // Diagnostics dialog meets text & outline contrast and Escape restores focus cleanly.

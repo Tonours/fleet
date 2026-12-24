@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { open, reviewChoices, talk } from './rig';
+import { focusMark, open, reviewChoices, talk } from './rig';
 
 const here = (page: Page) => page.getByRole('navigation', { name: 'Espaces' }).locator('[aria-current=page]');
 const help = (page: Page) => page.getByRole('dialog', { name: 'Raccourcis' });
@@ -251,10 +251,9 @@ test('2.4.7 · the ring of a review row is not cut', { tag: '@flow' }, async ({ 
   await page.keyboard.press('j');
   const row = page.locator('.desk-row:focus-visible');
   await expect(row).toBeVisible();
-  const offset = await row.evaluate((el) => {
-    const s = getComputedStyle(el);
-    return { width: parseFloat(s.outlineWidth), offset: parseFloat(s.outlineOffset) };
-  });
-  expect(offset.width).toBeGreaterThanOrEqual(1);
-  expect(offset.offset).toBeLessThanOrEqual(-offset.width);
+  // Its ring, for who asks for more contrast, is drawn inside the row.
+  const { ring, asked } = await focusMark(page, row);
+  expect(ring).toBeNull();
+  expect(asked!.width).toBeGreaterThanOrEqual(1);
+  expect(asked!.offset).toBeLessThanOrEqual(-asked!.width);
 });

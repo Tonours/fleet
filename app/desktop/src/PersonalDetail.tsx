@@ -455,7 +455,7 @@ export function PersonalDetail({
                   key={name}
                   ref={name === 'CI' ? checksTab : undefined}
                   aria-pressed={section === name}
-                  className="rounded-lg border-0 px-2.5 py-1.5 text-[0.8125rem] font-medium aria-pressed:bg-secondary aria-pressed:font-semibold aria-pressed:text-foreground"
+                  className="border-0 px-2.5 py-1.5 text-[0.8125rem] font-medium aria-pressed:bg-secondary aria-pressed:font-semibold aria-pressed:text-foreground"
                   onClick={() => showSection(name)}
                 >
                   {name}
@@ -647,7 +647,7 @@ export function PersonalDetail({
       </section>
       <aside
         aria-label="État de la PR"
-        className="flex flex-col gap-5 px-[clamp(1.25rem,1.8cqw,2.25rem)] pb-8 min-[64rem]:sticky min-[64rem]:top-0 min-[64rem]:h-[calc(100dvh-6.625rem)] min-[64rem]:max-h-[calc(100dvh-6.625rem)] min-[64rem]:overflow-y-auto min-[64rem]:bg-surface-subtle overscroll-contain wrap-anywhere"
+        className="flex flex-col gap-5 px-[clamp(1.25rem,1.8cqw,2.25rem)] pb-8 min-[64rem]:sticky min-[64rem]:top-0 min-[64rem]:h-[calc(100dvh-6.625rem)] min-[64rem]:max-h-[calc(100dvh-6.625rem)] min-[64rem]:overflow-y-auto min-[64rem]:border-l min-[64rem]:bg-surface-subtle overscroll-contain wrap-anywhere"
       >
         <div className="flex h-14 shrink-0 items-center gap-2 text-xs text-muted-foreground">
           <GitPullRequest aria-hidden className="size-4" />

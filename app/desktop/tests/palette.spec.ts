@@ -268,7 +268,15 @@ for (const colorScheme of ['light', 'dark'] as const)
       await open(page, adjust, true, true);
       await page.keyboard.press('Control+k');
       await expect(box(page)).toBeFocused();
-      const ink = await page.evaluate(() => getComputedStyle(document.body).color);
+      const [tint, darker] = await page.evaluate(() => {
+        const probe = document.body.appendChild(document.createElement('i'));
+        const colors = ['--surface-strong', '--muted-foreground'].map((token) => {
+          probe.style.color = `var(${token})`;
+          return getComputedStyle(probe).color;
+        });
+        probe.remove();
+        return colors;
+      });
       const rows = await palette(page)
         .getByRole('option')
         .evaluateAll((all) =>
@@ -279,7 +287,7 @@ for (const colorScheme of ['light', 'dark'] as const)
             return {
               active: el.getAttribute('aria-selected') === 'true',
               outline: getComputedStyle(el).outlineStyle,
-              filled: getComputedStyle(el).backgroundColor !== 'rgba(0, 0, 0, 0)',
+              ground: getComputedStyle(el).backgroundColor,
               bar: bar.content === 'none' ? null : [bar.position, bar.width, bar.backgroundColor],
               text: range.getBoundingClientRect().left,
             };
@@ -289,24 +297,16 @@ for (const colorScheme of ['light', 'dark'] as const)
       const others = rows.filter((row) => !row.active);
       expect(active).toHaveLength(1);
       expect(others.length).toBeGreaterThan(2);
-      expect(active[0]).toMatchObject({ outline: 'none', filled: true, bar: ['absolute', '2px', ink] });
+      expect(active[0]).toMatchObject({ outline: 'none', ground: tint, bar: null });
       for (const row of others) {
-        expect(row).toMatchObject({ outline: 'none', filled: false });
-        expect(row.bar?.[2]).not.toBe(ink);
+        expect(row).toMatchObject({ outline: 'none', ground: 'rgba(0, 0, 0, 0)', bar: null });
         expect(Math.abs(row.text - active[0].text)).toBeLessThanOrEqual(0.5);
       }
       const field = await box(page).evaluate((el) => {
         const s = getComputedStyle(el);
-        return [
-          s.borderTopColor,
-          s.borderTopWidth,
-          s.outlineColor,
-          s.outlineWidth,
-          s.outlineOffset,
-          s.outlineStyle,
-        ];
+        return [s.borderTopColor, s.borderTopWidth, s.outlineStyle];
       });
-      expect(field).toEqual([ink, '1px', ink, '1px', '-1px', 'solid']);
+      expect(field).toEqual([darker, '1px', 'none']);
     },
   );
 

@@ -27,7 +27,7 @@ export function AgentOverview({
       <aside
         data-part="agent-overview"
         aria-label="Agents"
-        className="absolute right-[calc(50%-50vw+1.5rem)] w-[min(19rem,calc(50vw-29rem))] overflow-hidden rounded-2xl bg-surface-subtle text-sm shadow-(--lift)"
+        className="absolute right-[calc(50%-50vw+1.5rem)] w-[min(19rem,calc(50vw-29rem))] overflow-hidden rounded-2xl border text-sm"
       >
         <button
           type="button"

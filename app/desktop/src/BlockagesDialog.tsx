@@ -49,7 +49,7 @@ function Entry({ row, when }: { row: SeenBlockage; when: (at: number) => string 
     <li
       tabIndex={-1}
       data-reference={row.reference}
-      className="grid scroll-my-1 gap-0.5 border-t border-border px-2 py-2 first:border-t-0 focus:bg-surface-strong focus:outline-2 focus:-outline-offset-2 focus:outline-ring"
+      className="grid scroll-my-1 gap-0.5 border-t border-border px-2 py-2 first:border-t-0 focus:bg-secondary focus-visible:-outline-offset-2"
     >
       <span className="flex flex-wrap items-baseline justify-between gap-x-3">
         <span className="text-sm/5 font-medium">{nameOf(row)}</span>

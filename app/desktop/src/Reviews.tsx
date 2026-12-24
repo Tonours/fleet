@@ -527,7 +527,7 @@ export function Reviews({
       >
         <aside
           aria-label="Liste des reviews"
-          className="sticky top-0 flex h-[calc(100dvh-6.625rem)] flex-col bg-surface-subtle px-3.5 pb-4"
+          className="sticky top-0 flex h-[calc(100dvh-6.625rem)] flex-col border-r px-3.5 pb-4"
         >
           <div className="flex h-14 shrink-0 items-center justify-between gap-2 px-2">
             <h1 className="m-0 text-[1.0625rem] font-semibold tracking-[-0.02em] text-foreground">Reviews</h1>
@@ -566,7 +566,7 @@ export function Reviews({
                   <Button
                     variant="ghost"
                     aria-pressed={!onlyCheck}
-                    className="h-7 px-2 text-xs aria-pressed:bg-surface-strong aria-pressed:font-semibold aria-pressed:text-foreground"
+                    className="h-7 px-2 text-xs aria-pressed:bg-secondary aria-pressed:font-semibold aria-pressed:text-foreground"
                     onClick={() => filter(false)}
                   >
                     Toutes ({items.length})
@@ -574,7 +574,7 @@ export function Reviews({
                   <Button
                     variant="ghost"
                     aria-pressed={onlyCheck}
-                    className="h-7 px-2 text-xs aria-pressed:bg-surface-strong aria-pressed:font-semibold aria-pressed:text-foreground"
+                    className="h-7 px-2 text-xs aria-pressed:bg-secondary aria-pressed:font-semibold aria-pressed:text-foreground"
                     onClick={() => filter(true)}
                   >
                     À vérifier ({attentionCount})
@@ -720,7 +720,7 @@ export function Reviews({
           </section>
           <aside
             aria-label="PR d’un collègue"
-            className="sticky top-0 h-[calc(100dvh-6.625rem)] overflow-y-auto overscroll-contain bg-surface-subtle px-[clamp(1.25rem,1.8cqw,2.25rem)] pb-8"
+            className="sticky top-0 h-[calc(100dvh-6.625rem)] overflow-y-auto overscroll-contain border-l bg-surface-subtle px-[clamp(1.25rem,1.8cqw,2.25rem)] pb-8"
           >
             <div className="flex h-14 items-center gap-2 text-xs text-muted-foreground">
               <GitPullRequest aria-hidden className="size-4" />

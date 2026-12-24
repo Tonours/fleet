@@ -73,6 +73,7 @@ import {
   verifyTurnReceipt,
 } from './dialogueState';
 import { dateLabel, momentLabel } from './board';
+import { inView } from './inView';
 import { linearTicket } from './planning';
 import type { Scope } from './desktop';
 import { doubtful, Followup } from './Followup';
@@ -905,6 +906,12 @@ export function Conversation({
     if (!el) return;
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
+    // A line typed pushes the button, and why nothing can be sent, below the fold. Bring them back,
+    // unless the reader left the field, even for another window: a lost message found again empties it too.
+    if (!el.matches(':focus') || !inView(el)) return;
+    el.closest('[data-part=composer]')?.scrollIntoView({ block: 'nearest' });
+    // The reader did not move: a late decision is still followed.
+    if (revealedAt.current !== null) revealedAt.current = scroller()?.scrollTop ?? null;
   }, [draft]);
   // Behind another space, `main` shows and scrolls that one.
   const hidden = () => !!transcript.current && !transcript.current.getClientRects().length;

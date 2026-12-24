@@ -498,9 +498,61 @@ for (const [width, height] of [[900, 720], [1280, 820]]) {
   test(`Decision and empty composer fit together at ${width} × ${height}`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await open(page, personal, true, true, { eligible: false });
+    await expect(page.getByRole('radio').first()).toBeVisible();
+    await expect(page.locator('[data-part=return]')).toBeVisible();
+    // With a wide font, as in CI, the sentence of the return takes two lines.
+    await page.addStyleTag({ content: '[data-part=return] summary { min-height: 56px }' });
     await expect(page.locator('[data-part=ask-decision]')).toBeInViewport({ ratio: 1 });
     await expect(page.locator('[data-part=message-unavailable]')).toBeInViewport({ ratio: 1 });
     expect(await page.locator('main').evaluate((main) => main.scrollTop)).toBe(0);
+  });
+}
+
+for (const [entry, width, height] of [['/', 1280, 790], ['a click', 900, 420]] as const) {
+  test(`A draft that grows after ${entry} keeps its button and why nothing can be sent in view`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await open(page, personal, true, true, { eligible: false });
+    await expect(page.getByRole('radio').first()).toBeVisible();
+    await expect(page.locator('[data-part=return]')).toBeVisible();
+    const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+    if (entry === '/') await page.keyboard.press('/');
+    else await input.click();
+    await expect(input).toBeFocused();
+    // Key by key: each one measures the field again, so the page is shorter for a moment.
+    for (const line of ['Vérifie les droits d’export.', 'Préviens-moi', 'quand le correctif', 'est prêt.']) {
+      if (await input.inputValue()) await page.keyboard.press('Shift+Enter');
+      await page.keyboard.type(line);
+      await expect(page.locator('[data-part=message-unavailable]')).toBeInViewport({ ratio: 1 });
+      await expect(page.getByRole('button', { name: 'Envoyer', exact: true })).toBeInViewport({ ratio: 1 });
+    }
+  });
+}
+
+for (const [way, height] of [['by scrolling up', 760], ['for the decision', 1000]] as const) {
+  test(`A lost message found again does not move a reader who left the field ${way}`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height });
+    await page.clock.install();
+    const rig = await open(page, personal, true, true);
+    const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+    await input.fill('Classe le dossier.\nPréviens-moi.');
+    rig.chat.state.failAck = true;
+    const held = rig.holdRequest('operation');
+    await input.press('Enter');
+    await expect(page.getByText('Envoi à vérifier')).toBeAttached();
+    const main = page.getByRole('main');
+    await main.evaluate((el) => { el.scrollTop = 0; });
+    if (way === 'by scrolling up') {
+      await expect(input).toBeFocused();
+      await expect(input).not.toBeInViewport();
+    } else {
+      await page.getByRole('radio').first().focus();
+      await expect(input).not.toBeFocused();
+      await expect(input).toBeInViewport();
+    }
+    held.release('timeout');
+    await page.clock.fastForward(5100);
+    await expect(input).toHaveValue('');
+    expect(await main.evaluate((el) => el.scrollTop)).toBe(0);
   });
 }
 

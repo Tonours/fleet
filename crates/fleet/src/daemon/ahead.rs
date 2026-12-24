@@ -31,6 +31,13 @@ use std::sync::{
 use std::time::Duration;
 use tokio::task::JoinHandle;
 
+/// The folder that holds the homes of a system's accounts.
+const ACCOUNT_HOMES: &str = if cfg!(target_os = "macos") {
+    "/Users"
+} else {
+    "/home"
+};
+
 pub struct AheadDeps {
     pub storage: Rc<Storage>,
     pub config: SuperagentConfig,
@@ -398,6 +405,32 @@ impl Ahead {
             timeout,
             Rc::clone(&signal),
         );
+        self.guarded(command, signal).await
+    }
+    async fn sandboxed(
+        &self,
+        tag: &str,
+        sandbox: &Sandbox,
+        command: &[String],
+        timeout: u64,
+        signal: Rc<AbortSignal>,
+    ) -> CallResult<Exit> {
+        self.basic_guard()?;
+        if signal.is_aborted() {
+            return Err(CallError::refused("shadow command cancelled"));
+        }
+        let command =
+            self.deps
+                .processes
+                .run_in(tag, sandbox, command, timeout, Rc::clone(&signal));
+        self.guarded(command, signal).await
+    }
+    /// Aborts the command as soon as Ahead may no longer run.
+    async fn guarded(
+        &self,
+        command: impl Future<Output = Result<Exit, String>>,
+        signal: Rc<AbortSignal>,
+    ) -> CallResult<Exit> {
         tokio::pin!(command);
         loop {
             tokio::select! {
@@ -960,7 +993,7 @@ impl Ahead {
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte))
         {
-            homes.push(PathBuf::from("/Users").join(user));
+            homes.push(PathBuf::from(ACCOUNT_HOMES).join(user));
         }
         let resolved_homes: Vec<_> = homes
             .iter()
@@ -1003,6 +1036,11 @@ impl Ahead {
             if let Some(path) = std::env::var_os(name) {
                 sensitive.push(PathBuf::from(path));
             }
+        }
+        if cfg!(target_os = "linux")
+            && let Some(config) = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from)
+        {
+            sensitive.extend(["gh", "git", "op"].map(|name| config.join(name)));
         }
         // Sandbox matching uses resolved filesystem paths, including relocated homes.
         let resolved: Vec<_> = sensitive
@@ -1066,9 +1104,7 @@ impl Ahead {
         .await?;
         let sandbox = self.sandbox(&work, &runtime, Some(&archive), rule)?;
         let tree = self.tree(job, gitdir, head, Rc::clone(&signal)).await?;
-        let args = vec![
-            "-p".into(),
-            sandbox.profile().map_err(CallError::Other)?,
+        let command = [
             "/usr/bin/tar".into(),
             "-xf".into(),
             archive.to_string_lossy().into_owned(),
@@ -1076,17 +1112,8 @@ impl Ahead {
             work.to_string_lossy().into_owned(),
         ];
         Self::checked(
-            self.command(
-                &job.id,
-                "/usr/bin/sandbox-exec",
-                args,
-                &work,
-                sandbox.env(),
-                None,
-                60000,
-                Rc::clone(&signal),
-            )
-            .await?,
+            self.sandboxed(&job.id, &sandbox, &command, 60000, Rc::clone(&signal))
+                .await?,
             "sandboxed export",
         )?;
         self.stable_export(&work, &tree, signal).await?;
@@ -1100,15 +1127,10 @@ impl Ahead {
         signal: Rc<AbortSignal>,
     ) -> CallResult<Exit> {
         self.running_guard(&job.id)?;
-        let mut args = vec!["-p".into(), sandbox.profile().map_err(CallError::Other)?];
-        args.extend(rule.command.clone());
-        self.command(
+        self.sandboxed(
             &job.id,
-            "/usr/bin/sandbox-exec",
-            args,
-            &sandbox.work,
-            sandbox.env(),
-            None,
+            sandbox,
+            &rule.command,
             rule.timeout_seconds * 1000,
             signal,
         )

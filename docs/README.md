@@ -85,6 +85,7 @@ This table lists the ADRs that another one changes, and the one on hold:
 | [0017](adr/0017-coordinator-threads-share-the-interlocutors-rights.md) | Amended by [0019](adr/0019-the-chief-and-coordinators-decide-for-the-owner.md), [0033](adr/0033-a-handover-waits-for-a-free-thread.md) |
 | [0019](adr/0019-the-chief-and-coordinators-decide-for-the-owner.md) | Amended by [0024](adr/0024-specialists-own-domains-and-dispatch-threads.md), [0039](adr/0039-the-daemon-hands-the-chief-what-it-cannot-settle.md), [0047](adr/0047-fleet-desktop-centers-on-an-actionable-chief-of-staff-and-three-spaces.md) |
 | [0020](adr/0020-the-owner-acts-from-a-slack-dm.md) | Amended by [0021](adr/0021-opt-in-source-routing-and-independent-progress-observation.md) |
+| [0022](adr/0022-native-shadow-candidates-require-explicit-owner-publication.md) | Amended by [0054](adr/0054-on-linux-bubblewrap-and-a-kernel-filter-replace-sandbox-exec.md) |
 | [0023](adr/0023-herdr-core-is-a-second-pane-runtime.md) | Amended by [0034](adr/0034-pane-runtimes-are-adapters.md) |
 | [0024](adr/0024-specialists-own-domains-and-dispatch-threads.md) | Partly superseded by [0028](adr/0028-specialists-are-consultants.md) |
 | [0029](adr/0029-a-queued-start-keeps-its-starter.md) | Amended by [0044](adr/0044-a-held-queue-keeps-a-sleeping-threads-slot.md) |

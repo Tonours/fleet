@@ -486,8 +486,8 @@ Each `[[superagent.ahead.rules]]` takes:
 | `timeout_seconds` | `600` | 1 to 3600. |
 
 Router evaluation, watchdog evaluation and Acting Ahead require a Claude
-`chief-of-staff`, or a Pi one with an `allow` list. Acting Ahead also requires `[binaries] gh`, macOS
-`sandbox-exec` and a rule whose path is an existing configured project repo.
+`chief-of-staff`, or a Pi one with an `allow` list. Acting Ahead also requires `[binaries] gh`,
+`/usr/bin/sandbox-exec` on macOS or `/usr/bin/bwrap` on Linux, and a rule whose path is an existing configured project repo.
 Its source policy and rule must both be Auto to execute. Publication still
 requires `publish = true` and an explicit owner command with the confirmed SHA.
 

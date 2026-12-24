@@ -882,10 +882,11 @@ pub fn load_config_in(config_dir: &Path, overlay: &Overlay, mode: Option<&str>) 
             }
         }
         if toml.superagent.ahead.enabled {
-            if !crate::harness::run::macos_sandbox_available() {
-                errors.push(
-                    "fleet.toml: ahead requires the macOS sandbox; no unsandboxed fallback".into(),
-                );
+            if !crate::harness::run::ahead_sandbox_available() {
+                errors.push(format!(
+                    "fleet.toml: {}",
+                    crate::harness::run::AHEAD_SANDBOX_REQUIRED
+                ));
             }
             if toml.binaries.gh.is_none() {
                 errors.push("fleet.toml: binaries.gh: required by ahead".into());

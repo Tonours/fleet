@@ -1,3 +1,4 @@
+use super::ahead_sandbox::Sandbox;
 use crate::harness::command::{self, Exit, Options};
 use crate::harness::run::{AbortSignal, ProcessScanner, Snapshot, Subscription, Tracker};
 use crate::ids::uuid_v4;
@@ -7,6 +8,8 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
+
+const MAX_BYTES: usize = 1024 * 1024;
 
 struct Active {
     lease: String,
@@ -202,22 +205,63 @@ impl ShadowProcesses {
         timeout_ms: u64,
         signal: Rc<AbortSignal>,
     ) -> Result<Exit, String> {
+        self.track(
+            tag,
+            Options {
+                binary,
+                args,
+                cwd,
+                env,
+                input,
+                timeout_ms,
+                max_bytes: MAX_BYTES,
+                signal,
+                fence: None,
+                table: Rc::clone(&self.table),
+                scanner: Rc::clone(&self.scanner),
+                on_spawn: Box::new(|_| Ok(())),
+            },
+        )
+        .await
+    }
+
+    /// Runs `command` in the work folder of `sandbox`, held to what it allows.
+    pub async fn run_in(
+        self: &Rc<Self>,
+        tag: &str,
+        sandbox: &Sandbox,
+        command: &[String],
+        timeout_ms: u64,
+        signal: Rc<AbortSignal>,
+    ) -> Result<Exit, String> {
+        let launch = sandbox.launch(command)?;
+        self.track(
+            tag,
+            Options {
+                binary: launch.binary.into(),
+                args: launch.args.clone(),
+                cwd: sandbox.work.clone(),
+                env: sandbox.env(),
+                input: None,
+                timeout_ms,
+                max_bytes: MAX_BYTES,
+                signal,
+                fence: launch.fence,
+                table: Rc::clone(&self.table),
+                scanner: Rc::clone(&self.scanner),
+                on_spawn: Box::new(|_| Ok(())),
+            },
+        )
+        .await
+    }
+
+    async fn track(self: &Rc<Self>, tag: &str, options: Options) -> Result<Exit, String> {
         let lease = uuid_v4();
         let held = Rc::new(RefCell::new(None));
         let slot = Rc::clone(&held);
         let registry = Rc::clone(self);
         let tag = tag.to_string();
         let result = command::run(Options {
-            binary,
-            args,
-            cwd,
-            env,
-            input,
-            timeout_ms,
-            max_bytes: 1024 * 1024,
-            signal,
-            table: Rc::clone(&self.table),
-            scanner: Rc::clone(&self.scanner),
             on_spawn: Box::new(move |tracker| {
                 registry.active.borrow_mut().push(Active {
                     lease: lease.clone(),
@@ -238,6 +282,7 @@ impl ShadowProcesses {
                 }
                 Ok(())
             }),
+            ..options
         })
         .await;
         drop(held);

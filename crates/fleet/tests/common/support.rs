@@ -32,6 +32,42 @@ pub fn run<F: Future>(future: F) -> F::Output {
     local.block_on(&runtime, future)
 }
 
+/// Runs `test` again in a mount namespace of its own, where it may mount, and
+/// in the others that `flags` ask `unshare` for. Whether this is already that
+/// run.
+#[cfg(target_os = "linux")]
+pub fn in_mount_namespace(test: &str, flags: &[&str]) -> bool {
+    const INSIDE: &str = "FLEET_TEST_MOUNT_NAMESPACE";
+    if std::env::var_os(INSIDE).is_some() {
+        return true;
+    }
+    let output = Command::new("unshare")
+        .args(["--user", "--map-root-user", "--mount"])
+        .args(flags)
+        .arg(std::env::current_exe().expect("test binary"))
+        .args(["--exact", test, "--nocapture"])
+        .env(INSIDE, "1")
+        .output()
+        .expect("unshare");
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && text.contains("1 passed"),
+        "{text}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    false
+}
+
+/// Shows the files of `from` at `at` too.
+#[cfg(target_os = "linux")]
+pub fn bind_mount(from: &Path, at: &Path) {
+    let mounted = Command::new("mount")
+        .arg("--bind")
+        .args([from, at])
+        .status();
+    assert!(mounted.expect("mount").success());
+}
+
 /// `request(socketPath, body)` of `src/client.ts`, off the runtime thread.
 pub async fn try_call(socket: &Path, body: Value) -> Result<Value, ClientError> {
     let socket = socket.to_path_buf();

@@ -19,7 +19,7 @@ mod start;
 mod sweep;
 mod wake;
 mod workers;
-mod worktree;
+pub(super) mod worktree;
 pub(super) mod yarn;
 pub use handoff::thread_marker;
 pub(crate) use prune::{prune_age_ms, valid_prune_cursor};

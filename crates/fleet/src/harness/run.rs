@@ -893,22 +893,38 @@ impl Stopper {
     }
 }
 
+/// What starts an Ahead command in its sandbox.
+#[cfg(target_os = "macos")]
+pub const AHEAD_SANDBOX: &str = SANDBOX_EXEC;
+#[cfg(target_os = "linux")]
+pub const AHEAD_SANDBOX: &str = "/usr/bin/bwrap";
+
+#[cfg(target_os = "linux")]
+pub const AHEAD_SANDBOX_REQUIRED: &str =
+    "ahead requires bubblewrap at /usr/bin/bwrap; no unsandboxed fallback";
+#[cfg(not(target_os = "linux"))]
+pub const AHEAD_SANDBOX_REQUIRED: &str =
+    "ahead requires the macOS sandbox; no unsandboxed fallback";
+
+pub fn ahead_sandbox_available() -> bool {
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    return Path::new(AHEAD_SANDBOX).is_file();
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    false
+}
+
+#[cfg(target_os = "macos")]
 const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
-const REVIEW_SANDBOX_REQUIRED: &str =
-    "native review observer requires the macOS sandbox; no unsandboxed fallback";
 
 // Name resolution on macOS reaches mDNSResponder over this Unix socket, so the
 // blanket socket denial would turn every lookup that /etc/hosts cannot answer
 // into ENOTFOUND. The rule names
 // the resolved path: the sandbox does not match the `/var/run` symlink.
+#[cfg(target_os = "macos")]
 pub const REVIEW_SANDBOX_PROFILE: &str = concat!(
     "(version 1)(allow default)(deny network-outbound (remote unix-socket))",
     "(allow network-outbound (remote unix-socket (path-literal \"/private/var/run/mDNSResponder\")))",
 );
-
-pub fn macos_sandbox_available() -> bool {
-    cfg!(target_os = "macos") && Path::new(SANDBOX_EXEC).is_file()
-}
 
 pub async fn run_one_shot(options: OneShotOptions) -> Result<OneShotResult, String> {
     let command = Command::new(&options.binary);
@@ -918,16 +934,38 @@ pub async fn run_one_shot(options: OneShotOptions) -> Result<OneShotResult, Stri
 // The kernel applies this restriction to the child and its descendants. It
 // survives a daemon restart, unlike the in-memory session ancestry tracker.
 pub(crate) async fn run_review_observer(options: OneShotOptions) -> Result<OneShotResult, String> {
-    if !macos_sandbox_available() {
-        return Ok(OneShotResult::failure(
+    match review_command(&options.binary) {
+        Ok(command) => run_command(options, command).await,
+        Err(error) => Ok(OneShotResult::failure(
             OneShotOutcome::SpawnFailed,
             None,
-            REVIEW_SANDBOX_REQUIRED.into(),
-        ));
+            error.into(),
+        )),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn review_command(binary: &str) -> Result<Command, &'static str> {
+    if !Path::new(SANDBOX_EXEC).is_file() {
+        return Err("native review observer requires the macOS sandbox; no unsandboxed fallback");
     }
     let mut command = Command::new(SANDBOX_EXEC);
-    command.args(["-p", REVIEW_SANDBOX_PROFILE, &options.binary]);
-    run_command(options, command).await
+    command.args(["-p", REVIEW_SANDBOX_PROFILE, binary]);
+    Ok(command)
+}
+
+/// Names still resolve: the C library asks the name servers itself when it
+/// cannot reach the local resolver socket.
+#[cfg(target_os = "linux")]
+fn review_command(binary: &str) -> Result<Command, &'static str> {
+    let mut command = Command::new(binary);
+    crate::platform::fence::fence(command.as_std_mut());
+    Ok(command)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn review_command(_binary: &str) -> Result<Command, &'static str> {
+    Err("native review observer has no sandbox on this system; no unsandboxed fallback")
 }
 
 async fn run_command(

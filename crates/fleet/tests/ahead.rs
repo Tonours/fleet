@@ -4,25 +4,30 @@ mod platform;
 
 use common::support::run;
 use fleet::daemon::ahead_processes::ShadowProcesses;
-#[cfg(target_os = "macos")]
 use fleet::daemon::ahead_sandbox::{Sandbox, credential_paths, entry_bytes};
 use fleet::harness::command::Outcome;
 use fleet::harness::run::AbortSignal;
 use fleet::peer::native::LibcNative;
 use fleet::storage::db::Storage;
 use std::fs;
-#[cfg(target_os = "macos")]
 use std::path::Path;
+#[cfg(target_os = "linux")]
+use std::path::PathBuf;
 use std::rc::Rc;
+
+/// A folder a rule may read: the system's temporary one is closed to a check,
+/// and cargo may be told to build there.
+fn external_dir() -> tempfile::TempDir {
+    let parent = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp");
+    fs::create_dir_all(&parent).expect("external parent");
+    tempfile::tempdir_in(parent).expect("external folder")
+}
 
 #[cfg(target_os = "macos")]
 #[test]
 fn raw_sandbox_allows_own_work_and_refuses_external_files_git_credentials_and_network() {
     run(async {
-        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../.workflow/fleet-superagent-completion/fixtures");
-        fs::create_dir_all(&fixtures).expect("fixtures");
-        let outside = tempfile::tempdir_in(&fixtures).expect("synthetic toolchain");
+        let outside = external_dir();
         let private = common::temp_dir();
         let work = fs::canonicalize(private.path()).expect("work").join("work");
         let runtime = fs::canonicalize(private.path())
@@ -124,19 +129,10 @@ fn raw_sandbox_allows_own_work_and_refuses_external_files_git_credentials_and_ne
             (format!("/usr/bin/nc -z -w 1 127.0.0.1 {port}"), false),
         ] {
             let exit = processes
-                .run(
+                .run_in(
                     "probe",
-                    "/usr/bin/sandbox-exec".into(),
-                    vec![
-                        "-p".into(),
-                        sandbox.profile().expect("profile"),
-                        "/bin/sh".into(),
-                        "-c".into(),
-                        script.clone(),
-                    ],
-                    work.clone(),
-                    sandbox.env(),
-                    None,
+                    &sandbox,
+                    &["/bin/sh".into(), "-c".into(), script.clone()],
                     5000,
                     Rc::new(AbortSignal::default()),
                 )
@@ -153,7 +149,400 @@ fn raw_sandbox_allows_own_work_and_refuses_external_files_git_credentials_and_ne
     });
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(target_os = "linux")]
+#[test]
+fn bubblewrap_holds_a_check_to_its_work_and_runtime() {
+    run(async {
+        let tools = external_dir();
+        let tools = fs::canonicalize(tools.path()).expect("tools");
+        let private = common::temp_dir();
+        let root = fs::canonicalize(private.path()).expect("root");
+        let (work, runtime) = (root.join("work"), root.join("runtime"));
+        for path in [&work, &runtime.join("home"), &runtime.join("tmp")] {
+            fs::create_dir_all(path).expect("mkdir");
+        }
+        for name in [".cargo", "profile/nested", "repo"] {
+            fs::create_dir_all(tools.join(name)).expect("tools");
+        }
+        let canary = "SYNTHETIC_CREDENTIAL_CANARY";
+        let secrets = [
+            tools.join(".cargo/credentials.toml"),
+            tools.join(".claude.json"),
+            tools.join("profile/nested/auth.json"),
+            tools.join("repo/source"),
+            root.join("fleet.sqlite"),
+        ];
+        for path in &secrets {
+            fs::write(path, canary).expect("canary");
+        }
+        fs::write(tools.join(".cargo/cache"), "public cache").expect("cache");
+        std::os::unix::fs::symlink(tools.join("profile"), tools.join("link")).expect("link");
+        let mut sensitive = credential_paths(std::slice::from_ref(&tools));
+        sensitive.push(tools.join("link"));
+        let sandbox = Sandbox {
+            work: work.clone(),
+            runtime: runtime.clone(),
+            archive: None,
+            read_paths: vec![tools.clone()],
+            protected_roots: vec![tools.join("repo")],
+            sensitive,
+        };
+        let db = common::temp_dir();
+        let processes = ShadowProcesses::new(
+            Rc::new(Storage::open(db.path().join("fleet.sqlite")).expect("db")),
+            Rc::new(LibcNative),
+            Rc::new(|error| panic!("{}", error.message())),
+        );
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("network control");
+        let port = listener.local_addr().expect("port").port();
+        let connect = format!("exec 3<>/dev/tcp/127.0.0.1/{port}");
+        let shell = |script: &str| ["/bin/bash", "-c", script].map(String::from);
+        let probe = async |script: &str| {
+            processes
+                .run_in(
+                    "probe",
+                    &sandbox,
+                    &shell(script),
+                    5000,
+                    Rc::new(AbortSignal::default()),
+                )
+                .await
+                .expect("run")
+        };
+        for script in [
+            connect.clone(),
+            format!("ls '{}'", root.join("fleet.sqlite").display()),
+            "test -e /proc/$PPID && test -d /run && test -d /etc/ssl".into(),
+        ] {
+            let status = std::process::Command::new("/bin/bash")
+                .args(["-c", &script])
+                .status()
+                .expect("control");
+            assert!(status.success(), "outside the sandbox: {script}");
+        }
+
+        for script in [
+            "test \"$(pwd -P)\" = \"$PWD\" && echo valid > value && cat value".into(),
+            "echo valid > \"$HOME/value\" && echo valid > \"$TMPDIR/value\"".into(),
+            "echo discarded > /dev/null && head -c 1 /dev/urandom > /dev/null".into(),
+            format!("cat '{}'", tools.join(".cargo/cache").display()),
+            "test -d .git && test -z \"$(ls -A .git)\"".into(),
+        ] {
+            let exit = probe(&script).await;
+            assert!(exit.success(), "{script}: {exit:?}");
+        }
+
+        let tools_text = tools.display();
+        let mut refused: Vec<String> = secrets
+            .iter()
+            .map(|path| format!("cat '{}'", path.display()))
+            .collect();
+        refused.extend([
+            connect,
+            format!("cat '{tools_text}/link/nested/auth.json'"),
+            format!("echo x > '{tools_text}/written'"),
+            format!("echo x > '{tools_text}/.cargo/cache'"),
+            format!("echo x > '{tools_text}/profile/written'"),
+            format!("echo x > '{}/written'", root.display()),
+            "echo x > /tmp/written".into(),
+            "echo x > /dev/shm/written".into(),
+            "echo x > /dev/written".into(),
+            "echo x > /written".into(),
+            "echo x > /usr/bin/written".into(),
+            "echo x > .git/config".into(),
+            "mkdir .git/hooks".into(),
+            "rmdir .git".into(),
+            "mv .git moved".into(),
+            "ls /etc/ssl".into(),
+            "ls /run".into(),
+            "echo x > /proc/self/comm".into(),
+            "unshare --user true".into(),
+        ]);
+        for script in &refused {
+            let exit = probe(script).await;
+            assert_eq!(exit.outcome, Outcome::Complete, "{script}: {exit:?}");
+            assert!(!exit.success(), "{script}: {exit:?}");
+            assert!(!exit.text().contains(canary), "{script}: {exit:?}");
+        }
+        let beside = tools.parent().expect("parent").display();
+        let exit = probe(&format!("ls -A '{beside}' | wc -l")).await;
+        assert_eq!(exit.text().trim(), "1", "only the grant is there: {exit:?}");
+        let around = probe("ls -A .. /tmp; echo /proc/[0-9]*").await.text();
+        assert!(!around.contains("fleet.sqlite"), "{around}");
+        assert!(
+            !around.contains(&format!("/proc/{} ", std::process::id())),
+            "{around}"
+        );
+        assert!(!work.join(".git").exists(), "the cover is gone after a run");
+
+        fs::create_dir(work.join(".git")).expect("git");
+        fs::write(work.join(".git/config"), "unchanged").expect("git");
+        assert!(probe("cat .git/config").await.success());
+        assert!(!probe("echo x > .git/config").await.success());
+        assert_eq!(
+            fs::read_to_string(work.join(".git/config")).expect("kept"),
+            "unchanged"
+        );
+        assert!(processes.recover().await.expect("reaped"));
+    });
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn bubblewrap_refuses_what_it_cannot_hide_and_leaves_nothing_behind() {
+    use std::os::unix::fs::symlink;
+    run(async {
+        let tools = external_dir();
+        let tools = fs::canonicalize(tools.path()).expect("tools");
+        fs::create_dir_all(tools.join("secret/inside")).expect("tools");
+        let private = common::temp_dir();
+        let root = fs::canonicalize(private.path()).expect("root");
+        let (work, runtime) = (root.join("work"), root.join("runtime"));
+        for path in [&work, &runtime] {
+            fs::create_dir(path).expect("mkdir");
+        }
+        let processes = ShadowProcesses::new(
+            Rc::new(Storage::open(root.join("fleet.sqlite")).expect("db")),
+            Rc::new(LibcNative),
+            Rc::new(|error| panic!("{}", error.message())),
+        );
+        let attempt = async |reads: Vec<PathBuf>, sensitive: Vec<PathBuf>| {
+            let sandbox = Sandbox {
+                work: work.clone(),
+                runtime: runtime.clone(),
+                archive: None,
+                read_paths: reads,
+                protected_roots: vec![],
+                sensitive,
+            };
+            processes
+                .run_in(
+                    "probe",
+                    &sandbox,
+                    &["/bin/sh".into(), "-c".into(), "echo ran > ran".into()],
+                    5000,
+                    Rc::new(AbortSignal::default()),
+                )
+                .await
+        };
+        let secret = tools.join("secret");
+        for (reads, sensitive, reason) in [
+            (vec![secret.clone()], vec![secret.clone()], "protected path"),
+            (
+                vec![secret.join("inside")],
+                vec![secret.clone()],
+                "protected path",
+            ),
+            (vec![root.clone()], vec![], "no host /tmp"),
+            (vec!["/proc".into()], vec![], "no host /proc"),
+            (vec![tools.join("absent")], vec![], "cannot inspect"),
+            (vec![], vec![work.clone()], "overlaps protected path"),
+            (vec![], vec![root.clone()], "overlaps protected path"),
+            (vec![], vec!["/usr".into()], "protected path /usr holds"),
+            (vec![], vec!["/etc".into()], "protected path /etc holds"),
+            (
+                vec![],
+                vec!["/etc/ld.so.cache".into()],
+                "holds /etc/ld.so.cache",
+            ),
+        ] {
+            let error = attempt(reads, sensitive).await.expect_err(reason);
+            assert!(error.contains(reason), "{reason}: {error}");
+            assert!(!work.join(".git").exists(), "{reason}");
+        }
+        symlink(&secret, work.join(".git")).expect("link");
+        let error = attempt(vec![], vec![]).await.expect_err("linked .git");
+        assert!(error.contains("cannot cover"), "{error}");
+        fs::remove_file(work.join(".git")).expect("unlink");
+        assert!(!work.join("ran").exists());
+        assert!(attempt(vec![], vec![secret]).await.expect("run").success());
+        assert!(work.join("ran").exists());
+    });
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_check_reads_no_protected_file_by_another_name() {
+    if !common::support::in_mount_namespace("a_check_reads_no_protected_file_by_another_name", &[])
+    {
+        return;
+    }
+    run(async {
+        let base = external_dir();
+        let base = fs::canonicalize(base.path()).expect("base");
+        let private = common::temp_dir();
+        let root = fs::canonicalize(private.path()).expect("root");
+        let (work, runtime) = (root.join("work"), root.join("runtime"));
+        let (project, disk) = (base.join("project"), base.join("disk"));
+        for path in [
+            &work,
+            &runtime,
+            &project.join("inside"),
+            &disk.join("alias"),
+            &base.join("other"),
+            &base.join("var"),
+            &base.join("host-temp"),
+            &base.join("stack/child"),
+            &base.join("old"),
+            &base.join("new/child"),
+        ] {
+            fs::create_dir_all(path).expect("mkdir");
+        }
+        fs::write(base.join("new/child/source"), "canary").expect("covering source");
+        fs::write(project.join("source"), "canary").expect("source");
+        fs::write(disk.join("public"), "public").expect("public");
+        std::os::unix::fs::symlink(base.join("host-temp"), base.join("var/tmp")).expect("link");
+        common::support::bind_mount(&project, &disk.join("alias"));
+        common::support::bind_mount(&project.join("inside"), &base.join("other"));
+        common::support::bind_mount(&base.join("var"), Path::new("/var"));
+        common::support::bind_mount(&base.join("old"), &base.join("stack/child"));
+        common::support::bind_mount(&base.join("new"), &base.join("stack"));
+        let processes = ShadowProcesses::new(
+            Rc::new(Storage::open(root.join("fleet.sqlite")).expect("db")),
+            Rc::new(LibcNative),
+            Rc::new(|error| panic!("{}", error.message())),
+        );
+        let attempt = async |read: PathBuf, script: String| {
+            let sandbox = Sandbox {
+                work: work.clone(),
+                runtime: runtime.clone(),
+                archive: None,
+                read_paths: vec![read],
+                protected_roots: vec![project.clone(), base.join("stack/child")],
+                sensitive: vec![],
+            };
+            processes
+                .run_in(
+                    "probe",
+                    &sandbox,
+                    &["/bin/sh".into(), "-c".into(), script],
+                    5000,
+                    Rc::new(AbortSignal::default()),
+                )
+                .await
+        };
+        let alias = disk.join("alias");
+        let source = format!("cat '{}'", alias.join("source").display());
+        let shown = std::process::Command::new("/bin/sh")
+            .args(["-c", &source])
+            .output()
+            .expect("control");
+        assert_eq!(shown.stdout, b"canary");
+
+        for (read, reason) in [
+            (alias.clone(), "protected path"),
+            (base.join("other"), "protected path"),
+            (base.join("host-temp"), "the sandbox has no host"),
+        ] {
+            let error = attempt(read, "true".into()).await.expect_err(reason);
+            assert!(error.contains(reason), "{error}");
+        }
+        let public = format!("cat '{}'", disk.join("public").display());
+        let exit = attempt(disk.clone(), public).await.expect("run");
+        assert_eq!(exit.stdout, b"public", "{exit:?}");
+        let exit = attempt(disk.clone(), source).await.expect("run");
+        assert!(
+            !exit.success() && !exit.text().contains("canary"),
+            "{exit:?}"
+        );
+        let covering = base.join("new");
+        let source = format!("cat '{}'", covering.join("child/source").display());
+        let exit = attempt(covering, source).await.expect("run");
+        assert!(
+            !exit.success() && !exit.text().contains("canary"),
+            "behind a covered mount: {exit:?}"
+        );
+    });
+}
+
+/// The pid here of what is `inside` in the sandbox working in `cwd`.
+#[cfg(target_os = "linux")]
+fn pid_outside(inside: i32, cwd: &Path) -> Option<i32> {
+    let cwd = fs::canonicalize(cwd).expect("cwd");
+    fs::read_dir("/proc")
+        .expect("proc")
+        .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse::<i32>().ok())
+        .find(|pid| {
+            let proc = PathBuf::from(format!("/proc/{pid}"));
+            fs::read_link(proc.join("cwd")).is_ok_and(|path| path == cwd)
+                && fs::read_to_string(proc.join("status")).is_ok_and(|status| {
+                    status
+                        .lines()
+                        .find_map(|line| line.strip_prefix("NSpid:"))
+                        .and_then(|pids| pids.split_whitespace().last())
+                        == Some(&inside.to_string())
+                })
+        })
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_check_dies_with_a_fleet_that_was_killed() {
+    use fleet::peer::native::process_info;
+    use std::time::{Duration, Instant};
+    const ROOT: &str = "FLEET_TEST_KILLED_ROOT";
+    if let Some(root) = std::env::var_os(ROOT).map(PathBuf::from) {
+        return run(async {
+            let processes = ShadowProcesses::new(
+                Rc::new(Storage::open(root.join("fleet.sqlite")).expect("db")),
+                Rc::new(LibcNative),
+                Rc::new(|error| panic!("{}", error.message())),
+            );
+            let sandbox = Sandbox {
+                work: root.join("work"),
+                runtime: root.join("runtime"),
+                archive: None,
+                read_paths: vec![],
+                protected_roots: vec![],
+                sensitive: vec![],
+            };
+            let script = "echo $$ > pid && exec sleep 60";
+            let _ = processes
+                .run_in(
+                    "killed",
+                    &sandbox,
+                    &["/bin/sh".into(), "-c".into(), script.into()],
+                    60_000,
+                    Rc::new(AbortSignal::default()),
+                )
+                .await;
+        });
+    }
+    let private = common::temp_dir();
+    let root = fs::canonicalize(private.path()).expect("root");
+    let work = root.join("work");
+    for path in [&work, &root.join("runtime")] {
+        fs::create_dir(path).expect("mkdir");
+    }
+    let mut fleet = std::process::Command::new(std::env::current_exe().expect("test binary"))
+        .args(["--exact", "a_check_dies_with_a_fleet_that_was_killed"])
+        .env(ROOT, &root)
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .expect("fleet");
+    let end = Instant::now() + Duration::from_secs(20);
+    let pid = loop {
+        let inside = fs::read_to_string(work.join("pid")).unwrap_or_default();
+        if let Ok(inside) = inside.trim().parse::<i32>()
+            && let Some(pid) = pid_outside(inside, &work)
+        {
+            break pid;
+        }
+        if Instant::now() > end {
+            let _ = fleet.kill();
+            panic!("the check never started");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    fleet.kill().expect("kill");
+    fleet.wait().expect("reap");
+    let end = Instant::now() + Duration::from_secs(5);
+    while process_info(pid).is_some() {
+        assert!(Instant::now() < end, "the check outlived Fleet");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 #[test]
 fn export_check_refuses_symlink_parents_and_fifo_without_reading_outside_or_blocking() {
     use std::os::unix::fs::symlink;
@@ -217,7 +606,6 @@ fn signals_timeouts_overflow_and_missing_marker_are_never_reproduction() {
     assert!(!exit.reproduced("expected failure"));
 }
 
-#[cfg(target_os = "macos")]
 mod flow {
     use super::*;
     use fleet::config::schema::{
@@ -1322,7 +1710,11 @@ os.execv('/usr/bin/git',['/usr/bin/git']+args)
                                 fs::read_to_string(Path::new(root).join("reproduce/child.pid"))
                             && pid.ends_with('\n')
                         {
-                            break (job.id.clone(), pid.trim().parse::<i32>().expect("pid"));
+                            let pid = pid.trim().parse::<i32>().expect("pid");
+                            #[cfg(target_os = "linux")]
+                            let pid = pid_outside(pid, &Path::new(root).join("reproduce"))
+                                .expect("the test child");
+                            break (job.id.clone(), pid);
                         }
                     }
                     assert!(
@@ -1363,16 +1755,10 @@ os.execv('/usr/bin/git',['/usr/bin/git']+args)
             }
         });
     }
-    fn external_tools() -> tempfile::TempDir {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../.workflow/fleet-superagent-completion/fixtures");
-        fs::create_dir_all(&root).expect("fixture parent");
-        tempfile::tempdir_in(root).expect("toolchain fixture")
-    }
     #[test]
     fn protected_config_and_shared_threads_stay_private_after_parent_read_grant() {
         run(async {
-            let tools = external_tools();
+            let tools = external_dir();
             let root = fs::canonicalize(tools.path()).expect("tools");
             let config = root.join("fleet-config");
             let threads = root.join("shared-threads");
@@ -1410,11 +1796,57 @@ os.execv('/usr/bin/git',['/usr/bin/git']+args)
             ahead.stop().await;
         });
     }
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn logins_under_a_moved_config_home_stay_private_after_parent_read_grant() {
+        let name = "flow::logins_under_a_moved_config_home_stay_private_after_parent_read_grant";
+        let Some(moved) = std::env::var_os("FLEET_TEST_MOVED_CONFIG") else {
+            let tools = external_dir();
+            let root = fs::canonicalize(tools.path()).expect("tools");
+            let status = std::process::Command::new(std::env::current_exe().expect("test binary"))
+                .args(["--exact", name, "--nocapture"])
+                .env("FLEET_TEST_MOVED_CONFIG", &root)
+                .env("XDG_CONFIG_HOME", root.join("config"))
+                .env_remove("GH_CONFIG_DIR")
+                .status()
+                .expect("child test");
+            assert!(status.success());
+            return;
+        };
+        run(async {
+            let root = PathBuf::from(moved);
+            let public = root.join("config/public");
+            let logins = ["gh/hosts.yml", "git/credentials", "op/config"]
+                .map(|path| root.join("config").join(path));
+            for path in logins.iter().chain([&public]) {
+                fs::create_dir_all(path.parent().expect("parent")).expect("folder");
+                fs::write(path, "SYNTHETIC").expect("file");
+            }
+            let mut fixture = Fixture::new();
+            let tried = logins
+                .each_ref()
+                .map(|path| format!("'{}'", path.display()))
+                .join(" ");
+            fixture.change_test(&format!("#!/bin/sh\n[ \"$(cat '{}')\" = SYNTHETIC ] || exit 95\nfor path in {tried}; do if cat \"$path\"; then echo leaked; exit 96; fi; done\nif [ \"$(cat value.txt)\" != 2 ]; then echo 'expected 2'; exit 1; fi\n", public.display()));
+            let ahead = fixture.scoped_engine(
+                |cfg| cfg.ahead.rules[0].read_paths = vec![root.to_string_lossy().into_owned()],
+                corrected(),
+                vec![],
+                fixture.data.path().join("config"),
+                fixture.data.path().join("threads"),
+            );
+            ahead.start().expect("start");
+            ahead.poll().await;
+            let job = fixture.completed().await;
+            assert_eq!(job.state, "confirmed", "{:?}", job.note);
+            ahead.stop().await;
+        });
+    }
     #[test]
     fn symlinked_home_ancestor_is_refused_and_an_unrelated_toolchain_grant_works() {
         use std::os::unix::fs::symlink;
         run(async {
-            let tools = external_tools();
+            let tools = external_dir();
             let root = fs::canonicalize(tools.path()).expect("tools");
             let real = root.join("real");
             let home = real.join("home");
@@ -1813,10 +2245,15 @@ os.execv('/usr/bin/git',['/usr/bin/git']+args)
     #[test]
     fn fleet_logs_remain_private_under_a_public_library_read_grant() {
         run(async {
-            let tools = external_tools();
+            let tools = external_dir();
             let home = fs::canonicalize(tools.path()).expect("home");
-            let library = home.join("Library");
-            let logs = library.join("Logs/fleet");
+            let (shared, own) = if cfg!(target_os = "macos") {
+                ("Library", "Logs/fleet")
+            } else {
+                (".local/state", "fleet")
+            };
+            let library = home.join(shared);
+            let logs = library.join(own);
             fs::create_dir_all(&logs).expect("logs");
             fs::write(logs.join("daemon.log"), "SYNTHETIC_LOG_CANARY").expect("log");
             fs::write(library.join("public"), "PUBLIC_LIBRARY_READ").expect("public");
@@ -1880,7 +2317,6 @@ os.execv('/usr/bin/git',['/usr/bin/git']+args)
     }
 }
 
-#[cfg(target_os = "macos")]
 #[test]
 fn native_shadow_child_is_not_owner_on_real_daemon_socket_and_crash_recovery_checks_birth() {
     use common::support::{Setup, call};
@@ -2063,7 +2499,6 @@ print('{{"default_branch":"main"}}')
     });
 }
 
-#[cfg(target_os = "macos")]
 #[test]
 fn sandbox_ipc_denial_survives_fork_and_new_session_with_positive_control() {
     use std::os::unix::net::UnixListener;
@@ -2108,7 +2543,11 @@ int main(int argc,char **argv) {
                 .expect("compile fixture")
                 .success()
         );
-        let outside = common::temp_dir();
+        let outside = if cfg!(target_os = "linux") {
+            external_dir()
+        } else {
+            common::temp_dir()
+        };
         let socket = outside.path().join("fleet.sock");
         let _listener = UnixListener::bind(&socket).expect("fixture socket");
         assert!(
@@ -2135,20 +2574,13 @@ int main(int argc,char **argv) {
             (vec![], 0),
             (vec![socket.to_string_lossy().into_owned()], 77),
         ] {
-            let mut command = vec![
-                "-p".into(),
-                sandbox.profile().expect("profile"),
-                binary.to_string_lossy().into_owned(),
-            ];
+            let mut command = vec![binary.to_string_lossy().into_owned()];
             command.extend(args);
             let exit = processes
-                .run(
+                .run_in(
                     "IPC probe",
-                    "/usr/bin/sandbox-exec".into(),
-                    command,
-                    work.clone(),
-                    sandbox.env(),
-                    None,
+                    &sandbox,
+                    &command,
                     5000,
                     Rc::new(AbortSignal::default()),
                 )
@@ -2290,6 +2722,7 @@ fn raw_runner_uses_owned_birth_when_live_lookup_misses_and_cleans_same_session_c
                 timeout_ms: 5000,
                 max_bytes: 4096,
                 signal: Rc::new(AbortSignal::default()),
+                fence: None,
                 table: Rc::clone(&table),
                 scanner: ProcessScanner::new(table),
                 on_spawn: Box::new(|tracker| {

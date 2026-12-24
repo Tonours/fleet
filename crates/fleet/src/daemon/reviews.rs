@@ -10,10 +10,12 @@ use super::call_guard::named_loop;
 use super::daemon::{DaemonOneShotResult, OneShotRequest, outcome_name};
 use super::socket::{CallError, CallResult, LocalFuture};
 use super::tasks::{Done, spawn_eager};
+use super::threads::worktree::holds_mount;
 use crate::board::render::clean;
 use crate::config::schema::{AgentSpec, HarnessKind, js_trim};
 use crate::config::schema::{ProjectCatalog, ProjectSpec};
 use crate::harness::run::{ReadCommandOptions, read_command};
+use crate::paths::absolute;
 use crate::storage::db::{
     NewReview, ReviewPatch, ReviewRecord, ReviewState, ReviewVerdict, Storage, StorageError,
 };
@@ -712,12 +714,8 @@ impl Reviews {
 
     async fn checkout(&self, review: &ReviewRecord) -> Option<Placed> {
         let dir = self.repo_dir(&review.repo).await?;
-        let path = self
-            .deps
-            .data_dir
-            .join("reviews")
-            .join("worktrees")
-            .join(Self::named(review));
+        let folder = self.deps.data_dir.join("reviews").join("worktrees");
+        let path = absolute(folder.join(Self::named(review)));
         let placed: Result<(), String> = async {
             self.git(
                 &dir,
@@ -734,6 +732,9 @@ impl Reviews {
                 &["cat-file", "-e", &format!("{}^{{commit}}", review.head)],
             )
             .await?;
+            if holds_mount(&path).await {
+                return Err(format!("something is mounted in {}", path.display()));
+            }
             let remove_path = path.clone();
             tokio::task::spawn_blocking(move || match fs::remove_dir_all(&remove_path) {
                 Ok(()) => Ok(()),
@@ -768,6 +769,12 @@ impl Reviews {
 
     async fn remove_checkout(&self, placed: &Placed) {
         let path = placed.path.to_string_lossy();
+        if holds_mount(&*path).await {
+            self.log(&format!(
+                "reviews: worktree {path} not removed: something is mounted in it; unmount it, then delete the folder"
+            ));
+            return;
+        }
         if let Err(error) = self
             .git(&placed.dir, &["worktree", "remove", "--force", &path])
             .await

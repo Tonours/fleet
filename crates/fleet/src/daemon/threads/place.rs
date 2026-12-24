@@ -475,9 +475,14 @@ impl Threads {
         }
         .await;
         if let Err(error) = run {
-            let _ = tokio::task::spawn_blocking(move || fs::remove_dir_all(clone)).await;
+            let kept = if worktree::holds_mount(&clone).await {
+                format!(" ({clone} is kept: something is mounted in it)")
+            } else {
+                let _ = tokio::task::spawn_blocking(move || fs::remove_dir_all(clone)).await;
+                String::new()
+            };
             return Err(CallError::Other(format!(
-                "cannot check out PR #{number}: {}",
+                "cannot check out PR #{number}{kept}: {}",
                 short(&error)
             )));
         }
@@ -600,16 +605,20 @@ impl Threads {
         let Some(repo) = &thread.repo else {
             return;
         };
-        if fs::symlink_metadata(format!("{}/.git", thread.dir)).is_ok_and(|meta| meta.is_file())
-            && let Err(error) = self
-                .git(&["-C", repo, "worktree", "remove", &thread.dir])
-                .await
-        {
-            self.log(&format!(
-                "thread {}: cannot remove the worktree of a failed start: {}",
-                thread.id,
-                short(&error)
-            ));
+        if fs::symlink_metadata(format!("{}/.git", thread.dir)).is_ok_and(|meta| meta.is_file()) {
+            let removed = if worktree::holds_mount(&thread.dir).await {
+                Err(format!("something is mounted in {}", thread.dir))
+            } else {
+                self.git(&["-C", repo, "worktree", "remove", &thread.dir])
+                    .await
+            };
+            if let Err(error) = removed {
+                self.log(&format!(
+                    "thread {}: cannot remove the worktree of a failed start: {}",
+                    thread.id,
+                    short(&error)
+                ));
+            }
         }
         let Some((branch, base)) = placed.filter(|_| created) else {
             return;

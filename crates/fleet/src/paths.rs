@@ -36,11 +36,17 @@ pub fn default_threads_root() -> PathBuf {
     threads_root_of(std::env::var("FLEET_DATA_DIR").ok().as_deref())
 }
 
+/// `path` as this process reads it. git runs from a repository, and would read a
+/// relative one from there.
+pub(crate) fn absolute(path: PathBuf) -> PathBuf {
+    std::path::absolute(&path).unwrap_or(path)
+}
+
 fn threads_root_of(data_dir: Option<&str>) -> PathBuf {
     // A root with whitespace defeats the purpose: the first candidate without any wins.
     data_dir
         .filter(|dir| !dir.is_empty())
-        .map(PathBuf::from)
+        .map(|dir| absolute(PathBuf::from(dir)))
         .filter(|dir| *dir != default_data_dir())
         .map(|dir| dir.join("worktrees"))
         .filter(|root| !root.to_string_lossy().contains(char::is_whitespace))
@@ -70,6 +76,12 @@ mod tests {
         );
         assert_eq!(threads_root_of(Some("")), threads_root_of(None));
         assert_eq!(threads_root_of(Some("/tmp/my data")), threads_root_of(None));
+        let state = std::env::current_dir().unwrap().join("state");
+        assert!(threads_root_of(Some("state")).is_absolute());
+        assert_eq!(
+            threads_root_of(Some("state")),
+            threads_root_of(state.to_str())
+        );
         let default = default_data_dir();
         assert_eq!(threads_root_of(default.to_str()), threads_root_of(None));
         assert!(threads_root_of(None).ends_with(".local/share/fleet/threads"));

@@ -36,6 +36,10 @@ fn view(gh: &common::support::FakeGh, state: &str, fork: bool, sha: &str) {
 }
 
 fn rig(state: &str, fork: bool) -> (Rig, common::support::FakeGh) {
+    rig_with(state, fork, GIT)
+}
+
+fn rig_with(state: &str, fork: bool, git_binary: &str) -> (Rig, common::support::FakeGh) {
     let repo = repos();
     git(&repo.seed, &["checkout", "--quiet", "-b", "fix-7"]);
     fs::write(Path::new(&repo.seed).join("seven"), "7").expect("write");
@@ -55,7 +59,10 @@ fn rig(state: &str, fork: bool) -> (Rig, common::support::FakeGh) {
         spec.repos = vec![repo.clone.clone()];
     });
     let binary = gh.binary.to_string_lossy().into_owned();
-    let env = setup_with(vec![spec], |deps| deps.gh = Some(binary));
+    let env = setup_with(vec![spec], |deps| {
+        deps.gh = Some(binary);
+        deps.git = git_binary.into();
+    });
     (
         Rig {
             env,
@@ -275,6 +282,60 @@ fn fails_the_discussion_and_leaves_no_repo_folder_when_the_fetch_fails() {
         let found = discussions(&rig.project_dir);
         assert_eq!(found.len(), 1);
         assert!(!Path::new(&format!("{}/repo", found[0])).exists());
+    });
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_failed_start_keeps_a_folder_something_is_mounted_in() {
+    const TEST: &str = "a_failed_start_keeps_a_folder_something_is_mounted_in";
+    const MOUNT: &str = "mount -t tmpfs none \"$at\" && : > \"$at/kept\"";
+    if !common::support::in_mount_namespace(TEST, &[]) {
+        return;
+    }
+    let script = |path: &Path, body: &str| {
+        fs::write(path, format!("#!/bin/sh\n{body}\n")).expect("script");
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("mode");
+    };
+    run(async {
+        let tools = support::keep_dir();
+        let wrapper = Path::new(&tools).join("git");
+        script(
+            &wrapper,
+            &format!(
+                "case \"$*\" in *' pull/7/head') at=\"$2/data\"; mkdir \"$at\" && {MOUNT};; esac\nexec {GIT} \"$@\""
+            ),
+        );
+        let (rig, _gh) = rig_with("OPEN", false, &wrapper.to_string_lossy());
+        git(&rig.repo.origin, &["update-ref", "-d", "refs/pull/7/head"]);
+        let text = refused(&rig.env, &review("look")).await;
+        let clone = format!("{}/repo", discussions(&rig.project_dir)[0]);
+        let kept = format!("PR #7 ({clone} is kept: something is mounted in it): ");
+        assert!(text.contains(&kept), "{text}");
+
+        let hidden = Path::new(&rig.repo.clone).join(".git");
+        fs::write(hidden.join("info/exclude"), "data\n").expect("exclude");
+        script(
+            &hidden.join("hooks/post-checkout"),
+            &format!("at=\"$PWD/data\"; mkdir \"$at\" && {MOUNT}\nexit 1"),
+        );
+        refused(&rig.env, &params(&[("slug", json!("work"))])).await;
+        let worktrees = git(&rig.repo.clone, &["worktree", "list", "--porcelain"]);
+        let worktree = worktrees
+            .lines()
+            .filter_map(|line| line.strip_prefix("worktree "))
+            .nth(1)
+            .expect("the worktree stays listed");
+        let log = rig.env.log.borrow().join("\n");
+        let line = format!("the worktree of a failed start: something is mounted in {worktree}");
+        assert!(log.contains(&line), "{log}");
+
+        for folder in [clone.as_str(), worktree] {
+            let data = Path::new(folder).join("data");
+            assert!(data.join("kept").is_file(), "{folder}");
+            let unmounted = Command::new("umount").arg(data).status().expect("umount");
+            assert!(unmounted.success());
+        }
     });
 }
 

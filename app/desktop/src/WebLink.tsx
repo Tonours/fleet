@@ -17,7 +17,7 @@ function Preview({ item, caption }: { item: Reference; caption?: string }) {
   const title = caption || item.title;
   return (
     <span className="flex min-w-0 items-start gap-2.5 text-left text-[0.8125rem]/5 text-foreground">
-      <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-secondary">
+      <span className="flex size-8 shrink-0 items-center justify-center rounded-sm bg-secondary">
         {item.kind === 'linear' ? (
           <svg aria-hidden viewBox="0 0 20 20" className="size-4 fill-current">
             <path d="M2 5.7a9 9 0 0 1 12.3 12.3ZM1.25 8l10.7 10.7a9 9 0 0 1-2.5.2L1.1 10.55A9 9 0 0 1 1.25 8ZM1.8 13.7l4.5 4.5a9 9 0 0 1-4.5-4.5Z" />
@@ -64,7 +64,7 @@ export function WebLink({ href, text, standalone = false, explicit = false }: {
       role="link"
       onClick={activate}
       className={card
-        ? 'my-1 inline-block w-[min(100%,24rem)] cursor-pointer rounded-xl bg-surface-subtle p-3 align-middle shadow-(--lift) hover:bg-secondary'
+        ? 'my-1 inline-block w-[min(100%,24rem)] cursor-pointer rounded-xl border p-3 align-middle hover:bg-secondary'
         : 'inline cursor-pointer rounded-sm text-left font-medium text-foreground underline decoration-muted-foreground/60 underline-offset-[3px] hover:decoration-current'}
     >
       {card ? <Preview item={item} caption={caption} /> : caption ?? item.label}
@@ -78,7 +78,7 @@ export function WebLink({ href, text, standalone = false, explicit = false }: {
           <Tooltip.Trigger delay={180} render={trigger} />
           <Tooltip.Portal>
             <Tooltip.Positioner sideOffset={7} className="z-50 max-w-[min(21rem,var(--available-width))]">
-              <Tooltip.Popup role="tooltip" className="reference-preview rounded-xl bg-popover p-3 text-xs wrap-anywhere whitespace-normal shadow-(--shadow-overlay)">
+              <Tooltip.Popup role="tooltip" className="reference-preview rounded-xl bg-popover p-3 text-xs wrap-anywhere whitespace-normal shadow-overlay">
                 {item.kind === 'web' ? item.url : <Preview item={item} />}
               </Tooltip.Popup>
             </Tooltip.Positioner>

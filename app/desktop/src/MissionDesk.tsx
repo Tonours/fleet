@@ -117,7 +117,7 @@ export function MissionDesk({
         }}
         hidden={hidden}
         aria-label="Missions en cours"
-        className="max-h-[42dvh] shrink-0 overflow-y-auto overscroll-contain border-border bg-surface-subtle px-5 py-7 min-[64rem]:sticky min-[64rem]:top-0 min-[64rem]:h-[calc(100dvh-6.625rem)] min-[64rem]:max-h-none min-[64rem]:w-[clamp(23rem,39cqw,48rem)] min-[64rem]:border-r"
+        className="max-h-[42dvh] shrink-0 overflow-y-auto overscroll-contain border-border px-5 py-7 min-[64rem]:sticky min-[64rem]:top-0 min-[64rem]:h-[calc(100dvh-6.625rem)] min-[64rem]:max-h-none min-[64rem]:w-[clamp(23rem,39cqw,48rem)] min-[64rem]:border-r"
       >
         <h1 className="mx-3 text-2xl">
           Missions en cours <span className="font-normal text-muted-foreground">{rows.length}</span>
@@ -137,7 +137,7 @@ export function MissionDesk({
               data-item
               variant="ghost"
               aria-current={row === selected ? 'true' : undefined}
-              className="w-full justify-start px-3 py-3 text-left font-normal text-wrap wrap-anywhere text-foreground aria-[current=true]:bg-surface-strong"
+              className="w-full justify-start px-3 py-3 text-left font-normal text-wrap wrap-anywhere text-foreground aria-[current=true]:bg-secondary"
               onClick={() => pick(row.mission.id)}
             >
               <Line row={row} />
@@ -229,7 +229,7 @@ export function MissionDesk({
               : (phases[phase]?.icon ?? MessageCircle);
           return (
             <div key={m.id} className="mt-4 flex items-start gap-3">
-              <span className="grid size-9 shrink-0 place-items-center rounded-full bg-surface-strong">
+              <span className="grid size-9 shrink-0 place-items-center rounded-sm bg-secondary">
                 <Icon className="size-4" />
               </span>
               <div>

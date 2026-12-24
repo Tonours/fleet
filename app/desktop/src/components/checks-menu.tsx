@@ -50,7 +50,7 @@ export function ChecksMenu({ checks, disabled }: { checks: Check[]; disabled: bo
             {checks.map((check) => (
               <Menu.Item
                 key={check.label}
-                className="flex cursor-pointer items-center rounded-lg px-3 py-2 text-sm/5 data-highlighted:bg-secondary"
+                className="flex cursor-pointer items-center rounded-sm px-3 py-2 text-sm/5"
                 onClick={() => {
                   chosen.current = check;
                 }}

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { Reading } from '../src/desktop';
-import { afterWorkspaceResize, journal, open, seedMessages } from './rig';
+import { afterWorkspaceResize, journal, open, seedMessages, unmarked } from './rig';
 
 const now = Date.parse('2026-12-15T10:00:00Z');
 const palette = (page: Page) => page.getByRole('dialog', { name: 'Rechercher' });
@@ -1027,6 +1027,7 @@ test('A thread opens in a resizable pane that leaves the workspace 52rem and cov
   expect(main!.x + main!.width).toBeLessThanOrEqual(pane!.x + 1);
 
   const divider = detail.getByRole('separator', { name: 'Largeur de la discussion' });
+  expect(await unmarked(page)).toEqual([]);
   const grip = (await divider.boundingBox())!;
   await page.mouse.move(grip.x + grip.width / 2, grip.y + 200);
   await page.mouse.down();

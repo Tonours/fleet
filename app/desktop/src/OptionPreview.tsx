@@ -87,7 +87,7 @@ export function OptionPreview({
         variant="ghost"
         aria-label={'Agrandir · ' + label}
         onClick={() => show(true)}
-        className={previewHeight + ' relative w-full rounded-lg bg-secondary p-2 hover:bg-surface-strong'}
+        className={previewHeight + ' relative w-full rounded-b-none border-edge border-b-0 p-2 focus-visible:border-foreground'}
       >
         <img alt="" style={{ width, height }} className="self-start object-contain object-top" src={src} />
         <Maximize2 className="absolute top-2.5 right-2.5 size-4" />

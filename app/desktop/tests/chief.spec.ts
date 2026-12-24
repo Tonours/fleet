@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { afterWorkspaceResize, attention, faint, filled, journal, open, seedMessages, warm } from './rig';
+import { afterWorkspaceResize, attention, faint, filled, focusMark, journal, open, seedMessages, tinted } from './rig';
 import { personal } from './personal';
 import {
   syntheticDefaultIdentity,
@@ -646,18 +646,14 @@ test(
     expect(geometry.overflowY).toBeLessThanOrEqual(1);
     expect(geometry.textOverflow).not.toBe('ellipsis');
 
-    // Profile picker stays visible and keyboard-accessible with visible focus outline.
+    // Profile picker stays visible and keyboard-accessible, and shows that it has the focus.
     const trigger = page.getByRole('combobox', { name: 'Choisir le profil et le modèle' });
     await expect(trigger).toBeVisible();
     await expect(trigger).toBeEnabled();
     await composer(page).focus();
     await page.keyboard.press('Tab');
-    const triggerOutline = await trigger.evaluate((el) => {
-      const s = getComputedStyle(el);
-      return { style: s.outlineStyle, width: parseFloat(s.outlineWidth) };
-    });
-    expect(triggerOutline.style).not.toBe('none');
-    expect(triggerOutline.width).toBeGreaterThanOrEqual(1);
+    await expect(trigger).toBeFocused();
+    expect(await focusMark(page, trigger)).toMatchObject({ ring: null, asked: { width: 2, ink: true } });
 
     await page.keyboard.press('Enter');
     const menu = page.getByRole('listbox', { name: 'Profils Fleet' });
@@ -673,12 +669,7 @@ test(
     await page.keyboard.press('ArrowDown');
     const focusedOption = page.locator('[role=option]:focus');
     await expect(focusedOption).toBeVisible();
-    const optOutline = await focusedOption.evaluate((el) => {
-      const s = getComputedStyle(el);
-      return { style: s.outlineStyle, width: parseFloat(s.outlineWidth) };
-    });
-    expect(optOutline.style).not.toBe('none');
-    expect(optOutline.width).toBeGreaterThanOrEqual(1);
+    expect(await focusMark(page, focusedOption)).toMatchObject({ ring: null, asked: { width: 2, ink: true } });
 
     // Selecting the empty-model missing-identity profile keeps its reason visible without crashing.
     await menu.getByRole('option', { name: /Modèle non configuré/ }).click();
@@ -1368,11 +1359,11 @@ test(
     const fleetTab = nav(page).getByRole('button', { name: 'Fleet', exact: true });
     const dot = nav(page).locator('[data-part=dot]');
 
-    // Inside Fleet: no orange dot, no orange text, no warm surface, no false all-clear.
+    // Inside Fleet: no orange dot, no orange text, no coloured ground, no false all-clear.
     await expect(dot).toHaveCount(0);
     await expect(page.getByText('Aucune décision en attente')).toHaveCount(0);
     expect(await attention(page)).toEqual([]);
-    expect(await warm(page)).toEqual({ priority: 0, others: [] });
+    expect(await tinted(page)).toEqual([]);
 
     // Primary verification card clearly shows first trust check and sober CLI recourse (no pagination > 100).
     const section = page.locator('[data-part=verifications]');
@@ -1554,7 +1545,7 @@ test(
     await expect(askCard(page)).toBeVisible();
     await expect(page.getByRole('combobox', { name: /2 décisions en attente/ })).toBeVisible();
     expect(await filled(page)).toEqual(['Continuer']);
-    expect(await warm(page)).toEqual({ priority: 0, others: [] });
+    expect(await tinted(page)).toEqual([]);
 
     // Compact verification section below shows primary unknown check + compact access to 4 homonyms + 3 omitted.
     const section = page.locator('[data-part=verifications]');
@@ -1669,21 +1660,13 @@ for (const colorScheme of ['light', 'dark'] as const) {
       expect(await faint(page, 'texts')).toEqual([]);
       expect(await faint(page, 'outlines')).toEqual([]);
 
-      // Keyboard focus on the verification disclosure shows a neutral focus ring (ink, not orange).
+      // Keyboard focus on the verification disclosure shows a grey tint, and a ring in ink, not orange,
+      // for who asks for more contrast.
       const summary = section.locator('details summary');
       await page.getByRole('main').focus();
       await page.keyboard.press('j');
       await expect(summary).toBeFocused();
-      expect(
-        await summary.evaluate((el) => {
-          const s = getComputedStyle(el);
-          return {
-            style: s.outlineStyle,
-            drawn: parseFloat(s.outlineWidth) >= 1,
-            ink: s.outlineColor === getComputedStyle(document.body).color,
-          };
-        }),
-      ).toEqual({ style: 'solid', drawn: true, ink: true });
+      expect(await focusMark(page, summary)).toMatchObject({ ring: null, asked: { width: 2, ink: true } });
 
       // Expand the compact list, scroll midway, switch to Mes PR and back: scroll stays put.
       await summary.click();

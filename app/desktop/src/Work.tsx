@@ -272,7 +272,7 @@ export function Fleet({
       >
         <aside
           aria-label="Liste de la flotte"
-          className="sticky top-0 flex h-[calc(100dvh-6.625rem)] flex-col border-r border-border bg-surface-subtle px-3.5 pb-4"
+          className="sticky top-0 flex h-[calc(100dvh-6.625rem)] flex-col border-r border-border px-3.5 pb-4"
         >
           <div className="flex h-14 shrink-0 items-center justify-between gap-2 px-2">
             <h1 className="m-0 text-[1.0625rem] font-semibold tracking-[-0.02em] text-foreground">Flotte</h1>
@@ -315,7 +315,7 @@ export function Fleet({
                     key={id}
                     variant="ghost"
                     aria-pressed={filter === id}
-                    className="h-7 px-2 text-xs aria-pressed:bg-surface-strong aria-pressed:font-semibold aria-pressed:text-foreground"
+                    className="h-7 px-2 text-xs aria-pressed:bg-secondary aria-pressed:font-semibold aria-pressed:text-foreground"
                     onClick={() => setFilter(id)}
                   >
                     {text}
@@ -354,7 +354,7 @@ export function Fleet({
                       variant="ghost"
                       size="row"
                       aria-current={chosen?.key === 'mission:' + m.id ? 'true' : undefined}
-                      className="mb-0.5 block rounded-lg px-2.5 py-2 hover:bg-secondary hover:shadow-none aria-[current=true]:bg-surface-strong"
+                      className="mb-0.5 block px-2.5 py-2 hover:shadow-none focus-visible:shadow-none aria-[current=true]:bg-secondary"
                       onClick={() => setSelectedKey('mission:' + m.id)}
                     >
                       <span className="block text-sm font-medium text-foreground">{info.title}</span>
@@ -374,7 +374,7 @@ export function Fleet({
                           variant="ghost"
                           size="row"
                           aria-current={chosen?.key === key ? 'true' : undefined}
-                          className="mb-0.5 block rounded-lg px-2.5 py-2.5 hover:bg-secondary hover:shadow-none aria-[current=true]:bg-surface-strong"
+                          className="mb-0.5 block px-2.5 py-2.5 hover:shadow-none focus-visible:shadow-none aria-[current=true]:bg-secondary"
                           onClick={() => setSelectedKey(key)}
                         >
                           <span className="flex items-baseline justify-between gap-2">
@@ -967,7 +967,7 @@ export function Personal({
       >
         <aside
           aria-label="Liste des PR"
-          className="border-b border-border bg-surface-subtle px-3.5 py-4 min-[64rem]:sticky min-[64rem]:top-0 min-[64rem]:h-[calc(100dvh-6.625rem)] min-[64rem]:max-h-[calc(100dvh-6.625rem)] min-[64rem]:overflow-y-auto min-[64rem]:border-b-0 overscroll-contain"
+          className="border-b border-border px-3.5 py-4 min-[64rem]:sticky min-[64rem]:top-0 min-[64rem]:h-[calc(100dvh-6.625rem)] min-[64rem]:max-h-[calc(100dvh-6.625rem)] min-[64rem]:overflow-y-auto min-[64rem]:border-r min-[64rem]:border-b-0 overscroll-contain"
         >
           {header}
           {collapsible && (

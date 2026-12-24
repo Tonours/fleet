@@ -113,7 +113,7 @@ function Projects({
       aria-label="Décisions par projet"
       hidden={hidden}
       data-part="projects"
-      className="shrink-0 border-border bg-surface-subtle min-[64rem]:sticky min-[64rem]:top-0 min-[64rem]:flex min-[64rem]:h-[calc(100dvh-6.625rem)] min-[64rem]:w-[clamp(290px,22cqw,380px)] min-[64rem]:flex-col min-[64rem]:border-r"
+      className="shrink-0 border-border min-[64rem]:sticky min-[64rem]:top-0 min-[64rem]:flex min-[64rem]:h-[calc(100dvh-6.625rem)] min-[64rem]:w-[clamp(290px,22cqw,380px)] min-[64rem]:flex-col min-[64rem]:border-r"
     >
       <div className="flex min-h-14 shrink-0 items-center justify-between gap-2 px-5">
         <strong className="text-base tracking-tight">
@@ -169,7 +169,7 @@ function Projects({
                     variant="ghost"
                     data-item
                     aria-current={q === selected ? 'true' : undefined}
-                    className="min-h-10 w-full justify-start py-2 pl-8 text-left text-sm/5 font-normal text-foreground aria-[current=true]:bg-surface-strong aria-[current=true]:font-semibold"
+                    className="min-h-10 w-full justify-start py-2 pl-8 text-left text-sm/5 font-normal text-foreground aria-[current=true]:bg-secondary aria-[current=true]:font-semibold"
                     onClick={() => select(q)}
                     title={q.text}
                   >

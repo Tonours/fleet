@@ -1,5 +1,6 @@
-import { expect, test, type Page } from '@playwright/test';
-import { faint, filled, open, tour, warm } from './rig';
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { personal } from './personal';
+import { faint, filled, open, seedMessages, shapes, tinted, tour, unmarked } from './rig';
 
 /** The colours the system and the top layer really use. */
 const paint = (page: Page) =>
@@ -28,13 +29,15 @@ const paint = (page: Page) =>
 for (const colorScheme of ['light', 'dark'] as const) {
   const system = colorScheme === 'dark' ? 'rgb(18, 18, 18)' : 'rgb(255, 255, 255)';
   test(
-    `T27 · every surface keeps its colours and readable texts, ${colorScheme}`,
+    `T27 · every surface keeps its colours, its shapes and readable texts, ${colorScheme}`,
     { tag: '@flow' },
     async ({ page }) => {
       test.setTimeout(60000);
       await page.emulateMedia({ colorScheme });
       await tour(page, async (name) => {
         expect.soft(await faint(page, 'texts'), name).toEqual([]);
+        expect.soft(await shapes(page), name).toEqual([]);
+        expect.soft(await unmarked(page), name).toEqual([]);
         expect
           .soft(await paint(page), name)
           .toEqual({ scheme: 'light dark', system, page: true, layer: true });
@@ -51,8 +54,9 @@ for (const colorScheme of ['light', 'dark'] as const) {
       const look = async (name: string) => {
         expect.soft(await faint(page, 'texts'), name).toEqual([]);
         expect.soft(await faint(page), name).toEqual([]);
-        // G2: the limited board asks nothing it can answer, so nothing is warm.
-        expect.soft(await warm(page), name).toEqual({ priority: 0, others: [] });
+        expect.soft(await shapes(page), name).toEqual([]);
+        expect.soft(await unmarked(page), name).toEqual([]);
+        expect.soft(await tinted(page), name).toEqual([]);
         expect
           .soft(await paint(page), name)
           .toEqual({ scheme: 'light dark', system, page: true, layer: true });
@@ -85,6 +89,97 @@ for (const colorScheme of ['light', 'dark'] as const) {
       expect(await filled(page)).toEqual(['Réessayer']);
     },
   );
+
+  test(`G2 · a menu shows the line that Enter would choose, ${colorScheme}`, { tag: '@flow' }, async ({ page }) => {
+    await page.emulateMedia({ colorScheme });
+    await open(page, undefined, true);
+    const tint = colorScheme === 'dark' ? 'rgb(50, 50, 50)' : 'rgb(233, 233, 233)';
+    for (const [opener, menu] of [
+      [/décisions en attente/, 'Décisions en attente'],
+      ['Choisir le profil et le modèle', 'Profils Fleet'],
+    ] as const) {
+      await page.getByRole('combobox', { name: opener }).click();
+      const lines = page.getByRole('listbox', { name: menu }).getByRole('option');
+      await lines.last().hover();
+      await expect(lines.last(), menu).toHaveCSS('background-color', tint);
+      const grounds = await lines.evaluateAll((all) => all.map((el) => getComputedStyle(el).backgroundColor));
+      expect(grounds.slice(0, -1).every((ground) => ground === 'rgba(0, 0, 0, 0)'), menu).toBe(true);
+      expect(await faint(page, 'texts'), menu).toEqual([]);
+      await page.keyboard.press('Escape');
+    }
+  });
+}
+
+/** How far something is from what is behind it, and its ink from its own ground, in levels out of 255. */
+const levels = (part: Locator) =>
+  part.evaluate((el) => {
+    const canvas = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
+    const shade = (from: Element | null, ink: string[] = []) => {
+      const grounds: string[] = [];
+      for (let box = from; box; box = box.parentElement) grounds.unshift(getComputedStyle(box).backgroundColor);
+      for (const color of ['white', ...grounds, ...ink]) {
+        canvas.fillStyle = color;
+        canvas.fillRect(0, 0, 1, 1);
+      }
+      return canvas.getImageData(0, 0, 1, 1).data[0];
+    };
+    return {
+      relief: Math.abs(shade(el) - shade(el.parentElement)),
+      ink: Math.abs(shade(el, [getComputedStyle(el).color]) - shade(el)),
+    };
+  });
+const relief = async (part: Locator) => (await levels(part)).relief;
+
+for (const colorScheme of ['light', 'dark'] as const) {
+  test(`G2 · the line in use and the line under the pointer stand out, ${colorScheme}`, { tag: '@flow' }, async ({ page }) => {
+    await page.emulateMedia({ colorScheme });
+    await open(page, personal, true, true);
+    const answer = page.locator('.choice-row').first();
+    await answer.hover();
+    await expect.poll(() => relief(answer), 'a choice').toBeGreaterThanOrEqual(8);
+    await expect.poll(() => relief(answer.locator('kbd')), 'its key').toBeGreaterThanOrEqual(8);
+    expect(await faint(page, 'texts'), 'under the pointer').toEqual([]);
+    await page.mouse.down();
+    await expect.poll(() => relief(answer), 'a choice being pressed').toBeGreaterThanOrEqual(16);
+    expect(await faint(page, 'texts'), 'while pressed').toEqual([]);
+    await page.mouse.move(0, 0);
+    await page.mouse.up();
+    await page.getByRole('main').focus();
+    for (const [key, list] of [
+      ['p', 'Liste des PR'],
+      ['2', 'Liste des reviews'],
+    ]) {
+      await page.keyboard.press(key);
+      const current = page.getByRole('complementary', { name: list }).locator('[aria-current=true]');
+      await expect.poll(() => relief(current), list).toBeGreaterThanOrEqual(8);
+    }
+  });
+
+  test(`G2 · the keyboard shows in a message and on what the pointer covers, ${colorScheme}`, { tag: '@flow' }, async ({ page }) => {
+    await page.emulateMedia({ colorScheme });
+    await open(page, undefined, true, true, { prepare: (chat) => seedMessages(chat, 1) });
+    // The way back to the reading gives the focus to a line, also in the bubble of the owner.
+    const words = page.locator('[data-part=message] p').first();
+    await expect(words).toHaveText('Tour 0');
+    await page.keyboard.press('Shift');
+    await words.evaluate((el: HTMLElement) => {
+      el.tabIndex = -1;
+      el.focus({ preventScroll: true });
+    });
+    await expect.poll(() => relief(words)).toBeGreaterThanOrEqual(8);
+
+    await page.locator('input[type=file]').setInputFiles({
+      name: 'capture.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'),
+    });
+    const remove = page.getByRole('button', { name: 'Retirer capture.png' });
+    await remove.hover();
+    await remove.focus();
+    // Both colours are on their way at the same pace.
+    await expect(remove).toHaveCSS('background-color', colorScheme === 'dark' ? 'rgb(50, 50, 50)' : 'rgb(233, 233, 233)');
+    expect((await levels(remove)).ink, 'the cross').toBeGreaterThanOrEqual(120);
+  });
 }
 
 test(
@@ -101,5 +196,46 @@ test(
     expect(await faint(page, 'texts')).toEqual([expect.stringContaining('Parler au Chief of Staff…')]);
     await source.evaluate((el) => (el.style.borderColor = 'var(--border)'));
     expect(await faint(page)).toEqual([expect.stringContaining('Source Fleet')]);
+  },
+);
+
+test(
+  'G1 · the measures see a coloured ground, a stray shape and a focus that says nothing',
+  { tag: '@flow' },
+  async ({ page }) => {
+    await open(page, undefined, true);
+    await expect(page.getByPlaceholder('Parler au Chief of Staff…')).toBeEditable();
+    const clean = async () => {
+      expect(await tinted(page)).toEqual([]);
+      expect(await shapes(page)).toEqual([]);
+      expect(await unmarked(page)).toEqual([]);
+    };
+    /** Put one fault in the page, measure, then take it out. */
+    const fault = async (content: string, measure: (page: Page) => Promise<string[]>) => {
+      const style = await page.addStyleTag({ content: '* { transition: none !important }' + content });
+      const found = await measure(page);
+      await style.evaluate((el) => (el as HTMLElement).remove());
+      return found;
+    };
+    await clean();
+    const composer = '[data-part=composer] form';
+    expect(await fault(`${composer} { background: #fffdf9 !important }`, tinted)).toHaveLength(1);
+    expect(await fault(`${composer} { border-radius: 9px !important }`, shapes)).toEqual([
+      expect.stringContaining('coin 9px'),
+    ]);
+    expect(await fault(`${composer} { box-shadow: 0 1px 3px #0003 !important }`, shapes)).toEqual([
+      expect.stringContaining('ombre'),
+    ]);
+    const search = '[aria-label=Rechercher]:focus-visible';
+    expect(await fault(`${search} { background: none !important }`, unmarked)).toEqual([
+      'Rechercher · rien ne change',
+    ]);
+    expect(await fault(`${search} { outline: 2px solid currentColor !important }`, unmarked)).toEqual([
+      'Rechercher · anneau',
+    ]);
+    expect(await fault(`${search} { outline: none !important }`, unmarked)).toEqual([
+      'Rechercher · sans anneau',
+    ]);
+    await clean();
   },
 );

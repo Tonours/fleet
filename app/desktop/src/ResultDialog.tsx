@@ -91,7 +91,7 @@ function Observation({ proof, pair, at, past, peers = [] }: {
         <h3
           tabIndex={-1}
           data-blocked={!past && c.result === 'blocked' ? '' : undefined}
-          className="scroll-my-3 rounded-sm focus:outline-2 focus:outline-offset-2 focus:outline-ring"
+          className="scroll-my-3 rounded-sm focus:bg-secondary"
         >{c.title}</h3>
         <StatusLabel badge tone={tone[c.result]}>
           {label[c.result]}
@@ -104,13 +104,13 @@ function Observation({ proof, pair, at, past, peers = [] }: {
       {c.kind === 'ui' && (c.before || c.after) && (
         <div className={sides}>
           {(['Avant', 'Après'] as const).map((name, i) => (
-            <figure key={name} className="min-w-0 rounded-md bg-surface-subtle p-3">
+            <figure key={name} className="min-w-0 rounded-md border p-3">
               <figcaption className={side}>{name}</figcaption>
               {pair && (
                 <img
                   src={pair[i]}
                   alt={name + ' · ' + c.title}
-                  className="block h-auto w-full rounded-md border border-border"
+                  className="block h-auto w-full rounded-sm border border-edge"
                 />
               )}
               <p>{i === 0 ? c.before : c.after}</p>

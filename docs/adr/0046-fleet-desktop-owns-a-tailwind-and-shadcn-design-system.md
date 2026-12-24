@@ -12,7 +12,7 @@ The hand-written Desktop stylesheet decided action priority by position (`:last-
 ## Rules
 
 - At most one filled action per surface. Every button names its variant.
-- `--attention` marks a pending choice only. Warnings, errors, success and the neutral focus ring have their own tokens.
+- `--attention` marks a pending choice only. Warnings, errors, success and the focus have their own tokens.
 - In Fil, use one attention label above the question. Use a clock and local time when a deadline is documented. Otherwise use the pending-choice icon. A neutral bent arrow introduces a documented consequence below the waiting agents. Neither signal is an action.
 - Follow the system theme. There is no theme selector.
 - No decorative animation, so `tw-animate-css` is not a dependency.
@@ -23,3 +23,16 @@ The hand-written Desktop stylesheet decided action priority by position (`:last-
 - Good, because hierarchy and state are explicit in the code and can be tested.
 - Bad, because Fleet maintains the copied components itself and ships a larger bundle.
 - Bad, because macOS versions before 13.3 lose support.
+
+## Amendment: plain greys, thin lines and a soft focus (2026-12-24)
+
+Greys with some blue, five sizes of corner, shadows under what does not float and three coloured grounds had piled up over the shadcn base. The owner found the window crowded and too round, and its focus rings too hard.
+
+- Greys have no hue. A colour is a dot, an icon, a word or a line of code, never the ground behind them. Orange is a sign only: its words stay in ink, because orange words would fall under 4.5:1 on a tinted line.
+- A list stands on the ground of the page. A tint tells the line in use and the line under the pointer, and it needs that ground to be seen.
+- Lines of 1 px divide the window. A shadow says that something floats over the page: a menu, a dialog, a tooltip, the button that leads to the last message.
+- Corners are 6 px, 4 px for a button, a key or a line of a menu, 2 px for a dot.
+- The focus is a grey tint on a control or on a part of the page, a stronger outline on a field, a line in ink at the top of a list or of a reading area. The ring in ink comes back when the system asks for more contrast.
+- Red is the word of a button that destroys, not its ground. The filled button is the one that goes on.
+
+`tests/rig.ts` measures each of these rules on every surface, light and dark, with the contrasts it already held: 4.5:1 for a text, 3:1 for the outline of a control.

@@ -949,7 +949,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   const activityCue = space === 'chief' && count > 0 && (
     <button
       type="button"
-      className="max-w-full cursor-pointer truncate rounded-md bg-secondary px-2 py-1 text-sm text-muted-foreground hover:text-foreground"
+      className="max-w-full cursor-pointer truncate rounded-sm bg-secondary px-2 py-1 text-sm text-muted-foreground hover:text-foreground"
       onClick={() => setDialog({ kind: 'agents', activityFilter: threadsOnly ? 'blocked' : 'check' })}
     >
       {roster.stale && <><span className="sr-only">Dernier relevé à </span>{roster.timeLabel} · </>}
@@ -987,7 +987,7 @@ export const Workspace = memo(function Workspace(props: Props) {
                     )}
                     <Button
                       variant="ghost"
-                      className="group relative h-8 min-w-6 shrink-0 gap-2 rounded-[0.625rem] px-1 text-xs/5 hover:bg-secondary aria-[current]:bg-surface-strong aria-[current]:font-semibold aria-[current]:text-foreground @min-[34rem]:px-2 @min-[34rem]:text-[0.8125rem]/5 @min-[50rem]:h-[2.1875rem] @min-[67rem]:px-3 @min-[67rem]:text-sm"
+                      className="group relative h-8 min-w-6 shrink-0 gap-2 px-1 text-xs/5 hover:bg-secondary aria-[current]:bg-secondary aria-[current]:font-semibold aria-[current]:text-foreground @min-[34rem]:px-2 @min-[34rem]:text-[0.8125rem]/5 @min-[50rem]:h-[2.1875rem] @min-[67rem]:px-3 @min-[67rem]:text-sm"
                       aria-current={space === id ? 'page' : undefined}
                       aria-keyshortcuts={letters ? key : undefined}
                       aria-describedby={id === 'chief' && waiting ? 'waiting' : undefined}
@@ -1005,14 +1005,14 @@ export const Workspace = memo(function Workspace(props: Props) {
                           <span
                             aria-hidden
                             data-part="dot"
-                            className="absolute top-0.5 -right-1.5 size-1.5 rounded-full bg-attention"
+                            className="absolute top-0.5 -right-1.5 size-1.5 rounded-xs bg-attention"
                           />
                         )}
                       </span>
                       {letters && <span
                         aria-hidden
                         data-part="shortcut-hint"
-                        className="pointer-events-none absolute top-full left-1/2 z-20 mt-1 hidden -translate-x-1/2 items-center gap-1 rounded-md border border-border bg-popover px-1.5 py-0.5 text-xs font-normal whitespace-nowrap text-muted-foreground shadow-sm @min-[50rem]:group-hover:inline-flex @min-[50rem]:group-focus-visible:inline-flex"
+                        className="pointer-events-none absolute top-full left-1/2 z-20 mt-1 hidden -translate-x-1/2 items-center gap-1 rounded-sm bg-popover px-1.5 py-0.5 text-xs font-normal whitespace-nowrap text-muted-foreground shadow-overlay @min-[50rem]:group-hover:inline-flex @min-[50rem]:group-focus-visible:inline-flex"
                       >
                         <span>Touche</span>
                         <Kbd>{key}</Kbd>
@@ -1169,10 +1169,10 @@ export const Workspace = memo(function Workspace(props: Props) {
               aria-label={queueCue.ariaLabel}
               title={queueCue.ariaLabel}
               onClick={(e) => jumpToPriority(e.detail > 0)}
-              className="inline-flex h-6 max-w-full cursor-pointer items-center gap-1.5 rounded-md bg-secondary px-2 text-xs font-medium text-foreground hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              className="inline-flex h-6 max-w-full cursor-pointer items-center gap-1.5 rounded-sm bg-secondary px-2 text-xs font-medium text-foreground hover:bg-surface-strong"
             >
               {queueCue.tone === 'attention' ? (
-                <span aria-hidden data-part="dot" className="size-1.5 shrink-0 rounded-full bg-attention" />
+                <span aria-hidden data-part="dot" className="size-1.5 shrink-0 rounded-xs bg-attention" />
               ) : (
                 <TriangleAlert aria-hidden className="size-3.5 shrink-0 text-warning" />
               )}

@@ -90,7 +90,7 @@ test('T25 · sharing captures names who will see them', { tag: '@flow' }, async 
   await expect(question(page)).toContainText('Dépôt privé · lecteurs du dépôt');
   await expect(question(page)).toContainText('historique Git');
   // The question stands out from the dialog under it.
-  await expect(page.locator('[role=presentation].bg-black\\/35')).toHaveCount(2);
+  await expect(page.locator('[role=presentation].bg-black\\/16')).toHaveCount(2);
   await page.keyboard.press('Escape');
   await expect(opener).toBeFocused();
   expect(peer.flags.shared).toBe(0);

@@ -8,7 +8,7 @@ import { marked, type Token, type Tokens } from 'marked';
 export type ThreadLink = (token: string) => (() => void) | null;
 export const ThreadLinks = createContext<ThreadLink | null>(null);
 
-const codeClass = 'rounded-md bg-secondary/90 px-1.5 py-0.5 font-mono text-[0.8125rem] text-foreground';
+const codeClass = 'rounded-sm bg-secondary px-1.5 py-0.5 font-mono text-[0.8125rem] text-foreground';
 
 function InlineCode({ text }: { text: string }) {
   const open = useContext(ThreadLinks)?.(text);

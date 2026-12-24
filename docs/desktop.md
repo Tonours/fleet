@@ -433,11 +433,12 @@ The window uses React, TypeScript and Vite, with a design system on Tailwind CSS
 
 | Element | Rule to preserve |
 | --- | --- |
-| Buttons | At most one filled button per space or dialog step. While a decision is pinned, **Envoyer** is outlined. Red confirms something destructive |
-| Colour | Orange marks a choice that waits. Warnings, failures and successes also carry an icon and words |
+| Buttons | At most one filled button per space or dialog step. While a decision is pinned, **Envoyer** is outlined. A red word confirms something destructive |
+| Colour | Greys have no hue. An orange sign marks a choice that waits, with its words in the text colour. Warnings, failures and successes also carry an icon and words. A colour is never a ground |
+| Shapes | Lines of 1 px divide the window. Corners are 6 px, 4 px for a button or a key. A shadow only under what floats over the page |
 | Disabled controls | Say why beside the control and keep the draft editable |
 | Decision card | The question stays above the choices. A selection does not move **Continuer** |
-| Focus | Drawn in the text colour. Closing a dialog returns it to the opener |
+| Focus | A grey tint on a control or a part of the page, a stronger outline on a field, a line in the text colour at the top of a list or a reading area. **Increase contrast** in macOS adds a ring in the text colour. Closing a dialog returns the focus to the opener |
 | Dialogs | Title and actions stay in place while the body scrolls. In a short window, the whole dialog scrolls. The second click of a double click never sends what just appeared |
 | Reading place | Refreshes, new replies and older pages never move the reader |
 | Text fields | Spell checking and automatic correction are off |

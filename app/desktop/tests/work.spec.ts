@@ -202,9 +202,9 @@ test('a full page of requests says it is limited', { tag: '@flow' }, async ({ pa
   await expect(reviews(page).locator('summary').filter({ hasText: 'atelier/lot' })).toHaveCount(50);
 });
 
-// --- G7: a tinted badge is an exception ---------------------------------------
+// --- G7: a coloured badge is an exception -------------------------------------
 
-/** The surface and the icon behind a word, named by the token that paints it. */
+/** The ground, the ink and the icon of a word, named by the token that paints them. */
 const badge = (word: Locator) =>
   word.evaluate((el) => {
     const probe = document.body.appendChild(document.createElement('i'));
@@ -219,7 +219,7 @@ const badge = (word: Locator) =>
       surface:
         backgroundColor === 'rgba(0, 0, 0, 0)'
           ? null
-          : named(backgroundColor, ['secondary', 'warning-soft', 'destructive-soft', 'attention-soft']),
+          : named(backgroundColor, ['secondary', 'warning', 'destructive', 'attention']),
       ink: named(color, ['foreground', 'muted-foreground', 'warning', 'destructive', 'attention']),
       icon: !!el.querySelector('svg'),
     };
@@ -230,13 +230,13 @@ const badge = (word: Locator) =>
 test('G7 · a pull request for you is neutral, an incident is not', { tag: '@flow' }, async ({ page }) => {
   await openReviews(page, [{ number: 1, delivery: 'unavailable' }]);
   expect(await badge(reviews(page).locator('summary').getByText('Réactions indisponibles', { exact: true }))).toEqual({
-    surface: 'warning-soft',
+    surface: null,
     ink: 'warning',
     icon: true,
   });
   await page.keyboard.press('p');
   expect(await badge(own(page).getByText('Pour toi', { exact: true }).first())).toEqual({
-    surface: 'secondary',
+    surface: null,
     ink: 'foreground',
     icon: false,
   });

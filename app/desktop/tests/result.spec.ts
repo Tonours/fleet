@@ -184,15 +184,19 @@ test('T3 · an observation frozen by an outage has no main action', { tag: '@flo
   expect(await filled(page)).toEqual([]);
 });
 
-/** The tones of the counts, and whether each one has a surface. */
+/** The tones of the counts, whether each one is written in its colour, and its ground. */
 const tones = (page: Page) =>
   tally(page)
     .locator('[data-tone]')
     .evaluateAll((all) =>
-      all.map((el) => [
-        el.getAttribute('data-tone'),
-        getComputedStyle(el).backgroundColor !== 'rgba(0, 0, 0, 0)',
-      ]),
+      all.map((el) => {
+        const probe = document.body.appendChild(document.createElement('i'));
+        probe.style.color = `var(--${el.getAttribute('data-tone')})`;
+        const named = getComputedStyle(probe).color;
+        probe.remove();
+        const { color, backgroundColor } = getComputedStyle(el);
+        return [el.getAttribute('data-tone'), color === named, backgroundColor];
+      }),
     );
 
 for (const colorScheme of ['light', 'dark'] as const)
@@ -204,8 +208,8 @@ for (const colorScheme of ['light', 'dark'] as const)
       const { dialog, chat } = await result(page);
       await expect(tally(page)).toHaveText('2 réussis · 1 bloqué');
       expect(await tones(page)).toEqual([
-        ['success', true],
-        ['warning', true],
+        ['success', true, 'rgba(0, 0, 0, 0)'],
+        ['warning', true, 'rgba(0, 0, 0, 0)'],
       ]);
       // A hidden separator keeps the sentence whole without a box that overflows.
       expect(
@@ -238,7 +242,7 @@ test(
     const { dialog } = await result(page);
     const before = dialog.locator('figure').filter({ hasText: 'Action absente du menu.' });
     await expect(before).toHaveCSS('padding-top', '12px');
-    expect(await before.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
+    await expect(before).toHaveCSS('border-top-width', '1px');
     await dialog.getByText('Demander une review').click();
     await expect(dialog.getByRole('button', { name: 'Actualiser la demande' })).toHaveAttribute(
       'data-variant',

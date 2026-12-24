@@ -133,7 +133,7 @@ export function VerificationsSection({
         aria-label="Points à vérifier"
         className="mb-3 grid gap-1.5 short:mb-2"
       >
-        <div data-part="verification-lead" className="grid gap-1 rounded-xl bg-surface-subtle px-3.5 py-2.5">
+        <div data-part="verification-lead" className="grid gap-1 rounded-xl border px-3.5 py-2.5">
           {primary ? (
             <>
               <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
@@ -225,7 +225,7 @@ export function VerificationsSection({
         <Disclosure
           item
           data-target="verifications:more"
-          className="rounded-xl border-0 bg-surface-subtle px-3.5 py-0.5 open:pb-2.5"
+          className="rounded-xl border px-3.5 py-0.5 open:pb-2.5"
           summary={moreSummary(others.length, omitted.total)}
         >
           <RemainingList items={others} omitted={omitted} />

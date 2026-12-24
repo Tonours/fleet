@@ -102,7 +102,7 @@ function Facts({ item, when, declared, states, labels, empty }: {
 }) {
   return (
     <div className="grid gap-2.5">
-      <section className="grid gap-1 rounded-xl bg-surface-subtle px-3 py-2.5">
+      <section className="grid gap-1 rounded-xl border px-3 py-2.5">
         <h3 className="m-0 text-xs/5 font-semibold text-muted-foreground">État du terminal</h3>
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <StatusLabel
@@ -128,7 +128,7 @@ function Facts({ item, when, declared, states, labels, empty }: {
       </section>
 
       {declared && (
-        <section className="grid gap-1 rounded-xl bg-surface-subtle px-3 py-2.5">
+        <section className="grid gap-1 rounded-xl border px-3 py-2.5">
           <h3 className="m-0 text-xs/5 font-semibold text-muted-foreground">
             Déclaration de l’agent
           </h3>
@@ -185,7 +185,7 @@ function Facts({ item, when, declared, states, labels, empty }: {
       )}
 
       {item.verifiedResult && (
-        <section className="grid gap-1 rounded-xl bg-surface-subtle px-3 py-2.5">
+        <section className="grid gap-1 rounded-xl border px-3 py-2.5">
           <h3 className="m-0 text-xs/5 font-semibold text-muted-foreground">
             Dernière réussite vérifiée (ce fil)
           </h3>
@@ -222,7 +222,7 @@ function Facts({ item, when, declared, states, labels, empty }: {
       )}
 
       {(labels || item.pull || item.ticket) && (
-        <section className="grid gap-1 rounded-xl bg-surface-subtle px-3 py-2.5">
+        <section className="grid gap-1 rounded-xl border px-3 py-2.5">
           <h3 className="m-0 text-xs/5 font-semibold text-muted-foreground">Mission et liens</h3>
           {labels && <p className="m-0 text-sm/5 text-foreground">{labels}</p>}
           {(item.pull || item.ticket) && (
@@ -348,7 +348,7 @@ export function AgentPane({
         aria-valuenow={shown}
         aria-valuetext={`${shown} %`}
         tabIndex={0}
-        className="group absolute inset-y-0 -left-1 z-10 hidden w-2 cursor-col-resize touch-none outline-none min-[75rem]:block"
+        className="group absolute inset-y-0 -left-1 z-10 hidden w-2 cursor-col-resize touch-none min-[75rem]:block"
         onPointerDown={(e) => {
           e.currentTarget.setPointerCapture(e.pointerId);
           setDragging(true);
@@ -425,13 +425,13 @@ export function AgentPane({
               <Tabs.Tab
                 key={value}
                 value={value}
-                className="-mb-px cursor-pointer border-b-2 border-transparent px-2 py-2 text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground data-[active]:border-foreground data-[active]:font-medium data-[active]:text-foreground"
+                className="-mb-px cursor-pointer border-b-2 border-transparent px-2 py-2 text-sm text-muted-foreground hover:text-foreground focus-visible:-outline-offset-2 data-[active]:border-foreground data-[active]:font-medium data-[active]:text-foreground"
               >
                 {label}
               </Tabs.Tab>
             ))}
           </Tabs.List>
-          <Tabs.Panel value="talk" keepMounted className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3 outline-none">
+          <Tabs.Panel value="talk" keepMounted className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3">
             {exactRef.privateRoot && board.desktop.agentDialogue && !roster.stale ? (
               <AgentDialogue
                 key={`${exactRef.memberId}:${exactRef.generation}:${exactRef.privateRoot}`}
@@ -451,7 +451,7 @@ export function AgentPane({
               </div>
             )}
           </Tabs.Panel>
-          <Tabs.Panel value="facts" keepMounted className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3 outline-none">
+          <Tabs.Panel value="facts" keepMounted className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3">
             <Facts item={item} when={when} declared={declared} states={states} labels={labels} empty={empty} />
           </Tabs.Panel>
         </Tabs.Root>
@@ -525,7 +525,7 @@ export function AgentsDialog({
             setPreset(undefined);
             setQuery(e.currentTarget.value);
           }}
-          className="rounded-xl bg-surface-subtle text-sm"
+          className="text-sm"
         />
 
         {roster.staleNotice && (

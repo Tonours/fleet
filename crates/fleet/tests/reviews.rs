@@ -336,6 +336,10 @@ fn setup(repos: &[&Path]) -> T {
 fn setup_in(repos: &[&Path], orgs: &[&str]) -> T {
     let dir = temp_dir();
     let data_dir = dir.path().to_path_buf();
+    setup_at(dir, data_dir, repos, orgs)
+}
+
+fn setup_at(dir: TempDir, data_dir: PathBuf, repos: &[&Path], orgs: &[&str]) -> T {
     let storage = Rc::new(Storage::open(data_dir.join("fleet.sqlite")).expect("open"));
     let gh = fake_gh();
     let clock = Rc::new(Cell::new(t0()));
@@ -464,6 +468,87 @@ fn waits_10_minutes_on_a_head_reviews_it_in_a_detached_checkout_writes_the_repor
             seen,
             vec!["api graphql", "pr diff", "pr view", "search prs"]
         );
+    });
+}
+
+#[cfg(target_os = "linux")]
+fn mount(at: &Path) {
+    let mounted = Command::new("mount")
+        .args(["-t", "tmpfs", "none"])
+        .arg(at)
+        .status();
+    assert!(mounted.unwrap().success());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_checkout_something_is_mounted_in_is_kept() {
+    if common::support::in_mount_namespace("a_checkout_something_is_mounted_in_is_kept", &[]) {
+        let o = origin();
+        keeps_a_mounted_checkout(&o, &setup(&[&o.repo]));
+    }
+}
+
+/// The test runs alone in its process, so it may change the folder it runs in.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_mounted_checkout_is_kept_in_a_relative_data_folder_too() {
+    const TEST: &str = "a_mounted_checkout_is_kept_in_a_relative_data_folder_too";
+    if common::support::in_mount_namespace(TEST, &[]) {
+        let o = origin();
+        let dir = temp_dir();
+        fs::create_dir(dir.path().join("state")).unwrap();
+        std::env::set_current_dir(dir.path()).unwrap();
+        keeps_a_mounted_checkout(&o, &setup_at(dir, "state".into(), &[&o.repo], &[]));
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn keeps_a_mounted_checkout(o: &Origin, t: &T) {
+    run(async {
+        t.reply(Rc::new(|request| {
+            let data = Path::new(&request.cwd).join("data");
+            if Path::new(&request.cwd).join(".git").exists() {
+                fs::create_dir(&data).unwrap();
+                mount(&data);
+                fs::write(data.join("kept"), "").unwrap();
+            }
+            Box::pin(async { Err(CallError::other("kaput")) })
+        }));
+        t.gh.set(&gh_state(&[Pr::new(1, o.head.clone())]));
+        t.reviews.poll().await;
+        t.advance(10 * MIN);
+        t.reviews.poll().await;
+        wait_for(|| t.logged("reviews: worktree ") == 1, 5000).await;
+        t.advance(10 * MIN);
+        t.reviews.poll().await;
+        t.reviews.stop().await;
+
+        let folders: Vec<String> = t
+            .requests
+            .borrow()
+            .iter()
+            .map(|(request, _)| request.cwd.clone())
+            .collect();
+        assert_eq!(folders.len(), 2);
+        assert_ne!(folders[0], folders[1]);
+        assert!(Path::new(&folders[0]).join("data/kept").is_file());
+        let id = review_id("o/r", 1, &o.head);
+        for line in [
+            format!(
+                "reviews: worktree {} not removed: something is mounted in it; unmount it, then delete the folder",
+                folders[0]
+            ),
+            format!(
+                "reviews: {id}: no checkout: something is mounted in {}",
+                folders[0]
+            ),
+        ] {
+            assert!(t.log.borrow().contains(&line), "{:?}", t.log.borrow());
+        }
+        assert_eq!(git(&o.repo, &["worktree", "list"]).lines().count(), 2);
+        let data = Path::new(&folders[0]).join("data");
+        assert!(Command::new("umount").arg(data).status().unwrap().success());
     });
 }
 

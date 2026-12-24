@@ -156,6 +156,18 @@ fn publish_env(stage: &fs::File, dir: &fs::File, name: &str, bytes: &[u8]) -> st
     result.and(removed)
 }
 
+/// Whether deleting this folder would delete what is mounted in it. A folder
+/// that cannot be resolved counts, one that is gone does not.
+pub(in crate::daemon) async fn holds_mount(path: impl Into<PathBuf>) -> bool {
+    let path = path.into();
+    tokio::task::spawn_blocking(move || match fs::canonicalize(path) {
+        Ok(found) => contains_mount(&found),
+        Err(error) => error.kind() != ErrorKind::NotFound,
+    })
+    .await
+    .unwrap_or(true)
+}
+
 #[cfg(target_os = "macos")]
 pub(super) fn contains_mount(root: &Path) -> bool {
     use std::ffi::OsStr;

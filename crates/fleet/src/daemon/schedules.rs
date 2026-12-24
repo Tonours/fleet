@@ -269,9 +269,7 @@ pub(super) async fn page(
     dir: Option<&str>,
     params: Option<&Value>,
 ) -> CallResult<Value> {
-    use crate::sources::routines::{
-        Reading, kernel_birth, launch_agents_dir, read_page, valid_name,
-    };
+    use crate::sources::routines::{Reading, agents_dir, kernel_birth, read_page, valid_name};
     let params = record(params)?;
     let after = text(&params, "after")?;
     if params.len() != 1 || !valid_name(&after) {
@@ -288,7 +286,7 @@ pub(super) async fn page(
             &Reading {
                 dir: &root,
                 timezone: &timezone,
-                launch_agents: &launch_agents_dir(),
+                agents: &agents_dir(),
                 births: &kernel_birth,
             },
             &[],
@@ -321,7 +319,7 @@ fn selected_routine(
     id: &str,
     previous: &[RoutineRow],
 ) -> CallResult<RoutineRow> {
-    use crate::sources::routines::{Reading, kernel_birth, launch_agents_dir, selected};
+    use crate::sources::routines::{Reading, agents_dir, kernel_birth, selected};
     let name = id
         .strip_prefix("routine:")
         .ok_or_else(|| CallError::range("Expected a routine identity."))?;
@@ -329,7 +327,7 @@ fn selected_routine(
         &Reading {
             dir,
             timezone,
-            launch_agents: &launch_agents_dir(),
+            agents: &agents_dir(),
             births: &kernel_birth,
         },
         name,
@@ -388,13 +386,11 @@ pub(super) async fn show_with_previous(
         let timezone = deps.fleet.timezone.clone();
         let key = id.clone();
         extra = tokio::task::spawn_blocking(move || {
-            use crate::sources::routines::{
-                Reading, kernel_birth, launch_agents_dir, read_routines,
-            };
+            use crate::sources::routines::{Reading, agents_dir, kernel_birth, read_routines};
             let reading = Reading {
                 dir: &root,
                 timezone: &timezone,
-                launch_agents: &launch_agents_dir(),
+                agents: &agents_dir(),
                 births: &kernel_birth,
             };
             match read_routines(&reading, &previous, now_ms()) {

@@ -782,8 +782,9 @@ pub struct ReadCommandOptions {
 pub const BARE_PATH: &str = "/usr/bin:/bin";
 const KEYCHAIN_TIMEOUT_MS: u64 = 10_000;
 
-/// The secret of Keychain `service`, trimmed and whole-string validated by
-/// `pattern`; `None` when it is missing or invalid.
+/// The secret of `service` in the Keychain, or in the Secret Service on Linux,
+/// trimmed and whole-string validated by `pattern`; `None` when it is missing or
+/// invalid.
 pub async fn keychain_secret(security: &str, service: &str, pattern: &Regex) -> Option<String> {
     keychain_secret_recorded(security, service, pattern, None).await
 }
@@ -794,10 +795,20 @@ pub async fn keychain_secret_recorded(
     pattern: &Regex,
     health: Option<crate::health::Recorder>,
 ) -> Option<String> {
-    let args: Vec<String> = ["find-generic-password", "-s", service, "-w"]
-        .iter()
-        .map(ToString::to_string)
-        .collect();
+    let args: &[&str] = if cfg!(target_os = "linux") {
+        &["lookup", "--", "service", service]
+    } else {
+        &["find-generic-password", "-s", service, "-w"]
+    };
+    let args: Vec<String> = args.iter().map(ToString::to_string).collect();
+    let mut env = vec![("PATH".to_string(), BARE_PATH.to_string())];
+    if cfg!(target_os = "linux") {
+        env.extend(
+            ["DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"]
+                .iter()
+                .filter_map(|name| Some(((*name).to_string(), std::env::var(name).ok()?))),
+        );
+    }
     let text = read_command(
         security,
         &args,
@@ -805,7 +816,7 @@ pub async fn keychain_secret_recorded(
         Some(&ReadCommandOptions {
             health,
             cwd: None,
-            env: Some(vec![("PATH".to_string(), BARE_PATH.to_string())]),
+            env: Some(env),
             stdin: None,
         }),
     )

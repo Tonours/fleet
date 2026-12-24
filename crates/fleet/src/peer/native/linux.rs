@@ -220,18 +220,18 @@ fn positive_sysconf(name: libc::c_int) -> Option<u64> {
     (value > 0).then_some(value as u64)
 }
 
+fn boot_seconds_now() -> Option<u64> {
+    let stats = fs::read_to_string("/proc/stat").ok()?;
+    let boot = stats.lines().find_map(|line| line.strip_prefix("btime "))?;
+    boot.trim().parse().ok()
+}
+
 fn process_clock() -> Option<&'static ProcessClock> {
     static CLOCK: OnceLock<ProcessClock> = OnceLock::new();
     if let Some(clock) = CLOCK.get() {
         return Some(clock);
     }
-    let stats = fs::read_to_string("/proc/stat").ok()?;
-    let boot_seconds = stats
-        .lines()
-        .find_map(|line| line.strip_prefix("btime "))?
-        .trim()
-        .parse()
-        .ok()?;
+    let boot_seconds = boot_seconds_now()?;
     let runtime_dir = PathBuf::from(format!("/run/user/{}", super::current_uid()));
     let ticks_per_second = positive_sysconf(libc::_SC_CLK_TCK)?;
     Some(CLOCK.get_or_init(|| ProcessClock {
@@ -355,6 +355,17 @@ pub fn process_info(pid: i32) -> Option<ProcessInfo> {
 pub fn process_started_at_ms(pid: i32) -> Option<f64> {
     let stat = read_stat(pid)?;
     Some(process_clock()?.started_at_ms(stat.start_ticks))
+}
+
+/// The birth second of `pid` as `ps` prints it: counted from the boot time the
+/// kernel gives now, not from the one Fleet kept.
+pub fn birth_second(pid: i32) -> Option<i64> {
+    let clock = ProcessClock {
+        boot_seconds: boot_seconds_now()?,
+        ticks_per_second: positive_sysconf(libc::_SC_CLK_TCK)?,
+    };
+    let started_at_ms = clock.started_at_ms(read_stat(pid)?.start_ticks);
+    Some((started_at_ms / 1000.0).floor() as i64)
 }
 
 pub fn list_pids() -> Result<Vec<i32>, NativeError> {

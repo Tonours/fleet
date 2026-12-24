@@ -2,7 +2,6 @@
 //! the column its write makes final, `null` for an hour without a row.
 
 mod common;
-#[cfg(target_os = "macos")]
 #[path = "common/platform.rs"]
 mod platform;
 
@@ -322,7 +321,6 @@ fn each_series_query_searches_an_index() {
     }
 }
 
-#[cfg(target_os = "macos")]
 mod socket {
     use super::platform::{install_fake_harness, node_path};
     use crate::common::support::{Setup, call, run};

@@ -33,7 +33,7 @@ The daemon starts its `hc connect` children when it first needs them.
 | Panes labelled `fleet:<id>` | Terminals named after the session, such as `fix-login`, so `hc ls` and `hc attach fix-login` show them. |
 | Status read from the screen | Status the agent reports itself (OSC 7501). `error` counts as blocked. A shell back in front, or any program other than the one fleet started (`fleet.pid`), means the agent ended. |
 | Sidebar tokens | Labels: `fleet.display`, `fleet.state`, `fleet.thread`, … Read them with `hc get <name>`. |
-| Native Fleet notifications on macOS | The same Fleet sender, with the official icon and action/topic hierarchy. Until authorized, hc falls back to `osascript` and Herdr to its own sender. |
+| Native Fleet notifications on macOS | The same Fleet sender, with the official icon and action/topic hierarchy. Until authorized, hc falls back to `osascript` and Herdr to its own sender. On Linux both use `/usr/bin/notify-send`, from libnotify 0.7.10 or later: an older one reports a banner nobody saw as shown. Without it, Herdr uses its own sender. |
 | `jump` focuses the pane | `jump` focuses the terminal in the herdr app (`herdr-app do agent.focus`). Without `[binaries] herdr-app` it fails: `focus needs the herdr app`. |
 | Workspaces and tabs in the herdr TUI | The herdr app shows each fleet workspace as a space and each terminal as a tab: fleet labels them `herdr.space=<workspace>` and `herdr.tab=fleet-<name>`. |
 

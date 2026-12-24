@@ -11,6 +11,8 @@ pub mod history;
 use super::review_watch::{exists, read_small, read_small_bytes};
 use crate::host::alive::alive;
 use crate::peer::native;
+use crate::service::manager::Manager;
+use crate::service::systemd;
 use crate::time::{iso_string, parse_ms};
 use jiff::civil::{Date, Time};
 use jiff::tz::TimeZone;
@@ -21,14 +23,15 @@ use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::Cursor;
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 const ROUTINE_LIMIT: usize = 50;
 const MANIFEST_BYTES: usize = 8 * 1024;
 const LAST_BYTES: usize = 4 * 1024;
-const PLIST_BYTES: usize = 64 * 1024;
-const PLIST_DECODE_BYTES: usize = 8 * PLIST_BYTES;
+const AGENT_BYTES: usize = 64 * 1024;
+const PLIST_DECODE_BYTES: usize = 8 * AGENT_BYTES;
 const PLIST_DEPTH: usize = 64;
 const SUMMARY_CHARS: usize = 200;
 /// Times a changed `running` record is judged again before the sweep gives up.
@@ -121,8 +124,9 @@ pub struct Reading<'a> {
     pub dir: &'a str,
     /// Fleet's `timezone`, the zone slots are computed in.
     pub timezone: &'a str,
-    /// Where `<label>.plist` is looked for (`~/Library/LaunchAgents`).
-    pub launch_agents: &'a Path,
+    /// Where `<label>.plist` or `<label>.service` is looked for: the launchd
+    /// agents or the systemd user units of the host.
+    pub agents: &'a Path,
     /// Kernel birth second of a pid; none when no such process exists.
     pub births: &'a dyn Fn(i64) -> Option<i64>,
 }
@@ -133,14 +137,11 @@ pub fn kernel_birth(pid: i64) -> Option<i64> {
     if !alive(i64::from(pid)) {
         return None;
     }
-    native::process_started_at_ms(pid).map(|ms| (ms / 1000.0).floor() as i64)
+    native::birth_second(pid)
 }
 
-pub fn launch_agents_dir() -> PathBuf {
-    std::env::home_dir()
-        .unwrap_or_default()
-        .join("Library")
-        .join("LaunchAgents")
+pub fn agents_dir() -> PathBuf {
+    Manager::host().definitions(&std::env::home_dir().unwrap_or_default())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -383,9 +384,15 @@ fn last_of(source: &str, name: &str) -> Result<Last, String> {
     })
 }
 
+/// Linux counts a birth from a boot time that follows the wall clock, so two
+/// readings of one process can be a second or two apart.
+const BIRTH_SLACK_S: RangeInclusive<u64> = 0..=if cfg!(target_os = "linux") { 2 } else { 0 };
+
 /// A process is the recorded one when it exists and was born the recorded second.
 fn born_as(reading: &Reading, pid: i64, born: &str) -> bool {
-    parse_born(born).is_some_and(|want| (reading.births)(pid) == Some(want))
+    parse_born(born)
+        .zip((reading.births)(pid))
+        .is_some_and(|(want, birth)| BIRTH_SLACK_S.contains(&birth.abs_diff(want)))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -495,23 +502,47 @@ fn names_wrapper(bytes: &[u8], name: &str) -> bool {
     else {
         return false;
     };
+    runs_wrapper(&arguments, name)
+}
+
+fn runs_wrapper(command: &[&str], name: &str) -> bool {
     matches!(
-        arguments.as_slice(),
-        ["/bin/bash", script, "run", routine, "--", ..]
-            if script.ends_with("/routine.sh") && *routine == name
+        command,
+        [bash, script, "run", routine, "--", ..]
+            if (*bash == "/bin/bash" || cfg!(target_os = "linux") && *bash == "/usr/bin/bash")
+                && script.ends_with("/routine.sh")
+                && *routine == name
     )
+}
+
+fn unit_names_wrapper(bytes: &[u8], name: &str) -> bool {
+    systemd::commands(&String::from_utf8_lossy(bytes))
+        .iter()
+        .any(|command| {
+            let command: Vec<&str> = command.iter().map(String::as_str).collect();
+            runs_wrapper(&command, name)
+        })
 }
 
 fn wrapped(reading: &Reading, manifest: &Manifest, name: &str) -> Option<bool> {
     if manifest.source == "native" {
         return None;
     }
-    let plist = reading
-        .launch_agents
-        .join(format!("{}.plist", manifest.label));
+    let file = |extension: &str| {
+        reading
+            .agents
+            .join(format!("{}.{extension}", manifest.label))
+    };
+    let unit = file("service");
+    let (file, names): (_, fn(&[u8], &str) -> bool) = if cfg!(target_os = "linux") && unit.exists()
+    {
+        (unit, unit_names_wrapper)
+    } else {
+        (file("plist"), names_wrapper)
+    };
     Some(
-        read_small_bytes(&plist, PLIST_BYTES)
-            .is_ok_and(|(bytes, _, cut)| !cut && names_wrapper(&bytes, name)),
+        read_small_bytes(&file, AGENT_BYTES)
+            .is_ok_and(|(bytes, _, cut)| !cut && names(&bytes, name)),
     )
 }
 

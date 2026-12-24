@@ -5,6 +5,7 @@
 
 use crate::config::schema::js_trim;
 use crate::exec::{ExecError, ExecOptions, exec_file};
+use crate::platform::notify::Sender;
 use crate::runtime::{
     AgentInfo, AgentStart, AgentStatus, Capabilities, Identity, MetadataReport, PaneEntry,
     PaneObservation, PaneProcess, PaneProcesses, PaneRuntime, PromptOptions, ReadOptions,
@@ -34,7 +35,7 @@ pub struct HerdrCli {
     binary: String,
     prefix: Vec<String>,
     env: Vec<(String, String)>,
-    native_notifier: Option<std::path::PathBuf>,
+    native_notifier: Option<Sender>,
 }
 
 pub type Herdr = HerdrCli;
@@ -152,8 +153,8 @@ impl HerdrCli {
 
     /// Overrides desktop delivery. Missing authorization
     /// or an explicit service rejection retains the existing sender.
-    pub fn with_native_notifier(mut self, binary: std::path::PathBuf) -> Self {
-        self.native_notifier = Some(binary);
+    pub fn with_native_notifier(mut self, sender: Sender) -> Self {
+        self.native_notifier = Some(sender);
         self
     }
 
@@ -545,11 +546,11 @@ impl HerdrCli {
         heading: Option<(&str, &str)>,
         link: Option<&str>,
     ) -> Result<(), RuntimeError> {
-        if let Some(binary) = &self.native_notifier {
+        if let Some(sender) = &self.native_notifier {
             let (headline, subtitle) =
                 heading.unwrap_or((title.strip_prefix("fleet: ").unwrap_or(title), ""));
             if crate::platform::notify::show(
-                binary,
+                sender,
                 headline,
                 subtitle,
                 body,

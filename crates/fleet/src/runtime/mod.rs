@@ -5,9 +5,9 @@ pub mod herdr;
 
 use crate::config::schema::{Binaries, FleetConfig, Runtime};
 use crate::peer::marks::{JOB_MARK, SESSION_MARK};
+use crate::platform::notify::{LEGACY_NOTIFIER, Sender};
 use crate::tools::registry::LocalFuture;
 use std::fmt;
-use std::path::PathBuf;
 use std::rc::Rc;
 
 /// What a runtime command never gets. On Linux, the marks of a session or job:
@@ -17,8 +17,6 @@ const NOT_INHERITED: &[&str] = if cfg!(target_os = "linux") {
 } else {
     &[]
 };
-
-const MACOS_NOTIFIER: &str = "/usr/bin/osascript";
 
 /// Optional test and host overrides passed when constructing a [`PaneRuntime`].
 #[derive(Debug, Clone, Default)]
@@ -32,7 +30,7 @@ pub struct RuntimeOptions {
 pub fn create(
     config: &FleetConfig,
     options: &RuntimeOptions,
-    native_notifier: Option<PathBuf>,
+    native_notifier: Option<Sender>,
     health: Option<crate::health::Recorder>,
 ) -> Rc<dyn PaneRuntime> {
     create_for(
@@ -48,7 +46,7 @@ pub(crate) fn create_for(
     runtime: Runtime,
     binaries: &Binaries,
     options: &RuntimeOptions,
-    native_notifier: Option<PathBuf>,
+    native_notifier: Option<Sender>,
     health: Option<crate::health::Recorder>,
 ) -> Rc<dyn PaneRuntime> {
     match runtime {
@@ -60,11 +58,11 @@ pub(crate) fn create_for(
                 notifier: options
                     .notifier
                     .clone()
-                    .unwrap_or_else(|| MACOS_NOTIFIER.to_string()),
+                    .unwrap_or_else(|| LEGACY_NOTIFIER.to_string()),
                 app: binaries.herdr_app.clone(),
             });
-            if let Some(binary) = native_notifier {
-                adapter = adapter.with_native_notifier(binary);
+            if let Some(sender) = native_notifier {
+                adapter = adapter.with_native_notifier(sender);
             }
             Rc::new(adapter)
         }
@@ -80,8 +78,8 @@ pub(crate) fn create_for(
             if let Some(health) = health {
                 adapter = adapter.with_health(health);
             }
-            if let Some(binary) = native_notifier {
-                adapter = adapter.with_native_notifier(binary);
+            if let Some(sender) = native_notifier {
+                adapter = adapter.with_native_notifier(sender);
             }
             Rc::new(adapter)
         }

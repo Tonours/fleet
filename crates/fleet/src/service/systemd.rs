@@ -117,16 +117,16 @@ pub fn render_unit(input: &Definition<'_>) -> Result<String, String> {
 fn words(line: &str) -> Vec<String> {
     let mut words = Vec::new();
     let mut word: Option<String> = None;
-    let mut quoted = false;
+    let mut quote = None;
     let mut chars = line.chars();
     while let Some(char) = chars.next() {
         match char {
-            '"' => {
-                quoted = !quoted;
+            '"' | '\'' if quote.is_none_or(|open| open == char) => {
+                quote = quote.xor(Some(char));
                 word.get_or_insert_default();
             }
             '\\' => word.get_or_insert_default().extend(chars.next()),
-            char if char.is_ascii_whitespace() && !quoted => words.extend(word.take()),
+            char if char.is_ascii_whitespace() && quote.is_none() => words.extend(word.take()),
             char => word.get_or_insert_default().push(char),
         }
     }
@@ -137,7 +137,59 @@ fn words(line: &str) -> Vec<String> {
 fn settings<'a>(text: &'a str, name: &'a str) -> impl Iterator<Item = &'a str> {
     text.lines()
         .filter_map(|line| line.split_once('='))
-        .filter_map(move |(key, value)| (key == name).then_some(value))
+        .filter_map(move |(key, value)| (key.trim() == name).then_some(value))
+}
+
+/// The lines of `[Service]` as systemd reads them: comments go first, even
+/// between two lines that continue each other. A line goes on when it ends with
+/// a backslash that no other one escapes.
+fn service_lines(unit: &str) -> String {
+    let mut joined = String::new();
+    for line in unit
+        .lines()
+        .filter(|line| !line.trim_start().starts_with(['#', ';']))
+    {
+        let escapes = line.len() - line.trim_end_matches('\\').len();
+        let (kept, end) = if escapes % 2 == 1 {
+            (&line[..line.len() - 1], ' ')
+        } else {
+            (line, '\n')
+        };
+        joined.push_str(kept);
+        joined.push(end);
+    }
+    let mut section = "";
+    let service: Vec<&str> = joined
+        .lines()
+        .filter(|line| {
+            let line = line.trim();
+            if line.starts_with('[') {
+                section = line;
+            }
+            section == "[Service]"
+        })
+        .collect();
+    service.join("\n")
+}
+
+/// The commands a unit runs, each as its words without the signs that say how
+/// to run it; an empty `ExecStart` drops the ones before it.
+pub(crate) fn commands(unit: &str) -> Vec<Vec<String>> {
+    let mut commands = Vec::new();
+    for value in settings(&service_lines(unit), "ExecStart") {
+        let mut command: Vec<String> = words(value)
+            .iter()
+            .map(|word| word.replace("%%", "%"))
+            .collect();
+        match command.first_mut() {
+            None => commands.clear(),
+            Some(program) => {
+                *program = program.trim_start_matches(['-', ':', '+', '!']).to_string();
+                commands.push(command);
+            }
+        }
+    }
+    commands
 }
 
 /// The executable a unit starts.

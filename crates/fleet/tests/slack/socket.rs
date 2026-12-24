@@ -38,6 +38,8 @@ esac
 
 const SECURITY: &str = r#"#!/bin/sh
 dir="$(dirname "$0")"
+# `lookup -- service <name>` on Linux, `find-generic-password -s <name>` on macOS.
+[ "$1" != lookup ] || shift
 echo "$3" >> "$dir/keys"
 case "$3" in
   fleet-slack-bot) cat "$dir/bot" 2>/dev/null || exit 44 ;;

@@ -126,6 +126,14 @@ pub trait EnvironmentTable {
     fn is_foreign(&self, pid: i32) -> Option<bool>;
 }
 
+/// The birth second of `pid`, as `ps -o lstart=` rounds it down.
+pub fn birth_second(pid: i32) -> Option<i64> {
+    #[cfg(target_os = "linux")]
+    return linux::birth_second(pid);
+    #[cfg(not(target_os = "linux"))]
+    process_started_at_ms(pid).map(|ms| (ms / 1000.0).floor() as i64)
+}
+
 /// The real process table and peer lookup.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct LibcNative;

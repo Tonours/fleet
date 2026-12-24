@@ -94,7 +94,11 @@ fn reads_and_validates_the_tokens_from_the_keychain() {
         );
         assert_eq!(
             fake.read("security.args"),
-            "find-generic-password\n-s\nfleet-slack-bot\n-w\n"
+            if cfg!(target_os = "linux") {
+                "lookup\n--\nservice\nfleet-slack-bot\n"
+            } else {
+                "find-generic-password\n-s\nfleet-slack-bot\n-w\n"
+            }
         );
         assert!(
             fake.api

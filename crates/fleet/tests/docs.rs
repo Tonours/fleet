@@ -1,5 +1,7 @@
 //! Port of `test/docs.test.ts`: every command of the usage is named in the docs.
 
+mod common;
+
 use fleet::cli::run::{Output, run};
 use regex::Regex;
 use std::collections::HashSet;
@@ -147,10 +149,6 @@ fn protocol_document_has_a_method_table() {
     }
 }
 
-#[cfg(target_os = "macos")]
-mod common;
-
-#[cfg(target_os = "macos")]
 #[test]
 fn protocol_document_matches_daemon_hello() {
     use common::support::{Setup, call, run};

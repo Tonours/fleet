@@ -200,7 +200,7 @@ impl From<StorageError> for StartupError {
 }
 
 pub type NativeFactory = Rc<dyn Fn() -> Result<Rc<dyn Native>, String>>;
-pub type NativeNotifier = fn(&Path) -> std::io::Result<Option<PathBuf>>;
+pub type NativeNotifier = fn(&Path) -> std::io::Result<Option<crate::platform::notify::Sender>>;
 
 pub struct DaemonOptions {
     pub config_dir: PathBuf,

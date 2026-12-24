@@ -1,4 +1,5 @@
 use crate::exec::{ExecError, ExecOptions, command_line, exec_file, shell_quote};
+use crate::platform::notify::Sender;
 use crate::runtime::{
     AgentInfo, AgentStart, AgentStatus, Capabilities, Identity, MetadataReport, PaneEntry,
     PaneObservation, PaneProcess, PaneProcesses, PaneRuntime, PromptOptions, ReadOptions,
@@ -79,7 +80,7 @@ pub struct HcOptions {
 #[derive(Debug)]
 pub struct Hc {
     options: HcOptions,
-    native_notifier: Option<std::path::PathBuf>,
+    native_notifier: Option<Sender>,
     workspaces_opened: Cell<u64>,
     observation_generation: Arc<AtomicU64>,
     reads: RefCell<Option<Rc<HcConnection>>>,
@@ -365,8 +366,8 @@ pub fn create_hc(options: HcOptions) -> Hc {
 }
 
 impl Hc {
-    pub fn with_native_notifier(mut self, binary: std::path::PathBuf) -> Self {
-        self.native_notifier = Some(binary);
+    pub fn with_native_notifier(mut self, sender: Sender) -> Self {
+        self.native_notifier = Some(sender);
         self
     }
 
@@ -1225,11 +1226,13 @@ impl Hc {
         heading: Option<(&str, &str)>,
         link: Option<&str>,
     ) -> Result<(), RuntimeError> {
-        if let Some(binary) = &self.native_notifier {
+        let missing = cfg!(target_os = "linux")
+            .then(|| Sender::NotifySend(self.options.notifier.clone().into()));
+        if let Some(sender) = self.native_notifier.as_ref().or(missing.as_ref()) {
             let (headline, subtitle) =
                 heading.unwrap_or((title.strip_prefix("fleet: ").unwrap_or(title), ""));
             if crate::platform::notify::show(
-                binary,
+                sender,
                 headline,
                 subtitle,
                 body,

@@ -5,6 +5,6 @@ mod herdr_pack;
 mod launchd;
 pub mod manager;
 pub mod setup;
-mod systemd;
+pub(crate) mod systemd;
 
 pub use agent::{daemon_log, watchdog_log};

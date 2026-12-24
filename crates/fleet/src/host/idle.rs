@@ -3,6 +3,7 @@
 
 use crate::exec::join_all;
 use crate::harness::run::read_command;
+use crate::time::now_ms;
 use regex::Regex;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -12,11 +13,31 @@ use std::sync::LazyLock;
 /// A binary and its arguments.
 pub type IdleCommand = Vec<String>;
 
+#[cfg(not(target_os = "linux"))]
 pub fn local_idle() -> IdleCommand {
     ["/usr/sbin/ioreg", "-c", "IOHIDSystem", "-d", "4"]
         .iter()
         .map(|part| (*part).to_string())
         .collect()
+}
+
+/// logind's hint for the session on the owner's screen, which is what `auto` names
+/// for a service. The hint of the user as a whole stays `no` as long as one ssh
+/// connection is open: such a session never turns idle.
+#[cfg(target_os = "linux")]
+pub fn local_idle() -> IdleCommand {
+    [
+        "/usr/bin/loginctl",
+        "show-session",
+        "auto",
+        "-p",
+        "IdleHint",
+        "-p",
+        "IdleSinceHint",
+    ]
+    .iter()
+    .map(|part| (*part).to_string())
+    .collect()
 }
 
 pub const IDLE_TIMEOUT_MS: u64 = 5000;
@@ -32,6 +53,36 @@ pub fn parse_hid_idle(text: &str) -> Result<i64, String> {
         .ok_or_else(|| "no HIDIdleTime in the ioreg output".to_string())?;
     let nanoseconds: f64 = digits.as_str().parse().unwrap_or(f64::INFINITY);
     Ok((nanoseconds / 1_000_000.0).floor() as i64)
+}
+
+static IDLE_HINT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?m)^IdleHint=(yes|no)$").expect("valid pattern"));
+static IDLE_SINCE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?m)^IdleSinceHint=([0-9]+)$").expect("valid pattern"));
+
+/// The idle time in the output of an idle command, in milliseconds: the
+/// `HIDIdleTime` of `ioreg` if there is one, or the idle hint of `loginctl` read
+/// at `now`.
+pub fn parse_idle(text: &str, now: i64) -> Result<i64, String> {
+    match IDLE_HINT
+        .captures(text)
+        .filter(|_| !HID_IDLE.is_match(text))
+    {
+        None => parse_hid_idle(text),
+        Some(hint) if &hint[1] == "no" => Ok(0),
+        Some(_) => {
+            let since = IDLE_SINCE
+                .captures(text)
+                .and_then(|found| found[1].parse::<i64>().ok())
+                .filter(|since| *since > 0)
+                .ok_or_else(|| "logind has no session to read the idle time of".to_string())?;
+            let idle = now - since / 1000;
+            if idle < 0 {
+                return Err("logind's idle hint is in the future".to_string());
+            }
+            Ok(idle)
+        }
+    }
 }
 
 pub struct IdleReader {
@@ -73,7 +124,7 @@ impl IdleReader {
                     let Some((binary, args)) = command.split_first() else {
                         return Err("empty idle command".to_string());
                     };
-                    parse_hid_idle(
+                    parse_idle(
                         &read_command(
                             binary,
                             args,
@@ -84,6 +135,7 @@ impl IdleReader {
                             }),
                         )
                         .await?,
+                        now_ms(),
                     )
                 })
                 .collect(),

@@ -5027,7 +5027,6 @@ fn names_ci_only_for_a_fresh_observation_of_the_threads_own_pr() {
 }
 
 // it: adds the live relay to each thread row, kept and recent ones too, none without one or once stopped
-#[cfg(target_os = "macos")]
 #[test]
 fn thread_rows_carry_the_live_relay() {
     use fleet::storage::db::{NewThread, RelayPhase, RelayRecord, Storage};

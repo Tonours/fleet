@@ -71,9 +71,11 @@ fn returns_none_for_a_dead_or_invalid_pid_reads_launchd_and_errors_on_bad_descri
     let file = File::create(tmp.path().join("plain")).expect("create");
     let error = peer_pid(file.as_raw_fd()).expect_err("not a socket");
     assert!(
-        error
-            .0
-            .contains("LOCAL_PEERPID failed: Socket operation on non-socket"),
+        error.0.contains(if cfg!(target_os = "linux") {
+            "SO_PEERCRED failed: Socket operation on non-socket"
+        } else {
+            "LOCAL_PEERPID failed: Socket operation on non-socket"
+        }),
         "{error}"
     );
     let error = peer_pid(9999).expect_err("bad descriptor");

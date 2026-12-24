@@ -5,7 +5,7 @@ mod common;
 mod platform;
 
 use common::temp_dir;
-use fleet::host::idle::{IdleCommand, create_idle_reader, local_idle, parse_hid_idle};
+use fleet::host::idle::{IdleCommand, create_idle_reader, local_idle, parse_hid_idle, parse_idle};
 use std::cell::RefCell;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -64,7 +64,58 @@ fn throws_without_a_hid_idle_time() {
     );
 }
 
+#[test]
+fn reads_the_hint_of_logind_or_the_format_of_a_configured_command() {
+    let now = 1_800_000_000_000;
+    let hint = |idle: &str, since: i64| format!("IdleHint={idle}\nIdleSinceHint={since}\n");
+    assert_eq!(
+        parse_idle(&hint("yes", (now - 90_000) * 1000), now),
+        Ok(90_000)
+    );
+    assert_eq!(parse_idle(&hint("yes", now * 1000), now), Ok(0));
+    assert_eq!(
+        parse_idle(&hint("no", (now - 90_000) * 1000), now),
+        Ok(0),
+        "someone is there, whatever the last change was"
+    );
+    assert_eq!(parse_idle("\"HIDIdleTime\" = 7000000000", now), Ok(7_000));
+    assert_eq!(
+        parse_idle(&(hint("no", 1) + "\"HIDIdleTime\" = 7000000000"), now),
+        Ok(7_000),
+        "a Mac that also prints a hint"
+    );
+    assert_eq!(
+        parse_idle(&hint("yes", 0), now),
+        Err("logind has no session to read the idle time of".to_string())
+    );
+    assert_eq!(
+        parse_idle(&hint("yes", (now + 1) * 1000), now),
+        Err("logind's idle hint is in the future".to_string())
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn asks_logind_for_the_idle_time_of_the_session_on_screen() {
+    let command = local_idle();
+    assert_eq!(command[..2], cmd(&["/usr/bin/loginctl", "show-session"]));
+    let dir = temp_dir();
+    let logind = dir.path().join("loginctl");
+    fs::write(
+        &logind,
+        "#!/bin/sh\n[ \"$*\" = \"show-session auto -p IdleHint -p IdleSinceHint\" ] || exit 1\necho IdleHint=yes\necho IdleSinceHint=$(($(date +%s) - 60))000000\n",
+    )
+    .expect("write loginctl");
+    fs::set_permissions(&logind, fs::Permissions::from_mode(0o755)).expect("chmod");
+    let mut fake = command;
+    fake[0] = logind.display().to_string();
+    let (_, log) = logger();
+    let idle = block_on(create_idle_reader(vec![fake], log, 5000).read()).expect("idle");
+    assert!((60_000..90_000).contains(&idle), "{idle}");
+}
+
 // it: reads the idle time of this Mac with the default ioreg command
+#[cfg(target_os = "macos")]
 #[test]
 fn reads_the_idle_time_of_this_mac_with_the_default_ioreg_command() {
     assert_eq!(

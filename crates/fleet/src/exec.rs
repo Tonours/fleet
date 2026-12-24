@@ -23,6 +23,8 @@ pub(crate) struct ExecOptions {
     pub cwd: Option<PathBuf>,
     /// The whole environment of the child; `None` inherits (Node's `env`).
     pub env: Option<Vec<(String, String)>>,
+    /// Removed from that environment, inherited or not.
+    pub unset: &'static [&'static str],
     /// Bytes written to the child's stdin while its output is read, then
     /// the pipe is closed; `None` leaves stdin open and unused.
     pub stdin: Option<Vec<u8>>,
@@ -114,6 +116,9 @@ async fn exec_file_inner(
     if let Some(env) = &options.env {
         command.env_clear();
         command.envs(env.iter().map(|(key, value)| (key, value)));
+    }
+    for name in options.unset {
+        command.env_remove(name);
     }
     let mut child = command.spawn().map_err(|error| ExecError::Spawn {
         message: errno::code_name(&error).map_or_else(

@@ -4,10 +4,19 @@ pub mod hc;
 pub mod herdr;
 
 use crate::config::schema::{Binaries, FleetConfig, Runtime};
+use crate::peer::marks::{JOB_MARK, SESSION_MARK};
 use crate::tools::registry::LocalFuture;
 use std::fmt;
 use std::path::PathBuf;
 use std::rc::Rc;
+
+/// What a runtime command never gets. On Linux, the marks of a session or job:
+/// the command can start the shared core, whose shells would all carry them.
+const NOT_INHERITED: &[&str] = if cfg!(target_os = "linux") {
+    &[SESSION_MARK, JOB_MARK]
+} else {
+    &[]
+};
 
 const MACOS_NOTIFIER: &str = "/usr/bin/osascript";
 
@@ -378,4 +387,74 @@ pub trait PaneRuntime {
         pane_id: &'a str,
         report: MetadataReport<'a>,
     ) -> LocalFuture<'a, Result<(), RuntimeError>>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
+
+    const RECORDS: &str = "FLEET_TEST_RECORDS";
+    const NAME: &str =
+        "runtime::tests::a_runtime_command_inherits_everything_but_the_marks_of_a_session_or_job";
+
+    /// Runs this same test in a process that carries the marks, which cannot be
+    /// set safely in this one.
+    #[test]
+    fn a_runtime_command_inherits_everything_but_the_marks_of_a_session_or_job() {
+        if let Some(records) = std::env::var_os(RECORDS) {
+            return run_every_command(Path::new(&records));
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", NAME])
+            .env(RECORDS, dir.path())
+            .env(SESSION_MARK, OsStr::from_bytes(b"s\xff"))
+            .env(JOB_MARK, "j1")
+            .env("NOT_UTF8", OsStr::from_bytes(b"\xff"))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        for command in ["herdr", "hc", "hc-connect"] {
+            let env = std::fs::read(dir.path().join(command)).unwrap();
+            let has = |entry: &[u8]| env.split(|byte| *byte == 0).any(|line| line == entry);
+            assert!(has(b"NOT_UTF8=\xff"), "{command}");
+            let marked = !cfg!(target_os = "linux");
+            assert_eq!(has(b"FLEET_SESSION_ID=s\xff"), marked, "{command}");
+            assert_eq!(has(b"FLEET_JOB_ID=j1"), marked, "{command}");
+        }
+    }
+
+    fn run_every_command(records: &Path) {
+        let script = |name: &str| {
+            let binary = records.join(format!("{name}.sh"));
+            let body = format!(
+                "#!/bin/sh\n[ \"$1\" = connect ] && to=-connect\nenv -0 > '{}'$to\n",
+                records.join(name).display()
+            );
+            std::fs::write(&binary, body).unwrap();
+            std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+            binary.to_string_lossy().into_owned()
+        };
+        let herdr = herdr::create_herdr(herdr::HerdrOptions {
+            binary: script("herdr"),
+            ..Default::default()
+        });
+        let hc = hc::create_hc(hc::HcOptions {
+            binary: script("hc"),
+            ..Default::default()
+        });
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let _ = herdr.version().await;
+            let _ = hc.version().await;
+            let _ = hc.workspace_list().await;
+        });
+    }
 }

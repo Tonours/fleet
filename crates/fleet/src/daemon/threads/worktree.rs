@@ -184,7 +184,51 @@ pub(super) fn contains_mount(root: &Path) -> bool {
     })
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+pub(super) fn contains_mount(root: &Path) -> bool {
+    fs::read("/proc/self/mountinfo").map_or(true, |table| mounted_below(&table, root))
+}
+
+/// Whether a mount point of a `mountinfo` table is `root` or below it. A table
+/// that is empty or has a line it cannot read counts as holding one.
+#[cfg(target_os = "linux")]
+fn mounted_below(table: &[u8], root: &Path) -> bool {
+    let mut lines = table
+        .split(|byte| *byte == b'\n')
+        .filter(|line| !line.is_empty())
+        .peekable();
+    lines.peek().is_none()
+        || lines.any(|line| mount_point(line).is_none_or(|point| point.starts_with(root)))
+}
+
+/// Field 5 of a `mountinfo` line. The kernel writes space, tab, newline and
+/// backslash as three octal digits.
+#[cfg(target_os = "linux")]
+fn mount_point(line: &[u8]) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+
+    let field = line.split(|byte| *byte == b' ').nth(4)?;
+    let mut point = Vec::with_capacity(field.len());
+    let mut rest = field;
+    while let Some((&byte, after)) = rest.split_first() {
+        if byte != b'\\' {
+            point.push(byte);
+            rest = after;
+            continue;
+        }
+        let (digits, after) = after.split_at_checked(3)?;
+        let code = digits.iter().try_fold(0, |code, digit| {
+            matches!(digit, b'0'..=b'7').then(|| code * 8 + u32::from(digit - b'0'))
+        })?;
+        point.push(u8::try_from(code).ok()?);
+        rest = after;
+    }
+    point
+        .starts_with(b"/")
+        .then(|| PathBuf::from(std::ffi::OsString::from_vec(point)))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub(super) fn contains_mount(_root: &Path) -> bool {
     true
 }
@@ -844,6 +888,89 @@ mod tests {
         drop(detaching);
         sweeper.join().unwrap().unwrap();
         assert_eq!(trash.join(&id).exists(), mark.exists());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_mount_table_names_the_mounts_at_and_below_a_folder_only() {
+        let line = |point: &str| format!("36 35 98:0 / {point} rw,noatime - ext4 /dev/sda1 rw\n");
+        let below = |points: &[&str]| {
+            let table: String = points.iter().copied().map(line).collect();
+            mounted_below(table.as_bytes(), Path::new("/w/my tree"))
+        };
+        assert!(!below(&["/", "/w", "/w/my\\040tree2", "/w/my"]));
+        assert!(below(&["/", "/w/my\\040tree"]));
+        assert!(below(&["/", "/w/my\\040tree/a\\134b"]));
+        for unreadable in [
+            "",
+            "36 35 98:0 /\n",
+            "36 35 98:0 / /w\\04 rw\n",
+            "36 35 98:0 / /w\\999 rw\n",
+            "36 35 98:0 / /w\\+12 rw\n",
+            "36 35 98:0 / w rw\n",
+        ] {
+            assert!(
+                mounted_below(unreadable.as_bytes(), Path::new("/w/my tree")),
+                "{unreadable:?}"
+            );
+        }
+        assert_eq!(
+            mount_point(b"36 35 98:0 / /a\\011b\\012c\\134d rw"),
+            Some(PathBuf::from("/a\tb\nc\\d"))
+        );
+    }
+
+    /// Runs itself again in a mount namespace of its own, where it may mount.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_real_mount_is_seen_from_its_folder_and_the_ones_above() {
+        const INSIDE: &str = "FLEET_TEST_MOUNT_NAMESPACE";
+        if std::env::var_os(INSIDE).is_none() {
+            let name = std::thread::current().name().unwrap().to_string();
+            let output = std::process::Command::new("unshare")
+                .args(["--user", "--map-root-user", "--mount"])
+                .arg(std::env::current_exe().unwrap())
+                .args(["--exact", &name, "--nocapture"])
+                .env(INSIDE, "1")
+                .output()
+                .unwrap();
+            let text = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && text.contains("1 passed"),
+                "{text}{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(temp.path()).unwrap();
+        let mounted = root.join("work tree/deep");
+        let beside = root.join("work tree2");
+        fs::create_dir_all(&mounted).unwrap();
+        fs::create_dir(&beside).unwrap();
+        assert!(!contains_mount(&root));
+        let mount = |args: &[&std::ffi::OsStr]| {
+            assert!(
+                std::process::Command::new(args[0])
+                    .args(&args[1..])
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        };
+        mount(&[
+            "mount".as_ref(),
+            "-t".as_ref(),
+            "tmpfs".as_ref(),
+            "none".as_ref(),
+            mounted.as_ref(),
+        ]);
+        assert!(contains_mount(&mounted));
+        assert!(contains_mount(&root.join("work tree")));
+        assert!(!contains_mount(&beside));
+
+        mount(&["umount".as_ref(), mounted.as_ref()]);
+        assert!(!contains_mount(&root));
     }
 
     #[test]

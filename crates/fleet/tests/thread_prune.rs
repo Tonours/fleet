@@ -336,7 +336,7 @@ fn resolving_bare_worktree_keeps_archives_without_a_destination() {
             .unwrap();
         let thread = env.thread("t000000001");
         let reason = thread.kept.as_deref().expect("worktree retained");
-        if cfg!(target_os = "macos") {
+        if cfg!(any(target_os = "macos", target_os = "linux")) {
             assert!(
                 reason.contains("has no destination in bare repo"),
                 "{reason}"

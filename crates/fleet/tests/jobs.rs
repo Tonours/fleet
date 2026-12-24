@@ -416,8 +416,18 @@ fn knows_an_orphan_in_a_running_jobs_group_as_that_job() {
         let j = setup(None);
         let started = j.start(&["sh", "-c", "(sleep 61 &); sleep 62"]);
         let id = started["job"].as_str().expect("job").to_string();
-        wait_for(|| !shell("pgrep -P 1 -f '^sleep 61$'").is_empty(), 10_000).await;
-        let orphan = shell("pgrep -P 1 -f '^sleep 61$'");
+        wait_for(|| !shell("pgrep -f '^sleep 61$'").is_empty(), 10_000).await;
+        let orphan = shell("pgrep -f '^sleep 61$'");
+        let pid: i32 = orphan.parse().expect("pid");
+        wait_for(
+            || {
+                process_info(pid)
+                    .and_then(|info| process_info(info.ppid).map(|parent| parent.pgid != info.pgid))
+                    .unwrap_or(false)
+            },
+            10_000,
+        )
+        .await;
         let group: i32 = shell(&format!("ps -o pgid= -p {orphan}"))
             .parse()
             .expect("pgid");

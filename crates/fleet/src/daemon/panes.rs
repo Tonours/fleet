@@ -982,7 +982,7 @@ impl Panes {
         opened: &mut Option<Opened>,
         pane_slot: &mut Option<Rc<Pane>>,
     ) -> CallResult<Result<PaneStartResult, String>> {
-        let created_at = now_ms() as f64;
+        let created_at = self.deps.table.now_ms();
         let mut env = self.deps.env.clone();
         env.push(("FLEET_SESSION_ID".to_string(), id.to_string()));
         env.push(("FLEET_SOCKET".to_string(), self.deps.socket_path.clone()));

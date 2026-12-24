@@ -5,6 +5,10 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 fn main() {
+    if cfg!(target_os = "linux") {
+        eprintln!("fleet setup: Linux services are not supported yet; nothing was written");
+        std::process::exit(1);
+    }
     let verb = std::env::args_os()
         .nth(1)
         .map(|arg| arg.to_string_lossy().into_owned());

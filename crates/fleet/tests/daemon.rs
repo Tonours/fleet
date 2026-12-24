@@ -17,11 +17,13 @@ use fleet::daemon::socket::{
     create_socket_server,
 };
 use fleet::peer::caller::Caller;
+use fleet::peer::native::{self, Native, NativeError, PeerAlive, ProcessInfo, ProcessTable};
 use fleet::storage::db::{Storage, StorageError};
 use platform::{install_fake_harness, read_fake_log};
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::fs;
+use std::os::fd::RawFd;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
@@ -101,20 +103,49 @@ fn writes_each_log_line_on_one_line_cut_past_2000_characters() {
     assert_eq!(one_line(&"x".repeat(2000)), "x".repeat(2000));
 }
 
-#[cfg(target_os = "linux")]
 #[test]
-fn linux_daemon_refuses_startup_without_peer_identity() {
+fn refuses_startup_when_a_peer_cannot_be_held_to_its_process() {
     run(async {
-        let setup = Setup::new();
-        let error = expect_startup_error(start_daemon(setup.options()).await);
-        assert!(
-            error.contains(
-                "peerPid self-check failed: peer process identity is unavailable on Linux"
-            ),
-            "{error}"
-        );
-        assert!(!setup.socket().exists());
+        for (alive, expected) in [
+            (None, "no handle on the peer"),
+            (Some(false), "the peer reads as gone"),
+        ] {
+            let setup = Setup::new();
+            let mut options = setup.options();
+            options.native = Some(Rc::new(move || Ok(Rc::new(FixedLiveness(alive)) as _)));
+            let error = expect_startup_error(start_daemon(options).await);
+            assert!(
+                error.contains(&format!("peerPid self-check failed: {expected}")),
+                "{error}"
+            );
+            assert!(!setup.socket().exists());
+        }
     });
+}
+
+struct FixedLiveness(Option<bool>);
+
+impl ProcessTable for FixedLiveness {
+    fn process_info(&self, pid: i32) -> Option<ProcessInfo> {
+        native::process_info(pid)
+    }
+
+    fn list_pids(&self) -> Result<Vec<i32>, NativeError> {
+        native::list_pids()
+    }
+}
+
+impl Native for FixedLiveness {
+    fn peer_pid(&self, fd: RawFd) -> Result<i32, NativeError> {
+        native::peer_pid(fd)
+    }
+
+    fn peer_alive(&self, _fd: RawFd) -> Result<Option<PeerAlive>, NativeError> {
+        let alive = self
+            .0
+            .ok_or_else(|| NativeError("no handle on the peer".into()))?;
+        Ok(Some(Box::new(move || alive)))
+    }
 }
 
 #[cfg(target_os = "macos")]

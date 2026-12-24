@@ -1428,3 +1428,260 @@ fn skip_caller_scan_avoids_prepare_without_claim_and_still_verifies_claims() {
         socket.close();
     });
 }
+
+#[cfg(target_os = "linux")]
+mod marks {
+    use super::*;
+    use fleet::peer::native::{Environment, EnvironmentTable, LibcNative, PeerAlive};
+    use fleet::storage::db::{SessionEnd, SessionOutcome};
+    use std::io;
+
+    const PAUSE: &str = "const s = require('node:net').connect(process.argv[1]); s.on('connect', () => s.write('{\"method\":\"pause\"}\\n')); s.on('data', (d) => { process.stdout.write(d); s.end(); });";
+
+    /// Asks to pause from a process this daemon never saw start, through
+    /// `wrap` (a shell script that gets the client as `"$@"`), with `mark` in
+    /// its environment.
+    async fn pause_from(socket: &Path, wrap: &str, mark: Option<(&str, &str)>) -> Value {
+        let mut command = Command::new("/bin/sh");
+        command
+            .args(["-c", wrap, "sh"])
+            .arg(node_path())
+            .args(["-e", PAUSE])
+            .arg(socket)
+            .env_remove("FLEET_SESSION_ID")
+            .env_remove("FLEET_JOB_ID")
+            .envs(mark);
+        let output = tokio::task::spawn_blocking(move || command.output().expect("client"))
+            .await
+            .expect("join");
+        serde_json::from_slice(&output.stdout)
+            .unwrap_or_else(|error| panic!("{error}: {}", String::from_utf8_lossy(&output.stderr)))
+    }
+
+    fn open_session(data_dir: &Path, run: i64, id: &str) {
+        let storage = Storage::open(data_dir.join("fleet.sqlite")).expect("open");
+        storage
+            .begin_session(id, run, "claude", None, None, None, None)
+            .expect("begin");
+        storage.close().expect("close");
+    }
+
+    async fn paused(daemon: &Daemon) -> Value {
+        call(&daemon.socket_path, json!({"method": "status"})).await["result"]["paused"].clone()
+    }
+
+    #[test]
+    fn refuses_an_untracked_process_whose_ancestry_names_an_open_session() {
+        run(async {
+            let setup = setup();
+            let data_dir = setup.data_dir();
+            with_daemon(setup.options(), |daemon| async move {
+                open_session(&data_dir, daemon.run.id, "s-open");
+                for wrap in [
+                    r#"exec "$@""#,
+                    r#"out=$(mktemp); (setsid "$@" >"$out" &); while ! [ -s "$out" ]; do sleep 0.02; done; cat "$out"; rm "$out""#,
+                    r#"env -u FLEET_SESSION_ID "$@"; true"#,
+                ] {
+                    let answer =
+                        pause_from(&daemon.socket_path, wrap, Some(("FLEET_SESSION_ID", "s-open")))
+                            .await;
+                    assert_eq!(answer["code"], "forbidden", "{wrap}: {answer}");
+                    let error = answer["error"].as_str().expect("error");
+                    assert!(
+                        error.starts_with("owner action refused: cannot verify the caller (caller environment names open fleet session s-open (FLEET_SESSION_ID of pid "),
+                        "{wrap}: {error}"
+                    );
+                    assert_eq!(paused(&daemon).await, json!(false), "{wrap}");
+                }
+            })
+            .await;
+        });
+    }
+
+    #[test]
+    fn a_stale_mark_leaves_the_owner_the_owner() {
+        run(async {
+            let setup = setup();
+            let data_dir = setup.data_dir();
+            with_daemon(setup.options(), |daemon| async move {
+                open_session(&data_dir, daemon.run.id, "s-closed");
+                let storage = Storage::open(data_dir.join("fleet.sqlite")).expect("open");
+                storage
+                    .end_session(
+                        "s-closed",
+                        &SessionEnd {
+                            outcome: SessionOutcome::Gone,
+                            exit_code: None,
+                            tokens: None,
+                        },
+                    )
+                    .expect("end");
+                storage.close().expect("close");
+                for mark in [
+                    ("FLEET_SESSION_ID", "s-closed"),
+                    ("FLEET_SESSION_ID", "never"),
+                    ("FLEET_JOB_ID", "j-gone"),
+                ] {
+                    let answer = pause_from(&daemon.socket_path, r#"exec "$@""#, Some(mark)).await;
+                    assert_eq!(answer["ok"], true, "{mark:?}: {answer}");
+                    call(&daemon.socket_path, json!({"method": "resume"})).await;
+                }
+            })
+            .await;
+        });
+    }
+
+    enum Rig {
+        /// The caller dies as its environment is read, before the verdict.
+        KillPeer,
+        /// Every environment is another user's.
+        Denied,
+        /// The clock was set back an hour after the daemon read its start.
+        ClockSetBack,
+    }
+
+    const HOUR_MS: f64 = 3_600_000.0;
+
+    struct Rigged(Rig, LibcNative);
+
+    impl ProcessTable for Rigged {
+        fn process_info(&self, pid: i32) -> Option<ProcessInfo> {
+            let mut info = self.1.process_info(pid)?;
+            if matches!(self.0, Rig::ClockSetBack) {
+                info.started_at_ms += HOUR_MS;
+            }
+            Some(info)
+        }
+
+        fn list_pids(&self) -> Result<Vec<i32>, NativeError> {
+            self.1.list_pids()
+        }
+    }
+
+    impl Native for Rigged {
+        fn peer_pid(&self, fd: RawFd) -> Result<i32, NativeError> {
+            self.1.peer_pid(fd)
+        }
+
+        fn peer_alive(&self, fd: RawFd) -> Result<Option<PeerAlive>, NativeError> {
+            self.1.peer_alive(fd)
+        }
+
+        fn environments(&self) -> Option<&dyn EnvironmentTable> {
+            Some(self)
+        }
+    }
+
+    impl EnvironmentTable for Rigged {
+        fn environ(&self, pid: i32, info: &ProcessInfo) -> io::Result<Environment> {
+            let mut info = *info;
+            match self.0 {
+                Rig::Denied => return Err(io::ErrorKind::PermissionDenied.into()),
+                Rig::ClockSetBack => info.started_at_ms -= HOUR_MS,
+                Rig::KillPeer => {}
+            }
+            let environ = self
+                .1
+                .environments()
+                .expect("on Linux")
+                .environ(pid, &info)?;
+            if matches!(self.0, Rig::KillPeer) && info.ppid == std::process::id() as i32 {
+                let pidfd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) } as RawFd;
+                assert!(pidfd >= 0, "pidfd_open: {}", io::Error::last_os_error());
+                native::kill(pid, libc::SIGKILL).expect("kill");
+                let mut poll = libc::pollfd {
+                    fd: pidfd,
+                    events: libc::POLLIN,
+                    revents: 0,
+                };
+                let ended = unsafe { libc::poll(&raw mut poll, 1, 5_000) };
+                unsafe { libc::close(pidfd) };
+                assert_eq!(ended, 1, "the caller outlived its kill");
+            }
+            Ok(environ)
+        }
+
+        fn is_foreign(&self, pid: i32) -> Option<bool> {
+            match self.0 {
+                Rig::KillPeer | Rig::ClockSetBack => {
+                    self.1.environments().expect("on Linux").is_foreign(pid)
+                }
+                Rig::Denied => Some(true),
+            }
+        }
+    }
+
+    #[test]
+    fn refuses_a_caller_that_left_before_the_verdict() {
+        run(async {
+            let setup = setup();
+            let log: Rc<RefCell<Vec<String>>> = Rc::default();
+            let mut options = setup.options();
+            options.native = Some(Rc::new(|| {
+                Ok(Rc::new(Rigged(Rig::KillPeer, LibcNative)) as _)
+            }));
+            let lines = Rc::clone(&log);
+            options.log = Some(setup.log_sink(move |line| lines.borrow_mut().push(line.into())));
+            with_daemon(options, |daemon| async move {
+                let mut client = Command::new(node_path())
+                    .args(["-e", PAUSE])
+                    .arg(&daemon.socket_path)
+                    .stdout(Stdio::null())
+                    .spawn()
+                    .map(TrackedChild)
+                    .expect("client");
+                wait_for(
+                    || {
+                        log.borrow()
+                            .iter()
+                            .any(|line| line.contains("exited before it was verified"))
+                    },
+                    10_000,
+                )
+                .await;
+                client.0.wait().expect("wait");
+                assert_eq!(paused(&daemon).await, json!(false));
+            })
+            .await;
+        });
+    }
+
+    #[test]
+    fn knows_the_owner_after_the_clock_was_set_back() {
+        run(async {
+            let setup = setup();
+            let mut options = setup.options();
+            options.native = Some(Rc::new(|| {
+                Ok(Rc::new(Rigged(Rig::ClockSetBack, LibcNative)) as _)
+            }));
+            with_daemon(options, |daemon| async move {
+                let answer = pause_from(&daemon.socket_path, r#"exec "$@""#, None).await;
+                assert_eq!(answer["ok"], true, "{answer}");
+                assert_eq!(paused(&daemon).await, json!(true));
+            })
+            .await;
+        });
+    }
+
+    #[test]
+    fn refuses_a_caller_whose_environment_it_cannot_read() {
+        run(async {
+            let setup = setup();
+            let mut options = setup.options();
+            options.native = Some(Rc::new(
+                || Ok(Rc::new(Rigged(Rig::Denied, LibcNative)) as _),
+            ));
+            with_daemon(options, |daemon| async move {
+                let answer = pause_from(&daemon.socket_path, r#"exec "$@""#, None).await;
+                assert_eq!(answer["code"], "forbidden", "{answer}");
+                let error = answer["error"].as_str().expect("error");
+                assert!(
+                    error.contains("call fleet as its own user, without sudo"),
+                    "{error}"
+                );
+                assert_eq!(paused(&daemon).await, json!(false));
+            })
+            .await;
+        });
+    }
+}

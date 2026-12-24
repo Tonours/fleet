@@ -15,30 +15,36 @@ pub fn default_config_dir() -> PathBuf {
 }
 
 pub fn default_data_dir() -> PathBuf {
-    home()
-        .join("Library")
-        .join("Application Support")
-        .join("fleet")
+    if cfg!(target_os = "macos") {
+        home()
+            .join("Library")
+            .join("Application Support")
+            .join("fleet")
+    } else {
+        shared_dir()
+    }
+}
+
+fn shared_dir() -> PathBuf {
+    home().join(".local").join("share").join("fleet")
 }
 
 /// Where the worktrees of threads go when their project's folder has whitespace:
-/// `<FLEET_DATA_DIR>/worktrees` when that variable is set, else the shared root.
+/// `<FLEET_DATA_DIR>/worktrees` when that variable moves the data, else the shared
+/// root. The service always sets it, so the default value counts as unset.
 pub fn default_threads_root() -> PathBuf {
     threads_root_of(std::env::var("FLEET_DATA_DIR").ok().as_deref())
 }
 
 fn threads_root_of(data_dir: Option<&str>) -> PathBuf {
-    let shared = home()
-        .join(".local")
-        .join("share")
-        .join("fleet")
-        .join("threads");
     // A root with whitespace defeats the purpose: the first candidate without any wins.
     data_dir
         .filter(|dir| !dir.is_empty())
-        .map(|dir| PathBuf::from(dir).join("worktrees"))
+        .map(PathBuf::from)
+        .filter(|dir| *dir != default_data_dir())
+        .map(|dir| dir.join("worktrees"))
         .filter(|root| !root.to_string_lossy().contains(char::is_whitespace))
-        .unwrap_or(shared)
+        .unwrap_or_else(|| shared_dir().join("threads"))
 }
 
 /// `env` looks a variable up; an empty value counts as unset (JS `||`).
@@ -64,6 +70,8 @@ mod tests {
         );
         assert_eq!(threads_root_of(Some("")), threads_root_of(None));
         assert_eq!(threads_root_of(Some("/tmp/my data")), threads_root_of(None));
+        let default = default_data_dir();
+        assert_eq!(threads_root_of(default.to_str()), threads_root_of(None));
         assert!(threads_root_of(None).ends_with(".local/share/fleet/threads"));
     }
 }

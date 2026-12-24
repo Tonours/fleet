@@ -9,7 +9,7 @@
 
 use super::call_guard::guarded;
 use crate::harness::run::{AbortSignal, ProcessScanner};
-use crate::peer::caller::Caller;
+use crate::peer::caller::{Caller, cannot_verify};
 use crate::runtime::RuntimeError;
 use crate::storage::db::StorageError;
 use crate::time::now_ms;
@@ -344,7 +344,7 @@ fn access_refusal(
                 ),
             }),
             Caller::Unknown { reason } => Some(Refusal {
-                error: "owner-terminal action refused: cannot verify the caller".to_string(),
+                error: cannot_verify("owner-terminal action", &reason),
                 log: format!("owner-terminal action refused: {reason}"),
             }),
         };
@@ -366,7 +366,7 @@ fn access_refusal(
                 }
             }
             Caller::Unknown { reason } => Some(Refusal {
-                error: "owner action refused: cannot verify the caller".to_string(),
+                error: cannot_verify("owner action", &reason),
                 log: format!("owner action refused: {reason}"),
             }),
             Caller::Owner => None,

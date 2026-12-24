@@ -25,7 +25,7 @@ use crate::harness::run::OneShotOutcome;
 use crate::harness::transcripts::{ContextSize, Turn};
 use crate::ids::uuid_v4;
 use crate::json::{js_stringify, sha256_hex};
-use crate::peer::caller::Caller;
+use crate::peer::caller::{Caller, cannot_verify};
 use crate::runtime::{AgentStatus, code as runtime_code};
 use crate::storage::db::{
     SessionKind, SessionLabel, SessionRecord, Storage, StorageError, ThreadState,
@@ -59,9 +59,7 @@ pub fn owner_or_exchange(
 ) -> CallResult<String> {
     match caller {
         Caller::Owner => Ok("owner".to_string()),
-        Caller::Unknown { .. } => Err(CallError::refused(format!(
-            "{action} refused: cannot verify the caller"
-        ))),
+        Caller::Unknown { reason } => Err(CallError::refused(cannot_verify(action, reason))),
         Caller::Session { session_id } => {
             let session = storage.session(session_id)?;
             match session {
@@ -275,9 +273,7 @@ pub fn owner_or_pane(storage: &Storage, caller: &Caller, action: &str) -> CallRe
 pub fn owner_or_session(storage: &Storage, caller: &Caller, action: &str) -> CallResult<()> {
     match caller {
         Caller::Owner => Ok(()),
-        Caller::Unknown { .. } => Err(CallError::refused(format!(
-            "{action} refused: cannot verify the caller"
-        ))),
+        Caller::Unknown { reason } => Err(CallError::refused(cannot_verify(action, reason))),
         Caller::Session { session_id } => match storage.session(session_id)? {
             Some(session) if session.ended_at.is_none() => Ok(()),
             _ => Err(CallError::refused(format!(
@@ -312,10 +308,8 @@ pub enum Actor {
 pub fn actor(storage: &Storage, caller: &Caller, action: &str, does: &str) -> CallResult<Actor> {
     let session_id = match caller {
         Caller::Owner => return Ok(Actor::Owner),
-        Caller::Unknown { .. } => {
-            return Err(CallError::refused(format!(
-                "{action} refused: cannot verify the caller"
-            )));
+        Caller::Unknown { reason } => {
+            return Err(CallError::refused(cannot_verify(action, reason)));
         }
         Caller::Session { session_id } => session_id,
     };

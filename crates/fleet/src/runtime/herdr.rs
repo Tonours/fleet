@@ -194,6 +194,7 @@ impl HerdrCli {
             max_buffer: MAX_BUFFER_BYTES,
             cwd: None,
             env,
+            unset: super::NOT_INHERITED,
             stdin: None,
         };
         match exec_file(&self.binary, &argv, &options).await {

@@ -4308,6 +4308,58 @@ fn context_lists_a_threads_activity_and_running_jobs() {
     });
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn refuses_an_orphan_of_a_running_job_that_left_its_group() {
+    run(async {
+        let rig = daemon_rig();
+        let daemon = start_daemon(rig.setup.options()).await.expect("start");
+        rig.wait_for_handoff(INTERLOCUTOR).await;
+        let first = rig
+            .owner(json!({
+                "method": "thread-start",
+                "params": { "project": "p1", "slug": "fix-login", "task": "Fix the login." }
+            }))
+            .await;
+        assert_eq!(first["ok"], true, "{first}");
+        let dir = temp_dir();
+        let out = dir.path().join("answer");
+        let client = "const s = require('node:net').connect(process.argv[1]); s.on('connect', () => s.write('{\"method\":\"pause\"}\\n')); s.on('data', (d) => { require('node:fs').writeFileSync(process.argv[2], d); s.end(); });";
+        let ran = rig
+            .owner(json!({
+                "method": "run",
+                "params": {
+                    "thread": first["result"]["thread"],
+                    "command": [
+                        "/bin/sh", "-c", "(setsid \"$@\" &); exec sleep 30", "sh",
+                        node_path(), "-e", client, rig.setup.socket(), out,
+                    ],
+                    "cwd": first["result"]["dir"],
+                    "env": { "PATH": "/usr/bin:/bin" },
+                }
+            }))
+            .await;
+        assert_eq!(ran["ok"], true, "{ran}");
+        wait_for(
+            || fs::metadata(&out).is_ok_and(|meta| meta.len() > 0),
+            10_000,
+        )
+        .await;
+        let answer: Value = serde_json::from_slice(&fs::read(&out).expect("read")).expect("json");
+        assert_eq!(answer["code"], "forbidden", "{answer}");
+        let job = ran["result"]["job"].as_str().expect("job");
+        assert!(
+            answer["error"].as_str().expect("error").contains(&format!(
+                "names running fleet job {job} (FLEET_JOB_ID of pid "
+            )),
+            "{answer}"
+        );
+        let status = rig.owner(json!({ "method": "status" })).await;
+        assert_eq!(status["result"]["paused"], json!(false));
+        daemon.stop().await.expect("stop");
+    });
+}
+
 // it: starts a thread for the owner and for chief-of-staff from its exchange, shows it in the context, the board and the sidebar, refuses the thread itself, and lets chief-of-staff and the thread run owner actions
 #[test]
 fn starts_a_thread_for_the_owner_and_for_chief_of_staff_from_its_exchange_and_lets_the_thread_act_as_owner()

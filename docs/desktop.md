@@ -62,7 +62,7 @@ node tests/demo.mjs --app "$D/usr/bin/fleet-desktop"
 
 ## The window
 
-One bar holds the three spaces, the search and the source. Under it, **Fleet** has two columns from 1,200 px: you answer in the first one and read in the second one. From 2,200 px a third one holds what moved and the agents at work. **Mes PR** and **Reviews** keep their own list and detail. A narrower window shows one page, and what you open covers it. No column moves and no edge can be dragged. Each column scrolls alone.
+One bar holds the three spaces, the search and the source. Under it, **Fleet** has two columns from 1,200 px: you answer in the first one and read in the second one. From 2,200 px a third one tells what moved. **Mes PR** and **Reviews** keep their own list and detail. A narrower window shows one page, and what you open covers it. No column moves and no edge can be dragged. Each column scrolls alone.
 
 The button at the end of the bar names the source. Its menu holds **Tous les sujets**, the sources, then **Actualiser** with the state of the last reading, **Diagnostic**, which dates each reading and says what it covers, **Agents bloqués** and **Accès par dépôt** when the daemon offers them, and **Raccourcis**.
 
@@ -105,10 +105,10 @@ If you dictate or press keys by accident, clear **Raccourcis à une touche** at 
 
 ## Fleet
 
-**Fleet** is the home space. It opens on what waits for you: a headline that counts it, then one request at a time, decisions before checks. The conversation with the Chief of Staff goes on under them. See [Decisions](#decisions) for what a request holds.
+**Fleet** is the home space. It opens on what waits for you: a headline that counts it, then one request at a time, decisions before checks. The conversation with the Chief of Staff goes on under them, and tells [what moved](#what-moved). See [Decisions](#decisions) for what a request holds.
 
 - **With columns**, the headline and the request stay at the top of the first one, and the conversation scrolls under them. A request longer than its room scrolls in its own.
-- **On one page**, they are its last message, and older exchanges are above. What is said from then on comes under them, your answers too. The page starts on them when the window opens, when you come back after 30 minutes without a draft, and when you choose the line above the field. They never move by themselves.
+- **On one page**, they come after the older exchanges, and before what moved. What is said from then on comes under them, your answers too. The page starts on them when the window opens, when you come back after 30 minutes without a draft, and when you choose the line above the field. They never move by themselves.
 - **Ensuite** names who waits next. Choose a name to put its request first. The rest opens **Ce qui t’attend**, the whole list. What comes while you are there waits there too, even a decision behind a check. When you come back after 30 minutes without a draft, what comes first has the place. Requests left out of the reading are counted in a sentence that leads to them.
 - **Above the field**, one line at most, the first that applies: what stops you from sending and the messages it holds back, what waits once its question has left the view, the messages in the queue, or the agents at work when nothing waits. With three columns the third one lists them instead.
 
@@ -141,13 +141,21 @@ To clear the view, open **+** beside the field:
 
 If [`github.orgs`](configuration.md) is set on the selected daemon, it limits automatic GitHub work, the PR and review views and these links to the named owners. For example, `orgs = ["acme"]` under `[github]`. References to other owners stay text, and recorded messages stay readable.
 
-### Depuis ton retour
+### What moved
 
-This card is at the top of the third column, or in the conversation when the window is too narrow for one. It sums up what changed since your last reading, by subject, with failures first. Expand it for the dated facts. It says when an actor or a part of the history is missing. A relaunch counts as an attempt, not as a success.
+When the window opens, the Chief tells what moved since your last reading: who failed, who went silent, who finished, how many go on and how many did not move, the pull requests that no agent holds, then what was decided for you. The sentences come from recorded facts. No model runs to write them.
 
-When someone answered agents for you, the card says how many questions were settled. Click the number to open **Tranché pour toi**: each question with its answer, the reason when one was given, the agent that asked, and who answered when it was not the Chief. When the Chief only sorted proposals, the card gives their number and opens nothing: **J’ai trié quatre propositions pour toi.** The checks that Fleet opens itself are not counted.
+- **On one page and two columns**, it is a message at the end of the conversation. **With three columns**, the third one says it instead, one line each. Above ten subjects, more than three of a kind share a line, like **Douze ont fini**.
+- **A name opens its agent**, as long as there is one. **A number opens what it counts**, with **Tous les sujets** under them. The pull requests open **Mes PR**.
+- **Tranché pour toi** opens from the number of questions settled for you: each one with its answer, the reason when one was given, the agent that asked, and who answered when it was not the Chief. When the Chief only sorted proposals, it gives their number, which opens nothing: **J’ai trié quatre propositions pour toi.** The checks that Fleet opens itself are not counted.
+- **A subject is told once, by its present fact.** **Son agent s’en occupe** needs a live agent at work on it. A subject that waits for you is told by its request only.
+- **What you read keeps its words.** What ends or fails while the window is open comes as a new message, at its time. The third column is the present: its words follow the facts, and nothing in it moves under the pointer.
 
-Only **Lu** marks the changes as read. Scrolling, typing and refreshing do not. The card shows up to 20 facts at a time. When more remain, open the detail before **Lu**, which marks that page and loads the next one. Older summaries stay under **Reprises précédentes**.
+**Your first answer, your first message or the first agent you open** marks what this opening told as read. Nothing else does: not scrolling, typing or refreshing, nor the thread that shows beside by itself. What moves after that stays to tell. While Fleet is paused nothing is marked, and if the mark fails the next opening tells the same again.
+
+When you come back after 30 minutes, the Chief tells what moved since that mark, in the place of the news you did not act on. When nothing ended, failed or was decided, what waits for you comes back alone. After a long absence it says **Il y a d’autres nouvelles, je te les donne ensuite**: they come with the next opening.
+
+An older daemon does not tell what moved, and the window refuses a malformed list. Then the card **Depuis ton retour** follows the request, or stands at the top of the third column over the agents at work. It sums up the changes by subject, up to 20 facts at a time, and only its **Lu** marks them as read. When more remain, open the detail before **Lu**, which marks that page and loads the next one. A relaunch counts as an attempt, not as a success. Older summaries stay under **Reprises précédentes**.
 
 ### Watches and silence
 
@@ -213,7 +221,7 @@ The first one opens at the end of **Ce qui t’attend**, and from the search. Th
 
 ## Observed agents
 
-**Activités observées** lists the agents Fleet sees at work. From 2,200 px it is in the third column of **Fleet**. In every window, **Tous les sujets** in the menu of the source opens it with a filter by name, project, state, PR or source.
+**Activités observées** lists the agents Fleet sees at work, with a filter by name, project, state, PR or source. **Tous les sujets** opens it, from the menu of the source, the third column and the lists that a number opens.
 
 - Each row is one observed activity, so the same name can appear twice. Sleeping threads are left out of the list and of its count.
 - A row and the page of its agent give the present fact beside the name, by the first rule that matches:
@@ -234,7 +242,7 @@ The first one opens at the end of **Ce qui t’attend**, and from the search. Th
 
 From 1,200 px the second column of **Fleet** always shows one thread. You open another one from its name, and Escape or **Fermer** closes it. If you opened it from another space, that space and your place come back. In a narrower window it covers the page.
 
-- **While you opened none,** the app shows the thread that asks, even when it sleeps, else the last one you answered, else the first of the list. When you answered several at once, the one that already shows stays. It chooses when it opens, when the question changes, and when you come back after 30 minutes without a draft, for the Chief or for the agent that shows. A question or news that arrive never turn the page: what you read stays, and **Lire pourquoi** brings the question.
+- **While you opened none,** the app shows the thread that asks, even when it sleeps, else the last one you answered, else the first that moved, failures first, else the first of the list. When you answered several at once, the one that already shows stays. It chooses when it opens, when the question changes, and when you come back after 30 minutes without a draft, for the Chief or for the agent that shows. A question or news that arrive never turn the page: what you read stays, and **Lire pourquoi** brings the question.
 - **Its page** shows the whole text of its question, with its images, then what the thread says after your answer, until it asks again. Without a question it shows the last thing it said, and keeps it when that thread asks. It is read when it shows and when the thread moves, and every two seconds when you opened it.
 - **Its pull request** is under these words: its state, its title, one sentence on its checks where a failed one leads to its own page, then its files with the lines added and removed. Every file is unfolded on three columns, the first one on two. On one page they are all folded, under **État et liens**. **Fichiers suivants** reads the next 20. A file whose patch was cut says **extrait** and gives no count. The PR is read when it shows, when it gets a commit and when its state moves. One line with its state and its link to GitHub remains when the PR is merged, closed or not yours, or when the daemon is older. The description, the comments and the demo stay in **Mes PR**.
 - **One field is live at a time.** Click the field of the thread, or press Enter on its name, to write to it. Its discussion opens there and the field for the Chief waits with its draft, until you click it or drop a file on its column. Each text goes only to the one it was written for.
@@ -455,7 +463,7 @@ The [protocol](protocol.md) describes each operation.
 
 ### Operations and receipts
 
-Every write that returns a receipt carries an operation id. The window saves it before sending, except for **Retirer le suivi**: after a lost reply there, reopen the request to see its state. The same id with the same content returns the stored receipt, even after a pause or a restart. The same id with another content is refused. **Lu**, the silence setting and a new conversation have no receipt.
+Every write that returns a receipt carries an operation id. The window saves it before sending, except for **Retirer le suivi**: after a lost reply there, reopen the request to see its state. The same id with the same content returns the stored receipt, even after a pause or a restart. The same id with another content is refused. A mark as read, the silence setting and a new conversation have no receipt.
 
 - **Chief messages** need `messageCapability` version 2. `profileIdentity` binds the id, provider, model and fingerprint of the profile. A retry must match the original profile. If the profile changed, `desktop-operation` still reads the receipt.
 - **Decisions** are checked as a whole, then answers, journal, receipt and deliveries are committed in one transaction. A stale revision returns `state=conflict` with the current facts. An older client can still answer one independent question of a group, which invalidates the group. The daemon refuses a partial answer to a grouped multiple choice. Drafts keep option keys and image digests, never the images. A terminal write interrupted before its acknowledgement can repeat after recovery. Reading a receipt never triggers a delivery.
@@ -540,7 +548,7 @@ node tests/restart.mjs
 | [Journal and history](../crates/fleet/tests/desktop.rs) | Paging, late links, retained attempts, and agreement with the board over the local socket |
 | [Native contract](../app/desktop/src-tauri/tests/connection.rs) | Socket selection, method order, refusals, old or malformed peers, deadline and mismatched daemon |
 | [Window](../app/desktop/tests/window.spec.ts), [shell](../app/desktop/tests/shell.spec.ts), [spaces](../app/desktop/tests/spaces.spec.ts), [search](../app/desktop/tests/palette.spec.ts) | Navigation, keyboard, dated outage, late response after a source switch |
-| [Decisions](../app/desktop/tests/decision.spec.ts), [conversation](../app/desktop/tests/talk.spec.ts), [queue](../app/desktop/tests/queue.spec.ts), [what waits](../app/desktop/tests/waiting.spec.ts), [return](../app/desktop/tests/return.spec.ts), [watches](../app/desktop/tests/tracking.spec.ts) | Answers and conflicts, lost acknowledgements, reading place, alerts |
+| [Decisions](../app/desktop/tests/decision.spec.ts), [conversation](../app/desktop/tests/talk.spec.ts), [queue](../app/desktop/tests/queue.spec.ts), [what waits](../app/desktop/tests/waiting.spec.ts), [what moved](../app/desktop/tests/moved.spec.ts), [return](../app/desktop/tests/return.spec.ts), [watches](../app/desktop/tests/tracking.spec.ts) | Answers and conflicts, lost acknowledgements, reading place, alerts |
 | [Agents](../app/desktop/tests/agents.spec.ts), [PRs and reviews](../app/desktop/tests/work.spec.ts), [results](../app/desktop/tests/result.spec.ts), [review requests](../app/desktop/tests/request.spec.ts) | Discussion, groups, evidence, sharing and requests |
 | [Beside](../app/desktop/tests/beside.spec.ts), [its pull request](../app/desktop/tests/pull.spec.ts), [columns](../app/desktop/tests/columns.spec.ts) | The thread beside its question, the PR under its words, one live field, each draft to its own thread, what a window that changes size keeps |
 | [Restart](../app/desktop/tests/restart.mjs) | A real daemon, a stopped socket, receipt recovery and the CLI fallback for linked questions |

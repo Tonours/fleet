@@ -44,6 +44,7 @@ export function Opening({
   told,
   label,
   beside,
+  brief,
   write,
   children,
 }: {
@@ -60,13 +61,15 @@ export function Opening({
   /** The name of the request, for a screen reader. */
   label: string;
   beside: Beside;
+  /** What moved is told in the same column: the request has fewer words. */
+  brief?: boolean;
   /** Goes to the field under it, which comes alive. */
   write?: () => void;
   /** The request. */
   children?: ReactNode;
 }) {
   return (
-    <section data-part="opening" aria-live="off" className="group/decision">
+    <section data-part="opening" data-brief={brief || undefined} aria-live="off" className="group/decision">
       <div data-part="head">
         <Mark large />
         <h1

@@ -837,7 +837,7 @@ export function tinted(page: Page) {
 
 /**
  * What the window really shows, as a calm window counts it. The words are those of each column, without the past of
- * the conversation, the return card, the field and its line, nor the sign of Fleet, a drawing made of two letters.
+ * the conversation, the field and its line, nor the sign of Fleet, a drawing made of two letters.
  * The sizes and the height of the bar are in pixels before enlargement.
  */
 export function inSight(page: Page) {
@@ -867,7 +867,7 @@ export function inSight(page: Page) {
           range.setEnd(text, index + word.length);
           if (!shows(around, range.getBoundingClientRect())) continue;
           sizes.add(parseFloat(getComputedStyle(around).fontSize) / root);
-          if (!around.closest('[data-part=message], [data-part=return], [data-part=composer]')) read.push(word);
+          if (!around.closest('[data-part=message], [data-part=composer]')) read.push(word);
         }
       }
       return read;

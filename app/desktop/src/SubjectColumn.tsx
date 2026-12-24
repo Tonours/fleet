@@ -40,6 +40,7 @@ export function useSubject(
   connection: string | null,
   request: Asking | null,
   answered: Known['answered'],
+  moved: Known['moved'],
   visit: number,
 ) {
   const columns = useMedia('(min-width: 75rem)');
@@ -54,9 +55,11 @@ export function useSubject(
     () => observedAgents(board, { offline, target, connection, sleeping: true }).items.flatMap(({ exactRef }) => exactRef ?? []),
     [board, offline, target, connection],
   );
-  const every = roster.items.flatMap(({ exactRef }) => exactRef?.memberId ?? []);
+  /** One that moved can be asleep too: a failure whose agent is stopped comes first. */
+  const reachable = moved?.filter((id) => agents.some(({ memberId }) => memberId === id)) ?? [];
+  const every = [...roster.items.flatMap(({ exactRef }) => exactRef?.memberId ?? []), ...reachable];
   const [chosen, choose] = useState<AtRest | null>(null);
-  const next = follow(chosen, visit, { request, answered, moved: [], every });
+  const next = follow(chosen, visit, { request, answered, moved, every });
   const agent = agents.find(({ memberId }) => memberId === next?.thread);
   /** What the owner opened over the subject at rest, and does not write in. */
   const over = columns && !opened?.writing ? opened : undefined;

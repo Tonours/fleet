@@ -140,12 +140,15 @@ export type MovedThread = {
   root: string;
   label: string;
   state: 'starting' | 'working' | 'blocked' | 'sleeping' | 'resolved' | 'failed';
+  /** How a closed agent ended: `owner` is a stop. Null while it is open. */
+  resolution?: 'merged' | 'closed' | 'done' | 'owner' | null;
   /** The checks of its PR are red now. The list of the owner's PRs tells a conflict. */
   failed: boolean;
   /** The journal row of its last fact, which orders the names, and the time of that fact. */
   last: number;
   at: string;
-  pr: { number: number; state: 'open' | 'merged' | 'closed'; url: string } | null;
+  /** The title stays once the PR has left the list of the owner. */
+  pr: { number: number; title?: string | null; state: 'open' | 'merged' | 'closed'; url: string } | null;
 };
 /** The interval goes from the last reading, or without one from 24 hours before the cursor, to `through`. */
 export type Moved = {
@@ -211,6 +214,7 @@ export const ends = (through: Cursor, more: boolean, from: number, cursor: Curso
 
 const threadStates: MovedThread['state'][] = ['starting', 'working', 'blocked', 'sleeping', 'resolved', 'failed'];
 const pulls = ['open', 'merged', 'closed'];
+const resolutions = ['merged', 'closed', 'done', 'owner'];
 export const movedOf = (moved: Moved | undefined, from: number, cursor: Cursor) =>
   !!moved?.through &&
   dated(moved.since) &&
@@ -228,12 +232,17 @@ export const movedOf = (moved: Moved | undefined, from: number, cursor: Cursor) 
       named(t.root) &&
       named(t.label) &&
       threadStates.includes(t.state) &&
+      (t.resolution == null || resolutions.includes(t.resolution)) &&
       typeof t.failed === 'boolean' &&
       counted(t.last) &&
       t.last > from &&
       t.last <= moved.through.seq &&
       dated(t.at) &&
-      (t.pr === null || (counted(t.pr?.number) && pulls.includes(t.pr.state) && named(t.pr.url))),
+      (t.pr === null ||
+        (counted(t.pr?.number) &&
+          pulls.includes(t.pr.state) &&
+          named(t.pr.url) &&
+          (t.pr.title == null || named(t.pr.title)))),
   )
     ? moved
     : undefined;

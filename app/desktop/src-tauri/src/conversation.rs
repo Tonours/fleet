@@ -538,6 +538,7 @@ pub struct MovedThread {
     root: String,
     label: String,
     state: AgentState,
+    resolution: Option<Resolution>,
     failed: bool,
     last: u64,
     at: String,
@@ -555,12 +556,23 @@ pub enum AgentState {
     Failed,
 }
 
+/// What ended a closed agent.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Resolution {
+    Merged,
+    Closed,
+    Done,
+    Owner,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MovedPr {
     number: u64,
     state: PrState,
     url: String,
+    title: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -578,7 +590,7 @@ impl Beside for Vec<Answered> {
             && self.iter().all(|a| {
                 identified(&a.decision)
                     && dated(&a.at)
-                    && named([&a.thread, &a.asker])
+                    && named(a.thread.iter().chain(&a.asker))
                     && written([&a.question, &a.answer])
             })
     }
@@ -610,7 +622,7 @@ impl Beside for Moved {
                 t.last <= self.through.seq
                     && dated(&t.at)
                     && named([&t.root, &t.label])
-                    && named(t.pr.iter().map(|pr| &pr.url))
+                    && named(t.pr.iter().flat_map(|pr| pr.title.iter().chain([&pr.url])))
             })
     }
 }
@@ -1049,10 +1061,12 @@ mod tests {
             "more": true, "gap": false, "deleted": 3, "prs": 2,
             "threads": [
                 { "thread": "t1", "root": "t0", "label": "export-csv", "state": "working",
-                  "failed": true, "last": 40, "at": "2026-12-24T07:10:00.000Z",
-                  "pr": { "number": 12, "state": "open", "url": "https://github.com/demo/api/pull/12" } },
+                  "resolution": null, "failed": true, "last": 40, "at": "2026-12-24T07:10:00.000Z",
+                  "pr": { "number": 12, "state": "open", "url": "https://github.com/demo/api/pull/12",
+                          "title": "feat: export the invoices" } },
                 { "thread": "t2", "root": "t2", "label": "keyboard", "state": "resolved",
-                  "failed": false, "last": 38, "at": "2026-12-24T06:40:00.000Z", "pr": null }
+                  "resolution": "done", "failed": false, "last": 38, "at": "2026-12-24T06:40:00.000Z",
+                  "pr": null }
             ]
         })
     }
@@ -1173,6 +1187,16 @@ mod tests {
             value["moved"]["threads"][0]["state"] = json!(state);
             assert!(reading(value).unwrap().moved.is_some(), "{state}");
         }
+        for resolution in ["merged", "closed", "owner"] {
+            let mut value = paged(3, false);
+            value["moved"] = moved();
+            value["moved"]["threads"][1]["resolution"] = json!(resolution);
+            assert!(reading(value).unwrap().moved.is_some(), "{resolution}");
+        }
+        assert!(told(|v| v["threads"][0]["pr"]["title"] = json!(null)));
+        assert!(told(
+            |v| v["threads"][0]["pr"]["title"] = json!("é".repeat(256))
+        ));
         assert!(told(|v| v["threads"][0]["pr"]["state"] = json!("merged")));
         assert!(told(|v| v["threads"][0]["pr"]["state"] = json!("closed")));
         assert!(told(|v| v["threads"] = json!([])));
@@ -1196,6 +1220,11 @@ mod tests {
         assert!(!told(|v| v["threads"][0]["state"] = json!("done")));
         assert!(!told(|v| v["threads"][0]["failed"] = json!(null)));
         assert!(!told(|v| v["threads"][0]["at"] = json!("2".repeat(41))));
+        assert!(!told(|v| v["threads"][1]["resolution"] = json!("failed")));
+        assert!(!told(|v| v["threads"][0]["pr"]["title"] = json!("")));
+        assert!(!told(
+            |v| v["threads"][0]["pr"]["title"] = json!("x".repeat(257))
+        ));
         assert!(!told(|v| v["threads"][0]["pr"]["state"] = json!("OPEN")));
         assert!(!told(|v| v["threads"][0]["pr"]["url"] = json!("")));
         assert!(!told(|v| v["threads"][0]["pr"]["extra"] = json!(1)));

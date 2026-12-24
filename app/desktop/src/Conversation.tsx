@@ -42,8 +42,10 @@ import { AlertDialog } from '#components/ui/alert-dialog';
 import { Button } from '#components/ui/button';
 import { Input } from '#components/ui/input';
 import { cn } from '#lib/utils';
-import { moment, weave, type Cleared } from './answers';
+import { among, moment, weave, type Cleared, type Said } from './answers';
 import { columns, useMedia } from './media';
+import { MovedMessage, type Reach } from './Moved';
+import type { Telling } from './opening';
 import type { Place } from './place';
 import {
   answersOf,
@@ -117,8 +119,14 @@ type Props = {
   given: readonly Given[];
   /** A page was read, with the answers that the daemon tells, or could not be. */
   onRead: (answers: Page['answers']) => void;
-  /** What the owner missed while they were away. */
+  /** What the owner missed while they were away, from an older daemon. */
   since?: ReactNode;
+  /** What the Chief told by itself, before this opening and since. */
+  spoken?: { before: readonly Telling[]; since: readonly Telling[] };
+  /** What its words open. */
+  reach: Reach;
+  /** The Chief or the queue has a message of the owner. */
+  onSent?: () => void;
   /** Import a Linear ticket as a mission. The message stays where it is. */
   take?: (ticket: string) => void;
   /** What another part of the app proposes to talk about, until its draft is open. */
@@ -814,6 +822,9 @@ export function Conversation({
   given,
   onRead,
   since,
+  spoken,
+  reach,
+  onSent,
   take,
   reference,
   onReferenced,
@@ -1243,10 +1254,14 @@ export function Conversation({
   // Older pages hold only cleared turns once this one reaches the marker; before that they still page back to it.
   const reachesMark = hiddenTurns && (page.turns[0]?.seq ?? 0) <= cleared.seq;
   const told = weave(page ?? { turns: [], more: false }, given, page?.loadedBefore?.sent, cleared);
-  const times = told.flatMap((item) => ('answer' in item ? moment(item.answer) : []));
+  const times = [
+    ...told.flatMap((item) => ('answer' in item ? item.answer : [])),
+    ...(spoken?.before ?? []),
+    ...(spoken?.since ?? []),
+  ].map(moment);
   /** The oldest answer of a full page: the daemon can have older ones that it leaves out. */
   const oldest = page?.answers?.length === mostAnswers ? page.answers[0].id : undefined;
-  /** The turns up to this one, and the answers that show. */
+  /** The turns up to this one, the answers that show, and what the Chief told by itself. */
   function hideThrough(seq: number, at = Math.max(cleared.at, ...times)) {
     if (!clearKey) return;
     const last = told.flatMap((item) => ('answer' in item && moment(item.answer) === at ? item.answer.decision : []));
@@ -1508,6 +1523,7 @@ export function Conversation({
       }
       pendingAttachmentIds.current = { operation: op, ids: pendingFiles.map((item) => item.id) };
       arrived(pendingRecord);
+      onSent?.();
       composerInput.current?.focus({ preventScroll: true });
       return;
     }
@@ -1532,6 +1548,7 @@ export function Conversation({
       if (localStorage.getItem(key + ':pending') === pendingJson) localStore.removeItem(key + ':pending');
       /** Another window can have read this receipt first. What this one sent leaves its field all the same. */
       arrived(pendingRecord);
+      onSent?.();
       reload((n) => n + 1);
     } catch (reason) {
       if (reason === 'rejected' || reason === 'refused') {
@@ -1617,31 +1634,54 @@ export function Conversation({
     const rank = given.findIndex(({ id }) => id === item.answer.id);
     return rank < 0 ? moment(item.answer) > above.at : rank >= raised.answers;
   };
-  const message = (item: (typeof told)[number]) =>
-    'turn' in item ? (
-      <article
-        key={item.turn.operation}
-        data-part="message"
-        data-turn-seq={item.turn.seq}
-        className={isNew(item) ? 'appear' : undefined}
-      >
-        <Exchange turn={item.turn} at={poll.at} />
-      </article>
+  const message = (item: Said, fresh: boolean) => {
+    const appear = fresh ? 'appear' : undefined;
+    if ('turn' in item)
+      return (
+        <article
+          key={item.turn.operation}
+          data-part="message"
+          data-turn-seq={item.turn.seq}
+          className={appear}
+        >
+          <Exchange turn={item.turn} at={poll.at} />
+        </article>
+      );
+    if ('answer' in item)
+      return (
+        <article key={item.answer.id} data-part="answered" className={appear}>
+          {item.answer.id === oldest && (
+            <p className="mb-4 text-sm text-muted-foreground">
+              Cette page montre {mostAnswers} réponses au plus, les plus récentes.
+            </p>
+          )}
+          <Answered
+            told={item.answer}
+            open={item.answer.thread ? subjects?.(item.answer.thread) : null}
+            board={scope.board}
+            now={poll.at}
+          />
+        </article>
+      );
+    const [{ nth, opening }] = item.told;
+    const words = <MovedMessage messages={item.told} now={poll.at} reach={reach} />;
+    /** The words of an opening come with it: they are no news, for the view nor for a screen reader. */
+    return opening ? (
+      <div key={'told' + nth} data-part="return" aria-live="off" className={appear}>
+        {words}
+      </div>
     ) : (
-      <article key={item.answer.id} data-part="answered" className={isNew(item) ? 'appear' : undefined}>
-        {item.answer.id === oldest && (
-          <p className="mb-4 text-sm text-muted-foreground">
-            Cette page montre {mostAnswers} réponses au plus, les plus récentes.
-          </p>
-        )}
-        <Answered
-          told={item.answer}
-          open={item.answer.thread ? subjects?.(item.answer.thread) : null}
-          board={scope.board}
-          now={poll.at}
-        />
+      <article key={'told' + nth} data-part="news" className={appear}>
+        {words}
       </article>
     );
+  };
+  /** Before the opening, or since. What the Chief told by itself is on the last page. */
+  const lived = (fresh: boolean) =>
+    among(
+      told.filter((item) => isNew(item) === fresh),
+      before.length ? [] : (spoken?.[fresh ? 'since' : 'before'] ?? []).filter((one) => moment(one) > cleared.at),
+    ).map((item) => message(item, fresh));
   /** Once, after the private read mounts the editor, and after Fleet has its place back. */
   useEffect(() => {
     if (!revealComposer || !active) return;
@@ -1787,7 +1827,7 @@ export function Conversation({
               </Button>
             </p>
           ),
-          ...told.filter((item) => !isNew(item)).map(message),
+          ...lived(false),
           before.length > 0 && (
             <div key="next">
               <Button variant="outline" onClick={() => setBefore((v) => v.slice(0, -1))}>
@@ -1803,7 +1843,7 @@ export function Conversation({
               {since}
             </div>
           ),
-          ...told.filter(isNew).map(message),
+          ...lived(true),
           error && (
             <StatusLabel key="error" as="p" tone="warning" role="alert" className="m-0">
               {error}{' '}

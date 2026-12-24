@@ -39,10 +39,18 @@ export function DecidedLine({ decided, open }: { decided: Decided; open: () => v
   );
 }
 
-/** Who asked, by the name of its thread, else by the one that the daemon kept. */
-function Asker({ item: { thread, asker }, board }: { item: DecidedItem; board: Reading }) {
+/** « Export csv, hier, 21:40. » By the name of its thread, else by the one that the daemon kept. */
+export function AskedBy({ item, board, when }: { item: DecidedItem; board: Reading; when: (at: string) => string }) {
+  const { thread, asker, at } = item;
   const who = knows(thread, board) ? thread : asker;
-  return who ? <span title={wholeName(who, board)}>{shortName(who, board)}</span> : 'On demandait';
+  const said = when(at);
+  return (
+    <>
+      {who ? <span title={wholeName(who, board)}>{shortName(who, board)}</span> : 'On demandait'},{' '}
+      <time dateTime={at}>{said}</time>
+      {point(said)}
+    </>
+  );
 }
 
 /** What « Tranché pour toi » holds, five answers at a time. Its title and its frame belong to its place. */
@@ -69,8 +77,7 @@ function DecidedPage({ decided, board, when }: { decided: Decided; board: Readin
             <p className={words}>{item.answer}</p>
             {item.why && <p className={words}>{item.why}</p>}
             <p className="m-0 mt-1 text-sm">
-              <Asker item={item} board={board} />, <time dateTime={item.at}>{when(item.at)}</time>
-              {point(when(item.at))}
+              <AskedBy item={item} board={board} when={when} />
               {authors[item.by]}
             </p>
           </li>

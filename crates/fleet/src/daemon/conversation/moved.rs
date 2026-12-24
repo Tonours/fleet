@@ -159,6 +159,7 @@ pub(super) fn moved(
     let ids: Vec<&str> = news.keys().copied().collect();
     let threads = db.threads_by_id(&ids)?;
     let links = db.thread_links(threads.values())?;
+    let titles = db.pull_titles(&ids)?;
     let gone: Vec<&str> = ids
         .iter()
         .copied()
@@ -177,6 +178,7 @@ pub(super) fn moved(
                 "root": links.parent(thread).unwrap_or(&thread.id),
                 "label": thread.slug,
                 "state": thread.state,
+                "resolution": thread.resolution,
                 "failed": waiting == Some("checks failed"),
                 "last": last,
                 "at": at,
@@ -184,6 +186,7 @@ pub(super) fn moved(
                     "number": pr.number,
                     "state": pr.state.as_str().to_lowercase(),
                     "url": pr.url,
+                    "title": titles.get(&thread.id),
                 })),
             }))
         })
@@ -262,6 +265,18 @@ mod tests {
         fn delete(&self, id: &str) {
             self.raw
                 .execute("DELETE FROM threads WHERE id=?", [id])
+                .unwrap();
+        }
+
+        /// What Fleet read of the PR of an agent, which has this title.
+        fn titled(&self, id: &str, number: i64, title: &str) {
+            let body = json!({ "number": number, "title": title }).to_string();
+            self.raw
+                .execute(
+                    "INSERT INTO owner_events(id,kind,subject,body,thread,created_at)
+                     VALUES (?1,'ended',?1,?2,?1,'2026')",
+                    params![id, body],
+                )
                 .unwrap();
         }
 
@@ -370,7 +385,10 @@ mod tests {
         desk.set("b", "state", "sleeping");
         desk.agent("c", "old-part", Some("ended"));
         desk.set("c", "state", "resolved");
+        desk.set("c", "resolution", "closed");
         desk.holds("b", 12, "MERGED", "https://github.com/demo/api/pull/12");
+        desk.titled("b", 12, "feat: export the invoices");
+        desk.holds("c", 9, "CLOSED", "https://github.com/demo/api/pull/9");
         let start = desk.all_read();
         desk.at(2 * HOUR, "wake", Some("a"), "key", "worker: done");
         desk.at(HOUR, "question", Some("b"), "q1", "asked b");
@@ -383,12 +401,18 @@ mod tests {
             moved["threads"],
             json!([
                 { "thread": "c", "root": "ended", "label": "old-part", "state": "resolved",
-                  "failed": false, "last": start + 6, "at": desk.time(start + 6), "pr": null },
+                  "resolution": "closed", "failed": false,
+                  "last": start + 6, "at": desk.time(start + 6),
+                  "pr": { "number": 9, "state": "closed", "url": "https://github.com/demo/api/pull/9",
+                          "title": null } },
                 { "thread": "a", "root": "open", "label": "tests-unit", "state": "working",
-                  "failed": false, "last": start + 3, "at": desk.time(start + 3), "pr": null },
+                  "resolution": null, "failed": false,
+                  "last": start + 3, "at": desk.time(start + 3), "pr": null },
                 { "thread": "b", "root": "b", "label": "export-csv", "state": "sleeping",
-                  "failed": false, "last": start + 2, "at": desk.time(start + 2),
-                  "pr": { "number": 12, "state": "merged", "url": "https://github.com/demo/api/pull/12" } },
+                  "resolution": null, "failed": false,
+                  "last": start + 2, "at": desk.time(start + 2),
+                  "pr": { "number": 12, "state": "merged", "url": "https://github.com/demo/api/pull/12",
+                          "title": "feat: export the invoices" } },
             ]),
             "a rotation and the state of a session are no news"
         );

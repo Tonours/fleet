@@ -6,7 +6,8 @@
 
 use fleet::daemon::call_guard::{PanicAction, panic_action};
 use fleet::daemon::daemon::{Daemon, DaemonOptions, one_line, start_daemon};
-use fleet::paths::{LABEL, default_config_dir, default_data_dir};
+use fleet::paths::{default_config_dir, default_data_dir};
+use fleet::service::manager::OwnJob;
 use fleet::storage::db::StorageError;
 use fleet::time::{iso_string, now_ms};
 use std::cell::{Cell, RefCell};
@@ -34,6 +35,8 @@ struct State {
     daemon: RefCell<Option<Rc<Daemon>>>,
     stop_signal: RefCell<Option<String>>,
     stopping: Cell<bool>,
+    /// The service job this process runs as; only such a daemon can restart.
+    job: Option<OwnJob>,
 }
 
 fn stop(state: &Rc<State>, signal: &str) {
@@ -50,11 +53,19 @@ fn stop(state: &Rc<State>, signal: &str) {
     } else {
         format!("{signal} received, stopping")
     });
+    let state = Rc::clone(state);
+    let restarts = signal == "restart";
     tokio::task::spawn_local(async move {
-        match daemon.stop().await {
-            Ok(()) => exit(0),
-            Err(error) => fail(error.message()),
+        if let Err(error) = daemon.stop().await {
+            fail(error.message());
         }
+        if restarts
+            && let Some(job) = &state.job
+            && let Err(error) = job.start_again().await
+        {
+            log(&format!("restart request failed: {error}"));
+        }
+        exit(0);
     });
 }
 
@@ -70,6 +81,7 @@ async fn run() {
         daemon: RefCell::new(None),
         stop_signal: RefCell::new(None),
         stopping: Cell::new(false),
+        job: OwnJob::current(),
     });
     for (kind, name) in [
         (SignalKind::terminate(), "SIGTERM"),
@@ -101,9 +113,7 @@ async fn run() {
     );
     options.log = Some(Rc::new(log));
     options.native_notifier = Some(fleet::platform::notify::install);
-    let launchd = std::env::var("XPC_SERVICE_NAME").is_ok_and(|name| name == LABEL)
-        && std::os::unix::process::parent_id() == 1;
-    if launchd {
+    if state.job.is_some() {
         let state = Rc::clone(&state);
         options.restart = Some(Rc::new(move || stop(&state, "restart")));
     }

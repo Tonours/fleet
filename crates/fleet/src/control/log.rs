@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 /// The most bytes one repaint reads from the end of the log.
 const WINDOW_BYTES: u64 = 256 * 1024;
 
-/// `$HOME/Library/Logs/fleet/daemon.log`, the path the service writes.
+/// The daemon's log, at the path the service writes.
 pub fn default_path() -> PathBuf {
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)

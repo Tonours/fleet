@@ -1,27 +1,28 @@
 //! `fleet-service setup|activate|update|remove`.
 //!
-//! Differences from the TS, all for the Rust build:
-//!
-//! - The launchd agent runs `<root>/bin/fleet-daemon`. Setup can add a stable
-//!   Node installation to the service PATH for agents that use it.
-//! - After `launchctl bootstrap`, `setup` waits (bounded by
+//! - The service runs `<root>/bin/fleet-daemon`: a launchd agent on macOS, a
+//!   systemd user unit on Linux ([`Manager`]). Setup can add a stable Node
+//!   installation to the service PATH for agents that use it.
+//! - After it starts the service, `setup` waits (bounded by
 //!   [`ServiceOptions::health_ms`]) until the socket answers `status` with a
-//!   pid. Otherwise it boots the new agent out, puts the previous plist back,
-//!   boots that one again and fails. A failed bootstrap restores
-//!   the previous plist the same way.
-//! - `FLEET_SERVICE_LABEL` replaces the launchd label. It exists for tests
-//!   and rehearsals under a throwaway label; the daemon's `restart` and the
-//!   rest of fleet keep [`LABEL`].
+//!   pid. Otherwise it stops the new service, puts the previous definition
+//!   back, starts that one again and fails. A failed start restores the
+//!   previous definition the same way.
+//! - `FLEET_SERVICE_LABEL` replaces the name of the service. It exists for
+//!   tests and rehearsals under a throwaway name. The service gets it in its
+//!   environment, so that its own restart and its watchdog stay under it.
 //! - `update` activates through `<root>/bin/fleet-service activate`.
 
+use super::agent::{
+    ActivationRollback, RollbackStatus, check, due, installed_plist, is_installed, setup_agent,
+    sync_watchdog, uses_daemon,
+};
+pub use super::agent::{remove, setup};
 use super::herdr_pack::{ModBackup, install_mod, installed};
 pub use super::herdr_pack::{detect, update};
-pub(crate) use super::launchd::printed_pid;
-use super::launchd::{
-    ActivationRollback, RollbackStatus, due, installed_plist, setup_agent, sync_watchdog,
-    uses_daemon,
-};
-pub use super::launchd::{PlistInput, remove, render_plist, setup};
+pub use super::launchd::render_plist;
+pub use super::manager::{Definition, Manager};
+pub use super::systemd::render_unit;
 use crate::client::{ClientError, request};
 use crate::config::load::load_config_dir;
 use crate::config::schema::{ConfiguredHomes, FleetConfig};
@@ -128,12 +129,12 @@ pub struct ServiceOptions {
     pub timezone: String,
     pub config_dir: PathBuf,
     pub data_dir: PathBuf,
-    pub launchctl: String,
+    pub manager: Manager,
     pub git: String,
     pub state_dir: PathBuf,
     pub system_dirs: Vec<String>,
     pub settle_ms: u64,
-    /// The launchd label (`FLEET_SERVICE_LABEL`, test and rehearsal only).
+    /// The label of the service (`FLEET_SERVICE_LABEL`, test and rehearsal only).
     pub label: String,
     /// How long `setup` waits for the new daemon to answer `status`.
     pub health_ms: u64,
@@ -637,7 +638,7 @@ fn prune(options: &ServiceOptions, apps: &Path, keep: &HashSet<String>) -> Outco
             None => {
                 is_snapshot(&name)
                     && !keep.contains(&name)
-                    && !uses_daemon(&plist, &apps.join(&name))
+                    && !uses_daemon(options, &plist, &apps.join(&name))
             }
             Some(pid) => !alive(pid),
         };
@@ -972,7 +973,7 @@ pub fn service_options(env: HashMap<String, String>, out: Rc<dyn Fn(&str)>) -> S
             .to_string(),
         config_dir: set("FLEET_CONFIG_DIR").map_or_else(default_config_dir, PathBuf::from),
         data_dir: set("FLEET_DATA_DIR").map_or_else(default_data_dir, PathBuf::from),
-        launchctl: "/bin/launchctl".to_string(),
+        manager: Manager::host(),
         git: "/usr/bin/git".to_string(),
         state_dir: set("HERDR_PLUGIN_STATE_DIR").map_or_else(
             || {
@@ -984,10 +985,11 @@ pub fn service_options(env: HashMap<String, String>, out: Rc<dyn Fn(&str)>) -> S
             },
             PathBuf::from,
         ),
-        system_dirs: vec![
-            "/opt/homebrew/bin".to_string(),
-            "/usr/local/bin".to_string(),
-        ],
+        system_dirs: if cfg!(target_os = "macos") {
+            vec!["/opt/homebrew/bin".into(), "/usr/local/bin".into()]
+        } else {
+            vec!["/usr/local/bin".into(), "/usr/bin".into()]
+        },
         settle_ms: 30_000,
         label: set("FLEET_SERVICE_LABEL").unwrap_or_else(|| LABEL.to_string()),
         health_ms: 15_000,
@@ -1001,15 +1003,25 @@ pub fn service_options(env: HashMap<String, String>, out: Rc<dyn Fn(&str)>) -> S
 }
 
 pub async fn run_service(verb: Option<&str>, options: &ServiceOptions, err: &dyn Fn(&str)) -> i32 {
+    if !matches!(verb, Some("setup" | "activate" | "update" | "remove")) {
+        err("usage: fleet-service setup|activate|update|remove");
+        return 2;
+    }
+    let links_only = verb == Some("activate") && !is_installed(options);
+    let checked = if links_only {
+        options.manager.check_label(&options.label)
+    } else {
+        check(options).await
+    };
+    if let Err(error) = checked {
+        err(&format!("fleet setup: {error}"));
+        return 1;
+    }
     let result = match verb {
         Some("setup") => activate(options, true).await,
         Some("activate") => activate(options, false).await,
         Some("update") => update(options).await,
-        Some("remove") => remove(options).await,
-        _ => {
-            err("usage: fleet-service setup|activate|update|remove");
-            return 2;
-        }
+        _ => remove(options).await,
     };
     match result {
         Ok(()) => 0,

@@ -163,11 +163,11 @@ fn names_fleet_at_the_package_version_with_unique_ids_and_commands_that_only_cal
     assert_eq!(string(&manifest["name"]), "fleet");
     assert_eq!(string(&manifest["version"]), version);
     assert_eq!(string(&manifest["min_herdr_version"]), "0.9.0");
+    let platforms = manifest["platforms"].as_array().expect("platforms");
     assert_eq!(
-        manifest["platforms"].as_array().expect("platforms").len(),
-        1
+        platforms.iter().map(string).collect::<Vec<_>>(),
+        ["macos", "linux"]
     );
-    assert_eq!(string(&manifest["platforms"][0]), "macos");
     assert!(manifest.get("panes").is_none());
     let actions = manifest["actions"].as_array().expect("actions");
     let ids: Vec<String> = actions.iter().map(|action| string(&action["id"])).collect();
@@ -314,7 +314,6 @@ fn runs_the_service_entry_for_setup_and_remove_service_and_shows_its_last_line_w
 
 // it: builds with corepack pnpm from the checkout herdr runs it in, the resolved node first on PATH, and says when corepack is missing
 // changed: the Rust build runs cargo release into <root>/bin from a target outside the root, and says when cargo is missing
-// changed: the target is under ~/Library/Caches, out of the $TMPDIR age cleaner, and in $TMPDIR only with no HOME
 #[test]
 fn builds_with_cargo_release_into_the_root_bin_from_a_target_outside_the_root_and_says_when_cargo_is_missing()
  {
@@ -352,9 +351,14 @@ fn builds_with_cargo_release_into_the_root_bin_from_a_target_outside_the_root_an
         fs::canonicalize(lines[0]).expect("cwd"),
         fs::canonicalize(root.path()).expect("root")
     );
+    let caches = if cfg!(target_os = "macos") {
+        "Library/Caches"
+    } else {
+        ".cache"
+    };
     assert_eq!(
         lines[1],
-        format!("{}/Library/Caches/fleet/target", home.path().display())
+        format!("{}/{caches}/fleet/target", home.path().display())
     );
     assert!(!lines[1].starts_with(&text(root.path())));
     for name in names {
@@ -556,6 +560,15 @@ fn installed(root: &Path, name: &str) -> String {
     fs::read_to_string(root.join("bin").join(name)).expect("binary")
 }
 
+/// The published binaries are macOS ones: `env` on a Mac.
+fn on_a_mac(tools: &Path, env: &Env) -> Env {
+    script(&tools.join("uname"), "echo Darwin\n");
+    with(
+        env,
+        &[("PATH", &format!("{}:/usr/bin:/bin", tools.display()))],
+    )
+}
+
 fn no_dist_left(tmp: &Path) -> bool {
     fs::read_dir(tmp)
         .expect("tmp")
@@ -600,7 +613,7 @@ fn installs_the_binaries_ci_published_for_this_commit_without_cargo() {
     let fixture = temp_dir();
     let (root, origin, head) = clone_with_origin(fixture.path());
     publish(fixture.path(), &origin, &head, 2);
-    let tmp = temp_dir();
+    let (tmp, tools) = (temp_dir(), temp_dir());
     let (env, _home) = base();
     let env = with(
         &env,
@@ -610,7 +623,11 @@ fn installs_the_binaries_ci_published_for_this_commit_without_cargo() {
         ],
     );
     assert_eq!(
-        sh(&["plugin/fleet.sh", "build"], &env, &root),
+        sh(
+            &["plugin/fleet.sh", "build"],
+            &on_a_mac(tools.path(), &env),
+            &root
+        ),
         ran(0, "", "")
     );
     for name in BINARIES {
@@ -627,13 +644,42 @@ fn installs_the_binaries_ci_published_for_this_commit_without_cargo() {
 }
 
 #[test]
+fn builds_with_cargo_off_macos_even_when_the_published_binaries_seem_to_run() {
+    let fixture = temp_dir();
+    let (root, origin, head) = clone_with_origin(fixture.path());
+    publish(fixture.path(), &origin, &head, 2);
+    let tools = temp_dir();
+    fake_cargo(tools.path());
+    script(&tools.path().join("uname"), "echo Linux\n");
+    let (env, _home) = base();
+    let env = with(&env, &[("HERDR_PLUGIN_ROOT", &text(&root))]);
+    let path = format!("{}:/usr/bin:/bin", tools.path().display());
+    let build = || {
+        sh(
+            &["plugin/fleet.sh", "build"],
+            &with(&env, &[("PATH", &path)]),
+            &root,
+        )
+    };
+    assert_eq!(build().code, 0);
+    assert_eq!(installed(&root, "fleet"), "#!/bin/sh\necho cargo fleet\n");
+    fs::remove_file(tools.path().join("cargo")).expect("no cargo");
+    assert!(
+        build()
+            .stderr
+            .contains("no published binaries (dist holds macOS binaries only)")
+    );
+}
+
+#[test]
 fn builds_with_cargo_when_the_published_binaries_are_not_for_this_clean_commit_or_do_not_run() {
     let fixture = temp_dir();
     let (root, origin, head) = clone_with_origin(fixture.path());
-    let tools = temp_dir();
+    let (tools, mac) = (temp_dir(), temp_dir());
     let cargo = fake_cargo(tools.path());
     let tmp = temp_dir();
     let (env, _home) = base();
+    let env = on_a_mac(mac.path(), &env);
     let bare = with(
         &env,
         &[
@@ -641,10 +687,7 @@ fn builds_with_cargo_when_the_published_binaries_are_not_for_this_clean_commit_o
             ("HERDR_PLUGIN_ROOT", &text(&root)),
         ],
     );
-    let on_path = with(
-        &bare,
-        &[("PATH", &format!("{}:/usr/bin:/bin", tools.path().display()))],
-    );
+    let on_path = on_a_mac(tools.path(), &bare);
     let build = |env: &Env| {
         let _ = fs::remove_file(format!("{}.argv", cargo.display()));
         let result = sh(&["plugin/fleet.sh", "build"], env, &root);
@@ -718,8 +761,9 @@ fn fetches_dist_over_ssh_without_ever_prompting() {
     );
     let tools = temp_dir();
     let ssh = recorder(tools.path(), "ssh", "exit 255\n");
-    let tmp = temp_dir();
+    let (tmp, mac) = (temp_dir(), temp_dir());
     let (env, _home) = base();
+    let env = on_a_mac(mac.path(), &env);
     let env = with(
         &env,
         &[
@@ -805,7 +849,14 @@ fn reaches_the_daemon_as_the_owner_from_any_cwd_finds_node_from_fleet_node_fleet
             ran(
                 1,
                 "",
-                "fleet: restart needs the launchd agent com.tonours.fleet; restart the daemon yourself\n"
+                &format!(
+                    "fleet: restart needs the {}; restart the daemon yourself\n",
+                    if cfg!(target_os = "macos") {
+                        "launchd agent com.tonours.fleet"
+                    } else {
+                        "systemd unit com.tonours.fleet.service"
+                    }
+                )
             )
         );
         for retired in ["board", "board-tab", "line", "open-board", "answer"] {

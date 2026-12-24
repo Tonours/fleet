@@ -56,7 +56,6 @@ use crate::harness::trust::create_trust_reader;
 use crate::host::alive::alive;
 use crate::host::idle::{IDLE_TIMEOUT_MS, create_idle_reader, local_idle};
 use crate::ids::uuid_v4;
-use crate::paths::LABEL;
 use crate::peer::caller::{Caller, classify_caller};
 use crate::peer::marks::{Live, refuse_marked};
 use crate::peer::native::{Native, ProcessTable, load_native};
@@ -1716,7 +1715,8 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         Rc::new(move || {
             let Some(restart) = restart.clone() else {
                 return format!(
-                    "restart needs the launchd agent {LABEL}; restart the daemon yourself"
+                    "restart needs the {}; restart the daemon yourself",
+                    crate::service::manager::own_job_name()
                 );
             };
             if let Err(error) = super::modes::check_next(&config_dir, &data_dir, &registry) {

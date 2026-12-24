@@ -5,14 +5,15 @@
 
 use crate::errno;
 use std::future::{Future, poll_fn};
+use std::io;
 use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::process::Stdio;
 use std::task::Poll;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::process::{ChildStdin, Command};
+use tokio::process::{Child, ChildStdin, Command};
 use tokio::time::sleep;
 
 #[derive(Debug, Default)]
@@ -55,6 +56,25 @@ pub(crate) enum ExecError {
 }
 
 const ARG_CHARS: usize = 80;
+
+/// Starts `command`. Linux refuses to run a file that any process still has
+/// open for writing, and a process forked while that file was written keeps it
+/// open until its own exec: that refusal is tried again for a tenth of a second.
+pub(crate) async fn spawn(command: &mut Command) -> io::Result<Child> {
+    let until = Instant::now() + Duration::from_millis(100);
+    loop {
+        match command.spawn() {
+            Err(error)
+                if cfg!(target_os = "linux")
+                    && error.kind() == io::ErrorKind::ExecutableFileBusy
+                    && Instant::now() < until =>
+            {
+                sleep(Duration::from_millis(2)).await;
+            }
+            started => return started,
+        }
+    }
+}
 
 pub(crate) fn command_line(binary: &str, args: &[String]) -> String {
     std::iter::once(binary)
@@ -120,12 +140,14 @@ async fn exec_file_inner(
     for name in options.unset {
         command.env_remove(name);
     }
-    let mut child = command.spawn().map_err(|error| ExecError::Spawn {
-        message: errno::code_name(&error).map_or_else(
-            || error.to_string(),
-            |code| format!("spawn {binary} {code}"),
-        ),
-    })?;
+    let mut child = spawn(&mut command)
+        .await
+        .map_err(|error| ExecError::Spawn {
+            message: errno::code_name(&error).map_or_else(
+                || error.to_string(),
+                |code| format!("spawn {binary} {code}"),
+            ),
+        })?;
     // Node leaves the child's stdin open and unused; keep it open too, unless
     // there is input: that is written in the loop below, then the pipe closed.
     let mut stdin = child.stdin.take();
@@ -243,4 +265,43 @@ pub(crate) async fn join_all<F: Future>(futures: Vec<F>) -> Vec<F::Output> {
 /// Wraps `value` in single quotes so a POSIX shell reads it as one word.
 pub(crate) fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::{ExecError, ExecOptions, exec_file};
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::time::Duration;
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_program_still_open_for_writing_runs_once_it_is_closed() {
+        let dir = tempfile::tempdir().expect("folder");
+        let program = dir.path().join("program");
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o700)
+            .open(&program)
+            .expect("program");
+        file.write_all(b"#!/bin/sh\necho ran\n").expect("write");
+        let binary = program.to_string_lossy();
+        let options = ExecOptions {
+            timeout_ms: 5000,
+            max_buffer: 1024,
+            ..ExecOptions::default()
+        };
+        let refused = exec_file(&binary, &[], &options).await;
+        assert!(
+            matches!(&refused, Err(ExecError::Spawn { message }) if message.contains("busy")),
+            "{refused:?}"
+        );
+        let writer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            drop(file);
+        });
+        let ran = exec_file(&binary, &[], &options).await.expect("run");
+        assert_eq!(ran.stdout, "ran\n");
+        writer.join().expect("writer");
+    }
 }

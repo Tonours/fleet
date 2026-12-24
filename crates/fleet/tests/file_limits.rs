@@ -4,8 +4,6 @@ mod common;
 
 use common::support::{Setup, call, run, spawn_daemon_with};
 use serde_json::json;
-use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use tokio::time::{Duration, timeout};
 
 fn startup(soft: u64, hard: u64, effective: u64) {
@@ -13,14 +11,12 @@ fn startup(soft: u64, hard: u64, effective: u64) {
         let setup = Setup::new();
         let root = common::temp_dir();
         let wrapper = root.path().join("limited-daemon");
-        fs::write(
+        common::write_program(
             &wrapper,
-            format!(
+            &format!(
                 "#!/bin/sh\nulimit -S -n {soft} || exit 91\nulimit -H -n {hard} || exit 92\nexec \"$FLEET_TEST_DAEMON\"\n"
             ),
-        )
-        .expect("write child-only limit wrapper");
-        fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).expect("chmod wrapper");
+        );
         let mut daemon = spawn_daemon_with(
             &wrapper,
             &setup.config_dir(),

@@ -6,7 +6,7 @@ class is a verified broken relative Markdown link; any resulting PR is a draft
 and the job never merges it. [ADR 26](adr/0026-owner-scheduled-improvement-job.md)
 records the authority and the exception to normal daemon proposals.
 
-The job runs as the LaunchAgent `com.tonours.fleet-improvement`. Run the installation steps below to install it on a Mac, or to stage a new version after a fleet update, then verify its native model invocation, calendar, rollback and repeat behavior there.
+The job runs as the LaunchAgent `com.tonours.fleet-improvement`, on macOS only. Run the installation steps below to install it on a Mac, or to stage a new version after a fleet update, then verify its native model invocation, calendar, rollback and repeat behavior there.
 
 The job is separate from the daemon. Fleet ticks already spend a model call;
 this LaunchAgent runs deterministic collection and a gate first. An empty day,

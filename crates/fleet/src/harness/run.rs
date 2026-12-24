@@ -1003,7 +1003,7 @@ async fn run_command(
         .stderr(Stdio::piped())
         .kill_on_drop(true);
     native::detach_session(command.as_std_mut());
-    let mut child = match command.spawn() {
+    let mut child = match crate::exec::spawn(&mut command).await {
         Ok(child) => child,
         Err(error) => {
             let text = errno::code_name(&error).map_or_else(

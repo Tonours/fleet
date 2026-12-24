@@ -31,6 +31,14 @@ pub struct IsolatedHc {
     _dir: TempDir,
 }
 
+/// zsh is not installed on every Linux.
+fn login_shell() -> &'static str {
+    ["/bin/zsh", "/bin/bash"]
+        .into_iter()
+        .find(|shell| Path::new(shell).exists())
+        .expect("a login shell")
+}
+
 fn short_root() -> TempDir {
     tempfile::Builder::new()
         .prefix("fh-")
@@ -68,6 +76,11 @@ impl IsolatedHc {
             "export PATH=\"$PATH_BEFORE_PATH_HELPER\"\nunset PATH_BEFORE_PATH_HELPER\n",
         )
         .expect("zprofile");
+        fs::write(
+            hc.root.join("home/.bash_profile"),
+            format!("export PATH='{}'\n", hc.path_env()),
+        )
+        .expect("bash_profile");
         hc.start_core();
         hc
     }
@@ -153,7 +166,7 @@ impl IsolatedHc {
                 "HC_SOCKET".into(),
                 self.socket().to_string_lossy().into_owned(),
             ),
-            ("SHELL".into(), "/bin/zsh".into()),
+            ("SHELL".into(), login_shell().into()),
             ("PATH".into(), self.path_env()),
             ("LANG".into(), "en_US.UTF-8".into()),
             (LAUNCHD_BYPASS.0.into(), LAUNCHD_BYPASS.1.into()),

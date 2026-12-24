@@ -1,3 +1,5 @@
+mod common;
+
 use fleet::daemon::shows::{
     friction_tool, hook_refusal, hook_reply, hook_settings, option_shows, pi_guard, proposal_shows,
     question_shows, shown, with_settings,
@@ -408,12 +410,10 @@ fn tool(name: &str, command: &str) -> String {
 fn the_pi_guard_passes_only_its_flag_allow_list_to_fleet_hook() {
     let dir = tempfile::TempDir::new().expect("dir");
     let fleet = dir.path().join("fleet");
-    std::fs::write(
+    common::write_program(
         &fleet,
-        "#!/bin/sh\n[ -n \"${FLEET_ALLOW+x}\" ] && printf '{\"hookSpecificOutput\":{\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"%s\"}}' \"$FLEET_ALLOW\"\nexit 0\n",
-    )
-    .expect("write");
-    std::fs::set_permissions(&fleet, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        "#!/bin/sh\ncat >/dev/null\n[ -n \"${FLEET_ALLOW+x}\" ] && printf '{\"hookSpecificOutput\":{\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"%s\"}}' \"$FLEET_ALLOW\"\nexit 0\n",
+    );
     let guard = dir.path().join("fleet-guard.ts");
     std::fs::write(&guard, pi_guard(&fleet.display().to_string())).expect("write");
     let script = format!(
@@ -801,13 +801,20 @@ fn the_pi_guard_fails_closed_and_ignores_other_tools() {
         json!(true),
         "under an allow list every tool is asked: {replies}"
     );
-    for (name, script) in [
-        ("exits", "#!/bin/sh\necho broken >&2\nexit 3\n"),
-        ("garbled", "#!/bin/sh\necho not-json\n"),
+    for (name, script, why) in [
+        (
+            "exits",
+            "#!/bin/sh\ncat >/dev/null\necho broken >&2\nexit 3\n",
+            "exit 3: broken",
+        ),
+        (
+            "garbled",
+            "#!/bin/sh\ncat >/dev/null\necho not-json\n",
+            "unreadable reply: ",
+        ),
     ] {
         let fleet = dir.path().join(name);
-        std::fs::write(&fleet, script).expect("write");
-        std::fs::set_permissions(&fleet, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        common::write_program(&fleet, script);
         let guard = dir.path().join(format!("{name}.ts"));
         std::fs::write(&guard, pi_guard(&fleet.display().to_string())).expect("write");
         let script = format!(
@@ -821,9 +828,9 @@ fn the_pi_guard_fails_closed_and_ignores_other_tools() {
         let reply: Value = serde_json::from_slice(&output.stdout).expect("json");
         assert_eq!(reply["block"], json!(true), "{name}: {reply}");
         assert!(
-            reply["reason"]
-                .as_str()
-                .is_some_and(|reason| reason.starts_with("fleet: the guard failed (")),
+            reply["reason"].as_str().is_some_and(
+                |reason| reason.starts_with(&format!("fleet: the guard failed ({why}"))
+            ),
             "{name}: {reply}"
         );
     }

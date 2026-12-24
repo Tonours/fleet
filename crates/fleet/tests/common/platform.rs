@@ -8,7 +8,6 @@ use fleet::peer::native;
 use serde_json::Value;
 use std::fs;
 use std::io::{ErrorKind, Read};
-use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::Child;
@@ -42,12 +41,10 @@ fn fixture(name: &str) -> String {
 
 fn install(path: &Path, fixture_name: &str) {
     let node = node_path();
-    fs::write(
+    crate::common::write_program(
         path,
-        format!("#!{}\n{}", node.display(), fixture(fixture_name)),
-    )
-    .expect("write fake");
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("chmod fake");
+        &format!("#!{}\n{}", node.display(), fixture(fixture_name)),
+    );
 }
 
 pub fn install_fake_harness(dir: &Path) -> PathBuf {

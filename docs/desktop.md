@@ -21,7 +21,7 @@ To use the window, [install it](install.md#fleet-desktop) from the latest releas
 To run it from this repository, for the demo or a change of your own, you need Node 24, npm and stable Rust.
 
 - **macOS**: version 13.5 or later, which Node 24 needs, with the Xcode command line tools. The built app runs from 13.3.
-- **Linux**: a graphical session with WebKitGTK 4.1, GTK 3 and their development files. The [desktop CI job](../.github/workflows/desktop.yml) lists the Ubuntu packages. The daemon itself needs macOS, so on Linux you run the demo or read a Mac over SSH.
+- **Linux**: a graphical session with WebKitGTK 4.1, GTK 3 and their development files. The [desktop CI job](../.github/workflows/desktop.yml) lists the Ubuntu packages. The window reads the daemon of the machine, or a Mac over SSH.
 
 ### Try the demo
 
@@ -42,7 +42,7 @@ npm run demo
 
 Open the installed window, or run `npm ci` once then `npm run desktop` from `app/desktop`. Then choose the source in the header.
 
-- **Ce poste** uses the local Unix socket: a nonempty `FLEET_SOCKET` first, then `FLEET_DATA_DIR/fleet.sock`, then `~/Library/Application Support/fleet/fleet.sock`.
+- **Ce poste** uses the local Unix socket: a nonempty `FLEET_SOCKET` first, then `FLEET_DATA_DIR/fleet.sock`, then `~/Library/Application Support/fleet/fleet.sock` (`~/.local/share/fleet/fleet.sock` on Linux).
 - **macbook-work** is an SSH host alias, fixed in the code. Define it in your SSH configuration. Your SSH client must already know the host and connect without a prompt. The remote shell needs `/usr/bin/nc -U` and access to the Fleet socket. Socket overrides are read in the remote noninteractive environment. Nothing is installed there and no socket is published over TCP.
 
 Switching source clears the displayed snapshot. Neither source falls back to the other.
@@ -491,7 +491,7 @@ cargo build --locked --bins
 cd ..
 ```
 
-`CHROMIUM_PATH` can name an installed Chromium instead. On macOS, also run a real daemon through restarts. This check uses a fresh configuration without projects and stops only its own child:
+`CHROMIUM_PATH` can name an installed Chromium instead. Also run a real daemon through restarts. This check uses a fresh configuration without projects and stops only its own child:
 
 ```sh
 cargo build --locked --manifest-path ../../Cargo.toml --bin fleet-daemon --bin fleet
@@ -500,12 +500,12 @@ node tests/restart.mjs
 
 | Evidence | What it establishes |
 | --- | --- |
-| [Journal and history](../crates/fleet/tests/desktop.rs) | Paging, late links, retained attempts, and agreement with the board over the Mac socket |
+| [Journal and history](../crates/fleet/tests/desktop.rs) | Paging, late links, retained attempts, and agreement with the board over the local socket |
 | [Native contract](../app/desktop/src-tauri/tests/connection.rs) | Socket selection, method order, refusals, old or malformed peers, deadline and mismatched daemon |
 | [Window](../app/desktop/tests/window.spec.ts), [shell](../app/desktop/tests/shell.spec.ts), [spaces](../app/desktop/tests/spaces.spec.ts), [search](../app/desktop/tests/palette.spec.ts) | Navigation, keyboard, dated outage, late response after a source switch |
 | [Decisions](../app/desktop/tests/decision.spec.ts), [conversation](../app/desktop/tests/talk.spec.ts), [queue](../app/desktop/tests/queue.spec.ts), [return](../app/desktop/tests/return.spec.ts), [watches](../app/desktop/tests/tracking.spec.ts) | Answers and conflicts, lost acknowledgements, reading place, alerts |
 | [Agents](../app/desktop/tests/agents.spec.ts), [PRs and reviews](../app/desktop/tests/work.spec.ts), [results](../app/desktop/tests/result.spec.ts), [review requests](../app/desktop/tests/request.spec.ts) | Side pane, groups, evidence, sharing and requests |
-| [Restart](../app/desktop/tests/restart.mjs) | A real Mac daemon, a stopped socket, receipt recovery and the CLI fallback for linked questions |
+| [Restart](../app/desktop/tests/restart.mjs) | A real daemon, a stopped socket, receipt recovery and the CLI fallback for linked questions |
 | [Demo](../app/desktop/tests/demo.mjs) | The native window and a real local transport against a simulated daemon |
 
 Browser tests use simulated replies in Chromium. Record checks in the native WebKit window apart.

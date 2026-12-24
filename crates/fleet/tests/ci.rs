@@ -90,6 +90,7 @@ fn publishes_no_dist_branch() {
                 .is_some_and(|action| action.starts_with("actions/checkout@"))
             {
                 assert_eq!(step["with"]["persist-credentials"].as_bool(), Some(false));
+                assert!(step["with"]["ref"].is_null(), "test the commit of the run");
             }
         }
     }
@@ -130,7 +131,7 @@ fn runs_every_job_on_a_hosted_runner_for_every_event() {
         .iter()
         .map(|(name, job)| {
             let name = name.as_str().expect("job name");
-            if name == "macos" {
+            if ["linux", "macos"].contains(&name) {
                 assert_eq!(job["if"].as_str(), Some("${{ always() }}"));
             } else {
                 assert!(job["if"].is_null(), "{name} runs for every event");
@@ -143,7 +144,9 @@ fn runs_every_job_on_a_hosted_runner_for_every_event() {
         [
             ("node", "ubuntu-latest"),
             ("format", "ubuntu-latest"),
-            ("linux-library", "ubuntu-latest"),
+            ("linux-lint", "ubuntu-latest"),
+            ("linux-tests", "ubuntu-latest"),
+            ("linux", "ubuntu-latest"),
             ("macos-lint", "macos-15"),
             ("macos-tests", "macos-15"),
             ("macos", "ubuntu-latest"),
@@ -153,14 +156,9 @@ fn runs_every_job_on_a_hosted_runner_for_every_event() {
 }
 
 #[test]
-fn compiles_on_linux_and_publishes_no_artifacts() {
+fn keeps_rust_out_of_the_quick_jobs_and_publishes_no_artifacts() {
     let workflow = workflow();
     let jobs = workflow["jobs"].as_mapping().expect("jobs");
-    assert_eq!(
-        jobs.len(),
-        7,
-        "keep Node tests, Rust formatting, the Linux library check, the macOS lint, suite and verdict, and gitleaks"
-    );
     assert_eq!(
         workflow["jobs"]["node"]["runs-on"].as_str(),
         Some("ubuntu-latest")
@@ -170,35 +168,6 @@ fn compiles_on_linux_and_publishes_no_artifacts() {
         node.iter().any(|step| step["run"].as_str()
             == Some("node --test scripts/*.test.mjs scripts/daily-improvement/*.test.mjs")),
         "keep the Node regression suite in CI"
-    );
-    let linux = steps(&workflow, "linux-library");
-    let (_, setup) = linux.split_last().expect("Linux library job steps");
-    assert!(
-        setup.iter().any(|step| {
-            step["uses"]
-                .as_str()
-                .is_some_and(|action| action.starts_with("actions/setup-node@"))
-                && step["with"]["node-version"].as_u64() == Some(24)
-        }),
-        "install Node 24 before Linux policy tests"
-    );
-    let mut linux_commands = Vec::new();
-    for step in &linux {
-        linux_commands.extend(
-            step["run"]
-                .as_str()
-                .unwrap_or_default()
-                .lines()
-                .map(str::trim)
-                .filter(|command| command.starts_with("cargo ")),
-        );
-    }
-    assert_eq!(
-        linux_commands,
-        [
-            "cargo check --locked -p fleet --lib",
-            "cargo test --locked --test architecture --test ci"
-        ]
     );
     let format = steps(&workflow, "format");
     let jobs = jobs.keys().map(|name| name.as_str().expect("job name"));
@@ -216,7 +185,7 @@ fn compiles_on_linux_and_publishes_no_artifacts() {
             let command = command.trim();
             assert!(
                 !command.starts_with("cargo ") || command == "cargo fmt --check",
-                "keep Rust compilation in the linux-library job: {command}"
+                "keep Rust compilation in the jobs of each system: {command}"
             );
         }
     }
@@ -240,8 +209,8 @@ fn scans_the_checked_out_history_with_a_pinned_gitleaks() {
     );
 }
 
-/// The commands of a macOS job that nothing can skip, soften or redirect.
-fn macos_commands(workflow: &Value, job: &str) -> Vec<String> {
+/// The commands of a job that nothing can skip, soften or redirect.
+fn plain_commands(workflow: &Value, job: &str) -> Vec<String> {
     for key in ["continue-on-error", "env", "if", "needs", "defaults"] {
         assert!(workflow["jobs"][job][key].is_null(), "{key} on {job}");
     }
@@ -291,101 +260,134 @@ fn macos_commands(workflow: &Value, job: &str) -> Vec<String> {
         .collect()
 }
 
+/// What the lint of each system runs, and what its shards need first.
+const SYSTEMS: [(&str, &[&str], &[&str]); 2] = [
+    (
+        "linux",
+        &["cargo check --locked -p fleet --lib"],
+        &[
+            "# Only from Ubuntu. Avoid unrelated vendor feeds on the runner.",
+            "ubuntu=/etc/apt/sources.list.d/ubuntu.sources",
+            r#"if [[ ! -s "$ubuntu" ]]; then ubuntu=/etc/apt/sources.list; fi"#,
+            r#"test -s "$ubuntu""#,
+            r#"sources=(-o "Dir::Etc::sourcelist=$ubuntu" -o Dir::Etc::sourceparts=-)"#,
+            r#"sudo apt-get "${sources[@]}" update"#,
+            r#"sudo apt-get "${sources[@]}" install -y bubblewrap"#,
+            "sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0",
+        ],
+    ),
+    ("macos", &[], &[]),
+];
+
 #[test]
-fn runs_clippy_and_the_full_suite_on_macos() {
+fn runs_clippy_and_the_full_suite_on_each_system() {
     let workflow = workflow();
     assert!(workflow["env"].is_null());
     assert_eq!(workflow["defaults"]["run"]["shell"].as_str(), Some("bash"));
-    let rust = steps(&workflow, "macos-lint")
-        .into_iter()
-        .find(|step| {
-            step["uses"]
-                .as_str()
-                .is_some_and(|action| action.starts_with("dtolnay/rust-toolchain@"))
-        })
-        .expect("a toolchain in the lint job");
-    assert_eq!(rust["with"]["components"].as_str(), Some("clippy"));
-    assert_eq!(
-        macos_commands(&workflow, "macos-lint"),
-        [
-            "cargo clippy --locked --all-targets -- -D warnings",
-            "cargo build --config .github/cargo.toml --locked --examples",
-            "cargo test --config .github/cargo.toml --locked --no-fail-fast --doc"
-        ]
-    );
-
-    let strategy = &workflow["jobs"]["macos-tests"]["strategy"];
-    assert_eq!(strategy["fail-fast"].as_bool(), Some(false));
-    let matrix = strategy["matrix"].as_mapping().expect("matrix");
-    assert_eq!(matrix.len(), 1, "no include or exclude can drop a shard");
-    let shards: Vec<u64> = strategy["matrix"]["shard"]
-        .as_sequence()
-        .expect("shards")
-        .iter()
-        .map(|shard| shard.as_u64().expect("shard number"))
-        .collect();
-    assert!(shards.iter().copied().eq(1..=shards.len() as u64));
-    assert_eq!(
-        macos_commands(&workflow, "macos-tests"),
-        [
-            format!(
-                "targets=\"$(node scripts/test-shard.mjs ${{{{ matrix.shard }}}} {})\"",
-                shards.len()
-            )
-            .as_str(),
-            "cargo test --config .github/cargo.toml --locked --no-fail-fast $targets",
-            "echo \"shard-${{ matrix.shard }}=passed\" >> \"$GITHUB_OUTPUT\""
-        ]
-    );
-    let outputs = workflow["jobs"]["macos-tests"]["outputs"]
-        .as_mapping()
-        .expect("outputs");
-    let signed: Vec<(&str, &str)> = pairs(&workflow["jobs"]["macos-tests"]["outputs"]);
-    assert_eq!(outputs.len(), shards.len());
-    for (shard, (name, value)) in shards.iter().zip(signed) {
-        assert_eq!(name, format!("shard-{shard}"));
+    for (system, first, needs) in SYSTEMS {
+        let (lint, tests) = (format!("{system}-lint"), format!("{system}-tests"));
+        let rust = steps(&workflow, &lint)
+            .into_iter()
+            .find(|step| {
+                step["uses"]
+                    .as_str()
+                    .is_some_and(|action| action.starts_with("dtolnay/rust-toolchain@"))
+            })
+            .expect("a toolchain in the lint job");
+        assert_eq!(rust["with"]["components"].as_str(), Some("clippy"));
         assert_eq!(
-            value,
-            format!("${{{{ steps.suite.outputs.shard-{shard} }}}}")
+            plain_commands(&workflow, &lint),
+            [
+                first,
+                &[
+                    "cargo clippy --locked --all-targets -- -D warnings",
+                    "cargo build --config .github/cargo.toml --locked --examples",
+                    "cargo test --config .github/cargo.toml --locked --no-fail-fast --doc"
+                ]
+            ]
+            .concat()
         );
+
+        let strategy = &workflow["jobs"][tests.as_str()]["strategy"];
+        assert_eq!(strategy["fail-fast"].as_bool(), Some(false));
+        let matrix = strategy["matrix"].as_mapping().expect("matrix");
+        assert_eq!(matrix.len(), 1, "no include or exclude can drop a shard");
+        let shards: Vec<u64> = strategy["matrix"]["shard"]
+            .as_sequence()
+            .expect("shards")
+            .iter()
+            .map(|shard| shard.as_u64().expect("shard number"))
+            .collect();
+        assert!(shards.iter().copied().eq(1..=shards.len() as u64));
+        let targets = format!(
+            "targets=\"$(node scripts/test-shard.mjs ${{{{ matrix.shard }}}} {})\"",
+            shards.len()
+        );
+        assert_eq!(
+            plain_commands(&workflow, &tests),
+            [
+                needs,
+                &[
+                    targets.as_str(),
+                    "cargo test --config .github/cargo.toml --locked --no-fail-fast $targets",
+                    "echo \"shard-${{ matrix.shard }}=passed\" >> \"$GITHUB_OUTPUT\""
+                ]
+            ]
+            .concat()
+        );
+        let signed: Vec<(&str, &str)> = pairs(&workflow["jobs"][tests.as_str()]["outputs"]);
+        assert_eq!(signed.len(), shards.len());
+        for (shard, (name, value)) in shards.iter().zip(signed) {
+            assert_eq!(name, format!("shard-{shard}"));
+            assert_eq!(
+                value,
+                format!("${{{{ steps.suite.outputs.shard-{shard} }}}}")
+            );
+        }
     }
 }
 
 #[test]
-fn gives_one_macos_verdict_from_the_lint_and_every_shard() {
+fn gives_one_verdict_per_system_from_its_lint_and_every_shard() {
     let workflow = workflow();
-    let verdict = &workflow["jobs"]["macos"];
-    assert!(verdict["continue-on-error"].is_null());
-    assert_eq!(
-        verdict["needs"],
-        serde_yaml_ng::to_value(["macos-lint", "macos-tests"]).expect("needs")
-    );
-    let steps = steps(&workflow, "macos");
-    assert_eq!(steps.len(), 1);
-    for key in ["if", "continue-on-error", "shell"] {
-        assert!(steps[0][key].is_null(), "{key} on the verdict");
-    }
-    let command = steps[0]["run"].as_str().expect("verdict command");
-    let passes = |lint: &str, tests: &str, signed: &str| {
-        let filled = command
-            .replace("${{ needs.macos-lint.result }}", lint)
-            .replace("${{ needs.macos-tests.result }}", tests)
-            .replace("${{ join(needs.macos-tests.outputs.*, ' ') }}", signed);
-        assert!(!filled.contains("${{"), "{filled}");
-        Command::new("bash")
-            .args(["-e", "-c", &filled])
-            .status()
-            .expect("run the verdict")
-            .success()
-    };
-    let all = "passed passed passed";
-    assert!(passes("success", "success", all));
-    for signed in ["", "passed passed", "passed  passed"] {
-        assert!(!passes("success", "success", signed), "signed {signed:?}");
-    }
-    for result in ["failure", "cancelled", "skipped"] {
-        assert!(!passes(result, "success", all), "lint {result}");
-        assert!(!passes("success", result, all), "tests {result}");
+    for (system, ..) in SYSTEMS {
+        let verdict = &workflow["jobs"][system];
+        assert!(verdict["continue-on-error"].is_null());
+        assert_eq!(
+            verdict["needs"],
+            serde_yaml_ng::to_value([format!("{system}-lint"), format!("{system}-tests")])
+                .expect("needs")
+        );
+        let steps = steps(&workflow, system);
+        assert_eq!(steps.len(), 1);
+        for key in ["if", "continue-on-error", "shell"] {
+            assert!(steps[0][key].is_null(), "{key} on the verdict");
+        }
+        let command = steps[0]["run"].as_str().expect("verdict command");
+        let passes = |lint: &str, tests: &str, signed: &str| {
+            let filled = command
+                .replace(&format!("${{{{ needs.{system}-lint.result }}}}"), lint)
+                .replace(&format!("${{{{ needs.{system}-tests.result }}}}"), tests)
+                .replace(
+                    &format!("${{{{ join(needs.{system}-tests.outputs.*, ' ') }}}}"),
+                    signed,
+                );
+            assert!(!filled.contains("${{"), "{filled}");
+            Command::new("bash")
+                .args(["-e", "-c", &filled])
+                .status()
+                .expect("run the verdict")
+                .success()
+        };
+        let all = "passed passed passed";
+        assert!(passes("success", "success", all));
+        for signed in ["", "passed passed", "passed  passed"] {
+            assert!(!passes("success", "success", signed), "signed {signed:?}");
+        }
+        for result in ["failure", "cancelled", "skipped"] {
+            assert!(!passes(result, "success", all), "lint {result}");
+            assert!(!passes("success", result, all), "tests {result}");
+        }
     }
 }
 
@@ -413,7 +415,7 @@ fn releases_only_a_commit_whose_main_ci_run_passed() {
         .keys()
         .map(|name| name.as_str().expect("job name"))
         .collect();
-    let builds = ["macos", "desktop-linux", "desktop-macos"];
+    let builds = ["macos", "linux", "desktop-linux", "desktop-macos"];
     assert_eq!(jobs, [&builds[..], &["publish"]].concat());
     let publish = &release["jobs"]["publish"];
     assert_eq!(
@@ -456,6 +458,11 @@ fn releases_only_a_commit_whose_main_ci_run_passed() {
             "${{ runner.temp }}/fleet-macos-arm64.tar.gz",
         ),
         (
+            "linux",
+            "fleet-linux-x86_64",
+            "${{ runner.temp }}/fleet-linux-x86_64.tar.gz",
+        ),
+        (
             "desktop-linux",
             "fleet-desktop-linux",
             "${{ runner.temp }}/desktop",
@@ -496,6 +503,29 @@ fn releases_only_a_commit_whose_main_ci_run_passed() {
         assert_eq!(stored["with"]["name"].as_str(), Some(artifact));
         assert_eq!(stored["with"]["path"].as_str(), Some(path));
         assert_eq!(stored["with"]["if-no-files-found"].as_str(), Some("error"));
+    }
+
+    let linux = steps(&release, "linux");
+    let [.., packaged, checked, _] = linux.as_slice() else {
+        panic!("the archive is packaged, checked, then uploaded");
+    };
+    let archive = "\"$RUNNER_TEMP/fleet-linux-x86_64.tar.gz\"";
+    let packaged = packaged["run"].as_str().expect("package script");
+    assert!(
+        packaged
+            .trim_end()
+            .ends_with(&format!("tar -czf {archive} -C \"$stage\" COMMIT bin"))
+    );
+    let checked = checked["run"].as_str().expect("check script");
+    for line in [
+        format!("tar --same-permissions -xzf {archive} -C \"$unpacked\"").as_str(),
+        r#"test "$(cat "$unpacked/COMMIT")" = "$GITHUB_SHA""#,
+        "expected=\"d 755 bin\nf 644 COMMIT\nf 755 bin/fleet\nf 755 bin/fleet-context-size\nf 755 bin/fleet-daemon\nf 755 bin/fleet-service\nf 755 bin/fleet-smoke-herdr\"\n",
+        r#"if [ "$packed" != "$expected" ]; then"#,
+        "for name in fleet fleet-daemon fleet-service fleet-context-size fleet-smoke-herdr; do\n  cmp \"target/release/$name\" \"$unpacked/bin/$name\"\ndone\n",
+        r#""$unpacked/bin/fleet" </dev/null"#,
+    ] {
+        assert!(checked.contains(line), "{line}");
     }
 
     let kinds: Vec<&str> = publish_steps
@@ -554,11 +584,11 @@ fn releases_only_a_commit_whose_main_ci_run_passed() {
             "fi",
             r#"gh run watch --repo "$GITHUB_REPOSITORY" "$run" --exit-status --interval 30"#,
             r#"attempt="$(gh run view --repo "$GITHUB_REPOSITORY" "$run" --json attempt --jq .attempt)""#,
-            r#"verdict="$(gh run view --repo "$GITHUB_REPOSITORY" "$run" --attempt "$attempt" --json conclusion,jobs --jq '"\(.conclusion) \([.jobs[] | select(.name == "macos")][0].conclusion // "missing")"')""#,
+            r#"verdict="$(gh run view --repo "$GITHUB_REPOSITORY" "$run" --attempt "$attempt" --json conclusion,jobs --jq '"\(.conclusion) \([.jobs[] | select(.name == "macos" or .name == "linux").conclusion] | join(" "))"')""#,
             r#"latest="$(gh run view --repo "$GITHUB_REPOSITORY" "$run" --json attempt --jq .attempt)""#,
             r#"newest="$(find_run)""#,
-            r#"if [ "$verdict" != "success success" ] || [ "$latest" != "$attempt" ] || [ "$newest" != "$run" ]; then"#,
-            r#"echo "CI run $run attempt $attempt: run and macos job $verdict, latest attempt $latest, newest run $newest. Re-run all jobs of the newest CI run, then of this workflow." >&2"#,
+            r#"if [ "$verdict" != "success success success" ] || [ "$latest" != "$attempt" ] || [ "$newest" != "$run" ]; then"#,
+            r#"echo "CI run $run attempt $attempt: run, linux and macos jobs $verdict, latest attempt $latest, newest run $newest. Re-run all jobs of the newest CI run, then of this workflow." >&2"#,
             "exit 1",
             "fi",
         ],
@@ -577,7 +607,7 @@ fn releases_only_a_commit_whose_main_ci_run_passed() {
         lines,
         [
             r#"cd "$RUNNER_TEMP/release""#,
-            "files=(fleet-macos-arm64.tar.gz fleet-desktop-macos-arm64.zip fleet-desktop-linux-amd64.deb fleet-desktop-linux-amd64.tar.gz)",
+            "files=(fleet-macos-arm64.tar.gz fleet-linux-x86_64.tar.gz fleet-desktop-macos-arm64.zip fleet-desktop-linux-amd64.deb fleet-desktop-linux-amd64.tar.gz)",
             r#"sha256sum "${files[@]}" > SHA256SUMS"#,
             r#"tagged="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF" --jq .sha)""#,
             r#"if [ "$tagged" != "$GITHUB_SHA" ]; then"#,

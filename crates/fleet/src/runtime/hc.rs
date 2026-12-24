@@ -1950,7 +1950,7 @@ async fn connection_supervisor(
             command.env_remove(name);
         }
         let started = std::time::Instant::now();
-        let spawned = command.spawn();
+        let spawned = crate::exec::spawn(&mut command).await;
         // Optional primitive-only hook for S4's injected spawn sink. Exactly
         // one observation per actual spawn attempt, including creation errors.
         if let Some(observer) = &observer {
@@ -2469,6 +2469,9 @@ done
         });
         // Measure the RPC timeout from a connected fake peer, independently
         // of how long the host needs to launch the test script.
+        hc.call("terminal.get", json!({"terminal":"first"}), 5_000)
+            .await
+            .expect("connected");
         tokio::time::pause();
         let (stalled, concurrent) = tokio::join!(
             hc.call("terminal.get", json!({"terminal":"stall"}), 300),

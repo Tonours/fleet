@@ -1,6 +1,6 @@
 # Operations
 
-fleet runs on each Mac as a launchd service. The herdr plugin installs its binaries (published or built from source) and keeps an installed copy outside herdr's folders. For the first setup, see [Install](install.md). For the usual failures, see [troubleshooting.md](../skills/fleet/references/troubleshooting.md). The optional [daily improvement job](daily-improvement.md) runs independently of the daemon.
+fleet runs on each machine as a service: a launchd agent on macOS, a systemd user unit on Linux. The herdr plugin installs its binaries (published or built from source) and keeps an installed copy outside herdr's folders. For the first setup, see [Install](install.md). For the usual failures, see [troubleshooting.md](../skills/fleet/references/troubleshooting.md). The optional [daily improvement job](daily-improvement.md) runs independently of the daemon.
 
 ## The board
 
@@ -27,9 +27,9 @@ When this version runs again, each routine repeats at most one message: an incid
 
 ## Logs
 
-The daemon logs to `~/Library/Logs/fleet/daemon.log`. Start there. It says why a configuration does not load, why a thread stays awake, why a wake failed. A failure that repeats is logged once in a row, not at every sweep.
+The daemon logs to `~/Library/Logs/fleet/daemon.log`, `~/.local/state/fleet/daemon.log` on Linux. Start there. It says why a configuration does not load, why a thread stays awake, why a wake failed. A failure that repeats is logged once in a row, not at every sweep.
 
-Each refusal also leaves one line, so you can count refusals by rule and caller kind (`fleet logs daemon` shows only the last 50 lines):
+Each refusal also leaves one line, so you can count refusals by rule and caller kind (`fleet logs daemon` shows only the last 50 lines). On Linux, end the command with the Linux path above:
 
 ```sh
 grep -E '^[^ ]+ fleet: friction (socket|hook) rule=' ~/Library/Logs/fleet/daemon.log
@@ -74,14 +74,33 @@ How to read them:
 
 ## The service
 
-The daemon runs as the launchd agent `com.tonours.fleet`. `fleet: setup` (or `bin/fleet-service setup`) installs it.
+The daemon runs as the launchd agent `com.tonours.fleet` on macOS and as the systemd user unit `com.tonours.fleet.service` on Linux. `fleet: setup` (or `bin/fleet-service setup`) installs it.
+
+The rest of this page uses the words of macOS. On Linux, read them so:
+
+| | macOS | Linux |
+| --- | --- | --- |
+| Service file, the "plist" | `~/Library/LaunchAgents/<label>.plist` | `~/.config/systemd/user/<label>.service` |
+| Logs | `~/Library/Logs/fleet/` | `~/.local/state/fleet/` |
+| Data folder | `~/Library/Application Support/fleet/` | `~/.local/share/fleet/` |
+| State | `launchctl print gui/$(id -u)/<label>` | `systemctl --user status <label>` |
+| Start again after an exit | `KeepAlive` | `Restart=always`, 10 s later |
+| Time to stop | `ExitTimeOut` | `TimeoutStopSec` |
+| Build cache | `~/Library/Caches/fleet/` | `${XDG_CACHE_HOME:-~/.cache}/fleet/` |
+
+Four things differ on Linux:
+
+- **Lingering.** Without `loginctl enable-linger`, systemd stops the daemon when your last session closes ([Install](install.md#on-linux-first)).
+- **What outlives a stop.** The unit stops the daemon alone (`KillMode=process`), so the panes keep running. A pane killed for lack of memory does not stop the daemon (`OOMPolicy=continue`).
+- **One folder for units.** Setup writes in `~/.config/systemd/user`, and refuses before any write when your systemd does not read that folder, as with another `XDG_CONFIG_HOME`. It also refuses, and changes nothing, when either unit is a link, for example into your dotfiles, or when a service of that name is not Fleet's: stop that service and move its file away first.
+- **Your own drop-ins** (`systemctl --user edit <label>`) are kept, `remove` included.
 
 On SIGTERM the daemon stops its parts one after another within 12 s in total. A part still running at the deadline is logged and abandoned (`stop: step <name> still running after <n> ms, abandoned at the 12000 ms deadline`), the run is closed `clean`, and the last line names what was abandoned (`stop: done in <n> ms, abandoned <names>`). Each part gets at least 50 ms even past the deadline, so only parts that are really stuck are named. Steps over 0.5 s are logged too, so a slow stop can be traced to its step. The clean marker and the storage close follow the steps, within the plist's 20 s `ExitTimeOut`.
 
 ### What setup does
 
 1. When `fleet.toml` is missing, it writes a starter one:
-   - `timezone` from the Mac;
+   - `timezone` from the machine;
    - `runtime = "hc"` when herdr is not found;
    - `[binaries]`: `herdr`, `hc`, `herdr-app`, `git`, `gh`, `claude`, `codex` and `pi` when found, and `node` when a valid one is found, on `PATH`, `~/.local/bin`, `~/bin`, `/opt/homebrew/bin`, `/usr/local/bin` or fnm's default alias;
    - `[homes]` from `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `PI_CODING_AGENT_DIR` when set;
@@ -89,12 +108,12 @@ On SIGTERM the daemon stops its parts one after another within 12 s in total. A 
 2. When no agent exists and `claude` is configured, it writes `chief-of-staff` and `pr-shepherd` on Claude Code (`model: sonnet`, `--effort medium`, `--permission-mode default`). `pr-shepherd` gets `allow: ["Bash(fleet:*)"]`, and `chief-of-staff` the list in [Configuration](configuration.md#the-interlocutors-harness).
 3. It loads the configuration, and stops on its errors.
 4. It writes the plist: `<checkout>/bin/fleet-daemon`, `RunAtLoad`, `KeepAlive`, `ExitTimeOut` of 20 s, the log as stdout and stderr, a `PATH` made of the configured binaries' folders then the system ones, and `FLEET_CONFIG_DIR` and `FLEET_DATA_DIR`.
-5. It unloads the old agent if loaded, and bootstraps the new one (`launchctl bootstrap gui/$UID`).
+5. It unloads the old agent if loaded, and bootstraps the new one (`launchctl bootstrap gui/$UID`). On Linux it reloads systemd, enables the unit and restarts it.
 6. It waits up to 15 s for the daemon to answer `status`. Otherwise it puts the previous plist back and fails with `fleet setup: the daemon did not answer status on <socket> within 15000 ms; <outcome>; see <log>`.
 
 Setup keeps existing configuration and agent files, so an upgrade leaves your `chief-of-staff.md` as it is ([Configuration](configuration.md#the-interlocutors-harness) shows how to update it). It refreshes the skill links and plist. Run it again when the plugin moves to a new folder or when you change `[binaries]` by hand, since the plist pins both.
 
-It refuses before any write when a daemon outside launchd serves the socket (`fleet setup: a fleet daemon outside launchd already serves <socket> (pid <n>); stop it first`), or when it cannot tell what serves it.
+It refuses before any write when a daemon outside the service serves the socket (`fleet setup: a fleet daemon outside launchd already serves <socket> (pid <n>); stop it first`), or when it cannot tell what serves it.
 
 ### The watchdog job
 
@@ -103,8 +122,8 @@ When `[superagent.watchdog] enabled` is true, setup and every `activate` (so eac
 - **Restart**: `setup` always restarts it. `activate` does only when the plist changed, which a new installed copy does. On a linked checkout the plist path never changes, so `activate` leaves a running watchdog on the old build: run `setup`.
 - **Turn it off**: `enabled = false` takes effect at the next setup or activate, which unloads the job and deletes its plist. Until then the disabled watchdog exits and launchd restarts it about every 10 s. `fleet: remove service` removes it too, and a later `activate` does not bring it back while the daemon's plist is absent.
 - **A failed start** is rolled back on its own, and the command fails with `<launchctl error>; the watchdog job did not start; <outcome>`. The daemon keeps running and the next activation retries. A job you loaded by hand from another plist is not restarted.
-- **A job you loaded by hand** under the same label is replaced while the watchdog is enabled. Remove its own plist copy so it does not return at login.
-- The job is skipped under a `FLEET_SERVICE_LABEL` override.
+- **A job you loaded by hand** under the same label is replaced on macOS while the watchdog is enabled. Remove its own plist copy so it does not return at login. On Linux setup refuses a unit of that name that Fleet did not write.
+- Under a `FLEET_SERVICE_LABEL` override, launchd gets no such job. systemd gets `<label>.watchdog.service`, which watches the daemon of that label only.
 
 ### The daily improvement job
 
@@ -112,7 +131,7 @@ When `[superagent.watchdog] enabled` is true, setup and every `activate` (so eac
 
 ### Delays
 
-The launch agent runs with launchd's `Interactive` process type. `fleet metrics` reports event-loop scheduling delays under `health.runtime.loop_delay`, and the daemon logs delays of at least one second. Each slow probe, at most one per second, also says what held the thread when one poll lasted at least half the delay:
+On macOS the agent runs with launchd's `Interactive` process type. `fleet metrics` reports event-loop scheduling delays under `health.runtime.loop_delay`, and the daemon logs delays of at least one second. Each slow probe, at most one per second, also says what held the thread when one poll lasted at least half the delay:
 
 - `health: loop stalled <ms> ms; socket call <method> held one poll for <ms> ms`
 - `health: loop stalled <ms> ms; loop <name> held one poll for <ms> ms`, the name being a daemon timer or sweep (such as `prs`, `ticks` or `slack_writer`)
@@ -121,7 +140,7 @@ Otherwise the line says no socket call or named loop poll accounts for it: an un
 
 A request that needs the caller's identity waits up to 7 seconds for a pending process scan, and starts none. `fleet metrics` reports that wait, usually near zero, under `health.runtime.caller_scan`, `failed` counting read failures and `timeouts` expired waits. It leaves out the lookup of the caller's parent processes, which runs after the wait. After a timeout the caller stays unverified. If a scan fails while Fleet tracks processes, verification stays unavailable until a full scan succeeds or tracking ends. Calls that require it, `context` included, return `unavailable` so the client can retry.
 
-A configuration that breaks later makes launchd restart the daemon every 10 s. The log says why.
+A configuration that breaks later makes launchd or systemd restart the daemon every 10 s. The log says why.
 
 ### Open-file limit
 
@@ -139,16 +158,16 @@ For the optional Fleet Desktop window, follow the [recovery sequence](desktop-re
 
 **A planned rollback.** The copy is a safety net, not the rollback. Before installing a version with a new schema, keep an SQLite online backup and the matching previous binaries. To roll back, stop the service and restore both together. The daemon, CLI, watchdog and plugin move together, since an older one refuses a newer database. Do not lower `user_version` by hand. Restoring only the main database file can lose committed WAL rows even when `user_version` matches.
 
-**The watchdog reads the database too**, and accepts only its own schema version. If you update only the daemon, an older enabled watchdog logs the refusal to `~/Library/Logs/fleet/watchdog.log` and exits with code 3, and launchd relaunches it (every 10 s by default) until the installed binary matches. A transient open failure is retried in place.
+**The watchdog reads the database too**, and accepts only its own schema version. If you update only the daemon, an older enabled watchdog logs the refusal to its `watchdog.log` (`~/Library/Logs/fleet` on macOS, `~/.local/state/fleet` on Linux) and exits with code 3, and the service manager relaunches it (every 10 s by default) until the installed binary matches. A transient open failure is retried in place.
 
 Inventory and retain these as one rollback generation, recording the resolved paths, hashes or commit and which jobs were enabled:
 
 | Artifact | Locate and retain |
 | --- | --- |
 | Database | The effective `FLEET_DATA_DIR`, `fleet.sqlite`, and any `fleet.sqlite-wal` and `fleet.sqlite-shm`. Take a consistent SQLite online backup that contains the committed WAL frames. |
-| Daemon and service | `~/Library/LaunchAgents/com.tonours.fleet.plist`, its effective `ProgramArguments`, environment and data directory, and its enabled state. Resolve the installed root rather than assuming the source checkout. |
+| Daemon and service | `~/Library/LaunchAgents/com.tonours.fleet.plist` (on Linux `~/.config/systemd/user/com.tonours.fleet.service`), its effective `ProgramArguments` or `ExecStart`, environment and data directory, and its enabled state. Resolve the installed root rather than assuming the source checkout. |
 | CLI | The effective `fleet`, `fleet-daemon`, `fleet-service`, `fleet-context-size` and `fleet-smoke-herdr` under the installed root's `bin/`, plus any other enabled reader. |
-| Watchdog | The launchd job `com.tonours.fleet.watchdog` and its plist, which `setup` and `activate` install while the watchdog is enabled, plus any manually loaded watchdog job and its binary or script. |
+| Watchdog | The launchd job `com.tonours.fleet.watchdog` and its plist, or the systemd unit of that name, which `setup` and `activate` install while the watchdog is enabled, plus any manually loaded watchdog job and its binary or script. |
 | Plugin and mod | The resolved `~/.local/state/herdr/plugins/fleet/fleet.sh`, the plugin installation root and commit, `herdr-plugin.toml` and the installed app mod, `main.js` included. Old windows keep old code until reloaded. |
 
 Rehearse on a populated scratch copy of the previous schema, with the previous generation's binaries and plugin, its enabled watchdog included:
@@ -163,7 +182,7 @@ Repeat the procedure in production only after the rehearsal succeeds, and record
 
 ### Remove
 
-`fleet: remove service` (or `bin/fleet-service remove`) unloads the agent and the watchdog job, and deletes their plists. The watchdog is `<label>.watchdog`, with its plist of the same name in `~/Library/LaunchAgents`: one you installed there by hand goes too. Only a watchdog with its own label and its own file name is left alone. Configuration and data stay. It does not touch the daily improvement job; remove that one with `node scripts/daily-improvement/install.mjs rollback --home <home>` ([Daily improvement](daily-improvement.md)).
+`fleet: remove service` (or `bin/fleet-service remove`) unloads the agent and the watchdog job, and deletes their plists. The watchdog is `<label>.watchdog`, with its plist of the same name in `~/Library/LaunchAgents`: one you installed there by hand goes too. Only a watchdog with its own label and its own file name is left alone. On Linux it deletes both units, and refuses, removing nothing, when one of them is not Fleet's. Configuration and data stay. It does not touch the daily improvement job; remove that one with `node scripts/daily-improvement/install.mjs rollback --home <home>` ([Daily improvement](daily-improvement.md)).
 
 `FLEET_SERVICE_LABEL` replaces the label `com.tonours.fleet`, for tests and rehearsals only.
 
@@ -173,9 +192,9 @@ The plugin is the checkout itself (`herdr-plugin.toml`). Every action goes throu
 
 | Action | Does |
 | --- | --- |
-| `fleet-setup` | Activates the plugin, then sets the launchd agent up. |
+| `fleet-setup` | Activates the plugin, then sets the service up. |
 | `fleet-update` | Updates and activates the new version. |
-| `fleet-remove-service` | Removes the launchd agent and the watchdog job. |
+| `fleet-remove-service` | Removes the service and the watchdog job. |
 | `fleet-jump`, `fleet-pause`, `fleet-resume`, `fleet-fresh`, `fleet-restart` | Run the CLI command of the same name. |
 
 An action shows its last line as a herdr notification, with a sound only on failure.
@@ -189,7 +208,7 @@ At each herdr start, the `[[startup]]` hook links `plugin/fleet.sh` into the plu
 ### Prebuilt, from the dist branch
 
 > [!NOTE]
-> GitHub Releases offer [Apple silicon archives](development.md#release) for manual download. The plugin's automatic build lookup still uses `dist`. Publish that branch with `sh scripts/publish-dist.sh <commit>` when an exact-checkout prebuilt plugin install is needed. A cold source build can exceed the 600 s `fleet: update` allows.
+> GitHub Releases offer [archives for Apple silicon and Linux x86-64](development.md#release) for manual download. `dist` holds macOS binaries only, so Linux always builds from source. The plugin's automatic build lookup still uses `dist`. Publish that branch with `sh scripts/publish-dist.sh <commit>` when an exact-checkout prebuilt plugin install is needed. A cold source build can exceed the 600 s `fleet: update` allows.
 
 The script publishes only a commit whose push CI on `main` is green ([Release](development.md#release)). It works in its own clone under `~/Library/Caches/fleet/`, which it cleans first, and builds with `$HOME` remapped to `/build`. It then force-pushes `dist` as one commit without a parent, under the author and committer of the published commit.
 
@@ -207,7 +226,7 @@ The build fetches `dist` from `origin`. It never waits on a prompt: ssh runs in 
 
 - the root is a git checkout with no local changes to tracked files;
 - `COMMIT` is its `HEAD`;
-- `bin/fleet` runs on this Mac.
+- the machine is a Mac, and `bin/fleet` runs on it.
 
 ### From source
 
@@ -224,6 +243,7 @@ fleet build: no published binaries (<why>) and cargo not found; retry once dist 
 | `<root> has local changes` | The binaries would not match the tree. |
 | `cannot fetch dist from origin` | No network, or origin has no `dist` branch. |
 | `dist holds <commit>, not <commit>; it is not published for this commit yet` | `dist` does not match this checkout. Build from source or publish `dist` for this checkout. Only `scripts/publish-dist.sh` publishes `dist`, by hand. |
+| `dist holds macOS binaries only` | This is Linux. |
 | `dist lacks <binary>`, `the dist binaries do not run here` | A broken publication. |
 | `cannot create a temporary folder`, `cannot extract dist` | A local disk problem. |
 
@@ -233,9 +253,9 @@ A failed build leaves herdr on the installed version. A build error on a missing
 
 herdr puts each installed version in a new folder and deletes the old one once no herdr process uses it. So the daemon never runs from herdr's folder. `bin/fleet-service activate` makes that work, one activation at a time (`<data dir>/.activate.lock`):
 
-1. For an installed root, it copies the root without `.git` into `<data dir>/app/<commit>` and points `<data dir>/app/current` at it. It removes older copies, except the previous one and the one the plist runs. A linked root is used as it is.
+1. For an installed root, it copies the root without `.git` into `<data dir>/app/<commit>` and points `<data dir>/app/current` at it. It removes older copies, except the previous one and the one the service runs. A linked root is used as it is.
 2. It points the state link and the skill links at the active copy.
-3. It sets the launchd agent up again on the copy, only when the plist names another daemon or the agent is not loaded.
+3. It sets the service up again on the copy, only when its plist or unit names another daemon or it is not loaded.
 
 `fleet: update` runs `herdr plugin update fleet --yes`, reads the new root from `herdr plugin list`, and activates it (`fleet update: <root> is active`). A linked plugin is refused: `fleet update: the plugin is linked from <root>; pull that checkout, build it with sh plugin/fleet.sh build, then run fleet: restart`.
 

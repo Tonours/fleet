@@ -5,7 +5,7 @@
 - `fleet <command>` once `<data dir>/bin/fleet` is on your `PATH`. The daemon rewrites that file at each start, and puts it first on the `PATH` of every session.
 - `bin/fleet <command>` from the checkout.
 
-The socket is `FLEET_SOCKET`, else `$FLEET_DATA_DIR/fleet.sock`, else `~/Library/Application Support/fleet/fleet.sock`.
+The socket is `FLEET_SOCKET`, else `$FLEET_DATA_DIR/fleet.sock`, else `~/Library/Application Support/fleet/fleet.sock` (`~/.local/share/fleet/fleet.sock` on Linux).
 
 ## Output and exit codes
 
@@ -15,7 +15,7 @@ The socket is `FLEET_SOCKET`, else `$FLEET_DATA_DIR/fleet.sock`, else `~/Library
 | 1 | The daemon refused, cannot be reached, or an input file cannot be read, is not JSON (`propose`) or is out of bounds. The reason is on stderr. |
 | 2 | Usage error. The usage of that command follows, or the whole list when no command is given. |
 
-Results are JSON, except these, which print text: `topo`, `control`, `logs`, `queue`, `followup list`, a `thread handover` that waits or is cancelled, `watchdog --print-plist` (a launchd plist), and help. JSON is indented on a terminal, and on one line in a session (`FLEET_SESSION_ID` is set), when stdout is not a terminal, or with `context --index`. `--compact` or `--pretty` forces one of the two.
+Results are JSON, except these, which print text: `topo`, `control`, `logs`, `queue`, `followup list`, a `thread handover` that waits or is cancelled, `watchdog --print-plist` (a launchd plist, on macOS), and help. JSON is indented on a terminal, and on one line in a session (`FLEET_SESSION_ID` is set), when stdout is not a terminal, or with `context --index`. `--compact` or `--pretty` forces one of the two.
 
 An error says the cause first, then the next step when one holds for the caller: ``fleet: unknown thread t9; `fleet context` lists the live threads``. A session reads ``; `fleet context`, if you may run it, lists the live threads``: what it may run depends on its harness and its `allow` list. These pages quote only the cause.
 
@@ -187,7 +187,7 @@ It needs a terminal: without one it prints `fleet control needs a terminal; use 
 | PRs | your open PRs by next action, as on the board. The count is red while one waits for you. `no PR read yet` before the first GitHub read, `PRs need a newer daemon` on a daemon without them |
 | Loops | per thread, its CI state when it is `running` or `failed` (an unknown or passing state shows nothing, never a pass), its latest CI recovery incident (a failure Fleet followed, not a list of every CI run), its next pending wake, and its live relay as `relay <thread> <phase>`, with ` <runs>/<runCap>` while the relay plans. The count is red while a CI run fails |
 | Activity | the series, then the Journal |
-| Log | the tail of the daemon log (`~/Library/Logs/fleet/daemon.log`) |
+| Log | the tail of the [daemon log](concepts.md#where-things-live) |
 
 `--once` prints You, Loops and Threads only. A list cut to the screen ends with `+N more`; in You and Threads, N also counts what the snapshot left out (it carries at most 100 threads). From 100 columns the panels sit in two columns. Below 40 columns or 10 rows the screen only says it is too small, except on the Log tab.
 
@@ -219,7 +219,7 @@ The daemon journal as lines, `HH:MM:SS kind name text` in local time, oldest fir
 
 ### fleet logs daemon [--no-follow]
 
-The last 50 lines of the daemon log (`~/Library/Logs/fleet/daemon.log`), then each new line every 500 ms until Ctrl-C. A truncated or replaced file prints from its start. A missing file prints `fleet: no daemon log at <path>, waiting` once and its lines once it appears; with `--no-follow` it prints `fleet: no daemon log at <path>` and exits 1. A file that exists but cannot be read says `fleet: cannot read the daemon log at <path>: <reason>` instead, in both modes. It reads the file only and never calls the daemon. It takes no filter.
+The last 50 lines of the daemon log (`~/Library/Logs/fleet/daemon.log`, `~/.local/state/fleet/daemon.log` on Linux), then each new line every 500 ms until Ctrl-C. A truncated or replaced file prints from its start. A missing file prints `fleet: no daemon log at <path>, waiting` once and its lines once it appears; with `--no-follow` it prints `fleet: no daemon log at <path>` and exits 1. A file that exists but cannot be read says `fleet: cannot read the daemon log at <path>: <reason>` instead, in both modes. It reads the file only and never calls the daemon. It takes no filter.
 
 ### fleet metrics [--since \<window\>]
 
@@ -325,7 +325,7 @@ Applies a configuration change, after checking it. See [Configuration](configura
 
 Without a name, prints:
 
-- the mode the daemon runs (`null` = the base config), and `pending` when the mode file names another one (no launchd agent);
+- the mode the daemon runs (`null` = the base config), and `pending` when the mode file names another one (the daemon does not run as the service);
 - the `modes` of `fleet.toml` as it is now, and `modeError` when the named mode could not load at boot;
 - `stale`, the count of open pane sessions that move at their next wake or rotation, and `moves`, per other mode the count of open sessions a switch to it would move.
 
@@ -679,7 +679,7 @@ and needs `fleet ahead settle` before any further remote action.
 
 ### Observe progress and inspect source history
 
-`fleet watchdog [--once | --print-plist]` runs an explicitly configured independent observer. `--print-plist` prints a launchd definition and installs nothing; `fleet-service setup` installs the job when `superagent.watchdog.enabled` is true. Recovery and daemon restart are disabled by default.
+`fleet watchdog [--once | --print-plist]` runs an explicitly configured independent observer. `--print-plist` prints a launchd definition, on macOS only, and installs nothing; `fleet-service setup` installs the job when `superagent.watchdog.enabled` is true. Recovery and daemon restart are disabled by default.
 
 To inspect a thread's links, a source receipt, a proposal or a question, use the `fleet context` selectors, described under Read and inspect.
 

@@ -5,8 +5,10 @@
 pub mod support;
 
 use std::fs;
+use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use tempfile::TempDir;
 
 /// `tempDir()`: a `/tmp/fleet-*` directory removed when dropped (the TS
@@ -18,6 +20,23 @@ pub fn temp_dir() -> TempDir {
         // FLEET_TEST_TMP points at a case-sensitive volume to run the case tests on macOS.
         .tempdir_in(std::env::var("FLEET_TEST_TMP").unwrap_or_else(|_| "/tmp".into()))
         .expect("create temp dir")
+}
+
+/// Writes a program from another process. Linux refuses to start a file that any
+/// process holds open for writing, and a child that another test starts during
+/// the write would hold it open until its own exec.
+pub fn write_program(path: &Path, text: &str) {
+    let mut writer = Command::new("/bin/sh")
+        .args(["-c", "cat >\"$0\" && chmod 755 \"$0\""])
+        .arg(path)
+        .stdin(Stdio::piped())
+        .spawn()
+        .expect("start the writer");
+    let mut input = writer.stdin.take().expect("the writer's input");
+    let sent = input.write_all(text.as_bytes());
+    drop(input);
+    let status = writer.wait().expect("the writer");
+    assert!(sent.is_ok() && status.success(), "{sent:?}, {status}");
 }
 
 /// `fakeBinary(dir, name)`: an executable `#!/bin/sh` stub.

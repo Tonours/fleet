@@ -2,7 +2,6 @@ import { createConnection } from 'node:net';
 import { createInterface } from 'node:readline';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-// macOS integration check: start only throwaway daemons with no configured projects.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -11,12 +10,13 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 const daemon = '../../target/debug/fleet-daemon';
 const probe = 'src-tauri/target/debug/probe';
-assert.equal(process.platform, 'darwin', 'Run on the macOS daemon host');
 assert.ok(existsSync(daemon) && existsSync(probe), 'Build fleet-daemon and probe first');
 const home = mkdtempSync('/tmp/fleet-l0-');
 const config = home + '/config';
-const data = home + '/data';
-const env = { HOME: home, PATH: '/usr/bin:/bin', FLEET_CONFIG_DIR: config, FLEET_DATA_DIR: data };
+const linux = process.platform === 'linux';
+const data = home + (linux ? '/.local/share/fleet' : '/data');
+const env = { HOME: home, PATH: '/usr/bin:/bin', FLEET_CONFIG_DIR: config };
+if (!linux) env.FLEET_DATA_DIR = data;
 mkdirSync(config);
 mkdirSync(config + '/agents');
 writeFileSync(config + '/agents/chief-of-staff.md', '---\nharness: { kind: claude, model: test-model }\n---\nAnswer briefly.\n');

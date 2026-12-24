@@ -430,7 +430,7 @@ mod tests {
         let script = |name: &str| {
             let binary = records.join(format!("{name}.sh"));
             let body = format!(
-                "#!/bin/sh\n[ \"$1\" = connect ] && to=-connect\nenv -0 > '{}'$to\n",
+                "#!/bin/sh\nto=\n[ \"$1\" = connect ] && to=-connect\nenv -0 > '{}'\"$to\"\n",
                 records.join(name).display()
             );
             std::fs::write(&binary, body).unwrap();

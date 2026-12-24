@@ -10,10 +10,10 @@
 - **One list.** What needs you is in one place, with how to decide it.
 - **Few interruptions.** Agents settle what they can between them. fleet follows each PR and wakes its agent when there is work. You decide the rest, and you merge.
 
-fleet is a daemon for your Mac. It runs Claude Code, Codex or Pi through [herdr](https://herdr.dev), on demand or on a schedule.
+fleet is a daemon for your Mac or your Linux machine. It runs Claude Code, Codex or Pi through [herdr](https://herdr.dev), on demand or on a schedule.
 
 > [!NOTE]
-> A personal tool, in daily use on its author's Macs. macOS only. No external effect tool is built in: agents propose memory, project and configuration changes inside fleet.
+> A personal tool, in daily use on its author's Macs. It runs on macOS, and on Linux with systemd. No external effect tool is built in: agents propose memory, project and configuration changes inside fleet.
 
 <p align="center">
   <img src="assets/fleet-loop.gif" alt="Animated diagram: you ask the chief, which starts a coordinator; the coordinator can ask a specialist and starts two workers; each worker opens a PR and sleeps; a check fails, fleet wakes that worker and it fixes the PR; both PRs are ready, and you merge." width="100%">
@@ -31,17 +31,17 @@ The chief and the coordinators answer what fleet, its memory, Linear, GitHub and
 
 | You want | Where | Follow |
 | --- | --- | --- |
-| fleet itself: the daemon and the `fleet` command | macOS | [Quick start](#quick-start), below |
-| fleet with the herdr app, without the herdr terminal app | macOS | [Install without herdr](docs/install.md#install-without-herdr) |
+| fleet itself: the daemon and the `fleet` command | macOS or Linux | [Quick start](#quick-start), below |
+| fleet with the herdr app, without the herdr terminal app | macOS or Linux | [Install without herdr](docs/install.md#install-without-herdr) |
 | The window, Fleet Desktop (optional) | macOS or Linux | [Install Fleet Desktop](#install-fleet-desktop), below |
 
 ### Prerequisites
 
-- A Mac, Apple silicon or Intel.
-- [herdr](https://herdr.dev) 0.9.0 or later (or `herdr-core` with the herdr desktop app), and git (`xcode-select --install`).
+- A Mac, Apple silicon or Intel. Or a Linux machine, x86-64 or ARM64 (not tested), with systemd and a kernel 6.5 or later ([what Linux needs](docs/install.md#on-linux-first)).
+- [herdr](https://herdr.dev) 0.9.0 or later (or `herdr-core` with the herdr desktop app), and git (`xcode-select --install` on a Mac).
 - At least one harness, logged in: Claude Code, Codex or Pi.
 - `gh`, logged in, for threads to follow their PRs.
-- A stable Rust toolchain ([rustup](https://rustup.rs)), to build `main` from source. You can skip it when a [prebuilt binary](docs/operations.md#prebuilt-from-the-dist-branch) matches your checkout.
+- A stable Rust toolchain ([rustup](https://rustup.rs)), to build `main` from source. On a Mac you can skip it when a [prebuilt binary](docs/operations.md#prebuilt-from-the-dist-branch) matches your checkout.
 
 ### Quick start
 
@@ -61,7 +61,8 @@ The chief and the coordinators answer what fleet, its memory, Linear, GitHub and
 4. Put `fleet` on your `PATH`:
 
    ```sh
-   export PATH="$HOME/Library/Application Support/fleet/bin:$PATH"
+   export PATH="$HOME/Library/Application Support/fleet/bin:$PATH"  # macOS
+   export PATH="$HOME/.local/share/fleet/bin:$PATH"                 # Linux
    ```
 
 5. Check: `fleet status` answers. With `agents/chief-of-staff.md` configured, the chief of staff waits in `fleet:chief-of-staff`: tell it what you need. For a Codex-only or Pi-only setup, create that agent yourself ([Configuration](docs/configuration.md#agents)).
@@ -88,7 +89,7 @@ ditto -x -k fleet-desktop-macos-arm64.zip /Applications
 open "/Applications/Fleet Desktop.app"
 ```
 
-The daemon runs on macOS only: on Linux, the window reads a Mac over SSH. The app is not notarized by Apple, so macOS blocks a copy downloaded with a browser until you allow it. [Install Fleet Desktop](docs/install.md#fleet-desktop) covers that, Linux, updates and Intel Macs.
+On Linux, the window reads the daemon of the machine or a Mac over SSH. The app is not notarized by Apple, so macOS blocks a copy downloaded with a browser until you allow it. [Install Fleet Desktop](docs/install.md#fleet-desktop) covers that, Linux, updates and Intel Macs.
 
 ## Every day
 

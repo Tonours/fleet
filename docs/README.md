@@ -1,6 +1,6 @@
 # fleet docs
 
-fleet runs agents and task threads in terminal panes on your Mac.
+fleet runs agents and task threads in terminal panes on your Mac or your Linux machine.
 
 - New to fleet: read [How fleet works](concepts.md), then follow [Install](install.md) up to your first thread.
 - Something is broken: see [troubleshooting](../skills/fleet/references/troubleshooting.md).
@@ -11,7 +11,7 @@ fleet runs agents and task threads in terminal panes on your Mac.
 | Page | Read it to |
 | --- | --- |
 | [How fleet works](concepts.md) | Understand the daemon, sessions, agents, threads and proposals. |
-| [Install](install.md) | Take a Mac from nothing to a first thread, update fleet or remove it. |
+| [Install](install.md) | Take a Mac or a Linux machine from nothing to a first thread, update fleet or remove it. |
 | [Configuration](configuration.md) | Look up every key of `fleet.toml`, agents and projects, and change them safely. |
 
 ## Every day

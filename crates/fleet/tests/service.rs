@@ -4,7 +4,8 @@
 //! The fake `launchctl` starts no process, so a thread (`Responder`) plays
 //! the daemon: it serves `status` on `<data>/fleet.sock` while the fake's
 //! `loaded` flag exists (its content is the pid), unless `no-socket` is set.
-//! The fake's `bootstrap` creates the flag and `bootout` removes it.
+//! The fake's `bootstrap` creates the flag and `bootout` removes it. The
+//! fake `systemctl` of the systemd cases shares these flags.
 
 mod common;
 
@@ -15,7 +16,7 @@ use fleet::config::schema::HarnessKind;
 use fleet::daemon::shows::chief_rules;
 use fleet::paths::LABEL;
 use fleet::service::setup::{
-    PlistInput, ServiceOptions, activate, detect, remove, render_plist, run_service,
+    Definition, Manager, ServiceOptions, activate, detect, remove, render_plist, run_service,
     service_options, setup, starter_toml, update,
 };
 use serde_json::json;
@@ -237,7 +238,7 @@ fn machine(names: &[&str]) -> Machine {
         timezone: "Europe/Paris".to_string(),
         config_dir: home.join(".config").join("fleet"),
         data_dir: data_dir.clone(),
-        launchctl: text(&launchctl),
+        manager: Manager::Launchd(text(&launchctl)),
         git: GIT.to_string(),
         state_dir: base.join("state"),
         system_dirs: vec![],
@@ -272,7 +273,7 @@ impl Machine {
         let log = self.home.join("fleet.log");
         fs::write(
             &self.plist,
-            render_plist(&PlistInput {
+            render_plist(&Definition {
                 label: &self.options.label,
                 root: &self.options.root,
                 log: &log,
@@ -1296,7 +1297,7 @@ fn quotes_toml_strings_and_writes_homes_only_from_absolute_home_variables() {
 #[test]
 fn escapes_xml_in_every_plist_string() {
     let env = vec![("A".to_string(), "<b>".to_string())];
-    let plist = render_plist(&PlistInput {
+    let plist = render_plist(&Definition {
         label: "l<'>",
         root: Path::new("/r\""),
         log: Path::new("/l&"),
@@ -1323,8 +1324,13 @@ fn builds_its_options_from_the_environment_and_this_checkout() {
     );
     assert_eq!(options.config_dir, Path::new("/c"));
     assert_eq!(options.data_dir, Path::new("/d"));
-    assert_eq!(options.launchctl, "/bin/launchctl");
-    assert_eq!(options.system_dirs, ["/opt/homebrew/bin", "/usr/local/bin"]);
+    if cfg!(target_os = "macos") {
+        assert!(matches!(&options.manager, Manager::Launchd(path) if path == "/bin/launchctl"));
+        assert_eq!(options.system_dirs, ["/opt/homebrew/bin", "/usr/local/bin"]);
+    } else {
+        assert!(matches!(&options.manager, Manager::Systemd(path) if path == "/usr/bin/systemctl"));
+        assert_eq!(options.system_dirs, ["/usr/local/bin", "/usr/bin"]);
+    }
     assert_eq!(options.settle_ms, 30_000);
     assert_eq!(options.label, LABEL);
     assert_eq!(options.health_ms, 15_000);
@@ -1361,7 +1367,7 @@ fn exits_2_on_an_unknown_verb_1_with_the_message_on_a_refusal_or_an_unexpected_e
         assert_eq!(run_service(Some("remove"), &m.options, &err).await, 0);
         let n = default_machine();
         let mut broken = n.options.clone();
-        broken.launchctl = "/nonexistent".to_string();
+        broken.manager = Manager::Launchd("/nonexistent".to_string());
         assert_eq!(run_service(Some("setup"), &broken, &err).await, 1);
         assert!(matches(r"^fleet setup: launchctl print: ", &last()));
         fs::create_dir(n.home.join("Library")).expect("mkdir");
@@ -3148,19 +3154,750 @@ fn remove_also_removes_the_watchdog_job() {
     });
 }
 
-#[cfg(target_os = "linux")]
 #[test]
-fn refuses_on_linux_before_it_writes_anything() {
-    let home = temp_dir();
-    let env = [("HOME".to_string(), text(home.path()))];
-    for verb in ["setup", "activate", "update", "remove"] {
-        let ran = common::support::capture(
-            Path::new(env!("CARGO_BIN_EXE_fleet-service")),
-            &[verb],
-            &env,
+fn a_plist_that_cannot_be_reached_is_not_said_to_be_removed() {
+    run(async {
+        let m = default_machine();
+        activate(&m.options, true).await.expect("activate");
+        m.unflag("loaded");
+        let agents = m.plist.parent().expect("folder");
+        fs::set_permissions(agents, fs::Permissions::from_mode(0o000)).expect("close");
+        let removed = remove(&m.options).await;
+        fs::set_permissions(agents, fs::Permissions::from_mode(0o755)).expect("open");
+        let failure = err_of(removed);
+        assert!(failure.contains("cannot remove "), "{failure}");
+        assert!(m.plist.exists());
+    });
+}
+
+/// systemd in place of launchd: it reads a unit on `daemon-reload` only, and
+/// starts, and enables, one it read.
+const SYSTEMCTL: &str = r#"
+d=$(dirname "$0"); units="$d/../home/.config/systemd/user"
+shift
+printf '%s\n' "$*" >> "$d/systemctl.calls"
+verb=$1; for unit in "$@"; do :; done
+case "$unit" in *.watchdog.service) l="$d/loaded-watchdog" ;; *) l="$d/loaded" ;; esac
+if [ -f "$d/fail-$verb" ] && grep -Fq "$(cat "$d/fail-$verb")" "$d/known/$unit" 2>/dev/null; then
+	echo "Failed to $verb $unit" >&2; exit 1
+fi
+case "$verb" in
+show)
+	if [ "$3" = FragmentPath ]; then shift 3; for unit in "$@"; do echo "FragmentPath=$(cat "$d/other-$unit" 2>/dev/null)"; done; exit 0; fi
+	if [ "$unit" = UnitPath ]; then echo "UnitPath=/etc/systemd/user $(cat "$d/unit-path" 2>/dev/null)"; exit 0; fi
+	pid=$(cat "$l" 2>/dev/null)
+	if [ -f "$d/waits" ]; then echo ActiveState=activating
+	elif [ -n "$pid" ]; then echo ActiveState=active
+	else echo ActiveState=inactive; fi
+	if [ -f "$d/enabled-$unit" ]; then echo UnitFileState=enabled
+	elif [ -f "$d/known/$unit" ]; then echo UnitFileState=disabled
+	else echo UnitFileState=; fi
+	printf 'MainPID=%s\nEnvironment=%s\n' "${pid:-0}" "$(sed -n 's/^Environment=//p' "$d/known/$unit" 2>/dev/null | tr '\n' ' ')"
+	;;
+daemon-reload)
+	rm -rf "$d/known"; mkdir "$d/known"; (cd "$units" && cp *.service "$d/known/") 2>/dev/null
+	exit 0
+	;;
+start)
+	[ -f "$d/known/$unit" ] || { echo "Unit $unit not found." >&2; exit 5; }
+	if [ -f "$d/silent-for" ]; then
+		if grep -Fq "$(cat "$d/silent-for")" "$d/known/$unit"; then : > "$d/no-socket"; else rm -f "$d/no-socket"; fi
+	fi
+	rm -f "$d/waits"; printf 1 > "$l"
+	;;
+stop) rm -f "$l" "$d/waits" ;;
+enable)
+	[ -f "$d/known/$unit" ] || exit 1
+	: > "$d/enabled-$unit"
+	# It makes the link, then reloads.
+	[ ! -f "$d/fail-enable-reload" ] || { echo "Failed to reload" >&2; exit 1; }
+	;;
+disable) [ -f "$units/$unit" ] || [ -L "$units/$unit" ] || exit 1; rm -f "$d/enabled-$unit" ;;
+*) exit 2 ;;
+esac
+"#;
+
+const DAEMON_UNIT: &str = "com.tonours.fleet.service";
+const WATCHDOG_UNIT: &str = "com.tonours.fleet.watchdog.service";
+
+/// A machine of systemd, whose fleet root holds real files.
+fn systemd_machine() -> Machine {
+    let mut m = default_machine();
+    let systemctl = executable(&m.tools, "systemctl", SYSTEMCTL);
+    m.options.manager = Manager::Systemd(text(&systemctl));
+    m.options.root = root_with_binaries(&m, "root-a");
+    m.plist = m.home.join(".config/systemd/user").join(DAEMON_UNIT);
+    m
+}
+
+/// The calls since `from` that change something.
+fn unit_changes(m: &Machine, from: usize) -> Vec<String> {
+    fs::read_to_string(m.tools.join("systemctl.calls"))
+        .unwrap_or_default()
+        .lines()
+        .filter(|call| !call.starts_with("show "))
+        .skip(from)
+        .map(str::to_string)
+        .collect()
+}
+
+fn daemon_changes(verbs: &[&str]) -> Vec<String> {
+    verbs
+        .iter()
+        .map(|verb| match *verb {
+            "daemon-reload" => (*verb).to_string(),
+            verb => format!("{verb} {DAEMON_UNIT}"),
+        })
+        .collect()
+}
+
+#[test]
+fn a_systemd_setup_starts_the_unit_it_wrote_and_enables_it_once_it_answers() {
+    run(async {
+        let m = systemd_machine();
+        setup(&m.options).await.expect("setup");
+        let log = text(&m.home.join(".local/state/fleet/daemon.log"));
+        let root = text(&m.options.root);
+        let path = format!("{}:/usr/bin:/bin:/usr/sbin:/sbin", text(&m.bin));
+        let unit = read(&m.plist);
+        for line in [
+            format!("ExecStart=\"{root}/bin/fleet-daemon\""),
+            format!("WorkingDirectory={root}/"),
+            format!("StandardOutput=append:{log}"),
+            format!("StandardError=append:{log}"),
+            format!(
+                "Environment=\"FLEET_CONFIG_DIR={}\"",
+                text(&m.options.config_dir)
+            ),
+            format!(
+                "Environment=\"FLEET_DATA_DIR={}\"",
+                text(&m.options.data_dir)
+            ),
+            format!("Environment=\"FLEET_SERVICE_LABEL={LABEL}\""),
+            "Restart=always".to_string(),
+            "StartLimitIntervalSec=0".to_string(),
+            "KillMode=process".to_string(),
+            "OOMPolicy=continue".to_string(),
+            "WantedBy=default.target".to_string(),
+        ] {
+            assert!(unit.lines().any(|found| found == line), "{line}\n{unit}");
+        }
+        assert!(unit.contains(&path), "{unit}");
+        assert!(m.home.join(".local/state/fleet").is_dir());
+        assert!(!m.home.join("Library").exists());
+        assert_eq!(
+            unit_changes(&m, 0),
+            daemon_changes(&["daemon-reload", "start", "enable"])
         );
-        assert_eq!(ran.status, Some(1), "{verb}");
-        assert!(ran.stderr.contains("not supported yet"), "{}", ran.stderr);
-        assert_eq!(fs::read_dir(home.path()).expect("home").count(), 0);
-    }
+    });
+}
+
+#[test]
+fn a_systemd_setup_stops_the_unit_that_runs_or_waits_for_its_next_start() {
+    run(async {
+        let m = systemd_machine();
+        setup(&m.options).await.expect("first setup");
+        for waits in [false, true] {
+            if waits {
+                m.unflag("loaded");
+                m.flag("waits", "");
+            }
+            let before = unit_changes(&m, 0).len();
+            setup(&m.options).await.expect("setup again");
+            assert_eq!(
+                unit_changes(&m, before),
+                daemon_changes(&["daemon-reload", "stop", "start", "enable"])
+            );
+        }
+    });
+}
+
+#[test]
+fn a_systemd_daemon_that_never_answers_gives_way_to_the_previous_unit() {
+    run(async {
+        let mut m = systemd_machine();
+        setup(&m.options).await.expect("first setup");
+        let previous = read(&m.plist);
+        m.options.root = root_with_binaries(&m, "root-b");
+        m.options.health_ms = 600;
+        m.flag("silent-for", &daemon_of(&m.options.root));
+        let before = unit_changes(&m, 0).len();
+        let message = err_of(setup(&m.options).await);
+        assert!(
+            message.contains("restored the previous unit and started it again; it answers status"),
+            "{message}"
+        );
+        assert_eq!(read(&m.plist), previous);
+        assert_eq!(
+            unit_changes(&m, before),
+            daemon_changes(&[
+                "daemon-reload",
+                "stop",
+                "start",
+                "stop",
+                "daemon-reload",
+                "start"
+            ])
+        );
+        assert!(m.tools.join(format!("enabled-{DAEMON_UNIT}")).exists());
+    });
+}
+
+#[test]
+fn a_failed_systemd_setup_does_not_enable_a_unit_its_owner_disabled() {
+    run(async {
+        let m = systemd_machine();
+        setup(&m.options).await.expect("first setup");
+        let enabled = m.tools.join(format!("enabled-{DAEMON_UNIT}"));
+        for disabled in [false, true] {
+            if disabled {
+                fs::remove_file(&enabled).expect("disable");
+            }
+            m.flag("fail-enable-reload", "");
+            for activation in [false, true] {
+                let failure = if activation {
+                    err_of(activate(&m.options, true).await)
+                } else {
+                    err_of(setup(&m.options).await)
+                };
+                assert!(failure.contains("systemctl enable: "), "{failure}");
+                assert_eq!(enabled.exists(), !disabled);
+                assert!(m.tools.join("loaded").exists());
+            }
+            m.unflag("fail-enable-reload");
+        }
+    });
+}
+
+#[test]
+fn a_removal_leaves_nothing_to_start_again_when_the_stop_kills_it() {
+    run(async {
+        let m = systemd_machine();
+        setup(&m.options).await.expect("setup");
+        m.flag("fail-stop", "");
+        let failure = err_of(remove(&m.options).await);
+        assert!(failure.contains("systemctl stop: "), "{failure}");
+        assert!(!m.plist.exists());
+        assert!(!m.tools.join(format!("enabled-{DAEMON_UNIT}")).exists());
+        m.unflag("fail-stop");
+        remove(&m.options).await.expect("remove again");
+        assert!(!m.tools.join("loaded").exists());
+    });
+}
+
+#[test]
+fn nothing_is_written_where_no_systemd_unit_can_be_installed() {
+    run(async {
+        let errors = RefCell::new(Vec::<String>::new());
+        let err = |line: &str| errors.borrow_mut().push(line.to_string());
+        let mut m = systemd_machine();
+        let units = text(m.plist.parent().expect("folder"));
+        let (manager, label) = (m.options.manager.clone(), m.options.label.clone());
+        let elsewhere = format!("this user's systemd does not read units from {units}");
+        for (manager, label, read, wanted) in [
+            (
+                Manager::Systemd("/nonexistent".into()),
+                &*label,
+                &*units,
+                "does not answer: ",
+            ),
+            (
+                manager.clone(),
+                &label,
+                "/elsewhere/systemd/user",
+                &elsewhere,
+            ),
+            (
+                manager.clone(),
+                "fleet-*",
+                &units,
+                "\"fleet-*\" cannot name a systemd unit",
+            ),
+            (
+                manager.clone(),
+                "fleet-lab.watchdog",
+                &units,
+                "\"fleet-lab.watchdog\" cannot name a systemd unit",
+            ),
+        ] {
+            m.options.manager = manager;
+            m.options.label = label.to_string();
+            m.flag("unit-path", read);
+            let bad_label = wanted.ends_with("cannot name a systemd unit");
+            let activate = bad_label.then_some("activate");
+            for verb in ["setup", "update", "remove"].into_iter().chain(activate) {
+                assert_eq!(run_service(Some(verb), &m.options, &err).await, 1);
+                let error = errors.borrow_mut().pop().expect("error");
+                assert!(error.starts_with("fleet setup: "), "{error}");
+                assert!(error.contains(wanted), "{error}");
+            }
+            assert!(!m.options.data_dir.exists());
+            assert!(!m.options.config_dir.exists());
+        }
+        assert!(unit_changes(&m, 0).is_empty());
+
+        m.options.manager = Manager::Systemd("/nonexistent".into());
+        m.options.label = label;
+        assert_eq!(run_service(Some("activate"), &m.options, &err).await, 0);
+        m.options.manager = manager;
+        m.flag("unit-path", &units);
+        assert_eq!(run_service(Some("setup"), &m.options, &err).await, 0);
+        assert!(m.plist.exists());
+
+        m.options.manager = Manager::Systemd("/nonexistent".into());
+        assert_eq!(run_service(Some("activate"), &m.options, &err).await, 1);
+        fs::write(&m.plist, "").expect("empty unit");
+        assert_eq!(run_service(Some("activate"), &m.options, &err).await, 1);
+    });
+}
+
+#[test]
+fn a_label_of_a_unit_fleet_did_not_write_is_refused_and_nothing_changes() {
+    run(async {
+        let errors = RefCell::new(Vec::<String>::new());
+        let err = |line: &str| errors.borrow_mut().push(line.to_string());
+        let m = systemd_machine();
+        let units = m.plist.parent().expect("folder");
+        m.flag("unit-path", &text(units));
+        for (unit, other) in [
+            (
+                DAEMON_UNIT,
+                "/usr/lib/systemd/user/com.tonours.fleet.service",
+            ),
+            (DAEMON_UNIT, &*text(&units.join("fleet-lab.service"))),
+            (WATCHDOG_UNIT, &*text(&units.join("fleet-lab.service"))),
+        ] {
+            m.flag(&format!("other-{unit}"), other);
+            for verb in ["setup", "update", "remove"] {
+                assert_eq!(run_service(Some(verb), &m.options, &err).await, 1);
+                let error = errors.borrow_mut().pop().expect("error");
+                assert!(error.contains(other), "{error}");
+            }
+            m.unflag(&format!("other-{unit}"));
+        }
+        assert!(unit_changes(&m, 0).is_empty());
+        assert!(!m.options.config_dir.exists());
+
+        for unit in [DAEMON_UNIT, WATCHDOG_UNIT] {
+            m.flag(&format!("other-{unit}"), &text(&units.join(unit)));
+        }
+        assert_eq!(run_service(Some("setup"), &m.options, &err).await, 0);
+        assert_eq!(run_service(Some("remove"), &m.options, &err).await, 0);
+    });
+}
+
+#[test]
+fn a_unit_that_is_a_link_is_refused_and_nothing_changes() {
+    run(async {
+        let errors = RefCell::new(Vec::<String>::new());
+        let err = |line: &str| errors.borrow_mut().push(line.to_string());
+        let m = systemd_machine();
+        let units = m.plist.parent().expect("folder");
+        m.flag("unit-path", &text(units));
+        fs::create_dir_all(units).expect("units");
+        let shared = m.home.join("shared.service");
+        let definition = "[Service]\nExecStart=/usr/bin/other\n";
+        fs::write(&shared, definition).expect("shared unit");
+        let nowhere = m.home.join("nowhere");
+        for unit in [DAEMON_UNIT, WATCHDOG_UNIT] {
+            let file = units.join(unit);
+            for target in [&shared, &nowhere] {
+                symlink(target, &file).expect("link");
+                m.flag(&format!("other-{unit}"), &text(&file));
+                for verb in ["setup", "activate", "update", "remove"] {
+                    assert_eq!(run_service(Some(verb), &m.options, &err).await, 1);
+                    let error = errors.borrow_mut().pop().expect("error");
+                    let wanted = format!("{} is a link", file.display());
+                    assert!(error.contains(&wanted), "{error}");
+                }
+                assert_eq!(fs::read_link(&file).expect("kept link"), *target);
+                fs::remove_file(&file).expect("unlink");
+                m.unflag(&format!("other-{unit}"));
+            }
+        }
+        assert!(unit_changes(&m, 0).is_empty());
+        assert_eq!(fs::read_to_string(&shared).expect("shared"), definition);
+        assert!(!nowhere.exists());
+        assert!(!m.options.config_dir.exists());
+    });
+}
+
+#[test]
+fn a_running_unit_of_another_program_is_refused_and_nothing_changes() {
+    run(async {
+        let errors = RefCell::new(Vec::<String>::new());
+        let err = |line: &str| errors.borrow_mut().push(line.to_string());
+        let m = systemd_machine();
+        let units = m.plist.parent().expect("folder");
+        m.flag("unit-path", &text(units));
+        fs::create_dir_all(units).expect("units");
+        for (unit, running) in [(DAEMON_UNIT, "loaded"), (WATCHDOG_UNIT, "loaded-watchdog")] {
+            let file = units.join(unit);
+            m.flag(&format!("other-{unit}"), &text(&file));
+            m.flag(running, "77");
+            for environment in [
+                "",
+                "Environment=\"FLEET_SERVICE_LABEL=com.tonours.fleet-try\"\n",
+            ] {
+                let backup = format!("[Service]\nExecStart=/usr/bin/backup\n{environment}");
+                fs::write(&file, &backup).expect("unit");
+                for verb in ["setup", "activate", "update", "remove"] {
+                    assert_eq!(run_service(Some(verb), &m.options, &err).await, 1);
+                    let error = errors.borrow_mut().pop().expect("error");
+                    let wanted = format!("Fleet did not write {}", file.display());
+                    assert!(error.contains(&wanted), "{error}");
+                }
+                assert_eq!(read(&file), backup);
+            }
+            assert_eq!(read(&m.tools.join(running)), "77");
+            fs::remove_file(&file).expect("remove");
+            m.unflag(running);
+            m.unflag(&format!("other-{unit}"));
+        }
+        assert!(unit_changes(&m, 0).is_empty());
+        assert!(!m.options.config_dir.exists());
+    });
+}
+
+#[test]
+fn a_running_unit_of_another_program_is_refused_once_its_file_was_moved_away() {
+    run(async {
+        let errors = RefCell::new(Vec::<String>::new());
+        let err = |line: &str| errors.borrow_mut().push(line.to_string());
+        let m = systemd_machine();
+        m.flag("unit-path", &text(m.plist.parent().expect("folder")));
+        let known = m.tools.join("known");
+        fs::create_dir_all(&known).expect("units systemd read");
+        for (unit, running) in [(DAEMON_UNIT, "loaded"), (WATCHDOG_UNIT, "loaded-watchdog")] {
+            let backup = "[Service]\nExecStart=/usr/bin/backup\nEnvironment=A=b\n";
+            fs::write(known.join(unit), backup).expect("unit in memory");
+            m.flag(running, "77");
+            for verb in ["setup", "update", "remove"] {
+                assert_eq!(run_service(Some(verb), &m.options, &err).await, 1);
+                let error = errors.borrow_mut().pop().expect("error");
+                let wanted = format!("{unit} runs a program Fleet did not start");
+                assert!(error.contains(&wanted), "{error}");
+            }
+            assert_eq!(read(&m.tools.join(running)), "77");
+            m.unflag(running);
+            fs::remove_file(known.join(unit)).expect("forget");
+        }
+        assert!(unit_changes(&m, 0).is_empty());
+        assert!(!m.options.config_dir.exists());
+    });
+}
+
+#[test]
+fn a_first_setup_taken_up_again_checks_the_units_that_came_since() {
+    run(async {
+        let errors = RefCell::new(Vec::<String>::new());
+        let err = |line: &str| errors.borrow_mut().push(line.to_string());
+        let m = systemd_machine();
+        m.flag("unit-path", &text(m.plist.parent().expect("folder")));
+        let mut options = m.options.clone();
+        options.root = options.data_dir.join("source");
+        commit_version(&options.root, "v1");
+        fs::create_dir(m.home.join(".claude")).expect("create a skill home");
+        interrupt_activation_after_linking_skill(options.clone(), true).await;
+        let journal = options.data_dir.join(".activation-rollback.json");
+        assert!(journal.is_file() && !m.plist.exists());
+
+        let foreign = "/etc/systemd/user/com.tonours.fleet.watchdog.service";
+        m.flag(&format!("other-{WATCHDOG_UNIT}"), foreign);
+        assert_eq!(run_service(Some("activate"), &options, &err).await, 1);
+        let error = errors.borrow_mut().pop().expect("error");
+        assert!(error.contains(foreign), "{error}");
+        assert!(unit_changes(&m, 0).is_empty());
+        assert!(journal.is_file());
+
+        m.unflag(&format!("other-{WATCHDOG_UNIT}"));
+        assert_eq!(run_service(Some("activate"), &options, &err).await, 0);
+        assert!(m.plist.exists() && !journal.exists());
+    });
+}
+
+#[test]
+fn a_unit_is_replaced_whole_and_known_however_its_owner_lays_it_out() {
+    run(async {
+        let errors = RefCell::new(Vec::<String>::new());
+        let err = |line: &str| errors.borrow_mut().push(line.to_string());
+        let m = systemd_machine();
+        m.flag("unit-path", &text(m.plist.parent().expect("folder")));
+        assert_eq!(run_service(Some("setup"), &m.options, &err).await, 0);
+        let spaced = read(&m.plist).replace("Environment=", "  Environment = ");
+        fs::write(&m.plist, &spaced).expect("lay out");
+        let mut before = fs::File::open(&m.plist).expect("open");
+        assert_eq!(run_service(Some("setup"), &m.options, &err).await, 0);
+        let mut kept = String::new();
+        before.read_to_string(&mut kept).expect("read");
+        assert_eq!(kept, spaced, "the old file was not written over");
+        assert_ne!(read(&m.plist), spaced);
+        let units = fs::read_dir(m.plist.parent().expect("folder")).expect("folder");
+        assert_eq!(units.count(), 1, "no temporary file is left");
+        assert_eq!(run_service(Some("remove"), &m.options, &err).await, 0);
+        assert!(errors.borrow().is_empty(), "{errors:?}");
+    });
+}
+
+#[test]
+fn a_path_no_unit_can_spell_is_refused_before_anything_is_written() {
+    run(async {
+        let errors = RefCell::new(Vec::<String>::new());
+        let err = |line: &str| errors.borrow_mut().push(line.to_string());
+        let m = systemd_machine();
+        m.flag("unit-path", &text(m.plist.parent().expect("folder")));
+        let odd = m.home.join(OsString::from_vec(b"\xff".to_vec()));
+        let change: [fn(&mut ServiceOptions) -> &mut PathBuf; 3] = [
+            |options| &mut options.root,
+            |options| &mut options.config_dir,
+            |options| &mut options.data_dir,
+        ];
+        for path in change {
+            let mut options = m.options.clone();
+            *path(&mut options) = odd.clone();
+            assert_eq!(run_service(Some("setup"), &options, &err).await, 1);
+            let error = errors.borrow_mut().pop().expect("error");
+            assert!(error.contains("which is not UTF-8"), "{error}");
+        }
+        assert!(!odd.exists() && !m.options.config_dir.exists() && !m.plist.exists());
+        assert!(unit_changes(&m, 0).is_empty());
+    });
+}
+
+#[test]
+fn an_interrupted_activation_of_another_label_is_undone_only_in_units_of_fleet() {
+    run(async {
+        let errors = RefCell::new(Vec::<String>::new());
+        let err = |line: &str| errors.borrow_mut().push(line.to_string());
+        let m = systemd_machine();
+        m.flag("unit-path", &text(m.plist.parent().expect("folder")));
+        let source = m.options.data_dir.join("source");
+        commit_version(&source, "v1");
+        let mut tried = m.options.clone();
+        tried.root = source.clone();
+        tried.label = "com.tonours.fleet-try".to_string();
+        activate(&tried, true).await.expect("initial activation");
+        commit_version(&source, "v2");
+        fs::create_dir(m.home.join(".claude")).expect("create a skill home");
+        interrupt_activation_after_linking_skill(tried.clone(), true).await;
+        let journal = tried.data_dir.join(".activation-rollback.json");
+        let mut rollback: serde_json::Value =
+            serde_json::from_str(&read(&journal)).expect("rollback JSON");
+        rollback["launchd_started"] = json!(true);
+        fs::write(&journal, serde_json::to_vec(&rollback).expect("JSON")).expect("write journal");
+
+        let unit = m.plist.with_file_name("com.tonours.fleet-try.service");
+        let shared = m.home.join("shared.service");
+        let definition = "[Service]\nExecStart=/usr/bin/other\n";
+        fs::write(&shared, definition).expect("shared unit");
+        let before = unit_changes(&m, 0).len();
+        for linked in [true, false] {
+            fs::remove_file(&unit).expect("unit");
+            let wanted = if linked {
+                symlink(&shared, &unit).expect("link");
+                format!("{} is a link", unit.display())
+            } else {
+                fs::write(&unit, definition).expect("unit of another program");
+                format!("Fleet did not write {}", unit.display())
+            };
+            assert_eq!(run_service(Some("activate"), &m.options, &err).await, 1);
+            let error = errors.borrow_mut().pop().expect("error");
+            assert!(error.contains(&wanted), "{error}");
+            assert_eq!(read(&unit), definition);
+            assert!(journal.is_file());
+        }
+        assert!(unit_changes(&m, before).is_empty());
+    });
+}
+
+#[test]
+fn activate_without_a_daemon_unit_leaves_a_foreign_watchdog_unit_alone() {
+    run(async {
+        let errors = RefCell::new(Vec::<String>::new());
+        let err = |line: &str| errors.borrow_mut().push(line.to_string());
+        let m = systemd_machine();
+        let units = m.plist.parent().expect("folder");
+        m.flag("unit-path", &text(units));
+        fs::create_dir_all(units).expect("units");
+        fs::create_dir_all(&m.options.config_dir).expect("config");
+        fs::write(m.options.config_dir.join("fleet.toml"), "").expect("config");
+        set_watchdog(&m, false);
+        let foreign = "/etc/systemd/user/other.service";
+        m.flag(&format!("other-{WATCHDOG_UNIT}"), foreign);
+
+        assert_eq!(run_service(Some("activate"), &m.options, &err).await, 0);
+        assert!(unit_changes(&m, 0).is_empty());
+
+        fs::write(units.join(WATCHDOG_UNIT), "[Service]\n").expect("unit");
+        assert_eq!(run_service(Some("activate"), &m.options, &err).await, 1);
+        let error = errors.borrow_mut().pop().expect("error");
+        assert!(error.contains(foreign), "{error}");
+        assert!(unit_changes(&m, 0).is_empty());
+    });
+}
+
+#[test]
+fn a_first_systemd_install_that_fails_leaves_no_unit() {
+    run(async {
+        for (failure, wanted) in [
+            ("no-socket", "did not answer status"),
+            ("fail-start", "systemctl start: "),
+            ("fail-enable", "systemctl enable: "),
+        ] {
+            let mut m = systemd_machine();
+            m.options.health_ms = 600;
+            m.flag(failure, "");
+            let message = err_of(setup(&m.options).await);
+            assert!(message.contains(wanted), "{message}");
+            assert!(!m.plist.exists());
+            assert!(!m.tools.join("loaded").exists(), "{failure}");
+            assert!(!m.tools.join("known").join(DAEMON_UNIT).exists());
+        }
+    });
+}
+
+#[test]
+fn a_systemd_setup_keeps_a_running_unit_it_could_not_put_back() {
+    run(async {
+        let m = systemd_machine();
+        setup(&m.options).await.expect("first setup");
+        let valid = read(&m.plist);
+        let before = unit_changes(&m, 0).len();
+        let cut = valid.split("[Install]").next().expect("start of the unit");
+        for unit in [Some(cut), Some("[Service]\n[Install]\n"), None] {
+            let wanted = match unit {
+                Some(unit) => {
+                    fs::write(&m.plist, unit).expect("damage the unit");
+                    "is not a valid systemd unit"
+                }
+                None => {
+                    fs::remove_file(&m.plist).expect("remove the unit");
+                    "there is no unit to restore"
+                }
+            };
+            let message = err_of(setup(&m.options).await);
+            assert!(message.contains(wanted), "{message}");
+            assert!(m.tools.join("loaded").exists());
+        }
+        assert!(unit_changes(&m, before).is_empty());
+    });
+}
+
+#[test]
+fn a_systemd_setup_refuses_a_root_no_unit_can_name_and_changes_nothing() {
+    run(async {
+        let mut m = systemd_machine();
+        setup(&m.options).await.expect("first setup");
+        let (previous, before) = (read(&m.plist), unit_changes(&m, 0).len());
+        for name in ["root $HOME", "root\"", "root\nExecStartPre=x"] {
+            m.options.root = root_with_binaries(&m, name);
+            let message = err_of(setup(&m.options).await);
+            assert!(message.contains("systemd"), "{message}");
+            assert_eq!(read(&m.plist), previous);
+            assert!(m.tools.join("loaded").exists());
+        }
+        assert!(unit_changes(&m, before).is_empty());
+    });
+}
+
+#[test]
+fn a_systemd_watchdog_follows_its_config_and_leaves_before_its_daemon() {
+    run(async {
+        let mut m = systemd_machine();
+        m.options.label = "com.tonours.fleet-try".to_string();
+        let units = m.home.join(".config/systemd/user");
+        let watchdog = units.join("com.tonours.fleet-try.watchdog.service");
+        activate(&m.options, true).await.expect("activate");
+        assert!(!watchdog.exists());
+        set_watchdog(&m, true);
+        activate(&m.options, false).await.expect("install");
+        let unit = read(&watchdog);
+        let binary = text(&m.options.root.join("bin/fleet"));
+        for line in [
+            format!("ExecStart=\"{binary}\" watchdog"),
+            "Environment=\"FLEET_SERVICE_LABEL=com.tonours.fleet-try\"".to_string(),
+            format!(
+                "Environment=\"FLEET_DATA_DIR={}\"",
+                text(&m.options.data_dir)
+            ),
+            "Restart=always".to_string(),
+        ] {
+            assert!(unit.lines().any(|found| found == line), "{line}\n{unit}");
+        }
+        assert!(!unit.contains("KillMode"), "an evaluation ends with it");
+        assert!(m.tools.join("loaded-watchdog").exists());
+        let calls = unit_changes(&m, 0);
+        assert_eq!(
+            calls[calls.len() - 2..],
+            [
+                "enable com.tonours.fleet-try.watchdog.service",
+                "start com.tonours.fleet-try.watchdog.service"
+            ]
+        );
+
+        let before = unit_changes(&m, 0).len();
+        activate(&m.options, false).await.expect("unchanged");
+        assert!(unit_changes(&m, before).is_empty());
+
+        remove(&m.options).await.expect("remove");
+        assert_eq!(fs::read_dir(&units).expect("units").count(), 0);
+        let watched = "com.tonours.fleet-try.watchdog.service";
+        let daemon = "com.tonours.fleet-try.service";
+        assert_eq!(
+            unit_changes(&m, before),
+            [
+                format!("stop {watched}"),
+                format!("disable {watched}"),
+                "daemon-reload".to_string(),
+                format!("disable {daemon}"),
+                format!("stop {daemon}"),
+                "daemon-reload".to_string(),
+            ]
+        );
+    });
+}
+
+#[test]
+fn a_systemd_watchdog_whose_removal_was_cut_short_is_removed_by_the_next_one() {
+    run(async {
+        let m = systemd_machine();
+        activate(&m.options, true).await.expect("activate");
+        set_watchdog(&m, true);
+        activate(&m.options, false).await.expect("watchdog");
+        let (loaded, unit) = (
+            m.tools.join("loaded-watchdog"),
+            m.plist.with_file_name(WATCHDOG_UNIT),
+        );
+        assert!(loaded.exists());
+        for verb in ["stop", "disable"] {
+            m.flag(&format!("fail-{verb}"), " watchdog");
+            assert!(remove(&m.options).await.is_err());
+            assert!(unit.exists(), "{verb}");
+            m.unflag(&format!("fail-{verb}"));
+        }
+        remove(&m.options).await.expect("remove");
+        assert!(!loaded.exists());
+        assert!(!unit.exists());
+        assert!(!m.plist.exists());
+    });
+}
+
+#[test]
+fn a_systemd_watchdog_that_cannot_start_leaves_the_daemon_running_and_no_unit() {
+    run(async {
+        let m = systemd_machine();
+        activate(&m.options, true).await.expect("activate");
+        set_watchdog(&m, true);
+        m.flag("fail-start", " watchdog");
+        let failure = err_of(activate(&m.options, false).await);
+        assert!(
+            failure.contains("the watchdog job did not start; removed the new unit"),
+            "{failure}"
+        );
+        assert!(!m.plist.with_file_name(WATCHDOG_UNIT).exists());
+        assert!(m.tools.join("loaded").exists());
+        m.unflag("fail-start");
+        activate(&m.options, false).await.expect("retry");
+        assert!(m.plist.with_file_name(WATCHDOG_UNIT).exists());
+    });
 }

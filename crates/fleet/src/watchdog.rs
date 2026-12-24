@@ -9,6 +9,7 @@ use crate::harness::run::{
 use crate::json::sha256_hex;
 use crate::paths::{LABEL, default_config_dir, default_data_dir};
 use crate::peer::native::{LibcNative, peer_pid, process_started_at_ms};
+use crate::service::manager::{Manager, WatchedJob};
 use crate::storage::db::{RunRecord, Storage};
 use crate::time::{now_ms, parse_ms};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -434,17 +435,17 @@ pub async fn sweep_with_signal(
     state: &WatchdogState,
     signal: Option<Rc<AbortSignal>>,
 ) -> Result<Vec<Value>, String> {
-    sweep_with_launchctl(config, data, socket, state, signal, "/bin/launchctl").await
+    sweep_with_job(config, data, socket, state, signal, &WatchedJob::host()).await
 }
 
-/// Native executable seam for isolated tests; production callers use the fixed wrapper above.
-pub async fn sweep_with_launchctl(
+/// Seam for isolated tests; production callers use the wrapper above.
+pub async fn sweep_with_job(
     config: &FleetConfig,
     data: &Path,
     socket: &Path,
     state: &WatchdogState,
     signal: Option<Rc<AbortSignal>>,
-    launchctl: &str,
+    job: &WatchedJob,
 ) -> Result<Vec<Value>, String> {
     let mut ids = Vec::new();
     if let Some(result) = check_daemon_and_list(
@@ -453,7 +454,7 @@ pub async fn sweep_with_launchctl(
         socket,
         state,
         Recovery {
-            launchctl,
+            job,
             data,
             policy_file: None,
             live: false,
@@ -517,7 +518,7 @@ async fn current_policy(config_dir: &Path) -> Result<(WatchdogConfig, PolicyFile
 }
 
 struct Recovery<'a> {
-    launchctl: &'a str,
+    job: &'a WatchedJob,
     data: &'a Path,
     policy_file: Option<&'a PolicyFile>,
     live: bool,
@@ -544,37 +545,16 @@ impl Recovery<'_> {
         Ok(())
     }
 
-    async fn matches_job(&self, socket: &Path, peer: Peer) -> bool {
-        let output = crate::harness::run::read_command(
-            self.launchctl,
-            &["print".into(), launchd_job()],
-            5_000,
-            None,
-        )
-        .await;
-        output.is_ok_and(|shown| {
-            crate::service::setup::printed_pid(&shown) == u64::try_from(peer.pid).ok()
-                && self.matches_job_paths(&shown, socket)
-        })
+    fn config_dir(&self) -> Option<&Path> {
+        self.policy_file.and_then(|file| file.path.parent())
     }
 
-    fn matches_job_paths(&self, printed: &str, socket: &Path) -> bool {
-        let Some(config) = self.policy_file.and_then(|file| file.path.parent()) else {
+    async fn matches_job(&self, socket: &Path, peer: Peer) -> bool {
+        let Some(config) = self.config_dir() else {
             return false;
         };
-        socket == self.data.join("fleet.sock")
-            && job_environment(printed, "FLEET_CONFIG_DIR").map(Path::new) == Some(config)
-            && job_environment(printed, "FLEET_DATA_DIR").map(Path::new) == Some(self.data)
+        socket == self.data.join("fleet.sock") && self.job.runs(peer.pid, config, self.data).await
     }
-}
-
-fn job_environment<'a>(printed: &'a str, name: &str) -> Option<&'a str> {
-    let (_, body) = printed.split_once("\n\tenvironment = {\n")?;
-    let (environment, _) = body.split_once("\n\t}")?;
-    environment
-        .lines()
-        .filter_map(|line| line.trim_start().split_once(" => "))
-        .find_map(|(key, value)| (key == name).then_some(value))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -737,7 +717,7 @@ async fn check_daemon_and_list(
                     && checked_job.elapsed() < JOB_PROOF_MAX_AGE
                 {
                     claim.acting = true;
-                    let outcome = restart_stalled_daemon(recovery.launchctl).await;
+                    let outcome = recovery.job.restart_stalled().await;
                     return finish_restart(state, &key, run_id, outcome);
                 }
                 confirmed = false;
@@ -755,7 +735,10 @@ async fn check_daemon_and_list(
             && recovery.allowed(policy.restart_daemon, policy)
             && state.claim_action(&key, at)?
         {
-            let outcome = restart_daemon(recovery.launchctl).await;
+            let outcome = recovery
+                .job
+                .start_dead(recovery.config_dir(), recovery.data)
+                .await;
             return finish_restart(state, &key, run_id, outcome);
         }
         confirmed
@@ -914,33 +897,6 @@ async fn judge_threads(
     Ok(results)
 }
 
-/// Fixed argv, injected executable for isolated tests. A live run must separately opt in.
-pub async fn restart_daemon(launchctl: &str) -> Result<(), String> {
-    crate::harness::run::read_command(
-        launchctl,
-        &["kickstart".into(), launchd_job()],
-        15_000,
-        None,
-    )
-    .await
-    .map(|_| ())
-}
-
-fn launchd_job() -> String {
-    format!("gui/{}/{LABEL}", crate::peer::native::current_uid())
-}
-
-async fn restart_stalled_daemon(launchctl: &str) -> Result<(), String> {
-    crate::harness::run::read_command(
-        launchctl,
-        &["kickstart".into(), "-k".into(), launchd_job()],
-        15_000,
-        None,
-    )
-    .await
-    .map(|_| ())
-}
-
 async fn managed_daemon_check(
     ids: Option<&mut Vec<String>>,
     config_dir: &Path,
@@ -968,13 +924,14 @@ async fn managed_daemon_check(
         }
         return Ok((Some(json!({"status":"paused"})), period));
     }
+    let job = WatchedJob::host();
     check_daemon_and_list(
         ids,
         &policy,
         socket,
         state,
         Recovery {
-            launchctl: "/bin/launchctl",
+            job: &job,
             data,
             policy_file: Some(&file),
             live,
@@ -987,17 +944,20 @@ async fn managed_daemon_check(
 }
 
 /// Exit code of a watchdog that found the database on another schema version
-/// than its own build: launchd's `KeepAlive` then starts it on the binary now
+/// than its own build: the service manager then starts it on the binary now
 /// installed, where a retry in place would stay blind forever.
 const EXIT_SCHEMA_SKEW: i32 = 3;
 
 /// Records a skew after a failed pass and stops both loops gracefully, so a
-/// claimed launchd request settles before the process exits. Any other error
+/// claimed restart request settles before the process exits. Any other error
 /// (a WAL without its `-shm` right after a daemon stop, a missing file, a
 /// policy reload) is transient and keeps the in-place retry.
 fn exit_on_schema_skew(error: &str, exit: &std::cell::Cell<i32>, stopping: &AbortSignal) {
     if crate::storage::db::is_schema_skew(error) {
-        eprintln!("watchdog: exiting {EXIT_SCHEMA_SKEW} so launchd restarts it");
+        eprintln!(
+            "watchdog: exiting {EXIT_SCHEMA_SKEW} so {} restarts it",
+            Manager::host().name()
+        );
         exit.set(EXIT_SCHEMA_SKEW);
         stopping.abort();
     }
@@ -1117,6 +1077,10 @@ pub fn main_entry(args: &[String]) -> i32 {
         std::env::var_os("FLEET_CONFIG_DIR").map_or_else(default_config_dir, PathBuf::from);
     let data = std::env::var_os("FLEET_DATA_DIR").map_or_else(default_data_dir, PathBuf::from);
     if args == ["--print-plist"] {
+        if !cfg!(target_os = "macos") {
+            eprintln!("--print-plist is for macOS; `fleet-service` installs the systemd unit");
+            return 2;
+        }
         match std::env::current_exe() {
             Ok(exe) => {
                 let home = std::env::home_dir().unwrap_or_default();
@@ -1212,7 +1176,6 @@ pub fn main_entry(args: &[String]) -> i32 {
         };
         let liveness = async {
             while !stopping.is_aborted() {
-                // A claimed launchd request must settle before graceful exit.
                 let result = managed_daemon_check(None,&config_dir, &data, &socket, &state, true, &stopping).await;
                 ready.send_replace(matches!(result, Ok((None, _))));
                 let delay = match result {
@@ -1483,8 +1446,9 @@ if [ -f '{swap_job}' ]; then printf '%s' /another/config > '{job_config}'; rm '{
                 .lines()
                 .count()
         };
+        let job = WatchedJob::launchd(launchctl.to_str().unwrap());
         let recovery = || Recovery {
-            launchctl: launchctl.to_str().unwrap(),
+            job: &job,
             data,
             policy_file: Some(&policy_file),
             live: true,
@@ -1648,7 +1612,10 @@ if [ -f '{swap_job}' ]; then printf '%s' /another/config > '{job_config}'; rm '{
         assert_eq!(actions_taken(), 1);
         assert_eq!(
             fs::read_to_string(&actions).unwrap().trim(),
-            format!("kickstart -k {}", launchd_job())
+            format!(
+                "kickstart -k gui/{}/{LABEL}",
+                crate::peer::native::current_uid()
+            )
         );
 
         // Replacing the config revokes the evidence used by a running watchdog.

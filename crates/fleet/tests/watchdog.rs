@@ -12,11 +12,10 @@ use fleet::config::superagent::WatchdogConfig;
 use fleet::daemon::daemon::start_daemon;
 use fleet::daemon::watchdog::owner_only;
 use fleet::peer::caller::Caller;
+use fleet::service::manager::WatchedJob;
 use fleet::storage::db::{NewThread, Storage, ThreadFields, ThreadState};
 use fleet::time::{iso_string, now_ms};
-use fleet::watchdog::{
-    Verdict, WatchdogState, judgment, plist, progress_prompt, restart_daemon, sweep,
-};
+use fleet::watchdog::{Verdict, WatchdogState, judgment, plist, progress_prompt, sweep};
 use serde_json::json;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -167,7 +166,8 @@ fn launchd_definition_is_optional_escaped_and_restart_uses_only_fixed_arguments(
         )
         .expect("script");
         fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).expect("chmod");
-        restart_daemon(binary.to_str().expect("path"))
+        WatchedJob::launchd(binary.to_str().expect("path"))
+            .start_dead(None, dir.path())
             .await
             .expect("fake restart");
         let received = fs::read_to_string(args).expect("args");
@@ -928,7 +928,7 @@ fn lifecycle_change_restarts_confirmations_without_resetting_a_same_session_eval
 
 #[test]
 fn unavailable_daemon_observations_persist_and_restart_requires_dead_confirmed_unpaused_once() {
-    use fleet::watchdog::sweep_with_launchctl;
+    use fleet::watchdog::sweep_with_job;
     run(async {
         let fixture = write_fleet(FleetFixture {
             agents: files(&[(
@@ -961,12 +961,12 @@ fn unavailable_daemon_observations_persist_and_restart_requires_dead_confirmed_u
         let launchctl = root.path().join("fake-launchctl");
         fs::write(&launchctl,format!("#!/usr/bin/python3\nimport sys,json\nwith open({},'a') as out: out.write(json.dumps(sys.argv[1:])+'\\n')\n",json!(calls))).expect("native restart adapter");
         fs::set_permissions(&launchctl, fs::Permissions::from_mode(0o755)).expect("chmod");
-        let binary = launchctl.to_str().expect("path");
+        let job = WatchedJob::launchd(launchctl.to_str().expect("path"));
         let sample = json!({"id":"daemon","session":dead_run.id,"state":"dead"});
         config.superagent.watchdog.restart_daemon = true;
         let first_path = root.path().join("first.sqlite");
         let first = WatchdogState::open(&first_path).expect("first state");
-        let result = sweep_with_launchctl(&config, &data, &socket, &first, None, binary)
+        let result = sweep_with_job(&config, &data, &socket, &first, None, &job)
             .await
             .expect("first unavailable");
         assert_eq!(result[0]["status"], "daemon unavailable");
@@ -993,7 +993,7 @@ fn unavailable_daemon_observations_persist_and_restart_requires_dead_confirmed_u
                 &config.superagent.watchdog,
             )
             .expect("old sample");
-        let result = sweep_with_launchctl(&config, &data, &socket, &disabled, None, binary)
+        let result = sweep_with_job(&config, &data, &socket, &disabled, None, &job)
             .await
             .expect("confirmed disabled");
         assert_eq!(result[0]["confirmed"], true);
@@ -1008,7 +1008,7 @@ fn unavailable_daemon_observations_persist_and_restart_requires_dead_confirmed_u
         };
         for _ in 0..4 {
             advance_sample(&disabled_path);
-            let result = sweep_with_launchctl(&config, &data, &socket, &disabled, None, binary)
+            let result = sweep_with_job(&config, &data, &socket, &disabled, None, &job)
                 .await
                 .expect("continued observation without a model");
             assert_eq!(
@@ -1021,7 +1021,7 @@ fn unavailable_daemon_observations_persist_and_restart_requires_dead_confirmed_u
         advance_sample(&disabled_path);
         let enabled_path = disabled_path;
         let enabled = disabled;
-        let result = sweep_with_launchctl(&config, &data, &socket, &enabled, None, binary)
+        let result = sweep_with_job(&config, &data, &socket, &enabled, None, &job)
             .await
             .expect("fake restart");
         assert_eq!(result[0]["status"], "restart requested");
@@ -1048,7 +1048,7 @@ fn unavailable_daemon_observations_persist_and_restart_requires_dead_confirmed_u
         )
         .expect("second eligible series");
         drop(raw);
-        let result = sweep_with_launchctl(&config, &data, &socket, &enabled, None, binary)
+        let result = sweep_with_job(&config, &data, &socket, &enabled, None, &job)
             .await
             .expect("dedup confirmed restart");
         assert_eq!(result[0]["confirmed"], true);
@@ -1071,7 +1071,7 @@ fn unavailable_daemon_observations_persist_and_restart_requires_dead_confirmed_u
                 &config.superagent.watchdog,
             )
             .expect("alive sample");
-        let result = sweep_with_launchctl(&config, &data, &socket, &alive, None, binary)
+        let result = sweep_with_job(&config, &data, &socket, &alive, None, &job)
             .await
             .expect("alive no restart");
         assert_eq!(result[0]["dead"], false);
@@ -1086,7 +1086,7 @@ fn unavailable_daemon_observations_persist_and_restart_requires_dead_confirmed_u
         writer.set_paused(true).expect("pause");
         let paused = WatchdogState::open(&root.path().join("paused.sqlite")).expect("paused state");
         assert_eq!(
-            sweep_with_launchctl(&config, &data, &socket, &paused, None, binary)
+            sweep_with_job(&config, &data, &socket, &paused, None, &job)
                 .await
                 .expect("paused"),
             vec![json!({"status":"paused"})]

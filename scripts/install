@@ -1,7 +1,11 @@
 #!/bin/sh
 set -eu
 
-data=${FLEET_DATA_DIR:-$HOME/Library/Application Support/fleet}
+case "$(uname)" in
+Darwin) data=$HOME/Library/Application\ Support/fleet ;;
+*) data=$HOME/.local/share/fleet ;;
+esac
+data=${FLEET_DATA_DIR:-$data}
 checkout=${FLEET_SOURCE:-$data/source}
 repo=${FLEET_REPO:-https://github.com/Tonours/fleet.git}
 ref=${FLEET_REF:-main}

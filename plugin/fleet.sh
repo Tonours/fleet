@@ -33,6 +33,7 @@ dist_binaries() {
 	if [ "${FLEET_BUILD:-}" = source ]; then why="FLEET_BUILD=source"; return 1; fi
 	if ! commit=$(git -C "$root" rev-parse --verify --quiet HEAD 2>/dev/null); then why="$root is not a git checkout"; return 1; fi
 	if [ -n "$(git -C "$root" status --porcelain --untracked-files=no 2>/dev/null)" ]; then why="$root has local changes"; return 1; fi
+	if [ "$(uname)" != Darwin ]; then why="dist holds macOS binaries only"; return 1; fi
 	# A build never waits on a prompt or a stalled transfer: it falls back instead.
 	# git's own order: GIT_SSH_COMMAND, core.sshCommand, GIT_SSH, ssh.
 	if [ -n "${GIT_SSH_COMMAND:-}" ]; then
@@ -104,7 +105,10 @@ build)
 	if [ -n "${HERDR_PLUGIN_STATE_DIR:-}" ]; then
 		target=$HERDR_PLUGIN_STATE_DIR/target
 	elif [ -n "${HOME:-}" ]; then
-		target=$HOME/Library/Caches/fleet/target
+		case "$(uname)" in
+		Darwin) target=$HOME/Library/Caches/fleet/target ;;
+		*) target=${XDG_CACHE_HOME:-$HOME/.cache}/fleet/target ;;
+		esac
 	else
 		tmp=${TMPDIR:-/tmp}
 		target=${tmp%/}/fleet-target

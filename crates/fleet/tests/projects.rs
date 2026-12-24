@@ -935,15 +935,20 @@ fn approves_the_interlocutors_project_through_the_socket_replying_with_the_reloa
     });
 }
 
-// it: refuses to restart a daemon that launchd does not supervise
 #[test]
-fn refuses_to_restart_a_daemon_that_launchd_does_not_supervise() {
+fn refuses_to_restart_a_daemon_that_no_service_manager_supervises() {
     run(async {
         let (setup, _dir) = fleet_setup();
         let daemon = start_daemon(setup.options()).await.expect("start");
         let socket = daemon.socket_path.clone();
-        let refusal =
-            "restart needs the launchd agent com.tonours.fleet; restart the daemon yourself";
+        let refusal = format!(
+            "restart needs the {}; restart the daemon yourself",
+            if cfg!(target_os = "macos") {
+                "launchd agent com.tonours.fleet"
+            } else {
+                "systemd unit com.tonours.fleet.service"
+            }
+        );
         assert_eq!(
             call(&socket, json!({"method": "restart"})).await,
             json!({"ok": false, "code": "error", "error": refusal})

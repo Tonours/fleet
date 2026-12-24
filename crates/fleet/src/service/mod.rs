@@ -1,5 +1,10 @@
-//! The launchd service: `fleet-service setup|activate|update|remove`.
+//! The daemon and its watchdog as services of the host:
+//! `fleet-service setup|activate|update|remove`.
+mod agent;
 mod herdr_pack;
 mod launchd;
-pub use launchd::{daemon_log, watchdog_log};
+pub mod manager;
 pub mod setup;
+mod systemd;
+
+pub use agent::{daemon_log, watchdog_log};

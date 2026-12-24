@@ -157,7 +157,7 @@ Limits: 2 reviews at once, 20 runs per 24 hours, 3 attempts per head. A paused o
 
 Fleet posts nothing itself, and a finished review sends no notification. `fleet context` carries the 20 latest as `prReviews`, and `fleet topo` lists them under *Reviews*.
 
-Fleet supplies the observer with no shell, write tool, MCP service or authenticated Fleet socket authority. A macOS sandbox blocks outbound Unix socket connections for the review process and its descendants, except the system name resolver. Diff-only sessions run in a disposable directory. Review runs share the daemon OS account. The operator's installed provider and managed policies are trusted. See [Role and harness limits](development.md#enforcement-boundaries).
+Fleet supplies the observer with no shell, write tool, MCP service or authenticated Fleet socket authority. A macOS sandbox blocks outbound Unix socket connections for the review process and its descendants, except the system name resolver. On Linux a kernel filter refuses them every Unix socket. Diff-only sessions run in a disposable directory. Review runs share the daemon OS account. The operator's installed provider and managed policies are trusted. See [Role and harness limits](development.md#enforcement-boundaries).
 
 A [review requested through a Slack mention](slack.md#commands-in-a-mention) uses a separate path, which `[reviews]` does not enable: a discussion runs `pr-council-review` with `--post`. `fleet review` takes the same path when no review watcher is set.
 

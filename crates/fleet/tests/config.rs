@@ -2057,7 +2057,6 @@ fn takes_slack_review_and_investigate_projects() {
     );
 }
 
-#[cfg(target_os = "macos")]
 #[test]
 fn superagent_cross_checks_and_rule_validation_run_through_the_real_config_loader() {
     let repo = temp_dir();

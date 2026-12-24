@@ -1,6 +1,7 @@
 // An inert adapter for the native one-shot and worker pane. Execute file
 // operations only through the tool registry selected by their final argv.
 const fs = require("node:fs");
+const { lookup } = require("node:dns");
 const { connect } = require("node:net");
 const { basename, join } = require("node:path");
 
@@ -46,9 +47,9 @@ function sessionRefused() {
 	});
 }
 
-// Name resolution needs the system resolver socket: the sandbox must leave it open.
 function resolverReachable() {
 	return new Promise((resolve) => {
+		if (process.platform === "linux") return lookup("localhost", (error) => resolve(!error));
 		const socket = connect("/private/var/run/mDNSResponder");
 		socket.on("error", () => resolve(false));
 		socket.on("connect", () => { socket.destroy(); resolve(true); });

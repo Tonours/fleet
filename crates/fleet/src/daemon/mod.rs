@@ -1,5 +1,7 @@
 #![allow(clippy::type_complexity)]
 pub mod ahead;
+#[cfg(target_os = "linux")]
+mod ahead_bwrap;
 pub mod ahead_processes;
 pub mod ahead_sandbox;
 pub mod asks;

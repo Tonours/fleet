@@ -69,7 +69,7 @@ How to read the table:
 | Codex | Refused, and the refusal is recorded: its shell sandbox alone leaves other tool and MCP configuration outside its boundary. |
 
 - The observer runs as the daemon user. Fleet removes `GH_*`, `GITHUB_*` and `FLEET_*` from its environment and supplies no shell, command runner or publishing tool. Diff-only sessions start in a disposable empty directory.
-- A macOS sandbox denies it outbound Unix socket connections, except the system name resolver socket (`/private/var/run/mDNSResponder`) so the provider's hostname lookups work. The rule covers descendants across daemon restarts, public Fleet status reads included. A provider that needs a Unix-socket proxy is incompatible with this observer.
+- A macOS sandbox denies it outbound Unix socket connections, except the system name resolver socket (`/private/var/run/mDNSResponder`) so the provider's hostname lookups work. The rule covers descendants across daemon restarts, public Fleet status reads included. On Linux a seccomp filter refuses Unix sockets to the same processes, with no exception: names are resolved over the network. A provider that needs a Unix-socket proxy is incompatible with this observer.
 - This is tool restriction, with no separate OS account or scoped GitHub token: provider authentication and the operating-system account still exist. Administrator-managed policy and installed harness binaries remain trusted.
 
 **Requested reviews.** The owner or the live chief pane can invoke `fleet review`, and authenticated Slack review requests enter the same route. Workers, coordinators and native observers cannot use its owner authority.

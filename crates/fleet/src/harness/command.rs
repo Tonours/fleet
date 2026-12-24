@@ -56,6 +56,8 @@ pub struct Options {
     pub timeout_ms: u64,
     pub max_bytes: usize,
     pub signal: Rc<AbortSignal>,
+    /// What the kernel must hold the command to. Without it, no spawn.
+    pub fence: Option<fn(&mut std::process::Command)>,
     pub table: Rc<dyn ProcessTable>,
     pub scanner: Rc<ProcessScanner>,
     #[allow(clippy::type_complexity)]
@@ -81,6 +83,9 @@ pub async fn run(options: Options) -> Result<Exit, String> {
         .stderr(Stdio::piped())
         .kill_on_drop(true);
     native::detach_session(command.as_std_mut());
+    if let Some(fence) = options.fence {
+        fence(command.as_std_mut());
+    }
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) => {

@@ -201,13 +201,19 @@ fn mounted_below(table: &[u8], root: &Path) -> bool {
         || lines.any(|line| mount_point(line).is_none_or(|point| point.starts_with(root)))
 }
 
-/// Field 5 of a `mountinfo` line. The kernel writes space, tab, newline and
-/// backslash as three octal digits.
+/// Field 5 of a `mountinfo` line.
 #[cfg(target_os = "linux")]
-fn mount_point(line: &[u8]) -> Option<PathBuf> {
+pub(in crate::daemon) fn mount_point(line: &[u8]) -> Option<PathBuf> {
+    mount_field(line, 4).filter(|point| point.is_absolute())
+}
+
+/// The path at `index`, from 0, of a `mountinfo` line. The kernel writes
+/// space, tab, newline and backslash as three octal digits.
+#[cfg(target_os = "linux")]
+pub(in crate::daemon) fn mount_field(line: &[u8], index: usize) -> Option<PathBuf> {
     use std::os::unix::ffi::OsStringExt;
 
-    let field = line.split(|byte| *byte == b' ').nth(4)?;
+    let field = line.split(|byte| *byte == b' ').nth(index)?;
     let mut point = Vec::with_capacity(field.len());
     let mut rest = field;
     while let Some((&byte, after)) = rest.split_first() {
@@ -223,9 +229,7 @@ fn mount_point(line: &[u8]) -> Option<PathBuf> {
         point.push(u8::try_from(code).ok()?);
         rest = after;
     }
-    point
-        .starts_with(b"/")
-        .then(|| PathBuf::from(std::ffi::OsString::from_vec(point)))
+    Some(PathBuf::from(std::ffi::OsString::from_vec(point)))
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]

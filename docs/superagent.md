@@ -238,7 +238,7 @@ configured daily recovery limit. It records failed actions for inspection.
 
 Acting Ahead prepares a correction without editing your source checkout or handing the task to an ordinary pane thread. It runs in its own native executor, disabled by default. The following configuration only records observations.
 
-You need macOS `sandbox-exec`, GitHub CLI, a Claude `chief-of-staff` (or a Pi
+You need `sandbox-exec` on macOS or bubblewrap on Linux, GitHub CLI, a Claude `chief-of-staff` (or a Pi
 one with `allow`) and an existing repository in a Fleet project's `repos`. Replace the earlier GitHub
 source block with the one below; do not add a second table with the same name.
 
@@ -285,7 +285,7 @@ explicitly retry an observed job or wait for a new source generation. Keep
 
 In Auto, Fleet clones into a private bare Git directory under its data directory.
 It exports the pinned tree to a temporary directory, runs the exact configured
-command in a native macOS sandbox, and requires a complete ordinary nonzero exit
+command in a sandbox of the system, and requires a complete ordinary nonzero exit
 with the configured failure marker. Spawn errors, signals, timeout, cancellation,
 output overflow and an already passing baseline are not reproductions. One
 attempt at a time and the rolling daily limit are enforced in SQLite, including
@@ -367,18 +367,29 @@ ancestor directory contents are not admitted; the filesystem root and OS runtime
 directories remain readable for bootstrap. Moving above the owned workspace
 can make
 `pwd` fail because the parent cannot be enumerated. This is not separate-account
-isolation from a compromised owner process. Native Git/GitHub clients use the
+isolation from a compromised owner process.
+
+On Linux bubblewrap builds the sandbox from what it needs only: the system's
+programs and libraries, the `read_paths`, the export and the runtime directory.
+Nothing else of the host exists there, so `HOME`, `/etc` and `/run` are absent,
+and it has its own `/tmp`, `/proc` and `/dev`. A `read_paths` entry that is a
+protected path, lies inside one, or overlaps `/tmp`, `/var/tmp`, `/proc`, `/dev`,
+`/run`, `/sys` or the temporary directory fails the attempt. A protected file is
+hidden as it is when the command starts: one that is replaced during the run,
+inside a granted folder, can be read from then on.
+
+Native Git/GitHub clients use the
 owner's existing authentication outside the test sandbox, with native process
 tracking; no credentials are installed or modified.
 
-The executor requires macOS `sandbox-exec`, an existing Claude chief (or a Pi
+The executor requires `/usr/bin/sandbox-exec` on macOS or `/usr/bin/bwrap` on
+Linux, with unprivileged user namespaces allowed, an existing Claude chief (or a Pi
 one with `allow`) and GitHub CLI. There is no unsandboxed fallback. Commands must work offline with
 explicit toolchain paths. Tracked files are bounded to 64 MiB each and 256 MiB
 per tree; editable files to 512 KiB each, command output to 1 MiB. Gitlinks are
 not initialized, non-UTF-8 paths are refused, and archive attributes that change
 the exported tree fail preparation. Arbitrary project toolchains have not been
-validated; non-macOS and physical absence of the fixed sandbox binary are
-untested. Temporary export/runtime paths are retained in attempt receipts for
+validated. Temporary export/runtime paths are retained in attempt receipts for
 inspection; no automatic cleanup of user paths occurs. Source receipts, shadow
 jobs and attempts are retained indefinitely for deduplication and provenance.
 Each attempt also retains an independent bare clone, archives and exports, so

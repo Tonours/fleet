@@ -1,3 +1,5 @@
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+use crate::harness::run::AHEAD_SANDBOX;
 use std::ffi::CString;
 use std::fs::{File, OpenOptions};
 use std::io::Read;
@@ -14,6 +16,25 @@ pub struct Sandbox {
     pub sensitive: Vec<PathBuf>,
 }
 
+/// A command held to a sandbox, and what its start needed on the host: drop it
+/// once the command is over.
+pub(super) struct Launch {
+    pub binary: &'static str,
+    pub args: Vec<String>,
+    pub fence: Option<fn(&mut std::process::Command)>,
+    /// The empty `.git` that covers the place of an absent one.
+    covered_git: Option<PathBuf>,
+}
+
+impl Drop for Launch {
+    fn drop(&mut self) {
+        if let Some(path) = &self.covered_git {
+            let _ = std::fs::remove_dir(path);
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
 fn quoted(path: &Path) -> Result<String, String> {
     let path = path.to_str().ok_or("sandbox path is not UTF-8")?;
     if path.chars().any(char::is_control) {
@@ -23,10 +44,43 @@ fn quoted(path: &Path) -> Result<String, String> {
 }
 
 impl Sandbox {
-    pub fn profile(&self) -> Result<String, String> {
-        if !cfg!(target_os = "macos") {
-            return Err("Ahead requires the macOS sandbox; no unsandboxed fallback".into());
-        }
+    #[cfg(target_os = "macos")]
+    pub(super) fn launch(&self, command: &[String]) -> Result<Launch, String> {
+        let mut args = vec!["-p".into(), self.profile()?];
+        args.extend(command.iter().cloned());
+        Ok(Launch {
+            binary: AHEAD_SANDBOX,
+            args,
+            fence: None,
+            covered_git: None,
+        })
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn launch(&self, command: &[String]) -> Result<Launch, String> {
+        let git = self.work.join(".git");
+        let covered_git = match std::fs::create_dir(&git) {
+            Ok(()) => Some(git),
+            Err(_) if git.is_dir() && !git.is_symlink() => None,
+            Err(error) => return Err(format!("cannot cover {}: {error}", git.display())),
+        };
+        let mut launch = Launch {
+            binary: AHEAD_SANDBOX,
+            args: Vec::new(),
+            fence: Some(crate::platform::fence::fence),
+            covered_git,
+        };
+        launch.args = super::ahead_bwrap::arguments(self, &std::env::temp_dir(), command)?;
+        Ok(launch)
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    pub(super) fn launch(&self, _command: &[String]) -> Result<Launch, String> {
+        Err(crate::harness::run::AHEAD_SANDBOX_REQUIRED.into())
+    }
+
+    #[cfg(target_os = "macos")]
+    fn profile(&self) -> Result<String, String> {
         for secret in &self.sensitive {
             if self.work.starts_with(secret) || self.runtime.starts_with(secret) {
                 return Err(format!(
@@ -256,8 +310,13 @@ pub fn credential_paths(homes: &[PathBuf]) -> Vec<PathBuf> {
         ".codex",
         ".pi",
     ];
+    let state: &[&str] = if cfg!(target_os = "linux") {
+        &[".local/state/fleet"]
+    } else {
+        &[]
+    };
     homes
         .iter()
-        .flat_map(|home| names.iter().map(move |name| home.join(name)))
+        .flat_map(|home| names.iter().chain(state).map(move |name| home.join(name)))
         .collect()
 }

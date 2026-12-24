@@ -93,7 +93,7 @@ function content(tokens: Token[] = [], context?: string): ReactNode {
         return <InlineCode key={i} text={token.text} />;
       case 'code':
         return (
-          <pre key={i} className="overflow-auto rounded-xl border border-border/70 bg-surface-subtle px-4 py-3 font-mono text-sm/6">
+          <pre key={i} className="overflow-auto rounded-xl border border-border/70 bg-surface-subtle px-4 py-3 font-mono text-sm">
             {token.text}
           </pre>
         );

@@ -38,7 +38,7 @@ use std::os::unix::fs::symlink;
 use std::process::Command;
 use std::rc::Rc;
 use std::time::Duration;
-use support::{Env, GIT, git, project_with};
+use support::{Env, git, project_with};
 
 const BRANCH: &str = "fleet/t1-login";
 const PR_FIELDS: &str =
@@ -374,7 +374,7 @@ fn setup_on(
     let dir = format!("{root}/threads/t1");
     fs::create_dir_all(&dir).expect("mkdir");
     assert!(
-        Command::new(GIT)
+        Command::new(common::git_path())
             .args(["init", "--quiet", "-b", BRANCH, &dir])
             .status()
             .expect("git init")
@@ -2652,11 +2652,12 @@ fn wakes_a_sleeping_thread_whose_pr_check_fails_in_a_fresh_pane_with_the_event_i
         let herdr = fixtures::bound_herdr(&fake.binary, &fake.dir);
         let fleet = write_fleet(FleetFixture {
             toml: Some(format!(
-                "timezone = \"Europe/Paris\"\n[binaries]\nnode = \"{}\"\nherdr = \"{}\"\ngit = \"{GIT}\"\ngh = \"{}\"\nclaude = \"{}\"\n",
+                "timezone = \"Europe/Paris\"\n[binaries]\nnode = \"{}\"\nherdr = \"{}\"\ngit = \"{git}\"\ngh = \"{}\"\nclaude = \"{}\"\n",
                 node_path().display(),
                 herdr.display(),
                 gh.binary.display(),
-                harness.display()
+                harness.display(),
+                git = common::git_path()
             )),
             agents: None,
             projects: files(&[(
@@ -3183,7 +3184,7 @@ fn prs_search_feedback_admits_worker_wake_via_admit_pr_feedback() {
             start_pinned: None,
             storage: Rc::clone(&t.env.storage),
             gh: t.gh.binary.to_string_lossy().into_owned(),
-            git: GIT.to_string(),
+            git: common::git_path().to_string(),
             repos: vec![("p1".to_string(), t.dir.clone())],
             start_thread: Rc::new(|_, _| {
                 Box::pin(async {

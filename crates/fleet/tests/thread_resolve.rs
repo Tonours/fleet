@@ -32,7 +32,7 @@ use std::path::Path;
 use std::process::Command;
 use std::rc::Rc;
 use std::time::Duration;
-use support::{Env, GIT, WORKING, as_session, git, project_with, setup_with};
+use support::{Env, WORKING, as_session, git, project_with, setup_with};
 
 const BRANCH: &str = "fleet/t1-login";
 
@@ -67,7 +67,8 @@ fn failing_git(fails: &str) -> String {
     fs::write(
         &path,
         format!(
-            "#!/bin/sh\ncase \"$*\" in *\"{fails}\"*) echo \"fatal: {fails} broke\" >&2; exit 1;; esac\nexec {GIT} \"$@\"\n"
+            "#!/bin/sh\ncase \"$*\" in *\"{fails}\"*) echo \"fatal: {fails} broke\" >&2; exit 1;; esac\nexec {git} \"$@\"\n",
+            git = common::git_path()
         ),
     )
     .expect("write git");
@@ -83,7 +84,7 @@ fn setup(git_binary: Option<String>, with_repo: bool) -> R {
     let repo = format!("{root}/repo");
     let remote = format!("{root}/origin.git");
     assert!(
-        Command::new(GIT)
+        Command::new(common::git_path())
             .args(["init", "--quiet", "-b", "main", &repo])
             .status()
             .expect("git init")
@@ -596,7 +597,8 @@ fn wrapped_git(on_remove: &str) -> String {
     fs::write(
         &path,
         format!(
-            "#!/bin/sh\ncase \"$*\" in *\"worktree remove\"*) eval last=\\${{$#}}; {on_remove};; esac\nexec {GIT} \"$@\"\n"
+            "#!/bin/sh\ncase \"$*\" in *\"worktree remove\"*) eval last=\\${{$#}}; {on_remove};; esac\nexec {git} \"$@\"\n",
+            git = common::git_path()
         ),
     )
     .expect("write git");
@@ -692,7 +694,8 @@ fn puts_the_worktree_back_when_git_cannot_drop_it() {
         );
         let u = setup(
             Some(wrapped_git(&format!(
-                "{GIT} \"$@\"; echo \"fatal: killed late\" >&2; exit 1"
+                "{git} \"$@\"; echo \"fatal: killed late\" >&2; exit 1",
+                git = common::git_path()
             ))),
             true,
         );
@@ -2082,7 +2085,8 @@ fn flaky_git(fails: &str, flag: &str) -> String {
     fs::write(
         &path,
         format!(
-            "#!/bin/sh\ncase \"$*\" in *\"{fails}\"*) if [ -e \"{flag}\" ]; then echo \"fatal: {fails} broke\" >&2; exit 1; fi;; esac\nexec {GIT} \"$@\"\n"
+            "#!/bin/sh\ncase \"$*\" in *\"{fails}\"*) if [ -e \"{flag}\" ]; then echo \"fatal: {fails} broke\" >&2; exit 1; fi;; esac\nexec {git} \"$@\"\n",
+            git = common::git_path()
         ),
     )
     .expect("write git");
@@ -2380,7 +2384,7 @@ fn a1_reports_inspection_failures_without_claiming_saved_work() {
         let u = setup(None, true);
         fs::rename(&u.dir, format!("{}.original", u.dir)).expect("replace with bare directory");
         assert!(
-            Command::new(GIT)
+            Command::new(common::git_path())
                 .args(["init", "--bare", "--quiet", &u.dir])
                 .status()
                 .expect("bare init")
@@ -2473,7 +2477,8 @@ fn a1_pins_the_locale_of_inspection_and_removal_errors() {
         for fails in ["status", "worktree remove"] {
             let path = format!("{}/git", support::keep_dir());
             fs::write(&path, format!(
-                "#!/bin/sh\ncase \"$*\" in *\"{fails}\"*) if [ \"${{LC_ALL-}}\" = C ]; then echo \"fatal: {fails} broke\"; else echo 'fatal: unpinned git locale'; fi >&2; exit 1;; esac\nexec {GIT} \"$@\"\n"
+                "#!/bin/sh\ncase \"$*\" in *\"{fails}\"*) if [ \"${{LC_ALL-}}\" = C ]; then echo \"fatal: {fails} broke\"; else echo 'fatal: unpinned git locale'; fi >&2; exit 1;; esac\nexec {git} \"$@\"\n",
+                git = common::git_path()
             )).expect("git wrapper");
             fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("executable");
             let t = setup(Some(path), true);

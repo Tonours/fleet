@@ -42,8 +42,8 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use support::{
-    Env, GIT, IDLE, StartCall, WORKING, as_session, git, keep_dir, owner, params, project,
-    project_with, repos, setup, setup_with,
+    Env, IDLE, StartCall, WORKING, as_session, git, keep_dir, owner, params, project, project_with,
+    repos, setup, setup_with,
 };
 
 fn id_pattern() -> Regex {
@@ -4194,11 +4194,12 @@ fn daemon_rig_with(tail: &str, thread_harness: &str) -> DaemonRig {
     let project_dir = support::keep_dir();
     let fleet = write_fleet(FleetFixture {
         toml: Some(format!(
-            "timezone = \"Europe/Paris\"\n[binaries]\nnode = \"{}\"\nherdr = \"{}\"\ngit = \"{GIT}\"\nclaude = \"{}\"\npi = \"{}\"\n{tail}",
+            "timezone = \"Europe/Paris\"\n[binaries]\nnode = \"{}\"\nherdr = \"{}\"\ngit = \"{git}\"\nclaude = \"{}\"\npi = \"{}\"\n{tail}",
             node_path().display(),
             herdr.display(),
             harness.display(),
-            harness.display()
+            harness.display(),
+            git = common::git_path()
         )),
         agents: files(&[(
             &format!("{INTERLOCUTOR}.md"),
@@ -5745,14 +5746,15 @@ fn rolls_back_what_a_failed_placement_made_and_keeps_an_older_branch() {
 case " $* " in
     *" worktree add "*)
         if [ -f '{control}/fail' ]; then
-            {GIT} "$@" >/dev/null 2>&1
+            {git} "$@" >/dev/null 2>&1
             echo 'fatal: placement broke' >&2
             exit 1
         fi
         ;;
 esac
-exec {GIT} "$@"
-"#
+exec {git} "$@"
+"#,
+                git = common::git_path()
             ),
         )
         .unwrap();

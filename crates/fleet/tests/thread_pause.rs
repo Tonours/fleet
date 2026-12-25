@@ -206,7 +206,7 @@ fn setup() -> T {
         },
         storage: Rc::clone(&storage),
         panes: Rc::new(Handle(Rc::clone(&panes))),
-        git: support::GIT.into(),
+        git: common::git_path().into(),
         context: Rc::new(|_: &str| Ok(json!({}))),
         log: {
             let log = Rc::clone(&log);

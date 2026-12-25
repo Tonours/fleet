@@ -30,7 +30,7 @@ use std::fs;
 use std::process::Command;
 use std::rc::Rc;
 use std::time::Duration;
-use support::{Env, GIT, git, project_with};
+use support::{Env, git, project_with};
 
 const BRANCH: &str = "fleet/t1-login";
 
@@ -108,7 +108,7 @@ fn setup_with(options: Options) -> T {
         .display()
         .to_string();
     assert!(
-        Command::new(GIT)
+        Command::new(common::git_path())
             .args(["init", "--quiet", "-b", BRANCH, &dir])
             .status()
             .expect("git init")
@@ -1315,11 +1315,12 @@ fn sleeps_a_started_thread_once_idle_with_its_open_pr_at_its_branch_head_closes_
         let herdr = fixtures::bound_herdr(&fake.binary, &fake.dir);
         let fleet = write_fleet(FleetFixture {
             toml: Some(format!(
-                "timezone = \"Europe/Paris\"\n[binaries]\nnode = \"{}\"\nherdr = \"{}\"\ngit = \"{GIT}\"\ngh = \"{}\"\nclaude = \"{}\"\n",
+                "timezone = \"Europe/Paris\"\n[binaries]\nnode = \"{}\"\nherdr = \"{}\"\ngit = \"{git}\"\ngh = \"{}\"\nclaude = \"{}\"\n",
                 node_path().display(),
                 herdr.display(),
                 gh.binary.display(),
-                harness.display()
+                harness.display(),
+                git = common::git_path()
             )),
             agents: None,
             projects: files(&[(

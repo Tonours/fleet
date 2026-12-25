@@ -51,6 +51,17 @@ pub fn fake_binary(dir: &Path, name: &str) -> PathBuf {
     path
 }
 
+/// The git that the tests start. On macOS `/usr/bin/git` is a launcher that takes longer to start than
+/// the git behind it.
+pub fn git_path() -> &'static str {
+    let tools = "/Library/Developer/CommandLineTools/usr/bin/git";
+    if Path::new(tools).exists() {
+        tools
+    } else {
+        "/usr/bin/git"
+    }
+}
+
 pub fn text(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }

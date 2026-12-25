@@ -31,7 +31,6 @@ use std::time::Duration;
 use tempfile::TempDir;
 use tokio::sync::oneshot;
 
-const GIT: &str = "/usr/bin/git";
 const MIN: i64 = 60_000;
 const VIEWER_ID: &str = "U_viewer";
 const TRUSTED_REQUESTER_ID: &str = "U_owner";
@@ -71,7 +70,7 @@ fn agent() -> AgentSpec {
 }
 
 fn git(dir: &Path, args: &[&str]) -> String {
-    let output = Command::new(GIT)
+    let output = Command::new(common::git_path())
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -369,7 +368,7 @@ fn setup_at(dir: TempDir, data_dir: PathBuf, repos: &[&Path], orgs: &[&str]) -> 
         storage: Rc::clone(&storage),
         agent: agent(),
         gh: gh.binary.to_string_lossy().into_owned(),
-        git: GIT.to_string(),
+        git: common::git_path().to_string(),
         repos: repos
             .iter()
             .map(|repo| repo.to_string_lossy().into_owned())

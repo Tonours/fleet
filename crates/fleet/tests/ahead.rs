@@ -728,7 +728,7 @@ mod flow {
         pub owner_home: PathBuf,
     }
     fn git(path: &Path, args: &[&str]) -> String {
-        let out = Command::new("/usr/bin/git")
+        let out = Command::new(common::git_path())
             .args([
                 "-c",
                 "init.defaultBranch=main",
@@ -792,10 +792,13 @@ mod flow {
             });
             common::write_program(
                 &native_git,
-                r#"#!/bin/sh
+                &format!(
+                    r#"#!/bin/sh
 for arg; do [ "$arg" != push ] || exec "$0-push" "$@"; done
-exec /usr/bin/git "$@"
+exec {} "$@"
 "#,
+                    common::git_path()
+                ),
             );
             let storage = Rc::new(open_storage(data.path().join("fleet.sqlite")).expect("db"));
             Self {

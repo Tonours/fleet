@@ -2504,7 +2504,7 @@ fn source_prs(rig: &Rig, gh: &crate::common::gh::FakeGh) -> Rc<fleet::daemon::pr
         feedback: Rc::new(|_| Ok(true)),
         storage: Rc::clone(&rig.storage),
         gh: gh.binary.to_string_lossy().into_owned(),
-        git: "/usr/bin/git".into(),
+        git: crate::common::git_path().into(),
         repos: Vec::new(),
         start_thread: Rc::new(|_, _| {
             Box::pin(async {
@@ -9703,7 +9703,7 @@ fn assert_delayed_review_delivery(status: &str) {
             feedback: Rc::new(|_| Ok(true)),
             storage: Rc::clone(&rig.storage),
             gh: gh.binary.to_string_lossy().into_owned(),
-            git: "/usr/bin/git".into(),
+            git: crate::common::git_path().into(),
             repos: Vec::new(),
             start_thread: Rc::new(|_, _| {
                 Box::pin(async {

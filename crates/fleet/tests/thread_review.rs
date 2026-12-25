@@ -14,7 +14,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
-use support::{Env, GIT, as_session, git, owner, params, project_with, repos, setup_with};
+use support::{Env, as_session, git, owner, params, project_with, repos, setup_with};
 
 struct Rig {
     env: Env,
@@ -37,7 +37,7 @@ fn view(gh: &common::gh::FakeGh, state: &str, fork: bool, sha: &str) {
 }
 
 fn rig(state: &str, fork: bool) -> (Rig, common::gh::FakeGh) {
-    rig_with(state, fork, GIT)
+    rig_with(state, fork, common::git_path())
 }
 
 fn rig_with(state: &str, fork: bool, git_binary: &str) -> (Rig, common::gh::FakeGh) {
@@ -111,7 +111,7 @@ fn discussions(project_dir: &str) -> Vec<String> {
 }
 
 fn git_ok(cwd: &str, args: &[&str]) -> bool {
-    Command::new(GIT)
+    Command::new(common::git_path())
         .args(["-C", cwd])
         .args(args)
         .output()
@@ -304,7 +304,8 @@ fn a_failed_start_keeps_a_folder_something_is_mounted_in() {
         script(
             &wrapper,
             &format!(
-                "case \"$*\" in *' pull/7/head') at=\"$2/data\"; mkdir \"$at\" && {MOUNT};; esac\nexec {GIT} \"$@\""
+                "case \"$*\" in *' pull/7/head') at=\"$2/data\"; mkdir \"$at\" && {MOUNT};; esac\nexec {git} \"$@\"",
+                git = common::git_path()
             ),
         );
         let (rig, _gh) = rig_with("OPEN", false, &wrapper.to_string_lossy());

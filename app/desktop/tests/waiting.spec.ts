@@ -415,39 +415,61 @@ test('An answer on its way keeps its place when a reading gives its question as 
   await expect(request(page)).toContainText('Décision en lecture seule.');
 });
 
+/** The answer to a decision waits until it is let go. */
+async function answerHeld(page: Page) {
+  const rig = await open(page, undefined, true, true, {
+    prepare: (chat) => {
+      seedMessages(chat, 14);
+      alone(chat);
+    },
+  });
+  await expect(page.locator('[data-part=message]')).toHaveCount(14);
+  await option(page).first().click();
+  const { handle } = rig.chat;
+  let arrive: (() => void) | undefined;
+  const arrived = new Promise<void>((done) => {
+    rig.chat.handle = ((q) => {
+      if (!q.answer) return handle(q);
+      arrive = done;
+      return arrived.then(() => handle(q));
+    }) as typeof handle;
+  });
+  await card(page).getByRole('button', { name: 'Envoyer la réponse' }).click();
+  await expect.poll(() => !!arrive).toBe(true);
+  return () => arrive!();
+}
+
 for (const at of ['the button', 'the page'])
   test(`An answer that arrives while the owner reads above leaves the page there, with the keyboard on ${at}`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width: 900, height: 640 });
-    const rig = await open(page, undefined, true, true, {
-      prepare: (chat) => {
-        seedMessages(chat, 14);
-        alone(chat);
-      },
-    });
-    await expect(page.locator('[data-part=message]')).toHaveCount(14);
-    await option(page).first().click();
-    const { handle } = rig.chat;
-    let arrive: (() => void) | undefined;
-    const arrived = new Promise<void>((done) => {
-      rig.chat.handle = ((q) => {
-        if (!q.answer) return handle(q);
-        arrive = done;
-        return arrived.then(() => handle(q));
-      }) as typeof handle;
-    });
-    await card(page).getByRole('button', { name: 'Envoyer la réponse' }).click();
-    await expect.poll(() => !!arrive).toBe(true);
+    const arrive = await answerHeld(page);
     if (at === 'the page') await main(page).focus();
     await scroll(page, 0.3);
     await expect(card(page)).not.toBeInViewport();
     await expect(recall(page)).toBeVisible();
     const from = await main(page).evaluate((el) => el.scrollTop);
-    arrive!();
+    arrive();
     await expect(told(page)).toHaveCount(1);
     await expect(recall(page)).toBeVisible();
     expect(Math.abs((await main(page).evaluate((el) => el.scrollTop)) - from)).toBeLessThanOrEqual(1);
     await expect(at === 'the page' ? main(page) : headline(page)).toBeFocused();
   });
+
+test('An answer that arrives while the owner is still on the request shows what waits next from its first line', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 640 });
+  const arrive = await answerHeld(page);
+  await main(page).focus();
+  await headline(page).evaluate((el) => {
+    const main = el.closest('main')!;
+    main.scrollTop += el.getBoundingClientRect().bottom - main.getBoundingClientRect().top + 8;
+  });
+  await expect(headline(page)).not.toBeInViewport();
+  await expect(card(page).getByRole('button', { name: 'Envoi…' })).toBeInViewport();
+  arrive();
+  await expect(told(page)).toHaveCount(1);
+  await expect(headline(page)).toBeFocused();
+  await expect(headline(page)).toBeInViewport({ ratio: 1 });
+});
 
 test('A digit on the name of a subject answers nothing, and 1 goes to the question', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true);

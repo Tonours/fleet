@@ -220,8 +220,8 @@ test('In the page of the one that asks, a digit on a name or in the menu picks n
   await expect(picked(page)).toHaveCount(0);
 });
 
+/** On one page, going to the question closes the page that covers it. It is the same page that opens again. */
 for (const [where, width, height] of [
-  // Going to the question closes the page that covers it. It is the same page that opens again.
   ['on one page', 900, 944],
   ['in a low window', 1512, 460],
 ] as const)
@@ -1534,7 +1534,7 @@ test('At rest too, messages to an agent that cannot be read say so, and can be r
   await atRest(page).click();
   const late = rig.holdRequest('agent-history');
   await expect.poll(late.calls).toBe(1);
-  // No other reading comes by itself.
+  /** No other reading comes by itself. */
   await page.clock.pauseAt(now + 120_000);
   late.release('timeout');
   await expect(beside(page).locator('.foot')).toContainText('Lecture du fil privé impossible.');

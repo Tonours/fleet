@@ -621,8 +621,8 @@ export const Workspace = memo(function Workspace(props: Props) {
   function openList(list: List, searched?: boolean) {
     pages.openList(list, toPages(searched));
   }
+  /** A name never selects a particular activity: the list holds the ones that nothing else can open. */
   function inspectAgent({ exactRef: ref }: Pick<ObservedAgent, 'exactRef'>, searched?: boolean) {
-    // A name never selects a particular activity: the list holds the ones that nothing else can open.
     if (!ref) return openList({ kind: 'every' }, searched);
     const matched = revalidateAgentRef(board, ref, {
       offline: props.disabled,
@@ -640,7 +640,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     pages.listen();
     setRevealComposer(true);
   }
-  // A link and the menu keep the functions of an earlier drawing.
+  /** A link and the menu keep the functions of an earlier drawing. */
   const acts = useRef({ inspectAgent, openList });
   useLayoutEffect(() => {
     acts.current = { inspectAgent, openList };
@@ -826,10 +826,10 @@ export const Workspace = memo(function Workspace(props: Props) {
   const aside = useRef<Element | null>(null);
   /**
    * What had the focus left. The page that shows in its place takes it: the one under it, or the one that covers it in
-   * a narrower window. For a column that has no room any more, the conversation does.
+   * a narrower window. For a column that has no room any more, the conversation does. What the owner closed gives it
+   * back to its opener first.
    */
   useLayoutEffect(() => {
-    // One that the owner closed gives it back to its opener first.
     queueMicrotask(() => {
       const now = document.activeElement;
       const left = aside.current;
@@ -1098,7 +1098,6 @@ export const Workspace = memo(function Workspace(props: Props) {
         aside.current = target.closest('#side-pane > aside, #list-pane');
         steps.met(target);
       }}
-      // On macOS, WebKit gives no focus to the name that is clicked.
       onClick={({ target }) => steps.met(target as Element)}
     >
       {nav &&

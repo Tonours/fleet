@@ -122,7 +122,6 @@ test('G6 · finds Iris at 900px and 2560px, lists the seven on demand and opens 
   const rig = await open(page, (b) => sevenAgentsBoard(b, 'wait'), true, true, { now, eligible: false });
   const calls = journal(rig.chat);
 
-  // Nothing lists the agents by itself. The search finds Iris.
   await expect(subjects(page)).toHaveCount(0);
   await page.keyboard.press('Control+k');
   await expect(searchBox(page)).toBeFocused();
@@ -159,12 +158,11 @@ test('G6 · finds Iris at 900px and 2560px, lists the seven on demand and opens 
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
 
-  // The menu of the bar lists them all, without typing a name.
   await expect((await every(page)).getByRole('listitem')).toHaveCount(7);
   await page.keyboard.press('Escape');
   await expect(subjects(page)).toHaveCount(0);
 
-  // Wide 2560px: the list has the third column, a click opens one in the second, and nothing else moves.
+  // Wide 2560px: the third column lists all 7, a direct click opens one in the second, and nothing else moves.
   await page.setViewportSize({ width: 2560, height: 1440 });
   await expect(title(page)).toHaveText('Iris · Docs');
   const transcript = page.locator('[data-part=transcript]');
@@ -246,14 +244,13 @@ test('G6 · separates same-project homonyms, catalogue, desktop.others and avoid
   const list = await every(page);
   await expect(list.getByRole('listitem')).toHaveCount(5);
 
-  // Neither unreadable (#81) nor gone (#82) may be at work.
   await expect(list.getByRole('list', { name: 'Sans activité' }).getByRole('listitem')).toHaveText([
     /^Iris · Portail · activité 1 sur 2\s+terminal illisible$/,
     /^Iris · Portail · activité 2 sur 2\s+terminal absent$/,
   ]);
   await expect(list.getByRole('list', { name: 'Au travail' })).toHaveCount(0);
 
-  // Catalogue entry must not borrow #81 or #82, nor open one of them.
+  // Catalogue entry must not borrow #81 or #82.
   const others = list.getByRole('list', { name: 'Autres activités' });
   await expect(others.getByRole('listitem').filter({ hasText: 'Iris' })).toHaveText(/exécution en cours · Portail$/);
   await expect(others).not.toContainText('#8');
@@ -462,7 +459,6 @@ test('G6 · offline, help text, 14px limits and single scroller for a long list'
   await expect(page.getByRole('dialog', { name: 'Raccourcis' })).toContainText(/agent/i);
   await page.keyboard.press('Escape');
 
-  // Offline the list is dated, with zero green dots and 14px limit text.
   rig.state.offline = true;
   await rig.refresh();
   const list = await every(page);
@@ -479,7 +475,6 @@ test('G6 · offline, help text, 14px limits and single scroller for a long list'
   );
   expect(scrollers).toBe(1);
 
-  // It has no filter: the search finds Iris (#30).
   await expect(list.getByRole('searchbox')).toHaveCount(0);
   await page.keyboard.press('Control+k');
   await searchBox(page).fill('Iris');
@@ -676,7 +671,6 @@ test('T1 · the list exposes terminal gaps, blocks and failed ticks without coun
   const list = await every(page);
   await expect(list.getByRole('listitem')).toHaveCount(7);
   for (const label of labels) await expect(list).toContainText(label);
-  // Every width shows the same list, once.
   for (const width of [1280, 2200, 2560]) {
     await page.setViewportSize({ width, height: 1300 });
     await expect(list.getByRole('listitem')).toHaveCount(7);
@@ -708,7 +702,6 @@ test('Agent discussion follows only the chosen thread, keeps the place of a read
   await discuss(page, /Iris · App/);
   const log = pane(page).getByRole('region', { name: 'Conversation de l’agent' });
   const said = (seq: number) => log.getByText(`t0 réponse ${seq}`, { exact: true });
-  // Its last text shows. The ones before it are one click away.
   await expect(said(62)).toBeVisible();
   await expect(said(61)).toHaveCount(0);
   await expect(log).not.toContainText('t1 réponse');
@@ -717,7 +710,6 @@ test('Agent discussion follows only the chosen thread, keeps the place of a read
   await expect(said(3)).toBeAttached();
   await expect(said(2)).toHaveCount(0);
 
-  // What comes never moves what the owner reads, wherever it comes.
   await log.evaluate((el) => { el.scrollTop = 600; });
   const read = said(24);
   await expect(read).toBeInViewport();
@@ -731,11 +723,11 @@ test('Agent discussion follows only the chosen thread, keeps the place of a read
   await expect(said(2)).toBeAttached();
   expect(await top()).toBeCloseTo(place, 0);
 
-  // More than a full page can come while the page is out of view: the missing middle can be read.
   const row = subjects(page).getByRole('button', { name: /Iris · App/ });
   await page.keyboard.press('Escape');
   await expect(row, 'the list that it was opened from').toBeFocused();
   const count = reads().length;
+  /** More than a full page comes while this one is closed: its middle must still be there to read. */
   rig.chat.stream.push(...Array.from({ length: 62 }, (_, i) => event(i + 64)));
   await page.clock.fastForward(6000);
   expect(reads()).toHaveLength(count);
@@ -921,14 +913,13 @@ test('Agent discussion refreshes older pending replies and stops revisiting sett
   }
   await discuss(page, /Iris · App/);
   const log = pane(page).getByRole('region', { name: 'Conversation de l’agent' });
-  // It has said nothing at work: the last message and its answer show.
   await expect(log.getByRole('article')).toHaveText([/Consigne 21.*Répondu/, /Terminé/]);
   await fold(page).click();
   const first = log.getByRole('article').filter({ has: page.getByText('Consigne 1', { exact: true }) });
   await expect(first).toHaveCount(0);
   await log.getByRole('button', { name: 'Messages précédents' }).click();
   await expect(first).toContainText('En file · l’agent finit d’abord son travail');
-  // Each round reads the newest page, then the older one that holds what is still pending.
+  /** Each round reads the newest page, then the older one that holds what is still pending. */
   const round = [undefined, 2];
   await expect.poll(cursors).toEqual([...round, ...round]);
   rig.chat.direct[0].received = now;
@@ -1047,7 +1038,6 @@ test('Agent discussion shows the last text whole as Markdown, over the fold of t
     await expect(log.getByRole('article').filter({ hasText: step })).toContainText('Dans son terminal');
     await expect(log.getByText(step)).toBeVisible();
   }
-  // Older things stay over the text, in their order.
   const tops = await log.locator('article, [data-target=top]').evaluateAll((rows) => rows.map((row) => row.getBoundingClientRect().top));
   expect(tops).toEqual([...tops].sort((a, b) => a - b));
 });
@@ -1170,7 +1160,6 @@ test('A thread opens in the second column, which has one width, and covers Fleet
   const narrowPane = await box(pane(page));
   expect(narrowPane.x).toBe(narrowMain.x);
   expect(narrowPane.width).toBeGreaterThanOrEqual(narrowMain.width);
-  // What was opened closes one page at a time: the subject, the list that it came from, then the conversation is back.
   const back = page.getByRole('button', { name: 'Retour', exact: true });
   await back.click();
   await expect(opener).toBeFocused();

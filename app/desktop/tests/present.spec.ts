@@ -601,7 +601,6 @@ for (const [what, board] of [['named by the daemon', busy], ['of the other tests
 
   test(`The page of an agent has no raw word, on a board ${what}`, { tag: '@flow' }, async ({ page }) => {
     await day(page, board);
-    // The others are requests.
     const doors = (await every(page)).locator('[data-subject]');
     await expect(doors.first()).toBeVisible();
     const count = await doors.count();
@@ -667,13 +666,13 @@ for (const colorScheme of ['light', 'dark'] as const)
     await subjects(page).getByRole('button', { name: /^Keep the filters/ }).click();
     await expect(state(page)).toHaveText('CI en échec à 08:10 · Sans activité depuis 14 min');
     await measure('La page de l’agent');
-    // A long name and a long state are whole beside « × », on two lines when one has no room for both.
+    // A long name and a long state are whole beside « × ».
     const cut = (words: Locator) => words.evaluate((el) => el.scrollWidth > el.clientWidth);
     for (const width of [2560, 1280, 900]) {
       await page.setViewportSize({ width, height: 944 });
       for (const words of [name(page), state(page)]) expect(await cut(words), `${width} px`).toBe(false);
     }
-    // The bar of a phone names both facts. The end of the second one is in « Détails ».
+    /** The bar of a phone names both facts. The end of the second one is in « Détails ». */
     await page.setViewportSize({ width: 390, height: 844 });
     expect(await cut(name(page))).toBe(false);
     const named = await state(page).evaluate((el) => {

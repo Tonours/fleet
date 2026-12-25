@@ -31,7 +31,7 @@ export function useWalk(pages: ReturnType<typeof usePages>, main: RefObject<HTML
   }
 
   return {
-    /** What has the focus, for the column that J and K go on in. */
+    /** What has the focus, for the column that J and K go on in. On macOS a click gives none to a name: it tells it here. */
     met(target: Element) {
       last.current = target.closest<HTMLElement>(named) ?? last.current;
     },

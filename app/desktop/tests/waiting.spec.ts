@@ -1869,8 +1869,10 @@ for (const [what, options] of [
     expect(rig.chat.decisions.calls).toEqual([]);
   });
 
-// The window is low enough for the question to leave by the top while its answers show. With columns it never is:
-// what is under the answers is one sentence.
+/**
+ * The window is low enough for the question to leave by the top while its answers show. With columns it never is:
+ * what is under the answers is one sentence.
+ */
 for (const [where, width, height, text, ratio] of [
   ['on one page', 900, 600, reason, 1],
   // Its last lines and its button show together, so each press brings them back: none is the second one that sends.

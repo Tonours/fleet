@@ -359,8 +359,8 @@ async fn pooled(
 ) -> Result<Value, Failure> {
     // Only replay idempotent reads after transport loss. A refusal, malformed
     // frame, timeout or cancellation discards the connection and its manifest.
-    // An access check scans the owner's files, a look at the blocked agents
-    // asks their host and a jump moves what it shows: one gesture, one attempt.
+    // An access check scans the owner's files and a look at the blocked agents
+    // asks their host: one gesture, one attempt.
     if !matches!(
         method,
         "desktop-snapshot"
@@ -1007,8 +1007,8 @@ mod tests {
         negotiates_alone(blockages::METHOD, "blockages", access::METHOD, "access").await;
     }
 
-    // it: showing a terminal is the daemon's own `jump`. Its right is `owner`,
-    // its reply has no version, and what the daemon says of itself is not read.
+    /// Showing a terminal is the daemon's own `jump`. Its right is `owner`,
+    /// its reply has no version, and what the daemon says of itself is not read.
     #[tokio::test]
     async fn a_terminal_shows_only_where_the_owner_may_jump() {
         let peer = |right: Option<&str>, reply: Value| {

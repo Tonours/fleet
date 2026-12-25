@@ -305,7 +305,7 @@ test('the words beside a name go on from it, and never repeat the title over the
   assert.equal(beside('En pause, à ta demande', 'rest'), 'à ta demande');
   assert.equal(beside('En échec', 'fail'), '');
   assert.equal(beside('Finissait hier', 'done'), 'finissait hier');
-  // A whole sentence is what someone wrote.
+  /** A whole sentence is what someone wrote. */
   for (const sentence of ['On garde la page ?', 'Cet agent est bloqué.', 'Deux choix : la page, ou la liste. Je garde la page.'])
     assert.equal(beside(sentence, 'wait'), sentence);
 });

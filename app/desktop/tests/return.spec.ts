@@ -78,7 +78,7 @@ test('AC-3 · the keyboard alone opens the recap, reads it and marks it as read'
 for (const on of ['the recap', 'Lu'])
   test(`AC-3 · → on ${on} goes to the next column, and marks nothing`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width: 1512, height: 944 });
-    // Without facts to unfold, J stops on Lu.
+    /** Without facts to unfold, J stops on Lu. */
     const { marks } = await start(page, (chat) => void (chat.state.paged = on !== 'Lu'));
     await reach(page, on === 'Lu' ? lu(page) : block(page).locator('summary'));
     await page.keyboard.press('ArrowRight');
@@ -502,7 +502,7 @@ for (const colorScheme of ['light', 'dark'] as const)
       expect(await shapes(page), `${width}`).toEqual([]);
       expect(await tinted(page), `${width}`).toEqual([]);
       expect(await unmarked(page), `${width}`).toEqual([]);
-      // The question beside it can have one.
+      /** The question beside it can have one. */
       expect((await filled(page)).length, `${width}`).toBeLessThanOrEqual(width < 1200 ? 0 : 1);
       await expect(decisions(page).locator('[data-variant=default]')).toHaveCount(0);
       const wide = await decisions(page).evaluate((el) =>

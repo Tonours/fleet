@@ -123,7 +123,7 @@ export function createPlace() {
     const rooms = {
       '--composer': `${foot.offsetHeight}px`,
       '--opening': `${opening().offsetHeight}px`,
-      // To the fraction of a pixel: on a large screen its lines do not end on a whole one.
+      /** To the fraction of a pixel: on a large screen its lines do not end on a whole one. */
       '--head': `${opening().querySelector('[data-part=head]')!.getBoundingClientRect().height}px`,
     };
     const changed = Object.entries(rooms).filter(([name, room]) => style.getPropertyValue(name) !== room);

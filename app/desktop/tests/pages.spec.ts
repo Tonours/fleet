@@ -172,7 +172,7 @@ for (const size of ['phone', 'two'] as const)
       await expect(pane).toBeVisible();
       const head = (await pane.locator('[data-part=head]').boundingBox())!;
       const { top } = await firstLine(pane.locator('.scroller'));
-      // The box of a letter is a whole number of pixels, its line is not.
+      /** The box of a letter is a whole number of pixels, its line is not. */
       expect(Math.round(top - head.y - head.height), label).toBe(24);
     };
     await opens(page, 'Filtres de recherche');
@@ -214,7 +214,7 @@ for (const size of ['two', 'three'] as const)
     const { adjust } = afternoon();
     let more = false;
     const rig = await day(page, { ...named(night()), adjust: (board) => more && adjust(board) });
-    // A long sentence takes two lines, whatever the font.
+    /** A long sentence takes two lines, whatever the font. */
     await page.addStyleTag({ content: 'h1 { max-width: 24rem }' });
     const [root, count] = size === 'two' ? [16, 2] : [18, 3];
     const heads = (rems: number) =>
@@ -240,7 +240,7 @@ for (const size of ['two', 'three'] as const)
     await every(page);
     await heads(4);
 
-    // On one page the head of a page is the bar.
+    /** On one page the head of a page is the bar. */
     await resize(page, 'one');
     await expect.poll(async () => (await subjects(page).locator('[data-part=head]').boundingBox())!.height).toBe(48);
     await resize(page, size);
@@ -346,7 +346,6 @@ test('J goes through the names, the second column follows, and ten names read on
   expect(reads(rig).length).toBe(from);
   await page.clock.runFor(1);
   await expect.poll(() => reads(rig).length).toBe(from + 1);
-  // One that was read already waits too.
   for (const key of ['k', 'j']) {
     await page.keyboard.press(key);
     await page.clock.runFor(149);
@@ -371,7 +370,7 @@ test('A key that comes back to the subject at rest waits too before it is read',
   rig.calls.length = 0;
   await press('j', 'Droits des invites');
   await page.clock.runFor(1000);
-  // Each reading comes in its turn: this one is after any other that the first J asked for.
+  /** Each reading comes in its turn: this one is after any other that the first J asked for. */
   await press('j', 'Reparer la ci');
   await page.clock.runFor(150);
   await expect.poll(() => reads(rig), 'the first one was there').toEqual(['t0']);
@@ -406,7 +405,7 @@ test('J on another name of the subject that shows does not read its PR again', {
   await page.keyboard.press('j');
   await expect(names.nth(1)).toBeFocused();
   await page.clock.runFor(1000);
-  // The session of the next one is read after anything that the first J asked for.
+  /** The session of the next one is read after anything that the first J asked for. */
   await page.keyboard.press('j');
   await expect(name(page)).toHaveText('Export csv');
   await page.clock.runFor(150);
@@ -511,7 +510,7 @@ test('A name clicked on a Mac, which gives it no focus, has it once its page clo
     await expect(name(page)).toHaveText('Export csv');
     await expect(name(page)).toBeFocused();
   };
-  // J was in the third column, which has this subject too.
+  /** J was in the third column, which has this subject too. */
   await row(list(page), 'Factures en double').focus();
   await clicks();
   await page.keyboard.press('j');
@@ -563,7 +562,7 @@ test('While the owner writes to an agent, J moves the focus and nothing else', {
 for (const size of ['phone', 'two', 'three'] as const)
   test(`« Tous les sujets » takes its column, and a row gives its place back, ${size}`, { tag: '@flow' }, async ({ page }) => {
     await resize(page, size);
-    // Low enough for the list to scroll.
+    /** Low enough for the list to scroll. */
     if (size === 'three') await page.setViewportSize({ width: 2560, height: 900 });
     await day(page, afternoon());
     await every(page);
@@ -575,7 +574,6 @@ for (const size of ['phone', 'two', 'three'] as const)
     await row(list, 'Theme sombre').scrollIntoViewIfNeeded();
     const at = await spot(box);
     expect(at[0]).toBeGreaterThan(100);
-    // Its rows open one after the other.
     for (const subject of ['Theme sombre', 'Webhooks en retard', 'Theme sombre']) {
       const y = (await row(list, subject).boundingBox())!.y;
       await row(list, subject).click();
@@ -602,7 +600,6 @@ test('The page of a subject has the dot of its title in « Tous les sujets »', 
   await resize(page, 'three');
   const today = named(night());
   const [, guest, , , , , , mail, contacts] = today.subjects;
-  // The Chief decides for the first one. The second one sleeps, and Fleet has closed its terminal.
   Object.assign(guest, { state: 'blocked', pane: { agent: guest.slug, state: 'idle', harness: 'Codex' } });
   Object.assign(mail, { state: 'sleeping', pane: { agent: mail.slug, state: 'gone', harness: 'Codex' } });
   put('silent', contacts);
@@ -720,7 +717,7 @@ for (const size of ['phone', 'two'] as const)
     await resize(page, size);
     const pull = pulls({ ...quiet(), asks: [] });
     pull.first.files = many(6, 'day');
-    // Another one is at rest: nothing but its place in the last ones read keeps this page.
+    /** Another one is at rest: nothing but its place in the last ones read keeps this page. */
     await day(page, { ...pull, asks: [rule] });
     await opens(page, 'Iris');
     const files = beside(page).getByRole('list', { name: 'Fichiers changés' }).getByRole('listitem');
@@ -766,7 +763,6 @@ test('An agent chosen in a search that is late is not replaced by the session th
   await expect(gone).toBeVisible();
   await expect(beside(page).getByRole('button', { name: 'Détails' })).toHaveCount(0);
   await expect(atRest(page)).toHaveAttribute('aria-disabled', 'true');
-  // Not even when the one that it was opened for is back: the owner opens it again.
   session = 'session-t2';
   rig.asks.pop();
   await poll(page);
@@ -780,7 +776,6 @@ test('An agent chosen in a search that is late is not replaced by the session th
   };
   await page.keyboard.press('Escape');
   await opensIt();
-  // Its session changes while nobody reads its page: its name opens the one that it has now.
   session = 'session-new';
   rig.asks.push(cause);
   await poll(page);
@@ -826,7 +821,7 @@ for (const size of ['phone', 'two', 'three'] as const)
     if (size === 'three') await expect(name(page), 'the one that asks stays beside').toHaveText('Droits des invites');
     const all = waits.getByRole('button', { name: 'Toutes les demandes' });
     const { left } = await firstLine(waits.locator('.scroller'));
-    // Under the words of its title, or at the edge of a page whose title is in the bar.
+    /** Under the words of its title, or at the edge of a page whose title is in the bar. */
     expect(left).toBeCloseTo(box ? (await firstLine(waits.locator('[data-part=head]'))).left : 20, 0);
     await all.click();
     await expect(page.getByRole('dialog', { name: 'Toutes les demandes' })).toBeVisible();
@@ -1129,14 +1124,12 @@ for (const size of ['phone', 'two', 'three'] as const)
     rig.chat.state.jump = 'internal';
     await open();
     await expect(beside(page).locator('[data-part=line]')).toHaveText('Son terminal n’a pas pu être affiché.');
-    // The other machine has a herdr of its own.
     rig.chat.state.jump = undefined;
     await choose(page, 'macbook-work');
     await expect(source(page)).toHaveAccessibleName(/macbook-work, tout est à jour/);
     await opens(page, 'Filtres de recherche');
     await open();
     await expect(beside(page).locator('[data-part=line]')).toHaveText('Son terminal est affiché dans herdr, sur macbook-work.');
-    // Nothing can show it: the button opens what the menu held beside it.
     const facts = page.getByRole('dialog', { name: 'État et liens' });
     jump = false;
     await poll(page);

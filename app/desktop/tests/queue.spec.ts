@@ -252,7 +252,7 @@ test('G5a · a vanished request never opens its neighbour', { tag: '@flow' }, as
   await rows(page).nth(50).click();
   await expect(view(page).getByText(/La liste a changé ou expiré/)).toBeVisible();
   await expect(rows(page)).toHaveCount(0);
-  // Its closed dialog shows the session of the subject beside the conversation.
+  /** Its closed dialog shows the session of the subject beside the conversation. */
   expect(calls.filter((call) => !call['agent-history'] && !call['agent-stream'])).toHaveLength(1);
 });
 

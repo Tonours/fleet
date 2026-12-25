@@ -279,7 +279,6 @@ test('« Tous les sujets » follows the agents without moving the conversation',
   await expect(agents).toBeHidden();
   await page.keyboard.press('1');
   await expect(agents).toBeVisible();
-  // On two columns it takes the second one.
   await page.setViewportSize({width:2199,height:1300});
   await expect(agents).toBeVisible();
   const { x, width } = (await agents.boundingBox())!;

@@ -86,7 +86,7 @@ export function Page({
 }) {
   const pane = useRef<HTMLElement>(null);
   const [met, meet] = useState<Arrival>();
-  // A closing search hands the focus back in a microtask: the opener is read after it.
+  /** A closing search hands the focus back in a microtask: the opener is read after it. */
   useLayoutEffect(() => {
     if (!arrival || arrival.met) return;
     let current = true;
@@ -101,12 +101,12 @@ export function Page({
       current = false;
     };
   }, [arrival, heading]);
-  // It hides what had the focus: when the owner comes back to Fleet, or makes the window narrower.
+  /** It hides what had the focus: when the owner comes back to Fleet, or makes the window narrower. */
   const covers = one && shown && !hidden;
   useLayoutEffect(() => {
     if (!covers) return;
     let left: Element | null = null;
-    // The column shows once the bar knows the space.
+    /** The column shows once the bar knows the space. */
     queueMicrotask(() => {
       if (pane.current?.contains(document.activeElement)) return;
       left = document.activeElement;

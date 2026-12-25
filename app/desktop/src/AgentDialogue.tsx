@@ -211,8 +211,7 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
     !['working', 'blocked', 'sleeping'].includes(worker.state);
   const extended = !!board.desktop.agentStream;
 
-  // A read is tied to one immutable contact. Board refreshes must not starve
-  // a slow SSH read.
+  /** A read is tied to one immutable contact. Board refreshes must not starve a slow SSH read. */
   const read = useEffectEvent(async (old: boolean, active: () => boolean) => {
     if (!target) return false;
     const history = old && !more ? null : directHistory(scope, target, messages, old, active);
@@ -228,8 +227,10 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
       const page = direct.value;
       const accepted = pending && page.messages.find(m => m.operation === pending);
       if (accepted) settle(accepted);
-      // A page that was away can miss more than one reading. Restart at the newest
-      // contiguous page so the older cursor cannot skip the gap.
+      /**
+       * A page that was away can miss more than one reading. Restart at the newest
+       * contiguous page so the older cursor cannot skip the gap.
+       */
       const restart = !old && !page.messages.some(m => messages.some(prev => prev.seq === m.seq));
       show(previous => {
         const rows = new Map((restart ? [] : previous).map(m => [m.seq, m]));

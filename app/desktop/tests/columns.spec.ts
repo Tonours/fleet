@@ -126,7 +126,6 @@ for (const [width, height] of [
     near([both[1][0], both[1][3]], [sides[0] + 1 + inset, both[0][3]]);
 
     await every(page);
-    // On two columns it has the place of the agent, and of its field.
     expect(await frame(page), 'the whole list').toEqual({ ...rest, fields: both.slice(0, sides.length - 1) });
     await page.keyboard.press('Escape');
     await expect(subjects(page)).toHaveCount(0);
@@ -676,7 +675,7 @@ for (const [width, height] of [[1512, 944], [900, 720]])
     await tab(page, 'Fleet').click();
     await inspect(page);
     const opened = page.getByRole('menu').or(page.getByRole('listbox')).or(page.getByRole('dialog'));
-    // On one page the bar is the head of the agent.
+    /** On one page the bar is the head of the agent. */
     const openers =
       width === 1512
         ? [

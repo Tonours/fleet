@@ -562,10 +562,9 @@ test('A reply names a thread by its unique slug or id, never an ambiguous or unk
   // A sleeping thread stays openable.
   assert.equal(find('prd-2828')?.thread?.member, 'tjc9pfjbqm');
   assert.equal(find('tjc9pfjbqm')?.thread?.member, 'tjc9pfjbqm');
-  // So does one that has finished.
   assert.equal(find('done-thread')?.thread?.member, 'old');
   assert.equal(find('done-thread')?.finished, true);
-  // Without an exact detail, neither opens anything.
+  // A sleeping thread without an exact detail would open an empty list.
   assert.equal(find('asleep-no-session'), null);
   assert.equal(find('done-no-parent'), null);
   // Two members share the slug, or a slug equals another member's id.

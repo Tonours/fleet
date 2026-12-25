@@ -2,7 +2,8 @@
 //!
 //! This is the daemon's own `jump`, as `fleet jump` calls it: it takes no
 //! epoch and its reply has no version. Without a session it goes to the pane
-//! that needs the owner, so a request names one here or never leaves.
+//! that needs the owner, so a request names one here or never leaves. It moves
+//! what the host shows: one gesture, one attempt.
 use crate::Failure;
 use crate::attention::token;
 use serde::{Deserialize, Serialize};

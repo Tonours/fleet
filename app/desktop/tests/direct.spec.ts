@@ -224,7 +224,6 @@ test('A message whose text is lost can be given up, and is never sent again', { 
   await page.evaluate(() => {
     for (const key of Object.keys(localStorage)) if (key.endsWith(':draft')) localStorage.removeItem(key);
   });
-  // Its page closes, then opens again.
   for (const _ of 'xx') await page.keyboard.press('Escape');
   await expect(name(page)).not.toHaveText('Nora');
   await opens(page);
@@ -291,7 +290,6 @@ test('A private message and its answer are on the page of their agent only', { t
   await both(0);
   expect(rig.calls.filter((call) => call['agent-history']?.target?.thread === 't2')).toEqual([]);
 
-  // At rest, alive, then at rest again.
   await opens(page);
   await both(1);
   await page.keyboard.press('Enter');
@@ -316,7 +314,6 @@ test('A private message and its answer are on the page of their agent only', { t
   await opens(page);
   await both(1);
 
-  // It has finished: what follows goes to the Chief, with nothing of what was said in private.
   rig.subjects[2].state = 'resolved';
   await poll(page);
   await expect(field(page)).toHaveCount(0);
@@ -393,7 +390,6 @@ test('A message wakes an agent that sleeps, on a page that stays open until its 
   await expect(field(page)).toHaveCount(0);
   await expect(atRest(page)).toHaveAttribute('aria-disabled', 'true');
   await expect(atRest(page)).toContainText('Merci.');
-  // What was read of the session that left stays, and nothing of the other one comes under it.
   await expect(states(page)).toHaveText(['Répondu 08:45', `${working} 08:45`]);
   const read = () => rig.calls.filter((call) => call['agent-history'] || call['agent-stream']).length;
   const then = read();

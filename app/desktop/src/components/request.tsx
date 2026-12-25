@@ -1,5 +1,16 @@
 import { CornerDownLeft } from 'lucide-react';
-import { useId, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type Ref } from 'react';
+import {
+  createContext,
+  useContext,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+  type Ref,
+} from 'react';
+import { Dot } from '#components/dot';
 import { Button } from '#components/ui/button';
 import { cn } from '#lib/utils';
 import { missionTitle } from '../activity';
@@ -8,8 +19,15 @@ import { columns, useMedia } from '../media';
 import { questionAlone, restOf, watchdog } from '../question';
 import { inWords, named, type Waiting } from '../waiting';
 
+/**
+ * With columns, the page beside holds the whole text of the request and its images: true while they show
+ * there, else what brings them back.
+ */
+export type Beside = true | (() => void) | undefined;
+export const Beside = createContext<Beside>(undefined);
+
 /** What is read under a question: about 80 characters a line. */
-export const prose = 'm-0 max-w-(--measure) text-base whitespace-pre-wrap wrap-anywhere';
+export const prose = 'm-0 max-w-(--line) text-base whitespace-pre-wrap wrap-anywhere';
 
 /**
  * A name in a sentence. The sentence is grey, the name is in ink, and its line says that it opens. No key
@@ -59,11 +77,7 @@ export function Lead({ name, open, says, asked, heading, headingId, aside }: Lea
   };
   const sentence = (
     <>
-      <span
-        aria-hidden
-        data-part="dot"
-        className={cn('mr-2 inline-block size-2 rounded-xs bg-attention', asked ? 'align-[1px]' : 'align-[4px]')}
-      />
+      <Dot tone="attention" className={cn('mr-2 inline-block', asked ? 'align-[1px]' : 'align-[4px]')} />
       {name && (
         <Door open={open} className={asked ? undefined : 'font-semibold underline-offset-[5px]'}>
           {name}
@@ -114,13 +128,14 @@ function Deadline({ until, at }: { until?: number | null; at: string }) {
 
 /**
  * A question of an agent: who asks, the question alone, then what waiting costs. What surrounds the
- * question unfolds in place. A text that no question can tell shows whole on one page, and by its first
- * lines with columns.
+ * question is read beside it, or unfolds in place. A text that no question can tell shows whole on one
+ * page, and by its first lines with columns.
  */
 export function Asked({
   text,
   until,
   at,
+  pictured,
   aside,
   children,
   ...lead
@@ -128,10 +143,14 @@ export function Asked({
   text: string;
   until?: number | null;
   at: string;
+  /** Its answers are two images. */
+  pictured?: boolean;
   /** What waiting costs. */
   children?: ReactNode;
 }) {
-  const [why, showWhy] = useState(false);
+  const beside = useContext(Beside);
+  const [unfolded, unfold] = useState(false);
+  const why = unfolded && !beside;
   const reason = useId();
   const wide = useMedia(columns);
   const whole = useRef<HTMLParagraphElement>(null);
@@ -166,26 +185,31 @@ export function Asked({
     );
   const alone = questionAlone(text);
   const deadline = <Deadline until={until} at={at} />;
-  const fold = (
-    <Button variant="ghost" aria-expanded={why} aria-controls={reason} onClick={() => showWhy(!why)}>
-      {why ? 'Replier' : 'Lire pourquoi'}
-    </Button>
-  );
+  /** The end of the first line: the way to the words, and to the images, that do not show. */
+  const end = (hides: boolean) => {
+    const way = beside !== true && (hides || (beside && pictured)) && (
+      <Button
+        variant="ghost"
+        aria-expanded={beside ? undefined : why}
+        aria-controls={beside ? undefined : reason}
+        onClick={beside ?? (() => unfold(!why))}
+      >
+        {why ? 'Replier' : 'Lire pourquoi'}
+      </Button>
+    );
+    return (
+      (way || aside) && (
+        <>
+          {way}
+          {aside}
+        </>
+      )
+    );
+  };
   if (!alone)
     return (
       <>
-        <Lead
-          {...lead}
-          says={<> attend ta décision{deadline}.</>}
-          aside={
-            ((wide && (why || cut)) || aside) && (
-              <>
-                {wide && (why || cut) && fold}
-                {aside}
-              </>
-            )
-          }
-        />
+        <Lead {...lead} says={<> attend ta décision{deadline}.</>} aside={end(wide && (why || cut))} />
         <p
           ref={whole}
           id={reason}
@@ -204,21 +228,9 @@ export function Asked({
   const rest = restOf(alone);
   return (
     <>
-      <Lead
-        {...lead}
-        says={<> te demande{deadline}{'\u00a0'}:</>}
-        asked={alone.question}
-        aside={
-          (rest || aside) && (
-            <>
-              {rest && fold}
-              {aside}
-            </>
-          )
-        }
-      />
+      <Lead {...lead} says={<> te demande{deadline}{'\u00a0'}:</>} asked={alone.question} aside={end(!!rest)} />
       {children}
-      {rest && (
+      {rest && !beside && (
         <p id={reason} hidden={!why} data-part="request-why" className={cn(prose, 'mt-2')}>
           {rest}
         </p>

@@ -248,9 +248,9 @@ test('Revealing a control of the foot or of the head leaves the reader in place 
   await expect(page.getByRole('button', { name: 'Dernier message' })).toHaveCount(0);
 });
 
-test('The second column of Fleet tracks actual agents without moving the conversation', { tag: '@flow' }, async ({ page }) => {
+test('The third column of Fleet tracks actual agents without moving the conversation', { tag: '@flow' }, async ({ page }) => {
   let running = true;
-  await page.setViewportSize({width: 1680,height:850});
+  await page.setViewportSize({width: 2560,height:1440});
   const rig = await open(page, b => {
     b.desktop.agents = [
       {name:'Iris',project:'Portail',state:running ? 'running' : 'ok',fact:'Analyse CI'},
@@ -267,7 +267,7 @@ test('The second column of Fleet tracks actual agents without moving the convers
   const before = (await chat.boundingBox())!;
   const frame = (await agents.boundingBox())!;
   expect(frame.x).toBeGreaterThan(before.x + before.width);
-  expect(frame.x + frame.width).toBe(1680);
+  expect(frame.x + frame.width).toBe(2560);
   running = false;
   await rig.refresh();
   await expect(agents).toContainText('Aucun agent en cours');
@@ -276,7 +276,7 @@ test('The second column of Fleet tracks actual agents without moving the convers
   await expect(agents).toBeHidden();
   await page.keyboard.press('1');
   await expect(agents).toBeVisible();
-  await page.setViewportSize({width:1199,height:850});
+  await page.setViewportSize({width:2199,height:1300});
   await expect(agents).toBeHidden();
 });
 
@@ -336,12 +336,13 @@ test('Readable transcript and motion preferences on a wide window', { tag: '@com
   seedMessages(rig.chat, 1);
   rig.chat.turns[0].reply = 'Une réponse.\n\nUn autre paragraphe avec PRD-101.';
   await rig.refresh();
-  const card = page.getByRole('complementary', { name: 'Agents' });
-  await expect(card).toContainText('Iris');
   const text = page.locator('[data-part=message] .reading-copy p').last();
   await expect(text).toHaveCSS('font-size', '16px');
   await expect(text).toHaveCSS('line-height', '24px');
   await expect(text.getByRole('link')).toHaveCSS('transition-duration', '0s');
+  await page.setViewportSize({ width: 2560, height: 1440 });
+  const card = page.getByRole('complementary', { name: 'Agents' });
+  await expect(card).toContainText('Iris');
   await expect(card.locator('button').first()).toHaveCSS('transition-duration', '0s');
 });
 

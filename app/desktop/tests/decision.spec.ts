@@ -371,7 +371,7 @@ test(
     await expect(c.locator('[data-part=recommendation-note]')).toHaveCount(0);
 
     // Option previews stay paired by stable option key after moving recommended first.
-    const imgs = c.locator('img');
+    const imgs = page.locator('#side-pane img');
     await expect(imgs).toHaveCount(2);
     const hideRender = rig.chat.decisions.item.renders!.find((r) => r.key === 'hide')!.png!;
     const greyRender = rig.chat.decisions.item.renders!.find((r) => r.key === 'grey')!.png!;
@@ -701,18 +701,20 @@ test('G7 · reading a comparison or navigating the footer cannot select an answe
   expect(rig.chat.decisions.calls).toEqual([]);
 });
 
-test('G7 · an enlarged option preview cannot edit the choice behind it', { tag: '@flow' }, async ({ page }) => {
-  const rig = await open(page, undefined, true, true, { compare: true, eligible: false });
-  const c = card(page);
-  await c.getByRole('button', { name: /Agrandir/ }).first().click();
-  const close = page.getByRole('dialog').getByRole('button', { name: 'Fermer' });
-  await expect(close).toBeFocused();
-  await page.keyboard.press('2');
-  await expect(close).toBeFocused();
-  await page.keyboard.press('Escape');
-  await expect(c.locator('input:checked')).toHaveCount(0, { timeout: 500 });
-  expect(rig.chat.decisions.calls).toEqual([]);
-});
+for (const width of [900, 1280])
+  test(`G7 · an enlarged option preview cannot edit the choice behind it, at ${width} px`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width, height: 820 });
+    const rig = await open(page, undefined, true, true, { compare: true, eligible: false });
+    const c = card(page);
+    await page.getByRole('button', { name: /Agrandir/ }).first().click();
+    const close = page.getByRole('dialog').getByRole('button', { name: 'Fermer' });
+    await expect(close).toBeFocused();
+    await page.keyboard.press('2');
+    await expect(close).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(c.locator('input:checked')).toHaveCount(0, { timeout: 500 });
+    expect(rig.chat.decisions.calls).toEqual([]);
+  });
 
 test('T1 continuity · Enter is a line break in a free response', { tag: '@flow' }, async ({ page }) => {
   const rig = await open(page, undefined, true, true);

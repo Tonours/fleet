@@ -1,7 +1,7 @@
 import { localStore } from './localKeys';
 import { usePoll } from './pollClock';
 import { QuestionHeading } from './Titles';
-import { OptionPreview, previewHeight, useOptionImages } from './OptionPreview';
+import { OptionPreview, pictured, previewHeight, useOptionImages } from './OptionPreview';
 import { compareQuestions, dateLabel } from './board';
 import { Check, Plus } from 'lucide-react';
 import {
@@ -16,7 +16,7 @@ import {
   type Ref,
 } from 'react';
 import { Disclosure } from '#components/disclosure';
-import { Acts, Asked, Go, Lead, prose } from '#components/request';
+import { Acts, Asked, Beside, Go, Lead, prose } from '#components/request';
 import { StatusLabel } from '#components/status-label';
 import { Button, firstClick } from '#components/ui/button';
 import { Dialog } from '#components/ui/dialog';
@@ -82,7 +82,8 @@ function ChoiceKey({ children }: { children: ReactNode }) {
       data-part="choice-key"
       className={cn(
         'invisible my-0.5 size-5 shrink-0 px-0 tabular-nums group-has-[:is([data-option-input],[data-option-other]):focus]/decision:visible phone:hidden',
-        letters && 'group-has-[:is(h1,h2):focus]/decision:visible',
+        letters &&
+          'group-has-[:is(h1,h2):focus]/decision:visible in-[[data-part=split]:has([data-asks]_:focus:not(textarea))]:visible',
       )}
     >
       {children}
@@ -119,7 +120,7 @@ function Question({
   keyHandlerRef?: AnswerKeys;
 }) {
   const choice = useId();
-  const images = useOptionImages(q);
+  const images = useOptionImages(useContext(Beside) ? null : q);
   const ordered = orderedOptions(q, images);
   const multiple = q.mode === 'multiple';
   const advice = recommendation(q);
@@ -576,8 +577,8 @@ interface Props {
   returned?: DeskReturn;
   onConflict?: (id: string) => void;
   onDismiss?: () => void;
-  /** The question that shows, or the first one when they show together. */
-  onAsk?: (question: Prompt | null) => void;
+  /** The question that shows, or the first one when they show together. Null when none can be read. */
+  onAsk?: (question?: Prompt | null) => void;
   /** The daemon has the answer. The draft it was made from is unknown when it left before this window opened. */
   onAnswered?: (receipt: Receipt, draft?: Draft) => void;
   /** The id of what is asked. */
@@ -658,7 +659,8 @@ export function Decision({
   const count = view?.questions.length ?? 0;
   const reviewing = step === count;
   const from = (!conflict && view?.questions[step ?? 0]) || context?.questions[0];
-  useLayoutEffect(() => onAsk?.(from ?? null), [from]);
+  const unreadable = !from && !!problem;
+  useLayoutEffect(() => onAsk?.(unreadable ? null : from), [from, unreadable]);
   const items = scope.board.needsYou.questions.items;
   const previousProject = view?.questions[0]?.project;
   const next =
@@ -1036,7 +1038,13 @@ export function Decision({
           (asking && reviewing ? (
             <Lead {...lead} says=" attend ta décision." asked="Relis tes réponses" />
           ) : (
-            <Asked {...lead} text={(count === 1 ? from?.text : current?.text) ?? inline} until={view?.deadline} at={poll.at}>
+            <Asked
+              {...lead}
+              text={(count === 1 ? from?.text : current?.text) ?? inline}
+              until={view?.deadline}
+              at={poll.at}
+              pictured={!!current && pictured(current)}
+            >
               {current && (view?.cost || others.length > 0) && (
                 <div data-part="decision-context">
                   {view?.cost && <p className={prose}>{view.cost}</p>}

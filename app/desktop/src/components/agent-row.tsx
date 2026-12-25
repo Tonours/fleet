@@ -1,11 +1,12 @@
 import type { ObservedAgent } from '../agents';
 import { PullLink, References } from '../WebLink';
+import { Dot } from './dot';
 
 const colors = {
-  success: ['bg-success', 'text-success'],
-  destructive: ['bg-destructive', 'text-destructive'],
-  warning: ['bg-warning', 'text-warning'],
-  muted: ['bg-muted-foreground', 'text-muted-foreground'],
+  success: 'text-success',
+  destructive: 'text-destructive',
+  warning: 'text-warning',
+  muted: 'text-muted-foreground',
 };
 
 /** A section-only row opens a filtered list from the rail. In that list it has no detail action. */
@@ -16,7 +17,6 @@ export function AgentRow({
   compact?: boolean;
   onInspect: (item: ObservedAgent) => void;
 }) {
-  const [dot, text] = colors[item.tone];
   const context = [item.project, item.source !== 'member' && item.sourceLabel, item.discriminator]
     .filter(Boolean).join(' · ');
   const waiting = !item.workObservedInvalid && item.waitingSummary;
@@ -28,7 +28,7 @@ export function AgentRow({
   return (
     <li className="relative grid min-w-0 gap-1 py-3 wrap-anywhere has-[:hover:enabled]:bg-accent/50 motion-safe:transition-colors">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span aria-hidden className={`size-2 shrink-0 rounded-xs ${dot}`} />
+        <Dot tone={item.tone} />
         {compact || item.route === 'detail' ? (
           <button
             type="button"
@@ -41,7 +41,7 @@ export function AgentRow({
         ) : (
           <span className="min-w-0 text-sm/5 font-medium">{item.name}</span>
         )}
-        <span className={`ml-auto text-sm ${text}`}>{item.statusLabel}</span>
+        <span className={`ml-auto text-sm ${colors[item.tone]}`}>{item.statusLabel}</span>
       </div>
       {(context || summary || showPull) && (
         <div className="pl-4 text-sm text-muted-foreground [&_button]:relative">

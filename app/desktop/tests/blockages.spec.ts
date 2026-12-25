@@ -726,7 +726,7 @@ for (const [width, height] of [[900, 650], [1280, 800], [1680, 910]] as const)
     });
 
 test('I2 review · empty roster reaches a dated check only by gesture, returning to the field', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize({ width: 1680, height: 910 });
+  await page.setViewportSize({ width: 2560, height: 1440 });
   const { chat } = await start(page, { checks: true, adjust(b) {
     empty(b);
     b.desktop.agents = [];

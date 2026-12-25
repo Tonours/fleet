@@ -212,7 +212,7 @@ for (const from of ['inside Fleet', 'from another space'])
   test(`${what} chosen in the search, ${from}, leaves a pending message unchecked`, { tag: '@flow' }, async ({ page }) => {
     const rig = await unsettled(page, (board) => {
       adjust(board);
-      Object.assign(board.desktop.missions[0].members[0], {
+      Object.assign(board.desktop.missions[2].members[0], {
         generation: '1'.repeat(64),
         pane: { agent: 'Iris', state: 'working', harness: 'Codex' },
       });

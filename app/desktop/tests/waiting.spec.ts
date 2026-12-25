@@ -84,21 +84,20 @@ function alone(chat: Chat) {
   };
 }
 
-for (const width of [900, 1280])
-  test(`« Lire pourquoi » gives back every word around the question, at ${width} px`, { tag: '@flow' }, async ({ page }) => {
-    await page.setViewportSize({ width, height: 820 });
-    await open(page, undefined, true, true, { prepare: (chat) => { chat.decisions.item.text = reason; } });
-    await expect(words(page)).toHaveText(question);
-    const why = request(page).locator('[data-part=request-why]');
-    await expect(why).toBeHidden();
-    await name(page, 'Lire pourquoi').press('Enter');
-    await expect(why).toBeVisible();
-    const read = `${await words(page).innerText()} ${await why.innerText()}`;
-    expect(read.split(/\s+/).sort()).toEqual(reason.split(/\s+/).sort());
-    await name(page, 'Replier').press('Enter');
-    await expect(why).toBeHidden();
-    await expect(words(page)).toBeInViewport({ ratio: 1 });
-  });
+test('« Lire pourquoi » gives back every word around the question on one page', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 820 });
+  await open(page, undefined, true, true, { prepare: (chat) => { chat.decisions.item.text = reason; } });
+  await expect(words(page)).toHaveText(question);
+  const why = request(page).locator('[data-part=request-why]');
+  await expect(why).toBeHidden();
+  await name(page, 'Lire pourquoi').press('Enter');
+  await expect(why).toBeVisible();
+  const read = `${await words(page).innerText()} ${await why.innerText()}`;
+  expect(read.split(/\s+/).sort()).toEqual(reason.split(/\s+/).sort());
+  await name(page, 'Replier').press('Enter');
+  await expect(why).toBeHidden();
+  await expect(words(page)).toBeInViewport({ ratio: 1 });
+});
 
 test('A text that holds two questions shows whole, and no title says half of it', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 820 });
@@ -120,8 +119,7 @@ test('A text that holds two questions shows whole, and no title says half of it'
     await page.setViewportSize({ width: 1280, height });
     await expect.poll(async () => (await lines())[0]).toBe(cut);
   }
-  await name(page, 'Lire pourquoi').click();
-  await expect.poll(async () => { const [shown, all] = await lines(); return shown === all && shown > 3; }).toBe(true);
+  await expect(page.locator('#side-pane').getByText(long, { exact: true })).toBeVisible();
 });
 
 test('A deadline is told in the sentence, and says once it has passed', { tag: '@flow' }, async ({ page }) => {
@@ -132,7 +130,7 @@ test('A deadline is told in the sentence, and says once it has passed', { tag: '
   rig.chat.decisions.flags.context!.deadline = now - 3_600_000;
   await page.reload();
   await expect(from).toHaveText(/^Interface te demande, échéance dépassée depuis .*\d\d:\d\d\s:$/);
-  expect(await attention(page), 'the words are not orange, the dot of what waits is').toEqual(['pastille']);
+  expect(await attention(page), 'the words are not orange, the dot of what waits is, and the one beside').toEqual(['pastille', 'pastille']);
 });
 
 test('What picks an answer never sends it, and neither does a message', { tag: '@flow' }, async ({ page }) => {
@@ -423,7 +421,7 @@ for (const on of [true, false])
     await expect(picked).toHaveCount(on ? 1 : 0);
     if (!on) {
       await page.keyboard.press('Enter');
-      await expect(headline(page)).toBeFocused();
+      await expect(composer(page)).toBeFocused();
     }
     // The focus goes to the words of the next question.
     const next = card(page).getByRole('button', { name: 'Continuer' });
@@ -984,7 +982,7 @@ test('Escape leaves one thing at a time, and nothing picked or written is lost',
   await page.setViewportSize({ width: 1512, height: 944 });
   await open(page, (board) => {
     Object.assign(board.desktop, { agentDialogue: true, agentSend: true });
-    Object.assign(board.desktop.missions[0].members[0], {
+    Object.assign(board.desktop.missions[2].members[0], {
       generation: '1'.repeat(64),
       privateRoot: 'parent',
       pane: { agent: 'Iris', state: 'working', harness: 'Codex' },
@@ -994,8 +992,10 @@ test('Escape leaves one thing at a time, and nothing picked or written is lost',
   await option(page).first().click();
   await card(page).getByRole('button', { name: 'Ajouter une précision' }).click();
   await card(page).getByRole('textbox').fill('Même présentation');
-  await page.getByRole('complementary', { name: 'Agents' }).getByRole('button', { name: /^Iris/ }).click();
-  await expect(agent).toBeVisible();
+  await page.keyboard.press('Control+k');
+  await page.getByRole('searchbox').fill('Iris');
+  await page.keyboard.press('Enter');
+  await expect(agent.getByRole('heading', { level: 2 })).toBeFocused();
   await composer(page).fill('À finir');
   await page.keyboard.press('Escape');
   await expect(headline(page), 'the message').toBeFocused();

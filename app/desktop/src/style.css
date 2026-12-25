@@ -38,6 +38,7 @@
   --success: #1e774b;
   --overlay: 0 0 0 1px rgb(0 0 0 / 0.08), 0 12px 32px -8px rgb(0 0 0 / 0.2); /* under what floats, nowhere else */
   --measure: 37.5rem; /* a line of about eighty characters */
+  --line: min(var(--measure), 62ch); /* a text in a narrower font than the one of the Mac keeps to that count */
   --column: clamp(1.5rem, 3.2vw, 3rem); /* on both sides of a column */
   /* A scroll bar that takes room stops a pinned head short of its edge: its line goes on beside it. */
   --head-line: linear-gradient(var(--border), var(--border)) 0 calc(3.5rem - 1px) / 100% 1px no-repeat;
@@ -294,15 +295,15 @@
   [data-part=room] { float: left; width: 0; height: calc(100cqh - var(--composer, 10.75rem) - 1.5rem) }
   [data-part=opening] { margin-inline: calc(-1 * var(--inset)); background: var(--background) }
   [data-part=opening] h1 { white-space: normal }
-  /* One button is filled at a time: the answer that is ready goes before the message. */
-  section:has([data-part=priority] [data-variant=default]) [data-part=composer] [data-variant=default] {
+  /* One button is filled at a time: the answer that is ready goes before the message, unless the page of an agent covers it. */
+  [data-part=split]:has([data-part=priority] [data-variant=default]) :is([data-part=composer], #side-pane > :not([data-settled])) [data-variant=default] {
     border-color: var(--input);
     background: var(--background);
     color: var(--foreground);
     box-shadow: none;
   }
-  section:has([data-part=priority] [data-variant=default]) [data-part=composer] [data-variant=default]:hover { background: var(--accent) }
-  section:has([data-part=priority] [data-variant=default]) [data-part=composer] [data-variant=default]:focus-visible { background: var(--surface-strong) }
+  [data-part=split]:has([data-part=priority] [data-variant=default]) :is([data-part=composer], #side-pane > :not([data-settled])) [data-variant=default]:hover { background: var(--accent) }
+  [data-part=split]:has([data-part=priority] [data-variant=default]) :is([data-part=composer], #side-pane > :not([data-settled])) [data-variant=default]:focus-visible { background: var(--surface-strong) }
   /* What is new in a column appears in its place. */
   @media (prefers-reduced-motion: no-preference) {
     .appear { animation: appear 160ms ease-out }
@@ -369,13 +370,20 @@
       }
     }
   }
-  /* Fleet: the owner answers in the first column and reads in the second. Under 75rem there is one page,
-     and what the owner opens covers it. The other spaces hide the second column, with what is open in it. */
-  [data-part=split]:not([data-columns]) > #side-pane { display: none }
-  [data-part=split] > #side-pane { min-width: 0; min-height: 0 }
+  /* Fleet: the owner answers in the first column, reads in the second and follows in the third. Under 75rem
+     there is one page, and what the owner opens covers it. The other spaces hide the second column and the
+     third, with what is open in them. */
+  [data-part=split] > :is(#side-pane, #list-pane) { min-width: 0; min-height: 0 }
+  [data-part=split]:not([data-columns]) > #side-pane, [data-part=split] > #list-pane { display: none }
+  /* It is one grey darker than what is read, like the bar. */
+  [data-part=split] > #list-pane { --background: var(--surface-subtle); background: var(--background) }
   @media (min-width: 75rem) {
     [data-part=split][data-columns] { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr) }
-    [data-part=split] > #side-pane { border-left: 1px solid var(--border) }
+    [data-part=split] > :is(#side-pane, #list-pane) { border-left: 1px solid var(--border) }
+  }
+  @media (min-width: 137.5rem) {
+    [data-part=split][data-columns] { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr) minmax(0, 4fr) }
+    [data-part=split][data-columns] > #list-pane { display: block }
   }
   @media (width < 75rem) {
     [data-part=split] > #side-pane { display: contents }

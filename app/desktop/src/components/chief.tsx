@@ -3,6 +3,7 @@ import { cn } from '#lib/utils';
 import { dateLabel } from '../board';
 import type { AnswerKeys } from '../Decision';
 import { singleKeys } from '../singleKeys';
+import { Beside } from './request';
 
 /** The mark of the Chief: 28 px beside the headline, 20 px before each of its messages. */
 function Mark({ large }: { large?: boolean }) {
@@ -42,6 +43,8 @@ export function Opening({
   leftOut,
   told,
   label,
+  beside,
+  write,
   children,
 }: {
   headline: string;
@@ -56,6 +59,9 @@ export function Opening({
   told?: string | null;
   /** The name of the request, for a screen reader. */
   label: string;
+  beside: Beside;
+  /** Goes to the field under it, which comes alive. */
+  write?: () => void;
   /** The request. */
   children?: ReactNode;
 }) {
@@ -70,6 +76,9 @@ export function Opening({
           className="outline-none"
           onKeyDown={(e) => {
             if (/^[1-9]$/.test(e.key) && singleKeys()) keys.current?.(e);
+            if (e.key !== 'Enter' || !write) return;
+            e.preventDefault();
+            write();
           }}
         >
           {headline}
@@ -79,7 +88,7 @@ export function Opening({
       {told && <p className="m-0 border-b border-border px-(--inset) py-3">{told}</p>}
       {children && (
         <section data-part="priority" aria-label={label} className="border-b border-border px-(--inset) py-6">
-          {children}
+          <Beside.Provider value={beside}>{children}</Beside.Provider>
         </section>
       )}
     </section>

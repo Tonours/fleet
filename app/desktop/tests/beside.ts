@@ -1,0 +1,282 @@
+import type { Page } from '@playwright/test';
+import { createHash } from 'node:crypto';
+import type { Detail, Prompt, Receipt } from '../src/decisions';
+import type { Member, Reading } from '../src/desktop';
+import { journal, open } from './rig.ts';
+
+/** 08:45 in Paris. */
+export const now = Date.parse('2026-12-16T07:45:00Z');
+const ago = (minutes: number) => now - minutes * 60_000;
+
+/** A thread and the agent that works in it. */
+export interface Subject extends Partial<Pick<Member, 'state' | 'stage' | 'note' | 'pr'>> {
+  id: string;
+  agent: string;
+  project: string;
+  slug: string;
+  /** The last thing it said. */
+  said?: string;
+}
+
+/** A question, which is a decision of its own. */
+export interface Ask extends Partial<Pick<Prompt, 'recommended' | 'renders'>> {
+  id: string;
+  /** The thread that asks. */
+  of: string;
+  text: string;
+  /** The first one is recommended. Its second line says what it leads to. */
+  options?: string[];
+  minutes?: number;
+  /** Other questions that are answered with it. */
+  linked?: Ask[];
+}
+
+type Rig = Awaited<ReturnType<typeof open>>;
+type Prepare = NonNullable<NonNullable<Parameters<typeof open>[4]>['prepare']>;
+
+/** The app on a day with these subjects and these questions. A flow changes them in place, then reads again. */
+export async function day(
+  page: Page,
+  {
+    subjects,
+    asks = [],
+    adjust,
+    prepare,
+    dist,
+  }: {
+    subjects: Subject[];
+    asks?: Ask[];
+    adjust?: (board: Reading) => void;
+    prepare?: Prepare;
+    dist?: string;
+  },
+) {
+  const receipts = new Map<string, Receipt>();
+  const label = (id: string) => {
+    const { project, slug } = subjects.find((one) => one.id === id)!;
+    return project + '/' + slug;
+  };
+  const waiting = () => asks.filter(({ id }) => ![...receipts.values()].some((one) => one.id === id));
+  const prompt = ({ id, of, text, options = [], minutes = 9, linked: _, ...more }: Ask): Prompt => ({
+    id,
+    status: 'open',
+    text,
+    mode: options.length ? 'single' : 'text',
+    seen: 'v1',
+    opened: ago(minutes),
+    asker: label(of),
+    thread: of,
+    project: label(of).split('/')[0],
+    options: options.map((label, i) => ({ key: 'k' + i, label })),
+    recommended: options.length ? 'k0' : undefined,
+    ...more,
+  });
+  const read = (id: string): Detail | undefined => {
+    const ask = asks.find((one) => one.id === id);
+    if (!ask) return;
+    const { linked = [] } = ask;
+    const questions = linked.length ? [ask, ...linked].map((one, i) => prompt({ ...one, id: `${id}-${i}` })) : [prompt(ask)];
+    return { id, state: 'open', revision: 'rev-' + id, questions };
+  };
+
+  let calls: ReturnType<typeof journal> = [];
+  const rig = await open(
+    page,
+    (board) => {
+      Object.assign(board.desktop, {
+        agentDialogue: true,
+        agentSend: true,
+        agentStream: true,
+        agents: [],
+        others: [],
+        missions: subjects.map(({ id, agent, slug, project, state = 'working', stage = 'progress', note = null, pr = null }) => ({
+          id: 'thread:' + id,
+          name: slug,
+          fact: note ?? '',
+          decisions: [],
+          members: [
+            {
+              ...{ id, project, slug, state, stage, note, pr },
+              fact: note ?? '',
+              generation: createHash('sha256').update(id).digest('hex'),
+              privateRoot: 'parent',
+              session: 'session-' + id,
+              pane: { agent, state: state === 'blocked' ? 'blocked' : 'working', harness: 'Codex' },
+              wake: null,
+              activity: null,
+            },
+          ],
+        })),
+      });
+      for (const kind of ['unknown', 'proposals', 'blocked', 'trust'] as const) board.needsYou[kind] = { items: [], more: 0 };
+      board.needsYou.questions = {
+        items: waiting().map((ask) => {
+          const { id, text, asker, project, opened } = prompt(ask);
+          return { id, text, asker, project, createdAt: new Date(opened).toISOString(), actionable: true };
+        }),
+        more: 0,
+      };
+      adjust?.(board);
+    },
+    true,
+    true,
+    {
+      now,
+      dist,
+      prepare(chat) {
+        chat.decisions.adapt = (board) => Object.assign(board, { desktop: { ...board.desktop, decisions: true } });
+        const { handle } = chat.decisions;
+        chat.decisions.handle = (q) => {
+          const id = q.answer?.id ?? (q.decision && 'id' in q.decision ? q.decision.id : undefined);
+          if (id === undefined) return handle(q);
+          const detail = read(id);
+          if (!detail) return 'rejected';
+          if (!q.answer) return { version: 1, ...detail };
+          const { operation } = q.answer;
+          const receipt: Receipt = {
+            ...{ id, operation, state: 'committed', committed: new Date(now).toISOString() },
+            recipients: detail.questions.map(({ thread, asker }) => ({ thread, label: asker, state: 'delivered' })),
+          };
+          chat.decisions.calls.push(q.answer);
+          receipts.set(operation, receipt);
+          return { version: 1, ...receipt };
+        };
+        chat.stream.push(
+          ...subjects.flatMap(({ id, said }) =>
+            said ? [{ thread: id, id: 'said-' + id, source: 'agent' as const, at: ago(12), text: said }] : [],
+          ),
+        );
+        prepare?.(chat);
+        calls = journal(chat);
+      },
+    },
+  );
+  return { ...rig, calls, subjects, asks };
+}
+
+/** Something new that an agent says in its session. */
+export const says = (rig: Rig, thread: string, text: string, at = now) =>
+  rig.chat.stream.push({ thread, id: text, source: 'agent', at, text });
+
+/** The page that shows in the second column. */
+export const beside = (page: Page) => page.locator('#side-pane > aside').filter({ visible: true });
+export const name = (page: Page) => beside(page).locator('[data-part=head] h2');
+/** The third column. */
+export const list = (page: Page) => page.locator('#list-pane');
+
+/** An image for each of two answers, the first one wide, the second one tall. */
+export const renders = (page: Page) =>
+  Promise.all(
+    [
+      [1400, 500],
+      [500, 900],
+    ].map(async (size, i) => {
+      const png = await page.evaluate(([width, height]) => {
+        const canvas = Object.assign(document.createElement('canvas'), { width, height });
+        canvas.getContext('2d')!.fillRect(0, 0, width, height);
+        return canvas.toDataURL().split(',')[1];
+      }, size);
+      return { key: 'k' + i, png, digest: createHash('sha256').update(png).digest('hex') };
+    }),
+  );
+
+export const portal: Subject = {
+  id: 't0',
+  agent: 'Iris',
+  project: 'portail',
+  slug: 'reparer-la-ci',
+  state: 'blocked',
+  stage: 'needs',
+  said: 'La CI casse au même endroit après deux relances.',
+};
+export const guests: Subject = {
+  id: 't1',
+  agent: 'Oscar',
+  project: 'portail',
+  slug: 'droits-des-invites',
+  state: 'blocked',
+  stage: 'needs',
+  said: 'Je compare la page des membres et celle du partage.',
+};
+export const search: Subject = {
+  id: 't2',
+  agent: 'Nora',
+  project: 'portail',
+  slug: 'filtres-de-recherche',
+  said: 'Les filtres sont faits. Je lance les tests, puis je te montre le résultat.',
+  pr: { number: 240, state: 'OPEN', url: 'https://github.com/atelier/portail/pull/240' },
+};
+const others: Subject[] = [
+  ['Atlas', 'clients', 'export-csv'],
+  ['Maud', 'factures', 'factures-en-double'],
+  ['Basile', 'portail', 'navigation-au-clavier'],
+  ['Léa', 'portail', 'photo-de-profil'],
+  ['Zoé', 'portail', 'notifications-par-mail'],
+  ['Milo', 'clients', 'import-des-contacts'],
+  ['Anouk', 'portail', 'calendrier-partage'],
+  ['Hugo', 'factures', 'prix-avec-taxe'],
+  ['Inès', 'clients', 'webhooks-en-retard'],
+  ['Jules', 'portail', 'journal-des-actions'],
+  ['Lila', 'vitrine', 'theme-sombre'],
+  ['Marius', 'vitrine', 'traductions-en-espagnol'],
+  ['Noé', 'portail', 'archivage-des-dossiers'],
+  ['Olga', 'portail', 'etiquettes-en-couleur'],
+  ['Paul', 'portail', 'commentaires-epingles'],
+  ['Rosa', 'portail', 'pieces-jointes-lourdes'],
+  ['Sacha', 'clients', 'tri-des-tableaux'],
+  ['Théo', 'portail', 'raccourcis-clavier'],
+  ['Ulysse', 'factures', 'impression-des-devis'],
+  ['Vera', 'clients', 'sauvegarde-de-nuit'],
+  ['Yann', 'portail', 'sessions-expirees'],
+  ['Alba', 'portail', 'invitations-par-lien'],
+].map(([agent, project, slug], i) => ({
+  id: 't' + (i + 3),
+  ...{ agent, project, slug },
+  said: 'La page est faite, il me reste les cas d’erreur.',
+}));
+
+export const cause: Ask = {
+  id: 'cause',
+  of: 't0',
+  text:
+    'La CI casse au même endroit après deux relances : le test attend une réponse que le serveur n’envoie plus depuis la mise à jour de mardi. ' +
+    'Je peux corriger le serveur, ce qui touche aussi la page des tarifs, ou retirer le test et livrer aujourd’hui. ' +
+    'J’ai vérifié que rien d’autre ne casse. On corrige la cause de la panne, ou on retire le test ?',
+  options: [
+    'Corriger la cause\nUne demi-journée de plus, mais la panne ne revient pas.',
+    'Retirer le test\nOn livre aujourd’hui, et la panne reste cachée.',
+  ],
+};
+/** No question tells it alone. */
+export const rule: Ask = {
+  id: 'rule',
+  of: 't1',
+  minutes: 21,
+  text:
+    'Deux agents ont besoin de la même règle avant de continuer. Aujourd’hui un invité voit la liste complète des membres quand il ouvre le partage d’un dossier, ' +
+    'alors que la page des membres la lui cache. Le support a reçu trois messages à ce sujet ce mois-ci. Je propose de suivre la page des membres : ' +
+    'l’invité voit seulement son équipe, partout. L’autre choix garde la liste complète et demande une option pour la cacher. ' +
+    'Je n’ai rien changé pour l’instant, et les deux branches attendent ta réponse.',
+  options: [
+    'Seulement son équipe\nC’est déjà la règle de la page des membres.',
+    'Toute la liste\nPlus simple à faire, mais plus ouvert.',
+  ],
+};
+export const place: Ask = {
+  id: 'place',
+  of: 't2',
+  minutes: 4,
+  text: 'J’ai fait les deux versions pour que tu voies. On met les filtres au-dessus de la liste, ou à gauche ?',
+  options: ['Au-dessus de la liste\nLa liste garde toute sa largeur.', 'À gauche de la liste\nTous les filtres restent visibles.'],
+};
+
+/** The usual morning of AC-1: one question, and six other subjects. */
+export const morning = () => ({ subjects: [portal, guests, search, ...others.slice(0, 4)].map((one) => ({ ...one })), asks: [cause] });
+/** The busy afternoon of AC-1: 25 subjects, three questions and a message to check. */
+export const afternoon = () => ({
+  subjects: [portal, guests, search, ...others].map((one) => ({ ...one })),
+  asks: [cause, rule, place],
+  adjust: (board: Reading) => {
+    board.needsYou.unknown = { items: [{ agent: 'slack', summary: 'Envoi Slack incertain' }], more: 0 };
+  },
+});

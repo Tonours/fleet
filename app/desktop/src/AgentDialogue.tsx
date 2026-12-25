@@ -6,7 +6,6 @@ import { missionTitle } from './Titles';
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowUp } from 'lucide-react';
 import { Button, firstClick } from '#components/ui/button';
-import { Kbd } from '#components/ui/kbd';
 import { cn } from '#lib/utils';
 import { dateLabel } from './board';
 import type { Member, Mission, Scope } from './desktop';
@@ -76,6 +75,17 @@ function saved(key: string) {
   } catch {
     return null;
   }
+}
+
+const threadKey = (scope: Scope, target: AgentTarget) => cachePrefix(scope) + 'agent:' + JSON.stringify(target);
+
+/** The drafts that this device refused to keep, for as long as the window is open. */
+const memory = new Map<string, string>();
+
+/** What waits in the field of an agent, on this device. */
+export function agentDraft(scope: Scope, target: AgentTarget) {
+  const draft = threadKey(scope, target) + ':draft';
+  return memory.get(draft) ?? saved(draft) ?? '';
 }
 
 // A retry shares its operation with the first send. Mark it locally so a
@@ -187,7 +197,7 @@ export function AgentDialogue({ scope, contact, summary }: {
   const { board, disabled } = scope;
   const { target, name } = contact;
   const epoch = board.desktop.feed.cursor.epoch;
-  const key = cachePrefix(scope) + 'agent:' + JSON.stringify(target);
+  const key = threadKey(scope, target);
   const draft = key + ':draft';
   const receipt = key + ':pending';
   const list = useRef<HTMLDivElement>(null);
@@ -208,7 +218,7 @@ export function AgentDialogue({ scope, contact, summary }: {
   const [paused, pause] = useState(false);
   const [older, setOlder] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [text, change] = useState(() => saved(draft) ?? '');
+  const [text, change] = useState(() => agentDraft(scope, target));
   useLayoutEffect(() => {
     const el = input.current;
     // In a low window a line typed pushes the button below the fold. Bring it back.
@@ -216,7 +226,7 @@ export function AgentDialogue({ scope, contact, summary }: {
   }, [text]);
   const [pending, remember] = useState(() => pendingOperation(receipt));
   const [missing, markMissing] = useState(false);
-  const [unsaved, markUnsaved] = useState(false);
+  const [unsaved, markUnsaved] = useState(() => memory.has(draft));
   const mission = board.desktop.missions.find((m) =>
     m.members.some((a) => a.id === target.thread && a.generation === target.generation),
   );
@@ -337,8 +347,10 @@ export function AgentDialogue({ scope, contact, summary }: {
     try {
       if (value) localStore.setItem(draft, value);
       else localStore.removeItem(draft);
+      memory.delete(draft);
       markUnsaved(false);
     } catch {
+      memory.set(draft, value);
       markUnsaved(true);
     }
   }
@@ -524,13 +536,14 @@ export function AgentDialogue({ scope, contact, summary }: {
       {board.paused && <p>Fleet en pause.</p>}
       {unsaved && <p role="status">Brouillon en mémoire uniquement.</p>}
       {pending && <p>{missing ? 'Aucun reçu pour le moment.' : 'Envoi à vérifier.'}</p>}
-      <div className="composer-box">
+      <div className="composer-box flex flex-wrap items-end gap-x-2 gap-y-1">
         <textarea
           spellCheck={false}
           autoCorrect="off"
           ref={input}
           aria-label={'Message direct à ' + name}
-          placeholder={'Question ou consigne pour ' + name + '…'}
+          placeholder="Écrire à l’agent…"
+          className="min-h-8 min-w-0 flex-1 p-1 phone:min-h-11 phone:py-2.5"
           rows={1}
           value={text}
           readOnly={!!pending || live === false || !mission || !board.desktop.agentSend}
@@ -538,70 +551,62 @@ export function AgentDialogue({ scope, contact, summary }: {
           onKeyDown={(e) => {
             if (submitsMessage(e.nativeEvent) && !pending && !unsaved) {
               e.preventDefault();
-              void send(false);
+              // Held on the title of its column, the key leads here and goes on.
+              if (!e.repeat) void send(false);
             }
           }}
           onChange={(e) => edit(e.target.value)}
         />
-        <div className="flex min-h-8 flex-wrap items-center justify-end gap-2">
-          {!board.desktop.agentSend ? (
-            <p className="m-0 mr-auto px-1 text-xs">Envoi indisponible · Lecture seule.</p>
-          ) : pending ? (
-            <div className="flex w-full flex-wrap items-center gap-2">
-              <Button variant="default" disabled={busy || disabled} onClick={firstClick(() => void send(true))}>
-                Vérifier le reçu
-              </Button>
-              {missing && (!text || live === false || !worker) && (
-                <>
-                  <p className="m-0 text-xs">
-                    {!text ? 'Le brouillon a été effacé.' : 'Le destinataire est indisponible.'} Un envoi en
-                    cours peut encore arriver.
-                  </p>
-                  <Button
-                    variant="ghost"
-                    onClick={() => {
-                      try {
-                        forget(pending);
-                      } catch {
-                        warn('Reçu local indisponible.');
-                      }
-                    }}
-                  >
-                    Quitter la vérification
-                  </Button>
-                </>
-              )}
-              {missing && text && (
+        {!board.desktop.agentSend ? (
+          <p className="m-0 w-full px-1 text-xs">Envoi indisponible · Lecture seule.</p>
+        ) : pending ? (
+          <div className="flex w-full flex-wrap items-center gap-2">
+            <Button variant="default" disabled={busy || disabled} onClick={firstClick(() => void send(true))}>
+              Vérifier le reçu
+            </Button>
+            {missing && (!text || live === false || !worker) && (
+              <>
+                <p className="m-0 text-xs">
+                  {!text ? 'Le brouillon a été effacé.' : 'Le destinataire est indisponible.'} Un envoi en
+                  cours peut encore arriver.
+                </p>
                 <Button
                   variant="ghost"
-                  disabled={locked || !text.trim()}
-                  onClick={firstClick(() => void send(false))}
+                  onClick={() => {
+                    try {
+                      forget(pending);
+                    } catch {
+                      warn('Reçu local indisponible.');
+                    }
+                  }}
                 >
-                  Réessayer le même envoi
+                  Quitter la vérification
                 </Button>
-              )}
-            </div>
-          ) : (
-            <>
-              <span className="mr-auto min-w-0 px-1 text-xs text-muted-foreground">
-                {worker?.project ?? missionTitle(contact.mission)} · {missionTitle(name)}
-                <span className="phone:hidden"> · Maj+Entrée pour une ligne</span>
-              </span>
-              <Kbd aria-hidden className="phone:hidden">Entrée</Kbd>
+              </>
+            )}
+            {missing && text && (
               <Button
-                variant={text.trim() ? 'default' : 'outline'}
-                size="icon"
-                className="phone:size-11"
-                aria-label={'Envoyer à ' + name}
-                title={`Envoyer à ${name} (Entrée)`}
-                disabled={locked || loading || !text.trim() || unsaved}
+                variant="ghost"
+                disabled={locked || !text.trim()}
                 onClick={firstClick(() => void send(false))}
               >
-                <ArrowUp aria-hidden className="size-4" />
+                Réessayer le même envoi
               </Button>
-            </>
-          )}
-        </div>
+            )}
+          </div>
+        ) : (
+          <Button
+            variant={text.trim() ? 'default' : 'outline'}
+            size="icon"
+            className="phone:size-11"
+            aria-label={'Envoyer à ' + name}
+            title={`Envoyer à ${name} (Entrée · Maj+Entrée pour une ligne)`}
+            disabled={locked || loading || !text.trim() || unsaved}
+            onClick={firstClick(() => void send(false))}
+          >
+            <ArrowUp aria-hidden className="size-4" />
+          </Button>
+        )}
       </div>
     </section>
   );

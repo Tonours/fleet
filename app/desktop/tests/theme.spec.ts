@@ -192,11 +192,11 @@ test(
     await open(page, (board) => {
       board.prs!.requests = Array.from({ length: 8 }, (_, i) => ({ repo: 'atelier/app', number: 100 + i, title: `Avis ${i}` }));
     }, true);
-    await expect(page.getByPlaceholder('Parler au Chief of Staff…')).toBeEditable();
+    await expect(page.getByPlaceholder('Écrire au Chief…')).toBeEditable();
     expect(await faint(page, 'texts')).toEqual([]);
     // The opacity counts, not only the colour.
     await page.addStyleTag({ content: 'textarea::placeholder {opacity: 0.6 !important}' });
-    expect(await faint(page, 'texts')).toEqual([expect.stringContaining('Parler au Chief of Staff…')]);
+    expect(await faint(page, 'texts')).toEqual([expect.stringContaining('Écrire au Chief…')]);
     await page.keyboard.press('2');
     const filter = page.getByPlaceholder('Filtrer les reviews…');
     await expect(filter).toBeVisible();
@@ -211,7 +211,7 @@ test(
   { tag: '@flow' },
   async ({ page }) => {
     await open(page, undefined, true);
-    await expect(page.getByPlaceholder('Parler au Chief of Staff…')).toBeEditable();
+    await expect(page.getByPlaceholder('Écrire au Chief…')).toBeEditable();
     const clean = async () => {
       expect(await tinted(page)).toEqual([]);
       expect(await shapes(page)).toEqual([]);

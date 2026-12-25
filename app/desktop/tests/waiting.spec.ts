@@ -1588,6 +1588,19 @@ test('Two that work under one name are two, and one that is read twice is one', 
   await expect(line(page)).toHaveText('Iris (activité 1 sur 2) et Iris (activité 2 sur 2) travaillent.');
 });
 
+test('A pane outside the missions is not the agent of its name in one', { tag: '@flow' }, async ({ page }) => {
+  await open(page, (board) => {
+    board.needsYou.questions = { items: [], more: 0 };
+    board.desktop.agents = [];
+    const [mission] = board.desktop.missions;
+    const [first] = mission.members;
+    const iris = { ...first, state: 'working', work: null, activity: null, pane: { ...first.pane!, agent: 'Iris', state: 'working' }, project: null } as unknown as typeof first;
+    board.desktop.missions = [{ ...mission, members: [iris] }];
+    board.desktop.others = [{ session: 's1', name: 'Iris', state: 'working' }];
+  }, true, true);
+  await expect(line(page)).toHaveText('Iris (Mission) et Iris (Panneau hors mission) travaillent.');
+});
+
 test('One of a mission hides none of two that the catalogue has under its name', { tag: '@flow' }, async ({ page }) => {
   await open(page, (board) => {
     board.needsYou.questions = { items: [], more: 0 };

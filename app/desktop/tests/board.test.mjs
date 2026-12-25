@@ -8,7 +8,6 @@ import {
   lateLine,
   obstacle,
   present,
-  queueCueSummary,
   sourceFreshness,
 } from '../src/board.ts';
 
@@ -436,57 +435,6 @@ test('What stops the owner from sending has one cause, the strongest first', () 
     obstacle({ ...free, desktop: { decisions: true } }, 'local', null, now),
     'La conversation n’est pas activée sur ce poste.',
   );
-});
-
-test('G2 · queueCueSummary covers 8 decisions + uncertain + omissions, verifications alone, and empty', () => {
-  const empty = () => {
-    const snapshot = structuredClone(fixture);
-    snapshot.needsYou = {
-      questions: { items: [], more: 0 },
-      unknown: { items: [], more: 0 },
-      proposals: { items: [], more: 0 },
-      blocked: { items: [], more: 0 },
-      trust: { items: [], more: 0 },
-    };
-    return snapshot;
-  };
-
-  assert.equal(queueCueSummary(present(empty())), null);
-
-  // 8 decisions + 1 uncertain + 1 blocked + 2 trust + 1 omitted.
-  const mixed = empty();
-  mixed.needsYou.questions.items = Array.from({ length: 8 }, (_, i) => ({
-    id: `q${i}`,
-    asker: 'MCP',
-    text: `Question ${i}`,
-  }));
-  mixed.needsYou.unknown.items = [{ agent: 'slack', summary: 'Envoi Slack incertain' }];
-  mixed.needsYou.blocked.items = [{ name: 'worker-paiement' }];
-  mixed.needsYou.trust = { items: [{ project: 'api' }, { project: 'api' }], more: 1 };
-  const mixedCue = queueCueSummary(present(mixed));
-  assert.ok(mixedCue);
-  assert.equal(mixedCue.tone, 'attention');
-  assert.equal(mixedCue.decisions, 8);
-  assert.equal(mixedCue.verifications, 4);
-  assert.equal(mixedCue.uncertain, 1);
-  assert.equal(mixedCue.omitted, 1);
-  assert.match(mixedCue.label, /8 décisions/);
-  assert.match(mixedCue.label, /incertain/);
-  assert.match(mixedCue.label, /\+1 hors relevé/);
-
-  // Verifications alone (no decisions) uses warning tone, never attention/orange.
-  const verifOnly = empty();
-  verifOnly.needsYou.unknown.items = [{ agent: 'slack', summary: 'Envoi Slack incertain' }];
-  verifOnly.needsYou.trust = { items: [{ project: 'api' }], more: 2 };
-  const verifCue = queueCueSummary(present(verifOnly));
-  assert.ok(verifCue);
-  assert.equal(verifCue.tone, 'warning');
-  assert.equal(verifCue.decisions, 0);
-  assert.equal(verifCue.verifications, 2);
-  assert.equal(verifCue.uncertain, 1);
-  assert.equal(verifCue.omitted, 2);
-  assert.match(verifCue.label, /incertain/);
-  assert.match(verifCue.label, /\+2 hors relevé/);
 });
 
 test('G2 · missing observations and truncated agent or review lists cannot confirm idle', () => {

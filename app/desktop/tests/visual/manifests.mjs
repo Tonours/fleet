@@ -92,7 +92,7 @@ export const RETIRED_SCENES = Object.freeze({
   }),
   focus: Object.freeze({
     replacedBy: Object.freeze(['chief']),
-    reason: 'The collapsible project sidebar is retired in favor of the inline Fleet decision picker.',
+    reason: 'The collapsible project sidebar is retired: Fleet asks one request at a time and lists the others on demand.',
   }),
   dependency: Object.freeze({
     replacedBy: Object.freeze(['chief']),

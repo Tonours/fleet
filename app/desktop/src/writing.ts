@@ -1,0 +1,76 @@
+import { matchRecoveredDraft, type StoredPendingMessage } from './dialogueState.ts';
+
+/** What another part of the app wants to talk about with the Chief. */
+export interface ChatReference {
+  /** Says it in « À propos de … ». */
+  label: string;
+  /** Says it to the Chief, on one line. */
+  canonical: string;
+  /** The first words, that the owner can change. */
+  text?: string;
+}
+
+/** A text that the app proposed. It says what it is about, and never touches what the owner writes. */
+export interface Proposal {
+  label: string;
+  canonical: string;
+  proposed: string;
+  text: string;
+}
+
+/** What waits to leave for the Chief: the text of the owner, and what the app proposed over it. The last one is in the field. */
+export interface Writing {
+  own: string;
+  proposals: readonly Proposal[];
+}
+
+export const inField = ({ own, proposals }: Writing) => proposals.at(-1)?.text ?? own;
+
+const isProposal = (one: unknown): one is Proposal =>
+  !!one &&
+  typeof one === 'object' &&
+  ['label', 'canonical', 'proposed', 'text'].every((key) => typeof Reflect.get(one, key) === 'string');
+
+/** What this device keeps from one window to the next. */
+export function restored(own: string | null, proposals: string | null): Writing {
+  let list: unknown;
+  try {
+    list = JSON.parse(proposals ?? '[]');
+  } catch {
+    list = [];
+  }
+  return { own: own ?? '', proposals: Array.isArray(list) ? list.filter(isProposal) : [] };
+}
+
+/** The keys that were pressed go to the text in the field, and to no other. */
+export function typed({ own, proposals }: Writing, text: string): Writing {
+  const last = proposals.at(-1);
+  return last ? { own, proposals: [...proposals.slice(0, -1), { ...last, text }] } : { own: text, proposals };
+}
+
+/**
+ * A new proposal takes the field. One that the owner changed, or gave files to, waits under it: they find it
+ * back when this one leaves. One that nobody touched makes room.
+ */
+export function propose({ own, proposals }: Writing, reference: ChatReference, files: readonly { about?: string }[]): Writing {
+  const { label, canonical, text = '' } = reference;
+  const changed = (one: Proposal) => one.text !== one.proposed;
+  const known = proposals.find((one) => one.canonical === canonical);
+  const kept = proposals.filter(
+    (one) => one !== known && (changed(one) || files.some(({ about }) => about === one.canonical)),
+  );
+  return { own, proposals: [...kept, known && changed(known) ? known : { label, canonical, proposed: text, text }] };
+}
+
+/** What is in the field goes, and what waited under it comes back. */
+export const putAway = ({ own, proposals }: Writing): Writing =>
+  proposals.length ? { own, proposals: proposals.slice(0, -1) } : { own: '', proposals };
+
+/** A message has left, and its own text with it. What was written since stays, and so does every other text. */
+export function received({ own, proposals }: Writing, sent: StoredPendingMessage): Writing {
+  const { reference } = matchRecoveredDraft(sent, null);
+  const about = proposals.find(({ canonical }) => canonical === reference);
+  const { clearDraft } = matchRecoveredDraft(sent, about?.text ?? own);
+  if (!clearDraft) return { own, proposals };
+  return about ? { own, proposals: proposals.filter((one) => one !== about) } : { own: '', proposals };
+}

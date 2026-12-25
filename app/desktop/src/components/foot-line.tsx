@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-/** One line above the field: what stops it and what waits in it, then the way to what waits for the owner. */
+/** One line at most above the field: what stops it and what waits in it, else what waits for the owner, else what waits to leave, else who works. */
 export function FootLine({ children }: { children: ReactNode }) {
   return (
     <div

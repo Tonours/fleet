@@ -583,17 +583,9 @@ export function extractOriginalDraftFromBody(body: string): { text: string; refe
 export function matchRecoveredDraft(
   pending: StoredPendingMessage,
   savedDraft: string | null,
-): { clearDraft: boolean; clearReference: boolean; reference?: string } {
-  if (typeof pending.draft === 'string') {
-    const clearDraft = savedDraft !== null && savedDraft === pending.draft;
-    const reference = pending.reference;
-    const clearReference = !!reference && (savedDraft === null || savedDraft === '' || clearDraft);
-    return { clearDraft, clearReference, reference };
-  }
-  const extracted = extractOriginalDraftFromBody(pending.message);
-  const clearDraft =
-    savedDraft !== null && (savedDraft === pending.message || savedDraft === extracted.text);
-  const reference = extracted.reference;
-  const clearReference = !!reference && (savedDraft === null || savedDraft === '' || clearDraft);
-  return { clearDraft, clearReference, reference };
+): { clearDraft: boolean; reference?: string } {
+  if (typeof pending.draft === 'string')
+    return { clearDraft: savedDraft === pending.draft, reference: pending.reference };
+  const { text, reference } = extractOriginalDraftFromBody(pending.message);
+  return { clearDraft: savedDraft !== null && [pending.message, text].includes(savedDraft), reference };
 }

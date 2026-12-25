@@ -3,9 +3,20 @@ import { usePoll } from './pollClock';
 import { QuestionHeading } from './Titles';
 import { OptionPreview, previewHeight, useOptionImages } from './OptionPreview';
 import { compareQuestions, dateLabel } from './board';
-import { Check, Clock3, CornerDownRight, MessageCircle, PenLine } from 'lucide-react';
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject, type Ref } from 'react';
+import { Check, Plus } from 'lucide-react';
+import {
+  useContext,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+  type Ref,
+} from 'react';
 import { Disclosure } from '#components/disclosure';
+import { Acts, Asked, Go, Lead, prose } from '#components/request';
 import { StatusLabel } from '#components/status-label';
 import { Button, firstClick } from '#components/ui/button';
 import { Dialog } from '#components/ui/dialog';
@@ -13,16 +24,16 @@ import { Kbd } from '#components/ui/kbd';
 import { Textarea } from '#components/ui/textarea';
 import { cn } from '#lib/utils';
 import { exchange, operationId } from './dialogue';
-import { bringBack, broughtBack } from './inView';
-import { useSingleKeys } from './singleKeys';
+import { asks, bringBack, broughtBack, holds } from './inView';
+import { ThreadLinks } from './Markdown';
 import { takeFirstDecision } from './firstDecision';
+import type { Waiting } from './waiting';
 import {
   compare,
   compatibleImages,
   display,
   nature,
   peek,
-  predecessors,
   ready,
   recommendation,
   resume,
@@ -41,42 +52,8 @@ const note = 'm-0 text-sm whitespace-pre-wrap text-muted-foreground';
 const limit = 'm-0 text-sm/5 whitespace-pre-wrap text-muted-foreground';
 const card = 'grid gap-1 rounded-md border border-border p-3';
 
-function DecisionTiming({ deadline, at }: { deadline?: number | null; at: string }) {
-  if (deadline == null || !Number.isFinite(new Date(deadline).getTime())) {
-    return (
-      <StatusLabel as="p" tone="attention" className="m-0 font-semibold">
-        À décider
-      </StatusLabel>
-    );
-  }
-  return (
-    <time
-      dateTime={new Date(deadline).toISOString()}
-      data-tone="attention"
-      className="flex items-center gap-2 text-sm font-semibold whitespace-normal text-foreground"
-    >
-      <Clock3 aria-hidden className="size-4 shrink-0 text-attention" />
-      {deadline <= Date.parse(at) ? 'Échéance dépassée · ' : 'À décider avant '}
-      {dateLabel(deadline, at)}
-    </time>
-  );
-}
-
-/**
- * The words of an option, unchanged. What follows the first line break describes it;
- * a long title that wraps stays a title, which `first-line:` would not know.
- */
-function Label({ text }: { text: string }) {
-  const end = text.indexOf('\n');
-  return (
-    <span className="min-w-0 whitespace-pre-wrap">
-      {end < 0 ? text : text.slice(0, end)}
-      {end >= 0 && (
-        <span className="text-sm/5 font-normal text-muted-foreground">{text.slice(end)}</span>
-      )}
-    </span>
-  );
-}
+/** What a digit, an arrow or Enter does to the question that shows. The headline shares it with the answers. */
+export type AnswerKeys = RefObject<((e: KeyboardEvent<HTMLElement>) => void) | null>;
 
 function orderedOptions(q: Prompt, images: ReturnType<typeof useOptionImages>) {
   // Always pair each option with its decoded render by stable option key BEFORE reordering.
@@ -90,20 +67,50 @@ function orderedOptions(q: Prompt, images: ReturnType<typeof useOptionImages>) {
   return [...preferred, ...entries.filter((entry) => entry.option.key !== q.recommended)];
 }
 
+/** One line of the answers: its mark at the left, its words, its key at the right. */
+const row =
+  'choice-row grid w-full grid-cols-[1rem_minmax(0,1fr)_auto] items-start gap-x-3 px-3 py-2.75 text-left text-base text-foreground short:py-1.75';
+
+/** The key of a choice, shown while it acts. */
+function ChoiceKey({ children }: { children: ReactNode }) {
+  return (
+    <Kbd
+      aria-hidden
+      data-part="choice-key"
+      className="invisible my-0.5 size-5 shrink-0 px-0 tabular-nums group-has-[:is(h1,h2,[data-option-input],[data-option-other]):focus]/decision:visible phone:hidden"
+    >
+      {children}
+    </Kbd>
+  );
+}
+
+/** The free answer is a choice too. Its mark is the one of the others, on a line that is no radio. */
+function Mark({ on }: { on: boolean }) {
+  return (
+    <svg aria-hidden viewBox="0 0 16 16" className={cn('my-1 size-4', on ? 'text-primary' : 'text-input')}>
+      <circle cx="8" cy="8" r={on ? 5.5 : 7.5} strokeWidth={on ? 5 : 1} fill="none" stroke="currentColor" />
+    </svg>
+  );
+}
+
 function Question({
   q,
   answer,
   change,
-  desk,
+  frozen,
+  label,
   onSubmitShortcut,
   keyHandlerRef,
 }: {
-  desk?: boolean;
   q: Prompt;
   answer: Answer;
   change: (a: Answer) => void;
+  /** Nothing changes while the answer is on its way. */
+  frozen?: boolean;
+  /** The id of the heading that asks. */
+  label?: string;
   onSubmitShortcut?: () => void;
-  keyHandlerRef?: RefObject<((e: KeyboardEvent<HTMLElement>) => void) | null>;
+  keyHandlerRef?: AnswerKeys;
 }) {
   const choice = useId();
   const images = useOptionImages(q);
@@ -113,48 +120,44 @@ function Question({
   const advised = q.options.some((o) => o.key === q.recommended);
   const field = useRef<HTMLTextAreaElement>(null);
   const groupRef = useRef<HTMLDivElement>(null);
-  const [customOpen, setCustomOpen] = useState(
-    () => !multiple && q.options.length > 0 && answer.keys.length === 0 && !!answer.text,
-  );
-  const [noteOpen, setNoteOpen] = useState(
-    () => (multiple || answer.keys.length > 0) && !!answer.text,
-  );
-  const writing = useRef(false);
+  const [writing, write] = useState(!!answer.text);
+  const refocus = useRef<'field' | 'line'>(undefined);
   const kind = nature(q, answer);
-  // Dialogs expose free text immediately. Keep the same textarea through the first keystroke.
-  const isCustomActive =
-    !multiple && q.options.length > 0 && (customOpen || (answer.keys.length === 0 && (!desk || !!answer.text)));
-  const showDetailField = q.options.length === 0 || (!desk && !isCustomActive) || noteOpen || (answer.keys.length > 0 && !!answer.text);
+  const added = kind === 'Précision';
+  const open = writing || !!answer.text || !ordered.length;
 
   useLayoutEffect(() => {
-    if (writing.current) field.current?.focus();
-    writing.current = false;
-  }, [kind, isCustomActive, showDetailField]);
+    if (refocus.current === 'field') field.current?.focus();
+    if (refocus.current === 'line') groupRef.current?.querySelector<HTMLElement>('[data-option-other]')?.focus();
+    refocus.current = undefined;
+  }, [open]);
+  useLayoutEffect(() => {
+    const el = field.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 144)}px`;
+  }, [answer.text, open]);
 
   function toggleOption(key: string) {
+    if (frozen) return;
+    if (!answer.text) write(false);
     const checked = answer.keys.includes(key);
-    if (!multiple) setCustomOpen(false);
     change({
       ...answer,
-      keys: multiple
-        ? checked
-          ? answer.keys.filter((k) => k !== key)
-          : [...answer.keys, key]
-        : [key],
+      keys: !multiple ? [key] : checked ? answer.keys.filter((k) => k !== key) : [...answer.keys, key],
     });
-    // Once drawn: a pick can add a line to the question.
-    requestAnimationFrame(() => groupRef.current && bringBack(groupRef.current));
   }
 
-  function openCustom() {
-    writing.current = true;
-    setCustomOpen(true);
-    setNoteOpen(false);
-    if (answer.keys.length > 0) change({ ...answer, keys: [] });
+  function openField() {
+    if (frozen) return;
+    if (open) return field.current?.focus();
+    refocus.current = 'field';
+    write(true);
   }
 
   function handleKeyDown(e: KeyboardEvent<HTMLElement>) {
     if (
+      frozen ||
       e.nativeEvent.isComposing ||
       e.defaultPrevented ||
       e.metaKey ||
@@ -164,55 +167,42 @@ function Question({
       e.repeat
     )
       return;
-    if (!(e.target instanceof HTMLElement)) return;
+    if (!(e.target instanceof HTMLElement) || !ordered.length) return;
+    const lines = [
+      ...(groupRef.current?.querySelectorAll<HTMLElement>('input[data-option-input], button[data-option-other]') ?? []),
+    ];
 
-    if (desk && /^[1-9]$/.test(e.key) && ordered.length > 0) {
+    if (/^[1-9]$/.test(e.key)) {
       const idx = Number(e.key) - 1;
-      const choice = groupRef.current?.querySelectorAll<HTMLElement>('input[data-option-input], button[data-option-other]')[idx];
-      if (choice) {
-        e.preventDefault();
-        e.stopPropagation();
-        broughtBack(choice);
-        if (idx === ordered.length) return openCustom();
-        toggleOption(ordered[idx].option.key);
-        choice.focus();
-        return;
-      }
-    }
-
-    if (desk && (e.key === 'ArrowDown' || e.key === 'ArrowUp') && ordered.length > 0) {
-      const focusables = [
-        ...(groupRef.current?.querySelectorAll<HTMLElement>(
-          'input[data-option-input], button[data-option-other]',
-        ) ?? []),
-      ];
-      if (!focusables.length) return;
-      const currentIdx = focusables.indexOf(e.target);
-      const delta = e.key === 'ArrowDown' ? 1 : -1;
-      const nextIdx =
-        currentIdx === -1
-          ? delta > 0
-            ? 0
-            : focusables.length - 1
-          : (currentIdx + delta + focusables.length) % focusables.length;
+      const target = idx === ordered.length ? (lines[idx] ?? field.current) : lines[idx];
+      if (!target) return;
       e.preventDefault();
       e.stopPropagation();
-      const target = focusables[nextIdx];
+      broughtBack(target);
+      if (idx === ordered.length) return openField();
+      toggleOption(ordered[idx].option.key);
       target.focus();
-      if (!multiple) {
-        const optionKey = target.getAttribute('data-option-key');
-        if (optionKey) toggleOption(optionKey);
-      }
       return;
     }
 
-    if (desk && e.key === 'Enter' && onSubmitShortcut) {
-      if (!e.target.closest('input[data-option-input]')) return;
-      if (ready(q, answer)) {
-        e.preventDefault();
-        e.stopPropagation();
-        onSubmitShortcut();
-      }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      const currentIdx = lines.indexOf(e.target);
+      const delta = e.key === 'ArrowDown' ? 1 : -1;
+      const nextIdx =
+        currentIdx === -1 ? (delta > 0 ? 0 : lines.length - 1) : (currentIdx + delta + lines.length) % lines.length;
+      e.preventDefault();
+      e.stopPropagation();
+      const target = lines[nextIdx];
+      target.focus();
+      const optionKey = target.getAttribute('data-option-key');
+      if (!multiple && optionKey) toggleOption(optionKey);
+      return;
+    }
+
+    if (e.key === 'Enter' && onSubmitShortcut && e.target.matches('[data-enter]') && ready(q, answer)) {
+      e.preventDefault();
+      e.stopPropagation();
+      onSubmitShortcut();
     }
   }
 
@@ -224,32 +214,67 @@ function Question({
     };
   });
 
-  const addNote = (
-    <Button
-      variant="ghost"
-      onClick={() => {
-        writing.current = true;
-        setNoteOpen(true);
-      }}
-    >
-      <MessageCircle aria-hidden className="size-3.5 shrink-0" />
-      Ajouter une précision
-    </Button>
-  );
-
   const maxChoices = q.max ?? q.options.length;
   const overMax = multiple && answer.keys.length > maxChoices;
+  const sign = added ? <Plus aria-hidden className="my-1 size-4 text-muted-foreground" /> : <Mark on={open} />;
+
+  const free = open ? (
+    <div data-part="option-other" className={cn(row, ordered.length ? 'grid-cols-[1rem_minmax(0,1fr)]' : 'grid-cols-1')}>
+      {ordered.length > 0 && sign}
+      <label className="min-w-0 cursor-text scroll-my-3">
+        {added && <span className="block text-sm/6">Précision (facultative)</span>}
+        <Textarea
+          ref={field}
+          aria-label={added ? 'Précision (facultative)' : kind}
+          placeholder={added ? undefined : 'Ta réponse…'}
+          maxLength={4096}
+          rows={1}
+          readOnly={frozen}
+          className="resize-none rounded-none border-0 bg-transparent p-0 text-base"
+          value={answer.text ?? ''}
+          onFocus={() => write(true)}
+          onChange={(e) => change({ ...answer, text: e.currentTarget.value })}
+          onKeyDown={(e) => {
+            if (e.key !== 'Escape' || e.nativeEvent.isComposing || answer.text || !ordered.length) return;
+            e.preventDefault();
+            e.stopPropagation();
+            refocus.current = 'line';
+            write(false);
+          }}
+        />
+      </label>
+      {added && !multiple && !!answer.text?.trim() && (
+        <Button
+          variant="ghost"
+          aria-disabled={frozen}
+          className="col-start-2 -ml-3.25 justify-self-start"
+          onClick={() => {
+            if (frozen) return;
+            change({ ...answer, keys: [] });
+            field.current?.focus();
+          }}
+        >
+          Reprendre ta réponse
+        </Button>
+      )}
+    </div>
+  ) : (
+    <button
+      type="button"
+      data-option-other=""
+      data-part="option-other"
+      aria-disabled={frozen}
+      className={cn(row, 'cursor-pointer')}
+      onClick={openField}
+    >
+      {sign}
+      <span className="font-medium">{added ? 'Ajouter une précision' : 'Autre réponse'}</span>
+      {ordered.length < 9 && <ChoiceKey>{ordered.length + 1}</ChoiceKey>}
+    </button>
+  );
 
   return (
-    <div className="grid gap-2 short:gap-1">
-      {!desk && (
-        <div className="grid gap-1">
-          <p className={note}>
-            {q.project} · {q.asker}
-          </p>
-          <QuestionHeading text={q.text} compact />
-        </div>
-      )}
+    <div className="mt-4 grid gap-2">
       {advice && !advised && (
         <p data-part="recommendation-note" className="m-0 text-sm/5 whitespace-pre-wrap text-foreground">
           <strong>Recommandation · {advice}</strong>
@@ -270,157 +295,85 @@ function Question({
           {overMax ? ' · limite dépassée' : ''}
         </p>
       )}
-      {ordered.length > 0 && (
+      {ordered.length > 0 ? (
         <div
           ref={groupRef}
           role={multiple ? 'group' : 'radiogroup'}
-          aria-label={q.text}
-          className={
-            images !== undefined
-              ? 'grid grid-cols-1 gap-4 min-[64rem]:grid-cols-2'
-              : 'grid gap-2'
-          }
+          aria-label={label ? undefined : q.text}
+          aria-labelledby={label}
+          className={cn(
+            'grid',
+            images !== undefined ? 'grid-cols-1 gap-4 min-[64rem]:grid-cols-2' : 'gap-2',
+            frozen && 'pointer-events-none',
+          )}
         >
           {ordered.map(({ option: o, image }, index) => {
             const checked = answer.keys.includes(o.key);
-            const isRecommended = o.key === q.recommended;
+            const recommended = o.key === q.recommended;
+            const [first, ...others] = o.label.split('\n');
             return (
               <div key={o.key} className="min-w-0">
                 {images === null && <div aria-hidden className={previewHeight} />}
-                {image && <OptionPreview {...image} label={o.label.split('\n')[0]} />}
+                {image && <OptionPreview {...image} label={first} />}
+                {/* A click leaves the keyboard on the answer. Safari would not, nor any browser after a second one. */}
                 <label
                   data-part="option"
-                  className={cn(
-                    'choice-row relative flex cursor-pointer items-start gap-3 px-3 py-2.75 text-sm/5 text-foreground short:py-1.75',
-                    desk && 'text-base',
-                    image && 'rounded-t-none',
-                  )}
+                  className={cn(row, 'cursor-pointer', image && 'rounded-t-none')}
+                  onClick={(e) => e.currentTarget.control?.focus({ preventScroll: true })}
                 >
-                  {desk && index < 9 && (
-                    <Kbd
-                      aria-hidden
-                      data-part="choice-key"
-                      className={cn(
-                        'mt-0.5 size-5 shrink-0 px-0 tabular-nums',
-                        checked && 'bg-foreground text-background',
-                      )}
-                    >
-                      {index + 1}
-                    </Kbd>
-                  )}
                   <input
                     type={multiple ? 'checkbox' : 'radio'}
                     name={choice}
                     data-option-input=""
                     data-option-key={o.key}
-                    className={multiple
-                      ? 'mt-0.5 size-4 shrink-0 cursor-pointer accent-foreground'
-                      : 'absolute inset-0 m-0 size-full cursor-pointer opacity-0'}
+                    data-enter={multiple || checked ? '' : undefined}
+                    aria-disabled={frozen}
+                    className={cn(
+                      'peer col-start-1 row-start-1 m-0 my-1 size-4 cursor-pointer appearance-none border border-input bg-background checked:border-primary',
+                      multiple ? 'rounded-sm checked:bg-primary' : 'rounded-full checked:border-[5px]',
+                    )}
                     checked={checked}
                     onChange={() => toggleOption(o.key)}
                   />
-                  <span className="grid min-w-0 flex-1 gap-1">
-                    <span className="flex min-w-0 flex-wrap items-start gap-x-2 gap-y-1 font-medium">
-                      <Label text={o.label} />
-                      {isRecommended && !q.reason && (
-                        <StatusLabel className="shrink-0 text-xs/5 font-normal text-muted-foreground">
-                          Recommandé
-                        </StatusLabel>
-                      )}
-                    </span>
-                    {isRecommended && q.reason && (
-                      <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-sm/5 font-normal text-muted-foreground">
-                        <StatusLabel className="shrink-0 text-xs/5 font-normal text-muted-foreground">
-                          Recommandé
-                        </StatusLabel>
-                        <span data-part="recommendation-reason">{q.reason}</span>
+                  {multiple && (
+                    <Check
+                      aria-hidden
+                      strokeWidth={3}
+                      className="pointer-events-none invisible col-start-1 row-start-1 my-1 size-4 p-0.5 text-primary-foreground peer-checked:visible"
+                    />
+                  )}
+                  <span className="min-w-0 wrap-anywhere">
+                    <span className="font-medium whitespace-pre-wrap">{first}</span>
+                    {recommended && (
+                      <>
+                        <span className="[word-spacing:0.25rem]"> </span>
+                        <span className="text-sm whitespace-nowrap text-muted-foreground">Conseillé</span>
+                      </>
+                    )}
+                    {others.length > 0 && (
+                      <span className="block text-sm whitespace-pre-wrap text-muted-foreground">{others.join('\n')}</span>
+                    )}
+                    {recommended && q.reason && (
+                      <span data-part="recommendation-reason" className="block text-sm whitespace-pre-wrap text-muted-foreground">
+                        {q.reason}
                       </span>
                     )}
                   </span>
-                  {!multiple && <Check aria-hidden className={'mt-0.5 size-4 shrink-0' + (checked ? '' : ' invisible')} />}
+                  {index < 9 && <ChoiceKey>{index + 1}</ChoiceKey>}
                 </label>
               </div>
             );
           })}
-          {!multiple && (
-            <div
-              data-part="option-other"
-              className={cn(
-                'rounded-xl motion-safe:transition-colors',
-                images !== undefined && 'min-[64rem]:col-span-2',
-                isCustomActive ? 'bg-background p-3' : '@container flex flex-wrap items-center justify-between',
-              )}
-            >
-              {!isCustomActive ? (
-                <button
-                  type="button"
-                  data-option-other=""
-                  className="flex cursor-pointer items-center gap-3 rounded-xl px-3 py-3 text-left text-sm/5 text-muted-foreground hover:bg-secondary hover:text-foreground short:py-2"
-                  onClick={openCustom}
-                >
-                  {desk && ordered.length < 9 && (
-                    <Kbd aria-hidden data-part="choice-key" className="size-5 shrink-0 px-0 tabular-nums">
-                      {ordered.length + 1}
-                    </Kbd>
-                  )}
-                  <PenLine aria-hidden className="size-4 shrink-0" />
-                  <span className="font-medium">Autre…</span>
-                  <span className="hidden text-xs text-muted-foreground @min-[28rem]:inline">Répondre librement</span>
-                </button>
-              ) : (
-                <label className="grid gap-2 text-sm/5 font-medium text-foreground">
-                  <span className="flex items-center gap-2">
-                    {desk && ordered.length < 9 && (
-                      <Kbd
-                        aria-hidden
-                        data-part="choice-key"
-                        className="size-5 shrink-0 bg-foreground px-0 text-background tabular-nums"
-                      >
-                        {ordered.length + 1}
-                      </Kbd>
-                    )}
-                    <span>Autre réponse</span>
-                  </span>
-                  <Textarea
-                    ref={field}
-                    maxLength={4096}
-                    rows={2}
-                    placeholder="Écris ta réponse…"
-                    value={answer.text ?? ''}
-                    onChange={(e) => change({ ...answer, keys: [], text: e.currentTarget.value })}
-                  />
-                </label>
-              )}
-              {/* Its place is kept before the pick: in a narrow window it takes a second line. */}
-              {!isCustomActive && !showDetailField && (
-                <div className={answer.keys.length > 0 ? undefined : 'invisible'}>{addNote}</div>
-              )}
-            </div>
-          )}
+          <div className={images !== undefined ? 'min-[64rem]:col-span-2' : undefined}>{free}</div>
         </div>
+      ) : (
+        free
       )}
       {q.comparison && (
-        <Disclosure summary={<><span>Comparer les options</span> et leurs contraintes</>}>
+        <Disclosure className="border-0" summary={<><span>Comparer les options</span> et leurs contraintes</>}>
           <p className="m-0 text-sm/5 whitespace-pre-wrap text-foreground">{q.comparison}</p>
         </Disclosure>
       )}
-      {/* Optional precision for multiple-select or selected single option, or free-text answer when no options exist. */}
-      {!isCustomActive &&
-        (showDetailField ? (
-          <label key={kind} className="grid gap-2 text-sm/5 text-muted-foreground">
-            {kind === 'Précision' ? 'Précision (facultative)' : kind}
-            <Textarea
-              ref={field}
-              onFocus={() => setNoteOpen(true)}
-              maxLength={4096}
-              rows={2}
-              value={answer.text ?? ''}
-              onChange={(e) => change({ ...answer, text: e.currentTarget.value })}
-            />
-          </label>
-        ) : (
-          multiple && <div>{addNote}</div>
-        ))}
     </div>
   );
 }
@@ -618,10 +571,19 @@ export interface DeskReturn {
 
 interface Props {
   returned?: DeskReturn;
-  committed?: string[];
-  onCommit?: (id: string) => void;
   onConflict?: (id: string) => void;
   onDismiss?: () => void;
+  /** The question that shows, or the first one when they show together. */
+  onAsk?: (question: Prompt | null) => void;
+  /** The daemon has the answer. The draft it was made from is unknown when it left before this window opened. */
+  onAnswered?: (receipt: Receipt, draft?: Draft) => void;
+  /** The id of what is asked. */
+  headingId?: string;
+  keys?: AnswerKeys;
+  /** What waits after this one, and what puts one of them first. */
+  next?: Waiting[];
+  reach?: (item: Waiting) => () => void;
+  openAll?: () => void;
   idle?: boolean;
   memory: Map<string, Draft>;
   scope: Scope;
@@ -644,18 +606,25 @@ export function Decision({
   inline,
   idle,
   returned,
-  onCommit,
   onConflict,
   onDismiss,
-  committed,
+  onAsk,
+  onAnswered,
+  headingId,
+  keys,
+  next: coming,
+  reach,
+  openAll,
 }: Props & Presentation) {
+  const subjects = useContext(ThreadLinks);
   const cardRef = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLElement>(null);
   const inlineHeading = useRef<HTMLHeadingElement>(null);
-  const keyHandlerRef = useRef<((e: KeyboardEvent<HTMLElement>) => void) | null>(null);
   const moveFocus = useRef(false);
-  const letters = useSingleKeys();
+  const picked = useRef(false);
+  /** The answers as they were when a send brought the question back. In a window too low for both, the next one leaves. */
+  const checked = useRef<Answer[]>(undefined);
   const [editingFromReview, setEditingFromReview] = useState(false);
   const initial = useRef(initialDetail);
   const live = useRef(false);
@@ -674,6 +643,7 @@ export function Decision({
   const cache = key + ':draft';
   // Both inline AskDecisionCard and modal dialog own pending recovery for their decision id.
   const [operation, setOperation] = useState(() => localStorage.getItem(pending));
+  const [inFlight, setInFlight] = useState(false);
   const [refused, setRefused] = useState('');
   const view = draft?.detail;
   const context = conflict ?? view;
@@ -683,10 +653,12 @@ export function Decision({
   const step = draft?.step;
   const count = view?.questions.length ?? 0;
   const reviewing = step === count;
+  const from = (!conflict && view?.questions[step ?? 0]) || context?.questions[0];
+  useLayoutEffect(() => onAsk?.(from ?? null), [from]);
   const items = scope.board.needsYou.questions.items;
   const previousProject = view?.questions[0]?.project;
   const next =
-    receipt && !scope.disabled && !items.some((q) => q.id && (q.id === id || committed?.includes(q.id)))
+    receipt && !scope.disabled && !items.some((q) => q.id === id)
       ? [...items].sort(compareQuestions).find((q) => q.actionable && q.id)
       : undefined;
 
@@ -745,21 +717,16 @@ export function Decision({
     if (localStorage.getItem(pending) === op) localStore.removeItem(pending);
     setOperation(null);
   }
-  function confirm(r: Receipt, focusHeading = false) {
+  function confirm(r: Receipt) {
     // Recovery by operation has no loaded view. Read the lineage before clearing its draft.
-    const detail = view ?? peek(scope, id, memory)?.detail;
-    if (detail?.id === id) {
-      for (const prior of predecessors(detail)) onCommit?.(prior);
-      for (const question of detail.questions) onCommit?.(question.id);
-    }
-    if (focusHeading) keepFocusInCard(true);
+    const answered = draft ?? peek(scope, id, memory);
     setEditingFromReview(false);
     setRefused('');
     forget(r.operation);
     memory.delete(id);
     localStore.removeItem(cache);
     setReceipt(r);
-    onCommit?.(id);
+    onAnswered?.(r, answered?.detail.id === id ? answered : undefined);
   }
   async function load(follow?: string) {
     if (idle || loading.current || sending.current || scope.disabled) return;
@@ -790,7 +757,7 @@ export function Decision({
       if (!live.current || request !== reading.current) return;
       if (!op && (!('id' in result) || result.id !== id || !['open', 'conflict'].includes(result.state)))
         throw new Error('Unexpected decision');
-      if (result.state === 'committed') confirm(result, !!op);
+      if (result.state === 'committed') confirm(result);
       else if (result.state === 'absent' && op) {
         forget(op);
         setProblem('Aucun envoi enregistré. Recharge le brouillon pour le relire.');
@@ -869,6 +836,10 @@ export function Decision({
     (inline === undefined ? heading : inlineHeading).current?.focus();
     moveFocus.current = false;
   }, [refused, problem]);
+  useLayoutEffect(() => {
+    if (picked.current && cardRef.current) bringBack(cardRef.current, true);
+    picked.current = false;
+  }, [draft?.answers]);
 
   async function send() {
     const canSendInlineSingle =
@@ -891,6 +862,14 @@ export function Decision({
     )
       return;
     if (!draft.detail.questions.every((q, i) => ready(q, draft.answers[i]))) return;
+    const request = inline !== undefined && cardRef.current;
+    /** The step that reads the answers again opens on its questions: they have just shown. */
+    const shown = reviewing || checked.current === draft.answers;
+    if (request && !asks(request, true) && (holds(request) || !shown)) {
+      checked.current = draft.answers;
+      bringBack(request);
+      return;
+    }
     const op = operationId();
     try {
       localStore.setItem(pending, op);
@@ -900,10 +879,10 @@ export function Decision({
     }
     setProblem('');
     setRefused('');
-    // The button that sends goes away with the send.
     const held = inline === undefined || !!cardRef.current?.contains(document.activeElement);
     setOperation(op);
     sending.current = true;
+    setInFlight(true);
     setBusy(true);
     try {
       const response = await exchange(scope, 'answer', {
@@ -915,7 +894,7 @@ export function Decision({
       });
       if (!live.current) return;
       if (response.state === 'committed') {
-        confirm(response, true);
+        confirm(response);
         refresh?.();
       } else {
         forget(op);
@@ -935,14 +914,18 @@ export function Decision({
       }
     } catch (error) {
       if (!live.current) return;
-      moveFocus.current = held && document.activeElement === document.body;
+      const at = document.activeElement;
+      moveFocus.current = held && (at === document.body || !!cardRef.current?.contains(at));
       if (error === 'rejected') {
         forget(op);
         setRefused('Envoi refusé. Vérifie la taille des réponses et l’état de Fleet.');
       } else setProblem('Réception à vérifier. Aucun renvoi automatique.');
     } finally {
       sending.current = false;
-      if (live.current && !loading.current) setBusy(false);
+      if (live.current) {
+        setInFlight(false);
+        if (!loading.current) setBusy(false);
+      }
     }
   }
 
@@ -960,13 +943,15 @@ export function Decision({
   const question = draft && view && !reviewing && (
     <Question
       key={view.questions[draft.step].id + view.questions[draft.step].seen + ':' + draft.step}
-      desk={inline !== undefined}
       q={view.questions[draft.step]}
       answer={draft.answers[draft.step]}
-      onSubmitShortcut={inline !== undefined ? advanceInline : undefined}
-      keyHandlerRef={inline !== undefined ? keyHandlerRef : undefined}
+      frozen={inFlight}
+      label={headingId}
+      onSubmitShortcut={inline === undefined ? undefined : advanceInline}
+      keyHandlerRef={keys}
       change={(a) => {
         setRefused('');
+        picked.current = a.keys !== draft.answers[draft.step].keys;
         const answers = draft.answers.slice();
         answers[draft.step] = a;
         const edits = draft.edits?.slice() ?? draft.answers.map(() => 0);
@@ -976,172 +961,136 @@ export function Decision({
     />
   );
 
-  const retryButton = (problem || operation) && !scope.disabled && (
+  const retryButton = (problem || operation) && !inFlight && !scope.disabled && (
     <Button variant="outline" disabled={busy} onClick={() => void load()}>
       {operation ? 'Vérifier l’envoi' : 'Recharger'}
     </Button>
   );
 
   if (inline !== undefined) {
+    if (receipt) return null;
     const hasChanges = !!(draft?.previous && draft.checkedRevision !== view?.revision);
-    const current =
-      draft && !reviewing && !conflict && !operation && !receipt && !hasChanges
-        ? draft.detail.questions[draft.step]
-        : undefined;
-    const sendDisabled = busy || scope.disabled || scope.board.paused || !!problem;
-    const maxKey = current ? Math.min(9, current.options.length + (current.mode === 'single' ? 1 : 0)) : 0;
-    const allReady = !!(draft && view && view.questions.every((q, i) => ready(q, draft.answers[i])));
+    const asking = !conflict && !hasChanges && (!operation || inFlight) ? draft : undefined;
+    const current = asking && !reviewing ? asking.detail.questions[asking.step] : undefined;
+    const answered = !!current && ready(current, asking!.answers[asking!.step]);
+    const allReady = !!asking && asking.detail.questions.every((q, i) => ready(q, asking.answers[i]));
+    const sendable = !busy && !scope.disabled && !scope.board.paused && !problem;
+    const lead = {
+      name: from?.asker ?? items.find((q) => q.id === id)?.asker ?? 'Un agent',
+      open: from && subjects?.(from.thread),
+      heading: inlineHeading,
+      headingId,
+      aside: initialDetail && onDismiss && (
+        <Button variant="ghost" onClick={onDismiss}>
+          Fermer
+        </Button>
+      ),
+    };
+    const others = waiting.filter((asker) => asker !== lead.name);
+    const notices = [
+      scope.disabled && view && !operation && 'Hors connexion · Envoi suspendu',
+      scope.board.paused && 'Fleet en pause · Envoi suspendu',
+      unsaved && 'Brouillon en mémoire uniquement. Garde cette fenêtre ouverte.',
+      problem,
+      refused,
+    ].flatMap((notice) => notice || []);
     return (
       <div
         ref={cardRef}
         data-part="ask-decision"
-        data-settled={receipt && !next ? '' : undefined}
         aria-busy={busy}
-        className="decision-surface group/decision"
         onKeyDown={(e) => {
           // A preview dialog bubbles through this card too. Only the heading and
           // actual answer controls may handle choice keys.
           if (!current || !(e.target instanceof HTMLElement)) return;
           if (e.target === inlineHeading.current || e.target.matches('input[data-option-input], button[data-option-other]')) {
-            keyHandlerRef.current?.(e);
+            keys?.current?.(e);
           }
         }}
       >
-        {!receipt && (
-          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-            <DecisionTiming deadline={current ? view?.deadline : context?.deadline} at={poll.at} />
-            {initialDetail && !conflict && onDismiss && (
-              <Button variant="ghost" onClick={onDismiss}>Fermer</Button>
-            )}
-            {draft && !conflict && !operation && count > 1 && (
-              <span className="text-xs font-medium text-muted-foreground tabular-nums">
-                {reviewing ? `Relecture · ${count} questions` : `Question ${draft.step + 1} sur ${count}`}
-              </span>
-            )}
+        {!conflict &&
+          (asking && reviewing ? (
+            <Lead {...lead} says=" attend ta décision." asked="Relis tes réponses" />
+          ) : (
+            <Asked {...lead} text={(count === 1 ? from?.text : current?.text) ?? inline} until={view?.deadline} at={poll.at}>
+              {current && (view?.cost || others.length > 0) && (
+                <div data-part="decision-context">
+                  {view?.cost && <p className={prose}>{view.cost}</p>}
+                  {others.length > 0 && (
+                    <p className={prose}>
+                      {new Intl.ListFormat('fr').format(others)}{' '}
+                      {others.length === 1 ? 'attend aussi ta réponse.' : 'attendent aussi ta réponse.'}
+                    </p>
+                  )}
+                </div>
+              )}
+            </Asked>
+          ))}
+        {notices.length > 0 && (
+          <div className="mt-3 grid gap-2 first:mt-0">
+            {notices.map((notice) => (
+              <StatusLabel key={notice} as="p" tone="warning" role="status" className="m-0 text-sm/5">
+                {notice}
+              </StatusLabel>
+            ))}
           </div>
         )}
-        {!receipt && !conflict && (
-          <QuestionHeading as="h2" heading={inlineHeading} text={current?.text ?? inline} compact />
-        )}
-        <div className="mt-3 grid gap-3 short:mt-2 short:gap-2">
-          {scope.disabled && view && !operation && (
-            <StatusLabel as="p" tone="warning" role="status" className="m-0 text-sm/5">
-              Hors connexion · Envoi suspendu
-            </StatusLabel>
-          )}
-          {scope.board.paused && (
-            <StatusLabel as="p" tone="warning" role="status" className="m-0 text-sm/5">
-              Fleet en pause · Envoi suspendu
-            </StatusLabel>
-          )}
-          {unsaved && !receipt && (
-            <StatusLabel as="p" tone="warning" role="status" className="m-0 text-sm/5">
-              Brouillon en mémoire uniquement. Garde cette fenêtre ouverte.
-            </StatusLabel>
-          )}
-          {problem && (
-            <StatusLabel as="p" tone="warning" role="status" className="m-0 text-sm/5">
-              {problem}
-            </StatusLabel>
-          )}
-          {refused && (
-            <StatusLabel as="p" tone="warning" role="status" className="m-0 text-sm/5">
-              {refused}
-            </StatusLabel>
-          )}
 
-          {receipt ? (
-            <div className="grid gap-3">
-              <Confirmation receipt={receipt} headingLevel="h2" headingRef={inlineHeading} />
-              {previousProject && next?.project && next.project !== previousProject && (
-                <p className={limit}>
-                  {next.project} passe en premier{' '}
-                  {!other
-                    ? 'selon l’ordre des demandes visibles.'
-                    : tied
-                      ? next.createdAt && other.createdAt && next.createdAt !== other.createdAt
-                        ? 'car sa demande est plus ancienne à priorité égale.'
-                        : 'selon l’ordre des demandes de même priorité.'
-                      : next.priorityReason === 'deadline'
-                        ? 'en raison de son échéance.'
-                        : next.priorityReason === 'blocked'
-                          ? 'pour débloquer un agent.'
-                          : 'car sa demande a une priorité supérieure.'}
-                </p>
-              )}
-              <div className="flex flex-wrap items-center gap-2">
-                {next && (
-                  <Button data-action="next-decision" variant="default" onClick={() => open(next.id!)}>
-                    Décision suivante
-                  </Button>
-                )}
-                {onDismiss && (
-                  <Button variant="outline" onClick={onDismiss}>
-                    Fermer
-                  </Button>
-                )}
-              </div>
-            </div>
-          ) : conflict ? (
-            <div className="grid gap-3">
-              <Conflict
-                headingLevel="h2"
-                headingRef={inlineHeading}
-                view={conflict}
-                old={draft && { questions: draft.detail.questions, answers: draft.answers }}
-                open={(target) => (target === id ? void load() : open(target))}
-              />
-              <div className="flex flex-wrap items-center gap-2">
-                {retryButton}
-                {conflict.successor && (
-                  <Button variant="default" disabled={busy || scope.disabled} onClick={() => open(conflict.successor!)}>
-                    Ouvrir la version actuelle
-                  </Button>
-                )}
-                {onDismiss && (
-                  <Button variant="outline" onClick={onDismiss}>
-                    Fermer
-                  </Button>
-                )}
-              </div>
-            </div>
-          ) : scope.disabled && (operation || !view) ? (
-            <Offline sent={!!operation} draft={peek(scope, id, memory)} />
-          ) : operation ? (
-            <div className="flex flex-wrap items-center gap-3">
-              <p role="status" className={limit}>
-                Vérification de l’envoi…
-              </p>
+        {conflict ? (
+          <div className="grid gap-3">
+            <Conflict
+              headingLevel="h2"
+              headingRef={inlineHeading}
+              view={conflict}
+              old={draft && { questions: draft.detail.questions, answers: draft.answers }}
+              open={(target) => (target === id ? void load() : open(target))}
+            />
+            <div className="flex flex-wrap items-center gap-2">
               {retryButton}
-            </div>
-          ) : hasChanges && draft && view ? (
-            <div className="grid gap-3">
-              {changedBanner}
-              <Changes now={view.questions} old={draft.previous} />
-              <div className="flex flex-wrap items-center gap-2">
-                {retryButton}
-                <Button
-                  variant="default"
-                  onClick={() => save({ ...draft, checkedRevision: view.revision })}
-                >
-                  Vérifier et continuer
+              {conflict.successor && (
+                <Button variant="default" disabled={busy || scope.disabled} onClick={() => open(conflict.successor!)}>
+                  Ouvrir la version actuelle
                 </Button>
-              </div>
+              )}
+              {onDismiss && (
+                <Button variant="outline" onClick={onDismiss}>
+                  Fermer
+                </Button>
+              )}
             </div>
-          ) : reviewing && draft && view ? (
-            <div className="grid gap-3">
-              <h2 className={title}>Relis tes réponses</h2>
-              {view.questions.map((q, i) => (
+          </div>
+        ) : scope.disabled && (operation || !view) && !inFlight ? (
+          <div className="mt-4 grid gap-3">
+            <Offline sent={!!operation} draft={peek(scope, id, memory)} />
+          </div>
+        ) : hasChanges && draft && view && !operation ? (
+          <div className="mt-4 grid gap-3">
+            {changedBanner}
+            <Changes now={view.questions} old={draft.previous} />
+            <div className="flex flex-wrap items-center gap-2">
+              {retryButton}
+              <Button variant="default" onClick={() => save({ ...draft, checkedRevision: view.revision })}>
+                Vérifier et continuer
+              </Button>
+            </div>
+          </div>
+        ) : asking && reviewing ? (
+          <>
+            <div className="mt-4 grid gap-2">
+              {asking.detail.questions.map((q, i) => (
                 <section key={q.id} className={card}>
-                  <h3 className="m-0 text-sm/5 font-medium whitespace-pre-wrap">{q.text}</h3>
-                  <Response q={q} answer={draft.answers[i]} />
+                  <h3 data-part="request-text" className="m-0 text-sm/5 font-medium whitespace-pre-wrap">
+                    {q.text}
+                  </h3>
+                  <Response q={q} answer={asking.answers[i]} />
                   <div className="mt-1">
                     <Button
                       variant="outline"
+                      disabled={inFlight}
                       aria-label={'Modifier la réponse ' + (i + 1)}
                       onClick={firstClick(() => {
                         setEditingFromReview(true);
-                        save({ ...draft, step: i });
+                        save({ ...asking, step: i });
                       })}
                     >
                       Modifier
@@ -1149,112 +1098,76 @@ export function Decision({
                   </div>
                 </section>
               ))}
-              <div className="flex flex-wrap items-center gap-2 pt-1">
-                {retryButton}
-                <Button
-                  variant="default"
-                  aria-disabled={sendDisabled}
+            </div>
+            <Acts step={`Relecture · ${count} questions`} next={coming} reach={reach} openAll={openAll}>
+              <Go able={sendable} onClick={firstClick(() => void send())}>
+                {inFlight ? 'Envoi…' : count === 1 ? 'Envoyer la réponse' : `Envoyer les ${count} réponses`}
+              </Go>
+              {retryButton}
+              <Button
+                variant="ghost"
+                disabled={inFlight}
+                onClick={() => save({ ...asking, step: Math.max(0, count - 1) })}
+              >
+                Retour
+              </Button>
+            </Acts>
+          </>
+        ) : current && asking ? (
+          <>
+            {asking.previous && (
+              <Disclosure summary="Voir les changements" className="mt-3">
+                <Changes now={asking.detail.questions} old={asking.previous} />
+              </Disclosure>
+            )}
+            {question}
+            <Acts
+              step={count > 1 ? `Question ${asking.step + 1} sur ${count}` : undefined}
+              next={coming}
+              reach={reach}
+              openAll={openAll}
+            >
+              {count === 1 ? (
+                <Go
+                  able={answered && sendable}
+                  disabled={!answered}
+                  aria-label={inFlight ? undefined : 'Envoyer la réponse'}
                   onClick={firstClick(() => void send())}
                 >
-                  {count === 1 ? 'Envoyer la réponse' : 'Envoyer les ' + count + ' réponses'}
+                  {inFlight ? 'Envoi…' : 'Envoyer'}
+                </Go>
+              ) : (
+                <Go able={answered} disabled={!answered} onClick={() => save({ ...asking, step: asking.step + 1 })}>
+                  {asking.step + 1 === count ? 'Relire' : 'Continuer'}
+                </Go>
+              )}
+              {retryButton}
+              {asking.step < count - 1 && (editingFromReview || allReady) && (
+                <Button variant="outline" disabled={!allReady} onClick={() => save({ ...asking, step: count })}>
+                  Revenir à la relecture
                 </Button>
-                <Button variant="ghost" onClick={() => save({ ...draft, step: Math.max(0, count - 1) })}>
+              )}
+              {asking.step > 0 && (
+                <Button variant="ghost" onClick={() => save({ ...asking, step: asking.step - 1 })}>
                   Retour
                 </Button>
-              </div>
-            </div>
-          ) : current && draft ? (
-            <>
-              <div data-part="decision-context" className="grid gap-1 text-sm">
-                {waiting.length > 0 ? (
-                  <p className="m-0 text-sm/5 text-muted-foreground">
-                    {new Intl.ListFormat('fr').format(waiting)}
-                    {waiting.length === 1 ? ' attend ton choix' : ' attendent ton choix'}
-                  </p>
-                ) : (
-                  !view?.cost && (
-                    <p className="m-0 text-sm/5 text-muted-foreground">
-                      {current.project ? `${current.project} · ` : ''}
-                      {current.asker} demande ton choix.
-                    </p>
-                  )
-                )}
-                {view?.cost && (
-                  <p className="m-0 flex items-start gap-2 text-sm/5 font-medium text-foreground">
-                    <CornerDownRight aria-hidden className="mt-0.5 size-4 shrink-0" />
-                    <span>{view.cost}</span>
-                  </p>
-                )}
-              </div>
-              {draft.previous && (
-                <Disclosure summary="Voir les changements">
-                  <Changes now={view!.questions} old={draft.previous} />
-                </Disclosure>
               )}
-              {question}
-              <div className="mt-1 flex flex-wrap items-center gap-2">
-                {retryButton}
-                {count === 1 ? (
-                  <Button
-                    variant="default"
-                    disabled={!ready(current, draft.answers[draft.step])}
-                    aria-disabled={sendDisabled || !ready(current, draft.answers[draft.step])}
-                    onClick={firstClick(() => void send())}
-                  >
-                    Envoyer la réponse
-                  </Button>
-                ) : (
-                  <Button
-                    variant="default"
-                    disabled={!ready(current, draft.answers[draft.step])}
-                    onClick={() => save({ ...draft, step: draft.step + 1 })}
-                  >
-                    {draft.step + 1 === count ? 'Relire' : 'Continuer'}
-                  </Button>
-                )}
-                {count > 1 && draft.step < count - 1 && (editingFromReview || allReady) && (
-                  <Button
-                    variant="outline"
-                    disabled={!allReady}
-                    onClick={() => save({ ...draft, step: count })}
-                  >
-                    Revenir à la relecture
-                  </Button>
-                )}
-                {draft.step > 0 && (
-                  <Button variant="ghost" onClick={() => save({ ...draft, step: draft.step - 1 })}>
-                    Retour
-                  </Button>
-                )}
-                {letters && current.options.length > 0 && (
-                  <span className="ml-auto hidden items-center gap-2 text-xs text-muted-foreground sm:inline-flex sm:group-focus-within/decision:hidden [body:has(:is(input,textarea):focus)_&]:hidden">
-                    <Kbd aria-hidden>1</Kbd>
-                    <span>répondre au clavier</span>
-                  </span>
-                )}
-                {current.options.length > 0 && (
-                  <span className="ml-auto hidden items-center gap-2 text-xs text-muted-foreground sm:group-has-[:is(h2,[data-option-input],[data-option-other]):focus]/decision:inline-flex">
-                    <Kbd aria-hidden>{maxKey === 1 ? '1' : `1–${maxKey}`}</Kbd>
-                    <span>choisir</span>
-                    {ready(current, draft.answers[draft.step]) && !(count === 1 && sendDisabled) && (
-                      <span className="hidden items-center gap-2 group-has-[[data-option-input]:focus]/decision:inline-flex">
-                        <Kbd aria-hidden>Entrée</Kbd>
-                        <span>{count === 1 ? 'envoyer' : draft.step + 1 === count ? 'relire' : 'continuer'}</span>
-                      </span>
-                    )}
-                  </span>
-                )}
-              </div>
-            </>
-          ) : (
-            <div className="flex flex-wrap items-center gap-3">
-              <p role="status" className={limit}>
-                {problem || (busy ? 'Lecture en cours…' : 'Décision en attente de chargement.')}
-              </p>
-              {retryButton}
-            </div>
-          )}
-        </div>
+            </Acts>
+          </>
+        ) : (
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            <p role="status" className={limit}>
+              {operation
+                ? 'Vérification de l’envoi…'
+                : busy
+                  ? 'Lecture en cours…'
+                  : problem
+                    ? ''
+                    : 'Décision en attente de chargement.'}
+            </p>
+            {retryButton}
+          </div>
+        )}
       </div>
     );
   }
@@ -1428,7 +1341,13 @@ export function Decision({
                 ))}
               </>
             ) : (
-              question
+              <>
+                <p className={note}>
+                  {view.questions[draft.step].project} · {view.questions[draft.step].asker}
+                </p>
+                <QuestionHeading text={view.questions[draft.step].text} compact />
+                {question}
+              </>
             )}
           </>
         ) : (

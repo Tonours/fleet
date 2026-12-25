@@ -50,8 +50,20 @@ export async function plus(page: Page) {
 export const poll = (page: Page) =>
   page.evaluate(() => void document.dispatchEvent(new Event('visibilitychange')));
 
-/** What stops the owner from sending, above the field: the cause, what is kept and the way out. */
-export const stopped = (page: Page) => page.locator('[data-part=stopped]');
+/** What stops the owner, where it shows: above the field, or over a list. The cause, what is kept and the way out. */
+export const stopped = (page: Page) => page.locator('[data-part=stopped]:visible');
+
+/** What waits for the owner, counted, at the head of the first column. */
+export const headline = (page: Page) => page.locator('[data-part=opening] h1');
+
+/** What the first column asks, one request at a time. */
+export const request = (page: Page) => page.locator('[data-part=priority]');
+
+/** The line above the field that says what waits, once its question has left the view. */
+export const recall = (page: Page) => page.locator('[data-part=recall]');
+
+/** What the text in the field is about, when the app proposed it. */
+export const about = (page: Page) => page.locator('[data-part=composer] [data-part=about]');
 
 /** The dot of one space, in the bar. */
 export const dot = (page: Page, space: 'Fleet' | 'Mes PR' | 'Reviews') =>
@@ -279,6 +291,14 @@ export async function invitation(page: Page) {
   return { ...rig, panel, send: panel.getByText('Confirmer l’envoi dans Slack') };
 }
 
+/** Runs an entry of the search, by its name. */
+export async function find(page: Page, name: string) {
+  await page.keyboard.press('Control+k');
+  const search = page.getByRole('dialog', { name: 'Rechercher' });
+  await search.getByRole('searchbox').fill(name);
+  await search.getByRole('option', { name }).click();
+}
+
 /** Answer yes to the open question. `name` is the label of its button. */
 export const confirm = (page: Page, name: string) =>
   page.getByRole('alertdialog').getByRole('button', { name, exact: true }).click();
@@ -318,7 +338,7 @@ export async function tour(page: Page, visit: Visit) {
   const card = page.locator('[data-part=ask-decision]');
   await expect(page.locator('[data-part=return]')).toBeVisible();
   await expect(card.getByRole('radio').first()).toBeVisible();
-  await visit('Fleet · décision', 'Continuer');
+  await visit('Fleet · décision', null);
 
   await card.getByRole('radio').first().check();
   await visit('Décision · option choisie', 'Continuer');
@@ -342,10 +362,9 @@ export async function tour(page: Page, visit: Visit) {
   await card.getByRole('button', { name: 'Relire', exact: true }).click();
   await expect(card.getByRole('button', { name: 'Envoyer les 3 réponses' })).toBeVisible();
   await card.getByRole('button', { name: 'Envoyer les 3 réponses' }).click();
-  await expect(card.getByText('Réponses enregistrées')).toBeVisible();
-  await visit('Décision · reçu', 'Décision suivante');
+  await expect(page.locator('[data-part=answered]')).toHaveCount(3);
+  await visit('Décision · envoyée', null);
   rig.chat.decisions.flags.change = 'none';
-  await card.getByRole('button', { name: 'Fermer' }).click();
 
   await page.getByRole('main').focus();
   for (const [key, name] of [
@@ -753,5 +772,50 @@ export function tinted(page: Page) {
         });
       })
       .map((el) => el.tagName.toLowerCase() + ' · ' + el.textContent!.slice(0, 40));
+  });
+}
+
+/**
+ * What the window really shows, as a calm window counts it. The words are those of each column, without the past of
+ * the conversation, the return card, the field and its line, nor the sign of Fleet, a drawing made of two letters.
+ * The sizes and the height of the bar are in pixels before enlargement.
+ */
+export function inSight(page: Page) {
+  return page.evaluate(() => {
+    const root = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16;
+    const shows = (el: Element, { left, top, width, height }: DOMRect) =>
+      el.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+    const seen = (el: Element) => shows(el, el.getBoundingClientRect());
+    const name = (el: Element) =>
+      el.getAttribute('aria-label') ?? (el as HTMLInputElement).labels?.[0]?.textContent ?? el.textContent!;
+    const sizes = new Set<number>();
+    const words = (column: Element) => {
+      const texts = document.createTreeWalker(column, NodeFilter.SHOW_TEXT);
+      const range = document.createRange();
+      const read: string[] = [];
+      for (let text = texts.nextNode(); text; text = texts.nextNode()) {
+        const around = text.parentElement!;
+        if (!around.checkVisibility({ visibilityProperty: true }) || around.closest('.sr-only, svg')) continue;
+        for (const { index, 0: word } of text.textContent!.matchAll(/\S*[\p{L}\p{N}]\S*/gu)) {
+          if (word === 'f_') continue;
+          range.setStart(text, index);
+          range.setEnd(text, index + word.length);
+          if (!shows(around, range.getBoundingClientRect())) continue;
+          sizes.add(parseFloat(getComputedStyle(around).fontSize) / root);
+          if (!around.closest('[data-part=message], [data-part=return], [data-part=composer]')) read.push(word);
+        }
+      }
+      return read;
+    };
+    const all = (what: string) => [...document.querySelectorAll(what)].filter(seen).map(name);
+    const foot = document.querySelector('[data-part=composer]')!.getBoundingClientRect();
+    return {
+      columns: [...document.querySelectorAll('[data-part=split] > *')].map((column) => words(column).join(' ')),
+      sizes: [...sizes],
+      clicks: all('button, a[href], summary, textarea, input'),
+      fields: all('textarea, input:not([type=radio], [type=checkbox], [type=file])'),
+      bar: document.querySelector('header')!.getBoundingClientRect().height / root,
+      under: Math.round(innerHeight - foot.bottom),
+    };
   });
 }

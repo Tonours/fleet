@@ -100,6 +100,11 @@ export function ready(q: Prompt, a: Answer) {
 export function display(q: Prompt, a: Answer) {
   return [...a.keys.map((k) => q.options.find((o) => o.key === k)?.label), a.text].filter(Boolean).join('\n');
 }
+/** The owner's words once sent: the title of each choice, then what was written. */
+export function spoken(q: Prompt, a: Answer) {
+  const titles = a.keys.map((k) => q.options.find((o) => o.key === k)?.label.split('\n', 1)[0]);
+  return [...titles, a.text?.trim()].filter(Boolean).join('\n');
+}
 /** What the free text of an answer is, named the same way while writing and while reviewing. */
 export function nature(q: Prompt, a: Answer) {
   if (q.mode === 'text' || !q.options.length) return 'Ta réponse';

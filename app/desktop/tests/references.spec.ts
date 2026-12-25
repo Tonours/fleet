@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { referenceIndex, textReferences } from '../src/references';
-import { open, seedMessages } from './rig';
+import { headline, open, request, seedMessages } from './rig';
 import { personal, personalPage } from './personal';
 
 type LinkWindow = Window & {
@@ -155,7 +155,8 @@ test('Revealing the resume control never moves the reader', { tag: '@flow' }, as
       await expect(page.locator('[data-part=composer]')).toContainText(file);
     }
     await composer.blur();
-    const held = await main.evaluate(el => el.scrollTop = el.scrollHeight - el.clientHeight - 120);
+    /** The return comes after the last message: past both. */
+    const held = await main.evaluate(el => el.scrollTop = el.scrollHeight - el.clientHeight - 240);
     await expect(resume).toBeVisible();
     await resume.scrollIntoViewIfNeeded();
     expect(await main.evaluate(el => el.scrollTop)).toBeCloseTo(held, 0);
@@ -164,18 +165,17 @@ test('Revealing the resume control never moves the reader', { tag: '@flow' }, as
     expect(await main.evaluate(el => el.scrollTop)).toBeCloseTo(held, 0);
     await expect(resume).toBeInViewport({ ratio: 1 });
   }
-  // One pixel shorter, the composer scrolls away with the text: revealing the control must not reach the end.
+  /** One pixel shorter, the field scrolls away with the text: nothing hangs over it, and the reader stays. */
   await page.setViewportSize({ width: 1280, height: 479 });
   await page.evaluate(() => (document.activeElement as HTMLElement).blur());
-  await main.evaluate(el => el.scrollTop = el.scrollHeight - el.clientHeight - 400);
-  await expect(resume).toBeAttached();
-  await resume.evaluate(el => el.scrollIntoView({ block: 'nearest' }));
-  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  await expect(resume).toBeInViewport({ ratio: 0.9 });
+  const held = await main.evaluate(el => el.scrollTop = 200);
+  await expect(page.locator('[data-part=message]').last()).not.toBeInViewport();
+  await expect(resume).toHaveCount(0);
+  expect(await main.evaluate(el => el.scrollTop)).toBeCloseTo(held, 0);
 });
 
 test('Revealing a control of the foot or of the head leaves the reader in place while a decision is on screen', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.setViewportSize({ width: 1440, height: 1240 });
   const rig = await open(page, undefined, true, true);
   seedMessages(rig.chat, 3);
   await rig.refresh();
@@ -191,7 +191,8 @@ test('Revealing a control of the foot or of the head leaves the reader in place 
     page.getByRole('button', { name: 'Dernier message' }),
     composer.getByRole('button', { name: 'Envoyer', exact: true }),
     composer.getByRole('textbox'),
-    page.getByRole('combobox', { name: /décisions en attente/ }),
+    headline(page),
+    request(page).getByRole('button', { name: 'Interface', exact: true }),
   ]) {
     await expect(control).toBeInViewport({ ratio: 1 });
     await control.scrollIntoViewIfNeeded();
@@ -199,6 +200,21 @@ test('Revealing a control of the foot or of the head leaves the reader in place 
     await control.evaluate((el) => el.scrollIntoView({ block: 'nearest' }));
     expect(await main.evaluate((el) => el.scrollTop)).toBe(held);
   }
+  /** By keyboard, even when the field is higher than what shows of the conversation. */
+  await page.setViewportSize({ width: 1440, height: 1080 });
+  await page.getByRole('button', { name: 'Dernier message' }).focus();
+  for (let i = 0; i < 5; i++) {
+    await page.keyboard.press('Tab');
+    expect(await main.evaluate((el) => el.scrollTop)).toBe(held);
+  }
+  await expect(composer.getByRole('button', { name: 'Envoyer', exact: true })).toBeFocused();
+  await headline(page).focus();
+  await page.keyboard.press('/');
+  await expect(composer.getByRole('textbox')).toBeFocused();
+  expect(await main.evaluate((el) => el.scrollTop)).toBe(held);
+  /** Under 40 px of conversation the return would be cut in two: it waits for its room. */
+  await page.setViewportSize({ width: 1440, height: 860 });
+  await expect(page.getByRole('button', { name: 'Dernier message' })).toHaveCount(0);
 });
 
 test('The second column of Fleet tracks actual agents without moving the conversation', { tag: '@flow' }, async ({ page }) => {

@@ -1,10 +1,9 @@
 import { Select } from '@base-ui/react/select';
 import { localStore } from './localKeys';
 import { usePoll } from './pollClock';
-import { anchorTranscript, rememberTranscriptTop } from './transcriptAnchor';
 import { grow } from './growth';
 import { References } from './WebLink';
-import { Reply } from './Markdown';
+import { Reply, ThreadLinks } from './Markdown';
 import { TurnSteps } from './TurnSteps';
 import { missionTitle } from './Titles';
 import {
@@ -13,7 +12,6 @@ import {
   Check,
   ChevronDown,
   FileText,
-  Loader2,
   ListPlus,
   Plus,
   Upload,
@@ -21,8 +19,10 @@ import {
 } from 'lucide-react';
 import {
   Fragment,
+  useContext,
   useEffect,
   useEffectEvent,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -30,6 +30,8 @@ import {
   type FormEvent,
   type ReactNode,
 } from 'react';
+import { Answered, bubble } from '#components/answered';
+import { Signed } from '#components/chief';
 import { Disclosure } from '#components/disclosure';
 import { FootLine } from '#components/foot-line';
 import { ImagePreview } from '#components/image-preview';
@@ -40,7 +42,9 @@ import { AlertDialog } from '#components/ui/alert-dialog';
 import { Button } from '#components/ui/button';
 import { Input } from '#components/ui/input';
 import { cn } from '#lib/utils';
-import { clearing } from './inView';
+import { weave } from './answers';
+import { columns, useMedia } from './media';
+import type { Place } from './place';
 import {
   cachePrefix,
   clearDrafts,
@@ -57,6 +61,8 @@ import {
   type Turn,
   type Watch,
 } from './dialogue';
+import type { Given } from './useAnswers';
+import { inField, propose, putAway, received, restored, typed, type ChatReference, type Writing } from './writing';
 import {
   INLINE_DEFAULT_PROFILE_ID,
   type CapabilityBlockReason,
@@ -64,8 +70,6 @@ import {
   type EvaluatedCapability,
   type StoredPendingMessage,
   type StoredProfileSelection,
-  isDesktopMessageAvailable,
-  matchRecoveredDraft,
   parseDraftDefaultAnchor,
   parsePendingMessage,
   parseStoredProfileSelection,
@@ -84,7 +88,6 @@ import { doubtful, Followup } from './Followup';
 import { QueuedMessages, type ChiefQueue } from './ChiefQueue';
 
 export type DiscussionAction = { label: string; open: (ref: ChatReference) => void };
-export type ChatReference = { label: string; canonical: string };
 
 type Props = {
   outbox?: ChiefQueue;
@@ -93,21 +96,29 @@ type Props = {
   clearDecisions: () => void;
   scope: Scope;
   subject?: Subject;
-  /** Sending is the main filled CTA only when no actionable decision is pinned above it (ADR 0046). */
-  main: boolean;
+  /** Behind another space it keeps its place and its drafts, and reads nothing. */
+  active: boolean;
   open: (topic?: Subject) => void;
   /** The palette led here: show a pending message without checking it, until a person asks. */
   deferred: boolean;
   settle: () => void;
-  /** What stands between the tracking and the messages. It knows which conversations are already listed. */
-  around: (listed: string[]) => ReactNode;
+  /** Where the owner reads. What waits, and what moves the view to it, belong to the workspace. */
+  place: Place;
+  /** What waits for the owner. It stays at the top with columns, and is one of the messages on one page. */
+  opening: ReactNode;
+  /** On one page the opening comes after the answers given by then, and what was said. A new one brings it to the end. */
+  raised: { answers: number };
+  /** What the owner answered since the window opened. */
+  given: readonly Given[];
+  /** What the owner missed while they were away. */
+  since?: ReactNode;
   /** Import a Linear ticket as a mission. The message stays where it is. */
   take?: (ticket: string) => void;
-  /** Optional PR / review / escalation reference attached from another surface. */
+  /** What another part of the app proposes to talk about, until its draft is open. */
   reference?: ChatReference | null;
+  onReferenced?: () => void;
   revealComposer?: boolean;
   onRevealed?: () => void;
-  onClearReference?: () => void;
   /** Unified Chief-of-Staff home mode: hides legacy mission history noise. */
   chiefHome?: boolean;
   /** A search request can precede the first conversation page. */
@@ -118,8 +129,10 @@ type Props = {
   onDraftChange?: (hasDraft: boolean) => void;
   /** What stops every message from here, said above the field. */
   stopped?: ReactNode;
-  /** The way to what waits for the owner, on the line above the field. */
-  visit?: ReactNode;
+  /** What waits for the owner, once its words have left the view. */
+  recall?: ReactNode;
+  /** The agents at work, when nothing waits. */
+  atWork?: ReactNode;
 };
 
 const said = 'm-0 text-base whitespace-pre-wrap text-foreground';
@@ -135,6 +148,8 @@ type PendingAttachment = {
   size: number;
   base64: string;
   previewUrl?: string;
+  /** The proposal it goes with. Without one it goes with the owner's own text. */
+  about?: string;
 };
 
 type ParsedAttachment = {
@@ -398,51 +413,60 @@ function ProfilePicker({
   );
 }
 
+/** The first words of a reference are for the Chief: what the owner reads comes after them. */
+const subjectOf = (reference: string) =>
+  reference.replace(/^(?:question|check):\S+ /, '').replace(/^(?:pr|review):/, 'la PR ');
+
 function UserMessageBubble({ raw, sent, at }: { raw: string; sent: number; at: string }) {
   const parsed = parseUserMessage(raw);
   return (
-    <div className="ml-auto flex w-fit max-w-[84%] flex-col items-end gap-1">
-      <div className="w-full rounded-md bg-secondary px-4 py-2.5">
-        <h3 className="sr-only">Toi</h3>
-        {parsed.ref && (
-          <div className="mb-1.5 inline-flex max-w-full items-center gap-1.5 rounded-sm bg-background/60 px-2 py-0.5 text-xs font-medium text-muted-foreground">
-            <span className="truncate">Réf · <References text={parsed.ref} /></span>
-          </div>
-        )}
-        {parsed.attachments.length > 0 && (
-          <div className={cn('flex flex-wrap items-start gap-2', parsed.text && 'mb-2')}>
-            {parsed.attachments.map((item, idx) => (
-              <SentAttachmentChip key={`${item.path}-${idx}`} item={item} />
-            ))}
-          </div>
-        )}
-        {parsed.text && <p className={said}><References text={parsed.text} /></p>}
-      </div>
-      <time className="pr-1 text-xs text-muted-foreground">
-        {' '}
-        {dateLabel(sent, at)}
-      </time>
+    <div className={bubble}>
+      <h3 className="sr-only">
+        Toi, <time>{dateLabel(sent, at)}</time>
+      </h3>
+      {parsed.ref && (
+        <p data-part="about" className="m-0 mb-1 text-muted-foreground">
+          À propos de <References text={subjectOf(parsed.ref)} />
+        </p>
+      )}
+      {parsed.attachments.length > 0 && (
+        <div className={cn('flex flex-wrap items-start gap-2', parsed.text && 'mb-2')}>
+          {parsed.attachments.map((item, idx) => (
+            <SentAttachmentChip key={`${item.path}-${idx}`} item={item} />
+          ))}
+        </div>
+      )}
+      {parsed.text && <p className={said}><References text={parsed.text} /></p>}
     </div>
   );
 }
 
-/** Only the latest exchanges of the Chief chat stay open; earlier ones fold to one line. */
-const FOLD_AFTER = 3;
-
-/** The owner's question and the start of the reply, on one line. */
-function FoldedTurn({ turn }: { turn: Turn }) {
-  const question = parseUserMessage(turn.message).text.replace(/\s+/g, ' ').trim() || 'Pièce jointe';
-  const answer =
-    turn.state === 'answered'
-      ? (turn.reply ?? '').replace(/[#*_`>[\]]/g, '').replace(/\s+/g, ' ').trim()
-      : turn.state === 'interrupted'
-        ? 'Réponse interrompue au redémarrage.'
-        : 'Fleet n’a pas pu répondre.';
+/** One exchange: what the owner wrote, then what the Chief made of it. */
+function Exchange({ turn, at }: { turn: Turn; at: string }) {
+  const { state, finished, live } = turn;
+  const steps = state === 'answered' ? turn.steps : state === 'pending' ? live?.steps : undefined;
+  const words = state === 'answered' ? (turn.reply ?? '') : state === 'pending' ? live?.text : undefined;
   return (
-    <span data-part="turn-fold" className="flex min-w-0 items-baseline gap-2">
-      <span className="max-w-[45%] shrink-0 truncate font-medium text-foreground">{question}</span>
-      <span className="min-w-0 truncate text-muted-foreground">{answer}</span>
-    </span>
+    <>
+      <UserMessageBubble raw={turn.message} sent={turn.sent} at={at} />
+      <div className="mt-4">
+        <Signed at={finished} now={at} />
+        {!!steps?.length && <TurnSteps steps={steps} active={state === 'pending'} />}
+        {words ? (
+          <Reply body={words} />
+        ) : (
+          state !== 'answered' && (
+            <p className={cn(said, 'text-muted-foreground')}>
+              {state === 'pending'
+                ? 'Je regarde…'
+                : state === 'interrupted'
+                  ? 'Réponse interrompue au redémarrage.'
+                  : 'Le Chief n’a pas pu répondre.'}
+            </p>
+          )
+        )}
+      </div>
+    </>
   );
 }
 
@@ -756,35 +780,46 @@ export function Conversation({
   consult,
   scope,
   subject,
-  main,
+  active,
   open,
   clearDecisions,
   deferred,
   settle,
-  around,
+  place,
+  opening,
+  raised,
+  given,
+  since,
   take,
   reference,
+  onReferenced,
   revealComposer,
   onRevealed,
-  onClearReference,
   chiefHome,
   alertsVisit,
   onMessageAvailabilityChange,
   onDraftChange,
   stopped,
-  visit,
+  recall,
+  atWork,
 }: Props) {
   const epoch = scope.board.desktop.feed.cursor.epoch;
   const prefix = cachePrefix(scope);
-  const [page, setPage] = useState<Page & { loadedBefore?: number }>();
+  const [page, setPage] = useState<Page & { loadedBefore?: Turn }>();
   const id = useRef<string | undefined>(subject?.saved ?? (!subject ? 'global' : undefined));
   const [offset, setOffset] = useState(0);
-  const [before, setBefore] = useState<number[]>([]);
+  /** The first turn of each page that the owner left behind on the way to older ones. */
+  const [before, setBefore] = useState<Turn[]>([]);
   const [revision, reload] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [draft, setDraft] = useState('');
+  const [writing, setWriting] = useState<Writing>({ own: '', proposals: [] });
+  /** The same for what ends later: a receipt, a page. */
+  const latest = useRef(writing);
+  const about = writing.proposals.at(-1);
+  const draft = inField(writing);
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
+  const files = attachments.filter((item) => item.about === about?.canonical);
   const pendingAttachmentIds = useRef<string[]>([]);
   const [dragging, setDragging] = useState(false);
   const dragDepth = useRef(0);
@@ -807,7 +842,7 @@ export function Conversation({
     setDraftDefaultAnchor(undefined);
   }, [profileStorageKey, epoch]);
   const profiles = page?.profiles ?? [];
-  const hasDraft = draft.length > 0 || attachments.length > 0 || !!reference;
+  const hasDraft = !!writing.own || writing.proposals.length > 0 || attachments.length > 0 || !!reference;
   const resolvedCapability = page
     ? resolveConversationCapability({
         desktop: scope.board.desktop,
@@ -905,81 +940,28 @@ export function Conversation({
   const [holdRecovery, setHoldRecovery] = useState(false);
   const transcript = useRef<HTMLDivElement>(null);
   const composerInput = useRef<HTMLTextAreaElement>(null);
-  const revealedAt = useRef<number | null>(null);
-  const typed = useRef(false);
-  /** Follows what has just grown, without waiting for the browser to tell of it. */
-  const followNow = useRef<() => void>(undefined);
+  const typing = useRef(false);
+  const foot = useRef<HTMLDivElement>(null);
+  const [unseen, setUnseen] = useState({ latest: false, request: false });
+  useLayoutEffect(() => place.attach(transcript.current!, foot.current!, setUnseen), [place]);
 
   useLayoutEffect(() => {
     const el = composerInput.current;
     if (!el) return;
-    const main = scroller();
-    const followed = !!main && revealedAt.current === main.scrollTop;
     const taller = grow(el);
     // The app also empties the draft, or gives it back: only what the owner types moves the page.
-    if (!main || !typed.current) return;
-    typed.current = false;
+    if (!typing.current) return;
+    typing.current = false;
     // Under 30rem of height the field is not pinned: a line typed pushes its button below the fold. Bring it back.
-    if (taller) {
-      el.closest('[data-part=composer]')?.scrollIntoView({ block: 'nearest' });
-      followNow.current?.();
-    }
-    // A late decision is still followed, but by a reader who had not moved since the jump.
-    revealedAt.current = followed ? main.scrollTop : null;
+    if (taller) el.closest('[data-part=composer]')?.scrollIntoView({ block: 'nearest' });
   }, [draft]);
-  // The scroll padding of main stops below the button that hangs from the foot:
-  // revealing a button inside it would scroll to the end and remove the button.
-  const foot = useRef<HTMLDivElement>(null);
+  /** Another text takes the field: the owner goes on at its end. */
   useLayoutEffect(() => {
-    const el = foot.current;
-    const main = el?.closest('main');
-    if (!el || !main) return;
-    const observer = new ResizeObserver(() => {
-      if (el.offsetHeight) main.style.setProperty('--composer', `${el.offsetHeight}px`);
-    });
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-  // Behind another space, `main` shows and scrolls that one.
-  const hidden = () => !!transcript.current && !transcript.current.getClientRects().length;
-  const scroller = () => (hidden() ? undefined : transcript.current?.closest('main') ?? undefined);
-  useLayoutEffect(() => {
-    const list = transcript.current;
-    const main = list?.closest('main');
-    const workspace = list?.closest('[data-part=workspace]');
-    if (!list || !main || !workspace) return;
-    rememberTranscriptTop(list, main);
-    // A page that gets shorter cuts scrollTop before anything here can read it.
-    let place = main.scrollTop;
-    const keep = () => {
-      place = main.scrollTop;
-    };
-    const settle = () => {
-      // With an empty transcript a late decision can push the entire composer
-      // below the fold. Follow an explicit jump only until the reader moves.
-      const keepComposer = revealedAt.current === main.scrollTop && document.activeElement === composerInput.current;
-      anchorTranscript(list, main, place);
-      if (keepComposer) {
-        main.scrollTop = main.scrollHeight;
-        revealedAt.current = main.scrollTop;
-      } else {
-        revealedAt.current = null;
-      }
-      keep();
-    };
-    const observer = new ResizeObserver(settle);
-    observer.observe(workspace);
-    // A retried detail can hide its error and fail again within one frame: the size
-    // ends unchanged, so ResizeObserver stays silent, but scrollTop was already moved.
-    const mutations = new MutationObserver(settle);
-    mutations.observe(workspace, { childList: true, characterData: true, subtree: true });
-    main.addEventListener('scroll', keep, { passive: true });
-    return () => {
-      observer.disconnect();
-      mutations.disconnect();
-      main.removeEventListener('scroll', keep);
-    };
-  }, [page?.id]);
+    const el = composerInput.current;
+    if (!el?.matches(':focus')) return;
+    el.setSelectionRange(el.value.length, el.value.length);
+    el.scrollTop = el.scrollHeight;
+  }, [about?.canonical]);
   const [storageIssue, setStorageIssue] = useState(false);
   const alive = useRef(true);
   const sequence = useRef(0);
@@ -987,77 +969,13 @@ export function Conversation({
   const paused = scope.board.paused;
   const disabled = scope.disabled || paused || busy;
   const last = page?.turns.at(-1);
-  // Reveal the latest response on entry and after sending. Never move a reader who scrolled up.
-  // The answer is measured just before the page changes: a panel can grow above without a scroll.
-  const [away, setAway] = useState(false);
-  const follow = useRef(false);
-  const sent = useRef(false);
-  const justSent = useRef(false);
-  // The message at the top of the view, held in place when the oldest one leaves the page.
-  const held = useRef<{ el: Element; top: number }>(undefined);
+  /** What the owner has just sent. The view follows it once it shows. */
+  const sent = useRef<string>(undefined);
   useLayoutEffect(() => {
-    const el = scroller();
-    if (el && follow.current && !before.length) {
-      // Avoid clipping what stands above on entry when the last turn already fits above the field.
-      const lastTurn = transcript.current?.lastElementChild;
-      const alreadyVisible =
-        !justSent.current &&
-        el.scrollTop === 0 &&
-        (!lastTurn || lastTurn.getBoundingClientRect().bottom <= clearing(el).bottom - 8);
-      if (!alreadyVisible) el.scrollTop = el.scrollHeight;
-    } else if (el && held.current?.el.isConnected)
-      el.scrollTop += held.current.el.getBoundingClientRect().top - held.current.top;
-    // The place is settled here: the observer must not add the same growth again.
-    if (el && transcript.current) rememberTranscriptTop(transcript.current, el);
-    follow.current = false;
-    justSent.current = false;
-    held.current = undefined;
-  }, [last?.seq, last?.state, last?.live?.text, last?.live?.steps?.length, before]);
-  // The number of steps need not change when a tool streams its output. Follow
-  // actual size changes too, using the reader's position *before* the resize.
-  useLayoutEffect(() => {
-    const list = transcript.current;
-    const main = list?.closest('main');
-    if (!list || !main || before.length || !last) {
-      setAway(false);
-      return;
-    }
-    const distance = () => main.scrollHeight - main.clientHeight - main.scrollTop;
-    const size = () => list.offsetHeight + (foot.current?.offsetHeight ?? 0);
-    let height = size();
-    let pinned = distance() < 48;
-    const onScroll = () => {
-      if (hidden()) return;
-      /** The browser tells of a scroll before a size: what has grown since the last look is not the reader's doing. */
-      const grown = height && Math.max(0, size() - height);
-      pinned = distance() - grown < 48;
-      setAway(!pinned && list.getBoundingClientRect().bottom > clearing(main).bottom + 1);
-    };
-    onScroll();
-    let first = true;
-    const follow = () => {
-      const before = first ? 0 : height;
-      first = false;
-      height = size();
-      // Only what pushes the end away is followed. A field that gets shorter brings it nearer: nobody moves.
-      if (pinned && height > before && !hidden() && !main.querySelector('details[open]:focus-within'))
-        main.scrollTop = main.scrollHeight;
-      onScroll();
-    };
-    followNow.current = () => {
-      onScroll();
-      follow();
-    };
-    const observer = new ResizeObserver(follow);
-    observer.observe(list);
-    if (foot.current) observer.observe(foot.current);
-    main.addEventListener('scroll', onScroll, { passive: true });
-    return () => {
-      followNow.current = undefined;
-      observer.disconnect();
-      main.removeEventListener('scroll', onScroll);
-    };
-  }, [page?.id, last?.seq, before]);
+    if (!sent.current || !page?.turns.some((turn) => turn.operation === sent.current)) return;
+    sent.current = undefined;
+    place.follow();
+  }, [page, place]);
   useEffect(
     () => () => {
       alive.current = false;
@@ -1074,30 +992,55 @@ export function Conversation({
           : 'Lecture à vérifier. Les données affichées peuvent être anciennes.',
     );
   }
-  function save(value: string) {
-    setDraft(value);
-    if (value && profileSelection.kind === 'default' && page) {
+  function write(next: Writing) {
+    latest.current = next;
+    setWriting(next);
+    const kept = !!next.own || next.proposals.length > 0;
+    if (kept && profileSelection.kind === 'default' && page) {
       writeDraftAnchor(draftDefaultAnchor === undefined ? currentDefaultAnchor() : draftDefaultAnchor, true);
     }
+    const key = prefix + id.current;
     try {
-      if (value) localStore.setItem(prefix + id.current + ':draft', value);
-      else {
-        localStore.removeItem(prefix + id.current + ':draft');
-        if (attachments.length === 0 && !reference) {
-          localStore.removeItem(prefix + id.current + ':draft-profile');
-          setDraftDefaultAnchor(undefined);
-        }
+      const { own, proposals } = next;
+      for (const [name, text] of [
+        [':draft', own],
+        [':about:draft', proposals.length ? JSON.stringify(proposals) : ''],
+      ]) {
+        if (text) localStore.setItem(key + name, text);
+        else localStore.removeItem(key + name);
+      }
+      if (!kept && !attachments.length) {
+        localStore.removeItem(key + ':draft-profile');
+        setDraftDefaultAnchor(undefined);
       }
       setStorageIssue(false);
     } catch {
       setStorageIssue(true);
     }
   }
+  /** What is in the field leaves with its files. */
+  function leaveField() {
+    const { canonical } = latest.current.proposals.at(-1) ?? {};
+    write(putAway(latest.current));
+    setAttachments((all) => all.filter((item) => item.about !== canonical));
+  }
+  /** The Chief or the queue has a message: its text and its files are no longer to send. */
+  function arrived(message: StoredPendingMessage) {
+    write(received(latest.current, message));
+    const gone = new Set(pendingAttachmentIds.current);
+    setAttachments((all) => all.filter((item) => !gone.has(item.id)));
+    pendingAttachmentIds.current = [];
+  }
+  useLayoutEffect(() => {
+    if (!reference || !page) return;
+    write(propose(latest.current, reference, attachments));
+    onReferenced?.();
+  }, [reference, page]);
 
   useEffect(() => {
-    if (scope.disabled || busy || (!id.current && paused)) return;
+    if (!active || scope.disabled || busy || (!id.current && paused)) return;
     const n = ++sequence.current;
-    const active = () => alive.current && sequence.current === n;
+    const current = () => alive.current && sequence.current === n;
     async function load() {
       const data = await exchange(scope, 'conversation', {
         epoch,
@@ -1106,54 +1049,24 @@ export function Conversation({
           !id.current && subject
             ? { key: subject.id, thread: subject.thread, root: subject.root }
             : undefined,
-        before: before.at(-1),
+        before: before.at(-1)?.seq,
         offset,
       });
-      if (!active()) return;
+      if (!current()) return;
       if (id.current && data.id !== id.current) throw 'invalid';
       id.current = data.id;
       const key = prefix + data.id;
-      const el = scroller();
-      const next = data.turns.at(-1);
-      if (
-        next?.seq !== last?.seq ||
-        next?.state !== last?.state ||
-        next?.live?.text !== last?.live?.text ||
-        next?.live?.steps?.length !== last?.live?.steps?.length
-      ) {
-        // A decision detail may have arrived in this frame, before ResizeObserver.
-        // Settle it before deciding whether the reader was following the last turn.
-        if (el && transcript.current) anchorTranscript(transcript.current, el);
-        const end = !!el && el.scrollHeight - el.scrollTop - el.clientHeight < 48;
-        justSent.current = sent.current;
-        // Opening alert settings from another space takes priority over the initial jump.
-        follow.current = page?.turns.length ? sent.current || end : main && !alertsVisit;
-        sent.current = false;
-        const view = el?.getBoundingClientRect().top ?? 0;
-        const middle = el ? (view + el.getBoundingClientRect().bottom) / 2 : 0;
-        const shown = [...(transcript.current?.children ?? [])];
-        /* A new turn folds the earliest open one: hold the turn nearest the middle of the view that keeps its height. */
-        const folding = shown.find((x) => !x.hasAttribute('data-folded'));
-        const offCentre = (x: Element) => {
-          const rect = x.getBoundingClientRect();
-          return Math.max(rect.top - middle, middle - rect.bottom, 0);
-        };
-        const top = shown
-          .filter((x) => x !== folding && x.getBoundingClientRect().bottom > view)
-          .reduce<Element | undefined>((best, x) => (!best || offCentre(x) < offCentre(best) ? x : best), undefined);
-        held.current = top && { el: top, top: top.getBoundingClientRect().top };
-      }
       setPage({ ...data, loadedBefore: before.at(-1) });
       setError('');
       let pending: string | null;
       try {
         if (!page) {
-          const restoredDraft = localStorage.getItem(key + ':draft') ?? '';
-          setDraft(restoredDraft);
+          latest.current = restored(localStorage.getItem(key + ':draft'), localStorage.getItem(key + ':about:draft'));
+          setWriting(latest.current);
           const storedAnchor = parseDraftDefaultAnchor(localStorage.getItem(key + ':draft-profile'));
           if (storedAnchor !== undefined) {
             setDraftDefaultAnchor(storedAnchor);
-          } else if (restoredDraft) {
+          } else if (latest.current.own || latest.current.proposals.length) {
             const loadedDefault = resolveConversationCapability({
               desktop: scope.board.desktop,
               page: data,
@@ -1185,7 +1098,7 @@ export function Conversation({
         throw 'mismatch';
       }
       const { turn } = await exchange(scope, 'operation', { epoch, operation: request.operation });
-      if (!active()) return;
+      if (!current()) return;
       if (localStorage.getItem(key + ':pending') !== pending) return;
       if (!turn) {
         setConflictingPending(undefined);
@@ -1198,21 +1111,10 @@ export function Conversation({
       }
       setConflictingPending(undefined);
       localStore.removeItem(key + ':pending');
-      const savedDraft = localStorage.getItem(key + ':draft');
-      const recovered = matchRecoveredDraft(request, savedDraft);
-      if (recovered.clearDraft) {
-        save('');
-      } else if (savedDraft !== null) {
-        setDraft(savedDraft);
-      }
-      if (recovered.clearReference && reference && reference.canonical === recovered.reference) {
-        onClearReference?.();
-      }
-      if (pendingAttachmentIds.current.length > 0) {
-        const sentIds = new Set(pendingAttachmentIds.current);
-        setAttachments((prev) => prev.filter((item) => !sentIds.has(item.id)));
-        pendingAttachmentIds.current = [];
-      }
+      /** Another window may have written since: what the device keeps goes before what this one shows. */
+      const kept = [localStorage.getItem(key + ':draft'), localStorage.getItem(key + ':about:draft')] as const;
+      if (kept.some((text) => text !== null)) latest.current = restored(...kept);
+      arrived(request);
       setUncertain(false);
       if (!before.length && !data.turns.some((t) => t.operation === turn.operation)) {
         reload((n) => n + 1);
@@ -1221,19 +1123,19 @@ export function Conversation({
     loading.current = true;
     load()
       .catch((reason) => {
-        if (active()) issue(reason);
+        if (current()) issue(reason);
       })
       .finally(() => {
-        if (active()) loading.current = false;
+        if (current()) loading.current = false;
       });
     return () => {
       loading.current = false;
       sequence.current++;
     };
-  }, [revision, offset, before, scope.disabled, busy, paused, deferred, outbox?.latest?.operation]);
+  }, [active, revision, offset, before, scope.disabled, busy, paused, deferred, outbox?.latest?.operation]);
 
   // A slow operation lookup must finish even when snapshots arrive faster.
-  const poll = usePoll();
+  const poll = usePoll(active);
   useEffect(() => {
     if (!loading.current && !scope.disabled && !busy) reload((n) => n + 1);
   }, [poll]);
@@ -1262,15 +1164,17 @@ export function Conversation({
 
   const isPending = page?.turns.at(-1)?.state === 'pending';
   const clearKey = !subject && page ? prefix + page.id + ':cleared' : undefined;
-  const [clearMark, setClearMark] = useState<{ key: string; seq: number }>();
-  const cleared = clearKey && clearMark?.key === clearKey ? clearMark.seq : clearedThrough(clearKey);
-  const shownTurns = page ? page.turns.filter((t) => t.seq > cleared) : [];
-  const hiddenTurns = !!page && cleared > 0;
+  const [clearMark, setClearMark] = useState<{ key: string; seq: number; given: number }>();
+  const mark = clearKey && clearMark?.key === clearKey ? clearMark : { seq: clearedThrough(clearKey), given: 0 };
+  const cleared = mark.seq;
+  const hiddenTurns = !!page && (cleared > 0 || mark.given > 0);
   // Older pages hold only cleared turns once this one reaches the marker; before that they still page back to it.
   const reachesMark = hiddenTurns && (page.turns[0]?.seq ?? 0) <= cleared;
-  function hideThrough(seq: number) {
+  const told = weave(page ?? { turns: [], more: false }, given.slice(mark.given), page?.loadedBefore?.sent, cleared);
+  /** The turns up to this one, and the answers given so far. */
+  function hideThrough(seq: number, answers = given.length) {
     if (!clearKey) return;
-    setClearMark({ key: clearKey, seq });
+    setClearMark({ key: clearKey, seq, given: answers });
     try {
       if (seq > 0) localStore.setItem(clearKey, String(seq));
       else localStore.removeItem(clearKey);
@@ -1279,8 +1183,8 @@ export function Conversation({
     }
   }
   function clearView() {
-    const settled = page?.turns.filter((t) => t.state !== 'pending').at(-1)?.seq;
-    if (settled) hideThrough(Math.max(settled, cleared));
+    const settled = page?.turns.filter((t) => t.state !== 'pending').at(-1)?.seq ?? 0;
+    hideThrough(Math.max(settled, cleared));
   }
   async function startFresh() {
     if (!page || !clearKey) return;
@@ -1317,23 +1221,22 @@ export function Conversation({
   }, [canStageFiles, dragging]);
   // Stream live thinking/tool steps and partial text while a turn is running.
   useEffect(() => {
-    if (!isPending || scope.disabled || busy || paused) return;
+    if (!active || !isPending || scope.disabled || busy || paused) return;
     const timer = window.setInterval(() => {
       if (!loading.current) reload((n) => n + 1);
     }, 350);
     return () => window.clearInterval(timer);
-  }, [isPending, scope.disabled, busy, paused]);
+  }, [active, isPending, scope.disabled, busy, paused]);
 
   async function addFiles(list: FileList | File[]) {
     if (!canStageFiles) return;
-    const files = Array.from(list);
-    if (!files.length) return;
+    const added = Array.from(list);
+    if (!added.length) return;
     setFeedback('');
-    const currentTotal = attachments.reduce((sum, item) => sum + item.size, 0);
-    let runningCount = attachments.length;
-    let runningTotal = currentTotal;
+    let runningCount = files.length;
+    let runningTotal = files.reduce((sum, item) => sum + item.size, 0);
     const accepted: PendingAttachment[] = [];
-    for (const file of files) {
+    for (const file of added) {
       if (runningCount >= MAX_ATTACHMENTS) {
         setFeedback(`Maximum ${MAX_ATTACHMENTS} fichiers par message.`);
         break;
@@ -1356,6 +1259,7 @@ export function Conversation({
           size: file.size,
           base64,
           previewUrl: mime.startsWith('image/') ? dataUrl : undefined,
+          about: about?.canonical,
         });
         runningCount++;
         runningTotal += file.size;
@@ -1422,27 +1326,26 @@ export function Conversation({
   }, []);
 
   function onPaste(e: ClipboardEvent<HTMLTextAreaElement>) {
-    const files = Array.from(e.clipboardData?.files ?? []);
-    if (files.length > 0) {
+    const pasted = Array.from(e.clipboardData?.files ?? []);
+    if (pasted.length > 0) {
       e.preventDefault();
       if (!canStageFiles) return;
-      void addFiles(files);
+      void addFiles(pasted);
     }
   }
 
   async function send() {
-    if (clearKey && draft.trim() === '/clear' && attachments.length === 0) {
+    if (clearKey && !about && draft.trim() === '/clear' && files.length === 0) {
       clearView();
-      save('');
+      leaveField();
       return;
     }
-    const hasContent = !!draft.trim() || attachments.length > 0;
     const identity = resolvedCapability.effectiveIdentity;
     if (
       !page ||
       disabled ||
       uncertain ||
-      !hasContent ||
+      !sendable ||
       !messageAvailable ||
       !identity ||
       before.length ||
@@ -1455,7 +1358,7 @@ export function Conversation({
     setFeedback('');
     setMissingPending(undefined);
     const op = operationId();
-    const pendingFiles = attachments;
+    const pendingFiles = files;
     let attachmentLines = '';
     if (pendingFiles.length > 0) {
       setBusy(true);
@@ -1488,7 +1391,7 @@ export function Conversation({
     }
     const textPart = draft.trim() ? draft : 'Analyse les pièces jointes.';
     const parts = [
-      reference ? `Réf : ${reference.canonical}` : '',
+      about ? `Réf : ${about.canonical}` : '',
       textPart,
       attachmentLines,
     ].filter(Boolean);
@@ -1507,6 +1410,12 @@ export function Conversation({
       profile: identity.id,
       fingerprint: identity.fingerprint,
     };
+    const pendingRecord: StoredPendingMessage = {
+      ...message,
+      profileIdentity: identity,
+      draft,
+      ...(about ? { reference: about.canonical } : {}),
+    };
     if (queueing && outbox) {
       if (!alive.current) return;
       setBusy(false);
@@ -1514,19 +1423,11 @@ export function Conversation({
         setFeedback('File locale indisponible. Brouillon conservé.');
         return;
       }
-      save('');
-      writeDraftAnchor(undefined, true);
-      setAttachments([]);
-      if (reference) onClearReference?.();
+      pendingAttachmentIds.current = pendingFiles.map((item) => item.id);
+      arrived(pendingRecord);
       composerInput.current?.focus({ preventScroll: true });
       return;
     }
-    const pendingRecord: StoredPendingMessage = {
-      ...message,
-      profileIdentity: identity,
-      draft,
-      ...(reference ? { reference: reference.canonical } : {}),
-    };
     const pendingJson = JSON.stringify(pendingRecord);
     const key = prefix + page.id;
     try {
@@ -1537,7 +1438,7 @@ export function Conversation({
       return;
     }
     pendingAttachmentIds.current = pendingFiles.map((item) => item.id);
-    sent.current = true;
+    sent.current = op;
     sequence.current++;
     setBusy(true);
     try {
@@ -1546,26 +1447,10 @@ export function Conversation({
       if (!alive.current) return;
       if (localStorage.getItem(key + ':pending') === pendingJson) {
         localStore.removeItem(key + ':pending');
-        const savedDraft = localStorage.getItem(key + ':draft');
-        const recovered = matchRecoveredDraft(pendingRecord, savedDraft);
-        if (recovered.clearDraft) {
-          save('');
-        } else if (savedDraft !== null) {
-          setDraft(savedDraft);
-        }
-        const sentIds = new Set(pendingFiles.map((item) => item.id));
-        setAttachments((prev) => prev.filter((item) => !sentIds.has(item.id)));
-        pendingAttachmentIds.current = [];
-        if (recovered.clearReference && reference && reference.canonical === recovered.reference) {
-          onClearReference?.();
-        }
-        if (recovered.clearDraft || savedDraft === null || savedDraft === '') {
-          writeDraftAnchor(undefined, true);
-        }
+        arrived(pendingRecord);
       }
       reload((n) => n + 1);
     } catch (reason) {
-      sent.current = false;
       if (reason === 'rejected' || reason === 'refused') {
         if (localStorage.getItem(key + ':pending') === pendingJson)
           localStore.removeItem(key + ':pending');
@@ -1618,10 +1503,38 @@ export function Conversation({
     return () => mq.removeEventListener('change', sync);
   }, []);
   const paging = page?.loadedBefore !== before.at(-1);
-  // Consume the navigation once, after the private read mounts the editor.
-  // The reference itself survives space changes and is not a focus request.
-  useLayoutEffect(() => {
-    if (!revealComposer) return;
+  const wide = useMedia(columns);
+  const subjects = useContext(ThreadLinks);
+  /** An active silence stays in reach even once nothing is followed. */
+  const tracked =
+    !!page &&
+    (!chiefHome || !!alertsVisit || page.quiet || page.watches.length > 0 || (page.reviews?.length ?? 0) > 0);
+  /** On one page the opening comes after what was said when it was raised, and before what was said since. */
+  const [above, setAbove] = useState<{ raised?: Props['raised']; seq: number }>({ seq: Infinity });
+  if (above.raised !== raised) {
+    if (before.length) setBefore([]);
+    else if (page && !paging) setAbove({ raised, seq: last?.seq ?? 0 });
+  }
+  const isNew = (item: (typeof told)[number]) =>
+    'turn' in item ? item.turn.seq > above.seq : given.indexOf(item.answer) >= raised.answers;
+  const message = (item: (typeof told)[number]) =>
+    'turn' in item ? (
+      <article
+        key={item.turn.operation}
+        data-part="message"
+        data-turn-seq={item.turn.seq}
+        className={isNew(item) ? 'appear' : undefined}
+      >
+        <Exchange turn={item.turn} at={poll.at} />
+      </article>
+    ) : (
+      <article key={item.answer.id + item.answer.at} data-part="answered" className={isNew(item) ? 'appear' : undefined}>
+        <Answered given={item.answer} open={item.answer.thread ? subjects?.(item.answer.thread) : null} now={poll.at} />
+      </article>
+    );
+  /** Once, after the private read mounts the editor, and after Fleet has its place back. */
+  useEffect(() => {
+    if (!revealComposer || !active) return;
     if (before.length) {
       setBefore([]);
       return;
@@ -1630,14 +1543,15 @@ export function Conversation({
     if (!input) return;
     input.closest('[data-part=composer]')?.scrollIntoView({ block: 'nearest' });
     input.focus({ preventScroll: true });
-    if (!page?.turns.length) revealedAt.current = scroller()?.scrollTop ?? null;
+    input.setSelectionRange(input.value.length, input.value.length);
     onRevealed?.();
-  }, [revealComposer, before, paging, page, onRevealed]);
+  }, [revealComposer, active, before, paging, page, onRevealed]);
   const ticket = take && !uncertain && !busy ? linearTicket(draft) : undefined;
   const [asking, ask] = useState(false);
+  const subjectId = useId();
   const refresh = clearKey && scope.board.desktop.chiefFresh;
   const locked = disabled || uncertain || isPending;
-  const sendable = !!draft.trim() || attachments.length > 0;
+  const sendable = !!draft.trim() || files.length > 0;
   const halted =
     stopped ||
     (page && !messageAvailable && (
@@ -1646,215 +1560,154 @@ export function Conversation({
         kept={hasDraft}
       />
     ));
+  const queued = !!outbox?.items.length && <QueuedMessages queue={outbox} last={last} held={!!halted} />;
+  const calls = !halted && unseen.request && recall;
   return (
     <div className="contents">
-      <div>
-      {error && (
-        <StatusLabel as="p" tone="warning" role="alert">
-          {error}{' '}
-          <Button variant="outline" onClick={() => reload((v) => v + 1)}>
-            Recharger
-          </Button>
-        </StatusLabel>
-      )}
-      {storageIssue && (
-        <StatusLabel as="p" tone="warning" role="alert">
-          Stockage local indisponible. Le brouillon ne sera pas conservé.
-        </StatusLabel>
-      )}
-      {!page && !error && (
-        <p>{disabled ? 'Dialogue indisponible pour le moment.' : 'Lecture de la conversation…'}</p>
-      )}
-      {page && (
-        <>
-          {subject && (!desktop || scope.board.desktop.missions.length === 0) && (
-            <Button variant="link" className="mr-3 px-0" onClick={() => open()}>
-              Conversation générale
-            </Button>
-          )}
-          {page.parent && (
-            <Button
-              variant="link"
-              className="mr-3 px-0"
-              onClick={() => history(page.parent!, 'Conversation du coordinateur')}
-            >
-              Conversation du coordinateur
-            </Button>
-          )}
-          {/* An active silence stays in reach even once nothing is followed. */}
-          {(!chiefHome || !!alertsVisit || page.quiet || page.watches.length > 0 || (page.reviews?.length ?? 0) > 0) && (
-            <Tracking
-              alertsVisit={alertsVisit}
-              inspect={inspect}
-              consult={consult}
-              page={page}
-              at={poll.at}
-              disabled={disabled}
-              offline={scope.disabled}
-              change={change}
-            />
-          )}
-          {!subject && !chiefHome && (
-            <Disclosure className="border-0" summary="Historique des missions">
-              {!page.index.length && <p>Aucune conversation de mission.</p>}
-              {page.index.map((item) => (
-                <Button key={item.id} variant="ghost" size="row" onClick={() => history(item.id, item.label)}>
-                  {missionTitle(item.label)}
-                </Button>
-              ))}
-              {offset > 0 && (
-                <Button variant="ghost" onClick={() => setOffset((n) => n - 20)}>
-                  Précédentes
+      <div data-part="transcript" ref={transcript} aria-live="polite">
+        {[
+          wide && <Fragment key="opening">{opening}</Fragment>,
+          page && (subject || page.parent || tracked) && (
+            <div key="tools" aria-live="off">
+              {subject && (!desktop || scope.board.desktop.missions.length === 0) && (
+                <Button variant="link" className="mr-3 px-0" onClick={() => open()}>
+                  Conversation générale
                 </Button>
               )}
-              {page.moreIndex && (
-                <Button variant="ghost" onClick={() => setOffset((n) => n + 20)}>
-                  Suivantes
+              {page.parent && (
+                <Button
+                  variant="link"
+                  className="mr-3 px-0"
+                  onClick={() => history(page.parent!, 'Conversation du coordinateur')}
+                >
+                  Conversation du coordinateur
                 </Button>
               )}
-              <AlertDialog
-                trigger={
-                  <Button variant="outline" className="mt-2" disabled={busy}>
-                    Effacer les brouillons de ce poste pour cette instance
-                  </Button>
-                }
-                title="Effacer les brouillons ?"
-                action="Effacer les brouillons"
-                confirm={() => {
-                  clearDecisions();
-                  clearDrafts(scope);
-                  save('');
+              {tracked && (
+                <Tracking
+                  alertsVisit={alertsVisit}
+                  inspect={inspect}
+                  consult={consult}
+                  page={page}
+                  at={poll.at}
+                  disabled={disabled}
+                  offline={scope.disabled}
+                  change={change}
+                />
+              )}
+              {!subject && !chiefHome && (
+                <Disclosure className="border-0" summary="Historique des missions">
+                  {!page.index.length && <p>Aucune conversation de mission.</p>}
+                  {page.index.map((item) => (
+                    <Button key={item.id} variant="ghost" size="row" onClick={() => history(item.id, item.label)}>
+                      {missionTitle(item.label)}
+                    </Button>
+                  ))}
+                  {offset > 0 && (
+                    <Button variant="ghost" onClick={() => setOffset((n) => n - 20)}>
+                      Précédentes
+                    </Button>
+                  )}
+                  {page.moreIndex && (
+                    <Button variant="ghost" onClick={() => setOffset((n) => n + 20)}>
+                      Suivantes
+                    </Button>
+                  )}
+                  <AlertDialog
+                    trigger={
+                      <Button variant="outline" className="mt-2" disabled={busy}>
+                        Effacer les brouillons de ce poste pour cette instance
+                      </Button>
+                    }
+                    title="Effacer les brouillons ?"
+                    action="Effacer les brouillons"
+                    confirm={() => {
+                      clearDecisions();
+                      clearDrafts(scope);
+                      write({ own: '', proposals: [] });
+                    }}
+                  >
+                    <p>
+                      Pour la source « {scope.target === 'local' ? 'Ce poste' : scope.target} » et son instance
+                      actuelle, tu perds définitivement :
+                    </p>
+                    <ul className="my-2 list-disc pl-5">
+                      <li>messages à Fleet</li>
+                      {scope.board.desktop.agentDialogue && <li>messages privés aux agents</li>}
+                      <li>réponses aux décisions</li>
+                      <li>idée de mission Linear</li>
+                      <li>vérifications et corrections de PR</li>
+                      <li>messages de demande de review</li>
+                    </ul>
+                    <p>
+                      Les saisies en cours du panneau Missions seront aussi perdues. Les envois à vérifier restent
+                      consultables.
+                    </p>
+                  </AlertDialog>
+                </Disclosure>
+              )}
+            </div>
+          ),
+          page?.more && !reachesMark && (
+            <div key="previous">
+              <Button
+                variant="link"
+                className="px-0"
+                aria-disabled={paging}
+                onClick={() => {
+                  if (!paging) setBefore((v) => [...v, page.turns[0]]);
                 }}
               >
-                <p>
-                  Pour la source « {scope.target === 'local' ? 'Ce poste' : scope.target} » et son instance
-                  actuelle, tu perds définitivement :
-                </p>
-                <ul className="my-2 list-disc pl-5">
-                  <li>messages à Fleet</li>
-                  {scope.board.desktop.agentDialogue && <li>messages privés aux agents</li>}
-                  <li>réponses aux décisions</li>
-                  <li>idée de mission Linear</li>
-                  <li>vérifications et corrections de PR</li>
-                  <li>messages de demande de review</li>
-                </ul>
-                <p>
-                  Les saisies en cours du panneau Missions seront aussi perdues. Les envois à vérifier restent
-                  consultables.
-                </p>
-              </AlertDialog>
-            </Disclosure>
-          )}
-        </>
-      )}
-      {around(subject ? [] : (page?.index.map((item) => item.label) ?? []))}
-      </div>
-      {page && (
-        <>
-          {page.more && !reachesMark && (
-            <Button
-              variant="link"
-              className="self-start px-0"
-              aria-disabled={paging}
-              onClick={() => {
-                if (!paging) setBefore((v) => [...v, page.turns[0].seq]);
-              }}
-            >
-              Messages précédents
-            </Button>
-          )}
-          {hiddenTurns && before.length === 0 && (
-            <p data-part="chat-clear" className="m-0">
+                Messages précédents
+              </Button>
+            </div>
+          ),
+          hiddenTurns && !before.length && (
+            <p key="cleared" data-part="chat-clear" className="m-0">
               Historique masqué sur ce poste.{' '}
-              <Button variant="link" className="p-0" onClick={() => hideThrough(0)}>
+              <Button variant="link" className="p-0" onClick={() => hideThrough(0, 0)}>
                 Afficher l’historique
               </Button>
             </p>
-          )}
-          <div data-part="transcript" ref={transcript} aria-live="polite" className="not-empty:pt-8 not-empty:pb-10">
-            {shownTurns.map((t, i) => {
-              const body = (
-                <>
-                  <UserMessageBubble raw={t.message} sent={t.sent} at={poll.at} />
-                  <div className="mt-6 short:mt-5">
-                    <h3 className="mb-2.5 flex items-center gap-2 text-sm font-semibold text-foreground">
-                      <span
-                        aria-hidden
-                        className="inline-flex size-5 items-center justify-center rounded-sm bg-surface-strong font-mono text-[0.6875rem] font-bold tracking-tight text-foreground"
-                      >
-                        f_
-                      </span>
-                      <span>Fleet</span>
-                      {t.finished && (
-                        <time className="text-xs font-normal text-muted-foreground">
-                          {dateLabel(t.finished, poll.at)}
-                        </time>
-                      )}
-                    </h3>
-                    {t.state === 'answered' ? (
-                      <>
-                        {t.steps && t.steps.length > 0 && <TurnSteps steps={t.steps} active={false} />}
-                        <Reply body={t.reply ?? ''} />
-                      </>
-                    ) : t.state === 'pending' ? (
-                      <>
-                        {t.live?.steps && t.live.steps.length > 0 && (
-                          <TurnSteps steps={t.live.steps} active />
-                        )}
-                        {t.live?.text ? (
-                          <Reply body={t.live.text} />
-                        ) : (
-                          <p className={cn(said, 'mt-1.5 flex items-center gap-2 text-muted-foreground')}>
-                            <Loader2 aria-hidden className="size-3.5 motion-safe:animate-spin" />
-                            <span>
-                              {t.live?.steps?.length
-                                ? 'Fleet exécute…'
-                                : isDesktopMessageAvailable(scope.board.desktop)
-                                  ? 'Fleet examine la situation…'
-                                  : 'Je regarde…'}
-                            </span>
-                          </p>
-                        )}
-                      </>
-                    ) : (
-                      <p className={cn(said, 'mt-1.5 text-muted-foreground')}>
-                        {t.state === 'interrupted'
-                          ? 'Réponse interrompue au redémarrage.'
-                          : 'Fleet n’a pas pu répondre.'}
-                      </p>
-                    )}
-                  </div>
-                </>
-              );
-              const folded = !subject && i < shownTurns.length - FOLD_AFTER && t.state !== 'pending';
-              return (
-                <article
-                  key={t.operation}
-                  data-part="message"
-                  data-turn-seq={t.seq}
-                  data-folded={folded ? '' : undefined}
-                  className={cn('mt-10 first:mt-2 short:mt-7', folded && 'mt-1 short:mt-1')}
-                >
-                  {folded ? (
-                    <Disclosure className="border-0" summary={<FoldedTurn turn={t} />}>
-                      {body}
-                    </Disclosure>
-                  ) : (
-                    body
-                  )}
-                </article>
-              );
-            })}
-          </div>
-          {before.length > 0 && (
-            <Button variant="outline" onClick={() => setBefore((v) => v.slice(0, -1))}>
-              Messages suivants
-            </Button>
-          )}
-        </>
-      )}
+          ),
+          ...told.filter((item) => !isNew(item)).map(message),
+          before.length > 0 && (
+            <div key="next">
+              <Button variant="outline" onClick={() => setBefore((v) => v.slice(0, -1))}>
+                Messages suivants
+              </Button>
+            </div>
+          ),
+          !wide && <div key="room" aria-hidden data-part="room" />,
+          !wide && <Fragment key="opening">{opening}</Fragment>,
+          since && !before.length && (
+            <div key="since" aria-live="off">
+              {since}
+            </div>
+          ),
+          ...told.filter(isNew).map(message),
+          error && (
+            <StatusLabel key="error" as="p" tone="warning" role="alert" className="m-0">
+              {error}{' '}
+              <Button variant="outline" onClick={() => reload((v) => v + 1)}>
+                Recharger
+              </Button>
+            </StatusLabel>
+          ),
+          storageIssue && (
+            <StatusLabel key="storage" as="p" tone="warning" role="alert" className="m-0">
+              Stockage local indisponible. Le brouillon ne sera pas conservé.
+            </StatusLabel>
+          ),
+          !page && !error && (
+            <p key="reading" aria-live="off" className="m-0">
+              {disabled ? 'Dialogue indisponible pour le moment.' : 'Lecture de la conversation…'}
+            </p>
+          ),
+        ]}
+      </div>
       <div ref={foot} data-part="composer" className="foot">
-        {away && (
+        {unseen.latest && !before.length && (
           <button
             type="button"
             data-part="follow-latest"
@@ -1862,8 +1715,7 @@ export function Conversation({
             title="Revenir au dernier message"
             className="absolute -top-10 right-[max(0.25rem,calc(var(--inset)-2.75rem))] flex size-8 cursor-pointer items-center justify-center rounded-sm bg-popover text-foreground shadow-overlay hover:bg-surface-strong"
             onClick={() => {
-              const el = scroller();
-              if (el) el.scrollTop = el.scrollHeight;
+              place.follow();
               composerInput.current?.focus({ preventScroll: true });
             }}
           >
@@ -1871,9 +1723,8 @@ export function Conversation({
           </button>
         )}
         <FootLine>
-          {halted}
-          {outbox && <QueuedMessages queue={outbox} last={last} held={!!halted} />}
-          {visit}
+          {halted || calls || (!queued && atWork)}
+          {!calls && queued}
         </FootLine>
         {feedback && (
           <StatusLabel as="p" tone="warning" role="alert" className="mt-0 mb-2">
@@ -1954,27 +1805,28 @@ export function Conversation({
                 <span>Déposer des images ou fichiers pour les joindre</span>
               </div>
             )}
-            {(reference || attachments.length > 0) && (
+            {about && (
+              <p id={subjectId} data-part="about" className="m-0 flex items-center justify-between gap-2 pl-1">
+                <span className="min-w-0 truncate">À propos de {about.label}</span>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="shrink-0 phone:size-11"
+                  aria-label={writing.proposals.length > 1 ? 'Retirer' : 'Retirer, et reprendre ton brouillon'}
+                  title="Retirer"
+                  disabled={busy || uncertain}
+                  onClick={() => {
+                    leaveField();
+                    composerInput.current?.focus({ preventScroll: true });
+                  }}
+                >
+                  <X aria-hidden className="size-4" />
+                </Button>
+              </p>
+            )}
+            {files.length > 0 && (
               <div className="flex flex-wrap items-center gap-2 p-1 pb-2">
-                {reference && (
-                  <div
-                    data-part="reference-chip"
-                    className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-border/80 bg-background/80 px-2.5 py-1 text-xs text-foreground"
-                  >
-                    <span className="truncate font-medium">Réf · {reference.label}</span>
-                    {onClearReference && (
-                      <button
-                        type="button"
-                        aria-label="Retirer la référence"
-                        onClick={onClearReference}
-                        className="inline-flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
-                      >
-                        <X aria-hidden className="size-3" />
-                      </button>
-                    )}
-                  </div>
-                )}
-                {attachments.map((item) =>
+                {files.map((item) =>
                   item.previewUrl ? (
                     <div
                       key={item.id}
@@ -2025,11 +1877,12 @@ export function Conversation({
               autoCorrect="off"
               ref={composerInput}
               aria-label="Message à Fleet"
+              aria-describedby={about ? subjectId : undefined}
               aria-keyshortcuts="Enter Control+Enter Meta+Enter"
               placeholder={
                 queueing && messageAvailable
                   ? 'Ajouter une consigne après la réponse…'
-                  : reference
+                  : about
                   ? 'Poser une question sur cet élément…'
                   : subject
                     ? 'Parler de cette mission…'
@@ -2039,8 +1892,8 @@ export function Conversation({
               readOnly={busy || uncertain}
               value={draft}
               onChange={(e) => {
-                typed.current = true;
-                save(e.target.value);
+                typing.current = true;
+                write(typed(latest.current, e.target.value));
               }}
               onPaste={onPaste}
               onKeyDown={(e) => {
@@ -2092,7 +1945,7 @@ export function Conversation({
                       tool={{
                         label: 'Effacer l’affichage',
                         open: clearView,
-                        disabled: !shownTurns.some((t) => t.state !== 'pending'),
+                        disabled: !told.some((item) => 'answer' in item || item.turn.state !== 'pending'),
                         now: true,
                       }}
                     />
@@ -2121,7 +1974,7 @@ export function Conversation({
               )}
               <Button
                 type="submit"
-                variant={main && sendable ? 'default' : 'outline'}
+                variant={sendable ? 'default' : 'outline'}
                 size="icon"
                 aria-label={queueing ? 'Mettre en file' : 'Envoyer'}
                 title={queueing ? 'Mettre en file après la réponse (Entrée)' : 'Envoyer (Entrée · Maj+Entrée pour une ligne)'}

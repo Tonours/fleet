@@ -67,7 +67,9 @@ export function useOptionImages(q: Prompt) {
   return pair(q) ? null : undefined;
 }
 
-export const previewHeight = 'h-[clamp(11.375rem,23dvh,16.5625rem)] [@media(max-height:820px)]:h-[11.375rem]';
+/** With columns the images give way: the answers and their button stay in view under them. */
+export const previewHeight =
+  'h-[clamp(11.375rem,23dvh,16.5625rem)] columns:h-[clamp(5rem,calc(100dvh-46rem),16.5625rem)]';
 
 export function OptionPreview({
   src,

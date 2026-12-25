@@ -1,0 +1,890 @@
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import type { Detail } from '../src/decisions';
+import type { Reading } from '../src/desktop';
+import {
+  about,
+  afterWorkspaceResize,
+  attention,
+  faint,
+  filled,
+  headline,
+  inSight,
+  journal,
+  open,
+  plus,
+  recall,
+  request,
+  reviewChoices,
+  seedMessages,
+  shapes,
+  tinted,
+  unmarked,
+} from './rig';
+
+type Rig = Awaited<ReturnType<typeof open>>;
+type Chat = Rig['chat'];
+
+const main = (page: Page) => page.getByRole('main');
+const composer = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
+const card = (page: Page) => page.locator('[data-part=ask-decision]');
+const words = (page: Page) => request(page).getByRole('heading', { level: 2 });
+const option = (page: Page) => card(page).locator('[data-part=option]');
+const name = (page: Page, who: string) => request(page).getByRole('button', { name: who, exact: true });
+const line = (page: Page) => page.locator('[data-part=composer] [data-part=line]');
+const told = (page: Page) => page.locator('[data-part=answered]');
+const top = async (el: Locator) => (await el.boundingBox())!.y;
+/** Puts the reader at a part of the conversation, from 0 to 1. */
+const scroll = (page: Page, part: number) =>
+  main(page).evaluate((el, part) => {
+    el.scrollTop = part * (el.scrollHeight - el.clientHeight);
+  }, part);
+/** Where the words of the headline end, from the right edge of its column. */
+const headlineEnds = (page: Page) =>
+  headline(page).evaluate((el) => {
+    const words = document.createRange();
+    words.selectNodeContents(el);
+    return words.getBoundingClientRect().right - el.closest('[data-part=head]')!.getBoundingClientRect().right;
+  });
+/** The line under the headline is in ink, or grey as every other line. */
+const inked = (page: Page) =>
+  page
+    .locator('[data-part=opening] [data-part=head]')
+    .evaluate((el) => getComputedStyle(el).borderBottomColor === getComputedStyle(document.body).color);
+
+const question = 'Sans droit d’export, on grise le bouton ?';
+const reason =
+  'Les droits changent ce soir pour les comptes invités. ' +
+  question +
+  ' Contacts et Dossiers font déjà ce choix, et la démo de 14 h montre cet écran.';
+
+/** The decision of the fixture with its first question alone. Its peer still counts three answers. */
+function alone(chat: Chat) {
+  const handle = chat.handle;
+  chat.handle = (q) => {
+    if (q.answer?.id === 'group') {
+      const answers = [...q.answer.answers, { id: 'hint', keys: [], text: null }, { id: 'screens', keys: [], text: null }];
+      return handle({ ...q, answer: { ...q.answer, answers } });
+    }
+    const reply = handle(q);
+    if (!q.decision || !('id' in q.decision) || !reply || typeof reply !== 'object') return reply;
+    const detail = structuredClone(reply) as unknown as Detail;
+    detail.questions = detail.questions.slice(0, 1);
+    return detail as unknown as typeof reply;
+  };
+}
+
+for (const width of [900, 1280])
+  test(`« Lire pourquoi » gives back every word around the question, at ${width} px`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width, height: 820 });
+    await open(page, undefined, true, true, { prepare: (chat) => { chat.decisions.item.text = reason; } });
+    await expect(words(page)).toHaveText(question);
+    const why = request(page).locator('[data-part=request-why]');
+    await expect(why).toBeHidden();
+    await name(page, 'Lire pourquoi').press('Enter');
+    await expect(why).toBeVisible();
+    const read = `${await words(page).innerText()} ${await why.innerText()}`;
+    expect(read.split(/\s+/).sort()).toEqual(reason.split(/\s+/).sort());
+    await name(page, 'Replier').press('Enter');
+    await expect(why).toBeHidden();
+    await expect(words(page)).toBeInViewport({ ratio: 1 });
+  });
+
+test('A text that holds two questions shows whole, and no title says half of it', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 820 });
+  const text = 'Les droits changent ce soir. On grise le bouton ? Et on garde le raccourci ?';
+  const rig = await open(page, undefined, true, true, { prepare: (chat) => { chat.decisions.item.text = text; } });
+  const whole = request(page).locator('[data-part=request-text]');
+  await expect(words(page)).toHaveText('Interface attend ta décision.');
+  await expect(whole).toHaveText(text);
+  await expect(name(page, 'Lire pourquoi')).toHaveCount(0);
+
+  const long = text + ' Voici ce que chaque choix change pour les comptes invités.'.repeat(24);
+  rig.chat.decisions.item.text = long;
+  await page.reload();
+  await expect(whole).toHaveText(long);
+  const lines = () => whole.evaluate((el) => [el.clientHeight / 24, el.scrollHeight / 24]);
+  const [shown, all] = await lines();
+  expect(shown).toBe(all);
+  for (const [height, cut] of [[820, 3], [780, 2]]) {
+    await page.setViewportSize({ width: 1280, height });
+    await expect.poll(async () => (await lines())[0]).toBe(cut);
+  }
+  await name(page, 'Lire pourquoi').click();
+  await expect.poll(async () => { const [shown, all] = await lines(); return shown === all && shown > 3; }).toBe(true);
+});
+
+test('A deadline is told in the sentence, and says once it has passed', { tag: '@flow' }, async ({ page }) => {
+  const now = Date.parse('2026-12-15T10:00:00Z');
+  const rig = await open(page, undefined, true, true, { now, due: now + 2 * 3_600_000 });
+  const from = request(page).locator('[data-part=request-from]');
+  await expect(from).toHaveText(/^Interface te demande, avant .*\d\d:\d\d\s:$/);
+  rig.chat.decisions.flags.context!.deadline = now - 3_600_000;
+  await page.reload();
+  await expect(from).toHaveText(/^Interface te demande, échéance dépassée depuis .*\d\d:\d\d\s:$/);
+  expect(await attention(page), 'the words are not orange, the dot of what waits is').toEqual(['pastille']);
+});
+
+test('What picks an answer never sends it, and neither does a message', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, undefined, true, true, { prepare: alone });
+  const { calls } = rig.chat.decisions;
+  const send = card(page).getByRole('button', { name: 'Envoyer la réponse' });
+  await expect(send).toBeDisabled();
+  expect(await filled(page)).toEqual([]);
+  await option(page).first().dblclick();
+  await expect(option(page).first().getByRole('radio')).toBeChecked();
+  expect(await filled(page)).toEqual(['Envoyer la réponse']);
+  await page.keyboard.press('2');
+  await expect(option(page).last().getByRole('radio')).toBeChecked();
+  await page.keyboard.press('ArrowUp');
+  await expect(option(page).first().getByRole('radio')).toBeChecked();
+  await composer(page).fill('Attends la démo.');
+  expect(await filled(page), 'the answer goes before the message').toEqual(['Envoyer la réponse']);
+  await composer(page).press('Enter');
+  await expect(page.locator('[data-part=message]').last()).toContainText('Attends la démo.');
+  expect(rig.chat.state.dispatches).toBe(1);
+  await card(page).getByRole('button', { name: 'Ajouter une précision' }).click();
+  await page.keyboard.type('Sans');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('raccourci');
+  await expect(card(page).getByRole('textbox')).toHaveValue('Sans\nraccourci');
+  await page.waitForTimeout(200);
+  expect(calls).toEqual([]);
+  await option(page).first().getByRole('radio').focus();
+  await page.keyboard.press('Enter');
+  await expect(told(page)).toContainText('Griser le bouton Exporter');
+  expect(calls.map(({ answers }) => answers[0])).toEqual([{ id: 'q0', keys: ['grey'], text: 'Sans\nraccourci' }]);
+});
+
+test('The words written for one question never go to another', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, undefined, true, true);
+  const field = card(page).getByRole('textbox');
+  await card(page).getByRole('button', { name: 'Autre réponse' }).click();
+  await field.fill('Selon le rôle');
+  await name(page, 'Navigation').click();
+  await expect(words(page)).toHaveText('On garde les raccourcis du menu précédent ?');
+  await expect(field).toHaveValue('');
+  await field.fill('Oui, jusqu’en mars');
+  await name(page, 'MCP').click();
+  await expect(field).toHaveValue('Selon le rôle');
+  await name(page, 'Navigation').click();
+  await expect(field).toHaveValue('Oui, jusqu’en mars');
+  await card(page).getByRole('button', { name: 'Envoyer la réponse' }).click();
+  await expect(told(page)).toContainText('Oui, jusqu’en mars');
+  expect(rig.chat.decisions.calls.map(({ answers }) => answers)).toEqual([
+    [{ id: 'q1', keys: [], text: 'Oui, jusqu’en mars' }],
+  ]);
+  await expect(field).toHaveValue('Selon le rôle');
+});
+
+test('Nothing more is said before the daemon has the answer', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, undefined, true, true, { prepare: alone });
+  const count = await headline(page).textContent();
+  await option(page).first().click();
+  const held = rig.holdRequest('answer');
+  await card(page).getByRole('button', { name: 'Envoyer la réponse' }).click();
+  await expect(card(page).getByRole('button', { name: 'Envoi…' })).toBeVisible();
+  await expect.poll(held.waiting).toBe(true);
+  await page.keyboard.press('2');
+  await expect(option(page).first().getByRole('radio')).toBeChecked();
+  await rig.refresh();
+  await expect(words(page)).toHaveText(question);
+  await expect(headline(page)).toHaveText(count!);
+  await expect(told(page)).toHaveCount(0);
+  await expect(page.getByText('C’est transmis')).toHaveCount(0);
+  const operation = await page.evaluate(() => {
+    const kept = Object.keys(localStorage).find((key) => key.includes(':decision:') && key.endsWith(':pending'))!;
+    return localStorage.getItem(kept);
+  });
+  held.release({
+    state: 'committed',
+    operation,
+    id: 'group',
+    committed: '2026-12-14T12:00:00Z',
+    recipients: [{ thread: 't0', label: 'Interface', state: 'delivered' }],
+  });
+  await expect(told(page)).toContainText('C’est transmis à l’agent.');
+  await expect(told(page)).toContainText(`Interface te demande : ${question}`);
+  await expect(words(page)).toHaveText('On garde les raccourcis du menu précédent ?');
+});
+
+test('What surrounded a question stays one click away once it has its answer', { tag: '@flow' }, async ({ page }) => {
+  await open(page, undefined, true, true, {
+    prepare: (chat) => {
+      alone(chat);
+      chat.decisions.item.text = reason;
+    },
+  });
+  await option(page).first().click();
+  await card(page).getByRole('button', { name: 'Envoyer la réponse' }).click();
+  await expect(told(page)).toContainText(`Interface te demande : ${question}`);
+  const whole = told(page).getByText(reason);
+  await expect(whole).toBeHidden();
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await told(page).getByText('Lire la demande').press('Enter');
+  await expect(whole).toBeVisible();
+  await expect.poll(() => faint(page, 'texts'), 'under the focus').toEqual([]);
+  // The daemon does not say when the agent asked. The answer has its hour.
+  const signed = told(page).getByRole('heading', { level: 3 });
+  await expect(signed.first()).toHaveText('f_Chief');
+  await expect(signed.last().locator('time')).toHaveText(/\d\d:\d\d/);
+  // Nothing surrounds the next one.
+  await card(page).getByRole('textbox').fill('Oui, jusqu’en mars');
+  await card(page).getByRole('button', { name: 'Envoyer la réponse' }).click();
+  await expect(told(page)).toHaveCount(2);
+  await expect(told(page).last()).toContainText('te demande : On garde les raccourcis du menu précédent ?');
+  await expect(told(page).last().getByText('Lire la demande')).toHaveCount(0);
+});
+
+test('What the owner answered after a clear stays when a message follows it, on a page that has older ones', { tag: '@flow' }, async ({ page }) => {
+  await open(page, undefined, true, true, {
+    prepare: (chat) => {
+      alone(chat);
+      seedMessages(chat, 25);
+      const handle = chat.handle;
+      chat.handle = (q) => {
+        const reply = handle(q);
+        if (q.message) chat.turns.at(-1)!.sent = Date.now();
+        return reply;
+      };
+    },
+  });
+  const said = page.locator('[data-part=message]');
+  await expect(said).toHaveCount(20);
+  await (await plus(page)).getByRole('menuitem', { name: 'Effacer l’affichage' }).click();
+  await expect(said).toHaveCount(0);
+  await option(page).first().click();
+  await card(page).getByRole('button', { name: 'Envoyer la réponse' }).click();
+  await expect(told(page)).toContainText(question);
+  await composer(page).fill('Et la démo ?');
+  await composer(page).press('Enter');
+  await expect(said).toHaveCount(1);
+  await expect(told(page)).toContainText(question);
+  expect(await top(told(page))).toBeLessThan(await top(said));
+});
+
+test('A refused send keeps its place, and its answer, before what waits next', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, undefined, true, true, { prepare: alone });
+  const count = await headline(page).textContent();
+  await option(page).last().click();
+  const held = rig.holdRequest('answer');
+  await card(page).getByRole('button', { name: 'Envoyer la réponse' }).click();
+  await expect.poll(held.waiting).toBe(true);
+  held.release('rejected');
+  await expect(card(page).getByRole('status')).toContainText('Envoi refusé.');
+  await rig.refresh();
+  await expect(words(page)).toHaveText(question);
+  await expect(option(page).last().getByRole('radio')).toBeChecked();
+  await expect(headline(page)).toHaveText(count!);
+  await expect(told(page)).toHaveCount(0);
+  await expect(card(page).getByRole('button', { name: 'Envoyer la réponse' })).toBeEnabled();
+});
+
+test('A digit on the name of a subject answers nothing, and 1 goes to the question', { tag: '@flow' }, async ({ page }) => {
+  await open(page, undefined, true, true);
+  await expect(option(page).first()).toBeVisible();
+  for (const who of ['Interface', 'Navigation', 'cinq autres']) {
+    await name(page, who).focus();
+    await page.keyboard.press('1');
+    await expect(headline(page), who).toBeFocused();
+    await expect(card(page).locator('input:checked'), who).toHaveCount(0);
+  }
+  await name(page, 'Navigation').focus();
+  await page.keyboard.press('2');
+  await expect(page.locator('nav [aria-current=page]')).toContainText('Reviews');
+  await expect(card(page).locator('input:checked')).toHaveCount(0);
+});
+
+test('Without single-key shortcuts the headline picks nothing, and the answers keep their digits', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, undefined, true, true, { prepare: alone });
+  await page.keyboard.press('?');
+  await page.getByRole('checkbox', { name: /Raccourcis à une touche/ }).uncheck();
+  await page.keyboard.press('Escape');
+  await headline(page).focus();
+  await page.keyboard.press('2');
+  await page.keyboard.press('Enter');
+  await expect(headline(page)).toBeFocused();
+  await expect(card(page).locator('input:checked')).toHaveCount(0);
+  await option(page).first().getByRole('radio').focus();
+  await page.keyboard.press('2');
+  await expect(option(page).last().getByRole('radio')).toBeChecked();
+  await page.waitForTimeout(200);
+  expect(rig.chat.decisions.calls).toEqual([]);
+});
+
+test('What the app proposes has its own draft, and the two never leave together', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, (board) => {
+    board.needsYou.questions = { items: [], more: 0 };
+    board.needsYou.unknown = { items: [{ agent: 'slack', summary: 'Envoi Slack incertain' }], more: 0 };
+  }, true, true);
+  const calls = journal(rig.chat);
+  const sent = () => calls.flatMap(({ message }) => (message ? [message.message] : []));
+  const proposed = 'Vérifie si cette action est allée au bout, et dis-moi quoi faire.';
+  const mine = 'Où en est la démo ?';
+  await composer(page).fill(mine);
+  for (const leaves of [false, true]) {
+    await request(page).getByRole('button', { name: 'M’en parler' }).click();
+    await expect(about(page)).toHaveText('À propos de slack');
+    await expect(composer(page)).toHaveValue(proposed);
+    await expect(composer(page)).toBeFocused();
+    if (leaves) await composer(page).press('Enter');
+    else await about(page).getByRole('button', { name: 'Retirer, et reprendre ton brouillon' }).click();
+    await expect(about(page)).toHaveCount(0);
+    await expect(composer(page)).toHaveValue(mine);
+  }
+  expect(sent()).toEqual([`Réf : check:unknown slack, Envoi Slack incertain\n\n${proposed}`]);
+  await composer(page).press('Enter');
+  await expect(composer(page)).toHaveValue('');
+  expect(sent().slice(1)).toEqual([mine]);
+});
+
+test('The cross of a proposal promises the draft of the owner only when it comes back', { tag: '@flow' }, async ({ page }) => {
+  await open(page, (board) => {
+    board.needsYou.questions = { items: [], more: 0 };
+    board.needsYou.unknown = {
+      items: [{ agent: 'slack', summary: 'Envoi Slack incertain' }, { agent: 'depot', summary: 'Publication incertaine' }],
+      more: 0,
+    };
+  }, true, true);
+  const talk = request(page).getByRole('button', { name: 'M’en parler' });
+  const cross = about(page).getByRole('button');
+  await composer(page).fill('Où en est la démo ?');
+  await talk.click();
+  await composer(page).fill('Renvoie-le demain.');
+  await name(page, 'depot').click();
+  await talk.click();
+  await expect(about(page)).toHaveText('À propos de depot');
+  await expect(cross).toHaveAccessibleName('Retirer');
+  await cross.click();
+  await expect(about(page)).toHaveText('À propos de slack');
+  await expect(composer(page)).toHaveValue('Renvoie-le demain.');
+  await expect(cross).toHaveAccessibleName('Retirer, et reprendre ton brouillon');
+  await cross.click();
+  await expect(about(page)).toHaveCount(0);
+  await expect(composer(page)).toHaveValue('Où en est la démo ?');
+});
+
+for (const [width, height] of [[900, 720], [1512, 944]])
+  test(`Nothing that comes moves the question, at ${width} × ${height}`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    let urgent = false;
+    const rig = await open(page, (board) => {
+      if (urgent) board.needsYou.questions.items.unshift({ asker: 'Comptes', text: 'Bloquer les accès ce soir ?', createdAt: '2020-01-01T00:00:00Z' });
+    }, true, true, {
+      prepare: (chat) => {
+        seedMessages(chat, 8);
+        Object.assign(chat.turns.at(-1)!, { state: 'pending', reply: null, finished: null, live: { text: 'Début', steps: [] } });
+      },
+    });
+    const pending = rig.chat.turns.at(-1)!;
+    const said = page.locator('[data-part=message]');
+    await expect(said).toHaveCount(8);
+    await expect(words(page)).toBeInViewport({ ratio: 1 });
+    const y = await top(words(page));
+    const still = async (what: string) => {
+      await afterWorkspaceResize(page);
+      expect(await top(words(page)), what).toBeCloseTo(y, 0);
+    };
+    pending.live!.text = 'Un passage de plus.\n\n'.repeat(30);
+    await rig.refresh();
+    await expect(said.last()).toContainText('Un passage de plus.');
+    await still('a reply that grows');
+    Object.assign(pending, { state: 'answered', reply: 'C’est fait.', finished: Date.now() });
+    await rig.refresh();
+    await expect(said.last()).toContainText('C’est fait.');
+    await still('a reply that ends');
+    seedMessages(rig.chat, 10);
+    await rig.refresh();
+    await expect(said).toHaveCount(10);
+    await still('new messages');
+    await composer(page).pressSequentially('Une\nDeux\nTrois\nQuatre'.replaceAll('\n', ' '));
+    await composer(page).fill('Une\nDeux\nTrois\nQuatre');
+    await still('a text typed in the field');
+    urgent = true;
+    await rig.refresh();
+    await expect(headline(page)).toContainText('Neuf décisions');
+    await still('another request');
+    await expect(words(page)).toHaveText(question);
+  });
+
+test('The conversation keeps its place where the question leaves only a blank of it', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 640 });
+  let asked = true;
+  const rig = await open(page, (b) => { if (!asked) b.needsYou.questions.items = []; }, true, true, {
+    prepare: (chat) => seedMessages(chat, 12),
+  });
+  await expect(page.locator('[data-part=message]')).toHaveCount(12);
+  const read = page.locator('[data-part=message]').nth(6);
+  await read.evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  await afterWorkspaceResize(page);
+  const before = await top(read);
+  expect(before, 'the message starts under the field').toBeGreaterThanOrEqual(await top(page.locator('[data-part=composer]')));
+  asked = false;
+  await rig.refresh();
+  await expect(request(page)).toContainText('absente du dernier relevé');
+  await afterWorkspaceResize(page);
+  await expect(read).toBeInViewport();
+  expect(Math.abs((await top(read)) - before)).toBeLessThanOrEqual(1);
+});
+
+test('On one page the owner finds what waits after 30 minutes away, not before, and never over a draft', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 720 });
+  const now = Date.parse('2026-12-15T10:00:00Z');
+  await page.clock.install({ time: now });
+  await open(page, undefined, true, true, { now, prepare: (chat) => seedMessages(chat, 12) });
+  await expect(page.locator('[data-part=message]')).toHaveCount(12);
+  const away = async (time: string) => {
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    await page.clock.fastForward(time);
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await page.clock.runFor(100);
+  };
+  const above = async () => (await top(headline(page))) - (await top(main(page)));
+  await expect(headline(page)).toBeInViewport({ ratio: 1 });
+  expect(await above()).toBeLessThan(24);
+  await main(page).focus();
+  await scroll(page, 0);
+  await expect(recall(page)).toBeVisible();
+  await away('29:00');
+  await expect(headline(page)).not.toBeInViewport();
+  await expect(main(page)).toBeFocused();
+  await away('30:00');
+  await expect(headline(page)).toBeInViewport({ ratio: 1 });
+  expect(await above()).toBeLessThan(24);
+  await expect(headline(page)).toBeFocused();
+  await composer(page).fill('À finir');
+  await scroll(page, 0);
+  await away('45:00');
+  await expect(headline(page)).not.toBeInViewport();
+  await expect(composer(page)).toHaveValue('À finir');
+});
+
+test('The line above the field leads to the request in one move', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 1000 });
+  await open(page, undefined, true, true, {
+    prepare: (chat) => {
+      alone(chat);
+      seedMessages(chat, 12);
+    },
+  });
+  await expect(page.locator('[data-part=message]')).toHaveCount(12);
+  await scroll(page, 0);
+  await expect(recall(page)).toBeVisible();
+  /** Where the opening is at each frame, from the top of its page. */
+  const places = await recall(page).evaluate(
+    (line: HTMLElement) =>
+      new Promise<number[]>((done) => {
+        const seen: number[] = [];
+        const look = () => {
+          const page = document.querySelector('main')!.getBoundingClientRect();
+          const opening = document.querySelector('[data-part=opening]')!.getBoundingClientRect();
+          seen.push(Math.round(opening.top - page.top));
+          if (seen.length < 20) requestAnimationFrame(look);
+          else done(seen);
+        };
+        line.click();
+        requestAnimationFrame(look);
+      }),
+  );
+  expect(places).toEqual(places.map(() => 0));
+  await expect(recall(page)).toHaveCount(0);
+});
+
+test('One line at most stands over the field, the first that applies', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 650 });
+  let [paused, waits] = [false, true];
+  const rig = await open(page, (board) => {
+    board.paused = paused;
+    board.desktop.missions = [];
+    board.desktop.agents = ['Iris', 'Oscar'].map((name) => ({ name, project: 'Portail', state: 'running', fact: 'Analyse CI' }));
+    if (!waits) board.needsYou.questions = { items: [], more: 0 };
+  }, true, true, {
+    prepare: (chat) => {
+      seedMessages(chat, 8);
+      Object.assign(chat.turns.at(-1)!, { state: 'pending', reply: null, finished: null });
+    },
+  });
+  await expect(line(page)).toBeEmpty();
+  for (const text of ['Vérifie la CI', 'Puis le changelog']) {
+    await composer(page).fill(text);
+    await composer(page).press('Enter');
+    await expect(composer(page)).toHaveValue('');
+  }
+  await expect(line(page)).toHaveText('Deux messages partiront ensuite.Voir');
+  await scroll(page, 0);
+  await expect(line(page)).toHaveText('Huit décisions t’attendent.');
+  paused = true;
+  await rig.refresh();
+  await expect(recall(page)).toHaveCount(0);
+  await expect(line(page)).toHaveText('Fleet est en pause, rien ne part.Deux messages attendent.Voir');
+  paused = false;
+  waits = false;
+  await rig.refresh();
+  await expect(line(page)).toHaveText('Deux messages partiront ensuite.Voir');
+  await line(page).getByRole('button', { name: 'Voir' }).click();
+  for (const left of [1, 0]) {
+    await line(page).getByRole('button', { name: 'Retirer le message 1' }).click();
+    await expect(line(page).getByRole('listitem')).toHaveCount(left);
+  }
+  /** The decision that left the reading stays until it is closed. */
+  await expect(line(page)).toBeEmpty();
+  await page.reload();
+  await expect(line(page)).toHaveText('Iris et Oscar travaillent.');
+});
+
+test('Who works is named when nothing waits, and the number opens them alone', { tag: '@flow' }, async ({ page }) => {
+  let names = ['Atlas', 'Iris', 'Oscar'];
+  const rig = await open(page, (board) => {
+    board.needsYou.questions = { items: [], more: 0 };
+    board.desktop.missions = [];
+    board.desktop.agents = [
+      ...names.map((name) => ({ name, project: 'Portail', state: 'running' as const, fact: 'Analyse CI' })),
+      { name: 'Brume', project: 'Docs', state: 'error' as const, fact: 'CI en échec' },
+    ];
+  }, true, true);
+  await expect(line(page)).toHaveText('Atlas, Iris et Oscar travaillent.');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(line(page)).toHaveText('Trois agents travaillent, dont Atlas.');
+  await page.setViewportSize({ width: 1280, height: 820 });
+  names = [...names, 'Sirocco'];
+  await rig.refresh();
+  await expect(line(page)).toHaveText('Quatre agents travaillent, dont Atlas et Iris.');
+  await line(page).getByRole('button', { name: 'Quatre agents' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Activités observées' });
+  for (const name of names) await expect(dialog).toContainText(name);
+  await expect(dialog).not.toContainText('Brume');
+});
+
+test('Escape leaves one thing at a time, and nothing picked or written is lost', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1512, height: 944 });
+  await open(page, (board) => {
+    Object.assign(board.desktop, { agentDialogue: true, agentSend: true });
+    Object.assign(board.desktop.missions[0].members[0], {
+      generation: '1'.repeat(64),
+      privateRoot: 'parent',
+      pane: { agent: 'Iris', state: 'working', harness: 'Codex' },
+    });
+  }, true, true);
+  const agent = page.getByRole('complementary', { name: 'Discussion · Iris' });
+  await option(page).first().click();
+  await card(page).getByRole('button', { name: 'Ajouter une précision' }).click();
+  await card(page).getByRole('textbox').fill('Même présentation');
+  await page.getByRole('complementary', { name: 'Agents' }).getByRole('button', { name: /^Iris/ }).click();
+  await expect(agent).toBeVisible();
+  await composer(page).fill('À finir');
+  await page.keyboard.press('Escape');
+  await expect(headline(page), 'the message').toBeFocused();
+  await expect(agent).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(agent, 'the page opened last').toHaveCount(0);
+  await card(page).getByRole('textbox').focus();
+  await page.keyboard.press('Escape');
+  await expect(headline(page), 'the text of the answer').toBeFocused();
+  await option(page).first().getByRole('radio').focus();
+  await page.keyboard.press('Escape');
+  await expect(headline(page), 'the answers').toBeFocused();
+  await expect(option(page).first().getByRole('radio')).toBeChecked();
+  await expect(card(page).getByRole('textbox')).toHaveValue('Même présentation');
+  await expect(composer(page)).toHaveValue('À finir');
+});
+
+test('A window resized keeps the place, the focus and what is written', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1512, height: 944 });
+  await open(page, undefined, true, true, { prepare: (chat) => seedMessages(chat, 12) });
+  await expect(page.locator('[data-part=message]')).toHaveCount(12);
+  await option(page).first().click();
+  await card(page).getByRole('button', { name: 'Ajouter une précision' }).click();
+  const field = card(page).getByRole('textbox');
+  await field.fill('Même présentation');
+  await field.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(2, 6));
+  await composer(page).evaluate((el: HTMLTextAreaElement) => el.blur());
+  for (const [width, height] of [[900, 720], [390, 844], [1280, 410], [2560, 1440], [1280, 820]]) {
+    await page.setViewportSize({ width, height });
+    await afterWorkspaceResize(page);
+    const at = `${width} × ${height}`;
+    await expect(field, at).toBeFocused();
+    await expect(field, at).toHaveValue('Même présentation');
+    expect(await field.evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.selectionEnd]), at).toEqual([2, 6]);
+    await expect(field, at).toBeInViewport({ ratio: 1 });
+    await expect(option(page).first().getByRole('radio'), at).toBeChecked();
+  }
+  await main(page).focus();
+  const read = page.locator('[data-part=message]').nth(4);
+  await read.evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  await afterWorkspaceResize(page);
+  for (const width of [900, 1512]) {
+    await page.setViewportSize({ width, height: 820 });
+    await afterWorkspaceResize(page);
+    await expect(read, `${width}`).toBeInViewport();
+  }
+});
+
+test('The line under the headline stays grey at the opening, after a click and on the return', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 720 });
+  const now = Date.parse('2026-12-15T10:00:00Z');
+  await page.clock.install({ time: now });
+  await open(page, undefined, true, true, { now });
+  await expect(option(page).first()).toBeVisible();
+  await expect(headline(page)).toBeFocused();
+  expect(await inked(page), 'the app opens').toBe(false);
+  await page.keyboard.press('ArrowDown');
+  await name(page, 'Navigation').click();
+  await expect(headline(page)).toBeFocused();
+  expect(await inked(page), 'a click').toBe(false);
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Shift+Tab');
+  await expect(headline(page)).not.toBeFocused();
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await page.clock.fastForward('30:00');
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(headline(page)).toBeFocused();
+  expect(await inked(page), 'the owner is back').toBe(false);
+});
+
+test('The line under the headline is in ink when a key gives it the focus back', { tag: '@flow' }, async ({ page }) => {
+  await open(page, undefined, true, true);
+  const review = await reviewChoices(page);
+  expect(await inked(page)).toBe(false);
+  await composer(page).click();
+  await page.keyboard.press('Escape');
+  await expect(headline(page)).toBeFocused();
+  expect(await inked(page), 'Escape').toBe(true);
+  await composer(page).click();
+  expect(await inked(page)).toBe(false);
+  await review.getByRole('button', { name: 'Envoyer les 3 réponses' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(told(page)).toHaveCount(3);
+  await expect(headline(page)).toBeFocused();
+  expect(await inked(page), 'Enter that sends').toBe(true);
+});
+
+test('The lines and the grounds of the opening reach both edges of the column', { tag: '@flow' }, async ({ page }) => {
+  let left = 0;
+  const rig = await open(page, (board) => { board.needsYou.questions.more = left; }, true, true, {
+    prepare: (chat) => seedMessages(chat, 12),
+  });
+  const edges = () =>
+    page.evaluate(() => {
+      const side = (el: Element) => {
+        const { left, width } = el.getBoundingClientRect();
+        return [left, left + width].map((x) => Math.round(x * 10) / 10);
+      };
+      const main = document.querySelector('main')!;
+      const [from, to] = side(document.querySelector('[data-part=split] > :first-child')!);
+      const lane = main.offsetWidth - main.clientWidth;
+      const parts = [...document.querySelectorAll('[data-part=opening], [data-part=opening] > *')];
+      return { column: [from, to], lane, parts: parts.map(side) };
+    });
+  for (const partial of [0, 2]) {
+    left = partial;
+    await rig.refresh();
+    for (const [width, height] of [[390, 844], [900, 720], [1200, 480], [1280, 820], [1512, 944], [2560, 1440]]) {
+      await page.setViewportSize({ width, height });
+      await expect(option(page).first()).toBeAttached();
+      await afterWorkspaceResize(page);
+      const { column, lane, parts } = await edges();
+      const at = `${width} × ${height}, ${partial} left out`;
+      expect(parts.length, at).toBe(partial ? 4 : 3);
+      /** Between the two, the page keeps a lane for its scroll bar, as every space does. */
+      const wanted = width === 900 ? [column[0], column[1] - lane] : column;
+      expect(parts, at).toEqual(parts.map(() => wanted));
+    }
+  }
+});
+
+/** The usual morning: one decision, six subjects at work, two exchanges with the Chief. */
+function morning(board: Reading) {
+  board.needsYou.questions = { items: board.needsYou.questions.items.slice(0, 1), more: 0 };
+  subjects(board, 6);
+}
+/** The busy afternoon: every request of the fixture, four checks, 25 subjects, ten exchanges. */
+function afternoon(board: Reading) {
+  board.needsYou.unknown = { items: [{ agent: 'slack', summary: 'Envoi Slack incertain' }], more: 0 };
+  board.needsYou.blocked = { items: [{ name: 'worker-paiement' }], more: 0 };
+  board.needsYou.trust = { items: [{ project: 'api' }, { project: 'docs' }], more: 0 };
+  subjects(board, 25);
+}
+function subjects(board: Reading, count: number) {
+  board.desktop.missions = [];
+  board.desktop.agents = Array.from({ length: count }, (_, i) => ({
+    name: `Sujet ${i + 1}`,
+    project: 'Portail',
+    state: i % 5 === 4 ? 'failed' : i % 3 === 2 ? 'ok' : 'running',
+    fact: 'Vérifie les droits sur les dossiers partagés',
+  }));
+}
+
+for (const [moment, adjust, exchanges] of [['usual morning', morning, 2], ['busy afternoon', afternoon, 10]] as const)
+  test(`AC-1 · the window stays calm on the ${moment}`, { tag: '@flow' }, async ({ page }) => {
+    await open(page, adjust, true, true, { prepare: (chat) => seedMessages(chat, exchanges) });
+    for (const [width, height, clicks] of [[390, 844, 26], [1280, 820, 34], [1512, 944, 34], [2560, 1440, 36]]) {
+      await page.setViewportSize({ width, height });
+      await page.reload();
+      await expect(option(page).first()).toBeVisible();
+      await expect(page.locator('[data-part=message]')).toHaveCount(exchanges);
+      await afterWorkspaceResize(page);
+      const at = `${width} × ${height}`;
+      const seen = await inSight(page);
+      expect(seen.bar, at).toBeGreaterThanOrEqual(48);
+      expect(seen.bar, at).toBeLessThanOrEqual(56);
+      expect(seen.under, at).toBe(0);
+      for (const text of seen.columns) expect(text.split(' ').length, `${at}: ${text}`).toBeLessThanOrEqual(125);
+      expect(seen.clicks.length, `${at}: ${seen.clicks.join(' | ')}`).toBeLessThanOrEqual(clicks);
+      expect(seen.sizes.length, `${at}: ${seen.sizes}`).toBeLessThanOrEqual(3);
+      expect(seen.fields, at).toEqual(['Message à Fleet']);
+      expect(await headlineEnds(page), `${at}: the headline`).toBeLessThan(0);
+      for (const measure of [shapes, tinted, unmarked]) expect(await measure(page), at).toEqual([]);
+      expect((await attention(page)).filter((what) => what.startsWith('mots')), at).toEqual([]);
+      expect(await faint(page, 'texts'), at).toEqual([]);
+      expect(await filled(page), at).toEqual([]);
+    }
+  });
+
+const facts = 'Voici ce que chaque choix change pour les comptes invités, et ce que la démo montre. ';
+for (const [what, options] of [
+  ['a plain decision', { prepare: alone }],
+  ['a text of 1,617 characters', { prepare: (chat: Chat) => {
+    alone(chat);
+    chat.decisions.item.text = ('On grise le bouton ? Ou on le masque ? ' + facts.repeat(20)).slice(0, 1617);
+  } }],
+  ['a linked decision with two images', { compare: true }],
+  ['an uncertain send', {}],
+] as const)
+  test(`AC-2 · ${what} is in view or one click away, wherever the owner reads`, { tag: '@flow' }, async ({ page }) => {
+    const rig = await open(page, undefined, true, true, options);
+    if (what === 'an uncertain send') {
+      const review = await reviewChoices(page);
+      const held = rig.holdRequest('answer');
+      await review.getByRole('button', { name: 'Envoyer les 3 réponses' }).click();
+      held.release('timeout');
+      await expect(card(page).getByRole('button', { name: 'Vérifier l’envoi' })).toBeVisible();
+      rig.holdRequest('decision');
+    }
+    seedMessages(rig.chat, 12);
+    await rig.refresh();
+    await expect(page.locator('[data-part=message]')).toHaveCount(12);
+    /** What the question is asked with: its title, or the whole text when no sentence can be the title. */
+    const asked = async () =>
+      (await request(page).locator('[data-part=request-text]').count()) ? request(page).locator('[data-part=request-text]') : words(page);
+    for (const [width, height] of [[390, 844], [1280, 820], [1512, 944], [2560, 1440], [1280, 410]]) {
+      await page.setViewportSize({ width, height });
+      await afterWorkspaceResize(page);
+      for (const part of [0, 0.3, 0.6, 1]) {
+        await scroll(page, part);
+        const at = `${width} × ${height} at ${part}`;
+        if (width >= 1200 && height >= 480) {
+          const button = what === 'an uncertain send'
+            ? card(page).getByRole('button', { name: 'Vérifier l’envoi' })
+            : card(page).getByRole('button', { name: /^(Envoyer la réponse|Continuer)$/ });
+          const parts = [await asked(), ...(await option(page).all()), button, composer(page)];
+          for (const el of parts) await expect(el, at).toBeInViewport({ ratio: 1 });
+          expect((await button.boundingBox())!.y + (await button.boundingBox())!.height, at)
+            .toBeLessThan(await top(page.locator('[data-part=composer]')));
+          await expect(recall(page), at).toHaveCount(0);
+          continue;
+        }
+        await expect.poll(async () => {
+          const box = (await (await asked()).boundingBox())!;
+          const from = Math.max(box.y, await top(main(page)));
+          const to = Math.min(box.y + box.height, height > 480 ? await top(page.locator('[data-part=composer]')) : height);
+          const shows = to - from >= Math.min(box.height, 40);
+          return shows !== (await recall(page).isVisible());
+        }, at).toBe(true);
+        if (!(await recall(page).isVisible())) continue;
+        await recall(page).click();
+        await expect(await asked(), at).toBeInViewport({ ratio: 0.1 });
+        await expect(headline(page), at).toBeFocused();
+        await expect(recall(page), at).toHaveCount(0);
+      }
+    }
+    expect(rig.chat.decisions.calls).toEqual([]);
+  });
+
+for (const [where, width, height, text, ratio] of [
+  ['on one page', 900, 620, reason, 1],
+  ['with columns', 1280, 720, reason, 1],
+  ['under a text longer than the window', 900, 720, 'On grise le bouton ? Ou on le masque ? ' + facts.repeat(16), 0.1],
+  ['when three answers are read again', 1280, 820, null, 1],
+] as const)
+  test(`AC-2 · an answer never leaves without its question, however often it is sent, ${where}`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    const rig = await open(page, undefined, true, true, {
+      prepare: (chat) => {
+        if (text === null) return;
+        alone(chat);
+        chat.decisions.item.text = text;
+      },
+    });
+    if (text === null) await reviewChoices(page);
+    const asked = text === reason ? words(page) : request(page).locator('[data-part=request-text]').first();
+    const send = card(page).getByRole('button', { name: /^Envoyer/ });
+    const from = text === null ? send : option(page).last().getByRole('radio');
+    await name(page, 'cinq autres').click();
+    if (text === null) await send.focus();
+    else {
+      await headline(page).focus();
+      await page.keyboard.press('2');
+      await expect(from).toBeChecked();
+    }
+    /** The question has just left by the top. What answers it still shows. */
+    const away = async () => {
+      await asked.evaluate((el) => {
+        const own = el.closest('[data-part=priority]')!;
+        const page = own.scrollHeight > own.clientHeight ? own : el.closest('main')!;
+        page.scrollTop += el.getBoundingClientRect().bottom - page.getBoundingClientRect().top;
+      });
+      await expect(asked).not.toBeInViewport();
+      for (const el of [from, send]) await expect(el).toBeInViewport({ ratio: 1 });
+    };
+    for (const act of [
+      () => page.keyboard.press('Enter'),
+      () => from.press('Enter'),
+      () => send.press('Enter'),
+      () => send.click(),
+      () => send.click(),
+    ]) {
+      await away();
+      await act();
+      await expect(asked).toBeInViewport({ ratio });
+      await expect(send).toBeInViewport({ ratio: 1 });
+      const { y, height } = (await send.boundingBox())!;
+      expect(y + height).toBeLessThan(await top(page.locator('[data-part=composer]')));
+    }
+    await page.waitForTimeout(200);
+    expect(rig.chat.decisions.calls).toEqual([]);
+    await send.click();
+    await expect(told(page).last()).toContainText('C’est transmis');
+  });
+
+test('AC-2 · the review of linked answers leaves at the first press in a window too low for it: it opens on its questions', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 640 });
+  const rig = await open(page, undefined, true, true);
+  const review = await reviewChoices(page);
+  const asked = review.locator('[data-part=request-text]').first();
+  const send = review.getByRole('button', { name: 'Envoyer les 3 réponses' });
+  await expect(asked).toBeInViewport({ ratio: 1 });
+  await send.scrollIntoViewIfNeeded();
+  await expect(asked).not.toBeInViewport();
+  expect(rig.chat.decisions.calls).toEqual([]);
+  await send.click();
+  await expect(told(page).last()).toContainText('C’est transmis');
+});
+
+test('AC-2 · an answer too far from its question to show with it leaves once the question has shown again', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 700 });
+  const rig = await open(page, undefined, true, true, {
+    prepare: (chat) => {
+      alone(chat);
+      chat.decisions.item.options = Array.from({ length: 8 }, (_, i) => ({ key: `o${i}`, label: `Choix ${i + 1}\nUne ligne de plus` }));
+    },
+  });
+  await option(page).last().click();
+  const send = card(page).getByRole('button', { name: 'Envoyer la réponse' });
+  await send.evaluate((el) => el.scrollIntoView({ block: 'end' }));
+  await expect(words(page)).not.toBeInViewport();
+  await send.click();
+  await expect(words(page)).toBeInViewport({ ratio: 1 });
+  await page.waitForTimeout(200);
+  expect(rig.chat.decisions.calls).toEqual([]);
+  await send.click();
+  await expect(told(page)).toContainText('Choix 8');
+});

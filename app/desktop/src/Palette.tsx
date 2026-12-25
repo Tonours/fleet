@@ -110,7 +110,6 @@ function list(
     checks.push({
       id: 'verification:' + item.key,
       space: 'chief',
-      target: index === 0 ? 'verifications' : 'verifications:more',
       verification: {
         kind: item.kind,
         title: item.title,
@@ -119,23 +118,22 @@ function list(
         epoch,
       },
       name: item.title,
-      detail: [item.kindLabel, item.detail, 'Section À vérifier'].filter(Boolean).join(' · '),
-      also: [item.kind, item.kindLabel, item.detail, item.note, 'section a verifier'].filter(Boolean).join(' '),
+      detail: [item.kindLabel, item.detail].filter(Boolean).join(' · '),
+      also: [item.kind, item.kindLabel, item.detail, item.note, 'a verifier'].filter(Boolean).join(' '),
     });
   });
   if (view.omitted.total > 0) {
     checks.push({
       id: 'verification:omitted',
       space: 'chief',
-      target: view.verifications.length > 0 ? 'verifications:more' : 'verifications',
       verification: {
         omitted: true,
         target,
         epoch,
       },
       name: `${view.omitted.total} besoin${view.omitted.total > 1 ? 's' : ''} hors du relevé`,
-      detail: `Relevé incomplet · ${view.omitted.breakdown.join(' · ')} · Section À vérifier`,
-      also: 'incomplet omis hors releve fleet control fleet topo section a verifier',
+      detail: `Relevé incomplet · ${view.omitted.breakdown.join(' · ')}`,
+      also: 'incomplet omis hors releve fleet control fleet topo a verifier',
     });
   }
 
@@ -188,7 +186,6 @@ function list(
           .map((q) => ({
             id: 'question:' + q.id,
             space: 'chief',
-            target: 'question:' + q.id,
             question: q,
             name: questionLabel(q.text),
             also: q.text,

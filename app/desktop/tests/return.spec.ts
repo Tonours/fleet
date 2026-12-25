@@ -299,8 +299,10 @@ test('G1 · once read, the hidden acknowledgement is no longer a stop for j and 
   await lu(page).click();
   await expect(read(page)).toHaveCSS('visibility', 'visible');
   await page.getByRole('main').focus();
-  await page.keyboard.press('k');
-  await expect(page.locator('main [data-item]:focus')).toHaveCount(1);
+  for (const key of ['k', 'j']) {
+    await page.keyboard.press(key);
+    await expect(page.getByRole('main')).toBeFocused();
+  }
 });
 
 test('G1 · archived repair wording from an older daemon reads as unverified', { tag: '@flow' }, async ({ page }) => {

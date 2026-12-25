@@ -90,7 +90,13 @@ test('G2 · texts and signs read on every ground they can meet', () => {
 });
 
 test('G2 · no ground has a colour of its own', () => {
-  const dots = ['Workspace.tsx', 'components/agent-row.tsx', 'components/source-menu.tsx', 'components/spaces.tsx'];
+  const dots = [
+    'Workspace.tsx',
+    'components/agent-row.tsx',
+    'components/request.tsx',
+    'components/source-menu.tsx',
+    'components/spaces.tsx',
+  ];
   for (const tone of ['attention', 'warning', 'destructive', 'success']) {
     assert.deepEqual(holding(`${tone}-soft`), [], tone);
     // A dot may be painted, never something that holds a text.

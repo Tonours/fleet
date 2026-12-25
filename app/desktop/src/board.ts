@@ -92,7 +92,7 @@ const states: Record<string, string> = {
 export type NeedKind = 'question' | 'unknown' | 'proposal' | 'blocked' | 'trust';
 export type VerificationKind = Exclude<NeedKind, 'question'>;
 
-export interface QuestionEntry {
+interface QuestionEntry {
   /** Stable by reliable ID when present; local occurrence key for anonymous homonyms. */
   key: string;
   question: Question;
@@ -117,7 +117,7 @@ export interface OmittedCounts {
   total: number;
 }
 
-export interface OmittedSummary {
+interface OmittedSummary {
   total: number;
   counts: OmittedCounts;
   breakdown: string[];
@@ -133,6 +133,10 @@ export function questionKey(q: Question) {
 
 const host = (target: Target) => (target === 'local' ? 'ce poste' : target);
 
+/** Where the detail of one check is, when no window here has it. */
+export const checkRecourse = (target: Target) => `Le détail est dans fleet control, sur ${host(target)}.`;
+
+/** The same for a list that was cut. */
 export function verificationRecourse(target: Target): string {
   return `Consulte le détail sur ${host(target)} avec fleet control ou fleet topo (limite de 100 par liste, sans pagination).`;
 }
@@ -410,62 +414,6 @@ export function sourceFreshness(
     label: 'tout est à jour',
     detail: 'à jour',
     confirmedIdle: idle,
-  };
-}
-
-export interface QueueCue {
-  tone: 'attention' | 'warning';
-  label: string;
-  ariaLabel: string;
-  decisions: number;
-  verifications: number;
-  uncertain: number;
-  omitted: number;
-}
-
-export function queueCueSummary(view: PresentedBoard, pendingExtra = false): QueueCue | null {
-  const decisions = view.questions.length + (pendingExtra ? 1 : 0);
-  const verifications = view.verifications.length;
-  const uncertain = view.verifications.filter((item) => item.kind === 'unknown').length;
-  const omitted = view.omitted.total;
-  if (decisions === 0 && verifications === 0 && omitted === 0) return null;
-
-  const tone: QueueCue['tone'] = decisions > 0 ? 'attention' : 'warning';
-  const parts: string[] = [];
-  if (decisions > 0) {
-    parts.push(decisions === 1 ? '1 décision' : `${decisions} décisions`);
-  }
-  if (verifications > 0) {
-    if (uncertain === verifications) {
-      parts.push(uncertain === 1 ? '1 effet incertain' : `${uncertain} effets incertains`);
-    } else if (uncertain > 0) {
-      parts.push(`${verifications} à vérifier dont ${uncertain} incertain${uncertain > 1 ? 's' : ''}`);
-    } else {
-      parts.push(verifications === 1 ? '1 vérification' : `${verifications} vérifications`);
-    }
-  }
-  if (omitted > 0) {
-    parts.push(`+${omitted} hors relevé`);
-  }
-
-  let label: string;
-  if (parts.length === 1) {
-    if (decisions > 0) label = `${parts[0]} en attente`;
-    else if (verifications > 0 && uncertain === verifications) label = `${parts[0]} à vérifier`;
-    else if (verifications > 0) label = `${parts[0]} en attente`;
-    else label = `${omitted} besoin${omitted > 1 ? 's' : ''} hors relevé`;
-  } else {
-    label = parts.join(' · ');
-  }
-
-  return {
-    tone,
-    label,
-    ariaLabel: `Aller aux priorités · ${label}`,
-    decisions,
-    verifications,
-    uncertain,
-    omitted,
   };
 }
 

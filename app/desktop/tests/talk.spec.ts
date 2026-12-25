@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
-import { afterWorkspaceResize, journal, open, seedMessages } from './rig';
+import { afterWorkspaceResize, headline, journal, open, seedMessages } from './rig';
 
 const composer = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
 const fromEnd = (page: Page) =>
@@ -37,15 +37,17 @@ for (const [width, height] of [
     { tag: '@flow' },
     async ({ page }) => {
       await page.setViewportSize({ width, height });
-      const rig = await open(page, clock(), true, true);
-      seedMessages(rig.chat, 20);
-      await rig.refresh();
+      const rig = await open(page, clock(), true, true, { prepare: (chat) => seedMessages(chat, 20) });
       const turns = page.locator('[data-part=message]');
       await expect(turns).toHaveCount(20);
 
-      // The last answer shows first, right above the composer.
+      /** What waits is the last message, from its first line. The exchanges before it are above. */
+      const above = () => page.getByRole('main').evaluate((main) =>
+        main.querySelector('[data-part=opening]')!.getBoundingClientRect().top - main.getBoundingClientRect().top);
+      await expect.poll(above).toBeCloseTo(0, 0);
+      await expect(headline(page)).toBeInViewport({ ratio: 1 });
+      await expect(turns.last()).not.toBeInViewport();
       await expect.poll(() => fromEnd(page)).toBeLessThan(2);
-      await expect(turns.last()).toBeInViewport();
       await expect(composer(page)).toBeInViewport({ ratio: 1 });
       const inner = await page.getByRole('main').evaluate((main) =>
         [...main.querySelectorAll('*')]
@@ -88,7 +90,12 @@ for (const [width, height] of [
       await expect(composer(page)).toHaveValue('Première ligne\nDeuxième ligne');
       await composer(page).press('Enter');
       await expect(turns.last()).toContainText('Première ligne\nDeuxième ligne');
-      await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+      /** The view follows by what does not fit: the message stands 24 px clear of the field. */
+      const clear = () => page.locator('[data-part=composer]').evaluate((field) =>
+        field.getBoundingClientRect().top -
+        [...document.querySelectorAll('[data-part=message]')].at(-1)!.getBoundingClientRect().bottom);
+      await expect.poll(clear).toBeCloseTo(24, 0);
+      await expect(turns.last()).toBeInViewport({ ratio: 1 });
     },
   );
 
@@ -221,12 +228,12 @@ test('A file can be dropped on the blank of the column, and the way there says s
   await expect(files).toHaveCount(1);
   await expect(overlay).toHaveCount(0);
 
-  // From a message to the blank under it, then to the field.
+  // From a message to the blank over it, then to the field.
   seedMessages(rig.chat, 1);
   await rig.refresh();
   const box = (await page.locator('[data-part=message]').boundingBox())!;
   const message = { x: 290, y: box.y + box.height / 2 };
-  const blank = { x: 290, y: box.y + box.height + 24 };
+  const blank = { x: 290, y: box.y - 24 };
   expect([await over(message), await over(blank)]).toEqual([true, false]);
   await drag('dragEnter', message);
   await expect(overlay).toBeVisible();
@@ -299,18 +306,24 @@ test('A timezone change updates conversation dates on an otherwise identical pol
 
 test('Growing live text follows the bottom until the reader scrolls up', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 640 });
-  const rig = await open(page, clock(), true, true);
+  const rig = await open(page, clock(), true, true, { prepare: (chat) => seedMessages(chat, 14) });
+  const rows = page.locator('[data-part=message]');
+  await expect(rows).toHaveCount(14);
   seedMessages(rig.chat, 15);
   const last = rig.chat.turns.at(-1)!;
   last.state = 'pending';
   last.live = { text: 'Début', steps: [] };
   await rig.refresh();
-  const rows = page.locator('[data-part=message]');
   await expect(rows.last()).toContainText('Début');
-  await expect.poll(() => fromEnd(page)).toBeLessThan(2);
   last.live.text += '\n\nSuite de la réponse.'.repeat(35);
   await rig.refresh();
   await expect(rows.last()).toContainText('Suite de la réponse.');
+  await expect(headline(page)).toBeInViewport({ ratio: 1 });
+  await page.getByRole('main').evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+  last.live.text += '\n\nUn passage de plus.'.repeat(5);
+  await rig.refresh();
+  await expect(rows.last()).toContainText('Un passage de plus.');
   await expect.poll(() => fromEnd(page)).toBeLessThan(2);
   const read = rows.nth(5);
   await read.evaluate((el) => el.scrollIntoView({ block: 'start' }));

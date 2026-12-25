@@ -12,7 +12,7 @@ const store = (page: Page, entries: Record<string, unknown>) =>
   }, entries);
 /** What a request keeps, without what each space showed at its last visit. */
 const keys = (page: Page) =>
-  page.evaluate(() => Object.keys(localStorage).filter((key) => !key.startsWith('fleet:seen:')).sort());
+  page.evaluate(() => Object.keys(localStorage).filter((key) => !/^fleet:(seen:|opened$)/.test(key)).sort());
 /** The receipt still fits, the mark that should replace it does not. */
 const saturate = (page: Page) =>
   page.evaluate(() => {

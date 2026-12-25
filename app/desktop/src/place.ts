@@ -1,0 +1,270 @@
+import { asks, clearing, inView, isPinned, rowOf } from './inView';
+
+/** What the page does not show, that a line or a button above the field leads to. */
+export interface Unseen {
+  /** The last message. */
+  latest: boolean;
+  /** What waits for the owner. */
+  request: boolean;
+}
+
+export type Place = ReturnType<typeof createPlace>;
+
+/**
+ * Where the owner reads in the conversation. Nothing that comes, leaves or grows moves it: read to
+ * its end, it stays at its end, read above, the first lines in view keep their place. The opening is
+ * pinned over it with columns. On one page it is in it, and it never moves by itself.
+ */
+export function createPlace() {
+  let list!: HTMLElement;
+  let main!: HTMLElement;
+  let foot!: HTMLElement;
+  let pinned = false;
+  /**
+   * What the view follows: the end of the conversation, the last message from its first line, what waits from
+   * its own, or only what shows. The page can be too short for a while: it gets there as soon as it can.
+   */
+  let follows: 'end' | 'last' | 'request' | 'lines' = 'end';
+  /** What was in view, by its place in the page and in what shows of it. The first one still there holds the view. */
+  let lines: { el: Element; top: number; under: number }[] = [];
+  /** Where the page was put or read last. A scroll that ends there is not the owner's. */
+  let put = 0;
+  /** What was left under the view then. */
+  let left = 0;
+  /** What had the keyboard in the request, if it showed, and the room it showed in. */
+  let held: HTMLElement | null = null;
+  let size = '';
+  let frame = 0;
+  let unseen: Unseen = { latest: false, request: false };
+  let tell = (_: Unseen) => {};
+
+  const hidden = () => !list?.getClientRects().length;
+  const opening = () => list.querySelector<HTMLElement>(':scope > [data-part=opening]')!;
+  /** Where it stands in the window, without the scroll. The opening goes with its page, or its first line would be covered. */
+  const top = (el: Element) =>
+    el.getBoundingClientRect().top + main.scrollTop - (el === opening() ? main.getBoundingClientRect().top : 0);
+  /** The field stays at the foot of the window, unless it is too low to read between what is pinned. */
+  const sticks = () => getComputedStyle(foot).position === 'sticky';
+  /** The owner writes in a field that scrolls with the page: it holds the view. */
+  const writes = () => !sticks() && foot.contains(document.activeElement);
+  const rest = () => main.scrollHeight - main.clientHeight - main.scrollTop;
+  /** The column can take its width after the window: the agents come beside it a moment later. */
+  const measure = () => `${main.offsetWidth} × ${innerHeight}`;
+
+  /** The last exchange, if it came after the opening. */
+  function news() {
+    const last = [...list.querySelectorAll(':scope > article')].at(-1);
+    const after = Node.DOCUMENT_POSITION_FOLLOWING;
+    return last && (pinned || opening().compareDocumentPosition(last) & after) ? last : undefined;
+  }
+
+  function settle() {
+    put = main.scrollTop;
+    left = rest();
+    size = measure();
+    const focused = document.activeElement as HTMLElement | null;
+    held = focused && opening().contains(focused) && inView(rowOf(focused)) ? focused : null;
+    const view = clearing(main);
+    const ahead = (el: Element) => {
+      const box = el.getBoundingClientRect();
+      return !!el.clientWidth && box.height > 0 && box.bottom > view.top + 8;
+    };
+    const starts = (el: Element) => el.getBoundingClientRect().top < view.bottom;
+    const items = [...list.children]
+      .filter((el) => ahead(el) && !(pinned && el === opening()))
+      /** Where only the space between two of them shows, the one after it holds the view. */
+      .filter((el, i) => !i || starts(el));
+    const block =
+      items[0]?.getBoundingClientRect().top < view.top &&
+      [...items[0].querySelectorAll('h1, h2, h3, p, li, pre, blockquote')].find((el) => ahead(el) && starts(el));
+    lines = [...(writes() ? [foot] : []), ...(block ? [block] : []), ...items].map((el) => ({
+      el,
+      top: top(el),
+      under: el.getBoundingClientRect().top - view.top,
+    }));
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(look);
+  }
+
+  /** Gives the opening and the field the room they take. */
+  function make() {
+    const rooms = { '--composer': `${foot.offsetHeight}px`, '--opening': `${opening().offsetHeight}px` };
+    const changed = Object.entries(rooms).filter(([name, room]) => main.style.getPropertyValue(name) !== room);
+    for (const [name, room] of changed) main.style.setProperty(name, room);
+    return changed.length > 0;
+  }
+
+  /** A frame later than what it follows: a size read while sizes are being told would be told again. */
+  function look() {
+    if (hidden()) return;
+    if (make()) return hold();
+    const { top: first, bottom } = clearing(main);
+    const last = news();
+    const waits = opening().querySelector('[data-part=priority]');
+    const next = {
+      /** Its button hangs over the field, 40 px high with its margin. */
+      latest:
+        sticks() &&
+        (follows === 'request' || follows === 'lines') &&
+        bottom - first >= 40 &&
+        (last
+          ? last.getBoundingClientRect().bottom > bottom + 1
+          : !pinned && !waits && opening().getBoundingClientRect().top > bottom - 40),
+      request: !pinned && !!waits && !asks(waits),
+    };
+    if (next.latest === unseen.latest && next.request === unseen.request) return;
+    unseen = next;
+    tell(next);
+  }
+
+  function reach() {
+    const last = news();
+    if (follows === 'request') main.scrollTop = top(opening());
+    else if (pinned || follows === 'end') main.scrollTop = main.scrollHeight;
+    else if (last) {
+      const view = clearing(main);
+      const { top: first, bottom } = last.getBoundingClientRect();
+      main.scrollTop += Math.max(0, Math.min(first - view.top, bottom + 24 - view.bottom));
+    }
+  }
+
+  /** The page got shorter than where it was: nobody scrolled it. */
+  const cut = () => main.scrollTop < put && main.scrollTop + main.clientHeight >= main.scrollHeight - 1;
+  /** Scrolled a moment ago, its event is still to come. */
+  const unread = () => Math.abs(main.scrollTop - put) > 1 && !cut();
+
+  /** The owner scrolled, or something was brought into view: from there the view follows the end, or only what shows. */
+  function moved() {
+    const answers = opening().querySelector('[data-part=priority]')?.contains(document.activeElement);
+    follows = rest() < 48 && (pinned || (!!news() && !answers)) ? 'end' : 'lines';
+  }
+
+  /** The columns came, or left. What was read shows on. */
+  function turn() {
+    const line = lines.find(({ el }) => el.isConnected);
+    const home = follows !== 'lines' || !line || (!pinned && opening().contains(line.el));
+    pinned = !pinned;
+    if (home) start();
+    else main.scrollTop += line.el.getBoundingClientRect().top - clearing(main).top - line.under;
+  }
+
+  function hold() {
+    if (hidden()) return;
+    if (unread()) moved();
+    const unfolds = follows !== 'request' && main.querySelector('details[open]:focus-within');
+    /** Only what pushes the end away is followed. A field that gets shorter brings it nearer: nobody moves. */
+    const nearer = follows === 'end' && rest() <= left;
+    /** In a room of another size, what has the keyboard in the request shows on. */
+    const kept = size !== measure() && held === document.activeElement ? held : null;
+    if (pinned !== isPinned(opening())) turn();
+    else if (follows !== 'lines' && !nearer && !writes() && !unfolds) reach();
+    else {
+      const line = lines.find(({ el }) => el.isConnected && el.getClientRects().length);
+      if (line) main.scrollTop = (cut() ? put : main.scrollTop) + top(line.el) - line.top;
+    }
+    if (kept) {
+      const at = main.scrollTop;
+      rowOf(kept).scrollIntoView({ block: 'nearest' });
+      if (main.scrollTop !== at) follows = 'lines';
+    }
+    settle();
+  }
+
+  /** Something came or left. The opening and the field get their room before the page is drawn, then the view is held. */
+  function change() {
+    if (hidden()) return;
+    const at = cut() ? put : main.scrollTop;
+    if (make()) main.scrollTop = at;
+    hold();
+  }
+
+  function read() {
+    if (hidden() || main.scrollTop === put || cut()) return;
+    moved();
+    settle();
+  }
+
+  /** What the owner does in the request keeps it in place, whatever comes under it. */
+  function touch({ target }: Event) {
+    if (hidden()) return;
+    if (unread()) moved();
+    if (target instanceof Node && !pinned && follows !== 'request' && opening().contains(target)) follows = 'lines';
+    settle();
+  }
+
+  /** What waits shows from its first line. With columns the conversation under it does not move. */
+  function request() {
+    if (hidden()) return;
+    opening().querySelector('[data-part=priority]')?.scrollTo(0, 0);
+    if (!pinned) {
+      follows = 'request';
+      reach();
+    }
+    settle();
+  }
+
+  /** A new opening: the first line of the request, and with columns the end of the conversation under it. */
+  function start() {
+    if (hidden()) return;
+    pinned = isPinned(opening());
+    if (pinned) {
+      follows = 'end';
+      reach();
+    }
+    request();
+  }
+
+  return {
+    start,
+    request,
+    /** The owner has just written: the view follows by what does not fit. */
+    follow() {
+      if (hidden()) return;
+      follows = pinned || news() ? 'last' : 'request';
+      reach();
+      settle();
+    },
+    /** With columns what waits stands outside what scrolls. From its headings too, the keys that read on move the page. */
+    page({ key, shiftKey }: KeyboardEvent) {
+      const view = main.clientHeight - 40;
+      const steps: Record<string, number> = {
+        ArrowUp: -40,
+        ArrowDown: 40,
+        PageUp: -view,
+        PageDown: view,
+        ' ': shiftKey ? -view : view,
+        Home: -main.scrollHeight,
+        End: main.scrollHeight,
+      };
+      if (!pinned || !steps[key]) return false;
+      main.scrollTop += steps[key];
+      return true;
+    },
+    /** Back from another space, which scrolled the same page. */
+    back() {
+      if (hidden()) return;
+      if (!lines.length) return start();
+      main.scrollTop = put;
+      hold();
+    },
+    attach(conversation: HTMLElement, field: HTMLElement, changed: (unseen: Unseen) => void) {
+      [list, main, foot, tell] = [conversation, conversation.closest('main')!, field, changed];
+      make();
+      start();
+      const sizes = new ResizeObserver(hold);
+      for (const el of [list, main, foot, opening()]) sizes.observe(el);
+      /** Something can leave and come back within a frame, at its size: the browser has cut the scroll in between. */
+      const changes = new MutationObserver(change);
+      changes.observe(main, { childList: true, characterData: true, subtree: true });
+      main.addEventListener('scroll', read, { passive: true });
+      for (const act of ['pointerdown', 'focusin']) main.addEventListener(act, touch);
+      return () => {
+        cancelAnimationFrame(frame);
+        sizes.disconnect();
+        changes.disconnect();
+        main.removeEventListener('scroll', read);
+        for (const act of ['pointerdown', 'focusin']) main.removeEventListener(act, touch);
+      };
+    },
+  };
+}

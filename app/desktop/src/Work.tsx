@@ -1109,7 +1109,7 @@ export function Personal({
                       variant="outline"
                       onClick={() =>
                         talkAbout.open({
-                          label: `PR #${pr.number} · ${pr.repo}`,
+                          label: `la PR #${pr.number} · ${pr.repo}`,
                           canonical: `pr:${pr.repo}#${pr.number}`,
                         })
                       }

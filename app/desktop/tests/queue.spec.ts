@@ -1,13 +1,14 @@
 import { expect, test, type Page } from '@playwright/test';
 import { entries, type QueueItem } from './queue';
-import { choose, faint, filled, journal, open, reviewChoices } from './rig';
+import { choose, faint, filled, find, headline, journal, open, reviewChoices } from './rig';
 import type { Reading } from '../src/desktop';
 
 test.use({ timezoneId: 'Europe/Paris' });
 
 const now = Date.parse('2026-12-15T10:00:00Z');
 const secret = '/Users/owner/clients/secret-path';
-const opener = (page: Page) => page.getByRole('button', { name: 'Toutes les demandes' });
+const opener = (page: Page) => page.getByRole('button', { name: 'Toutes les demandes' }).first();
+const others = (page: Page) => page.getByRole('button', { name: /autres$/ });
 const view = (page: Page) => page.getByRole('dialog', { name: 'Toutes les demandes' });
 const rows = (page: Page) => view(page).locator('[data-reference]');
 const more = (page: Page) => view(page).getByRole('button', { name: 'Afficher la suite' });
@@ -36,8 +37,15 @@ async function start(
   return { ...rig, queue: rig.chat.queue };
 }
 
-async function consult(page: Page, count = 100) {
+/** What waits next unfolds down to the whole list. A reading that leaves requests out leads to it at once. */
+async function openList(page: Page) {
+  await expect(opener(page).or(others(page)).first()).toBeVisible();
+  if (!(await opener(page).isVisible())) await others(page).click();
   await opener(page).click();
+}
+
+async function consult(page: Page, count = 100) {
+  await openList(page);
   await expect(rows(page)).toHaveCount(count);
 }
 
@@ -67,7 +75,7 @@ test('G5a · the 101st request after grouping opens its exact editor', { tag: '@
   await page.keyboard.press('Enter');
   await expect(view(page)).toHaveCount(0);
   await expect(page.locator(`[data-target="question:${item.ids[0]}"]`)).toBeVisible();
-  await expect(editor(page).getByRole('heading').first()).toBeFocused();
+  await expect(headline(page)).toBeFocused();
   expect(calls.slice(0, 2)).toEqual([
     {
       attention: {
@@ -171,7 +179,10 @@ test('G5a · without the capability nothing is offered or asked', { tag: '@flow'
   const rig = await open(page, (b) => void (b.needsYou.proposals.more = 4), true, true, { now, eligible: false });
   await expect(editor(page)).toBeVisible();
   await expect(opener(page)).toHaveCount(0);
-  await expect(page.getByText(/hors du relevé|hors de ce relevé/).first()).toBeVisible();
+  await expect(page.locator('[data-part=opening]')).toContainText('Quatre demandes ne sont pas dans ce relevé.');
+  await others(page).click();
+  await expect(page.getByRole('region', { name: 'Ce qui t’attend' })).toBeVisible();
+  await expect(opener(page)).toHaveCount(0);
   expect(rig.chat.queue.calls).toEqual([]);
 });
 
@@ -321,7 +332,7 @@ test('G5a · a late page is ignored after closing and reopening', { tag: '@flow'
   const old = rig.queue.handle({ epoch: 'demo' });
   rig.queue.calls.length = 0;
   const held = rig.holdRequest('attention');
-  await opener(page).click();
+  await openList(page);
   await expect.poll(held.waiting).toBe(true);
   await page.keyboard.press('Escape');
   await expect(view(page)).toHaveCount(0);
@@ -341,7 +352,7 @@ test('G5a · a page read before a restart never lands after it', { tag: '@flow' 
   const rig = await start(page);
   const old = rig.queue.handle({ epoch: 'demo' });
   const held = rig.holdRequest('attention');
-  await opener(page).click();
+  await openList(page);
   await expect.poll(held.waiting).toBe(true);
   rig.queue.restart();
   await page.clock.runFor(6_000);
@@ -377,11 +388,11 @@ test('G5a · another source starts without the previous list', { tag: '@flow' },
   const rig = await start(page);
   const old = rig.queue.handle({ epoch: 'demo' });
   const held = rig.holdRequest('attention');
-  await opener(page).click();
+  await openList(page);
   await expect.poll(held.waiting).toBe(true);
   await page.keyboard.press('Escape');
   await choose(page, 'macbook-work');
-  await expect(opener(page)).toBeVisible();
+  await expect(others(page)).toBeVisible();
   held.release(old);
   await page.waitForTimeout(150);
   await expect(view(page)).toHaveCount(0);
@@ -398,7 +409,8 @@ test('G5a · a pending send keeps its place over another request', { tag: '@flow
   const held = rig.holdRequest('decision');
   await card.getByRole('button', { name: 'Envoyer les 3 réponses' }).click();
   await expect.poll(() => rig.chat.decisions.calls.length).toBe(1);
-  await consult(page);
+  await find(page, 'Toutes les demandes');
+  await expect(rows(page).first()).toBeVisible();
   const before = rig.queue.calls.length;
   await rows(page).nth(60).click();
   await expect(view(page).getByText(/Un envoi attend sa confirmation/)).toBeVisible();
@@ -505,12 +517,11 @@ test('G5a · an omitted decision can be reached directly from the partial summar
     }
     b.needsYou.questions.more = 31;
   } });
-  const lead = page.locator('[data-part=verification-lead]');
-  await expect(lead).toContainText('31 décisions');
-  await expect(lead).not.toContainText('31 besoins', { timeout: 800 });
+  const opening = page.locator('[data-part=opening]');
+  await expect(opening).toContainText('31 demandes ne sont pas dans ce relevé.');
   expect(queue.calls).toHaveLength(0);
-  await expect(lead).not.toContainText('fleet control', { timeout: 1000 });
-  const access = lead.getByRole('button', { name: 'Consulter les demandes' });
+  await expect(opening).not.toContainText('fleet control', { timeout: 1000 });
+  const access = opening.getByRole('button', { name: 'Toutes les demandes' });
   await access.press('Enter');
   await expect(rows(page)).toHaveCount(100);
   await page.keyboard.press('Escape');
@@ -521,7 +532,7 @@ test('G5a · an omitted decision can be reached directly from the partial summar
 test('G5a · the first page can already be stale when the epoch changes', { tag: '@flow' }, async ({ page }) => {
   const { queue } = await start(page);
   queue.epoch = 'new-database';
-  await opener(page).click();
+  await openList(page);
   await expect(view(page).getByText(/La liste a changé ou expiré/)).toBeVisible({ timeout: 1200 });
   expect(queue.calls).toHaveLength(1);
 });

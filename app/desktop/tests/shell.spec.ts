@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { choose, dot, open, readingLine, reviewChoices, seedMessages, stopped } from './rig';
+import { choose, dot, headline, open, readingLine, recall, request, reviewChoices, seedMessages, stopped } from './rig';
 import { personal } from './personal';
 
 // Show the scrollbars, which the runner hides: their width is what used to shift the column.
@@ -46,20 +46,18 @@ test('a waiting decision marks Fleet from the other spaces', { tag: '@flow' }, a
   await expect(tab).toHaveAccessibleDescription('');
 });
 
-test('1 on Fleet moves to the decision that waits, then answers it', { tag: '@flow' }, async ({ page }) => {
+test('1 on Fleet moves to the headline, where a digit answers', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true, { eligible: true });
   const card = page.locator('[data-part=ask-decision]');
   const options = card.locator('input[type=radio]');
   await expect(options.first()).toBeVisible();
   // From another space, the first press only comes back.
-  await page.keyboard.press('p');
+  await nav(page).getByRole('button', { name: 'Mes PR', exact: true }).click();
   await page.keyboard.press('1');
-  await expect(card.locator(':focus')).toHaveCount(0);
-  await expect(card.getByText('répondre au clavier')).toBeVisible();
+  await expect(card.locator('input:checked')).toHaveCount(0);
+  await page.getByRole('main').focus();
   await page.keyboard.down('1');
-  await expect(card.getByRole('heading').first()).toBeFocused();
-  await expect(card.getByText('choisir', { exact: true })).toBeVisible();
-  await expect(card.getByText('répondre au clavier')).toBeHidden();
+  await expect(headline(page)).toBeFocused();
   // A held key repeats: it must not choose on its own.
   await page.keyboard.down('1');
   await expect(card.locator('input:checked')).toHaveCount(0);
@@ -69,19 +67,19 @@ test('1 on Fleet moves to the decision that waits, then answers it', { tag: '@fl
 });
 
 test('a choice scrolled out of view is shown when a digit makes it and before Enter sends it', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 650 });
   const rig = await open(page, undefined, true, true, { eligible: true, prepare: (chat) => seedMessages(chat, 9) });
   const card = page.locator('[data-part=ask-decision]');
   const main = page.getByRole('main');
   const away = () => main.evaluate((el) => {
-    el.scrollTop = el.scrollHeight;
+    el.scrollTop = 0;
   });
   const calls = rig.chat.decisions.calls;
   const step = card.getByText(/^Question \d sur/);
-  await main.focus();
-  await page.keyboard.press('1');
-  await expect(card.getByRole('heading').first()).toBeFocused();
+  await expect(headline(page)).toBeFocused();
+  await expect(page.locator('[data-part=message]')).toHaveCount(9);
   await away();
-  await expect(card.getByRole('heading').first()).not.toBeInViewport();
+  await expect(card).not.toBeInViewport();
   await page.keyboard.press('2');
   const chosen = card.locator('input:checked');
   await expect(chosen).toBeInViewport();
@@ -102,41 +100,48 @@ test('a choice scrolled out of view is shown when a digit makes it and before En
   await expect(step).not.toHaveText(before!);
 });
 
-test('from the title of a decision, Space reads on and p leaves', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize({ width: 1000, height: 650 });
-  await open(page, undefined, true, true, { eligible: true, prepare: (chat) => seedMessages(chat, 24) });
-  const main = page.getByRole('main');
-  const top = () => main.evaluate((el) => el.scrollTop);
-  const heading = page.locator('[data-part=ask-decision]').getByRole('heading').first();
-  await main.focus();
-  await page.keyboard.press('1');
-  await expect(heading).toBeFocused();
-  await page.keyboard.press('Space');
-  await expect(heading).not.toBeInViewport();
-  // The browser animates the scroll and shortens a second one pressed before it ends.
-  let read = -1;
-  await expect.poll(async () => {
-    const before = read;
-    read = await top();
-    return read === before;
-  }).toBe(true);
-  await page.keyboard.press('Space');
-  await expect.poll(top).toBeGreaterThan(read + 100);
-  await expect(heading).toBeFocused();
-  await page.keyboard.press('p');
-  await expect(page.locator('nav [aria-current=page]')).toContainText('Mes PR');
-});
+for (const [width, height] of [[1000, 650], [1512, 944]])
+  test(`from the headline the keys that read move the conversation, and p leaves, at ${width} × ${height}`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await open(page, undefined, true, true, { eligible: true, prepare: (chat) => seedMessages(chat, 20) });
+    const main = page.getByRole('main');
+    /** The browser animates the scroll and shortens a second one pressed before it ends. */
+    const rest = async () => {
+      let read = -1;
+      await expect.poll(async () => {
+        const before = read;
+        read = await main.evaluate((el) => el.scrollTop);
+        return read === before;
+      }).toBe(true);
+      return read;
+    };
+    await expect(page.locator('[data-part=message]')).toHaveCount(20);
+    await expect(headline(page)).toBeFocused();
+    await page.keyboard.press('Home');
+    expect(await rest()).toBe(0);
+    await page.keyboard.press('Space');
+    const once = await rest();
+    expect(once).toBeGreaterThan(200);
+    await page.keyboard.press('PageDown');
+    const twice = await rest();
+    expect(twice).toBeGreaterThan(once + 200);
+    await page.keyboard.press('Shift+Space');
+    expect(await rest()).toBeLessThan(twice - 200);
+    await page.keyboard.press('ArrowUp');
+    await expect(headline(page)).toBeFocused();
+    await expect(page.locator('[data-part=ask-decision] input:checked')).toHaveCount(0);
+    await page.keyboard.press('p');
+    await expect(page.locator('nav [aria-current=page]')).toContainText('Mes PR');
+  });
 
 test('a digit past the last option leaves the decision open', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true, { eligible: true });
   const card = page.locator('[data-part=ask-decision]');
-  const heading = card.getByRole('heading').first();
-  await page.getByRole('main').focus();
-  await page.keyboard.press('1');
-  await expect(heading).toBeFocused();
+  await expect(card.locator('input[data-option-input]').first()).toBeVisible();
+  await expect(headline(page)).toBeFocused();
   expect(await card.locator('input[data-option-input], button[data-option-other]').count()).toBeLessThan(4);
   await page.keyboard.press('4');
-  await expect(heading).toBeFocused();
+  await expect(headline(page)).toBeFocused();
   await expect(page.locator('nav [aria-current=page]')).toContainText('Fleet');
   await expect(card.locator('input:checked')).toHaveCount(0);
 });
@@ -147,6 +152,7 @@ test('Enter shows a review scrolled out of its list before it opens it', { tag: 
     personal(board);
     board.prs!.requests = Array.from({ length: 24 }, (_, i) => ({ repo: 'atelier/app', number: 100 + i, title: `Avis ${i} de plus` }));
   }, true, true);
+  await page.getByRole('main').focus();
   await page.keyboard.press('2');
   const row = page.getByRole('region', { name: 'Reviews' }).locator('[data-item]', { hasText: 'Avis 20 de plus' });
   await row.focus();
@@ -164,134 +170,133 @@ test('Enter shows a review scrolled out of its list before it opens it', { tag: 
   await expect(row).toHaveAttribute('aria-current', 'true');
 });
 
-test('1 offers the way back when only the foot of the decision was in view', { tag: '@flow' }, async ({ page }) => {
+test('1 shows the question again when only the foot of the request was in view', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1000, height: 650 });
-  await open(page, undefined, true, true, { eligible: true, prepare: (chat) => seedMessages(chat, 24) });
+  const rig = await open(page, undefined, true, true, { eligible: true, prepare: (chat) => seedMessages(chat, 4) });
   const main = page.getByRole('main');
-  const card = page.locator('[data-part=priority]');
+  const card = page.locator('[data-part=ask-decision]');
+  await expect(card.locator('[data-part=option]').first()).toBeVisible();
+  seedMessages(rig.chat, 9);
+  await rig.refresh();
+  await expect(page.locator('[data-part=message]')).toHaveCount(9);
   await main.focus();
   await main.evaluate((el) => {
-    el.scrollTop += el.querySelector('[data-part=priority]')!.getBoundingClientRect().bottom - el.getBoundingClientRect().top - 35;
+    el.scrollTop += el.querySelector('[data-part=request-acts]')!.getBoundingClientRect().top - el.getBoundingClientRect().top;
   });
-  const before = await main.evaluate((el) => el.scrollTop);
   await expect(card).toBeInViewport();
+  await expect(card.locator('h2')).not.toBeInViewport();
+  await expect(recall(page)).toBeVisible();
   await page.keyboard.press('1');
-  await expect(card.getByRole('heading').first()).toBeFocused();
-  await page.getByRole('button', { name: 'Revenir à la lecture' }).click();
-  await expect.poll(async () => Math.abs((await main.evaluate((el) => el.scrollTop)) - before)).toBeLessThan(3);
+  await expect(headline(page)).toBeFocused();
+  await expect(headline(page)).toBeInViewport({ ratio: 1 });
+  await expect(card.locator('h2')).toBeInViewport({ ratio: 1 });
+  await expect(recall(page)).toHaveCount(0);
 });
 
 test('a hint names a key only where that key works', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true);
   const card = page.locator('[data-part=ask-decision]');
-  const answer = card.getByText('répondre au clavier');
-  const choose = card.getByText('choisir', { exact: true });
-  const proceed = card.getByText('continuer', { exact: true });
-  await expect(answer).toBeVisible();
-  // In a text field, the keys are typed.
-  await page.getByRole('textbox', { name: 'Message à Fleet' }).focus();
-  await expect(answer).toBeHidden();
-  await page.getByRole('main').focus();
-  await expect(answer).toBeVisible();
-  await page.keyboard.press('1');
+  const choose = card.locator('[data-part=choice-key]').first();
+  const proceed = card.locator('[data-part=enter-key]');
+  await expect(headline(page)).toBeFocused();
   await expect(choose).toBeVisible();
   await expect(proceed).toBeHidden();
+  // In a text field, the keys are typed.
+  await page.getByRole('textbox', { name: 'Message à Fleet' }).focus();
+  await expect(choose).toBeHidden();
+  await page.getByRole('main').focus();
+  await expect(choose).toBeHidden();
+  await page.keyboard.press('1');
+  await expect(choose).toBeVisible();
+  await expect(card.locator('input:checked')).toHaveCount(0);
   await page.keyboard.press('1');
   await expect(card.getByRole('radio').first()).toBeFocused();
   await expect(proceed).toBeVisible();
-  await card.getByRole('button', { name: 'Continuer' }).focus();
+  await card.locator('[data-part=door]').first().focus();
   await expect(choose).toBeHidden();
   await expect(proceed).toBeHidden();
+  await card.getByRole('button', { name: 'Continuer' }).focus();
+  await expect(choose).toBeHidden();
+  await expect(proceed).toBeVisible();
 });
 
-test('1 on Fleet passes a receipt to reach the verification that waits', { tag: '@flow' }, async ({ page }) => {
+test('an answer gives its place to the verification that waits, and stays in the conversation', { tag: '@flow' }, async ({ page }) => {
   let answered = false;
   const rig = await open(
     page,
     b => {
       b.needsYou.unknown = { items: [{ agent: 'slack', summary: 'Envoi Slack incertain' }], more: 0 };
-      if (answered) b.needsYou.questions = { items: [], more: 0 };
+      b.needsYou.questions = { items: answered ? [] : b.needsYou.questions.items.slice(0, 1), more: 0 };
     },
     true,
     true,
   );
   const card = await reviewChoices(page);
-  await page.getByRole('main').focus();
-  await page.keyboard.press('1');
-  await expect(card.getByRole('heading').first()).toBeFocused();
   answered = true;
   await card.getByRole('button', { name: 'Envoyer les 3 réponses' }).click();
-  await expect(card.getByText('Réponses enregistrées')).toBeVisible();
+  await expect(page.locator('[data-part=answered]')).toHaveCount(3);
+  await expect(headline(page)).toBeFocused();
   await rig.refresh();
+  await expect(headline(page)).toHaveText(/^Une vérification t’attend/);
+  await expect(request(page)).toContainText('slack, à vérifier\u00a0:');
+  await expect(request(page).locator('h2')).toHaveText('Envoi Slack incertain');
   await page.getByRole('main').focus();
   await page.keyboard.press('1');
-  await expect(page.locator('[data-part=verification-lead] h2')).toBeFocused();
+  await expect(headline(page)).toBeFocused();
 });
 
-test('1 on Fleet passes a receipt to reach the decision that waits', { tag: '@flow' }, async ({ page }) => {
-  const rig = await open(page, undefined, true, true);
-  const card = await reviewChoices(page);
-  await card.getByRole('button', { name: 'Envoyer les 3 réponses' }).click();
-  await expect(card.getByText('Réponses enregistrées')).toBeVisible();
-  await rig.refresh();
-  await page.getByRole('main').focus();
+test('an answer gives its place to the decision that waits, and the digits answer it at once', { tag: '@flow' }, async ({ page }) => {
+  await open(page, undefined, true, true);
+  const card = page.locator('[data-part=ask-decision]');
+  await request(page).getByRole('button', { name: 'Navigation', exact: true }).click();
+  await card.getByRole('textbox').fill('Oui, garde-les.');
+  await card.getByRole('button', { name: 'Envoyer la réponse' }).click();
+  await expect(page.locator('[data-part=answered]')).toHaveCount(1);
+  await expect(request(page).locator('h2')).toHaveText('Sans droit d’export, on grise le bouton ?');
+  await expect(headline(page)).toBeFocused();
+  await expect(card.locator('input:checked')).toHaveCount(0);
   await page.keyboard.press('1');
-  await expect(card.getByRole('button', { name: 'Décision suivante' })).toBeFocused();
-  await page.keyboard.press('Enter');
-  await expect(card.getByText('Réponses enregistrées')).toHaveCount(0);
-  await expect(card.getByRole('heading').first()).toBeFocused();
+  await expect(card.locator('input').first()).toBeChecked();
 });
 
 test('1 on Fleet shows what it focuses in a short window with large text', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 420 });
-  let answered = false;
-  const rig = await open(
-    page,
-    b => {
-      b.needsYou.unknown = { items: [{ agent: 'slack', summary: 'Envoi Slack incertain' }], more: 0 };
-      if (answered) b.needsYou.questions = { items: [], more: 0 };
-    },
-    true,
-    true,
-  );
+  await open(page, undefined, true, true, { prepare: (chat) => seedMessages(chat, 9) });
   await zoom(page, 24);
-  const card = await reviewChoices(page);
-  answered = true;
-  await card.getByRole('button', { name: 'Envoyer les 3 réponses' }).click();
-  await expect(card.getByText('Réponses enregistrées')).toBeVisible();
-  await rig.refresh();
-  await page.getByRole('main').focus();
+  await expect(page.locator('[data-part=message]')).toHaveCount(9);
+  await expect(page.locator('[data-part=ask-decision] [data-part=option]').first()).toBeVisible();
+  const main = page.getByRole('main');
+  await main.focus();
+  await main.evaluate((el) => { el.scrollTop = 0; });
+  await expect(headline(page)).not.toBeInViewport();
   await page.keyboard.press('1');
-  const lead = page.locator('[data-part=verification-lead] h2');
-  await expect(lead).toBeFocused();
-  await expect(lead).toBeInViewport({ ratio: 1 });
+  await expect(headline(page)).toBeFocused();
+  await expect(headline(page)).toBeInViewport({ ratio: 1 });
   // Seen, not only inside the window: nothing is drawn over it.
-  expect(await lead.evaluate(el => {
+  expect(await headline(page).evaluate(el => {
     const { left, top, width, height } = el.getBoundingClientRect();
     return el.contains(document.elementFromPoint(left + width / 2, top + height / 2));
   })).toBe(true);
 });
 
-test('1 pressed right after a scroll keeps the place to come back to', { tag: '@flow' }, async ({ page }) => {
+test('1 with columns moves the focus, never the conversation', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
-  const rig = await open(page, undefined, true, true);
-  seedMessages(rig.chat, 9);
-  await rig.refresh();
+  await open(page, undefined, true, true, { prepare: (chat) => seedMessages(chat, 9) });
   const main = page.getByRole('main');
   const card = page.locator('[data-part=ask-decision]');
-  await main.evaluate(el => { el.scrollTop = 0; });
-  await expect(card).toBeInViewport();
-  await expect(page.locator('[data-part=offscreen-priority]')).toBeHidden();
+  await expect(page.locator('[data-part=message]')).toHaveCount(9);
+  await expect(card.locator('[data-part=option]').first()).toBeVisible();
   // One task: the page has not heard of the scroll when the key arrives.
   const left = await main.evaluate(el => {
-    el.scrollTop = el.scrollHeight - el.clientHeight - 200;
+    el.scrollTop = 200;
     const top = el.scrollTop;
     el.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true, cancelable: true }));
     return top;
   });
-  await expect(card.getByRole('heading').first()).toBeFocused();
-  await page.locator('[data-part=return-reading]').click();
-  await expect.poll(() => main.evaluate(el => el.scrollTop)).toBeGreaterThan(left - 2);
+  expect(left).toBe(200);
+  await expect(headline(page)).toBeFocused();
+  await expect(card.locator('h2')).toBeInViewport({ ratio: 1 });
+  expect(await main.evaluate(el => el.scrollTop)).toBe(left);
 });
 
 test('1 on Fleet leaves the focus alone when nothing waits', { tag: '@flow' }, async ({ page }) => {
@@ -482,8 +487,7 @@ test('an empty read-only screen says what happens and recovers from offline', { 
   state.offline = false;
   bare = true;
   await page.getByRole('button', { name: 'Réessayer' }).click();
-  await expect(title).toHaveText('Chief');
-  await expect(page.getByText('Aucune décision en attente.')).toBeVisible();
+  await expect(title).toHaveText('Rien ne t’attend.');
   expect(options.refuse).toBe(false);
 });
 
@@ -551,10 +555,9 @@ test(
     await expect(reviewsHint).toBeHidden();
 
     // Keyboard focus reveals the hint too, with zero horizontal overflow.
-    await page.keyboard.press('Tab');
     for (let i = 0; i < 10; i++) {
       if (await tabs.first().evaluate((el) => el === document.activeElement)) break;
-      await page.keyboard.press('Tab');
+      await page.keyboard.press('Shift+Tab');
     }
     await expect(tabs.first()).toBeFocused();
     const fleetHint = tabs.nth(0).locator('[data-part=shortcut-hint]');
@@ -565,7 +568,7 @@ test(
     ).toBe(0);
 
     // Real counters stay explicitly labeled and distinct from shortcuts.
-    await expect(page.getByRole('combobox', { name: '8 décisions en attente' })).toBeVisible();
+    await expect(headline(page)).toHaveText(/Huit décisions t’attendent/);
     await expect(page.locator('[data-part=ask-decision]').getByText('Question 1 sur 3')).toBeVisible();
   },
 );

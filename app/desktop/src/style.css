@@ -4,6 +4,8 @@
 @custom-variant short (@media (max-height: 49rem));
 /* A phone, where a finger needs 44 px. */
 @custom-variant phone (@media (width <= 32.5rem));
+/* Two columns, in a window high enough to pin the request at the top of the first one (`columns` in media.ts). */
+@custom-variant columns (@media (min-width: 75rem) and (min-height: 30rem));
 
 @source not "../tests";
 @source not "../src-tauri";
@@ -136,6 +138,7 @@
   overflow: hidden;
   scrollbar-gutter: stable;
   scrollbar-width: thin;
+  @variant phone { scrollbar-width: none }
 }
 
 @layer base {
@@ -163,10 +166,12 @@
     :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px }
   }
   :where(button, summary, [role=option], [role=combobox]) { -webkit-tap-highlight-color: transparent }
-  :where(main, aside, .scroller, [role=listbox], [role=dialog], [class*="overflow-y-auto"], textarea, pre) {
+  :where(main, aside, .scroller, [data-part=priority], [role=listbox], [role=dialog], [class*="overflow-y-auto"], textarea, pre) {
     scrollbar-width: thin;
     scrollbar-color: var(--edge) transparent;
   }
+  /* A phone draws its scroll bar over the page: it leaves no room for one, and the lines go from edge to edge. */
+  @variant phone { :where(main, aside, .scroller) { scrollbar-width: none } }
   @media (forced-colors: active) {
     * { scrollbar-color: auto }
   }
@@ -183,23 +188,19 @@
     background: var(--popover);
     box-shadow: var(--overlay);
   }
-  .decision-surface {
-    padding: 1rem;
-    border: 1px solid var(--border);
-    border-radius: 0.375rem;
-    @variant short { padding-block: 0.75rem }
-  }
   .choice-row {
     background: var(--background);
     border: 1px solid var(--edge);
     border-radius: 0.375rem;
   }
-  .choice-row:is(:hover, :has(:focus-visible)) { background: var(--secondary) }
-  .choice-row:active {
+  .choice-row:not(:has(textarea)):is(:hover, :focus-visible, :has(:focus-visible)) { background: var(--secondary) }
+  .choice-row:not(:has(textarea)):active {
     --muted-foreground: var(--foreground);
     background: var(--surface-strong);
   }
   .choice-row:has(:checked) { border-color: var(--primary) }
+  .choice-row:has(textarea) { border-color: var(--input) }
+  .choice-row:has(textarea:focus) { border-color: var(--primary) }
   /* One shape for every field: its text, then its tools on a line of their own. */
   .composer-box {
     padding: 0.4375rem;
@@ -232,6 +233,7 @@
 @layer utilities {
   /* Pointer navigation and the editor have their own focus treatment. */
   main[data-pointer-focus]:focus-visible,
+  .choice-row :is(input, textarea):focus-visible,
   .composer-box textarea:focus-visible { outline: none }
   :is([role=option], [role=tabpanel], .composer-box button, .desk-row):focus-visible { outline-offset: -2px }
   /* One line of a list, from one edge of its column to the other. */
@@ -243,7 +245,7 @@
   }
   .desk-row:is(:hover, [aria-current]) { background: var(--secondary) }
   .desk-row:is(:hover, :focus-visible) { box-shadow: none }
-  /* The heads of the columns are on one line. Its rule turns to ink when a title has the keyboard. */
+  /* The heads of the columns are on one line. Its rule turns to ink when a key gave the focus to a title. */
   [data-part=head] {
     display: flex;
     align-items: center;
@@ -263,7 +265,7 @@
     letter-spacing: normal;
     color: var(--foreground);
   }
-  [data-part=head]:has(:is(h1, h2):focus-visible) { border-color: var(--foreground) }
+  [data-part=head]:not([data-pointer-focus] *):has(:is(h1, h2):focus-visible) { border-color: var(--foreground) }
   /* The field and the line above it, at the bottom of their column. What scrolls fades above them. */
   .foot {
     position: relative;
@@ -281,14 +283,39 @@
     background: linear-gradient(transparent, var(--background));
     pointer-events: none;
   }
+  /* The conversation: its messages 24 px apart, and what waits for the owner. On one page that is a message among
+     the others. The room beside it lets it show from its first line, and never higher. */
+  [data-part=transcript] {
+    flex: 1;
+    display: flow-root;
+    padding-bottom: 1.5rem;
+  }
+  [data-part=transcript] > :not(:first-child, [data-part=room]:first-child + *) { margin-top: 1.5rem }
+  [data-part=room] { float: left; width: 0; height: calc(100cqh - var(--composer, 10.75rem) - 1.5rem) }
+  [data-part=opening] { margin-inline: calc(-1 * var(--inset)); background: var(--background) }
+  [data-part=opening] h1 { white-space: normal }
+  /* One button is filled at a time: the answer that is ready goes before the message. */
+  section:has([data-part=priority] [data-variant=default]) [data-part=composer] [data-variant=default] {
+    border-color: var(--input);
+    background: var(--background);
+    color: var(--foreground);
+    box-shadow: none;
+  }
+  section:has([data-part=priority] [data-variant=default]) [data-part=composer] [data-variant=default]:hover { background: var(--accent) }
+  section:has([data-part=priority] [data-variant=default]) [data-part=composer] [data-variant=default]:focus-visible { background: var(--surface-strong) }
+  /* What is new in a column appears in its place. */
+  @media (prefers-reduced-motion: no-preference) {
+    .appear { animation: appear 160ms ease-out }
+  }
   /* Nothing is pinned in a window too low to read between them. */
   @media (min-height: 30rem) {
     main { --foot: calc(var(--composer, 10.75rem) + 0.25rem) }
     .foot { position: sticky; bottom: 0; z-index: 10 }
     /* What comes into view stops short of what is pinned over it. A control that is part of it shows already:
-       its margins keep the page still. What hangs above it, or scrolls inside it, needs none. */
+       its margins keep the page still. What hangs above it, or scrolls inside it, needs none, nor does what has
+       the keyboard there: the page keeps no room under it then. */
     main:has(section:not([hidden]) .foot:not(:focus-within)) { scroll-padding-bottom: var(--foot) }
-    .foot :not([data-part=follow-latest], ol *) { scroll-margin-block: var(--foot) calc(-1 * var(--foot)) }
+    .foot:not(:focus-within) :not([data-part=follow-latest], ol *) { scroll-margin-block: var(--foot) calc(-1 * var(--foot)) }
     @media (min-width: 64rem) {
       main:not(:has([data-part=head]:focus-within)) { scroll-padding-top: 3.5rem }
       [data-part=head] * { scroll-margin-block: -3.5rem 3.5rem }
@@ -298,6 +325,48 @@
     @media (min-width: 75rem) {
       main [data-part=head] { position: sticky; top: 0; z-index: 20 }
       main:has([data-part=head]) { background: var(--head-line) }
+      /* What waits stays at the top of the first column, from one edge to the other, and the conversation scrolls
+         under it. The last message and the field keep their room: a longer request scrolls in its own. */
+      main:has(section:not([hidden]) [data-part=opening]) {
+        --over: var(--opening, 3.5rem);
+        position: static;
+        margin-top: var(--over);
+        scroll-padding-top: 1.5rem;
+        background: none;
+      }
+      [data-part=follow-latest] { scroll-margin-top: -1.5rem }
+      [data-part=opening] {
+        position: absolute;
+        inset: 0 0 auto;
+        z-index: 1;
+        display: flex;
+        flex-direction: column;
+        max-height: calc(100% - var(--composer, 10.75rem) - 1.5rem);
+        margin-inline: 0;
+      }
+      [data-part=priority] {
+        position: relative;
+        min-height: 0;
+        overflow-y: auto;
+        scrollbar-gutter: stable;
+        overscroll-behavior: contain;
+        scroll-padding-block: 1.5rem;
+        @supports not (scrollbar-gutter: stable) { overflow-y: scroll }
+      }
+      [data-part=transcript] { display: flex; flex-direction: column }
+      [data-part=transcript] > :not([data-part=opening]) { position: relative }
+      [data-part=transcript] > [data-part=opening]:first-child + * { margin-top: auto }
+      [data-part=transcript]::before {
+        content: "";
+        position: sticky;
+        top: 0;
+        z-index: 1;
+        flex: none;
+        height: 1.5rem;
+        margin-inline: calc(-1 * var(--inset));
+        background: linear-gradient(var(--background) 40%, transparent);
+        pointer-events: none;
+      }
     }
   }
   /* Fleet: the owner answers in the first column and reads in the second. Under 75rem there is one page,
@@ -443,7 +512,7 @@
 /* Where the keyboard is. A control, or the line of a menu that Enter would choose, takes a grey tint
    and its muted words turn to ink. A field takes a darker outline, the reading area a line at its top. */
 @layer utilities {
-  :is(button, a, summary, [role=option]):focus-visible,
+  :is(button:not(.choice-row), a, summary, [role=option]):focus-visible,
   :is([cmdk-item][data-selected=true], [data-highlighted]),
   label:not(.choice-row):has(> input:is([type=checkbox], [type=radio]):focus-visible) {
     --muted-foreground: var(--foreground);
@@ -454,9 +523,9 @@
     background: var(--primary);
     box-shadow: inset 0 0 0 1px var(--primary), inset 0 0 0 2px var(--primary-foreground);
   }
-  :is(input, textarea, select):focus-visible { border-color: var(--muted-foreground) }
+  :is(input:not(:checked), textarea, select):focus-visible { border-color: var(--muted-foreground) }
   select:focus-visible { background: var(--surface-strong) }
-  .choice-row:is(:hover, :has(:focus-visible)):not(:has(:checked)) kbd {
+  .choice-row:is(:hover, :focus-visible, :has(:focus-visible)) kbd {
     background: var(--surface-strong);
     color: var(--foreground);
   }
@@ -476,4 +545,8 @@
     background: var(--foreground);
   }
   :is([role=tabpanel], ul[tabindex="0"]):focus-visible { box-shadow: inset 0 1px var(--foreground) }
+}
+
+@keyframes appear {
+  from { opacity: 0 }
 }

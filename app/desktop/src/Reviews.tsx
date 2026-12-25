@@ -335,7 +335,7 @@ function Review({
             variant="outline"
             onClick={() =>
               talkAbout.open({
-                label: `Review ${group.pull}`,
+                label: `la PR ${group.pull}`,
                 canonical: `review:${group.repo}#${group.number}`,
               })
             }
@@ -743,7 +743,7 @@ export function Reviews({
                   className="mt-2"
                   onClick={() =>
                     talkAbout.open({
-                      label: `Review ${group.pull}`,
+                      label: `la PR ${group.pull}`,
                       canonical: `review:${group.repo}#${group.number}`,
                     })
                   }

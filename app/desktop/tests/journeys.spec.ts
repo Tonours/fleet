@@ -250,6 +250,7 @@ test('4.1.3 · what starts to wait on the owner is said without a focus move', {
 
 test('2.4.7 · the ring of a review row is not cut', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true);
+  await page.getByRole('main').focus();
   await page.keyboard.press('2');
   await page.keyboard.press('j');
   const row = page.locator('.desk-row:focus-visible');

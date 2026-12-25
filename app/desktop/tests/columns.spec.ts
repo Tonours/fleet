@@ -51,7 +51,7 @@ const edges = (page: Page, selector: string) =>
 /** The bar, the two columns, their heads, the start of their titles, the field and the text over it. */
 const frame = async (page: Page) => ({
   bar: await edges(page, 'header:has(nav)'),
-  columns: await edges(page, 'main, #side-pane'),
+  columns: await edges(page, '[data-part=split] > *'),
   heads: await edges(page, ':is(main, #side-pane) [data-part=head]'),
   titles: (await edges(page, '[data-part=head] :is(h1, h2)')).map(([left]) => left),
   text: (await edges(page, 'main [data-part=transcript]')).map(([left, , right]) => [left, right]),
@@ -333,7 +333,7 @@ for (const [name, state] of Object.entries(states))
       // A list has no field: the line stands under the bar, over all its columns.
       const kept = space === 'Fleet' ? ' Ton brouillon est gardé.' : '';
       await expect(stopped(page).getByRole('status'), space).toHaveText(state.stop ? [state.stop + kept] : []);
-      const [[, top]] = await edges(page, 'main');
+      const [[, top]] = await edges(page, '[data-part=split] > :first-child');
       const lines = (state.late ? 1 : 0) + (state.stop && !kept ? 1 : 0);
       expect(top, space).toBe(48 + 41 * lines);
       // Reading again can help a source that failed. A pause ends elsewhere.
@@ -576,9 +576,45 @@ test('An agent opened from another space shows in Fleet, and Escape gives that s
   await tab(page, 'Fleet').click();
   await expect(agent(page).getByRole('textbox')).toHaveValue('À relire');
   await agent(page).getByRole('textbox').press('Escape');
+  await expect(agent(page).getByRole('heading', { level: 2 })).toBeFocused();
+  await page.keyboard.press('Escape');
   await expect(agent(page)).toHaveCount(0);
   await expect(tab(page, 'Fleet')).toHaveAttribute('aria-current', 'page');
 });
+
+for (const [width, height] of [[1512, 944], [900, 720]])
+  test(`One Escape closes what floats, and the space and the agent stay, at ${width} × ${height}`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await open(page, iris, true, true);
+    await tab(page, 'Mes PR').click();
+    await menu(page);
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menu')).toHaveCount(0);
+    await expect(tab(page, 'Mes PR')).toHaveAttribute('aria-current', 'page');
+    await tab(page, 'Fleet').click();
+    await page.keyboard.press('Control+k');
+    await page.getByRole('searchbox').fill('Iris');
+    await page.keyboard.press('Enter');
+    await expect(agent(page).getByRole('heading', { level: 2 })).toBeFocused();
+    const opened = page.getByRole('menu').or(page.getByRole('listbox'));
+    const openers = [source(page)];
+    if (width === 1512)
+      openers.push(
+        page.getByRole('button', { name: 'Joindre un fichier, nouvelle conversation' }),
+        page.getByRole('combobox', { name: 'Choisir le profil et le modèle' }),
+      );
+    for (const opener of openers)
+      for (const way of ['a click', 'a key']) {
+        if (way === 'a click') await opener.click();
+        else await opener.press('Enter');
+        await expect(opened, way).toBeVisible();
+        await page.keyboard.press('Escape');
+        await expect(opened, way).toHaveCount(0);
+        await expect(agent(page), way).toBeVisible();
+      }
+    await page.keyboard.press('Escape');
+    await expect(agent(page)).toHaveCount(0);
+  });
 
 test('The state of a PR carries its hour while GitHub is late', { tag: '@flow' }, async ({ page }) => {
   let late = false;
@@ -621,7 +657,7 @@ test('Every space goes down to the bottom of the window, under a late line too',
     for (const space of ['Fleet', 'Mes PR', 'Reviews']) {
       await tab(page, space).click();
       await whole(page, space);
-      const [[, top, , bottom]] = await edges(page, 'main');
+      const [[, top, , bottom]] = await edges(page, '[data-part=split] > :first-child');
       expect([top, bottom], space).toEqual([48 + line, 820]);
       const columns = await edges(page, '#side-pane, .decision-desk > *, .decision-desk aside');
       for (const column of columns) expect([column[1], column[3]], space).toEqual([48 + line, 820]);

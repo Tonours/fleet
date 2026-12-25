@@ -216,9 +216,8 @@ test('T3 · one filled action at most, always the expected one', { tag: '@flow' 
 test('T3 · talking or retrying leads when there is nothing to answer', { tag: '@flow' }, async ({ page }) => {
   const { state, refresh } = await open(page, undefined, true);
   const input = page.getByRole('textbox', { name: 'Message à Fleet' });
-  // The send button keeps its place, an outline as long as there is no text.
   await expect(page.getByRole('button', { name: 'Envoyer', exact: true })).toBeVisible();
-  expect(await filled(page)).toEqual([]);
+  expect(await filled(page)).toEqual(['M’en parler']);
   await input.fill('Point rapide');
   expect(await filled(page)).toEqual(['Envoyer']);
   state.offline = true;

@@ -1,5 +1,21 @@
 import { expect, test, type Page } from '@playwright/test';
-import { afterWorkspaceResize, attention, dot, faint, filled, focusMark, open, seedMessages, source, stopped, tinted, tool } from './rig';
+import {
+  afterWorkspaceResize,
+  attention,
+  dot,
+  faint,
+  filled,
+  focusMark,
+  headline,
+  open,
+  recall,
+  request,
+  seedMessages,
+  source,
+  stopped,
+  tinted,
+  tool,
+} from './rig';
 import { personal } from './personal';
 import type { Reading } from '../src/desktop';
 
@@ -41,12 +57,12 @@ function seedNineTurns(chat: Awaited<ReturnType<typeof open>>['chat']) {
 }
 
 test(
-  'G2 · nine turns scrolled up 155px with incoming queue while typing keeps anchor, focus, draft, cue, one-action jump and 1px return even after header changes',
+  'G2 · a queue that arrives over nine turns read 155px above their end moves nothing, and its first request is in view',
   { tag: '@flow' },
   async ({ page }) => {
     const now = Date.parse('2026-12-15T10:00:00Z');
     await page.clock.install({ time: now });
-    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.setViewportSize({ width: 1280, height: 1000 });
     let arrived = false;
     let tick = 0;
     const rig = await open(
@@ -68,7 +84,8 @@ test(
     const main = page.getByRole('main');
     const anchor = page.getByText('Documentation', { exact: true });
     await expect(anchor).toBeVisible();
-    await expect(page.locator('[data-part=offscreen-priority]')).toHaveCount(0);
+    await expect(headline(page)).toContainText('Rien ne t’attend.');
+    await expect(request(page)).toHaveCount(0);
 
     // Draft in the composer, then scroll up 155 px from the bottom while keeping composer focused (as with trackpad/wheel).
     const input = composer(page);
@@ -99,15 +116,16 @@ test(
     // 8 decisions + uncertain outcome + blocked + trust + omitted arrive on an automatic poll while typing.
     arrived = true;
     await page.clock.fastForward(5100);
-    await expect(page.locator('[data-part=ask-decision]')).toBeAttached();
+    await expect(page.locator('[data-part=ask-decision] h2')).toHaveText(/on grise le bouton/);
     await page.waitForTimeout(100);
 
     // Anchor must not drift, focus must stay in composer (not stolen), draft must be untouched.
     const yAfterArrival = (await anchor.boundingBox())!.y;
     expect(Math.abs(yAfterArrival - yBefore)).toBeLessThanOrEqual(1);
     await expect(input).toBeFocused();
-    await page.keyboard.type(' Suite.');
-    await expect(input).toHaveValue(draft + ' Suite.');
+    await page.keyboard.type(' Suite 1.');
+    await expect(input).toHaveValue(draft + ' Suite 1.');
+    await expect(page.getByRole('radio', { checked: true })).toHaveCount(0);
 
     // A second unchanged poll must still not announce anything on role="status".
     await page.clock.fastForward(5100);
@@ -127,53 +145,14 @@ test(
     // The dot of Fleet stays absent inside Fleet.
     await expect(dot(page, 'Fleet')).toHaveCount(0);
 
-    // Passive actionable off-screen cue appears inside Fleet with 8 decisions, uncertain effect and omissions.
-    const cue = page.locator('[data-part=offscreen-priority]');
-    await expect(cue).toBeVisible();
-    await expect(cue).toContainText('8 décisions');
-    await expect(cue).toContainText(/incertain/i);
-    await expect(cue).toContainText('+1 hors relevé');
-    await expect(cue).not.toHaveAttribute('role', 'status');
-
-    // One action jumps straight to priority and exposes return to reading.
-    await cue.click();
-    await expect(page.locator('[data-part=ask-decision]')).toBeInViewport();
-    const questionSize = await page
-      .locator('[data-part=priority] h2')
-      .first()
+    await expect(headline(page)).toHaveText(/Huit décisions et quatre vérifications t’attendent\.$/);
+    await expect(page.locator('[data-part=opening]')).toContainText('Une demande n’est pas dans ce relevé.');
+    await expect(request(page)).toBeInViewport({ ratio: 1 });
+    const questionSize = await request(page)
+      .locator('h2')
       .evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
     expect(questionSize).toBe(24);
-    await expect(cue).toHaveCount(0);
-    const back = page.locator('[data-part=return-reading]');
-    await expect(back).toBeVisible();
-
-    // Change content above the transcript significantly (expand verifications disclosure).
-    const disclosure = page.locator('[data-part=verifications] details summary');
-    await disclosure.click();
-    await expect(page.locator('[data-part=verifications] details')).toHaveAttribute('open', '');
-
-    // Return via keyboard to exact reading text within 1 CSS px and restore composer focus & draft.
-    await back.focus();
-    await page.keyboard.press('Enter');
-    await expect(back).toHaveCount(0);
-    const yAfterReturn = (await anchor.boundingBox())!.y;
-    expect(Math.abs(yAfterReturn - yBefore)).toBeLessThanOrEqual(1);
-    await expect(input).toBeFocused();
-    await expect(input).toHaveValue(draft + ' Suite.');
-    await expect(cue).toBeVisible();
-
-    // A disclosure can resize above the bookmark in the same frame as the return.
-    // Wait for the workspace observer before asserting the final position.
-    await cue.click();
-    await expect(back).toBeVisible();
-    await page.evaluate(() => {
-      document.querySelector<HTMLElement>('[data-part=verifications] details summary')!.click();
-      document.querySelector<HTMLElement>('[data-part=return-reading]')!.click();
-    });
-    await expect(back).toHaveCount(0);
-    await page.waitForTimeout(100);
-    expect(Math.abs((await anchor.boundingBox())!.y - yBefore)).toBeLessThanOrEqual(1);
-    await expect(input).toBeFocused();
+    await expect(recall(page)).toHaveCount(0);
 
     // Returning to bottom follow still works cleanly.
     await page.getByRole('button', { name: 'Dernier message' }).click();
@@ -185,7 +164,7 @@ test(
 );
 
 test(
-  'G2 · verifications alone off-screen surface an amber cue, one-action reach and 1px return',
+  'G2 · checks alone are asked in the same place, one at a time, with the dot of what waits',
   { tag: '@flow' },
   async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
@@ -223,25 +202,17 @@ test(
 
     expect(Math.abs((await anchor.boundingBox())!.y - yBefore)).toBeLessThanOrEqual(1);
 
-    const cue = page.locator('[data-part=offscreen-priority]');
-    await expect(cue).toBeVisible();
-    await expect(cue).toContainText(/incertain/i);
-    await expect(cue).toContainText('+2 hors relevé');
-    // Verifications alone must NEVER use orange (--attention); amber (--warning) only.
-    expect(await attention(page)).toEqual([]);
+    await expect(headline(page)).toContainText('Deux vérifications t’attendent.');
+    await expect(page.locator('[data-part=opening]')).toContainText('Deux demandes ne sont pas dans ce relevé.');
+    await expect(request(page)).toBeInViewport({ ratio: 1 });
+    await expect(request(page).getByRole('heading')).toHaveText('Envoi Slack incertain');
+    await expect(request(page).getByRole('button', { name: 'M’en parler' })).toBeVisible();
+    expect(await attention(page)).toEqual(['pastille']);
     expect(await tinted(page)).toEqual([]);
 
-    // One action reaches verifications and focuses its heading.
-    await cue.click();
-    const verif = page.locator('[data-part=verifications]');
-    await expect(verif).toBeInViewport();
-    await expect(verif).toContainText('Envoi Slack incertain');
-
-    // Keyboard Shift+Tab or focus return button restores exact text within 1 CSS px.
-    const back = page.locator('[data-part=return-reading]');
-    await expect(back).toBeVisible();
-    await back.focus();
-    await page.keyboard.press('Enter');
+    await request(page).getByRole('button', { name: 'api', exact: true }).click();
+    await expect(request(page).getByRole('heading')).toHaveText('Claude Code ne fait pas encore confiance à ce dépôt.');
+    await expect(headline(page)).toBeFocused();
     expect(Math.abs((await anchor.boundingBox())!.y - yBefore)).toBeLessThanOrEqual(1);
 
     // Outside Fleet, tab dot still signals verifications.
@@ -295,7 +266,7 @@ test(
       await expect(late).toHaveText(says);
       await expect(late).toBeInViewport({ ratio: 1 });
       const [bar, line, reading] = await Promise.all(
-        [page.getByRole('banner'), late, main].map(async (el) => (await el.boundingBox())!),
+        [page.getByRole('banner'), late, page.locator('[data-part=split] > :first-child')].map(async (el) => (await el.boundingBox())!),
       );
       expect(line.y).toBeCloseTo(bar.y + bar.height, 0);
       expect(reading.y).toBeCloseTo(line.y + line.height, 0);
@@ -426,7 +397,7 @@ test(
 
 for (const [width, height, colorScheme] of [
   [900, 650, 'dark'],
-  [1280, 800, 'light'],
+  [1280, 1000, 'light'],
   [1680, 910, 'dark'],
 ] as const) {
   test(
@@ -445,7 +416,7 @@ for (const [width, height, colorScheme] of [
         },
         true,
         true,
-        { eligible: false },
+        { eligible: width < 1200 },
       );
 
       seedNineTurns(rig.chat);
@@ -454,9 +425,10 @@ for (const [width, height, colorScheme] of [
       // The board refresh can finish before the separate conversation read.
       await expect(main.locator('[data-part=message]')).toHaveCount(9);
       await afterWorkspaceResize(page);
-      await main.evaluate((el) => {
-        el.scrollTop -= 155;
-      });
+      const wide = width >= 1200;
+      await main.evaluate((el, by) => {
+        el.scrollTop = el.scrollHeight - el.clientHeight - by;
+      }, wide ? 155 : 480);
       const lastMessage = page.getByRole('button', { name: 'Dernier message' });
       await expect(lastMessage).toBeVisible();
       arrived = true;
@@ -465,27 +437,27 @@ for (const [width, height, colorScheme] of [
       await expect(page.getByRole('button', { name: 'Continuer' })).toBeAttached();
       await afterWorkspaceResize(page);
 
-      const cue = page.locator('[data-part=offscreen-priority]');
-      await expect(cue).toBeVisible();
-      await expect(cue).toHaveCSS('transition-duration', '0s');
-      // It stands in the foot, above the field, and covers nothing that is read.
-      const box = (await cue.boundingBox())!;
-      const foot = page.locator('[data-part=composer]');
-      const [ground, field] = await Promise.all([foot, foot.locator('form')].map(async (el) => (await el.boundingBox())!));
-      expect(box.y).toBeGreaterThanOrEqual(ground.y);
-      expect(box.y + box.height).toBeLessThanOrEqual(field.y);
+      const reach = wide ? request(page).locator('[data-part=door]').first() : recall(page);
+      await expect(reach).toBeInViewport({ ratio: 1 });
+      await expect(reach).toHaveCSS('transition-duration', '0s');
+      await expect(page.locator('[data-part=priority] > .appear')).toHaveCSS('animation-name', 'none');
       await expect(lastMessage).toBeVisible();
       const latest = (await lastMessage.boundingBox())!;
       const column = (await page.locator('[data-part=transcript]').boundingBox())!;
       expect(latest.x + latest.width <= column.x || latest.x >= column.x + column.width).toBe(true);
       expect(latest.x).toBeGreaterThanOrEqual(0);
       expect(latest.x + latest.width).toBeLessThanOrEqual(width);
-      expect(await filled(page)).toEqual(['Continuer']);
+      if (wide) await expect(recall(page)).toHaveCount(0);
+      else {
+        const line = (await reach.boundingBox())!;
+        expect(line.y).toBeGreaterThanOrEqual(latest.y + latest.height);
+        expect(line.y + line.height).toBeLessThanOrEqual((await composer(page).boundingBox())!.y);
+      }
+      expect(await filled(page)).toEqual([]);
       expect(await faint(page, 'texts')).toEqual([]);
       expect(await faint(page, 'outlines')).toEqual([]);
 
-      // A grey tint on the offscreen cue and the source, a ring for who asks for contrast.
-      for (const locator of [cue, source(page)]) {
+      for (const locator of [reach, source(page)]) {
         await locator.focus();
         await page.keyboard.press('Shift+Tab');
         await page.keyboard.press('Tab');
@@ -557,11 +529,10 @@ for (const [mode, keyboard, holdDetail] of [
   ['keyboard with late detail', true, true],
   ['mouse as detail arrives', false, true],
 ] as const) {
-  test(`G4 · one screen into a long decision, return once by ${mode}`, { tag: '@flow' }, async ({ page }) => {
+  test(`G4 · on one page a line above the field brings back what waits, by ${mode}`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width: 900, height: 650 });
     let arrived = false;
     const rig = await open(page, b => arrived ? makeMixed(b) : makeQuiet(b), true, true, {
-      eligible: false,
       prepare: chat => {
         chat.decisions.item.text = 'Quelle option retenir ? ' + 'Voici les conséquences pour les utilisateurs. '.repeat(85);
       },
@@ -570,45 +541,52 @@ for (const [mode, keyboard, holdDetail] of [
     await rig.refresh();
     const input = composer(page);
     const anchor = page.getByText('Documentation', { exact: true });
-    await expect(anchor).toBeInViewport();
+    await expect(page.locator('[data-part=message]')).toHaveCount(9);
     await input.fill('Continuer demain.');
     const main = page.getByRole('main');
-    await main.evaluate(el => el.scrollTop -= 155);
+    await anchor.evaluate(el => el.scrollIntoView({ block: 'end' }));
+    await expect(anchor).toBeInViewport({ ratio: 1 });
+    await expect(headline(page)).not.toBeInViewport();
     const y = (await anchor.boundingBox())!.y;
     const detail = holdDetail ? rig.holdRequest('decision') : null;
     arrived = true;
     await rig.refresh();
-    const cue = page.locator('[data-part=offscreen-priority]');
-    await expect(cue).toContainText('8 décisions');
-    if (keyboard) await cue.press('Enter');
-    else if (!detail) await cue.click();
+    const line = recall(page);
+    await expect(line).toHaveText('Huit décisions et quatre vérifications t’attendent.');
+    await expect(line).toBeInViewport({ ratio: 1 });
+    expect(Math.abs((await anchor.boundingBox())!.y - y)).toBeLessThanOrEqual(1);
+    if (keyboard) await line.press('Enter');
+    else if (!detail) await line.click();
     if (detail) {
-      // The detail can arrive immediately before or after the jump. In both
-      // cases scroll down a screen before ResizeObserver sees the new height.
       await main.evaluate((el, jump) => {
         const observer = new MutationObserver(() => {
-          if (!el.querySelector('[data-part=priority] h2')?.textContent?.includes('Quelle option retenir')) return;
+          if (!el.querySelector('[data-part=ask-decision] h2')?.textContent?.includes('Quelle option retenir')) return;
           observer.disconnect();
-          if (jump) document.querySelector<HTMLElement>('[data-part=offscreen-priority]')!.click();
-          el.scrollTop += el.clientHeight;
+          if (jump) document.querySelector<HTMLElement>('[data-part=recall]')!.click();
         });
         observer.observe(el, { subtree: true, childList: true, characterData: true });
       }, !keyboard);
       detail.release(rig.chat.decisions.handle({ decision: { epoch: rig.state.epoch, id: 'group' } }));
     }
-    await expect(page.locator('[data-part=priority] h2').first()).toContainText('Quelle option retenir');
-    if (!detail) await main.evaluate(el => el.scrollTop += el.clientHeight);
+    await expect(request(page).locator('h2')).toHaveText('Quelle option retenir ?');
     await afterWorkspaceResize(page);
-    expect(await main.evaluate(el => Math.abs(el.scrollTop - el.clientHeight))).toBeLessThanOrEqual(1);
-    const back = page.getByRole('button', { name: 'Revenir à la lecture' });
-    await expect(back).toBeInViewport({ ratio: 1 });
-    await expect(cue).toHaveCount(0);
-    if (keyboard) await back.press('Enter');
-    else await back.click();
-    await expect(input).toBeFocused();
-    await expect(input).toHaveValue('Continuer demain.');
-    await expect(cue).toBeInViewport();
-    expect(Math.abs((await anchor.boundingBox())!.y - y)).toBeLessThanOrEqual(1);
+    const shown = async () => {
+      await expect(headline(page)).toBeFocused();
+      await expect(request(page).locator('h2')).toBeInViewport({ ratio: 1 });
+      await expect(line).toHaveCount(0);
+      const gap = await page.locator('[data-part=opening]').evaluate(
+        (el) => el.getBoundingClientRect().top - el.closest('main')!.getBoundingClientRect().top,
+      );
+      expect(Math.abs(gap)).toBeLessThanOrEqual(1);
+      await expect(input).toHaveValue('Continuer demain.');
+    };
+    await shown();
+
+    await main.evaluate((el) => (el.scrollTop = 0));
+    await expect(line).toBeInViewport({ ratio: 1 });
+    if (keyboard) await line.press('Enter');
+    else await line.click();
+    await shown();
   });
 }
 

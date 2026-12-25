@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { open, poll, stopped } from './rig';
+import { about, open, poll, stopped } from './rig';
 import type { Reading } from '../src/desktop';
 import { personal, personalPage } from './personal';
 
@@ -612,11 +612,12 @@ test('G4 · a late decision does not move a reader who scrolled after the jump, 
   await expect.poll(top).toBeLessThan(jumped);
   await expect(input).toBeInViewport();
   await page.keyboard.type('Vérifie');
-  const place = await top();
+  /** The decision grows above the field: the field keeps its place in the window. */
+  const place = (await input.boundingBox())!.y;
   held.release(rig.chat.decisions.handle({ decision: { epoch: rig.state.epoch, id: 'group' } }));
   await expect(page.getByRole('radio').first()).toBeAttached();
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
-  expect(await top()).toBe(place);
+  expect((await input.boundingBox())!.y).toBeCloseTo(place, 0);
   await expect(input).toBeFocused();
 });
 
@@ -637,7 +638,7 @@ test('G4 · a deliberate jump reveals the draft and returns to the comment after
   await expect(input).toBeFocused();
   await expect(input).toBeEditable();
   await expect(input).toBeInViewport({ ratio: 1 });
-  await expect(page.locator('[data-part=reference-chip]')).toBeInViewport({ ratio: 1 });
+  await expect(about(page)).toBeInViewport({ ratio: 1 });
   await expect(stopped(page)).toBeInViewport({ ratio: 1 });
   await expect(page.getByRole('button', { name: 'Envoyer', exact: true })).toBeDisabled();
   await input.fill('À vérifier');
@@ -685,7 +686,7 @@ test('G4 · a removed origin never silently opens its neighbour', { tag: '@flow'
   await expect(page.getByRole('heading', { name: 'Navigation mobile' })).toBeVisible();
   await page.getByRole('navigation', { name: 'Espaces' }).getByRole('button', { name: /^Fleet/ }).click();
   await expect(input).toHaveValue('Conserver cette note');
-  await expect(page.locator('[data-part=reference-chip]')).toContainText('PR #42');
+  await expect(about(page)).toContainText('PR #42');
 });
 
 test('G4 · reflow keeps the same comment when the inspector no longer fits beside it', { tag: '@flow' }, async ({ page }) => {

@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  answers, delivered, housed, inField, joins, letter, over, propose, putAway, received, remaining, restored, sending, typed,
-  uncovered,
+  answers, delivered, housed, inField, joins, letter, over, propose, putAway, received, remaining, restored, sending, toSend,
+  typed, uncovered,
 } from '../src/writing.ts';
 
 const tarifs = { label: 'Page des tarifs', canonical: 'check:unknown Page des tarifs', text: 'Vérifie si elle est partie.' };
 const menu = { label: '« Un seul menu ? »', canonical: 'question:q0 « Un seul menu ? »' };
+const started = { label: '« On garde ? »', canonical: 'question:q1 « On garde ? »', text: 'Finalement, ', unfinished: true };
 const mine = { own: 'Range la page d’accueil', proposals: [] };
 const pending = { epoch: 'e1', conversation: 'global', operation: 'op-1', previous: 0 };
 
@@ -17,6 +18,17 @@ test('what the app proposes takes the field and gives it back untouched', () => 
   assert.equal(typed(open, 'Laisse tomber').own, 'Range la page d’accueil');
   assert.deepEqual(putAway(typed(open, 'Laisse tomber')), mine);
   assert.deepEqual(putAway(mine), { own: '', proposals: [] });
+});
+
+test('a sentence that the app started is nothing to send until the owner goes on with it', () => {
+  const open = propose(mine, started, []);
+  assert.equal(inField(open), 'Finalement, ');
+  for (const left of ['Finalement, ', ' Finalement,\n', 'Finalement', ' ']) assert.equal(toSend(typed(open, left)).trim(), '', left);
+  for (const words of ['Finalement, non.', 'Finalement non', 'Non.', ' Finalement, 1']) assert.equal(toSend(typed(open, words)), words);
+  assert.equal(toSend(restored(open.own, JSON.stringify(open.proposals))), '', 'in the next window too');
+  assert.equal(toSend(propose(mine, { ...started, wrote: 'Finalement, oui.' }, [])), 'Finalement, oui.');
+  assert.equal(toSend(putAway(open)), mine.own, 'the text of the owner is all theirs');
+  assert.equal(toSend(propose(mine, tarifs, [])), tarifs.text, 'a whole message of the app leaves as it is');
 });
 
 test('a proposal that was changed waits under the next one, one that was not makes room', () => {
@@ -194,10 +206,16 @@ test('words that the owner wrote already are theirs: a newer proposal waits over
   const open = propose(mine, { ...tarifs, wrote }, []);
   assert.equal(inField(open), wrote);
   assert.deepEqual(propose(propose(open, menu, []), tarifs, []).proposals, open.proposals);
+  assert.deepEqual(propose(open, { ...tarifs, wrote }, []), open, 'the same words are not told twice');
   const both = propose(typed(propose(mine, tarifs, []), 'Laisse tomber.'), { ...tarifs, wrote }, []);
   assert.equal(inField(both), 'Laisse tomber.\n\nVérifie demain.', 'they join what was written there about the same thing');
   assert.deepEqual(putAway(both), mine);
   assert.equal(inField(propose(propose(mine, tarifs, []), { ...tarifs, wrote }, [])), wrote, 'nobody had touched that one');
+  const bare = propose(mine, started, []);
+  const files = [{ about: started.canonical }];
+  assert.equal(inField(propose(bare, { ...started, wrote }, files)), wrote, 'nor the sentence that has a file');
+  assert.equal(inField(propose(typed(bare, 'Final'), { ...started, wrote }, [])), wrote, 'nor what is left of it');
+  assert.equal(inField(propose(typed(bare, 'Final'), started, [])), 'Final', 'which stays when nothing takes its place');
 });
 
 test('words that would join a text wait while a message is on its way: its receipt holds nothing else', () => {

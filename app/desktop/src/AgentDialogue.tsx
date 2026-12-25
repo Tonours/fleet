@@ -17,7 +17,7 @@ import {
 } from './dialogue';
 import type { Entry } from './session';
 import {
-  delivered, inField, keepWriting, letter, propose, putAway, readWriting, sending as onItsWay, typed, uncovered,
+  delivered, inField, keepWriting, letter, propose, putAway, readWriting, sending as onItsWay, toSend, typed, uncovered,
   type ChatReference, type Writing,
 } from './writing';
 
@@ -202,6 +202,7 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
   const [writing, change] = useState(() => waiting(key));
   const about = writing.proposals.at(-1);
   const text = inField(writing);
+  const ready = !!toSend(writing).trim();
   const [pending, remember] = useState(() => (target ? pendingOperation(receipt) : null));
   const [missing, markMissing] = useState(false);
   const [unsaved, markUnsaved] = useState(() => memory.has(key));
@@ -346,7 +347,7 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
       sending.current ||
       disabled ||
       loading ||
-      (check ? !pending : locked || !text.trim() || (!!pending && !missing))
+      (check ? !pending : locked || !ready || (!!pending && !missing))
     )
       return;
     const body = check ? undefined : letterOf(writing);
@@ -438,7 +439,6 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
     });
   }
   entries.sort((a, b) => a.time - b.time);
-  const left = uncovered(writing);
 
   return {
     entries,
@@ -462,6 +462,10 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
       again((n) => n + 1);
     },
     text,
+    /** The owner has something to send. */
+    ready,
+    /** What waits here, even under a text that they emptied. */
+    kept: inField(uncovered(writing)).trim(),
     edit(value: string) {
       write(typed(writing, value));
       warn('');
@@ -474,21 +478,26 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
       warn('');
     },
     /**
-     * What waits here, to go on with the Chief once this agent reads nothing more. It stays until the Chief's field
-     * has it, and for good when the owner went on with it meanwhile. None when nothing waits.
+     * What waits on this device, to go on with the Chief once this agent reads nothing more. It stays until the Chief's
+     * field has it, and for good when the owner went on with it meanwhile. None when it has left since this page showed.
      */
-    take: inField(left).trim() ? (): Partial<ChatReference> => {
+    take(): Partial<ChatReference> | undefined {
+      const now = waiting(key);
+      change(now);
+      const left = uncovered(now);
+      const words = inField(left);
+      if (!words.trim()) return;
       const top = left.proposals.at(-1);
       return {
-        ...(top && { label: top.label, canonical: top.canonical, text: top.proposed }),
-        wrote: inField(left),
+        ...(top && { label: top.label, canonical: top.canonical, text: top.proposed, unfinished: top.unfinished }),
+        wrote: toSend(left) || undefined,
         note: agentFinished,
-        taken: () => {
+        taken() {
           const kept = uncovered(waiting(key));
-          if (inField(kept) === inField(left)) write(putAway(kept));
+          if (inField(kept) === words) write(putAway(kept));
         },
       };
-    } : undefined,
+    },
     send,
     forget,
     warn,
@@ -511,7 +520,7 @@ export type Dialogue = ReturnType<typeof useAgentDialogue>;
  * these buttons can go.
  */
 export function halts(dialogue: Dialogue, focus: () => void): ReactNode {
-  const { text, send, forget, warn, call, pending, missing, error, unsaved, readFailed, locked, closed, offered, retry } = dialogue;
+  const { text, ready, kept, send, forget, warn, call, pending, missing, error, unsaved, readFailed, locked, closed, offered, retry } = dialogue;
   const way = (label: string, act: () => void, off = false) => (
     <Button variant="link" className="border-0 p-0 text-foreground phone:min-h-11" disabled={off} onClick={firstClick(() => {
       focus();
@@ -530,7 +539,7 @@ export function halts(dialogue: Dialogue, focus: () => void): ReactNode {
       ].join(' ')}>
         <div className="flex flex-wrap gap-x-4">
           {way('Vérifier le reçu', () => void send(true), !!call)}
-          {missing && text && way('Réessayer le même envoi', () => void send(false), locked || !text.trim())}
+          {missing && text && way('Réessayer le même envoi', () => void send(false), locked || !ready)}
           {why && way('Quitter la vérification', () => {
             try {
               forget(pending);
@@ -546,13 +555,13 @@ export function halts(dialogue: Dialogue, focus: () => void): ReactNode {
   if (unsaved) return <Stopped cause="Brouillon en mémoire uniquement." />;
   if (readFailed) {
     return (
-      <Stopped cause="Lecture du fil privé impossible." kept={!!text}>
+      <Stopped cause="Lecture du fil privé impossible." kept={!!kept}>
         {way('Actualiser le fil', retry)}
       </Stopped>
     );
   }
-  if (closed) return <Stopped cause="Travail terminé ou indisponible · Lecture seule." kept={!!text} />;
-  return !offered && <Stopped cause="Envoi indisponible · Lecture seule." kept={!!text} />;
+  if (closed) return <Stopped cause="Travail terminé ou indisponible · Lecture seule." kept={!!kept} />;
+  return !offered && <Stopped cause="Envoi indisponible · Lecture seule." kept={!!kept} />;
 }
 
 /** The live field of an agent, and what stops the owner above it. */
@@ -565,7 +574,7 @@ export function AgentField({ dialogue, name, field, line, write }: {
   /** The owner writes here from now on. */
   write: () => void;
 }) {
-  const { text, written, proposals, putAway, edit, send, pending, unsaved, locked, closed, offered, loading } = dialogue;
+  const { ready, written, proposals, putAway, edit, send, pending, unsaved, locked, closed, offered, loading } = dialogue;
   const about = useId();
   useLayoutEffect(() => {
     const el = field.current;
@@ -612,12 +621,12 @@ export function AgentField({ dialogue, name, field, line, write }: {
           onChange={(e) => edit(e.target.value)}
         />
         <Button
-          variant={text.trim() && !pending ? 'default' : 'outline'}
+          variant={ready && !pending ? 'default' : 'outline'}
           size="icon"
           className="phone:size-11"
           aria-label={'Envoyer à ' + name}
           title={`Envoyer à ${name} (Entrée · Maj+Entrée pour une ligne)`}
-          disabled={locked || loading || !!pending || !text.trim() || unsaved}
+          disabled={locked || loading || !!pending || !ready || unsaved}
           onClick={firstClick(() => void send(false))}
         >
           <ArrowUp aria-hidden className="size-4" />

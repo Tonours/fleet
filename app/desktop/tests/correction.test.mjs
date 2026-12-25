@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { observedAgents } from '../src/agents.ts';
 import { inShort, takeBack } from '../src/correction.ts';
-import { letter, propose } from '../src/writing.ts';
+import { letter, propose, toSend } from '../src/writing.ts';
 
 const item = {
   id: 'd1',
@@ -49,13 +49,15 @@ const board = (members, desktop = {}) => ({
 const back = (edit = {}, reading = board([member('t4')])) =>
   takeBack({ ...item, ...edit }, observedAgents(reading, context).items, reading.desktop);
 const about = (edit) => back(edit).reference;
+const open = (edit) => propose({ own: 'Un brouillon', proposals: [] }, about(edit), []);
 /** What leaves once the owner wrote these words. */
-const sent = (words, edit) => letter(propose({ own: 'Un brouillon', proposals: [] }, about(edit), []).proposals[0], words);
+const sent = (words, edit) => letter(open(edit).proposals[0], words);
 const bytes = (text) => new TextEncoder().encode(text).length;
 
 test('the message tells the question, what was answered, then the words of the owner, and nothing else', () => {
   assert.equal(about().label, '« Je garde les filtres dans l’adresse de la page ? »');
   assert.equal(about().text, 'Finalement, ');
+  assert.equal(toSend(open()), '', 'these words are no message without those of the owner');
   assert.equal(
     sent('Finalement, garde-les dans la session.'),
     'Réf : question:d1 « Je garde les filtres dans l’adresse de la page ? », ' +
@@ -87,6 +89,8 @@ test('once it has left, the owner reads it as over the field: the only question,
   const cut = `« ${'garder la liste '.repeat(12)}garder… »`;
   assert.equal(read({ question: words, answer: words }), `${cut}, répondu pour moi : ${cut}`);
   assert.equal(inShort(`« Je trie par date ? », répondu pour moi : « ${words}ou…`), `« Je trie par date ? », répondu pour moi : ${cut}`, 'one that lost its end to the words of the owner');
+  assert.equal(inShort(`« ${words}ou…`), cut, 'one that lost its question to them');
+  assert.equal(inShort('« Les deux marchent. Je garde la liste ? Rien…'), '« Je garde la liste ? »');
   for (const other of ['« Deux points. Un seul menu ? »', 'la PR atelier/portail#42', 'slack, Envoi Slack incertain']) assert.equal(inShort(other), other);
 });
 
@@ -121,6 +125,7 @@ test('the words of the owner are never refused for a long question: the end of w
     assert.ok(whole.startsWith(subject.slice('Réf : '.length, -1)), `${sign} is never cut inside`);
     const size = bytes(sent(words, long));
     assert.ok(size <= 8192 && size > 8192 - bytes(sign), `${size} bytes`);
+    assert.equal(inShort(subject.replace(/^Réf : \S+ /, '')).split(', répondu pour moi')[0], about(long).label, 'and the owner reads it short');
   }
 });
 

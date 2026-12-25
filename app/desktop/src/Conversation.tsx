@@ -69,7 +69,7 @@ import {
 import type { Given } from './useAnswers';
 import {
   answers, housed, inField, joins, keepWriting, letter, over, propose, putAway, received, remaining, restored, sending,
-  typed, type ChatReference, type Writing,
+  toSend, typed, type ChatReference, type Writing,
 } from './writing';
 import {
   INLINE_DEFAULT_PROFILE_ID,
@@ -1027,6 +1027,7 @@ export function Conversation({
           : 'Lecture à vérifier. Les données affichées peuvent être anciennes.',
     );
   }
+  /** Whether this device keeps it. */
   function write(next: Writing) {
     latest.current = next;
     setWriting(next);
@@ -1042,8 +1043,10 @@ export function Conversation({
         setDraftDefaultAnchor(undefined);
       }
       setStorageIssue(false);
+      return true;
     } catch {
       setStorageIssue(true);
+      return false;
     }
   }
   /** The files being read, by what they are for. */
@@ -1084,9 +1087,8 @@ export function Conversation({
   }
   useLayoutEffect(() => {
     if (!reference || !page || ((busy || uncertain) && joins(latest.current, reference))) return;
-    write(propose(latest.current, reference, [...attachments, ...reads.current]));
+    if (write(propose(latest.current, reference, [...attachments, ...reads.current]))) reference.taken?.();
     if (reference.wrote) wrote.current.add(latest.current.proposals.at(-1)?.canonical);
-    reference.taken?.();
     onReferenced?.();
   }, [reference, page, busy, uncertain]);
 
@@ -1474,7 +1476,7 @@ export function Conversation({
         return;
       }
     }
-    const body = letter(about, draft.trim() ? draft : 'Analyse les pièces jointes.', attachmentLines);
+    const body = letter(about, words.trim() ? words : 'Analyse les pièces jointes.', attachmentLines);
     if (body === null) {
       setBusy(false);
       setFeedback('Message trop long. Limite de 8 Kio.');
@@ -1683,7 +1685,8 @@ export function Conversation({
   const subjectId = useId();
   const refresh = clearKey && scope.board.desktop.chiefFresh;
   const locked = disabled || uncertain || isPending;
-  const sendable = !!draft.trim() || files.length > 0;
+  const words = toSend(writing);
+  const sendable = !!words.trim() || files.length > 0;
   const halted =
     stopped ||
     (page && !messageAvailable && (

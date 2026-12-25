@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { Reading } from '../src/desktop';
 import type { DecidedItem } from '../src/dialogue';
-import { beside, day, list, name, night, now, put, rule } from './beside';
+import { beside, day, list, name, night, now, place, put, rule } from './beside';
 import { about, faint, filled, poll as ask, raw, request, shapes, tinted, unmarked } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris', viewport: { width: 1512, height: 944 } });
@@ -120,9 +120,11 @@ async function writes(page: Page, agent: string, text: string) {
   await leaves(page);
 }
 
+/** What sends the text of the live field. */
+const sender = (page: Page) => page.locator('.composer-box:has(textarea:focus)').getByRole('button', { name: /^Envoyer/ });
 /** Sends from the live field with Enter, once it can send. */
 async function sends(page: Page) {
-  await expect(page.locator('.composer-box:has(textarea:focus)').getByRole('button', { name: /^Envoyer/ })).toBeEnabled();
+  await expect(sender(page)).toBeEnabled();
   await page.keyboard.press('Enter');
 }
 
@@ -131,10 +133,10 @@ const left = ({ calls }: Day) =>
   calls.flatMap(({ message, 'agent-message': direct }) =>
     message ? [['chief', message.message]] : direct?.message ? [[direct.target.thread, direct.message]] : [],
   );
-/** Fleet says this of each message to an agent, until the flow gives its own handling back. */
-function says(rig: Day, reason: string) {
+/** Fleet says this of each message to an agent, or of each reading, until the flow gives its own handling back. */
+function says(rig: Day, answer: unknown, what: 'agent-message' | 'agent-history' = 'agent-message') {
   const { handle } = rig.chat;
-  rig.chat.handle = ((q) => (q['agent-message'] ? reason : handle(q))) as typeof handle;
+  rig.chat.handle = ((q) => (q[what] ? answer : handle(q))) as typeof handle;
   return () => void (rig.chat.handle = handle);
 }
 
@@ -143,6 +145,7 @@ const address = '« Je garde les filtres dans l’adresse de la page ? »';
 const addressed = 'Réf : question:address « Les deux marchent. Je garde les filtres dans l’adresse de la page ? », répondu pour moi : « Oui, garde-les dans l’adresse. »\n\n';
 const order = '« Je trie par date, ou par nom ? »';
 const escape = '« Échap ferme le panneau, ou vide d’abord la recherche ? »';
+const escaped = `Réf : question:escape ${escape}, répondu pour moi : « Il ferme le panneau. »\n\n`;
 const mine = 'Range la page d’accueil';
 
 const sizes = [
@@ -208,17 +211,57 @@ for (const [width, height] of sizes)
     await expect(about(page)).toHaveText(says);
     await page.reload();
     await expect(about(page), 'it still says so in the next window').toHaveText(says);
+    await chief(page).press('Enter');
+    await expect(chief(page), 'and still waits for the words of the owner').toHaveValue('Finalement, ');
     await chief(page).fill('');
     await expect(chief(page)).toHaveAttribute('placeholder', 'Demander une suite au Chief…');
     await chief(page).fill('Finalement, vide d’abord la recherche.');
     expect(left(rig)).toEqual([]);
     await sends(page);
-    await expect.poll(() => left(rig)).toEqual([
-      ['chief', `Réf : question:escape ${escape}, répondu pour moi : « Il ferme le panneau. »\n\nFinalement, vide d’abord la recherche.`],
-    ]);
+    await expect.poll(() => left(rig)).toEqual([['chief', escaped + 'Finalement, vide d’abord la recherche.']]);
     await expect(about(page)).toHaveCount(0);
     await expect(chief(page)).toHaveValue(mine);
   });
+
+for (const [who, words, live, to, reference] of [
+  ['its agent', 'Je garde les filtres', field, 't2', addressed],
+  ['the Chief', 'Échap ferme le panneau', chief, 'chief', escaped],
+] as const)
+  test(`AC-12 · a second Enter on « Revenir dessus » sends nothing to ${who}: what the app started leaves with the words of the owner`, { tag: '@flow' }, async ({ page }) => {
+    const rig = await start(page);
+    const sendsNothing = async () => {
+      await page.keyboard.press('Enter');
+      await expect(sender(page)).toBeDisabled();
+      expect(await filled(page), 'outlined until there is a text').not.toContainEqual(expect.stringMatching(/^Envoyer/));
+    };
+    await door(page).click();
+    await back(decisions(page), words).press('Enter');
+    await holds(live(page), 'Finalement, ');
+    await sendsNothing();
+    await holds(live(page), 'Finalement, ');
+    await page.keyboard.type('  ');
+    await sendsNothing();
+    for (const _ of 'xxxx') await page.keyboard.press('Backspace');
+    await holds(live(page), 'Finalement');
+    await sendsNothing();
+
+    await page.keyboard.type(', non.');
+    expect(await filled(page)).toContainEqual(expect.stringMatching(/^Envoyer/));
+    await sends(page);
+    await expect.poll(() => left(rig)).toEqual([[to, reference + 'Finalement, non.']]);
+  });
+
+test('A file leaves for the Chief without the words that the app started', { tag: '@flow' }, async ({ page }) => {
+  const rig = await start(page);
+  await takesBack(page, 'Échap ferme le panneau');
+  await holds(chief(page), 'Finalement, ');
+  await page.locator('[data-part=composer] input[type=file]').setInputFiles({ name: 'essais.log', mimeType: 'text/plain', buffer: Buffer.from('x') });
+  await sends(page);
+  const said = escaped + 'Analyse les pièces jointes.\n\n[Pièce jointe : essais.log';
+  await expect.poll(() => left(rig)).toEqual([['chief', expect.stringContaining(said)]]);
+  await expect(about(page)).toHaveCount(0);
+  await holds(chief(page), '');
+});
 
 test('AC-12 · the Chief hears it for an agent that Fleet deleted, and for one that has no thread', { tag: '@flow' }, async ({ page }) => {
   await start(page);
@@ -375,10 +418,10 @@ test('The next text waits for the message on its way, and says that it was refus
   expect(left(rig)).toEqual([]);
 });
 
-test('A message that was refused waits under the next one, even with the words of the app alone', { tag: '@flow' }, async ({ page }) => {
+test('A message that was refused waits under the next one', { tag: '@flow' }, async ({ page }) => {
   const rig = await start(page);
   await takesBack(page, 'Je garde les filtres');
-  await holds(field(page), 'Finalement, ');
+  await page.keyboard.type('non.');
   const again = says(rig, 'rejected');
   await sends(page);
   await stops(page, 'Envoi refusé. Vérifie le destinataire.');
@@ -388,7 +431,7 @@ test('A message that was refused waits under the next one, even with the words o
   await expect(line(page)).toHaveText('À propos de ' + order);
   await line(page).getByRole('button', { name: 'Retirer', exact: true }).click();
   await expect(line(page)).toHaveText('À propos de ' + address);
-  await holds(field(page), 'Finalement, ');
+  await holds(field(page), 'Finalement, non.');
   await cross(line(page)).click();
   await holds(field(page), '');
 });
@@ -429,6 +472,23 @@ test('A draft that another window changed does not leave from this one', { tag: 
   await expect(stop(page)).toContainText('Ce brouillon a changé sur ce poste.');
   await holds(field(page), 'Finalement, non.');
   expect(left(rig)).toEqual([]);
+});
+
+test('What another window wrote to an agent is still there once the message over it was refused', { tag: '@flow' }, async ({ page }) => {
+  const rig = await start(page);
+  await takesBack(page, 'Je garde les filtres');
+  await page.keyboard.type('non.');
+  await page.evaluate(() => {
+    for (const key of Object.keys(localStorage))
+      if (key.includes(':agent:') && key.endsWith(':about:draft')) localStorage.setItem(key.replace(':about', ''), 'Où en es-tu ?');
+  });
+  says(rig, 'rejected');
+  await sends(page);
+  await stops(page, 'Envoi refusé. Vérifie le destinataire.');
+  await page.keyboard.type(' Garde-les.');
+  await holds(field(page), 'Finalement, non. Garde-les.');
+  await cross(line(page)).click();
+  await holds(field(page), 'Où en es-tu ?');
 });
 
 test('What this device refuses to keep stays in the field of the agent, with what it is about', { tag: '@flow' }, async ({ page }) => {
@@ -606,6 +666,86 @@ test('A proposal that the owner emptied hides nothing that they wrote to an agen
   expect(left(rig)).toEqual([]);
 });
 
+test('What stops an agent says that a draft waits under a text that the owner emptied, and the field at rest shows it', { tag: '@flow' }, async ({ page }) => {
+  let host: object = {};
+  const rig = await start(page, items, ({ desktop }) => void Object.assign(desktop, host));
+  await writes(page, 'Nora', 'Où en es-tu ?');
+  await takesBack(page, 'Je garde les filtres');
+  await field(page).fill('');
+  host = { agentSend: false };
+  await poll(page);
+  await stops(page, 'Envoi indisponible · Lecture seule. Ton brouillon est gardé.');
+  const reads = says(rig, 'timeout', 'agent-history');
+  await page.clock.runFor(2000);
+  await stops(page, 'Lecture du fil privé impossible. Ton brouillon est gardé. Actualiser le fil');
+  reads();
+  const works = says(rig, { version: 1, live: false, messages: [], more: false }, 'agent-history');
+  await page.clock.runFor(2000);
+  await stops(page, 'Travail terminé ou indisponible · Lecture seule. Ton brouillon est gardé.');
+  works();
+
+  host = {};
+  await connected(rig, false);
+  await stops(page, 'Discussion suspendue jusqu’à la reprise de la connexion et du suivi. Ton brouillon est gardé.');
+  await expect(beside(page).getByRole('button', { name: 'Écrire à l’agent : Où en es-tu ?' })).toHaveAttribute('aria-disabled', 'true');
+  await connected(rig, true);
+  await expect(field(page), 'the field comes back as the owner left it').toHaveValue('');
+  await page.getByRole('button', { name: 'Message à Fleet' }).click();
+  await beside(page).getByRole('button', { name: 'Écrire à l’agent…' }).click();
+  await holds(field(page), '');
+  await cross(line(page)).click();
+  await holds(field(page), 'Où en es-tu ?');
+});
+
+for (const wrote of ['', 'oui.'])
+  test(`The words that the app started for an agent that finishes ${wrote ? 'join nothing that the owner wrote to the Chief' : 'leave no more alone for the Chief'}`, { tag: '@flow' }, async ({ page }) => {
+    const rig = await start(page);
+    await takesBack(page, 'Je garde les filtres');
+    await holds(field(page), 'Finalement, ');
+    await ends(page, rig);
+    if (wrote) {
+      await takesBack(page, 'Je garde les filtres');
+      await holds(chief(page), 'Finalement, ');
+      await page.keyboard.type(wrote);
+      await opens(page, 'Filtres de recherche');
+    }
+    await goesOn(page).click();
+    await holds(chief(page), 'Finalement, ' + wrote);
+    await expect(stop(page)).toHaveText('');
+    if (!wrote) {
+      await page.keyboard.press('Enter');
+      await page.keyboard.type('oui.');
+    }
+    await sends(page);
+    await expect.poll(() => left(rig)).toEqual([['chief', addressed + 'Finalement, oui.']]);
+  });
+
+test('What was being written to an agent stays there when the device refuses to keep it for the Chief', { tag: '@flow' }, async ({ page }) => {
+  await page.addInitScript(() => {
+    const { setItem } = Storage.prototype;
+    Storage.prototype.setItem = function (key, value) {
+      if (key.endsWith(':about:draft') && !key.includes(':agent:')) throw new DOMException('full', 'QuotaExceededError');
+      setItem.call(this, key, value);
+    };
+  });
+  const rig = await start(page);
+  await takesBack(page, 'Je garde les filtres');
+  await page.keyboard.type('non.');
+  await ends(page, rig);
+  await goesOn(page).click();
+  await holds(chief(page), 'Finalement, non.');
+  await expect(page.getByRole('alert')).toHaveText('Stockage local indisponible. Le brouillon ne sera pas conservé.');
+  await expect(goesOn(page), 'the only copy that the next window finds').toBeVisible();
+  await goesOn(page).click();
+  await holds(chief(page), 'Finalement, non.');
+  await page.reload();
+  await expect(page.getByRole('navigation'), 'the keys of the app work').toBeVisible();
+  await opens(page, 'Filtres de recherche');
+  await goesOn(page).click();
+  await holds(chief(page), 'Finalement, non.');
+  expect(left(rig)).toEqual([]);
+});
+
 test('A finished agent has nothing to take when the owner emptied all that waited', { tag: '@flow' }, async ({ page }) => {
   const rig = await start(page);
   await takesBack(page, 'Je garde les filtres');
@@ -659,6 +799,32 @@ for (const [end, then] of [
     await holds(chief(page), '');
   });
 
+test('A page that was opened again while its text waited for the Chief does not give it twice', { tag: '@flow' }, async ({ page }) => {
+  const rig = await start(page);
+  const settle = await meets(page, rig, 'arrives');
+  const filters = rig.subjects.findIndex(({ id }) => id === 't2');
+  const itsPage = page.locator('aside[aria-label="Discussion · Filtres de recherche"]');
+  await opens(page, 'Atlas');
+  await expect(itsPage, 'out of sight, it stays').toHaveCount(1);
+  const [gone] = rig.subjects.splice(filters, 1);
+  await poll(page);
+  await expect(itsPage, 'it leaves with its agent').toHaveCount(0);
+  rig.subjects.splice(filters, 0, gone);
+  await poll(page);
+  await page.getByRole('button', { name: 'Filtres de recherche' }).click();
+  await expect(goesOn(page)).toBeVisible();
+
+  settle();
+  await expect(chief(page)).toHaveValue('Finalement, non.');
+  await chief(page).press('End');
+  await page.keyboard.type(' Range-les.');
+  await goesOn(page).click();
+  await expect(stop(page), 'nothing waits there any more').toHaveText('');
+  await expect(name(page)).toBeFocused();
+  await expect(chief(page)).toHaveValue('Finalement, non. Range-les.');
+  expect(left(rig)).toEqual([['chief', addressed + 'Finalement, oui.']]);
+});
+
 test('What the owner goes on writing to an agent that works again is not taken from it with what waited for the Chief', { tag: '@flow' }, async ({ page }) => {
   const rig = await start(page);
   const filters = rig.subjects.findIndex(({ id }) => id === 't2');
@@ -695,6 +861,12 @@ test('A long question leaves whole, and the bubble stays short', { tag: '@flow' 
   await sends(page);
   await expect.poll(() => left(rig).slice(1)).toEqual([['chief', reference('escape', 'Il ferme le panneau.')]]);
   await expect(page.locator('[data-part=message] [data-part=about]')).toHaveText(told);
+
+  await takesBack(page, 'Oui, garde-les');
+  await field(page).fill('Finalement, ' + 'range la liste '.repeat(460));
+  await sends(page);
+  await expect(line(page), 'its question was cut to let the words of the owner leave').toHaveCount(0);
+  await expect(talk(page).getByRole('article').last().locator('[data-part=about]')).toHaveText(/^À propos de « Je garde les filtres dans .{100,190}… »$/);
 });
 
 test('Once the conversation is turned off, the decisions that show are only told', { tag: '@flow' }, async ({ page }) => {
@@ -707,6 +879,16 @@ test('Once the conversation is turned off, the decisions that show are only told
   await poll(page);
   await expect(decisions(page).getByRole('button', { name: 'Revenir dessus' })).toHaveCount(0);
   await expect(rows.nth(2).locator('p:last-child')).toHaveText('Navigation au clavier, hier, 21:07.');
+});
+
+test('Once the conversation is turned off, the third column takes no decision back either', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 2560, height: 1440 });
+  let off = false;
+  await start(page, items.slice(1, 3), ({ desktop }) => void (off && (desktop.dialogue = false)));
+  await expect(back(list(page), 'Échap ferme le panneau')).toBeVisible();
+  off = true;
+  await poll(page);
+  await expect(page.getByRole('button', { name: 'Revenir dessus' })).toHaveCount(0);
 });
 
 test('While nothing can leave, the draft waits at rest and comes alive with the connection', { tag: '@flow' }, async ({ page }) => {
@@ -739,6 +921,18 @@ test('The agent that asks now is written to beside its question, which stays', {
   await expect(line(page)).toHaveCount(0);
   expect(left(rig)).toEqual([['t0', addressed + 'Finalement, 1']]);
   expect(rig.chat.decisions.calls, 'no answer left').toEqual([]);
+});
+
+test('« Y répondre » is filled beside the words that the app started, and gives way to those of the owner', { tag: '@flow' }, async ({ page }) => {
+  const rig = await start(page);
+  rig.asks.push(place);
+  await poll(page);
+  await takesBack(page, 'Je garde les filtres');
+  await holds(field(page), 'Finalement, ');
+  await expect(beside(page).getByRole('button', { name: 'Y répondre' })).toBeVisible();
+  expect(await filled(page)).toEqual(['Y répondre']);
+  await page.keyboard.type('non.');
+  expect(await filled(page)).toEqual(['Envoyer à Nora']);
 });
 
 for (const colorScheme of ['light', 'dark'] as const)

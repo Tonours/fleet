@@ -236,7 +236,7 @@ function Exchange({
   const dialogue = useAgentDialogue({
     scope, target, name, moved: moved + (asked?.id ?? ''), shown, reads, often, onSent, reference, onReferenced,
   });
-  const { entries, known, done, earlier, extended, text, take, pending, call } = dialogue;
+  const { entries, known, done, earlier, extended, text, ready, kept, take, pending, call } = dialogue;
 
   const last = lastSaid(entries);
   const request: Top | null = asked && {
@@ -317,6 +317,8 @@ function Exchange({
     if (sent) page.current!.querySelector(`[data-target="${CSS.escape(sent)}"]`)?.scrollIntoView({ block: 'nearest' });
   }, [sent]);
   const focus = () => heading.current?.focus({ preventScroll: true });
+  /** What a click brings into the field. While it cannot be clicked, what waits there. */
+  const drafted = stopped ? kept : text;
   return (
     <>
       <div ref={page} className="text-base">
@@ -390,7 +392,7 @@ function Exchange({
             </div>
           )}
           {respond && (
-            <Button variant={text.trim() && live ? 'outline' : 'default'} className="-mt-2 w-fit px-6 phone:min-h-11" onClick={respond}>
+            <Button variant={ready && live ? 'outline' : 'default'} className="-mt-2 w-fit px-6 phone:min-h-11" onClick={respond}>
               Y répondre
               <CornerDownLeft aria-hidden className="hidden size-4 group-has-[h2:focus-visible]/page:block phone:hidden!" />
             </Button>
@@ -405,13 +407,17 @@ function Exchange({
           ) : (
             <FootLine>
               {finished ? (
-                pending ? halts(dialogue, focus) : take && (
+                pending ? halts(dialogue, focus) : kept && (
                   <Stopped cause="Cet agent a fini." kept>
                     {talk && (
                       <Button
                         variant="link"
                         className="border-0 p-0 text-foreground phone:min-h-11"
-                        onClick={firstClick(() => talk(take()))}
+                        onClick={firstClick(() => {
+                          const words = take();
+                          if (words) talk(words);
+                          else focus();
+                        })}
                       >
                         Le reprendre avec le Chief
                       </Button>
@@ -419,7 +425,7 @@ function Exchange({
                   </Stopped>
                 )
               ) : stopped ? (
-                target && <Stopped cause={stopped} kept={!!text} />
+                target && <Stopped cause={stopped} kept={!!kept} />
               ) : (
                 pending && !call && <Stopped cause="Envoi à vérifier." />
               )}
@@ -430,8 +436,8 @@ function Exchange({
             ? talk && <AtRest words="Demander une suite au Chief…" act={talk} hinted={!respond} />
             : !live && target && (
                 <AtRest
-                  words={text || 'Écrire à l’agent…'}
-                  label={text ? 'Écrire à l’agent' : undefined}
+                  words={drafted || 'Écrire à l’agent…'}
+                  label={drafted ? 'Écrire à l’agent' : undefined}
                   act={write}
                   off={!!stopped}
                   hinted={!respond}

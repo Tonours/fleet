@@ -25,6 +25,7 @@ export function takeBack(
     label: asked(question),
     canonical: `question:${id} « ${inOneLine(question, Infinity)} »${answered(inOneLine(answer, Infinity))}`,
     text: 'Finalement, ',
+    unfinished: true,
   };
   const agent = agents.find((one) => one.thread?.member === thread);
   if (agent?.finished) return { reference: { ...reference, note: agentFinished } };
@@ -32,8 +33,12 @@ export function takeBack(
   return { reference: { ...reference, note: agent ? 'Son agent n’est pas joignable d’ici.' : 'Son agent n’est plus joignable.' } };
 }
 
-/** The same for the owner, once it has left: the question is told as over the field, and its answer is cut too. */
+/**
+ * The same for the owner, once it has left: the question is told as over the field, and its answer is cut too. The end
+ * of either can have given way to the words of the owner.
+ */
 export const inShort = (subject: string) =>
-  subject.replace(/^« (.*?) », répondu pour moi : « (.*?)(?: »)?$/, (_, question: string, answer: string) =>
-    asked(question) + answered(inOneLine(answer)),
+  subject.replace(
+    /^« (?:(.*?) », répondu pour moi : « (.*?)(?: »)?|(.*…))$/,
+    (_, question: string, answer: string, cut?: string) => (cut ? asked(cut) : asked(question) + answered(inOneLine(answer))),
   );

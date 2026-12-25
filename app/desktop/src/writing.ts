@@ -9,6 +9,8 @@ export interface ChatReference {
   canonical: string;
   /** The first words, that the owner can change. */
   text?: string;
+  /** They only start a sentence. Alone they are no message. */
+  unfinished?: boolean;
   /** What the owner wrote already, in the place of these words. */
   wrote?: string;
   /** Takes what they wrote out of the field where it was, once this one holds it. */
@@ -23,6 +25,8 @@ export interface Proposal {
   canonical: string;
   proposed: string;
   text: string;
+  /** What was proposed only starts a sentence. */
+  unfinished?: boolean;
   /** The owner sent it. Until it arrives it is theirs, as if they had changed it. */
   sent?: boolean;
   note?: string;
@@ -35,6 +39,15 @@ export interface Writing {
 }
 
 export const inField = ({ own, proposals }: Writing) => proposals.at(-1)?.text ?? own;
+
+/** What the owner says in a proposal. A sentence that the app started says nothing until they go on with it. */
+const said = ({ unfinished, proposed, text }: Proposal) => (unfinished && proposed.startsWith(text.trim()) ? '' : text);
+
+/** What can leave of it. */
+export function toSend({ own, proposals }: Writing) {
+  const top = proposals.at(-1);
+  return top ? said(top) : own;
+}
 
 const isProposal = (one: unknown): one is Proposal =>
   !!one &&
@@ -99,15 +112,15 @@ const subjectOf = (canonical: string) => /^(?:question:\S+|check:[^\s:]+:\S+)(?=
  * here about the same thing.
  */
 export function propose({ own, proposals }: Writing, reference: ChatReference, files: readonly { about?: string }[]): Writing {
-  const { label, canonical, text = '', wrote, note } = reference;
+  const { label, canonical, text = '', unfinished, wrote, note } = reference;
   const touched = (one: Proposal) =>
     one.sent || one.text !== one.proposed || files.some(({ about }) => about === one.canonical);
   const known = proposals.find((one) => subjectOf(one.canonical) === subjectOf(canonical));
   const kept = proposals.filter((one) => one !== known && touched(one));
   const last =
     known && touched(known)
-      ? { ...known, text: [known.text, wrote].filter(Boolean).join('\n\n') }
-      : { label, canonical, proposed: text, text: wrote ?? text };
+      ? { ...known, text: wrote ? [...new Set([said(known), wrote])].filter(Boolean).join('\n\n') : known.text }
+      : { label, canonical, proposed: text, text: wrote ?? text, ...(unfinished && { unfinished }) };
   return { own, proposals: [...kept, { ...last, ...(note && { note }) }] };
 }
 

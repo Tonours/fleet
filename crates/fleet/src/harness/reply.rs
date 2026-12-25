@@ -50,12 +50,61 @@ static OPENS: LazyLock<Regex> = LazyLock::new(|| {
 static COPIES: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[ \t]*cat\b[^;&|]*$").expect("valid pattern"));
 
-/// A command line segment that runs `fleet inbox` (or `... inbox ... --file ...`).
-fn names_inbox(part: &str) -> bool {
-    static OTHER_NAME: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\binbox\b.*--file\b").expect("valid pattern"));
-    let w = words(part);
-    w.contains(INBOX) || OTHER_NAME.is_match(&w)
+/// Extracts the unquoted command word and trailing arguments from a command segment,
+/// skipping any leading `KEY=VAL` environment assignments.
+fn first_word(part: &str) -> Option<(String, &str)> {
+    let mut s = part.trim_start();
+    while !s.is_empty() {
+        let mut word = String::new();
+        let mut quote = None;
+        let mut end = s.len();
+        for (i, ch) in s.char_indices() {
+            match quote {
+                Some(q) if ch == q => quote = None,
+                Some(_) => word.push(ch),
+                None if ch == '\'' || ch == '"' => quote = Some(ch),
+                None if ch.is_ascii_whitespace() => {
+                    end = i;
+                    break;
+                }
+                None => word.push(ch),
+            }
+        }
+        let rest = &s[end..];
+        if let Some(eq) = word.find('=')
+            && eq > 0
+            && word[..eq]
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        {
+            s = rest.trim_start();
+            continue;
+        }
+        return Some((word, rest));
+    }
+    None
+}
+
+/// Whether `part` actually invokes `fleet inbox` (or `.../fleet inbox` / `$FLEET inbox`),
+/// ignoring leading `KEY=VAL` assignments and flags before `inbox`, rather than running
+/// another command (such as `bash -s fleet inbox`) that merely mentions `fleet inbox`.
+fn runs_inbox(part: &str) -> bool {
+    let Some((cmd, rest)) = first_word(part) else {
+        return false;
+    };
+    if !(cmd == "fleet" || cmd.ends_with("/fleet") || cmd == "$FLEET") {
+        return false;
+    }
+    let w = words(rest);
+    for tok in w.split_whitespace() {
+        if tok == "inbox" {
+            return true;
+        }
+        if !tok.starts_with('-') {
+            return false;
+        }
+    }
+    false
 }
 
 /// A command with one blank between its words and without their quotes, which
@@ -120,13 +169,15 @@ pub fn reply(command: &str) -> Option<Reply<'_>> {
             // Only treat a heredoc opener as safe when the command receiving `<<` is itself
             // `fleet inbox` (no pipe feeding it, though `cd ... && fleet inbox` is allowed),
             // or a single `cat <<... | fleet inbox` pipeline. Otherwise (e.g.
-            // `bash <<'A' | fleet inbox ...`), classify Unclear.
+            // `bash <<'A' | fleet inbox ...` or `bash -s fleet inbox <<'A'`), classify Unclear.
             let receiver = before.rsplit([';', '&']).next().unwrap_or(before);
-            let safe_inbox_opener = (names_inbox(receiver) && !receiver.contains('|'))
-                || (COPIES.is_match(before)
-                    && names_inbox(after)
-                    && after.matches('|').count() == 1
-                    && !after.contains([';', '&']));
+            let piped_to_inbox = after.matches('|').count() == 1
+                && !after.contains([';', '&'])
+                && after
+                    .split_once('|')
+                    .is_some_and(|(_, rhs)| runs_inbox(rhs));
+            let safe_inbox_opener = (runs_inbox(receiver) && !receiver.contains('|'))
+                || (COPIES.is_match(before) && piped_to_inbox);
             if answers(line) && !safe_inbox_opener {
                 return Some(Reply::Unclear);
             }

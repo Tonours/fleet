@@ -25,8 +25,12 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: desktop-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  desktop:
+  interface:
     strategy:
       matrix:
         os: [ubuntu-24.04, macos-15]
@@ -39,12 +43,118 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
+      # This can take 8 s, so no step waits for it. If it fails, the job still fails at its end.
+      - name: Keep Spotlight from indexing what the job writes
+        if: runner.os == 'macOS'
+        background: true
+        run: sudo mdutil -a -i off
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
+      - run: npm ci --no-fund --no-audit
+      - run: npx playwright install --only-shell chromium
+      - run: npm run build
+      - run: npm run check
+      - name: Check wide layouts in the system WKWebView
+        if: runner.os == 'macOS'
+        run: swift tests/layout.swift
+      - run: npm run test:built -- --shard=1/2
+
+  # Linux compiles the daemon for the Mac of native, with the files that only a Mac makes and that ci.yml records.
+  daemon:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: apple
+        with:
+          # ci.yml ends the key of a record with the number of its run, so only the start can match.
+          key: ${{ github.run_id }}
+          restore-keys: apple-files-macos-15-${{ hashFiles('scripts/apple-files.sh', 'crates/fleet/build.rs', 'crates/fleet/Cargo.toml', 'app/notifications/**', 'assets/brand/fleet-logo.png', 'Cargo.lock', 'Cargo.toml', '.github/cargo.toml') }}-
+          path: target/apple
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          targets: aarch64-apple-darwin
+      - run: sh scripts/macos-from-linux.sh target/apple >> "$GITHUB_ENV"
+      - name: Compile and link the daemon for macOS
+        id: compile
+        if: steps.apple.outputs.cache-matched-key
+        continue-on-error: true
+        run: cargo build --config .github/cargo.toml --locked --target aarch64-apple-darwin --bin fleet-daemon --bin fleet
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.compile.outcome == 'success'
+        with:
+          name: macos-daemon
+          path: target/aarch64-apple-darwin/debug/fleet*
+          retention-days: 1
+
+  native:
+    permissions:
+      contents: read
+      actions: read # to fetch what the job daemon uploaded
+    strategy:
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    # These builds are checked, then thrown away: compile them fast. The release keeps the profiles of the manifests.
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: 0
+      CARGO_PROFILE_RELEASE_LTO: 'off'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+    defaults:
+      run:
+        working-directory: app/desktop
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Keep Spotlight from indexing what the job writes
+        if: runner.os == 'macOS'
+        background: true
+        run: sudo mdutil -a -i off
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - run: npm ci --no-fund --no-audit
+      - run: npx playwright install --only-shell chromium
+      - run: npm run build
+      # The compiler works on one core most of the time: this half of the interface tests takes the others.
+      - name: Test the other half of the interface
+        id: other-half
+        background: true
+        run: npm run test:built -- --shard=2/2 --workers=3
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            app/desktop/src-tauri
+            .
+          # The cache of main serves every pull request. One per pull request would push it out.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # Linux compiles the daemon meanwhile. When it cannot, "Build the daemon" does it here.
+      # After rust-cache, which deletes the programs of target/debug when it restores the cache of another Cargo.lock.
+      - name: Fetch the daemon
+        id: daemon
+        if: runner.os == 'macOS'
+        background: true
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          until gh run download ${{ github.run_id }} --name macos-daemon --dir ../../target/debug; do
+            [ "$state" != completed ] || exit 1
+            state="$(gh run view ${{ github.run_id }} --json jobs --jq '.jobs[] | select(.name == "daemon").status')"
+            sleep 5
+          done
+          chmod +x ../../target/debug/fleet ../../target/debug/fleet-daemon
       - if: runner.os == 'Linux'
         run: |
           # All native dependencies come from Ubuntu. Avoid unrelated vendor feeds on the runner.
@@ -54,28 +164,32 @@ jobs:
           sources=(-o "Dir::Etc::sourcelist=$ubuntu" -o Dir::Etc::sourceparts=-)
           sudo apt-get "${sources[@]}" update
           sudo apt-get "${sources[@]}" install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
-      - run: npm ci --no-fund --no-audit
-      - run: npm run check
-      - run: npx playwright install --only-shell chromium
-      - run: npm run test:components
-      - run: npm run test:flows
-      - name: Check wide layouts in the system WKWebView
-        if: runner.os == 'macOS'
-        run: swift tests/layout.swift
-      - name: Check and build the native shell
+      - name: Lint the native shell
         working-directory: app/desktop/src-tauri
         run: |
           cargo fmt --check
           cargo clippy --locked --all-targets -- -D warnings
-          cargo test --locked
-          cargo build --locked --bins
-      - run: node tests/demo.mjs --check
-      - name: Read through a real daemon restart
-        run: |
-          cargo build --manifest-path ../../Cargo.toml --locked --bin fleet-daemon --bin fleet
-          node tests/restart.mjs
+      # One of these tests waits 25 s for a silent daemon: the next steps go on meanwhile.
+      - name: Test the native shell
+        id: shell
+        background: true
+        working-directory: app/desktop/src-tauri
+        run: cargo test --locked
+      - wait: daemon
+      - name: Build the daemon
+        if: steps.daemon.outcome != 'success'
+        run: cargo build --manifest-path ../../Cargo.toml --locked --bin fleet-daemon --bin fleet
+      # Without npm run package, which empties the folder the tests are being built from.
       - name: Build a local desktop package
-        run: npm run package
+        run: node package.mjs
       - name: Check the Debian package contains only the desktop command
         if: runner.os == 'Linux'
         run: sh tests/deb.sh
+      - wait: shell
+      - name: Build the native shell alone
+        working-directory: app/desktop/src-tauri
+        run: cargo build --locked --bins
+      - run: node tests/demo.mjs --check
+      - name: Read through a real daemon restart
+        run: node tests/restart.mjs
+      - wait: other-half

@@ -29,7 +29,8 @@ function workflow(file, system, folder, jobs) {
   return commands;
 }
 
-const desktopWorkflow = system => workflow('desktop.yml', system, 'app/desktop');
+// Two jobs prepare their own machine and run their half of the interface tests. The script does all of it once.
+const desktopWorkflow = system => [...new Set(workflow('desktop.yml', system, 'app/desktop', ['interface', 'native']).map(command => command.replace(/ -- --shard=.*/, '')))];
 const helpers = '.: node --test scripts/*.test.mjs scripts/daily-improvement/*.test.mjs';
 
 function check(t, { system = 'Darwin', macos = '14.0', node = '24', without = [], failing = '', env = {} } = {}) {
@@ -83,7 +84,7 @@ for (const system of ['macOS', 'Linux']) {
     const { status, commands } = check(t, system === 'macOS' ? {} : linux);
     assert.equal(status, 0);
     const [expected, other] = [desktopWorkflow(system), desktopWorkflow(system === 'macOS' ? 'Linux' : 'macOS')];
-    assert.ok(expected.includes('app/desktop: npm run package'));
+    assert.ok(expected.includes('app/desktop: node package.mjs'));
     assert.ok(expected.includes('app/desktop: node tests/restart.mjs'));
     assert.equal(expected.includes('app/desktop: swift tests/layout.swift'), system === 'macOS');
     assert.equal(expected.includes('app/desktop: sh tests/deb.sh'), system === 'Linux');
@@ -109,6 +110,44 @@ for (const system of ['macOS', 'Linux']) {
     assert.deepEqual(ran.split(' ').slice(3).sort(), files.sort());
   });
 }
+
+test('the two desktop jobs run every interface test between them', () => {
+  for (const system of ['macOS', 'Linux']) {
+    const halves = workflow('desktop.yml', system, 'app/desktop').filter(command => command.includes('test:built'));
+    assert.deepEqual(halves.map(command => command.match(/ --shard=(\S+)/)?.[1]), ['1/2', '2/2']);
+  }
+});
+
+test('a Mac takes the daemon that Linux compiles, or compiles it', () => {
+  const file = name => readFileSync(join(root, '.github/workflows', name), 'utf8');
+  const jobs = file('desktop.yml').split(/^ {2}(?=[\w-]+:\n)/m);
+  const [daemon, native] = ['daemon', 'native'].map(name => jobs.find(job => job.startsWith(`${name}:\n`)));
+  const steps = native.split(/^ {6}- /m);
+  const at = text => steps.findIndex(step => step.includes(text));
+  // Whatever becomes of the job on Linux, the Mac neither waits for a machine nor fails.
+  assert.doesNotMatch(native, /^ {4}needs:/m);
+  assert.match(steps[at('gh run download')], /id: daemon\n +if: runner\.os == 'macOS'\n +background: true\n +continue-on-error: true\n +timeout-minutes: \d\n/);
+  // Restoring the cache of another Cargo.lock deletes the programs of target/debug.
+  assert.ok(at('uses: Swatinem/rust-cache@') < at('gh run download'));
+  const build = at('name: Build the daemon');
+  assert.equal(at('wait: daemon'), build - 1);
+  assert.match(steps[build], /\n +if: steps\.daemon\.outcome != 'success'\n +run: cargo build /);
+  const programs = text => text.match(/--bin [\w-]+/g);
+  assert.deepEqual(programs(daemon), programs(steps[build]));
+  // ci.yml records what Linux needs under this key.
+  const record = workflow => workflow.match(/restore-keys: (apple-files-.+)/)?.[1];
+  assert.ok(record(daemon));
+  assert.equal(record(daemon), record(file('ci.yml')));
+});
+
+// crates/fleet/tests/ci.rs holds what this rule means: a push replaces the runs of its pull request, and each commit of main keeps its own.
+test('a push cancels the desktop workflows by the rule of ci.yml, each in its own group', () => {
+  const rule = file => readFileSync(join(root, '.github/workflows', file), 'utf8')
+    .match(/^concurrency:\n {2}group: ([\w-]+)-(\$\{\{.+\}\})\n {2}cancel-in-progress: (.+)$/m)?.slice(1);
+  const [, group, cancel] = rule('ci.yml');
+  assert.deepEqual(rule('desktop.yml'), ['desktop', group, cancel]);
+  assert.deepEqual(rule('desktop-visual.yml'), ['desktop-visual', group, cancel]);
+});
 
 test('it says what it leaves to CI', t => {
   assert.match(check(t).stdout, /check: passed.*\n.*left to CI, which has Linux: the daemon suite and the build of the desktop app there\n.*left to CI on every machine: the secret scan and the visual comparison\n$/);

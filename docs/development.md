@@ -130,10 +130,16 @@ The other workflows:
 
 | Workflow | When | Does |
 | --- | --- | --- |
-| [`desktop.yml`](../.github/workflows/desktop.yml) | A pull request or a push to `main` that changes the paths at its top | Checks, tests and packages the desktop window on Ubuntu and macOS. |
+| [`desktop.yml`](../.github/workflows/desktop.yml) | A pull request or a push to `main` that changes the paths at its top | Runs two jobs on Ubuntu and two on macOS. `interface` checks the types, the layout in WKWebView on macOS, and half of the Playwright tests. `native` runs the other half while it lints, tests and packages the desktop window, then reads through a daemon restart. `daemon` compiles on Linux the daemon that the macOS `native` restarts. |
 | [`desktop-visual.yml`](../.github/workflows/desktop-visual.yml) | Each pull request | Compares screenshots of the desktop interface before and after the change, and uploads them as an artifact. |
 | [`cli-contract.yml`](../.github/workflows/cli-contract.yml) | Daily and on demand | Checks the harness flags fleet passes, as below. |
 | [`release.yml`](../.github/workflows/release.yml) | A pushed `v1.2.3` tag | Builds the binaries and Fleet Desktop for macOS and Linux, then publishes the GitHub release with them ([Release](#release)). |
+
+The two desktop workflows are cancelled by the rule of `ci.yml`: a new commit replaces the runs of its pull request, and each `main` commit keeps its own.
+
+`native` compiles without debug information, and its package without the optimizations of a release: CI reads what the package contains, it does not ship it. `release.yml` keeps the profiles of the manifests. The compiled dependencies come from a cache that only the runs of `main` write. A run without it takes longer and checks the same things, and `release.yml` never reads it.
+
+`daemon` works like the `macos-build` of `ci.yml` and reads the same record of a Mac. Without that record, or if the job fails, the macOS `native` compiles the daemon itself.
 
 `cli-contract` installs the latest public release of `claude`, `codex` and `pi` from npm on an Ubuntu runner, with read-only `contents` permission, no checkout credentials, pinned actions and no secret. It checks that each flag and subcommand fleet passes still appears in that CLI's `--help` output (`codex exec --help` for Codex flags). It makes no API call. `hc` is not checked: it is not publicly installable.
 

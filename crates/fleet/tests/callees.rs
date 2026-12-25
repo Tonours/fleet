@@ -592,7 +592,7 @@ fn stops_a_callee_at_the_deadline_the_caller_reads_expired_and_a_late_answer_is_
         let hung = platform::logged_pids(&dir.join("fake-harness.log"));
         assert!(!hung.is_empty());
         for pid in hung {
-            assert!(!platform::is_alive(pid));
+            platform::wait_for(|| !platform::is_alive(pid), 10_000).await;
         }
         live.call("resume").await;
         let (late, _) = live

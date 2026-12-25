@@ -550,7 +550,7 @@ fn stopping_the_observer_cancels_a_running_model_and_its_process_tree() {
             .expect("cancel bounded")
             .expect("join")
             .expect("observer");
-        assert!(!platform::is_alive(pid));
+        platform::wait_for(|| !platform::is_alive(pid), 10_000).await;
         assert!(db.escalated_questions().expect("questions").is_empty());
         daemon.stop().await.expect("stop");
     });

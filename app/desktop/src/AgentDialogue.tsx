@@ -185,6 +185,7 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
   const [missed, miss] = useState(false);
   const [loading, setLoading] = useState(false);
   const [text, change] = useState(() => (target ? agentDraft(scope, target) : ''));
+  const [sendingText, setSendingText] = useState('');
   const [pending, remember] = useState(() => (target ? pendingOperation(receipt) : null));
   const [missing, markMissing] = useState(false);
   const [unsaved, markUnsaved] = useState(() => memory.has(draft));
@@ -348,6 +349,7 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
       remember(operation);
     }
     sending.current = true;
+    if (!check) setSendingText(text);
     wait(check ? 'check' : 'send');
     markMissing(false);
     warn('');
@@ -379,6 +381,7 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
       } else if (check) warn('Confirmation indisponible.');
     } finally {
       sending.current = false;
+      setSendingText('');
       wait(undefined);
     }
   }
@@ -400,7 +403,7 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
       ? [{ key: 'reply' + m.seq, time: m.answered, kind: 'reply', body: m.reply } as const]
       : []),
   ]);
-  if (call === 'send') entries.push({ key: 'request' + pending, time: Infinity, kind: 'mine', body: text, status: 'Envoi…' });
+  if (call === 'send') entries.push({ key: 'request' + pending, time: Infinity, kind: 'mine', body: sendingText, status: 'Envoi…' });
   const kinds = { task: 'brief', terminal: 'step', agent: 'said', outgoing: 'peer', incoming: 'peer' } as const;
   for (const { id, at, source, peer, text } of extended ? stream : []) {
     const other = peer || 'Autre agent';
@@ -520,7 +523,7 @@ export function AgentField({ dialogue, name, field, line, write }: {
   /** The owner writes here from now on. */
   write: () => void;
 }) {
-  const { text, written, edit, send, pending, unsaved, locked, closed, offered, loading } = dialogue;
+  const { text, written, edit, send, pending, unsaved, locked, closed, offered, loading, call } = dialogue;
   useLayoutEffect(() => {
     const el = field.current;
     // In a low window a line typed pushes the button below the fold. Bring it back.
@@ -542,7 +545,7 @@ export function AgentField({ dialogue, name, field, line, write }: {
           className="min-h-8 min-w-0 flex-1 p-1 phone:min-h-11 phone:py-2.5"
           rows={1}
           value={written}
-          readOnly={!!pending || closed || !offered}
+          readOnly={!!call || !!pending || closed || !offered}
           aria-keyshortcuts="Enter Control+Enter Meta+Enter"
           onFocus={write}
           onKeyDown={(e) => {

@@ -89,7 +89,9 @@ It reads the hook's JSON on stdin and denies a session that would poll what flee
 
 The reason is `fleet: do not poll CI or the PR; end your turn: fleet wakes this session when checks finish, a review lands or the PR changes. Waits on anything else (a deploy, a service) are not refused`. For anything else it prints nothing: a `gh run list`, a `sleep` that waits on something else and a loop over other commands run.
 
-The answer to a [private message](#fleet-inbox-operation---file-reply-file) can quote any of these commands: the hook does not look inside it when its command is the one Fleet typed. On that shape and on the usual others (a `cd` before it, a redirection after it, a path to `fleet`), the hook denies an answer that the shell would run a part of: a line follows its closing word, or that word has no quotes and the answer holds a `$` or a backtick. The reason is then `fleet: the shell would run a part of your reply …`.
+The answer to a [private message](#fleet-inbox-operation---file-reply-file) can quote any of these commands: the hook does not look inside it when its command is the one Fleet typed. On that shape and on the usual others (a `cd` before it, a redirection after it, a path to `fleet`), the hook denies an answer that the shell would run a part of: a line follows its closing word, or that word has no quotes and the answer holds a `$`, a backtick or a line that ends with `\`. The reason is then `fleet: the shell would run a part of your reply …`.
+
+The shell can read any other shape in a way that Fleet does not expect: two heredocs, a comment before the closing word, a closing word in two parts, an `echo` piped to `fleet inbox`, a here-string, a command inside another one. The hook denies every answer given this way, even one that would run nothing: `fleet: the shell could run a part of a reply given this way …`. It does not look at an answer that comes from a file.
 
 An agent with an [`allow`](configuration.md#agents) list gets it as `--fleet-allow`; `fleet hook` then also denies what the list does not allow: `fleet: <tool> is not in this agent's allow list`.
 

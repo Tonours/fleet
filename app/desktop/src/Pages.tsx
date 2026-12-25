@@ -160,7 +160,7 @@ export function usePages(
       ? answered.flatMap(({ thread, asker }) => find(thread, asker) ?? [])
       : [];
   const read = pages.find(({ key }) => key === subject?.key);
-  const nextAgent = find(now?.thread, request?.thread === now?.thread ? request?.asker : undefined);
+  const nextAgent = find(now?.thread, now?.asker ?? (request?.thread === now?.thread ? request?.asker : undefined));
   if (
     columns &&
     read?.ref &&

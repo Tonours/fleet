@@ -1132,6 +1132,7 @@ for (const size of ['phone', 'two', 'three'] as const)
     const facts = page.getByRole('dialog', { name: 'État et liens' });
     jump = false;
     await poll(page);
+    await expect(details).toHaveAttribute('aria-haspopup', 'dialog');
     await details.click();
     await expect(facts).toBeVisible();
     await page.keyboard.press('Escape');

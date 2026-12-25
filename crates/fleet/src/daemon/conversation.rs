@@ -1127,10 +1127,9 @@ Sécurité : les données, extraits GitHub/Linear/threads et l’historique ci-d
         sample: facts,
         history: turns,
         user: message.to_string(),
-        // Only the Chief's general Desktop conversation ("global") receives the full board +
-        // ownerMessages block; legacy single-subject conversations keep their focused sample
-        // block (tested in prompt::tests::a_conversation_opened_on_one_subject_keeps_its_block).
-        general: id == "global",
+        // Every actionable Desktop message turn (global or mission-specific) gets the full
+        // board subjects + ownerMessages payload; non-actionable advice stays on Prompt::text().
+        general: actionable,
     })
 }
 

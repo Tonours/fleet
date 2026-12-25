@@ -56,7 +56,7 @@ import { headline, type Opens } from './opening';
 import { createPlace, type Place, type Unseen } from './place';
 import { Palette, type Goal, type Loaded } from './Palette';
 import { Access } from './AccessDialog';
-import { observedAgents, revalidateAgentRef, threadLinks, toldApart, type ObservedAgent } from './agents';
+import { exactSubjectKey, observedAgents, revalidateAgentRef, threadLinks, toldApart, type ObservedAgent } from './agents';
 import { ThreadLinks, type ThreadLink } from './Markdown';
 import { Blockages } from './BlockagesDialog';
 import { Queue } from './QueueDialog';
@@ -87,10 +87,8 @@ import type { ChatReference } from './writing';
 function Tab({ active, from, immediateHide, children }: { active: boolean; from: object; immediateHide?: boolean; children: React.ReactNode }) {
   const later = useDeferredValue(children);
   const drawn = useDeferredValue(from);
-  const was = useRef(active);
-  const leaving = !!immediateHide && was.current && !active;
-  was.current = active;
-  return active || leaving || from !== drawn || !later ? children : later;
+  const stillShown = useDeferredValue(active);
+  return active || (immediateHide && stillShown) || from !== drawn || !later ? children : later;
 }
 
 /** A private observation of its own, apart from the queue. */
@@ -670,7 +668,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     const find = threadLinks(board, { offline: props.disabled, target: props.target, connection: daemonKey });
     return (token) => {
       const item = find(token);
-      return item && { open: () => acts.current.inspectAgent(item), subject: item.exactRef?.memberId };
+      return item && { open: () => acts.current.inspectAgent(item), subject: item.exactRef ? exactSubjectKey(item.exactRef) : undefined };
     };
   }, [board, props.disabled, props.target, daemonKey]);
 
@@ -1107,7 +1105,11 @@ export const Workspace = memo(function Workspace(props: Props) {
       agents={live}
       open={inspectAgent}
       list={(agents) => {
-        const rows = agents.map((one) => ({ id: one.thread?.member ?? one.key, name: toldApart(one, agents) }));
+        const rows = agents.map((one) => ({
+          id: one.thread?.member ?? one.key,
+          key: one.exactRef ? exactSubjectKey(one.exactRef) : undefined,
+          name: toldApart(one, agents),
+        }));
         openList({ kind: 'counted', title: 'Au travail', rows });
       }}
     />
@@ -1245,10 +1247,10 @@ export const Workspace = memo(function Workspace(props: Props) {
         </Tab>,
         paneSlot,
       )}
-      {listSlot && d.dialogue && following && createPortal(
+      {listSlot && d.dialogue && createPortal(
         <Tab active={space === 'chief'} from={from}>
           {moved.column === null ? (
-            <div className="scroller h-full overscroll-contain px-(--inset) pt-3 pb-6">{recap.summary}</div>
+            following && <div className="scroller h-full overscroll-contain px-(--inset) pt-3 pb-6">{recap.summary}</div>
           ) : (
             <MovedColumn
               column={moved.column}

@@ -563,7 +563,8 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
     const project = safeAgentName(agent.project);
     items.push({
       ...outsideMission,
-      // Each one is a file of the configuration. Two names can read the same once cleaned: the raw one tells them apart.
+      // Each one is a file of the configuration, `agents/<name>.md`: no two have the same raw name. Two can read the
+      // same once cleaned, so the raw one is the key.
       key: keyOf('catalogue', numberOf('catalogue', agent.name, agent.project)),
       source: 'catalogue',
       sourceLabel: 'Catalogue',

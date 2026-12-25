@@ -157,13 +157,14 @@ export function Asked({
   const [cut, setCut] = useState(false);
   useLayoutEffect(() => {
     const lines = whole.current;
-    if (!lines) return;
+    /** Unfolded, nothing is cut: the button would leave with the focus when it folds again. */
+    if (!lines || why) return;
     const measure = () => setCut(lines.scrollHeight > lines.clientHeight + 1);
     measure();
     const sizes = new ResizeObserver(measure);
     sizes.observe(lines);
     return () => sizes.disconnect();
-  }, [text]);
+  }, [text, why]);
   const report = watchdog(text);
   if (report)
     return (

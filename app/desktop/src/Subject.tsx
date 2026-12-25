@@ -117,16 +117,19 @@ export function Subject({
   const changed = request?.id !== told?.id || request?.text !== told?.text || request?.question !== told?.question;
   if (asks && changed) remember(request);
   const column = useRef<HTMLDivElement>(null);
-  const read = useRef(told?.text);
+  /** The same words can be asked again: they show from their first line too. */
+  const lead = [told?.decision, told?.text].join(' ');
+  const read = useRef(lead);
   useLayoutEffect(() => {
     /** Out of view it cannot be scrolled: the words of a new request wait to show from their first line. */
-    if (!shown || live || read.current === told?.text) return;
-    read.current = told?.text;
+    if (!shown || live || read.current === lead) return;
+    read.current = lead;
     column.current!.scrollTop = 0;
   });
   const reads = shown && !live && !request && !stopped && !!target;
   const { said, more, failed, retry } = useWords(scope, target, reads, moved + (told?.id ?? ''), !!close);
-  const since = told?.asked ? Date.parse(told.asked) : 0;
+  /** Under a question without its time nothing is newer: the words of before would pass for the reply. */
+  const since = told ? Date.parse(told.asked ?? '') : 0;
   const newer = request ? [] : (said ?? []).filter(({ at }) => at > since);
 
   const notice = request

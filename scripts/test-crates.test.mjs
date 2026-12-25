@@ -44,6 +44,14 @@ test('a new test file joins a group without being declared, and a second run sta
   assert.deepEqual(grouped(folder), ['brand_new', 'old']);
 });
 
+test('nothing is deleted that the script did not write', t => {
+  for (const [file, message] of [['tests/suite_1.rs', /suite_1\.rs has the name of a file that this script writes/], ['suite/notes.md', /suite is not a folder that this script wrote/]]) {
+    const folder = project(t, { 'tests/common/mod.rs': '', 'tests/one.rs': 'mod common;\n', [file]: '// mine\n' });
+    assert.throws(() => writeGroups(folder, 1), message);
+    assert.equal(readFileSync(join(folder, 'crates/fleet', file), 'utf8'), '// mine\n');
+  }
+});
+
 test('the grouped tests compile, share one copy of the helpers and keep what each of them means alone', t => {
   const load = (...files) => ['mod common;', '#[cfg(any())]', '#[path = "common/never.rs"]', 'mod never;', ...files.map(([file, name = file]) => `#[path = "common/${file}.rs"]\npub(crate) mod ${name};`), ''].join('\n');
   const own = (value, checks) => `pub fn local() -> usize { ${value} }\n#[test]\nfn works() { ${checks.map(([left, right]) => `assert_eq!(${left}, ${right});`).join(' ')} }\n`;
@@ -147,8 +155,10 @@ test('a test that starts its own binary with --exact is refused, since a group w
 });
 
 test('a target that no group could hold is refused', t => {
-  const elsewhere = project(t, { 'elsewhere/declared.rs': '' }, '[[test]]\nname = "declared"\npath = "elsewhere/declared.rs"\n');
-  assert.throws(() => testFiles(elsewhere), /declared is not a file of tests\//);
+  for (const path of ['elsewhere/declared.rs', '../other/tests/declared.rs']) {
+    const elsewhere = project(t, { [path]: '' }, `[[test]]\nname = "declared"\npath = "${path}"\n`);
+    assert.throws(() => testFiles(elsewhere), /declared is not a file of crates\/fleet\/tests/);
+  }
   const gated = project(t, { 'tests/wanted.rs': '' }, '[features]\ndefault = ["on"]\non = []\n[[test]]\nname = "wanted"\nrequired-features = ["on"]\n');
   assert.throws(() => testFiles(gated), /wanted has required-features/);
   for (const name of ['two-words', '1st', 'self', 'Self', '_', 'common']) {

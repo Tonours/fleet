@@ -1,11 +1,13 @@
 import { execFileSync } from 'node:child_process';
-import { cpSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /** The test targets that this script writes, and the folder that holds a copy of `tests/` for their modules. */
 const GROUP = 'suite';
-const GENERATED = new RegExp(`^${GROUP}_\\d+$`);
+/** Their first line, and the one of the folder's `common/mod.rs`: the script deletes nothing without it. */
+const MARK = '// Written by scripts/test-crates.mjs, which deletes it when it runs again.\n';
+const written = path => existsSync(path) && readFileSync(path, 'utf8').startsWith(MARK);
 /** The one file that a test loads without `#[path]`, with `mod common;`. */
 const COMMON = join('common', 'mod.rs');
 
@@ -14,11 +16,12 @@ export function testFiles(root) {
   const args = ['metadata', '--no-deps', '--locked', '--format-version', '1'];
   const { packages } = JSON.parse(execFileSync('cargo', args, { cwd: root, encoding: 'utf8', maxBuffer: 2 ** 26 }));
   const targets = packages.flatMap(({ targets }) => targets)
-    .filter(({ kind, name, test }) => test && kind[0] !== 'lib' && kind[0] !== 'bin' && !GENERATED.test(name));
+    .filter(({ kind, src_path, test }) => test && kind[0] !== 'lib' && kind[0] !== 'bin' && !written(src_path));
   for (const { kind, name, src_path, 'required-features': features } of targets) {
     if (features?.length) throw new Error(`${name} has required-features, which only Cargo can resolve. Gate its content with #![cfg(feature = "...")] instead`);
-    if (kind[0] !== 'test' || !src_path.endsWith(`/tests/${name}.rs`)) throw new Error(`${name} is not a file of tests/, so no group would run it: ${src_path}`);
+    if (kind[0] !== 'test' || !src_path.endsWith(`/crates/fleet/tests/${name}.rs`)) throw new Error(`${name} is not a file of crates/fleet/tests, so no group would run it: ${src_path}`);
     if (!/^(?!(common|crate|self|Self|super|_)$)[A-Za-z_]\w*$/.test(name)) throw new Error(`${name} cannot name the module that a group makes of ${name}.rs. Choose a name that fits in "mod r#<name>;"`);
+    if (new RegExp(`^${GROUP}_\\d+$`).test(name)) throw new Error(`${name}.rs has the name of a file that this script writes. Choose another one`);
   }
   return targets.map(({ name }) => name).sort();
 }
@@ -113,8 +116,9 @@ export function groups(sizes, count) {
 export function writeGroups(root, count) {
   const tests = join(root, 'crates/fleet/tests');
   const copy = join(root, 'crates/fleet', GROUP);
-  for (const file of readdirSync(tests).filter(file => GENERATED.test(file.replace(/\.rs$/, '')))) rmSync(join(tests, file));
+  if (existsSync(copy) && !written(join(copy, COMMON))) throw new Error(`${copy} is not a folder that this script wrote. Move it: the script puts its own there`);
   rmSync(copy, { recursive: true, force: true });
+  for (const entry of readdirSync(tests, { withFileTypes: true })) if (entry.isFile() && written(join(tests, entry.name))) rmSync(join(tests, entry.name));
 
   const read = file => readFileSync(join(tests, file), 'utf8');
   // In a group, a test's name starts with its file: `--exact` with the short name matches nothing, and libtest then passes.
@@ -124,8 +128,9 @@ export function writeGroups(root, count) {
 
   const names = testFiles(root);
   const helpers = sharedHelpers(names, read);
-  cpSync(tests, copy, { recursive: true });
-  for (const [file, module] of helpers) writeFileSync(join(copy, file), `#[allow(unused_imports)]\npub use crate::r#${module}::*;\n`);
+  mkdirSync(join(copy, 'common'), { recursive: true });
+  for (const [file, module] of helpers) writeFileSync(join(copy, file), `${MARK}#[allow(unused_imports)]\npub use crate::r#${module}::*;\n`);
+  cpSync(tests, copy, { recursive: true, force: false });
   const own = (path, name) => `${path.replace(/\.rs$/, '')}.${name}.rs`;
   const write = (file, name, as) => {
     const text = read(file);
@@ -144,7 +149,7 @@ export function writeGroups(root, count) {
       ...[...helpers].map(([file, module]) => `#[path = "${file}"]\nmod r#${module};`),
       ...group.map(name => `#[path = "../${GROUP}/${name}.rs"]\nmod r#${name};`),
     ];
-    writeFileSync(join(tests, `${target}.rs`), `${lines.join('\n')}\n`);
+    writeFileSync(join(tests, `${target}.rs`), `${MARK}${lines.join('\n')}\n`);
     return target;
   });
 }

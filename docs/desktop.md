@@ -96,7 +96,7 @@ The button at the end of the bar names the source. Its menu holds **Tous les suj
 | Shift Enter | Chief or agent message | Insert a line break |
 | Ctrl or Command with `+`, `-`, `0` | Anywhere | Zoom in, zoom out, reset |
 
-Single-key shortcuts stay off in text fields, inside the answers and while a dialog is open. The headline and the question are the exception: the window opens on the first, **Continuer** leads to the second, a digit picks an answer from there and a letter keeps its meaning. From any other control a digit never answers. Enter or Space on a control scrolled out of view only shows that control again.
+Single-key shortcuts stay off in text fields, inside the answers and while a dialog is open. The headline and the question are the exception: the window opens on the first, **Continuer** leads to the second, a digit picks an answer from there and a letter keeps its meaning. The answer it picks comes back into view, and it leaves with Enter or the button only. From any other control a digit never answers. Enter or Space on a control scrolled out of view only shows that control again.
 
 If you dictate or press keys by accident, clear **Raccourcis à une touche** at the bottom of help. It turns off `1`, `P`, `2`, `4`, `J`, `K`, `/`, `H` and `?` on this machine. A digit then picks nothing from the headline or the question. The keys of the answers, Escape and Ctrl or Command K stay active, and **Raccourcis** in the menu of the source still opens help.
 

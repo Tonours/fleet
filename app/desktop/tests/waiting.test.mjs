@@ -75,10 +75,7 @@ test('two questions that an older daemon gives without an id are not one, though
   const list = waitingList(present(board({ questions: page(...texts.map((text) => ask(undefined, 'Factures', text))) })));
   const told = list.map((one) => about(one).canonical);
   assert.equal(new Set(told).size, 2);
-  told.forEach((words, i) => {
-    assert.ok(words.startsWith('question:') && words.includes(JSON.stringify(texts[i])), words);
-    assert.doesNotMatch(words, /\n/);
-  });
+  for (const words of told) assert.match(words, /^question:\S+ « On garde l’ancien format \? »$/);
 });
 
 test('a message about a check names its subject, and starts with what to ask', () => {
@@ -94,6 +91,9 @@ test('a message about a check names its subject, and starts with what to ask', (
     text: 'Explique-moi ce que je dois vérifier avant de faire confiance à ce dépôt.',
   });
   assert.equal(said({ unknown: page({ summary: 'Prévenir sur Slack' }) }).label, 'Prévenir sur Slack');
+  const sent = { agent: 'Page des tarifs', summary: 'Prévenir sur Slack' };
+  const alike = waitingList(present(board({ unknown: page(sent, sent) }))).map((one) => about(one).canonical);
+  assert.deepEqual(alike, ['check:unknown Page des tarifs, Prévenir sur Slack', 'check:unknown Page des tarifs, Prévenir sur Slack (2)']);
 });
 
 test('a decision that no question tells alone shows how its text starts', () => {

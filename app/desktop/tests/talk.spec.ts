@@ -264,6 +264,77 @@ for (const size of [low, { width: 900, height: 720 }])
     await expect.poll(above).toBeCloseTo(0, 0);
   });
 
+/** Where the view is once the page is drawn, after a scroll if there is one. */
+const view = (page: Page, to?: number) =>
+  page.getByRole('main').evaluate(async (el, to) => {
+    if (to !== undefined) el.scrollTop = to;
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    return el.scrollTop;
+  }, to);
+
+/** What is sent shows with the next reading of the conversation. It waits for what the owner does `meanwhile`. */
+async function sent<T>(page: Page, { chat, holdRequest }: Awaited<ReturnType<typeof open>>, meanwhile: () => Promise<T>) {
+  const turns = page.locator('[data-part=message]');
+  const before = await turns.count();
+  const reading = holdRequest('conversation');
+  await composer(page).fill('Classe le dossier.');
+  await composer(page).press('Enter');
+  await expect(composer(page)).toHaveValue('');
+  const done = await meanwhile();
+  reading.release(chat.handle({ conversation: { epoch: 'test', conversation: 'global' } }));
+  await expect(turns).toHaveCount(before + 1);
+  return done;
+}
+
+for (const [way, leads] of [
+  ['up', false],
+  ['up, before the browser tells of the scroll,', false],
+  ['up and back', true],
+] as const)
+  test(`an owner who goes ${way} before what they sent shows ${leads ? 'is led to it' : 'stays there'}`, { tag: '@flow' }, async ({ page }) => {
+    const rig = await onePage(page, { width: 900, height: 720 });
+    if (way.includes('before'))
+      await page.evaluate(() => addEventListener('scroll', (told) => told.stopImmediatePropagation(), { capture: true }));
+    /** Who is back at the end follows it as always. Who is back above it is led there by what they sent. */
+    const from = await view(page, leads ? 900 : undefined);
+    const place = await sent(page, rig, async () => {
+      const up = await view(page, 200);
+      return leads ? view(page, from) : up;
+    });
+    if (leads) await expect(rig.turns.last()).toBeInViewport({ ratio: 1 });
+    else expect(await view(page)).toBe(place);
+  });
+
+for (const [where, size, leads] of [
+  ['on one page', { width: 900, height: 720 }, false],
+  ['beside the conversation', { width: 1280, height: 900 }, true],
+] as const)
+  test(`an owner who goes to what waits ${where} before what they sent shows ${leads ? 'is led to it' : 'stays there'}`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize(size);
+    const rig = await open(page, undefined, true, true, { prepare: (chat) => seedMessages(chat, 12) });
+    const main = page.getByRole('main');
+    const turns = page.locator('[data-part=message]');
+    await expect(turns).toHaveCount(12);
+    await expect(page.locator('[data-part=return]')).toBeAttached();
+    await view(page, 0);
+    const place = await sent(page, rig, async () => {
+      await main.focus();
+      await main.press('1');
+      return view(page);
+    });
+    if (leads) await expect(turns.last()).toBeInViewport({ ratio: 1 });
+    else expect(await view(page)).toBe(place);
+  });
+
+test('an owner who goes up as they send is led to what they sent', { tag: '@flow' }, async ({ page }) => {
+  const rig = await onePage(page, { width: 900, height: 720 });
+  /** The browser tells of the scroll a frame after the key. */
+  await page.evaluate(() =>
+    addEventListener('keydown', () => { document.querySelector('main')!.scrollTop = 200; }, { capture: true, once: true }));
+  await sent(page, rig, () => view(page));
+  await expect(rig.turns.last()).toBeInViewport({ ratio: 1 });
+});
+
 for (const [what, from, to] of [['come', 479, 480], ['leave', 480, 479]] as const)
   test(`a reader who jumps as the columns ${what} stays there`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: from });

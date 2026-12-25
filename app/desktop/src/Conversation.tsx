@@ -998,7 +998,7 @@ export function Conversation({
   useLayoutEffect(() => {
     if (!sent.current || !page?.turns.some((turn) => turn.operation === sent.current)) return;
     sent.current = undefined;
-    place.follow();
+    place.follow(true);
   }, [page, place]);
   useEffect(
     () => () => {
@@ -1424,6 +1424,7 @@ export function Conversation({
       return;
     // The send button is about to be disabled: keep the focus in the form.
     if (document.activeElement instanceof HTMLButtonElement) composerInput.current?.focus({ preventScroll: true });
+    place.sends();
     setFeedback('');
     setMissingPending(undefined);
     const op = operationId();

@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { afternoon, beside, cause, day, guests, list, morning, name, now, place, portal, renders, rule, says, search } from './beside';
-import { faint, filled, headline, inSight, poll, request, seedMessages, shapes, tinted, unmarked } from './rig';
+import { afterWorkspaceResize, faint, filled, headline, inSight, poll, request, seedMessages, shapes, tinted, unmarked } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris', viewport: { width: 1512, height: 944 } });
 test.beforeEach(({ page }) => page.clock.install({ time: now }));
@@ -232,6 +232,7 @@ for (const [width, height] of [
     await sent().toEqual(['rule']);
 
     await expect(name(page)).toHaveText('portail/reparer-la-ci');
+    await expect(choice(page, 2)).toBeVisible();
     await name(page).focus();
     await page.keyboard.press('2');
     await expect(choice(page, 2)).toBeFocused();
@@ -645,6 +646,7 @@ test('The page that the owner wrote in takes the words of the next question of i
 
 test('A text being written to the one that asks keeps its page after the answer', { tag: '@flow' }, async ({ page }) => {
   const rig = await day(page, { ...morning(), asks: [cause, rule] });
+  await expect(choice(page, 1)).toBeVisible();
   await opens(page, 'Oscar', 'portail/droits-des-invites');
   await expect(cross(page), 'the subject at rest, opened by its name').toHaveCount(0);
   await atRest(page).click();
@@ -662,6 +664,7 @@ test('A text being written to the one that asks keeps its page after the answer'
   rig.asks.push({ ...rule, id: 'again' });
   await poll(page);
   await first(page, 'portail/droits-des-invites');
+  await expect(choice(page, 1)).toBeVisible();
   await opens(page, 'Oscar', 'portail/droits-des-invites');
   await expect(cross(page)).toHaveCount(0);
 });
@@ -1002,8 +1005,9 @@ for (const [what, from, to] of [
   test(`« ${what} » leaves its focus to the conversation when ${to} px have no room for its column`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width: from, height: 944 });
     await day(page, { ...morning(), asks: [], prepare: (chat) => seedMessages(chat, 40) });
-    await page.getByRole('main').evaluate((el) => (el.scrollTop = 700));
     const read = page.locator('[data-part=message]').filter({ hasText: 'Tour 26' });
+    await expect(read).toBeAttached();
+    await page.getByRole('main').evaluate((el) => (el.scrollTop = 700));
     await expect(read).toBeInViewport();
     const held = page.locator('#side-pane, #list-pane').getByRole('button', { name: new RegExp('^' + what) });
     await held.focus();
@@ -1013,6 +1017,7 @@ for (const [what, from, to] of [
     await expect(read, 'what was read stays in view').toBeInViewport();
 
     await page.setViewportSize({ width: from, height: 944 });
+    await afterWorkspaceResize(page);
     await held.focus();
     await held.evaluate((el: HTMLElement) => el.blur());
     await page.setViewportSize({ width: to, height: 944 });
@@ -1368,6 +1373,8 @@ for (const [title, today, ask, shown] of [
       const { subjects } = await day(page, { ...today(), prepare: (chat) => seedMessages(chat, 4) });
       await expect(choice(page, 2)).toBeVisible();
       await expect(atRest(page)).toBeVisible();
+      await expect(chief(page)).toBeVisible();
+      await expect(page.locator('[data-part=return]')).toBeVisible();
       const { bar, columns, clicks, inside, sizes, fields, under } = await inSight(page);
 
       const labels = ask.options!.map((option) => option.split('\n')[0]);

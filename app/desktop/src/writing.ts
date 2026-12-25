@@ -74,11 +74,10 @@ const subjectOf = (canonical: string) => /^(?:question:\S+|check:[^\s:]+:\S+)(?=
  */
 export function propose({ own, proposals }: Writing, reference: ChatReference, files: readonly { about?: string }[]): Writing {
   const { label, canonical, text = '' } = reference;
-  const touched = (one: Proposal) => one.sent || one.text !== one.proposed;
+  const touched = (one: Proposal) =>
+    one.sent || one.text !== one.proposed || files.some(({ about }) => about === one.canonical);
   const known = proposals.find((one) => subjectOf(one.canonical) === subjectOf(canonical));
-  const kept = proposals.filter(
-    (one) => one !== known && (touched(one) || files.some(({ about }) => about === one.canonical)),
-  );
+  const kept = proposals.filter((one) => one !== known && touched(one));
   return { own, proposals: [...kept, known && touched(known) ? known : { label, canonical, proposed: text, text }] };
 }
 

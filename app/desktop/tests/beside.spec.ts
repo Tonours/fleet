@@ -327,6 +327,7 @@ test('What arrives while the owner types or reads turns no page, and « Lire pou
 
 test('The one that asks is opened by its name over what is read, and Escape gives that back', { tag: '@flow' }, async ({ page }) => {
   const rig = await day(page, { ...morning(), asks: [] });
+  await expect(name(page)).toHaveText('Iris');
   rig.asks.push({ ...rule, minutes: 0 });
   await poll(page);
   const asker = request(page).getByRole('button', { name: 'Droits des invites', exact: true });
@@ -717,6 +718,7 @@ test('After linked answers the first agent is beside, and the next visit keeps a
 
 test('The subject at rest that is opened by its name stays at rest, while linked questions of others wait', { tag: '@flow' }, async ({ page }) => {
   const rig = await day(page, { ...morning(), asks: [] });
+  await expect(name(page)).toHaveText('Iris');
   rig.asks.push({ ...rule, linked: [place] });
   await poll(page);
   await expect(choice(page, 1)).toBeVisible();

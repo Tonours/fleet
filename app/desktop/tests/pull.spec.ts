@@ -852,14 +852,19 @@ test('The changes of a file keep the arrows that scroll them: no column changes,
   const changes = code(page, 'src/rates.ts');
   await changes.focus();
   const down = await words(page).evaluate((el) => el.scrollTop);
-  for (const [key, moves] of [
-    ['ArrowRight', () => expect.poll(() => changes.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0)],
-    ['ArrowLeft', () => expect.poll(() => changes.evaluate((el) => el.scrollLeft)).toBe(0)],
-    ['ArrowDown', () => expect.poll(() => words(page).evaluate((el) => el.scrollTop)).toBeGreaterThan(down)],
-    ['ArrowUp', () => expect.poll(() => words(page).evaluate((el) => el.scrollTop)).toBe(down)],
+  for (const [key, box, moves] of [
+    ['ArrowRight', changes, () => expect.poll(() => changes.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0)],
+    ['ArrowLeft', changes, () => expect.poll(() => changes.evaluate((el) => el.scrollLeft)).toBe(0)],
+    ['ArrowDown', words(page), () => expect.poll(() => words(page).evaluate((el) => el.scrollTop)).toBeGreaterThan(down)],
+    ['ArrowUp', words(page), () => expect.poll(() => words(page).evaluate((el) => el.scrollTop)).toBe(down)],
   ] as const) {
+    /** A key pressed after the last step of a scroll, before the browser tells its end, scrolls nothing. */
+    const scroll = await box.evaluateHandle((el) => ({
+      end: new Promise<void>((done) => el.addEventListener('scrollend', () => done(), { once: true })),
+    }));
     await page.keyboard.press(key);
     await moves();
     await expect(changes).toBeFocused();
+    await scroll.evaluate(({ end }) => end);
   }
 });

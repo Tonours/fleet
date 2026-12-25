@@ -1619,7 +1619,7 @@ test('The subject beside stays for an owner who comes back to a draft, though a 
 
 test('The subject beside stays for an owner who left words to its agent, with its field at rest', { tag: '@flow' }, async ({ page }) => {
   const rig = await day(page, { ...morning(), asks: [] });
-  await expect(name(page)).toHaveText('Iris · portail');
+  await expect(name(page)).toHaveAttribute('title', 'Iris · portail');
   await atRest(page).click();
   await beside(page).getByRole('textbox').fill('Et pour un lien partagé ?');
   await chiefAtRest(page).click();
@@ -1629,12 +1629,12 @@ test('The subject beside stays for an owner who left words to its agent, with it
   await expect(why(page)).toBeVisible();
   await away(page, 30);
   await poll(page);
-  await expect(name(page)).toHaveText('Iris · portail');
+  await expect(name(page)).toHaveAttribute('title', 'Iris · portail');
   await atRest(page).click();
   await beside(page).getByRole('textbox').fill('');
   await chiefAtRest(page).click();
   await away(page, 30);
-  await expect(name(page)).toHaveText('portail/droits-des-invites');
+  await expect(name(page)).toHaveText('Droits des invites');
 });
 
 test('A page that leaves with the focus gives it to the one that takes its place', { tag: '@flow' }, async ({ page }) => {

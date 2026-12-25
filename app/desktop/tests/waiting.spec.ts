@@ -807,7 +807,7 @@ test('A proposal that another window has sent leaves this one too, unless the ow
   };
   for (const told of [true, false]) {
     await talk.click();
-    await expect(about(page)).toHaveText('À propos de slack');
+    await expect(about(page)).toHaveText('À propos de Slack');
     await sends(told);
     await expect(about(page), told ? 'by its receipt' : 'by the conversation').toHaveCount(0);
 
@@ -817,7 +817,7 @@ test('A proposal that another window has sent leaves this one too, unless the ow
     await composer(page).fill(text);
     await sends(told);
     await expect(page.locator('[data-part=message]')).toHaveCount(rig.chat.turns.length);
-    await expect(about(page), 'typed here').toHaveText('À propos de slack');
+    await expect(about(page), 'typed here').toHaveText('À propos de Slack');
     await expect(composer(page)).toHaveValue(text);
     await about(page).getByRole('button').click();
     await expect(about(page)).toHaveCount(0);

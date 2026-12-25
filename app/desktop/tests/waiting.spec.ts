@@ -747,6 +747,32 @@ for (const [what, own] of [
     await expect(composer(page)).toHaveValue('D’accord');
   });
 
+test('A draft that another window has sent leaves this one too, even once its receipt is gone', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, (board) => { board.needsYou.questions = { items: [], more: 0 }; }, true, true);
+  const key = `fleet:dialogue:local:${rig.state.epoch}:global:draft`;
+  await composer(page).fill('D’accord');
+  await expect.poll(() => page.evaluate((key) => localStorage.getItem(key), key)).toBe('D’accord');
+  // This window opens again on the draft that both have.
+  await page.reload();
+  await expect(composer(page)).toHaveValue('D’accord');
+  await page.evaluate((key) => localStorage.removeItem(key), key);
+  await poll(page);
+  await expect(composer(page)).toHaveValue('');
+  // What is typed here is of this window.
+  await composer(page).fill('À finir');
+  await page.evaluate((key) => localStorage.removeItem(key), key);
+  const { handle } = rig.chat;
+  let reads = 0;
+  rig.chat.handle = (q) => {
+    if (q.conversation) reads++;
+    return handle(q);
+  };
+  await poll(page);
+  await expect.poll(() => reads).toBeGreaterThan(0);
+  await afterWorkspaceResize(page);
+  await expect(composer(page)).toHaveValue('À finir');
+});
+
 test('What the owner typed here stays when another window sends the same words', { tag: '@flow' }, async ({ page }) => {
   const rig = await open(page, (board) => { board.needsYou.questions = { items: [], more: 0 }; }, true, true, {
     prepare: (chat) => seedMessages(chat, 1),
@@ -1172,7 +1198,8 @@ test('The conversation keeps its place where the question leaves only a blank of
   const read = page.locator('[data-part=message]').nth(6);
   await read.evaluate((el) => el.scrollIntoView({ block: 'start' }));
   await afterWorkspaceResize(page);
-  // At this height the composer is pinned over the end of the page: a message as far down as it can go starts under it.
+  // At this height the opening leaves the conversation from 496 to 640 px, and the composer covers it from 520 px on:
+  // a message scrolled to the top of the conversation, 24 px under its edge, starts where the composer does.
   const before = await top(read);
   expect(before, 'the message starts under the field').toBeGreaterThanOrEqual(await top(page.locator('[data-part=composer]')));
   asked = false;

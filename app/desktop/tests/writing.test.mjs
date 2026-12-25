@@ -112,6 +112,9 @@ test('a proposal is about the same question or check once its words changed, whe
     const changed = typed(propose(mine, was, []), 'Laisse tomber');
     assert.equal(inField(propose(putAway(propose(changed, tarifs, [])), now, [])), 'Laisse tomber', id);
     assert.equal(propose(changed, now, []).proposals.length, 1, id);
+    const bare = propose(mine, was, []);
+    assert.deepEqual(propose(bare, now, [{ about: was.canonical }]), bare, 'a file for it keeps it as it was');
+    assert.equal(propose(bare, now, []).proposals[0].canonical, now.canonical, id);
   }
   const other = { ...tarifs, canonical: 'check:unknown Autre page' };
   assert.equal(propose(typed(propose(mine, tarifs, []), 'Laisse tomber'), other, []).proposals.length, 2, 'without an id');

@@ -189,48 +189,40 @@ async fn subjects(board: &BoardDeps, written: &[AgentMessage], clock: &Clock) ->
             fits
         })
         .collect();
-    let decision_ids: Vec<&str> = selected
-        .iter()
-        .flat_map(|topic| topic.decisions.iter().map(|d| d.id.as_str()))
-        .collect();
-    let thread_ids: Vec<&str> = selected
-        .iter()
-        .flat_map(|topic| topic.members.iter().map(|m| m.thread.id.as_str()))
-        .collect();
-    // Bounded query scoped strictly to the selected visible topics so unrelated open
-    // questions neither hide older topic questions nor blow out prompt latency/size.
-    const MAX_PROMPT_QUESTIONS: i64 = 200;
-    let questions = board
-        .storage
-        .open_questions_for_topics(&decision_ids, &thread_ids, MAX_PROMPT_QUESTIONS)
-        .ok()?;
-    let items: Vec<Value> = selected
-        .into_iter()
-        .map(|topic| {
-            let note = (topic.members.iter())
-                .filter_map(|member| notes.get(&member.thread.id))
-                .max();
-            let root = (topic.members.iter())
-                .find(|member| member.thread.parent.is_none())
-                .or(topic.members.first());
-            let prs: Vec<&str> = (topic.members.iter())
-                .filter_map(|member| member.thread.pr.as_ref()?.url.as_deref())
-                .collect();
-            filled([
-                ("name", cut(&topic.name, 100).into()),
-                ("thread", json!(root.map(|member| &member.thread.id))),
-                ("state", stage_key(topic.stage).into()),
-                ("fact", cut(&topic.fact, 300).into()),
-                ("waitsFor", waits_for(topic, &snapshot, &questions)),
-                ("note", json!(note.map(|(_, text)| cut(text, 300)))),
-                (
-                    "noteAt",
-                    json!(note.and_then(|(at, _)| Some(clock.day(at.as_ref()?)))),
-                ),
-                ("prs", json!((!prs.is_empty()).then_some(prs))),
-            ])
-        })
-        .collect();
+    // Bounded per-topic query so a high-volume topic can never crowd out older open questions
+    // on other selected topics while keeping total question loading strictly bounded.
+    const MAX_WAITS_PER_TOPIC: usize = 5;
+    let mut items: Vec<Value> = Vec::with_capacity(selected.len());
+    for topic in selected {
+        let decision_ids: Vec<&str> = topic.decisions.iter().map(|d| d.id.as_str()).collect();
+        let thread_ids: Vec<&str> = topic.members.iter().map(|m| m.thread.id.as_str()).collect();
+        let questions = board
+            .storage
+            .open_questions_for_topics(&decision_ids, &thread_ids, MAX_WAITS_PER_TOPIC as i64)
+            .ok()?;
+        let note = (topic.members.iter())
+            .filter_map(|member| notes.get(&member.thread.id))
+            .max();
+        let root = (topic.members.iter())
+            .find(|member| member.thread.parent.is_none())
+            .or(topic.members.first());
+        let prs: Vec<&str> = (topic.members.iter())
+            .filter_map(|member| member.thread.pr.as_ref()?.url.as_deref())
+            .collect();
+        items.push(filled([
+            ("name", cut(&topic.name, 100).into()),
+            ("thread", json!(root.map(|member| &member.thread.id))),
+            ("state", stage_key(topic.stage).into()),
+            ("fact", cut(&topic.fact, 300).into()),
+            ("waitsFor", waits_for(topic, &snapshot, &questions)),
+            ("note", json!(note.map(|(_, text)| cut(text, 300)))),
+            (
+                "noteAt",
+                json!(note.and_then(|(at, _)| Some(clock.day(at.as_ref()?)))),
+            ),
+            ("prs", json!((!prs.is_empty()).then_some(prs))),
+        ]));
+    }
     let more = |count: usize| json!((count > 0).then_some(count));
     Some(filled([
         ("total", list.len().into()),

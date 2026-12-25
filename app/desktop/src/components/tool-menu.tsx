@@ -41,7 +41,10 @@ export function ToolLine({ tool }: { tool: Tool }) {
   );
 }
 
-/** A menu whose tools can open a dialog. The focus comes back to its button. */
+/** The menu leaves a frame after it closes: a click or a key can have given the focus to something else by then. */
+const elsewhere = () => document.activeElement !== document.body && !document.activeElement?.closest('[role=menu]');
+
+/** A menu whose tools can open a dialog. The focus comes back to its button, unless the owner has moved it. */
 export function ToolMenu({
   trigger,
   side,
@@ -74,7 +77,7 @@ export function ToolMenu({
       <Menu.Trigger ref={button} render={trigger} />
       <Menu.Portal>
         <Menu.Positioner side={side} align={align} sideOffset={4} className="z-30">
-          <Menu.Popup finalFocus={() => !chosen.current} className="picker-list w-60">
+          <Menu.Popup finalFocus={() => !chosen.current && !elsewhere()} className="picker-list w-60">
             <Choose value={(tool) => (chosen.current = tool)}>{children}</Choose>
           </Menu.Popup>
         </Menu.Positioner>

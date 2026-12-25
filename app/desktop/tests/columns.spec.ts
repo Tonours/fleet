@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { Reading } from '../src/desktop';
 import { personal } from './personal';
-import { afterWorkspaceResize, choose, dot, menu, open, poll, seedMessages, source, stopped, tool } from './rig';
+import { afterWorkspaceResize, choose, dot, menu, open, plus, poll, seedMessages, source, stopped, tool } from './rig';
 
 // Scroll bars that take room, as macOS draws them beside a mouse. The runner hides them otherwise.
 test.use({
@@ -527,6 +527,35 @@ test('No line of the open menu moves when the tools of Fleet come or go', { tag:
   await expect(every).toBeDisabled();
   expect(await lines()).toEqual(whole);
 });
+
+for (const [name, show, button] of [
+  ['the bar', menu, source],
+  ['the field', plus, (page: Page) => page.getByRole('button', { name: 'Joindre un fichier, nouvelle conversation' })],
+] as const)
+  test(`The menu of ${name} gives the keyboard back to its button, and leaves it in a field that is clicked`, { tag: '@flow' }, async ({ page }) => {
+    await open(page, iris, true, true);
+    await page.getByRole('complementary', { name: 'Agents' }).getByRole('button', { name: /^Iris/ }).click();
+    await expect(agent(page).getByRole('heading', { level: 2 })).toBeFocused();
+    const opened = async () => {
+      await show(page);
+      await expect(page.getByRole('menu')).toBeFocused();
+    };
+    await opened();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menu')).toHaveCount(0);
+    await expect(button(page)).toBeFocused();
+
+    for (const input of [field(page), agent(page).getByRole('textbox')]) {
+      await opened();
+      /** At its end: the menu of the field covers the start. */
+      const { width, height } = (await input.boundingBox())!;
+      await input.click({ position: { x: width - 8, y: height / 2 } });
+      await expect(page.getByRole('menu')).toHaveCount(0);
+      await expect(input).toBeFocused();
+      await page.keyboard.type('Bonjour');
+      await expect(input).toHaveValue('Bonjour');
+    }
+  });
 
 test('The search finds what the menu holds', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true);

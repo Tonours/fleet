@@ -305,6 +305,9 @@ test('counted subjects with colliding thread ids match by exact subject key and 
   assert.deepEqual(matched.map((row) => row.agent?.missionId), ['m1', 'm2']);
   const bare = only(groups, [{ id: 'shared', name: 'Ambiguous' }])[0].rows;
   assert.equal(bare[0].agent, undefined);
+  const onlySecond = read({ missions: [mission('m2', [second])] });
+  const stale = only(onlySecond, [exactRows[0]])[0].rows;
+  assert.equal(stale[0].agent, undefined, 'a stale exact key never falls back to another generation with the same thread id');
 });
 
 test('one goes from a subject to the next in the order of the page, and to nothing else', () => {

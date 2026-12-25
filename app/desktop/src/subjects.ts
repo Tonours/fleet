@@ -151,9 +151,12 @@ export function only(groups: readonly Group[], counted: readonly Counted[]): Gro
   return [
     {
       rows: counted.map(({ id, key, name, does }) => {
-        const byExact = key ? byKey.get(key) : undefined;
         const sameId = byId.get(id);
-        const row = byExact ?? (sameId?.length === 1 ? sameId[0] : { id: key ?? id, does: 'ne figure plus dans le relevé' });
+        const row =
+          (key ? byKey.get(key) : sameId?.length === 1 ? sameId[0] : undefined) ?? {
+            id: key ?? id,
+            does: 'ne figure plus dans le relevé',
+          };
         return { ...row, name, does: does ?? row.does };
       }),
     },

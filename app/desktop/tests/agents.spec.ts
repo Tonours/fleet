@@ -142,6 +142,8 @@ test('G6 · finds Iris at 900px and 1680px, lists the seven beside the conversat
   // Wide 1680px: the second column lists all 7, a direct click opens the detail, and the transcript never moves.
   await page.setViewportSize({ width: 1680, height: 910 });
   await expect(overview(page)).toBeVisible();
+  /** The column shows at once. The conversation takes its place beside it with the next frame, the first one to be painted. */
+  await afterWorkspaceResize(page);
   const transcript = page.locator('[data-part=transcript]');
   const beforeBox = await transcript.boundingBox();
   await expect(overview(page).getByRole('listitem')).toHaveCount(7);

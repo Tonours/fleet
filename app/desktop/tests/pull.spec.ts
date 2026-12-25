@@ -40,10 +40,13 @@ async function digit(page: Page, n: 1 | 2) {
   await expect(page.locator('nav [aria-current]')).toHaveAccessibleName(/^Fleet/);
   return chosen;
 }
-/** A click on plain text takes the focus from what had it, and gives it to nothing. */
-const away = (page: Page) => section(page).getByRole('heading').click();
-/** What a click on the words of the page gives the focus to. */
+/** What scrolls the words of the page. */
 const words = (page: Page) => beside(page).getByRole('region', { name: 'Conversation de l’agent' });
+/** A click on plain text takes the focus from what had it. What scrolls has it from then on, before anything leaves. */
+async function away(page: Page) {
+  await section(page).getByRole('heading').click();
+  await expect(words(page)).toBeFocused();
+}
 
 /** A reading that takes its time, until it is let go. */
 function held(part = '') {
@@ -244,7 +247,7 @@ test('What leaves with the focus gives it to the title of the page', { tag: '@fl
   await summary.focus();
   await away(page);
   await commit('d', 'src/after.ts');
-  await expect(words(page), 'the owner had left it').toBeFocused();
+  await expect(words(page), 'the owner had left it: what leaves takes no focus back').toBeFocused();
   await github(page).focus();
   await commit('e', 'src/last.ts');
   await expect(github(page), 'what stays keeps it').toBeFocused();

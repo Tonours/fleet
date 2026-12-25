@@ -31,7 +31,6 @@ export function AtWork({
         : !one.exactRef &&
           !other.exactRef &&
           one.thread.member === other.thread.member &&
-          one.thread.generation !== null &&
           one.thread.generation === other.thread.generation
       : [one.source, other.source].sort().join() === 'catalogue,member' &&
         one.name === other.name && one.project === other.project && listed(one) < 2);

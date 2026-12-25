@@ -758,7 +758,7 @@ for (const [kind, adjust, state, dot] of [
     expect(pull.calls).toEqual([]);
   });
 
-test('Checks that run are read again every five minutes, and never once they are over', { tag: '@flow' }, async ({ page }) => {
+test('What only GitHub knows is read again every five minutes: a check that ends, a base that moves alone', { tag: '@flow' }, async ({ page }) => {
   const pull = pulls();
   pull.first.fact = 'Checks running';
   const run = (count: number) => checks().map((check, i) => (i < count ? { ...check, status: 'IN_PROGRESS' } : check));
@@ -790,8 +790,18 @@ test('Checks that run are read again every five minutes, and never once they are
   pull.first.checks = checks();
   await passes(12);
   await expect(section(page)).toContainText('contrôles sont verts.');
-  await passes(30);
   expect(pull.parts()).toEqual(['detail', 'detail']);
+
+  // Commits land on its base: its state, its date and its own commit stay, its files can change.
+  pull.calls.length = 0;
+  pull.first.base = 'd'.repeat(40);
+  pull.first.files = many(2, 'after');
+  await passes(16);
+  expect(pull.parts(), 'not before its time').toEqual([]);
+  await passes(18);
+  await expect(code(page, 'src/file-0.ts')).toContainText('+more after');
+  await passes(19);
+  expect(pull.parts()).toEqual(['detail', 'files 1']);
 });
 
 test('Checks that ran at an old reading say its hour', { tag: '@flow' }, async ({ page }) => {

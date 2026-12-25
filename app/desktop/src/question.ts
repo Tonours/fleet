@@ -75,6 +75,16 @@ export function questionAlone(text: string): Alone | null {
   return { before: text.slice(0, from), question: text.slice(from, to), after: text.slice(to) };
 }
 
+/** A text told inside a sentence: on one line, and cut after a word once it is longer than a question alone. */
+export function inOneLine(text: string) {
+  const line = text.trim().replace(/\s+/g, ' ');
+  const signs = Array.from(line);
+  if (signs.length <= longest) return line;
+  const cut = signs.slice(0, longest - 1).join('');
+  const end = signs[longest - 1] === ' ' ? cut.length : cut.lastIndexOf(' ');
+  return (end > 0 ? cut.slice(0, end) : cut) + '…';
+}
+
 /** What surrounds the question, to read under it. */
 export const restOf = ({ before, after }: Alone) =>
   [before, after].map((part) => part.trim()).filter(Boolean).join('\n\n');

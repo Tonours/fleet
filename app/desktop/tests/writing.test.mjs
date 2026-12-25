@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { answers, housed, inField, over, propose, putAway, received, remaining, restored, sending, typed } from '../src/writing.ts';
+import {
+  answers, delivered, housed, inField, letter, over, propose, putAway, received, remaining, restored, sending, typed,
+} from '../src/writing.ts';
 
 const tarifs = { label: 'Page des tarifs', canonical: 'check:unknown Page des tarifs', text: 'Vérifie si elle est partie.' };
 const menu = { label: '« Un seul menu ? »', canonical: 'question:q0 « Un seul menu ? »' };
@@ -174,4 +176,44 @@ test('what the device kept is read again, and nothing that it cannot have writte
   assert.deepEqual(restored(null, null), { own: '', proposals: [] });
   for (const broken of ['{', 'null', '{"text":1}', '[null, 1, {"text":"a"}]'])
     assert.deepEqual(restored('Bonjour', broken), { own: 'Bonjour', proposals: [] });
+});
+
+test('a proposal says in the next window too why the Chief has it', () => {
+  const note = 'Son agent a fini.';
+  const open = propose(mine, { ...tarifs, note }, []);
+  assert.equal(open.proposals[0].note, note);
+  assert.deepEqual(restored(open.own, JSON.stringify(open.proposals)), open);
+  assert.equal('note' in propose(mine, tarifs, []).proposals[0], false);
+  assert.equal(propose(typed(propose(mine, tarifs, []), 'Vérifie demain.'), { ...tarifs, note }, []).proposals[0].note, note);
+  assert.deepEqual(restored(null, JSON.stringify([{ ...open.proposals[0], note: {} }])).proposals, []);
+});
+
+test('words that the owner wrote already are theirs: a newer proposal waits over them, and they are never lost', () => {
+  const wrote = 'Vérifie demain.';
+  const open = propose(mine, { ...tarifs, wrote }, []);
+  assert.equal(inField(open), wrote);
+  assert.deepEqual(propose(propose(open, menu, []), tarifs, []).proposals, open.proposals);
+  const both = propose(typed(propose(mine, tarifs, []), 'Laisse tomber.'), { ...tarifs, wrote }, []);
+  assert.equal(inField(both), 'Laisse tomber.\n\nVérifie demain.', 'they join what was written there about the same thing');
+  assert.deepEqual(putAway(both), mine);
+  assert.equal(inField(propose(propose(mine, tarifs, []), { ...tarifs, wrote }, [])), wrote, 'nobody had touched that one');
+});
+
+test('a letter says what it is about on its first line, and is measured whole', () => {
+  assert.equal(letter(tarifs, 'Vérifie demain.', ''), 'Réf : check:unknown Page des tarifs\n\nVérifie demain.');
+  assert.equal(letter(undefined, 'Vérifie demain.', '[Pièce jointe]'), 'Vérifie demain.\n\n[Pièce jointe]');
+  assert.equal(letter(undefined, 'é'.repeat(4096)).length, 4096);
+  assert.equal(letter(undefined, 'é'.repeat(4096) + 'a'), null);
+  assert.equal(letter(tarifs, 'é'.repeat(4096)), null);
+});
+
+test('an agent has a message: the text that made it leaves, and no other', () => {
+  const same = 'Laisse tomber';
+  const both = typed(propose({ ...mine, own: same }, tarifs, []), same);
+  assert.deepEqual(delivered(both, letter(tarifs, same)), { own: same, proposals: [] });
+  assert.deepEqual(delivered(both, same), { ...both, own: '' });
+  assert.deepEqual(delivered(both, letter(menu, same)), both);
+  assert.deepEqual(delivered(typed(both, same + ', merci'), letter(tarifs, same)), typed(both, same + ', merci'));
+  const under = propose(both, menu, []);
+  assert.deepEqual(delivered(under, letter(tarifs, same)), propose({ own: same, proposals: [] }, menu, []), 'under a newer one too');
 });

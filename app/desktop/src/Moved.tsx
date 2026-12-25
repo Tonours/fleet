@@ -9,6 +9,7 @@ import type { ObservedRoster } from './agents';
 import { dateLabel } from './board';
 import { AskedBy } from './Decided';
 import type { Reading } from './desktop';
+import type { DecidedItem } from './dialogue';
 import { hold, type Column, type Line, type Opens, type Sentence, type Telling } from './opening';
 
 /** What a name or a number opens. Null when its agent can no longer open. */
@@ -109,6 +110,7 @@ export function MovedColumn({
   roster,
   current,
   reach,
+  takeBack,
   openList,
 }: Pick<Shown, 'reach'> & {
   /** Undefined while it is being read. */
@@ -117,6 +119,8 @@ export function MovedColumn({
   roster: ObservedRoster;
   /** The subject that shows in the second column. */
   current?: string;
+  /** Writes to who can hear that the owner takes a decision back. */
+  takeBack: (item: DecidedItem) => void;
   openList: () => void;
 }) {
   const [hovered, hover] = useState(false);
@@ -186,10 +190,19 @@ export function MovedColumn({
             <ul className="m-0 list-none p-0">
               {decided.shown.map((item) => (
                 <li key={item.id} className="px-(--inset) py-3">
-                  <p className="m-0 line-clamp-3 text-base font-medium text-foreground">{item.question}</p>
+                  <p id={asked + item.id} className="m-0 line-clamp-3 text-base font-medium text-foreground">
+                    {item.question}
+                  </p>
                   <p className="m-0 line-clamp-3 text-base text-foreground">{item.answer}</p>
                   <p className="m-0 mt-1 text-sm">
-                    <AskedBy item={item} board={board} when={(at) => dateLabel(at, board.at)} />
+                    <AskedBy
+                      item={item}
+                      question={asked + item.id}
+                      board={board}
+                      when={(at) => dateLabel(at, board.at)}
+                      /** Two of many keep to the words this column can hold: their page has the button. */
+                      takeBack={decided.more ? undefined : takeBack}
+                    />
                   </p>
                 </li>
               ))}

@@ -1,13 +1,20 @@
 import { extractOriginalDraftFromBody, matchRecoveredDraft, type StoredPendingMessage } from './dialogueState.ts';
+import { localStore } from './localKeys.ts';
 
-/** What another part of the app wants to talk about with the Chief. */
+/** What another part of the app wants to talk about, with the Chief or with an agent. */
 export interface ChatReference {
   /** Says it in « À propos de … ». */
   label: string;
-  /** Says it to the Chief, on one line. */
+  /** Says it to who reads the message, on one line. */
   canonical: string;
   /** The first words, that the owner can change. */
   text?: string;
+  /** What the owner wrote already, in the place of these words. */
+  wrote?: string;
+  /** Takes what they wrote out of the field where it was, once this one holds it. */
+  taken?: () => void;
+  /** Why the Chief has it, and not the agent it is about. */
+  note?: string;
 }
 
 /** A text that the app proposed. It says what it is about, and never touches what the owner writes. */
@@ -18,9 +25,10 @@ export interface Proposal {
   text: string;
   /** The owner sent it. Until it arrives it is theirs, as if they had changed it. */
   sent?: boolean;
+  note?: string;
 }
 
-/** What waits to leave for the Chief: the text of the owner, and what the app proposed over it. The last one is in the field. */
+/** What waits to leave for the Chief or an agent: the text of the owner, and what the app proposed over it. The last one is in the field. */
 export interface Writing {
   own: string;
   proposals: readonly Proposal[];
@@ -31,7 +39,8 @@ export const inField = ({ own, proposals }: Writing) => proposals.at(-1)?.text ?
 const isProposal = (one: unknown): one is Proposal =>
   !!one &&
   typeof one === 'object' &&
-  ['label', 'canonical', 'proposed', 'text'].every((key) => typeof Reflect.get(one, key) === 'string');
+  ['label', 'canonical', 'proposed', 'text'].every((key) => typeof Reflect.get(one, key) === 'string') &&
+  ['string', 'undefined'].includes(typeof Reflect.get(one, 'note'));
 
 /**
  * What this device keeps from one window to the next. An older app had one draft for all: what it `sent` about
@@ -48,6 +57,22 @@ export function restored(own: string | null, proposals: string | null, sent?: St
   return { own: own ?? '', proposals: Array.isArray(list) ? list.filter(isProposal) : [] };
 }
 
+export const readWriting = (key: string) =>
+  restored(localStorage.getItem(key + ':draft'), localStorage.getItem(key + ':about:draft'));
+
+/** Throws when this device refuses to keep it. */
+export function keepWriting(key: string, { own, proposals }: Writing) {
+  /** A text of the owner has its list beside it, even empty: without one it would pass for the one draft of an older app. */
+  const kept = own || proposals.length > 0;
+  for (const [name, text] of [
+    [':draft', own],
+    [':about:draft', kept ? JSON.stringify(proposals) : ''],
+  ]) {
+    if (text) localStore.setItem(key + name, text);
+    else localStore.removeItem(key + name);
+  }
+}
+
 /** The keys that were pressed go to the text in the field, and to no other. */
 export function typed({ own, proposals }: Writing, text: string): Writing {
   const last = proposals.at(-1);
@@ -59,7 +84,7 @@ export function typed({ own, proposals }: Writing, text: string): Writing {
  * another window may have written there since, and only the proposal that leaves is the one of this window. When the
  * device has other words for that one, another window wrote them later: they did not leave, and they stay.
  */
-export function sending(shown: Writing, { reference }: StoredPendingMessage, kept = shown): Writing {
+export function sending(shown: Writing, { reference }: Pick<StoredPendingMessage, 'reference'>, kept = shown): Writing {
   const leaves = shown.proposals.find(({ canonical }) => canonical === reference);
   if (!leaves || kept.proposals.some(({ canonical, text }) => canonical === reference && text !== leaves.text)) return kept;
   return { own: kept.own, proposals: [...kept.proposals.filter(({ canonical }) => canonical !== reference), { ...leaves, sent: true }] };
@@ -70,15 +95,20 @@ const subjectOf = (canonical: string) => /^(?:question:\S+|check:[^\s:]+:\S+)(?=
 
 /**
  * A new proposal takes the field. One that the owner changed, sent, or gave files to, waits under it: they find
- * it back when this one leaves. One that nobody touched makes room.
+ * it back when this one leaves. One that nobody touched makes room. What they wrote already joins what they wrote
+ * here about the same thing.
  */
 export function propose({ own, proposals }: Writing, reference: ChatReference, files: readonly { about?: string }[]): Writing {
-  const { label, canonical, text = '' } = reference;
+  const { label, canonical, text = '', wrote, note } = reference;
   const touched = (one: Proposal) =>
     one.sent || one.text !== one.proposed || files.some(({ about }) => about === one.canonical);
   const known = proposals.find((one) => subjectOf(one.canonical) === subjectOf(canonical));
   const kept = proposals.filter((one) => one !== known && touched(one));
-  return { own, proposals: [...kept, known && touched(known) ? known : { label, canonical, proposed: text, text }] };
+  const last =
+    known && touched(known)
+      ? { ...known, text: [known.text, wrote].filter(Boolean).join('\n\n') }
+      : { label, canonical, proposed: text, text: wrote ?? text };
+  return { own, proposals: [...kept, { ...last, ...(note && { note }) }] };
 }
 
 /** Each file with what it is for. One whose proposal has left without it waits in the field of the owner. */
@@ -137,6 +167,22 @@ export function remaining(
         device.proposals.some((one) => subjectOf(one.canonical) === subjectOf(canonical)) || !left(text, canonical),
     ),
   };
+}
+
+/** The most that a message holds, for the Chief as for an agent. */
+const bytes = 8192;
+
+/** What leaves: what it is about on a line of its own, then the words and the files. Null when it is too long. */
+export function letter(about: Pick<Proposal, 'canonical'> | undefined, ...parts: string[]) {
+  const body = [about ? `Réf : ${about.canonical}` : '', ...parts].filter(Boolean).join('\n\n');
+  return new TextEncoder().encode(body).length > bytes ? null : body;
+}
+
+/** An agent has a message, and its receipt holds nothing else: the text that made it has left. */
+export function delivered({ own, proposals }: Writing, message: string): Writing {
+  const left = proposals.find((one) => letter(one, one.text) === message);
+  if (left) return { own, proposals: proposals.filter((one) => one !== left) };
+  return { own: own === message ? '' : own, proposals };
 }
 
 /**

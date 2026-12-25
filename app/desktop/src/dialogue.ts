@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import type { Delivery } from './decisions';
 import type { Scope, Space, Cursor } from './desktop';
 import type { MessageCapability, ProfileIdentity } from './dialogueState';
+import type { Writing } from './writing';
 export type Subject = { id: string; label: string; thread?: string; root?: string; saved?: string };
 export type LiveStep = {
   id: string;
@@ -376,8 +377,8 @@ export function submitsMessage(event: KeyboardEvent) {
 export const cachePrefix = (scope: Pick<Scope, 'target' | 'board'>) =>
   'fleet:dialogue:' + scope.target + ':' + scope.board.desktop.feed.cursor.epoch + ':';
 
-/** The drafts of agents that this device refused to keep, for as long as the window is open. */
-export const memory = new Map<string, string>();
+/** What this device refused to keep of the drafts for each agent, for as long as the window is open. */
+export const memory = new Map<string, Writing>();
 
 export function clearDrafts(scope: Scope) {
   const prefix = cachePrefix(scope);

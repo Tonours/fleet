@@ -467,9 +467,9 @@ test('AC-3 · the decisions made for the owner open from their number, five at a
     'Question 1 ?',
     'Réponse 1.',
     'Les tableurs français l’ouvrent.',
-    /^Export csv, .*21:00\.$/,
+    /^Export csv, .*21:00\. Revenir dessus$/,
   ]);
-  await expect(items.nth(1).locator('p').last()).toHaveText(/^Export csv, .*21:01\. Son coordinateur a répondu\.$/);
+  await expect(items.nth(1).locator('p').last()).toHaveText(/^Export csv, .*21:01\. Son coordinateur a répondu\. Revenir dessus$/);
   await expect(items.nth(1).getByText('Export csv', { exact: true })).toHaveAttribute('title', 'Export csv · PRD-1234');
   await expect(items.nth(2).locator('p').last()).toHaveText(/^On demandait, .*21:02\. Un spécialiste a répondu\.$/);
   await expect(decisions(page).locator('[data-part=decided-page] > div > p')).toHaveText('J’ai aussi trié quatre propositions.');
@@ -480,7 +480,9 @@ test('AC-3 · the decisions made for the owner open from their number, five at a
   await decisions(page).getByRole('button', { name: 'Voir l’autre' }).press('Enter');
   await expect(items).toHaveCount(11);
   await expect(items.nth(10)).toBeFocused();
-  await expect(decisions(page).getByRole('button')).toHaveAccessibleName('Fermer Tranché pour toi');
+  const buttons = decisions(page).getByRole('button');
+  await expect(buttons).toHaveText(['', ...Array(10).fill('Revenir dessus')]);
+  await expect(buttons.first()).toHaveAccessibleName('Fermer Tranché pour toi');
 
   await page.keyboard.press('Escape');
   await expect(decisions(page)).toHaveCount(0);

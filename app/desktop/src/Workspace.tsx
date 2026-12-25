@@ -838,7 +838,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       if (page) page.focus({ preventScroll: true });
       else toTitle();
     });
-  }, [pages.columns, following, pages.page]);
+  }, [pages.columns, following, pages.page, pages.list?.key]);
   const steps = useWalk(pages, main, title);
   /**
    * Escape leaves one thing at a time: the text being written, what is unfolded in the conversation, the page

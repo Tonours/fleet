@@ -1922,6 +1922,17 @@ for (const [what, dialogue] of [['has nothing to sum up', true], ['has no conver
     await expect(name(page)).toHaveText('Reparer la ci');
   });
 
+test('The recap that takes the place of a list with the focus gives it to the page beside', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 2560, height: 1440 });
+  const { chat } = await day(page, { ...morning(), prepare: (chat) => void chat.reads.set('feed', 1200) });
+  await subjects(page).getByRole('button', { name: /^Nora/ }).focus();
+  chat.reads.set('feed', 1100);
+  await poll(page);
+  await expect(list(page).locator('[data-part=return]')).toBeVisible();
+  await expect(subjects(page)).toHaveCount(0);
+  await expect(name(page)).toBeFocused();
+});
+
 test('One button is filled over the columns: the answer that is ready, before the message', { tag: '@flow' }, async ({ page }) => {
   await day(page, morning());
   await atRest(page).click();

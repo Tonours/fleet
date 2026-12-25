@@ -165,7 +165,11 @@ export function createPlace() {
     const answers = opening().querySelector('[data-part=priority]')?.contains(document.activeElement);
     const able = pinned || (!!news() && !answers);
     /** As far as the page went when the owner sent the view on: what has come under it since is still to follow. */
-    if (able && goal > 1 && Math.abs(goal - main.scrollTop) <= 1) ended = Math.min(ended, goal);
+    if (able && goal > 1 && Math.abs(goal - main.scrollTop) <= 1) {
+      ended = Math.min(ended, goal);
+      /** The view got there. Who comes back to that place later, by the scroll bar, reads there. */
+      goal = 0;
+    }
     follows = able && Math.min(ended, end()) - main.scrollTop < 48 ? 'end' : 'lines';
   }
 

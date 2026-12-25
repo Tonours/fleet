@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { housed, inField, propose, putAway, received, restored, sending, typed } from '../src/writing.ts';
+import { answers, housed, inField, over, propose, putAway, received, remaining, restored, sending, typed } from '../src/writing.ts';
 
 const tarifs = { label: 'Page des tarifs', canonical: 'check:unknown Page des tarifs', text: 'Vérifie si elle est partie.' };
 const menu = { label: '« Un seul menu ? »', canonical: 'question:q0 « Un seul menu ? »' };
@@ -96,6 +96,39 @@ test('a message sent by an older window takes the text it was written in', () =>
   assert.equal(received({ own: 'dossier', proposals: [] }, { ...pending, message }).own, 'dossier');
   const own = { own: 'Classe le dossier', proposals: [] };
   assert.deepEqual(received(own, { ...pending, message }, [], true), own, 'not once the owner writes apart');
+});
+
+test('what was typed here goes over what the device keeps, each text by what it is about', () => {
+  const both = typed(propose(typed(propose(mine, tarifs, []), 'Laisse tomber'), menu, []), 'Un seul');
+  const device = { own: 'Écrit ailleurs', proposals: typed(propose(mine, tarifs, []), 'Écrit ailleurs aussi').proposals };
+  const texts = ({ own, proposals }) => [own, ...proposals.map(({ text }) => text)];
+  assert.deepEqual(texts(over(device, both, new Set())), texts(device));
+  assert.deepEqual(texts(over(device, both, new Set([undefined]))), [mine.own, 'Écrit ailleurs aussi']);
+  assert.deepEqual(texts(over(device, both, new Set([tarifs.canonical]))), ['Écrit ailleurs', 'Laisse tomber']);
+  assert.deepEqual(texts(over(device, both, new Set([menu.canonical]))), ['Écrit ailleurs', 'Écrit ailleurs aussi', 'Un seul']);
+  const inFront = { own: '', proposals: propose(mine, menu, []).proposals };
+  assert.deepEqual(texts(over(inFront, both, new Set([tarifs.canonical]))), ['', 'Laisse tomber', ''], 'one that waited under the field stays there');
+});
+
+test('a message answers its proposal while it is there, else it is the text of the owner', () => {
+  const about = { ...pending, reference: tarifs.canonical, draft: tarifs.text, message: 'x' };
+  assert.equal(answers(propose(mine, tarifs, []), about), tarifs.canonical);
+  assert.equal(answers(mine, about), undefined);
+  const open = propose(mine, tarifs, []);
+  assert.deepEqual(received(open, about, [], true, true), open, 'typed here, with the words that another window sent');
+});
+
+test('without a receipt a text leaves once the device lost it and the conversation has it', () => {
+  const open = propose(mine, tarifs, []);
+  const empty = { own: '', proposals: [] };
+  const both = [mine.own, `Réf : ${tarifs.canonical}\n\n${tarifs.text}`];
+  const nowhere = () => false;
+  assert.deepEqual(remaining(open, empty, both, nowhere), empty);
+  assert.deepEqual(remaining(open, open, both, nowhere), open, 'the device has them');
+  assert.deepEqual(remaining(open, empty, [], nowhere), open, 'an older window wrote over the device');
+  assert.deepEqual(remaining(open, empty, [tarifs.text, `Réf : ${menu.canonical}\n\n${tarifs.text}`], nowhere), open, 'the same words about something else');
+  assert.deepEqual(remaining(open, empty, both, (about) => !about), { ...open, proposals: [] }, 'typed here');
+  assert.deepEqual(remaining(open, empty, both, (about) => about === tarifs.canonical), { ...open, own: '' }, 'with a file here');
 });
 
 test('a draft that came from the device leaves with its message, one typed in this window stays', () => {

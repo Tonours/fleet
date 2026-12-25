@@ -7,6 +7,7 @@ import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type Reac
 import { ArrowUp } from 'lucide-react';
 import { Button, firstClick } from '#components/ui/button';
 import { cn } from '#lib/utils';
+import type { AgentExactRef } from './agents';
 import { dateLabel } from './board';
 import type { Member, Mission, Scope } from './desktop';
 import {
@@ -78,6 +79,12 @@ function saved(key: string) {
 }
 
 const threadKey = (scope: Scope, target: AgentTarget) => cachePrefix(scope) + 'agent:' + JSON.stringify(target);
+
+/** Where the owner writes to this agent, if this host lets them. */
+export const targetOf = ({ board }: Scope, ref?: AgentExactRef | null): AgentTarget | null =>
+  ref?.privateRoot && board.desktop.agentDialogue
+    ? { thread: ref.memberId, generation: ref.generation, root: ref.privateRoot }
+    : null;
 
 /** What waits in the field of an agent, on this device. */
 export function agentDraft(scope: Scope, target: AgentTarget) {

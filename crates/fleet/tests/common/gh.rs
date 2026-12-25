@@ -205,10 +205,11 @@ fn graphql(state: &Value, prs: &[Value], argv: &[String]) -> Result<Reply, Reply
         return Err(refused(stderr));
     }
     let number = given("number=").and_then(|number| number.parse::<i64>().ok());
-    let pr = prs.iter().find(|pr| pr["number"].as_i64() == number);
-    let reviews = pr
-        .and_then(|pr| pr["reviews"].as_array())
-        .map_or(&[][..], Vec::as_slice);
+    let Some(pr) = prs.iter().find(|pr| pr["number"].as_i64() == number) else {
+        let data = json!({ "repository": { "pullRequest": null } });
+        return Ok(unresolved(&data, &[json!(["repository", "pullRequest"])]));
+    };
+    let reviews = pr["reviews"].as_array().map_or(&[][..], Vec::as_slice);
     // Fleet asks for the last 30.
     let nodes: Vec<Value> = reviews[reviews.len().saturating_sub(30)..]
         .iter()
@@ -256,11 +257,23 @@ fn page(nodes: Vec<Value>) -> Value {
     json!({ "totalCount": nodes.len(), "nodes": nodes[..nodes.len().min(100)] })
 }
 
-/// GitHub's answer about several PRs. One that is missing fails the command,
-/// which still prints the others.
+/// GitHub's answer when PRs are missing: the command fails, and still prints
+/// what was found.
+fn unresolved(data: &Value, paths: &[Value]) -> Reply {
+    let errors: Vec<Value> = paths
+        .iter()
+        .map(|path| json!({ "type": "NOT_FOUND", "path": path }))
+        .collect();
+    Reply {
+        stdout: json!({ "data": data, "errors": errors }).to_string(),
+        ..refused("gh: Could not resolve to a PullRequest")
+    }
+}
+
+/// GitHub's answer about several PRs.
 fn together(prs: &[Value], asked: &[&str]) -> Reply {
     let mut data = json!({});
-    let mut errors = Vec::new();
+    let mut missing = Vec::new();
     for text in asked {
         let alias = text.split(':').next().expect("an alias");
         let number = text
@@ -282,18 +295,15 @@ fn together(prs: &[Value], asked: &[&str]) -> Reply {
         };
         match prs.iter().find(same) {
             Some(pr) => data[alias]["pullRequest"] = as_the_api_tells(pr, text),
-            None => errors.push(json!({ "type": "NOT_FOUND", "path": [alias, "pullRequest"] })),
+            None => missing.push(json!([alias, "pullRequest"])),
         }
     }
-    if errors.is_empty() {
-        return Reply {
-            stdout: json!({ "data": data }).to_string(),
-            ..Reply::default()
-        };
+    if !missing.is_empty() {
+        return unresolved(&data, &missing);
     }
     Reply {
-        stdout: json!({ "data": data, "errors": errors }).to_string(),
-        ..refused("gh: Could not resolve to a PullRequest")
+        stdout: json!({ "data": data }).to_string(),
+        ..Reply::default()
     }
 }
 

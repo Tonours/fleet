@@ -69,7 +69,8 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2]
-    # GitHub adds up the outputs of a matrix: the shard that leaves one empty does not erase it.
+    # GitHub: "When using a matrix, job outputs will be combined from all jobs inside the matrix", and an empty one "does not override a value".
+    # https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#using-job-outputs-in-a-matrix-job
     outputs:
       shard-1: ${{ steps.suite.outputs.shard-1 }}
       shard-2: ${{ steps.suite.outputs.shard-2 }}

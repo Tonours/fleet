@@ -522,7 +522,7 @@ test('An answer found again without its words gets them from the daemon', { tag:
   await forget(page);
   chat.state.answers = undefined;
   await page.reload();
-  await expect(told(page)).toHaveText(/^f_Chief08:45C’est transmis aux agents\.$/);
+  await expect(told(page)).toHaveText(/^f_Chief08:45C’est transmis à Interface et API\.$/);
   chat.state.answers = kept;
   await poll(page);
   await expect(told(page)).toHaveCount(3);

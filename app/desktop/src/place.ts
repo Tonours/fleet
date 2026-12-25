@@ -40,8 +40,8 @@ export function createPlace() {
   let room = 0;
   /** Where the page was put or read last. A scroll that ends there is not the owner's. */
   let put = 0;
-  /** What was left under the view then. */
-  let left = 0;
+  /** Where it ended when its sizes were last told. What has grown since is not the owner's doing. */
+  let ended = 0;
   /** What had the keyboard in the request, if it showed, and the room it showed in. */
   let held: HTMLElement | null = null;
   let size = '';
@@ -58,7 +58,7 @@ export function createPlace() {
   const sticks = () => getComputedStyle(foot).position === 'sticky';
   /** The owner writes in a field that scrolls with the page: it holds the view. */
   const writes = () => !sticks() && foot.contains(document.activeElement);
-  const rest = () => main.scrollHeight - main.clientHeight - main.scrollTop;
+  const end = () => main.scrollHeight - main.clientHeight;
   /** The column can take its width after the window: the agents come beside it a moment later. */
   const measure = () => `${main.offsetWidth} × ${innerHeight}`;
 
@@ -77,7 +77,6 @@ export function createPlace() {
 
   function settle() {
     put = main.scrollTop;
-    left = rest();
     size = measure();
     const focused = document.activeElement as HTMLElement | null;
     held = focused && opening().contains(focused) && inView(rowOf(focused)) ? focused : null;
@@ -149,7 +148,8 @@ export function createPlace() {
   /** The owner scrolled, or something was brought into view: from there the view follows the end, or only what shows. */
   function moved() {
     const answers = opening().querySelector('[data-part=priority]')?.contains(document.activeElement);
-    follows = rest() < 48 && (pinned || (!!news() && !answers)) ? 'end' : 'lines';
+    const left = Math.min(ended, end()) - main.scrollTop;
+    follows = left < 48 && (pinned || (!!news() && !answers)) ? 'end' : 'lines';
   }
 
   /** The columns came, or left. What was read shows on. A scroll still to come was made in the page as it is now. */
@@ -170,7 +170,7 @@ export function createPlace() {
     }
     const unfolds = follows !== 'request' && main.querySelector('details[open]:focus-within');
     /** Only what pushes the end away is followed. A field that gets shorter brings it nearer: nobody moves. */
-    const nearer = follows === 'end' && rest() <= left;
+    const nearer = follows === 'end' && end() <= ended;
     /** In a room of another size, what has the keyboard in the request shows on. */
     const kept = size !== measure() && held === document.activeElement ? held : null;
     if (pinned !== isPinned(opening())) turn();
@@ -185,6 +185,7 @@ export function createPlace() {
       if (main.scrollTop !== at) follows = 'lines';
     }
     settle();
+    ended = end();
   }
 
   /** Something came or left. The opening and the field get their room before the page is drawn, then the view is held. */

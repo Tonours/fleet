@@ -219,6 +219,57 @@ for (const [what, from, to] of [['come', 479, 480], ['leave', 480, 479]] as cons
     expect(Math.abs(await jump.evaluate(({ moved }) => moved))).toBeLessThan(1);
   });
 
+for (const height of [420, 900])
+  test(`a reader back at the end follows what comes in the same frame, and a text without room moves nobody, in a window of ${height} px`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height });
+    const rig = await open(page, clock(), true, true);
+    seedMessages(rig.chat, 12);
+    await rig.refresh();
+    await expect(page.locator('[data-part=message]')).toHaveCount(12);
+    for (const [what, up] of [['a message', 0], ['an image', 0], ['an image that goes', 0], ['a text without room', 40]] as const) {
+      /** Two tasks, the scroll then what comes. Once more when a frame falls between them. */
+      const together = () => page.getByRole('main').evaluate(async (main, [what, up]) => {
+        const settled = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+        const task = () => new Promise((done) => {
+          const { port1, port2 } = new MessageChannel();
+          port1.onmessage = done;
+          port2.postMessage(null);
+        });
+        const box = (height: number) => {
+          const el = document.createElement('div');
+          el.style.height = `${height}px`;
+          return el;
+        };
+        const last = [...main.querySelectorAll('[data-part=message]')].at(-1)!;
+        const image = box(what === 'an image that goes' ? 60 : 0);
+        last.append(image);
+        /** The app hears of a message or a text at once. Of an image it hears the size, after the scroll. */
+        const comes = {
+          'a message': () => last.append(box(60)),
+          'an image': () => (image.style.height = '60px'),
+          'an image that goes': () => (image.style.height = '0'),
+          'a text without room': () => last.append(''),
+        };
+        main.scrollTop = up ? main.scrollHeight : 0;
+        await settled();
+        await task();
+        let told = false;
+        main.addEventListener('scroll', () => (told = true), { once: true });
+        main.scrollTop = main.scrollHeight - main.clientHeight - up;
+        await task();
+        comes[what]();
+        const same = !told;
+        await settled();
+        // An end that came nearer is still the end: what comes next is followed.
+        if (what === 'an image that goes') last.append(box(60));
+        await settled();
+        return same;
+      }, [what, up] as const);
+      await expect.poll(together).toBe(true);
+      await expect.poll(() => fromEnd(page), what).toBeCloseTo(up, 0);
+    }
+  });
+
 test('each space has one title', { tag: '@component' }, async ({ page }) => {
   await open(page, undefined, true, true);
   for (const key of ['1', 'p', '2', '4']) {

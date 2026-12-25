@@ -1590,6 +1590,16 @@ test('A session that goes further back than what was read does not say that its 
   await expect(beside(page)).toContainText('Aucun message de l’agent pour le moment.');
 });
 
+test('Work that came after the only words of an agent folds too, and opens under them', { tag: '@flow' }, async ({ page }) => {
+  const typed = { thread: 't0', id: 'typed', source: 'terminal' as const, at: now - 300_000, text: 'Relance le job.' };
+  await day(page, { ...morning(), asks: [], prepare: (chat) => void chat.stream.push(typed) });
+  await expect(texts(page)).toHaveText([portal.said!]);
+  await expect(fold(page)).toHaveText('Travail depuis 08:33');
+  await expect(beside(page)).not.toContainText(typed.text);
+  await fold(page).click();
+  await expect(beside(page).getByText(typed.text)).toBeVisible();
+});
+
 test('A host that does not give the sessions says so, not that the agent said nothing', { tag: '@flow' }, async ({ page }) => {
   const rig = await day(page, { ...morning(), asks: [], adjust: ({ desktop }) => (desktop.agentStream = false) });
   await expect(beside(page)).toContainText('Seuls les messages directs sont disponibles sur cet hôte.');

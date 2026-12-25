@@ -1,5 +1,6 @@
 //! A `gh` steered by the test: its PRs, or routes that say what a command
 //! answers, once or always, after a delay or a file. Any other command fails.
+//! `stdout`, `stderr` and `exit` beside them answer all that no route takes.
 //! Its PRs are those of one repository, whatever the folder of the call: a test
 //! with two repositories that have the same branch or number says the answers
 //! in routes.
@@ -90,7 +91,11 @@ fn answer(state: &Mutex<Value>, call: &Call) -> Result<Reply, Reply> {
     drop(guard);
     let empty = Vec::new();
     let prs = state["prs"].as_array().unwrap_or(&empty);
-    if route.is_none() && at(0) == Some("api") && at(1) == Some("graphql") {
+    let steered = route.as_ref().unwrap_or(&state);
+    let silent = ["stdout", "stderr", "exit"]
+        .iter()
+        .all(|part| steered[part].is_null());
+    if route.is_none() && silent && at(0) == Some("api") && at(1) == Some("graphql") {
         return graphql(&state, prs, argv);
     }
     let fields: Vec<&str> = call.after("--json").unwrap_or("").split(',').collect();
@@ -118,10 +123,6 @@ fn answer(state: &Mutex<Value>, call: &Call) -> Result<Reply, Reply> {
             .collect(),
         _ => None,
     };
-    let steered = route.as_ref().unwrap_or(&state);
-    let silent = ["stdout", "stderr", "exit"]
-        .iter()
-        .all(|part| steered[part].is_null());
     if found.is_none() && silent {
         if at(0) == Some("pr") && at(1) == Some("view") {
             return Err(refused("GraphQL: Could not resolve to a PullRequest\n"));

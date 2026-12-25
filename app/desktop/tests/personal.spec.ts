@@ -862,7 +862,7 @@ test('The linked mission tells the failure of any agent that holds the pull requ
       { ...agent, id: 'm1', state: 'resolved', stage: 'done', base: 'Finished', pr },
       { ...agent, id: 'm2', state: 'working', stage: 'checks', base: '#42 · Checks failed', pr },
       // Another pull request says nothing of this one.
-      { ...agent, id: 'm3', state: 'blocked', stage: 'needs', base: 'Answer question', pr: { ...pr, number: 43, url: pr.url.replace('42', '43') } },
+      { ...agent, id: 'm3', state: 'blocked', stage: 'progress', base: 'Answer question', pr: { ...pr, number: 43, url: pr.url.replace('42', '43') } },
     ];
   }, true);
   await page.keyboard.press('p');

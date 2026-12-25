@@ -5246,6 +5246,97 @@ fn a_pr_renamed_before_its_merge_keeps_its_last_title() {
     assert_eq!(thread_json(&raw, "elsewhere")["pr"]["title"], "Another");
 }
 
+// it: (no TS counterpart) a new title makes no event: while GitHub lists a PR as the owner's, the last poll has it
+#[test]
+fn a_pr_renamed_while_it_is_open_has_its_new_title() {
+    use fleet::storage::db::{EventChanges, EventKind, NewEvent, OwnerPr, PrState, ThreadPr};
+    let Seeded { storage, _dir, .. } = seeded();
+    for (id, repo, number) in [
+        ("renamed", "o/r", 7),
+        // The remote of a checkout can write the address in another case than GitHub.
+        ("cased", "O/R", 7),
+        // It was open before Fleet watched the repository: no event names it.
+        ("untold", "o/r", 8),
+        // The PR of someone else, with the same number in another repository.
+        ("elsewhere", "o/other", 7),
+    ] {
+        storage.record_thread(&new_thread(id, id, None)).unwrap();
+        storage.prepare_thread(id, Some((id, "main"))).unwrap();
+        storage
+            .set_thread_state(id, ThreadState::Working, &ThreadFields::default())
+            .unwrap();
+        let pr = ThreadPr {
+            number,
+            url: format!("https://github.com/{repo}/pull/{number}"),
+            state: PrState::Open,
+            waiting: None,
+        };
+        storage.set_thread_pr(id, Some(&pr)).unwrap();
+    }
+    let event = |kind, repo: &str, thread: Option<&str>, title: &str| NewEvent {
+        kind,
+        subject: format!("{repo}#7"),
+        body: json!({ "repo": repo, "number": 7, "title": title }),
+        thread: thread.map(str::to_string),
+    };
+    let listed = |number, title: &str| OwnerPr {
+        repo: "o/r".into(),
+        number,
+        url: format!("https://github.com/o/r/pull/{number}"),
+        title: title.into(),
+        draft: false,
+        ready: false,
+        red: None,
+        conflict: None,
+        seen: vec![],
+        review: None,
+    };
+    let poll = |prs, events, gone, minutes| {
+        let changes = EventChanges {
+            prs,
+            events,
+            gone,
+            ..EventChanges::default()
+        };
+        let at = iso(real_now() - minutes * MINUTE);
+        storage.apply_events(&changes, &at).unwrap();
+        let raw = live_board(&storage);
+        ["renamed", "cased", "untold", "elsewhere"].map(|id| {
+            let title = &thread_json(&raw, id)["pr"]["title"];
+            title.as_str().unwrap_or("none").to_string()
+        })
+    };
+    let told = vec![
+        event(EventKind::Red, "o/r", Some("renamed"), "First"),
+        event(EventKind::Red, "o/r", Some("cased"), "First"),
+        event(EventKind::Red, "o/other", Some("elsewhere"), "Another"),
+    ];
+    assert_eq!(
+        poll(
+            vec![listed(7, "First"), listed(8, "Quiet")],
+            told,
+            vec![],
+            30
+        ),
+        ["First", "First", "Quiet", "Another"]
+    );
+    assert_eq!(
+        poll(
+            vec![listed(7, "Second"), listed(8, "Quiet")],
+            vec![],
+            vec![],
+            20
+        ),
+        ["Second", "Second", "Quiet", "Another"]
+    );
+    // It leaves the list with its last title.
+    let end = event(EventKind::Ended, "o/r", None, "Second");
+    assert_eq!(
+        poll(vec![], vec![end], vec![("o/r".into(), 7)], 10)[0],
+        "Second"
+    );
+}
+
 // it: (no TS counterpart) one word of GitHub gives the checks or the review of a thread, so its fact ends with one of them
 #[test]
 fn a_thread_tells_its_checks_or_its_review_and_never_both() {

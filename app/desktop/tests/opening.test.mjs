@@ -25,7 +25,11 @@ const makeBoard = ({ questions = [], proposals = [], needsYou, desktop, ...rest 
   },
   threads: page(),
   prs: { total: 0, read: 0, requests: [] },
-  desktop: { moreLive: 0, moreWork: 0, watchMore: 0, requestsMore: 0, ...desktop },
+  desktop: {
+    ...{ moreLive: 0, moreWork: 0, watchMore: 0, requestsMore: 0 },
+    feed: { cursor: { seq: 9001, epoch: 'e', witness: 'w' } },
+    ...desktop,
+  },
   ...rest,
 });
 const head = (overrides, options) =>
@@ -164,7 +168,7 @@ const alone = (id, present, overrides) =>
 /** A coordinator, then its workers. */
 const family = (...members) =>
   mission('c1', members.map((value, i) => member(i ? 'w' + i : 'c1', value)));
-const boardOf = (missions, overrides) => makeBoard({ ...overrides, desktop: { missions } });
+const boardOf = (missions, overrides, desktop) => makeBoard({ ...overrides, desktop: { missions, ...desktop } });
 
 const row = (thread, overrides = {}) => ({
   thread,
@@ -964,6 +968,46 @@ test('AC-4 · a subject seen for the first time is not news, one that changes it
   assert.deepEqual(newsOf(at(0, alone('A', 'going')), at(1, ticketed)), [['A a fini, sa PR est fusionnée.']]);
 });
 
+test('AC-4 · a subject that ended and left the board at once is told by the lists, when they are as recent', () => {
+  const through = (seq) => ({ seq, epoch: 'e', witness: 'w' + seq });
+  const board = (minutes, seq, ...missions) =>
+    freeze(boardOf(missions, { at: later(minutes) }, { feed: { cursor: through(seq) } }));
+  const lists = (from, seq, ...threads) =>
+    listed({ board: from, moved: moves(threads, { through: through(seq) }), decided: decide(0) });
+  const ended = row('A', { state: 'resolved', resolution: 'merged', pr: pull(12, 'merged') });
+  const [A, B] = [alone('A', 'going'), alone('B', 'going')];
+
+  const start = board(0, 1, A, B);
+  const first = lists(start, 1);
+  const opened = freeze(tell(undefined, asked, first, start));
+  const quiet = ['Deux sujets n’ont pas bougé.'];
+  const without = board(5, 3, B);
+  const waits = freeze(tell(opened, asked, first, without));
+  assert.deepEqual(messagesOf(waits), [quiet], 'its row is not read yet');
+
+  const late = lists(board(4, 2, B), 2, row('A', { failed: true }));
+  assert.deepEqual(messagesOf(tell(waits, asked, late, without)), [quiet], 'the lists are older than the board');
+  const other = { ...lists(without, 3, ended), cursor: { ...through(3), epoch: 'x' } };
+  assert.deepEqual(messagesOf(tell(waits, asked, other, without)), [quiet], 'they are of another journal');
+  const told = freeze(tell(waits, asked, lists(without, 3, ended), without));
+  assert.deepEqual(messagesOf(told), [quiet, ['A a fini, sa PR est fusionnée.']]);
+  assert.equal(told.messages.at(-1).at, later(5));
+  assert.equal(tell(told, asked, lists(without, 3, ended), without), told, 'told once');
+  assert.deepEqual(messagesOf(tell(told, asked, first, board(9, 4, B))), [quiet, ['A a fini, sa PR est fusionnée.']]);
+
+  const back = board(9, 4, alone('A', 'finished'), B);
+  assert.deepEqual(messagesOf(tell(waits, asked, first, back)), [quiet, ['A a fini, sa PR est fusionnée.']], 'it comes back ended');
+  assert.deepEqual(messagesOf(tell(told, asked, first, back)), [quiet, ['A a fini, sa PR est fusionnée.']], 'it is not told again');
+
+  const beyond = freeze(tell(undefined, asked, lists(without, 3, row('A')), without));
+  assert.deepEqual(messagesOf(beyond), [['Un sujet avance, un n’a pas bougé.']], 'the board never had it');
+  const past = board(9, 4, B);
+  assert.deepEqual(messagesOf(tell(beyond, asked, lists(past, 4, ended), past))[1], ['A a fini, sa PR est fusionnée.']);
+
+  const next = { ...lists(without, 3, ended), raised: {}, visit: 2 };
+  assert.deepEqual(messagesOf(tell(told, next, next, without)), [['Depuis hier soir, A a fini. Un autre n’a pas bougé.']]);
+});
+
 test('AC-4 · several news of one reading share one message, one sentence each, failures first', () => {
   const start = at(0, alone('A', 'going'), alone('B', 'going'), alone('C', 'going'));
   const both = at(2, alone('A', 'finished'), alone('B', 'failed'), alone('C', 'going'));
@@ -1027,6 +1071,27 @@ test('AC-4 · an opening that comes back takes the place of what came without an
   assert.deepEqual([all.acted, all.reading], [false, next]);
   assert.deepEqual([...all.before, ...all.messages].map(({ nth }) => nth), [0, 1, 2], 'two of them can have the same time');
   assert.deepEqual(messagesOf(tell(all, { raised: {}, visit: 3 }, next, next.board)), [words, failure, again], 'its reading is not there yet');
+});
+
+test('AC-4 · an opening takes the place of the news of a subject whose mission has another id since', () => {
+  const at = (minutes, ...missions) => freeze(boardOf(missions, { at: later(minutes) }));
+  const [B, ticket] = [alone('B', 'going'), { id: 'ticket:7' }];
+  const end = { state: 'resolved', resolution: 'merged', pr: pull(12, 'merged') };
+  const both = (present) => ({ ...family(presents[present], presents[present]), ...ticket });
+  for (const [change, going, finished, after, moved, name] of [
+    ['it left the board', alone('A', 'going', ticket), alone('A', 'finished', ticket), [], row('A', end), 'A'],
+    ['it got a ticket', alone('A', 'going'), alone('A', 'finished'), [alone('A', 'finished', ticket)], row('A', end), 'A'],
+    ['one of its agents moved', both('going'), both('finished'), [], row('w1', { ...end, root: 'c1' }), 'W1'],
+  ]) {
+    const start = at(0, going, B);
+    const quiet = listed({ board: start, moved: moves([]), decided: decide(0) });
+    const news = freeze(tell(tell(undefined, asked, quiet, start), asked, quiet, at(5, finished, B)));
+    assert.equal(news.messages.length, 2, change);
+    const board = at(90, ...after, B);
+    const next = listed({ board, moved: moves([moved]), decided: decide(0) }, 1, { raised: {}, visit: 2 });
+    const words = `Depuis hier soir, ${name} a fini. Un autre n’a pas bougé.`;
+    assert.deepEqual(messagesOf(tell(news, next, next, board)), [[words]], change);
+  }
 });
 
 test('AC-6 · an opening that comes back is quiet only after the interval last told', () => {
@@ -1118,8 +1183,8 @@ test('AC-6 · after a mark, what this opening showed stays in the third column w
       'B | CI en échec, son agent s’en occupe',
       'A | PR fusionnée',
       'C | En cours',
-      'Trois PR ont bougé | Dans Mes PR',
-      'Deux ont été rangés',
+      'Au moins trois PR ont bougé | Dans Mes PR',
+      'Au moins deux ont été rangés',
       'Une partie de l’historique manque',
     ],
   );
@@ -1132,6 +1197,37 @@ test('AC-6 · after a mark, what this opening showed stays in the third column w
 
   const reopened = listed(scene({}), 2, { raised: {} });
   assert.deepEqual(keep(marked, reopened), { last: reopened }, 'the next opening shows its own interval');
+});
+
+test('AC-6 · a count of two readings is the least there is, since one of them can be in both', () => {
+  /** The column once a mark has closed the first reading. */
+  const after = (one, other) => {
+    const [first, last] = [listed(scene(one)), listed(scene(other), 2)];
+    const { lines, decided } = presentOf(keep(keep(undefined, first), last), last.board).column;
+    return [...lines.map(({ title }) => title), ...(decided ? [plain(decided.title)] : [])];
+  };
+  for (const [one, other, expected] of [
+    [{ prs: 3 }, { prs: 1 }, 'Au moins trois PR ont bougé'],
+    [{ prs: 1 }, { prs: 1 }, 'Au moins une PR a bougé'],
+    [{ prs: 3 }, {}, 'Trois PR ont bougé'],
+    [{}, { prs: 1 }, 'Une PR a bougé'],
+    [{ deleted: 1 }, { deleted: 2 }, 'Au moins deux ont été rangés'],
+    [{ deleted: 1 }, { deleted: 1 }, 'Au moins un a été rangé'],
+    [{ deleted: 1 }, {}, 'Un a été rangé'],
+    [{ proposals: 4 }, { proposals: 2 }, 'J’ai trié au moins quatre propositions pour toi'],
+    [{ proposals: 1 }, { proposals: 1 }, 'J’ai trié au moins une proposition pour toi'],
+    [{}, { proposals: 2 }, 'J’ai trié deux propositions pour toi'],
+  ])
+    assert.deepEqual(after(one, other), [expected]);
+
+  const counts = [{ prs: 2, deleted: 1, proposals: 1 }, { prs: 1, deleted: 1, proposals: 1 }, {}];
+  const readings = counts.map((spec, i) => listed(scene(spec), i + 1));
+  const { column } = presentOf(readings.reduce(keep, undefined), readings[2].board);
+  assert.deepEqual(
+    [...column.lines.map(({ title }) => title), plain(column.decided.title)],
+    ['Au moins deux PR ont bougé', 'Au moins un a été rangé', 'J’ai trié au moins une proposition pour toi'],
+    'a later mark does not forget it',
+  );
 });
 
 test('AC-4 · nothing moves under the pointer: words follow in place, a new line waits', () => {

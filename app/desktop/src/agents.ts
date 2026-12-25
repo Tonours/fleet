@@ -454,6 +454,8 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
 
     const searchParts = [
       name,
+      fullName,
+      recorded,
       member.slug,
       project,
       present,
@@ -559,7 +561,7 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
       terminalStateLabel,
       livePositive,
       tone,
-      searchText: [name, fullName, statusLabel, terminalStateLabel, 'panneau hors mission agent agents']
+      searchText: [name, fullName, recorded, statusLabel, terminalStateLabel, 'panneau hors mission agent agents']
         .filter(Boolean)
         .join(' '),
       sortRank,
@@ -591,7 +593,7 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
       terminalStateLabel: null,
       livePositive: status.livePositive,
       tone: status.tone,
-      searchText: [name, fullName, project, status.statusLabel, 'catalogue tick one-shot agent agents']
+      searchText: [name, fullName, recorded, project, status.statusLabel, 'catalogue tick one-shot agent agents']
         .filter(Boolean)
         .join(' '),
       sortRank: status.sortRank,

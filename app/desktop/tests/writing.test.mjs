@@ -108,6 +108,11 @@ test('what was typed here goes over what the device keeps, each text by what it 
   assert.deepEqual(texts(over(device, both, new Set([menu.canonical]))), ['Écrit ailleurs', 'Écrit ailleurs aussi', 'Un seul']);
   const inFront = { own: '', proposals: propose(mine, menu, []).proposals };
   assert.deepEqual(texts(over(inFront, both, new Set([tarifs.canonical]))), ['', 'Laisse tomber', ''], 'one that waited under the field stays there');
+  const turned = { own: '', proposals: both.proposals.map((one) => ({ ...one, text: `${one.label} ailleurs` })).reverse() };
+  assert.deepEqual(over(turned, both, new Set([menu.canonical])).proposals.map(({ canonical, text }) => [canonical, text]), [
+    [tarifs.canonical, `${tarifs.label} ailleurs`],
+    [menu.canonical, 'Un seul'],
+  ], 'the one in the field stays in the field, wherever the device keeps it');
 });
 
 test('a message answers its proposal while it is there, else it is the text of the owner', () => {

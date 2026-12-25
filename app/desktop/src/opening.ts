@@ -3,7 +3,7 @@ import type { Cursor, Member, Mission, Reading } from './desktop';
 import type { Decided, DecidedItem, Moved, MovedThread } from './dialogue';
 import { memberState, silence } from './facts.ts';
 import { capital, distinctNames, wholeName } from './names.ts';
-import { counted, inWords, some } from './waiting.ts';
+import { counted, inWords, some, sorted } from './waiting.ts';
 
 const day = (at: string) => new Date(at).toDateString();
 
@@ -43,6 +43,8 @@ interface Lists {
   board: Reading;
   moved: Moved;
   decided: Decided;
+  /** The counts of `moved` that join two readings. One subject can be in both, so there are at least this many. */
+  least?: { prs: boolean; deleted: boolean };
 }
 /** What a reading is asked for: an opening of the window, during a visit. */
 export interface Asked {
@@ -64,6 +66,8 @@ const agents = ['stopped', 'silent', 'working'] as const;
 export interface Subject {
   /** Its mission in the snapshot, or the one its root would have. */
   id: string;
+  /** Its agents stay the same when its mission takes another id: a ticket came, or it left the board. */
+  members: readonly string[];
   name: string;
   /** Its whole name and its ticket, for the tooltip. */
   whole: string;
@@ -126,7 +130,7 @@ export interface Column {
 
 /** For the nouns that take « un ». */
 const many = (n: number, noun: string) => `${inWords(n)} ${noun}${n > 1 ? 's' : ''}`;
-const pulls = (n: number) => `${n > 1 ? capital(inWords(n)) : 'Une'} PR`;
+const pulls = (n: number) => `${n > 1 ? inWords(n) : 'une'} PR`;
 const verb = (n: number, one: string, several: string) => (n > 1 ? several : one);
 const and = <T>(items: T[]): (T | string)[] =>
   items.flatMap((item, i) => (i === 0 ? [item] : [i === items.length - 1 ? ' et ' : ', ', item]));
@@ -204,6 +208,7 @@ function describe({ id, name, root, members }: Mission, board: Reading, rows: Mo
   const own = members.find(({ slug }) => slug === name);
   return {
     id,
+    members: members.map((member) => member.id),
     signature: own?.project ? `${own.project}/${name}` : name,
     kind,
     thread:
@@ -281,9 +286,9 @@ const SILENT_AFTER = 10 * 60_000;
 const rank = ({ kind, agent }: Found) =>
   kinds.indexOf(kind) * agents.length + (kind === 'failed' ? agents.indexOf(agent) : 0);
 
-/** The subjects that moved, in the order they are told, and the ones that did not. The snapshot does the grouping. */
-function gather({ board: snapshot, moved }: Omit<Lists, 'decided'>) {
-  const missions = snapshot.desktop.missions.filter(({ members }) => members.length);
+/** The board with the subjects that it no longer has, as the lists tell them, and what moved in each. */
+function complete({ board, moved }: Pick<Lists, 'board' | 'moved'>) {
+  const missions = board.desktop.missions.filter(({ members }) => members.length);
   const home = (id: string) => missions.find(({ members }) => members.some((member) => member.id === id));
   const rows = new Map<Mission, MovedThread[]>();
   const lost = new Map<string, MovedThread[]>();
@@ -299,14 +304,19 @@ function gather({ board: snapshot, moved }: Omit<Lists, 'decided'>) {
     rows.set(mission, group);
   }
   /** A name is read on the board, the one of a lost thread too. */
-  const board = { ...snapshot, desktop: { ...snapshot.desktop, missions } };
+  return { board: { ...board, desktop: { ...board.desktop, missions } }, rows };
+}
+
+/** The subjects that moved, in the order they are told, and the ones that did not. The snapshot does the grouping. */
+function gather(lists: Pick<Lists, 'board' | 'moved'>) {
+  const { board, rows } = complete(lists);
   const told: Found[] = [];
   const still: Found[] = [];
-  for (const mission of missions) {
+  for (const mission of board.desktop.missions) {
     if (waits(mission, board)) continue;
     const subject = describe(mission, board, rows.get(mission));
     /** The journal does not write that an agent goes silent. */
-    const fell = subject.kind === 'silent' && Date.parse(subject.at ?? '') + SILENT_AFTER > Date.parse(moved.since);
+    const fell = subject.kind === 'silent' && Date.parse(subject.at ?? '') + SILENT_AFTER > Date.parse(lists.moved.since);
     if (rows.has(mission) || fell) told.push(subject);
     else if (!mission.members.every(over)) still.push(subject);
   }
@@ -354,7 +364,7 @@ function settled(decided: Decided): Sentence | null {
   const { items, proposals } = decided;
   if (items.length)
     return ['J’ai tranché ', { text: some(items.length, 'question'), opens: { to: 'decided', decided } }, ' pour toi'];
-  return proposals ? [`J’ai trié ${some(proposals, 'proposition')} pour toi`] : null;
+  return proposals ? [`J’ai trié ${sorted(decided)} pour toi`] : null;
 }
 
 type Gathered = ReturnType<typeof gather>;
@@ -395,7 +405,7 @@ function words({ board, moved, decided }: Lists, { told, still }: Gathered): Omi
   else if (calm.length) sentences.push(unmoved(capital(many(calm.length, others()))));
   if (moved.prs)
     sentences.push([
-      { text: pulls(moved.prs), opens: { to: 'pulls' } },
+      { text: capital(pulls(moved.prs)), opens: { to: 'pulls' } },
       ` ${verb(moved.prs, 'a', 'ont')}${sentences.length ? ' aussi' : ''} bougé.`,
     ]);
 
@@ -431,7 +441,7 @@ export const lineOf = (subject: Subject): Line => ({
 });
 
 /** Ten subjects by name. Above ten, more than three of a kind are one line that opens them. */
-function list({ board, moved, decided }: Lists, { told, still }: Gathered): Omit<Column, 'raised'> {
+function list({ board, moved, decided, least }: Lists, { told, still }: Gathered): Omit<Column, 'raised'> {
   const lines = kinds.flatMap((kind): Line[] => {
     const subjects = told.filter((subject) => subject.kind === kind);
     if (told.length <= 10 || subjects.length <= 3) return subjects.map(lineOf);
@@ -443,7 +453,14 @@ function list({ board, moved, decided }: Lists, { told, still }: Gathered): Omit
   });
   const line = (key: string, title: string, opens: Opens | null = null, fact: string | null = null) =>
     lines.push({ key, kind: null, title, at: null, fact, opens });
-  if (moved.prs) line('prs', `${pulls(moved.prs)} ${verb(moved.prs, 'a', 'ont')} bougé`, { to: 'pulls' }, 'Dans Mes PR');
+  const atLeast = (joined: boolean | undefined, text: string) => capital(joined ? `au moins ${text}` : text);
+  if (moved.prs)
+    line(
+      'prs',
+      `${atLeast(least?.prs, pulls(moved.prs))} ${verb(moved.prs, 'a', 'ont')} bougé`,
+      { to: 'pulls' },
+      'Dans Mes PR',
+    );
   if (still.length && !moved.more)
     line(
       'still',
@@ -451,7 +468,10 @@ function list({ board, moved, decided }: Lists, { told, still }: Gathered): Omit
       { to: 'subjects', title: 'N’ont pas bougé', subjects: still },
     );
   if (moved.deleted)
-    line('deleted', `${capital(inWords(moved.deleted))} ${verb(moved.deleted, 'a été rangé', 'ont été rangés')}`);
+    line(
+      'deleted',
+      `${atLeast(least?.deleted, inWords(moved.deleted))} ${verb(moved.deleted, 'a été rangé', 'ont été rangés')}`,
+    );
   if (moved.more) line('more', 'D’autres nouvelles suivent');
   if (moved.gap) line('gap', 'Une partie de l’historique manque');
 
@@ -489,7 +509,7 @@ export function opening(lists: Lists, again = false) {
     /** All that moved is named or counted: a mark can cover it. */
     whole: !alone || !(told.length || moved.prs || moved.deleted || moved.gap || decided.proposals),
     /** The subjects that are named or counted because they moved. */
-    subjects: told.map(({ id }) => id),
+    subjects: told,
     column: list(lists, gathered),
     /** The threads of what moved, failures first. */
     threads: told.flatMap(({ thread }) => thread ?? []),
@@ -501,27 +521,33 @@ const stood = (was: Stands | undefined, { members }: Mission) => members.map(({ 
 
 /**
  * Where the subject of each agent stands. While its request waits it stays where it was: how it ended or
- * failed behind the request is still to tell.
+ * failed behind the request is still to tell. One that the board no longer has stays too.
  */
 function stands(board: Reading, was?: Stands): Stands {
-  return new Map(
-    board.desktop.missions
+  return new Map([
+    ...(was ?? []),
+    ...board.desktop.missions
       .filter(({ members }) => members.length)
       .flatMap((mission) => {
         const { kind } = describe(mission, board);
         const told = waits(mission, board) ? (stood(was, mission) ?? (endings.includes(kind) ? 'going' : kind)) : kind;
         return mission.members.map(({ id }): [string, Kind] => [id, told]);
       }),
-  );
+  ]);
 }
 
-const naming = (subject: string) => (sentence: Sentence) =>
-  sentence.some((part) => typeof part !== 'string' && part.opens.to === 'subject' && part.opens.subject.id === subject);
+const naming = ({ members }: Subject) => (sentence: Sentence) =>
+  sentence.some(
+    (part) =>
+      typeof part !== 'string' &&
+      part.opens.to === 'subject' &&
+      part.opens.subject.members.some((id) => members.includes(id)),
+  );
 
 /** What ended or failed since, one sentence each. What was said last of a subject is not said again. */
 function news(said: readonly Telling[], was: Stands, board: Reading): Omit<Telling, 'nth'> | null {
   const sentences = said.flatMap(({ paragraphs }) => paragraphs.flat());
-  const lastOf = (id: string) => sentences.filter(naming(id)).at(-1);
+  const lastOf = (subject: Subject) => sentences.filter(naming(subject)).at(-1);
   const ended = board.desktop.missions
     .filter((mission) => mission.members.length && !waits(mission, board))
     .flatMap((mission) => {
@@ -539,7 +565,7 @@ function news(said: readonly Telling[], was: Stands, board: Reading): Omit<Telli
         kind === 'failed' ? failure([subject]) : [...who([subject]), ` ${end}${outcome ? `, ${outcome}` : ''}.`],
       ];
     })
-    .filter(([{ id }, sentence]) => plain(lastOf(id) ?? []) !== plain(sentence))
+    .filter(([subject, sentence]) => plain(lastOf(subject) ?? []) !== plain(sentence))
     .map(([, sentence]) => [sentence]);
   return paragraphs.length ? { at: board.at, paragraphs } : null;
 }
@@ -577,7 +603,7 @@ function open(reading: Listed, was?: Spoken): Spoken {
   const { alone, message, whole, subjects } = opening(reading, !!was && from > was.from);
   const all = was ? saidBy(was) : [];
   const had = was?.had ?? 0;
-  const told = (said: Sentence[]) => subjects.some((id) => said.some(naming(id)));
+  const told = (said: Sentence[]) => subjects.some((subject) => said.some(naming(subject)));
   const before = all.flatMap((one) => {
     if (!message || one.nth < had) return one;
     const paragraphs = one.opening ? [] : one.paragraphs.filter((said) => !told(said));
@@ -594,12 +620,18 @@ function open(reading: Listed, was?: Spoken): Spoken {
     messages: message ? [{ ...message, nth: nthAfter(all) }] : [],
     acted: false,
     had,
-    stands: stands(board),
+    stands: stands(complete(reading).board),
   };
 }
 
-/** The same opening at another reading of the board: the same object when no subject changed. */
-function goOn(was: Spoken, board: Reading): Spoken {
+/**
+ * The same opening at another reading of the board: the same object when no subject changed. The board keeps what
+ * ended for a day, and a hundred agents at most (`daemon/board.rs`): lists as recent as it have the ones that left.
+ */
+function goOn(was: Spoken, snapshot: Reading, lists: Listed | null | undefined): Spoken {
+  const { epoch, seq } = snapshot.desktop.feed.cursor;
+  const recent = lists?.cursor.epoch === epoch && lists.cursor.seq === seq;
+  const board = recent ? complete({ board: snapshot, moved: lists.moved }).board : snapshot;
   const now = stands(board, was.stands);
   if (now.size === was.stands.size && [...now].every(([id, kind]) => was.stands.get(id) === kind)) return was;
   const said = saidBy(was);
@@ -612,7 +644,7 @@ function goOn(was: Spoken, board: Reading): Spoken {
  * told by a reading that it asked for. One that comes back while the owner did nothing keeps its words.
  */
 export function tell(was: Spoken | undefined, asked: Asked, lists: Listed | null | undefined, board: Reading) {
-  const now = was && goOn(was, board);
+  const now = was && goOn(was, board, lists);
   const { raised, visit } = asked;
   if (now?.raised === raised) return now;
   if (now?.visit === visit && !now.acted) return { ...now, raised };
@@ -625,18 +657,27 @@ function joined(shown: Lists | undefined, next: Lists): Lists {
   const { moved, decided } = next;
   const rows = new Map([...shown.moved.threads, ...moved.threads].map((row) => [row.thread, row]));
   const items = new Map([...shown.decided.items, ...decided.items].map((item) => [item.id, item]));
+  /** The daemon counts them without a name. The larger count is right when the other one is zero. */
+  const joins = (one: number, other: number, joined = false) => joined || (one > 0 && other > 0);
   return {
     ...next,
     moved: {
       ...moved,
       since: shown.moved.since,
       gap: shown.moved.gap || moved.gap,
-      /** One of them can be in both intervals. The larger count is true of the two, as for the proposals. */
       prs: Math.max(shown.moved.prs, moved.prs),
       deleted: Math.max(shown.moved.deleted, moved.deleted),
       threads: [...rows.values()],
     },
-    decided: { proposals: Math.max(shown.decided.proposals, decided.proposals), items: [...items.values()] },
+    least: {
+      prs: joins(shown.moved.prs, moved.prs, shown.least?.prs),
+      deleted: joins(shown.moved.deleted, moved.deleted, shown.least?.deleted),
+    },
+    decided: {
+      proposals: Math.max(shown.decided.proposals, decided.proposals),
+      least: joins(shown.decided.proposals, decided.proposals, shown.decided.least),
+      items: [...items.values()],
+    },
   };
 }
 

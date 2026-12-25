@@ -24,6 +24,10 @@ async function rows(page: Page) {
 }
 const chief = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
 const direct = (page: Page) => page.getByRole('textbox', { name: /^Message direct à / });
+async function clear(page: Page) {
+  await page.getByRole('button', { name: 'Joindre un fichier, nouvelle conversation' }).click();
+  await page.getByRole('menuitem', { name: 'Effacer l’affichage' }).click();
+}
 const dialog = (page: Page) => page.getByRole('dialog');
 
 const failure = 'Factures en double est en échec, son agent s’en occupe.';
@@ -393,21 +397,22 @@ test('AC-6 · an answer marks nothing before the words of the opening are drawn'
   await expect.poll(() => marks(rig).length).toBe(1);
 });
 
-test('AC-13 · once a later reading loses a list, only « Lu » marks', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize(wide);
-  const rig = await day(page, night());
-  await expect(list(page)).toContainText('Factures en double');
-  rig.chat.state.decided = undefined;
-  moves(rig, 1201, subject(rig, 'export-csv'));
-  await poll(page);
-  const card = page.locator('[data-part=return]');
-  await expect(card).toContainText('Depuis ton retour');
-  await acts['A message'](page);
-  await page.clock.runFor(6000);
-  expect(marks(rig)).toEqual([]);
-  await card.getByRole('button', { name: 'Lu', exact: true }).click();
-  await expect.poll(() => marks(rig).length).toBe(1);
-});
+for (const width of [1512, 2560] as const)
+  test(`AC-13 · once a later reading loses a list, only « Lu » marks, at ${width} px`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width, height: sizes[width] });
+    const rig = await day(page, night());
+    await expect(words(page, width)).toContainText('Factures en double');
+    rig.chat.state.decided = undefined;
+    moves(rig, 1201, subject(rig, 'export-csv'));
+    await poll(page);
+    const card = page.locator('[data-part=return]').filter({ hasText: 'Depuis ton retour' });
+    await expect(card).toHaveCount(1);
+    await acts['A message'](page);
+    await page.clock.runFor(6000);
+    expect(marks(rig)).toEqual([]);
+    await card.getByRole('button', { name: 'Lu', exact: true }).click();
+    await expect.poll(() => marks(rig).length).toBe(1);
+  });
 
 test('AC-6 · a direct message that Fleet refuses, or whose receipt is found later, marks nothing', { tag: '@flow' }, async ({ page }) => {
   const rig = await day(page, night());
@@ -616,6 +621,25 @@ test('The column knows where the pointer is, though what it was on is gone', { t
   }
 });
 
+test('After a mark the third column and « Tranché pour toi » say a count of two readings as the least there is', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize(wide);
+  const { moved, decided, ...today } = night();
+  const rig = await day(page, { ...today, moved: { ...moved, prs: 3, deleted: 1 }, decided: { ...decided, proposals: 4 } });
+  const lines = async () => (await rows(page)).map(([title]) => title);
+  expect(await lines()).toEqual(expect.arrayContaining(['Trois PR ont bougé', 'Un a été rangé']));
+  await acts['An agent opened'](page);
+  await expect.poll(() => rig.chat.reads.get('feed')).toBe(1200);
+  await page.keyboard.press('Escape');
+  await page.mouse.move(600, 600);
+  Object.assign(rig.chat.state.moved!, { prs: 1, deleted: 2 });
+  rig.chat.state.decided = { proposals: 2, items: [] };
+  moves(rig, 1201, subject(rig, 'export-csv'));
+  await poll(page);
+  await expect.poll(lines).toEqual(expect.arrayContaining(['Au moins trois PR ont bougé', 'Au moins deux ont été rangés']));
+  await list(page).getByRole('button', { name: 'deux questions' }).click();
+  await expect(dialog(page)).toContainText('J’ai aussi trié au moins quatre propositions.');
+});
+
 test('A line that leaves with the focus gives it to the title of the column', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize(wide);
   const rig = await day(page, night());
@@ -720,22 +744,69 @@ test('After 30 minutes the news that the opening does not tell stay', { tag: '@f
   await expect(since(page).locator('p'), 'another subject is told').toHaveText(ended);
 });
 
-test('After 30 minutes a reading that fails says nothing, and it is asked again', { tag: '@flow' }, async ({ page }) => {
+for (const width of [390, 1512] as const)
+  test(`After 30 minutes a reading that fails is said where the words would be, and it is asked again, at ${width} px`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width, height: sizes[width] });
+    let boards = 0;
+    const rig = await day(page, { ...night(), adjust: () => void boards++ });
+    await expect(opening(page)).toHaveCount(1);
+    const { handle } = rig.chat;
+    rig.chat.handle = (q) => (q.read ? 'timeout' : handle(q));
+    const failed = page.locator('[data-part=return-error]');
+    const bills = subject(rig, 'factures-en-double');
+    put('merged', bills);
+    moves(rig, 1201, bills);
+    await goesOn(page, () => boards);
+    await expect(since(page), 'the board tells what ends while the window is open').toHaveCount(1);
+    await expect(failed).toHaveCount(0);
+
+    await away(page);
+    await goesOn(page, () => boards);
+    await expect(failed).toHaveCount(1);
+    await expect(failed).toContainText('Depuis ton retour · Reprise à vérifier');
+    await expect(failed.getByRole('button', { name: 'Recharger' })).toBeVisible();
+    await expect(page.locator('[data-part=return-subject]'), 'the card of an older daemon stays away').toHaveCount(0);
+    expect(await said(page)).toEqual(told);
+    await expect(since(page)).toHaveCount(1);
+    rig.chat.handle = handle;
+    await goesOn(page, () => boards);
+    await expect(failed).toHaveCount(0);
+    await expect(since(page)).toHaveCount(0);
+    expect((await said(page))[0]).toMatch(/^Depuis hier soir, Factures en double, .* ont fini\. Trois autres avancent/);
+  });
+
+test('The third column says where its facts end when a later reading fails, and nothing in it moves', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize(wide);
+  let at = now;
   let boards = 0;
-  const rig = await day(page, { ...night(), adjust: () => void boards++ });
-  await expect(opening(page)).toHaveCount(1);
-  put('merged', subject(rig, 'factures-en-double'));
+  const rig = await day(page, {
+    ...night(),
+    adjust: (board) => void (boards++, Object.assign(board, { at: new Date(at).toISOString() })),
+  });
+  const head = list(page).locator('[data-part=head]');
+  const first = list(page).getByRole('listitem').first();
+  await expect(first).toContainText('Factures en double');
+  await first.hover();
+  const place = await first.boundingBox();
   const { handle } = rig.chat;
-  rig.chat.handle = (q) => (q.read ? 'timeout' : handle(q));
-  await away(page);
+  let failures = 0;
+  rig.chat.handle = (q) => (q.read ? (failures++, 'timeout') : handle(q));
+  /** Back at the window, with nothing new in the journal. */
+  await away(page, 1);
+  await expect.poll(() => failures).toBe(1);
+  await expect(head, 'they still are the present').toHaveText('Depuis hier soirTous les sujets');
+  at += 20 * 60_000;
+  moves(rig, 1201, subject(rig, 'filtres-de-recherche'));
   await goesOn(page, () => boards);
-  await expect(page.locator('[role=alert], [data-part=return-error]')).toHaveCount(0);
-  expect(await said(page)).toEqual(told);
-  await expect(since(page)).toHaveCount(1);
+  await expect(head).toHaveText('Depuis hier soirjusqu’à 08:45Tous les sujets');
+  expect(failures, 'asked again at each reading of the board').toBeGreaterThan(2);
+  expect(await first.boundingBox()).toEqual(place);
+  for (const measure of [shapes, tinted, unmarked]) expect(await measure(page), measure.name).toEqual([]);
+  expect(await faint(page, 'texts')).toEqual([]);
   rig.chat.handle = handle;
   await goesOn(page, () => boards);
-  await expect(since(page)).toHaveCount(0);
-  expect((await said(page))[0]).toMatch(/^Depuis hier soir, Factures en double, .* ont fini\. Trois autres avancent/);
+  await expect(head).toHaveText('Depuis hier soirTous les sujets');
+  await expect(page.locator('[data-part=return-error], [data-part=agent-overview]')).toHaveCount(0);
 });
 
 test('On one page the line above the field brings the same words back, once', { tag: '@flow' }, async ({ page }) => {
@@ -772,6 +843,7 @@ test('The lists are read at the opening, when the journal moves and on the way b
   const slow = rig.holdRequest('read');
   await goesOn(page, () => boards);
   expect(slow.calls(), 'a slow reading ends before the next one starts').toBe(1);
+  await expect(list(page).locator('[data-part=head]'), 'and it did not fail').toHaveText('Depuis hier soirTous les sujets');
   await expect(first).toContainText('Factures en double');
   slow.release('timeout');
   await goesOn(page, () => boards);
@@ -875,14 +947,97 @@ test('News from a board read before the last message go under it', { tag: '@flow
   expect(await order()).toEqual(['return', 'message', 'news']);
 });
 
-test('« Effacer l’affichage » hides what the Chief told too', { tag: '@flow' }, async ({ page }) => {
+test('« Effacer l’affichage » hides what the Chief told too, and « Afficher l’historique » brings it back', { tag: '@flow' }, async ({ page }) => {
   const rig = await day(page, { ...night(), prepare: (chat) => seedMessages(chat, 2) });
   await expect(opening(page)).toHaveCount(1);
-  await page.getByRole('button', { name: 'Joindre un fichier, nouvelle conversation' }).click();
-  await page.getByRole('menuitem', { name: 'Effacer l’affichage' }).click();
+  await clear(page);
   await expect(opening(page)).toHaveCount(0);
   await expect(page.locator('[data-part=message]')).toHaveCount(0);
   expect(marks(rig)).toEqual([]);
+  put('ready', subject(rig, 'filtres-de-recherche'));
+  await poll(page);
+  await expect(since(page), 'what comes later shows').toHaveCount(1);
+  await expect(opening(page)).toHaveCount(0);
+  await clear(page);
+  await expect(opening(page).or(since(page)), 'the second time hides both').toHaveCount(0);
+  const back = page.getByRole('button', { name: 'Afficher l’historique' });
+  await back.click();
+  await expect(opening(page)).toHaveCount(1);
+  await expect(since(page)).toHaveCount(1);
+  await expect(page.locator('[data-part=message]')).toHaveCount(2);
+  await expect(back).toHaveCount(0);
+});
+
+test('On a page with nothing else, « /clear » hides what the Chief told, and it comes back', { tag: '@flow' }, async ({ page }) => {
+  await day(page, night());
+  await expect(opening(page)).toHaveCount(1);
+  await chief(page).fill('/clear');
+  await chief(page).press('Enter');
+  await expect(opening(page)).toHaveCount(0);
+  await page.getByRole('button', { name: 'Afficher l’historique' }).click();
+  await expect(opening(page)).toHaveCount(1);
+});
+
+test('An older page has no field and nothing to clear with, and what came meanwhile shows on the last one', { tag: '@flow' }, async ({ page }) => {
+  const rig = await day(page, { ...night(), prepare: (chat) => seedMessages(chat, 30) });
+  const tools = page.getByRole('button', { name: 'Joindre un fichier, nouvelle conversation' });
+  await expect(opening(page)).toHaveCount(1);
+  await expect(chief(page).or(tools)).toHaveCount(2);
+  await page.getByRole('button', { name: 'Messages précédents' }).click();
+  const next = page.getByRole('button', { name: 'Messages suivants' });
+  await expect(next).toBeVisible();
+  put('ready', subject(rig, 'filtres-de-recherche'));
+  await poll(page);
+  await page.clock.runFor(6000);
+  await expect(opening(page).or(since(page))).toHaveCount(0);
+  await expect(chief(page).or(tools)).toHaveCount(0);
+  await next.click();
+  await expect(opening(page)).toHaveCount(1);
+  await expect(since(page).locator('p')).toHaveText(['Filtres de recherche a fini, sa PR est prête à fusionner.']);
+});
+
+test('What the Chief tells after the view was cleared shows, though its board is as old as the last answer', { tag: '@flow' }, async ({ page }) => {
+  const rig = await day(page, night());
+  await expect(opening(page)).toHaveCount(1);
+  const held = rig.holdRequest('read');
+  await page.reload();
+  await acts['An answer'](page);
+  const answered = page.locator('[data-part=answered]');
+  await expect(answered).toHaveCount(1);
+  await clear(page);
+  await expect(answered).toHaveCount(0);
+  held.release(rig.chat.handle({ read: { cursor: point(1200), space: 'feed', mark: false } }));
+  await page.clock.runFor(1000);
+  await expect(opening(page)).toHaveCount(1);
+  await expect(answered).toHaveCount(0);
+});
+
+test('What only the third column told shows in the conversation of a narrower window, though it was cleared', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize(wide);
+  await day(page, night());
+  await rows(page);
+  await acts['An answer'](page);
+  const answered = page.locator('[data-part=answered]');
+  await expect(answered).toHaveCount(1);
+  await clear(page);
+  await expect(answered).toHaveCount(0);
+  await page.setViewportSize({ width: 1512, height: sizes[1512] });
+  await expect(opening(page)).toHaveCount(1);
+  await expect(answered).toHaveCount(0);
+});
+
+test('A subject that ends and leaves the board at once is told, then again by the next opening', { tag: '@flow' }, async ({ page }) => {
+  const rig = await day(page, night());
+  await expect(opening(page)).toHaveCount(1);
+  const filters = subject(rig, 'filtres-de-recherche');
+  put('merged', filters);
+  moves(rig, 1201, filters);
+  rig.subjects.splice(rig.subjects.indexOf(filters), 1);
+  await poll(page);
+  await expect(since(page).locator('p')).toHaveText(['Filtres de recherche a fini, sa PR est fusionnée.']);
+  await away(page);
+  await expect(since(page)).toHaveCount(0);
+  expect((await said(page))[0]).toMatch(/Depuis hier soir, Filtres de recherche, .* ont fini\./);
 });
 
 test('A subject that waits for the owner is told by its request, then with the others once it is answered', { tag: '@flow' }, async ({ page }) => {

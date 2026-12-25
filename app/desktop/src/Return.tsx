@@ -73,7 +73,8 @@ function fits(page: ReturnPage, from: number, cursor: Cursor) {
 /**
  * What happened since the last mark (ADR-0047). A daemon that sends what moved and what was decided gives
  * `lists`: undefined while they are read for the first time, null when they cannot be. Then `summary` is the
- * card of an older daemon, which only its « Lu » marks: typing or scrolling never dismisses it.
+ * card of an older daemon, which only its « Lu » marks: typing or scrolling never dismisses it. When a later
+ * reading fails the last lists stay, `late` says where they end, and `summary` that they could not be read.
  */
 export function useReturn(
   scope: Scope & { retry: () => void },
@@ -175,12 +176,11 @@ export function useReturn(
 
   const lists = preview?.lists ?? (enabled && !preview && !problem ? undefined : null);
   const { epoch, seq } = scope.board.desktop.feed.cursor;
+  const behind = !!lists && (lists.cursor.epoch !== epoch || lists.cursor.seq !== seq);
   /** The lists follow the journal. A slow reading ends before the next one starts. */
   useEffect(() => {
     if (!lists || reading.current) return;
-    const { cursor, raised, visit } = lists;
-    if (cursor.epoch !== epoch || cursor.seq !== seq || raised !== asked.raised || visit !== asked.visit)
-      again((n) => n + 1);
+    if (behind || lists.raised !== asked.raised || lists.visit !== asked.visit) again((n) => n + 1);
   }, [poll]);
 
   function reread() {
@@ -238,9 +238,11 @@ export function useReturn(
       });
   }
 
-  const read = !!preview?.read;
-  const archive = preview?.archive ?? [];
-  const page = read ? undefined : preview?.page;
+  /** The lists take the place of the card. */
+  const card = lists ? undefined : preview;
+  const read = !!card?.read;
+  const archive = card?.archive ?? [];
+  const page = read ? undefined : card?.page;
   // Prioritize affected subjects without changing the order or boundary of their facts.
   const groups = [...(page?.groups ?? [])];
   const failed = (group: (typeof groups)[number]) => group.facts.some((fact) => fact.category === 'failure');
@@ -252,7 +254,7 @@ export function useReturn(
       (details.current?.querySelector('summary') ?? recapRoot.current)?.focus({ preventScroll: true });
     }
   }, [read]);
-  const headline = page ? page.summary : (preview?.summary ?? null);
+  const headline = page ? page.summary : (card?.summary ?? null);
   const partial = page?.hasMore ? page : undefined;
   const last = partial && groups.flatMap((g) => g.facts).find((f) => f.seq === partial.through.seq);
   const until = last ? dated('jusqu’à', last.at, poll.at) : '';
@@ -268,7 +270,7 @@ export function useReturn(
     : headline
       ? `Depuis ton retour · ${prudent(headline).replace(/^Depuis ta dernière lecture,\s*/i, '')}`
       : `Reprises précédentes (${archive.length})`;
-  const decided = preview?.decided;
+  const decided = card?.decided;
   const recap = hasContent ? (
     <div
       ref={recapRoot}
@@ -381,5 +383,5 @@ export function useReturn(
     </div>
   ) : null;
 
-  return { summary: lists ? null : recap, lists, mark };
+  return { summary: recap, lists, late: problem && behind ? lists?.board.at : undefined, mark };
 }

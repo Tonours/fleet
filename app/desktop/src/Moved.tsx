@@ -7,7 +7,7 @@ import { Button } from '#components/ui/button';
 import { Dialog } from '#components/ui/dialog';
 import { cn } from '#lib/utils';
 import type { ObservedRoster } from './agents';
-import { dateLabel } from './board';
+import { dated, dateLabel } from './board';
 import { AskedBy } from './Decided';
 import type { Reading } from './desktop';
 import { hold, lineOf, type Column, type Line, type Opens, type Sentence, type Subject, type Telling } from './opening';
@@ -106,6 +106,7 @@ function Row({ line, now, reach, current, leaves }: Shown & { line: Line; curren
  */
 export function MovedColumn({
   column,
+  late,
   board,
   roster,
   current,
@@ -114,6 +115,8 @@ export function MovedColumn({
 }: Pick<Shown, 'reach'> & {
   /** Undefined while it is being read. */
   column: Column | undefined;
+  /** When it was read, once a later reading failed. */
+  late?: string;
   board: Reading;
   roster: ObservedRoster;
   /** The subject that shows in the second column. */
@@ -155,6 +158,11 @@ export function MovedColumn({
         <h2 ref={title} tabIndex={-1} className="min-w-0 truncate outline-none">
           {column?.since ?? 'Ce qui a bougé'}
         </h2>
+        {late && (
+          <StatusLabel tone="warning" className="shrink-0 text-sm">
+            {dated('jusqu’à', late, board.at)}
+          </StatusLabel>
+        )}
         <Button variant="ghost" className="-mr-3 ml-auto shrink-0" onClick={openList}>
           Tous les sujets
         </Button>

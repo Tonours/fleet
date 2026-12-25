@@ -1250,26 +1250,33 @@ export function Conversation({
   const clearKey = !subject && page ? prefix + page.id + ':cleared' : undefined;
   const [clearMark, setClearMark] = useState<Cleared & { key: string }>();
   const cleared = clearKey && clearMark?.key === clearKey ? clearMark : clearedThrough(clearKey);
-  const hiddenTurns = !!page && (cleared.seq > 0 || cleared.at > 0);
+  /** What the Chief told by itself is hidden by its rank: one that comes later can have an older time, the one of its board. */
+  const [masked, mask] = useState<readonly number[]>([]);
+  const hiddenTurns = !!page && (cleared.seq > 0 || cleared.at > 0 || masked.length > 0);
   // Older pages hold only cleared turns once this one reaches the marker; before that they still page back to it.
   const reachesMark = hiddenTurns && (page.turns[0]?.seq ?? 0) <= cleared.seq;
   const told = weave(page ?? { turns: [], more: false }, given, page?.loadedBefore?.sent, cleared);
-  const times = [
-    ...told.flatMap((item) => ('answer' in item ? item.answer : [])),
-    ...(spoken?.before ?? []),
-    ...(spoken?.since ?? []),
-  ].map(moment);
+  const times = told.flatMap((item) => ('answer' in item ? moment(item.answer) : []));
+  /** It is on the last page, the only one with a field, so with something that clears. */
+  const heard = (when: 'before' | 'since') =>
+    before.length ? [] : (spoken?.[when] ?? []).filter(({ nth }) => !masked.includes(nth));
+  const shown = [...heard('before'), ...heard('since')];
   /** The oldest answer of a full page: the daemon can have older ones that it leaves out. */
   const oldest = page?.answers?.length === mostAnswers ? page.answers[0].id : undefined;
   /** All that shows was said by then. */
-  const end = Math.max(cleared.at, last?.sent ?? 0, ...times);
+  const end = Math.max(cleared.at, last?.sent ?? 0, ...times, ...shown.map(moment));
   /** Where the page ended when each of the news came: its board can be older than the last message. */
   const [came, arrive] = useState<ReadonlyMap<number, number>>(new Map());
   const news = spoken?.since.filter(({ nth, opening }) => !opening && !came.has(nth)) ?? [];
   if (news.length) arrive(new Map([...came, ...news.map(({ nth }): [number, number] => [nth, end])]));
-  /** The turns up to this one, the answers that show, and what the Chief told by itself. */
-  function hideThrough(seq: number, at = Math.max(cleared.at, ...times)) {
+  /** The turns up to this one, the answers that show, and what shows of what the Chief told by itself. */
+  function hideThrough(
+    seq: number,
+    at = Math.max(cleared.at, ...times),
+    ranks = [...masked, ...shown.map(({ nth }) => nth)],
+  ) {
     if (!clearKey) return;
+    mask(ranks);
     const last = told.flatMap((item) => ('answer' in item && moment(item.answer) === at ? item.answer.decision : []));
     const decisions = at > 0 ? [...new Set([...(at === cleared.at ? (cleared.decisions ?? []) : []), ...last])] : [];
     setClearMark({ key: clearKey, seq, at, decisions });
@@ -1682,11 +1689,11 @@ export function Conversation({
       </article>
     );
   };
-  /** Before the opening, or since. What the Chief told by itself is on the last page. */
+  /** Before the opening, or since. */
   const lived = (fresh: boolean) =>
     among(
       told.filter((item) => isNew(item) === fresh),
-      before.length ? [] : (spoken?.[fresh ? 'since' : 'before'] ?? []).filter((one) => moment(one) > cleared.at),
+      heard(fresh ? 'since' : 'before'),
       came,
     ).map((item) => message(item, fresh));
   /** Once, after the private read mounts the editor, and after Fleet has its place back. */
@@ -1829,7 +1836,7 @@ export function Conversation({
           hiddenTurns && !before.length && (
             <p key="cleared" data-part="chat-clear" className="m-0">
               Historique masqué sur ce poste.{' '}
-              <Button variant="link" className="p-0" onClick={() => hideThrough(0, 0)}>
+              <Button variant="link" className="p-0" onClick={() => hideThrough(0, 0, [])}>
                 Afficher l’historique
               </Button>
             </p>
@@ -2123,7 +2130,7 @@ export function Conversation({
                       tool={{
                         label: 'Effacer l’affichage',
                         open: clearView,
-                        disabled: !told.some((item) => 'answer' in item || item.turn.state !== 'pending'),
+                        disabled: !shown.length && !told.some((item) => 'answer' in item || item.turn.state !== 'pending'),
                         now: true,
                       }}
                     />

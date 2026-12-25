@@ -1220,6 +1220,7 @@ export const Workspace = memo(function Workspace(props: Props) {
           ) : (
             <MovedColumn
               column={moved.column}
+              late={recap.late}
               board={board}
               roster={roster}
               current={subject.pages[0]?.ref?.missionId}
@@ -1251,7 +1252,7 @@ export const Workspace = memo(function Workspace(props: Props) {
               raised={raised}
               given={given}
               onRead={learn}
-              since={following ? undefined : recap.summary}
+              since={following || moved.here ? undefined : recap.summary}
               spoken={moved.spoken}
               reach={reachTold}
               onSent={moved.act}

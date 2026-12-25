@@ -128,7 +128,7 @@ While the Chief replies, the send button puts your message in a queue. Queued me
 
 To clear the view, open **+** beside the field:
 
-- **Effacer l’affichage**, or `/clear`, hides the settled turns and your answers on this device only. The Chief keeps its context. **Afficher l’historique** brings them back.
+- **Effacer l’affichage**, or `/clear`, hides the settled turns, your answers and what the Chief told by itself, on this device only. The Chief keeps its context. What comes later shows. **Afficher l’historique** brings them back.
 - **Nouvelle conversation…** also makes the Chief start afresh, like `fleet fresh`, after a confirmation. Fleet refuses it while a turn runs or while it is paused. Earlier turns stay stored and readable.
 
 ### Links in replies
@@ -154,6 +154,8 @@ When the window opens, the Chief tells what moved since your last reading: who f
 **Your first answer, your first message to the Chief or to an agent, or the first agent you open** marks what this opening told as read. Nothing else does: not scrolling, typing or refreshing, nor the thread that shows beside by itself. A check that you settle marks nothing, nor does an answer whose receipt comes back after a lost connection. What moves after that stays to tell. While Fleet is paused nothing is marked, and if the mark fails the next opening tells the same again.
 
 When you come back after 30 minutes, the Chief tells what moved since that mark. This takes the place of the news you did not act on, except for those of a subject that it does not tell. When nothing ended, failed or was decided since the mark, what waits for you comes back alone. After a long absence it says **Il y a d’autres nouvelles, je te les donne ensuite**: they come with the next opening, once this one is marked.
+
+When a later reading fails, what was told stays. The third column then says beside its title where it ends, like **jusqu’à 08:45**. A narrower window says **Reprise à vérifier** in the place of the opening that it could not read. The app asks again at each reading of the board.
 
 An older daemon does not tell what moved, and the window refuses a malformed list. Then the card **Depuis ton retour** follows the request, or stands at the top of the third column over the agents at work. It sums up the changes by subject, up to 20 facts at a time, and only its **Lu** marks them as read. When more remain, open the detail before **Lu**, which marks that page and loads the next one. A relaunch counts as an attempt, not as a success. Older summaries stay under **Reprises précédentes**.
 

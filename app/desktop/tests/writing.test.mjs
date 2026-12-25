@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { inField, propose, putAway, received, restored, typed } from '../src/writing.ts';
+import { inField, propose, putAway, received, restored, sending, typed } from '../src/writing.ts';
 
 const tarifs = { label: 'Page des tarifs', canonical: 'check:unknown Page des tarifs', text: 'Vérifie si elle est partie.' };
 const menu = { label: '« Un seul menu ? »', canonical: 'question:q0 « Un seul menu ? »' };
@@ -25,6 +25,20 @@ test('a proposal that was changed waits under the next one, one that was not mak
   assert.deepEqual(propose(propose(changed, menu, []), tarifs, []).proposals, changed.proposals);
 });
 
+test('a proposal that was sent waits under the next one until it arrives, on the device too', () => {
+  const about = { ...pending, draft: tarifs.text, reference: tarifs.canonical, message: 'x' };
+  const over = propose(sending(propose(mine, tarifs, []), about), menu, []);
+  assert.equal(inField(putAway(over)), 'Vérifie si elle est partie.');
+  assert.deepEqual(restored(over.own, JSON.stringify(over.proposals)), over);
+  assert.deepEqual(received(over, about), propose(mine, menu, []));
+  assert.equal(inField(propose(over, tarifs, [])), 'Vérifie si elle est partie.');
+  // Only the one that leaves is marked.
+  const two = propose(propose(mine, tarifs, []), menu, [{ about: tarifs.canonical }]);
+  assert.deepEqual(sending(two, { ...about, reference: menu.canonical }).proposals.map(({ sent }) => sent), [undefined, true]);
+  // The text of the owner is no proposal, and nothing makes it leave.
+  assert.deepEqual(propose(sending(mine, { ...pending, draft: mine.own, message: 'x' }), menu, []), propose(mine, menu, []));
+});
+
 test('a message that left takes its own text and no other', () => {
   const about = { ...pending, draft: 'Laisse tomber', reference: tarifs.canonical, message: 'x' };
   const open = typed(propose(mine, tarifs, []), 'Laisse tomber');
@@ -33,6 +47,12 @@ test('a message that left takes its own text and no other', () => {
   const both = { ...open, own: 'Laisse tomber' };
   assert.equal(received(both, about).own, 'Laisse tomber');
   assert.deepEqual(received(both, { ...pending, draft: 'Laisse tomber', message: 'x' }), { ...both, own: '' });
+});
+
+test('a message about a proposal that is gone takes nothing, even with the words of the owner', () => {
+  const about = { ...pending, draft: mine.own, reference: tarifs.canonical, message: 'x' };
+  assert.deepEqual(received(mine, about), mine);
+  assert.deepEqual(received(propose(mine, menu, []), about), propose(mine, menu, []));
 });
 
 test('a message sent by an older window takes the text it was written in', () => {

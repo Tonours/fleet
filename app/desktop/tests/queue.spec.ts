@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { entries, type QueueItem } from './queue';
-import { choose, faint, filled, find, headline, journal, open, reviewChoices } from './rig';
+import { appWindow, choose, faint, filled, find, headline, journal, open, reviewChoices } from './rig';
 import type { Reading } from '../src/desktop';
 
 test.use({ timezoneId: 'Europe/Paris' });
@@ -403,6 +403,7 @@ test('G5a · another source starts without the previous list', { tag: '@flow' },
 });
 
 test('G5a · a pending send keeps its place over another request', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize(appWindow);
   const rig = await start(page);
   const card = await reviewChoices(page);
   rig.chat.decisions.flags.lost = true;

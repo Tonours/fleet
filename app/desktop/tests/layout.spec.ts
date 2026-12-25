@@ -671,9 +671,10 @@ for (const height of [420, 900])
     await expect(page.locator('[data-part=return]')).toBeAttached();
     await page.getByRole('textbox', { name: 'Message à Fleet' }).click();
     await page.keyboard.type('Vérifie les droits');
-    /** Both in one task: the browser tells of the new line a frame later, after the scroll. */
+    /** The key has done its work but its frame has not come: the browser tells of the new line after the scroll. */
     const [place, then] = await page.getByRole('main').evaluate(async (main) => {
       document.execCommand('insertText', false, '\n');
+      await null;
       const place = (main.scrollTop = main.scrollHeight - main.clientHeight - 40);
       await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
       return [place, main.scrollTop];

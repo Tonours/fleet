@@ -108,12 +108,16 @@ export function counted(decisions: number, checks: number) {
   return said && `${capital(said)} ${decisions + checks > 1 ? 't’attendent' : 't’attend'}.`;
 }
 
+/** The same for a list. */
+export function countOf(waiting: Waiting[]) {
+  const decisions = waiting.filter((one) => one.question).length;
+  return counted(decisions, waiting.length - decisions);
+}
+
 /** The same above the field, once the question has left the view: the one that waits alone has a name. */
 export function reminder(waiting: Waiting[]) {
   const [{ name, question }] = waiting;
-  if (waiting.length === 1 && question && name) return `${name} attend ta réponse.`;
-  const decisions = waiting.filter((one) => one.question).length;
-  return counted(decisions, waiting.length - decisions);
+  return waiting.length === 1 && question && name ? `${name} attend ta réponse.` : countOf(waiting);
 }
 
 /**

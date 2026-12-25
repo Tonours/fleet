@@ -258,6 +258,9 @@ export async function draftChoices(page: Page) {
   return card;
 }
 
+/** The window that the app opens in: three answers that are read again show whole there, so one press sends them. */
+export const appWindow = { width: 1280, height: 820 };
+
 export async function reviewChoices(page: Page) {
   const d = await draftChoices(page);
   await d.getByRole('checkbox', { name: 'Contacts' }).check();

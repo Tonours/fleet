@@ -41,7 +41,6 @@ import {
   type Draft,
   type Prompt,
   type Receipt,
-  display,
   hasDecisionDraft,
   peek,
   pendingId,
@@ -69,7 +68,7 @@ import { useReturn } from './Return';
 import { Reviews } from './Reviews';
 import { useAnswers } from './useAnswers';
 import { useNews, useVisit } from './visits';
-import { about, counted, handed, reminder, waitingList, type Waiting } from './waiting';
+import { about, countOf, handed, reminder, waitingList, type Waiting } from './waiting';
 import { isRecent, Personal } from './Work';
 import type { ChatReference } from './writing';
 
@@ -466,11 +465,15 @@ export const Workspace = memo(function Workspace(props: Props) {
   const pointed = () => title.current?.closest('main')?.setAttribute('data-pointer-focus', '');
   /** The answers that the owner gave before this visit. */
   const [earlier, forget] = useState(0);
-  /** The app opens again, unless the owner had left something open or half written. */
+  /** The app opens again, on what waits first now, unless the owner had left something open or half written. */
   const visit = useVisit(board.at, () => {
     forget(given.length);
-    if (space !== 'chief' || pane || modalOpen() || conversationDraft || decisionDraft) return;
-    flushSync(() => raise({ answers: given.length }));
+    if (pane || modalOpen() || conversationDraft || decisionDraft) return;
+    flushSync(() => {
+      if (!kept && !lost) pick(undefined);
+      if (space === 'chief') raise({ answers: given.length });
+    });
+    if (space !== 'chief') return;
     place.start();
     pointed();
     title.current?.focus({ preventScroll: true });
@@ -483,8 +486,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     committed,
     error: props.disabled ? 'unavailable' : null,
   });
-  const decisions = waits.filter((one) => one.question).length;
-  const count = counted(decisions, waits.length - decisions);
+  const count = countOf(waits);
   const last = given.length > raised.answers ? given.at(-1)?.receipt : undefined;
 
   function go(to: Space, quiet = false, inside = true) {

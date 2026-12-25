@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { Reading } from '../src/desktop';
-import { about, headline, journal, open, request, reviewChoices, seedMessages, talk } from './rig';
+import { about, appWindow, headline, journal, open, request, reviewChoices, seedMessages, talk } from './rig';
 
 type Rig = Awaited<ReturnType<typeof open>>;
 
@@ -480,6 +480,7 @@ test('T1 · a palette jump selects the review in both the detail and the discuss
 });
 
 test('T2 · explain the pending decision instead of reporting another as missing', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize(appWindow);
   const rig = await open(page, undefined, true, true);
   const card = await reviewChoices(page);
   rig.chat.decisions.flags.lost = true;

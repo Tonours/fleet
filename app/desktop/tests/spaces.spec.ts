@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { personal } from './personal';
-import { about, draftChoices, journal, open, recall, request, seedMessages } from './rig';
+import { about, appWindow, draftChoices, journal, open, recall, request, seedMessages } from './rig';
 
 const here = (page: Page) => page.locator('nav [aria-current]');
 const field = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
@@ -285,8 +285,7 @@ test('a short conversation followed to its end does not scroll the next space', 
 });
 
 test('back in Fleet, an answer without its receipt is looked for at once', { tag: '@flow' }, async ({ page }) => {
-  // The whole review shows: the button sends without bringing a question back first.
-  await page.setViewportSize({ width: 1512, height: 944 });
+  await page.setViewportSize(appWindow);
   await page.clock.install();
   const rig = await open(page, undefined, true, true);
   const card = await draftChoices(page);

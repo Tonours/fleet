@@ -24,9 +24,11 @@ import { Kbd } from '#components/ui/kbd';
 import { Textarea } from '#components/ui/textarea';
 import { cn } from '#lib/utils';
 import { exchange, operationId } from './dialogue';
+import { grow } from './growth';
 import { asks, bringBack, broughtBack, holds } from './inView';
 import { ThreadLinks } from './Markdown';
 import { takeFirstDecision } from './firstDecision';
+import { singleKeys, useSingleKeys } from './singleKeys';
 import type { Waiting } from './waiting';
 import {
   compare,
@@ -73,11 +75,15 @@ const row =
 
 /** The key of a choice, shown while it acts. */
 function ChoiceKey({ children }: { children: ReactNode }) {
+  const letters = useSingleKeys();
   return (
     <Kbd
       aria-hidden
       data-part="choice-key"
-      className="invisible my-0.5 size-5 shrink-0 px-0 tabular-nums group-has-[:is(h1,h2,[data-option-input],[data-option-other]):focus]/decision:visible phone:hidden"
+      className={cn(
+        'invisible my-0.5 size-5 shrink-0 px-0 tabular-nums group-has-[:is([data-option-input],[data-option-other]):focus]/decision:visible phone:hidden',
+        letters && 'group-has-[:is(h1,h2):focus]/decision:visible',
+      )}
     >
       {children}
     </Kbd>
@@ -132,10 +138,7 @@ function Question({
     refocus.current = undefined;
   }, [open]);
   useLayoutEffect(() => {
-    const el = field.current;
-    if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 144)}px`;
+    if (field.current) grow(field.current);
   }, [answer.text, open]);
 
   function toggleOption(key: string) {
@@ -230,7 +233,7 @@ function Question({
           maxLength={4096}
           rows={1}
           readOnly={frozen}
-          className="resize-none rounded-none border-0 bg-transparent p-0 text-base"
+          className="max-h-36 resize-none rounded-none border-0 bg-transparent p-0 text-base"
           value={answer.text ?? ''}
           onFocus={() => write(true)}
           onChange={(e) => change({ ...answer, text: e.currentTarget.value })}
@@ -631,6 +634,7 @@ export function Decision({
   const loading = useRef(false);
   const sending = useRef(false);
   const reading = useRef(0);
+  /** The owner waits: for what shows first, for a reading that they asked for, or for a send. */
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
   const [unsaved, setUnsaved] = useState(false);
@@ -728,12 +732,20 @@ export function Decision({
     setReceipt(r);
     onAnswered?.(r, answered?.detail.id === id ? answered : undefined);
   }
-  async function load(follow?: string) {
-    if (idle || loading.current || sending.current || scope.disabled) return;
+  /** The reading on its way is of no use any more. */
+  function dropReading() {
+    reading.current++;
+    loading.current = false;
+  }
+  /** One that comes with a poll is quiet: what shows stays as it is until the reply. One that the owner asks for takes its place. */
+  async function load(follow?: string, quiet = false) {
+    if (idle || (quiet && loading.current) || sending.current || scope.disabled) return;
     const request = ++reading.current;
     loading.current = true;
-    setBusy(true);
-    setProblem('');
+    if (!quiet || !context) {
+      setBusy(true);
+      setProblem('');
+    }
     try {
       const op = operation ?? receipt?.operation;
       const verified = initial.current;
@@ -757,6 +769,7 @@ export function Decision({
       if (!live.current || request !== reading.current) return;
       if (!op && (!('id' in result) || result.id !== id || !['open', 'conflict'].includes(result.state)))
         throw new Error('Unexpected decision');
+      setProblem('');
       if (result.state === 'committed') confirm(result);
       else if (result.state === 'absent' && op) {
         forget(op);
@@ -805,8 +818,7 @@ export function Decision({
   useLayoutEffect(() => {
     if (idle) {
       // Cancel in-flight reads on tab switch, never an active send().
-      reading.current++;
-      loading.current = false;
+      dropReading();
       if (!sending.current) setBusy(false);
     }
     if (returned?.id !== id || (!returned.draft && !returned.conflict)) return;
@@ -821,7 +833,7 @@ export function Decision({
   }, [idle, returned]);
   const poll = usePoll(!idle);
   useLayoutEffect(() => {
-    if (!receipt || receipt.recipients.some((r) => r.state === 'pending')) void load();
+    if (!receipt || receipt.recipients.some((r) => r.state === 'pending')) void load(undefined, true);
   }, [scope.board, poll, scope.disabled, idle]);
   useLayoutEffect(() => {
     if (body.current) body.current.scrollTop = 0;
@@ -851,7 +863,7 @@ export function Decision({
     if (
       !draft ||
       (!reviewing && !canSendInlineSingle) ||
-      loading.current ||
+      busy ||
       sending.current ||
       scope.board.paused ||
       scope.disabled ||
@@ -863,9 +875,7 @@ export function Decision({
       return;
     if (!draft.detail.questions.every((q, i) => ready(q, draft.answers[i]))) return;
     const request = inline !== undefined && cardRef.current;
-    /** The step that reads the answers again opens on its questions: they have just shown. */
-    const shown = reviewing || checked.current === draft.answers;
-    if (request && !asks(request, true) && (holds(request) || !shown)) {
+    if (request && !asks(request, true) && (holds(request) || checked.current !== draft.answers)) {
       checked.current = draft.answers;
       bringBack(request);
       return;
@@ -880,6 +890,7 @@ export function Decision({
     setProblem('');
     setRefused('');
     const held = inline === undefined || !!cardRef.current?.contains(document.activeElement);
+    dropReading();
     setOperation(op);
     sending.current = true;
     setInFlight(true);
@@ -1003,9 +1014,8 @@ export function Decision({
           // A preview dialog bubbles through this card too. Only the heading and
           // actual answer controls may handle choice keys.
           if (!current || !(e.target instanceof HTMLElement)) return;
-          if (e.target === inlineHeading.current || e.target.matches('input[data-option-input], button[data-option-other]')) {
-            keys?.current?.(e);
-          }
+          const asked = e.target === inlineHeading.current && (e.key.length !== 1 || singleKeys());
+          if (asked || e.target.matches('input[data-option-input], button[data-option-other]')) keys?.current?.(e);
         }}
       >
         {!conflict &&

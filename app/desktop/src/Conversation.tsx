@@ -62,7 +62,7 @@ import {
   type Watch,
 } from './dialogue';
 import type { Given } from './useAnswers';
-import { inField, propose, putAway, received, restored, typed, type ChatReference, type Writing } from './writing';
+import { inField, propose, putAway, received, restored, sending, typed, type ChatReference, type Writing } from './writing';
 import {
   INLINE_DEFAULT_PROFILE_ID,
   type CapabilityBlockReason,
@@ -968,7 +968,8 @@ export function Conversation({
   const loading = useRef(false);
   const paused = scope.board.paused;
   const disabled = scope.disabled || paused || busy;
-  const last = page?.turns.at(-1);
+  /** Of the conversation: an older page does not hold it. */
+  const last = page?.loadedBefore ? undefined : page?.turns.at(-1);
   /** What the owner has just sent. The view follows it once it shows. */
   const sent = useRef<string>(undefined);
   useLayoutEffect(() => {
@@ -1437,6 +1438,7 @@ export function Conversation({
       setStorageIssue(true);
       return;
     }
+    if (about) write(sending(latest.current, pendingRecord));
     pendingAttachmentIds.current = pendingFiles.map((item) => item.id);
     sent.current = op;
     sequence.current++;
@@ -1515,8 +1517,10 @@ export function Conversation({
     if (before.length) setBefore([]);
     else if (page && !paging) setAbove({ raised, seq: last?.seq ?? 0 });
   }
+  /** An older page is above the opening, even when all of it was said since. */
   const isNew = (item: (typeof told)[number]) =>
-    'turn' in item ? item.turn.seq > above.seq : given.indexOf(item.answer) >= raised.answers;
+    !page?.loadedBefore &&
+    ('turn' in item ? item.turn.seq > above.seq : given.indexOf(item.answer) >= raised.answers);
   const message = (item: (typeof told)[number]) =>
     'turn' in item ? (
       <article

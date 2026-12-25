@@ -307,6 +307,38 @@ test(
 );
 
 test(
+  'Steer · continues after the last turn, never after one of an older page',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const rig = await setup(page);
+    rig.answer();
+    seedMessages(rig.chat, 25);
+    const last = rig.chat.turns.at(-1)!;
+    Object.assign(last, { state: 'pending', reply: null, finished: null });
+    await rig.refresh();
+    await expect(page.getByText('Tour 24', { exact: true })).toBeVisible();
+    await rig.enqueue('Après le redémarrage');
+    Object.assign(last, { state: 'interrupted', finished: Date.now() });
+    const resume = queue(page).getByRole('button', { name: 'Reprendre après ce tour' });
+    await expect(resume).toBeEnabled();
+    await page.getByRole('button', { name: 'Messages précédents' }).press('Enter');
+    const oldest = page.getByText('Tour 0', { exact: true });
+    await expect(oldest).toBeVisible();
+    await expect(resume).toBeDisabled();
+    // The older messages stay on the screen until the last ones are read again.
+    const held = rig.holdRequest('conversation');
+    await page.getByRole('button', { name: 'Messages suivants' }).press('Enter');
+    await expect.poll(held.waiting).toBe(true);
+    await expect(oldest).toBeVisible();
+    await expect(resume).toBeDisabled();
+    held.release(rig.chat.handle({ conversation: { epoch: 'test', conversation: 'global' } }));
+    await resume.click();
+    await expect(queue(page)).toHaveCount(0);
+    expect(rig.chat.turns.at(-1)).toMatchObject({ message: 'Après le redémarrage', previous: last.seq });
+  },
+);
+
+test(
   'Steer · never sends an unknown operation twice or consumes the next entry',
   { tag: '@flow' },
   async ({ page }) => {

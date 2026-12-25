@@ -16,6 +16,8 @@ export interface Proposal {
   canonical: string;
   proposed: string;
   text: string;
+  /** The owner sent it. Until it arrives it is theirs, as if they had changed it. */
+  sent?: boolean;
 }
 
 /** What waits to leave for the Chief: the text of the owner, and what the app proposed over it. The last one is in the field. */
@@ -48,28 +50,38 @@ export function typed({ own, proposals }: Writing, text: string): Writing {
   return last ? { own, proposals: [...proposals.slice(0, -1), { ...last, text }] } : { own: text, proposals };
 }
 
+/** A message is on its way. What it was written in is not one that nobody touched. */
+export const sending = ({ own, proposals }: Writing, { reference }: StoredPendingMessage): Writing => ({
+  own,
+  proposals: proposals.map((one) => (one.canonical === reference ? { ...one, sent: true } : one)),
+});
+
 /**
- * A new proposal takes the field. One that the owner changed, or gave files to, waits under it: they find it
- * back when this one leaves. One that nobody touched makes room.
+ * A new proposal takes the field. One that the owner changed, sent, or gave files to, waits under it: they find
+ * it back when this one leaves. One that nobody touched makes room.
  */
 export function propose({ own, proposals }: Writing, reference: ChatReference, files: readonly { about?: string }[]): Writing {
   const { label, canonical, text = '' } = reference;
-  const changed = (one: Proposal) => one.text !== one.proposed;
+  const touched = (one: Proposal) => one.sent || one.text !== one.proposed;
   const known = proposals.find((one) => one.canonical === canonical);
   const kept = proposals.filter(
-    (one) => one !== known && (changed(one) || files.some(({ about }) => about === one.canonical)),
+    (one) => one !== known && (touched(one) || files.some(({ about }) => about === one.canonical)),
   );
-  return { own, proposals: [...kept, known && changed(known) ? known : { label, canonical, proposed: text, text }] };
+  return { own, proposals: [...kept, known && touched(known) ? known : { label, canonical, proposed: text, text }] };
 }
 
 /** What is in the field goes, and what waited under it comes back. */
 export const putAway = ({ own, proposals }: Writing): Writing =>
   proposals.length ? { own, proposals: proposals.slice(0, -1) } : { own: '', proposals };
 
-/** A message has left, and its own text with it. What was written since stays, and so does every other text. */
+/**
+ * A message has left, and its own text with it. What was written since stays, and so does every other text:
+ * one about a proposal that is gone takes nothing.
+ */
 export function received({ own, proposals }: Writing, sent: StoredPendingMessage): Writing {
   const { reference } = matchRecoveredDraft(sent, null);
   const about = proposals.find(({ canonical }) => canonical === reference);
+  if (sent.reference && !about) return { own, proposals };
   const { clearDraft } = matchRecoveredDraft(sent, about?.text ?? own);
   if (!clearDraft) return { own, proposals };
   return about ? { own, proposals: proposals.filter((one) => one !== about) } : { own: '', proposals };

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
 import { afterWorkspaceResize, headline, journal, open, seedMessages } from './rig';
 
@@ -98,6 +98,25 @@ for (const [width, height] of [
       await expect(turns.last()).toBeInViewport({ ratio: 1 });
     },
   );
+
+test('an older page reads down to the way back, above the opening on one page', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, clock(), true, true);
+  // All of it is said after the opening.
+  seedMessages(rig.chat, 25);
+  await rig.refresh();
+  const turns = page.locator('[data-part=message]');
+  await expect(turns).toHaveCount(20);
+  await page.getByRole('button', { name: 'Messages précédents' }).press('Enter');
+  await expect(turns).toHaveCount(5);
+  const back = page.getByRole('button', { name: 'Messages suivants' });
+  /** How far the second one starts under the first one. */
+  const under = (first: Locator, second: Locator) =>
+    expect.poll(async () => (await second.boundingBox())!.y - (await first.boundingBox())!.y);
+  await under(turns.last(), back).toBeGreaterThan(0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await under(back, headline(page)).toBeGreaterThan(0);
+  await under(turns.last(), back).toBeGreaterThan(0);
+});
 
 test('a reader at the end follows a new answer', { tag: '@flow' }, async ({ page }) => {
   const rig = await open(page, clock(), true, true);

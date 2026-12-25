@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { choose, dot, headline, open, readingLine, recall, request, reviewChoices, seedMessages, stopped } from './rig';
+import { appWindow, choose, dot, headline, open, readingLine, recall, request, reviewChoices, seedMessages, stopped } from './rig';
 import { personal } from './personal';
 
 // Show the scrollbars, which the runner hides: their width is what used to shift the column.
@@ -221,6 +221,7 @@ test('a hint names a key only where that key works', { tag: '@flow' }, async ({ 
 });
 
 test('an answer gives its place to the verification that waits, and stays in the conversation', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize(appWindow);
   let answered = false;
   const rig = await open(
     page,

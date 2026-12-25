@@ -88,7 +88,7 @@ The button at the end of the bar names the source. Its menu holds **Tous les suj
 | `?` | Anywhere | Open help |
 | Ctrl or Command K | Anywhere | Search |
 | Escape | Anywhere | Leave one thing at a time: what floats, the text being written, the page opened last, then the answers. What you picked and wrote stays. From another space, return to **Fleet** |
-| `1` to `9` | The headline or an answer | Pick or toggle an answer, or open **Autre réponse** |
+| `1` to `9` | The headline, the question or an answer | Pick or toggle an answer, or open **Autre réponse** |
 | Up, Down | An answer | Move between answers |
 | Enter | A picked answer | Continue, or send a single question. The button shows **↵** while Enter presses it |
 | Enter | A free answer | Insert a line break |
@@ -96,9 +96,9 @@ The button at the end of the bar names the source. Its menu holds **Tous les suj
 | Shift Enter | Chief or agent message | Insert a line break |
 | Ctrl or Command with `+`, `-`, `0` | Anywhere | Zoom in, zoom out, reset |
 
-Single-key shortcuts stay off in text fields, inside the answers and while a dialog is open. The headline is the exception: the window opens on it, a digit picks an answer from there and a letter keeps its meaning. From any other control a digit never answers. Enter or Space on a control scrolled out of view only shows that control again.
+Single-key shortcuts stay off in text fields, inside the answers and while a dialog is open. The headline and the question are the exception: the window opens on the first, **Continuer** leads to the second, a digit picks an answer from there and a letter keeps its meaning. From any other control a digit never answers. Enter or Space on a control scrolled out of view only shows that control again.
 
-If you dictate or press keys by accident, clear **Raccourcis à une touche** at the bottom of help. It turns off `1`, `P`, `2`, `4`, `J`, `K`, `/`, `H` and `?` on this machine. A digit then picks nothing from the headline. The keys of the answers, Escape and Ctrl or Command K stay active, and **Raccourcis** in the menu of the source still opens help.
+If you dictate or press keys by accident, clear **Raccourcis à une touche** at the bottom of help. It turns off `1`, `P`, `2`, `4`, `J`, `K`, `/`, `H` and `?` on this machine. A digit then picks nothing from the headline or the question. The keys of the answers, Escape and Ctrl or Command K stay active, and **Raccourcis** in the menu of the source still opens help.
 
 ## Fleet
 
@@ -106,7 +106,7 @@ If you dictate or press keys by accident, clear **Raccourcis à une touche** at 
 
 - **With two columns**, the headline and the request stay at the top of the first one, and the conversation scrolls under them. A request longer than its room scrolls in its own.
 - **On one page**, they are its last message, and older exchanges are above. The page starts on them when the window opens, when you come back after 30 minutes without a draft, and when you choose the line above the field. They never move by themselves.
-- **Ensuite** names who waits next. Choose a name to put its request first. The rest opens **Ce qui t’attend**, the whole list. Requests left out of the reading are counted in a sentence that leads to them.
+- **Ensuite** names who waits next. Choose a name to put its request first. The rest opens **Ce qui t’attend**, the whole list. What comes while you are there waits there too, even a decision behind a check. When you come back after 30 minutes without a draft, what comes first has the place. Requests left out of the reading are counted in a sentence that leads to them.
 - **Above the field**, one line at most, the first that applies: what stops you from sending and the messages it holds back, what waits once its question has left the view, the messages in the queue, or the agents at work when nothing waits.
 
 ### Talk to the Chief
@@ -118,7 +118,7 @@ Write at the bottom of the first column and press Enter. A message holds up to 8
 - **Profile.** The picker beside the message chooses the Claude, Codex or Pi profile that answers. If a stored profile no longer matches, Fleet asks you to choose again and never redirects the message to another one.
 - **Attachments.** Add files with **+**, drop them or paste them: up to 8, 15 MiB each and 30 MiB in total. This works only with **Ce poste**. Files are copied to `exchange/attachments` in the Fleet data directory, readable by your user only. Click an image to enlarge it.
 - **References.** From a PR or a review, **En parler à Fleet** opens the conversation with that PR attached. When sending is unavailable the button reads **Préparer un brouillon**. **M’en parler**, on a check or a decision that cannot be answered here, writes a message for you.
-- **Two drafts.** What the window proposes has its own draft, under **À propos de …**. Yours waits, and comes back once that message has left or once its cross has removed it. The two never leave together.
+- **Two drafts.** What the window proposes has its own draft, under **À propos de …**. Yours waits, and comes back once that message has left or once its cross has removed it. The two never leave together. A proposal that you changed, sent or gave files to waits under a newer one.
 
 While the Chief replies, the send button puts your message in a queue. Queued messages stay on this device. They leave in order, one per completed reply, even while you read another space. Each keeps its profile, reference and attachments. A line above the field counts them and **Voir** lists them. Open a row to read it, or remove it with its cross before it leaves. While nothing can be sent they wait, still in reach. Once Fleet is back, they leave by themselves or the line says why they wait for **Reprendre**. After you reopen the window, the queue waits for **Reprendre** too.
 
@@ -172,7 +172,7 @@ Update the Herdr mod before turning silence on, since an older mod still sends i
 A request says who asks, then shows the question with its answers.
 
 - The question shows alone when one sentence of the text is clearly it. **Lire pourquoi** unfolds the rest. When no sentence is, or when the text holds two questions, the whole text shows. With two columns it shows its first lines, and **Lire pourquoi** gives the others.
-- Picking an answer never sends it. **Envoyer** keeps its place under the answers, in outline until it can act. No answer leaves while its question is out of view: the button brings both back first. In a window too low for the two together, the question comes back once and the next press sends. The review of linked answers has just shown them, so there the first press sends.
+- Picking an answer never sends it. **Envoyer** keeps its place under the answers, in outline until it can act. No answer leaves while its question is out of view: the button brings both back first. In a window too low for the two together, the question comes back once and the next press sends. The review of linked answers follows the same rule, with each of its questions.
 - The recommended option comes first, marked **Conseillé** with its reason. It is never selected for you.
 - **Autre réponse** opens a free answer on a single-choice question. When you picked an option, add a note with **Ajouter une précision**. A note never replaces the options a multiple choice requires. An answer never goes to the Chief, and a message never answers a question.
 - A documented deadline is written in the sentence, in local time, and says when it has passed. What waiting costs is under the question.
@@ -352,7 +352,7 @@ One rule covers every case: after a lost reply, check the original operation bef
 | **Relevé trop volumineux depuis** an hour | The reply is over 16 MiB. Use `fleet topo` |
 | **Fleet est en pause, rien ne part.** | You can read and check receipts. New sends wait |
 | **Envoi à vérifier** on a Chief message | **Vérifier l’envoi**. If the receipt cannot settle it, read the conversation, since the message may have arrived. **Oublier le suivi local** then removes the local record only, after a confirmation. It keeps the draft and leaves the queue paused |
-| The queue is paused | A changed conversation, profile or interrupted turn stopped it. Read the queue, then **Reprendre** |
+| The queue is paused | A changed conversation, profile or interrupted turn stopped it. Read the queue, then **Reprendre**. **Reprendre après ce tour** is off while older messages show |
 | A message to an agent without a receipt | **Vérifier le reçu**. **Réessayer le même envoi** appears only once no receipt was found, and reuses the same operation |
 | **Stockage local indisponible** | Drafts stay in memory and are lost when you close the window or change source. Fleet suspends answers if it cannot save the operation id |
 | A publication or a share without a reply | **Consulter l’opération**, then **Vérifier la publication**. No other publication can start for that PR meanwhile. If another section appeared, compare it with the last verified one first |

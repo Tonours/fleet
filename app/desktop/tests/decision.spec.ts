@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { Detail, Prompt } from '../src/decisions';
-import { draftChoices, journal, open, reviewChoices, secondClick } from './rig';
+import { appWindow, draftChoices, journal, open, reviewChoices, secondClick } from './rig';
 
 const card = (page: Page) => page.locator('[data-part=ask-decision]');
 /** The questions answered since the app opened. They stay in the conversation. */
@@ -129,6 +129,7 @@ test(
 );
 
 test('T20 · every kind of answer keeps its nature and its payload inline', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize(appWindow);
   const rig = await open(page, undefined, true, true);
   const next = card(page).getByRole('button', { name: /^(Continuer|Relire)$/ });
   await expect(card(page).getByText('Question 1 sur 3')).toBeVisible();
@@ -221,8 +222,7 @@ test('T21 · S2 · a conflict is told question by question inline', { tag: '@flo
 });
 
 test('9A-1 · a double click on `Relire` never sends', { tag: '@flow' }, async ({ page }) => {
-  // The whole review shows: the button sends without bringing a question back first.
-  await page.setViewportSize({ width: 1512, height: 944 });
+  await page.setViewportSize(appWindow);
   const rig = await open(page, undefined, true, true);
   const calls = journal(rig.chat);
   await draftChoices(page);
@@ -264,6 +264,7 @@ test('G9 · F20 · recommended option moves first and keeps wording and ink', { 
 });
 
 test('AC-2 · switching spaces during an active inline send never cancels the send or triggers absent cleanup', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize(appWindow);
   const rig = await open(page, undefined, true, true);
   await reviewChoices(page);
   const calls = journal(rig.chat);
@@ -504,6 +505,7 @@ test(
   'G7 · keyboard journey covers comparison, free text, multiple bounds, single fix, interruption, stale revision, receipt and next decision without unintended submit',
   { tag: '@flow' },
   async ({ page }) => {
+    await page.setViewportSize(appWindow);
     const now = Date.parse('2026-12-15T10:00:00Z');
     const rig = await open(page, undefined, true, true, {
       now,
@@ -519,7 +521,7 @@ test(
     });
     // Add a third option to the multiple-choice step in this test so max: 2 overflow is exercised.
     rewrite(rig.chat, (d) => {
-      if (d.id !== 'group') return;
+      if (d.id !== 'group' || d.state !== 'open') return;
       d.revision = d.revision + '-g7';
       const multi = d.questions.find((q) => q.mode === 'multiple');
       if (multi && multi.options.length === 2) {
@@ -645,13 +647,12 @@ test(
     expect(rig.chat.decisions.calls[0].revision).toBe('rev-group-g7');
 
     const openCurrent = c.getByRole('button', { name: 'Ouvrir la version actuelle' });
-    // The conflict is visible before the post-submit refresh completes.
-    // Focusing a disabled button leaves Enter on the conflict heading.
+    // The reading that follows the refusal takes nothing away: the way on is there at once, and keeps the focus.
     await expect.poll(conflictRefresh.waiting).toBe(true);
-    await expect(openCurrent).toBeDisabled();
-    conflictRefresh.release(rig.chat.handle({ decision: { epoch: rig.state.epoch, id: 'group' } }));
     await expect(openCurrent).toBeEnabled();
     await openCurrent.focus();
+    conflictRefresh.release(rig.chat.handle({ decision: { epoch: rig.state.epoch, id: 'group' } }));
+    await page.waitForTimeout(150);
     await expect(openCurrent).toBeFocused();
     await page.keyboard.press('Enter');
     await c.getByRole('button', { name: 'Vérifier et continuer' }).click();

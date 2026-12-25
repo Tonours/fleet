@@ -1,19 +1,8 @@
 import { anchorTranscript, rememberTranscriptTop } from './transcriptAnchor';
 import { PollClock } from './pollClock';
 import { QuestionHeading, questionLabel } from './Titles';
+import { ArrowDown, ArrowUp, TriangleAlert } from 'lucide-react';
 import {
-  ArrowDown,
-  ArrowUp,
-  ChevronRight,
-  CircleHelp,
-  GitPullRequest,
-  ListChecks,
-  MessageCircle,
-  Search,
-  TriangleAlert,
-} from 'lucide-react';
-import {
-  Fragment,
   memo,
   startTransition,
   useCallback,
@@ -25,30 +14,34 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactNode,
   type RefObject,
 } from 'react';
 import { createPortal, flushSync } from 'react-dom';
-import { ChecksMenu } from '#components/checks-menu';
 import { DecisionPicker } from '#components/decision-picker';
+import { FootLine } from '#components/foot-line';
+import { Notice } from '#components/notice';
+import type { Tool } from '#components/tool-menu';
+import { Spaces } from '#components/spaces';
 import { StatusLabel } from '#components/status-label';
+import { Stopped, type Stop } from '#components/stopped';
 import { VerificationsSection } from '#components/verifications';
 import { Button } from '#components/ui/button';
-import { Kbd } from '#components/ui/kbd';
 import { dateLabel, present, queueCueSummary, questionKey, type QuestionEntry } from './board';
-import { type Cursor, type Scope, type Space, keyOf, pullKey, shortcuts, spaces } from './desktop';
+import { type Cursor, type Scope, type Space, pullKey, shortcuts, spaces } from './desktop';
 import { isDesktopMessageAvailable } from './dialogueState';
 import { Decision } from './Decision';
 import { Help } from './Help';
 import { singleKeys, useSingleKeys } from './singleKeys';
 import { holdTracking, trackingPlace } from './ReviewTracking';
 import { type Detail, type Draft, display, hasDecisionDraft, peek, pendingId } from './decisions';
-import { broughtBack, inView } from './inView';
+import { broughtBack, clearing, inView } from './inView';
 import { behindModal, focusTitle, ReturnFocus } from './modal';
 import { Palette, type Goal, type Loaded } from './Palette';
 import { Access } from './AccessDialog';
 import { AgentPane, AgentsDialog } from './AgentDetail';
 import { AgentOverview } from './AgentOverview';
-import { blockedThreadLabel, needsActivityCheck, observedAgents, revalidateAgentRef, threadLinks, type AgentExactRef, type ObservedAgent } from './agents';
+import { observedAgents, revalidateAgentRef, threadLinks, type AgentExactRef, type ObservedAgent } from './agents';
 import { ThreadLinks, type ThreadLink } from './Markdown';
 import { Blockages } from './BlockagesDialog';
 import { Queue } from './QueueDialog';
@@ -56,9 +49,10 @@ import { ResultDialog } from './ResultDialog';
 import type { Pull } from './proofs';
 import { identity } from './requests';
 import { Conversation, type ChatReference } from './Conversation';
-import { useChiefQueue } from './ChiefQueue';
+import { QueuedMessages, useChiefQueue } from './ChiefQueue';
 import { useReturn } from './Return';
 import { Reviews } from './Reviews';
+import { useNews } from './visits';
 import { isRecent, Personal } from './Work';
 
 /**
@@ -78,12 +72,18 @@ type Private = 'access' | 'blockages';
 type DialogState =
   | 'help'
   | 'search'
-  | { kind: 'agents'; filter?: string; activityFilter?: 'blocked' | 'check' }
+  | { kind: 'agents'; filter?: string }
   | 'queue'
   | Private
   | `${Private}FromQueue`;
 
-type Pane = { ref: AgentExactRef; initialName: string; invalid: boolean };
+type Pane = {
+  ref: AgentExactRef;
+  initialName: string;
+  invalid: boolean;
+  /** The space the owner opened it from. Closing it goes back there, unless they have moved since. */
+  from?: Space;
+};
 
 interface Props extends Scope {
   drafts: Map<string, Draft>;
@@ -92,6 +92,12 @@ interface Props extends Scope {
   retry: () => void;
   /** The scroller is announced under the name of the space it shows. */
   announce: (space: string) => void;
+  /** Hand the tools of the board to the menu of the bar. */
+  offer: (tools: Tool[]) => void;
+  /** What the menu holds without the board: the search finds it too. */
+  entries: Tool[];
+  /** What stops the owner from writing here, said above the field. */
+  stopped?: Stop;
   /** Report whether a local conversation or decision draft is preserved. */
   onDraftStateChange?: (hasDraft: boolean) => void;
 }
@@ -110,7 +116,7 @@ type ReadingBookmark = {
 const READABLE_BLOCK_SELECTOR = 'h1, h2, h3, h4, p, li, pre, blockquote, [data-part=web-link]';
 
 function captureReadingBookmark(main: HTMLElement, lastReadingFocus: HTMLElement | null): ReadingBookmark {
-  const mainRect = main.getBoundingClientRect();
+  const view = clearing(main);
   const transcript = main.querySelector<HTMLElement>('[data-part=transcript]');
   let anchor: HTMLElement | undefined;
   let turnSeq: string | undefined;
@@ -120,7 +126,7 @@ function captureReadingBookmark(main: HTMLElement, lastReadingFocus: HTMLElement
     const turns = [...transcript.querySelectorAll<HTMLElement>('article[data-part=message][data-turn-seq]')];
     const visibleTurns = turns.filter((turn) => {
       const rect = turn.getBoundingClientRect();
-      return rect.height > 0 && rect.bottom > mainRect.top + 8 && rect.top < mainRect.bottom - 8;
+      return rect.height > 0 && rect.bottom > view.top + 8 && rect.top < view.bottom - 8;
     });
     for (const turn of visibleTurns) {
       const blocks = [...turn.querySelectorAll<HTMLElement>(READABLE_BLOCK_SELECTOR)].filter(
@@ -128,12 +134,12 @@ function captureReadingBookmark(main: HTMLElement, lastReadingFocus: HTMLElement
       );
       const exactIndex = blocks.findIndex((el) => {
         const rect = el.getBoundingClientRect();
-        return rect.top >= mainRect.top + 4 && rect.top < mainRect.bottom - 16;
+        return rect.top >= view.top + 4 && rect.top < view.bottom - 16;
       });
       const fallbackIndex =
         exactIndex >= 0
           ? exactIndex
-          : blocks.findIndex((el) => el.getBoundingClientRect().bottom > mainRect.top + 8);
+          : blocks.findIndex((el) => el.getBoundingClientRect().bottom > view.top + 8);
       if (fallbackIndex >= 0) {
         anchor = blocks[fallbackIndex];
         turnSeq = turn.dataset.turnSeq;
@@ -160,7 +166,7 @@ function captureReadingBookmark(main: HTMLElement, lastReadingFocus: HTMLElement
     anchor,
     turnSeq,
     blockIndex,
-    offset: anchor ? anchor.getBoundingClientRect().top - mainRect.top : undefined,
+    offset: anchor ? anchor.getBoundingClientRect().top - main.getBoundingClientRect().top : undefined,
     returnFocus,
   };
 }
@@ -184,13 +190,13 @@ function resolveBookmarkAnchor(main: HTMLElement, bookmark: ReadingBookmark): HT
 }
 
 function remember(main: HTMLElement, focus?: HTMLElement): Position {
-  const top = main.getBoundingClientRect().top;
+  const edge = main.getBoundingClientRect().top;
+  const { top, bottom } = clearing(main);
   const bounds = focus?.getBoundingClientRect();
   // The inspector is sticky on wide screens. Its button cannot identify the
   // passage being read when the same inspector moves below the discussion.
   if (focus?.matches('[data-part=pr-discussion], [data-part=pr-result]')) {
     const comments = focus.closest('[data-pull]')?.querySelectorAll<HTMLElement>('[data-part=pr-comment]');
-    const bottom = main.getBoundingClientRect().bottom;
     for (const comment of comments ?? []) {
       const rect = comment.getBoundingClientRect();
       if (rect.bottom <= top || rect.top >= bottom) continue;
@@ -202,13 +208,13 @@ function remember(main: HTMLElement, focus?: HTMLElement): Position {
             const box = block.getBoundingClientRect();
             return box.height > 0 && box.top >= top + 4 && box.bottom <= bottom - 4;
           });
-      if (anchor) return { top: main.scrollTop, focus, anchor, offset: anchor.getBoundingClientRect().top - top };
+      if (anchor) return { top: main.scrollTop, focus, anchor, offset: anchor.getBoundingClientRect().top - edge };
     }
   }
   const candidates = main.querySelectorAll<HTMLElement>(
     '[data-part=workspace] > :not([hidden]) [data-anchor]',
   );
-  const focused = bounds && bounds.bottom > top && bounds.top < main.getBoundingClientRect().bottom;
+  const focused = bounds && bounds.bottom > top && bounds.top < bottom;
   const tracking = trackingPlace(main);
   // The focus is often on the row of the list, which stays in sight on its own.
   if (tracking !== undefined && !(focused && focus?.closest('[data-part=review-tracking]'))) {
@@ -217,7 +223,7 @@ function remember(main: HTMLElement, focus?: HTMLElement): Position {
   const anchor = focused
     ? focus
     : [...candidates].find((el) => el.getBoundingClientRect().bottom > top);
-  return { top: main.scrollTop, focus, anchor, offset: anchor && anchor.getBoundingClientRect().top - top };
+  return { top: main.scrollTop, focus, anchor, offset: anchor && anchor.getBoundingClientRect().top - edge };
 }
 
 function restore(main: HTMLElement, position?: Position) {
@@ -247,30 +253,24 @@ function restore(main: HTMLElement, position?: Position) {
   target.focus({ preventScroll: true });
   if (target !== main) {
     const rect = target.getBoundingClientRect();
-    const viewport = main.getBoundingClientRect();
+    const viewport = clearing(main);
     if (rect.top < viewport.top + 4 || rect.bottom > viewport.bottom - 4) {
       target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
   }
 }
 
-const spaceIcons = {
-  chief: MessageCircle,
-  personal: GitPullRequest,
-  reviews: ListChecks,
-};
-
 /** What waits on the owner is above or below the part of Fleet that shows. */
 function priorityOutOfView(scroller: HTMLElement, fleet: HTMLElement) {
   const primary = fleet.querySelector('[data-part=priority]') ?? fleet.querySelector('[data-part=verifications]');
   if (!primary) return false;
-  const view = scroller.getBoundingClientRect();
+  const view = clearing(scroller);
   const rect = primary.getBoundingClientRect();
   return rect.height > 0 && (rect.bottom <= view.top + 12 || rect.top >= view.bottom - 12);
 }
 
 export const Workspace = memo(function Workspace(props: Props) {
-  const { board, main, retry, announce, onDraftStateChange } = props;
+  const { board, main, retry, announce, offer, entries, stopped, onDraftStateChange } = props;
   const clock = useContext(PollClock);
   const d = board.desktop;
   const outbox = useChiefQueue(props);
@@ -336,6 +336,8 @@ export const Workspace = memo(function Workspace(props: Props) {
     setCommitted((ids) => (ids.includes(id) ? ids : [...ids, id]));
   }
   const decisionDraft = d.decisions && hasDecisionDraft(props, props.drafts);
+  // What waits in the queue is said on the same line, by its number: it is no draft.
+  const halted = stopped && <Stopped {...stopped} kept={conversationDraft || !!decisionDraft} />;
   useEffect(() => {
     onDraftStateChange?.(conversationDraft || !!decisionDraft || outbox.items.length > 0);
   }, [conversationDraft, decisionDraft, outbox.items.length, onDraftStateChange]);
@@ -380,9 +382,6 @@ export const Workspace = memo(function Workspace(props: Props) {
   const roster = useMemo(() => observedAgents(board, {
     offline: props.disabled, target: props.target, connection: daemonKey,
   }), [board, props.disabled, props.target, daemonKey]);
-  const checksNeeded = roster.items.filter(needsActivityCheck);
-  const threadsOnly = checksNeeded.every(item => item.statusLabel === blockedThreadLabel);
-  const count = checksNeeded.length;
   useLayoutEffect(() => {
     if (!checks) setDialog((open) => (typeof open === 'string' && open.startsWith('access') ? undefined : open));
     if (!blockages) setDialog((open) => (typeof open === 'string' && open.startsWith('blockages') ? undefined : open));
@@ -416,7 +415,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   const [deferred, defer] = useState(false);
   const { summary } = useReturn(props, space);
   const nav = document.getElementById('spaces');
-  const prioritySlot = document.getElementById('fleet-priority');
+  const noticeSlot = document.getElementById('notices');
 
   const presented = present(board, { committed });
   const {
@@ -432,12 +431,19 @@ export const Workspace = memo(function Workspace(props: Props) {
   const letters = useSingleKeys();
   const blocked = board.needsYou.blocked.items.length + omitted.counts.blocked;
   const trust = board.needsYou.trust.items.length + omitted.counts.trust;
-  // The observation the known needs call for comes first.
-  const observations = [
-    blockages && { label: 'Agents bloqués', direct: 'Vérifier les blocages', open: () => setDialog('blockages') },
-    checks && { label: 'Accès par dépôt', direct: 'Accès par dépôt', open: () => setDialog('access') },
-  ].filter((check) => !!check);
-  if (trust > 0 && !blocked) observations.reverse();
+  const tools = useMemo<Tool[]>(
+    () => [
+      { label: 'Tous les sujets', open: () => setDialog({ kind: 'agents' }) },
+      ...(blockages ? [{ label: 'Agents bloqués', open: () => setDialog('blockages'), disabled: props.disabled }] : []),
+      ...(checks ? [{ label: 'Accès par dépôt', open: () => setDialog('access'), disabled: props.disabled }] : []),
+      { label: 'Raccourcis', open: () => setDialog('help'), shortcut: letters ? '?' : '' },
+    ],
+    [blockages, checks, props.disabled, letters],
+  );
+  useLayoutEffect(() => {
+    offer(tools);
+    return () => offer([]);
+  }, [offer, tools]);
 
   const Observation = typeof dialog === 'string' && dialog.startsWith('blockages') ? Blockages : Access;
 
@@ -462,7 +468,8 @@ export const Workspace = memo(function Workspace(props: Props) {
       const focused = document.activeElement;
       if (!focused || !editor.contains(focused)) return;
       // Wheel scrolling can leave keyboard focus inside a card above the reader.
-      const viewport = editor.closest('main')?.getBoundingClientRect();
+      const main = editor.closest('main');
+      const viewport = main && clearing(main);
       const bounds = focused.getBoundingClientRect();
       const visible = viewport && bounds.bottom > viewport.top && bounds.top < viewport.bottom;
       // Snapshot anchoring finishes after layout effects. Respect any newer focus.
@@ -482,6 +489,7 @@ export const Workspace = memo(function Workspace(props: Props) {
 
   const hasQuestionsOrPending = visibleQuestions.length > 0 || !!pending;
   const hasVerificationsOrOmitted = verifications.length > 0 || omitted.total > 0;
+  const news = useNews(props, space);
   const waiting = space !== 'chief' && (attention > 0 || !!pending);
   const waitingLabel = hasQuestionsOrPending
     ? hasVerificationsOrOmitted
@@ -531,6 +539,8 @@ export const Workspace = memo(function Workspace(props: Props) {
       setRevealComposer(false);
       visitAlerts(0);
     }
+    // The owner moves: what is open no longer leads back to where it was opened.
+    setPane((open) => (open?.from ? { ...open, from: undefined } : open));
     move.current = true;
     // A space that has been opened stays mounted: leaving it at once must not reset it.
     setComplete(true);
@@ -579,7 +589,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     setDialog('search');
   }
 
-  function inspectAgent(item: Pick<ObservedAgent, 'exactRef' | 'name'>) {
+  function inspectAgent(item: Pick<ObservedAgent, 'exactRef' | 'name'>, searched = false) {
     const ref = item.exactRef;
     if (!ref) {
       // Only narrow the list by text. A name never selects a particular activity.
@@ -591,22 +601,49 @@ export const Workspace = memo(function Workspace(props: Props) {
       target: props.target,
       connection: daemonKey,
     });
+    // An agent has one place, the second column of Fleet.
+    const from = shown.current;
+    // The search only moves the view: a receipt held back stays unchecked.
+    go('chief', from === 'chief' ? deferred : searched);
     setDialog(undefined);
-    setPane({ ref, initialName: ref.agentName, invalid: !matched });
+    setPane((open) => ({
+      ref,
+      initialName: ref.agentName,
+      invalid: !matched,
+      from: from === 'chief' ? open?.from : from,
+    }));
   }
-  // A thread named in a reply opens like its observed activity. `inspectAgent` reads the board this lookup was built from.
+  function closePane() {
+    setPane(undefined);
+    if (pane?.from) go(pane.from);
+  }
+  // A link keeps the function of an earlier drawing.
+  const inspecting = useRef(inspectAgent);
+  useLayoutEffect(() => {
+    inspecting.current = inspectAgent;
+  });
+  // A thread named in a reply opens like its observed activity.
   const threadLink = useMemo<ThreadLink>(() => {
     const find = threadLinks(board, { offline: props.disabled, target: props.target, connection: daemonKey });
     return (token) => {
       const item = find(token);
-      return item ? () => inspectAgent(item) : null;
+      return item ? () => inspecting.current(item) : null;
     };
   }, [board, props.disabled, props.target, daemonKey]);
 
   /** Follow the palette. It only moves the view and the focus. */
   function reach(to: Goal) {
+    if (to.tool) {
+      // The search lists what the menu held when it opened. The tool may have left since.
+      const tool = [...tools, ...entries].find((tool) => tool.label === to.tool && !tool.disabled);
+      setAbsent(tool ? undefined : to.tool);
+      // The focus is back where it was before the search: what the tool opens returns it there.
+      flushSync(() => setDialog(undefined));
+      if (tool) queueMicrotask(tool.open);
+      return;
+    }
     if (to.agentRef || to.agentsSection) {
-      inspectAgent({ exactRef: to.agentRef ?? null, name: to.agentName ?? '' });
+      inspectAgent({ exactRef: to.agentRef ?? null, name: to.agentName ?? '' }, true);
       return;
     }
 
@@ -678,9 +715,9 @@ export const Workspace = memo(function Workspace(props: Props) {
     if (!fleet) return;
     const onFocusIn = (event: FocusEvent) => {
       const target = event.target;
-      if (target instanceof HTMLElement && target.closest('[data-part=composer], [data-part=transcript]')) {
-        lastReadingFocus.current = target;
-      }
+      if (!(target instanceof HTMLElement) || !target.closest('[data-part=composer], [data-part=transcript]')) return;
+      // The line above the field leads to the request and back: the owner was not reading there.
+      if (!target.closest('[data-part=line]')) lastReadingFocus.current = target;
     };
     fleet.addEventListener('focusin', onFocusIn);
     return () => fleet.removeEventListener('focusin', onFocusIn);
@@ -698,7 +735,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       setPriorityOffscreen(off);
       if (off && scroller.scrollTop > 24) {
         const transcript = fleet.querySelector<HTMLElement>('[data-part=transcript]');
-        if (transcript && transcript.getBoundingClientRect().top <= scroller.getBoundingClientRect().top + 24) {
+        if (transcript && transcript.getBoundingClientRect().top <= clearing(scroller).top + 24) {
           setReadingBookmark(null);
         }
       }
@@ -901,7 +938,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       if (open instanceof HTMLDetailsElement) {
         open.open = false;
         open.querySelector('summary')?.focus();
-      } else if (pane) setPane(undefined);
+      } else if (pane && space === 'chief') closePane();
       else go('chief');
     } else if (key === 'j' || key === 'k') {
       const items = [...(main.current?.querySelectorAll<HTMLElement>('[data-item]') ?? [])].filter(
@@ -948,19 +985,35 @@ export const Workspace = memo(function Workspace(props: Props) {
     return () => scroller.removeEventListener('keydown', show, true);
   }, [main]);
 
-  // Reserve the header space across all tabs so polling cannot move their targets.
-  const activityCue = space === 'chief' && count > 0 && (
-    <button
-      type="button"
-      className="max-w-full cursor-pointer truncate rounded-sm bg-secondary px-2 py-1 text-sm text-muted-foreground hover:text-foreground"
-      onClick={() => setDialog({ kind: 'agents', activityFilter: threadsOnly ? 'blocked' : 'check' })}
+  // Until the request is pinned, the line above the field leads to it, and back to what was being read.
+  const visit = readingBookmark ? (
+    <Button
+      variant="link"
+      data-part="return-reading"
+      className="ml-auto gap-1.5 border-0 p-0 text-foreground"
+      onClick={(e) => returnToReading(e.detail > 0)}
     >
-      {roster.stale && <><span className="sr-only">Dernier relevé à </span>{roster.timeLabel} · </>}
-      {threadsOnly
-        ? count === 1 ? '1 fil bloqué' : `${count} fils bloqués`
-        : <>{count} <span className={roster.stale ? 'sr-only' : undefined}>{count === 1 ? 'activité' : 'activités'} </span>à vérifier</>}
-    </button>
-  );
+      <ArrowDown aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+      Revenir à la lecture
+    </Button>
+  ) : priorityOffscreen && queueCue ? (
+    <Button
+      variant="link"
+      data-part="offscreen-priority"
+      aria-label={queueCue.ariaLabel}
+      title={queueCue.ariaLabel}
+      className="ml-auto gap-1.5 border-0 p-0 text-foreground"
+      onClick={(e) => jumpToPriority(e.detail > 0)}
+    >
+      {queueCue.tone === 'attention' ? (
+        <span aria-hidden data-part="dot" className="size-2 shrink-0 rounded-xs bg-attention" />
+      ) : (
+        <TriangleAlert aria-hidden className="size-4 shrink-0 text-warning" />
+      )}
+      {queueCue.label}
+      <ArrowUp aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+    </Button>
+  ) : undefined;
 
   const selectedAdvice =
     selectedQuestion?.options?.find((o) => o.key === selectedQuestion.recommended)?.label ||
@@ -968,98 +1021,47 @@ export const Workspace = memo(function Workspace(props: Props) {
 
   return (
     <ThreadLinks.Provider value={threadLink}>
-    <div data-part="workspace" data-reading-priority={readingBookmark ? '' : undefined} className={space === 'chief' ? '' : 'pb-6'}>
+    <div data-part="workspace" data-reading-priority={readingBookmark ? '' : undefined}>
       {nav &&
         createPortal(
-          <>
-            <div className="hidden w-44 shrink-0 min-[50rem]:block min-[94rem]:hidden">{activityCue}</div>
-            <nav
-              aria-label="Espaces"
-              className="order-last flex w-full min-w-0 flex-wrap items-center justify-center gap-0.5 pb-1.5 @min-[50rem]:pb-0 @min-[67rem]:gap-1 @min-[50rem]:order-none @min-[50rem]:w-auto @min-[50rem]:flex-1"
-            >
-              {(Object.keys(spaces) as Space[]).map((id) => {
-                const key = keyOf(id);
-                const Icon = spaceIcons[id];
-                return (
-                  <Fragment key={id}>
-                    {id === 'reviews' && (
-                      <span
-                        data-part="rule"
-                        className="mx-0.5 my-auto hidden h-4 w-px shrink-0 bg-border @min-[20rem]:block @min-[50rem]:mx-2"
-                      />
-                    )}
-                    <Button
-                      variant="ghost"
-                      className="group relative h-8 min-w-6 shrink-0 gap-2 px-1 text-xs/5 hover:bg-secondary aria-[current]:bg-secondary aria-[current]:font-semibold aria-[current]:text-foreground @min-[34rem]:px-2 @min-[34rem]:text-sm @min-[50rem]:h-[2.1875rem] @min-[67rem]:px-3 @min-[67rem]:text-sm"
-                      aria-current={space === id ? 'page' : undefined}
-                      aria-keyshortcuts={letters ? key : undefined}
-                      aria-describedby={id === 'chief' && waiting ? 'waiting' : undefined}
-                      onClick={(e) => {
-                        if (e.detail > 0) main.current?.setAttribute('data-pointer-focus', '');
-                        else main.current?.removeAttribute('data-pointer-focus');
-                        go(id, false, false);
-                      }}
-                    >
-                      <Icon aria-hidden className="hidden size-4 stroke-[1.6] @min-[67rem]:block" />
-                      {/* The mark belongs to the word, not to the key beside it. */}
-                      <span className="relative">
-                        {spaces[id]}
-                        {id === 'chief' && waiting && (
-                          <span
-                            aria-hidden
-                            data-part="dot"
-                            className="absolute top-0.5 -right-1.5 size-1.5 rounded-xs bg-attention"
-                          />
-                        )}
-                      </span>
-                      {letters && <span
-                        aria-hidden
-                        data-part="shortcut-hint"
-                        className="pointer-events-none absolute top-full left-1/2 z-20 mt-1 hidden -translate-x-1/2 items-center gap-1 rounded-sm bg-popover px-1.5 py-0.5 text-xs font-normal whitespace-nowrap text-muted-foreground shadow-overlay @min-[50rem]:group-hover:inline-flex @min-[50rem]:group-focus-visible:inline-flex"
-                      >
-                        <span>Touche</span>
-                        <Kbd>{key}</Kbd>
-                      </span>}
-                    </Button>
-                  </Fragment>
-                );
-              })}
-              {waiting && (
-                <span id="waiting" className="sr-only">
-                  {waitingLabel}
-                </span>
-              )}
-            </nav>
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label="Rechercher"
-              aria-keyshortcuts="Control+K Meta+K"
-              onClick={search}
-            >
-              <Search className="size-4" />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label="Raccourcis"
-              aria-keyshortcuts={letters ? '?' : undefined}
-              onClick={() => setDialog('help')}
-            >
-              <CircleHelp className="size-4" />
-            </Button>
-          </>,
+          <Spaces
+            space={space}
+            letters={letters}
+            news={{
+              chief: waiting && waitingLabel,
+              personal: news.personal && 'Du nouveau pour toi depuis ta dernière visite',
+              reviews: news.reviews && 'Nouvelle demande de review depuis ta dernière visite',
+            }}
+            go={(id, pointer) => {
+              if (pointer) main.current?.setAttribute('data-pointer-focus', '');
+              else main.current?.removeAttribute('data-pointer-focus');
+              go(id, false, false);
+            }}
+            search={search}
+          />,
           nav,
         )}
       {/* A decision that arrives is said once, politely: the card itself never takes the focus. */}
       <p role="status" data-part="waiting-news" className="sr-only">{queueCue?.label}</p>
-      {notice && (
-        <p role="status">
-          Journal réinitialisé · La continuité de lecture est interrompue.{' '}
-          <Button variant="outline" onClick={() => setNotice(false)}>
-            Compris
-          </Button>
-        </p>
+      {noticeSlot && (notice || absent) && createPortal(
+        <>
+          {notice && (
+            <Notice>
+              Journal réinitialisé · La continuité de lecture est interrompue.
+              <Button variant="outline" onClick={() => setNotice(false)}>
+                Compris
+              </Button>
+            </Notice>
+          )}
+          {absent && (
+            <Notice>
+              <p className="m-0 text-foreground">
+                {absent} · <span>Absent du dernier relevé</span>
+              </p>
+            </Notice>
+          )}
+        </>,
+        noticeSlot,
       )}
       {result && readable && (
         <ResultDialog
@@ -1069,14 +1071,16 @@ export const Workspace = memo(function Workspace(props: Props) {
           close={() => openResult(undefined)}
         />
       )}
-      {dialog === 'help' && <Help close={() => setDialog(undefined)} />}
-      {(dialog === 'search' ||
+      {(dialog === 'help' ||
+        dialog === 'search' ||
         typeof dialog === 'object' ||
         (dialog === 'queue' && entire) ||
         (typeof dialog === 'string' && dialog.startsWith('access') && checks) ||
         (typeof dialog === 'string' && dialog.startsWith('blockages') && blockages)) && (
         <ReturnFocus>
-          {dialog === 'search' ? (
+          {dialog === 'help' ? (
+            <Help close={() => setDialog(undefined)} />
+          ) : dialog === 'search' ? (
             <Palette
               board={board}
               target={props.target}
@@ -1084,6 +1088,7 @@ export const Workspace = memo(function Workspace(props: Props) {
               offline={props.disabled}
               committed={committed}
               loaded={loaded.current}
+              tools={[tools[0], ...entries, ...tools.slice(1)]}
               go={reach}
               openAgents={() => setDialog({ kind: 'agents' })}
               close={() => setDialog(undefined)}
@@ -1091,7 +1096,6 @@ export const Workspace = memo(function Workspace(props: Props) {
           ) : typeof dialog === 'object' && dialog.kind === 'agents' ? (
             <AgentsDialog
               initialFilter={dialog.filter}
-              activityFilter={dialog.activityFilter}
               onCheckBlockages={openBlockages}
               board={board}
               offline={props.disabled}
@@ -1122,101 +1126,50 @@ export const Workspace = memo(function Workspace(props: Props) {
           )}
         </ReturnFocus>
       )}
-      {pane && paneSlot && createPortal(
-        <AgentPane
-          key={`${pane.ref.memberId}:${pane.ref.generation}`}
-          scope={props}
-          connection={daemonKey}
-          exactRef={pane.ref}
-          initialName={pane.initialName}
-          invalid={pane.invalid}
-          openList={() => setDialog({ kind: 'agents' })}
-          close={() => setPane(undefined)}
-        />,
+      {paneSlot && createPortal(
+        <Tab active={space === 'chief'} from={from}>
+          <AgentOverview
+            hidden={!!pane}
+            roster={roster}
+            onInspect={inspectAgent}
+            onCheckBlockages={openBlockages}
+            onOpenList={() => setDialog({ kind: 'agents' })}
+          />
+          {pane && (
+            <AgentPane
+              key={`${pane.ref.memberId}:${pane.ref.generation}`}
+              scope={props}
+              connection={daemonKey}
+              exactRef={pane.ref}
+              initialName={pane.initialName}
+              invalid={pane.invalid}
+              shown={space === 'chief'}
+              openList={() => setDialog({ kind: 'agents' })}
+              close={closePane}
+            />
+          )}
+        </Tab>,
         paneSlot,
       )}
-      {absent && (
-        <p role="status" className="mb-4">
-          {absent} · <span>Absent du dernier relevé</span>
-        </p>
-      )}
 
-      {(space === 'chief' || settled === 'chief') && (
-        <AgentOverview
-          hidden={!!pane || space !== 'chief'}
-          roster={roster}
-          onInspect={inspectAgent}
-          onCheckBlockages={openBlockages}
-          onOpenList={() => setDialog({ kind: 'agents' })}
-        />
-      )}
-
-      <section ref={fleetRef} hidden={space !== 'chief'} aria-label="Fleet" className="flex min-h-[calc(100dvh-7.5rem)] flex-col">
-        {space === 'chief' && prioritySlot && readingBookmark && createPortal(
-          <Button
-            type="button"
-            variant="outline"
-            data-part="return-reading"
-            className="h-6 gap-1.5 px-2 text-xs"
-            onClick={(e) => returnToReading(e.detail > 0)}
-          >
-            <ArrowDown aria-hidden className="size-3.5 shrink-0" />
-            Revenir à la lecture
-          </Button>,
-          prioritySlot,
-        )}
-        {space === 'chief' && !readingBookmark && priorityOffscreen && queueCue && prioritySlot && createPortal(
-            <button
-              type="button"
-              data-part="offscreen-priority"
-              aria-label={queueCue.ariaLabel}
-              title={queueCue.ariaLabel}
-              onClick={(e) => jumpToPriority(e.detail > 0)}
-              className="inline-flex h-6 max-w-full cursor-pointer items-center gap-1.5 rounded-sm bg-secondary px-2 text-xs font-medium text-foreground hover:bg-surface-strong"
-            >
-              {queueCue.tone === 'attention' ? (
-                <span aria-hidden data-part="dot" className="size-1.5 shrink-0 rounded-xs bg-attention" />
-              ) : (
-                <TriangleAlert aria-hidden className="size-3.5 shrink-0 text-warning" />
-              )}
-              <ArrowUp aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-              <span className="truncate">{queueCue.label}</span>
-            </button>,
-            prioritySlot,
-        )}
+      <section ref={fleetRef} hidden={space !== 'chief'} aria-label="Fleet" className="flex min-h-[100cqh] flex-col">
         <Tab active={space === 'chief'} from={from}>
-        <div data-anchor className="mb-2 flex min-h-11 flex-wrap items-center justify-between gap-1 short:mb-1 short:min-h-8">
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            <h1 className="m-0 text-sm font-medium tracking-tight">Fleet</h1>
-            <ChevronRight className="size-3.5 opacity-60" aria-hidden />
-            <span className="font-medium text-foreground">
-              {d.dialogue
-                ? (conversationAvailable ?? isDesktopMessageAvailable(d))
-                  ? 'Chief of Staff · actions actives'
-                  : 'Chief of Staff'
-                : 'Lecture seule'}
-            </span>
-          </div>
-          {activityCue && <div className="min-w-0 min-[50rem]:hidden">{activityCue}</div>}
-          <div className="flex flex-wrap items-center gap-1 empty:hidden">
-            {!pending && !showingPinned && questionEntries.length > 1 && selectedEntry && (
-              <DecisionPicker entries={questionEntries} current={selectedEntry} onPick={pick} />
-            )}
-            {entire && (
-              <Button variant="outline" aria-disabled={props.disabled} onClick={() => !props.disabled && setDialog('queue')}>
-                Toutes les demandes
-              </Button>
-            )}
-            {observations.length > 1 ? (
-              <ChecksMenu checks={observations} disabled={props.disabled} />
-            ) : (
-              observations.map(({ label, direct, open }) => (
-                <Button key={label} variant="outline" aria-disabled={props.disabled} onClick={() => !props.disabled && open()}>
-                  {direct}
-                </Button>
-              ))
-            )}
-          </div>
+        <div data-part="head" className="-mx-(--inset) mb-6 max-[75rem]:flex-wrap max-[75rem]:gap-y-1">
+          <span
+            aria-hidden
+            className="inline-flex size-7 shrink-0 items-center justify-center rounded-md bg-surface-strong font-mono text-base font-bold tracking-tight text-foreground"
+          >
+            f_
+          </span>
+          <h1 className="mr-auto outline-none">Chief</h1>
+          {!pending && !showingPinned && questionEntries.length > 1 && selectedEntry && (
+            <DecisionPicker entries={questionEntries} current={selectedEntry} onPick={pick} />
+          )}
+          {entire && (
+            <Button variant="outline" aria-disabled={props.disabled} onClick={() => !props.disabled && setDialog('queue')}>
+              Toutes les demandes
+            </Button>
+          )}
         </div>
 
         {(activeDecision || showReadOnlyCard || lost) && (
@@ -1366,28 +1319,28 @@ export const Workspace = memo(function Workspace(props: Props) {
               onClearReference={() => setChatRef(null)}
               onMessageAvailabilityChange={setConversationAvailable}
               onDraftChange={setConversationDraft}
-              stickyComposer={priorityOffscreen}
+              stopped={halted}
+              visit={visit}
               clearDecisions={() => props.drafts.clear()}
             />
           )
         ) : (
-          <div
-            data-anchor
-            className="mt-2 rounded-xl border border-border bg-surface-subtle/60 p-4 text-sm text-muted-foreground"
-          >
-            <p className="m-0 text-sm/5 text-foreground">
-              {d.decisions
-                ? 'Lecture seule · La conversation avec Fleet n’est pas activée sur ce poste.'
-                : 'Mode lecture seule · Les décisions et la conversation ne sont pas disponibles sur cette source.'}
-            </p>
+          <>
             {attention === 0 && !pending && !showingPinned && (
-              <p className="mt-1.5 mb-0 text-sm/5 text-muted-foreground">
+              <p data-anchor className="m-0">
                 {partial || props.disabled
                   ? 'Dernier état connu · relevé partiel ou source à actualiser.'
                   : 'Aucune décision en attente.'}
               </p>
             )}
-          </div>
+            <footer data-part="foot" className="foot">
+              <FootLine>
+                {halted}
+                <QueuedMessages queue={outbox} held />
+                {visit}
+              </FootLine>
+            </footer>
+          </>
         )}
         </Tab>
       </section>

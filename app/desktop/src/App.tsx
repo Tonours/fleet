@@ -1,19 +1,24 @@
 import { ReferenceScope } from './WebLink';
 import { PollClock, usePoll } from './pollClock';
 import type { Reading } from './desktop';
-import { RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Notice } from '#components/notice';
+import { SourceMenu } from '#components/source-menu';
 import { StatusLabel } from '#components/status-label';
+import { Stopped, type Stop } from '#components/stopped';
+import type { Tool } from '#components/tool-menu';
 import { Button } from '#components/ui/button';
 import { Dialog } from '#components/ui/dialog';
-import { NativeSelect } from '#components/ui/native-select';
 import { pendingId, type Draft } from './decisions';
+import { spaces } from './desktop';
 import { Workspace } from './Workspace';
-import logo from '../src-tauri/icons/icon.png';
 import {
   dateLabel,
   failures,
+  inSentence,
+  lateLine,
   observed,
+  obstacle,
   present,
   sourceFreshness,
   verificationRecourse,
@@ -120,11 +125,6 @@ function Board({ board, disconnected, target }: { board: Snapshot; disconnected:
 }
 
 const names: Record<Target, string> = { local: 'Ce poste', 'macbook-work': 'macbook-work' };
-
-function ReadingTime({ failed }: { failed: boolean }) {
-  const { at } = usePoll();
-  return <time dateTime={at}>{`${failed ? 'Dernière lecture' : 'Relevé'} · ${dateLabel(at)}`}</time>;
-}
 
 function DiagnosticsDialog({
   board,
@@ -259,6 +259,8 @@ export default function App() {
   const { clock, board, target, setTarget, loading, error, retry, feed, context, generation, stop, denyPrivate } =
     useSnapshot();
   const [space, announce] = useState<string>();
+  // The menu belongs to the bar, the tools to the workspace: it hands them over.
+  const [offered, offer] = useState<Tool[]>([]);
   const workspaceKey = JSON.stringify([target, board?.desktop?.feed.cursor.epoch, generation]);
   const [draftOwner, setDraftOwner] = useState<string>();
   const hasLocalDraft = draftOwner === workspaceKey;
@@ -286,117 +288,82 @@ export default function App() {
   }, [target, board?.desktop?.feed.cursor.epoch]);
   // The snapshot can drop an answered question before its receipt has been checked.
   const pending = !!board?.desktop?.decisions && !!pendingId({ target, board: board as Reading });
+  // The last reading that worked. A clock-only one does not draw the board again.
+  const { at } = clock.read();
+  // The hour of a reading takes its date once the day has passed.
+  const day = new Date().toDateString();
   const freshness = useMemo(
-    () => board ? sourceFreshness(board, { error, pending }) : null,
-    [board, error, pending],
+    () => (board ? sourceFreshness(board, { error, at, pending }) : null),
+    [board, error, at, pending, day],
   );
-  const canInspectDiagnostics =
-    !!board &&
-    (!!board.desktop ||
-      !!error ||
-      board.paused ||
-      freshness?.kind === 'stale' ||
-      (freshness?.kind === 'partial' && present(board).partial));
+  const cause = board ? obstacle(board, target, error, at) : '';
+  const stopped = useMemo<Stop | undefined>(
+    () => (cause ? { cause, retry: error ? refresh : undefined, busy: loading } : undefined),
+    [cause, error, refresh, loading],
+  );
+  const late = board ? lateLine(board) : '';
+  const [every, ...others] = offered;
+  const state = freshness?.label ?? (error ? inSentence(failures[error]) : 'connexion en cours');
+  const tools = useMemo<Tool[]>(
+    () => [
+      { label: 'Actualiser', open: refresh, detail: freshness?.detail, now: true },
+      { label: 'Diagnostic', open: () => setDiagnosticsOpen(true), disabled: !freshness },
+    ],
+    [refresh, freshness],
+  );
+  const choose = useCallback(
+    (id: Target) => {
+      asked.current = false;
+      setRefreshed('');
+      setTarget(id);
+    },
+    [setTarget],
+  );
+  // The search finds what the menu holds, the other sources too.
+  const entries = useMemo<Tool[]>(
+    () => [
+      ...tools,
+      ...(Object.keys(names) as Target[])
+        .filter((id) => id !== target)
+        .map((id) => ({ label: names[id], detail: 'Source Fleet', open: () => choose(id) })),
+    ],
+    [tools, target, choose],
+  );
+  // Fleet has a second column. The desks of the other spaces have their own.
+  const columns = !!board?.desktop && space === spaces.chief;
+  // A list has no field: what stops Fleet is said over it. That the owner cannot write says nothing against a list.
+  const over = board?.desktop && space && !columns && (error || board.paused) ? stopped : undefined;
   return (
     <PollClock value={clock}>
-      <header className="@container flex min-[70rem]:min-h-[3.875rem] flex-wrap items-center gap-x-2 border-b border-border bg-surface-subtle px-[clamp(0.625rem,2.5vw,1.375rem)]">
-        <div className="mr-auto flex shrink-0 items-center gap-2 text-sm font-semibold tracking-tight @min-[67rem]:text-base @min-[67rem]:tracking-[-0.035em]">
-          <img src={logo} alt="" width="20" height="20" className="rounded-sm @min-[67rem]:size-6" />
-          <span className="sr-only @min-[18rem]:not-sr-only">Fleet</span>
+      <header className="relative flex min-h-12 shrink-0 border-b border-border bg-surface-subtle phone:min-h-13">
+        <div className="flex min-w-0 flex-1 flex-wrap justify-end gap-x-2 px-(--inset) phone:gap-0">
+          <div id="spaces" className="contents" />
+          {!board?.desktop && <p className="m-0 mr-auto self-center font-medium text-foreground">Fleet</p>}
+          <SourceMenu
+            names={names}
+            target={target}
+            choose={choose}
+            state={state}
+            late={!!error || freshness?.tone === 'warning'}
+            first={every}
+            tools={[...tools, ...others]}
+          />
         </div>
-        <div id="spaces" className="contents" />
-        <div className="flex items-center gap-1 py-2">
-          <NativeSelect
-            className="w-auto max-w-[65vw] @min-[15rem]:max-w-[30vw]"
-            aria-label="Source Fleet"
-            value={target}
-            onChange={(event) => {
-              asked.current = false;
-              setRefreshed('');
-              setTarget(event.currentTarget.value as Target);
-            }}
-          >
-            {(Object.keys(names) as Target[]).map((id) => (
-              <option key={id} value={id}>
-                {names[id]}
-              </option>
-            ))}
-          </NativeSelect>
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label="Actualiser"
-            title="Actualiser"
-            aria-disabled={loading}
-            onClick={refresh}
-          >
-            <RefreshCw className="size-4" />
-          </Button>
-        </div>
+        {/* The room of the scroll bars under it. The bar itself cuts nothing: a hint hangs from it. */}
+        <span aria-hidden className="scroller invisible" />
+        <span aria-live="polite" className="sr-only">
+          {refreshed}
+        </span>
       </header>
-      {/* It never scrolls. It reserves the gutter of the scroller below so both share their edges. */}
-      <div
-        data-part="status"
-        className="column flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 overflow-hidden pt-3 pb-1 text-xs text-muted-foreground tabular-nums [scrollbar-gutter:stable] [scrollbar-width:thin]"
-      >
-        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-          <StatusLabel
-            className="flex items-center gap-2"
-            role="status"
-            tone={error || board?.paused ? 'warning' : undefined}
-          >
-            {!error && board?.desktop?.dialogue && !board.paused && (
-              <span aria-hidden className="size-1.5 rounded-xs bg-success" />
-            )}
-            {error
-              ? failures[error]
-              : board?.paused
-                ? 'Fleet en pause'
-                : board
-                  ? board.desktop?.dialogue
-                    ? 'Connecté'
-                    : 'Lecture seule'
-                  : 'Connexion…'}
-          </StatusLabel>
-          {board && error && <span>Nouvel essai automatique</span>}
-          <span aria-live="polite" className="sr-only">
-            {refreshed}
-          </span>
-          {board && (error || board.paused) && hasLocalDraft && (
-            <span data-part="draft-preserved" className="font-medium text-foreground">
-              Brouillon local conservé
-            </span>
-          )}
-          {board && !board.desktop && <span>Aperçu limité</span>}
-        </div>
-        <div id="fleet-priority" className="flex min-w-0 flex-1 justify-center empty:hidden" />
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          {board && freshness && (
-            <span data-part="freshness" className="inline-flex items-center">
-              {canInspectDiagnostics ? (
-                <button
-                  type="button"
-                  data-part="diagnostics-trigger"
-                  aria-haspopup="dialog"
-                  onClick={() => setDiagnosticsOpen(true)}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-sm px-1.5 py-0.5 text-xs hover:bg-secondary hover:text-foreground focus-visible:-outline-offset-2"
-                >
-                  <StatusLabel tone={freshness.tone} className="inline-flex items-center">
-                    {freshness.label}
-                  </StatusLabel>
-                  <span aria-hidden className="text-muted-foreground">
-                    ·
-                  </span>
-                  <span className="text-muted-foreground">Diagnostic</span>
-                </button>
-              ) : (
-                <StatusLabel tone={freshness.tone}>{freshness.label}</StatusLabel>
-              )}
-            </span>
-          )}
-          {board && <ReadingTime failed={!!error} />}
-        </div>
+      <div role="status" data-part="late">
+        {late && <Notice>{late}</Notice>}
       </div>
+      {over && (
+        <div className="border-b border-border px-(--inset) py-2.5">
+          <Stopped {...over} />
+        </div>
+      )}
+      <div role="status" id="notices" />
       {diagnosticsOpen && board && freshness && (
         <DiagnosticsDialog
           board={board}
@@ -409,53 +376,64 @@ export default function App() {
           close={() => setDiagnosticsOpen(false)}
         />
       )}
-      <div data-part="split" className="relative flex min-h-0 flex-1">
-      {/* The width of main gives its percentage insets, not the width of the row. */}
-      <div className="@container relative flex min-w-0 flex-1 flex-col">
-      <main
-        ref={feed}
-        tabIndex={0}
-        aria-label={board?.desktop && space ? 'Fleet · ' + space : 'Activité Fleet'}
-        className="column min-h-0 min-w-0 flex-1 [@media(min-height:30rem)]:has-[section:not([hidden])_[data-sticky]:not(:focus-within)]:scroll-pb-[calc(var(--composer,10.75rem)+0.25rem)] has-[section:not([hidden])_[data-part=composer]]:pb-0 overflow-y-auto pt-2 pb-11 wrap-anywhere focus-visible:-outline-offset-2 [overflow-anchor:none] [scrollbar-gutter:stable] [scrollbar-width:thin]"
-      >
-        {board?.desktop ? (
-          <ReferenceScope board={board as Reading}>
-            <Workspace
-              drafts={drafts}
-              key={workspaceKey}
-              board={board as Reading}
-              target={target}
-              disabled={!!error}
-              main={feed}
-              announce={announce}
-              onDraftStateChange={reportDraft}
-              context={context}
-              stop={stop}
-              denyPrivate={denyPrivate}
-              retry={retry}
-            />
-          </ReferenceScope>
-        ) : board ? (
-          <Board board={board} disconnected={!!error} target={target} />
-        ) : (
-          <section data-part="empty" className="mt-12 max-w-[46ch]">
-            <h1>{error ? failures[error] : `Connexion à ${names[target]}…`}</h1>
-            {error ? (
-              <>
-                <p>Source · {names[target]}</p>
-                <p className="mt-2">{guidance(error, target)}</p>
-                <Button variant="default" className="mt-4.5" aria-disabled={loading} onClick={retry}>
-                  Réessayer
-                </Button>
-              </>
+      <div data-part="split" data-columns={columns ? '' : undefined} className="relative grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)]">
+        {/* Its height is the one of its columns: what is pinned in them counts from it, not from the window. */}
+        <div className="relative flex min-h-0 min-w-0 flex-col [container-type:size]">
+          <main
+            ref={feed}
+            tabIndex={0}
+            aria-busy={loading}
+            aria-label={board?.desktop && space ? 'Fleet · ' + space : 'Activité Fleet'}
+            className="column scroller min-h-0 min-w-0 flex-1 wrap-anywhere focus-visible:-outline-offset-2 [overflow-anchor:none]"
+          >
+            {board?.desktop ? (
+              <ReferenceScope board={board as Reading}>
+                <Workspace
+                  drafts={drafts}
+                  key={workspaceKey}
+                  board={board as Reading}
+                  target={target}
+                  disabled={!!error}
+                  stopped={stopped}
+                  main={feed}
+                  announce={announce}
+                  offer={offer}
+                  entries={entries}
+                  onDraftStateChange={reportDraft}
+                  context={context}
+                  stop={stop}
+                  denyPrivate={denyPrivate}
+                  retry={retry}
+                />
+              </ReferenceScope>
+            ) : board ? (
+              <div className="flex min-h-[100cqh] flex-col">
+                <div data-part="board" className="max-w-(--measure) py-6">
+                  <Board board={board} disconnected={!!error} target={target} />
+                </div>
+                <footer data-part="foot" className="foot">
+                  {stopped && <Stopped {...stopped} />}
+                </footer>
+              </div>
             ) : (
-              <p>Si l’attente dure, choisis une autre source dans le menu.</p>
+              <section data-part="empty" className="max-w-(--measure) py-6">
+                <h1 className="mt-0">{error ? failures[error] : `Connexion à ${names[target]}…`}</h1>
+                {error ? (
+                  <>
+                    <p>Source · {names[target]}</p>
+                    <p className="mt-2">{guidance(error, target)}</p>
+                    <Button variant="default" className="mt-4" aria-disabled={loading} onClick={retry}>
+                      Réessayer
+                    </Button>
+                  </>
+                ) : (
+                  <p>Si l’attente dure, choisis une autre source dans le menu.</p>
+                )}
+              </section>
             )}
-          </section>
-        )}
-      </main>
-      </div>
-      <div id="side-pane" className="contents" />
+          </main>
+        </div>
+        <div id="side-pane" />
       </div>
     </PollClock>
   );

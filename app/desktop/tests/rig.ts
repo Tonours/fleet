@@ -14,6 +14,52 @@ type Rpc = (name: string, query: Query) => unknown;
 
 export const talk = (page: Page) => page.getByRole('region', { name: 'Fleet' });
 
+/** The button at the end of the bar: the source, and in its name how fresh it is. */
+export const source = (page: Page) => page.getByRole('button', { name: /^Source Fleet : / });
+
+/** The menu of the bar, open: every subject, the sources and the tools. */
+export async function menu(page: Page) {
+  await source(page).click();
+  const open = page.getByRole('menu');
+  // It opens on the next frame.
+  await open.waitFor();
+  return open;
+}
+
+/** A tool of the bar. */
+export const tool = async (page: Page, name: string | RegExp) =>
+  (await menu(page)).getByRole('menuitem', { name }).click();
+
+/** The same from the keyboard: a pointer opens the menu on the next frame, which a stopped clock never gives. */
+export async function pressTool(page: Page, name: string | RegExp) {
+  await source(page).press('Enter');
+  await page.getByRole('menuitem', { name }).press('Enter');
+}
+
+/** Read Fleet somewhere else. */
+export const choose = async (page: Page, name: string) =>
+  (await menu(page)).getByRole('menuitemradio', { name }).click();
+
+/** The « + » of the field, open: a file, and the ways to start again. */
+export async function plus(page: Page) {
+  await page.getByRole('button', { name: 'Joindre un fichier, nouvelle conversation' }).click();
+  return page.getByRole('menu');
+}
+
+/** A reading that nobody asked for, as when the window comes back. The focus stays where it is. */
+export const poll = (page: Page) =>
+  page.evaluate(() => void document.dispatchEvent(new Event('visibilitychange')));
+
+/** What stops the owner from sending, above the field: the cause, what is kept and the way out. */
+export const stopped = (page: Page) => page.locator('[data-part=stopped]');
+
+/** The dot of one space, in the bar. */
+export const dot = (page: Page, space: 'Fleet' | 'Mes PR' | 'Reviews') =>
+  page
+    .getByRole('navigation', { name: 'Espaces' })
+    .getByRole('button', { name: space, exact: true })
+    .locator('[data-part=dot]');
+
 // Playwright's clock advances the polls, but not Chromium's layout cycle.
 // Wait for one real delivery after the app's existing resize observers.
 export async function afterWorkspaceResize(page: Page) {
@@ -84,7 +130,7 @@ export async function open(
     }));
   }
   const demo = scenario(now);
-  const options = { failPage: false, legacy: false, refuse: false };
+  const options = { failPage: false, legacy: false, refuse: false, failure: '' };
   const attachmentsSaved: Array<{ operation: string; files: { name: string; mime: string; data: string }[] }> = [];
   const delayed = new Map<string, () => Promise<unknown>>();
   function holdRequest(method: string) {
@@ -135,6 +181,7 @@ export async function open(
       return 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
     }
     if (method !== 'snapshot') throw new Error(method);
+    if (options.failure) return options.failure;
     const board = demo.snapshot(query);
     board.desktop.dialogue = privateApi;
     board.desktop.chiefActions = privateApi && eligible;
@@ -174,10 +221,11 @@ export async function open(
   });
   await page.goto('https://fleet.test');
   if (drawn) await expect(page.getByRole('navigation')).toBeVisible();
+  /** Over once the menu has gone too: as it leaves, the focus goes back to its button. */
   const refresh = async () => {
-    const button = page.getByRole('button', { name: 'Actualiser', exact: true });
-    await button.click();
-    await expect(button).toHaveAttribute('aria-disabled', 'false');
+    await tool(page, /^Actualiser/);
+    await expect(page.getByRole('menu')).toHaveCount(0);
+    await expect(page.locator('main')).toHaveAttribute('aria-busy', 'false');
   };
   return { ...demo, refresh, options, chat, holdRequest, attachmentsSaved };
 }
@@ -367,14 +415,14 @@ export async function filled(page: Page) {
     const ink = getComputedStyle(document.body).color;
     return [...(dialogs[dialogs.length - 1] ?? document.querySelector('main')!).querySelectorAll('button')]
       .filter((b) => b.getClientRects().length && getComputedStyle(b).backgroundColor === ink)
-      .map((b) => b.textContent);
+      .map((b) => b.getAttribute('aria-label') ?? b.textContent);
   });
 }
 
 /**
  * What falls short of the contrast it needs in the top surface: 3:1 for the outline
  * of a control, 4.5:1 for a text or the hint of an empty field, against what is drawn
- * behind it. Without a dialog, the controls of the header count too.
+ * behind it. Without a dialog, the controls of the bar and of the second column count too.
  */
 export function faint(page: Page, what: 'outlines' | 'texts' = 'outlines') {
   return page.evaluate((what) => {
@@ -430,7 +478,7 @@ export function faint(page: Page, what: 'outlines' | 'texts' = 'outlines') {
         });
       return [...hints, ...texts];
     }
-    const surfaces = top ? [top] : [...document.querySelectorAll('header, main')];
+    const surfaces = top ? [top] : [...document.querySelectorAll('header, main, #side-pane')];
     const fields =
       'input:not([type=checkbox], [type=radio], [type=file]), textarea, select, button[data-variant=outline]';
     return surfaces.flatMap((surface) =>
@@ -606,7 +654,8 @@ function marks(page: Page, ringed: boolean) {
 
 /**
  * What breaks the shapes of the app: texts of 14, 16 and 24 px, corners of 6 px, 4 px for a small
- * control and 2 px for a mark, and a shadow under what floats over the page, nowhere else.
+ * control and 2 px for a mark, and a shadow under what floats over the page, nowhere else. A large
+ * screen has them all one eighth larger.
  */
 export function shapes(page: Page) {
   return page.evaluate(() => {
@@ -624,8 +673,8 @@ export function shapes(page: Page) {
         const style = getComputedStyle(el);
         const { width, height } = el.getBoundingClientRect();
         const name = el.tagName.toLowerCase() + ' · ' + (el.getAttribute('aria-label') || el.textContent!.slice(0, 40));
-        const mark = width <= 12 && height <= 12 && !el.textContent!.trim();
-        const allowed = mark ? ['0px', '2px'] : ['0px', '4px', '6px'];
+        const mark = width <= 12 * root && height <= 12 * root && !el.textContent!.trim();
+        const allowed = (mark ? [0, 2] : [0, 4, 6]).map((radius) => radius * root + 'px');
         const corner = [
           style.borderTopLeftRadius,
           style.borderTopRightRadius,

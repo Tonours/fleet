@@ -2,6 +2,7 @@ import { Select } from '@base-ui/react/select';
 import { localStore } from './localKeys';
 import { usePoll } from './pollClock';
 import { anchorTranscript, rememberTranscriptTop } from './transcriptAnchor';
+import { grow } from './growth';
 import { References } from './WebLink';
 import { Reply } from './Markdown';
 import { TurnSteps } from './TurnSteps';
@@ -14,28 +15,32 @@ import {
   FileText,
   Loader2,
   ListPlus,
-  Paperclip,
+  Plus,
   Upload,
   X,
 } from 'lucide-react';
 import {
   Fragment,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
   type ClipboardEvent,
-  type DragEvent,
   type FormEvent,
   type ReactNode,
 } from 'react';
 import { Disclosure } from '#components/disclosure';
+import { FootLine } from '#components/foot-line';
 import { ImagePreview } from '#components/image-preview';
 import { StatusLabel } from '#components/status-label';
+import { Stopped } from '#components/stopped';
+import { MenuRule, ToolLine, ToolMenu } from '#components/tool-menu';
 import { AlertDialog } from '#components/ui/alert-dialog';
 import { Button } from '#components/ui/button';
 import { Input } from '#components/ui/input';
 import { cn } from '#lib/utils';
+import { clearing } from './inView';
 import {
   cachePrefix,
   clearDrafts,
@@ -111,8 +116,10 @@ type Props = {
   onMessageAvailabilityChange?: (available: boolean) => void;
   /** Report whether a local conversation draft (text, attachment or reference) is currently held. */
   onDraftChange?: (hasDraft: boolean) => void;
-  /** Keep the composer docked when scrolled below the off-screen priority queue so typing never jumps. */
-  stickyComposer?: boolean;
+  /** What stops every message from here, said above the field. */
+  stopped?: ReactNode;
+  /** The way to what waits for the owner, on the line above the field. */
+  visit?: ReactNode;
 };
 
 const said = 'm-0 text-base whitespace-pre-wrap text-foreground';
@@ -328,7 +335,7 @@ function ProfilePicker({
       <div data-part="profile-picker" className="min-w-0">
         <Select.Trigger
           aria-label="Choisir le profil et le modèle"
-          className="flex h-7 max-w-full items-center gap-1.5 rounded-sm px-2 text-xs text-muted-foreground hover:bg-secondary disabled:opacity-50"
+          className="flex h-8 max-w-full cursor-pointer items-center gap-1.5 rounded-sm px-2 text-xs text-muted-foreground hover:bg-secondary disabled:cursor-default disabled:opacity-50 phone:h-11"
         >
           {selected ? (
             <>
@@ -764,7 +771,8 @@ export function Conversation({
   alertsVisit,
   onMessageAvailabilityChange,
   onDraftChange,
-  stickyComposer,
+  stopped,
+  visit,
 }: Props) {
   const epoch = scope.board.desktop.feed.cursor.epoch;
   const prefix = cachePrefix(scope);
@@ -899,28 +907,39 @@ export function Conversation({
   const composerInput = useRef<HTMLTextAreaElement>(null);
   const revealedAt = useRef<number | null>(null);
   const typed = useRef(false);
+  /** Follows what has just grown, without waiting for the browser to tell of it. */
+  const followNow = useRef<() => void>(undefined);
 
-  // Auto-grow the borderless textarea cleanly like T3 Code (single line up to 220px).
   useLayoutEffect(() => {
     const el = composerInput.current;
     if (!el) return;
     const main = scroller();
-    const place = main?.scrollTop ?? 0;
-    const followed = revealedAt.current === place;
-    const height = el.offsetHeight;
-    el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
-    if (!main) return;
-    // Measured, the field is short for a moment, and so is the page: it can lose its place.
-    main.scrollTop = place;
+    const followed = !!main && revealedAt.current === main.scrollTop;
+    const taller = grow(el);
     // The app also empties the draft, or gives it back: only what the owner types moves the page.
-    if (!typed.current) return;
+    if (!main || !typed.current) return;
     typed.current = false;
-    // A line typed pushes the button, and why nothing can be sent, below the fold. Bring them back.
-    if (el.offsetHeight > height) el.closest('[data-part=composer]')?.scrollIntoView({ block: 'nearest' });
+    // Under 30rem of height the field is not pinned: a line typed pushes its button below the fold. Bring it back.
+    if (taller) {
+      el.closest('[data-part=composer]')?.scrollIntoView({ block: 'nearest' });
+      followNow.current?.();
+    }
     // A late decision is still followed, but by a reader who had not moved since the jump.
     revealedAt.current = followed ? main.scrollTop : null;
   }, [draft]);
+  // The scroll padding of main stops below the button that hangs from the foot:
+  // revealing a button inside it would scroll to the end and remove the button.
+  const foot = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = foot.current;
+    const main = el?.closest('main');
+    if (!el || !main) return;
+    const observer = new ResizeObserver(() => {
+      if (el.offsetHeight) main.style.setProperty('--composer', `${el.offsetHeight}px`);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
   // Behind another space, `main` shows and scrolls that one.
   const hidden = () => !!transcript.current && !transcript.current.getClientRects().length;
   const scroller = () => (hidden() ? undefined : transcript.current?.closest('main') ?? undefined);
@@ -930,17 +949,23 @@ export function Conversation({
     const workspace = list?.closest('[data-part=workspace]');
     if (!list || !main || !workspace) return;
     rememberTranscriptTop(list, main);
+    // A page that gets shorter cuts scrollTop before anything here can read it.
+    let place = main.scrollTop;
+    const keep = () => {
+      place = main.scrollTop;
+    };
     const settle = () => {
       // With an empty transcript a late decision can push the entire composer
       // below the fold. Follow an explicit jump only until the reader moves.
       const keepComposer = revealedAt.current === main.scrollTop && document.activeElement === composerInput.current;
-      anchorTranscript(list, main);
+      anchorTranscript(list, main, place);
       if (keepComposer) {
         main.scrollTop = main.scrollHeight;
         revealedAt.current = main.scrollTop;
       } else {
         revealedAt.current = null;
       }
+      keep();
     };
     const observer = new ResizeObserver(settle);
     observer.observe(workspace);
@@ -948,9 +973,11 @@ export function Conversation({
     // ends unchanged, so ResizeObserver stays silent, but scrollTop was already moved.
     const mutations = new MutationObserver(settle);
     mutations.observe(workspace, { childList: true, characterData: true, subtree: true });
+    main.addEventListener('scroll', keep, { passive: true });
     return () => {
       observer.disconnect();
       mutations.disconnect();
+      main.removeEventListener('scroll', keep);
     };
   }, [page?.id]);
   const [storageIssue, setStorageIssue] = useState(false);
@@ -971,15 +998,12 @@ export function Conversation({
   useLayoutEffect(() => {
     const el = scroller();
     if (el && follow.current && !before.length) {
-      // Avoid clipping the space title on entry when the last turn already fits above the composer.
+      // Avoid clipping what stands above on entry when the last turn already fits above the field.
       const lastTurn = transcript.current?.lastElementChild;
-      const composerEl = el.querySelector<HTMLElement>('[data-part=composer]');
-      const composerHeight = composerEl ? composerEl.getBoundingClientRect().height : 120;
       const alreadyVisible =
         !justSent.current &&
         el.scrollTop === 0 &&
-        (!lastTurn ||
-          lastTurn.getBoundingClientRect().bottom <= el.getBoundingClientRect().bottom - composerHeight - 8);
+        (!lastTurn || lastTurn.getBoundingClientRect().bottom <= clearing(el).bottom - 8);
       if (!alreadyVisible) el.scrollTop = el.scrollHeight;
     } else if (el && held.current?.el.isConnected)
       el.scrollTop += held.current.el.getBoundingClientRect().top - held.current.top;
@@ -999,34 +1023,41 @@ export function Conversation({
       return;
     }
     const distance = () => main.scrollHeight - main.clientHeight - main.scrollTop;
+    const size = () => list.offsetHeight + (foot.current?.offsetHeight ?? 0);
+    let height = size();
     let pinned = distance() < 48;
-    const composer = main.querySelector<HTMLElement>('[data-part=composer]');
     const onScroll = () => {
       if (hidden()) return;
-      pinned = distance() < 48;
-      const visibleBottom =
-        composer && getComputedStyle(composer).position === 'sticky'
-          ? composer.getBoundingClientRect().top
-          : main.getBoundingClientRect().bottom;
-      setAway(!pinned && list.getBoundingClientRect().bottom > visibleBottom + 1);
+      /** The browser tells of a scroll before a size: what has grown since the last look is not the reader's doing. */
+      const grown = height && Math.max(0, size() - height);
+      pinned = distance() - grown < 48;
+      setAway(!pinned && list.getBoundingClientRect().bottom > clearing(main).bottom + 1);
     };
     onScroll();
-    const observer = new ResizeObserver(() => {
-      // The scroll padding of main must stop below the button that hangs from the composer:
-      // revealing a button inside it would scroll to the end and remove the button.
-      if (composer && !hidden()) main.style.setProperty('--composer', `${composer.offsetHeight}px`);
-      if (pinned && !hidden() && !main.querySelector('details[open]:focus-within') && distance() > 0)
+    let first = true;
+    const follow = () => {
+      const before = first ? 0 : height;
+      first = false;
+      height = size();
+      // Only what pushes the end away is followed. A field that gets shorter brings it nearer: nobody moves.
+      if (pinned && height > before && !hidden() && !main.querySelector('details[open]:focus-within'))
         main.scrollTop = main.scrollHeight;
       onScroll();
-    });
+    };
+    followNow.current = () => {
+      onScroll();
+      follow();
+    };
+    const observer = new ResizeObserver(follow);
     observer.observe(list);
-    if (composer) observer.observe(composer);
+    if (foot.current) observer.observe(foot.current);
     main.addEventListener('scroll', onScroll, { passive: true });
     return () => {
+      followNow.current = undefined;
       observer.disconnect();
       main.removeEventListener('scroll', onScroll);
     };
-  }, [page?.id, last?.seq, before, stickyComposer]);
+  }, [page?.id, last?.seq, before]);
   useEffect(
     () => () => {
       alive.current = false;
@@ -1378,6 +1409,18 @@ export function Conversation({
     if (e.dataTransfer?.files?.length) void addFiles(e.dataTransfer.files);
   }
 
+  // The whole column takes a file. This root has no box: the blank under a short conversation belongs to the section.
+  const drags = { dragenter: onDragEnter, dragover: onDragOver, dragleave: onDragLeave, drop: onDrop };
+  const onDrag = useEffectEvent((e: DragEvent) => drags[e.type as keyof typeof drags](e));
+  useEffect(() => {
+    const column = foot.current!.closest('section')!;
+    const names = Object.keys(drags) as (keyof typeof drags)[];
+    for (const name of names) column.addEventListener(name, onDrag);
+    return () => {
+      for (const name of names) column.removeEventListener(name, onDrag);
+    };
+  }, []);
+
   function onPaste(e: ClipboardEvent<HTMLTextAreaElement>) {
     const files = Array.from(e.clipboardData?.files ?? []);
     if (files.length > 0) {
@@ -1591,14 +1634,20 @@ export function Conversation({
     onRevealed?.();
   }, [revealComposer, before, paging, page, onRevealed]);
   const ticket = take && !uncertain && !busy ? linearTicket(draft) : undefined;
+  const [asking, ask] = useState(false);
+  const refresh = clearKey && scope.board.desktop.chiefFresh;
+  const locked = disabled || uncertain || isPending;
+  const sendable = !!draft.trim() || attachments.length > 0;
+  const halted =
+    stopped ||
+    (page && !messageAvailable && (
+      <Stopped
+        cause={unavailableReasonCopy(resolvedCapability.reason, resolvedCapability.staleProfileId)}
+        kept={hasDraft}
+      />
+    ));
   return (
-    <div
-      className="relative flex flex-1 flex-col"
-      onDragEnter={onDragEnter}
-      onDragOver={onDragOver}
-      onDragLeave={onDragLeave}
-      onDrop={onDrop}
-    >
+    <div className="contents">
       <div>
       {error && (
         <StatusLabel as="p" tone="warning" role="alert">
@@ -1714,47 +1763,15 @@ export function Conversation({
               Messages précédents
             </Button>
           )}
-          {clearKey && before.length === 0 && (page.turns.length > 0 || hiddenTurns) && (
-            <div data-part="chat-clear" className="flex flex-wrap items-center justify-end gap-1 text-xs text-muted-foreground">
-              {hiddenTurns && (
-                <span className="mr-auto">
-                  Historique masqué sur ce poste.{' '}
-                  <Button variant="link" className="h-auto px-0 text-xs" onClick={() => hideThrough(0)}>
-                    Afficher l’historique
-                  </Button>
-                </span>
-              )}
-              <Button
-                variant="ghost"
-                className="h-7 px-2 text-xs"
-                disabled={!shownTurns.some((t) => t.state !== 'pending')}
-                title="Masque les messages sur ce poste. Fleet garde le contexte. Raccourci : /clear"
-                onClick={clearView}
-              >
-                Effacer l’affichage
+          {hiddenTurns && before.length === 0 && (
+            <p data-part="chat-clear" className="m-0">
+              Historique masqué sur ce poste.{' '}
+              <Button variant="link" className="p-0" onClick={() => hideThrough(0)}>
+                Afficher l’historique
               </Button>
-              {scope.board.desktop.chiefFresh && (
-                <AlertDialog
-                  trigger={
-                    <Button variant="ghost" className="h-7 px-2 text-xs" disabled={disabled || uncertain || isPending}>
-                      Nouvelle conversation…
-                    </Button>
-                  }
-                  title="Nouvelle conversation ?"
-                  action="Nouvelle conversation"
-                  variant="default"
-                  disabled={disabled || uncertain || isPending}
-                  confirm={() => void startFresh()}
-                >
-                  <p>
-                    Le Chief of Staff repart sans le contexte des messages précédents, comme <code>fleet fresh</code>.
-                  </p>
-                  <p className="mt-2">L’historique reste consultable avec « Afficher l’historique ».</p>
-                </AlertDialog>
-              )}
-            </div>
+            </p>
           )}
-          <div data-part="transcript" ref={transcript} aria-live="polite" className="flex-1 not-empty:pt-8 not-empty:pb-10">
+          <div data-part="transcript" ref={transcript} aria-live="polite" className="not-empty:pt-8 not-empty:pb-10">
             {shownTurns.map((t, i) => {
               const body = (
                 <>
@@ -1763,7 +1780,7 @@ export function Conversation({
                     <h3 className="mb-2.5 flex items-center gap-2 text-sm font-semibold text-foreground">
                       <span
                         aria-hidden
-                        className="inline-flex size-5 items-center justify-center rounded-sm bg-surface-strong font-mono text-[11px] font-bold tracking-tight text-foreground"
+                        className="inline-flex size-5 items-center justify-center rounded-sm bg-surface-strong font-mono text-[0.6875rem] font-bold tracking-tight text-foreground"
                       >
                         f_
                       </span>
@@ -1829,288 +1846,309 @@ export function Conversation({
               );
             })}
           </div>
-          {before.length > 0 ? (
+          {before.length > 0 && (
             <Button variant="outline" onClick={() => setBefore((v) => v.slice(0, -1))}>
               Messages suivants
             </Button>
-          ) : paging ? null : (
-            <div
-              data-part="composer"
-              data-sticky={main || stickyComposer ? '' : undefined}
-              className={cn(
-                'relative mt-auto bg-background pt-3 pb-4 short:py-2',
-                (main || stickyComposer) && 'bottom-0 z-10 [@media(min-height:30rem)]:sticky',
-              )}
-            >
-              {away && (
-                <button
-                  type="button"
-                  data-part="follow-latest"
-                  aria-label="Dernier message"
-                  title="Revenir au dernier message"
-                  className="absolute -top-10 right-1 flex size-8 min-[56rem]:-right-11 cursor-pointer items-center justify-center rounded-sm bg-popover text-foreground shadow-overlay hover:bg-surface-strong"
-                  onClick={() => {
-                    const el = scroller();
-                    if (el) el.scrollTop = el.scrollHeight;
-                    composerInput.current?.focus({ preventScroll: true });
-                  }}
-                >
-                  <ArrowDown aria-hidden className="size-4" />
-                </button>
-              )}
-              {outbox && <QueuedMessages queue={outbox} last={last} />}
-              {feedback && (
-                <StatusLabel as="p" tone="warning" role="alert" className="mb-2">
-                  {feedback}
-                </StatusLabel>
-              )}
-              <form
-                data-dragging={dragging ? 'true' : undefined}
-                className={cn(
-                  'composer-box relative transition-colors',
-                  dragging && 'border-dashed border-foreground/50 bg-secondary/80',
-                )}
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void send();
-                }}
-              >
-                {dragging && (
-                  <div
-                    data-part="drop-overlay"
-                    className="pointer-events-none flex items-center justify-center gap-2 rounded-t-2xl border-b border-dashed border-border/80 bg-secondary/60 px-4 py-2 text-xs font-medium text-foreground"
-                  >
-                    <Upload aria-hidden className="size-3.5" />
-                    <span>Déposer des images ou fichiers pour les joindre</span>
-                  </div>
-                )}
-                {(reference || attachments.length > 0) && (
-                  <div className="flex flex-wrap items-center gap-2 px-3.5 pt-3">
-                    {reference && (
-                      <div
-                        data-part="reference-chip"
-                        className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-border/80 bg-background/80 px-2.5 py-1 text-xs text-foreground"
-                      >
-                        <span className="truncate font-medium">Réf · {reference.label}</span>
-                        {onClearReference && (
-                          <button
-                            type="button"
-                            aria-label="Retirer la référence"
-                            onClick={onClearReference}
-                            className="inline-flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
-                          >
-                            <X aria-hidden className="size-3" />
-                          </button>
-                        )}
-                      </div>
-                    )}
-                    {attachments.map((item) =>
-                      item.previewUrl ? (
-                        <div
-                          key={item.id}
-                          data-part="attachment-chip"
-                          className="group relative size-13 shrink-0 overflow-hidden rounded-xl border border-border/80 bg-background"
-                          title={`${item.name} (${formatFileSize(item.size)})`}
-                        >
-                          <img
-                            src={item.previewUrl}
-                            alt={item.name}
-                            className="size-full object-cover"
-                          />
-                          <button
-                            type="button"
-                            aria-label={`Retirer ${item.name}`}
-                            onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== item.id))}
-                            className="absolute top-1 right-1 inline-flex size-4 items-center justify-center rounded-sm bg-background/90 text-foreground transition-colors hover:bg-surface-strong"
-                          >
-                            <X aria-hidden className="size-2.5" />
-                          </button>
-                        </div>
-                      ) : (
-                        <div
-                          key={item.id}
-                          data-part="attachment-chip"
-                          className="inline-flex max-w-60 items-center gap-1.5 rounded-lg border border-border/80 bg-background/80 px-2.5 py-1 text-xs text-foreground"
-                        >
-                          <FileText aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-                          <span className="truncate font-medium">{item.name}</span>
-                          <span className="shrink-0 text-xs text-muted-foreground">
-                            {formatFileSize(item.size)}
-                          </span>
-                          <button
-                            type="button"
-                            aria-label={`Retirer ${item.name}`}
-                            onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== item.id))}
-                            className="inline-flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
-                          >
-                            <X aria-hidden className="size-3" />
-                          </button>
-                        </div>
-                      ),
-                    )}
-                  </div>
-                )}
-                <textarea
-                  spellCheck={false}
-                  autoCorrect="off"
-                  ref={composerInput}
-                  className="block max-h-[220px] min-h-[42px] w-full resize-none overflow-y-auto border-0 bg-transparent px-4 pt-3.5 pb-1.5 text-base text-foreground outline-none focus:outline-none focus-visible:outline-none placeholder:text-muted-foreground placeholder:opacity-100"
-                  aria-label="Message à Fleet"
-                  aria-keyshortcuts="Enter Control+Enter Meta+Enter"
-                  placeholder={
-                    queueing && messageAvailable
-                      ? 'Ajouter une consigne après la réponse…'
-                      : reference
-                      ? 'Poser une question sur cet élément…'
-                      : subject
-                        ? 'Parler de cette mission…'
-                        : messageAvailable ? 'Parler au Chief of Staff…' : 'Préparer un brouillon…'
-                  }
-                  rows={1}
-                  readOnly={busy || uncertain}
-                  value={draft}
-                  onChange={(e) => {
-                    typed.current = true;
-                    save(e.target.value);
-                  }}
-                  onPaste={onPaste}
-                  onKeyDown={(e) => {
-                    if (submitsMessage(e.nativeEvent)) {
-                      e.preventDefault();
-                      void send();
-                    }
-                  }}
-                />
-                <input
-                  ref={fileInput}
-                  type="file"
-                  multiple
-                  disabled={!canStageFiles}
-                  aria-label="Sélectionner des fichiers à joindre"
-                  hidden
-                  onChange={(e) => {
-                    if (canStageFiles && e.target.files?.length) void addFiles(e.target.files);
-                    e.target.value = '';
-                  }}
-                />
-                <div className="flex items-center justify-between gap-2 px-3 pt-1 pb-2.5">
-                  <div className="flex min-w-0 items-center gap-1.5">
-                    <button
-                      type="button"
-                      aria-label="Joindre un fichier"
-                      title="Joindre des images ou fichiers (ou glisser-déposer)"
-                      disabled={!canStageFiles}
-                      onClick={() => fileInput.current?.click()}
-                      className="inline-flex size-7 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
-                    >
-                      <Paperclip aria-hidden className="size-4" />
-                    </button>
-                    {(profiles.length > 0 || !!resolvedCapability.staleProfileId) && (
-                      <ProfilePicker
-                        profiles={profiles}
-                        profileStates={resolvedCapability.profileStates}
-                        selected={activeProfile}
-                        reason={resolvedCapability.reason}
-                        staleProfileId={resolvedCapability.staleProfileId}
-                        onSelect={selectProfile}
-                        onClearSelection={clearProfileSelection}
-                        disabled={busy || uncertain}
-                      />
-                    )}
-                    {messageAvailable && (
-                      <small className="truncate text-xs text-muted-foreground">
-                        {chiefHome
-                          ? 'Chief of Staff · actions techniques actives'
-                          : subject
-                            ? missionTitle(subject.label)
-                            : 'Conversation générale'}
-                      </small>
-                    )}
-                  </div>
-                  <Button
-                    type="submit"
-                    variant={main ? 'default' : 'outline'}
-                    aria-label={queueing ? 'Mettre en file' : 'Envoyer'}
-                    title={queueing ? 'Mettre en file après la réponse (Entrée)' : 'Envoyer (Entrée · Maj+Entrée pour une ligne)'}
-                    className="size-8 shrink-0 p-0"
-                    disabled={
-                      disabled ||
-                      uncertain ||
-                      (isPending && !queueing) ||
-                      !messageAvailable ||
-                      (!draft.trim() && attachments.length === 0)
-                    }
-                  >
-                    {queueing ? <ListPlus aria-hidden className="size-4" /> : <ArrowUp aria-hidden className="size-4" />}
-                    <span className="sr-only">{queueing ? 'Mettre en file' : 'Envoyer'}</span>
-                  </Button>
-                </div>
-              </form>
-              {!messageAvailable && (
-                <p
-                  data-part="message-unavailable"
-                  role="status"
-                  className="mt-2 mb-0 px-1 text-sm wrap-anywhere text-muted-foreground"
-                >
-                  {unavailableReasonCopy(resolvedCapability.reason, resolvedCapability.staleProfileId)}
-                </p>
-              )}
-              {ticket && (
-                <p data-part="import" className="mt-2 mb-0 flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <span>Ticket Linear reconnu. L’importer laisse ton message en brouillon.</span>
-                  <Button variant="outline" disabled={disabled} onClick={() => take?.(ticket)}>
-                    Importer {ticket}
-                  </Button>
-                </p>
-              )}
-              {uncertain && (
-                <StatusLabel as="p" tone="warning" role="alert">
-                  Envoi à vérifier. Aucun renvoi automatique.{' '}
-                  <Button
-                    variant="outline"
-                    onClick={() => {
-                      setHoldRecovery(false);
-                      setFeedback('');
-                      settle();
-                      reload((v) => v + 1);
-                    }}
-                  >
-                    Vérifier l’envoi
-                  </Button>{' '}
-                  <Button
-                    variant="outline"
-                    disabled={disabled || !missingPending}
-                    onClick={() => {
-                      const key = prefix + page.id + ':pending';
-                      if (!missingPending || localStorage.getItem(key) !== missingPending) return;
-                      localStore.removeItem(key);
-                      setMissingPending(undefined);
-                      setHoldRecovery(false);
-                      setUncertain(false);
-                    }}
-                  >
-                    Reprendre le brouillon
-                  </Button>
-                  {conflictingPending !== undefined && (
-                    <AlertDialog
-                      trigger={<Button variant="outline" disabled={disabled}>Oublier le suivi local</Button>}
-                      title="Oublier le suivi de cet envoi ?"
-                      action="Oublier le suivi"
-                      disabled={disabled || (!!outbox?.items.length && !outbox.stop)}
-                      toggled={(open) => {
-                        if (open) confirmingPending.current = conflictingPending;
-                      }}
-                      confirm={forgetTracking}
-                    >
-                      Le message a peut-être déjà été envoyé. Vérifie la discussion avant de le renvoyer.
-                      Fleet conserve ton brouillon et ne renvoie rien.
-                    </AlertDialog>
-                  )}
-                </StatusLabel>
-              )}
-            </div>
           )}
         </>
+      )}
+      <div ref={foot} data-part="composer" className="foot">
+        {away && (
+          <button
+            type="button"
+            data-part="follow-latest"
+            aria-label="Dernier message"
+            title="Revenir au dernier message"
+            className="absolute -top-10 right-[max(0.25rem,calc(var(--inset)-2.75rem))] flex size-8 cursor-pointer items-center justify-center rounded-sm bg-popover text-foreground shadow-overlay hover:bg-surface-strong"
+            onClick={() => {
+              const el = scroller();
+              if (el) el.scrollTop = el.scrollHeight;
+              composerInput.current?.focus({ preventScroll: true });
+            }}
+          >
+            <ArrowDown aria-hidden className="size-4" />
+          </button>
+        )}
+        <FootLine>
+          {halted}
+          {outbox && <QueuedMessages queue={outbox} last={last} held={!!halted} />}
+          {visit}
+        </FootLine>
+        {feedback && (
+          <StatusLabel as="p" tone="warning" role="alert" className="mt-0 mb-2">
+            {feedback}
+          </StatusLabel>
+        )}
+        {page && uncertain && (
+          <StatusLabel as="p" tone="warning" role="alert" className="mt-0 mb-2">
+            Envoi à vérifier. Aucun renvoi automatique.{' '}
+            <Button
+              variant="outline"
+              onClick={() => {
+                setHoldRecovery(false);
+                setFeedback('');
+                settle();
+                reload((v) => v + 1);
+              }}
+            >
+              Vérifier l’envoi
+            </Button>{' '}
+            <Button
+              variant="outline"
+              disabled={disabled || !missingPending}
+              onClick={() => {
+                const key = prefix + page.id + ':pending';
+                if (!missingPending || localStorage.getItem(key) !== missingPending) return;
+                localStore.removeItem(key);
+                setMissingPending(undefined);
+                setHoldRecovery(false);
+                setUncertain(false);
+              }}
+            >
+              Reprendre le brouillon
+            </Button>
+            {conflictingPending !== undefined && (
+              <AlertDialog
+                trigger={<Button variant="outline" disabled={disabled}>Oublier le suivi local</Button>}
+                title="Oublier le suivi de cet envoi ?"
+                action="Oublier le suivi"
+                disabled={disabled || (!!outbox?.items.length && !outbox.stop)}
+                toggled={(open) => {
+                  if (open) confirmingPending.current = conflictingPending;
+                }}
+                confirm={forgetTracking}
+              >
+                Le message a peut-être déjà été envoyé. Vérifie la discussion avant de le renvoyer.
+                Fleet conserve ton brouillon et ne renvoie rien.
+              </AlertDialog>
+            )}
+          </StatusLabel>
+        )}
+        {ticket && (
+          <p data-part="import" className="mt-0 mb-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span>Ticket Linear reconnu. L’importer laisse ton message en brouillon.</span>
+            <Button variant="outline" disabled={disabled} onClick={() => take?.(ticket)}>
+              Importer {ticket}
+            </Button>
+          </p>
+        )}
+        {page && !before.length && !paging && (
+          <form
+            data-dragging={dragging ? 'true' : undefined}
+            className={cn(
+              'composer-box relative transition-colors',
+              dragging && 'border-dashed border-foreground/50 bg-secondary/80',
+            )}
+            onSubmit={(e) => {
+              e.preventDefault();
+              void send();
+            }}
+          >
+            {dragging && (
+              <div
+                data-part="drop-overlay"
+                className="pointer-events-none flex items-center justify-center gap-2 border-b border-dashed border-border px-4 pt-1 pb-2 text-xs font-medium text-foreground"
+              >
+                <Upload aria-hidden className="size-3.5" />
+                <span>Déposer des images ou fichiers pour les joindre</span>
+              </div>
+            )}
+            {(reference || attachments.length > 0) && (
+              <div className="flex flex-wrap items-center gap-2 p-1 pb-2">
+                {reference && (
+                  <div
+                    data-part="reference-chip"
+                    className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-border/80 bg-background/80 px-2.5 py-1 text-xs text-foreground"
+                  >
+                    <span className="truncate font-medium">Réf · {reference.label}</span>
+                    {onClearReference && (
+                      <button
+                        type="button"
+                        aria-label="Retirer la référence"
+                        onClick={onClearReference}
+                        className="inline-flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                      >
+                        <X aria-hidden className="size-3" />
+                      </button>
+                    )}
+                  </div>
+                )}
+                {attachments.map((item) =>
+                  item.previewUrl ? (
+                    <div
+                      key={item.id}
+                      data-part="attachment-chip"
+                      className="group relative size-13 shrink-0 overflow-hidden rounded-xl border border-border/80 bg-background"
+                      title={`${item.name} (${formatFileSize(item.size)})`}
+                    >
+                      <img
+                        src={item.previewUrl}
+                        alt={item.name}
+                        className="size-full object-cover"
+                      />
+                      <button
+                        type="button"
+                        aria-label={`Retirer ${item.name}`}
+                        onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== item.id))}
+                        className="absolute top-1 right-1 inline-flex size-4 items-center justify-center rounded-sm bg-background/90 text-foreground transition-colors hover:bg-surface-strong"
+                      >
+                        <X aria-hidden className="size-2.5" />
+                      </button>
+                    </div>
+                  ) : (
+                    <div
+                      key={item.id}
+                      data-part="attachment-chip"
+                      className="inline-flex max-w-60 items-center gap-1.5 rounded-lg border border-border/80 bg-background/80 px-2.5 py-1 text-xs text-foreground"
+                    >
+                      <FileText aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+                      <span className="truncate font-medium">{item.name}</span>
+                      <span className="shrink-0 text-xs text-muted-foreground">
+                        {formatFileSize(item.size)}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label={`Retirer ${item.name}`}
+                        onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== item.id))}
+                        className="inline-flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                      >
+                        <X aria-hidden className="size-3" />
+                      </button>
+                    </div>
+                  ),
+                )}
+              </div>
+            )}
+            <textarea
+              spellCheck={false}
+              autoCorrect="off"
+              ref={composerInput}
+              aria-label="Message à Fleet"
+              aria-keyshortcuts="Enter Control+Enter Meta+Enter"
+              placeholder={
+                queueing && messageAvailable
+                  ? 'Ajouter une consigne après la réponse…'
+                  : reference
+                  ? 'Poser une question sur cet élément…'
+                  : subject
+                    ? 'Parler de cette mission…'
+                    : messageAvailable ? 'Parler au Chief of Staff…' : 'Préparer un brouillon…'
+              }
+              rows={1}
+              readOnly={busy || uncertain}
+              value={draft}
+              onChange={(e) => {
+                typed.current = true;
+                save(e.target.value);
+              }}
+              onPaste={onPaste}
+              onKeyDown={(e) => {
+                if (submitsMessage(e.nativeEvent)) {
+                  e.preventDefault();
+                  void send();
+                }
+              }}
+            />
+            <input
+              ref={fileInput}
+              type="file"
+              multiple
+              disabled={!canStageFiles}
+              aria-label="Sélectionner des fichiers à joindre"
+              hidden
+              onChange={(e) => {
+                if (canStageFiles && e.target.files?.length) void addFiles(e.target.files);
+                e.target.value = '';
+              }}
+            />
+            <div className="flex items-center gap-1">
+              <ToolMenu
+                side="top"
+                align="start"
+                trigger={
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="phone:size-11"
+                    aria-label="Joindre un fichier, nouvelle conversation"
+                  >
+                    <Plus aria-hidden className="size-4" />
+                  </Button>
+                }
+              >
+                <ToolLine
+                  tool={{
+                    label: 'Joindre un fichier',
+                    open: () => fileInput.current?.click(),
+                    disabled: !canStageFiles,
+                    now: true,
+                  }}
+                />
+                {clearKey && (
+                  <>
+                    <MenuRule />
+                    <ToolLine
+                      tool={{
+                        label: 'Effacer l’affichage',
+                        open: clearView,
+                        disabled: !shownTurns.some((t) => t.state !== 'pending'),
+                        now: true,
+                      }}
+                    />
+                  </>
+                )}
+                {refresh && (
+                  <ToolLine tool={{ label: 'Nouvelle conversation…', open: () => ask(true), disabled: locked }} />
+                )}
+              </ToolMenu>
+              {(profiles.length > 0 || !!resolvedCapability.staleProfileId) && (
+                <ProfilePicker
+                  profiles={profiles}
+                  profileStates={resolvedCapability.profileStates}
+                  selected={activeProfile}
+                  reason={resolvedCapability.reason}
+                  staleProfileId={resolvedCapability.staleProfileId}
+                  onSelect={selectProfile}
+                  onClearSelection={clearProfileSelection}
+                  disabled={busy || uncertain}
+                />
+              )}
+              {messageAvailable && !chiefHome && (
+                <small className="truncate text-xs text-muted-foreground">
+                  {subject ? missionTitle(subject.label) : 'Conversation générale'}
+                </small>
+              )}
+              <Button
+                type="submit"
+                variant={main && sendable ? 'default' : 'outline'}
+                size="icon"
+                aria-label={queueing ? 'Mettre en file' : 'Envoyer'}
+                title={queueing ? 'Mettre en file après la réponse (Entrée)' : 'Envoyer (Entrée · Maj+Entrée pour une ligne)'}
+                className="ml-auto phone:size-11"
+                disabled={disabled || uncertain || (isPending && !queueing) || !messageAvailable || !sendable}
+              >
+                {queueing ? <ListPlus aria-hidden className="size-4" /> : <ArrowUp aria-hidden className="size-4" />}
+              </Button>
+            </div>
+          </form>
+        )}
+      </div>
+      {refresh && (
+        <AlertDialog
+          open={asking}
+          toggled={ask}
+          title="Nouvelle conversation ?"
+          action="Nouvelle conversation"
+          variant="default"
+          disabled={locked}
+          confirm={() => void startFresh()}
+        >
+          <p>
+            Le Chief of Staff repart sans le contexte des messages précédents, comme <code>fleet fresh</code>.
+          </p>
+          <p className="mt-2">L’historique reste consultable avec « Afficher l’historique ».</p>
+        </AlertDialog>
       )}
     </div>
   );

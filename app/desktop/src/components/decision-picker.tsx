@@ -31,7 +31,7 @@ export function DecisionPicker({
           // Closed-select typeahead would change the decision when pressing a space shortcut.
           if (event.key.length === 1 && event.key !== ' ') event.preventBaseUIHandler();
         }}
-        className="flex min-h-8 max-w-full cursor-pointer items-center gap-2 rounded-sm px-3 text-sm font-medium text-muted-foreground hover:bg-secondary hover:text-foreground data-popup-open:bg-secondary"
+        className="flex min-h-8 max-w-full cursor-pointer items-center gap-2 rounded-sm px-3 text-sm last-of-type:-mr-3 font-medium text-muted-foreground hover:bg-secondary hover:text-foreground data-popup-open:bg-secondary"
       >
         <Layers className="size-4 shrink-0" aria-hidden />
         <span>{count}</span>

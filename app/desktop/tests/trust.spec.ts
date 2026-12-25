@@ -1,13 +1,12 @@
 import { expect, test, type Page } from '@playwright/test';
 import { repositories, type AccessItem } from './access';
 import { entries } from './queue';
-import { faint, filled, journal, open, unmarked } from './rig';
+import { choose, faint, filled, journal, menu, open, source, tool, unmarked } from './rig';
 import type { Reading } from '../src/desktop';
 
 const now = Date.parse('2026-12-15T10:00:00Z');
 const secret = '/Users/owner/clients/secret-path';
 const name = 'Accès par dépôt';
-const opener = (page: Page) => page.getByRole('main').getByRole('button', { name, exact: true });
 const view = (page: Page) => page.getByRole('dialog', { name });
 const rows = (page: Page) => view(page).locator('[data-reference]');
 const more = (page: Page) => view(page).getByRole('button', { name: 'Afficher la suite' });
@@ -49,8 +48,16 @@ async function start(
   return { ...rig, access: rig.chat.access };
 }
 
+/** Whether the menu of the bar offers it. */
+async function offered(page: Page) {
+  const found = await (await menu(page)).getByRole('menuitem', { name }).count();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  return found > 0;
+}
+
 async function consult(page: Page, count: number) {
-  await opener(page).click();
+  await tool(page, name);
   await expect(rows(page)).toHaveCount(count);
 }
 
@@ -88,7 +95,7 @@ test('G5b · two homonyms read apart, then one opens its exact guidance', { tag:
   await view(page).getByRole('button', { name: 'Retour à la liste' }).click();
   await expect(rows(page).nth(1)).toBeFocused();
   await page.keyboard.press('Escape');
-  await expect(opener(page)).toBeFocused();
+  await expect(source(page)).toBeFocused();
   expect(access.calls).toHaveLength(2);
 });
 
@@ -128,7 +135,7 @@ for (const [title, { items, source }, says, never] of [
   test(`G5b · ${title} reads as exactly that`, { tag: '@flow' }, async ({ page }) => {
     const { access } = await start(page, { items });
     if (source) access.source = source;
-    await opener(page).click();
+    await tool(page, name);
     await expect(view(page).getByText(says)).toBeVisible();
     await expect(view(page)).not.toContainText(never);
     await expect(rows(page)).toHaveCount(0);
@@ -149,7 +156,7 @@ for (const [absent, says] of [
   test(`G5b · ${absent} on the first page shows no list and waits`, { tag: '@flow' }, async ({ page }) => {
     const { access } = await start(page);
     access.absent = absent;
-    await opener(page).click();
+    await tool(page, name);
     await expect(view(page).getByText(says)).toBeVisible();
     await expect(rows(page)).toHaveCount(0);
     await expect(view(page)).not.toContainText(/fait confiance|Aucun dépôt/);
@@ -189,7 +196,7 @@ test('G5b · without the capability nothing new is offered or asked', { tag: '@f
     true,
     { now, eligible: false, prepare: (chat) => void (chat.queue.enabled = true) },
   );
-  await expect(opener(page)).toHaveCount(0);
+  expect(await offered(page)).toBe(false);
   // Older peers keep their terminal guidance, on the board and in the queue.
   await expect(page.locator('[data-part=verifications]')).toContainText('fleet control');
   await page.getByRole('button', { name: 'Toutes les demandes' }).click();
@@ -325,7 +332,7 @@ test('G5b · after an error the way back still reads nothing by itself', { tag: 
   await queue(page).getByRole('button', { name: 'Voir les accès par dépôt' }).click();
   await expect.poll(held.waiting).toBe(true);
   held.release(secret);
-  await expect(view(page).getByText(/Connexion interrompue/)).toBeVisible();
+  await expect(view(page).getByText(/Hors connexion/)).toBeVisible();
   await expect(reload(page)).toBeFocused();
   await page.waitForTimeout(150);
   expect(rig.chat.queue.calls).toHaveLength(1);
@@ -414,7 +421,7 @@ for (const cause of ['a restart', 'another journal', 'a failed board read', 'a l
       } else await page.clock.runFor(6_000);
       if (cause === 'a lost capability' || cause === 'another journal') {
         await expect(view(page)).toHaveCount(0);
-        await expect(opener(page)).toHaveCount(cause === 'another journal' ? 1 : 0);
+        expect(await offered(page)).toBe(cause === 'another journal');
       } else {
         await expect(view(page).getByText(/Fleet a redémarré ou la connexion a changé/)).toBeVisible();
         await expect(view(page)).not.toContainText('dépôt 1 sur 3');
@@ -428,13 +435,13 @@ test('G5b · a page read before closing or a restart never lands after it', { ta
   const rig = await start(page);
   const old = rig.access.handle({ epoch: 'demo' });
   const held = rig.holdRequest('access');
-  await opener(page).click();
+  await tool(page, name);
   await expect.poll(held.waiting).toBe(true);
   await page.keyboard.press('Escape');
   await expect(view(page)).toHaveCount(0);
-  await expect(opener(page)).toBeFocused();
+  await expect(source(page)).toBeFocused();
   const next = rig.holdRequest('access');
-  await opener(page).click();
+  await tool(page, name);
   await expect.poll(next.waiting).toBe(true);
   held.release(old);
   await page.clock.runFor(150);
@@ -454,6 +461,7 @@ test('G5b · a refusal removes the list and every entry to it', { tag: '@flow' }
   await more(page).click();
   await expect(view(page)).toHaveCount(0);
   await expect(page.getByRole('button', { name: /accès par dépôt/i })).toHaveCount(0);
+  expect(await offered(page)).toBe(false);
   await expect(page.getByRole('navigation', { name: 'Espaces' })).toBeVisible();
 });
 
@@ -461,7 +469,8 @@ test('G5b · another source starts empty and names its own host', { tag: '@flow'
   const rig = await start(page);
   await consult(page, 3);
   await page.keyboard.press('Escape');
-  await page.getByRole('combobox', { name: 'Source' }).selectOption('macbook-work');
+  await choose(page, 'macbook-work');
+  await expect(source(page)).toHaveAccessibleName(/macbook-work, tout est à jour/);
   await expect(view(page)).toHaveCount(0);
   rig.access.calls.length = 0;
   await consult(page, 3);
@@ -508,7 +517,7 @@ test('G5b · the checks leave drafts alone, store nothing and show no path', { t
   await expect(view(page).getByRole('heading', { name: 'Confiance non accordée' })).toBeFocused();
   expect(await view(page).innerHTML()).not.toMatch(/\/(Users|home|tmp)\//);
   await page.keyboard.press('Escape');
-  await expect(opener(page)).toBeFocused();
+  await expect(source(page)).toBeFocused();
   expect(await page.getByRole('main').evaluate((el) => el.scrollTop)).toBe(top);
   await expect(editor(page).getByRole('textbox')).toHaveValue('Même présentation');
   expect(await stored()).toBe(before);

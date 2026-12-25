@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { focusMark, open, reviewChoices, talk } from './rig';
+import { choose, focusMark, menu, open, reviewChoices, stopped, talk, tool } from './rig';
 
 const here = (page: Page) => page.getByRole('navigation', { name: 'Espaces' }).locator('[aria-current=page]');
 const help = (page: Page) => page.getByRole('dialog', { name: 'Raccourcis' });
@@ -27,6 +27,8 @@ test('2.1.4 · single-key shortcuts turn off, and stay off', { tag: '@flow' }, a
   // A hint for a key that does nothing would lie.
   await expect(page.locator('[data-part=shortcut-hint]')).toHaveCount(0);
   await expect(page.locator('[aria-keyshortcuts="P"], [aria-keyshortcuts="1"]')).toHaveCount(0);
+  await expect((await menu(page)).locator('kbd, [aria-keyshortcuts]')).toHaveCount(0);
+  await page.keyboard.press('Escape');
   await page.keyboard.press('Control+k');
   const palette = page.getByRole('dialog', { name: 'Rechercher' });
   await expect(palette.getByRole('option').first()).toBeVisible();
@@ -45,7 +47,7 @@ test('2.1.4 · single-key shortcuts turn off, and stay off', { tag: '@flow' }, a
   await page.keyboard.press('Control+k');
   await expect(page.getByRole('dialog', { name: 'Rechercher' })).toBeVisible();
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: 'Raccourcis', exact: true }).click();
+  await tool(page, /^Raccourcis/);
   await letters(page).check();
   await page.keyboard.press('Escape');
   await page.getByRole('main').focus();
@@ -89,7 +91,7 @@ test('2.1.4 · a full storage does not keep the shortcuts on', { tag: '@flow' },
   await page.getByRole('main').focus();
   await page.keyboard.press('p');
   await expect(here(page)).toContainText('Fleet');
-  await page.getByRole('button', { name: 'Raccourcis', exact: true }).click();
+  await tool(page, /^Raccourcis/);
   await letters(page).check();
   await page.keyboard.press('Escape');
   await page.getByRole('main').focus();
@@ -151,72 +153,73 @@ test('2.4.3 · a refused answer leaves the focus where the reader went', { tag: 
   await expect(input).toBeFocused();
 });
 
-const retrying = (page: Page) =>
-  page.locator('[data-part=status] span:not([aria-live])').getByText('Nouvel essai automatique', { exact: true });
+/** What a refresh says, for a screen reader only. */
+const spoken = (page: Page) => page.getByRole('banner').locator('[aria-live=polite]');
+/** The way out, above the field, as long as Fleet does not answer. */
+const retry = (page: Page) => stopped(page).getByRole('button', { name: 'Réessayer' });
 
 test('4.1.3 · a refresh is said when asked for, never on a poll', { tag: '@flow' }, async ({ page }) => {
   await page.clock.install({ time: new Date('2026-07-13T10:00:00Z') });
   const rig = await open(page, undefined, true, true);
-  const said = page.locator('[data-part=status] [aria-live=polite]');
+  const said = spoken(page);
   await expect(said).toHaveText('');
   await page.clock.fastForward(5100);
   await expect(said).toHaveText('');
-  await page.getByRole('button', { name: 'Actualiser', exact: true }).click();
+  await tool(page, /^Actualiser/);
   await expect(said).toHaveText('Relevé actualisé');
   rig.state.offline = true;
-  await page.getByRole('button', { name: 'Actualiser', exact: true }).click();
+  await tool(page, /^Actualiser/);
   await expect(said).toHaveText('Nouvel essai automatique');
-  await expect(retrying(page)).toBeInViewport();
+  await expect(retry(page)).toBeInViewport();
   rig.state.offline = false;
   await page.clock.fastForward(60_000);
-  await expect(page.locator('[data-part=status]').getByRole('status')).toHaveText('Connecté');
+  await expect(stopped(page)).toHaveCount(0);
   await expect(said).toHaveText('');
-  await expect(retrying(page)).toHaveCount(0);
 });
 
-test('4.1.3 · a poll that fails shows its retry without saying it', { tag: '@flow' }, async ({ page }) => {
+test('4.1.3 · a poll that fails shows the way out, and promises nothing aloud', { tag: '@flow' }, async ({ page }) => {
   await page.clock.install({ time: new Date('2026-07-13T10:00:00Z') });
   const rig = await open(page, undefined, true, true);
-  const said = page.locator('[data-part=status] [aria-live=polite]');
+  const said = spoken(page);
   rig.state.offline = true;
   await page.clock.fastForward(5100);
-  await expect(retrying(page)).toBeInViewport();
+  await expect(retry(page)).toBeInViewport();
   await expect(said).toHaveText('');
   await page.clock.fastForward(60_000);
-  await expect(retrying(page)).toBeInViewport();
+  await expect(retry(page)).toBeInViewport();
   await expect(said).toHaveText('');
-  await page.getByRole('button', { name: 'Actualiser', exact: true }).click();
+  await tool(page, /^Actualiser/);
   await expect(said).toHaveText('Nouvel essai automatique');
 });
 
 test('4.1.3 · a refresh that Fleet refuses promises no retry', { tag: '@flow' }, async ({ page }) => {
   const rig = await open(page, undefined, true, true);
   const held = rig.holdRequest('snapshot');
-  await page.getByRole('button', { name: 'Actualiser', exact: true }).click();
+  await tool(page, /^Actualiser/);
   await expect.poll(() => held.waiting()).toBeTruthy();
   held.release('refused');
   await expect(page.getByRole('textbox', { name: 'Message à Fleet' })).toHaveCount(0);
-  await expect(page.locator('[data-part=status] [aria-live=polite]')).toHaveText('');
+  await expect(spoken(page)).toHaveText('');
   await expect(page.getByText('Nouvel essai automatique', { exact: true })).toHaveCount(0);
   const other = rig.holdRequest('snapshot');
-  await page.getByRole('combobox', { name: 'Source Fleet' }).selectOption({ index: 1 });
+  await choose(page, 'macbook-work');
   await expect.poll(() => other.waiting()).toBeTruthy();
-  await expect(page.locator('[data-part=status] [aria-live=polite]')).toHaveText('');
+  await expect(spoken(page)).toHaveText('');
 });
 
 test('4.1.3 · a refresh left for another source is not said for that source', { tag: '@flow' }, async ({ page }) => {
   const rig = await open(page, undefined, true, true);
-  const said = page.locator('[data-part=status] [aria-live=polite]');
+  const said = spoken(page);
   const left = rig.holdRequest('snapshot');
-  await page.getByRole('button', { name: 'Actualiser', exact: true }).click();
+  await tool(page, /^Actualiser/);
   await expect.poll(() => left.waiting()).toBeTruthy();
   const other = rig.holdRequest('snapshot');
-  await page.getByRole('combobox', { name: 'Source Fleet' }).selectOption({ index: 1 });
+  await choose(page, 'macbook-work');
   await expect.poll(() => other.waiting()).toBeTruthy();
   other.release(rig.snapshot());
-  await expect(page.locator('[data-part=status]').getByRole('status')).toHaveText('Lecture seule');
+  await expect(stopped(page)).toHaveText('Lecture seule sur macbook-work.');
   await expect(said).toHaveText('');
-  await page.getByRole('button', { name: 'Actualiser', exact: true }).click();
+  await tool(page, /^Actualiser/);
   await expect(said).toHaveText('Relevé actualisé');
 });
 

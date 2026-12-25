@@ -7,6 +7,7 @@ import { Button } from './button';
  */
 export function AlertDialog({
   trigger,
+  open,
   title,
   action,
   confirm,
@@ -15,7 +16,9 @@ export function AlertDialog({
   toggled,
   children,
 }: {
-  trigger: ReactElement;
+  /** The button that asks. A question asked from a menu, whose lines leave with it, takes `open` instead. */
+  trigger?: ReactElement;
+  open?: boolean;
   title: string;
   /** The label of the confirming button. */
   action: string;
@@ -29,8 +32,8 @@ export function AlertDialog({
   children: ReactNode;
 }) {
   return (
-    <Base.Root onOpenChange={toggled}>
-      <Base.Trigger render={trigger} />
+    <Base.Root open={open} onOpenChange={toggled}>
+      {trigger && <Base.Trigger render={trigger} />}
       <Base.Portal>
         {/* Base UI draws no veil above another dialog by default. This one also covers the trigger at once. */}
         <Base.Backdrop forceRender className="fixed inset-0 z-50 bg-black/16" />

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { open, readingLine, reviewChoices, seedMessages } from './rig';
+import { choose, dot, open, readingLine, reviewChoices, seedMessages, stopped } from './rig';
 import { personal } from './personal';
 
 // Show the scrollbars, which the runner hides: their width is what used to shift the column.
@@ -27,7 +27,6 @@ test('each space shows its key and names the scroller', { tag: '@flow' }, async 
   // Legacy alias `4` still opens Reviews.
   await page.keyboard.press('4');
   await expect(nav(page).getByRole('button', { name: 'Reviews', exact: true })).toHaveAttribute('aria-current', 'page');
-  await expect(nav(page).locator('[data-part=rule] + button')).toHaveAccessibleName('Reviews');
 });
 
 test('a waiting decision marks Fleet from the other spaces', { tag: '@flow' }, async ({ page }) => {
@@ -36,14 +35,14 @@ test('a waiting decision marks Fleet from the other spaces', { tag: '@flow' }, a
     if (!waiting) board.needsYou.questions.items = [];
   });
   const tab = nav(page).getByRole('button', { name: 'Fleet', exact: true });
-  const dot = nav(page).locator('[data-part=dot]');
-  await expect(dot).toHaveCount(0);
+  const waits = dot(page, 'Fleet');
+  await expect(waits).toHaveCount(0);
   await page.keyboard.press('p');
-  await expect(dot).toBeVisible();
+  await expect(waits).toBeVisible();
   await expect(tab).toHaveAccessibleDescription('Décisions en attente');
   waiting = false;
   await refresh();
-  await expect(dot).toHaveCount(0);
+  await expect(waits).toHaveCount(0);
   await expect(tab).toHaveAccessibleDescription('');
 });
 
@@ -352,7 +351,7 @@ test('the header keeps two lines with large text', { tag: '@flow' }, async ({ pa
   const lines = await page.locator('header').evaluate(
     (el) =>
       new Set(
-        [...el.querySelectorAll('button, select')].map((c) => {
+        [...el.querySelectorAll('button')].map((c) => {
           const box = c.getBoundingClientRect();
           return Math.round((box.top + box.bottom) / 2 / 8);
         }),
@@ -373,73 +372,67 @@ test('the header keeps two lines with large text', { tag: '@flow' }, async ({ pa
   }
 });
 
-/** Edges of the header, its tabs, the waiting mark and the smallest target, in pixels. */
+/** Edges of the bar, its tabs, the waiting mark and the smallest target, in pixels. */
 const header = (page: Page) =>
   page.evaluate(() => {
     const head = document.querySelector('header')!;
     const tabs = [...head.querySelectorAll('nav button')];
     const active = head.querySelector('nav [aria-current=page]')!;
+    const source = head.querySelector('[data-part=source] .truncate')!;
     const first = tabs[0];
-    const dot = head.querySelector('[data-part=dot]')!.getBoundingClientRect();
+    const dot = first.querySelector('[data-part=dot]')!.getBoundingClientRect();
     const range = document.createRange();
     const texts = document.createTreeWalker(first, NodeFilter.SHOW_TEXT);
     range.selectNodeContents(texts.nextNode()!);
     const key = first.querySelector('kbd')!.getBoundingClientRect();
     const rule = head.getBoundingClientRect().bottom - parseFloat(getComputedStyle(head).borderBottomWidth);
-    const sizes = [...head.querySelectorAll('button, select')].map((el) => el.getBoundingClientRect());
+    const sizes = [...head.querySelectorAll('button')].map((el) => el.getBoundingClientRect());
     return {
       rows: new Set(tabs.map((el) => Math.round(el.getBoundingClientRect().top))).size,
-      mark: getComputedStyle(active).boxShadow,
-      activeFill: getComputedStyle(active).backgroundColor,
-      inactiveFill: getComputedStyle(first).backgroundColor,
+      marked: tabs.map((el) => getComputedStyle(el).boxShadow !== 'none'),
+      line: getComputedStyle(active).boxShadow,
+      icons: head.querySelectorAll('nav svg').length,
+      grounds: [...new Set(tabs.map((el) => getComputedStyle(el).backgroundColor))],
       toRule: Math.abs(rule - active.getBoundingClientRect().bottom),
       toWord: dot.left - range.getBoundingClientRect().right,
       toKey: key.width ? key.left - dot.right : null,
       target: Math.min(...sizes.flatMap((r) => [r.width, r.height])),
       height: head.getBoundingClientRect().height,
+      cut: source.scrollWidth > source.clientWidth,
     };
   });
 
 test(
-  'G3 · the active tab stays distinct and the mark stays by its word',
+  'G3 · the current tab has a line on the rule of the bar and the mark stays by its word',
   { tag: '@flow' },
   async ({ page }) => {
     await open(page);
     await page.keyboard.press('p');
-    await expect(nav(page).locator('[data-part=dot]')).toBeVisible();
+    await expect(dot(page, 'Fleet')).toBeVisible();
     for (const width of [360, 420, 900, 1440]) {
       await page.setViewportSize({ width, height: 720 });
       const at = await header(page);
       expect.soft(at.rows, width + ' px').toBe(1);
-      expect(at.activeFill).not.toBe(at.inactiveFill);
-      expect(at.mark).toBe('none');
-      if (width >= 1120) {
-        expect(at.height).toBe(62);
-        expect(at.toRule).toBe(13);
-        await expect(nav(page).locator('button > svg:visible')).toHaveCount(3);
-      } else {
-        expect(at.toRule).toBeGreaterThanOrEqual(4);
-      }
+      expect(at.marked).toEqual([false, true, false]);
+      expect(at.line).toMatch(/ 0px -2px 0px 0px inset$/);
+      expect(at.toRule).toBe(0);
+      // Words alone: no ground, no icon.
+      expect(at.grounds).toEqual(['rgba(0, 0, 0, 0)']);
+      expect(at.icons).toBe(0);
+      expect(at.height).toBe(width < 521 ? 52 : 48);
       expect.soft(at.toWord, width + ' px').toBeGreaterThanOrEqual(-1);
-      expect.soft(at.toWord, width + ' px').toBeLessThanOrEqual(2);
+      expect.soft(at.toWord, width + ' px').toBeLessThanOrEqual(3);
       // G7: resting tabs hide the shortcut keycap so digits never read as counts.
       expect.soft(at.toKey, width + ' px').toBeNull();
-      expect.soft(at.target, width + ' px').toBeGreaterThanOrEqual(24);
+      expect.soft(at.target, width + ' px').toBeGreaterThanOrEqual(width < 521 ? 44 : 24);
+      expect.soft(at.cut, width + ' px').toBe(false);
     }
     await page.setViewportSize({ width: 420, height: 720 });
     await zoom(page, 32);
     const large = await header(page);
     expect(large.height).toBeLessThanOrEqual(313);
     expect(large.target).toBeGreaterThanOrEqual(24);
-    const fits = await page.getByLabel('Source Fleet').evaluate((el: HTMLSelectElement) => {
-      const style = getComputedStyle(el);
-      const canvas = document.createElement('canvas').getContext('2d')!;
-      canvas.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
-      const label = el.options[el.selectedIndex]?.text ?? '';
-      const inner = el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-      return inner >= canvas.measureText(label).width;
-    });
-    expect(fits).toBe(true);
+    expect(large.cut).toBe(false);
   },
 );
 
@@ -469,21 +462,6 @@ test('G4 · the column shows its focus to the keyboard only', { tag: '@flow' }, 
   expect(await readingLine(page)).toBeNull();
 });
 
-test('the status bar anchors at the bottom on desktop', { tag: '@flow' }, async ({ page }) => {
-  await open(page);
-  await page.setViewportSize({ width: 1440, height: 720 });
-  const bar = await page.evaluate(() => {
-    const status = document.querySelector('[data-part=status]')!;
-    const main = document.querySelector('main')!;
-    return {
-      order: getComputedStyle(status).order,
-      belowMain: status.getBoundingClientRect().top >= main.getBoundingClientRect().bottom - 1,
-      fullWidth: Math.abs(status.getBoundingClientRect().width - window.innerWidth) <= 1,
-    };
-  });
-  expect(bar).toEqual({ order: '1', belowMain: true, fullWidth: true });
-});
-
 test('an empty read-only screen says what happens and recovers from offline', { tag: '@flow' }, async ({ page }) => {
   let bare = false;
   const { state, refresh, options } = await open(page, (board) => {
@@ -495,16 +473,16 @@ test('an empty read-only screen says what happens and recovers from offline', { 
 
   state.offline = true;
   await refresh();
-  await expect(page.locator('[data-part=status]')).toContainText('Nouvel essai automatique');
-  await page.getByLabel('Source Fleet').selectOption('macbook-work');
-  await expect(title).toHaveText('Connexion interrompue');
+  await expect(stopped(page)).toContainText('Hors connexion depuis');
+  await choose(page, 'macbook-work');
+  await expect(title).toHaveText('Hors connexion');
   await expect(page.getByText('Source · macbook-work')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Réessayer' })).toBeVisible();
 
   state.offline = false;
   bare = true;
   await page.getByRole('button', { name: 'Réessayer' }).click();
-  await expect(title).toHaveText('Fleet');
+  await expect(title).toHaveText('Chief');
   await expect(page.getByText('Aucune décision en attente.')).toBeVisible();
   expect(options.refuse).toBe(false);
 });
@@ -512,7 +490,7 @@ test('an empty read-only screen says what happens and recovers from offline', { 
 test('the first connection names its source', { tag: '@flow' }, async ({ page }) => {
   const rig = await open(page);
   rig.holdRequest('snapshot');
-  await page.getByLabel('Source Fleet').selectOption('macbook-work');
+  await choose(page, 'macbook-work');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Connexion à macbook-work…');
   await expect(page.getByText(/choisis une autre source/)).toBeVisible();
 });

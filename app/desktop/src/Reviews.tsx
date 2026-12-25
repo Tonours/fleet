@@ -8,7 +8,6 @@ import {
   CircleCheck,
   CircleDashed,
   CircleX,
-  GitPullRequest,
   Search,
 } from 'lucide-react';
 import { Fragment, useMemo, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
@@ -523,30 +522,31 @@ export function Reviews({
         data-anchor
         data-part="reviews-desk"
         data-interactive="true"
-        className="decision-desk grid grid-cols-[clamp(292px,23cqw,400px)_minmax(0,1fr)_clamp(260px,21cqw,360px)]"
+        className="decision-desk grid grid-cols-[var(--list)_minmax(0,1fr)_var(--state)]"
       >
         <aside
           aria-label="Liste des reviews"
-          className="sticky top-0 flex h-[calc(100dvh-6.625rem)] flex-col border-r pb-4"
+          className="sticky top-0 flex h-[100cqh] flex-col border-r pb-4"
         >
-          <div className="flex h-14 shrink-0 items-center justify-between gap-2 px-6">
-            <h1 className="m-0 text-base font-semibold tracking-[-0.02em] text-foreground">Reviews</h1>
-            <span aria-hidden className="text-xs text-muted-foreground tabular-nums">
+          <div data-part="head" className="gutter">
+            <h1 className="mr-auto outline-none">Reviews</h1>
+            <span aria-hidden className="text-sm text-muted-foreground tabular-nums">
               {items.length}
             </span>
           </div>
+          <div className="pt-6" />
           {!requests && (
-            <StatusLabel as="p" tone="warning" className="mx-6 mb-2 text-sm/5">
+            <StatusLabel as="p" tone="warning" className="mx-(--inset) mt-0 mb-2 text-sm/5">
               Demandes GitHub indisponibles · {githubDate(board)}
             </StatusLabel>
           )}
           {gaps.length > 0 && (
-            <p data-part="gaps" className="mx-6 mb-2 text-sm/5">
+            <p data-part="gaps" className="mx-(--inset) mt-0 mb-2 text-sm/5">
               Relevé incomplet · {gaps.join(' · ')}
             </p>
           )}
           {(items.length > 6 || query.length > 0 || onlyCheck) && (
-            <div className="mb-2 shrink-0 space-y-2 px-6">
+            <div className="mb-2 shrink-0 space-y-2 px-(--inset)">
               <div className="relative">
                 <Search
                   aria-hidden
@@ -583,12 +583,12 @@ export function Reviews({
               )}
             </div>
           )}
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+          <div className="scroller min-h-0 flex-1 overscroll-contain">
             {sections.map(
               ([name, rows]) =>
                 rows.length > 0 && (
                   <section key={name} className="mb-4">
-                    <h2 className="m-0 mt-2 mb-1 flex items-baseline justify-between px-6 text-xs font-medium text-muted-foreground">
+                    <h2 className="m-0 mt-2 mb-1 flex items-baseline justify-between px-(--inset) text-xs font-medium text-muted-foreground">
                       <span>{name}</span>
                       <span aria-hidden className="tabular-nums">
                         {rows.length}
@@ -609,7 +609,7 @@ export function Reviews({
                           onClick={() => setSelectedPull(key)}
                         >
                           <span className="flex items-baseline justify-between gap-2 text-xs text-muted-foreground">
-                            <span className="truncate">{item.group.repo}</span>
+                            <span className="min-w-0">{item.group.repo}</span>
                             <span className="shrink-0 tabular-nums">#{item.group.number}</span>
                           </span>
                           <span className="block text-sm/5 font-semibold text-foreground">
@@ -629,12 +629,12 @@ export function Reviews({
                 ),
             )}
             {!filtered.length && (
-              <p role="status" className="px-6 py-3 text-xs">
+              <p role="status" className="px-(--inset) py-3 text-xs">
                 Aucune review ne correspond à ce filtre.
               </p>
             )}
           </div>
-          <div className="mt-2 shrink-0 border-t border-border px-6 pt-3 text-xs text-muted-foreground">
+          <div className="mt-2 shrink-0 border-t border-border px-(--inset) pt-3 text-xs text-muted-foreground">
             <p className="m-0">{d.history.total} enregistrements conservés</p>
             {error && <p role="status">{error}</p>}
             {next && (
@@ -653,18 +653,18 @@ export function Reviews({
         {selected && group && <Fragment key={pullKey('reviews', group)}>
           <section
             aria-label="Détail de la review"
-            className="min-w-0 px-pane pb-6 min-h-[calc(100dvh-6.625rem)]"
+            className="min-w-0 px-(--inset) pb-6 min-h-[100cqh]"
           >
-            <div className="mx-auto max-w-[54rem]">
-              <div className="flex h-14 items-center justify-between gap-3 text-xs text-muted-foreground">
-                <span className="flex min-w-0 items-center gap-1">
-                  <span className="truncate">{group.repo}</span>
-                  <ChevronRight aria-hidden className="size-3.5 shrink-0" />
-                  <span className="font-medium text-foreground"><PullLink repo={group.repo} number={group.number} /></span>
-                </span>
-                <time className="shrink-0">Relevé à {dateLabel(board.at, board.at)}</time>
-              </div>
-              <div className="pt-3 pb-6">
+            <div data-part="head" className="-mx-(--inset) text-sm/5 text-muted-foreground">
+              <span className="mr-auto flex min-w-0 items-center gap-1">
+                <span className="truncate">{group.repo}</span>
+                <ChevronRight aria-hidden className="size-3.5 shrink-0" />
+                <span className="font-medium text-foreground"><PullLink repo={group.repo} number={group.number} /></span>
+              </span>
+              <time className="shrink-0">Relevé à {dateLabel(board.at, board.at)}</time>
+            </div>
+            <div className="max-w-(--measure)">
+              <div className="py-6">
                 <PullTitle text={group.requested?.title || group.pull} detail />
                 {group.requested?.author && (
                   <p className="mt-1 mb-0 text-sm text-muted-foreground">
@@ -720,13 +720,12 @@ export function Reviews({
           </section>
           <aside
             aria-label="PR d’un collègue"
-            className="sticky top-0 h-[calc(100dvh-6.625rem)] overflow-y-auto overscroll-contain border-l bg-surface-subtle px-6 pb-6"
+            className="scroller sticky top-0 h-[100cqh] overscroll-contain border-l px-(--inset) pb-6 [--inset:1.5rem]"
           >
-            <div className="flex h-14 items-center gap-2 text-xs text-muted-foreground">
-              <GitPullRequest aria-hidden className="size-4" />
-              <span>PR d’un collègue</span>
+            <div data-part="head" className="-mx-(--inset) mb-6">
+              <h2>PR d’un collègue</h2>
             </div>
-            <h2 className="m-0 mt-2 text-base font-semibold tracking-tight text-foreground">{group.pull}</h2>
+            <h3 className="m-0 text-base font-semibold tracking-tight text-foreground">{group.pull}</h3>
             {group.requested?.title && (
               <div className="mt-1 text-sm text-muted-foreground">
                 <PullTitle text={group.requested.title} />
@@ -762,8 +761,11 @@ export function Reviews({
 
   return (
     <>
-      <h1 data-anchor data-reviews-wide="" className="text-base">Reviews</h1>
-      <p data-anchor>PR de tes collègues</p>
+      <div data-part="head" className="-mx-(--inset)">
+        <h1 className="outline-none">Reviews</h1>
+      </div>
+      <div data-part="feed-column" className="max-w-[72rem] py-6">
+      <p data-anchor className="mt-0">PR de tes collègues</p>
       {desktop && missing}
       {requests ? (
         <p data-anchor>
@@ -851,6 +853,7 @@ export function Reviews({
           Charger les anciens essais
         </Button>
       )}
+      </div>
     </>
   );
 }

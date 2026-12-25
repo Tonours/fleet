@@ -34,13 +34,13 @@ npm run demo
 ```
 
 1. Leave **Ce poste** selected. Answer a decision in **Fleet**, then open **Mes PR** and **Reviews**.
-2. Press Enter in the terminal that launched it. The window says **Connexion interrompue** and keeps the dated reading.
+2. Press Enter in the terminal that launched it. The line above the message field says **Hors connexion** and since when, and the window keeps its last reading.
 3. Press Enter again. The daemon comes back and the next refresh replaces the reading.
 4. Close the window to end the demo.
 
 ### Read a real daemon
 
-Open the installed window, or run `npm ci` once then `npm run desktop` from `app/desktop`. Then choose the source in the header.
+Open the installed window, or run `npm ci` once then `npm run desktop` from `app/desktop`. Then choose the source at the end of the bar.
 
 - **Ce poste** uses the local Unix socket: a nonempty `FLEET_SOCKET` first, then `FLEET_DATA_DIR/fleet.sock`, then `~/Library/Application Support/fleet/fleet.sock` (`~/.local/share/fleet/fleet.sock` on Linux).
 - **macbook-work** is an SSH host alias, fixed in the code. Define it in your SSH configuration. Your SSH client must already know the host and connect without a prompt. The remote shell needs `/usr/bin/nc -U` and access to the Fleet socket. Socket overrides are read in the remote noninteractive environment. Nothing is installed there and no socket is published over TCP.
@@ -62,14 +62,18 @@ node tests/demo.mjs --app "$D/usr/bin/fleet-desktop"
 
 ## The window
 
-The header holds the source, the connection state and how fresh the last reading is. When it reads **Diagnostic**, choose it to open a panel that dates each source and says what the reading covers. **Aperçu limité** means an older daemon that offers only its board.
+One bar holds the three spaces, the search and the source. Under it, **Fleet** has two columns from 1,200 px: you answer in the first one and read in the second one. **Mes PR** and **Reviews** keep their own list and detail. A narrower window shows one page, and what you open covers it. No column moves and no edge can be dragged. Each column scrolls alone.
 
+The button at the end of the bar names the source. Its menu holds **Tous les sujets**, the sources, then **Actualiser** with the state of the last reading, **Diagnostic**, which dates each reading and says what it covers, **Agents bloqués** and **Accès par dépôt** when the daemon offers them, and **Raccourcis**.
+
+- **What you must know is said once.** A source that stopped answering shows on a line under the bar, in every space: **GitHub ne répond plus depuis 08:10. L’état des PR peut dater.** The state of a PR then carries that hour. Any other partial reading is written in the menu only. In both cases a dot marks the name of the source, even while Fleet is paused or out of reach.
+- **What stops you from sending** shows on one line above the message field, with its cause: no connection and since when, a paused Fleet, or a daemon that only lets you read. The line says so when it keeps a draft, then counts the messages that wait. **Mes PR** and **Reviews** have no field: a failure or a pause of Fleet shows there on a line under the bar. **Aperçu limité** means an older daemon that offers only its board.
 - **Refresh.** While the window is visible, it reads again five seconds after the previous reading ends. Hiding it pauses the readings and returning reads at once. **Actualiser** reads now and resets the retry delay. After a refusal or an incompatible reply, the readings stop until you use it.
-- **Waiting signals.** A dot on a space tab says that a decision or a check waits elsewhere.
-- **Places are kept.** Changing space and coming back restores your scroll position, focus and draft.
+- **Dots.** An orange dot on **Fleet** says that a decision or a check waits for you there. A grey one on **Mes PR** or **Reviews** says that something came for you since your last visit on this device.
+- **Places are kept.** Changing space and coming back restores your scroll position, focus and draft. So does closing an agent that you opened from another space.
 - **Zoom.** Ctrl or Command with `+`, `-` or `0`, or Ctrl and the mouse wheel. The zoom returns to 100 percent when the window closes.
 
-**Rechercher** (Ctrl or Command K) finds spaces, decisions, checks, pull requests, agents and settings in the current snapshot. Typing sends nothing and stores nothing. If an entry left the snapshot or changed meanwhile, the window says **Absent du dernier relevé** and never opens a neighbour instead. Escape returns to where you were, with your draft and text selection.
+**Rechercher** (Ctrl or Command K) finds spaces, decisions, checks, pull requests, agents, settings and the entries of the menu in the current snapshot. Typing sends nothing and stores nothing. If an entry left the snapshot or changed meanwhile, the window says **Absent du dernier relevé** and never opens a neighbour instead. Escape returns to where you were, with your draft and text selection.
 
 ## Keyboard shortcuts
 
@@ -83,19 +87,18 @@ The header holds the source, the connection state and how fresh the last reading
 | `H` | **Mes PR** | Show the last hour only |
 | `?` | Anywhere | Open help |
 | Ctrl or Command K | Anywhere | Search |
-| Escape | Anywhere | Close one level: a dialog, an open section, the side pane. Then return to **Fleet** |
+| Escape | Anywhere | Close one level: a dialog, an open section, an agent. Then return to **Fleet** |
 | `1` to `9` | Decision card | Pick or toggle an option, or open **Autre…** |
 | Up, Down | Decision card | Move between options |
 | Enter | Decision card, on an option | Continue, or send a single question |
 | Enter | Decision card, in free text | Insert a line break |
 | Enter | Chief or agent message | Send. During a Chief reply, queue the message |
 | Shift Enter | Chief or agent message | Insert a line break |
-| Left, Right | Edge of the side pane | Resize it |
 | Ctrl or Command with `+`, `-`, `0` | Anywhere | Zoom in, zoom out, reset |
 
 Single-key shortcuts stay off in text fields, inside the decision card and while a dialog is open. The question heading is the exception: letter shortcuts still work from it. Enter or Space on a control scrolled out of view only shows that control again.
 
-If you dictate or press keys by accident, clear **Raccourcis à une touche** at the bottom of help. It turns off `1`, `P`, `2`, `4`, `J`, `K`, `/`, `H` and `?` on this machine. The keys of a decision card, Escape and Ctrl or Command K stay active, and the **Raccourcis** button still opens help.
+If you dictate or press keys by accident, clear **Raccourcis à une touche** at the bottom of help. It turns off `1`, `P`, `2`, `4`, `J`, `K`, `/`, `H` and `?` on this machine. The keys of a decision card, Escape and Ctrl or Command K stay active, and **Raccourcis** in the menu of the source still opens help.
 
 ## Fleet
 
@@ -103,17 +106,17 @@ If you dictate or press keys by accident, clear **Raccourcis à une touche** at 
 
 ### Talk to the Chief
 
-Write at the bottom of the window and press Enter. A message holds up to 8 KiB of text. While the Chief works, its steps and its reply appear as they come. Once it is done, the steps fold under **Étapes**.
+Write at the bottom of the first column and press Enter. A message holds up to 8 KiB of text. While the Chief works, its steps and its reply appear as they come. Once it is done, the steps fold under **Étapes**.
 
 - **Following a reply.** The view follows a reply only from the end of the conversation. Scroll up to stop following. **Dernier message** returns to the bottom.
 - **Older turns.** The last three exchanges stay open. Click an earlier line to expand it. **Messages précédents** loads more.
 - **Profile.** The picker beside the message chooses the Claude, Codex or Pi profile that answers. If a stored profile no longer matches, Fleet asks you to choose again and never redirects the message to another one.
-- **Attachments.** Add, drop or paste up to 8 files, 15 MiB each and 30 MiB in total. This works only with **Ce poste**. Files are copied to `exchange/attachments` in the Fleet data directory, readable by your user only. Click an image to enlarge it.
+- **Attachments.** Add files with **+**, drop them or paste them: up to 8, 15 MiB each and 30 MiB in total. This works only with **Ce poste**. Files are copied to `exchange/attachments` in the Fleet data directory, readable by your user only. Click an image to enlarge it.
 - **References.** From a PR or a review, **En parler à Fleet** opens the conversation with that PR attached. When sending is unavailable the button reads **Préparer un brouillon**.
 
-**Mettre en file** replaces **Envoyer** while the Chief replies. Queued messages stay on this device. They leave in order, one per completed reply, even while you read another space. Each keeps its profile, reference and attachments. Open a row to read it, or remove it with its cross before it leaves. After you reopen the window, the queue waits for **Reprendre**.
+While the Chief replies, the send button puts your message in a queue. Queued messages stay on this device. They leave in order, one per completed reply, even while you read another space. Each keeps its profile, reference and attachments. A line above the field counts them and **Voir** lists them. Open a row to read it, or remove it with its cross before it leaves. While nothing can be sent they wait, still in reach. Once Fleet is back, they leave by themselves or the line says why they wait for **Reprendre**. After you reopen the window, the queue waits for **Reprendre** too.
 
-To clear the view:
+To clear the view, open **+** beside the field:
 
 - **Effacer l’affichage**, or `/clear`, hides the settled turns on this device only. The Chief keeps its context. **Afficher l’historique** brings them back.
 - **Nouvelle conversation…** also makes the Chief start afresh, like `fleet fresh`, after a confirmation. Fleet refuses it while a turn runs or while it is paused. Earlier turns stay stored and readable.
@@ -186,7 +189,7 @@ The home shows a summary. Three lists read more, only when you open, continue or
 | **Accès par dépôt** ([protocol](protocol.md#access-checks)) | Configured repositories that Claude Code does not trust yet: project, rank and a short reference, never a path | Get the `fleet config show` command that names the repository. Trust itself is given in Claude Code |
 | **Agents bloqués** ([protocol](protocol.md#blocked-agents)) | Open sessions observed as blocked, with their rank, opening time and a short reference | Nothing here. Open the agent on the host to find out why |
 
-The last two are under **Vérifications** in the header of **Fleet**, or behind a direct button when the daemon offers only one.
+The first one opens from the top of the first column. The last two are in the menu of the source.
 
 - What could not be read is counted apart. It is never shown as trusted or as not blocked. **Aucun agent bloqué vu** appears only when every open session was read.
 - Under hc a row reads **Bloqué ou en erreur**, because hc reports both the same way.
@@ -195,7 +198,7 @@ The last two are under **Vérifications** in the header of **Fleet**, or behind 
 
 ## Observed agents
 
-**Activités observées** lists the agents Fleet sees at work. On a wide window it sits in the right margin, with the first five rows open. In a narrower one, use the count in the header. **Toute la liste** opens it with a filter by name, project, state, PR or source.
+**Activités observées** lists the agents Fleet sees at work. On a wide window it fills the second column of **Fleet** until you open an agent. **Toute la liste**, or **Tous les sujets** in the menu of the source, opens it with a filter by name, project, state, PR or source.
 
 - Each row is one observed activity, so the same name can appear twice. Sleeping threads are left out of the list and of its count.
 - An empty list does not prove that all work stopped. **Voir les agents bloqués** checks the open sessions when the daemon offers it.
@@ -203,7 +206,7 @@ The last two are under **Vérifications** in the header of **Fleet**, or behind 
 
 ### Read and write to a thread
 
-A thread opens in a pane beside your work, or over it in a narrow window. Drag its edge to resize it, from 30 to 70 percent of the width. A double click restores half. The pane closes with Escape or **Fermer**, and your place comes back.
+A thread always opens in the second column of **Fleet**, or over the page in a narrow window. Escape or **Fermer** closes it. If you opened it from another space, that space and your place come back.
 
 **Discussion** shows the task, the visible text of the Claude, Codex or Pi transcript, and the questions and answers between agents. It skips tool contents and internal reasoning, and says when history is missing.
 
@@ -335,11 +338,11 @@ One rule covers every case: after a lost reply, check the original operation bef
 
 | What you see | What to do |
 | --- | --- |
-| **Connexion interrompue** | Wait: retries come after 10, 20, then 30 seconds. The last reading stays with its date |
+| **Hors connexion depuis** an hour | Wait: retries come after 10, 20, then 30 seconds. The last reading stays, and **Réessayer** reads now |
 | The daemon answers without a snapshot | Wait: retries start at one second and double up to 30 |
 | Access refused or incompatible daemon | Retries stop. Fix the cause, then **Actualiser**. After a private refusal, switch source or restart the window |
-| **Relevé trop volumineux** | The reply is over 16 MiB. Use `fleet topo` |
-| **Fleet en pause** | You can read and check receipts. New sends wait |
+| **Relevé trop volumineux depuis** an hour | The reply is over 16 MiB. Use `fleet topo` |
+| **Fleet est en pause, rien ne part.** | You can read and check receipts. New sends wait |
 | **Envoi à vérifier** on a Chief message | **Vérifier l’envoi**. If the receipt cannot settle it, read the conversation, since the message may have arrived. **Oublier le suivi local** then removes the local record only, after a confirmation. It keeps the draft and leaves the queue paused |
 | The queue is paused | A changed conversation, profile or interrupted turn stopped it. Read the queue, then **Reprendre** |
 | A message to an agent without a receipt | **Vérifier le reçu**. **Réessayer le même envoi** appears only once no receipt was found, and reuses the same operation |

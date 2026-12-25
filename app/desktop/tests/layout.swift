@@ -1,6 +1,7 @@
 // Run after npm run build on macOS with swift tests/layout.swift.
 // The system WKWebView can retain a descendant's padding after :has() stops
 // matching, even when Playwright's bundled WebKit recomputes it correctly.
+// Its scroll bars can also take room, and older ones cannot keep that room free.
 import AppKit
 import WebKit
 
@@ -17,17 +18,34 @@ let viewports: [(String, CGFloat, CGFloat)] = [
     ("wide-2560", 2560, 1382),
 ]
 
+// The frame that App and Workspace draw, with their classes.
 let html = """
 <!doctype html><style>\(styles)</style>
 <div id="app" class="flex h-screen flex-col">
-  <div class="column" data-part="status">OK</div>
-  <div data-part="split" class="relative flex min-h-0 flex-1"><div class="@container flex min-w-0 flex-1 flex-col">
-  <main class="column min-h-0 min-w-0 flex-1 overflow-y-auto"><div data-part="workspace">
-    <section aria-label="Fleet"><div>Fleet</div></section>
-    <section aria-label="Mes PR" hidden><div class="decision-desk" data-interactive="true">Mes PR</div></section>
-    <section aria-label="Reviews" hidden><div class="decision-desk" data-interactive="true">Reviews</div></section>
-  </div></main>
-  </div><div id="side-pane" class="contents"></div></div>
+  <header class="relative flex min-h-12 shrink-0 border-b">
+    <div class="flex min-w-0 flex-1 flex-wrap justify-end gap-x-2 px-(--inset)">
+      <nav class="mr-auto flex min-w-0 flex-wrap"><button class="min-h-11">Fleet</button></nav><b>Ce poste</b>
+    </div>
+    <span class="scroller invisible"></span>
+  </header>
+  <div data-part="split" data-columns class="relative grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)]">
+    <div class="relative flex min-h-0 min-w-0 flex-col [container-type:size]">
+      <main class="column scroller min-h-0 min-w-0 flex-1 wrap-anywhere"><div data-part="workspace">
+        <section aria-label="Fleet" class="flex min-h-[100cqh] flex-col">
+          <div data-part="head" class="-mx-(--inset) mb-6"><h1>Chief</h1></div>
+          <p>Fleet</p>
+          <div data-part="composer" class="foot"><form class="composer-box"><textarea></textarea></form></div>
+        </section>
+        <section aria-label="Mes PR" hidden><div class="decision-desk" data-interactive="true">Mes PR</div></section>
+        <section aria-label="Reviews" hidden><div class="decision-desk" data-interactive="true">Reviews</div></section>
+      </div></main>
+    </div>
+    <div id="side-pane">
+      <aside data-part="agent-overview" class="flex h-full min-w-0 flex-col max-[75rem]:hidden">
+        <div data-part="head" class="gutter"><h2>Agents</h2></div>
+      </aside>
+    </div>
+  </div>
 </div>
 """
 
@@ -49,33 +67,63 @@ class LayoutCheck: NSObject, WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         let (label, w, _) = viewports[currentIndex]
-        let isWide = w >= 1024
         webView.evaluateJavaScript("""
         (() => {
           const main = document.querySelector('main');
-          const status = document.querySelector('[data-part=status]');
+          const split = document.querySelector('[data-part=split]');
+          const side = document.querySelector('[data-part=agent-overview]');
           const sections = [...main.querySelectorAll('section')];
           if (sections.length !== 3) throw Error('expected 3 spaces, got ' + sections.length);
-          const isWide = \(isWide ? "true" : "false");
+          const wide = \(Int(w));
+          const root = wide >= 2200 ? 18 : 16;
+          const inset = wide >= 1200 ? Math.min(3 * root, Math.max(1.5 * root, wide * 0.032)) : Math.max(1.5 * root, (wide - 37.5 * root) / 2);
+          const near = (name, value, expected) => {
+            if (Math.abs(value - expected) > 1) throw Error('\(label) ' + name + ' ' + value + ', expected ' + expected);
+          };
+          const box = (el) => el.getBoundingClientRect();
+          near('root', parseFloat(getComputedStyle(document.documentElement).fontSize), root);
           for (const active of [0, 1, 0, 2, 0, 1, 2]) {
             sections.forEach((s, i) => s.hidden = i !== active);
-            const section = sections[active];
-            const width = section.clientWidth;
-            const max = active === 0 ? (isWide ? 810 : \(Int(w))) : (isWide ? 710 : \(Int(w)));
-            const min = isWide ? (active === 0 ? 700 : 650) : 650;
-            if (width < min || width > max || main.scrollWidth > main.clientWidth) {
-              throw Error('\(label) ' + section.ariaLabel + ' width ' + width + ' (min ' + min + ', max ' + max + '), scroll ' + main.scrollWidth + '/' + main.clientWidth);
+            split.toggleAttribute('data-columns', active === 0);
+            const name = sections[active].ariaLabel;
+            const column = box(main.parentElement).width;
+            // What a scroll bar takes. The text gives it the same room with a short page and with a long one.
+            const bar = column - main.clientWidth;
+            const two = active === 0 && wide >= 1200;
+            near(name + ' column', column, two ? wide * 5 / 11 : wide);
+            near(name + ' second column', side.getClientRects().length ? box(side).width : 0, two ? wide * 6 / 11 - 1 : 0);
+            // The bar ends where the text under it ends, its scroll bar left out. Its tabs stand on its line.
+            const header = document.querySelector('header');
+            near('bar right', box(header.querySelector('b')).right, wide - bar - inset);
+            near('bar height', box(header).height, 3 * root);
+            near('tab bottom', box(header.querySelector('button')).bottom, 3 * root - 1);
+            if (main.scrollWidth > main.clientWidth) throw Error('\(label) ' + name + ' scroll ' + main.scrollWidth + '/' + main.clientWidth);
+            if (active) {
+              const desk = box(sections[active].firstElementChild);
+              near(name + ' desk left', desk.left, 0);
+              near(name + ' desk width', desk.width, wide - bar);
+              continue;
             }
-            const desk = section.querySelector('.decision-desk');
-            if (desk && isWide) {
-              const deskWidth = desk.clientWidth;
-              if (deskWidth < \(Int(w)) - 32 || deskWidth > \(Int(w))) {
-                throw Error('\(label) ' + section.ariaLabel + ' desk width ' + deskWidth + ' (expected ' + \(Int(w)) + ')');
-              }
+            const read = () => {
+              const text = box(sections[0].querySelector('p'));
+              const [head, foot, area] = [box(sections[0].firstElementChild), box(main.querySelector('.foot')), box(main)];
+              near('text left', text.left, inset);
+              near('text width', text.width, column - bar - 2 * inset);
+              near('head top', head.top, area.top);
+              near('head height', head.height, 3.5 * root);
+              near('field bottom', foot.bottom, area.bottom);
+            };
+            read();
+            const long = sections[0].insertBefore(document.createElement('div'), main.querySelector('.foot'));
+            long.style.height = '4000px';
+            long.style.flexShrink = 0;
+            read();
+            if (two) {
+              main.scrollTop = 500;
+              read();
+              main.scrollTop = 0;
             }
-            if (isWide && getComputedStyle(status).order !== '1') {
-              throw Error('\(label) status order ' + getComputedStyle(status).order);
-            }
+            long.remove();
           }
           return true;
         })()

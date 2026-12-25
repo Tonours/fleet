@@ -9,7 +9,7 @@ const outline = (page: Page, name: string) =>
   page
     .getByRole('region', { name })
     .evaluate((section) =>
-      [...section.children].map(
+      [section.querySelector('h1')!, ...section.querySelector('[data-part=feed-column]')!.children].map(
         (el) => el.querySelector('h2, strong')?.textContent ?? el.textContent!.trim(),
       ),
     );
@@ -747,17 +747,19 @@ test('T1 · Reviews preserves the first detail across reordered readings and nev
   const rig = await openReviews(page, rows, [], true);
   const panel = reviews(page);
   const info = panel.getByRole('complementary', { name: 'PR d’un collègue' });
-  await expect(info.getByRole('heading', { level: 2 })).toContainText('#1');
+  // Under the head of the column, the PR it speaks of.
+  const pull = info.getByRole('heading', { level: 3 }).first();
+  await expect(pull).toHaveText(/#1$/);
   rows[0].delivery = 'unavailable';
   await rig.refresh();
   await expect(panel.locator('button[data-item]').first()).toContainText('#2');
-  await expect(info.getByRole('heading', { level: 2 })).toContainText('#1');
+  await expect(pull).toHaveText(/#1$/);
   rows.pop();
   await rig.refresh();
   await expect(panel.getByRole('status')).toContainText('absente du dernier relevé');
   await expect(info).toHaveCount(0);
   await panel.locator('button[data-item]').first().click();
-  await expect(info.getByRole('heading', { level: 2 })).toContainText('#2');
+  await expect(pull).toHaveText(/#2$/);
   rows.pop();
   await rig.refresh();
   await expect(panel.getByText(/absente du dernier relevé/)).toBeVisible();

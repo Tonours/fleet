@@ -63,14 +63,17 @@ export interface Snapshot {
 }
 
 export const failures: Record<Failure, string> = {
-  offline: 'Connexion interrompue',
+  offline: 'Hors connexion',
   unavailable: 'Relevé indisponible',
   tooLarge: 'Relevé trop volumineux',
-  timeout: 'Délai de connexion dépassé',
+  timeout: 'Fleet ne répond pas',
   incompatible: 'Version de Fleet incompatible',
   invalid: 'Réponse de Fleet illisible',
   refused: 'Accès refusé par Fleet',
 };
+
+/** After a comma: « Ce poste, hors connexion ». */
+export const inSentence = (text: string) => (text.startsWith('Fleet') ? text : text[0].toLowerCase() + text.slice(1));
 
 export function failureOf(error: unknown): Failure {
   return typeof error === 'string' && Object.hasOwn(failures, error)
@@ -128,9 +131,10 @@ export function questionKey(q: Question) {
   return q.id ? `id:${q.id}` : JSON.stringify([q.project, q.asker, q.createdAt, q.text]);
 }
 
+const host = (target: Target) => (target === 'local' ? 'ce poste' : target);
+
 export function verificationRecourse(target: Target): string {
-  const host = target === 'local' ? 'ce poste' : target;
-  return `Consulte le détail sur ${host} avec fleet control ou fleet topo (limite de 100 par liste, sans pagination).`;
+  return `Consulte le détail sur ${host(target)} avec fleet control ou fleet topo (limite de 100 par liste, sans pagination).`;
 }
 
 function nonNegativeInt(value: number | undefined): number {
@@ -262,8 +266,12 @@ export type PresentedBoard = ReturnType<typeof present>;
 
 export interface SourceFreshness {
   kind: 'stale' | 'partial' | 'paused' | 'disconnected' | 'idle' | 'fresh';
+  /** A dot beside the name of the source. */
   tone?: 'warning';
+  /** Read after the name of the source: « Ce poste, tout est à jour ». */
   label: string;
+  /** Beside « Actualiser », in the menu. */
+  detail: string;
   staleSources: Snapshot['sources'];
   partialReasons: string[];
   confirmedIdle: boolean;
@@ -274,9 +282,52 @@ export function observed(source: Snapshot['sources'][number]) {
   return !!source.readAt && Number.isFinite(Date.parse(source.readAt));
 }
 
+/** How the owner calls a source, in a sentence then in the menu, and what it makes doubtful once late. */
+const dated: Record<string, [name: string, short: string, doubt: string]> = {
+  github: ['GitHub', 'GitHub', 'L’état des PR peut dater.'],
+  linear: ['Linear', 'Linear', 'Les tickets peuvent dater.'],
+  watcher: ['Le suivi des reviews', 'Reviews', 'Les reviews peuvent dater.'],
+};
+
+function late(source: Snapshot['sources'][number], reference: string) {
+  const [name, short, doubt] = dated[source.name.toLowerCase()] ?? [source.name, source.name];
+  if (!observed(source)) return { text: `${name} n’a pas encore répondu`, short: `${short} : aucune lecture` };
+  return {
+    text: `${name} ne répond plus ${since(source.readAt!, reference)}`,
+    short: `${short} : ${dateLabel(source.readAt!, reference)}`,
+    doubt,
+  };
+}
+
+/** The line under the bar: each late source, since when, and what it makes doubtful. */
+export function lateLine(board: Snapshot): string {
+  return board.sources
+    .filter((source) => source.stale)
+    .map((source) => late(source, board.at))
+    .map(({ text, doubt }) => [text + '.', doubt].filter(Boolean).join(' '))
+    .join(' ');
+}
+
+/** The hour of what GitHub last said, for a state that depends on it. Only when GitHub is late. */
+export function lateHour(board: Snapshot): string {
+  const github = board.sources.find((source) => source.stale && source.name.toLowerCase() === 'github');
+  return github && observed(github) ? ` à ${dateLabel(github.readAt!, board.at)}` : '';
+}
+
+/** What stops the owner from sending, whoever answers: the cause, and since when. */
+export function obstacle(board: Snapshot, target: Target, error: Failure | null, at: string): string {
+  if (error) return `${failures[error]} ${since(at, new Date().toISOString())}.`;
+  if (board.paused) return 'Fleet est en pause, rien ne part.';
+  if (!board.desktop) return 'Aperçu limité. Mets Fleet à jour pour répondre et lui écrire d’ici.';
+  if (board.desktop.dialogue) return '';
+  return board.desktop.decisions
+    ? `La conversation n’est pas activée sur ${host(target)}.`
+    : `Lecture seule sur ${host(target)}.`;
+}
+
 export function sourceFreshness(
   board: Snapshot,
-  options: { error?: Failure | null; committed?: readonly string[]; pending?: boolean } = {},
+  options: { error?: Failure | null; at?: string; committed?: readonly string[]; pending?: boolean } = {},
 ): SourceFreshness {
   const view = present(board, { committed: options.committed });
   const { staleSources, omitted, partial, attention } = view;
@@ -314,37 +365,52 @@ export function sourceFreshness(
   if (board.desktop && (board.desktop.watchMore > 0 || board.desktop.requestsMore > 0)) {
     partialReasons.push('Liste des reviews partielle.');
   }
-  const hasAttention = attention > 0 || !!options.pending;
-  if (staleSources.length > 0) {
-    const label =
-      staleSources.length <= 2
-        ? `Sources à actualiser · ${staleSources.map((s) => s.name).join(', ')}`
-        : `${staleSources.length} sources à actualiser`;
-    return { kind: 'stale', tone: 'warning', label, staleSources, partialReasons, confirmedIdle: false };
-  }
-  if (partial || partialReasons.length > 0) {
-    return { kind: 'partial', tone: 'warning', label: 'Relevé partiel', staleSources, partialReasons, confirmedIdle: false };
-  }
+  const told = { staleSources, partialReasons, confirmedIdle: false };
+  // What the reading itself lacks. It is still said after a failure or a pause.
+  const lines = staleSources.map((source) => late(source, board.at));
+  const lack = lines.length > 0
+    ? {
+        label: lines.map((line) => line.text).join(', '),
+        detail: lines.length === 1 ? lines[0].short : `${lines.length} sources en retard`,
+      }
+    : partial || partialReasons.length > 0
+      ? { label: 'relevé partiel', detail: 'relevé partiel' }
+      : undefined;
+  const then = (first: string, more?: string) => (more ? `${first}, ${more}` : first);
   if (options.error) {
-    return { kind: 'disconnected', label: 'Dernier relevé', staleSources, partialReasons, confirmedIdle: false };
+    const at = options.at ?? board.at;
+    const now = new Date().toISOString();
+    return {
+      ...told,
+      kind: 'disconnected',
+      tone: 'warning',
+      label: then(`${inSentence(failures[options.error])} ${since(at, now)}`, lack?.label),
+      detail: then(`relevé de ${dateLabel(at, now)}`, lack?.detail),
+    };
   }
   if (board.paused) {
-    return { kind: 'paused', label: 'Lecture en pause', staleSources, partialReasons, confirmedIdle: false };
+    return {
+      ...told,
+      kind: 'paused',
+      tone: lack && 'warning',
+      label: then('en pause', lack?.label),
+      detail: then('en pause', lack?.detail),
+    };
   }
+  if (lack) return { ...told, kind: lines.length > 0 ? 'stale' : 'partial', tone: 'warning', ...lack };
+  const hasAttention = attention > 0 || !!options.pending;
   const busy = board.threads.items.some((t) => t.state !== 'resolved') ||
     board.desktop?.agents?.length || board.desktop?.others?.length ||
     board.desktop?.missions?.some((mission) => mission.members.some((m) => m.stage !== 'done')) ||
     board.desktop?.watch?.some((w) => w.state === 'running') || board.prs?.requests?.length;
-  if (!hasAttention && !busy) {
-    return {
-      kind: 'idle',
-      label: 'Repos confirmé · sources à jour',
-      staleSources,
-      partialReasons,
-      confirmedIdle: true,
-    };
-  }
-  return { kind: 'fresh', label: 'Sources à jour', staleSources, partialReasons, confirmedIdle: false };
+  const idle = !hasAttention && !busy;
+  return {
+    ...told,
+    kind: idle ? 'idle' : 'fresh',
+    label: 'tout est à jour',
+    detail: 'à jour',
+    confirmedIdle: idle,
+  };
 }
 
 export interface QueueCue {
@@ -413,6 +479,12 @@ export function dateLabel(value: string | number, reference?: string): string {
   if (reference && date.toDateString() === new Date(reference).toDateString()) return time;
   const day = `${pad(date.getDate())}/${pad(date.getMonth() + 1)}/${date.getFullYear()}`;
   return `${day} ${time}${reference ? '' : ':' + pad(date.getSeconds())}`;
+}
+
+/** « depuis 08:10 », or « depuis le 16/07/2026 08:10 » when that was another day. */
+function since(value: string, reference: string): string {
+  const label = dateLabel(value, reference);
+  return `depuis ${label.includes('/') ? 'le ' : ''}${label}`;
 }
 
 /** A chosen moment read back with its timezone, so a clock change shows before it matters. */

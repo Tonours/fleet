@@ -33,8 +33,12 @@ const isProposal = (one: unknown): one is Proposal =>
   typeof one === 'object' &&
   ['label', 'canonical', 'proposed', 'text'].every((key) => typeof Reflect.get(one, key) === 'string');
 
-/** What this device keeps from one window to the next. */
-export function restored(own: string | null, proposals: string | null): Writing {
+/**
+ * What this device keeps from one window to the next. An older app had one draft for all: what it `sent` about
+ * something is no text of the owner.
+ */
+export function restored(own: string | null, proposals: string | null, sent?: StoredPendingMessage): Writing {
+  if (proposals === null && sent?.reference && own === sent.draft) return { own: '', proposals: [] };
   let list: unknown;
   try {
     list = JSON.parse(proposals ?? '[]');

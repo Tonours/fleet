@@ -475,6 +475,108 @@ for (const [end, reply] of [['refused', 'rejected'], ['without a receipt', 'time
     } else await expect(composer(page)).toHaveValue('Où en est la démo ?');
   });
 
+for (const kind of ['of the owner', 'about a check'])
+  test(`A message ${kind} arrives, and leaves what another window wrote meanwhile`, { tag: '@flow' }, async ({ page }) => {
+    const rig = await open(page, (board) => {
+      board.needsYou.questions = { items: [], more: 0 };
+      board.needsYou.unknown = { items: [{ agent: 'slack', summary: 'Envoi Slack incertain' }], more: 0 };
+    }, true, true);
+    if (kind === 'about a check') await request(page).getByRole('button', { name: 'M’en parler' }).click();
+    else await composer(page).fill('Où en est la démo ?');
+    const handle = rig.chat.handle;
+    let answer = () => {};
+    const answered = new Promise<void>((done) => (answer = done));
+    rig.chat.handle = ((q) => (q.message ? answered.then(() => handle(q)) : handle(q))) as typeof handle;
+    await composer(page).press('Enter');
+    await expect(composer(page)).not.toBeEditable();
+    const newer = 'Range la page d’accueil';
+    const draft = await page.evaluate((newer) => {
+      const key = Object.keys(localStorage).find((name) => name.endsWith(':pending'))!.replace(/:pending$/, ':draft');
+      localStorage.setItem(key, newer);
+      return key;
+    }, newer);
+    answer();
+    await expect(composer(page)).toBeEditable();
+    await expect(about(page)).toHaveCount(0);
+    await expect(composer(page)).toHaveValue(newer);
+    expect(await page.evaluate((key) => localStorage.getItem(key), draft)).toBe(newer);
+  });
+
+test('What an older app sent about something leaves its one draft with the receipt', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, (board) => { board.needsYou.questions = { items: [], more: 0 }; }, true, true, {
+    prepare: (chat) => seedMessages(chat, 1),
+  });
+  const { operation, previous, message } = rig.chat.turns[0];
+  const kept = () => page.evaluate(() => Object.keys(localStorage).filter((key) => /:(pending|draft)$/.test(key)));
+  await page.evaluate((sent) => {
+    const key = `fleet:dialogue:local:${sent.epoch}:global`;
+    localStorage.setItem(key + ':pending', JSON.stringify(sent));
+    localStorage.setItem(key + ':draft', sent.draft);
+  }, {
+    epoch: rig.state.epoch, conversation: 'global', operation, previous, message,
+    draft: 'Classe le dossier', reference: 'pr:atelier/portail#42',
+  });
+  await page.reload();
+  await expect(composer(page)).toBeEditable();
+  await expect.poll(kept).toEqual([]);
+  await expect(composer(page)).toHaveValue('');
+});
+
+test('A message arrives whole when the device could not keep its last words', { tag: '@flow' }, async ({ page }) => {
+  await open(page, (board) => { board.needsYou.questions = { items: [], more: 0 }; }, true, true);
+  const kept = () => page.evaluate(() => Object.entries(localStorage).filter(([key]) => key.endsWith(':draft')));
+  await composer(page).fill('Où en est');
+  await expect.poll(kept).toHaveLength(1);
+  await page.evaluate(() => {
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key.endsWith(':draft')) throw new Error('full');
+      write.call(this, key, value);
+    };
+  });
+  await composer(page).fill('Où en est la démo ?');
+  await composer(page).press('Enter');
+  await expect(page.locator('[data-part=message]')).toContainText('Où en est la démo ?');
+  await expect(composer(page)).toHaveValue('');
+  expect(await kept()).toEqual([]);
+});
+
+test('A file that is still being read leaves with the proposal it was for', { tag: '@flow' }, async ({ page }) => {
+  await page.addInitScript(() => {
+    const read = FileReader.prototype.readAsDataURL;
+    const held: (() => Promise<unknown>)[] = [];
+    FileReader.prototype.readAsDataURL = function (file) {
+      held.push(() => {
+        const ended = new Promise((done) => this.addEventListener('loadend', () => requestAnimationFrame(() => requestAnimationFrame(done))));
+        read.call(this, file);
+        return ended;
+      });
+    };
+    Object.assign(window, { readFiles: () => Promise.all(held.splice(0).map((go) => go())) });
+  });
+  await open(page, (board) => {
+    board.needsYou.questions = { items: [], more: 0 };
+    board.needsYou.unknown = { items: [{ agent: 'slack', summary: 'Envoi Slack incertain' }], more: 0 };
+  }, true, true);
+  const talk = request(page).getByRole('button', { name: 'M’en parler' });
+  const files = page.locator('[data-part=attachment-chip]');
+  const add = (name: string) =>
+    page.locator('input[type=file]').setInputFiles({ name, mimeType: 'text/plain', buffer: Buffer.from('À lire') });
+  const read = () => page.evaluate(() => (window as unknown as { readFiles: () => Promise<unknown> }).readFiles());
+  await add('à moi.txt');
+  await talk.click();
+  await add('avant.txt');
+  await about(page).getByRole('button').click();
+  await expect(about(page)).toHaveCount(0);
+  await talk.click();
+  await expect(about(page)).toHaveText('À propos de slack');
+  await add('après.txt');
+  await read();
+  await expect(files).toHaveText(/après\.txt/);
+  await about(page).getByRole('button').click();
+  await expect(files).toHaveText(/à moi\.txt/);
+});
+
 test('The cross of a proposal promises the draft of the owner only when it comes back', { tag: '@flow' }, async ({ page }) => {
   await open(page, (board) => {
     board.needsYou.questions = { items: [], more: 0 };

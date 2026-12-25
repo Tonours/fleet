@@ -1019,14 +1019,21 @@ export function Conversation({
       setStorageIssue(true);
     }
   }
-  /** What is in the field leaves with its files. */
+  /** The files being read, by what they are for. */
+  const reads = useRef(new Set<{ about?: string }>());
+  /** What is in the field leaves with its files, even with those that are still being read. */
   function leaveField() {
     const { canonical } = latest.current.proposals.at(-1) ?? {};
     write(putAway(latest.current));
     setAttachments((all) => all.filter((item) => item.about !== canonical));
+    for (const read of reads.current) if (read.about === canonical) reads.current.delete(read);
   }
   /** The Chief or the queue has a message: its text and its files are no longer to send. */
   function arrived(message: StoredPendingMessage) {
+    const key = prefix + id.current;
+    /** Another window may have written since: what the device keeps goes before what this one shows, if it could keep it. */
+    const kept = [localStorage.getItem(key + ':draft'), localStorage.getItem(key + ':about:draft')] as const;
+    if (!storageIssue && kept.some((text) => text !== null)) latest.current = restored(...kept, message);
     write(received(latest.current, message));
     const gone = new Set(pendingAttachmentIds.current);
     setAttachments((all) => all.filter((item) => !gone.has(item.id)));
@@ -1112,9 +1119,6 @@ export function Conversation({
       }
       setConflictingPending(undefined);
       localStore.removeItem(key + ':pending');
-      /** Another window may have written since: what the device keeps goes before what this one shows. */
-      const kept = [localStorage.getItem(key + ':draft'), localStorage.getItem(key + ':about:draft')] as const;
-      if (kept.some((text) => text !== null)) latest.current = restored(...kept);
       arrived(request);
       setUncertain(false);
       if (!before.length && !data.turns.some((t) => t.operation === turn.operation)) {
@@ -1237,6 +1241,8 @@ export function Conversation({
     let runningCount = files.length;
     let runningTotal = files.reduce((sum, item) => sum + item.size, 0);
     const accepted: PendingAttachment[] = [];
+    const read = { about: about?.canonical };
+    reads.current.add(read);
     for (const file of added) {
       if (runningCount >= MAX_ATTACHMENTS) {
         setFeedback(`Maximum ${MAX_ATTACHMENTS} fichiers par message.`);
@@ -1260,7 +1266,7 @@ export function Conversation({
           size: file.size,
           base64,
           previewUrl: mime.startsWith('image/') ? dataUrl : undefined,
-          about: about?.canonical,
+          ...read,
         });
         runningCount++;
         runningTotal += file.size;
@@ -1268,7 +1274,7 @@ export function Conversation({
         setFeedback(`Impossible de lire « ${file.name} ».`);
       }
     }
-    if (accepted.length && alive.current) {
+    if (reads.current.delete(read) && accepted.length && alive.current) {
       setAttachments((prev) => [...prev, ...accepted]);
       composerInput.current?.focus({ preventScroll: true });
     }

@@ -61,6 +61,16 @@ test('a message sent by an older window takes the text it was written in', () =>
   assert.equal(received({ own: 'dossier', proposals: [] }, { ...pending, message }).own, 'dossier');
 });
 
+test('an app without proposals had one draft: what it sent about something leaves with its message', () => {
+  const about = { ...pending, draft: 'Classe le dossier', reference: 'pr:atelier/portail#42', message: 'x' };
+  assert.deepEqual(restored('Classe le dossier', null, about), { own: '', proposals: [] });
+  assert.equal(restored('Classe le dossier demain', null, about).own, 'Classe le dossier demain');
+  assert.equal(restored('Classe le dossier', null, { ...about, reference: undefined }).own, 'Classe le dossier');
+  // This app keeps the two apart.
+  const open = propose({ own: 'Classe le dossier', proposals: [] }, tarifs, []);
+  assert.deepEqual(restored(open.own, JSON.stringify(open.proposals), about), open);
+});
+
 test('what the device kept is read again, and nothing that it cannot have written', () => {
   const open = propose(mine, tarifs, []);
   assert.deepEqual(restored(open.own, JSON.stringify(open.proposals)), open);

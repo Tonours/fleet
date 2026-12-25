@@ -585,7 +585,7 @@ impl Folder {
         };
         let entry = state["workspaces"][&key].clone();
         if entry["paneId"] != id {
-            self.forget_tab(&mut state, &key, "paneId", id);
+            self.forget_tab(&mut state, &key, id);
         } else if entry["tabOf"].is_null() {
             self.kill(&entry);
             state["workspaces"][&key]["rootClosed"] = json!(true);
@@ -598,9 +598,9 @@ impl Folder {
     }
 
     /// Drops a tab that the test wrote in the state, without a process.
-    fn forget_tab(&self, state: &mut Value, key: &str, field: &str, id: &str) {
+    fn forget_tab(&self, state: &mut Value, key: &str, pane: &str) {
         let tabs = state["workspaces"][key]["tabs"].as_array_mut();
-        tabs.expect("the tabs").retain(|tab| tab[field] != id);
+        tabs.expect("the tabs").retain(|tab| tab["paneId"] != pane);
         drop_empty(state, key);
     }
 
@@ -611,22 +611,14 @@ impl Folder {
         drop_empty(state, tab["tabOf"].as_str().expect("a workspace"));
     }
 
+    /// Closes the one pane that a tab has here.
     fn close_tab(&self, id: &str) -> Said {
-        let mut state = self.state();
-        let found = entries(&state)
-            .iter()
-            .find(|(_, entry)| {
-                let own = entry["tabId"] == id && !entry["tabOf"].is_null();
-                own || kept_tabs(entry).iter().any(|tab| tab["tabId"] == id)
-            })
-            .map(|(key, entry)| (key.clone(), entry["tabId"] == id));
-        match found {
-            Some((key, true)) => self.close_entry(&mut state, &key),
-            Some((key, false)) => self.forget_tab(&mut state, &key, "tabId", id),
-            None => return fail("tab_not_found", format!("tab {id} not found")),
+        let state = self.state();
+        let kept = entries(&state).values().flat_map(kept_tabs);
+        match open(&state).chain(kept).find(|tab| tab["tabId"] == id) {
+            Some(tab) => self.close_pane(tab["paneId"].as_str().expect("a pane id")),
+            None => fail("tab_not_found", format!("tab {id} not found")),
         }
-        self.save(&state);
-        succeed(json!({ "type": "ok" }))
     }
 
     fn list_panes(&self, id: &str) -> Said {

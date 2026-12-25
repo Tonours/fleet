@@ -322,7 +322,9 @@ With a page, `desktop-read` returns `decided` for the interval of that page:
 - `proposals`: how many proposals the Chief sorted.
 - `items`: the questions of agents that someone answered for the owner, oldest first. An item has `id`, `at`, `by` (`chief`, `coordinator` or `specialist`), `thread`, `asker`, `question`, `answer` and `why`, the text given beside an option or null.
 
-The Chief's page of `desktop-conversation` returns `answers`, what the owner answered while the turns of that page were sent, oldest first, the newest 50 at most. An answer has the fields of an item without `by` and `why`. Its `answer` gives the first line of each option chosen, then the text added. When the app sent it, its `at` is the `committed` of the receipt. It is on one page only, and on the oldest one when it came before the first turn.
+The Chief's page of `desktop-conversation` returns `answers`, what the owner answered while the turns of that page were sent, oldest first, the newest 50 at most. An answer has the fields of an item without `by` and `why`, and a `state`. Its `answer` gives the first line of each option chosen, then the text added. When the app sent it, its `at` is the `committed` of the receipt. Answers sent at once have one `at`, and keep the order of the questions in `desktop-decision`. An answer is on one page only, and on the oldest one when it came before the first turn.
+
+Its `state` is what became of it, in the words of the [decision receipt](desktop.md#decisions): `delivered`, `pending` until the agent gets it, or `unreachable`. It is null when no agent waits for the answer: a specialist asked, or Fleet acts on the answer itself. The app reads the page again while its window is in view, so a new state follows.
 
 In both lists:
 

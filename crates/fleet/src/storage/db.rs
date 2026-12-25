@@ -26,7 +26,6 @@ pub(crate) mod agent_dialogue;
 mod conversation;
 pub(crate) use conversation::{NewTurn, ReturnCounts};
 pub use conversation::{ProfileIdentity, ReadPoint, Turn};
-mod decisions;
 mod missions;
 pub(crate) mod proofs;
 pub(crate) mod review_requests;
@@ -172,6 +171,20 @@ macro_rules! own_check {
     };
 }
 
+/// SQL: what became of an answer to thread `t`, which got it at `$at`. A receipt and
+/// the conversation of the Chief say it in the same words.
+macro_rules! delivery {
+    ($at:literal) => {
+        concat!(
+            "CASE WHEN ",
+            $at,
+            " IS NOT NULL THEN 'delivered'
+              WHEN t.id IS NULL OR t.state = 'resolved' THEN 'unreachable'
+              ELSE 'pending' END"
+        )
+    };
+}
+
 /// SQL: thread `$t` has a coordinator that is not resolved or failed.
 macro_rules! open_coordinator {
     ($t:literal) => {
@@ -255,6 +268,7 @@ macro_rules! string_enum {
 
 mod asks;
 pub(crate) mod board_rows;
+mod decisions;
 mod events;
 mod fix_grants;
 mod reuse;

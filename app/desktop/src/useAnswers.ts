@@ -32,13 +32,13 @@ const when = ([one]: readonly { at: string }[]) => (one ? moment(one) : 0);
 /**
  * What the owner answered since the window opened, and what became of it: an agent asleep gets its answer
  * later. A slow reading ends before the next one starts. `answered` is what they answered last, at once, here or
- * in a terminal: undefined while the conversation that tells it is being read, at the start of a visit.
+ * in a terminal: undefined while the conversation that tells it is being read.
  */
 export function useAnswers(scope: Scope) {
   const [given, setGiven] = useState<Given[]>([]);
   /** The last ones that the daemon tells, given at once. */
   const [past, setPast] = useState<readonly Answered[]>([]);
-  /** Since this visit started, an answer was given here or the conversation was read. */
+  /** False from the start of a visit, or from an answer found again, until something says who got the last one. */
   const [known, know] = useState(false);
   const readAt = useRef(0);
   const pending = given.filter(waits);
@@ -73,7 +73,7 @@ export function useAnswers(scope: Scope) {
       answer: spoken(q, draft.answers[i]),
     })) ?? [{ ...told, id: decision, thread: null, asker: null, question: null, answer: null }];
     setGiven((all) => [...all, ...questions.map((one, i) => (i === questions.length - 1 ? { ...one, receipt } : one))]);
-    know(true);
+    know(!!draft);
   }
   /** Each page read tells its answers. Only a newer one counts: an older page, or a failure, takes nothing back. */
   function learn(answers: readonly Answered[] = []) {
@@ -86,7 +86,8 @@ export function useAnswers(scope: Scope) {
   function back() {
     know(Date.now() - readAt.current < recent);
   }
-  const mine = given.filter(({ decision }) => decision === given.at(-1)?.decision);
+  /** An answer found again without its words does not say who got it: the copy of the daemon does. */
+  const mine = given.filter(({ decision, question }) => decision === given.at(-1)?.decision && question !== null);
   const answered = when(past) > when(mine) ? past : mine;
   const reads = scope.board.desktop.dialogue && !scope.disabled;
   return { given, add, learn, back, answered: reads && !known ? undefined : answered };

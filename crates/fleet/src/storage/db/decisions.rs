@@ -212,12 +212,12 @@ impl Storage {
             };
             let recipients = query_all(
                 c,
-                "SELECT d.thread, t.slug, CASE
-                   WHEN d.delivered IS NOT NULL THEN 'delivered'
-                   WHEN t.id IS NULL OR t.state='resolved' THEN 'unreachable'
-                   ELSE 'pending' END
-                 FROM decision_deliveries d LEFT JOIN threads t ON t.id=d.thread
-                 WHERE d.operation=? AND d.question=d.representative ORDER BY d.thread",
+                concat!(
+                    "SELECT d.thread, t.slug, ",
+                    delivery!("d.delivered"),
+                    " FROM decision_deliveries d LEFT JOIN threads t ON t.id=d.thread
+                     WHERE d.operation=? AND d.question=d.representative ORDER BY d.thread"
+                ),
                 [op],
                 |r| {
                     Ok(json!({
@@ -232,6 +232,31 @@ impl Storage {
                 "state": "committed", "recipients": recipients,
             });
             Ok(Some((digest, receipt)))
+        })
+    }
+
+    /// What became of the answers to these questions, in the words of a receipt.
+    /// One that no thread waits for is left out.
+    pub(crate) fn deliveries(
+        &self,
+        questions: &[&str],
+    ) -> Result<BTreeMap<String, String>, StorageError> {
+        self.with("read what became of answers", |c| {
+            Ok(query_all(
+                c,
+                concat!(
+                    "SELECT questions.id, ",
+                    delivery!("questions.delivered_at"),
+                    " FROM questions LEFT JOIN threads t ON t.id=questions.from_thread
+                     WHERE questions.id IN (SELECT value FROM json_each(?))
+                       AND questions.from_thread IS NOT NULL AND ",
+                    thread_chain!(questions)
+                ),
+                [json_text(questions)?],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?
+            .into_iter()
+            .collect())
         })
     }
 

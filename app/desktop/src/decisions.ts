@@ -48,12 +48,14 @@ export interface Detail {
   successor?: string;
   questions: Prompt[];
 }
+/** An agent has its answer, gets it when it wakes up, or cannot be reached. */
+export type Delivery = 'delivered' | 'pending' | 'unreachable';
 export interface Receipt {
   state: 'committed';
   operation: string;
   id: string;
   committed: string;
-  recipients: { thread: string; label?: string; state: 'pending' | 'delivered' | 'unreachable' }[];
+  recipients: { thread: string; label?: string; state: Delivery }[];
 }
 
 export type DecisionAPI = {

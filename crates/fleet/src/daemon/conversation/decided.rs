@@ -24,6 +24,15 @@ struct Answered {
     answer: String,
 }
 
+/// An answer of the owner. `state` is what became of it, in the words of its
+/// receipt, or null when no agent waits for it.
+#[derive(Serialize)]
+struct Given {
+    #[serde(flatten)]
+    answered: Answered,
+    state: Option<String>,
+}
+
 /// Who answered for the owner.
 #[derive(Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -148,6 +157,8 @@ pub(super) fn answers(
 ) -> Result<Value, StorageError> {
     let (from, until) = (from.map(iso_string), until.map(iso_string));
     let questions = db.owner_answers(from.as_deref(), until.as_deref(), PAGE_ANSWERS)?;
+    let ids: Vec<&str> = questions.iter().map(|q| q.id.as_str()).collect();
+    let states = db.deliveries(&ids)?;
     let answers = read_back(db, questions, |question, mut answered, added| {
         let given = &answered.answer;
         let chosen = question.options.iter().any(|option| option.label == *given);
@@ -160,7 +171,10 @@ pub(super) fn answers(
             words = format!("{words}\n{added}");
         }
         answered.answer = cut(&words);
-        answered
+        Given {
+            answered,
+            state: states.get(&question.id).cloned(),
+        }
     })?;
     Ok(json!(answers))
 }
@@ -270,6 +284,11 @@ mod tests {
         items.iter().map(|x| x["id"].as_str().unwrap()).collect()
     }
 
+    fn states(items: &Value) -> Vec<Value> {
+        let items = items.as_array().unwrap();
+        items.iter().map(|x| x["state"].clone()).collect()
+    }
+
     fn turn(db: &Storage, seq: i64, minute: i64) {
         db.start_turn(NewTurn {
             operation: &format!("op{seq}"),
@@ -283,6 +302,19 @@ mod tests {
         .unwrap();
         db.end_turn(&format!("op{seq}"), Some("Bientôt."), None)
             .unwrap();
+    }
+
+    /// One decision of these questions, in this order.
+    fn grouped(db: &Storage, ids: &[&str], how: Value) -> Value {
+        let member = |id: &&str| {
+            let mut member = how.clone();
+            member["id"] = json!(id);
+            member["seen"] = json!(question_seen(&db.question(id).unwrap().unwrap()));
+            member
+        };
+        let members: Vec<Value> = ids.iter().map(member).collect();
+        let group = json!({ "request": "r", "title": "Export", "members": members });
+        decisions::register(db, &Caller::Owner, Some(group)).unwrap()["id"].take()
     }
 
     /// The owner's answers to a decision, sent from the app, and their receipt.
@@ -417,14 +449,72 @@ mod tests {
         let (_dir, db, _raw) = open();
         own_checks(&db, "owner");
         answer(&db, "mine", "owner", 2, Some("a"), None);
-        for (minute, chain) in [(3, "relay:go:1"), (4, "ticket:X-1")] {
-            ask(&db, chain, QuestionFrom::Thread("t1".into()), chain);
+        for (minute, chain, from) in [
+            (3, "relay:go:1", QuestionFrom::Thread("t1".into())),
+            (4, "ticket:X-1", QuestionFrom::Agent("triage".into())),
+        ] {
+            ask(&db, chain, from, chain);
             given(&db, chain, "owner", minute, Some("a"), None);
         }
+        let list = answers(&db, None);
+        assert_eq!(ids(&list), ["mine", "relay:go:1", "ticket:X-1"]);
         assert_eq!(
-            ids(&answers(&db, None)),
-            ["mine", "relay:go:1", "ticket:X-1"]
+            states(&list),
+            [json!("pending"), Value::Null, Value::Null],
+            "Fleet acts on a go, no agent waits for its words"
         );
+    }
+
+    #[test]
+    fn what_became_of_an_answer_is_told_in_the_words_of_its_receipt() {
+        let (_dir, db, raw) = open();
+        raw.execute("UPDATE threads SET parent = 't1' WHERE id = 't2'", [])
+            .unwrap();
+        answer(&db, "terminal", "owner", 1, Some("a"), None);
+        for (id, thread) in [("q1", "t2"), ("q2", "t1"), ("q3", "t2")] {
+            ask(&db, id, QuestionFrom::Thread(thread.into()), thread);
+            escalate(&db, id, "Quel séparateur ?");
+        }
+        let group = grouped(&db, &["q1", "q2", "q3"], json!({ "mode": "single" }));
+        let keys = ["q1", "q2", "q3"].map(|id| json!({ "id": id, "keys": ["a"] }));
+        sent(&db, &group, json!(keys));
+        let told = |t1: &str, t2: &str, why: &str| {
+            let input = json!({ "epoch": db.journal_epoch().unwrap(), "operation": "op" });
+            let receipt = decisions::read(&db, Some(input)).unwrap();
+            assert_eq!(states(&receipt["recipients"]), [t1, t2], "{why}");
+            let list = answers(&db, None);
+            assert_eq!(ids(&list), ["terminal", "q1", "q2", "q3"]);
+            assert_eq!(states(&list), [t1, t2, t1, t2], "{why}");
+        };
+        told("pending", "pending", "both agents have still to read them");
+        db.mark_delivered("q1").unwrap();
+        told(
+            "pending",
+            "delivered",
+            "one delivery takes the answers of an agent",
+        );
+        raw.execute("UPDATE threads SET state = 'resolved'", [])
+            .unwrap();
+        told("unreachable", "delivered", "the subject is over");
+        raw.execute("DELETE FROM threads", []).unwrap();
+        told("unreachable", "delivered", "Fleet deleted the agents since");
+    }
+
+    #[test]
+    fn answers_sent_at_once_keep_the_order_the_owner_read_the_questions_in() {
+        let (_dir, db, _raw) = open();
+        for id in ["q1", "q2", "q3", "q4"] {
+            ask(&db, id, QuestionFrom::Thread("t1".into()), "t1");
+            escalate(&db, id, "Quel séparateur ?");
+        }
+        let order = ["q3", "q1", "q4", "q2"];
+        let group = grouped(&db, &order, json!({ "mode": "single" }));
+        let input = json!({ "epoch": db.journal_epoch().unwrap(), "id": group });
+        let shown = decisions::read(&db, Some(input)).unwrap();
+        assert_eq!(ids(&shown["questions"]), order);
+        let keys = order.map(|id| json!({ "id": id, "keys": ["a"] }));
+        sent(&db, &group, json!(keys));
+        assert_eq!(ids(&answers(&db, None)), order);
     }
 
     #[test]
@@ -580,7 +670,7 @@ mod tests {
         assert_eq!(
             newest["answers"][0],
             json!({ "id": "edge", "at": at(12), "thread": "t1", "asker": "export-csv",
-                    "question": "Question edge ?", "answer": "Une virgule" })
+                    "question": "Question edge ?", "answer": "Une virgule", "state": "pending" })
         );
     }
 
@@ -616,16 +706,14 @@ mod tests {
             db.record_question(&asked).unwrap();
             escalate(&db, id, "Quels séparateurs ?");
         };
-        let members = ["several", "one of several"].map(|id| {
+        let several = ["several", "one of several"];
+        for id in several {
             explained(id);
-            let seen = question_seen(&db.question(id).unwrap().unwrap());
-            json!({ "id": id, "seen": seen, "mode": "multiple", "min": 1, "max": 2 })
-        });
-        let group = json!({ "request": "r", "title": "Export", "members": members });
-        let group = decisions::register(&db, &Caller::Owner, Some(group)).unwrap();
+        }
+        let how = json!({ "mode": "multiple", "min": 1, "max": 2 });
         sent(
             &db,
-            &group["id"],
+            &grouped(&db, &several, how),
             json!([
                 { "id": "several", "keys": ["b", "a"], "text": "[c] n'est pas un choix." },
                 { "id": "one of several", "keys": ["b"] },

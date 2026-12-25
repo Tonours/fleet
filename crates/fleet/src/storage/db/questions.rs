@@ -686,7 +686,8 @@ impl Storage {
     }
 
     /// The newest `limit` questions of agents the owner answered from `from` and
-    /// before `until`, oldest first.
+    /// before `until`, oldest first. Answers sent at once have one time: they
+    /// keep the order of their decision, the one the owner read them in.
     pub(crate) fn owner_answers(
         &self,
         from: Option<&str>,
@@ -702,7 +703,9 @@ impl Storage {
                        AND (?1 IS NULL OR q.answered_at >= ?1) AND (?2 IS NULL OR q.answered_at < ?2)
                        AND NOT ",
                     own_check!("q"),
-                    " ORDER BY q.answered_at DESC, q.rowid DESC LIMIT ?3"
+                    " ORDER BY q.answered_at DESC,
+                       (SELECT max(m.rowid) FROM decision_members m WHERE m.question = q.id) DESC,
+                       q.rowid DESC LIMIT ?3"
                 ),
                 params![from, until, limit],
                 question_row,

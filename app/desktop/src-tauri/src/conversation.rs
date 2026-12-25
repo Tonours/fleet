@@ -441,7 +441,7 @@ fn beside<'de, D: Deserializer<'de>, T: Beside>(from: D) -> Result<Option<T>, D:
     Ok(list)
 }
 
-/// What the owner answered, with its question.
+/// What the owner answered, with its question. No agent waits for an answer without a state.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Answered {
@@ -451,6 +451,16 @@ pub struct Answered {
     asker: Option<String>,
     question: String,
     answer: String,
+    state: Option<Delivery>,
+}
+
+/// What became of an answer, in the words of its receipt.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Delivery {
+    Delivered,
+    Pending,
+    Unreachable,
 }
 
 /// What was decided for the owner between two readings.
@@ -906,18 +916,25 @@ mod tests {
         assert!(reading(pseudonym).is_ok());
     }
 
-    fn answered() -> serde_json::Value {
+    /// What both lists tell of a question.
+    fn exchange() -> serde_json::Value {
         json!({
             "id": "q1", "at": "2026-12-24T08:12:00.000Z", "thread": "t1", "asker": "export-csv",
             "question": "Virgule ou point-virgule ?", "answer": "Un point-virgule"
         })
     }
 
+    fn answered() -> serde_json::Value {
+        let mut item = exchange();
+        item["state"] = json!("pending");
+        item
+    }
+
     fn decided() -> serde_json::Value {
-        let mut chief = answered();
+        let mut chief = exchange();
         chief["by"] = json!("chief");
         chief["why"] = json!("Les tableurs français l'ouvrent.");
-        let mut other = answered();
+        let mut other = exchange();
         other["id"] = json!("q2");
         other["by"] = json!("coordinator");
         for field in ["thread", "asker", "why"] {
@@ -1072,6 +1089,18 @@ mod tests {
         let mut item = answered();
         item["answer"] = json!("é".repeat(2001));
         assert!(!page(json!([item])));
+        let told = |state| {
+            let mut item = answered();
+            item["state"] = state;
+            page(json!([item]))
+        };
+        for state in ["delivered", "pending", "unreachable"] {
+            assert!(told(json!(state)), "{state}");
+        }
+        assert!(told(json!(null)), "no agent waits for it");
+        for wrong in [json!("committed"), json!("Pending"), json!(""), json!(1)] {
+            assert!(!told(wrong.clone()), "{wrong}");
+        }
     }
 
     #[test]

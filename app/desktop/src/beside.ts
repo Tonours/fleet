@@ -66,8 +66,8 @@ export function turn(was: AtRest | null, visit: number, request: Known['request'
  */
 export function follow(was: AtRest | null, visit: number, { request, answered, moved, every }: Known): AtRest | null {
   const id = request?.id ?? null;
-  /** Another choice would only pass. */
-  const unread = !readable(request) && request?.thread === undefined && !!request;
+  /** Another choice would only pass: who asks, or who got the last answer, is still being read. */
+  const unread = answered === undefined || (!readable(request) && request?.thread === undefined && !!request);
   /** Once a decision is read, its id gives way to the one of its question. */
   const same = was?.request === id || (!!was?.request && was.request === request?.decision);
   const got = answered?.filter(({ thread }) => thread && every.includes(thread)) ?? [];
@@ -80,7 +80,7 @@ export function follow(was: AtRest | null, visit: number, { request, answered, m
 
   if (was?.visit !== visit || (was.thread === null && was.shown === null)) {
     if (readable(request)) return turn(was, visit, request);
-    if (unread || answered === undefined) return was;
+    if (unread) return was;
     /** The page of one that got the last answer stays, its reply comes there. */
     const last = got.find(({ thread }) => thread === was?.thread) ?? got[0];
     if (last) return show(last.thread);

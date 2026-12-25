@@ -3,7 +3,7 @@ import type { Answered, Page, Turn } from './dialogue';
 import type { Given } from './useAnswers';
 
 /** A question that the owner answered, as the conversation tells it. */
-export interface Told extends Omit<Answered, 'question' | 'answer'> {
+export interface Told extends Omit<Answered, 'question' | 'answer' | 'state'> {
   /** Null when an answer is found again without its words. */
   question: string | null;
   answer: string | null;
@@ -24,16 +24,19 @@ export interface Cleared {
 /** When it was answered, in milliseconds. */
 export const moment = ({ at }: { at: string }) => Date.parse(at);
 
-/** The daemon keeps an answer, not what became of it: it went to the agents that asked. */
-const delivered = (answers: readonly Pick<Answered, 'thread' | 'asker'>[]): Receipt['recipients'] =>
-  [...new Set(answers.map(({ thread, asker }) => thread ?? asker ?? ''))].map((thread) => ({ thread, state: 'delivered' }));
+/** What became of answers sent at once, as their receipt tells it: each agent once, in the same order. */
+const recipientsOf = (answers: readonly Answered[]): Receipt['recipients'] =>
+  answers
+    .flatMap(({ thread, asker, state }) => (thread && state ? { thread, label: asker ?? undefined, state } : []))
+    .sort((a, b) => (a.thread < b.thread ? -1 : 1))
+    .filter(({ thread }, i, all) => thread !== all[i - 1]?.thread);
 
 /**
  * One page of the Chief's conversation in the order it was lived: its turns, and between them what the owner
  * answered to the agents. `mine` holds the answers of this window, `until` is when the first turn of the next
  * page was sent: each exchange shows once, by its id, on one page. What this window knows of an answer goes
- * before the copy of the daemon, which has a cut text and no receipt: nothing changes when it comes. A turn
- * that is `cleared` hides what came before it, and still says where the page starts.
+ * before the copy of the daemon, which has a cut text: nothing changes when it comes. A turn that is `cleared`
+ * hides what came before it, and still says where the page starts.
  */
 export function weave(
   { turns, more, answers = [] }: Pick<Page, 'turns' | 'more' | 'answers'>,
@@ -48,13 +51,12 @@ export function weave(
   /** The answers sent at once have one time, the one of their receipt, written the same way. */
   const known = mine.filter((one) => shows(one) && (one.question !== null || !told.some(({ at }) => at === one.at)));
   const rest = [...known, ...told.filter(({ id }) => !known.some((one) => one.id === id))]
-    /** Answers sent at once have one time. The id of a question starts with when it was asked, as the daemon sorts them. */
-    .sort((a, b) => moment(a) - moment(b) || (a.id < b.id ? -1 : 1))
+    /** Those keep the order of their decision: they come in it, from this window and from the daemon. */
+    .sort((a, b) => moment(a) - moment(b))
     .map((one, i, all): Told => {
-      const together = all.filter(({ at }) => at === one.at);
+      if (all[i + 1]?.at === one.at) return { ...one, recipients: null };
       const receipt = mine.find((given) => given.receipt && given.at === one.at)?.receipt;
-      const recipients = all[i + 1]?.at === one.at ? null : (receipt?.recipients ?? delivered(together));
-      return { ...one, recipients };
+      return { ...one, recipients: receipt?.recipients ?? recipientsOf(told.filter(({ at }) => at === one.at)) };
     });
   const page: Lived[] = [];
   for (const turn of turns) {

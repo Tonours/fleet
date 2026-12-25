@@ -144,6 +144,17 @@ test('after the last request, or before a check, the page stays on the agent tha
   assert.equal(then(arrived, { answered: gave('q1', 'gone') }).thread, 'menus', 'nothing to read there');
 });
 
+test('a request that left while the last answer is being read keeps its place until it says who got it', () => {
+  for (const request of [unread('q1'), ask('q1', null)]) {
+    const was = open({ request, answered: undefined });
+    const left = then(was, { answered: undefined });
+    assert.deepEqual(page(left), page(was));
+    assert.deepEqual(page(then(left, { answered: gave('q1', 'photo') })), ['photo', null, 2], 'its reply comes there');
+    assert.deepEqual(page(then(left, { answered: gave('q0', 'photo') })), page(was), 'an older answer');
+    assert.equal(then(left, { answered: undefined, request: ask('q2', 'export') }).thread, 'export', 'another request');
+  }
+});
+
 test('of the agents answered at once, the page takes the one that the first column asked', () => {
   const answered = [...gave('q1', 'photo'), ...gave('q2', 'export'), ...gave('q3', 'gone')];
   for (const [id, thread] of [['q1', 'photo'], ['q2', 'export']]) {

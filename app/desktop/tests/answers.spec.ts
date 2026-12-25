@@ -37,6 +37,7 @@ const given = (id: string, time: number, more?: Partial<Answered>): Answered => 
   asker: search.slug,
   question: `Question ${id} ?`,
   answer: `Réponse ${id}.`,
+  state: 'delivered',
   ...more,
 });
 
@@ -56,6 +57,14 @@ async function answers(page: Page) {
 }
 const asked = 'On corrige la cause de la panne, ou on retire le test ?';
 const askedNext = 'On met les filtres au-dessus de la liste, ou à gauche ?';
+
+/** The reply to the answer is lost, and its draft too: only the operation is left when the app opens again. */
+async function forget(page: Page) {
+  await expect(page.getByRole('button', { name: 'Vérifier l’envoi' })).toBeVisible();
+  await page.evaluate(() => {
+    for (const key of Object.keys(localStorage)) if (key.endsWith(':draft')) localStorage.removeItem(key);
+  });
+}
 
 const clear = async (page: Page) =>
   (await plus(page)).getByRole('menuitem', { name: 'Effacer l’affichage' }).click();
@@ -211,6 +220,26 @@ test('An exchange names its agent and opens it, or says « Un agent » once Flee
   await expect(beside(page).getByRole('button', { name: /^Fermer / })).toBeVisible();
 });
 
+test('An answer that the daemon tells says that its agent sleeps, then that the agent has it', { tag: '@flow' }, async ({ page }) => {
+  const { chat } = await day(page, {
+    subjects: [portal, search],
+    prepare(chat) {
+      chat.state.answers = [
+        given('endormi', at('08:10'), { state: 'pending' }),
+        given('fini', at('08:20'), { state: 'unreachable' }),
+        given('sans agent', at('08:30'), { thread: null, state: null }),
+      ];
+    },
+  });
+  const ends = (n: number) => told(page).nth(n).locator(':scope > :last-child > p');
+  await expect(ends(0)).toHaveText('L’agent aura ta réponse à son réveil.');
+  await expect(ends(1)).toHaveText('Son agent n’est plus joignable, ta réponse est gardée.');
+  await expect(ends(2)).toHaveText('Ta réponse est enregistrée.');
+  chat.state.answers![0].state = 'delivered';
+  await poll(page);
+  await expect(ends(0)).toHaveText('C’est transmis à l’agent.');
+});
+
 for (const colorScheme of ['light', 'dark'] as const)
   test(`A long question that the daemon cut unfolds in place, and keeps the shapes of the app, ${colorScheme}`, { tag: '@flow' }, async ({ page }) => {
     await page.emulateMedia({ colorScheme });
@@ -345,18 +374,25 @@ test('On one page an answer given in a terminal comes under what waits, and join
   await expect(headline(page)).toBeInViewport({ ratio: 1 });
 });
 
-test('The app opens again beside the agent that was answered last, and beside nobody until it knows', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize({ width: 1512, height: 944 });
-  const { chat, holdRequest } = await day(page, { ...morning(), asks: [place] });
-  await answers(page);
-  await expect(told(page)).toHaveCount(1);
-  const held = holdRequest('conversation');
-  await page.reload();
-  await expect.poll(held.waiting).toBe(true);
-  await expect(beside(page)).toHaveText('DiscussionChargement…');
-  held.release(chat.handle({ conversation: { epoch: 'demo', conversation: 'global' } }));
-  await expect(name(page)).toHaveText('Nora · portail');
-});
+for (const lost of [false, true])
+  test(`The app opens again beside the agent that was answered last, and beside nobody until it knows${lost ? ', without the words of the answer' : ''}`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 1512, height: 944 });
+    const { chat, calls, holdRequest } = await day(page, { ...morning(), asks: [place] });
+    chat.decisions.flags.lost = lost;
+    await answers(page);
+    if (lost) await forget(page);
+    else await expect(told(page)).toHaveCount(1);
+    const held = holdRequest('conversation');
+    const count = calls.length;
+    await page.reload();
+    await expect.poll(held.waiting).toBe(true);
+    const found = () => calls.slice(count).some(({ decision }) => !!decision && 'operation' in decision);
+    await expect.poll(found).toBe(lost);
+    await expect(beside(page)).toHaveText('DiscussionChargement…');
+    held.release(chat.handle({ conversation: { epoch: 'demo', conversation: 'global' } }));
+    await expect(told(page)).toContainText(askedNext);
+    await expect(name(page)).toHaveText('Nora · portail');
+  });
 
 test('The second column does not wait for an answer that nobody tells', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1512, height: 944 });
@@ -430,13 +466,31 @@ test('After an absence the second column waits for the conversation, unless the 
   await expect(name(page), 'at once').toContainText('Nora');
 });
 
+test('After an absence the page of an agent stays when it was answered at once with another one', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1512, height: 944 });
+  const { chat } = await day(page, {
+    ...morning(),
+    asks: [],
+    prepare: (chat) => { chat.state.answers = [given('avant', at('08:10'))]; },
+  });
+  await expect(name(page)).toContainText('Nora');
+  await headline(page).blur();
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  chat.state.answers!.push(given('ensemble 1', at('08:50'), { thread: guests.id, asker: guests.slug }), given('ensemble 2', at('08:50')));
+  await page.clock.fastForward('30:00');
+  await expect(told(page)).toHaveCount(3);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(headline(page), 'the visit starts').toBeFocused();
+  await expect(name(page)).toContainText('Nora');
+});
+
 /** Three linked questions, answered at 08:45 by the clock of the daemon, in a window where they show whole when read again. */
 async function linked(page: Page) {
   await page.setViewportSize({ width: 1280, height: 820 });
   return open(page, undefined, true, true, { now, prepare: (chat) => { chat.decisions.flags.committed = now; } });
 }
 
-test('Answers sent together are told together, in the order they were asked, and once what became of them', { tag: '@flow' }, async ({ page }) => {
+test('Answers sent together are told together, in the order of their decision, and once what became of them', { tag: '@flow' }, async ({ page }) => {
   const { chat } = await linked(page);
   await (await reviewChoices(page)).getByRole('button', { name: 'Envoyer les 3 réponses' }).click();
   await expect(told(page)).toHaveCount(3);
@@ -447,7 +501,7 @@ test('Answers sent together are told together, in the order they were asked, and
     ['hint', 'Infobulle'],
     ['screens', 'Contacts\nDossiers'],
   ]);
-  for (const [i, words] of ['Infobulle', 'Même présentation', 'Dossiers'].entries()) expect(drawn[i]).toContain(words);
+  for (const [i, words] of ['Même présentation', 'Infobulle', 'Dossiers'].entries()) expect(drawn[i]).toContain(words);
   await page.reload();
   await expect(told(page)).toHaveCount(3);
   expect(await told(page).allInnerTexts()).toEqual(drawn);
@@ -459,17 +513,14 @@ test('An answer found again without its words gets them from the daemon', { tag:
   const review = await reviewChoices(page);
   chat.decisions.flags.lost = true;
   await review.getByRole('button', { name: 'Envoyer les 3 réponses' }).click();
-  await expect(page.getByRole('button', { name: 'Vérifier l’envoi' })).toBeVisible();
-  await page.evaluate(() => {
-    for (const key of Object.keys(localStorage)) if (key.endsWith(':draft')) localStorage.removeItem(key);
-  });
+  await forget(page);
   chat.state.answers = undefined;
   await page.reload();
   await expect(told(page)).toHaveText(/^f_Chief08:45C’est transmis aux agents\.$/);
   chat.state.answers = kept;
   await poll(page);
   await expect(told(page)).toHaveCount(3);
-  await expect(told(page).nth(1)).toContainText('Griser le bouton Exporter');
+  await expect(told(page).first()).toContainText('Griser le bouton Exporter');
   await expect(page.getByText(/^C’est transmis/)).toHaveCount(1);
   await expect(told(page).last()).toContainText('C’est transmis aux agents.');
 });

@@ -12,6 +12,7 @@ const answer = (id, at, more) => ({
   asker: 'export-csv',
   question: 'Virgule ou point-virgule ?',
   answer: 'Un point-virgule.',
+  state: 'delivered',
   ...more,
 });
 /** What a page shows, as `t<seq>` for a turn and its id for an answer. */
@@ -65,19 +66,42 @@ test('the copy of the daemon brings the words of an answer found again without t
 });
 
 test('what became of the answers given together is told once, after the last one', () => {
-  const answers = [answer('a', 15), answer('b', 15), answer('c', 15, { thread: 't2' }), answer('d', 16, { thread: null, asker: null })];
-  const told = weave({ turns: [], more: false, answers }).map((x) => x.answer.recipients?.map(({ state }) => state));
-  assert.deepEqual(told, [undefined, undefined, ['delivered', 'delivered'], ['delivered']]);
   const mine = [given('a', 15), given('b', 15), given('c', 15, { receipt: receipt('pending') })];
   const page = { turns: [], more: false };
   assert.deepEqual(weave(page, mine).map((x) => x.answer.recipients), [null, null, mine[2].receipt.recipients]);
 });
 
-test('answers given together keep the order they were asked in, told by this window, by the daemon or by both', () => {
-  const answers = [answer('a', 15), answer('b', 15), answer('c', 15)];
-  const mine = [given('c', 15), given('a', 15), given('b', 15, { receipt: receipt('delivered') })];
+test('without a receipt, what became of an answer is what the daemon says of it', () => {
+  const answers = [
+    answer('a', 15, { thread: 't2', asker: null, state: 'pending' }),
+    answer('b', 15),
+    answer('c', 15),
+    answer('d', 16, { state: 'unreachable' }),
+    answer('a go that no agent waits for', 17, { state: null }),
+    answer('a specialist asked', 18, { thread: null, state: null }),
+  ];
+  const told = (list, mine) => weave({ turns: [], more: false, answers: list }, mine).map((x) => x.answer.recipients);
+  assert.deepEqual(told(answers), [
+    null,
+    null,
+    [
+      { thread: 't1', label: 'export-csv', state: 'delivered' },
+      { thread: 't2', label: undefined, state: 'pending' },
+    ],
+    [{ thread: 't1', label: 'export-csv', state: 'unreachable' }],
+    [],
+    [],
+  ]);
+  const mine = [given('b', 15, { receipt: receipt('delivered', 'delivered') })];
+  assert.deepEqual(told(answers.slice(0, 1), mine).at(-1), mine[0].receipt.recipients, 'the receipt of this window goes first');
+});
+
+test('answers given together keep the order of their decision, told by this window, by the daemon or by both', () => {
+  const order = ['c', 'a', 'b'];
+  const answers = order.map((id) => answer(id, 15));
+  const mine = order.map((id) => given(id, 15, id === 'b' && { receipt: receipt('delivered') }));
   for (const [page, own] of [[{}, mine], [{ answers }, mine], [{ answers }, []]])
-    assert.deepEqual(shown({ turns: [], ...page }, own), ['a', 'b', 'c']);
+    assert.deepEqual(shown({ turns: [], ...page }, own), order);
   const told = weave({ turns: [], more: false }, mine).map((x) => x.answer.recipients);
   assert.deepEqual(told, [null, null, mine[2].receipt.recipients], 'what became of them comes last');
 });
@@ -120,8 +144,11 @@ test('a page that does not hold its promise loses its answers, never its turns',
     { question: null },
     { question: 'x'.repeat(2001) },
     { answer: undefined },
+    { state: undefined },
+    { state: 'committed' },
   ])
     assert.equal(answersOf([answer('a', 5, edit)]), undefined, JSON.stringify(edit));
+  for (const state of ['delivered', 'pending', 'unreachable', null]) assert.ok(answersOf([answer('a', 5, { state })]), state);
   assert.ok(answersOf([answer('x'.repeat(128), 5, { thread: null, asker: null, question: '🙂'.repeat(2000) })]));
   assert.equal(answersOf([answer('a', 5), answer('a', 6)]), undefined);
   assert.equal(answersOf({ 0: answer('a', 5) }), undefined);

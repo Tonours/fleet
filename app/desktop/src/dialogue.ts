@@ -1,5 +1,6 @@
 import { localKeys, localStore } from './localKeys.ts';
 import { invoke } from '@tauri-apps/api/core';
+import type { Delivery } from './decisions';
 import type { Scope, Space, Cursor } from './desktop';
 import type { MessageCapability, ProfileIdentity } from './dialogueState';
 export type Subject = { id: string; label: string; thread?: string; root?: string; saved?: string };
@@ -74,9 +75,11 @@ export type Answered = {
   asker: string | null;
   question: string;
   answer: string;
+  /** What became of it, in the words of its receipt. Null when no agent waits for it. */
+  state: Delivery | null;
 };
 /** A question answered for the owner. `why` is the text given with an option. */
-export type DecidedItem = Answered & { by: 'chief' | 'coordinator' | 'specialist'; why: string | null };
+export type DecidedItem = Omit<Answered, 'state'> & { by: 'chief' | 'coordinator' | 'specialist'; why: string | null };
 export type Decided = { proposals: number; items: DecidedItem[] };
 /** Closed categories of a return fact. None of them claims a verified repair. */
 export type ReturnCategory =
@@ -132,7 +135,7 @@ const named = (value: unknown, limit = 256) => written(value, limit) && value !=
 const dated = (value: unknown) => written(value, 40) && Number.isFinite(Date.parse(value));
 const counted = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) >= 0;
 
-const exchanged = (item: Answered | null) =>
+const exchanged = (item: Omit<Answered, 'state'> | null) =>
   !!item &&
   named(item.id, 128) &&
   dated(item.at) &&
@@ -142,14 +145,16 @@ const exchanged = (item: Answered | null) =>
   written(item.answer);
 
 /** Fifty at most, each one once. */
-const listed = <T extends Answered>(items: T[] | undefined, fits: (item: T) => boolean) =>
+const listed = <T extends { id: string }>(items: T[] | undefined, fits: (item: T) => boolean) =>
   Array.isArray(items) &&
   items.length <= 50 &&
   items.every(fits) &&
   new Set(items.map((item) => item.id)).size === items.length;
 
+const states: Answered['state'][] = ['delivered', 'pending', 'unreachable', null];
 /** The list as the daemon promises it, else nothing: what holds it still shows. */
-export const answersOf = (answers: Answered[] | undefined) => (listed(answers, exchanged) ? answers : undefined);
+export const answersOf = (answers: Answered[] | undefined) =>
+  listed(answers, (item) => exchanged(item) && states.includes(item.state)) ? answers : undefined;
 
 const authors: DecidedItem['by'][] = ['chief', 'coordinator', 'specialist'];
 export const decidedOf = (decided: Decided | undefined) =>

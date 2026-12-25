@@ -246,6 +246,9 @@ test('two agents that read the same have the least that tells them apart', () =>
     'Tidy the menu · PRD-7 · portail · activité 1 sur 2',
     'Tidy the menu · PRD-7 · portail · activité 2 sur 2',
   ]);
+  const ended = ['prd-7-veille', 'prd-9-veille'].map((slug, i) => agent(`t${i}`, { slug, state: 'resolved', pane: null, fact: 'Finished' }));
+  const [{ rows }] = read({ missions: alone(...ended) });
+  assert.deepEqual(rows.map((row) => row.name), ['Veille · PRD-7 · portail', 'Veille · PRD-9 · portail'], 'no number is needed');
 });
 
 test('the activities that belong to no subject come last, told apart, and open nothing', () => {

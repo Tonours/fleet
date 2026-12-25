@@ -647,7 +647,11 @@ export function toldApart(item: ObservedAgent, items: readonly ObservedAgent[]):
   const namesakes = items.filter(({ key, name }) => key !== item.key && name === item.name);
   if (!namesakes.length) return item.name;
   const whole = inFull(item);
-  return namesakes.some((one) => inFull(one) === whole) ? [whole, item.discriminator].filter(Boolean).join(' · ') : whole;
+  const same = namesakes.filter((one) => inFull(one) === whole);
+  if (!same.length) return whole;
+  /** Each list numbers its own: one of another list can have the same number, or none either. */
+  const list = same.some(({ discriminator }) => discriminator === item.discriminator) && item.sourceLabel;
+  return [whole, list, item.discriminator].filter(Boolean).join(' · ');
 }
 
 /**

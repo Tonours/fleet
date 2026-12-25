@@ -666,3 +666,14 @@ test('Two names that read the same are told apart, and a name alone stays short'
     t5: 'Menu · PRD-8',
   });
 });
+
+test('Two names that read the same in two lists say which list they come from, unless their number tells them apart', () => {
+  const agents = [{ name: 'veille', project: 'Portail', state: 'running', fact: '' }];
+  const names = (...ids) => {
+    const members = ids.map((id) => makeMember({ id, slug: 'veille', pane: null }));
+    const { items } = observedAgents(makeBoard({ missions: [{ id: 'm1', name: 'A', members }], agents }), { offline: false, target: 'local', connection: 'c' });
+    return items.map((item) => toldApart(item, items)).sort();
+  };
+  assert.deepEqual(names('t1'), ['Veille · Portail · Catalogue', 'Veille · Portail · Mission']);
+  assert.deepEqual(names('t1', 't2'), ['Veille · Portail', 'Veille · Portail · activité 1 sur 2', 'Veille · Portail · activité 2 sur 2']);
+});

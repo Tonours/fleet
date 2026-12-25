@@ -324,6 +324,21 @@ test('The checks are read again when the state of the PR moves, and its files st
   expect(pull.parts(), 'the same state, with other words after it').toEqual(['detail']);
 });
 
+test('A PR that only changes its base is read again, though it keeps its commit and its state', { tag: '@flow' }, async ({ page }) => {
+  const pull = pulls();
+  const { refresh } = await start(page, 'two', pull);
+  await expect(rows(page).first()).toBeVisible();
+  pull.calls.length = 0;
+  await refresh();
+  expect(pull.parts(), 'nothing moved').toEqual([]);
+  pull.first.base = 'd'.repeat(40);
+  pull.first.files = many(2, 'after');
+  pull.first.updatedAt = new Date(now + 60_000).toISOString();
+  await refresh();
+  await expect(code(page, 'src/file-0.ts')).toContainText('+more after');
+  expect(pull.parts()).toEqual(['detail', 'files 1']);
+});
+
 test('Files read on another base are read again, and never join the ones before', { tag: '@flow' }, async ({ page }) => {
   const pull = pulls();
   pull.first.files = many(45, 'before');

@@ -696,6 +696,31 @@ test('What an older app sent about something leaves its one draft with the recei
   await expect(composer(page)).toHaveValue('');
 });
 
+test('A message that left just before the app closed is not offered again', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, (board) => {
+    board.needsYou.questions = { items: [], more: 0 };
+    board.needsYou.unknown = { items: [{ agent: 'slack', summary: 'Envoi Slack incertain' }], more: 0 };
+  }, true, true);
+  const { handle } = rig.chat;
+  // It arrives, and the app closes before it reads the receipt.
+  rig.chat.handle = ((q) => (q.message ? (handle(q), new Promise(() => {})) : handle(q))) as typeof handle;
+  await composer(page).fill('Où en est la démo ?');
+  await composer(page).press('Enter');
+  await expect.poll(() => rig.chat.turns.length).toBe(1);
+  await page.evaluate(() => {
+    const key = Object.keys(localStorage).find((name) => name.endsWith(':pending'))!.replace(/:pending$/, '');
+    const proposal = { label: 'depot', canonical: 'check:depot', proposed: 'Et depot ?', text: 'Et depot, alors ?' };
+    localStorage.setItem(key + ':about:draft', JSON.stringify([proposal]));
+  });
+  rig.chat.handle = handle;
+  await page.reload();
+  await expect(composer(page)).toBeEditable();
+  await expect(composer(page)).toHaveValue('Et depot, alors ?');
+  await about(page).getByRole('button').click();
+  await expect(composer(page)).toHaveValue('');
+  expect(rig.chat.turns).toHaveLength(1);
+});
+
 for (const [what, own] of [
   ['another window sent', { draft: 'D’accord', reference: 'pr:atelier/portail#42' }],
   ['an older window sent', {}],

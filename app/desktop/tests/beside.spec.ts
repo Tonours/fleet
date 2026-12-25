@@ -178,8 +178,9 @@ test('The digits answer from the page of the one that asks, and from no other na
 });
 
 for (const [where, width, height, title] of [
-  // Going to the question closes the page that covers it, for good: nothing of it is kept, neither what it wrote to nor
-  // who asked. Then another page opens, under the name of its agent. In a low window it is the same page all along.
+  // Under 75rem, going to the question closes the page that covers it (`toChief`, then `subject.close()`): the app no
+  // longer holds it as one that the owner writes in. `open` then makes a page with a key of its own, and that page never
+  // heard the name of who asks: it bears the name of its agent. In a low window it is the same page all along.
   ['on one page', 900, 944, 'Iris'],
   ['in a low window', 1512, 460, 'Reparer la ci'],
 ] as const)
@@ -317,9 +318,12 @@ test('Under a question whose time is not known, the words of before do not pass 
     ...morning(),
     adjust: ({ needsYou }) => needsYou.questions.items.forEach((one) => delete one.createdAt),
   });
+  const history = rig.holdRequest('agent-history');
   await answers(page);
   await expect(request(page)).toHaveCount(0);
-  await expect.poll(() => reads(rig)).toEqual(['t0']);
+  await expect.poll(history.calls).toBe(1);
+  // What it read is on its way before the page is asked for one more frame: by then it is drawn.
+  history.release({ version: 1, live: true, messages: [], events: [], earlier: false, more: false });
   await afterWorkspaceResize(page);
   await expect(beside(page)).toContainText('J’ai vérifié que rien d’autre ne casse.');
   await expect(beside(page)).not.toContainText('après deux relances.');
@@ -595,6 +599,28 @@ for (const [what, next, title] of [
     await expect(name(page)).toHaveText(title);
     await expect(cross(page)).toHaveCount(0);
   });
+
+test('A discussion that another space hides is not read, and is read again once Fleet is back', { tag: '@flow' }, async ({ page }) => {
+  const rig = await day(page, { ...morning(), asks: [] });
+  await atRest(page).click();
+  await expect(beside(page).locator('[data-part=agent-dialogue]')).toBeVisible();
+  const later = async () => {
+    await page.clock.runFor(2000);
+    await afterWorkspaceResize(page);
+    return reads(rig).length;
+  };
+  rig.calls.length = 0;
+  await expect.poll(later, 'every 2 s while it shows').toBeGreaterThan(2);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('p');
+  await expect(page.locator('nav [aria-current]')).toHaveAccessibleName(/^Mes PR/);
+  rig.calls.length = 0;
+  for (let i = 0; i < 4; i++) await later();
+  expect(reads(rig)).toEqual([]);
+  await page.keyboard.press('1');
+  await expect(beside(page).locator('[data-part=agent-dialogue]')).toBeVisible();
+  await expect.poll(later).toBeGreaterThan(2);
+});
 
 test('The agent at rest gives the space back when it was opened from there', { tag: '@flow' }, async ({ page }) => {
   await day(page, { ...morning(), asks: [] });
@@ -1243,6 +1269,7 @@ test('A host that does not give the sessions says so, not that the agent said no
   // Read again 2 s later, it goes no further back.
   await page.clock.runFor(2000);
   await expect.poll(next.calls).toBe(1);
+  rig.calls.length = 0;
   next.release(reply);
   await page.clock.runFor(2000);
   await expect.poll(() => reads(rig), 'the one that follows it').toContain('t2');

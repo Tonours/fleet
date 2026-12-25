@@ -56,7 +56,7 @@ const readable = (request: Known['request']) => !!request && (!!request.thread |
 export function turn(was: AtRest | null, visit: number, request: Known['request']): AtRest | null {
   if (!request || !readable(request)) return was;
   const { id, thread } = request;
-  if (was?.shown === id) return { ...was, visit, request: id };
+  if (was?.shown === id) return { ...was, visit, request: id, thread: was.thread ?? thread };
   return { visit, request: id, shown: id, thread, page: (was?.page ?? 0) + 1 };
 }
 

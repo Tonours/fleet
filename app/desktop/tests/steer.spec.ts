@@ -401,6 +401,7 @@ test(
     await page
       .locator('input[type=file]')
       .setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('local content') });
+    await expect(page.locator('[data-part=attachment-chip]'), 'the file is read').toHaveCount(1);
     await composer(page).fill('Vérifie le fichier');
     const upload = rig.holdRequest('save_attachments');
     await page.getByRole('button', { name: 'Mettre en file' }).click();

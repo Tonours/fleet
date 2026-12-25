@@ -105,28 +105,27 @@ for (const [width, height] of [[1000, 650], [1512, 944]])
     await page.setViewportSize({ width, height });
     await open(page, undefined, true, true, { eligible: true, prepare: (chat) => seedMessages(chat, 20) });
     const main = page.getByRole('main');
-    /** The browser animates the scroll and shortens a second one pressed before it ends. */
-    const rest = async () => {
-      let read = -1;
-      await expect.poll(async () => {
-        const before = read;
-        read = await main.evaluate((el) => el.scrollTop);
-        return read === before;
-      }).toBe(true);
-      return read;
+    /** Where a key leaves the page, once the browser tells the end of its scroll: a second one pressed before would shorten it. */
+    const press = async (key: string) => {
+      const scroll = await main.evaluateHandle((el) => {
+        const from = el.scrollTop;
+        return {
+          end: new Promise<number>((done) => {
+            el.addEventListener('scrollend', () => { if (el.scrollTop !== from) done(el.scrollTop); });
+          }),
+        };
+      });
+      await page.keyboard.press(key);
+      return scroll.evaluate(({ end }) => end);
     };
     await expect(page.locator('[data-part=message]')).toHaveCount(20);
     await expect(headline(page)).toBeFocused();
-    await page.keyboard.press('Home');
-    expect(await rest()).toBe(0);
-    await page.keyboard.press('Space');
-    const once = await rest();
+    expect(await press('Home')).toBe(0);
+    const once = await press('Space');
     expect(once).toBeGreaterThan(200);
-    await page.keyboard.press('PageDown');
-    const twice = await rest();
+    const twice = await press('PageDown');
     expect(twice).toBeGreaterThan(once + 200);
-    await page.keyboard.press('Shift+Space');
-    expect(await rest()).toBeLessThan(twice - 200);
+    expect(await press('Shift+Space')).toBeLessThan(twice - 200);
     await page.keyboard.press('ArrowUp');
     await expect(headline(page)).toBeFocused();
     await expect(page.locator('[data-part=ask-decision] input:checked')).toHaveCount(0);

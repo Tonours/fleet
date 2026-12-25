@@ -204,7 +204,15 @@ pub fn spawn_daemon_with(
     data_dir: &Path,
     env: &[(&str, &str)],
 ) -> SpawnedDaemon {
-    let mut command = Command::new(binary);
+    spawn_daemon_command(Command::new(binary), config_dir, data_dir, env)
+}
+
+pub fn spawn_daemon_command(
+    mut command: Command,
+    config_dir: &Path,
+    data_dir: &Path,
+    env: &[(&str, &str)],
+) -> SpawnedDaemon {
     command
         .envs(env.iter().copied())
         .env("FLEET_CONFIG_DIR", config_dir)

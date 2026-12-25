@@ -4,6 +4,8 @@
 //! counterpart (`ToolRegistry` is a `HashMap`).
 
 mod common;
+#[path = "common/effect_daemon.rs"]
+mod effect_daemon;
 #[path = "common/fake_effect.rs"]
 mod fake_effect;
 #[path = "common/fixtures.rs"]
@@ -14,12 +16,12 @@ mod platform;
 mod sessions;
 
 use common::database::open_storage;
-use common::support::{call, run, spawn_daemon_with};
+use common::support::{call, run, spawn_daemon_command};
 use common::{
     Fleet, FleetFixture, agent_file_default, files, temp_dir, text as path_text, write_fleet,
 };
 use fake_effect::{FAKE_EFFECT, FakeCall, fake_calls, fake_effect};
-use fixtures::{effect_daemon, raw_rows, subset};
+use fixtures::{raw_rows, subset};
 use fleet::daemon::daemon::start_daemon;
 use fleet::daemon::effects::{Effects, EffectsOptions, create_effects};
 use fleet::storage::db::{
@@ -1241,16 +1243,23 @@ struct Crashed {
 async fn crash(fixture: &Fixture, hold: &str, reached: impl Fn(&str) -> bool) -> Crashed {
     let source = path_text(fixture.source());
     let env = [("FAKE_EFFECT_DIR", source.as_str())];
-    let binary = effect_daemon();
+    let start = || {
+        spawn_daemon_command(
+            effect_daemon::command(),
+            &fixture.config_dir(),
+            &fixture.data_dir(),
+            &env,
+        )
+    };
     flag(fixture.source(), hold);
-    let mut first = spawn_daemon_with(&binary, &fixture.config_dir(), &fixture.data_dir(), &env);
+    let mut first = start();
     first.ready().await.expect("first daemon");
     wait_for(|| reached(&first.stderr()), WAIT).await;
     first.signal(sigkill());
     first.exit().await;
     let calls_at_kill = fake_calls(fixture.source()).len();
     clear(fixture.source(), hold);
-    let mut second = spawn_daemon_with(&binary, &fixture.config_dir(), &fixture.data_dir(), &env);
+    let mut second = start();
     second.ready().await.expect("second daemon");
     Crashed {
         first,

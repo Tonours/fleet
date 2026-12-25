@@ -47,6 +47,9 @@ export function createPlace() {
   /** All the parts of the conversation, in view or not, and the height that showed. */
   let parts: Line[] = [];
   let room = 0;
+  /** The foot of the page, and how far under the top of the view the middle of what had the keyboard stood. */
+  let field!: Line;
+  let typed = 0;
   /** Where the page was put or read last. A scroll that ends there is not the owner's. */
   let put = 0;
   /** Where it ended when its sizes were last told. What has grown since is not the owner's doing. */
@@ -69,8 +72,8 @@ export function createPlace() {
     el.getBoundingClientRect().top + main.scrollTop - (el === opening() ? main.getBoundingClientRect().top : 0);
   /** The field stays at the foot of the window, unless it is too low to read between what is pinned. */
   const sticks = () => getComputedStyle(foot).position === 'sticky';
-  /** The owner writes in a field that scrolls with the page: it holds the view. */
-  const writes = () => !sticks() && foot.contains(document.activeElement);
+  /** The owner writes in a field that scrolls with the page. It holds the view if half of it shows, `by` further. */
+  const writes = (by = 0) => !sticks() && foot.contains(document.activeElement) && typed < by + room;
   const end = () => main.scrollHeight - main.clientHeight;
   /** The column can take its width after the window: the agents come beside it a moment later. */
   const measure = () => `${main.offsetWidth} × ${innerHeight}`;
@@ -106,7 +109,10 @@ export function createPlace() {
       shown([...items[0].el.querySelectorAll('h1, h2, h3, p, li, pre, blockquote')].map(line)).find(
         ({ under }) => under < room,
       );
-    lines = [...(writes() ? [line(foot)] : []), ...(block ? [block] : []), ...items];
+    field = line(foot);
+    const { under, height } = line(focused ?? foot);
+    typed = under + height / 2;
+    lines = [...(writes() ? [field] : []), ...(block ? [block] : []), ...items];
     cancelAnimationFrame(frame);
     frame = requestAnimationFrame(look);
   }
@@ -186,8 +192,9 @@ export function createPlace() {
     if (hidden()) return;
     if (unread()) {
       moved();
+      const by = main.scrollTop - put;
       /** The owner went there before anything changed: what stood there then holds the view. */
-      if (!writes()) lines = shown(parts, main.scrollTop - put);
+      lines = writes(by) ? [field] : shown(parts, by);
     }
     const unfolds = follows !== 'request' && main.querySelector('details[open]:focus-within');
     /** Only what pushes the end away is followed. A field that gets shorter brings it nearer: nobody moves. */

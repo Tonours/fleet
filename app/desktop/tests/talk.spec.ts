@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
-import { afterWorkspaceResize, headline, journal, open, seedMessages } from './rig';
+import { afterWorkspaceResize, headline, journal, open, poll, seedMessages } from './rig';
 
 const composer = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
 const fromEnd = (page: Page) =>
@@ -187,6 +187,81 @@ for (const way of ['down', 'up'])
       return rows[6].getBoundingClientRect().top - top;
     }, way === 'down');
     expect(Math.abs(moved)).toBeLessThan(1);
+  });
+
+/** Too low to pin the field: it scrolls with the page, and leaves the view with the caret in it. */
+const low = { width: 1280, height: 420 };
+
+async function onePage(page: Page, size = low) {
+  await page.setViewportSize(size);
+  const rig = await open(page, clock(), true, true, { prepare: (chat) => seedMessages(chat, 12) });
+  const turns = page.locator('[data-part=message]');
+  await expect(turns).toHaveCount(12);
+  await expect(page.locator('[data-part=return]')).toBeAttached();
+  return { ...rig, turns };
+}
+
+test('a reader who left the field, but for its edge, stays there when a message comes', { tag: '@flow' }, async ({ page }) => {
+  const { chat, turns } = await onePage(page);
+  await composer(page).click();
+  await composer(page).evaluate((field) => {
+    const main = field.closest('main')!;
+    main.scrollTop += field.getBoundingClientRect().top + 10 - main.getBoundingClientRect().bottom;
+  });
+  await expect(composer(page)).toBeInViewport();
+  await expect(composer(page)).not.toBeInViewport({ ratio: 0.5 });
+  const read = turns.nth(11);
+  const y = (await read.boundingBox())!.y;
+  seedMessages(chat, 13);
+  await poll(page);
+  await expect(turns).toHaveCount(13);
+  await expect(composer(page)).toBeFocused();
+  expect((await read.boundingBox())!.y).toBeCloseTo(y, 0);
+});
+
+test('a reader who jumps from the caret to a message, and back, stays there when another grows before the browser tells of the scroll', { tag: '@flow' }, async ({ page }) => {
+  await onePage(page);
+  await composer(page).click();
+  const [message, caret] = await page.getByRole('main').evaluate(async (main) => {
+    const frames = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    const rows = [...main.querySelectorAll('[data-part=message]')];
+    /** The jump, then what an update does: all in one task, as when a frame comes late. */
+    const moved = async (to: Element) => {
+      to.scrollIntoView({ block: 'nearest' });
+      const { top } = to.getBoundingClientRect();
+      const more = document.createElement('p');
+      more.style.height = '150px';
+      rows.at(-1)!.append(more);
+      await frames();
+      return to.getBoundingClientRect().top - top;
+    };
+    await frames();
+    return [await moved(rows[6]), await moved(document.activeElement!)];
+  });
+  expect(message).toBeCloseTo(0, 0);
+  expect(caret).toBeCloseTo(0, 0);
+});
+
+for (const size of [low, { width: 900, height: 720 }])
+  test(`a long reply shows from the first line of what was sent, on one page of ${size.height} px`, { tag: '@flow' }, async ({ page }) => {
+    const { chat, turns } = await onePage(page, size);
+    const { handle } = chat;
+    const reply = { text: 'Je regarde.', steps: [] };
+    chat.handle = (q) => {
+      const answer = handle(q);
+      if (q.message) Object.assign(chat.turns.at(-1)!, { state: 'pending', live: reply });
+      return answer;
+    };
+    const last = turns.last();
+    await composer(page).fill('Classe le dossier.\nPréviens-moi.');
+    await composer(page).press('Enter');
+    await expect(last).toContainText('Je regarde.');
+    const above = () => last.evaluate((el) =>
+      el.getBoundingClientRect().top - el.closest('main')!.getBoundingClientRect().top);
+    expect(await above()).toBeGreaterThan(24);
+    reply.text += '\n\nUn passage de plus.'.repeat(40);
+    await expect(last).toContainText('Un passage de plus.');
+    await expect.poll(above).toBeCloseTo(0, 0);
   });
 
 for (const [what, from, to] of [['come', 479, 480], ['leave', 480, 479]] as const)

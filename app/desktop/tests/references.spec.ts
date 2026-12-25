@@ -166,13 +166,22 @@ test('Revealing the resume control never moves the reader', { tag: '@flow' }, as
     expect(await main.evaluate(el => el.scrollTop)).toBeCloseTo(held, 0);
     await expect(resume).toBeInViewport({ ratio: 1 });
   }
-  /** One pixel shorter, the field scrolls away with the text: nothing hangs over it, and the reader stays. */
+  /**
+   * One pixel shorter, the field scrolls away with the text: nothing hangs over it, and the reader stays. The opening
+   * goes from over the messages to under them, before this scroll or just after it: the place of a message tells
+   * whether the reader has moved, the scroll alone does not.
+   */
   await page.setViewportSize({ width: 1280, height: 479 });
   await page.evaluate(() => (document.activeElement as HTMLElement).blur());
-  const held = await main.evaluate(el => el.scrollTop = 200);
+  const read = page.locator('[data-part=message]').nth(2);
+  const held = await read.evaluate(el => {
+    el.closest('main')!.scrollTop = 200;
+    return el.getBoundingClientRect().top;
+  });
   await expect(page.locator('[data-part=message]').last()).not.toBeInViewport();
   await expect(resume).toHaveCount(0);
-  expect(await main.evaluate(el => el.scrollTop)).toBeCloseTo(held, 0);
+  await expect(read).toBeInViewport();
+  expect(await read.evaluate(el => el.getBoundingClientRect().top)).toBeCloseTo(held, 0);
 });
 
 test('Revealing a control of the foot or of the head leaves the reader in place while a decision is on screen', { tag: '@flow' }, async ({ page }) => {

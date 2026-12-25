@@ -106,7 +106,7 @@ If you dictate or press keys by accident, clear **Raccourcis à une touche** at 
 **Fleet** is the home space. It opens on what waits for you: a headline that counts it, then one request at a time, decisions before checks. The conversation with the Chief of Staff goes on under them. See [Decisions](#decisions) for what a request holds.
 
 - **With columns**, the headline and the request stay at the top of the first one, and the conversation scrolls under them. A request longer than its room scrolls in its own.
-- **On one page**, they are its last message, and older exchanges are above. The page starts on them when the window opens, when you come back after 30 minutes without a draft, and when you choose the line above the field. They never move by themselves.
+- **On one page**, they are its last message, and older exchanges are above. What is said from then on comes under them, your answers too. The page starts on them when the window opens, when you come back after 30 minutes without a draft, and when you choose the line above the field. They never move by themselves.
 - **Ensuite** names who waits next. Choose a name to put its request first. The rest opens **Ce qui t’attend**, the whole list. What comes while you are there waits there too, even a decision behind a check. When you come back after 30 minutes without a draft, what comes first has the place. Requests left out of the reading are counted in a sentence that leads to them.
 - **Above the field**, one line at most, the first that applies: what stops you from sending and the messages it holds back, what waits once its question has left the view, the messages in the queue, or the agents at work when nothing waits. With three columns the third one lists them instead.
 

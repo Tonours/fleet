@@ -83,11 +83,11 @@ import type { ChatReference } from './writing';
  * space is redrawn after the visible one when the owner moves, so that it only has
  * to appear when it is asked for. A change of `from` is drawn at once.
  */
-function Tab({ active, from, children }: { active: boolean; from: object; children: React.ReactNode }) {
+function Tab({ active, from, immediateHide, children }: { active: boolean; from: object; immediateHide?: boolean; children: React.ReactNode }) {
   const later = useDeferredValue(children);
   const drawn = useDeferredValue(from);
   const was = useRef(active);
-  const leaving = was.current && !active;
+  const leaving = !!immediateHide && was.current && !active;
   was.current = active;
   return active || leaving || from !== drawn || !later ? children : later;
 }
@@ -1213,7 +1213,7 @@ export const Workspace = memo(function Workspace(props: Props) {
         </ReturnFocus>
       )}
       {paneSlot && createPortal(
-        <Tab active={space === 'chief'} from={from}>
+        <Tab active={space === 'chief'} from={from} immediateHide>
           <Pages
             pages={pages}
             scope={props}

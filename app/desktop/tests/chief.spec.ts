@@ -21,6 +21,9 @@ async function readAt(page: Page, gap: number) {
   await place();
   await page.clock.runFor(200);
 }
+/** The list shows before the focus moves off its button. Until then the button gets the keys, and drops End. */
+const profilesHoldFocus = (page: Page) =>
+  expect(page.getByRole('listbox', { name: 'Profils Fleet' }).getByRole('option').first()).toBeFocused();
 
 for (const [dialogue, decisions, messageAvailable] of [
   [true, true, true],
@@ -674,6 +677,7 @@ test(
     // At this height the entire four-option list fits above the composer.
     expect(await menu.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
 
+    await profilesHoldFocus(page);
     await page.keyboard.press('ArrowDown');
     const focusedOption = page.locator('[role=option]:focus');
     await expect(focusedOption).toBeVisible();
@@ -1334,6 +1338,7 @@ test('keyboard navigation keeps long v2 profile lists inside a short 900x420 win
       ).length,
   );
   expect(nestedScrollers).toBe(0);
+  await profilesHoldFocus(page);
   for (const [key, index] of [['End', 15], ['Home', 0]] as const) {
     await page.keyboard.press(key);
     const option = menu.getByRole('option').nth(index);

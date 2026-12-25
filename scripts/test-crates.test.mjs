@@ -64,7 +64,7 @@ test('the grouped tests compile, share one copy of the helpers and keep the mean
 });
 
 test('crate:: means the test file, in macros too, except in strings, in comments and before common', () => {
-  const same = ['"crate::a"', 'r#"say "crate::a""#', '// crate::a', '/* crate::a */', 'crate::common::a', '$crate::common::a', 'pub(crate) fn a()'];
+  const same = ['"crate::a"', 'r#"say "crate::a""#', 'cr#"say "crate::a""#', '// crate::a', '/* crate::a */', 'crate::common::a', '$crate::common::a', 'pub(crate) fn a()'];
   for (const text of same) assert.equal(rooted(text, ['one']), text);
   assert.equal(rooted('$crate::a', ['one']), '$crate::r#one::a');
   assert.equal(rooted(`'"'; use crate::{a}; "\\"crate::a"; crate::b()`, ['one']), `'"'; use crate::r#one::{a}; "\\"crate::a"; crate::r#one::b()`);
@@ -80,17 +80,19 @@ test('a test that starts its own binary with --exact is refused, since a group w
   const sound = 'fn again() { let name = format!("{}::child", module_path!()); run(["--exact", &name]); }\n';
   refuseExactNames('fence.rs', sound);
   assert.throws(() => refuseExactNames('fence.rs', `${sound}pub async fn other() { run(["--exact", "child"]); }\n`), /fence\.rs starts its own binary again/);
-  for (const [file, others] of [['fence.rs', {}], ['fence/deep.rs', { 'tests/fence.rs': '#[path = "fence/deep.rs"]\nmod deep;\n' }]]) {
+  for (const [file, others] of [['fence.rs', {}], ['fence/mod.rs', { 'tests/other.rs': 'mod fence;\n' }]]) {
     const folder = project(t, { 'tests/common/mod.rs': '', ...others, [`tests/${file}`]: 'fn again() { let _ = "exec $0 --exact child"; }\n' });
     assert.throws(() => writeGroups(folder, 1), new RegExp(`${file} starts its own binary again`));
   }
 });
 
 test('a target that no group could hold is refused', t => {
-  const elsewhere = project(t, { 'elsewhere/declared.rs': '' }, '[[test]]\nname = "declared"\npath = "elsewhere/declared.rs"\n');
-  assert.throws(() => testFiles(elsewhere), /declared is not a file of tests\//);
-  const gated = project(t, { 'tests/wanted.rs': '' }, '[features]\ndefault = ["on"]\non = []\n[[test]]\nname = "wanted"\nrequired-features = ["on"]\n');
-  assert.throws(() => testFiles(gated), /wanted has required-features/);
+  const example = project(t, { 'examples/shown.rs': 'fn main() {}\n' }, '[[example]]\nname = "shown"\ntest = true\n');
+  assert.throws(() => testFiles(example), /shown is not a file of tests\//);
+  for (const setting of ['path = "elsewhere.rs"', 'required-features = ["on"]', 'harness = false']) {
+    const declared = project(t, { 'tests/declared.rs': '' }, `[[test]]\nname = "declared"\n${setting}\n`);
+    assert.throws(() => testFiles(declared), /has a \[\[test\]\] table/);
+  }
   for (const name of ['two-words', '1st', 'self', 'Self', '_']) {
     const folder = project(t, { [`tests/${name}.rs`]: '' });
     assert.throws(() => testFiles(folder), new RegExp(`Error: ${name} cannot name the module`));

@@ -9,12 +9,14 @@ const GENERATED = new RegExp(`^${GROUP}_\\d+$`);
 
 /** The integration tests that Cargo itself finds: the name of each file of `tests/`. Cargo gives `test: false` to a benchmark. */
 export function testFiles(root) {
+  if (/^\s*\[\[\s*test\s*\]\]/m.test(readFileSync(join(root, 'crates/fleet/Cargo.toml'), 'utf8'))) {
+    throw new Error('crates/fleet/Cargo.toml has a [[test]] table. A group ignores its settings, and with harness = false it would run no test and pass. Remove the table, and gate the file with #![cfg(feature = "...")] if it needs a feature');
+  }
   const args = ['metadata', '--no-deps', '--locked', '--format-version', '1'];
   const { packages } = JSON.parse(execFileSync('cargo', args, { cwd: root, encoding: 'utf8', maxBuffer: 2 ** 26 }));
   const targets = packages.flatMap(({ targets }) => targets)
     .filter(({ kind, name, test }) => test && kind[0] !== 'lib' && kind[0] !== 'bin' && !GENERATED.test(name));
-  for (const { kind, name, src_path, 'required-features': features } of targets) {
-    if (features?.length) throw new Error(`${name} has required-features, which only Cargo can resolve. Gate its content with #![cfg(feature = "...")] instead`);
+  for (const { kind, name, src_path } of targets) {
     if (kind[0] !== 'test' || !src_path.endsWith(`/tests/${name}.rs`)) throw new Error(`${name} is not a file of tests/, so no group would run it: ${src_path}`);
     if (!/^(?!(crate|self|Self|super|_)$)[A-Za-z_]\w*$/.test(name)) throw new Error(`${name} cannot name the module that a group makes of ${name}.rs. Choose a name that fits in "mod r#<name>;"`);
   }
@@ -60,7 +62,7 @@ export function owners(names, read) {
  * comments and before `common`, which every root has. `r#` lets the file have the name of a keyword.
  */
 export function rooted(text, names) {
-  const pattern = /\bb?r(#*)"[\s\S]*?"\1|'\\?"'|"(?:[^"\\]|\\[\s\S])*"|\/\/.*|\/\*[\s\S]*?\*\/|\bcrate::(\w*)/g;
+  const pattern = /\b[bc]?r(#*)"[\s\S]*?"\1|'\\?"'|"(?:[^"\\]|\\[\s\S])*"|\/\/.*|\/\*[\s\S]*?\*\/|\bcrate::(\w*)/g;
   return text.replaceAll(pattern, (found, _, next) => {
     if (next === undefined || next === 'common') return found;
     if (names.length !== 1) throw new Error(`${names.join(' and ')} load the same file, so its ${found} has no single meaning in a group. Name it with super:: instead`);
@@ -96,7 +98,7 @@ export function writeGroups(root, count) {
   const taken = names.find(name => ['common', ...helpers.values()].includes(name));
   if (taken) throw new Error(`${taken}.rs has the name of a module that every group makes of tests/common. Give the file another one`);
   const loaded = owners(names, file => readFileSync(join(tests, file), 'utf8'));
-  for (const file of loaded.keys()) refuseExactNames(file, readFileSync(join(tests, file), 'utf8'));
+  for (const file of readdirSync(tests, { recursive: true }).filter(file => file.endsWith('.rs'))) refuseExactNames(file, readFileSync(join(tests, file), 'utf8'));
   cpSync(tests, copy, { recursive: true });
   const stubs = new Map([['mod', 'common'], ...helpers].map(([helper, name]) => [`common/${helper}.rs`, `#[allow(unused_imports)]\npub use crate::${name}::*;\n`]));
   for (const [file, by] of [...loaded, ['common/mod.rs', []]]) {

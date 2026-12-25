@@ -48,7 +48,12 @@ export function useWalk(pages: ReturnType<typeof usePages>, main: RefObject<HTML
       const names = every.flatMap((one, column) =>
         [...one.querySelectorAll<HTMLElement>(talks(one) ? named : '[data-item]')]
           .filter((name) => !name.matches(idle) && (talks(one) ? shows(name) : name.getClientRects().length))
-          .map((name) => ({ name, column, subject: name.dataset.subject, row: !talks(one) })),
+          .map((name) => ({
+          name,
+          column,
+          subject: name.dataset.subject ? pages.subjectId(name.dataset.subject) : undefined,
+          row: !talks(one),
+        })),
       );
       const from = every.findIndex((one) => !!last.current && one.contains(last.current));
       const opener = last.current ? names.findIndex(({ name }) => name === last.current) : -1;
@@ -73,7 +78,10 @@ export function useWalk(pages: ReturnType<typeof usePages>, main: RefObject<HTML
       } else if ('enter' in move) {
         if (place.focus >= 0) last.current = names[place.focus].name;
         pages.enter(move.enter);
-      } else if ('subject' in move) pages.turn(move.subject);
+      } else if ('subject' in move) {
+        if (pages.drafted()) return false;
+        pages.turn(move.subject);
+      }
       else {
         const title = talks(every[move.column]) ? headline.current : every[move.column].querySelector<HTMLElement>('h2');
         if (title) title.tabIndex = -1;

@@ -1663,7 +1663,7 @@ export function Conversation({
           )}
           <Answered
             told={item.answer}
-            open={item.answer.thread ? subjects?.(item.answer.thread) : null}
+            link={item.answer.thread ? subjects?.(item.answer.thread) : null}
             board={scope.board}
             now={poll.at}
           />

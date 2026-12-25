@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import type { AgentMessage } from '../src/dialogue';
-import { beside, day, list, morning, name, now } from './beside';
+import { beside, day, morning, name, now } from './beside';
 import { faint, filled, poll, raw, shapes, tinted, unmarked } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris' });
@@ -10,7 +10,8 @@ test.beforeEach(({ page }) => page.clock.install({ time: now }));
 type Day = Awaited<ReturnType<typeof day>>;
 
 const text = 'Quel test échoue ?';
-const calm = 'En direct · toutes les 2 s';
+/** Nothing stops the owner, and nobody waits. */
+const calm = '';
 const working = 'En file · l’agent finit d’abord son travail';
 
 /** The field for Nora, alive, then at rest. */
@@ -19,7 +20,7 @@ const atRest = (page: Page) => beside(page).getByRole('button', { name: /^Écrir
 const chief = (page: Page) => page.getByRole('button', { name: /^Message à Fleet/ });
 const talk = (page: Page) => beside(page).getByRole('region', { name: 'Conversation de l’agent' });
 /** Where each message of the owner is. */
-const states = (page: Page) => talk(page).getByRole('status');
+const states = (page: Page) => talk(page).getByRole('article').getByRole('status');
 /** The line above the field that shows. */
 const line = (page: Page) => beside(page).locator('[data-part=line]:not([hidden] *)');
 const says = (page: Page, words: string) => expect(line(page)).toHaveText(words, { useInnerText: true });
@@ -102,8 +103,6 @@ test('A message says where it is, once, from its sending to its answer, and noth
   };
 
   await field(page).fill(text);
-  await beside(page).getByRole('button', { name: 'Pause' }).click();
-  await says(page, 'Lecture en pause');
   const held = rig.holdRequest('agent-message');
   await field(page).press('Enter');
   await shows(['Envoi…']);
@@ -111,7 +110,7 @@ test('A message says where it is, once, from its sending to its answer, and noth
   const place = await states(page).elementHandle();
   const message = kept(rig, { operation: await pending(page) });
   held.release({ version: 1, message });
-  await shows([`#1 · ${working} · 08:45`]);
+  await shows([`${working} 08:45`]);
   expect(await place!.evaluate((el) => el.isConnected), 'its state changes in place').toBe(true);
   await expect(field(page)).toBeFocused();
 
@@ -119,17 +118,17 @@ test('A message says where it is, once, from its sending to its answer, and noth
   for (const next of heldBySomethingElse) {
     pane = { state: 'working', harness: 'pi' };
     await poll(page);
-    await shows([`#1 · ${working} · 08:45`]);
+    await shows([`${working} 08:45`]);
     pane = { ...pane, ...next };
     await poll(page);
-    await shows(['#1 · En file · 08:45']);
+    await shows(['En file 08:45']);
   }
   message.received = now + 1000;
   await page.clock.runFor(2000);
-  await shows(['#1 · Remis à l’agent · 08:45']);
+  await shows(['Remis à l’agent 08:45']);
   Object.assign(message, { answered: now + 2000, reply: 'Celui du **formulaire**.' });
   await page.clock.runFor(2000);
-  await shows(['#1 · Répondu · 08:45']);
+  await shows(['Répondu 08:45']);
   await expect(talk(page).locator('strong').filter({ hasText: 'formulaire' })).toBeVisible();
 });
 
@@ -155,7 +154,7 @@ test('A message that cannot leave stays in the field, under the reason, until it
   await field(page).fill('é'.repeat(4096));
   await says(page, calm);
   await page.keyboard.press('Enter');
-  await expect(states(page)).toHaveText([`#1 · ${working} · 08:45`]);
+  await expect(states(page)).toHaveText([`${working} 08:45`]);
   await expect(talk(page).getByText('é'.repeat(4096))).toHaveCount(1);
   expect(rig.chat.direct).toHaveLength(1);
 });
@@ -191,7 +190,7 @@ test('A message that may have left is looked for, then sent again as the same on
   expect(rig.chat.direct).toEqual([]);
 
   await again();
-  await expect(states(page)).toHaveText([`#1 · ${working} · 08:45`]);
+  await expect(states(page)).toHaveText([`${working} 08:45`]);
   await says(page, calm);
   expect(asked(rig).slice(2)).toEqual([{ operation, message: text }]);
   expect(rig.chat.direct).toHaveLength(1);
@@ -210,8 +209,11 @@ test('A message whose text is lost can be given up, and is never sent again', { 
   await page.evaluate(() => {
     for (const key of Object.keys(localStorage)) if (key.endsWith(':draft')) localStorage.removeItem(key);
   });
-  await chief(page).click();
-  await atRest(page).click();
+  // Its page closes, then opens again.
+  for (const _ of 'xx') await page.keyboard.press('Escape');
+  await expect(name(page)).not.toHaveText('Nora');
+  await opens(page);
+  await page.keyboard.press('Enter');
   await says(page, 'Envoi à vérifier. Vérifier le reçu');
   await way(page, 'Vérifier le reçu');
   await says(
@@ -252,32 +254,37 @@ test('At rest the field says that a message is not confirmed, and forgets the on
   await says(page, '');
 });
 
-test('A private message and its answer are in the discussion only', { tag: '@flow' }, async ({ page }) => {
+test('A private message and its answer are on the page of their agent only', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 2560, height: 1440 });
   const rig = await day(page, morning());
-  kept(rig, { message: 'Le mot de passe est framboise.', received: now, answered: now + 1000, reply: 'Compris : cassis.' });
-  /** Everything the page holds, its names and its tooltips too, but the discussion. */
+  const texts = ['Le mot de passe est framboise.', 'Compris : cassis.'];
+  kept(rig, { message: texts[0], received: now, answered: now + 1000, reply: texts[1] });
+  /** Everything the window holds, its names and its tooltips too, but the page of Nora. */
   const elsewhere = () =>
     page.evaluate(() => {
       const copy = document.documentElement.cloneNode(true) as HTMLElement;
-      copy.querySelector('[aria-label="Conversation de l’agent"]')?.remove();
+      copy.querySelector('[aria-label="Discussion · Nora"] [aria-label="Conversation de l’agent"]')?.remove();
       return copy.outerHTML;
     });
   const nowhere = async () => expect(await elsewhere()).not.toMatch(/framboise|cassis/);
-  const work = beside(page).getByText('Les filtres sont faits.');
-
-  await opens(page);
-  await expect(work).toBeVisible();
+  /** What shows of it. */
+  const both = async (count: number) => {
+    for (const text of texts) await expect(page.getByText(text).filter({ visible: true })).toHaveCount(count);
+    await nowhere();
+  };
   await page.clock.runFor(4000);
-  await nowhere();
-  expect(rig.calls.filter((call) => call['agent-history'])).toEqual([]);
-  expect(await list(page).getByRole('listitem').count()).toBeGreaterThan(0);
+  await both(0);
+  expect(rig.calls.filter((call) => call['agent-history']?.target?.thread === 't2')).toEqual([]);
 
+  // At rest, alive, then at rest again.
+  await opens(page);
+  await both(1);
   await page.keyboard.press('Enter');
-  await expect(talk(page)).toContainText('Le mot de passe est framboise.');
-  await expect(talk(page)).toContainText('Compris : cassis.');
-  await expect(beside(page).getByRole('region', { name: 'Maintenant' })).toContainText('Les filtres sont faits.');
-  await nowhere();
+  await expect(field(page)).toBeFocused();
+  await both(1);
+  await chief(page).click();
+  await page.clock.runFor(4000);
+  await both(1);
 
   for (const word of ['framboise', 'cassis']) {
     await page.keyboard.press('Control+k');
@@ -286,24 +293,30 @@ test('A private message and its answer are in the discussion only', { tag: '@flo
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0);
   }
+  await page.keyboard.press('Control+k');
+  await page.getByRole('searchbox').fill('Oscar');
+  await page.keyboard.press('Enter');
+  await expect(name(page)).toHaveText('Oscar');
+  await both(0);
+  await opens(page);
+  await both(1);
 
-  await chief(page).click();
-  await expect(work).toBeVisible();
-  await page.clock.runFor(4000);
-  await nowhere();
-
-  await atRest(page).click();
-  await expect(talk(page)).toContainText('Compris : cassis.');
+  // It has finished: what follows goes to the Chief, with nothing of what was said in private.
   rig.subjects[2].state = 'resolved';
   await poll(page);
-  await expect(line(page)).toContainText('Cette activité a changé');
-  await expect(talk(page)).toHaveCount(0);
+  await expect(field(page)).toHaveCount(0);
+  await expect(atRest(page)).toHaveCount(0);
+  await both(1);
+  await beside(page).getByRole('button', { name: 'Demander une suite au Chief…' }).click();
+  await expect(page.getByRole('textbox', { name: 'Message à Fleet' })).toBeFocused();
   await nowhere();
 });
 
 test('A message wakes an agent that sleeps, on a page that stays open until its session is replaced', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1512, height: 944 });
   const { slug } = morning().subjects[2];
+  /** Without a pane it has the name of its work. */
+  const named = 'Filtres de recherche';
   /** Fleet sends a session and a pane only while the agent is awake. */
   const asleep = { state: 'sleeping', session: null, pane: null };
   const awake = (session: string) => ({ state: 'working', session, pane: { agent: 'Nora', state: 'working', harness: 'codex' } });
@@ -318,11 +331,11 @@ test('A message wakes an agent that sleeps, on a page that stays open until its 
     adjust: (board) => void Object.assign(board.desktop.missions[2].members[0], nora),
   });
   await page.getByRole('link', { name: 'Ouvrir le fil ' + slug }).click();
-  await expect(name(page)).toHaveText('Filtres de recherche');
+  await expect(name(page)).toHaveText(named);
   await page.keyboard.press('Enter');
   await page.keyboard.type(text);
   await page.keyboard.press('Enter');
-  await expect(states(page)).toHaveText(['#1 · En file · 08:45']);
+  await expect(states(page)).toHaveText(['En file 08:45']);
   await page.keyboard.type('Et le tri ?');
   for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowLeft');
   const [before, box] = [await places(page), await page.evaluateHandle(() => document.activeElement as HTMLTextAreaElement)];
@@ -343,17 +356,17 @@ test('A message wakes an agent that sleeps, on a page that stays open until its 
   message.received = now + 1000;
   await next(awake('s1'), 'Nora');
   await page.clock.runFor(2000);
-  await expect(states(page)).toHaveText(['#1 · Remis à l’agent · 08:45']);
+  await expect(states(page)).toHaveText(['Remis à l’agent 08:45']);
   Object.assign(message, { answered: now + 2000, reply: 'Celui du formulaire.' });
   await page.clock.runFor(2000);
-  await expect(states(page)).toHaveText(['#1 · Répondu · 08:45']);
+  await expect(states(page)).toHaveText(['Répondu 08:45']);
   await expect(talk(page)).toContainText('Celui du formulaire.');
   await stays();
 
-  await next(asleep, 'Filtres de recherche');
+  await next(asleep, named);
   await next(awake('s2'), 'Nora');
   await page.keyboard.press('Enter');
-  await expect(states(page)).toHaveText(['#1 · Répondu · 08:45', `#2 · ${working} · 08:45`]);
+  await expect(states(page)).toHaveText(['Répondu 08:45', `${working} 08:45`]);
   const sent = rig.calls.flatMap((call) => call['agent-message']?.target ?? []);
   expect(sent).toEqual(Array(2).fill({ thread: message.thread, generation: message.generation, root: message.mission }));
 
@@ -362,29 +375,38 @@ test('A message wakes an agent that sleeps, on a page that stays open until its 
   await poll(page);
   await expect(line(page)).toContainText('Cette activité a changé ou ne figure plus dans le dernier relevé.');
   await expect(line(page)).toContainText('Ton brouillon est gardé.');
-  await expect(talk(page)).toHaveCount(0);
+  await expect(field(page)).toHaveCount(0);
+  await expect(atRest(page)).toHaveAttribute('aria-disabled', 'true');
+  await expect(atRest(page)).toContainText('Merci.');
+  // What was read of the session that left stays, and nothing of the other one comes under it.
+  await expect(states(page)).toHaveText(['Répondu 08:45', `${working} 08:45`]);
+  const read = () => rig.calls.filter((call) => call['agent-history'] || call['agent-stream']).length;
+  const then = read();
+  await page.clock.runFor(4000);
+  expect(read()).toBe(then);
 });
 
 test('A private thread that cannot be read shows nothing of another one, keeps the draft and can be read again', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1512, height: 944 });
   const rig = await day(page, morning());
-  const message = kept(rig, { received: now, answered: now + 1000, reply: 'Pas pour ici.' });
+  const message = kept(rig, { received: now, answered: now + 1000, reply: 'La sienne.' });
   await writes(page);
-  await expect(talk(page)).toContainText('Pas pour ici.');
+  await expect(talk(page)).toContainText('La sienne.');
   await chief(page).click();
   const found = { version: 1, live: true, more: false, messages: [message] };
-  const next = await reads(rig, { ...found, messages: [{ ...message, thread: 't1' }] }, async () => {
+  const foreign = { ...message, thread: 't1', reply: 'Celle d’un autre.' };
+  const next = await reads(rig, { ...found, messages: [foreign] }, async () => {
     await atRest(page).click();
     await field(page).fill('Et le tri ?');
   });
   await says(page, 'Lecture du fil privé impossible. Ton brouillon est gardé. Actualiser le fil');
-  await expect(talk(page)).not.toContainText('Pas pour ici.');
+  await expect(talk(page)).not.toContainText('Celle d’un autre.');
   await expect(beside(page).getByRole('button', { name: 'Envoyer à Nora' })).toBeDisabled();
   await expect.poll(next.calls, 'it reads again by itself').toBe(1);
   await way(page, 'Actualiser le fil');
   await expect.poll(next.calls, 'and at once for the owner').toBe(2);
   next.release(found);
-  await expect(talk(page)).toContainText('Pas pour ici.');
+  await expect(talk(page)).toContainText('La sienne.');
   await says(page, calm);
   await expect(field(page)).toBeFocused();
   await expect(field(page)).toHaveValue('Et le tri ?');

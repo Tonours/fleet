@@ -4,7 +4,7 @@ import { shortName, wholeName } from '../names';
 import { questionAlone, restOf, watchdog } from '../question';
 import { handed } from '../waiting';
 import { Signed } from './chief';
-import { Door, prose } from './request';
+import { Door, prose, type Way } from './request';
 
 /** What the owner wrote, at the right. Nobody else has a bubble. */
 export const bubble =
@@ -13,13 +13,13 @@ export const bubble =
 /** A question that got its answer, told as an exchange: what was asked, the owner's words, what became of them. */
 export function Answered({
   told: { asker, at, question, answer, recipients },
-  open,
+  link,
   board,
   now,
 }: {
   told: Told;
   /** Opens the subject that asked, when it can be opened from here. */
-  open?: (() => void) | null;
+  link?: Way | null;
   board: Snapshot;
   now: string;
 }) {
@@ -31,7 +31,7 @@ export function Answered({
         <>
           <Signed now={now} />
           <p className={prose + ' text-pretty'}>
-            <Door open={open} title={asker ? wholeName(asker, board) : undefined}>
+            <Door {...link} title={asker ? wholeName(asker, board) : undefined}>
               {asker ? shortName(asker, board) : 'Un agent'}
             </Door>
             {report

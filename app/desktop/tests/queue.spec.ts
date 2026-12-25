@@ -181,7 +181,7 @@ test('G5a · without the capability nothing is offered or asked', { tag: '@flow'
   await expect(opener(page)).toHaveCount(0);
   await expect(page.locator('[data-part=opening]')).toContainText('Quatre demandes ne sont pas dans ce relevé.');
   await others(page).click();
-  await expect(page.getByRole('region', { name: 'Ce qui t’attend' })).toBeVisible();
+  await expect(page.getByRole('complementary', { name: 'Ce qui t’attend' })).toBeVisible();
   await expect(opener(page)).toHaveCount(0);
   expect(rig.chat.queue.calls).toEqual([]);
 });
@@ -252,7 +252,8 @@ test('G5a · a vanished request never opens its neighbour', { tag: '@flow' }, as
   await rows(page).nth(50).click();
   await expect(view(page).getByText(/La liste a changé ou expiré/)).toBeVisible();
   await expect(rows(page)).toHaveCount(0);
-  expect(calls).toHaveLength(1);
+  // Its closed dialog shows the session of the subject beside the conversation.
+  expect(calls.filter((call) => !call['agent-history'] && !call['agent-stream'])).toHaveLength(1);
 });
 
 for (const [name, reply] of [

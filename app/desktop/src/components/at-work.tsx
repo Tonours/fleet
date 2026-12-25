@@ -12,7 +12,8 @@ export function AtWork({
 }: {
   agents: readonly ObservedAgent[];
   open: (agent: ObservedAgent) => void;
-  list: () => void;
+  /** Opens the ones that are counted. */
+  list: (agents: readonly ObservedAgent[]) => void;
 }) {
   const most = useMedia(phone) ? 2 : 3;
   /** In the catalogue two agents never have the same name in one project, but two names can read the same once cleaned. */
@@ -35,7 +36,7 @@ export function AtWork({
   const all = each.length <= most;
   const names = joined(
     each.slice(0, all ? most : most - 1).map((agent) => (
-      <Door key={agent.key} open={() => open(agent)} title={agent.fullName ?? undefined}>
+      <Door key={agent.key} open={() => open(agent)} subject={agent.exactRef?.memberId} title={agent.fullName ?? undefined}>
         {agent.name}
         {mark(agent)}
       </Door>
@@ -49,7 +50,7 @@ export function AtWork({
         </>
       ) : (
         <>
-          <Door open={list}>{capital(inWords(each.length))} agents</Door> travaillent, dont {names}.
+          <Door open={() => list(each)}>{capital(inWords(each.length))} agents</Door> travaillent, dont {names}.
         </>
       )}
     </p>

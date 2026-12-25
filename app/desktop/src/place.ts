@@ -117,11 +117,17 @@ export function createPlace() {
     frame = requestAnimationFrame(look);
   }
 
-  /** Gives the opening and the field the room they take. */
+  /** Gives the opening and the field the room they take, and the heads of the other columns the height of the headline. */
   function make() {
-    const rooms = { '--composer': `${foot.offsetHeight}px`, '--opening': `${opening().offsetHeight}px` };
-    const changed = Object.entries(rooms).filter(([name, room]) => main.style.getPropertyValue(name) !== room);
-    for (const [name, room] of changed) main.style.setProperty(name, room);
+    const { style } = main.closest<HTMLElement>('[data-part=split]')!;
+    const rooms = {
+      '--composer': `${foot.offsetHeight}px`,
+      '--opening': `${opening().offsetHeight}px`,
+      // To the fraction of a pixel: on a large screen its lines do not end on a whole one.
+      '--head': `${opening().querySelector('[data-part=head]')!.getBoundingClientRect().height}px`,
+    };
+    const changed = Object.entries(rooms).filter(([name, room]) => style.getPropertyValue(name) !== room);
+    for (const [name, room] of changed) style.setProperty(name, room);
     return changed.length > 0;
   }
 

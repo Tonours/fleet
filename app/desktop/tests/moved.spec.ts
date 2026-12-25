@@ -1,5 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
-import { beside, cause, day, guests, list, name, news, night, now, put, rule, rush, search, type Subject } from './beside';
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { beside, cause, day, guests, list, name, news, night, now, put, rule, rush, search, subjects, type Subject } from './beside';
 import { faint, filled, headline, inSight, poll, recall, request, seedMessages, shapes, tinted, tool, unmarked } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris', viewport: { width: 1512, height: 944 } });
@@ -24,7 +24,8 @@ async function rows(page: Page) {
 }
 const chief = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
 const direct = (page: Page) => page.getByRole('textbox', { name: /^Message direct à / });
-const dialog = (page: Page) => page.getByRole('dialog');
+/** A page that a number or a name opens. */
+const opened = (page: Page, title: string) => page.getByRole('complementary', { name: title });
 
 const failure = 'Factures en double est en échec, son agent s’en occupe.';
 const told = [
@@ -203,30 +204,38 @@ test('AC-4 · with three columns the third one names them, failures first, and t
   for (const check of [shapes, tinted, faint, unmarked, filled]) expect(await check(page), check.name).toEqual([]);
 });
 
-test('A name opens its agent, a number opens exactly what it counts', { tag: '@flow' }, async ({ page }) => {
+test('A name opens its subject, one that has finished too, and a number opens exactly what it counts', { tag: '@flow' }, async ({ page }) => {
   await day(page, { ...night(), moved: { ...night().moved, prs: 1 } });
   const door = (words: string) => opening(page).getByRole('button', { name: words, exact: true });
-  /** Its agent is gone: nothing opens. */
-  await expect(door('Photo de profil')).toHaveCount(0);
+  await door('Photo de profil').click();
+  await expect(name(page)).toHaveText('Photo de profil');
+  await expect(name(page)).toBeFocused();
+  await expect(beside(page).locator('[data-part=head]')).toContainText('PR fusionnée');
+  await page.keyboard.press('Escape');
+  await expect(door('Photo de profil')).toBeFocused();
+
   await door('quatre').click();
-  await expect(dialog(page).getByRole('heading')).toHaveText('N’ont pas bougé');
-  await expect(dialog(page).getByRole('listitem')).toHaveText([
+  await expect(opened(page, 'N’ont pas bougé').getByRole('listitem')).toHaveText([
     ...[/^Notifications par mail/, /^Import des contacts/, /^Calendrier partage/, /^Prix avec taxe/],
   ]);
   await page.keyboard.press('Escape');
   await expect(door('quatre')).toBeFocused();
+
+  const working = opened(page, 'Au travail');
   await door('Trois autres').click();
-  await expect(dialog(page).getByRole('heading')).toHaveText('Au travail');
-  await expect(dialog(page).getByRole('listitem')).toHaveText([/^Export csv/, /^Filtres de recherche/, /^Droits des invites/]);
-  await dialog(page).getByRole('button', { name: 'Tous les sujets' }).click();
-  await expect(page.getByRole('dialog', { name: 'Activités observées' })).toBeVisible();
+  await expect(working.getByRole('heading')).toHaveText('Au travail');
+  await expect(working.getByRole('listitem')).toHaveText([/^Export csv/, /^Filtres de recherche/, /^Droits des invites/]);
+  await working.getByRole('button', { name: 'Tous les sujets' }).click();
+  await expect(subjects(page)).toBeVisible();
+  await expect(working).toHaveCount(0);
   await page.keyboard.press('Escape');
+  await expect(door('Trois autres')).toBeFocused();
   await door('Trois autres').click();
-  await dialog(page).getByRole('button', { name: /^Filtres de recherche/ }).click();
+  await working.getByRole('button', { name: /^Filtres de recherche/ }).click();
   await expect(name(page)).toContainText('Nora');
   await expect(name(page)).toBeFocused();
   await door('deux questions').click();
-  await expect(page.getByRole('dialog', { name: 'Tranché pour toi' }).getByRole('listitem')).toHaveCount(2);
+  await expect(opened(page, 'Tranché pour toi').getByRole('listitem')).toHaveCount(2);
   await page.keyboard.press('Escape');
   await expect(door('deux questions')).toBeFocused();
   await door('Une PR').click();
@@ -243,16 +252,28 @@ test('Above ten subjects a kind is one line, which opens all of it', { tag: '@fl
   ]);
   expect(shown[3][1]).toBe('Photo de profil, Notifications par mail et dix autres');
   expect(shown.slice(7)).toHaveLength(2);
-  await list(page).getByRole('button', { name: /^Douze ont fini/ }).click();
-  await expect(dialog(page).getByRole('listitem')).toHaveCount(12);
-  await page.keyboard.press('Escape');
-  await list(page).getByRole('button', { name: 'Trois n’ont pas bougé' }).click();
-  await expect(dialog(page).getByRole('listitem')).toHaveCount(3);
-  await page.keyboard.press('Escape');
-  const decided = page.getByRole('dialog', { name: 'Tranché pour toi' });
+  const dot = (el: Locator) => el.locator('[data-part=dot]').evaluate((dot) => getComputedStyle(dot).backgroundColor);
+  /** A list of subjects takes the place of the column, and gives it back. */
+  for (const [line, title, count] of [
+    ['Douze ont fini', 'Fini', 12],
+    ['Trois n’ont pas bougé', 'N’ont pas bougé', 3],
+  ] as const) {
+    const from = list(page).getByRole('button', { name: new RegExp('^' + line) });
+    const tone = await dot(from);
+    await from.click();
+    await expect(opened(page, title).getByRole('listitem')).toHaveCount(count);
+    expect(await dot(opened(page, title).locator('[data-part=head]')), 'the dot of its line').toBe(tone);
+    await expect(from).toBeHidden();
+    const [over, column] = [await opened(page, title).boundingBox(), await list(page).boundingBox()];
+    expect([over?.x, over?.width]).toEqual([column?.x, column?.width]);
+    await page.keyboard.press('Escape');
+    await expect(from).toBeFocused();
+  }
+  const decided = opened(page, 'Tranché pour toi');
   const asked = decided.getByRole('listitem').locator('time');
   const times = () => asked.evaluateAll((all) => all.map((el) => (el as HTMLTimeElement).dateTime));
   await list(page).getByRole('button', { name: 'dix questions' }).click();
+  await expect(decided.getByRole('listitem')).toHaveCount(5);
   await decided.getByRole('button', { name: 'Voir les cinq autres' }).click();
   const all = await times();
   expect(all).toHaveLength(10);
@@ -275,7 +296,7 @@ test('AC-3 · the third column says who asked and when as « Tranché pour toi �
   await expect(asked).toHaveText(lines);
   await expect(asked.getByText('Partage de dossier', { exact: true })).toHaveAttribute('title', 'Partage de dossier · PRD-1234');
   await list(page).getByRole('button', { name: 'deux questions' }).click();
-  await expect(dialog(page).getByRole('listitem').locator('p:last-child')).toHaveText(lines);
+  await expect(opened(page, 'Tranché pour toi').getByRole('listitem').locator('p:last-child')).toHaveText(lines);
 });
 
 for (const width of [390, 1512, 2560] as const)
@@ -796,7 +817,7 @@ test('While the lists are read the third column says so, and nobody is chosen be
   await expect(list(page)).toHaveText('Ce qui a bougéTous les sujetsChargement…');
   await expect(beside(page)).toHaveText('DiscussionChargement…');
   held.release('refused');
-  await expect(list(page).getByRole('heading')).toHaveText(['Activités observées']);
+  await expect(list(page).locator('[data-part=moved]')).toHaveCount(0);
   await expect(name(page)).toHaveText('Iris');
 });
 
@@ -837,7 +858,7 @@ for (const [what, change] of [
       await expect(card).toHaveCount(1);
       await expect(card).toContainText('Depuis ton retour');
       await expect(page.locator('[data-part=moved], [data-part=news]')).toHaveCount(0);
-      if (width > 2200) await expect(list(page).getByRole('heading')).toHaveText(['Activités observées']);
+      if (width > 2200) await expect(list(page).locator('[data-part=return]')).toBeVisible();
       await acts['A message'](page);
       await page.clock.runFor(6000);
       expect(marks(rig)).toEqual([]);

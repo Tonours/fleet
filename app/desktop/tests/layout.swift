@@ -47,21 +47,19 @@ let html = """
       </div></main>
     </div>
     <div id="side-pane">
-      <aside class="absolute inset-0 z-30 min-[75rem]:static min-[75rem]:h-full">
-        <div data-part="subject" class="group/subject flex h-full min-h-0 min-w-0 flex-col [container-type:size]">
-          <div data-part="head" class="gutter"><h2>Agent</h2></div>
-          <div class="column scroller min-h-0 flex-1 scroll-pb-20 overscroll-contain">
-            <div class="flex min-h-full flex-col">
-              <p>Agent</p>
-              <div class="foot"><button class="composer-box"></button></div>
-            </div>
+      <aside class="absolute inset-0 z-30 flex min-h-0 min-w-0 flex-col wrap-anywhere min-[75rem]:static min-[75rem]:z-auto min-[75rem]:[container-type:size]">
+        <div data-part="head" class="gutter"><h2>Agent</h2></div>
+        <div data-part="subject" class="column scroller min-h-0 flex-1">
+          <div class="flex min-h-full flex-col">
+            <p>Agent</p>
+            <div class="foot"><button class="composer-box"></button></div>
           </div>
         </div>
       </aside>
     </div>
     <div id="list-pane">
-      <aside data-part="agent-overview" class="flex h-full min-w-0 flex-col max-[137.5rem]:hidden">
-        <div data-part="head" class="gutter"><h2>Agents</h2></div>
+      <aside data-part="moved" class="flex h-full min-w-0 flex-col wrap-anywhere">
+        <div data-part="head" class="gutter"><h2>Ce qui a bougé</h2></div>
       </aside>
     </div>
   </div>
@@ -120,7 +118,7 @@ class LayoutCheck: NSObject, WKNavigationDelegate {
             const part = wide / (three ? 15 : 11);
             const shown = (el) => el.getClientRects().length ? box(el).width : 0;
             near(name + ' column', column, two ? 5 * part : wide);
-            near(name + ' second column', shown(side), two ? 6 * part - 1 : 0);
+            near(name + ' second column', shown(side), two ? 6 * part : 0);
             near(name + ' third column', shown(list), three ? 4 * part - 1 : 0);
             // The bar ends where the text under it ends, its scroll bar left out. Its tabs stand on its line.
             const header = document.querySelector('header');

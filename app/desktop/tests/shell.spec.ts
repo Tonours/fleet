@@ -314,7 +314,8 @@ test('help lists every shortcut that works', { tag: '@flow' }, async ({ page }) 
   await page.keyboard.press('?');
   const help = page.getByRole('dialog', { name: 'Raccourcis' });
   await expect(help.locator('kbd')).toHaveText([
-    ...['1', 'P', '2', 'J', 'K'],
+    ...['1', 'F', 'P', '2', 'R', 'J', 'K'],
+    ...['←', '→', '↑', '↓', 'Échap'],
     ...['1–9', '↑', '↓', 'Entrée', 'Échap'],
     ...['Entrée', 'Maj Entrée', '/', 'Ctrl/⌘ K', 'H', '?'],
     ...['Ctrl/⌘ +', 'Ctrl/⌘ -', 'Ctrl/⌘ 0'],
@@ -338,7 +339,7 @@ test('G9 · help reads the keys first and shows them last', { tag: '@flow' }, as
       };
     }),
   );
-  expect(pairs).toHaveLength(17);
+  expect(pairs).toHaveLength(20);
   for (const pair of pairs) expect(pair).toEqual({ order: ['DT', 'DD'], keys: true, shown: true });
   await expect(help.locator('dd')).toContainText(['Fleet', 'Mes PR', 'Reviews']);
   const columns = () =>

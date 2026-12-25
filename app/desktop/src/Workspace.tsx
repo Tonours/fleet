@@ -30,10 +30,8 @@ import { Stopped, type Stop } from '#components/stopped';
 import { Check } from '#components/verifications';
 import { Button } from '#components/ui/button';
 import { present, questionKey, verificationRecourse } from './board';
-import { type Cursor, type Reading, type Scope, type Space, pullKey, shortcuts, spaces } from './desktop';
-import type { Decided } from './dialogue';
+import { type Cursor, type Scope, type Space, pullKey, shortcuts, spaces } from './desktop';
 import { isDesktopMessageAvailable } from './dialogueState';
-import { DecidedDialog } from './Decided';
 import { Decision, type AnswerKeys } from './Decision';
 import { Help } from './Help';
 import { singleKeys, useSingleKeys } from './singleKeys';
@@ -53,13 +51,11 @@ import { threadOf, type Asking } from './beside';
 import { columns, useMedia } from './media';
 import { behindModal, focusTitle, modalOpen, ReturnFocus } from './modal';
 import { wholeName } from './names';
-import { headline, type Opens, type Subject } from './opening';
+import { headline, type Opens } from './opening';
 import { createPlace, type Place, type Unseen } from './place';
 import { Palette, type Goal, type Loaded } from './Palette';
 import { Access } from './AccessDialog';
-import { AgentsDialog } from './AgentDetail';
-import { AgentOverview } from './AgentOverview';
-import { observedAgents, revalidateAgentRef, threadLinks, type ObservedAgent } from './agents';
+import { observedAgents, revalidateAgentRef, threadLinks, toldApart, type ObservedAgent } from './agents';
 import { ThreadLinks, type ThreadLink } from './Markdown';
 import { Blockages } from './BlockagesDialog';
 import { Queue } from './QueueDialog';
@@ -67,14 +63,15 @@ import { ResultDialog } from './ResultDialog';
 import type { Pull } from './proofs';
 import { identity } from './requests';
 import { Conversation } from './Conversation';
-import { MovedColumn, SubjectsDialog } from './Moved';
+import { MovedColumn } from './Moved';
 import { QueuedMessages, useChiefQueue } from './ChiefQueue';
 import { useReturn } from './Return';
 import { Reviews } from './Reviews';
-import { SubjectColumn, useSubject } from './SubjectColumn';
+import { Pages, usePages, type List } from './Pages';
 import { watchdog } from './Titles';
 import { useAnswers } from './useAnswers';
 import { useMoved } from './useMoved';
+import { useWalk } from './useWalk';
 import { useNews, useVisit } from './visits';
 import { about, agentOf, countOf, handed, reminder, waitingList, type Waiting } from './waiting';
 import { isRecent, Personal } from './Work';
@@ -97,9 +94,6 @@ type Private = 'access' | 'blockages';
 type DialogState =
   | 'help'
   | 'search'
-  | { kind: 'agents'; filter?: string; only?: string[] }
-  | { kind: 'subjects'; title: string; subjects: Subject[] }
-  | { kind: 'decided'; decided: Decided; board: Reading }
   | 'queue'
   | Private
   | `${Private}FromQueue`;
@@ -330,12 +324,13 @@ export const Workspace = memo(function Workspace(props: Props) {
   // Another source or journal replaces this whole workspace, dialogs included.
   const connection = props.disabled ? null : JSON.stringify(board.daemon ?? null);
   const daemonKey = board.daemon ? JSON.stringify(board.daemon) : null;
+  /** An agent that asks can be asleep: a pause of Fleet does that. One that is read can have finished. */
   const roster = useMemo(() => observedAgents(board, {
-    offline: props.disabled, target: props.target, connection: daemonKey,
+    offline: props.disabled, target: props.target, connection: daemonKey, sleeping: true, finished: true,
   }), [board, props.disabled, props.target, daemonKey, props.day]);
   useLayoutEffect(() => {
-    if (!checks) setDialog((open) => (typeof open === 'string' && open.startsWith('access') ? undefined : open));
-    if (!blockages) setDialog((open) => (typeof open === 'string' && open.startsWith('blockages') ? undefined : open));
+    if (!checks) setDialog((open) => (open?.startsWith('access') ? undefined : open));
+    if (!blockages) setDialog((open) => (open?.startsWith('blockages') ? undefined : open));
   }, [checks, blockages]);
   const [recent, setRecent] = useState(false);
   const [personalReset, resetPersonal] = useState(0);
@@ -372,7 +367,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   const trust = board.needsYou.trust.items.length + omitted.counts.trust;
   const tools = useMemo<Tool[]>(
     () => [
-      { label: 'Tous les sujets', open: () => setDialog({ kind: 'agents' }) },
+      { label: 'Tous les sujets', open: () => acts.current.openList({ kind: 'every' }) },
       ...(blockages ? [{ label: 'Agents bloqués', open: () => setDialog('blockages'), disabled: props.disabled }] : []),
       ...(checks ? [{ label: 'Accès par dépôt', open: () => setDialog('access'), disabled: props.disabled }] : []),
       { label: 'Raccourcis', open: () => setDialog('help'), shortcut: letters ? '?' : '' },
@@ -391,7 +386,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     ...tools.slice(1),
   ];
 
-  const Observation = typeof dialog === 'string' && dialog.startsWith('blockages') ? Blockages : Access;
+  const Observation = dialog?.startsWith('blockages') ? Blockages : Access;
 
   // Keep the exact question being read. Another group sharing a member can
   // have different choices, and an omission does not prove a resolution.
@@ -477,7 +472,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   const visit = useVisit(board.at, () => {
     forget(given.length);
     back();
-    if (subject.opened || subject.drafted() || modalOpen() || conversationDraft || decisionDraft) return;
+    if (pages.opened || pages.drafted() || modalOpen() || conversationDraft || decisionDraft) return;
     flushSync(() => {
       if (!kept && !lost) pick(undefined);
       openAgain((n) => n + 1);
@@ -491,9 +486,9 @@ export const Workspace = memo(function Workspace(props: Props) {
   });
   const following = useMedia('(min-width: 137.5rem)');
   const asked = { raised, visit: visit.count };
-  const recap = useReturn(props, space, asked, (decided) => setDialog({ kind: 'decided', decided, board }));
+  const recap = useReturn(props, space, asked, (decided) => openList({ kind: 'decided', decided, board }));
   const moved = useMoved(props, asked, recap, following);
-  const subject = useSubject(props, roster, daemonKey, request, answered, moved.threads, openings);
+  const pages = usePages(props, daemonKey, roster, request, answered, moved, openings, waits);
   const greeting = headline({
     board,
     now: board.at,
@@ -529,7 +524,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       visitAlerts(0);
     }
     // The owner moves: what is open no longer leads back to where it was opened.
-    subject.stay();
+    pages.stay();
     move.current = true;
     // A space that has been opened stays mounted: leaving it at once must not reset it.
     setComplete(true);
@@ -542,7 +537,7 @@ export const Workspace = memo(function Workspace(props: Props) {
 
   /** Under 75rem what is open covers the conversation: going there closes it. */
   function toChief(quiet = false) {
-    if (!subject.columns) subject.close();
+    if (!pages.columns) pages.clear();
     go('chief', quiet);
   }
 
@@ -556,15 +551,15 @@ export const Workspace = memo(function Workspace(props: Props) {
       } else if (item || decision) {
         if (item) pick(item);
         hold(decision);
-        if ((decision?.id ?? item?.question?.id) === told?.id) subject.bring();
-        else subject.close();
+        if ((decision?.id ?? item?.question?.id) === told?.id) pages.bring();
+        else pages.clear();
       }
       if (!wide) raise({ answers: given.length });
     });
     place.request();
     title.current?.focus({ preventScroll: true });
   }
-  const reach = (item: Waiting) => () => toRequest(item);
+  const reach = (item?: Waiting) => () => toRequest(item);
 
   /** The daemon has the answer: what waits next takes the place, and the answer goes on in the conversation. */
   function confirm(receipt: Receipt, draft: Draft | undefined, sent: boolean) {
@@ -613,55 +608,58 @@ export const Workspace = memo(function Workspace(props: Props) {
     setDialog('search');
   }
 
-  function inspectAgent(item: Pick<ObservedAgent, 'exactRef' | 'name'>, searched = false) {
-    const ref = item.exactRef;
-    if (!ref) {
-      // Only narrow the list by text. A name never selects a particular activity.
-      setDialog({ kind: 'agents', filter: item.name });
-      return;
-    }
+  /** Every page has its place in Fleet. Returns the space it is opened from: closing it leads back there. */
+  function toPages(searched = false) {
+    const from = shown.current;
+    // The search only moves the view: a receipt held back stays unchecked.
+    go('chief', from === 'chief' ? deferred : searched);
+    setDialog(undefined);
+    return from === 'chief' ? undefined : from;
+  }
+  function openList(list: List, searched?: boolean) {
+    pages.openList(list, toPages(searched));
+  }
+  function inspectAgent({ exactRef: ref }: Pick<ObservedAgent, 'exactRef'>, searched?: boolean) {
+    // A name never selects a particular activity: the list holds the ones that nothing else can open.
+    if (!ref) return openList({ kind: 'every' }, searched);
     const matched = revalidateAgentRef(board, ref, {
       offline: props.disabled,
       target: props.target,
       connection: daemonKey,
     });
-    moved.act();
-    // An agent has one place, the second column of Fleet.
-    const from = shown.current;
-    // The search only moves the view: a receipt held back stays unchecked.
-    go('chief', from === 'chief' ? deferred : searched);
-    setDialog(undefined);
-    subject.open(ref, !matched, from === 'chief' ? undefined : from);
+    pages.open(ref, !matched, toPages(searched));
   }
-  function closeSubject() {
-    const from = subject.close();
+  function closePage(kind?: 'subject' | 'list') {
+    const from = pages.close(kind);
     if (from) go(from);
   }
   /** Goes to the field for the Chief. The one of an agent goes at rest. */
   function writeToChief() {
-    subject.listen();
+    pages.listen();
     setRevealComposer(true);
   }
-  // A link keeps the function of an earlier drawing.
-  const inspecting = useRef(inspectAgent);
+  // A link and the menu keep the functions of an earlier drawing.
+  const acts = useRef({ inspectAgent, openList });
   useLayoutEffect(() => {
-    inspecting.current = inspectAgent;
+    acts.current = { inspectAgent, openList };
   });
   // A thread named in a reply opens like its observed activity.
   const threadLink = useMemo<ThreadLink>(() => {
     const find = threadLinks(board, { offline: props.disabled, target: props.target, connection: daemonKey });
     return (token) => {
       const item = find(token);
-      return item ? () => inspecting.current(item) : null;
+      return item && { open: () => acts.current.inspectAgent(item), subject: item.exactRef?.memberId };
     };
   }, [board, props.disabled, props.target, daemonKey]);
 
   /** What a name or a number of the Chief's words opens. Null when its agent can no longer open. */
   function reachTold(opens: Opens) {
-    if (opens.to === 'subject') return threadLink(opens.subject.thread ?? '');
-    if (opens.to === 'pulls') return () => go('personal');
-    if (opens.to === 'decided') return () => setDialog({ kind: 'decided', decided: opens.decided, board });
-    return () => setDialog({ kind: 'subjects', title: opens.title, subjects: opens.subjects });
+    if (opens.to === 'subject') return threadLink(opens.subject.thread);
+    if (opens.to === 'pulls') return { open: () => go('personal') };
+    if (opens.to === 'decided') return { open: () => openList({ kind: 'decided', decided: opens.decided, board }) };
+    const { title, subjects } = opens;
+    const rows = subjects.map(({ thread: id, name, fact }) => ({ id, name, does: fact }));
+    return { open: () => openList({ kind: 'counted', title, rows }) };
   }
 
   /** Follow the palette. It only moves the view and the focus. */
@@ -676,7 +674,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       return;
     }
     if (to.agentRef || to.agentsSection) {
-      inspectAgent({ exactRef: to.agentRef ?? null, name: to.agentName ?? '' }, true);
+      inspectAgent({ exactRef: to.agentRef ?? null }, true);
       return;
     }
 
@@ -822,17 +820,28 @@ export const Workspace = memo(function Workspace(props: Props) {
 
   /** The page does not move: what was being read stays. A digit from there shows the answer that it picks. */
   const toTitle = () => title.current?.focus({ preventScroll: true });
-  /** The last focus was beside the conversation. The browser can take it from a hidden column before this knows its width. */
-  const aside = useRef(false);
-  /** A narrower window has no room for the column that had the focus: the conversation takes it. */
-  useLayoutEffect(() => {
-    const now = document.activeElement;
-    if (aside.current && (now === document.body || !now?.getClientRects().length)) toTitle();
-  }, [subject.columns, following]);
+  /** The page or the column beside the conversation that had the focus last. The browser can take it from a hidden one before this knows. */
+  const aside = useRef<Element | null>(null);
   /**
-   * Escape leaves one thing at a time: the text being written, what is unfolded, the page opened last, then the
-   * answers. A name that opens is no control of the answers: every key keeps its meaning there. The headline and
-   * the question are none either, but the digits stay with the options.
+   * What had the focus left. The page that shows in its place takes it: the one under it, or the one that covers it in
+   * a narrower window. For a column that has no room any more, the conversation does.
+   */
+  useLayoutEffect(() => {
+    // One that the owner closed gives it back to its opener first.
+    queueMicrotask(() => {
+      const now = document.activeElement;
+      const left = aside.current;
+      if (!left || (now !== document.body && now?.getClientRects().length)) return;
+      const page = (!left.isConnected || left.matches('[hidden]')) && document.querySelector<HTMLElement>('#side-pane > aside:not([hidden]) h2');
+      if (page) page.focus({ preventScroll: true });
+      else toTitle();
+    });
+  }, [pages.columns, following, pages.page]);
+  const steps = useWalk(pages, main, title);
+  /**
+   * Escape leaves one thing at a time: the text being written, what is unfolded in the conversation, the page
+   * opened last, then the answers. A name that opens is no control of the answers: every key keeps its meaning
+   * there. The headline and the question are none either, but the digits stay with the options.
    */
   const key = useEffectEvent((e: KeyboardEvent) => {
     main.current?.removeAttribute('data-pointer-focus');
@@ -855,19 +864,24 @@ export const Workspace = memo(function Workspace(props: Props) {
     if (key.length === 1 && !singleKeys()) return;
     const answers = at.closest('[data-part=ask-decision]');
     if (key === 'escape') {
-      const fold = at.closest('details[open]');
+      const fold = at.closest('main details[open]');
       if (at.matches('[data-part=composer] textarea, [data-part=ask-decision] textarea')) toTitle();
       else if (fold instanceof HTMLDetailsElement) {
         fold.open = false;
         fold.querySelector('summary')?.focus();
-      } else if (space === 'chief' && subject.opened) closeSubject();
+      } else if (space === 'chief' && pages.opened) closePage();
       else if (at.closest('[data-part=priority]')) toTitle();
       else if (at.closest('input, textarea, select')) return;
       else go('chief');
       e.preventDefault();
       return;
     }
-    if (at.closest('input, textarea, select, [role=combobox], [role=listbox], [role=menu], [contenteditable=true]')) return;
+    if (at.closest('input, select, [role=combobox], [role=listbox], [role=menu], [contenteditable=true]')) return;
+    if (space === 'chief' && key.startsWith('arrow') && !e.shiftKey) {
+      if (steps.key(e)) e.preventDefault();
+      return;
+    }
+    if (at.closest('textarea')) return;
     if (!at.closest('[data-part=door]')) {
       if (answers && !at.matches('h2, h3')) return;
       if (/^\d$/.test(key) && deciding && (answers || at === title.current || at.closest('[data-asks]'))) return;
@@ -878,9 +892,9 @@ export const Workspace = memo(function Workspace(props: Props) {
       if (shortcuts[key] !== 'chief' || space !== 'chief' || !request) flushSync(() => go(shortcuts[key], false, false));
       else if (!e.repeat) toRequest();
     } else if (key === 'h' && space === 'personal') setRecent(!recent);
+    else if ((key === 'j' || key === 'k') && space === 'chief') steps.key(e);
     else if (key === 'j' || key === 'k') {
-      const lists = [main.current, listSlot];
-      const items = lists.flatMap((list) => [...(list?.querySelectorAll<HTMLElement>('[data-item]') ?? [])]).filter(
+      const items = [...(main.current?.querySelectorAll<HTMLElement>('[data-item]') ?? [])].filter(
         (el) => el.getClientRects().length && !el.matches(':disabled, details:not([open]) details > summary'),
       );
       const index = item ? items.indexOf(item) : -1;
@@ -890,7 +904,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       // The message field may still be there, hidden: show it before the focus.
       flushSync(toChief);
       const box = main.current?.querySelector<HTMLTextAreaElement>('[data-part=composer] textarea');
-      if (subject.writes) writeToChief();
+      if (pages.writes) writeToChief();
       else if (box) {
         box.focus();
         // With its button, and why nothing can be sent.
@@ -934,11 +948,11 @@ export const Workspace = memo(function Workspace(props: Props) {
     { label: 'Voir les agents bloqués', left: counts.blocked, open: openBlockages },
     { label: 'Voir les accès', left: counts.trust, open: openAccess },
   ].filter(({ left }) => left > 0);
-  const ways = { next, reach, openAll: openQueue };
+  const ways = { next, reach, openAll: () => openList({ kind: 'waits' }) };
   const talk = d.dialogue && first ? () => talkAbout(about(first)) : undefined;
   const advice = asks?.options?.find((o) => o.key === asks.recommended)?.label || asks?.recommendedText;
   const live = roster.items.filter((agent) => agent.livePositive);
-  const wake = subject.writes ? writeToChief : undefined;
+  const wake = pages.writes ? writeToChief : undefined;
   const opening = (
     <Opening
       headline={unread ? count : greeting.text}
@@ -961,7 +975,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       )}
       told={!wide && request && last ? handed(last.recipients, board, true).join(' ') : null}
       label={lost || asks ? 'À décider' : 'À vérifier'}
-      beside={subject.beside}
+      beside={pages.beside}
       brief={moved.brief}
       write={d.dialogue ? writeToChief : undefined}
     >
@@ -1067,13 +1081,19 @@ export const Workspace = memo(function Workspace(props: Props) {
     <AtWork
       agents={live}
       open={inspectAgent}
-      list={() => setDialog({ kind: 'agents', only: live.map(({ key }) => key) })}
+      list={(agents) => {
+        const rows = agents.map((one) => ({ id: one.thread?.member ?? one.key, name: toldApart(one, agents) }));
+        openList({ kind: 'counted', title: 'Au travail', rows });
+      }}
     />
   );
 
   return (
     <ThreadLinks.Provider value={threadLink}>
-    <div data-part="workspace" onFocus={({ target }) => { aside.current = !!target.closest('#side-pane, #list-pane'); }}>
+    <div data-part="workspace" onFocus={({ target }) => {
+      aside.current = target.closest('#side-pane > aside, #list-pane');
+      steps.met(target);
+    }}>
       {nav &&
         createPortal(
           <Spaces
@@ -1127,10 +1147,9 @@ export const Workspace = memo(function Workspace(props: Props) {
       )}
       {(dialog === 'help' ||
         dialog === 'search' ||
-        typeof dialog === 'object' ||
         (dialog === 'queue' && entire) ||
-        (typeof dialog === 'string' && dialog.startsWith('access') && checks) ||
-        (typeof dialog === 'string' && dialog.startsWith('blockages') && blockages)) && (
+        (dialog?.startsWith('access') && checks) ||
+        (dialog?.startsWith('blockages') && blockages)) && (
         <ReturnFocus>
           {dialog === 'help' ? (
             <Help close={() => setDialog(undefined)} />
@@ -1144,31 +1163,8 @@ export const Workspace = memo(function Workspace(props: Props) {
               loaded={loaded.current}
               tools={offered}
               go={follow}
-              openAgents={() => setDialog({ kind: 'agents' })}
               close={() => setDialog(undefined)}
             />
-          ) : typeof dialog === 'object' && dialog.kind === 'agents' ? (
-            <AgentsDialog
-              initialFilter={dialog.filter}
-              only={dialog.only}
-              onCheckBlockages={openBlockages}
-              board={board}
-              offline={props.disabled}
-              target={props.target}
-              connection={daemonKey}
-              onInspect={inspectAgent}
-              close={() => setDialog(undefined)}
-            />
-          ) : typeof dialog === 'object' && dialog.kind === 'subjects' ? (
-            <SubjectsDialog
-              title={dialog.title}
-              subjects={dialog.subjects}
-              reach={reachTold}
-              openList={() => setDialog({ kind: 'agents' })}
-              close={() => setDialog(undefined)}
-            />
-          ) : typeof dialog === 'object' ? (
-            <DecidedDialog decided={dialog.decided} board={dialog.board} close={() => setDialog(undefined)} />
           ) : dialog === 'queue' ? (
             <Queue
               scope={props}
@@ -1185,7 +1181,7 @@ export const Workspace = memo(function Workspace(props: Props) {
             <Observation
               scope={props}
               connection={connection}
-              openQueue={typeof dialog === 'string' && dialog.endsWith('FromQueue') && entire ? () => setDialog('queue') : undefined}
+              openQueue={dialog.endsWith('FromQueue') && entire ? () => setDialog('queue') : undefined}
               close={() => setDialog(undefined)}
             />
           )}
@@ -1193,38 +1189,34 @@ export const Workspace = memo(function Workspace(props: Props) {
       )}
       {paneSlot && createPortal(
         <Tab active={space === 'chief'} from={from}>
-          <SubjectColumn
-            subject={subject}
+          <Pages
+            pages={pages}
             scope={props}
-            roster={roster}
+            waits={waits}
             keys={keys}
             shown={space === 'chief'}
+            close={closePage}
+            reach={reach}
+            talk={d.dialogue ? talkAbout : undefined}
             onSent={moved.act}
-            openList={() => setDialog({ kind: 'agents' })}
-            close={closeSubject}
+            openQueue={openQueue}
+            openBlockages={openBlockages}
           />
         </Tab>,
         paneSlot,
       )}
-      {listSlot && createPortal(
+      {listSlot && d.dialogue && following && createPortal(
         <Tab active={space === 'chief'} from={from}>
           {moved.column === null ? (
-            <AgentOverview
-              roster={roster}
-              onInspect={inspectAgent}
-              onCheckBlockages={openBlockages}
-              onOpenList={() => setDialog({ kind: 'agents' })}
-            >
-              {d.dialogue && following && recap.summary}
-            </AgentOverview>
+            <div className="scroller h-full overscroll-contain px-(--inset) pt-3 pb-6">{recap.summary}</div>
           ) : (
             <MovedColumn
               column={moved.column}
               board={board}
               roster={roster}
-              current={subject.pages[0]?.ref?.missionId}
+              current={pages.mission}
               reach={reachTold}
-              openList={() => setDialog({ kind: 'agents' })}
+              openList={() => openList({ kind: 'every' })}
             />
           )}
         </Tab>,

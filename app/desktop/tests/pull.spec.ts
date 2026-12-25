@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { Reading } from '../src/desktop';
-import { beside, cause, day, morning, name, now, portal, search, type Ask } from './beside';
+import { beside, cause, day, every, morning, name, now, portal, search, type Ask } from './beside';
 import { changed, checks, many, pulls } from './pull';
 import { faint, focusMark, headline, inSight, poll, request, seedMessages, shapes, tinted, unmarked } from './rig';
 
@@ -21,7 +21,6 @@ async function opens(page: Page, agent: string) {
   await page.keyboard.press('Enter');
   await expect(name(page)).toHaveText(agent);
 }
-const facts = (page: Page) => page.getByRole('tab', { name: 'État et liens' }).click();
 const space = (page: Page, name: string) => page.getByRole('navigation').getByRole('button', { name, exact: true }).click();
 
 const section = (page: Page) => beside(page).locator('[data-part=agent-pull]');
@@ -43,7 +42,8 @@ async function digit(page: Page, n: 1 | 2) {
 }
 /** A click on plain text takes the focus from what had it, and gives it to nothing. */
 const away = (page: Page) => section(page).getByRole('heading').click();
-const nowhere = (page: Page) => page.evaluate(() => document.activeElement === document.body);
+/** What a click on the words of the page gives the focus to. */
+const words = (page: Page) => beside(page).getByRole('region', { name: 'Conversation de l’agent' });
 
 /** A reading that takes its time, until it is let go. */
 function held(part = '') {
@@ -142,13 +142,14 @@ for (const [width, height, clicks] of [[1280, 820, 34], [1512, 944, 34], [2560, 
     expect(fields).toEqual(['Message à Fleet']);
   });
 
-test('On one page it is with the state and the links, every file folded, and nothing is read before', { tag: '@flow' }, async ({ page }) => {
+test('On one page it is under the words of its agent, every file folded, and nothing is read before', { tag: '@flow' }, async ({ page }) => {
   const { pull, refresh } = await start(page, 'one');
-  await opens(page, 'Iris');
   await refresh();
   expect(pull.calls).toEqual([]);
-  await facts(page);
+  await opens(page, 'Iris');
   await expect(rows(page)).toHaveCount(3);
+  const words = (await beside(page).locator('[data-target=top]').boundingBox())!;
+  expect((await section(page).boundingBox())!.y).toBeGreaterThanOrEqual(words.y + words.height);
   expect(await unfolded(page)).toEqual([]);
   expect(pull.parts()).toEqual(['detail', 'files 1']);
   await rows(page).nth(0).locator('summary').click();
@@ -243,7 +244,7 @@ test('What leaves with the focus gives it to the title of the page', { tag: '@fl
   await summary.focus();
   await away(page);
   await commit('d', 'src/after.ts');
-  expect(await nowhere(page), 'the owner had left it').toBe(true);
+  await expect(words(page), 'the owner had left it').toBeFocused();
   await github(page).focus();
   await commit('e', 'src/last.ts');
   await expect(github(page), 'what stays keeps it').toBeFocused();
@@ -541,12 +542,7 @@ test('A page that is hidden reads nothing, and reads again when it shows', { tag
   for (const [red, fact, leave, back] of [
     ['espace', 'Draft', list, () => space(page, 'Fleet')],
     ['agent', 'Checks failed', () => opens(page, 'Nora'), () => page.keyboard.press('Escape')],
-    [
-      'champ',
-      'Conflicts with base',
-      () => beside(page).getByRole('button', { name: /^Écrire à l’agent/ }).click(),
-      () => page.getByRole('button', { name: /^Message à Fleet/ }).click(),
-    ],
+    ['liste', 'Conflicts with base', () => every(page), () => page.keyboard.press('Escape')],
   ] as const) {
     await leave();
     pull.calls.length = 0;
@@ -655,7 +651,7 @@ test('A focus that moved while files were read stays where it is', { tag: '@flow
   last.go();
   await expect(rows(page)).toHaveCount(45);
   await expect(more(page)).toHaveCount(0);
-  expect(await nowhere(page)).toBe(true);
+  await expect(words(page)).toBeFocused();
 });
 
 test('What was folded and unfolded comes back with the subject, and with its next commit', { tag: '@flow' }, async ({ page }) => {
@@ -711,7 +707,7 @@ test('Two pages of the same PR show the same files unfolded', { tag: '@flow' }, 
   await expect.poll(() => unfolded(page)).toEqual([1]);
 });
 
-test('A narrower window keeps what was open, a wider one opens the others, one page keeps what was unfolded', { tag: '@flow' }, async ({ page }) => {
+test('A narrower window keeps what was open, down to one page, and a wider one opens the others', { tag: '@flow' }, async ({ page }) => {
   const { refresh } = await start(page, 'three');
   await expect(rows(page)).toHaveCount(3);
   await page.setViewportSize(sizes.two);
@@ -722,9 +718,8 @@ test('A narrower window keeps what was open, a wider one opens the others, one p
   expect(await unfolded(page)).toEqual([0]);
   await rows(page).nth(2).locator('summary').click();
   await page.setViewportSize({ width: 900, height: 944 });
-  await facts(page);
   await expect(rows(page)).toHaveCount(3);
-  expect(await unfolded(page)).toEqual([2]);
+  expect(await unfolded(page)).toEqual([0, 2]);
   await page.setViewportSize(sizes.two);
   await expect(rows(page)).toHaveCount(3);
   await expect.poll(() => unfolded(page)).toEqual([0, 2]);
@@ -780,7 +775,6 @@ for (const colorScheme of ['light', 'dark'] as const)
       await start(page, size, pull);
       if (size === 'one') {
         await opens(page, 'Iris');
-        await facts(page);
         await expect(rows(page)).toHaveCount(20);
         await rows(page).nth(1).locator('summary').click();
         await expect(more(page)).toBeVisible();

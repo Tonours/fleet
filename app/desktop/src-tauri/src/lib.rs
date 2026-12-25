@@ -9,6 +9,7 @@ mod board;
 pub mod conversation;
 pub mod decisions;
 pub mod desktop;
+pub mod jump;
 pub mod missions;
 pub mod personal;
 pub mod proofs;
@@ -358,8 +359,8 @@ async fn pooled(
 ) -> Result<Value, Failure> {
     // Only replay idempotent reads after transport loss. A refusal, malformed
     // frame, timeout or cancellation discards the connection and its manifest.
-    // An access check scans the owner's files and a look at the blocked agents
-    // asks their host: one gesture, one attempt.
+    // An access check scans the owner's files, a look at the blocked agents
+    // asks their host and a jump moves what it shows: one gesture, one attempt.
     if !matches!(
         method,
         "desktop-snapshot"
@@ -468,10 +469,12 @@ async fn exchange(
     let queue = supported && hello["methods"][attention::METHOD] == "owner-terminal";
     let checks = supported && hello["methods"][access::METHOD] == "owner-terminal";
     let blocked = supported && hello["methods"][blockages::METHOD] == "owner-terminal";
+    let jumps = supported && hello["methods"][jump::METHOD] == "owner";
     if (method == personal::METHOD && !personal)
         || (method == attention::METHOD && !queue)
         || (method == access::METHOD && !checks)
         || (method == blockages::METHOD && !blocked)
+        || (method == jump::METHOD && !jumps)
         || (method == review_request::METHOD && !review)
         || (proofs::METHODS.contains(&method) && !proofs)
         || (missions::METHODS.contains(&method) && !missions)
@@ -493,7 +496,7 @@ async fn exchange(
         } else {
             &result["version"]
         };
-        if version != 1 {
+        if version != 1 && method != jump::METHOD {
             return Err(Failure::Incompatible);
         }
         if method == "desktop-snapshot" {
@@ -515,6 +518,7 @@ async fn exchange(
             result["desktop"]["attention"] = json!(queue);
             result["desktop"]["access"] = json!(checks);
             result["desktop"]["blockages"] = json!(blocked);
+            result["desktop"]["jump"] = json!(jumps);
         }
         result
     } else if method == "desktop-snapshot" {
@@ -562,6 +566,7 @@ async fn request(
         attention::METHOD,
         access::METHOD,
         blockages::METHOD,
+        jump::METHOD,
         conversation::STREAM,
     ]
     .contains(&method)
@@ -597,6 +602,7 @@ async fn request(
                     || method == attention::METHOD
                     || method == access::METHOD
                     || method == blockages::METHOD
+                    || method == jump::METHOD
                     || method == review_request::METHOD
                     || proofs::METHODS.contains(&method)
                     || missions::METHODS.contains(&method) =>
@@ -1001,6 +1007,94 @@ mod tests {
         negotiates_alone(blockages::METHOD, "blockages", access::METHOD, "access").await;
     }
 
+    // it: showing a terminal is the daemon's own `jump`. Its right is `owner`,
+    // its reply has no version, and what the daemon says of itself is not read.
+    #[tokio::test]
+    async fn a_terminal_shows_only_where_the_owner_may_jump() {
+        let peer = |right: Option<&str>, reply: Value| {
+            let mut methods = json!({"status":"public","board":"any","desktop-snapshot":"any",
+                "desktop-feed":"any","desktop-reviews":"any"});
+            if let Some(right) = right {
+                methods[jump::METHOD] = json!(right);
+            }
+            format!(
+                "{}\n{}\n{}\n",
+                json!({"id":"hello","ok":true,"result":{"protocol":1,"methods":methods}}),
+                json!({"id":"status","ok":true,"result":{"pid":1,"paused":false}}),
+                reply
+            )
+        };
+        let snapshot = json!({"id":"desktop-snapshot","ok":true,"result":{"daemon":{"pid":1},
+            "desktop":{"version":1,"jump":true}}});
+        let asked = json!({"session":"p1"});
+        for right in [None, Some("any"), Some("session"), Some("owner")] {
+            let wire = peer(right, snapshot.clone());
+            let board = read_board(wire.as_bytes(), Vec::new(), "desktop-snapshot", json!({}))
+                .await
+                .unwrap();
+            assert_eq!(
+                board["desktop"]["jump"],
+                right == Some("owner"),
+                "{right:?}"
+            );
+            if right == Some("owner") {
+                continue;
+            }
+            let mut sent = Vec::new();
+            assert_eq!(
+                read_board(wire.as_bytes(), &mut sent, jump::METHOD, asked.clone()).await,
+                Err(Failure::Incompatible)
+            );
+            assert_eq!(String::from_utf8(sent).unwrap().lines().count(), 2);
+        }
+        let shown = json!({"session":"p1","name":"web--export"});
+        let mut sent = Vec::new();
+        assert_eq!(
+            read_board(
+                peer(
+                    Some("owner"),
+                    json!({"id":jump::METHOD,"ok":true,"result":shown.clone()})
+                )
+                .as_bytes(),
+                &mut sent,
+                jump::METHOD,
+                asked.clone()
+            )
+            .await,
+            Ok(shown)
+        );
+        let sent = String::from_utf8(sent).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(sent.lines().last().unwrap()).unwrap(),
+            json!({"method":"jump","id":"jump","params":asked})
+        );
+        for (reply, expected) in [
+            (json!({"ok":false,"code":"invalid"}), Failure::Rejected),
+            (json!({"ok":false,"code":"forbidden"}), Failure::Refused),
+            (
+                json!({"ok":false,"code":"unknown_method"}),
+                Failure::Incompatible,
+            ),
+            (json!({"ok":false,"code":"internal"}), Failure::Unavailable),
+            (
+                json!({"id":jump::METHOD,"ok":true,
+                    "result":{"session":"p1","pad":"x".repeat(attention::MAX_REPLY as usize)}}),
+                Failure::TooLarge,
+            ),
+        ] {
+            assert_eq!(
+                read_board(
+                    peer(Some("owner"), reply).as_bytes(),
+                    Vec::new(),
+                    jump::METHOD,
+                    asked.clone()
+                )
+                .await,
+                Err(expected)
+            );
+        }
+    }
+
     async fn negotiates_alone(own: &str, flag: &str, other: &str, other_flag: &str) {
         let peer = |methods: &Value, reply: Value| {
             format!(
@@ -1261,11 +1355,12 @@ mod session_tests {
     // refuses it once the sending side closes, so that side stays open.
     #[tokio::test]
     async fn an_owner_check_is_never_pooled_nor_replayed() {
-        never_replays(access::METHOD).await;
-        never_replays(blockages::METHOD).await;
+        never_replays(access::METHOD, "owner-terminal").await;
+        never_replays(blockages::METHOD, "owner-terminal").await;
+        never_replays(jump::METHOD, "owner").await;
     }
 
-    async fn never_replays(check: &str) {
+    async fn never_replays(check: &str, right: &str) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("socket");
         let listener = tokio::net::UnixListener::bind(&path).unwrap();
@@ -1298,7 +1393,7 @@ mod session_tests {
                         "hello" => {
                             json!({"protocol":1,"methods":{"status":"public","board":"any",
                                 "desktop-snapshot":"any","desktop-feed":"any",
-                                "desktop-reviews":"any",check:"owner-terminal"}})
+                                "desktop-reviews":"any",check:right}})
                         }
                         "status" => json!({"pid":7,"paused":false}),
                         _ => {

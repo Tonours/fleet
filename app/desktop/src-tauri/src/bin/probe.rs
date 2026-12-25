@@ -101,6 +101,13 @@ async fn probe() -> ExitCode {
                 assert_eq!(detail["questions"].as_array().unwrap().len(), 3);
                 assert_eq!(detail["questions"][2]["mode"], "multiple");
                 println!("Decision ready with three questions");
+                assert!(d.jump);
+                let request: Request =
+                    serde_json::from_value(serde_json::json!({"jump":{"session":"session-1"}}))
+                        .unwrap();
+                let Reply::Jump(_) = exchange(target, request).await.expect("terminal") else {
+                    panic!("missing terminal")
+                };
                 let Reply::Page(page) = exchange(
                     target,
                     Request::Conversation {

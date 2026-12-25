@@ -5,6 +5,7 @@ import {
   revalidateAgentRef,
   safeAgentName,
   threadLinks,
+  toldApart,
   validateWorkResult,
   validateWorkTimestamp,
 } from '../src/agents.ts';
@@ -93,27 +94,27 @@ test('An agent says its present fact first and its terminal second, never its no
   const { pane } = makeMember();
   const silence = 'Sans activité depuis 14 min';
   const waits = 'Phase annoncée · En attente';
-  for (const [member, present, tone, ...beside] of [
-    [{}, 'En cours', 'success'],
-    [{ base: 'Draft PR #7' }, 'PR en brouillon', 'muted', 'En cours'],
-    [{ base: '#7 · Checks failed', stage: 'checks' }, 'CI en échec', 'destructive', 'En cours'],
-    [{ base: '#7 · Checks failed', stage: 'checks', activity: stalled }, 'CI en échec', 'destructive', silence],
+  for (const [member, present, ...beside] of [
+    [{}, 'En cours'],
+    [{ base: 'Draft PR #7' }, 'PR en brouillon', 'En cours'],
+    [{ base: '#7 · Checks failed', stage: 'checks' }, 'CI en échec', 'En cours'],
+    [{ base: '#7 · Checks failed', stage: 'checks', activity: stalled }, 'CI en échec', silence],
     // What it announced or its thread do not hide that it gives no sign.
-    [{ base: '#7 · Checks failed', stage: 'checks', activity: stalled, work: announced('waiting') }, 'CI en échec', 'destructive', silence, waits],
-    [{ base: 'le chief décide', state: 'blocked', activity: stalled }, silence, 'warning', 'Fil bloqué'],
-    [{ activity: stalled, work: announced('waiting') }, silence, 'warning', waits],
-    [{ base: '#7 · Awaiting review', stage: 'review', activity: stalled }, silence, 'warning'],
-    [{ base: 'le chief décide', state: 'blocked' }, 'Attend une décision', 'warning', 'Fil bloqué'],
+    [{ base: '#7 · Checks failed', stage: 'checks', activity: stalled, work: announced('waiting') }, 'CI en échec', silence, waits],
+    [{ base: 'le chief décide', state: 'blocked', activity: stalled }, silence, 'Fil bloqué'],
+    [{ activity: stalled, work: announced('waiting') }, silence, waits],
+    [{ base: '#7 · Awaiting review', stage: 'review', activity: stalled }, silence],
+    [{ base: 'le chief décide', state: 'blocked' }, 'Attend une décision', 'Fil bloqué'],
     // The question that it asks blocks its thread, and is said once.
-    [{ base: 'Answer question', state: 'blocked' }, 'Attend ta réponse', 'attention'],
-    [{ base: '#7 · Checks running', stage: 'checks', pane: { ...pane, state: 'blocked' } }, 'Bloqué', 'attention'],
-    [{ base: '#7 · Ready to merge', stage: 'review', pane: { ...pane, state: 'idle' } }, 'PR prête à fusionner', 'success', 'Inactif'],
-    [{ base: '#7 · Ready to merge', stage: 'review' }, 'PR prête à fusionner', 'muted', 'En cours'],
+    [{ base: 'Answer question', state: 'blocked' }, 'Attend ta réponse'],
+    [{ base: '#7 · Checks running', stage: 'checks', pane: { ...pane, state: 'blocked' } }, 'Bloqué'],
+    [{ base: '#7 · Ready to merge', stage: 'review', pane: { ...pane, state: 'idle' } }, 'PR prête à fusionner', 'Inactif'],
+    [{ base: '#7 · Ready to merge', stage: 'review' }, 'PR prête à fusionner', 'En cours'],
     // An older daemon: the fact with its signals and its note, and no base.
-    [{ base: undefined, fact: `#7 · Checks failed · last tool Bash · note: ${note}`, stage: 'checks' }, 'CI en échec', 'destructive', 'En cours'],
+    [{ base: undefined, fact: `#7 · Checks failed · last tool Bash · note: ${note}`, stage: 'checks' }, 'CI en échec', 'En cours'],
   ]) {
     const item = observed({ note, ...member });
-    assert.deepEqual([item.present, item.presentTone, item.beside], [present, tone, beside]);
+    assert.deepEqual([item.present, item.beside], [present, beside]);
     assert.equal(item.silence, member.activity ? silence : null);
     for (const label of beside) assert.match(item.searchText, new RegExp(label));
     assert.doesNotMatch(JSON.stringify(item), /CI au vert/);
@@ -127,16 +128,16 @@ test('An agent at work is what Fleet sees, and the phase that it announced stand
     ({ statusLabel, terminalStateLabel, livePositive, tone, sortRank });
   // The daemon keeps an announcement for as long as the session.
   const old = { observed: now - 3 * 86_400_000 };
-  for (const [offline, present, tone] of [[false, 'En cours', 'success'], [true, 'Actif au relevé', 'muted']])
+  for (const [offline, present] of [[false, 'En cours'], [true, 'Actif au relevé']])
     for (const [phase, label] of [['code', 'Code'], ['tests', 'Tests'], ['review', 'Review'], ['waiting', 'En attente']]) {
       const item = observed({ work: announced(phase, old) }, offline);
       const said = 'Phase annoncée · ' + label;
-      assert.deepEqual([item.present, item.presentTone, item.beside], [present, tone, [said]]);
+      assert.deepEqual([item.present, item.beside], [present, [said]]);
       assert.match(item.searchText, new RegExp(said));
       assert.deepEqual(terminal(item), terminal(observed({}, offline)), 'its terminal says the same without it');
     }
   const waits = observed({ work: announced('waiting', { nextStep: 'La réponse de Nora' }) });
-  assert.equal(waits.waitingSummary, 'La réponse de Nora');
+  assert.equal(waits.nextStep, 'La réponse de Nora');
   // Without a date that holds, no list says it.
   const { present, beside, phaseLabel } = observed({ work: announced('tests', { observed: now + 60_000 }) });
   assert.deepEqual([present, beside, phaseLabel], ['En cours', [], 'Phase annoncée · Tests']);
@@ -147,7 +148,7 @@ test('An agent at work is what Fleet sees, and the phase that it announced stand
 test('An agent shows its short name, and keeps the whole one for the tooltip, the search and its page', () => {
   const pane = { agent: null, harness: 'Codex', state: 'working' };
   const item = observed({ slug: 'prd-12-export-csv', pane });
-  assert.deepEqual([item.name, item.fullName, item.missionName], ['Export csv', 'Export csv · PRD-12', 'Export csv']);
+  assert.deepEqual([item.name, item.fullName], ['Export csv', 'Export csv · PRD-12']);
   assert.equal(item.exactRef.agentName, 'prd-12-export-csv');
   assert.match(item.searchText, /prd-12-export-csv/);
   // The short name leaves nothing out: no tooltip repeats it.
@@ -166,14 +167,14 @@ test('An agent shows its short name, and keeps the whole one for the tooltip, th
   ]);
 });
 
-test('A thread that Linear started and its mission have the title of their ticket, and it whole in the details', () => {
+test('A thread that Linear started has the title of its ticket, and it whole in the details', () => {
   const pane = { agent: null, harness: 'Codex', state: 'working' };
   const mission = {
     id: 'm1', name: 'PRD-2828 Export csv', ticket: { identifier: 'PRD-2828', title: 'Export csv', url: null },
     decisions: [], members: [makeMember({ slug: 'prd-2828', pane })],
   };
   const [item] = observedAgents(makeBoard({ missions: [mission] }), { offline: false, target: 'local', connection: 'test' }).items;
-  assert.deepEqual([item.name, item.missionName], ['Export csv', 'Export csv']);
+  assert.equal(item.name, 'Export csv');
   assert.deepEqual([item.fullName, item.missionTitle, item.slugTitle], Array(3).fill('Export csv · PRD-2828'));
 });
 
@@ -544,7 +545,8 @@ test('A reply names a thread by its unique slug or id, never an ambiguous or unk
         makeMember({ id: 'tjc9pfjbqm', slug: 'prd-2828', session: 's2', generation: 'e'.repeat(64), state: 'sleeping', pane: null }),
         makeMember({ id: 'tnosession', slug: 'asleep-no-session', session: null, state: 'sleeping', pane: null }),
         makeMember({ id: 'ta', slug: 'shared', session: 's3', generation: 'b'.repeat(64) }),
-        makeMember({ id: 'old', slug: 'done-thread', state: 'resolved', stage: 'done' }),
+        makeMember({ id: 'old', slug: 'done-thread', state: 'resolved', stage: 'done', session: null, privateRoot: 'parent' }),
+        makeMember({ id: 'older', slug: 'done-no-parent', state: 'resolved', stage: 'done', session: null }),
       ]),
       mission('docs', [makeMember({ id: 'tb', slug: 'shared', session: 's4', generation: 'c'.repeat(64) })]),
       mission('other', [makeMember({ id: 'ta-twin', slug: 'ta', session: 's5', generation: 'd'.repeat(64) })]),
@@ -560,26 +562,30 @@ test('A reply names a thread by its unique slug or id, never an ambiguous or unk
   // A sleeping thread stays openable.
   assert.equal(find('prd-2828')?.thread?.member, 'tjc9pfjbqm');
   assert.equal(find('tjc9pfjbqm')?.thread?.member, 'tjc9pfjbqm');
-  // A sleeping thread without an exact detail would open an empty list.
+  // So does one that has finished.
+  assert.equal(find('done-thread')?.thread?.member, 'old');
+  assert.equal(find('done-thread')?.finished, true);
+  // Without an exact detail, neither opens anything.
   assert.equal(find('asleep-no-session'), null);
+  assert.equal(find('done-no-parent'), null);
   // Two members share the slug, or a slug equals another member's id.
   assert.equal(find('shared'), null);
   assert.equal(find('ta'), null);
   assert.equal(find('tb')?.thread?.member, 'tb');
   // Unknown or no longer observed.
   assert.equal(find('verify'), null);
-  assert.equal(find('done-thread'), null);
   assert.equal(find(''), null);
 });
 
-test('An open agent can fall asleep and wake, and is never replaced by another one', () => {
+test('An open agent can fall asleep, wake and finish, and is never replaced by another one', () => {
   /** Fleet sends a session and a pane only while the agent is awake. */
   const awake = (session, agent = 'Iris') => ({ state: 'working', session, pane: { agent, harness: 'codex', state: 'working' } });
   const asleep = { state: 'sleeping', session: null, pane: null };
+  const over = { state: 'resolved', stage: 'done', session: null, pane: null };
   const reading = (member, mission = 'm1') =>
     makeBoard({ missions: [{ id: mission, name: 'Portail', members: [makeMember({ privateRoot: 'parent', ...member })] }] });
   const ctx = { offline: false, target: 'local', connection: '{"pid":4242}' };
-  const opened = (member) => observedAgents(reading(member), { ...ctx, sleeping: true }).items[0].exactRef;
+  const opened = (member) => observedAgents(reading(member), { ...ctx, sleeping: true, finished: true }).items[0].exactRef;
   /** The reference that the page holds after this reading, or null when it closes. */
   const holds = (ref, ...next) => revalidateAgentRef(reading(...next), ref, ctx)?.exactRef ?? null;
 
@@ -595,6 +601,9 @@ test('An open agent can fall asleep and wake, and is never replaced by another o
     [awake('s1'), asleep, 'falls asleep'],
     [asleep, asleep, 'sleeps on'],
     [asleep, awake('s2'), 'wakes'],
+    [awake('s1'), over, 'finishes'],
+    [asleep, { ...asleep, state: 'failed' }, 'fails'],
+    [over, over, 'has finished'],
   ]) {
     assert.ok(holds(opened(from), to), `the same one ${when}`);
     assert.equal(holds(opened(from), { ...to, generation: '9'.repeat(64) }), null, `another generation ${when}`);
@@ -613,4 +622,48 @@ test('The lists hide sleeping threads, but an open discussion still finds its sl
   assert.equal(asleep.statusLabel, 'En veille');
   assert.ok(asleep.exactRef);
   assert.equal(revalidateAgentRef(board, asleep.exactRef, ctx)?.name, 'Nova');
+});
+
+test('A finished thread is in « Tous les sujets » alone, says how it ended, and never looks live', () => {
+  const ctx = { offline: false, target: 'local', connection: '{"pid":4242}' };
+  const over = { generation: 'g', privateRoot: 'parent' };
+  const members = [
+    makeMember({ id: 't1', slug: 'export', state: 'resolved', stage: 'done', base: '#7 · Merged', ...over }),
+    makeMember({ id: 't2', slug: 'photo', state: 'failed', base: 'Failed: no disk left', ...over }),
+    makeMember({ id: 't3', slug: 'guide', state: 'resolved', stage: 'done', base: 'Finished', session: null, pane: null, ...over }),
+  ];
+  const board = makeBoard({ missions: [{ id: 'm1', name: 'Portail', members }] });
+  assert.deepEqual(observedAgents(board, ctx).items, []);
+  assert.deepEqual(observedAgents(board, { ...ctx, sleeping: true }).items, []);
+  const { items } = observedAgents(board, { ...ctx, finished: true });
+  assert.deepEqual(
+    Object.fromEntries(items.map(({ thread, present, livePositive, finished }) => [thread.member, [present, livePositive, finished]])),
+    {
+      t1: ['PR fusionnée', false, true],
+      t2: ['En échec · no disk left', false, true],
+      t3: ['Travail terminé', false, true],
+    },
+  );
+  assert.ok(items.every(({ exactRef }) => exactRef));
+  assert.equal(observed({ state: 'sleeping' }), undefined);
+  assert.equal(observed({ pr: { number: 7, state: 'MERGED', url: '', title: '' } }).finished, false, 'its agent goes on after the merge');
+});
+
+test('Two names that read the same are told apart, and a name alone stays short', () => {
+  const missions = [
+    { id: 'm1', name: 'A', members: [makeMember({ id: 't1', slug: 'prd-12-export', pane: null })] },
+    { id: 'm2', name: 'B', members: [makeMember({ id: 't2', slug: 'prd-12-export', project: 'Vitrine', pane: null })] },
+    { id: 'm3', name: 'C', members: [makeMember({ id: 't3', slug: 'photo', pane: null })] },
+    { id: 'm4', name: 'D', members: [makeMember({ id: 't4', slug: 'prd-7-menu', pane: null })] },
+    { id: 'm5', name: 'E', members: [makeMember({ id: 't5', slug: 'prd-8-menu', project: 'Vitrine', pane: null })] },
+  ];
+  const { items } = observedAgents(makeBoard({ missions }), { offline: false, target: 'local', connection: 'c' });
+  const names = Object.fromEntries(items.map((item) => [item.thread.member, toldApart(item, items)]));
+  assert.deepEqual(names, {
+    t1: 'Export · PRD-12 · Portail',
+    t2: 'Export · PRD-12 · Vitrine',
+    t3: 'Photo',
+    t4: 'Menu · PRD-7',
+    t5: 'Menu · PRD-8',
+  });
 });

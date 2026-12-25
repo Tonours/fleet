@@ -1,6 +1,5 @@
 import type { Prompt } from './decisions';
 import type { Member } from './desktop';
-import type { AgentLine } from './dialogue';
 
 /** What the first column asks now. */
 export interface Asking {
@@ -45,8 +44,6 @@ export interface AtRest {
   thread?: string | null;
   /** Its number. Two questions of one subject have a page each: no reason stays beside the next question. */
   page: number;
-  /** The key of the page that the owner had opened, and reads on. */
-  key?: string;
 }
 
 /** A check has nothing to read beside it. A decision has once it is read, or as soon as the board gives its words. */
@@ -101,23 +98,16 @@ export function follow(was: AtRest | null, visit: number, { request, answered, m
   return asked ? show(asked.thread) : { ...was, request: id };
 }
 
-/** The thread of a request that the board only names: its own label, when one thread alone has it. */
+/**
+ * The thread of a request that the board only names: its own label, when one thread alone has it. A new agent can
+ * take the name of one that has finished.
+ */
 export function threadOf(asker: string | undefined, missions: readonly { members: readonly Member[] }[]) {
-  const found = missions.flatMap(({ members }) => members).filter(({ project, slug }) => `${project}/${slug}` === asker);
+  const found = missions
+    .flatMap(({ members }) => members)
+    .filter(({ project, slug, state }) => state !== 'resolved' && `${project}/${slug}` === asker);
   return found.length === 1 ? found[0].id : null;
 }
-
-export type Words = { at: number; text: string };
-
-/** The last thing that the agent said at work. Its answer to a direct message is private: it stays in their discussion. */
-export const lastWords = (lines: readonly AgentLine[]) =>
-  lines
-    .filter(({ source, text }) => source === 'agent' && text.trim())
-    .reduce<Words | null>((last, { at, text }) => (last && last.at > at ? last : { at, text }), null);
-
-/** What was read stays in its place, newer words come under it. */
-export const under = (said: readonly Words[], last: Words | null) =>
-  last && !said.some(({ at }) => at >= last.at) ? [...said, last] : said;
 
 /**
  * Changes when the subject moved. Its last tool, and its fact that tells their age, change at each

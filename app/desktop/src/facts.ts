@@ -135,7 +135,7 @@ const asksOwner = ({ base, state, project, slug }: Member, board: Snapshot) =>
   // A new agent can take the name of one that has finished.
   (state !== 'resolved' && board.needsYou.questions.items.some(({ asker }) => asker === `${project}/${slug}`));
 
-export interface MemberState {
+interface MemberState {
   /** `waiting` is for the owner alone: an agent whose question the Chief decides goes on. */
   kind: 'waiting' | 'done' | 'failed' | 'silent' | 'going';
   text: string;

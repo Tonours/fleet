@@ -606,14 +606,15 @@ test('AC-4 · a family is told by what all its agents do', () => {
       'c1',
     ],
     ['one PR left to merge', [asleep, finished, ready], over, 'w2'],
-    ['nobody left to open', [finished, finished], over, null],
-    ['the coordinator failed after its workers', [noSpace, finished], 'C1 est en échec, son agent est arrêté.', null],
-    ['the coordinator failed before its worker ended', [noSpace, asleep], 'C1 est en échec, son agent est arrêté.', 'w1'],
+    ['all have finished', [finished, finished], over, 'c1'],
+    ['all have finished, the coordinator had no PR', [{ ...asleep, state: 'resolved', fact: 'Finished' }, finished], over, 'w1'],
+    ['the coordinator failed after its workers', [noSpace, finished], 'C1 est en échec, son agent est arrêté.', 'c1'],
+    ['the coordinator failed before its worker ended', [noSpace, asleep], 'C1 est en échec, son agent est arrêté.', 'c1'],
   ]) {
     const input = reading([family(...members)], [row('c1')]);
     assert.deepEqual(say(input), [expected], name);
     assert.equal(linesOf(input)[0].opens.subject.thread, thread, name);
-    assert.deepEqual(opening(input).threads, thread ? [thread] : [], name);
+    assert.deepEqual(opening(input).threads, [thread], name);
   }
   assert.deepEqual(lines(reading([family(asleep, asleep, { fact: 'Working' })], [row('c1')])), ['C1 | En cours']);
 });

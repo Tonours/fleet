@@ -6,10 +6,18 @@ const groups: [string, [string[], string][]][] = [
   [
     'Espaces',
     [
-      [['1'], 'Fleet, puis ce qui t’attend'],
+      [['1', 'F'], 'Fleet, puis ce qui t’attend'],
       [['P'], 'Mes PR'],
-      [['2'], 'Reviews'],
-      [['J', 'K'], 'Élément suivant, précédent'],
+      [['2', 'R'], 'Reviews'],
+      [['J', 'K'], 'Nom ou élément suivant, précédent'],
+    ],
+  ],
+  [
+    'Sujets',
+    [
+      [['←', '→'], 'Colonne précédente, suivante'],
+      [['↑', '↓'], 'Sujet précédent, suivant'],
+      [['Échap'], 'Fermer la dernière page ouverte'],
     ],
   ],
   [

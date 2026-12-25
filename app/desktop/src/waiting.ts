@@ -1,3 +1,4 @@
+import { threadOf } from './beside.ts';
 import { questionKey, type PresentedBoard, type Question, type Snapshot, type VerificationItem } from './board.ts';
 import type { Prompt, Receipt } from './decisions';
 import { capital, distinctNames, point, wholeName } from './names.ts';
@@ -13,6 +14,8 @@ export interface Waiting {
   /** The agent behind this name, as the daemon writes it, and its whole name for the tooltip. */
   agent?: string;
   whole?: string;
+  /** Its thread, when this reading has one by that name. */
+  thread?: string;
   /** What it waits for, in one line. */
   line: string;
   question?: Question;
@@ -66,6 +69,7 @@ export function waitingList(
       return {
         key,
         agent: agentOf(question),
+        thread: threadOf(question.asker, board.desktop?.missions ?? []) ?? undefined,
         line: watchdog(text)?.title ?? questionAlone(text)?.question ?? text.trim().split('\n', 1)[0],
         question,
       };

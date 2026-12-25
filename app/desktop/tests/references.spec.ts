@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { referenceIndex, textReferences } from '../src/references';
+import { every } from './beside';
 import { afterWorkspaceResize, headline, open, request, seedMessages } from './rig';
 import { personal, personalPage } from './personal';
 
@@ -250,7 +251,7 @@ test('Revealing a control of the foot or of the head leaves the reader in place 
   await expect(page.getByRole('button', { name: 'Dernier message' })).toHaveCount(0);
 });
 
-test('The third column of Fleet tracks actual agents without moving the conversation', { tag: '@flow' }, async ({ page }) => {
+test('« Tous les sujets » follows the agents without moving the conversation', { tag: '@flow' }, async ({ page }) => {
   let running = true;
   await page.setViewportSize({width: 2560,height:1440});
   const rig = await open(page, b => {
@@ -260,7 +261,7 @@ test('The third column of Fleet tracks actual agents without moving the conversa
     ];
     b.desktop.missions = [];
   }, true, true);
-  const agents = page.getByRole('complementary', {name:'Agents'});
+  const agents = await every(page);
   await expect(agents).toContainText('Iris');
   await expect(agents).not.toContainText('Oscar');
   await expect(page.getByRole('radio').first()).toBeAttached();
@@ -272,14 +273,19 @@ test('The third column of Fleet tracks actual agents without moving the conversa
   expect(frame.x + frame.width).toBe(2560);
   running = false;
   await rig.refresh();
-  await expect(agents).toContainText('Aucun agent en cours');
+  await expect(agents).not.toContainText('Iris');
   expect([await chat.boundingBox(), await agents.boundingBox()]).toEqual([before, frame]);
   await page.keyboard.press('p');
   await expect(agents).toBeHidden();
   await page.keyboard.press('1');
   await expect(agents).toBeVisible();
+  // On two columns it takes the second one.
   await page.setViewportSize({width:2199,height:1300});
-  await expect(agents).toBeHidden();
+  await expect(agents).toBeVisible();
+  const { x, width } = (await agents.boundingBox())!;
+  expect(x + width).toBe(2199);
+  const split = page.locator('[data-part=split]');
+  expect((await split.locator(':scope > :first-child').boundingBox())!.width).toBeLessThanOrEqual(x);
 });
 
 test('Inline and inherited GitHub references outside the work scope stay plain text', { tag: '@component' }, () => {
@@ -330,7 +336,9 @@ test('Readable transcript and motion preferences on a wide window', { tag: '@com
     b.needsYou.questions.items = [];
     b.desktop.agents = [];
     b.desktop.missions = b.desktop.missions.slice(0, 1);
+    b.desktop.agentDialogue = true;
     const worker = b.desktop.missions[0].members[0];
+    Object.assign(worker, {generation: 'a'.repeat(64), privateRoot: 'parent'});
     worker.pane = {agent: 'Iris', state: 'working', harness: 'Codex'};
     worker.stage = 'code';
     worker.state = 'working';
@@ -343,9 +351,9 @@ test('Readable transcript and motion preferences on a wide window', { tag: '@com
   await expect(text).toHaveCSS('line-height', '24px');
   await expect(text.getByRole('link')).toHaveCSS('transition-duration', '0s');
   await page.setViewportSize({ width: 2560, height: 1440 });
-  const card = page.getByRole('complementary', { name: 'Agents' });
-  await expect(card).toContainText('Iris');
-  await expect(card.locator('button').first()).toHaveCSS('transition-duration', '0s');
+  const list = await every(page);
+  await expect(list).toHaveCSS('transition-property', 'none');
+  await expect(list.getByRole('button', { name: /^Iris/ })).toHaveCSS('transition-duration', '0s');
 });
 
 test('Linear previews use the matching workspace ticket and refuse ambiguous keys', { tag: '@flow' }, async ({page}) => {

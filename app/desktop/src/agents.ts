@@ -1,10 +1,10 @@
 import { waitingFor } from './activity.ts';
 import { dated, dateLabel, type Target } from './board.ts';
 import {
-  isIncludedMember, isListedAgent, memberPull,
+  isFinished, isIncludedMember, isListedAgent, memberPull,
   type AgentPull, type Member, type Mission, type Reading, type WorkResult,
 } from './desktop.ts';
-import { memberState, silence, type MemberState } from './facts.ts';
+import { memberState, silence } from './facts.ts';
 import { shortName, wholeName } from './names.ts';
 
 export type AgentSource = 'member' | 'other' | 'catalogue';
@@ -67,8 +67,6 @@ export interface ObservedAgent {
   discriminator: string | null;
   /** What it is at now: its present fact, else its terminal. Never its note. */
   present: string;
-  /** Orange is for the owner alone: an agent that waits for them. */
-  presentTone: AgentTone | 'attention';
   /** What the terminal, a long silence and the announced phase add to the present fact. */
   beside: string[];
   /** What Fleet sees of its terminal, never what the agent announced. */
@@ -84,11 +82,9 @@ export interface ObservedAgent {
   nextStep: string | null;
   correction: string | null;
   dependencies: DeclaredDependency[];
-  waitingSummary: string | null;
   verifiedResult: VerifiedResult | null;
   pull: AgentPull | null;
   ticket: AgentTicket | null;
-  missionName: string | null;
   missionTitle: string | null;
   slugTitle: string | null;
   harness: string | null;
@@ -96,6 +92,8 @@ export interface ObservedAgent {
   toolAt: number | null;
   /** True ONLY for an observed live working activity on a fresh, unpaused, connected reading. */
   livePositive: boolean;
+  /** It works no more: its page is there to read, and nothing can be written to it. */
+  finished: boolean;
   tone: AgentTone;
   searchText: string;
   sortRank: number;
@@ -107,6 +105,8 @@ export interface ObservedContext {
   connection: string | null;
   /** Keep sleeping threads, which the lists hide; an open discussion must still find its own. */
   sleeping?: boolean;
+  /** Keep the threads that have finished too: « Tous les sujets » has them, and their page stays open. */
+  finished?: boolean;
 }
 
 export interface ObservedRoster {
@@ -148,14 +148,6 @@ const paneStateLabels: Record<string, string> = {
   gone: 'Terminal absent',
   unreadable: 'Terminal illisible',
   unknown: 'État inconnu',
-};
-
-/** An agent that goes on takes the tone of its terminal. */
-const presentTones: Partial<Record<MemberState['kind'], ObservedAgent['presentTone']>> = {
-  waiting: 'attention',
-  done: 'success',
-  failed: 'destructive',
-  silent: 'warning',
 };
 
 /** Reject raw filesystem paths, control characters, or process/session tokens from display names. */
@@ -239,6 +231,10 @@ function describeMemberStatus(
     ? (paneStateLabels[paneState] ?? 'État inconnu')
     : 'Terminal non observé';
 
+  if (isFinished(member)) {
+    const statusLabel = threadStateLabels[member.state] ?? 'Fil terminé';
+    return { statusLabel, terminalStateLabel, livePositive: false, tone: 'muted', sortRank: 4 };
+  }
   if (threadOnlyBlock(member)) {
     return { statusLabel: blockedThreadLabel, terminalStateLabel, livePositive: false, tone: 'warning', sortRank: 0 };
   }
@@ -362,7 +358,7 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
   const activeMembers: { mission: Mission; member: Member }[] = [];
   for (const mission of board.desktop.missions) {
     for (const member of mission.members) {
-      if (!isIncludedMember(member)) continue;
+      if (!(isFinished(member) ? ctx.finished : isIncludedMember(member))) continue;
       activeMembers.push({ mission, member });
       if (mission.id && member.id && member.generation) {
         const sig = JSON.stringify([member.id, member.generation]);
@@ -415,12 +411,6 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
         failed: !!dep.failed,
       };
     });
-    const waitingSummary =
-      dependencies.length > 0
-        ? dependencies.map((d) => (d.reason ? `${d.label} (${d.reason})` : d.label)).join(' · ')
-        : work?.phase === 'waiting'
-          ? work.nextStep || 'Attente déclarée sans détail'
-          : null;
 
     // Strictly member.success — NEVER mission.success (family result)!
     const verifiedResult = validateWorkResult(member.success ?? null, nowMs);
@@ -463,7 +453,7 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
       phaseLabel,
       work?.nextStep,
       work?.correction,
-      waitingSummary,
+      ...dependencies.flatMap(({ label, reason }) => [label, reason]),
       mTitle,
       sTitle,
       pull ? `#${pull.number} ${pull.repo}#${pull.number}` : null,
@@ -484,8 +474,6 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
       project,
       discriminator: null,
       present,
-      // The green of a terminal at work says nothing of what its PR still waits for.
-      presentTone: presentTones[kind] ?? (present !== statusLabel && tone === 'success' ? 'muted' : tone),
       beside,
       statusLabel,
       terminalStateLabel,
@@ -497,17 +485,16 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
       nextStep: work?.nextStep || null,
       correction: work?.correction || null,
       dependencies,
-      waitingSummary,
       verifiedResult,
       pull,
       ticket,
-      missionName: shortName(mission.name, board),
       missionTitle: mTitle,
       slugTitle: sTitle,
       harness: safeAgentName(member.pane?.harness),
       tool: member.activity?.tool || null,
       toolAt: parseIsoPast(member.activity?.at, nowMs),
       livePositive,
+      finished: isFinished(member),
       tone,
       searchText: searchParts.filter(Boolean).join(' '),
       sortRank,
@@ -515,6 +502,7 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
   }
 
   const outsideMission = {
+    finished: false,
     beside: [],
     thread: null,
     threadStateLabel: null,
@@ -525,11 +513,9 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
     nextStep: null,
     correction: null,
     dependencies: [],
-    waitingSummary: null,
     verifiedResult: null,
     pull: null,
     ticket: null,
-    missionName: null,
     missionTitle: null,
     slugTitle: null,
     harness: null,
@@ -554,7 +540,6 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
       project: null,
       discriminator: null,
       present: statusLabel,
-      presentTone: tone,
       statusLabel,
       terminalStateLabel,
       livePositive,
@@ -586,7 +571,6 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
       project,
       discriminator: null,
       present: status.statusLabel,
-      presentTone: status.tone,
       statusLabel: status.statusLabel,
       terminalStateLabel: null,
       livePositive: status.livePositive,
@@ -652,22 +636,46 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
   };
 }
 
+/** Its whole name and its project. */
+export const inFull = ({ fullName, name, project }: ObservedAgent) => [fullName ?? name, project].filter(Boolean).join(' · ');
+
+/** What it is at now, and that it gives no sign when something else comes first. */
+export const standing = ({ present, silence }: ObservedAgent) => [...new Set([present, silence ?? present])].join(' · ');
+
+/** Its short name. With what tells it apart when another one of the list has the same. */
+export function toldApart(item: ObservedAgent, items: readonly ObservedAgent[]): string {
+  const namesakes = items.filter(({ key, name }) => key !== item.key && name === item.name);
+  if (!namesakes.length) return item.name;
+  const whole = inFull(item);
+  return namesakes.some((one) => inFull(one) === whole) ? [whole, item.discriminator].filter(Boolean).join(' · ') : whole;
+}
+
 /**
  * Revalidate an exact local agent reference against the current board, target, connection and epoch.
  * Returns the matching ObservedAgent ONLY when target, connection, epoch, mission, member, generation and
  * private root all match unambiguously, and its session and recorded agent name too while both readings
- * have a session. One that sleeps has none, and wakes with a new one. Never falls back to a neighbor.
+ * have a session. One that sleeps has none, and wakes with a new one. One that has finished stays itself.
+ * Never falls back to a neighbor.
  */
 export function revalidateAgentRef(
   board: Reading,
   ref: AgentExactRef,
   ctx: ObservedContext,
 ): ObservedAgent | null {
-  if (ref.target !== ctx.target) return null;
-  if (ref.connection !== ctx.connection) return null;
+  return exactAgent(ref, observedAgents(board, { ...ctx, sleeping: true, finished: true }).items, board, ctx);
+}
+
+/** The same, in the agents of this board that are already read: sleeping and finished ones are among them. */
+export function exactAgent(
+  ref: AgentExactRef,
+  agents: readonly ObservedAgent[],
+  board: Reading,
+  { target, connection }: Pick<ObservedContext, 'target' | 'connection'>,
+): ObservedAgent | null {
+  if (ref.target !== target) return null;
+  if (ref.connection !== connection) return null;
   if (ref.epoch !== board.desktop.feed.cursor.epoch) return null;
-  const roster = observedAgents(board, { ...ctx, sleeping: true });
-  const matches = roster.items.filter(
+  const matches = agents.filter(
     (item) =>
       item.exactRef !== null &&
       item.exactRef.missionId === ref.missionId &&
@@ -682,30 +690,30 @@ export function revalidateAgentRef(
 }
 
 /**
- * Resolve a thread slug or id named in a reply to its observed activity, sleeping threads included.
+ * Resolve a thread slug or id named in a reply to its observed activity, sleeping and finished threads included.
  * A name shared by two mission members, or absent from the observed activities, stays unresolved.
  */
 export function threadLinks(board: Reading, ctx: ObservedContext): (token: string) => ObservedAgent | null {
   const owners = new Map<string, string[]>();
-  const asleep = new Set<string>();
+  /** These work no more: only an exact detail opens one. */
+  const still = new Set<string>();
   for (const mission of board.desktop.missions) {
     for (const member of mission.members) {
       const owner = JSON.stringify([mission.id, member.id]);
-      if (member.state === 'sleeping') asleep.add(owner);
+      if (member.state === 'sleeping' || isFinished(member)) still.add(owner);
       for (const token of new Set([member.slug, member.id])) {
         if (token) owners.set(token, [...(owners.get(token) ?? []), owner]);
       }
     }
   }
   const items = new Map<string, ObservedAgent>();
-  for (const item of observedAgents(board, { ...ctx, sleeping: true }).items) {
+  for (const item of observedAgents(board, { ...ctx, sleeping: true, finished: true }).items) {
     if (item.thread) items.set(JSON.stringify([item.thread.mission, item.thread.member]), item);
   }
   return (token) => {
     const found = owners.get(token);
     if (found?.length !== 1) return null;
     const item = items.get(found[0]) ?? null;
-    // The lists hide sleeping threads, so only an exact detail can open one.
-    return item && asleep.has(found[0]) && !item.exactRef ? null : item;
+    return item && still.has(found[0]) && !item.exactRef ? null : item;
   };
 }

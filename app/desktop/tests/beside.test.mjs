@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { follow, lastWords, movement, threadOf, turn, under } from '../src/beside.ts';
+import { follow, movement, threadOf, turn } from '../src/beside.ts';
 
 const every = ['ci', 'export', 'menus', 'photo'];
 /** A question as the board gives it, then as its decision does: only the second one says who asks. */
@@ -200,44 +200,16 @@ test('an empty page takes the first subject that comes', () => {
   assert.deepEqual(page(then(empty, { every: [], request: ask('q1', 'gone') })), ['gone', 'q1', 2]);
 });
 
-test('a request that only names who asks has the thread of that name, when one alone has it', () => {
+test('a request that only names who asks has the thread of that name, when one alone at work has it', () => {
   const thread = (id, project, slug) => ({ id, project, slug });
   const missions = [
     { members: [thread('t1', 'portail', 'ci'), thread('t2', 'portail', 'menus')] },
     { members: [thread('t3', 'outils', 'ci'), thread('t4', 'portail', 'menus')] },
+    { members: [{ ...thread('t5', 'portail', 'ci'), state: 'resolved' }] },
   ];
   assert.equal(threadOf('portail/ci', missions), 't1');
   assert.equal(threadOf('outils/ci', missions), 't3');
   for (const name of ['ci', 'portail/menus', 'portail/export', undefined]) assert.equal(threadOf(name, missions), null, name);
-});
-
-const line = (source, at, text) => ({ id: source + at, source, at, text });
-
-test('the last words are those of the agent at work', () => {
-  const lines = [
-    line('task', 1, 'La mission.'),
-    line('agent', 3, 'Je lance les tests.'),
-    line('agent', 5, 'Les tests passent.'),
-    line('terminal', 6, 'npm test'),
-    line('outgoing', 7, 'Peux-tu relire ?'),
-    line('incoming', 8, 'Oui.'),
-    line('agent', 9, ' \n'),
-  ];
-  const last = { at: 5, text: 'Les tests passent.' };
-  assert.deepEqual(lastWords(lines), last);
-  assert.deepEqual(lastWords(lines.toReversed()), last);
-  assert.equal(lastWords([line('task', 1, 'La mission.')]), null);
-});
-
-test('newer words come under those being read, which stay', () => {
-  const first = { at: 5, text: 'Les tests passent.' };
-  const said = under([], first);
-  assert.deepEqual(said, [first]);
-  assert.equal(under(said, { ...first }), said, 'read again, nothing new');
-  assert.equal(under(said, { at: 4, text: 'Je lance les tests.' }), said, 'a shorter reading');
-  assert.equal(under(said, null), said);
-  const next = { at: 8, text: 'La PR est prête.' };
-  assert.deepEqual(under(said, next), [first, next]);
 });
 
 test('a subject moved when its state, its step, its note, its result or its PR changed, not with each tool', () => {

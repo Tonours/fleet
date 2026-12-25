@@ -1,0 +1,141 @@
+import type { AgentExactRef, ObservedAgent } from './agents';
+import type { Member, Reading } from './desktop';
+import { memberState } from './facts.ts';
+import { inFull, standing, toldApart } from './agents.ts';
+import { questionAlone, watchdog } from './question.ts';
+import type { Waiting } from './waiting';
+
+/** « Tous les sujets », in the order of the page. */
+export const titles = {
+  wait: 'À toi',
+  fail: 'En échec',
+  quiet: 'Sans activité',
+  work: 'Au travail',
+  done: 'Fini',
+  rest: 'En pause',
+  other: 'Autres activités',
+};
+export type Kind = keyof typeof titles;
+/** The state that a title names, if it names one. */
+export const named = (title: string) => (Object.keys(titles) as Kind[]).find((kind) => titles[kind] === title);
+
+export interface Row {
+  /** The id of its thread, for a subject. */
+  id: string;
+  name: string;
+  /** Its whole name and its project, for the tooltip. */
+  whole?: string;
+  /** What it does, or what it waits for. */
+  does: string;
+  /** The exact agent that its page shows. */
+  agent?: AgentExactRef;
+  /** What the owner is asked, when no agent of the reading asks it. */
+  request?: Waiting;
+}
+
+export interface Group {
+  /** Absent for what a number counts: the head of the page says it. */
+  kind?: Kind;
+  rows: Row[];
+}
+
+/** `memberState` decides. An agent that goes on is at work, gives no sign without a terminal, or has stopped for now. */
+export function kindOf(member: Member, board: Reading): Kind {
+  const terminal = member.pane?.state ?? '';
+  switch (memberState(member, board).kind) {
+    case 'waiting':
+      return 'wait';
+    case 'failed':
+      return 'fail';
+    case 'done':
+      return 'done';
+    case 'silent':
+      return 'quiet';
+    case 'going':
+      if (member.state === 'starting') return 'work';
+      if (['blocked', 'sleeping'].includes(member.state) || ['idle', 'done'].includes(terminal)) return 'rest';
+      return terminal === 'working' ? 'work' : 'quiet';
+  }
+}
+
+/** What a request says after a name. « Ce qui t’attend » begins the text that no short question sums up. */
+const asks = ({ question, line }: Waiting) =>
+  question && !watchdog(question.text) && !questionAlone(question.text) ? 'attend ta décision' : line;
+
+/** Every agent of the reading once, under what it is now, then the activities that belong to no subject. */
+export function everySubject(board: Reading, waits: readonly Waiting[], agents: readonly ObservedAgent[]): Group[] {
+  const rows: Record<Kind, Row[]> = { wait: [], fail: [], quiet: [], work: [], done: [], rest: [], other: [] };
+  const members = new Map(board.desktop.missions.flatMap((mission) => mission.members.map((member) => [member.id, member])));
+  /** What each agent waits for: the first of its requests. */
+  const asked = new Map(waits.map((one) => [one.thread, asks(one)] as const).reverse());
+  const seen = new Set<string>();
+  /** An older daemon names a blocked terminal, without its session: each has one row, and no check of one is lost. */
+  let stuck = 0;
+  const checks = new Set(waits.filter(({ check }) => check?.kind === 'blocked'));
+
+  for (const item of agents) {
+    const { key, thread, exactRef, project, statusLabel, sourceLabel, fullName, name } = item;
+    const row = { id: thread?.member ?? key, name: toldApart(item, agents), whole: inFull(item) };
+    const member = thread && members.get(thread.member);
+    if (member) {
+      if (seen.has(member.id)) continue;
+      seen.add(member.id);
+      const own = [...checks].find(({ check }) => check!.id && check!.id === member.session);
+      if (own) checks.delete(own);
+      else if (member.pane?.state === 'blocked') stuck++;
+      rows[kindOf(member, board)].push({ ...row, does: asked.get(member.id) ?? standing(item), agent: exactRef ?? undefined });
+    } else if (item.source === 'other' && statusLabel === 'Bloqué') {
+      const request = [...checks].find(({ whole }) => whole?.toLowerCase() === (fullName ?? name).toLowerCase());
+      if (request) checks.delete(request);
+      rows.wait.push({ ...row, does: 'bloqué dans son terminal', request });
+    } else {
+      rows.other.push({ ...row, whole: sourceLabel, does: [statusLabel, project].filter(Boolean).join(' · ') });
+    }
+  }
+  for (const request of waits) {
+    const { key: id, name, whole, line, thread, check } = request;
+    if (seen.has(thread ?? '') || (check?.kind === 'blocked' && (!checks.has(request) || (!check.id && checks.size <= stuck)))) continue;
+    rows.wait.push({ id, name: name ?? line, whole, does: name ? asks(request) : '', request });
+  }
+
+  /** As the app asks them. A terminal that no check names comes last. */
+  const turn = ({ id, request }: Row) => {
+    const at = waits.findIndex((one) => one === request || one.thread === id);
+    return at < 0 ? waits.length : at;
+  };
+  rows.wait.sort((a, b) => turn(a) - turn(b));
+
+  return (Object.keys(titles) as Kind[]).flatMap((kind) => (rows[kind].length ? [{ kind, rows: rows[kind] }] : []));
+}
+
+/** What a number counts, as it was told: its name, and what it did then. */
+export interface Counted {
+  /** The thread whose page opens. */
+  id: string;
+  name: string;
+  does?: string;
+}
+
+/** What a number counts, each once and nothing else. One that left the reading keeps its line. */
+export function only(groups: readonly Group[], counted: readonly Counted[]): Group[] {
+  const rows = new Map(groups.flatMap((group) => group.rows).map((row) => [row.id, row]));
+  return [
+    {
+      rows: counted.map(({ id, name, does }) => {
+        const row = rows.get(id) ?? { id, does: 'ne figure plus dans le relevé' };
+        return { ...row, name, does: does ?? row.does };
+      }),
+    },
+  ];
+}
+
+/** The subjects one after the other, as the page lists them. */
+export const order = (groups: readonly Group[]) => groups.flatMap((group) => group.rows.flatMap(({ agent }) => agent ?? []));
+
+/** The words that follow a name, without what the title over them says. A whole sentence stays as it was written. */
+export function beside(words: string, kind?: Kind) {
+  const low = /[.?!…]$/.test(words) ? words : words.replace(/^\p{Lu}(?=[\p{Ll}’])/u, (letter) => letter.toLowerCase());
+  const said = kind && titles[kind].toLowerCase();
+  if (!said || !low.startsWith(said) || /^\p{L}/u.test(low.slice(said.length))) return low;
+  return low.slice(said.length).replace(/^[\s:,·]+/, '');
+}

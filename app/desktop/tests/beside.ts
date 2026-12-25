@@ -1,9 +1,9 @@
-import type { Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import type { Detail, Prompt, Receipt } from '../src/decisions';
 import type { Member, Reading } from '../src/desktop';
 import type { Decided, DecidedItem, MovedThread } from '../src/dialogue';
-import { journal, open } from './rig.ts';
+import { journal, open, tool } from './rig.ts';
 import type { News } from './scenario.ts';
 
 /** 08:45 in Paris. */
@@ -117,7 +117,7 @@ export async function day(
               fact: fact(subjects[i]) + (note ? ` · note: ${note} (1m ago)` : ''),
               generation: createHash('sha256').update(id).digest('hex'),
               privateRoot: 'parent',
-              session: 'session-' + id,
+              session: pane === null ? null : 'session-' + id,
               pane: pane === undefined ? { agent, state: state === 'blocked' ? 'blocked' : 'working', harness: 'Codex' } : pane,
               wake: null,
               activity,
@@ -178,7 +178,7 @@ export async function day(
 }
 
 const pull = (number: number, state = 'OPEN') => ({ number, state, url: `https://github.com/atelier/portail/pull/${number}` });
-/** Fleet closes the terminal of an agent that stops. */
+/** Fleet closes the terminal of an agent that stops, and its session ends with it. */
 const asleep = { state: 'sleeping', pane: null } as const;
 /** Where a subject can stand, as the daemon writes it. */
 const stands = {
@@ -210,9 +210,23 @@ export const news = (subjects: Subject[], more: Partial<News> = {}, last = 1200)
 export const says = (rig: Rig, thread: string, text: string, at = now) =>
   rig.chat.stream.push({ thread, id: text, source: 'agent', at, text });
 
-/** The page that shows in the second column. */
-export const beside = (page: Page) => page.locator('#side-pane > aside').filter({ visible: true });
+/** The subject that shows in the second column, or in the place of the conversation. */
+export const beside = (page: Page) => page.locator('#side-pane > aside:not([data-list])').filter({ visible: true });
 export const name = (page: Page) => beside(page).locator('[data-part=head] h2');
+/** What its agent asks or said last, and all that came since. */
+export const texts = (page: Page) =>
+  beside(page).locator('[data-target=top], article:not([data-part=past] article) .reading-copy');
+/** What folds above them. */
+export const fold = (page: Page) => beside(page).locator('[data-target=fold]');
+/** « Tous les sujets »: the third column on three, the second one on two, the page on one. */
+export const subjects = (page: Page) => page.getByRole('complementary', { name: 'Tous les sujets' });
+/** Opens it from the bar. */
+export async function every(page: Page) {
+  await tool(page, 'Tous les sujets');
+  const list = subjects(page);
+  await expect(list.getByRole('heading', { level: 2 })).toBeFocused();
+  return list;
+}
 /** The third column. */
 export const list = (page: Page) => page.locator('#list-pane');
 

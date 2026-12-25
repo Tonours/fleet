@@ -1571,10 +1571,10 @@ test(
 
     await expect(request(page)).toContainText('Ensuite : Navigation, Slack et quatre autres.');
     await request(page).getByRole('button', { name: 'quatre autres' }).click();
-    const rest = page.getByRole('region', { name: 'Ce qui t’attend' }).getByRole('listitem');
-    await expect(rest).toHaveCount(6);
-    await expect(rest.first()).toContainText('Navigation');
-    await expect(rest.nth(1)).toContainText('Envoi incertain');
+    const rest = page.getByRole('complementary', { name: 'Ce qui t’attend' }).getByRole('listitem');
+    await expect(rest).toHaveCount(7);
+    await expect(rest.nth(1)).toContainText('Navigation');
+    await expect(rest.nth(2)).toHaveText('Slack envoi incertain');
     await expect(rest.filter({ hasText: 'worker' })).toHaveCount(2);
     await expect(rest.filter({ hasText: 'api' })).toHaveCount(2);
 
@@ -1656,7 +1656,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
     { tag: '@flow' },
     async ({ page }) => {
       await page.emulateMedia({ colorScheme });
-      await page.setViewportSize({ width: 900, height: 720 });
+      await page.setViewportSize({ width: 900, height: 520 });
       await open(
         page,
         (b) => {
@@ -1682,24 +1682,25 @@ for (const colorScheme of ['light', 'dark'] as const) {
       expect(await focusMark(page, others)).toMatchObject({ ring: null, asked: { width: 2, ink: true } });
 
       await others.press('Enter');
-      const rest = page.getByRole('region', { name: 'Ce qui t’attend' });
-      await expect(rest.getByRole('listitem')).toHaveCount(13);
+      const rest = page.getByRole('complementary', { name: 'Ce qui t’attend' });
+      await expect(rest.getByRole('listitem')).toHaveCount(14);
       expect(await faint(page, 'texts')).toEqual([]);
-      const main = page.getByRole('main');
-      await main.evaluate((el) => {
-        el.scrollTop = 180;
+      const rows = rest.locator('.scroller');
+      await rows.evaluate((el) => {
+        el.scrollTop = 90;
       });
-      const beforeScroll = await main.evaluate((el) => el.scrollTop);
+      const beforeScroll = await rows.evaluate((el) => el.scrollTop);
       expect(beforeScroll).toBeGreaterThan(50);
 
-      await main.focus();
       await page.keyboard.press('p');
       await expect(dot(page, 'Fleet')).toBeVisible();
       await page.keyboard.press('1');
       await expect(dot(page, 'Fleet')).toHaveCount(0);
-      const afterScroll = await main.evaluate((el) => el.scrollTop);
-      expect(Math.abs(afterScroll - beforeScroll)).toBeLessThanOrEqual(2);
       await expect(rest).toBeVisible();
+      const afterScroll = await rows.evaluate((el) => el.scrollTop);
+      expect(Math.abs(afterScroll - beforeScroll)).toBeLessThanOrEqual(2);
+      await page.keyboard.press('Escape');
+      await expect(others).toBeFocused();
 
       // Switching source to macbook-work names the remote host in the verified CLI recourse.
       await choose(page, 'macbook-work');

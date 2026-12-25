@@ -329,7 +329,7 @@ export default function App() {
     ],
     [tools, target, choose],
   );
-  // Fleet has a second column. The desks of the other spaces have their own.
+  // Fleet has up to three columns. The desks of the other spaces have their own.
   const columns = !!board?.desktop && space === spaces.chief;
   // A list has no field: what stops Fleet is said over it. That the owner cannot write says nothing against a list.
   const over = board?.desktop && space && !columns && (error || board.paused) ? stopped : undefined;
@@ -434,6 +434,7 @@ export default function App() {
           </main>
         </div>
         <div id="side-pane" />
+        <div id="list-pane" />
       </div>
     </PollClock>
   );

@@ -39,12 +39,16 @@ for (const actionable of [false, true])
       const whole = () => body.evaluate((e) => e.scrollHeight <= e.clientHeight + 1);
       await expect(body).toHaveText(text);
       expect(await whole()).toBe(false);
-      await request(page).getByRole('button', { name: 'Lire pourquoi' }).click();
-      expect(await whole()).toBe(true);
+      // With columns its first lines stand over the answers, and the whole of it is beside.
+      const beside = page.locator('#side-pane').getByText(text, { exact: true });
+      await expect(beside).toBeInViewport({ ratio: 1 });
       // One rem at most: a large screen makes everything one eighth larger.
       const size = (e: Element) => parseFloat(getComputedStyle(e).fontSize);
-      expect(await body.evaluate(size)).toBeLessThanOrEqual(await page.locator('html').evaluate(size));
+      for (const words of [body, beside])
+        expect(await words.evaluate(size)).toBeLessThanOrEqual(await page.locator('html').evaluate(size));
       expect(await title.evaluate((e) => e.scrollHeight <= e.clientHeight + 1)).toBe(true);
+      await page.setViewportSize({ width: 900, height: 1382 });
+      expect(await whole(), 'on one page').toBe(true);
     },
   );
 
@@ -136,6 +140,8 @@ test('An ordinary question keeps the agent’s wording and context', { tag: '@fl
     true,
   );
   await expect(request(page).getByRole('heading', { name: question, exact: true })).toBeVisible();
+  await expect(page.locator('#side-pane').getByText('Fini.')).toHaveText(`${context}\nFini. ${question}`);
+  await page.setViewportSize({ width: 900, height: 720 });
   const why = request(page).locator('[data-part=request-why]');
   await expect(why).toBeHidden();
   await request(page).getByRole('button', { name: 'Lire pourquoi' }).click();
@@ -513,7 +519,8 @@ for (const [width, height, compare] of [[900, 720, false], [1280, 820, false], [
     const card = page.locator('[data-part=ask-decision]');
     const composer = page.locator('[data-part=composer]');
     await expect(page.getByRole('radio').first()).toBeVisible();
-    await expect(card.locator('img')).toHaveCount(compare ? 2 : 0);
+    const images = page.locator('main img, #side-pane img');
+    await expect(images).toHaveCount(compare ? 2 : 0);
     await expect(page.locator('[data-part=return]')).toBeAttached();
     // With a wide font, as in CI, the sentence of the return takes two lines.
     await page.addStyleTag({ content: '[data-part=return] summary { min-height: 56px }' });
@@ -522,6 +529,7 @@ for (const [width, height, compare] of [[900, 720, false], [1280, 820, false], [
       await expect(card).toBeInViewport({ ratio: 1 });
       await expect(composer).toBeInViewport({ ratio: 1 });
       await expect(stopped(page)).toBeInViewport({ ratio: 1 });
+      for (const image of await images.all()) await expect(image).toBeInViewport({ ratio: 1 });
       // The composer is pinned over the page: in the window is not enough.
       const [question, field] = await Promise.all([card, composer].map(async (el) => (await el.boundingBox())!));
       expect(question.y + question.height).toBeLessThanOrEqual(field.y);
@@ -651,6 +659,7 @@ for (const tall of [420, 900]) test(`A line removed leaves a reader near the end
   await expect(page.locator('[data-part=return]')).toBeAttached();
   const input = page.getByRole('textbox', { name: 'Message à Fleet' });
   await input.click();
+  if (tall === 420) await expect(recall(page)).toBeVisible();
   await page.keyboard.type('Vérifie les droits');
   await page.keyboard.press('Shift+Enter');
   const main = page.getByRole('main');

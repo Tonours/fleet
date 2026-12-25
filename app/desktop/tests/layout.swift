@@ -47,7 +47,20 @@ let html = """
       </div></main>
     </div>
     <div id="side-pane">
-      <aside data-part="agent-overview" class="flex h-full min-w-0 flex-col max-[75rem]:hidden">
+      <aside class="absolute inset-0 z-30 min-[75rem]:static min-[75rem]:h-full">
+        <div data-part="subject" class="group/subject flex h-full min-h-0 min-w-0 flex-col [container-type:size]">
+          <div data-part="head" class="gutter"><h2>Agent</h2></div>
+          <div class="column scroller min-h-0 flex-1 scroll-pb-20 overscroll-contain">
+            <div class="flex min-h-full flex-col">
+              <p>Agent</p>
+              <div class="foot"><button class="composer-box"></button></div>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </div>
+    <div id="list-pane">
+      <aside data-part="agent-overview" class="flex h-full min-w-0 flex-col max-[137.5rem]:hidden">
         <div data-part="head" class="gutter"><h2>Agents</h2></div>
       </aside>
     </div>
@@ -77,7 +90,7 @@ class LayoutCheck: NSObject, WKNavigationDelegate {
         (() => {
           const main = document.querySelector('main');
           const split = document.querySelector('[data-part=split]');
-          const side = document.querySelector('[data-part=agent-overview]');
+          const [side, list] = document.querySelectorAll('aside');
           const sections = [...main.querySelectorAll('section[aria-label]')];
           if (sections.length !== 3) throw Error('expected 3 spaces, got ' + sections.length);
           const wide = \(Int(w));
@@ -87,6 +100,12 @@ class LayoutCheck: NSObject, WKNavigationDelegate {
             if (Math.abs(value - expected) > 1) throw Error('\(label) ' + name + ' ' + value + ', expected ' + expected);
           };
           const box = (el) => el.getBoundingClientRect();
+          const fits = (name, el) => {
+            if (el.scrollWidth > el.clientWidth) throw Error('\(label) ' + name + ' scroll ' + el.scrollWidth + '/' + el.clientWidth);
+            near(name + ' horizontal bar', el.offsetHeight - el.clientHeight, 0);
+          };
+          // On one page only what the owner opened shows.
+          side.hidden = wide < 1200;
           near('root', parseFloat(getComputedStyle(document.documentElement).fontSize), root);
           if (wide >= 1200) main.querySelector('[data-part=room]').remove();
           for (const active of [0, 1, 0, 2, 0, 1, 2]) {
@@ -97,14 +116,18 @@ class LayoutCheck: NSObject, WKNavigationDelegate {
             // What a scroll bar takes. The text gives it the same room with a short page and with a long one.
             const bar = column - main.clientWidth;
             const two = active === 0 && wide >= 1200;
-            near(name + ' column', column, two ? wide * 5 / 11 : wide);
-            near(name + ' second column', side.getClientRects().length ? box(side).width : 0, two ? wide * 6 / 11 - 1 : 0);
+            const three = two && wide >= 2200;
+            const part = wide / (three ? 15 : 11);
+            const shown = (el) => el.getClientRects().length ? box(el).width : 0;
+            near(name + ' column', column, two ? 5 * part : wide);
+            near(name + ' second column', shown(side), two ? 6 * part - 1 : 0);
+            near(name + ' third column', shown(list), three ? 4 * part - 1 : 0);
             // The bar ends where the text under it ends, its scroll bar left out. Its tabs stand on its line.
             const header = document.querySelector('header');
             near('bar right', box(header.querySelector('b')).right, wide - bar - inset);
             near('bar height', box(header).height, 3 * root);
             near('tab bottom', box(header.querySelector('button')).bottom, 3 * root - 1);
-            if (main.scrollWidth > main.clientWidth) throw Error('\(label) ' + name + ' scroll ' + main.scrollWidth + '/' + main.clientWidth);
+            fits(name, main);
             if (active) {
               const desk = box(sections[active].firstElementChild);
               near(name + ' desk left', desk.left, 0);
@@ -124,6 +147,13 @@ class LayoutCheck: NSObject, WKNavigationDelegate {
               near('field bottom', foot.bottom, area.bottom);
             };
             read();
+            if (two) {
+              const heads = [side, list].map((pane) => pane.querySelector('[data-part=head]')).filter(shown);
+              for (const head of heads) near('other heads', box(head).bottom, box(main.querySelector('[data-part=head]')).bottom);
+              fits('second column', side.querySelector('.scroller'));
+              near('second text left', box(side.querySelector('p')).left, 5 * part + 1 + inset);
+              near('second field bottom', box(side.querySelector('.foot')).bottom, box(main).bottom);
+            }
             const long = sections[0].insertBefore(document.createElement('div'), main.querySelector('.foot'));
             long.style.height = '4000px';
             long.style.flexShrink = 0;

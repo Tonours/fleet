@@ -1,21 +1,26 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { Tabs } from '@base-ui/react/tabs';
-import { X } from 'lucide-react';
+import { Dot } from '#components/dot';
 import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { Dialog } from '#components/ui/dialog';
 import { Input } from '#components/ui/input';
 import {
   observedAgents,
-  revalidateAgentRef,
   type AgentExactRef,
   type ObservedAgent,
   type ObservedRoster,
 } from './agents';
+import { movement, type Asking } from './beside';
 import { dateLabel, type Target } from './board';
+import type { AnswerKeys } from './Decision';
 import type { Reading, Scope } from './desktop';
-import { AgentDialogue, type AgentLatest } from './AgentDialogue';
-import { holdFocus } from './modal';
+import { AgentDialogue, agentDraft, targetOf, type AgentLatest } from './AgentDialogue';
+import { columns, useMedia } from './media';
+import { behindModal, focusTitle, holdFocus } from './modal';
+import { useSingleKeys } from './singleKeys';
+import { Subject } from './Subject';
 import { AgentRow } from '#components/agent-row';
 import { References, WebLink } from './WebLink';
 
@@ -78,16 +83,26 @@ function Now({ item, roster, when, latest }: {
 }
 
 /** The thread's terminal, its declaration, its verified result and its links. */
-function Facts({ item, source, when, declared, states, labels, empty }: {
+function Facts({ item, roster, when }: {
   item: ObservedAgent;
-  /** Which activity this is, where it was read and when. */
-  source: string;
+  roster: ObservedRoster;
   when: (ms: number | string) => string;
-  declared: boolean;
-  states: string;
-  labels: string;
-  empty: string;
 }) {
+  const declared = !!item.phaseLabel || !!item.nextStep || !!item.correction || item.dependencies.length > 0;
+  const labels = [item.missionTitle, item.slugTitle !== item.missionTitle && item.slugTitle].filter(Boolean).join(' · ');
+  const empty = [
+    !declared && 'Aucune phase déclarée dans ce relevé',
+    !item.verifiedResult && 'Aucune réussite vérifiée pour ce fil dans ce relevé',
+  ].filter(Boolean).join(' · ');
+  const states = [
+    item.terminalStateLabel !== item.statusLabel && item.terminalStateLabel,
+    item.threadStateLabel !== item.statusLabel && item.threadStateLabel,
+  ].filter(Boolean).join(' · ');
+  const source = [
+    item.discriminator,
+    item.sourceLabel,
+    `${roster.stale ? 'Dernier relevé' : 'Relevé'} de ${roster.timeLabel}`,
+  ].filter(Boolean).join(' · ');
   return (
     <div className="grid gap-2.5">
       <section className="grid gap-1 rounded-xl border px-3 py-2.5">
@@ -239,164 +254,274 @@ function Facts({ item, source, when, declared, states, labels, empty }: {
   );
 }
 
-/** One observed thread in the second column of Fleet. On one page it covers what the owner was reading. */
+const gone = 'Cette activité a changé ou ne figure plus dans le dernier relevé. Aucune autre session n’a été substituée.';
+
+const panel = 'scroller min-h-0 flex-1 overscroll-contain px-(--inset) pt-3 pb-6 min-[75rem]:pt-6 phone:pb-4';
+
+/** Its discussion. On one page its facts are behind a tab, beside the conversation they are in « Détails ». */
+function Talk({ one, facts, children }: { one: boolean; facts: ReactNode; children: ReactNode }) {
+  const [tab, choose] = useState('talk');
+  return (
+    <Tabs.Root value={one ? tab : 'talk'} onValueChange={choose} className="flex min-h-0 flex-1 flex-col">
+      <Tabs.List hidden={!one} className="flex shrink-0 gap-1 border-b border-border px-(--inset)">
+        {[['talk', 'Discussion'], ['facts', 'État et liens']].map(([value, label]) => (
+          <Tabs.Tab
+            key={value}
+            value={value}
+            className="-mb-px cursor-pointer border-b-2 border-transparent px-2 py-2 text-sm text-muted-foreground first:-ml-2 hover:text-foreground focus-visible:-outline-offset-2 data-[active]:border-foreground data-[active]:font-medium data-[active]:text-foreground"
+          >
+            {label}
+          </Tabs.Tab>
+        ))}
+      </Tabs.List>
+      <Tabs.Panel value="talk" keepMounted className={panel}>{children}</Tabs.Panel>
+      {one && <Tabs.Panel value="facts" keepMounted className={panel}>{facts}</Tabs.Panel>}
+    </Tabs.Root>
+  );
+}
+
+function Details({ about, children }: { about: string; children: ReactNode }) {
+  const [open, show] = useState(false);
+  return (
+    <>
+      <Button variant="ghost" aria-haspopup="dialog" onClick={() => show(true)}>
+        Détails
+      </Button>
+      {open && (
+        <Dialog
+          label="État et liens"
+          header={
+            <>
+              <h2 className="m-0 text-sm/5 font-semibold text-foreground">État et liens</h2>
+              <p className="m-0">{about}</p>
+            </>
+          }
+          close={() => show(false)}
+          dismissible
+        >
+          {children}
+        </Dialog>
+      )}
+    </>
+  );
+}
+
+/**
+ * One agent beside the conversation: the subject at rest, or the one the owner opened. On one page it covers
+ * what the owner was reading, with its discussion.
+ */
 export function AgentPane({
   scope,
-  connection,
+  roster,
   exactRef,
-  initialName,
-  invalid = false,
+  item,
+  request,
+  asks,
+  keys,
+  one,
   shown,
-  openList,
+  hidden,
+  alive,
+  arrival,
+  write,
   close,
+  leave,
+  openList,
 }: {
   scope: Scope;
-  connection: string | null;
-  exactRef: AgentExactRef;
-  initialName: string;
-  invalid?: boolean;
+  roster: ObservedRoster;
+  /** None while the decision that names it is being read, or when this reading has no such thread. */
+  exactRef?: AgentExactRef;
+  /** Null once this exact agent is no longer in the reading. */
+  item: ObservedAgent | null;
+  /** The first column asks for it. */
+  asks: boolean;
+  /** What it asks. Null for a report about it, which the first column tells whole. */
+  request: Asking | null;
+  keys: AnswerKeys;
+  /** The window has one page. */
+  one: boolean;
   /** Fleet shows. The other spaces hide it, with its place and its draft. */
   shown: boolean;
+  /** Another agent is open in its place. */
+  hidden: boolean;
+  /** Its field is the live one. */
+  alive: boolean;
+  /** Changes each time that the owner opens it by its name. */
+  arrival?: object;
+  write: () => void;
+  /** Only for an agent that the owner opened. */
+  close?: () => void;
+  /** What Escape does once it has left the field. */
+  leave: () => void;
   openList: () => void;
-  close: () => void;
 }) {
-  const { board, target, disabled: offline } = scope;
-  const ctx = { offline, target, connection };
-  const item = invalid ? null : revalidateAgentRef(board, exactRef, ctx);
-  const roster = observedAgents(board, ctx);
+  const { board } = scope;
   const when = (ms: number | string) => dateLabel(ms, board.at);
-  const heading = item?.name ?? initialName;
-  const declared = !!item && (!!item.phaseLabel || !!item.nextStep || !!item.correction || item.dependencies.length > 0);
-  const labels = item ? [item.missionTitle, item.slugTitle && item.slugTitle !== item.missionTitle ? item.slugTitle : null]
-    .filter(Boolean).join(' · ') : '';
-  const empty = item ? [
-    !declared && 'Aucune phase déclarée dans ce relevé',
-    !item.verifiedResult && 'Aucune réussite vérifiée pour ce fil dans ce relevé',
-  ].filter(Boolean).join(' · ') : '';
-  const states = item ? [
-    item.terminalStateLabel !== item.statusLabel && item.terminalStateLabel,
-    item.threadStateLabel !== item.statusLabel && item.threadStateLabel,
-  ].filter(Boolean).join(' · ') : '';
-  const source = [
-    item?.discriminator,
-    item?.sourceLabel ?? 'Mission',
-    roster.stale ? `Dernier relevé de ${roster.timeLabel}` : `Relevé de ${roster.timeLabel}`,
-  ].filter(Boolean).join(' · ');
+  const digits = useSingleKeys();
+  /** The answers show beside it: their digits act from here as from the headline. */
+  const answers = useMedia(columns) && digits && asks;
+  /** The name that the first column gives it stays for as long as this page. */
+  const [asker, keep] = useState(request?.name);
+  if (request?.name && request.name !== asker) keep(request.name);
+  const agent = item?.name ?? exactRef?.agentName;
+  const about = agent ? [agent, item?.project].filter(Boolean).join(' · ') : (asker ?? 'Un agent');
+  const name = agent ?? about;
+  const member = board.desktop.missions
+    .find(({ id }) => id === exactRef?.missionId)
+    ?.members.find(({ id, generation }) => id === exactRef?.memberId && generation === exactRef.generation);
+  const target = targetOf(scope, exactRef);
+  const stopped =
+    exactRef && !item
+      ? gone
+      : roster.stale
+        ? 'Discussion suspendue jusqu’à la reprise de la connexion et du suivi.'
+        : target
+          ? undefined
+          : 'Discussion indisponible pour ce fil sur cet hôte.';
+  /** Its discussion shows: on one page, or when its field is the live one. */
+  const talks = alive || (one && !hidden);
 
-  const [settled, setSettled] = useState(false);
   const pane = useRef<HTMLElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
+  const [settled, settle] = useState(!arrival);
   // A closing palette hands the focus back in a microtask: the opener is read after it.
   useLayoutEffect(() => {
+    if (!arrival) return;
     let restore: (() => void) | undefined;
     queueMicrotask(() => {
       restore = holdFocus();
       title.current?.focus({ preventScroll: true });
-      setSettled(true);
+      settle(true);
     });
     return () => restore?.();
-  }, []);
+  }, [arrival]);
+  /** One that leaves with the focus, and nothing to give it back to, leaves it to the page that takes its place. */
+  useLayoutEffect(
+    () => () => {
+      if (!pane.current?.contains(document.activeElement)) return;
+      queueMicrotask(() => {
+        if (document.activeElement !== document.body) return;
+        const next = document.querySelector<HTMLElement>('#side-pane > aside:not([hidden]) h2[tabindex]');
+        if (next) next.focus({ preventScroll: true });
+        else focusTitle();
+      });
+    },
+    [],
+  );
   // On one page it hides what had the focus: when the owner comes back to Fleet, or makes the window narrower.
+  const covers = one && shown && !hidden;
   useLayoutEffect(() => {
-    if (!shown) return;
-    const beside = matchMedia('(min-width: 75rem)');
-    const take = () => {
-      if (!beside.matches && !pane.current?.contains(document.activeElement)) title.current?.focus({ preventScroll: true });
-    };
+    if (!covers) return;
+    let left: Element | null = null;
     // The column shows once the bar knows the space.
-    queueMicrotask(take);
-    beside.addEventListener('change', take);
-    return () => beside.removeEventListener('change', take);
-  }, [shown]);
+    queueMicrotask(() => {
+      if (pane.current?.contains(document.activeElement)) return;
+      left = document.activeElement;
+      title.current?.focus({ preventScroll: true });
+    });
+    /** After the commit, during which React keeps the focus where it was. */
+    return () =>
+      queueMicrotask(() => {
+        if (left instanceof HTMLElement && document.activeElement === title.current) left.focus({ preventScroll: true });
+      });
+  }, [covers]);
+  const writes = talks && !stopped;
+  const lost = useRef(false);
+  const enter = () => {
+    const field = pane.current?.querySelector('textarea');
+    field?.focus({ preventScroll: true });
+    field?.setSelectionRange(field.value.length, field.value.length);
+  };
+  // What stops its field takes the focus away with it: its title holds it until the field is back.
+  useLayoutEffect(() => {
+    if (!writes) return;
+    if (lost.current && document.activeElement === title.current) enter();
+    lost.current = false;
+    return () =>
+      queueMicrotask(() => {
+        if (document.activeElement !== document.body) return;
+        title.current?.focus({ preventScroll: true });
+        lost.current = true;
+      });
+  }, [writes]);
+
+  const facts = item && <Facts item={item} roster={roster} when={when} />;
+  const discussion = !item ? null : target && !stopped ? (
+    <AgentDialogue
+      key={JSON.stringify(target)}
+      scope={scope}
+      shown={shown}
+      contact={{ target, name, mission: item.missionTitle || name }}
+      summary={(latest) => <Now item={item} roster={roster} when={when} latest={latest} />}
+    />
+  ) : (
+    <div className="grid gap-2">
+      <Now item={item} roster={roster} when={when} />
+      <p className="m-0 rounded-xl border p-4 text-sm/5 text-muted-foreground">{stopped}</p>
+    </div>
+  );
 
   return (
     <aside
       ref={pane}
-      data-settled={settled || undefined}
-      aria-label={`Discussion · ${heading}`}
+      hidden={hidden}
+      data-settled={(covers && settled) || undefined}
+      data-asks={answers || undefined}
+      aria-label={`Discussion · ${asker ?? name}`}
       onKeyDown={(e) => {
+        if (behindModal(e.nativeEvent)) return;
+        if (answers && /^[1-9]$/.test(e.key) && !(e.target instanceof HTMLTextAreaElement)) keys.current?.(e);
         if (e.key !== 'Escape' || e.defaultPrevented || e.nativeEvent.isComposing) return;
         e.preventDefault();
         if (e.target instanceof HTMLTextAreaElement) title.current?.focus({ preventScroll: true });
-        else close();
+        else leave();
       }}
-      className="absolute inset-0 z-30 flex min-w-0 flex-col bg-background wrap-anywhere text-foreground transition-opacity duration-160 starting:opacity-0 motion-reduce:transition-none min-[75rem]:static min-[75rem]:h-full"
+      className="absolute inset-0 z-30 bg-background wrap-anywhere text-foreground transition-opacity duration-160 starting:opacity-0 motion-reduce:transition-none min-[75rem]:static min-[75rem]:h-full"
     >
-      <header data-part="head" className="gutter max-[75rem]:flex-wrap max-[75rem]:gap-y-1">
-        <h2
-          ref={title}
-          tabIndex={-1}
-          title={heading}
-          className="flex min-w-0 outline-none max-[75rem]:block"
-        >
-          <span className="truncate max-[75rem]:whitespace-normal">{heading}</span>
-          {item?.project && (
-            <span className="shrink-[99999] overflow-hidden font-normal text-ellipsis whitespace-pre text-muted-foreground">
-              {' · ' + item.project}
-            </span>
-          )}
-        </h2>
-        {item && (
-          <p data-part="pane-status" className="m-0 shrink-0 max-[75rem]:order-last max-[75rem]:w-full">
-            <StatusLabel tone={item.tone} className="font-medium">{item.statusLabel}</StatusLabel>
-          </p>
-        )}
-        <div className="-mr-2 ml-auto flex shrink-0 items-center">
-          <Button variant="ghost" className="phone:min-h-11" onClick={openList}>
-            Activités observées
-          </Button>
-          <Button variant="ghost" size="icon" className="phone:size-11" aria-label="Fermer" onClick={close}>
-            <X aria-hidden className="size-4" />
-          </Button>
-        </div>
-      </header>
-      {!item ? (
-        <div className="scroller grid gap-3 px-(--inset) py-6">
-          <StatusLabel as="p" tone="warning" className="m-0 text-sm/5">
-            Cette activité a changé ou ne figure plus dans le dernier relevé. Aucune autre session n’a été substituée.
-          </StatusLabel>
-          <p className="m-0 text-sm/5 text-muted-foreground">
-            Ouvre la liste datée des activités observées pour vérifier l’état courant.
-          </p>
-        </div>
-      ) : (
-        <Tabs.Root defaultValue="talk" className="flex min-h-0 flex-1 flex-col">
-          <Tabs.List className="flex shrink-0 gap-1 border-b border-border px-(--inset)">
-            {[['talk', 'Discussion'], ['facts', 'État et liens']].map(([value, label]) => (
-              <Tabs.Tab
-                key={value}
-                value={value}
-                className="-mb-px cursor-pointer border-b-2 border-transparent px-2 py-2 text-sm text-muted-foreground first:-ml-2 hover:text-foreground focus-visible:-outline-offset-2 data-[active]:border-foreground data-[active]:font-medium data-[active]:text-foreground"
-              >
-                {label}
-              </Tabs.Tab>
-            ))}
-          </Tabs.List>
-          <Tabs.Panel value="talk" keepMounted className="scroller min-h-0 flex-1 overscroll-contain px-(--inset) pt-3 pb-6 phone:pb-4">
-            {exactRef.privateRoot && board.desktop.agentDialogue && !roster.stale ? (
-              <AgentDialogue
-                key={`${exactRef.memberId}:${exactRef.generation}:${exactRef.privateRoot}`}
-                scope={scope}
-                contact={{
-                  target: { thread: exactRef.memberId, generation: exactRef.generation, root: exactRef.privateRoot },
-                  name: heading, mission: item.missionTitle || heading,
-                }}
-                summary={latest => <Now item={item} roster={roster} when={when} latest={latest} />}
-              />
-            ) : (
-              <div className="grid gap-2">
-                <Now item={item} roster={roster} when={when} />
-                <p className="m-0 rounded-xl border p-4 text-sm/5 text-muted-foreground">
-                  {roster.stale ? 'Discussion suspendue jusqu’à la reprise de la connexion et du suivi.' : 'Discussion indisponible pour ce fil sur cet hôte.'}
-                </p>
-              </div>
-            )}
-          </Tabs.Panel>
-          <Tabs.Panel value="facts" keepMounted className="scroller min-h-0 flex-1 overscroll-contain px-(--inset) pt-3 pb-6 phone:pb-4">
-            <Facts item={item} source={source} when={when} declared={declared} states={states} labels={labels} empty={empty} />
-          </Tabs.Panel>
-        </Tabs.Root>
-      )}
+      <Subject
+        scope={scope}
+        target={target}
+        moved={member ? movement(member) : ''}
+        shown={shown && !hidden && !one}
+        name={asker ?? about}
+        about={about}
+        dot={<Dot tone={request ? 'attention' : item?.tone} />}
+        state={item?.statusLabel}
+        asks={asks}
+        request={request}
+        details={
+          one ? (
+            <Button variant="ghost" className="phone:min-h-11" onClick={openList}>
+              Activités observées
+            </Button>
+          ) : (
+            facts && <Details about={about}>{facts}</Details>
+          )
+        }
+        close={close}
+        stopped={stopped}
+        draft={target ? agentDraft(scope, target) : ''}
+        write={() => {
+          flushSync(write);
+          enter();
+        }}
+        live={
+          one && !item ? (
+            <div className="scroller grid content-start gap-3 px-(--inset) py-6">
+              <StatusLabel as="p" tone="warning" className="m-0 text-sm/5">
+                {gone}
+              </StatusLabel>
+              <p className="m-0 text-sm/5 text-muted-foreground">
+                Ouvre la liste datée des activités observées pour vérifier l’état courant.
+              </p>
+            </div>
+          ) : (
+            talks && <Talk one={one} facts={facts}>{discussion}</Talk>
+          )
+        }
+        headingRef={title}
+      />
     </aside>
   );
 }

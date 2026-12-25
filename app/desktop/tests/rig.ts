@@ -435,14 +435,14 @@ export async function tour(page: Page, visit: Visit) {
   return rig;
 }
 
-/** Labels of the filled buttons in the top dialog, or else in the visible space. */
+/** Labels of the filled buttons in the top dialog, or else in the columns of the visible space. */
 export async function filled(page: Page) {
   await page.mouse.move(0, 0);
   return page.evaluate(() => {
     const dialogs = document.querySelectorAll('[role=dialog], [role=alertdialog]');
     const ink = getComputedStyle(document.body).color;
-    return [...(dialogs[dialogs.length - 1] ?? document.querySelector('main')!).querySelectorAll('button')]
-      .filter((b) => b.getClientRects().length && getComputedStyle(b).backgroundColor === ink)
+    return [...(dialogs[dialogs.length - 1] ?? document.querySelector('[data-part=split]')!).querySelectorAll('button')]
+      .filter((b) => b.checkVisibility({ visibilityProperty: true }) && getComputedStyle(b).backgroundColor === ink)
       .map((b) => b.getAttribute('aria-label') ?? b.textContent);
   });
 }
@@ -450,7 +450,7 @@ export async function filled(page: Page) {
 /**
  * What falls short of the contrast it needs in the top surface: 3:1 for the outline
  * of a control, 4.5:1 for a text or the hint of an empty field, against what is drawn
- * behind it. Without a dialog, the controls of the bar and of the second column count too.
+ * behind it. Without a dialog, the controls of the bar and of the other columns count too.
  */
 export function faint(page: Page, what: 'outlines' | 'texts' = 'outlines') {
   return page.evaluate((what) => {
@@ -506,7 +506,7 @@ export function faint(page: Page, what: 'outlines' | 'texts' = 'outlines') {
         });
       return [...hints, ...texts];
     }
-    const surfaces = top ? [top] : [...document.querySelectorAll('header, main, #side-pane')];
+    const surfaces = top ? [top] : [...document.querySelectorAll('header:has(nav), main, #side-pane, #list-pane')];
     const fields =
       'input:not([type=checkbox], [type=radio], [type=file]), textarea, select, button[data-variant=outline]';
     return surfaces.flatMap((surface) =>
@@ -653,7 +653,7 @@ function marks(page: Page, ringed: boolean) {
       a.length !== b.length || a.some((v, i) => Math.abs(v - b[i]) >= 8);
     const bare = [...surface.querySelectorAll<HTMLElement>('button, a[href], input, textarea, select, summary, [tabindex]')]
       // What keeps its place while hidden cannot take the focus.
-      .filter((el) => el.checkVisibility({ visibilityProperty: true }) && !el.matches(':disabled'))
+      .filter((el) => el.checkVisibility({ visibilityProperty: true }) && !el.matches(':disabled') && !el.closest('[inert]'))
       // Base UI hides its guards and the form proxy of a Select. What floats passes the focus on to a control,
       // and `outline-none` is said by a title that needs no mark.
       .filter((el) => !el.matches('[aria-hidden=true], [role=dialog], [role=menu], [role=listbox], [cmdk-root], [tabindex="-1"].outline-none'))
@@ -792,8 +792,13 @@ export function tinted(page: Page) {
 export function inSight(page: Page) {
   return page.evaluate(() => {
     const root = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16;
-    const shows = (el: Element, { left, top, width, height }: DOMRect) =>
-      el.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+    /** Nothing covers its middle. A control stretched over its row has no ground, and covers nothing. */
+    const shows = (el: Element, { left, top, width, height }: DOMRect) => {
+      const at = document
+        .elementsFromPoint(left + width / 2, top + height / 2)
+        .find((one) => el.contains(one) || getComputedStyle(one).backgroundColor !== 'rgba(0, 0, 0, 0)');
+      return !!at && el.contains(at);
+    };
     const seen = (el: Element) => shows(el, el.getBoundingClientRect());
     const name = (el: Element) =>
       el.getAttribute('aria-label') ?? (el as HTMLInputElement).labels?.[0]?.textContent ?? el.textContent!;
@@ -816,12 +821,16 @@ export function inSight(page: Page) {
       }
       return read;
     };
-    const all = (what: string) => [...document.querySelectorAll(what)].filter(seen).map(name);
+    const all = (what: string, within: ParentNode = document) => [...within.querySelectorAll(what)].filter(seen).map(name);
+    const controls = 'button, a[href], summary, textarea, input';
     const foot = document.querySelector('[data-part=composer]')!.getBoundingClientRect();
+    const columns = [...document.querySelectorAll('[data-part=split] > *')];
     return {
-      columns: [...document.querySelectorAll('[data-part=split] > *')].map((column) => words(column).join(' ')),
+      columns: columns.map((column) => words(column).join(' ')),
       sizes: [...sizes],
-      clicks: all('button, a[href], summary, textarea, input'),
+      clicks: all(controls),
+      /** Those of each column. The others are in the bar. */
+      inside: columns.map((column) => all(controls, column)),
       fields: all('textarea, input:not([type=radio], [type=checkbox], [type=file])'),
       bar: document.querySelector('header')!.getBoundingClientRect().height / root,
       under: Math.round(innerHeight - foot.bottom),

@@ -62,7 +62,7 @@ node tests/demo.mjs --app "$D/usr/bin/fleet-desktop"
 
 ## The window
 
-One bar holds the three spaces, the search and the source. Under it, **Fleet** has two columns from 1,200 px: you answer in the first one and read in the second one. **Mes PR** and **Reviews** keep their own list and detail. A narrower window shows one page, and what you open covers it. No column moves and no edge can be dragged. Each column scrolls alone.
+One bar holds the three spaces, the search and the source. Under it, **Fleet** has two columns from 1,200 px: you answer in the first one and read in the second one. From 2,200 px a third one holds what moved and the agents at work. **Mes PR** and **Reviews** keep their own list and detail. A narrower window shows one page, and what you open covers it. No column moves and no edge can be dragged. Each column scrolls alone.
 
 The button at the end of the bar names the source. Its menu holds **Tous les sujets**, the sources, then **Actualiser** with the state of the last reading, **Diagnostic**, which dates each reading and says what it covers, **Agents bloqués** and **Accès par dépôt** when the daemon offers them, and **Raccourcis**.
 
@@ -70,7 +70,7 @@ The button at the end of the bar names the source. Its menu holds **Tous les suj
 - **What stops you from sending** shows on one line above the message field, with its cause: no connection and since when, a paused Fleet, or a daemon that only lets you read. The line says so when it keeps a draft, then counts the messages that wait. **Mes PR** and **Reviews** have no field: a failure or a pause of Fleet shows there on a line under the bar. **Aperçu limité** means an older daemon that offers only its board.
 - **Refresh.** While the window is visible, it reads again five seconds after the previous reading ends. Hiding it pauses the readings and returning reads at once. **Actualiser** reads now and resets the retry delay. After a refusal or an incompatible reply, the readings stop until you use it.
 - **Dots.** An orange dot on **Fleet** says that a decision or a check waits for you there. A grey one on **Mes PR** or **Reviews** says that something came for you since your last visit on this device.
-- **Places are kept.** Changing space and coming back restores your scroll position, focus and draft. So does closing an agent that you opened from another space.
+- **Places are kept.** Changing space and coming back restores your scroll position, focus and draft. So does closing an agent that you opened from another space. A window that changes size keeps them too, with what you had opened.
 - **Zoom.** Ctrl or Command with `+`, `-` or `0`, or Ctrl and the mouse wheel. The zoom returns to 100 percent when the window closes.
 
 **Rechercher** (Ctrl or Command K) finds spaces, decisions, checks, pull requests, agents, settings and the entries of the menu in the current snapshot. Typing sends nothing and stores nothing. If an entry left the snapshot or changed meanwhile, the window says **Absent du dernier relevé** and never opens a neighbour instead. Escape returns to where you were, with your draft and text selection.
@@ -88,7 +88,8 @@ The button at the end of the bar names the source. Its menu holds **Tous les suj
 | `?` | Anywhere | Open help |
 | Ctrl or Command K | Anywhere | Search |
 | Escape | Anywhere | Leave one thing at a time: what floats, the text being written, the page opened last, then the answers. What you picked and wrote stays. From another space, return to **Fleet** |
-| `1` to `9` | The headline, the question or an answer | Pick or toggle an answer, or open **Autre réponse** |
+| Enter | The title of a column | Write in the field of that column |
+| `1` to `9` | The headline, the question, an answer, or the page that shows its text beside the answers | Pick or toggle an answer, or open **Autre réponse** |
 | Up, Down | An answer | Move between answers |
 | Enter | A picked answer | Continue, or send a single question. The button shows **↵** while Enter presses it |
 | Enter | A free answer | Insert a line break |
@@ -96,18 +97,18 @@ The button at the end of the bar names the source. Its menu holds **Tous les suj
 | Shift Enter | Chief or agent message | Insert a line break |
 | Ctrl or Command with `+`, `-`, `0` | Anywhere | Zoom in, zoom out, reset |
 
-Single-key shortcuts stay off in text fields, inside the answers and while a dialog is open. The headline and the question are the exception: the window opens on the first, **Continuer** leads to the second, a digit picks an answer from there and a letter keeps its meaning. The answer it picks comes back into view, and it leaves with Enter or the button only. From any other control a digit never answers. Enter or Space on a control scrolled out of view only shows that control again.
+Single-key shortcuts stay off in text fields, inside the answers and while a dialog is open. The headline and the question are the exception, and so is the page that shows its text beside the answers: a digit picks an answer from there and a letter keeps its meaning. The window opens on the headline, and **Continuer** leads to the question. The answer it picks comes back into view, and it leaves with Enter or the button only. From any other control a digit never answers. Enter or Space on a control scrolled out of view only shows that control again.
 
-If you dictate or press keys by accident, clear **Raccourcis à une touche** at the bottom of help. It turns off `1`, `P`, `2`, `4`, `J`, `K`, `/`, `H` and `?` on this machine. A digit then picks nothing from the headline or the question. The keys of the answers, Escape and Ctrl or Command K stay active, and **Raccourcis** in the menu of the source still opens help.
+If you dictate or press keys by accident, clear **Raccourcis à une touche** at the bottom of help. It turns off `1`, `P`, `2`, `4`, `J`, `K`, `/`, `H` and `?` on this machine. A digit then picks nothing from the headline, the question or the page that shows its text. The keys of the answers, Escape and Ctrl or Command K stay active, and **Raccourcis** in the menu of the source still opens help.
 
 ## Fleet
 
 **Fleet** is the home space. It opens on what waits for you: a headline that counts it, then one request at a time, decisions before checks. The conversation with the Chief of Staff goes on under them. See [Decisions](#decisions) for what a request holds.
 
-- **With two columns**, the headline and the request stay at the top of the first one, and the conversation scrolls under them. A request longer than its room scrolls in its own.
+- **With columns**, the headline and the request stay at the top of the first one, and the conversation scrolls under them. A request longer than its room scrolls in its own.
 - **On one page**, they are its last message, and older exchanges are above. What is said from then on comes under them, your answers too. The page starts on them when the window opens, when you come back after 30 minutes without a draft, and when you choose the line above the field. They never move by themselves.
 - **Ensuite** names who waits next. Choose a name to put its request first. The rest opens **Ce qui t’attend**, the whole list. What comes while you are there waits there too, even a decision behind a check. When you come back after 30 minutes without a draft, what comes first has the place. Requests left out of the reading are counted in a sentence that leads to them.
-- **Above the field**, one line at most, the first that applies: what stops you from sending and the messages it holds back, what waits once its question has left the view, the messages in the queue, or the agents at work when nothing waits.
+- **Above the field**, one line at most, the first that applies: what stops you from sending and the messages it holds back, what waits once its question has left the view, the messages in the queue, or the agents at work when nothing waits. With three columns the third one lists them instead.
 
 ### Talk to the Chief
 
@@ -139,7 +140,7 @@ If [`github.orgs`](configuration.md) is set on the selected daemon, it limits au
 
 ### Depuis ton retour
 
-This card sums up what changed since your last reading, by subject, with failures first. Expand it for the dated facts. It says when an actor or a part of the history is missing. A relaunch counts as an attempt, not as a success.
+This card is at the top of the third column, or in the conversation when the window is too narrow for one. It sums up what changed since your last reading, by subject, with failures first. Expand it for the dated facts. It says when an actor or a part of the history is missing. A relaunch counts as an attempt, not as a success.
 
 Only **Lu** marks the changes as read. Scrolling, typing and refreshing do not. The card shows up to 20 facts at a time. When more remain, open the detail before **Lu**, which marks that page and loads the next one. Older summaries stay under **Reprises précédentes**.
 
@@ -171,12 +172,13 @@ Update the Herdr mod before turning silence on, since an older mod still sends i
 
 A request says who asks, then shows the question with its answers.
 
-- The question shows alone when one sentence of the text is clearly it. **Lire pourquoi** unfolds the rest. When no sentence is, or when the text holds two questions, the whole text shows. With two columns it shows its first lines, and **Lire pourquoi** gives the others.
+- The question shows alone when one sentence of the text is clearly it. When no sentence is, or when the text holds two questions, the text shows: its first lines with columns, the whole of it in a narrower window.
+- With columns, the whole text is in the second one, beside the answers. When you read something else there, **Lire pourquoi** brings it. In a narrower window, **Lire pourquoi** unfolds it in place.
 - Picking an answer never sends it. **Envoyer** keeps its place under the answers, in outline until it can act. No answer leaves while its question is out of view: the button brings both back first. In a window too low for the two together, the question comes back once and the next press sends. The review of linked answers follows the same rule for each of its questions: where they cannot all show, they come back one after the other.
 - The recommended option comes first, marked **Conseillé** with its reason. It is never selected for you.
 - **Autre réponse** opens a free answer on a single-choice question. When you picked an option, add a note with **Ajouter une précision**. A note never replaces the options a multiple choice requires. An answer never goes to the Chief, and a message never answers a question.
 - A documented deadline is written in the sentence, in local time, and says when it has passed. What waiting costs is under the question.
-- Some questions compare two images at the same scale. You can enlarge them without choosing. If an image is missing or does not match its digest, the text choices stay available.
+- Some questions compare two images at the same scale. They are beside the answers, each under its name. In a narrower window, each one is above its answer. You can enlarge them without choosing. If an image is missing or does not match its digest, the text choices stay available.
 - [Linked questions](cli.md#linked-questions) go one after the other with **Continuer**, then a review of all answers. Fleet sends them together. The Herdr card only points to this window for them.
 - Another request, another space or another page sends nothing. Your draft stays on this device, with the question it answers.
 - A request that cannot be answered here, such as a check, a watchdog or a group of failed threads, has a button for its window when there is one, and **M’en parler**.
@@ -206,7 +208,7 @@ The first one opens at the end of **Ce qui t’attend**, and from the search. Th
 
 ## Observed agents
 
-**Activités observées** lists the agents Fleet sees at work. On a wide window it fills the second column of **Fleet** until you open an agent. **Toute la liste**, or **Tous les sujets** in the menu of the source, opens it with a filter by name, project, state, PR or source.
+**Activités observées** lists the agents Fleet sees at work. From 2,200 px it is in the third column of **Fleet**. In every window, **Tous les sujets** in the menu of the source opens it with a filter by name, project, state, PR or source.
 
 - Each row is one observed activity, so the same name can appear twice. Sleeping threads are left out of the list and of its count.
 - An empty list does not prove that all work stopped. **Voir les agents bloqués** checks the open sessions when the daemon offers it.
@@ -214,7 +216,11 @@ The first one opens at the end of **Ce qui t’attend**, and from the search. Th
 
 ### Read and write to a thread
 
-A thread always opens in the second column of **Fleet**, or over the page in a narrow window. Escape or **Fermer** closes it. If you opened it from another space, that space and your place come back.
+From 1,200 px the second column of **Fleet** always shows one thread. You open another one from its name, and Escape or **Fermer** closes it. If you opened it from another space, that space and your place come back. In a narrower window it covers the page.
+
+- **While you opened none,** the app shows the thread that asks, even when it sleeps, else the last one you answered, else the first of the list. When you answered several at once, the one that already shows stays. It chooses when it opens, when the question changes, and when you come back after 30 minutes without a draft, for the Chief or for the agent that shows. A question or news that arrive never turn the page: what you read stays, and **Lire pourquoi** brings the question.
+- **Its page** shows the whole text of its question, with its images, then what the thread says after your answer, until it asks again. Without a question it shows the last thing it said, and keeps it when that thread asks. It is read when it shows and when the thread moves, and every two seconds when you opened it.
+- **One field is live at a time.** Click the field of the thread, or press Enter on its name, to write to it. Its discussion opens there and the field for the Chief waits with its draft, until you click it or drop a file on its column. Each text goes only to the one it was written for.
 
 **Discussion** shows the task, the visible text of the Claude, Codex or Pi transcript, and the questions and answers between agents. It skips tool contents and internal reasoning, and says when history is missing.
 
@@ -223,7 +229,7 @@ A thread always opens in the second column of **Fleet**, or over the page in a n
 - **En file** means Fleet accepted the message, **Reçu** that the agent read it, **Répondu** that it answered. An answer does not prove the result.
 - The pane covers mission threads only. Older daemons offer direct messages without the transcript. Losing the connection or the thread removes the discussion.
 
-**État et liens** separates what Fleet observed from what the agent [declared](cli.md#fleet-activity---json-report): terminal state, phase, dependencies, PR, and the last verified result of that thread with its revision. **Succès observé** means that Fleet saw the result but does not know when it completed.
+**État et liens**, behind **Détails**, separates what Fleet observed from what the agent [declared](cli.md#fleet-activity---json-report): terminal state, phase, dependencies, PR, and the last verified result of that thread with its revision. **Succès observé** means that Fleet saw the result but does not know when it completed.
 
 ## Mes PR
 
@@ -518,7 +524,8 @@ node tests/restart.mjs
 | [Native contract](../app/desktop/src-tauri/tests/connection.rs) | Socket selection, method order, refusals, old or malformed peers, deadline and mismatched daemon |
 | [Window](../app/desktop/tests/window.spec.ts), [shell](../app/desktop/tests/shell.spec.ts), [spaces](../app/desktop/tests/spaces.spec.ts), [search](../app/desktop/tests/palette.spec.ts) | Navigation, keyboard, dated outage, late response after a source switch |
 | [Decisions](../app/desktop/tests/decision.spec.ts), [conversation](../app/desktop/tests/talk.spec.ts), [queue](../app/desktop/tests/queue.spec.ts), [what waits](../app/desktop/tests/waiting.spec.ts), [return](../app/desktop/tests/return.spec.ts), [watches](../app/desktop/tests/tracking.spec.ts) | Answers and conflicts, lost acknowledgements, reading place, alerts |
-| [Agents](../app/desktop/tests/agents.spec.ts), [PRs and reviews](../app/desktop/tests/work.spec.ts), [results](../app/desktop/tests/result.spec.ts), [review requests](../app/desktop/tests/request.spec.ts) | Side pane, groups, evidence, sharing and requests |
+| [Agents](../app/desktop/tests/agents.spec.ts), [PRs and reviews](../app/desktop/tests/work.spec.ts), [results](../app/desktop/tests/result.spec.ts), [review requests](../app/desktop/tests/request.spec.ts) | Discussion, groups, evidence, sharing and requests |
+| [Beside](../app/desktop/tests/beside.spec.ts), [columns](../app/desktop/tests/columns.spec.ts) | The thread beside its question, one live field, each draft to its own thread, what a window that changes size keeps |
 | [Restart](../app/desktop/tests/restart.mjs) | A real daemon, a stopped socket, receipt recovery and the CLI fallback for linked questions |
 | [Demo](../app/desktop/tests/demo.mjs) | The native window and a real local transport against a simulated daemon |
 

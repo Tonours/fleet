@@ -136,6 +136,8 @@ type Props = {
   recall?: ReactNode;
   /** The agents at work, when nothing waits. */
   atWork?: ReactNode;
+  /** Its field is at rest while the owner writes in another one. This brings it alive. */
+  wake?: () => void;
 };
 
 const said = 'm-0 text-base whitespace-pre-wrap text-foreground';
@@ -805,6 +807,7 @@ export function Conversation({
   stopped,
   recall,
   atWork,
+  wake,
 }: Props) {
   const epoch = scope.board.desktop.feed.cursor.epoch;
   const prefix = cachePrefix(scope);
@@ -950,6 +953,7 @@ export function Conversation({
   const transcript = useRef<HTMLDivElement>(null);
   const composerInput = useRef<HTMLTextAreaElement>(null);
   const typing = useRef(false);
+  const atRest = useRef<HTMLButtonElement>(null);
   /** What was typed in this window and has not left, by what it is about: `undefined` is the text of the owner. */
   const wrote = useRef(new Set<string | undefined>());
   /** The receipt that the device had when this window opened: a send that was cut, whichever window made it. */
@@ -1357,8 +1361,10 @@ export function Conversation({
     e.preventDefault();
     dragDepth.current = 0;
     setDragging(false);
-    if (!canStageFiles) return;
-    if (e.dataTransfer?.files?.length) void addFiles(e.dataTransfer.files);
+    if (!canStageFiles || !e.dataTransfer?.files?.length) return;
+    // The file is for the Chief: its field comes alive first, as with a click.
+    wake?.();
+    void addFiles(e.dataTransfer.files);
   }
 
   // The whole column takes a file. This root has no box: the blank under a short conversation belongs to the section.
@@ -1771,7 +1777,7 @@ export function Conversation({
             className="absolute -top-10 right-[max(0.25rem,calc(var(--inset)-2.75rem))] flex size-8 cursor-pointer items-center justify-center rounded-sm bg-popover text-foreground shadow-overlay hover:bg-surface-strong"
             onClick={() => {
               place.follow();
-              composerInput.current?.focus({ preventScroll: true });
+              (atRest.current ?? composerInput.current)?.focus({ preventScroll: true });
             }}
           >
             <ArrowDown aria-hidden className="size-4" />
@@ -1844,6 +1850,7 @@ export function Conversation({
             data-dragging={dragging ? 'true' : undefined}
             className={cn(
               'composer-box relative transition-colors',
+              wake && 'isolate bg-transparent hover:border-muted-foreground has-[>button:focus-visible]:[--muted-foreground:var(--foreground)]',
               dragging && 'border-dashed border-foreground/50 bg-secondary/80',
             )}
             onSubmit={(e) => {
@@ -1860,8 +1867,17 @@ export function Conversation({
                 <span>Déposer des images ou fichiers pour les joindre</span>
               </div>
             )}
+            {wake && (
+              <button
+                ref={atRest}
+                type="button"
+                aria-label={'Message à Fleet' + (draft && ' : ' + draft)}
+                className="absolute inset-0 -z-1 cursor-text rounded-md"
+                onClick={wake}
+              />
+            )}
             {about && (
-              <p id={subjectId} data-part="about" className="m-0 flex items-center justify-between gap-2 pl-1">
+              <p id={subjectId} inert={!!wake} data-part="about" className="m-0 flex items-center justify-between gap-2 pl-1">
                 <span className="min-w-0 truncate">À propos de {about.label}</span>
                 <Button
                   variant="ghost"
@@ -1880,7 +1896,7 @@ export function Conversation({
               </p>
             )}
             {files.length > 0 && (
-              <div className="flex flex-wrap items-center gap-2 p-1 pb-2">
+              <div inert={!!wake} className="flex flex-wrap items-center gap-2 p-1 pb-2">
                 {files.map((item) =>
                   item.previewUrl ? (
                     <div
@@ -1928,6 +1944,7 @@ export function Conversation({
               </div>
             )}
             <textarea
+              inert={!!wake}
               spellCheck={false}
               autoCorrect="off"
               ref={composerInput}
@@ -1941,7 +1958,7 @@ export function Conversation({
                   ? 'Poser une question sur cet élément…'
                   : subject
                     ? 'Parler de cette mission…'
-                    : messageAvailable ? 'Parler au Chief of Staff…' : 'Préparer un brouillon…'
+                    : messageAvailable ? 'Écrire au Chief…' : 'Préparer un brouillon…'
               }
               rows={1}
               readOnly={busy || uncertain}
@@ -1955,7 +1972,8 @@ export function Conversation({
               onKeyDown={(e) => {
                 if (submitsMessage(e.nativeEvent)) {
                   e.preventDefault();
-                  void send();
+                  // Held on the title of its column, the key leads here and goes on.
+                  if (!e.repeat) void send();
                 }
               }}
             />
@@ -1971,7 +1989,7 @@ export function Conversation({
                 e.target.value = '';
               }}
             />
-            <div className="flex items-center gap-1">
+            <div inert={!!wake} className="flex items-center gap-1">
               <ToolMenu
                 side="top"
                 align="start"
@@ -2030,7 +2048,7 @@ export function Conversation({
               )}
               <Button
                 type="submit"
-                variant={sendable ? 'default' : 'outline'}
+                variant={sendable && !wake ? 'default' : 'outline'}
                 size="icon"
                 aria-label={queueing ? 'Mettre en file' : 'Envoyer'}
                 title={queueing ? 'Mettre en file après la réponse (Entrée)' : 'Envoyer (Entrée · Maj+Entrée pour une ligne)'}

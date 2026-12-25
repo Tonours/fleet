@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
-import { afterWorkspaceResize, headline, journal, open, seedMessages } from './rig';
+import { afterWorkspaceResize, headline, journal, open, poll, seedMessages } from './rig';
 
 const composer = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
 const fromEnd = (page: Page) =>
@@ -189,6 +189,81 @@ for (const way of ['down', 'up'])
     expect(Math.abs(moved)).toBeLessThan(1);
   });
 
+/** Too low to pin the field: it scrolls with the page, and leaves the view with the caret in it. */
+const low = { width: 1280, height: 420 };
+
+async function onePage(page: Page, size = low) {
+  await page.setViewportSize(size);
+  const rig = await open(page, clock(), true, true, { prepare: (chat) => seedMessages(chat, 12) });
+  const turns = page.locator('[data-part=message]');
+  await expect(turns).toHaveCount(12);
+  await expect(page.locator('[data-part=return]')).toBeAttached();
+  return { ...rig, turns };
+}
+
+test('a reader who left the field, but for its edge, stays there when a message comes', { tag: '@flow' }, async ({ page }) => {
+  const { chat, turns } = await onePage(page);
+  await composer(page).click();
+  await composer(page).evaluate((field) => {
+    const main = field.closest('main')!;
+    main.scrollTop += field.getBoundingClientRect().top + 10 - main.getBoundingClientRect().bottom;
+  });
+  await expect(composer(page)).toBeInViewport();
+  await expect(composer(page)).not.toBeInViewport({ ratio: 0.5 });
+  const read = turns.nth(11);
+  const y = (await read.boundingBox())!.y;
+  seedMessages(chat, 13);
+  await poll(page);
+  await expect(turns).toHaveCount(13);
+  await expect(composer(page)).toBeFocused();
+  expect((await read.boundingBox())!.y).toBeCloseTo(y, 0);
+});
+
+test('a reader who jumps from the caret to a message, and back, stays there when another grows before the browser tells of the scroll', { tag: '@flow' }, async ({ page }) => {
+  await onePage(page);
+  await composer(page).click();
+  const [message, caret] = await page.getByRole('main').evaluate(async (main) => {
+    const frames = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    const rows = [...main.querySelectorAll('[data-part=message]')];
+    /** The jump, then what an update does: all in one task, as when a frame comes late. */
+    const moved = async (to: Element) => {
+      to.scrollIntoView({ block: 'nearest' });
+      const { top } = to.getBoundingClientRect();
+      const more = document.createElement('p');
+      more.style.height = '150px';
+      rows.at(-1)!.append(more);
+      await frames();
+      return to.getBoundingClientRect().top - top;
+    };
+    await frames();
+    return [await moved(rows[6]), await moved(document.activeElement!)];
+  });
+  expect(message).toBeCloseTo(0, 0);
+  expect(caret).toBeCloseTo(0, 0);
+});
+
+for (const size of [low, { width: 900, height: 720 }])
+  test(`a long reply shows from the first line of what was sent, on one page of ${size.height} px`, { tag: '@flow' }, async ({ page }) => {
+    const { chat, turns } = await onePage(page, size);
+    const { handle } = chat;
+    const reply = { text: 'Je regarde.', steps: [] };
+    chat.handle = (q) => {
+      const answer = handle(q);
+      if (q.message) Object.assign(chat.turns.at(-1)!, { state: 'pending', live: reply });
+      return answer;
+    };
+    const last = turns.last();
+    await composer(page).fill('Classe le dossier.\nPréviens-moi.');
+    await composer(page).press('Enter');
+    await expect(last).toContainText('Je regarde.');
+    const above = () => last.evaluate((el) =>
+      el.getBoundingClientRect().top - el.closest('main')!.getBoundingClientRect().top);
+    expect(await above()).toBeGreaterThan(24);
+    reply.text += '\n\nUn passage de plus.'.repeat(40);
+    await expect(last).toContainText('Un passage de plus.');
+    await expect.poll(above).toBeCloseTo(0, 0);
+  });
+
 for (const [what, from, to] of [['come', 479, 480], ['leave', 480, 479]] as const)
   test(`a reader who jumps as the columns ${what} stays there`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: from });
@@ -272,6 +347,113 @@ for (const height of [420, 900])
       await expect.poll(() => fromEnd(page), what).toBeCloseTo(up, 0);
     }
   });
+
+for (const width of [900, 1280])
+  for (const when of ['before the view leaves', 'on its way', 'as it gets there'])
+    test(`the view goes to the end, and on to what comes ${when}, ${width} px`, { tag: '@flow' }, async ({ page }) => {
+      await page.setViewportSize({ width, height: 720 });
+      const rig = await open(page, clock(), true, true);
+      seedMessages(rig.chat, 14);
+      await rig.refresh();
+      await expect(page.locator('[data-part=message]')).toHaveCount(14);
+      const main = page.getByRole('main');
+      await main.focus();
+      await main.evaluate(async (el, when) => {
+        const task = () => new Promise((done) => {
+          const { port1, port2 } = new MessageChannel();
+          port1.onmessage = done;
+          port2.postMessage(null);
+        });
+        const comes = () => {
+          const more = document.createElement('p');
+          more.style.height = '120px';
+          [...el.querySelectorAll('[data-part=message]')].at(-1)!.append(more);
+        };
+        el.scrollTop = 0;
+        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+        await task();
+        /** The browser takes some frames for one key, and goes where the page ended when it was pressed. */
+        if (when === 'before the view leaves') el.addEventListener('keydown', () => void task().then(comes), { once: true });
+        else if (when === 'on its way') el.addEventListener('scroll', comes, { once: true });
+        else {
+          /** What a flick does as a frame comes late: it goes to the end that shows, and the page has just grown. */
+          const drawn = el.scrollHeight - el.clientHeight;
+          el.dispatchEvent(new WheelEvent('wheel', { deltaY: 120 }));
+          comes();
+          await null;
+          el.scrollTop = drawn;
+        }
+      }, when);
+      if (when !== 'as it gets there') await page.keyboard.press('End');
+      await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+    });
+
+test('a reader back where the End key led stays there when more comes', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, clock(), true, true);
+  seedMessages(rig.chat, 14);
+  await rig.refresh();
+  await expect(page.locator('[data-part=message]')).toHaveCount(14);
+  const main = page.getByRole('main');
+  await main.evaluate((el) => (el.scrollTop = 0));
+  await main.press('End');
+  await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+  const [followed, stayed] = await main.evaluate(async (el) => {
+    const drawn = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    const comes = async () => {
+      const more = document.createElement('p');
+      more.style.height = '120px';
+      [...el.querySelectorAll('[data-part=message]')].at(-1)!.append(more);
+      await drawn();
+    };
+    const ended = el.scrollTop;
+    await comes();
+    const followed = el.scrollTop - ended;
+    /** The scroll bar tells no key and no wheel. */
+    el.scrollTop = ended;
+    await drawn();
+    await comes();
+    return [followed, el.scrollTop - ended];
+  });
+  expect(followed).toBeGreaterThan(119);
+  expect(stayed).toBeCloseTo(0, 0);
+});
+
+test('a reader back where the page ended stays there, after a key in the field, a wheel up or a click', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, clock(), true, true);
+  seedMessages(rig.chat, 14);
+  await rig.refresh();
+  await expect(page.locator('[data-part=message]')).toHaveCount(14);
+  const main = page.getByRole('main');
+  const last = page.locator('[data-part=message]').last();
+  for (const [what, act] of [
+    ['a key in the field', () => composer(page).press('Delete')],
+    ['a wheel up', async () => {
+      await last.hover();
+      await page.mouse.wheel(0, -40);
+      await expect.poll(() => fromEnd(page)).toBeCloseTo(40, 0);
+    }],
+    ['a click, once at the end', async () => {
+      await main.press('End');
+      await last.click();
+    }],
+  ] as const) {
+    await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+    await act();
+    const moved = await main.evaluate(async (el) => {
+      const drawn = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      const ended = el.scrollHeight - el.clientHeight;
+      const more = document.createElement('p');
+      more.style.height = '120px';
+      [...el.querySelectorAll('[data-part=message]')].at(-1)!.append(more);
+      await drawn();
+      el.scrollTop = ended;
+      await drawn();
+      return el.scrollTop - ended;
+    });
+    expect(moved, what).toBeCloseTo(0, 0);
+    await page.getByRole('button', { name: 'Dernier message' }).click();
+  }
+});
 
 test('each space has one title', { tag: '@component' }, async ({ page }) => {
   await open(page, undefined, true, true);

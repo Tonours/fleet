@@ -18,6 +18,15 @@ interface Line {
   height: number;
 }
 
+/** An act of the owner that sends the page on. In a field, the same keys move what they write. */
+const sendsOn = (act: Event) =>
+  act instanceof WheelEvent
+    ? act.deltaY > 0
+    : act instanceof KeyboardEvent &&
+      !act.shiftKey &&
+      ['End', 'PageDown', 'ArrowDown', ' '].includes(act.key) &&
+      !(act.target as Element).closest('input, textarea, select');
+
 /**
  * Where the owner reads in the conversation. Nothing that comes, leaves or grows moves it: read to
  * its end, it stays at its end, read above, the first lines in view keep their place. The opening is
@@ -38,10 +47,17 @@ export function createPlace() {
   /** All the parts of the conversation, in view or not, and the height that showed. */
   let parts: Line[] = [];
   let room = 0;
+  /** The foot of the page, and how far under the top of the view the middle of what had the keyboard stood. */
+  let field!: Line;
+  let typed = 0;
   /** Where the page was put or read last. A scroll that ends there is not the owner's. */
   let put = 0;
   /** Where it ended when its sizes were last told. What has grown since is not the owner's doing. */
   let ended = 0;
+  /** Where it ended when it was last drawn. */
+  let drawn = 0;
+  /** Where it ended when the owner sent the view on: the browser takes some frames to get there. 0 once they do something else. */
+  let goal = 0;
   /** What had the keyboard in the request, if it showed, and the room it showed in. */
   let held: HTMLElement | null = null;
   let size = '';
@@ -56,8 +72,8 @@ export function createPlace() {
     el.getBoundingClientRect().top + main.scrollTop - (el === opening() ? main.getBoundingClientRect().top : 0);
   /** The field stays at the foot of the window, unless it is too low to read between what is pinned. */
   const sticks = () => getComputedStyle(foot).position === 'sticky';
-  /** The owner writes in a field that scrolls with the page: it holds the view. */
-  const writes = () => !sticks() && foot.contains(document.activeElement);
+  /** The owner writes in a field that scrolls with the page. It holds the view if half of it shows, `by` further. */
+  const writes = (by = 0) => !sticks() && foot.contains(document.activeElement) && typed < by + room;
   const end = () => main.scrollHeight - main.clientHeight;
   /** The column can take its width after the window: the agents come beside it a moment later. */
   const measure = () => `${main.offsetWidth} × ${innerHeight}`;
@@ -93,7 +109,10 @@ export function createPlace() {
       shown([...items[0].el.querySelectorAll('h1, h2, h3, p, li, pre, blockquote')].map(line)).find(
         ({ under }) => under < room,
       );
-    lines = [...(writes() ? [line(foot)] : []), ...(block ? [block] : []), ...items];
+    field = line(foot);
+    const { under, height } = line(focused ?? foot);
+    typed = under + height / 2;
+    lines = [...(writes() ? [field] : []), ...(block ? [block] : []), ...items];
     cancelAnimationFrame(frame);
     frame = requestAnimationFrame(look);
   }
@@ -110,6 +129,8 @@ export function createPlace() {
   function look() {
     if (hidden()) return;
     if (make()) return hold();
+    drawn = end();
+    if (follows === 'end' && drawn > ended) return hold();
     const { top: first, bottom } = clearing(main);
     const last = news();
     const waits = opening().querySelector('[data-part=priority]');
@@ -148,8 +169,14 @@ export function createPlace() {
   /** The owner scrolled, or something was brought into view: from there the view follows the end, or only what shows. */
   function moved() {
     const answers = opening().querySelector('[data-part=priority]')?.contains(document.activeElement);
-    const left = Math.min(ended, end()) - main.scrollTop;
-    follows = left < 48 && (pinned || (!!news() && !answers)) ? 'end' : 'lines';
+    const able = pinned || (!!news() && !answers);
+    /** As far as the page went when the owner sent the view on: what has come under it since is still to follow. */
+    if (able && goal > 1 && Math.abs(goal - main.scrollTop) <= 1) {
+      ended = Math.min(ended, goal);
+      /** The view got there. Who comes back to that place later, by the scroll bar, reads there. */
+      goal = 0;
+    }
+    follows = able && Math.min(ended, end()) - main.scrollTop < 48 ? 'end' : 'lines';
   }
 
   /** The columns came, or left. What was read shows on. A scroll still to come was made in the page as it is now. */
@@ -165,8 +192,9 @@ export function createPlace() {
     if (hidden()) return;
     if (unread()) {
       moved();
+      const by = main.scrollTop - put;
       /** The owner went there before anything changed: what stood there then holds the view. */
-      if (!writes()) lines = shown(parts, main.scrollTop - put);
+      lines = writes(by) ? [field] : shown(parts, by);
     }
     const unfolds = follows !== 'request' && main.querySelector('details[open]:focus-within');
     /** Only what pushes the end away is followed. A field that gets shorter brings it nearer: nobody moves. */
@@ -283,12 +311,17 @@ export function createPlace() {
       changes.observe(main, { childList: true, characterData: true, subtree: true, attributeFilter: ['open'] });
       main.addEventListener('scroll', read, { passive: true });
       for (const act of ['pointerdown', 'focusin']) main.addEventListener(act, touch);
+      const aim = (act: Event) => {
+        goal = sendsOn(act) ? drawn : 0;
+      };
+      for (const act of ['keydown', 'wheel', 'pointerdown']) main.addEventListener(act, aim, { passive: true });
       return () => {
         cancelAnimationFrame(frame);
         sizes.disconnect();
         changes.disconnect();
         main.removeEventListener('scroll', read);
         for (const act of ['pointerdown', 'focusin']) main.removeEventListener(act, touch);
+        for (const act of ['keydown', 'wheel', 'pointerdown']) main.removeEventListener(act, aim);
       };
     },
   };

@@ -89,10 +89,12 @@ for (const [dialogue, decisions, messageAvailable] of [
   );
 }
 
-test('AC-2 · key-paired OptionPreview keeps the right PNG when recommended moves from index 1 to 0', { tag: '@flow' }, async ({ page }) => {
+for (const [width, where] of [[1280, '#side-pane'], [900, '[data-part=ask-decision]']] as const)
+test(`AC-2 · key-paired images keep the right PNG when recommended moves from index 1 to 0, at ${width} px`, { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width, height: 820 });
   const rig = await open(page, undefined, true, true, { compare: true });
   // In scenario.ts, options are ['grey', 'hide'] with renders for both.
-  // Flip recommended to 'hide' (originally index 1) and verify its OptionPreview stays paired with 'hide'.
+  // Flip recommended to 'hide' (originally index 1) and verify its image stays paired with 'hide'.
   rig.chat.decisions.item.recommended = 'hide';
   await page.reload();
   const options = askCard(page).locator('[data-part=option]');
@@ -100,12 +102,14 @@ test('AC-2 · key-paired OptionPreview keeps the right PNG when recommended move
   await expect(options.nth(0)).toContainText('Conseillé');
   await expect(options.nth(1)).toContainText('Griser le bouton Exporter');
 
-  const zoomButtons = askCard(page).getByRole('button', { name: /^Agrandir ·/ });
+  // With columns they are beside the answers, on one page each one is over its answer.
+  await expect(page.locator('main img, #side-pane img')).toHaveCount(2);
+  const zoomButtons = page.locator(where).getByRole('button', { name: /^Agrandir ·/ });
   await expect(zoomButtons).toHaveCount(2);
   await expect(zoomButtons.nth(0)).toHaveAccessibleName('Agrandir · Masquer le bouton');
   await expect(zoomButtons.nth(1)).toHaveAccessibleName('Agrandir · Griser le bouton Exporter');
 
-  const imgs = askCard(page).locator('img');
+  const imgs = page.locator(where).locator('img');
   await expect(imgs).toHaveCount(2);
   const hideRender = rig.chat.decisions.item.renders!.find((r) => r.key === 'hide')!.png!;
   const greyRender = rig.chat.decisions.item.renders!.find((r) => r.key === 'grey')!.png!;

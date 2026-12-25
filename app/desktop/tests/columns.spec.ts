@@ -25,14 +25,27 @@ function whole(page: Page, space: string) {
   return expect(last[space], space).toBeVisible();
 }
 
-/** One agent that the app can open and write to. */
-function iris(board: Reading) {
+/** Two agents that the app can open and write to: Oscar, who asks the question, and Iris. */
+function agents(board: Reading) {
   Object.assign(board.desktop, { agentDialogue: true, agentSend: true, agentStream: true });
-  Object.assign(board.desktop.missions[0].members[0], {
-    generation: '1'.repeat(64),
-    privateRoot: 'parent',
-    pane: { agent: 'Iris', state: 'working', harness: 'Codex' },
-  });
+  for (const [i, agent] of [
+    [0, 'Oscar'],
+    [2, 'Iris'],
+  ] as const)
+    Object.assign(board.desktop.missions[i].members[0], {
+      generation: String(i).repeat(64),
+      privateRoot: 'parent',
+      pane: { agent, state: 'working', harness: 'Codex' },
+    });
+}
+
+/** Opens Iris from the search, at any width. */
+async function inspect(page: Page) {
+  await page.keyboard.press('Control+k');
+  await page.getByRole('searchbox').fill('Iris');
+  await expect(page.getByRole('option')).toHaveCount(1);
+  await page.keyboard.press('Enter');
+  await expect(agent(page).getByRole('heading', { level: 2 })).toBeFocused();
 }
 
 /** The edges of what is drawn for a selector, as left, top, right and bottom. */
@@ -48,14 +61,14 @@ const edges = (page: Page, selector: string) =>
     selector,
   );
 
-/** The bar, the two columns, their heads, the start of their titles, the field and the text over it. */
+/** The bar, the columns, their heads and what starts them, the fields and the text over the first one. */
 const frame = async (page: Page) => ({
   bar: await edges(page, 'header:has(nav)'),
   columns: await edges(page, '[data-part=split] > *'),
-  heads: await edges(page, ':is(main, #side-pane) [data-part=head]'),
-  titles: (await edges(page, '[data-part=head] :is(h1, h2)')).map(([left]) => left),
+  heads: await edges(page, '[data-part=split] [data-part=head]'),
+  starts: (await edges(page, '[data-part=split] [data-part=head] > :first-child')).map(([left]) => left),
   text: (await edges(page, 'main [data-part=transcript]')).map(([left, , right]) => [left, right]),
-  field: await edges(page, 'main .composer-box'),
+  fields: await edges(page, '[data-part=split] .composer-box'),
 });
 
 for (const [width, height] of [
@@ -63,13 +76,13 @@ for (const [width, height] of [
   [1512, 944],
   [2560, 1440],
 ])
-  test(`Nothing moves at ${width} px, with nothing open, an agent, a list or a long conversation`, { tag: '@flow' }, async ({ page }) => {
+  test(`Nothing moves at ${width} px, with nothing open, an agent, its details, a list or a long conversation`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width, height });
     let bare = true;
     const rig = await open(
       page,
       (board) => {
-        iris(board);
+        agents(board);
         if (!bare) return;
         board.needsYou.questions.items = [];
         board.desktop.missions = [];
@@ -79,53 +92,65 @@ for (const [width, height] of [
       true,
     );
     await expect(field(page)).toBeEditable();
-    const root = width < 2200 ? 16 : 18;
+    const [root, parts] = width < 2200 ? [16, 5 + 6] : [18, 5 + 6 + 4];
     const inset = Math.min(3 * root, Math.max(1.5 * root, width * 0.032));
-    const middle = (width * 5) / 11;
-    // The second column starts with the line between the two.
-    const second = middle + 1 + inset;
-    const rest = await frame(page);
+    const sides = [5, 11, 15].map((part) => (width * part) / parts).filter((side) => side <= width);
     const near = (found: number[], wanted: number[]) =>
       found.forEach((value, i) => expect(Math.abs(value - wanted[i]), `${found} for ${wanted}`).toBeLessThanOrEqual(1));
-    // Nothing waits and nobody works: both columns are there all the same, down to the bottom.
+    // Nothing waits and nobody works: each column is there all the same, down to the bottom.
+    const { fields, ...rest } = await frame(page);
     near(rest.bar[0], [0, 0, width, 3 * root]);
-    near(rest.columns[0], [0, 3 * root, middle, height]);
-    near(rest.columns[1], [middle, 3 * root, width, height]);
-    for (const head of rest.heads) near([head[1], head[3]], [3 * root, 6.5 * root]);
-    expect(rest.heads).toHaveLength(2);
-    near([rest.titles[1]], [second]);
-    near([rest.field[0][0], rest.field[0][3]], [inset, height - 1.5 * root]);
-    expect(rest.text[0]).toEqual([rest.field[0][0], rest.field[0][2]]);
+    for (const found of [rest.columns, rest.heads, rest.starts]) expect(found).toHaveLength(sides.length);
+    sides.forEach((side, i) => {
+      const left = i && sides[i - 1];
+      near(rest.columns[i], [left, 3 * root, side, height]);
+      near([rest.heads[i][1], rest.heads[i][3]], [3 * root, 6.5 * root]);
+      // The second and the third column start with the line between two of them.
+      near([rest.starts[i]], [left + Math.min(i, 1) + inset]);
+    });
+    near([fields[0][0], fields[0][3]], [inset, height - 1.5 * root]);
+    expect(fields).toHaveLength(1);
+    expect(rest.text[0]).toEqual([fields[0][0], fields[0][2]]);
 
     bare = false;
     await rig.refresh();
     await expect(page.locator('[data-part=ask-decision]')).toBeVisible();
-    expect(await frame(page), 'a question and agents').toEqual(rest);
+    await expect(page.locator('.composer-box')).toHaveCount(2);
+    const both = (await frame(page)).fields;
+    const still = async (what: string) => expect(await frame(page), what).toEqual({ ...rest, fields: both });
+    await still('a question and agents');
+    expect(both[0]).toEqual(fields[0]);
+    // Both fields stand on one line.
+    near([both[1][0], both[1][3]], [sides[0] + 1 + inset, both[0][3]]);
 
     await tool(page, 'Tous les sujets');
     await expect(page.getByRole('dialog', { name: 'Activités observées' })).toBeVisible();
-    expect(await frame(page), 'the whole list').toEqual(rest);
+    await still('the whole list');
     await page.keyboard.press('Escape');
 
-    await page.getByRole('complementary', { name: 'Agents' }).getByRole('button', { name: /^Iris/ }).click();
-    await expect(agent(page)).toBeVisible();
-    expect(await frame(page), 'an agent').toEqual(rest);
-    // Both fields stand on one line.
-    const [, beside] = await edges(page, '.composer-box');
-    near(beside, [second, rest.field[0][1], beside[2], rest.field[0][3]]);
+    await inspect(page);
+    await still('an agent');
+    await page.keyboard.press('Enter');
+    await expect(agent(page).getByRole('textbox')).toBeFocused();
+    await still('its field alive');
+    await agent(page).getByRole('button', { name: 'Détails' }).click();
+    await expect(page.getByRole('dialog', { name: 'État et liens' })).toBeVisible();
+    await still('its details');
+    await page.keyboard.press('Escape');
 
     seedMessages(rig.chat, 24);
     await rig.refresh();
     await expect(page.getByText('Tour 23')).toBeVisible();
-    expect(await frame(page), 'a long conversation').toEqual(rest);
+    await still('a long conversation');
     for (const part of [0, 0.5, 1]) {
       await page.getByRole('main').evaluate((el, part) => (el.scrollTop = part * el.scrollHeight), part);
-      expect(await frame(page), `scrolled to ${part}`).toEqual(rest);
+      await still(`scrolled to ${part}`);
     }
 
-    await agent(page).getByRole('button', { name: 'Fermer' }).click();
+    await agent(page).getByRole('heading', { level: 2 }).focus();
+    await page.keyboard.press('Escape');
     await expect(agent(page)).toHaveCount(0);
-    expect(await frame(page), 'the agent closed').toEqual(rest);
+    await still('nothing open');
   });
 
 /** Words that a box or the window hides sideways. A name cut short keeps the whole of it in its title. */
@@ -157,7 +182,7 @@ for (const width of [600, 1280, 1512, 2560])
       page,
       (board) => {
         personal(board);
-        iris(board);
+        agents(board);
         Object.assign(board.desktop.missions[1].members[0], {
           pane: { agent: 'Un agent au nom qui prend toute la place de sa ligne', state: 'working', harness: 'Codex' },
           project: long,
@@ -533,9 +558,8 @@ for (const [name, show, button] of [
   ['the field', plus, (page: Page) => page.getByRole('button', { name: 'Joindre un fichier, nouvelle conversation' })],
 ] as const)
   test(`The menu of ${name} gives the keyboard back to its button, and leaves it in a field that is clicked`, { tag: '@flow' }, async ({ page }) => {
-    await open(page, iris, true, true);
-    await page.getByRole('complementary', { name: 'Agents' }).getByRole('button', { name: /^Iris/ }).click();
-    await expect(agent(page).getByRole('heading', { level: 2 })).toBeFocused();
+    await open(page, agents, true, true);
+    await inspect(page);
     const opened = async () => {
       await show(page);
       await expect(page.getByRole('menu')).toBeFocused();
@@ -545,15 +569,21 @@ for (const [name, show, button] of [
     await expect(page.getByRole('menu')).toHaveCount(0);
     await expect(button(page)).toBeFocused();
 
-    for (const input of [field(page), agent(page).getByRole('textbox')]) {
+    const fields = [
+      { alive: field(page) },
+      { alive: agent(page).getByRole('textbox'), atRest: agent(page).getByRole('button', { name: /^Écrire à l’agent/ }) },
+      // At rest, the field for the Chief has no menu.
+      ...(show === menu ? [{ alive: field(page), atRest: page.getByRole('button', { name: /^Message à Fleet/ }) }] : []),
+    ];
+    for (const [i, { alive, atRest = alive }] of fields.entries()) {
       await opened();
       /** At its end: the menu of the field covers the start. */
-      const { width, height } = (await input.boundingBox())!;
-      await input.click({ position: { x: width - 8, y: height / 2 } });
+      const { width, height } = (await atRest.boundingBox())!;
+      await atRest.click({ position: { x: width - 8, y: height / 2 } });
       await expect(page.getByRole('menu')).toHaveCount(0);
-      await expect(input).toBeFocused();
-      await page.keyboard.type('Bonjour');
-      await expect(input).toHaveValue('Bonjour');
+      await expect(alive).toBeFocused();
+      await page.keyboard.type('Mot ' + i);
+      await expect(alive).toHaveValue(new RegExp(`Mot ${i}$`));
     }
   });
 
@@ -603,27 +633,21 @@ test('An agent opened from another space shows in Fleet, and Escape gives that s
   await page.setViewportSize({ width: 1512, height: 944 });
   await open(page, (board) => {
     personal(board);
-    iris(board);
+    agents(board);
   }, true, true);
-  const inspect = async () => {
-    await page.keyboard.press('Control+k');
-    await page.getByRole('searchbox').fill('Iris');
-    await expect(page.getByRole('option')).toHaveCount(1);
-    await page.keyboard.press('Enter');
-    await expect(agent(page).getByRole('heading', { level: 2 })).toBeFocused();
-    await expect(tab(page, 'Fleet')).toHaveAttribute('aria-current', 'page');
-  };
   const row = page.getByRole('button', { name: /Navigation mobile/ });
   await tab(page, 'Mes PR').click();
   await row.focus();
-  await inspect();
+  await inspect(page);
+  await expect(tab(page, 'Fleet')).toHaveAttribute('aria-current', 'page');
   await page.keyboard.press('Escape');
   await expect(agent(page)).toHaveCount(0);
   await expect(tab(page, 'Mes PR')).toHaveAttribute('aria-current', 'page');
   await expect(row).toBeFocused();
 
   // The owner changes space: the agent waits in Fleet with its draft, and leads back nowhere.
-  await inspect();
+  await inspect(page);
+  await page.keyboard.press('Enter');
   await agent(page).getByRole('textbox').fill('À relire');
   await tab(page, 'Reviews').click();
   await expect(agent(page)).toBeHidden();
@@ -640,17 +664,14 @@ test('An agent opened from another space shows in Fleet, and Escape gives that s
 for (const [width, height] of [[1512, 944], [900, 720]])
   test(`One Escape closes what floats, and the space and the agent stay, at ${width} × ${height}`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width, height });
-    await open(page, iris, true, true);
+    await open(page, agents, true, true);
     await tab(page, 'Mes PR').click();
     await menu(page);
     await page.keyboard.press('Escape');
     await expect(page.getByRole('menu')).toHaveCount(0);
     await expect(tab(page, 'Mes PR')).toHaveAttribute('aria-current', 'page');
     await tab(page, 'Fleet').click();
-    await page.keyboard.press('Control+k');
-    await page.getByRole('searchbox').fill('Iris');
-    await page.keyboard.press('Enter');
-    await expect(agent(page).getByRole('heading', { level: 2 })).toBeFocused();
+    await inspect(page);
     const opened = page.getByRole('menu').or(page.getByRole('listbox'));
     const openers = [source(page)];
     if (width === 1512)
@@ -726,21 +747,24 @@ test('Every space goes down to the bottom of the window, under a late line too',
   expect(sides.Reviews, 'both lists and both states on the same lines').toEqual(sides['Mes PR']);
 });
 
-test('A large screen keeps the layout and draws everything one eighth larger', { tag: '@flow' }, async ({ page }) => {
+test('A large screen adds a column, keeps the layout of the others and draws everything one eighth larger', { tag: '@flow' }, async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.setViewportSize({ width: 2199, height: 1300 });
   await open(page, (board) => {
     personal(board);
-    iris(board);
+    agents(board);
   }, true, true, { prepare: (chat) => seedMessages(chat, 4) });
-  await page.getByRole('complementary', { name: 'Agents' }).getByRole('button', { name: /^Iris/ }).click();
-  await expect(agent(page)).toContainText('En direct');
+  await inspect(page);
   await expect(page.getByText('Tour 3')).toBeVisible();
-  /** How each part is laid out, without its size. A rule that waits for a width in rem could turn between the two. */
+  /**
+   * How each part is laid out, without its size. A rule that waits for a width in rem could turn between the two.
+   * What happened since the owner left goes to the new column.
+   */
   const layout = () =>
     page.evaluate(() => {
       const root = parseFloat(getComputedStyle(document.documentElement).fontSize);
-      const parts = [...document.querySelectorAll('header *, [data-part=split] *')].map((el) => {
+      const shown = [...document.querySelectorAll('header *, [data-part=split] > :not(#list-pane) *')];
+      const parts = shown.filter((el) => !el.closest('[aria-live=off]')).map((el) => {
         const { display, position, flexDirection, gridTemplateColumns, fontSize } = getComputedStyle(el);
         const columns = display.includes('grid') ? gridTemplateColumns.split(' ').length : 0;
         return [el.tagName, el.getAttribute('data-part'), display, position, flexDirection, columns, (parseFloat(fontSize) / root).toFixed(3)].join(' ');
@@ -753,7 +777,10 @@ test('A large screen keeps the layout and draws everything one eighth larger', {
     await page.setViewportSize({ width: 2199, height: 1300 });
     await afterWorkspaceResize(page);
     const before = await layout();
+    await expect(page.locator('#list-pane')).toBeHidden();
     await page.setViewportSize({ width: 2200, height: 1300 });
+    const third = expect(page.locator('#list-pane'), space);
+    await (space === 'Fleet' ? third.toBeVisible() : third.toBeHidden());
     await afterWorkspaceResize(page);
     const after = await layout();
     expect([before.root, after.root], space).toEqual([16, 18]);
@@ -770,6 +797,7 @@ test('A choice gets square corners with its image, not while the image loads', {
       return digest(...args);
     };
   });
+  await page.setViewportSize({ width: 900, height: 820 });
   await open(page, undefined, true, true, { compare: true });
   const choice = page.locator('[data-part=option]').first();
   await expect(choice).toBeVisible();

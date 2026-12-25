@@ -47,15 +47,16 @@ import {
   predecessors,
 } from './decisions';
 import { broughtBack, clearing, inView, isRead } from './inView';
+import { threadOf, type Asking } from './beside';
 import { columns, useMedia } from './media';
 import { behindModal, focusTitle, modalOpen, ReturnFocus } from './modal';
 import { headline } from './opening';
 import { createPlace, type Place, type Unseen } from './place';
 import { Palette, type Goal, type Loaded } from './Palette';
 import { Access } from './AccessDialog';
-import { AgentPane, AgentsDialog } from './AgentDetail';
+import { AgentsDialog } from './AgentDetail';
 import { AgentOverview } from './AgentOverview';
-import { observedAgents, revalidateAgentRef, threadLinks, type AgentExactRef, type ObservedAgent } from './agents';
+import { observedAgents, revalidateAgentRef, threadLinks, type ObservedAgent } from './agents';
 import { ThreadLinks, type ThreadLink } from './Markdown';
 import { Blockages } from './BlockagesDialog';
 import { Queue } from './QueueDialog';
@@ -66,6 +67,8 @@ import { Conversation } from './Conversation';
 import { QueuedMessages, useChiefQueue } from './ChiefQueue';
 import { useReturn } from './Return';
 import { Reviews } from './Reviews';
+import { SubjectColumn, useSubject } from './SubjectColumn';
+import { watchdog } from './Titles';
 import { useAnswers } from './useAnswers';
 import { useNews, useVisit } from './visits';
 import { about, countOf, handed, reminder, waitingList, type Waiting } from './waiting';
@@ -94,14 +97,6 @@ type DialogState =
   | Private
   | `${Private}FromQueue`;
 
-type Pane = {
-  ref: AgentExactRef;
-  initialName: string;
-  invalid: boolean;
-  /** The space the owner opened it from. Closing it goes back there, unless they have moved since. */
-  from?: Space;
-};
-
 interface Props extends Scope {
   drafts: Map<string, Draft>;
   main: RefObject<HTMLElement | null>;
@@ -117,16 +112,6 @@ interface Props extends Scope {
   stopped?: Stop;
   /** Report whether a local conversation or decision draft is preserved. */
   onDraftStateChange?: (hasDraft: boolean) => void;
-}
-
-/** What the first column asks now, for the subject beside it. A check has no thread. */
-export interface Asking {
-  id: string;
-  /** The one that asks. Unknown while the decision is being read. */
-  thread?: string | null;
-  question: Prompt | null;
-  /** When it asked, as the board says it. */
-  asked?: string;
 }
 
 /** A decision that keeps the place whatever the reading says: the owner asked for it, or its send met another one. */
@@ -323,8 +308,8 @@ export const Workspace = memo(function Workspace(props: Props) {
 
   const pending = d.decisions ? pendingId(props) : undefined;
   const [dialog, setDialog] = useState<DialogState>();
-  const [pane, setPane] = useState<Pane>();
   const paneSlot = document.getElementById('side-pane');
+  const listSlot = document.getElementById('list-pane');
   const entire = !!d.attention;
   useLayoutEffect(() => {
     // Offered again later, the queue waits for a new gesture.
@@ -369,6 +354,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   // A general conversation reached through the palette checks no pending message by itself.
   const [deferred, defer] = useState(false);
   const { summary } = useReturn(props, space);
+  const following = useMedia('(min-width: 137.5rem)');
   const nav = document.getElementById('spaces');
   const noticeSlot = document.getElementById('notices');
 
@@ -418,15 +404,23 @@ export const Workspace = memo(function Workspace(props: Props) {
   const asks = first?.question;
   /** One that keeps the place stays an answer to give or to verify, even if its thread has ended meanwhile. */
   const deciding = asks?.id && d.decisions && (asks.actionable || asks.id === kept) ? { id: asks.id, text: asks.text } : undefined;
-  const [asking, setAsking] = useState<{ decision: string; question: Prompt | null }>();
-  const question = (deciding && asking?.decision === deciding.id && asking.question) || null;
-  const requestId = question?.id ?? (lost ?? asks)?.id ?? first?.key;
+  const [asking, setAsking] = useState<{ decision: string; question?: Prompt | null }>();
+  const told = lost ?? asks;
+  /** Undefined while its decision is being read, null when it cannot be. */
+  const read = told?.id && asking?.decision === told.id ? asking.question : undefined;
+  const question = read ?? null;
+  const requestId = question?.id ?? told?.id ?? first?.key;
+  /** A decision kept outside the reading has a label and nobody's name: its words come once it is read. */
+  const words = question?.text ?? (told?.asker ? told.text : undefined);
   /** What the first column asks. It changes with the question, never with the news. Null when nothing waits. */
   const request: Asking | null = requestId === undefined ? null : {
     id: requestId,
-    thread: deciding ? question?.thread : null,
+    decision: told?.id,
+    thread: read === undefined && deciding && !props.disabled ? undefined : (read?.thread ?? threadOf(told?.asker, d.missions)),
+    name: question?.asker ?? told?.asker,
+    text: words === undefined || watchdog(words) ? undefined : words,
     question,
-    asked: (lost ?? asks)?.createdAt,
+    asked: told?.createdAt,
   };
   /** A decision opened from the queue starts from the exact reading just verified. */
   const [opened, countOpened] = useState(0);
@@ -466,14 +460,17 @@ export const Workspace = memo(function Workspace(props: Props) {
   const pointed = () => title.current?.closest('main')?.setAttribute('data-pointer-focus', '');
   /** The answers that the owner gave before this visit. */
   const [earlier, forget] = useState(0);
+  /** Each time the app opens again, the subject beside is chosen again too. */
+  const [openings, openAgain] = useState(1);
   /** The app opened again while another space was on screen: Fleet starts from what waits once it is back. */
   const late = useRef(false);
   /** The app opens again, on what waits first now, unless the owner had left something open or half written. */
   const visit = useVisit(board.at, () => {
     forget(given.length);
-    if (pane || modalOpen() || conversationDraft || decisionDraft) return;
+    if (subject.opened || subject.drafted() || modalOpen() || conversationDraft || decisionDraft) return;
     flushSync(() => {
       if (!kept && !lost) pick(undefined);
+      openAgain((n) => n + 1);
       raise({ answers: given.length });
     });
     late.current = space !== 'chief';
@@ -482,6 +479,8 @@ export const Workspace = memo(function Workspace(props: Props) {
     pointed();
     title.current?.focus({ preventScroll: true });
   });
+  const answered = given.filter(({ decision }) => decision === given.at(-1)?.decision);
+  const subject = useSubject(props, roster, daemonKey, request, answered, openings);
   const greeting = headline({
     board,
     now: board.at,
@@ -517,7 +516,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       visitAlerts(0);
     }
     // The owner moves: what is open no longer leads back to where it was opened.
-    setPane((open) => (open?.from ? { ...open, from: undefined } : open));
+    subject.stay();
     move.current = true;
     // A space that has been opened stays mounted: leaving it at once must not reset it.
     setComplete(true);
@@ -530,7 +529,7 @@ export const Workspace = memo(function Workspace(props: Props) {
 
   /** Under 75rem what is open covers the conversation: going there closes it. */
   function toChief(quiet = false) {
-    if (!matchMedia('(min-width: 75rem)').matches) setPane(undefined);
+    if (!subject.columns) subject.close();
     go('chief', quiet);
   }
 
@@ -544,6 +543,8 @@ export const Workspace = memo(function Workspace(props: Props) {
       } else if (item || decision) {
         if (item) pick(item);
         hold(decision);
+        if ((decision?.id ?? item?.question?.id) === told?.id) subject.bring();
+        else subject.close();
       }
       if (!wide) raise({ answers: given.length });
     });
@@ -576,7 +577,7 @@ export const Workspace = memo(function Workspace(props: Props) {
 
   function talkAbout(ref: ChatReference) {
     toChief();
-    setRevealComposer(true);
+    writeToChief();
     setChatRef(ref);
   }
 
@@ -615,16 +616,16 @@ export const Workspace = memo(function Workspace(props: Props) {
     // The search only moves the view: a receipt held back stays unchecked.
     go('chief', from === 'chief' ? deferred : searched);
     setDialog(undefined);
-    setPane((open) => ({
-      ref,
-      initialName: ref.agentName,
-      invalid: !matched,
-      from: from === 'chief' ? open?.from : from,
-    }));
+    subject.open(ref, !matched, from === 'chief' ? undefined : from);
   }
-  function closePane() {
-    setPane(undefined);
-    if (pane?.from) go(pane.from);
+  function closeSubject() {
+    const from = subject.close();
+    if (from) go(from);
+  }
+  /** Goes to the field for the Chief. The one of an agent goes at rest. */
+  function writeToChief() {
+    subject.listen();
+    setRevealComposer(true);
   }
   // A link keeps the function of an earlier drawing.
   const inspecting = useRef(inspectAgent);
@@ -798,6 +799,13 @@ export const Workspace = memo(function Workspace(props: Props) {
 
   /** The page does not move: what was being read stays. A digit from there shows the answer that it picks. */
   const toTitle = () => title.current?.focus({ preventScroll: true });
+  /** The last focus was beside the conversation. The browser can take it from a hidden column before this knows its width. */
+  const aside = useRef(false);
+  /** A narrower window has no room for the column that had the focus: the conversation takes it. */
+  useLayoutEffect(() => {
+    const now = document.activeElement;
+    if (aside.current && (now === document.body || !now?.getClientRects().length)) toTitle();
+  }, [subject.columns, following]);
   /**
    * Escape leaves one thing at a time: the text being written, what is unfolded, the page opened last, then the
    * answers. A name that opens is no control of the answers: every key keeps its meaning there. The headline and
@@ -829,7 +837,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       else if (fold instanceof HTMLDetailsElement) {
         fold.open = false;
         fold.querySelector('summary')?.focus();
-      } else if (space === 'chief' && pane) closePane();
+      } else if (space === 'chief' && subject.opened) closeSubject();
       else if (at.closest('[data-part=priority]')) toTitle();
       else if (at.closest('input, textarea, select')) return;
       else go('chief');
@@ -839,7 +847,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     if (at.closest('input, textarea, select, [role=combobox], [role=listbox], [role=menu], [contenteditable=true]')) return;
     if (!at.closest('[data-part=door]')) {
       if (answers && !at.matches('h2, h3')) return;
-      if (/^\d$/.test(key) && deciding && (answers || at === title.current)) return;
+      if (/^\d$/.test(key) && deciding && (answers || at === title.current || at.closest('[data-asks]'))) return;
     }
     const item = e.target.closest<HTMLElement>('[data-item]');
     if (key === '?') setDialog('help');
@@ -848,7 +856,8 @@ export const Workspace = memo(function Workspace(props: Props) {
       else if (!e.repeat) toRequest();
     } else if (key === 'h' && space === 'personal') setRecent(!recent);
     else if (key === 'j' || key === 'k') {
-      const items = [...(main.current?.querySelectorAll<HTMLElement>('[data-item]') ?? [])].filter(
+      const lists = [main.current, listSlot];
+      const items = lists.flatMap((list) => [...(list?.querySelectorAll<HTMLElement>('[data-item]') ?? [])]).filter(
         (el) => el.getClientRects().length && !el.matches(':disabled, details:not([open]) details > summary'),
       );
       const index = item ? items.indexOf(item) : -1;
@@ -858,7 +867,8 @@ export const Workspace = memo(function Workspace(props: Props) {
       // The message field may still be there, hidden: show it before the focus.
       flushSync(toChief);
       const box = main.current?.querySelector<HTMLTextAreaElement>('[data-part=composer] textarea');
-      if (box) {
+      if (subject.writes) writeToChief();
+      else if (box) {
         box.focus();
         // With its button, and why nothing can be sent.
         box.closest('[data-part=composer]')?.scrollIntoView({ block: 'nearest' });
@@ -905,6 +915,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   const talk = d.dialogue && first ? () => talkAbout(about(first)) : undefined;
   const advice = asks?.options?.find((o) => o.key === asks.recommended)?.label || asks?.recommendedText;
   const live = roster.items.filter((agent) => agent.livePositive);
+  const wake = subject.writes ? writeToChief : undefined;
   const opening = (
     <Opening
       headline={unread ? count : greeting.text}
@@ -927,6 +938,8 @@ export const Workspace = memo(function Workspace(props: Props) {
       )}
       told={!wide && request && last ? handed(last.recipients, true).join(' ') : null}
       label={lost || asks ? 'À décider' : 'À vérifier'}
+      beside={subject.beside}
+      write={d.dialogue ? writeToChief : undefined}
     >
       {request && (
         <div
@@ -1015,7 +1028,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       {reminder(waits)}
     </Button>
   );
-  const atWork = !request && live.length > 0 && (
+  const atWork = !request && !following && live.length > 0 && (
     <AtWork
       agents={live}
       open={inspectAgent}
@@ -1025,7 +1038,7 @@ export const Workspace = memo(function Workspace(props: Props) {
 
   return (
     <ThreadLinks.Provider value={threadLink}>
-    <div data-part="workspace">
+    <div data-part="workspace" onFocus={({ target }) => { aside.current = !!target.closest('#side-pane, #list-pane'); }}>
       {nav &&
         createPortal(
           <Spaces
@@ -1135,28 +1148,30 @@ export const Workspace = memo(function Workspace(props: Props) {
       )}
       {paneSlot && createPortal(
         <Tab active={space === 'chief'} from={from}>
+          <SubjectColumn
+            subject={subject}
+            scope={props}
+            roster={roster}
+            keys={keys}
+            shown={space === 'chief'}
+            openList={() => setDialog({ kind: 'agents' })}
+            close={closeSubject}
+          />
+        </Tab>,
+        paneSlot,
+      )}
+      {listSlot && createPortal(
+        <Tab active={space === 'chief'} from={from}>
           <AgentOverview
-            hidden={!!pane}
             roster={roster}
             onInspect={inspectAgent}
             onCheckBlockages={openBlockages}
             onOpenList={() => setDialog({ kind: 'agents' })}
-          />
-          {pane && (
-            <AgentPane
-              key={`${pane.ref.memberId}:${pane.ref.generation}`}
-              scope={props}
-              connection={daemonKey}
-              exactRef={pane.ref}
-              initialName={pane.initialName}
-              invalid={pane.invalid}
-              shown={space === 'chief'}
-              openList={() => setDialog({ kind: 'agents' })}
-              close={closePane}
-            />
-          )}
+          >
+            {d.dialogue && following && summary}
+          </AgentOverview>
         </Tab>,
-        paneSlot,
+        listSlot,
       )}
 
       <section hidden={space !== 'chief'} aria-label="Fleet" className="flex min-h-[calc(100cqh-var(--over,0px))] flex-col">
@@ -1178,7 +1193,7 @@ export const Workspace = memo(function Workspace(props: Props) {
               opening={opening}
               raised={raised}
               given={given}
-              since={summary}
+              since={following ? undefined : summary}
               reference={chatRef}
               onReferenced={() => setChatRef(null)}
               revealComposer={revealComposer}
@@ -1188,6 +1203,7 @@ export const Workspace = memo(function Workspace(props: Props) {
               stopped={halted}
               recall={recall}
               atWork={atWork}
+              wake={wake}
               clearDecisions={() => props.drafts.clear()}
             />
           ) : (

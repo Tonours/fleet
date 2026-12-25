@@ -72,6 +72,8 @@ export function useReturn(scope: Scope & { retry: () => void }, space: Space) {
   const [preview, setPreview] = useState<Saved>();
   const [problem, setProblem] = useState(false);
   const [opened, setOpened] = useState<number>();
+  // It changes column with the width of the window, and stays as it was.
+  const [unfolded, unfold] = useState(false);
   const recapRoot = useRef<HTMLDivElement>(null);
   const readButton = useRef<HTMLButtonElement>(null);
   const restoreFocus = useRef(false);
@@ -232,7 +234,9 @@ export function useReturn(scope: Scope & { retry: () => void }, space: Space) {
               item
               className="border-0 py-0"
               summary={title}
+              open={unfolded}
               onToggle={(event) => {
+                unfold(event.currentTarget.open);
                 if (event.currentTarget.open && partial) setOpened(partial.through.seq);
               }}
             >

@@ -1,29 +1,29 @@
 import { AgentRow } from '#components/agent-row';
 import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
+import type { ReactNode } from 'react';
 import type { ObservedAgent, ObservedRoster } from './agents';
 
-/** The second column of Fleet at rest. A narrower window has no room for it, the menu opens the list. */
+/** The third column of Fleet. A narrower window has no room for it, the menu opens the list. */
 export function AgentOverview({
   roster,
   onInspect,
   onOpenList,
   onCheckBlockages,
-  hidden,
+  children,
 }: {
   roster: ObservedRoster;
   onInspect: (item: ObservedAgent) => void;
   onOpenList: () => void;
   onCheckBlockages?: () => void;
-  /** Kept mounted while an agent is open in its place, so its own place survives. */
-  hidden: boolean;
+  /** What happened since the owner left, above the list. */
+  children?: ReactNode;
 }) {
   return (
     <aside
-      hidden={hidden}
       data-part="agent-overview"
       aria-label="Agents"
-      className="flex h-full min-w-0 flex-col wrap-anywhere max-[75rem]:hidden"
+      className="flex h-full min-w-0 flex-col wrap-anywhere"
     >
       <div data-part="head" className="gutter">
         <h2 className="min-w-0 truncate">
@@ -34,7 +34,8 @@ export function AgentOverview({
           Toute la liste
         </Button>
       </div>
-      <div className="scroller min-h-0 flex-1 overscroll-contain pt-3 pb-6">
+      <div className="scroller min-h-0 flex-1 overscroll-contain pt-3 pb-6 [overflow-anchor:none]">
+        <div className="px-(--inset)">{children}</div>
         <div className="grid gap-1 px-(--inset) py-3">
           {roster.stale ? (
             <StatusLabel as="p" tone="warning" className="m-0">

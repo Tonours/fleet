@@ -3,7 +3,7 @@ use crate::common::support::{Setup, call, run};
 use crate::common::{FleetFixture, write_fleet};
 use crate::support::{Fake, fake, write_curl, write_script};
 use fleet::config::schema::SlackConfig;
-use fleet::daemon::daemon::start_daemon;
+use fleet::daemon::daemon::{Daemon, start_daemon};
 use fleet::daemon::slack::api::SlackApi;
 use fleet::daemon::slack::{Request, Slack, SlackOptions, TopoFn, create_slack};
 use futures_util::{SinkExt, StreamExt};
@@ -211,6 +211,21 @@ async fn send(ws: &mut Ws, value: serde_json::Value) {
         .expect("send");
 }
 
+/// Reads to the end, which answers the close of the daemon as Slack does.
+async fn finish(mut ws: Ws) {
+    while ws.next().await.is_some() {}
+}
+
+async fn stop(daemon: &Daemon, ws: Option<Ws>) {
+    let closing = async {
+        if let Some(ws) = ws {
+            finish(ws).await;
+        }
+    };
+    let (stopped, ()) = tokio::join!(daemon.stop(), closing);
+    stopped.unwrap();
+}
+
 fn hello() -> serde_json::Value {
     json!({"type": "hello", "num_connections": 1})
 }
@@ -365,8 +380,10 @@ fn acks_while_a_follow_up_is_blocked() {
         assert_eq!(text(&mut ws).await, r#"{"envelope_id":"E2"}"#);
         wait_for(|| rig.started.get() == 2).await;
         send(&mut ws, json!({"type": "disconnect"})).await;
+        finish(ws).await;
         wait_for(|| rig.slack.status() == "disconnected: slack asked").await;
         rig.block.set(false);
+        rig.limit.set(usize::MAX);
         rig.slack.stop().await;
     });
 }
@@ -647,20 +664,23 @@ fn assert_watcher_route(entry: &str) {
         let mut options = setup.options();
         options.log = Some(Rc::new(|_| {}));
         let mut daemon = start_daemon(options).await.unwrap();
-        let mut ws = if slack_on {
+        let connect = async || {
             let mut ws = accept(&listener).await;
             send(&mut ws, hello()).await;
-            Some(ws)
+            ws
+        };
+        let mut ws = if slack_on {
+            Some(connect().await)
         } else {
             None
         };
         let pr = "https://github.com/o/r/pull/7";
-        let review_url = |daemon: &fleet::daemon::daemon::Daemon, target: &str| {
+        let review_url = |daemon: &Daemon, target: &str| {
             let socket = daemon.socket_path.clone();
             let target = target.to_string();
             async move { call(&socket, json!({"method":"review","params":{"url":target}})).await }
         };
-        let review = |daemon: &fleet::daemon::daemon::Daemon| review_url(daemon, pr);
+        let review = |daemon: &Daemon| review_url(daemon, pr);
         let count = |table: &str| {
             let db = rusqlite::Connection::open_with_flags(
                 setup.data_dir().join("fleet.sqlite"),
@@ -807,10 +827,11 @@ fn assert_watcher_route(entry: &str) {
                         .is_some_and(|l| l.contains("review watcher")),
                     "{first}"
                 );
-                daemon.stop().await.unwrap();
+                stop(&daemon, ws).await;
                 let mut options = setup.options();
                 options.log = Some(Rc::new(|_| {}));
                 daemon = start_daemon(options).await.unwrap();
+                ws = Some(connect().await);
                 let again = review(&daemon).await;
                 assert_eq!(again["ok"], json!(false), "{again}");
                 assert!(
@@ -859,7 +880,7 @@ fn assert_watcher_route(entry: &str) {
             }
             other => panic!("{other}"),
         }
-        daemon.stop().await.unwrap();
+        stop(&daemon, ws).await;
     });
 }
 

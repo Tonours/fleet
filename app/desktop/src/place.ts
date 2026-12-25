@@ -42,6 +42,9 @@ export function createPlace() {
   let put = 0;
   /** Where it ended when its sizes were last told. What has grown since is not the owner's doing. */
   let ended = 0;
+  /** Where it ended when it was last drawn, and when the owner last sent the view on: the browser takes some frames to get there. */
+  let drawn = 0;
+  let goal = 0;
   /** What had the keyboard in the request, if it showed, and the room it showed in. */
   let held: HTMLElement | null = null;
   let size = '';
@@ -110,6 +113,8 @@ export function createPlace() {
   function look() {
     if (hidden()) return;
     if (make()) return hold();
+    drawn = end();
+    if (follows === 'end' && drawn > ended) return hold();
     const { top: first, bottom } = clearing(main);
     const last = news();
     const waits = opening().querySelector('[data-part=priority]');
@@ -148,8 +153,10 @@ export function createPlace() {
   /** The owner scrolled, or something was brought into view: from there the view follows the end, or only what shows. */
   function moved() {
     const answers = opening().querySelector('[data-part=priority]')?.contains(document.activeElement);
-    const left = Math.min(ended, end()) - main.scrollTop;
-    follows = left < 48 && (pinned || (!!news() && !answers)) ? 'end' : 'lines';
+    const able = pinned || (!!news() && !answers);
+    /** As far as the page went when the owner sent the view on: what has come under it since is still to follow. */
+    if (able && goal > 1 && Math.abs(goal - main.scrollTop) <= 1) ended = Math.min(ended, goal);
+    follows = able && Math.min(ended, end()) - main.scrollTop < 48 ? 'end' : 'lines';
   }
 
   /** The columns came, or left. What was read shows on. A scroll still to come was made in the page as it is now. */
@@ -283,12 +290,17 @@ export function createPlace() {
       changes.observe(main, { childList: true, characterData: true, subtree: true, attributeFilter: ['open'] });
       main.addEventListener('scroll', read, { passive: true });
       for (const act of ['pointerdown', 'focusin']) main.addEventListener(act, touch);
+      const aim = () => {
+        goal = drawn;
+      };
+      for (const act of ['keydown', 'wheel']) main.addEventListener(act, aim, { passive: true });
       return () => {
         cancelAnimationFrame(frame);
         sizes.disconnect();
         changes.disconnect();
         main.removeEventListener('scroll', read);
         for (const act of ['pointerdown', 'focusin']) main.removeEventListener(act, touch);
+        for (const act of ['keydown', 'wheel']) main.removeEventListener(act, aim);
       };
     },
   };

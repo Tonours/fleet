@@ -529,8 +529,8 @@ fn desktop_keeps_mission_links_and_pid_without_cli_details() {
     let page = json!({"items":[],"more":0});
     let mut board = json!({"at":"2026-01-02T00:00:00Z","timezone":"UTC","paused":false,"daemon":{"pid":42,"rssBytes":0},
       "needsYou":{"questions":topics,"kept":page,
-        "unknown":{"items":[{"id":"01K1","agent":"web","summary":"Sent?","args":"private"}],"more":0},
-        "proposals":{"items":[{"id":"01K2","agent":"web","summary":"Publish","args":"private"}],"more":0},
+        "unknown":{"items":[{"id":"01K1","agent":"web","summary":"Sent?","tool":"private","expiresAt":"private"}],"more":0},
+        "proposals":{"items":[{"id":"01K2","agent":"web","summary":"Publish","tool":"private","expiresAt":"private","args":"private"}],"more":0},
         "blocked":{"items":[{"name":"Import","session":"fleet-api-1","since":"private"}],"more":0},
         "trust":{"items":[{"project":"api","repo":"/private/api"},{"project":"api","repo":"/private/site"}],"more":0}},
       "panes":[],"agents":[],"sources":[],"threads":{"items":[super::asks::thread_fields(&thread,false,None,None)],"more":0},

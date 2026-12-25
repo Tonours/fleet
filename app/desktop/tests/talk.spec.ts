@@ -270,6 +270,46 @@ for (const height of [420, 900])
     }
   });
 
+for (const width of [900, 1280])
+  for (const when of ['before the view leaves', 'on its way', 'as it gets there'])
+    test(`the view goes to the end, and on to what comes ${when}, ${width} px`, { tag: '@flow' }, async ({ page }) => {
+      await page.setViewportSize({ width, height: 720 });
+      const rig = await open(page, clock(), true, true);
+      seedMessages(rig.chat, 14);
+      await rig.refresh();
+      await expect(page.locator('[data-part=message]')).toHaveCount(14);
+      const main = page.getByRole('main');
+      await main.focus();
+      await main.evaluate(async (el, when) => {
+        const task = () => new Promise((done) => {
+          const { port1, port2 } = new MessageChannel();
+          port1.onmessage = done;
+          port2.postMessage(null);
+        });
+        const comes = () => {
+          const more = document.createElement('p');
+          more.style.height = '120px';
+          [...el.querySelectorAll('[data-part=message]')].at(-1)!.append(more);
+        };
+        el.scrollTop = 0;
+        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+        await task();
+        /** The browser takes some frames for one key, and goes where the page ended when it was pressed. */
+        if (when === 'before the view leaves') el.addEventListener('keydown', () => void task().then(comes), { once: true });
+        else if (when === 'on its way') el.addEventListener('scroll', comes, { once: true });
+        else {
+          /** What a flick does as a frame comes late: it goes to the end that shows, and the page has just grown. */
+          const drawn = el.scrollHeight - el.clientHeight;
+          el.dispatchEvent(new WheelEvent('wheel'));
+          comes();
+          await null;
+          el.scrollTop = drawn;
+        }
+      }, when);
+      if (when !== 'as it gets there') await page.keyboard.press('End');
+      await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+    });
+
 test('each space has one title', { tag: '@component' }, async ({ page }) => {
   await open(page, undefined, true, true);
   for (const key of ['1', 'p', '2', '4']) {

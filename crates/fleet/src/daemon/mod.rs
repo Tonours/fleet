@@ -1,4 +1,5 @@
 #![allow(clippy::type_complexity)]
+pub mod adversary_tab;
 pub mod ahead;
 #[cfg(target_os = "linux")]
 mod ahead_bwrap;

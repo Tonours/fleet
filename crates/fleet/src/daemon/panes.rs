@@ -324,6 +324,8 @@ pub struct Panes {
     version: RefCell<Option<String>>,
     reap_failure: RefCell<Option<String>>,
     tab_failure: RefCell<Option<String>>,
+    /// Tabs the last pass saw idle, by workspace.
+    idle_tabs: RefCell<HashMap<String, HashSet<String>>>,
     reaping: RefCell<Option<JoinHandle<()>>>,
     reaped: RefCell<Option<Done>>,
     scan_subscription: RefCell<Option<Subscription>>,
@@ -360,6 +362,7 @@ pub fn create_panes(deps: PaneDeps) -> Rc<Panes> {
         version: RefCell::new(None),
         reap_failure: RefCell::new(None),
         tab_failure: RefCell::new(None),
+        idle_tabs: RefCell::new(HashMap::new()),
         reaping: RefCell::new(None),
         reaped: RefCell::new(None),
         scan_subscription: RefCell::new(None),
@@ -1448,6 +1451,11 @@ impl Panes {
         kept: &HashSet<String>,
         pass: &mut ReapPass,
     ) -> Result<(), RuntimeError> {
+        let idle_before = self
+            .idle_tabs
+            .borrow_mut()
+            .remove(workspace_id)
+            .unwrap_or_default();
         let first_panes = self.first_panes(workspace_id, pass).await?;
         let initial_panes: HashSet<String> = first_panes
             .iter()
@@ -1539,6 +1547,15 @@ impl Panes {
             if !idle || self.stopping() || self.pending_any() {
                 continue;
             }
+            // A tab just opened is idle until its command starts.
+            if !idle_before.contains(&tab_id) {
+                self.idle_tabs
+                    .borrow_mut()
+                    .entry(workspace_id.to_string())
+                    .or_default()
+                    .insert(tab_id);
+                continue;
+            }
             self.deps.herdr.tab_close(&tab_id).await?;
             self.log(&format!(
                 "pane sessions: closed idle shell tab {tab_id} in {workspace_id}"
@@ -1609,6 +1626,11 @@ impl Panes {
             .collect();
         workspaces
             .retain(|workspace| !unverified_workspaces.contains(workspace.workspace_id.as_str()));
+        self.idle_tabs.borrow_mut().retain(|id, _| {
+            workspaces
+                .iter()
+                .any(|workspace| workspace.workspace_id == *id)
+        });
         let open: Vec<SessionRecord> = sessions
             .into_iter()
             .filter(|session| self.owns_runtime(session))

@@ -421,6 +421,12 @@ impl HerdrCli {
             .map(|_| ())
     }
 
+    pub async fn pane_run(&self, pane_id: &str, line: &str) -> Result<(), RuntimeError> {
+        self.run_default(&strings(&["pane", "run", pane_id, line]))
+            .await
+            .map(|_| ())
+    }
+
     pub async fn agent_start(&self, start: AgentStart<'_>) -> Result<AgentInfo, RuntimeError> {
         let timeout = start.timeout_ms.unwrap_or(DEFAULT_START_TIMEOUT_MS);
         let mut args = strings(&[
@@ -714,6 +720,14 @@ impl PaneRuntime for HerdrCli {
         label: &'a str,
     ) -> LocalFuture<'a, Result<(), RuntimeError>> {
         Box::pin(HerdrCli::tab_rename(self, tab_id, label))
+    }
+
+    fn pane_run<'a>(
+        &'a self,
+        pane_id: &'a str,
+        line: &'a str,
+    ) -> LocalFuture<'a, Result<(), RuntimeError>> {
+        Box::pin(HerdrCli::pane_run(self, pane_id, line))
     }
 
     fn agent_start<'a>(

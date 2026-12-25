@@ -907,6 +907,8 @@ export function Conversation({
   const composerInput = useRef<HTMLTextAreaElement>(null);
   const revealedAt = useRef<number | null>(null);
   const typed = useRef(false);
+  /** Follows what has just grown, without waiting for the browser to tell of it. */
+  const followNow = useRef<() => void>(undefined);
 
   useLayoutEffect(() => {
     const el = composerInput.current;
@@ -918,7 +920,10 @@ export function Conversation({
     if (!main || !typed.current) return;
     typed.current = false;
     // Under 30rem of height the field is not pinned: a line typed pushes its button below the fold. Bring it back.
-    if (taller) el.closest('[data-part=composer]')?.scrollIntoView({ block: 'nearest' });
+    if (taller) {
+      el.closest('[data-part=composer]')?.scrollIntoView({ block: 'nearest' });
+      followNow.current?.();
+    }
     // A late decision is still followed, but by a reader who had not moved since the jump.
     revealedAt.current = followed ? main.scrollTop : null;
   }, [draft]);
@@ -1018,26 +1023,37 @@ export function Conversation({
       return;
     }
     const distance = () => main.scrollHeight - main.clientHeight - main.scrollTop;
+    const size = () => list.offsetHeight + (foot.current?.offsetHeight ?? 0);
+    let height = size();
     let pinned = distance() < 48;
     const onScroll = () => {
       if (hidden()) return;
-      pinned = distance() < 48;
+      /** The browser tells of a scroll before a size: what has grown since the last look is not the reader's doing. */
+      const grown = height && Math.max(0, size() - height);
+      pinned = distance() - grown < 48;
       setAway(!pinned && list.getBoundingClientRect().bottom > clearing(main).bottom + 1);
     };
     onScroll();
-    let height = 0;
-    const observer = new ResizeObserver(() => {
-      const before = height;
-      height = list.offsetHeight + (foot.current?.offsetHeight ?? 0);
+    let first = true;
+    const follow = () => {
+      const before = first ? 0 : height;
+      first = false;
+      height = size();
       // Only what pushes the end away is followed. A field that gets shorter brings it nearer: nobody moves.
       if (pinned && height > before && !hidden() && !main.querySelector('details[open]:focus-within'))
         main.scrollTop = main.scrollHeight;
       onScroll();
-    });
+    };
+    followNow.current = () => {
+      onScroll();
+      follow();
+    };
+    const observer = new ResizeObserver(follow);
     observer.observe(list);
     if (foot.current) observer.observe(foot.current);
     main.addEventListener('scroll', onScroll, { passive: true });
     return () => {
+      followNow.current = undefined;
       observer.disconnect();
       main.removeEventListener('scroll', onScroll);
     };

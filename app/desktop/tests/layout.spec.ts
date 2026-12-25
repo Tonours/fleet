@@ -628,6 +628,26 @@ test('A line removed leaves a reader near the end where they are', { tag: '@flow
   expect(await main.evaluate((el) => el.scrollTop)).toBe(place);
 });
 
+for (const height of [420, 900])
+  test(`A reader who goes up as soon as a line is added stays there, in a window of ${height} px`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height });
+    await open(page, personal, true, true, { prepare: (chat) => seedMessages(chat, 9) });
+    await expect(page.getByText('Tour 8')).toBeAttached();
+    await expect(page.getByRole('radio').first()).toBeAttached();
+    await expect(page.locator('[data-part=return]')).toBeAttached();
+    await page.getByRole('textbox', { name: 'Message à Fleet' }).click();
+    await page.keyboard.type('Vérifie les droits');
+    /** Both in one task: the browser tells of the new line a frame later, after the scroll. */
+    const [place, then] = await page.getByRole('main').evaluate(async (main) => {
+      document.execCommand('insertText', false, '\n');
+      const place = (main.scrollTop = main.scrollHeight - main.clientHeight - 40);
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      return [place, main.scrollTop];
+    });
+    expect(place).toBeGreaterThan(0);
+    expect(then).toBe(place);
+  });
+
 // As when a lost message is found: a notice above the messages leaves, and the field under them gets shorter.
 async function noticeLeaves(page: Page, gap: number, early = false) {
   await page.setViewportSize({ width: 1280, height: 420 });

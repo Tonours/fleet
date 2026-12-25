@@ -118,6 +118,27 @@ test('a reader at the end keeps the last answer above a field that grows', { tag
   await expect.poll(() => fromEnd(page)).toBeLessThan(2);
 });
 
+for (const what of ['a field', 'an answer'])
+  test(`a reader at the end follows ${what} that grows before the browser tells of the scroll`, { tag: '@flow' }, async ({ page }) => {
+    const rig = await open(page, clock(), true, true);
+    seedMessages(rig.chat, 12);
+    await rig.refresh();
+    await expect(page.locator('[data-part=message]')).toHaveCount(12);
+    await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+    await composer(page).focus();
+    /** All in one task, as when a frame comes late: the scroll to the end is told once the page has grown under it. */
+    const grown = await page.getByRole('main').evaluate((main, field) => {
+      main.scrollTop = 0;
+      main.scrollTop = main.scrollHeight;
+      const before = main.scrollHeight;
+      if (field) document.execCommand('insertText', false, 'Première ligne\nDeuxième ligne\nTroisième ligne');
+      else [...main.querySelectorAll<HTMLElement>('[data-part=message]')].at(-1)!.style.paddingBottom = '60px';
+      return main.scrollHeight - before;
+    }, what === 'a field');
+    expect(grown).toBeGreaterThanOrEqual(48);
+    await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+  });
+
 test('each space has one title', { tag: '@component' }, async ({ page }) => {
   await open(page, undefined, true, true);
   for (const key of ['1', 'p', '2', '4']) {

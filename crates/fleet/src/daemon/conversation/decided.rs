@@ -556,7 +556,7 @@ mod tests {
     }
 
     #[test]
-    fn a_decision_is_told_once_with_the_page_that_holds_it() {
+    fn a_decision_is_told_with_what_moved_until_a_mark_covers_it() {
         let (_dir, db, _raw) = open();
         for n in 10..23 {
             answer(&db, &format!("q{n}"), "interlocutor", n, Some("a"), None);
@@ -565,14 +565,17 @@ mod tests {
         assert_eq!(first["page"]["hasMore"], true);
         assert_eq!(
             ids(&first["decided"]["items"]),
-            (10..20).map(|n| format!("q{n}")).collect::<Vec<_>>(),
-            "twenty facts, two for each: asked, then answered"
+            (10..23).map(|n| format!("q{n}")).collect::<Vec<_>>()
         );
         let end: ReadPoint = serde_json::from_value(first["page"]["through"].clone()).unwrap();
         let cursor = point(&db);
         let marked = resume(&db, cursor, "chief", true, Some(0), Some(end)).unwrap();
         assert_eq!(marked["decided"], first["decided"]);
-        assert_eq!(ids(&read(&db)["decided"]["items"]), ["q20", "q21", "q22"]);
+        assert_eq!(
+            ids(&read(&db)["decided"]["items"]),
+            ["q20", "q21", "q22"],
+            "an older app marked the end of its page, twenty facts, two for each"
+        );
         resume(
             &db,
             point(&db),

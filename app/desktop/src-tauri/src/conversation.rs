@@ -416,6 +416,12 @@ pub struct Reading {
         deserialize_with = "beside"
     )]
     decided: Option<Decided>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "beside"
+    )]
+    moved: Option<Moved>,
 }
 
 /// Answers of the owner one page may carry, as the daemon cuts them there.
@@ -423,6 +429,9 @@ const ANSWERS: usize = 200;
 
 /// Decisions one reading may carry. The daemon has at most the twenty facts of its page.
 const LISTED: usize = 50;
+
+/// Agents one interval may carry, as the daemon ends it there.
+const MOVED: usize = 100;
 
 /// A list the daemon adds beside a page.
 trait Beside: DeserializeOwned {
@@ -509,6 +518,59 @@ pub enum Author {
     Specialist,
 }
 
+/// What moved between two readings.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Moved {
+    since: String,
+    through: Cursor,
+    more: bool,
+    gap: bool,
+    deleted: u64,
+    prs: u64,
+    threads: Vec<MovedThread>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MovedThread {
+    thread: String,
+    root: String,
+    label: String,
+    state: AgentState,
+    failed: bool,
+    last: u64,
+    at: String,
+    pr: Option<MovedPr>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AgentState {
+    Starting,
+    Working,
+    Blocked,
+    Sleeping,
+    Resolved,
+    Failed,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MovedPr {
+    number: u64,
+    state: PrState,
+    url: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PrState {
+    Open,
+    Merged,
+    Closed,
+}
+
 impl Beside for Vec<Answered> {
     const NAME: &'static str = "answers";
     fn fits(&self) -> bool {
@@ -528,7 +590,7 @@ impl Beside for Decided {
         distinct(LISTED, self.items.iter().map(|i| &i.id))
             && self.items.iter().all(|i| {
                 dated(&i.at)
-                    && named([&i.thread, &i.asker])
+                    && named(i.thread.iter().chain(&i.asker))
                     && written([&i.question, &i.answer])
                     && written(&i.why)
             })
@@ -537,6 +599,20 @@ impl Beside for Decided {
 
 fn identified(id: &str) -> bool {
     !id.is_empty() && id.chars().count() <= 128
+}
+
+impl Beside for Moved {
+    const NAME: &'static str = "moved";
+    fn fits(&self) -> bool {
+        distinct(MOVED, self.threads.iter().map(|t| &t.thread))
+            && dated(&self.since)
+            && self.threads.iter().all(|t| {
+                t.last <= self.through.seq
+                    && dated(&t.at)
+                    && named([&t.root, &t.label])
+                    && named(t.pr.iter().map(|pr| &pr.url))
+            })
+    }
 }
 
 fn distinct<'a>(most: usize, mut ids: impl Iterator<Item = &'a String>) -> bool {
@@ -572,10 +648,9 @@ fn dated(at: &str) -> bool {
     (1..=days).contains(&day) && part(11, 13) < 24 && part(14, 16) < 60 && part(17, 19) < 60
 }
 
-fn named(names: [&Option<String>; 2]) -> bool {
+fn named<'a>(names: impl IntoIterator<Item = &'a String>) -> bool {
     names
         .into_iter()
-        .flatten()
         .all(|n| !n.is_empty() && n.chars().count() <= 256)
 }
 
@@ -967,6 +1042,21 @@ mod tests {
         json!({ "proposals": 4, "items": [chief, other] })
     }
 
+    fn moved() -> serde_json::Value {
+        json!({
+            "since": "2026-12-23T18:00:00.000Z",
+            "through": { "epoch": "e1", "seq": 40, "witness": "w40" },
+            "more": true, "gap": false, "deleted": 3, "prs": 2,
+            "threads": [
+                { "thread": "t1", "root": "t0", "label": "export-csv", "state": "working",
+                  "failed": true, "last": 40, "at": "2026-12-24T07:10:00.000Z",
+                  "pr": { "number": 12, "state": "open", "url": "https://github.com/demo/api/pull/12" } },
+                { "thread": "t2", "root": "t2", "label": "keyboard", "state": "resolved",
+                  "failed": false, "last": 38, "at": "2026-12-24T06:40:00.000Z", "pr": null }
+            ]
+        })
+    }
+
     fn global(answers: Option<serde_json::Value>) -> serde_json::Value {
         let mut page = json!({
             "id": "global", "label": "Fleet", "root": null, "parent": null, "available": true,
@@ -1059,6 +1149,68 @@ mod tests {
         ] {
             assert!(!dated(at), "{at}");
         }
+    }
+
+    #[test]
+    fn what_moved_round_trips_or_is_dropped_alone() {
+        let told = |edit: fn(&mut serde_json::Value)| {
+            let mut value = paged(3, false);
+            value["decided"] = decided();
+            value["moved"] = moved();
+            edit(&mut value["moved"]);
+            let sent = value["moved"].clone();
+            let out = serde_json::to_value(reading(value).expect("the page shows")).unwrap();
+            assert_eq!(out["page"]["shown"], 3);
+            assert_eq!(out["decided"], decided());
+            let list = out.get("moved");
+            assert!(list.is_none_or(|list| *list == sent), "{out}");
+            list.is_some()
+        };
+        assert!(told(|_| {}));
+        for state in ["starting", "blocked", "sleeping", "failed"] {
+            let mut value = paged(3, false);
+            value["moved"] = moved();
+            value["moved"]["threads"][0]["state"] = json!(state);
+            assert!(reading(value).unwrap().moved.is_some(), "{state}");
+        }
+        assert!(told(|v| v["threads"][0]["pr"]["state"] = json!("merged")));
+        assert!(told(|v| v["threads"][0]["pr"]["state"] = json!("closed")));
+        assert!(told(|v| v["threads"] = json!([])));
+        assert!(told(|v| v["gap"] = json!(true)));
+        assert!(told(|v| many(v, 100)));
+        assert!(!told(|v| many(v, 101)));
+        assert!(!told(|v| *v = json!([])));
+        assert!(!told(|v| v["extra"] = json!(1)));
+        assert!(!told(|v| v["since"] = json!("2".repeat(41))));
+        assert!(!told(|v| v["deleted"] = json!(-1)));
+        assert!(!told(|v| v["prs"] = json!(null)));
+        assert!(!told(|v| v["more"] = json!(null)));
+        assert!(!told(|v| v["gap"] = json!(null)));
+        assert!(!told(|v| v["through"] = json!(null)));
+        assert!(!told(|v| v["through"]["seq"] = json!(39)));
+        assert!(!told(|v| v["threads"][0]["extra"] = json!(1)));
+        assert!(!told(|v| v["threads"][0]["thread"] = json!("t2")));
+        assert!(!told(|v| v["threads"][0]["thread"] = json!("")));
+        assert!(!told(|v| v["threads"][0]["root"] = json!("")));
+        assert!(!told(|v| v["threads"][0]["label"] = json!("x".repeat(257))));
+        assert!(!told(|v| v["threads"][0]["state"] = json!("done")));
+        assert!(!told(|v| v["threads"][0]["failed"] = json!(null)));
+        assert!(!told(|v| v["threads"][0]["at"] = json!("2".repeat(41))));
+        assert!(!told(|v| v["threads"][0]["pr"]["state"] = json!("OPEN")));
+        assert!(!told(|v| v["threads"][0]["pr"]["url"] = json!("")));
+        assert!(!told(|v| v["threads"][0]["pr"]["extra"] = json!(1)));
+        let older_daemon = serde_json::to_value(reading(paged(3, false)).unwrap()).unwrap();
+        assert!(older_daemon.get("moved").is_none(), "{older_daemon}");
+    }
+
+    fn many(moved: &mut serde_json::Value, threads: usize) {
+        let one = moved["threads"][1].clone();
+        let rows = (0..threads).map(|n| {
+            let mut one = one.clone();
+            one["thread"] = json!(format!("t{n}"));
+            one
+        });
+        moved["threads"] = rows.collect();
     }
 
     #[test]

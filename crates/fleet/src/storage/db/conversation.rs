@@ -418,26 +418,72 @@ impl Storage {
         })
     }
 
-    /// The oldest `limit` rows the return recap counts in `(start, end]`, ascending.
+    /// The rows the return recap counts in `(start, end]`, one by one from the
+    /// oldest, as long as `take` goes on.
     pub(crate) fn return_facts(
         &self,
         start: i64,
         end: i64,
-        limit: i64,
-    ) -> Result<Vec<JournalEvent>, StorageError> {
+        mut take: impl FnMut(JournalEvent) -> bool,
+    ) -> Result<(), StorageError> {
         self.with("read return facts", |c| {
+            let mut statement = c.prepare_cached(&format!(
+                "SELECT j.seq,j.at,j.kind,j.thread,j.subject,j.text,t.slug,t.project
+                 FROM (SELECT * FROM journal WHERE seq>?1 AND seq<=?2
+                       AND (kind IN ('question','autonomous') OR {RETURN_UPDATE})) j
+                 LEFT JOIN threads t ON t.id=j.thread ORDER BY j.seq"
+            ))?;
+            let mut rows = statement.query(params![start, end])?;
+            while let Some(row) = rows.next()? {
+                if !take(journal::event_row(row)?) {
+                    break;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    /// When a journal row was written. None once it is pruned.
+    pub(crate) fn journal_time(&self, seq: i64) -> Result<Option<String>, StorageError> {
+        self.with("read the time of a journal row", |c| {
+            query_value(c, "SELECT at FROM journal WHERE seq=?", [seq])
+        })
+    }
+
+    /// The position before the first journal row written from `since` on, `end` at most.
+    /// The `+` keeps SQLite on the index of the times, not on the whole journal.
+    pub(crate) fn journal_start(&self, since: &str, end: i64) -> Result<i64, StorageError> {
+        self.with("read the start of a day", |c| {
+            let first: Option<Option<i64>> =
+                query_value(c, "SELECT min(+seq) FROM journal WHERE at>=?", [since])?;
+            Ok(first.flatten().map_or(end, |seq| end.min(seq - 1)))
+        })
+    }
+
+    /// The threads that hold these PRs, by lowercase address. The last one of an
+    /// address has its news: an open one, else the newest.
+    pub(crate) fn pr_holders(&self, urls: &[&str]) -> Result<Vec<(String, String)>, StorageError> {
+        self.with("read the holders of PRs", |c| {
             query_all(
                 c,
-                &format!(
-                    "SELECT j.seq,j.at,j.kind,j.thread,j.subject,j.text,t.slug,t.project
-                     FROM (SELECT * FROM journal WHERE seq>?1 AND seq<=?2
-                           AND (kind IN ('question','autonomous') OR {RETURN_UPDATE})
-                           ORDER BY seq LIMIT ?3) j
-                     LEFT JOIN threads t ON t.id=j.thread ORDER BY j.seq"
-                ),
-                params![start, end, limit],
-                journal::event_row,
+                "SELECT lower(pr_url),id FROM threads
+                 WHERE lower(pr_url) IN (SELECT value FROM json_each(?))
+                 ORDER BY state NOT IN ('resolved', 'failed'),created_at,rowid",
+                [json_text(urls)?],
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
+        })
+    }
+
+    /// How many of these threads reviewed a PR for Fleet. A deleted one keeps its record.
+    pub(crate) fn reviews_among(&self, ids: &[&str]) -> Result<i64, StorageError> {
+        self.with("count the reviews of threads", |c| {
+            Ok(query_value(
+                c,
+                "SELECT count(*) FROM slack_reviews WHERE thread IN (SELECT value FROM json_each(?))",
+                [json_text(ids)?],
+            )?
+            .unwrap_or(0))
         })
     }
 }

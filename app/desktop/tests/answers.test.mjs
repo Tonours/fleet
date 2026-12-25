@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { lastSent, latest, weave } from '../src/answers.ts';
-import { answersOf, decidedOf } from '../src/dialogue.ts';
+import { answersOf, decidedOf, movedOf } from '../src/dialogue.ts';
 
 const minute = (n) => Date.UTC(2026, 11, 24, 8, n);
 const turn = (seq, sent) => ({ seq, operation: `op-${seq}`, sent: minute(sent) });
@@ -224,4 +224,50 @@ test('what was decided is one closed list and one count', () => {
     { proposals: 0, items: [{ ...item, question: 4 }] },
   ])
     assert.equal(decidedOf(wrong), undefined, JSON.stringify(wrong));
+});
+
+test('what moved stays inside its interval, and is closed and bounded', () => {
+  const cursor = { epoch: 'e1', seq: 40, witness: 'w40' };
+  const thread = {
+    thread: 't1', root: 't0', label: 'export-csv', state: 'working', failed: true, last: 30, at: '2026-12-24T09:10:00.000Z',
+    pr: { number: 12, state: 'open', url: 'https://github.com/demo/api/pull/12' },
+  };
+  const whole = { since: '2026-12-24T08:00:00.000Z', through: cursor, more: false, gap: false, deleted: 3, prs: 2, threads: [thread] };
+  const part = { ...whole, more: true, through: { epoch: 'e1', seq: 30, witness: 'w30' } };
+  assert.equal(movedOf(whole, 10, cursor), whole);
+  assert.equal(movedOf(part, 10, cursor), part);
+  assert.ok(movedOf({ ...whole, threads: [{ ...thread, pr: null }, { ...thread, thread: 'x'.repeat(128) }] }, 10, cursor));
+  assert.ok(movedOf({ ...whole, deleted: 0, prs: 0, threads: [] }, 40, cursor));
+  assert.equal(movedOf(undefined, 10, cursor), undefined);
+  for (const wrong of [
+    null,
+    { ...whole, since: 'hier soir' },
+    { ...whole, more: true },
+    { ...part, more: false },
+    { ...whole, gap: undefined },
+    { ...whole, through: undefined },
+    { ...whole, through: { ...cursor, epoch: 'e2' } },
+    { ...whole, through: { ...cursor, witness: 'w39' } },
+    { ...part, through: { ...cursor, seq: 9 } },
+    { ...whole, deleted: -1 },
+    { ...whole, prs: undefined },
+    { ...whole, threads: undefined },
+    { ...whole, threads: [null] },
+    { ...whole, threads: [thread, thread] },
+    { ...whole, threads: Array.from({ length: 101 }, (_, i) => ({ ...thread, thread: `t${i}` })) },
+    ...[
+      { thread: 'x'.repeat(129) },
+      { state: 'done' },
+      { failed: 'yes' },
+      { last: 10 },
+      { last: 41 },
+      { at: 'hier soir' },
+      { at: undefined },
+      { root: null },
+      { label: '' },
+      { pr: undefined },
+    ].map((edit) => ({ ...whole, threads: [{ ...thread, ...edit }] })),
+    { ...whole, threads: [{ ...thread, pr: { ...thread.pr, state: 'OPEN' } }] },
+  ])
+    assert.equal(movedOf(wrong, 10, cursor), undefined, JSON.stringify(wrong));
 });

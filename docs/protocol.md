@@ -315,12 +315,33 @@ Every reply has `version` 1 and a `state`.
 
 ## The owner's return
 
-Two lists give the owner the words of a decision: `decided` in `desktop-read` and `answers` in `desktop-conversation`. Only the owner's terminal and app get these lists. `desktop-snapshot`, which any session can read, has neither.
+Three lists tell the owner what happened meanwhile: `moved` and `decided` in `desktop-read`, `answers` in `desktop-conversation`. Only the owner's terminal and app get these lists. `desktop-snapshot`, which any session can read, has none.
 
-With a page, `desktop-read` returns `decided` for the interval of that page:
+### What moved and what was decided
+
+With a page, `desktop-read` returns `moved` and `decided`. Both cover the same interval, from the reading point to `moved.through`:
+
+- Without a reading point, and after a history reset, it is the 24 hours before the row of the cursor, or before now once that row is gone. What is older counts as read. `moved.since` is the time it starts.
+- It stops before the 101st agent or pull request, or before the 51st answer given for the owner. `moved.more` then says that facts remain. Else it stops at the cursor of the request.
+- The journal alone sets these limits, so the same request finds them again at the mark. An agent deleted after the reading does not move them.
+- `moved.gap` says that a part of the history of this interval is missing, a reset included.
+
+`moved` uses the facts of the recap:
+
+- `threads`: one row per agent, the latest first. `label` is its name, `last` the journal row of its last fact and `at` the time of that fact. `state`, `pr` and `failed` are those of now: `failed` says that the checks of its pull request are red. A closed agent keeps its pull request as Fleet last read it. A conflict is in the owner's list of pull requests, not here.
+- `root` is the coordinator of the agent, else the agent itself. An open agent has one only while that one is open. A closed agent keeps it.
+- News of a pull request that names no agent goes to the agent that holds it, an open one first, then the newest. `prs` counts the pull requests that no agent holds.
+- `deleted` counts the agents that moved and that Fleet has deleted since.
+- The reviews that Fleet runs are left out. An agent that a session started has its row, whatever its name.
+
+`decided` has:
 
 - `proposals`: how many proposals the Chief sorted.
 - `items`: the questions of agents that someone answered for the owner, oldest first. An item has `id`, `at`, `by` (`chief`, `coordinator` or `specialist`), `thread`, `asker`, `question`, `answer` and `why`, the text given beside an option or null.
+
+A mark gives as `through` the end of the page or of `moved`. The daemon computes both again and refuses any other point. What comes after stays unread, and the archive keeps the counted summary of the interval marked, the one of `moved` where both end. Without `through`, a mark goes to the cursor, as older apps expect.
+
+### What the owner answered
 
 The Chief's page of `desktop-conversation` returns `answers`, what the owner answered, in the app, a terminal or Slack, while the turns of that page were sent, oldest first, the newest 200 at most. The app says when a page is full, since older ones can be left out. An answer has the fields of an item without `by` and `why`, a `decision` and a `state`. Its `answer` gives the first line of each option chosen, then the text added. When the app sent it, its `at` is the `committed` of the receipt. An answer is on one page only, and on the oldest one when it came before the first turn.
 
@@ -328,7 +349,9 @@ Its `decision` is what it was sent with: the `id` of the receipt, or its own `id
 
 Its `state` is what became of it, in the words of the [decision receipt](desktop.md#decisions): `delivered`, `pending` until the agent gets it, or `unreachable`. It is null when no agent waits for the answer: a specialist asked, or Fleet acts on the answer itself. The app reads the page again while its window is in view, so a new state follows.
 
-In both lists:
+### Their texts
+
+In `decided` and `answers`:
 
 - `asker` is the name of the agent. It is null once Fleet deleted that agent. `thread` is null when a specialist asked.
 - A field that can be null is always there.
@@ -390,7 +413,7 @@ version. Parameters below are required unless marked optional. Use the
 | `desktop-advice` | `owner-terminal` | Epoch, root thread and operation | Private advice turn and optional proposal | `internal` |
 | `desktop-approve-advice` | `owner-terminal` | Epoch, operation and proposal revision | Coordination receipt by thread | `internal` |
 | `desktop-operation` | `owner-terminal` | Epoch and operation | Recorded turn or null | `internal` |
-| `desktop-read` | `owner-terminal` | Space, cursor, mark flag, starting sequence and optional page cursor `through` for acknowledgement | Bounded return summary, optional page of up to 20 facts and archive. With a page, [`decided`](#the-owners-return) | `internal` |
+| `desktop-read` | `owner-terminal` | Space, cursor, mark flag, starting sequence and optional `through`, the end of the page or of `moved`, for acknowledgement | Bounded return summary, optional page of up to 20 facts and archive. With a page, [`moved` and `decided`](#the-owners-return) | `internal` |
 | `desktop-watch` | `owner-terminal` | Epoch and change (start, stop or policy) | Recorded watches and silence policy | `internal` |
 | `desktop-feed` | `any` | Optional journal cursor and exclusive `before` or `after`, limit 1 to 100 | Ordered journal window with bounds and reset signal | `internal` |
 | `desktop-reviews` | `any` | Optional `before` key and limit 1 to 100 | Retained attempts, total and next key | `internal` |

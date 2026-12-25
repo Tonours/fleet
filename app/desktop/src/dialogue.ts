@@ -128,8 +128,39 @@ export type Return = {
   archive: { at: number; text: string }[];
   /** Absent from older daemons, which keep the aggregate meaning. */
   page?: ReturnPage;
-  /** What was decided for the owner in the interval of `page`. Absent from older daemons. */
+  /** What was decided for the owner, over the interval of `moved`. Absent from older daemons. */
   decided?: Decided;
+  /** What moved since the last reading. Absent from older daemons, which only have `page`. */
+  moved?: Moved;
+};
+/** An agent that moved. `state`, `pr` and `failed` tell its present once the snapshot no longer has it. */
+export type MovedThread = {
+  thread: string;
+  /** Its coordinator, else itself. An open agent has one only while that one is open, a closed agent keeps it. */
+  root: string;
+  label: string;
+  state: 'starting' | 'working' | 'blocked' | 'sleeping' | 'resolved' | 'failed';
+  /** The checks of its PR are red now. The list of the owner's PRs tells a conflict. */
+  failed: boolean;
+  /** The journal row of its last fact, which orders the names, and the time of that fact. */
+  last: number;
+  at: string;
+  pr: { number: number; state: 'open' | 'merged' | 'closed'; url: string } | null;
+};
+/** The interval goes from the last reading, or without one from 24 hours before the cursor, to `through`. */
+export type Moved = {
+  since: string;
+  /** Where a mark may end, beside `page.through`. */
+  through: Cursor;
+  /** Facts remain after `through`: the next opening tells them. */
+  more: boolean;
+  /** A part of the history of this interval is missing. */
+  gap: boolean;
+  /** Agents that moved and that Fleet has deleted since. */
+  deleted: number;
+  /** PRs that moved and that no agent holds. */
+  prs: number;
+  threads: MovedThread[];
 };
 
 /** The daemon cuts a text there, in characters. */
@@ -170,6 +201,41 @@ export const decidedOf = (decided: Decided | undefined) =>
   counted(decided?.proposals) &&
   listed(decided?.items, (item) => exchanged(item) && authors.includes(item.by) && (item.why === null || written(item.why)))
     ? decided
+    : undefined;
+
+/** A reading ends at its cursor, or before it when facts remain. */
+export const ends = (through: Cursor, more: boolean, from: number, cursor: Cursor) =>
+  through.epoch === cursor.epoch &&
+  through.seq >= from &&
+  (more ? through.seq < cursor.seq : through.seq === cursor.seq && through.witness === cursor.witness);
+
+const threadStates: MovedThread['state'][] = ['starting', 'working', 'blocked', 'sleeping', 'resolved', 'failed'];
+const pulls = ['open', 'merged', 'closed'];
+export const movedOf = (moved: Moved | undefined, from: number, cursor: Cursor) =>
+  !!moved?.through &&
+  dated(moved.since) &&
+  typeof moved.more === 'boolean' &&
+  typeof moved.gap === 'boolean' &&
+  ends(moved.through, moved.more, from, cursor) &&
+  counted(moved.deleted) &&
+  counted(moved.prs) &&
+  Array.isArray(moved.threads) &&
+  moved.threads.length <= 100 &&
+  new Set(moved.threads.map((t) => t?.thread)).size === moved.threads.length &&
+  moved.threads.every(
+    (t) =>
+      named(t?.thread, 128) &&
+      named(t.root) &&
+      named(t.label) &&
+      threadStates.includes(t.state) &&
+      typeof t.failed === 'boolean' &&
+      counted(t.last) &&
+      t.last > from &&
+      t.last <= moved.through.seq &&
+      dated(t.at) &&
+      (t.pr === null || (counted(t.pr?.number) && pulls.includes(t.pr.state) && named(t.pr.url))),
+  )
+    ? moved
     : undefined;
 export type Change =
   | { kind: 'policy'; quiet: boolean }

@@ -23,6 +23,24 @@ test('a check keeps its key when another one leaves, and two alike have two keys
   assert.equal(new Set(keys(sent, sent)).size, 2);
 });
 
+test('two checks that read the same are told apart by what the daemon calls them, even once one leaves', () => {
+  const told = (needs) => waitingList(present(board(needs))).map((one) => [one.key, about(one).canonical]);
+  const ids = ['01K1', '01K2', '01K3'];
+  const checks = {
+    unknown: ids.map((id) => ({ id, agent: 'Page des tarifs', summary: 'Prévenir sur Slack' })),
+    proposals: ids.map((id) => ({ id, agent: 'Factures', summary: 'Publier la version' })),
+    blocked: ids.map((session) => ({ session, name: 'Import des contacts' })),
+    trust: [1, 2, 3].map((i) => ({ repo: `/home/lea/mes dépôts/portail#${i}`, project: 'portail' })),
+  };
+  for (const [kind, items] of Object.entries(checks)) {
+    const three = told({ [kind]: page(...items) });
+    for (const names of [0, 1].map((i) => three.map((one) => one[i]))) assert.equal(new Set(names).size, 3, kind);
+    assert.deepEqual(told({ [kind]: page(...items.slice(1)) }), three.slice(1), kind);
+    // The first word is for the Chief, the rest is what the owner reads.
+    for (const [, canonical] of three) assert.match(canonical, /^check:[a-z]+:\S+ (Page des tarifs, |Factures, |Import des contacts$|portail$)/);
+  }
+});
+
 test('what waits is in one list, decisions first, then every check', () => {
   const list = waitingList(
     present(

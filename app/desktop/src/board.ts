@@ -8,6 +8,7 @@ interface Page<T> {
 }
 
 interface Proposal {
+  id?: string;
   agent: string;
   summary: string;
 }
@@ -40,8 +41,8 @@ export interface Snapshot {
     questions: Page<Question>;
     proposals: Page<Proposal>;
     unknown: Page<Proposal>;
-    blocked: Page<{ name: string }>;
-    trust: Page<{ project: string }>;
+    blocked: Page<{ name: string; session?: string }>;
+    trust: Page<{ project: string; repo?: string }>;
   };
   threads: Page<{
     id: string;
@@ -101,6 +102,8 @@ interface QuestionEntry {
 export interface VerificationItem {
   /** Local list key for rendering/search only; never a protocol identity or deep link. */
   key: string;
+  /** What the daemon calls it: the id of an action, the session of an agent, the path of a repository. */
+  id?: string;
   kind: VerificationKind;
   kindLabel: string;
   title: string;
@@ -168,13 +171,14 @@ export function present(board: Snapshot, options: PresentOptions = {}) {
   }
   const projectedQuestions = questionEntries.map((entry) => entry.question);
 
-  // Non-question rows carry no reliable identity on protocol 1: never deduplicate homonyms.
+  // Two of them can read the same: never deduplicate homonyms.
   const verifications: VerificationItem[] = [];
   const pushVerification = (item: Omit<VerificationItem, 'key'>) => {
     verifications.push({ key: `v:${verifications.length}`, ...item });
   };
   for (const item of unknown.items) {
     pushVerification({
+      id: item.id,
       kind: 'unknown',
       kindLabel: 'Résultat à vérifier',
       title: item.summary,
@@ -184,6 +188,7 @@ export function present(board: Snapshot, options: PresentOptions = {}) {
   }
   for (const item of proposals.items) {
     pushVerification({
+      id: item.id,
       kind: 'proposal',
       kindLabel: 'Proposition à vérifier',
       title: item.summary,
@@ -193,6 +198,7 @@ export function present(board: Snapshot, options: PresentOptions = {}) {
   }
   for (const item of blocked.items) {
     pushVerification({
+      id: item.session,
       kind: 'blocked',
       kindLabel: 'Agent bloqué',
       title: item.name,
@@ -201,6 +207,7 @@ export function present(board: Snapshot, options: PresentOptions = {}) {
   }
   for (const item of trust.items) {
     pushVerification({
+      id: item.repo,
       kind: 'trust',
       kindLabel: 'Accès à vérifier',
       title: item.project,

@@ -176,7 +176,9 @@ async fn subjects(board: &BoardDeps, written: &[AgentMessage], clock: &Clock) ->
     order.sort_by_key(|(rank, moved, _)| (*rank, *moved));
     // The subject of a message is never cut, when the board lists it.
     let mut room = SUBJECTS.saturating_sub(list.iter().filter(|topic| wrote(topic)).count());
-    let questions = board.storage.open_questions(None, 100).ok()?;
+    // Load all open questions (not capped at 100) so older unescalated questions for visible topics
+    // are never hidden from `waitsFor`.
+    let questions = board.storage.open_questions(None, i64::MAX).ok()?;
     let items: Vec<Value> = order
         .into_iter()
         .map(|(_, _, topic)| topic)

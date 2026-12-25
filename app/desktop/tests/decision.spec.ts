@@ -520,7 +520,8 @@ test('a digit shows the option it chooses below the window, and Enter sends that
   await page.keyboard.press('Enter');
   await expect(question).toBeInViewport({ ratio: 1 });
   await expect(last).not.toBeInViewport();
-  // The question took the place of the pick, which has the keyboard: a key brings back what it acts on before it acts.
+  // The question took the place of the pick, which has the keyboard. A key on a control out of view only shows it
+  // again (`broughtBack`, called by `Workspace` before the control gets the key): this press never reaches `send`.
   await page.keyboard.press('Enter');
   await expect(last).toBeInViewport();
   expect(rig.chat.decisions.calls).toEqual([]);

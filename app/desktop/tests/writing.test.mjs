@@ -94,6 +94,13 @@ test('a message sent by an older window takes the text it was written in', () =>
   assert.deepEqual(received(own, { ...pending, message }, [], true), own, 'not once the owner writes apart');
 });
 
+test('the windows share the draft of the owner: what left with its words clears it, whichever sent it', () => {
+  const open = propose({ own: 'Classe le dossier', proposals: [] }, tarifs, []);
+  const message = { ...pending, draft: 'Classe le dossier', message: 'Classe le dossier' };
+  assert.deepEqual(received(open, message, [], true), { ...open, own: '' });
+  assert.deepEqual(received(open, { ...message, draft: 'Classe' }, [], true), open, 'not other words');
+});
+
 test('an app without proposals had one draft: what it sent about something leaves with its message', () => {
   const about = { ...pending, draft: 'Classe le dossier', reference: 'pr:atelier/portail#42', message: 'x' };
   assert.deepEqual(restored('Classe le dossier', null, about), { own: '', proposals: [] });

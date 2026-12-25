@@ -659,6 +659,7 @@ for (const tall of [420, 900]) test(`A line removed leaves a reader near the end
   await expect(page.locator('[data-part=return]')).toBeAttached();
   const input = page.getByRole('textbox', { name: 'Message à Fleet' });
   await input.click();
+  if (tall === 420) await expect(recall(page)).toBeVisible();
   await page.keyboard.type('Vérifie les droits');
   await page.keyboard.press('Shift+Enter');
   const main = page.getByRole('main');

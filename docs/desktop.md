@@ -121,7 +121,7 @@ If you dictate or press keys by accident, clear **Raccourcis à une touche** at 
 
 Write at the bottom of the first column and press Enter. A message holds up to 8 KiB of text. While the Chief works, its steps and its reply appear as they come. Once it is done, the steps fold under **Étapes**. A step shows the command it ran, never what the command printed: that can hold what you wrote to your agents.
 
-- **What the Chief knows.** A message in the main conversation goes out with up to 30 subjects in progress, what each one waits for, and the last 10 messages you wrote to agents in 24 hours, with their answers. When the board is busy, a shorter extract of the subjects goes instead.
+- **What the Chief knows.** A message in the main conversation goes out with up to 30 subjects in progress, what each one waits for, and the last 10 messages you wrote to agents in 24 hours, with their answers. When the board is busy or takes more than a second, a shorter extract of the subjects goes instead.
 - **Following a reply.** The view follows a reply only from the end of the conversation. Scroll up to stop following. **Dernier message** returns to the last message.
 - **Older turns.** Every exchange stays open. **Messages précédents** loads more.
 - **Your answers.** What you answered to an agent, from this window, a terminal or Slack, stays at its time in the conversation: the question, your words, what became of them. **Lire la demande** gives the whole text of the question. A page holds 200 of them at most, the latest, and says so once it is full. An older daemon does not tell them: those of this window then leave when it closes.

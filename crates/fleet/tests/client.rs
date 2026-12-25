@@ -1,5 +1,8 @@
 //! Socket error classification through the public client API.
 
+#[path = "common/again.rs"]
+mod again;
+
 use fleet::client::{DEFAULT_TIMEOUT_MS, request};
 use serde_json::json;
 use std::io::{Read, Write};
@@ -100,8 +103,16 @@ fn resource_exhaustion_does_not_mean_down() {
     const CHILD: &str = "FLEET_CLIENT_TEST_FDS";
     if std::env::var_os(CHILD).is_none() {
         let output = std::process::Command::new("/bin/sh")
-            .args(["-c", "ulimit -n 64; exec \"$1\" --exact resource_exhaustion_does_not_mean_down --nocapture", "fleet-client-test"])
+            .args([
+                "-c",
+                "ulimit -n 64; exec \"$@\" --nocapture",
+                "fleet-client-test",
+            ])
             .arg(std::env::current_exe().expect("test binary"))
+            .args(again::only(
+                module_path!(),
+                "resource_exhaustion_does_not_mean_down",
+            ))
             .env(CHILD, "1")
             .output()
             .expect("isolated low-fd test");

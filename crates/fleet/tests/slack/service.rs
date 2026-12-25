@@ -3057,7 +3057,8 @@ fn a_rate_limited_progress_retry_inside_the_window_is_not_posted() {
             r#"{"ok":false,"error":"ratelimited"}"#,
             "429 5",
         );
-        let midnight = fleet::time::now_ms() - fleet::time::now_ms().rem_euclid(86_400_000);
+        let now = fleet::time::now_ms();
+        let midnight = now - now.rem_euclid(86_400_000);
         rig.clock.set(midnight + 59 * 60_000);
         rig.hold.set(true);
         rig.slack.sweep().await;

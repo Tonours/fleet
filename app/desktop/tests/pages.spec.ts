@@ -1203,6 +1203,19 @@ test('A window that changes size keeps what is open, both drafts, the files and 
   await expect(chief(page)).toHaveValue('Pour le Chief');
 });
 
+test('A mission that a narrower window cuts can still be read whole', { tag: '@flow' }, async ({ page }) => {
+  await resize(page, 'three');
+  const task = { thread: 't3', id: 'task', source: 'task' as const, at: ago(40), text: 'Exporte les contacts avec les colonnes de la liste. '.repeat(4).trim() };
+  await day(page, { ...morning(), asks: [], prepare: (chat) => void chat.stream.unshift(task) });
+  await opens(page, 'Export csv');
+  const whole = beside(page).getByRole('button', { name: 'Voir la consigne complète' });
+  await expect(beside(page).getByText(task.text)).toBeVisible();
+  await expect(whole).toHaveCount(0);
+  await resize(page, 'phone');
+  await whole.click();
+  await expect(beside(page).getByRole('button', { name: 'Réduire' })).toBeVisible();
+});
+
 test('The menu holds « Tous les sujets » first', { tag: '@flow' }, async ({ page }) => {
   await day(page, { subjects: [portal, guests, search] });
   await menu(page);

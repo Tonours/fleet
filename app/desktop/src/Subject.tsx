@@ -118,7 +118,13 @@ function Clamped({ text, label, children }: { text: string; label: string; child
   const [long, setLong] = useState(false);
   useLayoutEffect(() => {
     const el = box.current;
-    if (el && !open) setLong(el.scrollHeight > el.clientHeight + 1);
+    if (!el || open) return;
+    const measure = () => setLong(el.scrollHeight > el.clientHeight + 1);
+    measure();
+    /** The window can get narrower. */
+    const sizes = new ResizeObserver(measure);
+    sizes.observe(el);
+    return () => sizes.disconnect();
   }, [text, open]);
   return (
     <>

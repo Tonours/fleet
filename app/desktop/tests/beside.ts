@@ -2,14 +2,17 @@ import type { Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import type { Detail, Prompt, Receipt } from '../src/decisions';
 import type { Member, Reading } from '../src/desktop';
+import type { Decided, DecidedItem, MovedThread } from '../src/dialogue';
 import { journal, open } from './rig.ts';
+import type { News } from './scenario.ts';
 
 /** 08:45 in Paris. */
 export const now = Date.parse('2026-12-16T07:45:00Z');
 const ago = (minutes: number) => now - minutes * 60_000;
+const iso = (minutes: number) => new Date(ago(minutes)).toISOString();
 
 /** A thread and the agent that works in it. */
-export interface Subject extends Partial<Pick<Member, 'state' | 'note' | 'pr'>> {
+export interface Subject extends Partial<Pick<Member, 'state' | 'stage' | 'note' | 'pr' | 'base' | 'activity' | 'pane'>> {
   id: string;
   agent: string;
   project: string;
@@ -41,12 +44,17 @@ export async function day(
   {
     subjects,
     asks = [],
+    moved,
+    decided = { proposals: 0, items: [] },
     adjust,
     prepare,
     dist,
   }: {
     subjects: Subject[];
     asks?: Ask[];
+    /** What moved since the last reading. Without it, the daemon is an older one. */
+    moved?: News;
+    decided?: Decided;
     adjust?: (board: Reading) => void;
     prepare?: Prepare;
     dist?: string;
@@ -63,12 +71,17 @@ export async function day(
    * Its thread as `board/topic.rs` and `board/json.rs` write it. A question blocks it, and its fact names the Chief even
    * when the owner is asked: only `base`, and the fact of its mission, say so.
    */
-  const thread = ({ id, state: own = 'working', note, pr }: Subject) => {
+  const thread = ({ id, state: own = 'working', stage, base, note, pr }: Subject) => {
     const state = own === 'working' && asked(id) ? 'blocked' : own;
     const blocked = state === 'blocked';
     const does = blocked ? 'le chief décide' : pr ? `#${pr.number} · Awaiting review` : own === 'sleeping' ? 'Sleeping' : 'Working';
     const signals = (note ? ` · note: ${note} (1m ago)` : '') + (blocked && pr ? ' · review awaiting' : '');
-    return { state, stage: pr ? 'review' : 'progress', base: asked(id) ? 'Answer question' : does, fact: does + signals };
+    return {
+      state,
+      stage: stage ?? (pr ? 'review' : 'progress'),
+      base: asked(id) ? 'Answer question' : (base ?? does),
+      fact: (base ?? does) + signals,
+    };
   };
   const prompt = ({ id, of, text, options = [], minutes: _, linked: __, ...more }: Ask): Prompt => ({
     id,
@@ -102,7 +115,7 @@ export async function day(
         agentStream: true,
         agents: [],
         others: [],
-        missions: subjects.map(({ id, agent, slug, project, state, note = null, pr = null }, i) => ({
+        missions: subjects.map(({ id, agent, slug, project, state, note = null, pr = null, activity = null, pane }, i) => ({
           id: 'thread:' + id,
           name: slug,
           fact: asked(id) ? 'Answer question' : thread(subjects[i]).fact,
@@ -114,9 +127,9 @@ export async function day(
               generation: createHash('sha256').update(id).digest('hex'),
               privateRoot: 'parent',
               session: 'session-' + id,
-              pane: { agent, state: state === 'blocked' ? 'blocked' : 'working', harness: 'Codex' },
+              pane: pane === undefined ? { agent, state: state === 'blocked' ? 'blocked' : 'working', harness: 'Codex' } : pane,
               wake: null,
-              activity: null,
+              activity,
             },
           ],
         })),
@@ -164,6 +177,7 @@ export async function day(
             said ? [{ thread: id, id: 'said-' + id, source: 'agent' as const, at: ago(saidAgo), text: said }] : [],
           ),
         );
+        if (moved) Object.assign(chat.state, { moved, decided });
         prepare?.(chat);
         calls = journal(chat);
       },
@@ -171,6 +185,35 @@ export async function day(
   );
   return { ...rig, calls, subjects, asks };
 }
+
+const pull = (number: number, state = 'OPEN') => ({ number, state, url: `https://github.com/atelier/portail/pull/${number}` });
+/** Fleet closes the terminal of an agent that stops. */
+const asleep = { state: 'sleeping', pane: null } as const;
+/** Where a subject can stand, as the daemon writes it. */
+const stands = {
+  failed: (n) => ({ stage: 'checks', base: `#${n} · Checks failed`, pr: pull(n) }),
+  /** It failed, and no agent works on it. */
+  left: (n) => ({ ...asleep, stage: 'checks', base: `#${n} · Checks failed`, pr: pull(n) }),
+  silent: () => ({ activity: { tool: 'Bash', at: iso(14), stalled: true } }),
+  ready: (n) => ({ ...asleep, stage: 'review', base: `#${n} · Ready to merge`, pr: pull(n) }),
+  merged: (n) => ({ ...asleep, state: 'resolved', stage: 'done', base: `#${n} · Merged`, pr: pull(n, 'MERGED') }),
+} satisfies Record<string, (n: number) => Partial<Subject>>;
+
+export function put(where: keyof typeof stands, ...subjects: Subject[]) {
+  for (const subject of subjects) Object.assign(subject, stands[where](100 + Number(subject.id.slice(1))));
+}
+
+/** The journal of these subjects, the last one to move first. The owner had read it at 19:05 the evening before. */
+export const news = (subjects: Subject[], more: Partial<News> = {}, last = 1200): News => ({
+  since: '2026-12-15T18:05:00.000Z',
+  threads: subjects.map(({ id, slug, state = 'working', base, pr = null }, i) => ({
+    ...{ thread: id, root: id, label: slug, last: last - i, at: iso(5 + i * 10) },
+    state: state as MovedThread['state'],
+    failed: !!base?.includes('failed'),
+    pr: pr && { ...pr, url: pr.url!, state: pr.state.toLowerCase() as 'open' },
+  })),
+  ...more,
+});
 
 /** Something new that an agent says in its session. */
 export const says = (rig: Rig, thread: string, text: string, at = now) =>
@@ -269,7 +312,7 @@ export const rule: Ask = {
   of: 't1',
   minutes: 21,
   text:
-    'Deux agents ont besoin de la même règle avant de continuer. Aujourd’hui un invité voit la liste complète des membres quand il ouvre le partage d’un dossier, ' +
+    'Deux agents ont besoin de la même règle avant de continuer.\nAujourd’hui un invité voit la liste complète des membres quand il ouvre le partage d’un dossier, ' +
     'alors que la page des membres la lui cache. Le support a reçu trois messages à ce sujet ce mois-ci. Je propose de suivre la page des membres : ' +
     'l’invité voit seulement son équipe, partout. L’autre choix garde la liste complète et demande une option pour la cacher. ' +
     'Je n’ai rien changé pour l’instant, et les deux branches attendent ta réponse.',
@@ -296,3 +339,44 @@ export const afternoon = () => ({
     board.needsYou.unknown = { items: [{ agent: 'slack', summary: 'Envoi Slack incertain' }], more: 0 };
   },
 });
+
+const settled = (count: number, [first, second]: Subject[]): Decided => ({
+  proposals: 0,
+  items: Array.from({ length: count }, (_, i): DecidedItem => ({
+    ...(i % 2
+      ? { question: 'Je garde les filtres dans l’adresse de la page ?', answer: 'Oui, pour pouvoir partager un lien.' }
+      : {
+          question: 'Échap ferme le panneau, ou vide d’abord la recherche ?',
+          answer: 'Il ferme le panneau, comme dans le reste de l’app.',
+        }),
+    ...{ id: 'settled' + i, at: iso(700 - i * 60), by: 'chief', why: null },
+    ...{ thread: (i % 2 ? second : first).id, asker: (i % 2 ? second : first).slug },
+  })),
+});
+
+/** The morning, with a daemon that tells what moved: one failed, two ended, three go on and four did not move. */
+export function night() {
+  const { subjects, asks } = morning();
+  const [, guest, filters, clients, bills, keys, photo] = subjects;
+  Object.assign(guest, { state: 'working', stage: 'progress' });
+  put('failed', bills);
+  put('merged', keys, photo);
+  subjects.push(...others.slice(4, 8).map((one) => ({ ...one })));
+  return { subjects, asks, moved: news([clients, filters, guest, bills, keys, photo]), decided: settled(2, [keys, filters]) };
+}
+
+/** The afternoon, with this daemon: more subjects than the third column names one by one. This question comes first. */
+export function rush(first = cause) {
+  const { subjects, asks, ...today } = afternoon();
+  const rest = subjects.slice(3);
+  put('failed', ...rest.slice(0, 2));
+  put('silent', rest[2]);
+  put('merged', ...rest.slice(3, 15));
+  return {
+    ...today,
+    subjects,
+    asks: asks.map((ask) => (ask === first ? { ...ask, minutes: 40 } : ask)),
+    moved: news(rest.slice(0, 19), { prs: 3 }),
+    decided: settled(10, rest.slice(3)),
+  };
+}

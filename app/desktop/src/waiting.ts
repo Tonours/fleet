@@ -1,5 +1,6 @@
 import { questionKey, type PresentedBoard, type Question, type Snapshot, type VerificationItem } from './board.ts';
 import type { Prompt, Receipt } from './decisions';
+import type { Decided } from './dialogue';
 import { capital, distinctNames, point, twinsOf, whoIs, wholeName } from './names.ts';
 import { questionAlone, watchdog } from './question.ts';
 import type { ChatReference } from './writing';
@@ -119,6 +120,9 @@ const list = new Intl.ListFormat('fr');
 /** « une décision », « deux décisions »: for the nouns that take « une ». */
 export const some = (n: number, noun: string) =>
   `${inWords(n)} ${noun}${n > 1 ? 's' : ''}`.replace(/^un\b/, 'une');
+
+/** « quatre propositions », the ones that the Chief sorted. */
+export const sorted = ({ proposals, least }: Decided) => `${least ? 'au moins ' : ''}${some(proposals, 'proposition')}`;
 
 /** What waits, counted in one sentence, or nothing when nothing waits. */
 export function counted(decisions: number, checks: number) {

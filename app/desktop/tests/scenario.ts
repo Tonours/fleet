@@ -4,7 +4,7 @@ import { accessPeer } from './access.ts';
 import { blockagePeer } from './blockages.ts';
 import { queuePeer } from './queue.ts';
 import fixture from './board.json' with { type: 'json' };
-import type { Attempt, Entry, FeedPage, MessageCapability, Reading } from '../src/desktop';
+import type { Attempt, Cursor, Entry, FeedPage, MessageCapability, Reading } from '../src/desktop';
 import type { ProfileOption } from '../src/dialogue';
 import type { Question } from '../src/board';
 
@@ -326,7 +326,31 @@ export function scenario(now = readAt) {
   return { state, page, snapshot, reviews };
 }
 
-import type { AgentMessage, Answered, API, ReturnCategory, ReturnFact, ReturnGroup, Turn, Watch as Commitment } from '../src/dialogue';
+import type {
+  AgentMessage,
+  Answered,
+  API,
+  Moved,
+  ReturnCategory,
+  ReturnFact,
+  ReturnGroup,
+  Turn,
+  Watch as Commitment,
+} from '../src/dialogue';
+
+/** What the journal holds of `moved`. Each reading takes the rows after the last mark. */
+export interface News extends Pick<Moved, 'since' | 'threads'>, Partial<Pick<Moved, 'gap' | 'deleted' | 'prs'>> {
+  /** This reading ends there: facts remain after it. */
+  until?: number;
+}
+
+function movedAfter({ until, threads, ...news }: News, from: number, cursor: Cursor): Moved {
+  const through = until ? { ...cursor, seq: until, witness: 'demo' + until } : cursor;
+  return {
+    ...{ gap: false, deleted: 0, prs: 0, ...news, through, more: !!until },
+    threads: threads.filter(({ last }) => last > from && last <= through.seq),
+  };
+}
 
 const subjects = [
   { key: '5a1c0e9b7d42', kind: 'thread', label: 'portail-ci' },
@@ -415,6 +439,8 @@ export function dialogue(now = Date.now(), { eligible = false }: { eligible?: bo
     loseAck: false,
     /** What was decided for the owner. An older daemon says nothing. */
     decided: undefined as API['read'][1]['decided'],
+    /** What moved since the last mark. An older daemon says nothing. */
+    moved: undefined as News | undefined,
     /** What the owner answered to agents, in the app or in a terminal. An older daemon says nothing. */
     answers: [] as Answered[] | undefined,
     available: eligible,
@@ -524,12 +550,21 @@ export function dialogue(now = Date.now(), { eligible = false }: { eligible?: bo
               groups: returnGroups(shown),
             }
           : undefined;
-      if (through && JSON.stringify(through) !== JSON.stringify(end)) return 'invalid';
+      const moved = page && state.moved && movedAfter(state.moved, from, cursor);
+      if (through && ![end, moved?.through].some((one) => JSON.stringify(one) === JSON.stringify(through))) return 'invalid';
       const point = through ?? cursor;
       if (mark && point.seq !== from) {
         if (from !== q.read.from) return 'invalid';
         reads.set(space, point.seq);
-        const text = through ? page?.summary : summary;
+        if (state.moved) {
+          state.moved = { since: new Date(now).toISOString(), threads: state.moved.threads };
+          state.decided &&= { proposals: 0, items: [] };
+        }
+        const text = through
+          ? JSON.stringify(through) === JSON.stringify(end)
+            ? page?.summary
+            : returnSummary(returnFacts(from, point.seq, now), true)
+          : summary;
         if (text) archive.unshift({ text, at: now });
         if (state.loseAck) {
           state.loseAck = false;
@@ -543,6 +578,7 @@ export function dialogue(now = Date.now(), { eligible = false }: { eligible?: bo
         archive,
         ...(page ? { page } : {}),
         ...(page && state.decided ? { decided: state.decided } : {}),
+        ...(moved ? { moved } : {}),
       };
     }
     if (q.fresh) {

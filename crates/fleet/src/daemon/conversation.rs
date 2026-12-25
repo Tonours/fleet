@@ -3,6 +3,7 @@
 mod advice;
 pub(super) mod agent;
 mod decided;
+mod moved;
 mod resumption;
 pub(super) mod stream;
 use super::daemon::{Core, DaemonOneShotResult, OneShotRequest};
@@ -677,10 +678,12 @@ impl Request {
     }
 }
 
+fn stale() -> CallError {
+    CallError::range("Invalid or stale desktop request")
+}
+
 fn check(condition: bool) -> CallResult<()> {
-    condition
-        .then_some(())
-        .ok_or_else(|| CallError::range("Invalid or stale desktop request"))
+    condition.then_some(()).ok_or_else(stale)
 }
 
 fn writable(db: &Storage) -> CallResult<()> {
@@ -777,6 +780,8 @@ fn page(
     Ok(page)
 }
 
+/// `through` is where one of the two lists ends, both computed again here. Where
+/// both end, only `moved` counts the interval told: the page may start at row 0.
 fn resume(
     db: &Storage,
     cursor: ReadPoint,
@@ -796,7 +801,7 @@ fn resume(
             && cursor.seq <= window.newest
             && cursor.witness == db.journal_witness(cursor.seq)?,
     )?;
-    let mut start = 0;
+    let mut read = None;
     let mut reset = false;
     if let Some(saved) = db.read_point(space)? {
         reset = saved.epoch != cursor.epoch
@@ -804,36 +809,45 @@ fn resume(
             || (window.floor.is_some_and(|floor| saved.seq >= floor)
                 && saved.witness != db.journal_witness(saved.seq)?);
         if !reset {
-            start = saved.seq;
+            read = Some(saved.seq);
         }
     }
+    let feed = space == "feed";
+    let moved = feed
+        .then(|| moved::moved(db, &cursor, read, reset, now_ms()))
+        .transpose()?;
+    // Align page, summary, and mark validation to the same effective start as `moved`
+    // (the 24-hour boundary when no reading point exists) so marking a partial page can
+    // never rewind past the day boundary and replay recent moved news.
+    let start = moved.as_ref().map_or_else(|| read.unwrap_or(0), |m| m.from);
     check(cursor.seq >= start)?;
     let counts = db.changes_since(start, cursor.seq)?;
-    let feed = space == "feed";
     let summary = feed
         .then(|| resumption::summary(reset || counts.total < cursor.seq - start, &counts))
         .flatten();
-    let page = feed
-        .then(|| resumption::page(db, &cursor, start, reset, &counts))
+    let lists = moved
+        .map(|moved| -> Result<_, StorageError> {
+            Ok((resumption::page(db, &cursor, start, reset, &counts)?, moved))
+        })
         .transpose()?;
-    if let Some(end) = &through {
-        check(page.as_ref().is_some_and(|p| &p.through == end))?;
-    }
+    let (point, text) = match (&through, &lists) {
+        (None, _) => (&cursor, &summary),
+        (Some(end), Some((_, moved))) if *end == moved.through => (end, &moved.summary),
+        (Some(end), Some((page, _))) if *end == page.through => (end, &page.summary),
+        _ => return Err(stale()),
+    };
     if mark {
         writable(db)?;
-        let (point, text) = match (&through, &page) {
-            (Some(end), Some(page)) => (end, page.summary.as_deref()),
-            _ => (&cursor, summary.as_deref()),
-        };
         if point.seq != start || reset {
             check(from == Some(start))?;
-            db.mark_point(space, point, text, now_ms())?;
+            db.mark_point(space, point, text.as_deref(), now_ms())?;
         }
     }
     let mut value = json!({"version":1,"from":start,"summary":summary,"autonomous":counts.autonomous,
         "archive":resumption::archive(db.desktop_returns()?)});
-    if let Some(page) = page {
-        value["decided"] = decided::decided(db, start, page.through.seq)?;
+    if let Some((page, moved)) = lists {
+        value["decided"] = decided::decided(db, moved.from, moved.through.seq)?;
+        value["moved"] = moved.value;
         value["page"] = page.value;
     }
     Ok(value)

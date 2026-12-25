@@ -31,7 +31,7 @@ import { Check } from '#components/verifications';
 import { Button } from '#components/ui/button';
 import { present, questionKey, verificationRecourse } from './board';
 import { type Cursor, type Reading, type Scope, type Space, pullKey, shortcuts, spaces } from './desktop';
-import type { Decided } from './dialogue';
+import type { Decided, MovedPull } from './dialogue';
 import { isDesktopMessageAvailable } from './dialogueState';
 import { DecidedDialog } from './Decided';
 import { Decision, type AnswerKeys } from './Decision';
@@ -53,7 +53,7 @@ import { threadOf, type Asking } from './beside';
 import { columns, useMedia } from './media';
 import { behindModal, focusTitle, modalOpen, ReturnFocus } from './modal';
 import { wholeName } from './names';
-import { headline } from './opening';
+import { headline, type Opens, type Subject } from './opening';
 import { createPlace, type Place, type Unseen } from './place';
 import { Palette, type Goal, type Loaded } from './Palette';
 import { Access } from './AccessDialog';
@@ -67,12 +67,14 @@ import { ResultDialog } from './ResultDialog';
 import type { Pull } from './proofs';
 import { identity } from './requests';
 import { Conversation } from './Conversation';
+import { MovedColumn, PullsDialog, SubjectsDialog } from './Moved';
 import { QueuedMessages, useChiefQueue } from './ChiefQueue';
 import { useReturn } from './Return';
 import { Reviews } from './Reviews';
 import { SubjectColumn, useSubject } from './SubjectColumn';
 import { watchdog } from './Titles';
 import { useAnswers } from './useAnswers';
+import { useMoved } from './useMoved';
 import { useNews, useVisit } from './visits';
 import { about, agentOf, countOf, handed, reminder, waitingList, type Waiting } from './waiting';
 import { isRecent, Personal } from './Work';
@@ -96,6 +98,8 @@ type DialogState =
   | 'help'
   | 'search'
   | { kind: 'agents'; filter?: string; only?: string[] }
+  | { kind: 'subjects'; title: string; subjects: Subject[] }
+  | { kind: 'pulls'; pulls: readonly MovedPull[] }
   | { kind: 'decided'; decided: Decided; board: Reading }
   | 'queue'
   | Private
@@ -359,8 +363,6 @@ export const Workspace = memo(function Workspace(props: Props) {
   const [absent, setAbsent] = useState<string>();
   // A general conversation reached through the palette checks no pending message by itself.
   const [deferred, defer] = useState(false);
-  const { summary } = useReturn(props, space, (decided) => setDialog({ kind: 'decided', decided, board }));
-  const following = useMedia('(min-width: 137.5rem)');
   const nav = document.getElementById('spaces');
   const noticeSlot = document.getElementById('notices');
 
@@ -488,7 +490,11 @@ export const Workspace = memo(function Workspace(props: Props) {
     pointed();
     title.current?.focus({ preventScroll: true });
   });
-  const subject = useSubject(props, roster, daemonKey, request, answered, openings);
+  const following = useMedia('(min-width: 137.5rem)');
+  const asked = { raised, visit: visit.count };
+  const recap = useReturn(props, space, asked, (decided) => setDialog({ kind: 'decided', decided, board }));
+  const moved = useMoved(props, asked, recap, following);
+  const subject = useSubject(props, roster, daemonKey, request, answered, moved.threads, openings);
   const greeting = headline({
     board,
     now: board.at,
@@ -562,7 +568,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   const reach = (item: Waiting) => () => toRequest(item);
 
   /** The daemon has the answer: what waits next takes the place, and the answer goes on in the conversation. */
-  function confirm(receipt: Receipt, draft?: Draft) {
+  function confirm(receipt: Receipt, draft: Draft | undefined, sent: boolean) {
     const focused = document.activeElement;
     const opening = title.current?.closest('[data-part=opening]');
     const asked = opening?.querySelector('[data-part=priority]');
@@ -571,6 +577,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     const mine = !!opening?.contains(focused) ||
       (there && (!focused || [document.body, main.current].some((el) => el === focused)));
     const ids = [receipt.id, ...predecessors(draft?.detail), ...(draft?.detail.questions ?? []).map(({ id }) => id)];
+    if (sent) moved.act();
     flushSync(() => {
       add(receipt, draft);
       setCommitted((all) => [...new Set([...all, ...ids])]);
@@ -619,6 +626,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       target: props.target,
       connection: daemonKey,
     });
+    moved.act();
     // An agent has one place, the second column of Fleet.
     const from = shown.current;
     // The search only moves the view: a receipt held back stays unchecked.
@@ -648,6 +656,15 @@ export const Workspace = memo(function Workspace(props: Props) {
       return item ? () => inspecting.current(item) : null;
     };
   }, [board, props.disabled, props.target, daemonKey]);
+
+  /** What a name or a number of the Chief's words opens. Null when its agent can no longer open. */
+  function reachTold(opens: Opens) {
+    if (opens.to === 'subject') return threadLink(opens.subject.thread ?? '');
+    if (opens.to === 'pulls')
+      return opens.pulls?.length ? () => setDialog({ kind: 'pulls', pulls: opens.pulls! }) : () => go('personal');
+    if (opens.to === 'decided') return () => setDialog({ kind: 'decided', decided: opens.decided, board });
+    return () => setDialog({ kind: 'subjects', title: opens.title, subjects: opens.subjects });
+  }
 
   /** Follow the palette. It only moves the view and the focus. */
   function follow(to: Goal) {
@@ -947,6 +964,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       told={!wide && request && last ? handed(last.recipients, board, true).join(' ') : null}
       label={lost || asks ? 'À décider' : 'À vérifier'}
       beside={subject.beside}
+      brief={moved.brief}
       write={d.dialogue ? writeToChief : undefined}
     >
       {request && (
@@ -1143,6 +1161,23 @@ export const Workspace = memo(function Workspace(props: Props) {
               onInspect={inspectAgent}
               close={() => setDialog(undefined)}
             />
+          ) : typeof dialog === 'object' && dialog.kind === 'subjects' ? (
+            <SubjectsDialog
+              title={dialog.title}
+              subjects={dialog.subjects}
+              reach={reachTold}
+              openList={() => setDialog({ kind: 'agents' })}
+              close={() => setDialog(undefined)}
+            />
+          ) : typeof dialog === 'object' && dialog.kind === 'pulls' ? (
+            <PullsDialog
+              pulls={dialog.pulls}
+              openPersonal={() => {
+                setDialog(undefined);
+                go('personal');
+              }}
+              close={() => setDialog(undefined)}
+            />
           ) : typeof dialog === 'object' ? (
             <DecidedDialog decided={dialog.decided} board={dialog.board} close={() => setDialog(undefined)} />
           ) : dialog === 'queue' ? (
@@ -1175,6 +1210,7 @@ export const Workspace = memo(function Workspace(props: Props) {
             roster={roster}
             keys={keys}
             shown={space === 'chief'}
+            onSent={moved.act}
             openList={() => setDialog({ kind: 'agents' })}
             close={closeSubject}
           />
@@ -1183,14 +1219,26 @@ export const Workspace = memo(function Workspace(props: Props) {
       )}
       {listSlot && createPortal(
         <Tab active={space === 'chief'} from={from}>
-          <AgentOverview
-            roster={roster}
-            onInspect={inspectAgent}
-            onCheckBlockages={openBlockages}
-            onOpenList={() => setDialog({ kind: 'agents' })}
-          >
-            {d.dialogue && following && summary}
-          </AgentOverview>
+          {moved.column === null ? (
+            <AgentOverview
+              roster={roster}
+              onInspect={inspectAgent}
+              onCheckBlockages={openBlockages}
+              onOpenList={() => setDialog({ kind: 'agents' })}
+            >
+              {d.dialogue && following && recap.summary}
+            </AgentOverview>
+          ) : (
+            <MovedColumn
+              column={moved.column}
+              late={recap.late}
+              board={board}
+              roster={roster}
+              current={subject.pages[0]?.ref?.missionId}
+              reach={reachTold}
+              openList={() => setDialog({ kind: 'agents' })}
+            />
+          )}
         </Tab>,
         listSlot,
       )}
@@ -1215,7 +1263,10 @@ export const Workspace = memo(function Workspace(props: Props) {
               raised={raised}
               given={given}
               onRead={learn}
-              since={following ? undefined : summary}
+              since={following || moved.here ? undefined : recap.summary}
+              spoken={moved.spoken}
+              reach={reachTold}
+              onSent={moved.act}
               reference={chatRef}
               onReferenced={() => setChatRef(null)}
               revealComposer={revealComposer}

@@ -7,7 +7,7 @@ import type { Reading } from './desktop';
 import type { Decided, DecidedItem } from './dialogue';
 import { distinctNames, point, twinsOf, whoIs, wholeName } from './names';
 import { usePoll } from './pollClock';
-import { inWords, some } from './waiting';
+import { inWords, some, sorted } from './waiting';
 
 const step = 5;
 const words = 'm-0 text-base whitespace-pre-wrap text-foreground';
@@ -33,17 +33,24 @@ export function DecidedLine({ decided, open }: { decided: Decided; open: () => v
           pour toi.
         </>
       ) : (
-        `J’ai trié ${some(decided.proposals, 'proposition')} pour toi.`
+        `J’ai trié ${sorted(decided)} pour toi.`
       )}
     </p>
   );
 }
 
-/** Who asked, by the name of its thread, else by the one that the daemon kept. */
-function Asker({ item: { thread, asker }, board }: { item: DecidedItem; board: Reading }) {
+/** « Export csv, hier, 21:40. » By the name of its thread, else by the one that the daemon kept. */
+export function AskedBy({ item, board, when }: { item: DecidedItem; board: Reading; when: (at: string) => string }) {
+  const { thread, asker, at } = item;
   const who = whoIs(thread, asker, board);
-  if (!who) return 'On demandait';
-  return <span title={wholeName(who, board)}>{distinctNames(twinsOf(who, board), board)(who)}</span>;
+  const said = when(at);
+  return (
+    <>
+      {who ? <span title={wholeName(who, board)}>{distinctNames(twinsOf(who, board), board)(who)}</span> : 'On demandait'},{' '}
+      <time dateTime={at}>{said}</time>
+      {point(said)}
+    </>
+  );
 }
 
 /** What « Tranché pour toi » holds, five answers at a time. Its title and its frame belong to its place. */
@@ -70,8 +77,7 @@ function DecidedPage({ decided, board, when }: { decided: Decided; board: Readin
             <p className={words}>{item.answer}</p>
             {item.why && <p className={words}>{item.why}</p>}
             <p className="m-0 mt-1 text-sm">
-              <Asker item={item} board={board} />, <time dateTime={item.at}>{when(item.at)}</time>
-              {point(when(item.at))}
+              <AskedBy item={item} board={board} when={when} />
               {authors[item.by]}
             </p>
           </li>
@@ -83,7 +89,7 @@ function DecidedPage({ decided, board, when }: { decided: Decided; board: Readin
         </Button>
       )}
       {decided.proposals > 0 && (
-        <p className="m-0 mt-3 text-base">J’ai aussi trié {some(decided.proposals, 'proposition')}.</p>
+        <p className="m-0 mt-3 text-base">J’ai aussi trié {sorted(decided)}.</p>
       )}
     </div>
   );

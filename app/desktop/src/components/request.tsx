@@ -136,7 +136,7 @@ function Deadline({ until, at }: { until?: number | null; at: string }) {
 /**
  * A question of an agent: who asks, the question alone, then what waiting costs. What surrounds the
  * question is read beside it, or unfolds in place. A text that no question can tell shows whole on one
- * page, and by its first lines with columns.
+ * page. With columns its first three lines show, two in a low window or where the Chief tells what moved.
  */
 export function Asked({
   text,
@@ -219,7 +219,7 @@ export function Asked({
           className={cn(
             prose,
             'mt-2 text-foreground',
-            !why && 'columns:line-clamp-3 columns:[@media(height<50rem)]:line-clamp-2',
+            !why && 'columns:line-clamp-3 columns:in-data-brief:line-clamp-2 columns:[@media(height<50rem)]:line-clamp-2',
           )}
         >
           {text.trim()}

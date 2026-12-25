@@ -1,5 +1,23 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { afternoon, beside, cause, day, guests, list, morning, name, now, place, portal, renders, rule, says, search } from './beside';
+import {
+  afternoon,
+  beside,
+  cause,
+  day,
+  guests,
+  list,
+  morning,
+  name,
+  night,
+  now,
+  place,
+  portal,
+  renders,
+  rule,
+  rush,
+  says,
+  search,
+} from './beside';
 import { afterWorkspaceResize, faint, filled, headline, inSight, poll, request, seedMessages, shapes, tinted, unmarked } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris', viewport: { width: 1512, height: 944 } });
@@ -1475,22 +1493,36 @@ test('« Lire pourquoi » unfolds in place on one page, and is gone where the re
 /** The words of a text as `inSight` tells them: a sign alone is no word. */
 const words = (text: string) => text.match(/\S*[\p{L}\p{N}]\S*/gu)!.join(' ');
 
-for (const [title, today, ask, shown] of [
-  ['The usual morning', morning, cause, 'On corrige la cause de la panne, ou on retire le test ?'],
-  ['The busy afternoon', afternoon, rule, 'Deux agents ont besoin de la même règle avant de continuer.'],
+for (const [title, today, ask, shown, told, line, apart] of [
+  [
+    ...['The usual morning', night, cause, 'On corrige la cause de la panne, ou on retire le test ?'],
+    ...['Factures en double est en échec, son agent s’en occupe.', 'Factures en double 08:10 CI en échec, son agent s’en occupe'],
+    ['deux questions'],
+  ],
+  [
+    ...['The busy afternoon', rush, cause, 'On corrige la cause de la panne, ou on retire le test ?'],
+    ...['douze sujets ont fini.', 'Douze ont fini Photo de profil, Notifications par mail et dix autres'],
+    ['dix questions', 'Voir les huit autres'],
+  ],
+  [
+    ...['A busy afternoon with a question that no sentence tells', () => rush(rule), rule, 'Deux agents ont besoin de la même règle avant de continuer.'],
+    ...['douze sujets ont fini.', 'Douze ont fini Photo de profil, Notifications par mail et dix autres'],
+    ['dix questions', 'Voir les huit autres'],
+  ],
 ] as const)
-  for (const [width, height] of [
-    [1280, 820],
-    [1512, 944],
-    [2560, 1440],
+  for (const [width, height, limit] of [
+    [1280, 820, 34],
+    [1512, 944, 34],
+    [2560, 1440, 36],
   ])
     test(`${title} is calm at ${width} px`, { tag: '@flow' }, async ({ page }) => {
       await page.setViewportSize({ width, height });
-      const { subjects } = await day(page, { ...today(), prepare: (chat) => seedMessages(chat, 4) });
+      await day(page, { ...today(), prepare: (chat) => seedMessages(chat, 4) });
       await expect(choice(page, 2)).toBeVisible();
       await expect(atRest(page)).toBeVisible();
       await expect(chief(page)).toBeVisible();
-      await expect(page.locator('[data-part=return]')).toBeVisible();
+      const three = width > 2200;
+      await expect(three ? list(page).getByRole('listitem').first() : page.locator('[data-part=return]')).toBeVisible();
       const { bar, columns, clicks, inside, sizes, fields, under } = await inSight(page);
 
       const labels = ask.options!.map((option) => option.split('\n')[0]);
@@ -1499,16 +1531,13 @@ for (const [title, today, ask, shown] of [
         expect(inside[0].filter((one) => one.startsWith(control)), 'its controls are counted').toHaveLength(1);
       expect(columns[1], 'the whole text beside is counted').toContain(words(ask.text));
       expect(fields).toEqual(['Message à Fleet']);
-      const three = width > 2200;
-      expect(columns[2], 'the rows are counted').toMatch(three ? /Oscar (?:Bloqué portail|Attend ta réponse portail Bloqué) Droits des invites/ : /^$/);
+      expect(columns[three ? 2 : 0], 'what moved is counted').toContain(words(three ? line : told));
+      if (!three) expect(columns[2]).toBe('');
 
       for (const text of columns) expect(text.split(' ').length, text).toBeLessThanOrEqual(125);
-      /** The return card is left out: with it the busy afternoon has 37. */
-      const card = inside[2].filter((one) => /^(Depuis ton retour|Lu$)/.test(one));
-      expect(card).toHaveLength(three ? 2 : 0);
-      expect(clicks.length - card.length, clicks.join(' | ')).toBeLessThanOrEqual(three ? 36 : 34);
-      const rows = subjects.flatMap(({ agent, project, pr }) => [`${agent} · ${project}`, '#' + pr?.number]);
-      expect(inside[2].filter((one) => !rows.includes(one) && !card.includes(one))).toEqual(three ? ['Toute la liste'] : []);
+      expect(clicks.length, clicks.join(' | ')).toBeLessThanOrEqual(limit);
+      const lines = await list(page).getByRole('listitem').getByRole('button').allTextContents();
+      expect(inside[2].filter((one) => !lines.includes(one))).toEqual(three ? ['Tous les sujets', ...apart] : []);
 
       expect(bar).toBeGreaterThanOrEqual(48);
       expect(bar).toBeLessThanOrEqual(56);
@@ -1518,7 +1547,7 @@ for (const [title, today, ask, shown] of [
       expect(await faint(page, 'texts')).toEqual([]);
     });
 
-test('The third column holds the return card, which j reaches, then every agent', { tag: '@flow' }, async ({ page }) => {
+test('With an older daemon the third column holds the return card, which j reaches, then every agent', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 2560, height: 1440 });
   await day(page, { ...morning(), asks: [], prepare: (chat) => seedMessages(chat, 4) });
   const card = page.locator('[data-part=return]');

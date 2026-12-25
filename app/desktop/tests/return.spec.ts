@@ -24,7 +24,7 @@ async function start(page: Page, prepare?: Prepare, adjust?: Parameters<typeof o
   return { ...rig, marks, confirm };
 }
 
-test('AC-3 · return recap starts collapsed and is acknowledged only on explicit Lu click', { tag: '@flow' }, async ({ page }) => {
+test('AC-3 · with an older daemon the return recap starts collapsed and is acknowledged only on explicit Lu click', { tag: '@flow' }, async ({ page }) => {
   const { marks, confirm, chat } = await start(page);
   // Collapsed by default inside Fleet home.
   await expect(block(page).locator('details')).not.toHaveAttribute('open', '');

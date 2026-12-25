@@ -330,6 +330,7 @@ export function AgentPane({
   alive,
   arrival,
   write,
+  onSent,
   close,
   leave,
   openList,
@@ -356,6 +357,8 @@ export function AgentPane({
   /** Changes each time that the owner opens it by its name. */
   arrival?: object;
   write: () => void;
+  /** The agent has a message of the owner. */
+  onSent: () => void;
   /** Only for an agent that the owner opened. */
   close?: () => void;
   /** What Escape does once it has left the field. */
@@ -475,6 +478,7 @@ export function AgentPane({
       shown={shown}
       contact={{ target, name: twin ? about : item.name, mission: item.missionTitle || item.name }}
       summary={(latest) => <Now item={item} roster={roster} when={when} latest={latest} />}
+      onSent={onSent}
     />
   ) : (
     <div className="grid gap-2">

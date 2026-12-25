@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { lastSent, latest, weave } from '../src/answers.ts';
-import { answersOf, decidedOf } from '../src/dialogue.ts';
+import { among, lastSent, latest, weave } from '../src/answers.ts';
+import { answersOf, decidedOf, movedOf } from '../src/dialogue.ts';
 
 const minute = (n) => Date.UTC(2026, 11, 24, 8, n);
 const turn = (seq, sent) => ({ seq, operation: `op-${seq}`, sent: minute(sent) });
@@ -224,4 +224,86 @@ test('what was decided is one closed list and one count', () => {
     { proposals: 0, items: [{ ...item, question: 4 }] },
   ])
     assert.equal(decidedOf(wrong), undefined, JSON.stringify(wrong));
+});
+
+test('what moved stays inside its interval, and is closed and bounded', () => {
+  const cursor = { epoch: 'e1', seq: 40, witness: 'w40' };
+  const thread = {
+    thread: 't1', root: 't0', label: 'export-csv', state: 'working', resolution: null, failed: true, last: 30,
+    at: '2026-12-24T09:10:00.000Z',
+    pr: { number: 12, state: 'open', url: 'https://github.com/demo/api/pull/12', title: 'feat: export the invoices' },
+  };
+  const whole = { since: '2026-12-24T08:00:00.000Z', through: cursor, more: false, gap: false, deleted: 3, prs: 2, threads: [thread] };
+  const part = { ...whole, more: true, through: { epoch: 'e1', seq: 30, witness: 'w30' } };
+  assert.equal(movedOf(whole, 10, cursor), whole);
+  assert.equal(movedOf(part, 10, cursor), part);
+  assert.ok(movedOf({ ...whole, threads: [{ ...thread, pr: null }, { ...thread, thread: 'x'.repeat(128) }] }, 10, cursor));
+  assert.ok(movedOf({ ...whole, deleted: 0, prs: 0, threads: [] }, 40, cursor));
+  for (const resolution of ['merged', 'closed', 'done', 'owner', undefined])
+    assert.ok(movedOf({ ...whole, threads: [{ ...thread, state: 'resolved', resolution }] }, 10, cursor), resolution);
+  for (const title of [null, undefined, 'é'.repeat(256)])
+    assert.ok(movedOf({ ...whole, threads: [{ ...thread, pr: { ...thread.pr, title } }] }, 10, cursor), title);
+  assert.equal(movedOf(undefined, 10, cursor), undefined);
+  for (const wrong of [
+    null,
+    { ...whole, since: 'hier soir' },
+    { ...whole, more: true },
+    { ...part, more: false },
+    { ...whole, gap: undefined },
+    { ...whole, through: undefined },
+    { ...whole, through: { ...cursor, epoch: 'e2' } },
+    { ...whole, through: { ...cursor, witness: 'w39' } },
+    { ...part, through: { ...cursor, seq: 9 } },
+    { ...part, through: { epoch: 'e1', seq: '30', witness: 'w30' } },
+    { ...part, through: { epoch: 'e1', seq: 30, witness: 42 } },
+    { ...part, through: { epoch: 'e1', seq: 30, witness: '' } },
+    { ...whole, deleted: -1 },
+    { ...whole, prs: undefined },
+    { ...whole, threads: undefined },
+    { ...whole, threads: [null] },
+    { ...whole, threads: [thread, thread] },
+    { ...whole, threads: Array.from({ length: 101 }, (_, i) => ({ ...thread, thread: `t${i}` })) },
+    ...[
+      { thread: 'x'.repeat(129) },
+      { state: 'done' },
+      { resolution: 'failed' },
+      { failed: 'yes' },
+      { last: 10 },
+      { last: 41 },
+      { at: 'hier soir' },
+      { at: undefined },
+      { root: null },
+      { label: '' },
+      { pr: undefined },
+    ].map((edit) => ({ ...whole, threads: [{ ...thread, ...edit }] })),
+    ...[{ state: 'OPEN' }, { title: '' }, { title: 'x'.repeat(257) }, { title: 12 }].map((edit) => ({
+      ...whole,
+      threads: [{ ...thread, pr: { ...thread.pr, ...edit } }],
+    })),
+  ])
+    assert.equal(movedOf(wrong, 10, cursor), undefined, JSON.stringify(wrong));
+});
+
+test('what the Chief told goes at its time among the exchanges, and news one after the other share a message', () => {
+  const lived = weave({ turns: [turn(1, 10), turn(2, 20)], more: false, answers: [answer('a', 15)] });
+  const told = (at, opening) => ({ at: answer('x', at).at, paragraphs: [], ...(opening && { opening }) });
+  const order = (...messages) =>
+    among(lived, messages).map((item) =>
+      'turn' in item ? `t${item.turn.seq}` : 'answer' in item ? item.answer.id : item.told.map(({ at }) => new Date(at).getUTCMinutes()),
+    );
+  assert.deepEqual(order(), ['t1', 'a', 't2']);
+  assert.deepEqual(order(told(5), told(12), told(15), told(25)), [[5], 't1', [12], 'a', [15], 't2', [25]]);
+  assert.deepEqual(order(told(16), told(17), told(21), told(22)), ['t1', 'a', [16, 17], 't2', [21, 22]]);
+  assert.deepEqual(order(told(21, true), told(22), told(23)), ['t1', 'a', 't2', [21], [22, 23]], 'an opening stays alone');
+  assert.deepEqual(order(told(21), told(22, true)), ['t1', 'a', 't2', [21], [22]]);
+  assert.equal(lived.length, 3, 'the exchanges stay as they were');
+
+  /** The board of these news was read before the last message, which already showed when they came. */
+  const late = { ...told(19), nth: 1 };
+  const came = new Map([[1, minute(20)]]);
+  const placed = (exchanges, ...messages) =>
+    among(exchanges, messages, came).map((item) => ('turn' in item ? `t${item.turn.seq}` : 'answer' in item ? item.answer.id : 'told'));
+  assert.deepEqual(placed(lived, late), ['t1', 'a', 't2', 'told']);
+  const next = weave({ turns: [turn(1, 10), turn(2, 20), turn(3, 21)], more: false, answers: [answer('b', 19)] });
+  assert.deepEqual(placed(next, late), ['t1', 'b', 't2', 'told', 't3'], 'then it keeps its place');
 });

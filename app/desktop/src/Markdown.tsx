@@ -160,5 +160,5 @@ export const Markdown = memo(function Markdown({ body, className, repo }: { body
 });
 
 export function Reply({ body, repo }: { body: string; repo?: string }) {
-  return <Markdown body={body} repo={repo} className="mt-2" />;
+  return <Markdown body={body} repo={repo} className="mt-1" />;
 }

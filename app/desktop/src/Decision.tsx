@@ -580,8 +580,11 @@ interface Props {
   onDismiss?: () => void;
   /** The question that shows, or the first one when they show together, and the name of its agent. Null when none can be read. */
   onAsk?: (question?: Prompt | null, name?: string) => void;
-  /** The daemon has the answer. The draft it was made from is unknown when it left before this window opened. */
-  onAnswered?: (receipt: Receipt, draft?: Draft) => void;
+  /**
+   * The daemon has the answer. The draft it was made from is unknown when it left before this window opened.
+   * `sent` is false when the receipt was found again.
+   */
+  onAnswered?: (receipt: Receipt, draft: Draft | undefined, sent: boolean) => void;
   /** The id of what is asked. */
   headingId?: string;
   keys?: AnswerKeys;
@@ -732,7 +735,7 @@ export function Decision({
     if (localStorage.getItem(pending) === op) localStore.removeItem(pending);
     setOperation(null);
   }
-  function confirm(r: Receipt) {
+  function confirm(r: Receipt, sent = false) {
     // Recovery by operation has no loaded view. Read the lineage before clearing its draft.
     const answered = draft ?? peek(scope, id, memory);
     setEditingFromReview(false);
@@ -741,7 +744,7 @@ export function Decision({
     memory.delete(id);
     localStore.removeItem(cache);
     setReceipt(r);
-    onAnswered?.(r, answered?.detail.id === id ? answered : undefined);
+    onAnswered?.(r, answered?.detail.id === id ? answered : undefined, sent);
   }
   /** The reading on its way is of no use any more. */
   function dropReading() {
@@ -932,7 +935,7 @@ export function Decision({
       });
       if (!live.current) return;
       if (response.state === 'committed') {
-        confirm(response);
+        confirm(response, true);
         refresh?.();
       } else {
         forget(op);

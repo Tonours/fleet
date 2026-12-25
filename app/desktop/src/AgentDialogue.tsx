@@ -195,10 +195,12 @@ export function AgentArchive({ scope, select }: { scope: Scope; select: (contact
   );
 }
 
-export function AgentDialogue({ scope, contact, shown, summary }: {
+export function AgentDialogue({ scope, contact, shown, summary, onSent }: {
   scope: Scope; contact: AgentContact; summary?: (latest?: AgentLatest) => ReactNode;
   /** Fleet shows. Another space hides it with its place, and its session is not read then. */
   shown: boolean;
+  /** The agent has a message that the owner sends now. */
+  onSent?: () => void;
 }) {
   const { board, disabled } = scope;
   const { target, name } = contact;
@@ -412,6 +414,7 @@ export function AgentDialogue({ scope, contact, shown, summary }: {
       }
       if (!matches(target, message) || message.operation !== operation || (!check && message.message !== text)) throw new Error();
       settle(message);
+      if (!check) onSent?.();
       show((items) => [...items.filter((m) => m.seq !== message.seq), message].sort((a, b) => a.seq - b.seq));
       pause(false);
     } catch (reason) {

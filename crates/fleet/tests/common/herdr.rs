@@ -2,8 +2,8 @@
 //! change. A command answers from the test process, but the shell and the agent
 //! of a pane are real processes, started by the program that was called.
 //!
-//! A pane starts one agent: a test that needs another opens another pane. Only
-//! `start-busy.json` makes a start answer that the pane is busy.
+//! A pane starts one agent and is busy from then on: a test that needs another
+//! agent opens another pane. `start-busy.json` makes a start answer it earlier.
 
 use super::super::common::stub::{Call, Reply, append_line};
 use super::is_alive;
@@ -397,6 +397,13 @@ fn entries(state: &Value) -> &Map<String, Value> {
     state["workspaces"].as_object().expect("the workspaces")
 }
 
+/// The workspaces and tabs whose own pane is open.
+fn open(state: &Value) -> impl Iterator<Item = &Value> {
+    entries(state)
+        .values()
+        .filter(|entry| !is_true(&entry["rootClosed"]))
+}
+
 fn is_true(value: &Value) -> bool {
     value.as_bool() == Some(true)
 }
@@ -462,26 +469,29 @@ impl Folder {
         read_json(self.pane(entry).join("agent.json"))
     }
 
-    /// The open workspace or tab whose pane or agent is `target`.
+    /// The open workspace or tab whose pane, or live agent, is `target`.
     fn find(&self, target: &str) -> Option<Value> {
         let state = self.state();
-        let open: Vec<&Value> = entries(&state)
-            .values()
-            .filter(|entry| !is_true(&entry["rootClosed"]))
-            .collect();
-        open.iter()
+        let named = |entry: &&Value| {
+            self.running(entry)
+                .is_some_and(|agent| agent["name"] == target)
+        };
+        open(&state)
             .find(|entry| entry["paneId"] == target)
-            .or_else(|| {
-                open.iter()
-                    .find(|entry| self.agent(entry)["name"] == target)
-            })
-            .map(|entry| (*entry).clone())
+            .or_else(|| open(&state).find(named))
+            .cloned()
     }
 
     /// The agent of a pane, until its process ends.
     fn running(&self, entry: &Value) -> Option<Value> {
         let agent = self.agent(entry);
         agent["pid"].as_i64().is_some_and(is_alive).then_some(agent)
+    }
+
+    /// Whether a pane started an agent of this name that has not ended.
+    fn keeps(&self, entry: &Value, name: &str) -> bool {
+        read_json(self.pane(entry).join("start.json"))["name"] == name
+            && self.agent(entry)["pid"].as_i64().is_none_or(is_alive)
     }
 
     fn live_agent(&self, target: &str) -> Result<(Value, Value), Reply> {
@@ -726,35 +736,41 @@ impl Folder {
         if !(1..=300_000).contains(&timeout) {
             return usage("invalid --timeout");
         }
-        // Two starts at once never take the same refusal.
-        static REFUSING: Mutex<()> = Mutex::new(());
-        let refusing = REFUSING.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(remaining) = self
-            .field("start-busy.json", "remaining")
-            .as_i64()
-            .filter(|remaining| *remaining > 0)
-        {
-            write_json(
-                &self.0.join("start-busy.json"),
-                &json!({ "remaining": remaining - 1 }),
-            );
-            return fail(
-                "agent_pane_busy",
-                format!("agent target pane {id} is not an available shell"),
-            );
-        }
-        drop(refusing);
         let pane = self.pane(&entry);
-        if let Some(shown) = self.field("start-mode.json", "screen").as_str() {
-            let mut screen = fs::read_to_string(pane.join("screen.txt")).unwrap_or_default();
-            screen.push_str(shown);
-            fs::write(pane.join("screen.txt"), screen).expect("write the screen");
-        }
+        let start = pane.join("start.json");
         let kind = args.flag("--kind");
-        write_json(
-            &pane.join("start.json"),
-            &json!({ "name": name, "kind": kind, "args": args.rest }),
-        );
+        {
+            // One start at a time takes a pane and a name, as in the server.
+            static STARTING: Mutex<()> = Mutex::new(());
+            let _starting = STARTING.lock().unwrap_or_else(PoisonError::into_inner);
+            let refusals = self.field("start-busy.json", "remaining").as_i64();
+            let refusals = refusals.filter(|remaining| *remaining > 0);
+            if let Some(remaining) = refusals {
+                write_json(
+                    &self.0.join("start-busy.json"),
+                    &json!({ "remaining": remaining - 1 }),
+                );
+            }
+            if refusals.is_some() || start.exists() {
+                return fail(
+                    "agent_pane_busy",
+                    format!("agent target pane {id} is not an available shell"),
+                );
+            }
+            let state = self.state();
+            if open(&state).any(|other| self.keeps(other, name)) {
+                return fail("agent_name_taken", format!("agent name {name} is taken"));
+            }
+            if let Some(shown) = self.field("start-mode.json", "screen").as_str() {
+                let mut screen = fs::read_to_string(pane.join("screen.txt")).unwrap_or_default();
+                screen.push_str(shown);
+                fs::write(pane.join("screen.txt"), screen).expect("write the screen");
+            }
+            write_json(
+                &start,
+                &json!({ "name": name, "kind": kind, "args": args.rest }),
+            );
+        }
         let agent = until(Duration::from_millis(timeout), || {
             Some(self.agent(&entry)).filter(|agent| !agent.is_null())
         });

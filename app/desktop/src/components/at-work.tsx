@@ -14,12 +14,16 @@ export function AtWork({
   list: () => void;
 }) {
   const most = useMedia(phone) ? 2 : 3;
-  const each = agents.filter(({ name }, i) => i === agents.findIndex((other) => other.name === name));
+  /** An agent followed by two missions works once. Two that have the same name are two. */
+  const same = (one: ObservedAgent, other: ObservedAgent) =>
+    one === other || (!!one.thread && one.thread.member === other.thread?.member);
+  const each = agents.filter((agent, i) => i === agents.findIndex((other) => same(agent, other)));
+  const alike = ({ name }: ObservedAgent) => each.filter((other) => other.name === name).length > 1;
   const all = each.length <= most;
   const names = joined(
     each.slice(0, all ? most : most - 1).map((agent) => (
       <Door key={agent.key} open={() => open(agent)}>
-        {agent.name}
+        {alike(agent) ? `${agent.name} (${agent.discriminator ?? agent.project ?? agent.sourceLabel})` : agent.name}
       </Door>
     )),
   );

@@ -163,6 +163,11 @@ test('an agent keeps its key when another one leaves, and two alike have two key
   const after = read([second, third], ['Nora', 'Nora'].map(pane), [entry('Lou')]);
   assert.equal(after.length, 5);
   for (const key of after) assert.ok(before.includes(key), key);
+
+  /** Two files of the configuration can read the same once their names are cleaned. */
+  const [iris, twin] = read([], [], ['Iris', 'Iris '].map(entry));
+  assert.notEqual(iris, twin);
+  assert.deepEqual(read([], [], [entry('Iris ')]), [twin]);
 });
 
 test('G6 · preserves two same-project Iris homonyms with distinct keys, discriminators and proofs', () => {

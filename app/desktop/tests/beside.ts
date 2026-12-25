@@ -14,8 +14,9 @@ export interface Subject extends Partial<Pick<Member, 'state' | 'stage' | 'note'
   agent: string;
   project: string;
   slug: string;
-  /** The last thing it said. */
+  /** The last thing it said, and how many minutes ago. */
   said?: string;
+  saidAgo?: number;
 }
 
 /** A question, which is a decision of its own. */
@@ -154,8 +155,8 @@ export async function day(
           return chat.decisions.flags.lost ? 'timeout' : { version: 1, ...receipt };
         };
         chat.stream.push(
-          ...subjects.flatMap(({ id, said }) =>
-            said ? [{ thread: id, id: 'said-' + id, source: 'agent' as const, at: ago(12), text: said }] : [],
+          ...subjects.flatMap(({ id, said, saidAgo = 12 }) =>
+            said ? [{ thread: id, id: 'said-' + id, source: 'agent' as const, at: ago(saidAgo), text: said }] : [],
           ),
         );
         prepare?.(chat);

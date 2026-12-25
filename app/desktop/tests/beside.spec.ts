@@ -336,7 +336,8 @@ test('A question that an agent asks again with the same words shows from its fir
   await expect(told(page)).toHaveText([again.text]);
   await answers(page);
   await expect(request(page)).toHaveCount(0);
-  expect(await column.evaluate((el) => (el.scrollTop = 400))).toBe(400);
+  await column.evaluate((el) => (el.scrollTop = 400));
+  expect((await scroll(column)).top).toBe(400);
   rig.asks.push({ ...again, id: 'again', minutes: 1 });
   await poll(page);
   await expect(choice(page, 1)).toBeVisible();
@@ -431,6 +432,8 @@ test('An agent that asks again has its new words beside it, even when they canno
   await expect(told(page)).toHaveText([rule.text]);
   await expect(name(page)).toHaveText('Reparer la ci');
   await expect(why(page)).toHaveCount(0);
+  await expect(choice(page, 1), 'nothing answers it here').toHaveCount(0);
+  await expect(send(page)).toHaveCount(0);
 });
 
 test('A request shows its words at once, and its agent once its decision is read', { tag: '@flow' }, async ({ page }) => {
@@ -1158,7 +1161,9 @@ test('A field that has left with its page is no longer followed', { tag: '@flow'
 
 test('A late answer never shows under the name of another agent, nor one that names another thread', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 2560, height: 1440 });
-  const rig = await day(page, { ...morning(), asks: [] });
+  // The words of Nora are the newest: under those of another agent they would show.
+  const subjects = morning().subjects.map((one) => (one.id === 't2' ? { ...one, saidAgo: 1 } : one));
+  const rig = await day(page, { ...morning(), subjects, asks: [] });
   await expect(beside(page)).toContainText('La CI casse au même endroit');
   const reply = { version: 1, live: true, messages: [], events: [], earlier: false, more: false };
   const { handle } = rig.chat;
@@ -1174,6 +1179,8 @@ test('A late answer never shows under the name of another agent, nor one that na
   // The answer for Nora comes last, once Oscar has the page.
   late[0]();
   await page.clock.runFor(2000);
+  // Its answer left before this frame was asked for: by then the window has it, and has drawn.
+  await afterWorkspaceResize(page);
   await expect(beside(page)).toContainText('Je compare la page des membres');
   await expect(beside(page)).not.toContainText('Les filtres sont faits');
   rig.chat.handle = handle;

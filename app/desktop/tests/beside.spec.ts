@@ -336,12 +336,13 @@ test('Under a question whose time is not known, the words of before do not pass 
     ...morning(),
     adjust: ({ needsYou }) => needsYou.questions.items.forEach((one) => delete one.createdAt),
   });
-  const history = rig.holdRequest('agent-history');
+  const work = rig.holdRequest('agent-stream');
   await answers(page);
   await expect(request(page)).toHaveCount(0);
-  await expect.poll(history.calls).toBe(1);
+  await expect.poll(work.calls).toBe(1);
   // What it read is on its way before the page is asked for one more frame: by then it is drawn.
-  history.release({ version: 1, live: true, messages: [], events: [], earlier: false, more: false });
+  const lines = rig.chat.stream.filter(({ thread }) => thread === 't0');
+  work.release({ version: 1, lines, more: false, matched: true, partial: false });
   await afterWorkspaceResize(page);
   await expect(beside(page)).toContainText('J’ai vérifié que rien d’autre ne casse.');
   await expect(beside(page)).not.toContainText('après deux relances.');

@@ -323,6 +323,8 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
     change(next);
     try {
       keepWriting(key, next);
+      if (next.own || next.proposals.length > 0) localStore.setItem(key + ':rev', operationId());
+      else localStore.removeItem(key + ':rev');
       memory.delete(key);
       markUnsaved(false);
     } catch {
@@ -490,6 +492,7 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
      */
     take(): Partial<ChatReference> | undefined {
       const now = waiting(key);
+      const rev = saved(key + ':rev');
       change(now);
       const left = uncovered(now);
       const words = inField(left);
@@ -501,7 +504,14 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
         note: agentFinished,
         taken() {
           const kept = uncovered(waiting(key));
-          if (kept.proposals.at(-1)?.canonical === top?.canonical && inField(kept) === words) write(putAway(kept));
+          if (
+            saved(key + ':rev') !== rev ||
+            (memory.has(key) && memory.get(key) !== now) ||
+            kept.proposals.at(-1)?.canonical !== top?.canonical ||
+            inField(kept) !== words
+          )
+            return;
+          write(putAway(kept));
         },
       };
     },

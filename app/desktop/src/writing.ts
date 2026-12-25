@@ -124,9 +124,9 @@ export function propose({ own, proposals }: Writing, reference: ChatReference, f
   return { own, proposals: [...kept, { ...last, ...(note && { note }) }] };
 }
 
-/** Whether the words of this reference would join a text. While that one is on its way they wait: its receipt holds nothing else. */
-export const joins = ({ proposals }: Writing, { canonical, wrote }: ChatReference) =>
-  !!wrote && proposals.some((one) => subjectOf(one.canonical) === subjectOf(canonical));
+/** Whether a reference targets a proposal already in the field. While that one is on its way it waits so its receipt does not consume the new reference. */
+export const joins = ({ proposals }: Writing, { canonical }: ChatReference) =>
+  proposals.some((one) => subjectOf(one.canonical) === subjectOf(canonical));
 
 /** Each file with what it is for. One whose proposal has left without it waits in the field of the owner. */
 export const housed = <File extends { about?: string }>(files: readonly File[], { proposals }: Writing): File[] =>

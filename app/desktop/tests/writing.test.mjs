@@ -239,7 +239,7 @@ test('words that would join a text wait while a message is on its way: its recei
   assert.deepEqual(received(propose(left, { ...tarifs, wrote }, []), about).proposals.length, 1, 'joined, what has left would stay to send');
   assert.deepEqual(received(left, about), mine);
   assert.equal(inField(propose(received(left, about), { ...tarifs, wrote }, [])), wrote, 'alone once it has arrived');
-  assert.equal(joins(left, tarifs), false, 'the words of the app join nothing');
+  assert.equal(joins(left, tarifs), true, 'a fresh reference for the same subject also waits while its proposal is on its way');
   assert.equal(joins(left, { ...menu, wrote }), false, 'nor do words about something else');
   assert.equal(joins(mine, { ...tarifs, wrote }), false);
   const told = { ...menu, canonical: 'question:q0 « Un seul menu, en haut ? »', wrote };

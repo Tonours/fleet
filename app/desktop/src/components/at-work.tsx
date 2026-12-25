@@ -14,16 +14,26 @@ export function AtWork({
   list: () => void;
 }) {
   const most = useMedia(phone) ? 2 : 3;
-  /** An agent followed by two missions works once. Two that have the same name are two. */
+  /** Two of one name are two, unless one agent is read twice: in two missions, or in a mission and in the catalogue. */
   const same = (one: ObservedAgent, other: ObservedAgent) =>
-    one === other || (!!one.thread && one.thread.member === other.thread?.member);
+    one === other ||
+    (one.thread && other.thread
+      ? one.thread.member === other.thread.member
+      : one.source !== other.source && one.name === other.name && one.project === other.project);
   const each = agents.filter((agent, i) => i === agents.findIndex((other) => same(agent, other)));
-  const alike = ({ name }: ObservedAgent) => each.filter((other) => other.name === name).length > 1;
+  /** What tells it from the others of its name: its project, or its number when they share that too. */
+  const mark = (agent: ObservedAgent) => {
+    const alike = each.filter((other) => other !== agent && other.name === agent.name);
+    if (!alike.length) return '';
+    const { project, discriminator, sourceLabel } = agent;
+    return ` (${(alike.some((other) => other.project === project) ? discriminator : project) ?? sourceLabel})`;
+  };
   const all = each.length <= most;
   const names = joined(
     each.slice(0, all ? most : most - 1).map((agent) => (
       <Door key={agent.key} open={() => open(agent)}>
-        {alike(agent) ? `${agent.name} (${agent.discriminator ?? agent.project ?? agent.sourceLabel})` : agent.name}
+        {agent.name}
+        {mark(agent)}
       </Door>
     )),
   );

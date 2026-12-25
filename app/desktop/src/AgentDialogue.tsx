@@ -503,7 +503,7 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
       const top = left.proposals.at(-1);
       return {
         ...(top && { label: top.label, canonical: top.canonical, text: top.proposed, unfinished: top.unfinished }),
-        wrote: toSend(left) || undefined,
+        wrote: toSend(left) || (top && words !== top.proposed ? words : undefined),
         note: agentFinished,
         taken() {
           const kept = uncovered(waiting(key));

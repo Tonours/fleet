@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { distinctNames, shortName, wholeName } from '../src/names.ts';
+import { distinctNames, shortName, twinsOf, whoIs, wholeName } from '../src/names.ts';
 
 const pull = (repo, number, title) => ({ repo, number, title, fact: 'Draft', head: null, updatedAt: null, forYou: true });
 const board = ({ pulls = [], requests = null, missions = [] } = {}) => ({
@@ -203,6 +203,29 @@ test('several agents never read the same, and one agent keeps one name', () => {
   const two = board({ missions: twins.map((member) => ({ members: [member] })) });
   assert.deepEqual(['t1', 't2'].map(distinctNames(['t1', 't2'], two)), ['web/export-csv', 'api/export-csv']);
   assert.equal(distinctNames(['t2'], two)('t2'), 'Export csv');
+
+  // An answer, a decision and a receipt keep the slug alone, which is the one of both: their thread says who.
+  for (const [thread, kept, reading, expected] of [
+    ['t1', 'export-csv', two, 't1'],
+    ['t2', 'export-csv', two, 't2'],
+    ['t2', null, two, 't2'],
+    ['gone', 'export-csv', two, 'export-csv'],
+    ['gone', null, two, null],
+    [null, 'export-csv', two, 'export-csv'],
+    ['t3k9x2m4q', 'prd-9-export-csv', known, 'prd-9-export-csv'],
+  ])
+    assert.equal(whoIs(thread, kept, reading), expected, `${thread} ${kept}`);
+
+  // They name one agent at a time. It is told from the other one all the same, also once it has left the reading.
+  for (const [name, reading, expected] of [
+    ['t1', two, 'web/export-csv'],
+    ['api/export-csv', two, 'api/export-csv'],
+    ['export-csv', two, 'export-csv'],
+    ['old/export-csv', two, 'old/export-csv'],
+    ['prd-9-export-csv', known, 'Export csv'],
+    ['prd-12-export-csv', board(), 'Export csv'],
+  ])
+    assert.equal(distinctNames(twinsOf(name, reading), reading)(name), expected, name);
 });
 
 test('an agent has its whole name on every screen when another one reads the same', () => {

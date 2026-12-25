@@ -642,6 +642,19 @@ test('AC-3 · a decision has the name of its thread, else the one that it was si
   await expect(names.first().getByText('Export csv', { exact: true })).toHaveAttribute('title', 'Export csv · PRD-8');
 });
 
+test('AC-3 · the decisions of two agents of one name have their projects', { tag: '@flow' }, async ({ page }) => {
+  await start(
+    page,
+    (peer) => (peer.state.decided = decided(2, [{ thread: 't0' }, { thread: 't1' }])),
+    ({ desktop }) => {
+      for (const { members: [member] } of desktop.missions.slice(0, 2)) member.slug = 'export-csv';
+    },
+  );
+  await sentence(page).getByRole('button').click();
+  const names = decisions(page).getByRole('listitem').locator('p:last-child');
+  await expect(names).toHaveText([/^MCP\/export-csv, /, /^Navigation\/export-csv, /]);
+});
+
 test('AC-3 · a pull request and an agent that arrive rename nobody in the page the owner reads', { tag: '@flow' }, async ({ page }) => {
   let arrived = false;
   await start(

@@ -1,6 +1,6 @@
 import type { Told } from '../answers';
 import type { Snapshot } from '../board';
-import { shortName, wholeName } from '../names';
+import { distinctNames, twinsOf, whoIs, wholeName } from '../names';
 import { questionAlone, restOf, watchdog } from '../question';
 import { handed } from '../waiting';
 import { Signed } from './chief';
@@ -12,7 +12,7 @@ export const bubble =
 
 /** A question that got its answer, told as an exchange: what was asked, the owner's words, what became of them. */
 export function Answered({
-  told: { asker, at, question, answer, recipients },
+  told: { thread, asker, at, question, answer, recipients },
   open,
   board,
   now,
@@ -23,6 +23,7 @@ export function Answered({
   board: Snapshot;
   now: string;
 }) {
+  const who = asker && whoIs(thread, asker, board);
   const report = question && watchdog(question);
   const alone = question && !report && questionAlone(question);
   return (
@@ -31,8 +32,8 @@ export function Answered({
         <>
           <Signed now={now} />
           <p className={prose + ' text-pretty'}>
-            <Door open={open} title={asker ? wholeName(asker, board) : undefined}>
-              {asker ? shortName(asker, board) : 'Un agent'}
+            <Door open={open} title={who ? wholeName(who, board) : undefined}>
+              {who ? distinctNames(twinsOf(who, board), board)(who) : 'Un agent'}
             </Door>
             {report
               ? `, à vérifier\u00a0: ${report.title}.`

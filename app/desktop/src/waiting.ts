@@ -1,6 +1,6 @@
 import { questionKey, type PresentedBoard, type Question, type Snapshot, type VerificationItem } from './board.ts';
 import type { Prompt, Receipt } from './decisions';
-import { capital, distinctNames, point, wholeName } from './names.ts';
+import { capital, distinctNames, point, twinsOf, whoIs, wholeName } from './names.ts';
 import { questionAlone, watchdog } from './question.ts';
 import type { ChatReference } from './writing';
 
@@ -144,11 +144,12 @@ export function reminder(waiting: Waiting[]) {
  * its agent needs no name. Away from it, `byName` says who.
  */
 export function handed(recipients: Receipt['recipients'], board: Snapshot, byName = false): string[] {
-  const name = distinctNames(recipients.flatMap(({ label }) => label ?? []), board);
+  const agents = recipients.map(({ thread, label, state }) => ({ state, who: label && whoIs(thread, label, board) }));
+  const name = distinctNames(agents.flatMap(({ who }) => (who ? twinsOf(who, board) : [])), board);
   const states = (['delivered', 'pending', 'unreachable'] as const).flatMap((state) => {
-    const to = recipients
+    const to = agents
       .filter((r) => r.state === state)
-      .map(({ label }) => (label ? name(label) : state === 'delivered' ? 'un agent' : 'Un agent'));
+      .map(({ who }) => (who ? name(who) : state === 'delivered' ? 'un agent' : 'Un agent'));
     return to.length ? [{ state, to, several: to.length > 1 }] : [];
   });
   if (!states.length) return ['Ta réponse est enregistrée.'];

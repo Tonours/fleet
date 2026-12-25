@@ -107,11 +107,13 @@ impl Storage {
         })
     }
 
-    /// The title of the PR of each thread, from the newest event that names this PR. GitHub lists a PR
-    /// only while it is open, and a thread can have events of another kind or of another PR. The end of
-    /// a PR has its last title and names no thread: its subject is `owner/repo#7`. A PR that Fleet found
-    /// already open, then merged without any event, was told to nobody: it has no title here, and Desktop
-    /// writes « PR 7 », as docs/desktop.md says of a name without a title.
+    /// The title of the PR of each thread. No event tells that a title changed: while GitHub lists the PR as
+    /// the owner's, the last poll has it. The case is ignored there alone: a thread that starts on a PR has the
+    /// address of its checkout, until GitHub is read for it. Else the newest event that names this PR has it: a
+    /// thread can have events of another kind or of another PR. The end of a PR has its last title and names no
+    /// thread: its subject is `owner/repo#7`. A PR that Fleet found already open, then merged without any event,
+    /// was told to nobody: it has no title here, and Desktop writes « PR 7 », as docs/desktop.md says of a name
+    /// without a title.
     pub(crate) fn pull_titles(
         &self,
         threads: &[&str],
@@ -119,16 +121,18 @@ impl Storage {
         self.with("read PR titles", |c| {
             Ok(query_all(
                 c,
-                "SELECT t.id,json_extract(e.body,'$.title') FROM threads t JOIN owner_events e ON e.rowid=(
-                    SELECT rowid FROM owner_events WHERE (thread=t.id OR kind='ended'
+                "SELECT t.id,coalesce(
+                    (SELECT title FROM owner_prs WHERE number=t.pr_number AND url=t.pr_url COLLATE NOCASE),
+                    (SELECT json_extract(body,'$.title') FROM owner_events WHERE (thread=t.id OR kind='ended'
                         AND subject=replace(replace(t.pr_url,'https://github.com/',''),'/pull/','#'))
-                    AND json_extract(body,'$.number')=t.pr_number AND json_extract(body,'$.title')<>''
-                    ORDER BY created_at DESC,rowid DESC LIMIT 1)
-                 WHERE t.id IN (SELECT value FROM json_each(?))",
+                     AND json_extract(body,'$.number')=t.pr_number AND json_extract(body,'$.title')<>''
+                     ORDER BY created_at DESC,rowid DESC LIMIT 1))
+                 FROM threads t WHERE t.id IN (SELECT value FROM json_each(?))",
                 [json_text(threads)?],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get::<_, Option<String>>(1)?)),
             )?
             .into_iter()
+            .filter_map(|(id, title)| Some((id, title?)))
             .collect())
         })
     }

@@ -150,6 +150,10 @@ test('An agent shows its short name, and keeps the whole one for the tooltip, th
   assert.deepEqual([item.name, item.fullName, item.missionName], ['Export csv', 'Export csv · PRD-12', 'Export csv']);
   assert.equal(item.exactRef.agentName, 'prd-12-export-csv');
   assert.match(item.searchText, /prd-12-export-csv/);
+  // The agent of a terminal can have a name of its own, beside the one of its thread.
+  const own = observed({ slug: 'suivi-portail', pane: { ...pane, agent: 'eng-7-nightly-audit' } });
+  assert.deepEqual([own.name, own.fullName], ['Nightly audit', 'Nightly audit · ENG-7']);
+  for (const words of ['Nightly audit · ENG-7', 'eng-7-nightly-audit', 'suivi-portail']) assert.ok(own.searchText.includes(words), words);
   // The short name leaves nothing out: no tooltip repeats it.
   assert.deepEqual([observed({ slug: 'checkout', pane }).name, observed({ slug: 'checkout', pane }).fullName], ['Checkout', null]);
 
@@ -164,6 +168,13 @@ test('An agent shows its short name, and keeps the whole one for the tooltip, th
     ['Tidy the old folders of the…', 'Tidy the old folders of the archive · ENG-8'],
     ['Nightly audit', 'Nightly audit · ENG-7'],
   ]);
+  for (const [i, words] of [
+    [0, 'Tidy the old folders of the archive · ENG-8'],
+    [0, 'eng-8-tidy-the-old-folders-of-the-archive'],
+    [1, 'Nightly audit · ENG-7'],
+    [1, 'eng-7-nightly-audit'],
+  ])
+    assert.ok(outside[i].searchText.includes(words), words);
 });
 
 test('A thread that Linear started and its mission have the title of their ticket, and it whole in the details', () => {

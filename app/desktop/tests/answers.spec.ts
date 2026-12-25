@@ -243,6 +243,31 @@ test('An exchange names its agent and opens it, or says « Un agent » once Flee
   await expect(beside(page).getByRole('button', { name: /^Fermer / })).toBeVisible();
 });
 
+test('Two agents of one name are told apart in the exchanges, and each name opens its own agent', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1512, height: 944 });
+  const twin = { ...search, id: 't9', agent: 'Zoé', project: 'clients', pr: undefined };
+  const together = { decision: 'ensemble' };
+  await day(page, {
+    subjects: [portal, search, twin],
+    prepare(chat) {
+      chat.state.answers = [
+        given('premier', at('08:10'), together),
+        given('second', at('08:10'), { ...together, thread: twin.id, state: 'pending' }),
+      ];
+    },
+  });
+  await expect(asking(page)).toHaveText([
+    'portail/filtres-de-recherche te demande\u00a0: Question premier ?',
+    'clients/filtres-de-recherche te demande\u00a0: Question second ?',
+  ]);
+  await expect(told(page).nth(1).locator(':scope > :last-child > p')).toHaveText([
+    'C’est transmis à portail/filtres-de-recherche.',
+    'clients/filtres-de-recherche aura ta réponse à son réveil.',
+  ]);
+  await told(page).nth(1).getByRole('button', { name: 'clients/filtres-de-recherche' }).click();
+  await expect(name(page)).toHaveAttribute('title', 'Zoé · clients');
+});
+
 test('An answer that the daemon tells says that its agent sleeps, then that the agent has it', { tag: '@flow' }, async ({ page }) => {
   const { chat } = await day(page, {
     subjects: [portal, search],

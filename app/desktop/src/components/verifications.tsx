@@ -2,7 +2,7 @@ import type { ComponentProps } from 'react';
 import { Button } from '#components/ui/button';
 import { cn } from '#lib/utils';
 import { checkRecourse, type Target, type VerificationItem } from '../board';
-import { doubt, subject } from '../waiting';
+import { doubt } from '../waiting';
 import { Acts, Lead, prose } from './request';
 
 /** The windows that say more than the reading does. */
@@ -17,6 +17,8 @@ interface Ways {
 /** A check, told as a request: its subject, what is not sure, then what the owner can do about it. */
 export function Check({
   item,
+  name,
+  whole,
   target,
   headingId,
   openQueue,
@@ -26,7 +28,7 @@ export function Check({
   written,
   ...line
 }: Ways &
-  Pick<ComponentProps<typeof Lead>, 'headingId'> &
+  Pick<ComponentProps<typeof Lead>, 'name' | 'whole' | 'headingId'> &
   Pick<ComponentProps<typeof Acts>, 'next' | 'reach' | 'openAll'> & {
     item: VerificationItem;
     target: Target;
@@ -35,7 +37,6 @@ export function Check({
     /** A message waits in the field: its button is the one to press. */
     written?: boolean;
   }) {
-  const name = subject(item);
   const { asked, why } = doubt(item);
   const [way, open] = {
     unknown: ['Consulter la demande', openQueue] as const,
@@ -45,7 +46,13 @@ export function Check({
   }[item.kind];
   return (
     <>
-      <Lead name={name} says={`${name ? ', à' : 'À'} vérifier\u00a0:`} asked={asked} headingId={headingId} />
+      <Lead
+        name={name}
+        whole={whole}
+        says={`${name ? ', à' : 'À'} vérifier\u00a0:`}
+        asked={asked}
+        headingId={headingId}
+      />
       <p className={cn(prose, 'mt-2')}>
         {why}
         {!open && ' ' + checkRecourse(target)}

@@ -8,7 +8,8 @@ import type { Reading } from './desktop';
 const Snapshot = createContext(referenceIndex());
 
 export function ReferenceScope({ board, children }: { board: Reading; children: ReactNode }) {
-  const index = useMemo(() => referenceIndex(board), [board]);
+  // A late state carries its hour, which takes its date on another day.
+  const index = useMemo(() => referenceIndex(board), [board, new Date().toDateString()]);
   return <Snapshot.Provider value={index}>{children}</Snapshot.Provider>;
 }
 

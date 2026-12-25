@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import type { Receipt } from '../src/decisions';
 import type { Answered } from '../src/dialogue';
 import { beside, cause, day, guests, morning, name, now, place, portal, rule, search } from './beside';
 import { faint, headline, hide, open, plus, poll, request, reviewChoices, seedMessages, shapes, tinted, unmarked } from './rig';
@@ -85,11 +86,11 @@ for (const [width, height] of [[390, 844], [1512, 944], [2560, 1440]])
     const lines = drawn.map((text) => text.split('\n').filter((line) => line.trim()));
     expect(lines).toEqual([
       [
-        ...['f_', 'Chief', 'filtres-de-recherche te demande\u00a0: Question terminal ?', 'Réponse terminal.'],
+        ...['f_', 'Chief', 'Filtres de recherche te demande\u00a0: Question terminal ?', 'Réponse terminal.'],
         ...['f_', 'Chief', '08:10', 'C’est transmis à l’agent.'],
       ],
       [
-        ...['f_', 'Chief', `reparer-la-ci te demande\u00a0: ${asked}`, 'Lire la demande', 'Corriger la cause'],
+        ...['f_', 'Chief', `Reparer la ci te demande\u00a0: ${asked}`, 'Lire la demande', 'Corriger la cause'],
         ...['f_', 'Chief', '08:45', 'C’est transmis à l’agent.'],
       ],
     ]);
@@ -187,7 +188,7 @@ for (const [width, height] of [[900, 720], [1512, 944]])
     expect(await past(page)).toEqual([
       ...['Question ancienne ?', 'Tour 0', 'Tour 1', 'Tour 2', 'Tour 3', 'Question semaine ?', 'Tour 4'],
     ]);
-    await expect(told(page).last()).toContainText('08/12/2026 18:00');
+    await expect(told(page).last()).toContainText('Chief8 déc.');
     chat.state.answers!.push(given('neuve', now));
     await newer(page).click();
     await expect(turns(page)).toHaveCount(20);
@@ -228,17 +229,43 @@ test('An exchange names its agent and opens it, or says « Un agent » once Flee
     },
   });
   await expect(asking(page)).toHaveText([
-    'filtres-de-recherche te demande\u00a0: Question vivant ?',
+    'Filtres de recherche te demande\u00a0: Question vivant ?',
     'Un agent te demande\u00a0: Question disparu ?',
-    'revue-du-soir te demande\u00a0: Question dehors ?',
-    'Export csv · PRD-1234 te demande\u00a0: Question ticket ?',
+    'Revue du soir te demande\u00a0: Question dehors ?',
+    'Export csv te demande\u00a0: Question ticket ?',
   ]);
   await expect(told(page).nth(1)).toContainText('C’est transmis à l’agent.');
   for (const n of [1, 2]) await expect(told(page).nth(n).getByRole('button')).toHaveCount(0);
   await expect(name(page)).toContainText(portal.agent);
-  await told(page).nth(0).getByRole('button', { name: search.slug }).click();
+  await expect(asking(page).nth(3).getByText('Export csv', { exact: true })).toHaveAttribute('title', 'Export csv · PRD-1234');
+  await told(page).nth(0).getByRole('button', { name: 'Filtres de recherche' }).click();
   await expect(name(page)).toContainText(search.agent);
   await expect(beside(page).getByRole('button', { name: /^Fermer / })).toBeVisible();
+});
+
+test('Two agents of one name are told apart in the exchanges, and each name opens its own agent', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1512, height: 944 });
+  const twin = { ...search, id: 't9', agent: 'Zoé', project: 'clients', pr: undefined };
+  const together = { decision: 'ensemble' };
+  await day(page, {
+    subjects: [portal, search, twin],
+    prepare(chat) {
+      chat.state.answers = [
+        given('premier', at('08:10'), together),
+        given('second', at('08:10'), { ...together, thread: twin.id, state: 'pending' }),
+      ];
+    },
+  });
+  await expect(asking(page)).toHaveText([
+    'portail/filtres-de-recherche te demande\u00a0: Question premier ?',
+    'clients/filtres-de-recherche te demande\u00a0: Question second ?',
+  ]);
+  await expect(told(page).nth(1).locator(':scope > :last-child > p')).toHaveText([
+    'C’est transmis à portail/filtres-de-recherche.',
+    'clients/filtres-de-recherche aura ta réponse à son réveil.',
+  ]);
+  await told(page).nth(1).getByRole('button', { name: 'clients/filtres-de-recherche' }).click();
+  await expect(name(page)).toHaveAttribute('title', 'Zoé · clients');
 });
 
 test('An answer that the daemon tells says that its agent sleeps, then that the agent has it', { tag: '@flow' }, async ({ page }) => {
@@ -275,7 +302,7 @@ for (const colorScheme of ['light', 'dark'] as const)
     });
     for (const [width, height] of [[390, 844], [1512, 944], [2560, 1440]]) {
       await page.setViewportSize({ width, height });
-      await expect(asking(page)).toHaveText('droits-des-invites attend ta décision.');
+      await expect(asking(page)).toHaveText('Droits des invites attend ta décision.');
       const whole = told(page).locator('details p');
       await expect(whole).toBeHidden();
       await told(page).getByText('Lire la demande').click();
@@ -423,7 +450,7 @@ for (const lost of [false, true])
     await expect(beside(page)).toHaveText('DiscussionChargement…');
     held.release(chat.handle({ conversation: { epoch: 'demo', conversation: 'global' } }));
     await expect(told(page)).toContainText(askedNext);
-    await expect(name(page)).toHaveText('Nora · portail');
+    await expect(name(page)).toHaveText('Nora');
   });
 
 test('The second column does not wait for an answer that nobody tells', { tag: '@flow' }, async ({ page }) => {
@@ -434,11 +461,11 @@ test('The second column does not wait for an answer that nobody tells', { tag: '
   const { handle } = chat;
   chat.handle = (q) => (q.conversation ? 'rejected' : handle(q));
   await page.reload();
-  await expect(name(page)).toHaveText('Iris · portail');
+  await expect(name(page)).toHaveText('Iris');
   chat.handle = handle;
   chat.state.answers = undefined;
   await page.reload();
-  await expect(name(page)).toHaveText('Iris · portail');
+  await expect(name(page)).toHaveText('Iris');
 });
 
 test('After an absence the second column holds the last one answered, here or in a terminal', { tag: '@flow' }, async ({ page }) => {
@@ -466,7 +493,7 @@ test('After an absence the second column holds the last one answered, here or in
   /** The first reading of the visit chooses the page: what comes later is news. */
   await expect.poll(held.waiting).toBe(true);
   held.release(chat.handle({ conversation: { epoch: 'demo', conversation: 'global' } }));
-  await expect(name(page)).toHaveText('portail/filtres-de-recherche');
+  await expect(name(page)).toHaveText('Filtres de recherche');
   /** Given at once: the first one counts, as in this window. One given alone is not of them, even at the same time. */
   chat.state.answers!.push(
     terminal('seule', '08:50', portal),
@@ -475,12 +502,12 @@ test('After an absence the second column holds the last one answered, here or in
   );
   await poll(page);
   await expect(told(page)).toHaveCount(5);
-  await expect(name(page), 'news turn no page').toHaveText('portail/filtres-de-recherche');
+  await expect(name(page), 'news turn no page').toHaveText('Filtres de recherche');
   await older(page).click();
   /** A list waits for the older page. One line alone is refused at once while the five of the newest page still show. */
   await expect(asking(page)).toHaveText([/Question ancienne \?/]);
   await away();
-  await expect(name(page), 'an older page takes nothing back').toHaveText('Oscar · portail');
+  await expect(name(page), 'an older page takes nothing back').toHaveText('Oscar');
 });
 
 test('After an absence the second column waits for the conversation, unless the window stayed in view', { tag: '@flow' }, async ({ page }) => {
@@ -593,6 +620,40 @@ test('An answer found again without its words gets them from the daemon', { tag:
   await expect(page.getByText(/^C’est transmis/)).toHaveCount(1);
   await expect(told(page).last()).toContainText('C’est transmis aux agents.');
 });
+
+for (const [width, height] of [[390, 844], [1512, 944]])
+  test(`An answer is kept when Fleet deletes the agent asleep that waited for it, at ${width} px`, { tag: '@flow' }, async ({ page }) => {
+    const failures: string[] = [];
+    page.on('pageerror', (error) => failures.push(error.message));
+    await page.setViewportSize({ width, height });
+    let recipient: Receipt['recipients'][number] = { thread: guests.id, label: guests.slug, state: 'pending' };
+    const { subjects } = await day(page, {
+      ...morning(),
+      asks: [cause, rule],
+      prepare({ decisions }) {
+        const { handle } = decisions;
+        decisions.handle = (q) => {
+          const reply = handle(q);
+          return typeof reply === 'object' && 'recipients' in reply ? { ...reply, recipients: [recipient] } : reply;
+        };
+      },
+    });
+    // The oldest question comes first.
+    await expect(request(page)).toContainText('Droits des invites attend ta décision.');
+    await answers(page);
+    const became = (words: string) => page.getByText(words, { exact: true }).filter({ visible: true });
+    await expect(told(page)).toContainText('L’agent aura ta réponse à son réveil.');
+    // One page says it above what waits next too.
+    await expect(became('Droits des invites aura ta réponse à son réveil.')).toHaveCount(width === 390 ? 1 : 0);
+    // The receipt keeps the id of the thread, and has no name to join.
+    recipient = { ...recipient, label: null, state: 'unreachable' };
+    subjects.splice(subjects.findIndex(({ id }) => id === guests.id), 1);
+    await poll(page);
+    await expect(told(page)).toContainText('Son agent n’est plus joignable, ta réponse est gardée.');
+    await expect(became('Son agent n’est plus joignable, ta réponse est gardée.')).toHaveCount(width === 390 ? 2 : 1);
+    await expect(request(page)).toContainText(asked);
+    expect(failures).toEqual([]);
+  });
 
 const lists: [string, Answered[] | undefined][] = [
   ['an older daemon', undefined],

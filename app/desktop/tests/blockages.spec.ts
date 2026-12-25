@@ -79,9 +79,9 @@ test('G5c · homonyms read apart, dated, and no row leads anywhere', { tag: '@fl
   await consult(page, 3);
   await expect(view(page).getByText('3 sessions bloquées · 1 non bloquée · 0 sans état établi')).toBeInViewport();
   await expect(view(page).getByText('Relevé de 11:00 · 4 sessions ouvertes sur ce poste')).toBeInViewport();
-  await expect(rows(page).nth(0)).toContainText('iris · session 1 sur 3');
-  await expect(rows(page).nth(1)).toContainText('iris · session 3 sur 3');
-  await expect(rows(page).nth(2)).toContainText('nils');
+  await expect(rows(page).nth(0)).toContainText('Iris · session 1 sur 3');
+  await expect(rows(page).nth(1)).toContainText('Iris · session 3 sur 3');
+  await expect(rows(page).nth(2)).toContainText('Nils');
   await expect(rows(page).nth(2)).not.toContainText('session 1 sur 1');
   for (const [at, item, hour] of [[0, 0, '10:00'], [1, 2, '10:02'], [2, 3, '10:00']] as const) {
     await expect(rows(page).nth(at)).toContainText('Réf. ' + blockages.reference(blockages.sessions[item]).slice(0, 8));
@@ -140,6 +140,24 @@ test('G5c · the 101st session is reached, and each page keeps its own date', { 
     { epoch: 'demo' },
     { epoch: 'demo', instance: blockages.instance, cursor: expect.any(String) },
   ]);
+});
+
+test('G5c · a reading that lasts gives its end the day only when it is another one', { tag: '@flow' }, async ({ page }) => {
+  const { blockages } = await start(page, { items: crowd() });
+  await consult(page, 100);
+  for (const [first, last, said] of [
+    ['2026-12-14T20:00:00Z', '2026-12-14T20:01:00Z', 'd’hier, 21:00 à 21:01'],
+    ['2026-12-12T20:00:00Z', '2026-12-12T20:01:00Z', 'de samedi, 21:00 à 21:01'],
+    ['2026-12-14T22:59:30Z', '2026-12-14T23:00:30Z', 'd’hier, 23:59 jusqu’à 00:00'],
+    ['2026-12-13T22:59:30Z', '2026-12-13T23:00:30Z', 'de dimanche, 23:59 jusqu’à hier, 00:00'],
+  ]) {
+    blockages.now = Date.parse(first);
+    await reload(page).click();
+    await expect(rows(page)).toHaveCount(100);
+    blockages.now = Date.parse(last);
+    await more(page).click();
+    await expect(view(page).getByText(`Relevé ${said} · 130 sessions ouvertes`)).toBeVisible();
+  }
 });
 
 // Only a whole population without any block may say that nobody is blocked.
@@ -239,7 +257,7 @@ test('G5c · without the capability nothing new is offered or asked', { tag: '@f
   );
   expect(await offered(page)).toEqual(['Accès par dépôt']);
   // Older peers keep their terminal guidance, on the board and in the queue.
-  await expect(request(page)).toContainText('iris, à vérifier\u00a0:');
+  await expect(request(page)).toContainText('Iris, à vérifier\u00a0:');
   await expect(request(page)).toContainText('fleet control');
   await expect(request(page).getByRole('button', { name: /agents bloqués/ })).toHaveCount(0);
   await expect(opening(page)).toContainText('Une demande n’est pas dans ce relevé. Consulte le détail sur ce poste avec fleet control');

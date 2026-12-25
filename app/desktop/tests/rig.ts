@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import {
   dialogue,
+  readAt,
   scenario,
   syntheticEligibleCapability,
   unverifiedMessageCapability,
@@ -135,7 +136,7 @@ export async function open(
     drawn?: boolean;
   } = {},
 ) {
-  const chat = dialogue(now, { eligible });
+  const chat = dialogue(now ?? readAt, { eligible });
   prepare?.(chat);
   if (due != null) {
     chat.decisions.flags.context = {
@@ -241,6 +242,15 @@ export async function open(
       },
     };
   });
+  // The reader has the day of the board: on another day, the app writes every date whole.
+  // Playwright's clock would also take the timers and the frames, which some tests hold.
+  await page.addInitScript((at) => {
+    const ahead = at - Date.now();
+    window.Date = new Proxy(Date, {
+      construct: (date, args) => (args.length ? Reflect.construct(date, args) : new date(date.now() + ahead)),
+      get: (date, key) => (key === 'now' ? () => date.now() + ahead : Reflect.get(date, key)),
+    });
+  }, now ?? readAt);
   await page.goto('https://fleet.test');
   if (drawn) await expect(page.getByRole('navigation')).toBeVisible();
   /** Over once the menu has gone too: as it leaves, the focus goes back to its button. */
@@ -761,6 +771,40 @@ export function attention(page: Page) {
         el.matches('[data-part=dot]') ? 'pastille' : el.matches('svg') ? el.parentElement!.textContent! : 'mots · ' + el.textContent,
       );
   });
+}
+
+/**
+ * What the screen still says as the daemon writes it: a slug, a ticket in a name, a fact or a state in English, the
+ * date of a machine. A tooltip gives the whole name, so a ticket is at home there. Where a page gives one `whole` name
+ * too, that name alone is left out, not what stands beside it.
+ */
+export function raw(page: Page, whole = '') {
+  return page.evaluate((whole) => {
+    const slug = /\b(?:prd|eng)-\d+-[a-z]/i;
+    const rawTicket = /\b(?:prd|eng)-\d+\b/;
+    const machine = [
+      /\b(?:Working|Idle|Sleeping|Starting|Pane blocked|Answer question|Merged|Finishing after|Failed|Queued|Stopped)\b/,
+      /\b(?:Checks (?:running|failed)|Awaiting review|Changes requested|Ready to merge|Conflicts with base|Draft PR)\b/,
+      /\b(?:working|sleeping|blocked|resolved|failed|starting|stopped|needs|progress|idle|waiting|pending|running|gone)\b/,
+      /\b(?:last tool|note:|le chief décide)/,
+      /\b\d\d\/\d\d\/\d{4}\b|\b\d{4}-\d\d-\d\d/,
+      // « à hier », « le 08:20 »: the word before a date is not the one of a sentence.
+      /(?:^|\s)(?:à|le|au|avant|de) (?:hier|lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche),|\ble \d\d:\d\d/,
+      /(?:^|\s)(?:à|de) \d{1,2}(?:er)? (?:janv|févr|mars|avr|mai|juin|juil|août|sept|oct|nov|déc)/,
+    ];
+    const left = (text: string) => (whole ? text.replaceAll(whole, ' ') : text);
+    return [...document.querySelectorAll<HTMLElement>('body *')]
+      .filter((el) => el.checkVisibility({ visibilityProperty: true }))
+      .flatMap((el) => {
+        const own = [...el.childNodes].filter(({ nodeType }) => nodeType === 3).map((text) => text.textContent).join('');
+        const typed = el.matches('input, textarea') ? (el as HTMLInputElement).value : '';
+        const texts = [own, typed, ...['aria-label', 'placeholder', 'alt'].map((name) => el.getAttribute(name) ?? '')];
+        return [
+          ...texts.filter((text) => [slug, /\b(?:PRD|ENG)-\d+\b/i, ...machine].some((rule) => rule.test(left(text)))),
+          ...(el.title && [slug, rawTicket, ...machine].some((rule) => rule.test(left(el.title))) ? ['title · ' + el.title] : []),
+        ];
+      });
+  }, whole);
 }
 
 /**

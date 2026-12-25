@@ -370,6 +370,8 @@ test(
     await input.press('Enter');
     const bubble = page.locator('[data-part=message]').last();
     await expect(bubble).toContainText('Regarde cette capture et ce log.');
+    // The peer and the window share one day: an hour alone.
+    await expect(bubble.locator('time').first()).toHaveText(/^\d\d:\d\d$/);
     await expect(bubble.locator('[data-part=sent-attachment]')).toHaveCount(2);
     await expect(bubble.locator('[data-part=sent-attachment] img')).toBeVisible();
     await expect(bubble).toContainText('debug.log');
@@ -1433,7 +1435,7 @@ for (const [name, setup, heading, words] of [
       b.needsYou.unknown = { items: [{ agent: 'slack', summary: 'Envoi Slack incertain' }], more: 0 };
     },
     'Envoi Slack incertain',
-    'slack, à vérifier :',
+    'Slack, à vérifier :',
   ],
   [
     'proposal alone',
@@ -1441,7 +1443,7 @@ for (const [name, setup, heading, words] of [
       b.needsYou.proposals = { items: [{ agent: 'deploy', summary: 'Publier la release' }], more: 0 };
     },
     'Publier la release',
-    'deploy, à vérifier :',
+    'Deploy, à vérifier :',
   ],
   [
     'blocked alone',
@@ -1449,7 +1451,7 @@ for (const [name, setup, heading, words] of [
       b.needsYou.blocked = { items: [{ name: 'worker-paiement' }], more: 0 };
     },
     'Cet agent est bloqué.',
-    'worker-paiement, à vérifier :',
+    'Worker paiement, à vérifier :',
   ],
   [
     'omitted need alone',
@@ -1567,7 +1569,7 @@ test(
     expect(await filled(page)).toEqual([]);
     expect(await tinted(page)).toEqual([]);
 
-    await expect(request(page)).toContainText('Ensuite : Navigation, slack et quatre autres.');
+    await expect(request(page)).toContainText('Ensuite : Navigation, Slack et quatre autres.');
     await request(page).getByRole('button', { name: 'quatre autres' }).click();
     const rest = page.getByRole('region', { name: 'Ce qui t’attend' }).getByRole('listitem');
     await expect(rest).toHaveCount(6);

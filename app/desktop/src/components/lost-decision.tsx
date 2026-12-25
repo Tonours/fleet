@@ -8,25 +8,28 @@ import { StatusLabel } from './status-label';
 /** The decision being read can no longer be answered. It keeps its place, with what the owner wrote, until they leave it. */
 export function LostDecision({
   question,
+  name,
+  whole,
   headingId,
   at,
   readOnly,
   saved,
   leave,
   ...line
-}: Pick<ComponentProps<typeof Acts>, 'next' | 'reach' | 'openAll'> & {
-  question: Question;
-  headingId: string;
-  at: string;
-  /** The reading still has it. */
-  readOnly: boolean;
-  saved?: Draft;
-  leave: () => void;
-}) {
+}: Pick<ComponentProps<typeof Asked>, 'name' | 'whole'> &
+  Pick<ComponentProps<typeof Acts>, 'next' | 'reach' | 'openAll'> & {
+    question: Question;
+    headingId: string;
+    at: string;
+    /** The reading still has it. */
+    readOnly: boolean;
+    saved?: Draft;
+    leave: () => void;
+  }) {
   const [next] = line.next ?? [];
   return (
     <div data-part="ask-decision">
-      <Asked name={question.asker} text={question.text} until={question.deadline} headingId={headingId} at={at} />
+      <Asked name={name} whole={whole} text={question.text} until={question.deadline} headingId={headingId} at={at} />
       <StatusLabel as="p" role="status" tone="warning" className="mt-3 mb-0 text-sm/5">
         {readOnly ? 'Décision en lecture seule.' : 'Décision absente du dernier relevé des demandes à traiter.'} Envoi
         suspendu.

@@ -126,7 +126,7 @@ fn handoff_puts_the_fixed_block_first_then_the_instructions_the_state_the_memory
         "On GitHub, write dense, factual updates with the outcome, changed behavior, validation and material limits. Follow the project's PR body and review contracts; do not paste chat transcripts or progress narration.",
         "The state below covers you, your parent and your workers; review-watch counters remain global. Read `fleet context p1` for other project work, or `fleet context` for cross-project details, when needed.",
         "Work only in this folder.",
-        "Decide yourself what is reversible and inside your task (a name, an approach, a test, a refactor the task needs), and write each such choice and its reason in your handoff note and in your PR. Ask with `fleet question --text <text> [--option <key>=<label>]...` (`--text-file <path>` for a long text) only for what is irreversible, outside your task, or leaves this machine beyond your branch and its PR, then stop and wait: the daemon types the answer here. Put the decision and what it changes in the question's first 300 characters: whoever decides may do it from that line alone.",
+        "Decide yourself what is reversible and inside your task (a name, an approach, a test, a refactor the task needs), and write each such choice and its reason in your handoff note and in your PR. Ask with `fleet question --text <text> [--option <key>=<label>]...` (`--text-file <path>` for a long text) only for what is irreversible, outside your task, or leaves this machine beyond your branch and its PR, then stop and wait: the daemon types the answer here. Write the question alone on its first line, one sentence of at most 120 characters that ends with `?`. What it changes comes next, within the first 300 characters: whoever decides may do it from those alone. An option is a short title, and what it costs goes on a second line.",
         "These fleet rules win over any workflow or skill instruction, an Etabli contract included, that runs an effect without asking: a merge, a deploy, a push of another branch or a write that leaves this machine beyond your branch and its PR still goes through `fleet question`.",
         "The owner's interlocutor, or your coordinator, may ask you something: a `fleet: ask <ask-id> from …` message here. Answer it with `fleet answer <ask-id> --text <text>` (`--file <path>` for a long text), then go on with your work.",
         "At each phase change (plan written, implementing, PR open, review round N, waiting on a decision), run `fleet note --text \"<one line, 200 characters at most>\"`: the board shows it beside your row with its age, so the owner reads where you are without asking you. A phase label, not a log: no secret and no quote of private text.",
@@ -283,7 +283,7 @@ fn handoff_sends_questions_to_whoever_decides_and_never_to_ask_user_question() {
     let text = thread_handoff(&base_placed(), "i", &json!({}), &json!({}), "");
     assert!(!text.contains("AskUserQuestion"));
     assert!(!text.contains("answer-own"));
-    assert!(text.contains("whoever decides may do it from that line alone"));
+    assert!(text.contains("whoever decides may do it from those alone"));
 }
 
 // it: tells a plan thread to gate its edits on a plan question, and no other thread

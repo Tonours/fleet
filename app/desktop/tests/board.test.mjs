@@ -26,7 +26,7 @@ test('a single priority, including hidden needs in the remaining count', () => {
   unknown.items = [];
   assert.equal(present(snapshot).priority.text, 'proposal');
   proposals.items = [];
-  assert.equal(present(snapshot).priority.text, 'agent');
+  assert.equal(present(snapshot).priority.text, 'Agent');
   blocked.items = [];
   assert.equal(present(snapshot).priority.text, 'project');
   trust.items = [];
@@ -66,7 +66,7 @@ test('only recognized errors are shown and timestamps have sensible fallbacks', 
     assert.equal(failureOf(reason), 'offline');
   }
   assert.equal(dateLabel('garbage'), 'Date inconnue');
-  const same = dateLabel(fixture.at, fixture.at);
+  const same = dateLabel(fixture.at, fixture.at, new Date(fixture.at));
   assert.match(same, /^\d{2}:\d{2}$/);
   assert.ok(dateLabel(fixture.at).length > same.length);
   assert.ok(dateLabel(fixture.at, '2026-10-10').length > same.length);
@@ -149,7 +149,7 @@ test('S2.1 · four trust items alone, each class alone, and omitted-only needs',
   const unknownView = present(unknownOnly);
   assert.equal(unknownView.attention, 1);
   assert.equal(unknownView.verifications[0].kind, 'unknown');
-  assert.equal(unknownView.verifications[0].detail, 'slack');
+  assert.equal(unknownView.verifications[0].detail, 'Slack');
   assert.deepEqual(unknownView.priority, { label: 'Résultat à vérifier', text: 'Envoi incertain' });
 
   const proposalOnly = empty();
@@ -157,14 +157,19 @@ test('S2.1 · four trust items alone, each class alone, and omitted-only needs',
   const proposalView = present(proposalOnly);
   assert.equal(proposalView.attention, 1);
   assert.equal(proposalView.verifications[0].kind, 'proposal');
-  assert.deepEqual(proposalView.priority, { label: 'deploy', text: 'Publier v2' });
+  assert.deepEqual(proposalView.priority, { label: 'Deploy', text: 'Publier v2' });
 
   const blockedOnly = empty();
-  blockedOnly.needsYou.blocked.items = [{ name: 'worker-api' }];
+  blockedOnly.needsYou.blocked.items = [{ name: 'prd-1234-worker-api' }];
   const blockedView = present(blockedOnly);
   assert.equal(blockedView.attention, 1);
   assert.equal(blockedView.verifications[0].kind, 'blocked');
-  assert.deepEqual(blockedView.priority, { label: 'Agent bloqué', text: 'worker-api' });
+  assert.deepEqual(blockedView.priority, { label: 'Agent bloqué', text: 'Worker api' });
+  // A thread of Fleet comes with its id: the owner reads its name.
+  const threadOnly = empty();
+  threadOnly.desktop = { missions: [{ members: [{ id: 't1a2b3c4d5', slug: 'prd-1234-export-csv' }] }] };
+  threadOnly.needsYou.blocked.items = [{ name: 't1a2b3c4d5' }];
+  assert.equal(present(threadOnly).verifications[0].title, 'Export csv');
 
   // Omitted-only needs (more > 0 with zero visible items).
   const omittedOnly = empty();
@@ -287,7 +292,8 @@ test('S2.1 · deduplicates only reliable IDs, keeps homonyms, preserves grouping
   assert.equal(afterCommit.attention, 14);
 });
 
-test('G2 · sourceFreshness distinguishes confirmed idle, stale, partial, paused and disconnected', () => {
+test('G2 · sourceFreshness distinguishes confirmed idle, stale, partial, paused and disconnected', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse(fixture.at) });
   const empty = () => {
     const snapshot = structuredClone(fixture);
     snapshot.needsYou = {
@@ -380,7 +386,8 @@ test('G2 · sourceFreshness distinguishes confirmed idle, stale, partial, paused
 /** An hour of the day of the fixture, in local time like the labels. */
 const at = (hours, minutes) => new Date(new Date(fixture.at).setHours(hours, minutes, 0, 0)).toISOString();
 
-test('A late source is said once, with its hour and what it makes doubtful', () => {
+test('A late source is said once, with its hour and what it makes doubtful', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse(fixture.at) });
   const snapshot = structuredClone(fixture);
   snapshot.sources = [
     { name: 'github', stale: false, readAt: at(8, 10) },
@@ -405,6 +412,14 @@ test('A late source is said once, with its hour and what it makes doubtful', () 
   snapshot.sources = [{ name: 'github', stale: true, readAt: null }];
   assert.equal(lateLine(snapshot), 'GitHub n’a pas encore répondu.');
   assert.equal(lateHour(snapshot), '');
+});
+
+test('A sentence that ends with a day has one point', (t) => {
+  const [then, now] = ['2026-12-03T12:00:00Z', '2026-12-15T12:00:00Z'];
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse(now) });
+  const snapshot = { ...structuredClone(fixture), at: now, sources: [{ name: 'github', stale: true, readAt: then }] };
+  assert.equal(lateLine(snapshot), 'GitHub ne répond plus depuis le 3 déc. L’état des PR peut dater.');
+  assert.equal(obstacle(snapshot, 'local', 'offline', then), 'Hors connexion depuis le 3 déc.');
 });
 
 test('What stops the owner from sending has one cause, the strongest first', () => {

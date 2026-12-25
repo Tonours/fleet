@@ -176,6 +176,8 @@ pub struct Member {
     pub stage: String,
     pub state: String,
     pub fact: String,
+    /// The fact without its signals. A daemon older than it does not send it.
+    pub base: Option<String>,
     pub session: Option<String>,
     pub pane: Option<AgentPane>,
     pub pr: Option<Pr>,
@@ -233,6 +235,8 @@ pub struct AgentPane {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Pr {
     pub number: u64,
+    /// A daemon older than it does not send it.
+    pub title: Option<String>,
     pub state: String,
     pub url: Option<String>,
 }
@@ -280,4 +284,46 @@ pub struct Progress {
 pub struct Estimate {
     pub percent: i64,
     pub late: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    #[test]
+    fn the_present_fact_of_a_member_crosses_the_bridge() {
+        let crossed = |raw: &Value| {
+            let member: Member = serde_json::from_value(raw.clone()).unwrap();
+            serde_json::to_value(member).unwrap()
+        };
+        let mut raw = json!({
+            "id": "t", "slug": "export-csv", "project": "web", "stage": "checks", "state": "sleeping",
+            "fact": "#7 · Checks failed · note: almost done", "base": "#7 · Checks failed"
+        });
+        assert_eq!(crossed(&raw)["base"], "#7 · Checks failed");
+        // An older daemon does not send it. The member still crosses, with its whole fact.
+        raw.as_object_mut().unwrap().remove("base");
+        let old = crossed(&raw);
+        assert_eq!(old["base"], Value::Null);
+        assert_eq!(old["fact"], raw["fact"]);
+    }
+
+    #[test]
+    fn the_title_of_a_pr_crosses_the_bridge_when_the_daemon_knows_it() {
+        let crossed = |pr: Value| {
+            let raw = json!({
+                "id": "t", "slug": "api-42-ci", "project": "api", "stage": "progress", "state": "working",
+                "fact": "Finishing after merge", "pr": pr
+            });
+            let member: Member = serde_json::from_value(raw).unwrap();
+            serde_json::to_value(member).unwrap()["pr"].clone()
+        };
+        let mut pr =
+            json!({ "number": 42, "title": "Sharpen the rights", "state": "MERGED", "url": null });
+        assert_eq!(crossed(pr.clone()), pr);
+        // An older daemon does not send it.
+        pr.as_object_mut().unwrap().remove("title");
+        assert_eq!(crossed(pr)["title"], Value::Null);
+    }
 }

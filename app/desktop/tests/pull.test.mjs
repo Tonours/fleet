@@ -69,6 +69,7 @@ test('while checks run, the green ones are not counted', () => {
 test('what ran at an old reading carries its moment', () => {
   const running = [check('envoi', 'QUEUED'), check('page', 'IN_PROGRESS')];
   assert.equal(said(running, false, 'à 08:10'), 'Deux contrôles tournaient encore à 08:10.');
+  assert.equal(said(running, false, 'le 3 déc.'), 'Deux contrôles tournaient encore le 3 déc.');
   assert.equal(
     said([...red('prix'), check('envoi', 'QUEUED')], true, 'à 08:10'),
     'Le contrôle « prix » est rouge, un autre tournait encore à 08:10, d’autres n’ont pas été lus.',

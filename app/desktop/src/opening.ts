@@ -1,6 +1,7 @@
 import { present, sourceFreshness, type Failure } from './board.ts';
 import type { Reading } from './desktop';
-import { capital, counted, some } from './waiting.ts';
+import { capital } from './names.ts';
+import { counted, some } from './waiting.ts';
 
 const day = (at: string) => new Date(at).toDateString();
 

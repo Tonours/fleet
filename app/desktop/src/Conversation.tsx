@@ -5,7 +5,7 @@ import { grow } from './growth';
 import { References } from './WebLink';
 import { Reply, ThreadLinks } from './Markdown';
 import { TurnSteps } from './TurnSteps';
-import { missionTitle } from './Titles';
+import { distinctNames, knows, shortName, wholeName } from './names';
 import {
   ArrowDown,
   ArrowUp,
@@ -88,7 +88,7 @@ import {
 } from './dialogueState';
 import { dateLabel, momentLabel } from './board';
 import { linearTicket } from './planning';
-import type { Scope } from './desktop';
+import type { Reading, Scope } from './desktop';
 import { doubtful, Followup } from './Followup';
 import { QueuedMessages, type ChiefQueue } from './ChiefQueue';
 
@@ -489,6 +489,8 @@ function deadlineState(watch: Watch, at: string, quiet: boolean) {
 }
 
 function WatchLine({
+  name,
+  whole,
   item,
   at,
   stop,
@@ -497,6 +499,8 @@ function WatchLine({
   setting,
   offline,
 }: {
+  name: string;
+  whole: string;
   item: Watch;
   at: string;
   quiet: boolean;
@@ -517,14 +521,14 @@ function WatchLine({
   return (
     <article className="mb-4">
       <div className="flex flex-wrap items-baseline justify-between gap-x-5 gap-y-1">
-        <h3>{missionTitle(item.label)}</h3>
+        <h3 title={whole}>{name}</h3>
         <AlertDialog
           trigger={
             <Button variant="outline" disabled={busy}>
               Arrêter le suivi
             </Button>
           }
-          title={`Arrêter le suivi de « ${item.label} » ?`}
+          title={`Arrêter le suivi de « ${name} » ?`}
           action="Arrêter le suivi"
           disabled={busy}
           confirm={stop}
@@ -576,6 +580,7 @@ function WatchLine({
 }
 
 function Tracking({
+  board,
   inspect,
   consult,
   page,
@@ -585,6 +590,7 @@ function Tracking({
   alertsVisit,
   change,
 }: {
+  board: Reading;
   inspect?: Props['inspect'];
   consult?: Props['consult'];
   page: Page;
@@ -614,6 +620,11 @@ function Tracking({
   }, [alertsVisit]);
   const global = page.id === 'global';
   const watches = page.watches.filter((w) => global || w.conversation === page.id);
+  // Two projects can use one slug, so the thread names what a line stops. One that has left the reading has only the
+  // words of its label: the slug itself could designate its namesake.
+  const known = (w: Watch) => knows(w.thread, board);
+  const threadOf = (w: Watch) => (known(w) ? w.thread : shortName(w.label, board));
+  const nameOf = distinctNames(watches.map(threadOf), board);
   function start(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const data = new FormData(e.currentTarget);
@@ -672,6 +683,8 @@ function Tracking({
       {watches.map((item) => (
         <WatchLine
           key={item.conversation}
+          name={nameOf(threadOf(item))}
+          whole={wholeName(known(item) ? item.thread : item.label, board)}
           item={item}
           at={at}
           quiet={page.quiet}
@@ -1222,6 +1235,9 @@ export function Conversation({
   }
 
   const isPending = page?.turns.at(-1)?.state === 'pending';
+  // Nobody sees this list: `Workspace` gives `chiefHome` to the only conversation of the window. Its labels are slugs
+  // without a project: before it shows again, the daemon has to give the project of each mission.
+  const missionName = distinctNames((page?.index ?? []).map(({ label }) => label), scope.board);
   const clearKey = !subject && page ? prefix + page.id + ':cleared' : undefined;
   const [clearMark, setClearMark] = useState<Cleared & { key: string }>();
   const cleared = clearKey && clearMark?.key === clearKey ? clearMark : clearedThrough(clearKey);
@@ -1621,7 +1637,12 @@ export function Conversation({
             Cette page montre {mostAnswers} réponses au plus, les plus récentes.
           </p>
         )}
-        <Answered told={item.answer} open={item.answer.thread ? subjects?.(item.answer.thread) : null} now={poll.at} />
+        <Answered
+          told={item.answer}
+          open={item.answer.thread ? subjects?.(item.answer.thread) : null}
+          board={scope.board}
+          now={poll.at}
+        />
       </article>
     );
   /** Once, after the private read mounts the editor, and after Fleet has its place back. */
@@ -1677,6 +1698,7 @@ export function Conversation({
               )}
               {tracked && (
                 <Tracking
+                  board={scope.board}
                   alertsVisit={alertsVisit}
                   inspect={inspect}
                   consult={consult}
@@ -1691,8 +1713,14 @@ export function Conversation({
                 <Disclosure className="border-0" summary="Historique des missions">
                   {!page.index.length && <p>Aucune conversation de mission.</p>}
                   {page.index.map((item) => (
-                    <Button key={item.id} variant="ghost" size="row" onClick={() => history(item.id, item.label)}>
-                      {missionTitle(item.label)}
+                    <Button
+                      key={item.id}
+                      variant="ghost"
+                      size="row"
+                      title={wholeName(item.label, scope.board)}
+                      onClick={() => history(item.id, item.label)}
+                    >
+                      {missionName(item.label)}
                     </Button>
                   ))}
                   {offset > 0 && (
@@ -2075,7 +2103,7 @@ export function Conversation({
               )}
               {messageAvailable && !chiefHome && (
                 <small className="truncate text-xs text-muted-foreground">
-                  {subject ? missionTitle(subject.label) : 'Conversation générale'}
+                  {subject ? shortName(subject.label, scope.board) : 'Conversation générale'}
                 </small>
               )}
               <Button

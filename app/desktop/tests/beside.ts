@@ -9,7 +9,7 @@ export const now = Date.parse('2026-12-16T07:45:00Z');
 const ago = (minutes: number) => now - minutes * 60_000;
 
 /** A thread and the agent that works in it. */
-export interface Subject extends Partial<Pick<Member, 'state' | 'stage' | 'note' | 'pr'>> {
+export interface Subject extends Partial<Pick<Member, 'state' | 'note' | 'pr'>> {
   id: string;
   agent: string;
   project: string;
@@ -58,13 +58,25 @@ export async function day(
     return project + '/' + slug;
   };
   const waiting = () => asks.filter(({ id }) => ![...receipts.values()].some((one) => one.id === id));
-  const prompt = ({ id, of, text, options = [], minutes = 9, linked: _, ...more }: Ask): Prompt => ({
+  const asked = (id: string) => waiting().some(({ of, linked = [] }) => [of, ...linked.map((one) => one.of)].includes(id));
+  /**
+   * Its thread as `board/topic.rs` and `board/json.rs` write it. A question blocks it, and its fact names the Chief even
+   * when the owner is asked: only `base`, and the fact of its mission, say so.
+   */
+  const thread = ({ id, state: own = 'working', note, pr }: Subject) => {
+    const state = own === 'working' && asked(id) ? 'blocked' : own;
+    const blocked = state === 'blocked';
+    const does = blocked ? 'le chief décide' : pr ? `#${pr.number} · Awaiting review` : own === 'sleeping' ? 'Sleeping' : 'Working';
+    const signals = (note ? ` · note: ${note} (1m ago)` : '') + (blocked && pr ? ' · review awaiting' : '');
+    return { state, stage: pr ? 'review' : 'progress', base: asked(id) ? 'Answer question' : does, fact: does + signals };
+  };
+  const prompt = ({ id, of, text, options = [], minutes: _, linked: __, ...more }: Ask): Prompt => ({
     id,
     status: 'open',
     text,
     mode: options.length ? 'single' : 'text',
     seen: 'v1',
-    opened: ago(minutes),
+    opened: 0,
     asker: label(of),
     thread: of,
     project: label(of).split('/')[0],
@@ -90,15 +102,15 @@ export async function day(
         agentStream: true,
         agents: [],
         others: [],
-        missions: subjects.map(({ id, agent, slug, project, state = 'working', stage = 'progress', note = null, pr = null }) => ({
+        missions: subjects.map(({ id, agent, slug, project, state, note = null, pr = null }, i) => ({
           id: 'thread:' + id,
           name: slug,
-          fact: note ?? '',
+          fact: asked(id) ? 'Answer question' : thread(subjects[i]).fact,
           decisions: [],
           members: [
             {
-              ...{ id, project, slug, state, stage, note, pr },
-              fact: note ?? '',
+              ...{ id, project, slug, note, pr },
+              ...thread(subjects[i]),
               generation: createHash('sha256').update(id).digest('hex'),
               privateRoot: 'parent',
               session: 'session-' + id,
@@ -112,8 +124,9 @@ export async function day(
       for (const kind of ['unknown', 'proposals', 'blocked', 'trust'] as const) board.needsYou[kind] = { items: [], more: 0 };
       board.needsYou.questions = {
         items: waiting().map((ask) => {
-          const { id, text, asker, project, opened } = prompt(ask);
-          return { id, text, asker, project, createdAt: new Date(opened).toISOString(), actionable: true };
+          const { id, text, project } = prompt(ask);
+          const createdAt = new Date(ago(ask.minutes ?? 9)).toISOString();
+          return { id, text, asker: label(ask.of), project, createdAt, actionable: true };
         }),
         more: 0,
       };
@@ -142,7 +155,8 @@ export async function day(
             recipients: detail.questions.map(({ thread, asker }) => ({ thread, label: asker, state: 'delivered' })),
           };
           chat.decisions.calls.push(q.answer);
-          receipts.set(operation, receipt);
+          // What became of it is asked by its operation, to the peer itself.
+          for (const kept of [receipts, chat.decisions.receipts]) kept.set(operation, receipt);
           return chat.decisions.flags.lost ? 'timeout' : { version: 1, ...receipt };
         };
         chat.stream.push(
@@ -190,7 +204,6 @@ export const portal: Subject = {
   project: 'portail',
   slug: 'reparer-la-ci',
   state: 'blocked',
-  stage: 'needs',
   said: 'La CI casse au même endroit après deux relances.',
 };
 export const guests: Subject = {
@@ -199,7 +212,6 @@ export const guests: Subject = {
   project: 'portail',
   slug: 'droits-des-invites',
   state: 'blocked',
-  stage: 'needs',
   said: 'Je compare la page des membres et celle du partage.',
 };
 export const search: Subject = {

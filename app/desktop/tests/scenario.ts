@@ -123,7 +123,10 @@ const questions = [
   'Autoriser une synchronisation manuelle ?',
 ];
 
-export function scenario(now = Date.parse(fixture.at)) {
+/** When the board of the fixtures was read. */
+export const readAt = Date.parse(fixture.at);
+
+export function scenario(now = readAt) {
   const date = (minutes: number) => new Date(now - minutes * 60000).toISOString();
   const state = { epoch: 'demo', latest: 1200, floor: 1, done: 0, offline: false, settled: false, batch: 0 };
   function page(query: Query = {}): FeedPage {
@@ -196,7 +199,8 @@ export function scenario(now = Date.parse(fixture.at)) {
       slug: names[i],
       state: i ? 'working' : 'blocked',
       stage: i ? 'progress' : 'needs',
-      fact: changes[i],
+      fact: i ? 'Working' : 'le chief décide',
+      base: i ? 'Working' : 'Answer question',
       session: 's' + i,
       pane: { agent: 'Agent ' + (i + 1), state: 'working', harness: 'Codex' },
       note: changes[i],
@@ -377,9 +381,12 @@ type PrivateRequest = { [K in keyof API]?: API[K][0] };
 
 // Shared by the browser and the native test peer. Nothing leaves this process.
 export function dialogue(now = Date.now(), { eligible = false }: { eligible?: boolean } = {}) {
-  const decisions = decisionPeer();
-  const planning = missionPeer();
-  const proofs = proofPeer();
+  const started = Date.now();
+  /** The time of the dialogue goes on from the day of the window, not from the one of the machine. */
+  const clock = () => now + Date.now() - started;
+  const decisions = decisionPeer(clock);
+  const planning = missionPeer(clock);
+  const proofs = proofPeer(clock);
   const queue = queuePeer(now);
   const access = accessPeer(now, queue);
   const blockages = blockagePeer(now, queue);
@@ -434,7 +441,7 @@ export function dialogue(now = Date.now(), { eligible = false }: { eligible?: bo
       const answer = [...titles, answers[i].text?.trim()].filter(Boolean).join('\n');
       if (!answer) continue;
       const delivery = receipt.recipients?.find((one) => one.thread === thread)?.state ?? null;
-      const told = { id, at: receipt.committed, thread, asker: asker.split('/').at(-1)!, question: text, answer };
+      const told = { id, at: receipt.committed, thread, asker: asker?.split('/').at(-1) ?? null, question: text, answer };
       state.answers.push({ ...told, decision: receipt.id!, state: delivery });
     }
   }
@@ -681,7 +688,7 @@ import type { Detail, Receipt, Prompt } from '../src/decisions';
 
 // Synthetic MCP decision. A replacement has a new question id, as on withdrawal
 // and re-ask. An external single answer leaves independent surviving questions.
-function decisionPeer() {
+function decisionPeer(clock: () => number) {
   const receipts = new Map<string, Receipt>();
   const calls: API['answer'][0][] = [];
   const flags = {
@@ -757,7 +764,7 @@ function decisionPeer() {
       const changed = structuredClone(entries);
       if (flags.change === 'outside') {
         changed[0].status = 'answered';
-        changed[0].answer = { key: 'hide', at: new Date().toISOString() };
+        changed[0].answer = { key: 'hide', at: new Date(clock()).toISOString() };
       } else changed[0].status = 'withdrawn';
       return {
         ...base,
@@ -845,7 +852,7 @@ function decisionPeer() {
           id,
           operation,
           state: 'committed',
-          committed: new Date(flags.committed ?? Date.now()).toISOString(),
+          committed: new Date(flags.committed ?? clock()).toISOString(),
           recipients: [
             ...new Map(
               detail.questions.map((q) => [
@@ -864,7 +871,7 @@ function decisionPeer() {
 
 import type { View, Plan, Mission, PlanningAPI } from '../src/planning';
 
-function missionPeer() {
+function missionPeer(clock: () => number) {
   const flags = { drop: false, changed: false, creates: 0, starts: 0 };
   const receipts = new Set<string>();
   const mission: Mission = {
@@ -876,7 +883,7 @@ function missionPeer() {
     revision: 0,
     creation: null,
     delivery: 'observed',
-    observed: new Date().toISOString(),
+    observed: new Date(clock()).toISOString(),
     status: 'À faire',
   };
   const ticket = {
@@ -886,7 +893,7 @@ function missionPeer() {
     state: 'asking',
     title: 'Rendre le bouton Exporter visible',
     url: 'https://linear.app/demo/issue/ENG-42',
-    updated: new Date().toISOString(),
+    updated: new Date(clock()).toISOString(),
     revision: 1,
     starts: 0,
     stale: false,
@@ -958,7 +965,7 @@ function missionPeer() {
       }
       if (q.action === 'check') {
         mission.delivery = 'observed';
-        mission.observed = new Date().toISOString();
+        mission.observed = new Date(clock()).toISOString();
         mission.status = 'À faire';
         mission.identifier = ticket.identifier;
       }
@@ -969,7 +976,7 @@ function missionPeer() {
         ticket.state = 'started';
         ticket.starts++;
         plan.state = 'approved';
-        plan.approved = new Date().toISOString();
+        plan.approved = new Date(clock()).toISOString();
         plan.author = 'owner';
       }
       if (q.action === 'pause') mission.paused = true;
@@ -1027,11 +1034,11 @@ function missionPeer() {
 // This peer deliberately has no GitHub connection.
 import { readFileSync } from 'node:fs';
 import type { Proof } from '../src/proofs';
-function proofPeer() {
+function proofPeer(clock: () => number) {
   const file = (name: string) => readFileSync(new URL('./results/' + name, import.meta.url));
   const [before, after] = JSON.parse(file('captures.json').toString());
   let head: string = after.head;
-  const stamp = () => new Date().toISOString();
+  const stamp = () => new Date(clock()).toISOString();
   const flags = {
     rejectedPatch: false,
     verified: false,
@@ -1118,7 +1125,7 @@ function proofPeer() {
   function follow(phase: string) {
     const row = invitations[0];
     if (!row || row.state !== 'delivered') return;
-    const now = Date.now();
+    const now = clock();
     row.earlierChoice =
       phase === 'obsolete'
         ? {
@@ -1180,7 +1187,7 @@ function proofPeer() {
       id: invitations.length + 1,
       operation: 'earlier-' + (invitations.length + 1),
       state,
-      confirmed: Date.now() - 3600000,
+      confirmed: clock() - 3600000,
       channel: 'DTEST',
       ts: state === 'delivered' ? '123.456789' : undefined,
       proposal: {
@@ -1235,7 +1242,7 @@ function proofPeer() {
           id: old.activity[0].id + 1,
           kind: 'retired',
           head,
-          at: Date.now(),
+          at: clock(),
           outcome: 'recorded',
           reference,
         });
@@ -1251,7 +1258,7 @@ function proofPeer() {
       if (q.action === 'activity')
         return { ...base, activity: old.activity?.filter((a) => a.id < q.before!).slice(0, 11) };
       if (q.action === 'revoke') {
-        old.revoked = Date.now();
+        old.revoked = clock();
         if (old.watch) follow('withdrawn');
       }
       if (q.action === 'check' && old.state === 'unknown' && !sending.unknown) {
@@ -1301,7 +1308,7 @@ function proofPeer() {
       operation: q.operation!,
       proposal,
       state: sending.refused ? 'refused' : sending.unknown ? 'unknown' : 'delivered',
-      confirmed: Date.now(),
+      confirmed: clock(),
       channel: dm ? 'DTEST' : 'CTEAM',
       ts: sending.refused || sending.unknown ? undefined : '123.456789',
     };

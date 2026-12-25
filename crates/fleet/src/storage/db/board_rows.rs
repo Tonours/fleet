@@ -37,6 +37,7 @@ pub(crate) struct BoardRows {
     pub incidents: BTreeMap<String, Vec<CiIncident>>,
     pub wakes: BTreeMap<String, WakeRecord>,
     pub questions: BTreeMap<String, QuestionRecord>,
+    pub titles: BTreeMap<String, String>,
 }
 
 impl BoardRows {
@@ -106,8 +107,40 @@ impl Storage {
         })
     }
 
+    /// The title of the PR of each thread. No event tells that a title changed: while GitHub lists the PR as
+    /// the owner's, the last poll has it. The case is ignored there alone: a thread that starts on a PR has the
+    /// address of its checkout, until GitHub is read for it. Else the newest event that names this PR has it: a
+    /// thread can have events of another kind or of another PR. The end of a PR has its last title and names no
+    /// thread: its subject is `owner/repo#7`. A PR that Fleet found already open, then merged without any event,
+    /// was told to nobody: it has no title here, and Desktop writes « PR 7 », as docs/desktop.md says of a name
+    /// without a title.
+    pub(crate) fn pull_titles(
+        &self,
+        threads: &[&str],
+    ) -> Result<BTreeMap<String, String>, StorageError> {
+        self.with("read PR titles", |c| {
+            Ok(query_all(
+                c,
+                "SELECT t.id,coalesce(
+                    (SELECT title FROM owner_prs WHERE number=t.pr_number AND url=t.pr_url COLLATE NOCASE),
+                    (SELECT json_extract(body,'$.title') FROM owner_events WHERE (thread=t.id OR kind='ended'
+                        AND subject=replace(replace(t.pr_url,'https://github.com/',''),'/pull/','#'))
+                     AND json_extract(body,'$.number')=t.pr_number AND json_extract(body,'$.title')<>''
+                     ORDER BY created_at DESC,rowid DESC LIMIT 1))
+                 FROM threads t WHERE t.id IN (SELECT value FROM json_each(?))",
+                [json_text(threads)?],
+                |r| Ok((r.get(0)?, r.get::<_, Option<String>>(1)?)),
+            )?
+            .into_iter()
+            .filter_map(|(id, title)| Some((id, title?)))
+            .collect())
+        })
+    }
+
     pub(crate) fn board_rows(&self, threads: &[&ThreadRecord]) -> Result<BoardRows, StorageError> {
         let links = Rc::new(self.thread_links(threads.iter().copied())?);
+        let titles =
+            self.pull_titles(&threads.iter().map(|t| t.id.as_str()).collect::<Vec<_>>())?;
         let ids: HashSet<_> = threads.iter().map(|t| &t.id).collect();
         let session_ids: HashSet<_> = threads
             .iter()
@@ -132,7 +165,7 @@ impl Storage {
             let ci=query_all(c,"SELECT thread,pr,head,read_at,unobserved<>1 AND checks='running' FROM ci_reads WHERE thread IN (SELECT value FROM json_each(?))",
             [&ids],|r|Ok((r.get(0)?,CiRead{pr:r.get(1)?,head:r.get(2)?,at:r.get(3)?,running:r.get(4)?})))?.into_iter().collect();
             let incidents = ci_recovery::incident_rows(c,&ids)?;
-            Ok(BoardRows {ci,links,sessions,steps,incidents,wakes,questions})
+            Ok(BoardRows {ci,links,sessions,steps,incidents,wakes,questions,titles})
         })
     }
 

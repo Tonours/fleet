@@ -1,7 +1,7 @@
 import { ReferenceScope } from './WebLink';
 import { PollClock, usePoll } from './pollClock';
 import type { Reading } from './desktop';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Notice } from '#components/notice';
 import { SourceMenu } from '#components/source-menu';
 import { StatusLabel } from '#components/status-label';
@@ -11,6 +11,7 @@ import { Button } from '#components/ui/button';
 import { Dialog } from '#components/ui/dialog';
 import { pendingId, type Draft } from './decisions';
 import { spaces } from './desktop';
+import { shortName, wholeName } from './names';
 import { Workspace } from './Workspace';
 import {
   dateLabel,
@@ -21,6 +22,7 @@ import {
   obstacle,
   present,
   sourceFreshness,
+  sourceName,
   verificationRecourse,
   type Failure,
   type Snapshot,
@@ -109,9 +111,9 @@ function Board({ board, disconnected, target }: { board: Snapshot; disconnected:
       {threads.map((thread) => (
         <article key={thread.id} className="mb-6.5">
           <div className="mb-1 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-            <h3>
+            <h3 title={wholeName(thread.slug, board)}>
               {thread.project} <span className="mx-0.5 font-normal text-muted-foreground">/</span>{' '}
-              {thread.slug}
+              {shortName(thread.slug, board)}
             </h3>
             <time dateTime={thread.date}>{dateLabel(thread.date, board.at)}</time>
           </div>
@@ -205,7 +207,7 @@ function DiagnosticsDialog({
               {board.sources.map((source) => (
                 <li key={source.name} className="flex flex-wrap items-baseline justify-between gap-2 py-2">
                   <div className="min-w-0">
-                    <span className="font-medium text-foreground">{source.name}</span>
+                    <span className="font-medium text-foreground">{sourceName(source)}</span>
                     <span className="ml-2 text-xs text-muted-foreground">
                       {source.readAt && observed(source)
                         ? `Dernier succès · ${dateLabel(source.readAt, board.at)}`
@@ -290,8 +292,8 @@ export default function App() {
   const pending = !!board?.desktop?.decisions && !!pendingId({ target, board: board as Reading });
   // The last reading that worked. A clock-only one does not draw the board again.
   const { at } = clock.read();
-  // The hour of a reading takes its date once the day has passed.
-  const day = new Date().toDateString();
+  // The hour of a reading takes its date once the day has passed; a clock-only poll redraws only when the day changes.
+  const day = useSyncExternalStore(clock.subscribe, () => new Date().toDateString());
   const freshness = useMemo(
     () => (board ? sourceFreshness(board, { error, at, pending }) : null),
     [board, error, at, pending, day],
@@ -394,6 +396,7 @@ export default function App() {
                   board={board as Reading}
                   target={target}
                   disabled={!!error}
+                  day={day}
                   stopped={stopped}
                   main={feed}
                   announce={announce}

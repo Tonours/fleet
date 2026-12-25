@@ -1,7 +1,6 @@
-import { memberPull } from './agents';
 import { Revision } from './Revision';
 import { PullLink } from './WebLink';
-import { missionDisplay, PullTitle, statusText } from './Titles';
+import { PullTitle } from './Titles';
 import { Markdown, Reply } from './Markdown';
 import {
   ArrowUpRight,
@@ -18,8 +17,10 @@ import { Button } from '#components/ui/button';
 import { CopyButton } from '#components/copy-button';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
-import { dateLabel, lateHour } from './board';
-import type { Discuss, Personal, Scope } from './desktop';
+import { dated, dateLabel } from './board';
+import { foremost, pullState } from './facts';
+import { memberPull, type Discuss, type Member, type Personal, type Scope } from './desktop';
+import { shortName, wholeName } from './names';
 import type { DiscussionAction } from './Conversation';
 import type { ReviewResult } from './proofs';
 import { checkRank } from './pull';
@@ -202,13 +203,13 @@ export function PersonalDetail({
   ]
     .filter(Boolean)
     .join(' · ');
-  const matches = scope.board.desktop.missions.filter((mission) =>
-    mission.members.some((member) => {
-      const pull = memberPull(member);
-      return pull && identity(pull) === identity(pr);
-    }),
-  );
+  const holds = (member: Member) => {
+    const pull = memberPull(member);
+    return pull && identity(pull) === identity(pr);
+  };
+  const matches = scope.board.desktop.missions.filter((mission) => mission.members.some(holds));
   const linkedMission = matches.length === 1 ? matches[0] : undefined;
+  const linked = linkedMission && foremost(linkedMission.members.filter(holds), scope.board);
   const general = detail?.comments.items.length ?? 0;
   const threads = detail?.threads ?? [];
   const resolved = threads.filter(t => t.resolved === true).length;
@@ -265,7 +266,7 @@ export function PersonalDetail({
               <code className="rounded bg-secondary px-1 text-sm text-foreground">
                 {detail.branch} → {detail.baseBranch}
               </code>
-              <span>· GitHub lu le {dateLabel(page.at, now)}</span>
+              <span>· GitHub lu {dated('à', page.at, now)}</span>
             </p>
           ) : busy || unread ? (
             <p role="status" className="m-0 text-xs text-muted-foreground">
@@ -469,7 +470,7 @@ export function PersonalDetail({
                 <h3>
                   Fichiers · {files.length} sur {detail.changed}
                 </h3>
-                {fileTime && <p>Dernière page lue le {dateLabel(fileTime, now)}</p>}
+                {fileTime && <p>Dernière page lue {dated('à', fileTime, now)}</p>}
                 {files.map((file) => (
                   <Disclosure
                     key={file.path}
@@ -500,7 +501,7 @@ export function PersonalDetail({
         <div data-part="head" className="-mx-(--inset)">
           <h2>État de la PR</h2>
         </div>
-        <p className="m-0 text-base font-semibold tracking-tight text-foreground">{statusText(pr.fact) + lateHour(scope.board)}</p>
+        <p className="m-0 text-base font-semibold tracking-tight text-foreground">{pullState(pr.fact, scope.board)}</p>
         <div className={section === 'CI' ? 'max-[64rem]:hidden' : undefined}>
           <div className="flex items-baseline justify-between gap-2">
             <h3 className="text-sm font-semibold text-foreground">CI GitHub</h3>
@@ -536,11 +537,12 @@ export function PersonalDetail({
             </Button>
           )}
         </div>
-        {linkedMission && (
+        {linkedMission && linked && (
           <div>
             <h3 className="text-sm font-semibold text-foreground">Mission liée</h3>
             <p className="mt-1 text-xs text-muted-foreground">
-              {missionDisplay(linkedMission, scope.board).title} · {statusText(linkedMission.fact)}
+              <span title={wholeName(linkedMission.name, scope.board)}>{shortName(linkedMission.name, scope.board)}</span> ·{' '}
+              {linked.text}
             </p>
           </div>
         )}

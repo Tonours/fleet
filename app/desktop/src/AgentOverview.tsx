@@ -42,7 +42,7 @@ export function AgentOverview({
               {`Dernier relevé · ${roster.timeLabel} (${roster.offline ? 'hors ligne' : 'en pause'})`}
             </StatusLabel>
           ) : (
-            <p className="m-0 tabular-nums">Relevé de {roster.timeLabel}</p>
+            <p className="m-0 tabular-nums">Relevé {roster.ofTime}</p>
           )}
           {roster.partial && (
             <StatusLabel as="p" tone="warning" className="m-0">

@@ -1,4 +1,6 @@
 import type { Desktop, Personal } from './desktop';
+import { point, shortName } from './names.ts';
+
 export type Target = 'local' | 'macbook-work';
 export type Failure = 'refused' | 'incompatible' | 'invalid' | 'offline' | 'timeout' | 'unavailable' | 'tooLarge';
 
@@ -107,6 +109,8 @@ export interface VerificationItem {
   kind: VerificationKind;
   kindLabel: string;
   title: string;
+  /** The agent it speaks of, as the daemon writes it. */
+  agent?: string;
   detail?: string;
   note: string;
 }
@@ -182,7 +186,8 @@ export function present(board: Snapshot, options: PresentOptions = {}) {
       kind: 'unknown',
       kindLabel: 'Résultat à vérifier',
       title: item.summary,
-      detail: item.agent || undefined,
+      agent: item.agent || undefined,
+      detail: item.agent ? shortName(item.agent, board) : undefined,
       note: 'Résumé seul · statut de livraison incertain.',
     });
   }
@@ -192,7 +197,8 @@ export function present(board: Snapshot, options: PresentOptions = {}) {
       kind: 'proposal',
       kindLabel: 'Proposition à vérifier',
       title: item.summary,
-      detail: item.agent || undefined,
+      agent: item.agent || undefined,
+      detail: item.agent ? shortName(item.agent, board) : undefined,
       note: 'Résumé seul · aucune approbation depuis cet écran.',
     });
   }
@@ -201,7 +207,8 @@ export function present(board: Snapshot, options: PresentOptions = {}) {
       id: item.session,
       kind: 'blocked',
       kindLabel: 'Agent bloqué',
-      title: item.name,
+      title: shortName(item.name, board),
+      agent: item.name,
       note: 'Résumé seul · inspection requise.',
     });
   }
@@ -246,7 +253,7 @@ export function present(board: Snapshot, options: PresentOptions = {}) {
 
   function priority() {
     const question = projectedQuestions[0];
-    if (question) return { label: question.asker, text: question.text };
+    if (question) return { label: shortName(question.asker, board), text: question.text };
     const first = verifications[0];
     if (first) {
       if (first.kind === 'proposal') return { label: first.detail ?? 'Proposition', text: first.title };
@@ -294,17 +301,20 @@ export function observed(source: Snapshot['sources'][number]) {
 }
 
 /** How the owner calls a source, in a sentence then in the menu, and what it makes doubtful once late. */
-const dated: Record<string, [name: string, short: string, doubt: string]> = {
+const known: Record<string, [name: string, short: string, doubt: string]> = {
   github: ['GitHub', 'GitHub', 'L’état des PR peut dater.'],
   linear: ['Linear', 'Linear', 'Les tickets peuvent dater.'],
   watcher: ['Le suivi des reviews', 'Reviews', 'Les reviews peuvent dater.'],
 };
 
+/** The short name of a source, in the menu and in Diagnostic. */
+export const sourceName = ({ name }: Snapshot['sources'][number]) => known[name.toLowerCase()]?.[1] ?? name;
+
 function late(source: Snapshot['sources'][number], reference: string) {
-  const [name, short, doubt] = dated[source.name.toLowerCase()] ?? [source.name, source.name];
+  const [name, short, doubt] = known[source.name.toLowerCase()] ?? [source.name, source.name];
   if (!observed(source)) return { text: `${name} n’a pas encore répondu`, short: `${short} : aucune lecture` };
   return {
-    text: `${name} ne répond plus ${since(source.readAt!, reference)}`,
+    text: `${name} ne répond plus ${dated('depuis', source.readAt!, reference)}`,
     short: `${short} : ${dateLabel(source.readAt!, reference)}`,
     doubt,
   };
@@ -315,19 +325,22 @@ export function lateLine(board: Snapshot): string {
   return board.sources
     .filter((source) => source.stale)
     .map((source) => late(source, board.at))
-    .map(({ text, doubt }) => [text + '.', doubt].filter(Boolean).join(' '))
+    .map(({ text, doubt }) => [text + point(text), doubt].filter(Boolean).join(' '))
     .join(' ');
 }
 
 /** The hour of what GitHub last said, for a state that depends on it. Only when GitHub is late. */
 export function lateHour(board: Snapshot): string {
   const github = board.sources.find((source) => source.stale && source.name.toLowerCase() === 'github');
-  return github && observed(github) ? ` à ${dateLabel(github.readAt!, board.at)}` : '';
+  return github && observed(github) ? ' ' + dated('à', github.readAt!, board.at, true) : '';
 }
 
 /** What stops the owner from sending, whoever answers: the cause, and since when. */
 export function obstacle(board: Snapshot, target: Target, error: Failure | null, at: string): string {
-  if (error) return `${failures[error]} ${since(at, new Date().toISOString())}.`;
+  if (error) {
+    const since = dated('depuis', at, new Date().toISOString());
+    return `${failures[error]} ${since}${point(since)}`;
+  }
   if (board.paused) return 'Fleet est en pause, rien ne part.';
   if (!board.desktop) return 'Aperçu limité. Mets Fleet à jour pour répondre et lui écrire d’ici.';
   if (board.desktop.dialogue) return '';
@@ -346,11 +359,11 @@ export function sourceFreshness(
   if (!board.sources.length) partialReasons.push('Aucune source déclarée.');
   const unread = board.sources.filter((s) => !s.stale && !observed(s));
   if (unread.length) {
-    partialReasons.push(`Première lecture non confirmée · ${unread.map((s) => s.name).join(', ')}.`);
+    partialReasons.push(`Première lecture non confirmée · ${unread.map(sourceName).join(', ')}.`);
   }
   if (staleSources.length > 0) {
     partialReasons.push(
-      `Source${staleSources.length > 1 ? 's' : ''} à actualiser : ${staleSources.map((s) => s.name).join(', ')}.`,
+      `Source${staleSources.length > 1 ? 's' : ''} à actualiser : ${staleSources.map(sourceName).join(', ')}.`,
     );
   }
   if (omitted.total > 0) {
@@ -395,8 +408,8 @@ export function sourceFreshness(
       ...told,
       kind: 'disconnected',
       tone: 'warning',
-      label: then(`${inSentence(failures[options.error])} ${since(at, now)}`, lack?.label),
-      detail: then(`relevé de ${dateLabel(at, now)}`, lack?.detail),
+      label: then(`${inSentence(failures[options.error])} ${dated('depuis', at, now)}`, lack?.label),
+      detail: then(`relevé ${dated('de', at, now)}`, lack?.detail),
     };
   }
   if (board.paused) {
@@ -425,21 +438,61 @@ export function sourceFreshness(
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');
+const clock = (date: Date) => `${pad(date.getHours())}:${pad(date.getMinutes())}`;
 
-/** Every date of the app: the time on the day of the snapshot, else `dd/mm/yyyy HH:mm`. Local timezone. */
-export function dateLabel(value: string | number, reference?: string): string {
-  const date = new Date(value);
-  if (!Number.isFinite(date.getTime())) return 'Date inconnue';
-  const time = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
-  if (reference && date.toDateString() === new Date(reference).toDateString()) return time;
-  const day = `${pad(date.getDate())}/${pad(date.getMonth() + 1)}/${date.getFullYear()}`;
-  return `${day} ${time}${reference ? '' : ':' + pad(date.getSeconds())}`;
+// Index by the live local weekday, even if the system timezone changes.
+const weekday = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', timeZone: 'UTC' });
+const weekdays = Array.from({ length: 7 }, (_, day) => weekday.format(Date.UTC(2023, 0, 1 + day)));
+export const months = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
+
+/** `12 déc.`, with its year when the reading is from another one. */
+function dayOf(date: Date, reference?: Date): string {
+  const day = `${date.getDate() === 1 ? '1er' : date.getDate()} ${months[date.getMonth()]}`;
+  return date.getFullYear() === reference?.getFullYear() ? day : `${day} ${date.getFullYear()}`;
 }
 
-/** « depuis 08:10 », or « depuis le 16/07/2026 08:10 » when that was another day. */
-function since(value: string, reference: string): string {
-  const label = dateLabel(value, reference);
-  return `depuis ${label.includes('/') ? 'le ' : ''}${label}`;
+/** Midnights from one day to the other. Rounded, because a clock change makes a day of 23 or 25 hours. */
+const daysBetween = (date: Date, reference: Date) =>
+  Math.round((new Date(reference).setHours(0, 0, 0, 0) - new Date(date).setHours(0, 0, 0, 0)) / 86_400_000);
+
+/**
+ * Every date of the app, as a person says it on the day of the snapshot, in local time.
+ * Without a snapshot it is the whole date, with its seconds: only Diagnostic shows it.
+ * The snapshot of another day than `now` is an old one: its « hier » is not the reader's, so the date is written.
+ * From the seventh day a date stands alone, unless what it dates needs its hour: `timed`.
+ */
+export function dateLabel(value: string | number, reference?: string, now = new Date(), timed = false): string {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return 'Date inconnue';
+  if (!reference)
+    return `${pad(date.getDate())}/${pad(date.getMonth() + 1)}/${date.getFullYear()} ${clock(date)}:${pad(date.getSeconds())}`;
+  const today = new Date(reference);
+  if (daysBetween(today, now) !== 0) return `${dayOf(date, now)}, ${clock(date)}`;
+  const days = daysBetween(date, today);
+  if (days === 0) return clock(date);
+  if (days === 1) return `hier, ${clock(date)}`;
+  if (days > 1 && days < 7) return `${weekdays[date.getDay()]}, ${clock(date)}`;
+  // What is to come keeps its hour, and its date: « mardi » names a past day.
+  return days < 0 || timed ? `${dayOf(date, today)}, ${clock(date)}` : dayOf(date, today);
+}
+
+const articles = { 'à': 'le', de: 'du', avant: 'avant le', depuis: 'depuis le', Depuis: 'Depuis le', 'jusqu’à': 'jusqu’au' };
+
+/** A date after the word that introduces it: « à 08:20 », « d’hier, 19:12 », « jusqu’au 12 déc. ». */
+export function dated(word: keyof typeof articles, value: string | number, reference: string, timed = false): string {
+  const label = dateLabel(value, reference, undefined, timed);
+  if (/^\d\d:/.test(label)) return `${word} ${label}`;
+  if (/^\d/.test(label)) return `${articles[word]} ${label}`;
+  if (word === 'de' && label.startsWith('hier')) return `d’${label}`;
+  return word === 'à' ? label : `${word} ${label}`;
+}
+
+/** What a reading took, after « relevé »: « de 10:00 à 10:05 ». Its end gives its day only when it is another one. */
+export function lasted(since: number, until: number, reference: string): string {
+  const [first, last] = [since, until].map((at) => new Date(at));
+  const start = dated('de', since, reference, true);
+  if (daysBetween(first, last) !== 0) return `${start} ${dated('jusqu’à', until, reference, true)}`;
+  return clock(first) === clock(last) ? start : `${start} à ${clock(last)}`;
 }
 
 /** A chosen moment read back with its timezone, so a clock change shows before it matters. */
@@ -449,20 +502,16 @@ export function momentLabel(value: string): string {
   const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
   const offset = -date.getTimezoneOffset();
   const gap = `UTC${offset < 0 ? '-' : '+'}${pad(Math.trunc(Math.abs(offset) / 60))}:${pad(Math.abs(offset) % 60)}`;
-  return `${dateLabel(value).slice(0, 16)} · ${timeZone} (${gap})`;
+  return `${dayOf(date)}, ${clock(date)} · ${timeZone} (${gap})`;
 }
-
-// Index by the live local weekday, even if the system timezone changes.
-const weekday = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', timeZone: 'UTC' });
-const weekdays = Array.from({ length: 7 }, (_, day) => weekday.format(Date.UTC(2023, 0, 1 + day)));
 
 /** The heading of one day in a list. */
 export function dayLabel(value: string, reference: string): string {
   const date = new Date(value);
   if (!Number.isFinite(date.getTime())) return 'Date inconnue';
   const today = new Date(reference);
-  const before = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
-  if (date.toDateString() === today.toDateString()) return 'Aujourd’hui';
-  if (date.toDateString() === before.toDateString()) return 'Hier';
-  return `${weekdays[date.getDay()]} ${dateLabel(value, reference).slice(0, 10)}`;
+  const days = daysBetween(date, today);
+  if (days === 0) return 'Aujourd’hui';
+  if (days === 1) return 'Hier';
+  return `${weekdays[date.getDay()]} ${dayOf(date, today)}`;
 }

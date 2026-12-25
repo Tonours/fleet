@@ -543,7 +543,7 @@ test('T24 · stopping a watch asks first', { tag: '@flow' }, async ({ page }) =>
   await rig.refresh();
   await page.getByText('Ce que je suis pour toi').click();
   const trigger = page.getByRole('button', { name: 'Arrêter le suivi' });
-  const dialog = page.getByRole('alertdialog', { name: 'Arrêter le suivi de « Navigation » ?' });
+  const dialog = page.getByRole('alertdialog', { name: 'Arrêter le suivi de « Simplifier les menus » ?' });
   for (const leave of ['Annuler', 'Escape']) {
     await trigger.click();
     await expect(dialog).toContainText('Fleet ne vérifiera plus la fin de cette mission');
@@ -678,10 +678,10 @@ test('A timezone change updates conversation dates on an otherwise identical pol
   rig.chat.turns[0].sent = Date.parse('2026-03-10T23:30:00Z');
   await rig.refresh();
   const row = page.locator('[data-part=message]').first();
-  await expect(row).toContainText('11/03/2026 00:30');
+  await expect(row).toContainText('11 mars');
   await session.send('Emulation.setTimezoneOverride', { timezoneId: 'America/New_York' });
   await page.clock.fastForward(5000);
-  await expect(row).toContainText('10/03/2026 19:30');
+  await expect(row).toContainText('10 mars');
 });
 
 test('Growing live text follows the bottom until the reader scrolls up', { tag: '@flow' }, async ({ page }) => {

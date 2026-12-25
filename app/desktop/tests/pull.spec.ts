@@ -19,7 +19,7 @@ async function opens(page: Page, agent: string) {
   await page.getByRole('searchbox').fill(agent);
   await expect(page.getByRole('option')).toHaveCount(1);
   await page.keyboard.press('Enter');
-  await expect(name(page)).toHaveText(agent + ' · portail');
+  await expect(name(page)).toHaveText(agent);
 }
 const facts = (page: Page) => page.getByRole('tab', { name: 'État et liens' }).click();
 const space = (page: Page, name: string) => page.getByRole('navigation').getByRole('button', { name, exact: true }).click();
@@ -101,7 +101,7 @@ for (const [size, open] of [['two', [0]], ['three', [0, 1, 2]]] as const)
     const { y } = (await section(page).boundingBox())!;
     expect(y).toBeGreaterThanOrEqual(before[0]!.y + before[0]!.height);
     await expect(section(page).getByRole('heading')).toHaveText('PR 241');
-    await expect(section(page).getByText('Contrôles en échec', { exact: true })).toBeVisible();
+    await expect(section(page).getByText('CI en échec', { exact: true })).toBeVisible();
     await expect(section(page).locator('[data-part=dot]')).toHaveClass(/bg-destructive/);
     await expect(section(page).getByText('attendre la page')).toHaveText('Attendre la page avant de lire les prix', { useInnerText: true });
     await expect(section(page)).toContainText('Sept contrôles sur huit sont verts, « prix » est rouge.');
@@ -121,9 +121,9 @@ for (const [size, open] of [['two', [0]], ['three', [0, 1, 2]]] as const)
 test('The PR of an agent asleep that asks shows and is read like the others', { tag: '@flow' }, async ({ page }) => {
   const today = pulls({ subjects: [{ ...portal, state: 'sleeping' }, search] });
   const { pull, refresh } = await start(page, 'two', today, [cause]);
-  await expect(name(page)).toHaveText('portail/reparer-la-ci');
+  await expect(name(page)).toHaveText('Reparer la ci');
   await expect(rows(page)).toHaveCount(3);
-  await expect(section(page)).toContainText('PR 241Contrôles en échec');
+  await expect(section(page)).toContainText('PR 241CI en échec');
   await expect(section(page)).toContainText('« prix » est rouge.');
   pull.first.head = 'e'.repeat(40);
   pull.first.files = [changed('src/other.ts')];
@@ -138,7 +138,7 @@ for (const [width, height, clicks] of [[1280, 820, 34], [1512, 944, 34], [2560, 
     await expect(rows(page)).toHaveCount(3);
     const { columns, fields } = await calm(page, clicks);
     expect(columns[0]).toContain('On corrige la cause de la panne');
-    expect(columns[1]).toMatch(/On corrige la cause de la panne.* PR 241 Contrôles en échec /);
+    expect(columns[1]).toMatch(/On corrige la cause de la panne.* PR 241 CI en échec /);
     expect(fields).toEqual(['Message à Fleet']);
   });
 
@@ -305,7 +305,7 @@ test('The checks are read again when the state of the PR moves, and its files st
   pull.first.checks = checks().map((check, i) => (i < 3 ? { ...check, status: 'IN_PROGRESS' } : check));
   const { refresh } = await start(page, 'two', pull);
   await expect(section(page)).toContainText('Trois contrôles tournent encore.');
-  await expect(section(page).getByText('Ouverte', { exact: true })).toBeVisible();
+  await expect(section(page).getByText('CI en cours', { exact: true })).toBeVisible();
   await rows(page).nth(2).locator('summary').click();
 
   const reading = held();
@@ -516,7 +516,7 @@ test('A late source gives the state its hour, and promises no reading', { tag: '
   const { refresh } = await start(page, 'two', pull);
   pull.state.late = true;
   await refresh();
-  await expect(section(page).getByText('Contrôles en échec à 08:43', { exact: true })).toBeVisible();
+  await expect(section(page).getByText('CI en échec à 08:43', { exact: true })).toBeVisible();
   reading.go();
   const read = section(page).getByRole('button', { name: 'Lire les fichiers' });
   await expect(read).toHaveAttribute('aria-disabled', 'true');
@@ -527,7 +527,7 @@ test('A late source gives the state its hour, and promises no reading', { tag: '
   pull.state.late = false;
   await refresh();
   await expect(rows(page)).toHaveCount(3);
-  await expect(section(page).getByText('Contrôles en échec', { exact: true })).toBeVisible();
+  await expect(section(page).getByText('CI en échec', { exact: true })).toBeVisible();
 });
 
 test('A page that is hidden reads nothing, and reads again when it shows', { tag: '@flow' }, async ({ page }) => {
@@ -738,8 +738,9 @@ for (const [kind, adjust, state, dot] of [
   ['merged, still listed in Mes PR,', (b) => (pr(b).state = 'MERGED'), 'Fusionnée', /bg-success/],
   ['closed, still listed in Mes PR,', (b) => (pr(b).state = 'CLOSED'), 'Fermée', /border-input/],
   ['of somebody else', (b) => mine(b).shift(), 'Ouverte à 08:43', /border-input/],
-  ['without a known commit', (b) => (mine(b)[0].head = null), 'Contrôles en échec à 08:43', /bg-destructive/],
-  ['on an older daemon', (b) => (b.desktop.personalDetail = undefined), 'Contrôles en échec à 08:43', /bg-destructive/],
+  ['ready to merge', (b) => ((b.prs!.groups![0].key = 'merge'), (mine(b)[0].head = null)), 'Prête à fusionner à 08:43', /bg-success/],
+  ['without a known commit', (b) => (mine(b)[0].head = null), 'CI en échec à 08:43', /bg-destructive/],
+  ['on an older daemon', (b) => (b.desktop.personalDetail = undefined), 'CI en échec à 08:43', /bg-destructive/],
 ] satisfies [string, (board: Reading) => unknown, string, RegExp][])
   test(`A PR ${kind} is one line and its link`, { tag: '@flow' }, async ({ page }) => {
     const pull = pulls();
@@ -804,13 +805,14 @@ test('What only GitHub knows is read again every five minutes: a check that ends
   expect(pull.parts()).toEqual(['detail', 'files 1']);
 });
 
-test('Checks that ran at an old reading say its hour', { tag: '@flow' }, async ({ page }) => {
-  const pull = pulls();
-  pull.first.checks = [{ name: 'prix', status: 'IN_PROGRESS', url: null }];
-  pull.state.at = now - 60 * 60_000;
-  await start(page, 'two', pull);
-  await expect(section(page)).toContainText('Un contrôle tournait encore à 07:45.');
-});
+for (const [hours, moment] of [[1, 'à 07:45.'], [24, 'hier, 08:45.'], [13 * 24, 'le 3 déc.']] as const)
+  test(`Checks that ran at an old reading say when: ${moment}`, { tag: '@flow' }, async ({ page }) => {
+    const pull = pulls();
+    pull.first.checks = [{ name: 'prix', status: 'IN_PROGRESS', url: null }];
+    pull.state.at = now - hours * 60 * 60_000;
+    await start(page, 'two', pull);
+    await expect(section(page).getByText(/tournait encore/)).toHaveText(`Un contrôle tournait encore ${moment}`);
+  });
 
 for (const colorScheme of ['light', 'dark'] as const)
   for (const size of ['one', 'three'] as const)

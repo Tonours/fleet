@@ -68,7 +68,8 @@ function sevenAgentsBoard(b: Reading, variant: 'same' | 'wait' | 'global' | 'dec
           stage: blocked ? 'needs' : 'progress',
           state: blocked ? 'blocked' : 'working',
           pane: { agent: 'Iris', state: blocked ? 'blocked' : 'working', harness: 'Codex' },
-          fact: 'En observation',
+          fact: blocked ? 'le chief décide' : 'Working',
+          base: blocked ? 'le chief décide' : 'Working',
           note: null,
           work: {
             phase: waiting ? ('waiting' as const) : ('tests' as const),
@@ -187,7 +188,7 @@ test('G6 · separates same-project homonyms, catalogue, desktop.others and avoid
         b.needsYou[k] = { items: [], more: 0 };
       }
       const base = b.desktop.missions[0];
-      const row = base.members[0];
+      const row = { ...base.members[0], fact: 'Working', base: 'Working' };
       b.desktop.agents = [{ name: 'Iris', project: 'Portail', state: 'running', fact: 'ran 4m ago · running' }];
       b.desktop.others = [
         { session: 'secret-pane-id-42', name: 'Iris', state: 'blocked' },
@@ -637,7 +638,7 @@ test('I2 review · distinguish same-project activities by PR and a blocked threa
   await page.setViewportSize({ width: 900, height: 650 });
   const rig = await open(page, b => {
     sevenAgentsBoard(b);
-    b.desktop.missions[0].members[0].state = 'blocked';
+    Object.assign(b.desktop.missions[0].members[0], { state: 'blocked', fact: 'le chief décide', base: 'le chief décide' });
     b.desktop.missions[1].members[0].slug = 'fil-bloqué-hier';
   }, true, true, { now, eligible: false });
   await page.keyboard.press('Control+k');

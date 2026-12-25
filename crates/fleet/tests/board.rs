@@ -1228,7 +1228,7 @@ fn panel_snapshot() -> Value {
     })));
     let mut thread = working();
     thread["branch"] = json!("feat/login");
-    thread["pr"] = json!({ "number": 87, "state": "open", "waiting": null, "url": "https://github.com/o/r/pull/87" });
+    thread["pr"] = json!({ "number": 87, "title": "Log in\nwith a key", "state": "open", "waiting": null, "url": "https://github.com/o/r/pull/87" });
     thread["ticket"] = json!({ "identifier": "ENG-12", "title": "Log\nin" });
     value["threads"] = json!({ "items": [thread], "more": 0 });
     value["panes"] = json!([idle_pane("s9", "scratch")]);
@@ -1478,6 +1478,8 @@ fn thread_rows_carry_the_progress_note() {
         .find(|member| member["id"] == "t1")
         .expect("member");
     assert_eq!(member["note"], json!("review round 1"));
+    // The present fact is also sent alone, without the note and its signals.
+    assert_eq!(member["base"], json!("#87 · Status unavailable"));
     assert_eq!(member["noteAt"], thread_note_at(&value));
     assert_eq!(member["kept"], json!(false));
     let signal = "note: review round 1 (4m ago)";
@@ -1841,10 +1843,11 @@ fn builds_the_panel_data_as_json() {
         thread["members"],
         json!([{
             "id": "t1", "project": "p1", "slug": "login", "state": "working", "stage": "progress",
-            "fact": thread["members"][0]["fact"], "branch": "feat/login", "session": null,
+            "fact": thread["members"][0]["fact"], "base": "Answer question",
+            "branch": "feat/login", "session": null,
             "pane": null, "limitedUntil": null,
             "activity": null, "wake": null, "checks": null, "review": null, "note": null, "noteAt": null, "kept": false,
-            "pr": { "number": 87, "state": "open", "waiting": null, "url": "https://github.com/o/r/pull/87" },
+            "pr": { "number": 87, "title": "Log in with a key", "state": "open", "waiting": null, "url": "https://github.com/o/r/pull/87" },
             "ticket": { "identifier": "ENG-12", "title": "Log in", "url": null },
         }])
     );
@@ -2282,6 +2285,16 @@ fn live_board(storage: &Rc<Storage>) -> Value {
     let spec = spec_of(&fleet_dir());
     let board = deps(storage, spec, pane_fn(Box::new(|_| Ok(PaneStatus::Gone))));
     snapshot_of(&board)
+}
+
+/// A thread as a client of `topo --json` or of Desktop reads it.
+fn member_json<'a>(board: &'a Value, id: &str) -> &'a Value {
+    let list = |value: &'a Value| value.as_array().into_iter().flatten();
+    list(&board["stages"])
+        .flat_map(|stage| list(&stage["topics"]))
+        .flat_map(|topic| list(&topic["members"]))
+        .find(|member| member["id"] == id)
+        .unwrap_or_else(|| panic!("member {id} missing"))
 }
 
 fn thread_json<'a>(snapshot: &'a Value, id: &str) -> &'a Value {
@@ -2862,6 +2875,77 @@ fn keeps_a_thread_blocked_on_a_question_in_its_stage_unless_the_question_is_esca
     assert!(rows[0].starts_with("  ? login"));
     assert!(rows[0].contains("Answer question"));
     assert!(lines.iter().all(|line| !line.starts_with("In progress")));
+}
+
+// it: tells a client which thread asks the owner: the fact of a blocked thread names the chief in every case
+#[test]
+fn the_base_of_a_thread_says_when_one_of_its_questions_waits_for_the_owner() {
+    let asked = |id: &str| open_question(id, json!({ "thread": "t1" }), "Which scope?", json!([]));
+    let mut value = empty_with(needs_with(json!({
+        "questions": { "items": [asked("Q1"), asked("Q2")], "more": 0 },
+    })));
+    // The question of the second one waits for its coordinator.
+    let worker = json!({
+        "parent": "t1",
+        "nextActor": { "actor": "coordinator", "label": "Coordinator t1", "reason": "Open question", "at": null },
+    });
+    value["threads"]["items"] = json!([
+        thread_of("t1", "login", "blocked", json!({})),
+        thread_of("t2", "logout", "blocked", worker),
+    ]);
+    let board = board_json(&snap(&value), None).expect("json");
+    let members = &board["stages"][0]["topics"][0]["members"];
+    let said = |index: usize| ["id", "fact", "base"].map(|key| members[index][key].clone());
+    assert_eq!(said(0), ["t1", "le chief décide", "Answer question"]);
+    assert_eq!(said(1), ["t2", "le chief décide", "le chief décide"]);
+}
+
+// it: (no TS counterpart) the page of questions stops at 100, and a thread asks the owner whatever the rank of its question
+#[test]
+fn a_thread_whose_question_is_beyond_the_page_still_asks_the_owner() {
+    let Seeded { storage, _dir, .. } = seeded();
+    storage
+        .record_thread(&new_thread("last", "last", None))
+        .unwrap();
+    storage
+        .set_thread_state("last", ThreadState::Blocked, &ThreadFields::default())
+        .unwrap();
+    for rank in 0..=100 {
+        let id = format!("Q{rank:03}");
+        let from = match rank {
+            100 => QuestionFrom::Thread("last".into()),
+            _ => QuestionFrom::Agent("alpha".into()),
+        };
+        storage
+            .record_question(&NewQuestion {
+                id: id.clone(),
+                from,
+                project: None,
+                chain: id.clone(),
+                digest: id.clone(),
+                session_id: None,
+                text: "Which scope?".into(),
+                options: vec![],
+                created_at: iso(now() + rank),
+            })
+            .unwrap();
+        storage
+            .escalate_question(&id, "Which scope?", None, &iso(now() + rank))
+            .unwrap();
+    }
+    let raw = live_board(&storage);
+    let page = &raw["needsYou"]["questions"];
+    assert_eq!(
+        (page["items"].as_array().map(Vec::len), &page["more"]),
+        (Some(100), &json!(1))
+    );
+    assert!(!page["items"].to_string().contains("Q100"));
+    let board = board_json(&snap(&raw), None).expect("json");
+    let member = member_json(&board, "last");
+    assert_eq!(
+        (&member["fact"], &member["base"]),
+        (&json!("le chief décide"), &json!("Answer question"))
+    );
 }
 
 #[test]
@@ -5024,6 +5108,269 @@ fn names_ci_only_for_a_fresh_observation_of_the_threads_own_pr() {
     read.read_at = now();
     read.prs[0].url = "https://github.com/other/r/pull/7".into();
     assert_eq!(actor(&read), Value::Null);
+}
+
+// it: (no TS counterpart) a merged PR leaves GitHub's list, its title stays in the events of its thread
+#[test]
+fn the_pr_of_a_thread_has_the_last_title_that_its_events_tell() {
+    use fleet::storage::db::{EventChanges, EventKind, NewEvent, PrState, ThreadPr};
+    let Seeded { storage, _dir, .. } = seeded();
+    for (id, number) in [("merged", Some(7)), ("untold", Some(8)), ("plain", None)] {
+        storage.record_thread(&new_thread(id, id, None)).unwrap();
+        storage.prepare_thread(id, Some((id, "main"))).unwrap();
+        storage
+            .set_thread_state(id, ThreadState::Working, &ThreadFields::default())
+            .unwrap();
+        let pr = number.map(|number| ThreadPr {
+            number,
+            url: format!("https://github.com/o/r/pull/{number}"),
+            state: PrState::Merged,
+            waiting: None,
+        });
+        storage.set_thread_pr(id, pr.as_ref()).unwrap();
+    }
+    for (minutes, kind, thread, body) in [
+        (
+            50,
+            EventKind::Red,
+            "merged",
+            json!({ "number": 7, "title": "First words" }),
+        ),
+        (
+            40,
+            EventKind::Feedback,
+            "merged",
+            json!({ "number": 7, "title": "Sharpen the rights" }),
+        ),
+        // What came later tells another title: a ticket, another PR, or none.
+        (
+            30,
+            EventKind::Ticket,
+            "merged",
+            json!({ "identifier": "ENG-12", "title": "Log in" }),
+        ),
+        (
+            20,
+            EventKind::Red,
+            "merged",
+            json!({ "number": 9, "title": "Another PR" }),
+        ),
+        (
+            10,
+            EventKind::Red,
+            "merged",
+            json!({ "number": 7, "title": "" }),
+        ),
+        (
+            10,
+            EventKind::Red,
+            "plain",
+            json!({ "number": 7, "title": "Sharpen the rights" }),
+        ),
+    ] {
+        let event = NewEvent {
+            kind,
+            subject: format!("{thread}:{minutes}"),
+            body,
+            thread: Some(thread.into()),
+        };
+        storage
+            .apply_events(
+                &EventChanges {
+                    events: vec![event],
+                    ..EventChanges::default()
+                },
+                &iso(now() - minutes * MINUTE),
+            )
+            .unwrap();
+    }
+    let mut board = deps(
+        &storage,
+        spec_of(&fleet_dir()),
+        pane_fn(Box::new(|_| Ok(PaneStatus::Gone))),
+    );
+    board.now = Some(Rc::new(now));
+    let snapshot = snapshot_of(&board);
+    assert_eq!(
+        thread_json(&snapshot, "merged")["pr"]["title"],
+        "Sharpen the rights"
+    );
+    assert_eq!(thread_json(&snapshot, "untold")["pr"].get("title"), None);
+    assert_eq!(thread_json(&snapshot, "plain")["pr"], Value::Null);
+}
+
+// it: (no TS counterpart) the end of a PR has its last title and names no thread
+#[test]
+fn a_pr_renamed_before_its_merge_keeps_its_last_title() {
+    use fleet::storage::db::{EventChanges, EventKind, NewEvent, PrState, ThreadPr};
+    let Seeded { storage, _dir, .. } = seeded();
+    for (id, repo) in [("renamed", "o/r"), ("elsewhere", "o/other")] {
+        storage.record_thread(&new_thread(id, id, None)).unwrap();
+        storage.prepare_thread(id, Some((id, "main"))).unwrap();
+        storage
+            .set_thread_state(id, ThreadState::Working, &ThreadFields::default())
+            .unwrap();
+        let pr = ThreadPr {
+            number: 7,
+            url: format!("https://github.com/{repo}/pull/7"),
+            state: PrState::Merged,
+            waiting: None,
+        };
+        storage.set_thread_pr(id, Some(&pr)).unwrap();
+    }
+    for (minutes, kind, repo, thread, title) in [
+        (30, EventKind::Red, "o/r", Some("renamed"), "First"),
+        (30, EventKind::Red, "o/other", Some("elsewhere"), "Another"),
+        // No event tells the new title before the last one.
+        (10, EventKind::Ended, "o/r", None, "Second"),
+    ] {
+        let event = NewEvent {
+            kind,
+            subject: format!("{repo}#7"),
+            body: json!({ "repo": repo, "number": 7, "title": title }),
+            thread: thread.map(str::to_string),
+        };
+        storage
+            .apply_events(
+                &EventChanges {
+                    events: vec![event],
+                    ..EventChanges::default()
+                },
+                &iso(real_now() - minutes * MINUTE),
+            )
+            .unwrap();
+    }
+    let raw = live_board(&storage);
+    assert_eq!(thread_json(&raw, "renamed")["pr"]["title"], "Second");
+    // The same number in another repository is another PR.
+    assert_eq!(thread_json(&raw, "elsewhere")["pr"]["title"], "Another");
+}
+
+// it: (no TS counterpart) a new title makes no event: while GitHub lists a PR as the owner's, the last poll has it
+#[test]
+fn a_pr_renamed_while_it_is_open_has_its_new_title() {
+    use fleet::storage::db::{EventChanges, EventKind, NewEvent, OwnerPr, PrState, ThreadPr};
+    let Seeded { storage, _dir, .. } = seeded();
+    for (id, repo, number) in [
+        ("renamed", "o/r", 7),
+        // The remote of a checkout can write the address in another case than GitHub.
+        ("cased", "O/R", 7),
+        // It was open before Fleet watched the repository: no event names it.
+        ("untold", "o/r", 8),
+        // The PR of someone else, with the same number in another repository.
+        ("elsewhere", "o/other", 7),
+    ] {
+        storage.record_thread(&new_thread(id, id, None)).unwrap();
+        storage.prepare_thread(id, Some((id, "main"))).unwrap();
+        storage
+            .set_thread_state(id, ThreadState::Working, &ThreadFields::default())
+            .unwrap();
+        let pr = ThreadPr {
+            number,
+            url: format!("https://github.com/{repo}/pull/{number}"),
+            state: PrState::Open,
+            waiting: None,
+        };
+        storage.set_thread_pr(id, Some(&pr)).unwrap();
+    }
+    let event = |kind, repo: &str, thread: Option<&str>, title: &str| NewEvent {
+        kind,
+        subject: format!("{repo}#7"),
+        body: json!({ "repo": repo, "number": 7, "title": title }),
+        thread: thread.map(str::to_string),
+    };
+    let listed = |number, title: &str| OwnerPr {
+        repo: "o/r".into(),
+        number,
+        url: format!("https://github.com/o/r/pull/{number}"),
+        title: title.into(),
+        draft: false,
+        ready: false,
+        red: None,
+        conflict: None,
+        seen: vec![],
+        review: None,
+    };
+    let poll = |prs, events, gone, minutes| {
+        let changes = EventChanges {
+            prs,
+            events,
+            gone,
+            ..EventChanges::default()
+        };
+        let at = iso(real_now() - minutes * MINUTE);
+        storage.apply_events(&changes, &at).unwrap();
+        let raw = live_board(&storage);
+        ["renamed", "cased", "untold", "elsewhere"].map(|id| {
+            let title = &thread_json(&raw, id)["pr"]["title"];
+            title.as_str().unwrap_or("none").to_string()
+        })
+    };
+    let told = vec![
+        event(EventKind::Red, "o/r", Some("renamed"), "First"),
+        event(EventKind::Red, "o/r", Some("cased"), "First"),
+        event(EventKind::Red, "o/other", Some("elsewhere"), "Another"),
+    ];
+    assert_eq!(
+        poll(
+            vec![listed(7, "First"), listed(8, "Quiet")],
+            told,
+            vec![],
+            30
+        ),
+        ["First", "First", "Quiet", "Another"]
+    );
+    assert_eq!(
+        poll(
+            vec![listed(7, "Second"), listed(8, "Quiet")],
+            vec![],
+            vec![],
+            20
+        ),
+        ["Second", "Second", "Quiet", "Another"]
+    );
+    // It leaves the list with its last title.
+    let end = event(EventKind::Ended, "o/r", None, "Second");
+    assert_eq!(
+        poll(vec![], vec![end], vec![("o/r".into(), 7)], 10)[0],
+        "Second"
+    );
+}
+
+// it: (no TS counterpart) one word of GitHub gives the checks or the review of a thread, so its fact ends with one of them
+#[test]
+fn a_thread_tells_its_checks_or_its_review_and_never_both() {
+    use fleet::storage::db::{PrState, ThreadPr};
+    let Seeded { storage, _dir, .. } = seeded();
+    // Every word of `waiting_of`, and the end of the fact of a thread that says something else.
+    let words = [
+        ("checks running", " · checks running"),
+        ("checks failed", " · checks failed"),
+        ("draft", ""),
+        ("awaiting review", " · review awaiting"),
+        ("changes requested", " · review changes-requested"),
+        ("approved, waiting for a merge", " · review approved"),
+    ];
+    for (number, (waiting, _)) in (1..).zip(words) {
+        let id = format!("t-{number}");
+        storage.record_thread(&new_thread(&id, &id, None)).unwrap();
+        storage.prepare_thread(&id, Some((&id, "main"))).unwrap();
+        storage
+            .set_thread_state(&id, ThreadState::Blocked, &ThreadFields::default())
+            .unwrap();
+        let pr = ThreadPr {
+            number,
+            url: format!("https://github.com/o/r/pull/{number}"),
+            state: PrState::Open,
+            waiting: Some(waiting.into()),
+        };
+        storage.set_thread_pr(&id, Some(&pr)).unwrap();
+    }
+    let board = board_json(&snap(&live_board(&storage)), None).expect("json");
+    for (number, (waiting, end)) in (1..).zip(words) {
+        let fact = member_json(&board, &format!("t-{number}"))["fact"].clone();
+        assert_eq!(fact, format!("le chief décide{end}"), "{waiting}");
+    }
 }
 
 // it: adds the live relay to each thread row, kept and recent ones too, none without one or once stopped

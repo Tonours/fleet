@@ -407,12 +407,12 @@ test(
     await page.getByRole('button', { name: 'Mettre en file' }).click();
     await expect.poll(upload.waiting).toBe(true);
     await request(page).getByRole('button', { name: 'M’en parler' }).click();
-    await expect(about(page)).toHaveText('À propos de slack');
+    await expect(about(page)).toHaveText('À propos de Slack');
     const proposed = await composer(page).inputValue();
     upload.release([{ name: 'notes.txt', mime: 'text/plain', size: 13, path: '/tmp/fleet-test-attachments/notes.txt' }]);
     await unfold(page);
     await expect(queue(page)).toContainText('Vérifie le fichier');
-    await expect(about(page)).toHaveText('À propos de slack');
+    await expect(about(page)).toHaveText('À propos de Slack');
     await expect(composer(page)).toHaveValue(proposed);
     await about(page).getByRole('button').click();
     await expect(composer(page)).toHaveValue('');

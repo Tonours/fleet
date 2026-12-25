@@ -856,7 +856,8 @@ export function Decision({
   /**
    * No answer leaves without its question: one that does not show comes back first. Where the first question
    * and the button can show together, so can all that is between them: every question shows after one press, and
-   * the next one sends. Where they cannot, each question comes back once.
+   * the next one sends. Where they cannot, each question comes back once. A key pressed on an answer that this put
+   * out of view does not come here: `Workspace` shows that answer again first (`broughtBack`), and the next key sends.
    */
   function recalls(request: Element, answers: Answer[]) {
     if (reread.current?.answers !== answers) reread.current = { answers, questions: new Set() };

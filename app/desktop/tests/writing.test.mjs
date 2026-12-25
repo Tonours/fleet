@@ -35,14 +35,18 @@ test('a proposal that was sent waits under the next one until it arrives, on the
   // Only the one that leaves is marked.
   const two = propose(propose(mine, tarifs, []), menu, [{ about: tarifs.canonical }]);
   assert.deepEqual(sending(two, { ...about, reference: menu.canonical }).proposals.map(({ sent }) => sent), [undefined, true]);
-  // What another window wrote since stays. The one that leaves is the one of this window.
-  const elsewhere = { own: 'Écrit ailleurs', proposals: [{ ...tarifs, proposed: '', text: 'Plus vieux' }, ...propose(mine, menu, []).proposals] };
+  // What another window wrote since stays, and the one that leaves goes with it.
+  const elsewhere = { own: 'Écrit ailleurs', proposals: propose(mine, menu, []).proposals };
   const left = sending(propose(mine, tarifs, []), about, elsewhere);
   assert.equal(left.own, 'Écrit ailleurs');
   assert.deepEqual(left.proposals.map(({ canonical, text, sent }) => [canonical, text, sent]), [
-    [menu.canonical, elsewhere.proposals[1].text, undefined],
+    [menu.canonical, elsewhere.proposals[0].text, undefined],
     [tarifs.canonical, tarifs.text, true],
   ]);
+  // Later words of another window for the one that leaves did not leave: they stay when the message has arrived.
+  const later = typed(propose(mine, tarifs, []), 'Laisse tomber');
+  assert.deepEqual(sending(propose(mine, tarifs, []), about, later), later);
+  assert.deepEqual(received(later, about), later);
   // The text of the owner is no proposal, and nothing makes it leave.
   assert.deepEqual(propose(sending(mine, { ...pending, draft: mine.own, message: 'x' }), menu, []), propose(mine, menu, []));
 });
@@ -94,11 +98,23 @@ test('a message sent by an older window takes the text it was written in', () =>
   assert.deepEqual(received(own, { ...pending, message }, [], true), own, 'not once the owner writes apart');
 });
 
-test('the windows share the draft of the owner: what left with its words clears it, whichever sent it', () => {
+test('a draft that came from the device leaves with its message, one typed in this window stays', () => {
   const open = propose({ own: 'Classe le dossier', proposals: [] }, tarifs, []);
   const message = { ...pending, draft: 'Classe le dossier', message: 'Classe le dossier' };
   assert.deepEqual(received(open, message, [], true), { ...open, own: '' });
   assert.deepEqual(received(open, { ...message, draft: 'Classe' }, [], true), open, 'not other words');
+  assert.deepEqual(received(open, message, [], true, true), open, 'another window sent the same words');
+});
+
+test('a proposal is about the same question or check once its words changed, when it has an id', () => {
+  for (const id of ['check:unknown:01K1', 'question:q0']) {
+    const [was, now] = ['« Page » À vérifier', '« Tarifs » À vérifier'].map((label) => ({ label, canonical: id + ' ' + label, text: 'Vérifie.' }));
+    const changed = typed(propose(mine, was, []), 'Laisse tomber');
+    assert.equal(inField(propose(putAway(propose(changed, tarifs, [])), now, [])), 'Laisse tomber', id);
+    assert.equal(propose(changed, now, []).proposals.length, 1, id);
+  }
+  const other = { ...tarifs, canonical: 'check:unknown Autre page' };
+  assert.equal(propose(typed(propose(mine, tarifs, []), 'Laisse tomber'), other, []).proposals.length, 2, 'without an id');
 });
 
 test('an app without proposals had one draft: what it sent about something leaves with its message', () => {

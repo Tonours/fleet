@@ -56,13 +56,17 @@ export function typed({ own, proposals }: Writing, text: string): Writing {
 
 /**
  * A message is on its way. What it was written in is not one that nobody touched. `kept` is what the device has:
- * another window may have written there since, and only the proposal that leaves is the one of this window.
+ * another window may have written there since, and only the proposal that leaves is the one of this window. When the
+ * device has other words for that one, another window wrote them later: they did not leave, and they stay.
  */
 export function sending(shown: Writing, { reference }: StoredPendingMessage, kept = shown): Writing {
   const leaves = shown.proposals.find(({ canonical }) => canonical === reference);
-  if (!leaves) return kept;
+  if (!leaves || kept.proposals.some(({ canonical, text }) => canonical === reference && text !== leaves.text)) return kept;
   return { own: kept.own, proposals: [...kept.proposals.filter(({ canonical }) => canonical !== reference), { ...leaves, sent: true }] };
 }
+
+/** The question or the check that a proposal is about: its id stays when its words change. Without an id, its words are all there is. */
+const subjectOf = (canonical: string) => /^(?:question:\S+|check:[^\s:]+:\S+)(?= )/.exec(canonical)?.[0] ?? canonical;
 
 /**
  * A new proposal takes the field. One that the owner changed, sent, or gave files to, waits under it: they find
@@ -71,7 +75,7 @@ export function sending(shown: Writing, { reference }: StoredPendingMessage, kep
 export function propose({ own, proposals }: Writing, reference: ChatReference, files: readonly { about?: string }[]): Writing {
   const { label, canonical, text = '' } = reference;
   const touched = (one: Proposal) => one.sent || one.text !== one.proposed;
-  const known = proposals.find((one) => one.canonical === canonical);
+  const known = proposals.find((one) => subjectOf(one.canonical) === subjectOf(canonical));
   const kept = proposals.filter(
     (one) => one !== known && (touched(one) || files.some(({ about }) => about === one.canonical)),
   );
@@ -94,19 +98,20 @@ export const putAway = ({ own, proposals }: Writing): Writing =>
  * A message has left, and its own text with it. What was written since stays, and so does every other text:
  * one about a proposal that is gone takes nothing. When another window sent it, `files` are the ones of this
  * window: they did not leave, so the proposal that they are for stays with them, to send. Once `apart`, the text
- * of the owner is no more the one draft of an older app: what that app sent takes nothing of it. A message that
- * has its `draft` and no reference was that text, whichever window sent it: the windows share one, and the app that
- * opens again after a send that was cut has to clear it, or the owner would send it twice.
+ * of the owner is no more the one draft of an older app: what that app sent takes nothing of it. What the owner
+ * `wrote` in this window stays too, even with the very words that another one sent. The rest came from the device:
+ * the app that opens again after a send that was cut has to clear it, or the owner would send it twice.
  */
 export function received(
   { own, proposals }: Writing,
   sent: StoredPendingMessage,
   files: readonly { about?: string }[] = [],
   apart = false,
+  wrote = false,
 ): Writing {
   const { reference } = matchRecoveredDraft(sent, null);
   const about = proposals.find(({ canonical }) => canonical === reference);
-  if (!about && (sent.reference || (apart && sent.draft === undefined))) return { own, proposals };
+  if (!about && (sent.reference || wrote || (apart && sent.draft === undefined))) return { own, proposals };
   const { clearDraft } = matchRecoveredDraft(sent, about?.text ?? own);
   if (!clearDraft) return { own, proposals };
   if (about && files.some((file) => file.about === reference))

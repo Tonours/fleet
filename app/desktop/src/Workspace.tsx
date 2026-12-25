@@ -480,7 +480,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     flushSync(() => {
       if (!kept && !lost) pick(undefined);
       openAgain((n) => n + 1);
-      if (space === 'chief') raise({ answers: given.length });
+      raise({ answers: given.length });
     });
     late.current = space !== 'chief';
     if (late.current) return;
@@ -665,7 +665,10 @@ export const Workspace = memo(function Workspace(props: Props) {
       return;
     }
 
-    /** Only a decision chosen there looks for the receipt of a message that is held back. */
+    /**
+     * Only a decision chosen there looks for the receipt of a message that is held back. On Fleet nothing is held back:
+     * the conversation looks for it at each of its readings, whatever the owner opens.
+     */
     const quiet = !to.question && (space !== 'chief' || deferred);
     /** What the search led to has left the reading: nothing takes its place. */
     const miss = (what: string) => {

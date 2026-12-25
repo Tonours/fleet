@@ -173,6 +173,8 @@ test('The words written for one question never go to another', { tag: '@flow' },
   await expect(words(page)).toHaveText('On garde les raccourcis du menu précédent ?');
   await expect(field).toHaveValue('');
   await field.fill('Oui, jusqu’en mars');
+  // The other question is one that the block of « Ensuite » names: a press on its name opens it.
+  await expect(name(page, 'MCP')).toBeInViewport();
   await name(page, 'MCP').click();
   await expect(field).toHaveValue('Selon le rôle');
   await name(page, 'Navigation').click();
@@ -745,6 +747,26 @@ for (const [what, own] of [
     await expect(composer(page)).toHaveValue('D’accord');
   });
 
+test('What the owner typed here stays when another window sends the same words', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, (board) => { board.needsYou.questions = { items: [], more: 0 }; }, true, true, {
+    prepare: (chat) => seedMessages(chat, 1),
+  });
+  const [turn] = rig.chat.turns;
+  turn.message = 'D’accord';
+  const { operation, previous, message } = turn;
+  await composer(page).fill('D’accord');
+  const kept = () => page.evaluate(() => Object.entries(localStorage).filter(([key]) => /:(pending|draft)$/.test(key) && !key.includes(':about:')).map(([key, text]) => [key.split(':').at(-1), text]));
+  await page.evaluate((sent) => {
+    const key = `fleet:dialogue:local:${sent.epoch}:global`;
+    localStorage.setItem(key + ':pending', JSON.stringify(sent));
+    // The other window has cleared the draft that both had, with its message.
+    localStorage.removeItem(key + ':draft');
+  }, { epoch: rig.state.epoch, conversation: 'global', operation, previous, message, draft: message });
+  await poll(page);
+  await expect.poll(kept, 'the message has arrived, and the draft is kept').toEqual([['draft', 'D’accord']]);
+  await expect(composer(page)).toHaveValue('D’accord');
+});
+
 test('A message that arrives after its proposal was put away leaves the same words of the owner', { tag: '@flow' }, async ({ page }) => {
   const rig = await open(page, (board) => {
     board.needsYou.questions = { items: [], more: 0 };
@@ -1150,6 +1172,7 @@ test('The conversation keeps its place where the question leaves only a blank of
   const read = page.locator('[data-part=message]').nth(6);
   await read.evaluate((el) => el.scrollIntoView({ block: 'start' }));
   await afterWorkspaceResize(page);
+  // At this height the composer is pinned over the end of the page: a message as far down as it can go starts under it.
   const before = await top(read);
   expect(before, 'the message starts under the field').toBeGreaterThanOrEqual(await top(page.locator('[data-part=composer]')));
   asked = false;
@@ -1209,6 +1232,23 @@ test('On one page Fleet shows what waits after 30 minutes away on another space,
   await tab(page, 'Fleet').click();
   await page.clock.runFor(500);
   await expect(headline(page), 'once').not.toBeInViewport();
+});
+
+test('On one page an answer given before the visit goes above what waits, from another space too', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 720 });
+  const now = Date.parse('2026-12-15T10:00:00Z');
+  await page.clock.install({ time: now });
+  await open(page, undefined, true, true, { now, prepare: alone });
+  const under = async () => (await top(told(page))) > (await top(headline(page)));
+  await option(page).first().getByRole('radio').check();
+  await card(page).getByRole('button', { name: 'Envoyer la réponse' }).click();
+  await expect(told(page)).toContainText('Griser le bouton Exporter');
+  await expect.poll(under, 'it was just given').toBe(true);
+  await tab(page, 'Mes PR').click();
+  await away(page, '30:00');
+  await tab(page, 'Fleet').click();
+  await expect(headline(page)).toBeInViewport({ ratio: 1 });
+  await expect.poll(under, 'it is of the visit before').toBe(false);
 });
 
 for (const space of ['Fleet', 'Mes PR'])
@@ -1431,6 +1471,20 @@ test('Two that work under one name are two, and one that is read twice is one', 
   alike = true;
   await rig.refresh();
   await expect(line(page)).toHaveText('Iris · activité 1 sur 2 et Iris · activité 2 sur 2 travaillent.');
+});
+
+test('One of a mission hides none of two that the catalogue has under its name', { tag: '@flow' }, async ({ page }) => {
+  await open(page, (board) => {
+    board.needsYou.questions = { items: [], more: 0 };
+    /** Two names for the daemon, one once cleaned: nothing says which of them the mission has. */
+    board.desktop.agents = ['Iris', 'Iris '].map((name) => ({ name, project: 'Portail', state: 'running' as const, fact: 'Analyse CI' }));
+    const [mission] = board.desktop.missions;
+    const [first] = mission.members;
+    const iris = { ...first, state: 'working', work: null, activity: null, pane: { ...first.pane!, agent: 'Iris', state: 'working' }, project: 'Portail' } as typeof first;
+    board.desktop.missions = [{ ...mission, members: [iris] }];
+    board.desktop.others = [];
+  }, true, true);
+  await expect(line(page).getByRole('button', { name: /^Iris/ })).toHaveCount(3);
 });
 
 test('Escape leaves one thing at a time, and nothing picked or written is lost', { tag: '@flow' }, async ({ page }) => {

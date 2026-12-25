@@ -643,11 +643,14 @@ test('News moves nothing that is read in a list, and the focus follows its row, 
 
   await chief(page).focus();
   const at = await spot(list.locator('.scroller'));
+  const stayed = list.getByRole('list', { name: 'Au travail' }).getByRole('button').first();
+  const stayedY = (await stayed.boundingBox())!.y;
   rig.subjects.find((one) => one.slug === 'theme-sombre')!.state = 'working';
   await poll(page);
   await expect(list.getByRole('list', { name: 'En échec' }).getByRole('listitem')).toHaveCount(1);
   await expect(chief(page)).toBeFocused();
-  expect((await spot(list.locator('.scroller')))[1]).toBe(at[1]);
+  expect(Math.abs((await stayed.boundingBox())!.y - stayedY), 'a scroll ends on a pixel of the screen').toBeLessThan(1);
+  expect((await spot(list.locator('.scroller')))[0]).toBeLessThanOrEqual(at[0]);
 });
 
 test('A row that had the focus never takes it from where the owner is since', { tag: '@flow' }, async ({ page }) => {

@@ -273,6 +273,61 @@ pub(super) fn thread_fields(
     Value::Object(view)
 }
 
+fn redact_activity_tool(activity: &mut Value) {
+    if let Some(tool) = activity["tool"].as_str() {
+        let name = tool.split(':').next().unwrap_or_default().to_string();
+        activity["tool"] = Value::String(name);
+    }
+}
+
+struct PrivacyCheck {
+    thread: String,
+    generation: String,
+    private_before: bool,
+    watermark_before: (i64, i64, i64, i64),
+}
+
+fn privacy_check(
+    storage: &Storage,
+    id: &str,
+    target: Option<&ActivityTarget>,
+) -> CallResult<Option<PrivacyCheck>> {
+    let Some(target) = target else {
+        return Ok(None);
+    };
+    let Some(thread) = storage.thread(id)? else {
+        return Ok(None);
+    };
+    let generation = super::conversation::agent::generation(&thread);
+    let watermark_before = storage.agent_privacy_watermark(id, &generation)?;
+    Ok(Some(PrivacyCheck {
+        thread: id.to_string(),
+        generation,
+        private_before: target.private,
+        watermark_before,
+    }))
+}
+
+fn recheck_activity_privacy(
+    storage: &Storage,
+    check: Option<&PrivacyCheck>,
+    activity: &mut Value,
+) -> CallResult<()> {
+    let Some(check) = check else {
+        return Ok(());
+    };
+    if check.private_before || activity.is_null() {
+        return Ok(());
+    }
+    let owes = storage.owes_agent_reply(&check.thread, &check.generation)?;
+    let changed = storage.agent_privacy_watermark(&check.thread, &check.generation)?
+        != check.watermark_before;
+    if owes || changed {
+        redact_activity_tool(activity);
+    }
+    Ok(())
+}
+
 pub async fn thread_activity(
     storage: &Storage,
     homes: &Homes,
@@ -283,10 +338,14 @@ pub async fn thread_activity(
     let Some(target) = activity_target(storage, id)? else {
         return Ok(Value::Null);
     };
+    let check = privacy_check(storage, id, Some(&target))?;
     let homes = homes.clone();
     let working = pane == "working";
-    super::tasks::read_harness_files(move || activity_json(&homes, target, working, now, None))
-        .await
+    let mut out =
+        super::tasks::read_harness_files(move || activity_json(&homes, target, working, now, None))
+            .await?;
+    recheck_activity_privacy(storage, check.as_ref(), &mut out)?;
+    Ok(out)
 }
 
 /// Batch-read thread activities in a single blocking task using a shared
@@ -302,8 +361,11 @@ pub async fn thread_activities(
 ) -> CallResult<Vec<Value>> {
     const MAX_UNPRUNED_ENTRIES: usize = 512;
     let mut targets = Vec::with_capacity(items.len());
+    let mut checks = Vec::with_capacity(items.len());
     for (id, pane) in items {
-        targets.push((activity_target(storage, id)?, pane == "working"));
+        let target = activity_target(storage, id)?;
+        checks.push(privacy_check(storage, id, target.as_ref())?);
+        targets.push((target, pane == "working"));
     }
     if targets.iter().all(|(target, _)| target.is_none()) {
         if prune && let Ok(mut turns) = cache.try_lock() {
@@ -313,7 +375,7 @@ pub async fn thread_activities(
         return Ok(vec![Value::Null; targets.len()]);
     }
     let homes = homes.clone();
-    super::tasks::read_harness_files(move || {
+    let mut out: Vec<Value> = super::tasks::read_harness_files(move || {
         let mut turns = cache
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -336,7 +398,11 @@ pub async fn thread_activities(
         }
         out
     })
-    .await
+    .await?;
+    for (check, activity) in checks.iter().zip(&mut out) {
+        recheck_activity_privacy(storage, check.as_ref(), activity)?;
+    }
+    Ok(out)
 }
 
 /// Read a transcript only when the cache has not seen it in its present state.

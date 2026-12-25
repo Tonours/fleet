@@ -1078,3 +1078,31 @@ test('A subject that waits for the owner is told by its request, then with the o
   await poll(page);
   await expect(since(page).locator('p')).toHaveText(['Droits des invites a fini, sa PR est fusionnée.']);
 });
+
+test('A cleared opening stays hidden after a reload, and comes back with « Afficher l’historique »', { tag: '@flow' }, async ({ page }) => {
+  await day(page, night());
+  await expect(opening(page)).toHaveCount(1);
+  await clear(page);
+  await expect(opening(page)).toHaveCount(0);
+  await page.reload();
+  await expect(request(page)).toBeVisible();
+  await expect(opening(page)).toHaveCount(0);
+  await page.getByRole('button', { name: 'Afficher l’historique' }).click();
+  await expect(opening(page)).toHaveCount(1);
+});
+
+test('A cursor witness change triggers a reread even when epoch and seq stay the same', { tag: '@flow' }, async ({ page }) => {
+  let witness = 'demo1200';
+  const rig = await day(page, {
+    ...night(),
+    adjust: (board) => {
+      board.desktop.feed.cursor = { epoch: 'demo', seq: 1200, witness };
+    },
+  });
+  await expect(opening(page)).toHaveCount(1);
+  const count = reads(rig).length;
+  witness = 'demo1200-pruned';
+  // Drive an ordinary board poll without dispatching visibilitychange so visit stays unchanged.
+  await page.clock.fastForward(6100);
+  await expect.poll(() => reads(rig).length).toBeGreaterThan(count);
+});

@@ -102,6 +102,8 @@ fn text_under<'a>(opened: &Captures<'a>, lines: &mut Split<'a, char>) -> Option<
 pub fn reply(command: &str) -> Option<Reply<'_>> {
     let mut lines = command.split('\n');
     loop {
+        // Cloned before advancing so fallback inspects the current line too
+        // (e.g. commented openers or `echo ... | fleet inbox ...` pipelines).
         let mut rest = lines.clone();
         let line = lines.next()?;
         if let Some(opened) = OPENS.captures(line) {

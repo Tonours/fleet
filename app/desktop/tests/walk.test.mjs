@@ -125,6 +125,16 @@ test('→ on a name of the conversation goes in its subject, and ← comes back 
   assert.deepEqual(walk('ArrowLeft', { ...wide, column: 1, subject: 'export' }), { name: 1 });
   assert.deepEqual(walk('ArrowLeft', { ...wide, column: 1, subject: 'photo' }), { column: 0 });
   assert.deepEqual(walk('ArrowLeft', { ...wide, column: 1, subject: null }), { column: 0 });
+  const repeated = {
+    ...wide,
+    names: [name(0, 'export'), name(0, 'portail'), name(0, 'export'), name(2, 'photo', { row: true })],
+    column: 1,
+    subject: 'export',
+    from: 0,
+    opener: 2,
+  };
+  assert.deepEqual(walk('ArrowLeft', repeated), { name: 2 }, 'returns to the repeated link that opened it');
+  assert.deepEqual(walk('j', repeated), { name: 3, beside: 'photo' }, 'J resumes from that repeated link');
 });
 
 test('a draft keeps every key, an empty field keeps the letters only', () => {

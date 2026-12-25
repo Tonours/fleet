@@ -24,6 +24,10 @@ export interface Cleared {
 /** When it was answered, in milliseconds. */
 export const moment = ({ at }: { at: string }) => Date.parse(at);
 
+/** The answers sent last, at once: those of one decision. Two decisions can have the same time. */
+export const lastSent = <T extends { decision: string }>(answers: readonly T[]) =>
+  answers.filter(({ decision }) => decision === answers.at(-1)?.decision);
+
 /** What became of answers sent at once, as their receipt tells it: each agent once, in the same order. */
 const recipientsOf = (answers: readonly Answered[]): Receipt['recipients'] =>
   answers
@@ -48,15 +52,16 @@ export function weave(
   const from = (hidden ?? (more ? turns[0] : undefined))?.sent ?? 0;
   const shows = (one: { at: string }) => moment(one) > cleared.at && moment(one) >= from && moment(one) < until;
   const told = answers.filter(shows);
-  /** The answers sent at once have one time, the one of their receipt, written the same way. */
-  const known = mine.filter((one) => shows(one) && (one.question !== null || !told.some(({ at }) => at === one.at)));
+  /** The copies of all that was sent with this answer: by its decision, since two decisions can have the same time. */
+  const copies = ({ decision }: { decision: string }) => told.filter((copy) => copy.decision === decision);
+  const known = mine.filter((one) => shows(one) && (one.question !== null || !copies(one).length));
   const rest = [...known, ...told.filter(({ id }) => !known.some((one) => one.id === id))]
     /** Those keep the order of their decision: they come in it, from this window and from the daemon. */
     .sort((a, b) => moment(a) - moment(b))
     .map((one, i, all): Told => {
-      if (all[i + 1]?.at === one.at) return { ...one, recipients: null };
-      const receipt = mine.find((given) => given.receipt && given.at === one.at)?.receipt;
-      return { ...one, recipients: receipt?.recipients ?? recipientsOf(told.filter(({ at }) => at === one.at)) };
+      if (all[i + 1]?.decision === one.decision) return { ...one, recipients: null };
+      const receipt = mine.find((given) => given.receipt && given.decision === one.decision)?.receipt;
+      return { ...one, recipients: receipt?.recipients ?? recipientsOf(copies(one)) };
     });
   const page: Lived[] = [];
   for (const turn of turns) {

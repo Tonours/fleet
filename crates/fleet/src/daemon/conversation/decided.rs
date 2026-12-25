@@ -9,8 +9,9 @@ use serde_json::{Value, json};
 /// The most characters a text keeps.
 const TEXT_CHARS: usize = 2000;
 
-/// The most answers of the owner a page holds, the newest ones.
-const PAGE_ANSWERS: i64 = 50;
+/// The most answers of the owner a page holds, the newest ones. The app says when a
+/// page is full. It draws them all, and more would slow down what the owner types.
+const PAGE_ANSWERS: i64 = 200;
 
 /// A question and its answer. `thread` and `asker` are null when no agent
 /// asked, `asker` alone when Fleet deleted the agent since.
@@ -24,12 +25,15 @@ struct Answered {
     answer: String,
 }
 
-/// An answer of the owner. `state` is what became of it, in the words of its
-/// receipt, or null when no agent waits for it.
+/// An answer of the owner. `decision` is what it was sent with, by the id in its
+/// receipt, or its own id when it was answered alone. Its time does not say it: two
+/// decisions can have the same one. `state` is what became of it, in the words of
+/// its receipt, or null when no agent waits for it.
 #[derive(Serialize)]
 struct Given {
     #[serde(flatten)]
     answered: Answered,
+    decision: String,
     state: Option<String>,
 }
 
@@ -159,6 +163,7 @@ pub(super) fn answers(
     let questions = db.owner_answers(from.as_deref(), until.as_deref(), PAGE_ANSWERS)?;
     let ids: Vec<&str> = questions.iter().map(|q| q.id.as_str()).collect();
     let states = db.deliveries(&ids)?;
+    let decisions = db.answered_with(&ids)?;
     let answers = read_back(db, questions, |question, mut answered, added| {
         let given = &answered.answer;
         let chosen = question.options.iter().any(|option| option.label == *given);
@@ -173,6 +178,7 @@ pub(super) fn answers(
         answered.answer = cut(&words);
         Given {
             answered,
+            decision: decisions.get(&question.id).unwrap_or(&question.id).clone(),
             state: states.get(&question.id).cloned(),
         }
     })?;
@@ -194,10 +200,9 @@ mod tests {
     use serde_json::{Value, json};
     use std::rc::Rc;
 
-    const DAY: &str = "2026-12-24T08:";
-
+    /// This many minutes after eight.
     fn at(minute: i64) -> String {
-        format!("{DAY}{minute:02}:00.000Z")
+        iso_string(parse_ms("2026-12-24T08:00:00.000Z").unwrap() + minute * 60_000)
     }
 
     fn open() -> (tempfile::TempDir, Storage, Connection) {
@@ -313,7 +318,7 @@ mod tests {
             member
         };
         let members: Vec<Value> = ids.iter().map(member).collect();
-        let group = json!({ "request": "r", "title": "Export", "members": members });
+        let group = json!({ "request": ids.join(" "), "title": "Export", "members": members });
         decisions::register(db, &Caller::Owner, Some(group)).unwrap()["id"].take()
     }
 
@@ -322,7 +327,7 @@ mod tests {
         let mut input = json!({ "epoch": db.journal_epoch().unwrap(), "id": decision });
         let shown = decisions::read(db, Some(input.clone())).unwrap();
         input["revision"] = shown["revision"].clone();
-        input["operation"] = json!("op");
+        input["operation"] = json!(format!("op-{}", decision.as_str().unwrap()));
         input["answers"] = answers;
         decisions::submit(db, Some(input), |_, _| Ok(())).unwrap()
     }
@@ -477,9 +482,9 @@ mod tests {
         }
         let group = grouped(&db, &["q1", "q2", "q3"], json!({ "mode": "single" }));
         let keys = ["q1", "q2", "q3"].map(|id| json!({ "id": id, "keys": ["a"] }));
-        sent(&db, &group, json!(keys));
+        let operation = sent(&db, &group, json!(keys))["operation"].take();
         let told = |t1: &str, t2: &str, why: &str| {
-            let input = json!({ "epoch": db.journal_epoch().unwrap(), "operation": "op" });
+            let input = json!({ "epoch": db.journal_epoch().unwrap(), "operation": operation });
             let receipt = decisions::read(&db, Some(input)).unwrap();
             assert_eq!(states(&receipt["recipients"]), [t1, t2], "{why}");
             let list = answers(&db, None);
@@ -515,6 +520,39 @@ mod tests {
         let keys = order.map(|id| json!({ "id": id, "keys": ["a"] }));
         sent(&db, &group, json!(keys));
         assert_eq!(ids(&answers(&db, None)), order);
+    }
+
+    #[test]
+    fn an_answer_names_the_decision_it_was_sent_with_even_when_two_have_one_time() {
+        let (_dir, db, _raw) = open();
+        for id in ["q1", "q2", "q3", "q4", "q5"] {
+            ask(&db, id, QuestionFrom::Thread("t1".into()), "t1");
+            escalate(&db, id, "Quel séparateur ?");
+        }
+        let single = json!({ "mode": "single" });
+        let linked = grouped(&db, &["q2", "q3"], single.clone());
+        grouped(&db, &["q4", "q5"], single);
+        let key = |id: &str| json!({ "id": id, "keys": ["a"] });
+        sent(&db, &json!("q1"), json!([key("q1")]));
+        let receipt = sent(&db, &linked, json!([key("q2"), key("q3")]));
+        let in_a_terminal = QuestionAnswer {
+            key: Some("a".into()),
+            text: None,
+            at: receipt["committed"].as_str().unwrap().into(),
+        };
+        assert!(
+            db.answer_question_by("q4", &in_a_terminal, "owner")
+                .unwrap()
+        );
+        let list = answers(&db, None);
+        assert_eq!(ids(&list), ["q1", "q2", "q3", "q4"]);
+        assert_eq!(list[2]["at"], list[3]["at"]);
+        let decisions = [0, 1, 2, 3].map(|i| list[i]["decision"].clone());
+        assert_eq!(
+            decisions,
+            [json!("q1"), linked.clone(), linked, json!("q4")],
+            "a terminal answers one question of a decision alone"
+        );
     }
 
     #[test]
@@ -642,7 +680,7 @@ mod tests {
         assert_eq!(ids(&list), ["terminal", "app"]);
         assert_eq!(list[1]["answer"], "Un point-virgule\nAvec un en-tête.");
         assert_eq!(list[1]["at"], receipt["committed"]);
-        for field in ["id", "at"] {
+        for field in ["id", "at", "decision"] {
             list[0][field].take();
             list[1][field].take();
         }
@@ -669,7 +707,7 @@ mod tests {
         assert_eq!(ids(&answers(&db, Some(3))), ["before", "older"]);
         assert_eq!(
             newest["answers"][0],
-            json!({ "id": "edge", "at": at(12), "thread": "t1", "asker": "export-csv",
+            json!({ "id": "edge", "at": at(12), "decision": "edge", "thread": "t1", "asker": "export-csv",
                     "question": "Question edge ?", "answer": "Une virgule", "state": "pending" })
         );
     }
@@ -686,14 +724,14 @@ mod tests {
     }
 
     #[test]
-    fn a_page_keeps_the_fifty_newest_answers() {
+    fn a_page_keeps_the_two_hundred_newest_answers() {
         let (_dir, db, _raw) = open();
-        for n in 0..52 {
-            answer(&db, &format!("q{n:02}"), "owner", n, Some("a"), None);
+        for n in 0..202 {
+            answer(&db, &format!("q{n}"), "owner", n, Some("a"), None);
         }
         let given = answers(&db, None);
-        assert_eq!(ids(&given).len(), 50);
-        assert_eq!((ids(&given)[0], ids(&given)[49]), ("q02", "q51"));
+        assert_eq!(ids(&given).len(), 200);
+        assert_eq!((ids(&given)[0], ids(&given)[199]), ("q2", "q201"));
     }
 
     #[test]

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { moment } from './answers';
+import { lastSent, moment } from './answers';
 import { spoken, type Draft, type Receipt } from './decisions';
 import type { Scope } from './desktop';
 import { exchange, type Answered } from './dialogue';
@@ -80,7 +80,7 @@ export function useAnswers(scope: Scope) {
   }
   /** Each page read tells its answers. Only a newer one counts: an older page, or a failure, takes nothing back. */
   function learn(answers: readonly Answered[] = []) {
-    const last = answers.filter(({ at }) => at === answers.at(-1)?.at);
+    const last = lastSent(answers);
     setPast((was) => (when(last) > when(was) ? last : was));
     know(true);
     readAt.current = Date.now();
@@ -90,7 +90,7 @@ export function useAnswers(scope: Scope) {
     know(Date.now() - readAt.current < recent);
   }
   /** An answer found again without its words does not say who got it: the copy of the daemon does. */
-  const mine = given.filter(({ decision, question }) => decision === given.at(-1)?.decision && question !== null);
+  const mine = lastSent(given).filter(({ question }) => question !== null);
   const answered = when(past) > when(mine) ? past : mine;
   const reads = scope.board.desktop.dialogue && !scope.disabled;
   return { given, add, learn, back, answered: reads && !known ? undefined : answered };

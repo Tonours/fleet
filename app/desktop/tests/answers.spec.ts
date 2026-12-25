@@ -32,6 +32,7 @@ function say(chat: Chat, ...times: number[]) {
 /** What the owner answered in a terminal. The daemon keeps it with its question. */
 const given = (id: string, time: number, more?: Partial<Answered>): Answered => ({
   id,
+  decision: id,
   at: new Date(time).toISOString(),
   thread: search.id,
   asker: search.slug,
@@ -193,6 +194,25 @@ for (const [width, height] of [[900, 720], [1512, 944]])
     await expect(told(page)).toHaveCount(2);
     expect((await past(page)).at(-1)).toBe('Question neuve ?');
   });
+
+test('A page tells 200 answers at most, the latest, and says so once it holds as many', { tag: '@flow' }, async ({ page }) => {
+  const { chat } = await day(page, {
+    subjects: [portal, search],
+    prepare(chat) {
+      say(chat, at('06:00'), at('08:30'));
+      chat.state.answers = every(0.5, 201, at('06:10')).map((time, i) => given(String(i), time));
+    },
+  });
+  const full = 'Cette page montre 200 réponses au plus, les plus récentes.';
+  await expect(told(page)).toHaveCount(200);
+  expect((await past(page)).slice(0, 2)).toEqual(['Tour 0', 'Question 1 ?']);
+  await expect(page.getByText(full)).toHaveCount(1);
+  await expect(told(page).first()).toContainText(full);
+  chat.state.answers!.splice(0, 2);
+  await poll(page);
+  await expect(told(page)).toHaveCount(199);
+  await expect(page.getByText(full)).toHaveCount(0);
+});
 
 test('An exchange names its agent and opens it, or says « Un agent » once Fleet has deleted it', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1512, height: 944 });
@@ -412,7 +432,9 @@ test('The second column does not wait for an answer that nobody tells', { tag: '
 
 test('After an absence the second column holds the last one answered, here or in a terminal', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1512, height: 944 });
-  const terminal = (id: string, time: string, { id: thread, slug: asker } = guests) => given(id, at(time), { thread, asker });
+  const terminal = (id: string, time: string, { id: thread, slug: asker } = guests, more?: Partial<Answered>) =>
+    given(id, at(time), { thread, asker, ...more });
+  const together = { decision: 'ensemble' };
   const { chat, holdRequest } = await day(page, {
     ...morning(),
     asks: [place],
@@ -434,13 +456,17 @@ test('After an absence the second column holds the last one answered, here or in
   await expect.poll(held.waiting).toBe(true);
   held.release(chat.handle({ conversation: { epoch: 'demo', conversation: 'global' } }));
   await expect(name(page)).toHaveText('portail/filtres-de-recherche');
-  /** Given at once: the first one counts, as in this window. */
-  chat.state.answers!.push(terminal('ensemble 1', '08:50'), terminal('ensemble 2', '08:50', portal));
+  /** Given at once: the first one counts, as in this window. One given alone is not of them, even at the same time. */
+  chat.state.answers!.push(
+    terminal('seule', '08:50', portal),
+    terminal('ensemble 1', '08:50', guests, together),
+    terminal('ensemble 2', '08:50', portal, together),
+  );
   await poll(page);
-  await expect(told(page)).toHaveCount(4);
+  await expect(told(page)).toHaveCount(5);
   await expect(name(page), 'news turn no page').toHaveText('portail/filtres-de-recherche');
   await older(page).click();
-  /** A list waits for the older page. One line alone is refused at once while the four of the newest page still show. */
+  /** A list waits for the older page. One line alone is refused at once while the five of the newest page still show. */
   await expect(asking(page)).toHaveText([/Question ancienne \?/]);
   await away();
   await expect(name(page), 'an older page takes nothing back').toHaveText('Oscar · portail');
@@ -482,7 +508,11 @@ test('After an absence the page of an agent stays when it was answered at once w
   await expect(name(page)).toContainText('Nora');
   await headline(page).blur();
   await page.evaluate(() => window.dispatchEvent(new Event('blur')));
-  chat.state.answers!.push(given('ensemble 1', at('08:50'), { thread: guests.id, asker: guests.slug }), given('ensemble 2', at('08:50')));
+  const together = { decision: 'ensemble' };
+  chat.state.answers!.push(
+    given('ensemble 1', at('08:50'), { ...together, thread: guests.id, asker: guests.slug }),
+    given('ensemble 2', at('08:50'), together),
+  );
   await page.clock.fastForward('30:00');
   await expect(told(page)).toHaveCount(3);
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
@@ -531,10 +561,11 @@ test('An answer found again without its words gets them from the daemon', { tag:
   await expect(told(page).last()).toContainText('C’est transmis aux agents.');
 });
 
-for (const [what, list] of [
+const lists: [string, Answered[] | undefined][] = [
   ['an older daemon', undefined],
   ['a malformed list', [given('bonne', at('08:10')), given('fausse', at('08:20'), { at: 'hier' })]],
-] as const)
+];
+for (const [what, list] of lists)
   test(`AC-13 · with ${what} the messages show, and the exchanges of this window with them`, { tag: '@flow' }, async ({ page }) => {
     const { chat, calls } = await day(page, { ...morning(), prepare: (chat) => say(chat, at('08:00'), at('08:30')) });
     const { handle } = chat;

@@ -90,6 +90,8 @@ test('a target that no group could hold is refused', t => {
   assert.throws(() => testFiles(elsewhere), /declared is not a file of tests\//);
   const gated = project(t, { 'tests/wanted.rs': '' }, '[features]\ndefault = ["on"]\non = []\n[[test]]\nname = "wanted"\nrequired-features = ["on"]\n');
   assert.throws(() => testFiles(gated), /wanted has required-features/);
+  const hyphenated = project(t, { 'tests/two-words.rs': '' });
+  assert.throws(() => testFiles(hyphenated), /two-words cannot name the module/);
 });
 
 for (const args of [[], ['0'], ['1.5'], ['four']]) {

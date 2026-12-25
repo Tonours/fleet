@@ -83,7 +83,7 @@ jobs:
         id: rust
         with:
           toolchain: stable
-      # Cargo builds each package in a folder of its name under target/debug/build, since 1.100.
+      # Since 1.100, target/debug/build has a folder per package with all that Cargo made for it: compiled code, fingerprints and build scripts.
       - name: Restore the compiled dependencies
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

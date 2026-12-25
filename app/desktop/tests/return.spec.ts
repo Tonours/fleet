@@ -667,6 +667,7 @@ test('AC-3 · a pull request and an agent that arrive rename nobody in the page 
   await expect(names).toHaveText([/^Exports 12 ci, /, /^Export csv, /]);
   await page.keyboard.press('Escape');
   await door.click();
+  // The agent that came has the same short name, « Export csv »: each one now shows its whole name.
   await expect(names, 'opened again').toHaveText([/^Exports par lot, /, /^export-csv, /]);
 });
 

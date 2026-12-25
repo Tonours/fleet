@@ -109,7 +109,9 @@ impl Storage {
 
     /// The title of the PR of each thread, from the newest event that names this PR. GitHub lists a PR
     /// only while it is open, and a thread can have events of another kind or of another PR. The end of
-    /// a PR has its last title and names no thread: its subject is `owner/repo#7`.
+    /// a PR has its last title and names no thread: its subject is `owner/repo#7`. A PR that Fleet found
+    /// already open, then merged without any event, was told to nobody: it has no title here, and Desktop
+    /// writes « PR 7 », as docs/desktop.md says of a name without a title.
     pub(crate) fn pull_titles(
         &self,
         threads: &[&str],

@@ -203,6 +203,9 @@ test('then it is failed: the agent, its checks, or a conflict that only « Mes P
     [{ base: 'Working', fact: 'Working · note: #7 · Checks failed (3m ago)' }, 'going', 'En cours'],
     [{ base: 'Working', fact: 'Working · note: lint · checks failed (3m ago)' }, 'going', 'En cours'],
     [{ base: 'Working', fact: 'Working · note: lint · checks failed (3m ago) · review awaiting' }, 'going', 'En cours'],
+    // A note without its time ends the fact with the words of the agent.
+    [{ base: 'Working', note: 'lint · checks failed', fact: 'Working · note: lint · checks failed' }, 'going', 'En cours'],
+    [{ base: 'Working', note: 'lint · checks failed', fact: 'Working · note: lint · checks failed · checks failed' }, 'failed', 'CI en échec'],
   ]);
   const review = { base: '#7 · Awaiting review', stage: 'review', pr: pull(7) };
   const conflict = listed('blocked', 7, 'Conflicts with base · follow-up start queued');

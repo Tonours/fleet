@@ -1229,6 +1229,7 @@ export function Conversation({
   }
 
   const isPending = page?.turns.at(-1)?.state === 'pending';
+  const missionName = distinctNames((page?.index ?? []).map(({ label }) => label), scope.board);
   const clearKey = !subject && page ? prefix + page.id + ':cleared' : undefined;
   const [clearMark, setClearMark] = useState<Cleared & { key: string }>();
   const cleared = clearKey && clearMark?.key === clearKey ? clearMark : clearedThrough(clearKey);
@@ -1711,7 +1712,7 @@ export function Conversation({
                       title={wholeName(item.label, scope.board)}
                       onClick={() => history(item.id, item.label)}
                     >
-                      {shortName(item.label, scope.board)}
+                      {missionName(item.label)}
                     </Button>
                   ))}
                   {offset > 0 && (

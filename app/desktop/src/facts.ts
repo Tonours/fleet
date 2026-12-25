@@ -156,13 +156,16 @@ export function memberState(member: Member, board: Snapshot, terminal?: string):
   if (pane === 'blocked') return { kind: 'waiting', text: terminal ?? statusText('Pane blocked') };
   // Once finished it no longer moves, so the hour of a late reading says nothing.
   if (member.state === 'resolved') return { kind: 'done', text: statusText(fact) };
-  // A merged PR ends the work before a failure is looked for: an agent that fails after the merge takes nothing away.
+  // The order is the rule of docs/desktop.md, « Observed agents »: a merged PR ends the work before a failure is
+  // looked for. The work is in the branch, so an agent that fails after the merge stays done, on purpose.
   if (member.pr?.state === 'MERGED')
     return { kind: 'done', text: statusText(fact === 'Finishing after merge' ? fact : 'Merged') };
   if (member.state === 'failed') return { kind: 'failed', text: statusText(fact) };
   // The daemon adds red checks at the end of a fact that tells something else. Nothing follows them: one word of the PR
-  // gives its checks or its review, never both (`add_signals` in `daemon/board.rs`), and a note stands before.
-  if (fact === 'Checks failed' || member.fact.endsWith(' · checks failed'))
+  // gives its checks or its review, never both (`add_signals` in `daemon/board.rs`), and a note stands before. The
+  // words of the note are the agent's own: they tell no check.
+  const signalled = member.note ? member.fact.split(` · note: ${member.note}`).join('') : member.fact;
+  if (fact === 'Checks failed' || signalled.endsWith(' · checks failed'))
     return { kind: 'failed', text: pullState('Checks failed', board) };
   if (listed?.row.fact.startsWith('Conflicts with base'))
     return { kind: 'failed', text: 'PR en conflit' + lateHour(board) };

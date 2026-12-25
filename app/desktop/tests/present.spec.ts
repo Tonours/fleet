@@ -587,6 +587,7 @@ for (const [what, board] of [['named by the daemon', busy], ['of the other tests
       const line = await waits.nth(i).innerText();
       await waits.nth(i).click();
       await expect(waits).toHaveCount(0);
+      await expect(request(page).getByText(/^(Décision en attente de chargement\.|Lecture en cours…)$/), line).toHaveCount(0);
       expect.soft(await raw(page), line).toEqual([]);
       await others.click();
     }

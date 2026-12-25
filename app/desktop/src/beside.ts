@@ -8,6 +8,8 @@ export interface Asking {
   decision?: string;
   /** The one that asks. Undefined while the decision is being read, null when no thread is known. */
   thread?: string | null;
+  /** The project/slug label of who asks, used to disambiguate colliding thread ids across missions. */
+  asker?: string | null;
   /** The name that the first column gives it, and its whole name for the tooltip. */
   name?: string;
   whole?: string;
@@ -26,7 +28,7 @@ export interface Known {
    * What the owner answered last, at once, here or in a terminal: several questions can be linked.
    * Undefined while it is being read.
    */
-  answered: readonly { id: string; thread: string | null }[] | undefined;
+  answered: readonly { id: string; thread: string | null; asker?: string | null }[] | undefined;
   /** Failures first. Null while it is being read, empty when it cannot be. */
   moved: readonly string[] | null;
   /** « Tous les sujets », in their order. */

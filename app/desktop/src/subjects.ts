@@ -65,24 +65,45 @@ const asks = ({ question, line }: Waiting) =>
 /** Every agent of the reading once, under what it is now, then the activities that belong to no subject. */
 export function everySubject(board: Reading, waits: readonly Waiting[], agents: readonly ObservedAgent[]): Group[] {
   const rows: Record<Kind, Row[]> = { wait: [], fail: [], quiet: [], work: [], done: [], rest: [], other: [] };
-  const members = new Map(board.desktop.missions.flatMap((mission) => mission.members.map((member) => [member.id, member])));
+  const byExact = new Map<string, Member>(
+    board.desktop.missions.flatMap((mission) =>
+      mission.members.map((member) => [`${mission.id}\0${member.id}\0${member.generation ?? ''}`, member] as const),
+    ),
+  );
+  const byMember = new Map<string, Member[]>();
+  for (const mission of board.desktop.missions) {
+    for (const member of mission.members) {
+      const list = byMember.get(member.id) ?? [];
+      list.push(member);
+      byMember.set(member.id, list);
+    }
+  }
   /** What each agent waits for: the first of its requests. */
   const asked = new Map(waits.map((one) => [one.thread, asks(one)] as const).reverse());
   const seen = new Set<string>();
+  const seenThreads = new Set<string>();
   /** A blocked terminal has one row, and no check of one is lost. */
   const checks = new Set(waits.filter(({ check }) => check?.kind === 'blocked'));
 
   for (const item of agents) {
     const { key, thread, exactRef, project, statusLabel, sourceLabel, fullName, name } = item;
     const row = { id: thread?.member ?? key, name: toldApart(item, agents), whole: inFull(item) };
-    const member = thread && members.get(thread.member);
+    const exactKey = exactRef ? `${exactRef.missionId}\0${exactRef.memberId}\0${exactRef.generation ?? ''}` : undefined;
+    const member = (exactKey ? byExact.get(exactKey) : undefined) ?? (thread ? byMember.get(thread.member)?.[0] : undefined);
     if (member) {
-      if (seen.has(member.id)) continue;
-      seen.add(member.id);
+      const dedupeKey = exactKey ?? member.id;
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+      const uniqueThread = (byMember.get(member.id)?.length ?? 0) === 1;
+      if (uniqueThread) seenThreads.add(member.id);
       /** An older daemon gives no session: it names the terminal of a thread by the id of that thread. */
       const own = [...checks].find(({ check }) => (check!.id ? check!.id === member.session : check!.agent === member.id));
       if (own && member.pane?.state === 'blocked') checks.delete(own);
-      rows[kindOf(member, board)].push({ ...row, does: asked.get(member.id) ?? standing(item), agent: exactRef ?? undefined });
+      rows[kindOf(member, board)].push({
+        ...row,
+        does: (uniqueThread ? asked.get(member.id) : undefined) ?? standing(item),
+        agent: exactRef ?? undefined,
+      });
     } else if (item.source === 'other' && statusLabel === 'Bloqué') {
       const request = [...checks].find(({ whole }) => whole?.toLowerCase() === (fullName ?? name).toLowerCase());
       if (request) checks.delete(request);
@@ -93,7 +114,7 @@ export function everySubject(board: Reading, waits: readonly Waiting[], agents: 
   }
   for (const request of waits) {
     const { key: id, name, whole, line, thread, check } = request;
-    if (seen.has(thread ?? '') || (check?.kind === 'blocked' && !checks.has(request))) continue;
+    if (seenThreads.has(thread ?? '') || (check?.kind === 'blocked' && !checks.has(request))) continue;
     rows.wait.push({ id, name: name ?? line, whole, does: name ? asks(request) : '', request });
   }
 

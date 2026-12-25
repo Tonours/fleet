@@ -310,6 +310,36 @@ for (const width of [900, 1280])
       await expect.poll(() => fromEnd(page)).toBeLessThan(2);
     });
 
+test('a reader back where the End key led stays there when more comes', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, clock(), true, true);
+  seedMessages(rig.chat, 14);
+  await rig.refresh();
+  await expect(page.locator('[data-part=message]')).toHaveCount(14);
+  const main = page.getByRole('main');
+  await main.evaluate((el) => (el.scrollTop = 0));
+  await main.press('End');
+  await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+  const [followed, stayed] = await main.evaluate(async (el) => {
+    const drawn = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    const comes = async () => {
+      const more = document.createElement('p');
+      more.style.height = '120px';
+      [...el.querySelectorAll('[data-part=message]')].at(-1)!.append(more);
+      await drawn();
+    };
+    const ended = el.scrollTop;
+    await comes();
+    const followed = el.scrollTop - ended;
+    /** The scroll bar tells no key and no wheel. */
+    el.scrollTop = ended;
+    await drawn();
+    await comes();
+    return [followed, el.scrollTop - ended];
+  });
+  expect(followed).toBeGreaterThan(119);
+  expect(stayed).toBeCloseTo(0, 0);
+});
+
 test('a reader back where the page ended stays there, after a key in the field, a wheel up or a click', { tag: '@flow' }, async ({ page }) => {
   const rig = await open(page, clock(), true, true);
   seedMessages(rig.chat, 14);

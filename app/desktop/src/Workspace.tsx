@@ -467,7 +467,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   /** The app opens again, on what waits first now, unless the owner had left something open or half written. */
   const visit = useVisit(board.at, () => {
     forget(given.length);
-    if (subject.opened || modalOpen() || conversationDraft || decisionDraft) return;
+    if (subject.opened || subject.drafted() || modalOpen() || conversationDraft || decisionDraft) return;
     flushSync(() => {
       if (!kept && !lost) pick(undefined);
       openAgain((n) => n + 1);

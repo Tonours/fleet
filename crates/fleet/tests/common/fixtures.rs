@@ -3,6 +3,7 @@
 //! herdr state directory, and a shell stub that records its arguments.
 #![allow(dead_code)]
 
+use super::common::database::open_storage;
 use serde_json::Value;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;

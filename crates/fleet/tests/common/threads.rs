@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 
+use super::common::database::open_storage;
 use crate::common::temp_dir;
 use fleet::config::schema::{
     FleetSpec, HARNESS_KINDS, HarnessKind, HarnessProfile, ProjectSpec, Rules,
@@ -566,7 +567,7 @@ pub fn reopened(env: Env, projects: Vec<ProjectSpec>) -> Env {
 }
 
 fn build(dir: String, projects: Vec<ProjectSpec>, extra: impl FnOnce(&mut ThreadDeps)) -> Env {
-    let storage = Rc::new(Storage::open(format!("{dir}/fleet.sqlite")).expect("open"));
+    let storage = Rc::new(open_storage(format!("{dir}/fleet.sqlite")).expect("open"));
     let (run, _) = storage
         .begin_run(i64::from(std::process::id()))
         .expect("begin run");

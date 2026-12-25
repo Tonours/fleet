@@ -1,3 +1,4 @@
+use super::common::database::open_storage;
 use crate::common::support::{Setup, call, run};
 use crate::common::{FleetFixture, write_fleet};
 use crate::support::{Fake, fake, write_script};
@@ -5,7 +6,6 @@ use fleet::config::schema::SlackConfig;
 use fleet::daemon::daemon::start_daemon;
 use fleet::daemon::slack::api::SlackApi;
 use fleet::daemon::slack::{Request, Slack, SlackOptions, TopoFn, create_slack};
-use fleet::storage::db::Storage;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::json;
 use std::cell::{Cell, RefCell};
@@ -75,7 +75,7 @@ fn rig(url: &str) -> Rig {
     let fake = fake();
     prepare(&fake, url);
     let db = crate::common::temp_dir();
-    let storage = Rc::new(Storage::open(db.path().join("fleet.sqlite")).expect("open"));
+    let storage = Rc::new(open_storage(db.path().join("fleet.sqlite")).expect("open"));
     let lines = Rc::new(RefCell::new(Vec::<String>::new()));
     let sleeps = Rc::new(RefCell::new(Vec::<Duration>::new()));
     let limit = Rc::new(Cell::new(usize::MAX));
@@ -575,7 +575,7 @@ fn assert_watcher_route(entry: &str) {
         }));
         if entry == "old-row" {
             std::fs::create_dir_all(setup.data_dir()).unwrap();
-            let storage = Storage::open(setup.data_dir().join("fleet.sqlite")).unwrap();
+            let storage = open_storage(setup.data_dir().join("fleet.sqlite")).unwrap();
             storage
                 .insert_slack_review(&fleet::storage::db::SlackReview {
                     thread: format!("w-{}", "1".repeat(32)),
@@ -603,7 +603,7 @@ fn assert_watcher_route(entry: &str) {
             // Seed a pending thread review on the same own PR to prove own-PR refusal
             // runs BEFORE pending_slack_review_for deduplication.
             std::fs::create_dir_all(setup.data_dir()).unwrap();
-            let storage = Storage::open(setup.data_dir().join("fleet.sqlite")).unwrap();
+            let storage = open_storage(setup.data_dir().join("fleet.sqlite")).unwrap();
             storage
                 .record_thread_with_slack_review(
                     &fleet::storage::db::NewThread {

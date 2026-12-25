@@ -13,6 +13,7 @@ mod platform;
 #[path = "common/sessions.rs"]
 mod sessions;
 
+use common::database::open_storage;
 use common::support::{call, run, spawn_daemon_with};
 use common::{
     Fleet, FleetFixture, agent_file_default, files, temp_dir, text as path_text, write_fleet,
@@ -221,7 +222,7 @@ fn executor_with(
 ) -> Harness {
     let source = temp_dir();
     let db = temp_dir();
-    let storage = Rc::new(Storage::open(db.path().join("fleet.sqlite")).expect("open"));
+    let storage = Rc::new(open_storage(db.path().join("fleet.sqlite")).expect("open"));
     seed_session(&storage);
     let lines = Rc::new(RefCell::new(Vec::<String>::new()));
     let fatal = Rc::new(RefCell::new(Vec::<String>::new()));
@@ -793,7 +794,7 @@ fn stops_within_its_bound_then_a_late_job_touches_no_storage_and_the_next_run_re
                 stop_wait_ms: Some(300),
             })
         };
-        let storage = Rc::new(Storage::open(&path).expect("open"));
+        let storage = Rc::new(open_storage(&path).expect("open"));
         seed_session(&storage);
         storage.record_proposal(&fields("HELD")).expect("proposal");
         let first = make(&storage);
@@ -978,7 +979,7 @@ fn seed(fixture: &Fixture, body: impl FnOnce(&Storage)) {
         .mode(0o700)
         .create(fixture.data_dir())
         .expect("data dir");
-    let storage = Storage::open(fixture.data_dir().join("fleet.sqlite")).expect("open");
+    let storage = open_storage(fixture.data_dir().join("fleet.sqlite")).expect("open");
     let run = seed_session(&storage);
     body(&storage);
     storage.end_run(run, RunEnd::Clean).expect("end run");

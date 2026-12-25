@@ -2,6 +2,7 @@
 //! speaks the real JSON request shape without a core or native host.
 mod common;
 
+use common::database::open_storage;
 use common::support::run;
 use fleet::daemon::board::{BoardPaneState, read_pane_state};
 use fleet::daemon::panes::{PaneDeps, PaneStateFn, PaneStatus, Panes, create_panes};
@@ -68,7 +69,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
 });
 "#).unwrap();
         std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let storage = Rc::new(Storage::open(dir.path().join("fleet.sqlite")).unwrap());
+        let storage = Rc::new(open_storage(dir.path().join("fleet.sqlite")).unwrap());
         let (run, _) = storage.begin_run(1).unwrap();
         let table = Rc::new(Table::default());
         let herdr: Rc<dyn PaneRuntime> = Rc::new(create_hc(HcOptions {

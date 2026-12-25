@@ -8,6 +8,7 @@ mod fixtures;
 #[path = "common/platform.rs"]
 mod platform;
 
+use common::database::open_storage;
 use common::support::{Setup, call, run};
 use common::{
     Fleet, FleetFixture, agent_file, agent_file_default, files, project_file_default, temp_dir,
@@ -123,7 +124,7 @@ fn unit() -> Unit {
         projects: files(&[("p1.md", &p1()), ("p2.md", &p2())]),
     });
     let db = temp_dir();
-    let storage = Rc::new(Storage::open(db.path().join("fleet.sqlite")).expect("open"));
+    let storage = Rc::new(open_storage(db.path().join("fleet.sqlite")).expect("open"));
     let (run, _) = storage.begin_run(1).expect("run");
     storage
         .begin_session(
@@ -1117,7 +1118,7 @@ fn reloads_owner_and_approved_project_edits_without_a_restart() {
         });
         let daemon = start_daemon(options).await.expect("start");
         let socket = daemon.socket_path.clone();
-        let side = Rc::new(Storage::open(setup.data_dir().join("fleet.sqlite")).expect("open"));
+        let side = Rc::new(open_storage(setup.data_dir().join("fleet.sqlite")).expect("open"));
         let renamed = p1().replace("First", "Renamed");
         assert_eq!(
             call(

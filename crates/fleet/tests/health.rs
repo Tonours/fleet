@@ -1,4 +1,8 @@
 //! Portable health recorder/storage tests; no native host or fixture processes.
+#[path = "common/database.rs"]
+mod database;
+
+use database::open_storage;
 use fleet::harness::run::{ReadCommandOptions, read_command};
 use fleet::health::{Outcome, Recorder};
 use fleet::storage::db::Storage;
@@ -13,7 +17,7 @@ const AT: i64 = 1_794_830_400_000;
 
 fn storage() -> (tempfile::TempDir, Storage) {
     let dir = tempfile::tempdir().unwrap();
-    let storage = Storage::open(dir.path().join("health.sqlite")).unwrap();
+    let storage = open_storage(dir.path().join("health.sqlite")).unwrap();
     (dir, storage)
 }
 
@@ -115,7 +119,7 @@ async fn failure_and_dropped_future_are_distinct_and_recorders_are_isolated() {
 fn failed_batch_rolls_back_and_retry_does_not_double_count() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("health.sqlite");
-    let storage = Storage::open(&path).unwrap();
+    let storage = open_storage(&path).unwrap();
     let recorder = Recorder::new(Rc::new(|_| {}), Rc::new(|| AT));
     storage.set_health_recorder(recorder.clone()).unwrap();
     recorder.socket("a", true).finish(Outcome::Ok);
@@ -136,7 +140,7 @@ fn failed_batch_rolls_back_and_retry_does_not_double_count() {
     assert_eq!(result["health"]["socket"]["z"]["calls"], 1);
     assert_eq!(result, metrics(&storage, AT, AT + 1));
     storage.close().unwrap();
-    let reopened = Storage::open(&path).unwrap();
+    let reopened = open_storage(&path).unwrap();
     assert_eq!(result, metrics(&reopened, AT, AT + 1));
 }
 
@@ -199,7 +203,7 @@ fn keys_are_bounded_unknowns_collapse_and_prune_keeps_the_partial_hour() {
     let recorder = Recorder::new(Rc::new(|_| {}), Rc::new(|| AT));
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("health.sqlite");
-    let storage = Storage::open(&path).unwrap();
+    let storage = open_storage(&path).unwrap();
     storage.set_health_recorder(recorder.clone()).unwrap();
     for i in 0..1000 {
         recorder
@@ -310,7 +314,7 @@ fn restarting_preserves_binary_key_admission_cap() {
     let at = fleet::time::now_ms().div_euclid(hour_ms) * hour_ms;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("health.sqlite");
-    let storage = Storage::open(&path).unwrap();
+    let storage = open_storage(&path).unwrap();
     let recorder = Recorder::new(Rc::new(|_| {}), Rc::new(move || at));
     storage.set_health_recorder(recorder.clone()).unwrap();
     for i in 0..32 {
@@ -319,7 +323,7 @@ fn restarting_preserves_binary_key_admission_cap() {
             .finish(Outcome::Ok);
     }
     storage.close().unwrap();
-    let storage = Storage::open(&path).unwrap();
+    let storage = open_storage(&path).unwrap();
     let recorder = Recorder::new(Rc::new(|_| {}), Rc::new(move || at));
     storage.set_health_recorder(recorder.clone()).unwrap();
     recorder

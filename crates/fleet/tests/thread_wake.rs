@@ -8,6 +8,7 @@ mod scripted;
 #[path = "common/threads.rs"]
 mod support;
 
+use common::database::open_storage;
 use common::support::{FakeGh, Setup, fake_gh, run};
 use common::{FleetFixture, files, project_file_default, temp_dir, write_fleet};
 use fleet::config::schema::{HarnessKind, HarnessProfile, ProjectSpec, Rules};
@@ -2829,8 +2830,7 @@ fn ci_recovery_survives_reopening_and_only_counts_new_observations() {
         let url = json!("https://github.com/acme/app/pull/7");
         t.gh.set(&json!({"prs":[pr(&[("url",url.clone()),("headRefOid",json!(t.head)),("statusCheckRollup",json!([lint_json()]))])]}));
         t.pr_sweep().await;
-        let reopened =
-            fleet::storage::db::Storage::open(format!("{}/fleet.sqlite", t.env.dir)).unwrap();
+        let reopened = open_storage(format!("{}/fleet.sqlite", t.env.dir)).unwrap();
         let incident_lines = || {
             fleet::daemon::brief::changelog(&reopened, "2000", "9999")
                 .unwrap()

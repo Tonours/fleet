@@ -13,6 +13,7 @@ mod fixtures;
 #[path = "common/platform.rs"]
 mod platform;
 
+use common::database::open_storage;
 use common::support::{Setup, call, run};
 use common::{FleetFixture, agent_file, files, temp_dir, write_fleet};
 use fixtures::{bound_herdr, raw_rows, storage_error};
@@ -63,7 +64,7 @@ struct Seeded {
 fn seeded() -> Seeded {
     let dir = temp_dir();
     let path = dir.path().join("fleet.sqlite");
-    let storage = Rc::new(Storage::open(&path).expect("open"));
+    let storage = Rc::new(open_storage(&path).expect("open"));
     let (run, _) = storage.begin_run(1).expect("run");
     storage
         .begin_session("shot", run.id, "claude", None, Some("alpha"), None, None)
@@ -1333,7 +1334,7 @@ fn shows_nothing_for_a_one_shot_its_question_an_open_ask_a_working_blocked_or_id
             })
             .await
             .expect("one-shot");
-        let side = Storage::open(live.setup.data_dir().join("fleet.sqlite")).expect("open");
+        let side = open_storage(live.setup.data_dir().join("fleet.sqlite")).expect("open");
         let current = fleet::time::now_ms();
         let hour_ago = current - 60 * MINUTE;
         side.record_proposal(&NewProposal {
@@ -1414,7 +1415,7 @@ fn interrupts_while_paused_and_stops_after_the_sweep_in_flight_recording_what_it
             .await
             .expect("prompt");
         call(&daemon.socket_path, json!({"method": "pause"})).await;
-        let side = Storage::open(live.setup.data_dir().join("fleet.sqlite")).expect("open");
+        let side = open_storage(live.setup.data_dir().join("fleet.sqlite")).expect("open");
         ask_escalated(&side, &asked("Q1", None, now()), "Go ahead?");
         side.close().expect("close");
         wait_for(|| notification_calls(&fake) == 1, 10_000).await;
@@ -2447,7 +2448,7 @@ fn desktop_hour_keeps_requests_quiet_and_one_risk_survives_restart() {
                 .contains("Ticket Z-1 · Valider le contenu")
         );
         ticket(db, "T", "Product", TicketState::Started, Some("t"));
-        let reopened = Rc::new(Storage::open(&seed.path).unwrap());
+        let reopened = Rc::new(open_storage(&seed.path).unwrap());
         let again = rig(&reopened);
         again.clock.set(now() + 60 * MINUTE);
         again.interruptions.sweep().await;
@@ -2511,7 +2512,7 @@ fn desktop_workday_remembers_the_deadline_and_restores_ordinary_notifications_on
                 .contains("Zendesk")
         );
 
-        let resumed = Rc::new(Storage::open(&seed.path).unwrap());
+        let resumed = Rc::new(open_storage(&seed.path).unwrap());
         let next = rig(&resumed);
         next.clock.set(now() + 30_000);
         next.interruptions.sweep().await;
@@ -2521,7 +2522,7 @@ fn desktop_workday_remembers_the_deadline_and_restores_ordinary_notifications_on
             morning.interruptions.sweep().await;
         }
         assert_eq!(morning.notifier.shown().len(), 1);
-        let reopened = Rc::new(Storage::open(&seed.path).unwrap());
+        let reopened = Rc::new(open_storage(&seed.path).unwrap());
         let evening = rig(&reopened);
         evening.clock.set(now() + 10 * HOUR);
         for _ in 0..2 {

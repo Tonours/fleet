@@ -10,6 +10,7 @@ mod fixtures;
 #[path = "common/platform.rs"]
 mod platform;
 
+use common::database::open_storage;
 use common::support::{Setup, call, run};
 use common::{FleetFixture, temp_dir, write_fleet};
 use fixtures::{bound_herdr, raw_rows};
@@ -1114,7 +1115,7 @@ async fn worker_refused_and_coordinator_reaches_handler(prompt: &'static str) {
     {
         let rig = rig();
         std::fs::create_dir_all(rig.data()).expect("data dir");
-        let storage = Storage::open(rig.data().join("fleet.sqlite")).expect("open");
+        let storage = open_storage(rig.data().join("fleet.sqlite")).expect("open");
         let dirs = [("coord", None), ("worker", Some("coord"))].map(|(id, parent)| {
             let dir = temp_dir();
             storage
@@ -1542,7 +1543,7 @@ fn labels_a_threads_workspace_with_its_project_and_slug_and_closes_it_or_one_wit
     run(async {
         let rig = rig();
         std::fs::create_dir_all(rig.data()).expect("data dir");
-        let storage = Storage::open(rig.data().join("fleet.sqlite")).expect("open");
+        let storage = open_storage(rig.data().join("fleet.sqlite")).expect("open");
         let dirs = [("t1", temp_dir()), ("t2", temp_dir())];
         for (id, dir) in &dirs {
             storage
@@ -2218,7 +2219,7 @@ fn ending_a_pane_preserves_a_workspace_with_an_unverified_session() {
         let cwd = temp_dir();
         let id = start(&daemon, cwd.path(), "a").await;
         let path = rig.data().join("fleet.sqlite");
-        let storage = Storage::open(&path).expect("open storage");
+        let storage = open_storage(&path).expect("open storage");
         let session = storage.session(&id).unwrap().expect("active session");
         storage
             .begin_session(
@@ -2582,7 +2583,7 @@ fn cuts_the_grace_short_when_the_daemon_stops() {
 
 fn record_topic(rig: &Rig, threads: &[(&str, Option<&str>)]) -> TempDir {
     std::fs::create_dir_all(rig.data()).expect("data dir");
-    let storage = Storage::open(rig.data().join("fleet.sqlite")).expect("open");
+    let storage = open_storage(rig.data().join("fleet.sqlite")).expect("open");
     let dir = temp_dir();
     for (id, parent) in threads {
         storage
@@ -2932,7 +2933,7 @@ fn sweep_keeps_live_foreign_runtime_session_open_and_crashes_dead_one() {
 
     run(async {
         let dir = temp_dir();
-        let storage = Rc::new(Storage::open(dir.path().join("fleet.sqlite")).expect("open"));
+        let storage = Rc::new(open_storage(dir.path().join("fleet.sqlite")).expect("open"));
         let (run, _) = storage.begin_run(1).expect("run");
 
         // 1. Live session marked with a foreign runtime ("hc")
@@ -3134,7 +3135,7 @@ fn exchange_waits_for_inconclusive_proof_but_starts_beside_an_unowned_legacy_pan
 
     run(async {
         let dir = temp_dir();
-        let storage = Rc::new(Storage::open(dir.path().join("fleet.sqlite")).expect("open"));
+        let storage = Rc::new(open_storage(dir.path().join("fleet.sqlite")).expect("open"));
         let (run, _) = storage.begin_run(1).expect("run");
 
         // Live chief-of-staff exchange left running under foreign runtime "hc".
@@ -3321,7 +3322,7 @@ fn foreign_runtime_sessions_are_ignored_by_topic_workspace_and_reaper() {
 
     run(async {
         let dir = temp_dir();
-        let storage = Rc::new(Storage::open(dir.path().join("fleet.sqlite")).expect("open"));
+        let storage = Rc::new(open_storage(dir.path().join("fleet.sqlite")).expect("open"));
         let (run, _) = storage.begin_run(1).expect("run");
 
         storage
@@ -3470,7 +3471,7 @@ fn reparented_descendant_of_live_foreign_session_stays_classified_as_session() {
 
     run(async {
         let dir = temp_dir();
-        let storage = Rc::new(Storage::open(dir.path().join("fleet.sqlite")).expect("open"));
+        let storage = Rc::new(open_storage(dir.path().join("fleet.sqlite")).expect("open"));
         let (run, _) = storage.begin_run(1).expect("run");
 
         storage
@@ -3596,7 +3597,7 @@ fn done_discussion_with_live_foreign_session_does_not_abort_thread_sweep() {
 
     run(async {
         let dir = temp_dir();
-        let storage = Rc::new(Storage::open(dir.path().join("fleet.sqlite")).expect("open"));
+        let storage = Rc::new(open_storage(dir.path().join("fleet.sqlite")).expect("open"));
         let (run, _) = storage.begin_run(1).expect("run");
 
         // 1. A discussion marked done whose live session belongs to foreign runtime "hc".

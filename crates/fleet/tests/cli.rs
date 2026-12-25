@@ -5,6 +5,7 @@ mod common;
 #[path = "common/platform.rs"]
 mod platform;
 
+use common::database::open_storage;
 use common::support::{Setup, capture, run};
 use common::{
     FleetFixture, agent_file_default, files, project_file_default, temp_dir, write_fleet,
@@ -1530,12 +1531,12 @@ fn index_output_stays_under_the_byte_cap_with_pretty_requested() {
 #[test]
 fn index_read_commands_recover_only_the_callers_full_context_rows() {
     use fleet::storage::db::{
-        NewQuestion, NewThread, PaneFields, QuestionFrom, Storage, ThreadFields, ThreadState,
+        NewQuestion, NewThread, PaneFields, QuestionFrom, ThreadFields, ThreadState,
     };
 
     run(async {
         let d = with_daemon().await;
-        let storage = Storage::open(d.data_dir.join("fleet.sqlite")).unwrap();
+        let storage = open_storage(d.data_dir.join("fleet.sqlite")).unwrap();
         for i in 0..101 {
             let id = format!("t{i:09}");
             storage
@@ -2211,7 +2212,7 @@ fn metrics_health_flushes_before_first_minute_and_shutdown_keeps_socket_calls() 
             )
             .unwrap();
         assert!(calls >= 2);
-        let reopened = fleet::storage::db::Storage::open(&path).unwrap();
+        let reopened = open_storage(&path).unwrap();
         let retained = reopened
             .metrics(
                 metrics["since"].as_str().unwrap(),

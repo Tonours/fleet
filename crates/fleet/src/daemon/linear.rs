@@ -3297,6 +3297,7 @@ impl Linear {
 mod trust_tests {
     use super::*;
     use crate::config::schema::{HarnessProfile, ProjectLinear, Rules};
+    use crate::database::open_storage;
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
 
@@ -3317,7 +3318,7 @@ printf '%s\n' https://github.com/example/app
                 )
                 .unwrap();
                 fs::set_permissions(&git, fs::Permissions::from_mode(0o700)).unwrap();
-                let storage = Rc::new(Storage::open(dir.path().join("fleet.sqlite")).unwrap());
+                let storage = Rc::new(open_storage(dir.path().join("fleet.sqlite")).unwrap());
                 let profile = HarnessProfile {
                     kind: HarnessKind::Claude,
                     model: None,

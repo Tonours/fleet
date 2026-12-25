@@ -1,3 +1,7 @@
+#[path = "common/database.rs"]
+mod database;
+
+use database::open_storage;
 use fleet::runtime::hc::{Hc, HcOptions, create_hc};
 use serde_json::Value;
 use std::fs;
@@ -92,7 +96,7 @@ async fn health_counts_actual_spawns_and_settled_host_outcomes_before_close() {
     let recorder = fleet::health::Recorder::default();
     let rig = Rig::with_health(Some(recorder.clone()));
     let path = rig.root.path().join("health.sqlite");
-    let storage = fleet::storage::db::Storage::open(&path).unwrap();
+    let storage = open_storage(&path).unwrap();
     storage.set_health_recorder(recorder).unwrap();
     for _ in 0..20 {
         assert!(rig.hc.server_running().await.unwrap());
@@ -148,7 +152,7 @@ async fn failed_real_spawn_reaches_the_health_sink_once_before_close() {
     let recorder = fleet::health::Recorder::default();
     let rig = Rig::with_health(Some(recorder.clone()));
     let path = rig.root.path().join("health.sqlite");
-    let storage = fleet::storage::db::Storage::open(&path).unwrap();
+    let storage = open_storage(&path).unwrap();
     storage.set_health_recorder(recorder).unwrap();
     fs::remove_file(rig.root.path().join("hc")).unwrap();
     let error = rig.hc.server_running().await.unwrap_err();

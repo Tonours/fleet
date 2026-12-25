@@ -3,6 +3,7 @@
 //! over the blocking client, and the `LocalSet` runner every async test uses.
 #![allow(dead_code)]
 
+use super::database::place_database;
 use super::{Fleet, FleetFixture, temp_dir, write_fleet};
 use fleet::client::{ClientError, request};
 use fleet::daemon::daemon::DaemonOptions;
@@ -117,6 +118,14 @@ impl Setup {
     }
 
     pub fn with_fleet(fleet: Fleet) -> Self {
+        let setup = Self::first_start(fleet);
+        fs::create_dir(setup.data_dir()).expect("create the data directory");
+        place_database(&setup.data_dir().join("fleet.sqlite"));
+        setup
+    }
+
+    /// Without a data directory: the daemon creates it and its database.
+    pub fn first_start(fleet: Fleet) -> Self {
         Self {
             fleet,
             root: temp_dir(),

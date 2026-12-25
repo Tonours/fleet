@@ -1,4 +1,5 @@
 //! An owner, an actual published section and simulated Slack destinations.
+use super::common::database::open_storage;
 use super::*;
 use crate::slack_support::{idle_chief, idle_topo, slack_actions};
 use fleet::config::schema::SlackConfig;

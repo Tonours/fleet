@@ -1,5 +1,6 @@
 mod common;
 
+use common::database::open_storage;
 use common::{temp_dir, text};
 use fleet::platform::notify::Sender;
 use fleet::runtime::hc::{HcOptions, create_hc};
@@ -453,8 +454,7 @@ fn embedded_bundle_keeps_its_signature_icon_sounds_and_literal_payload_after_ins
 #[tokio::test(flavor = "current_thread")]
 async fn expected_permission_fallback_is_healthy_while_service_rejection_remains_a_failure() {
     let root = temp_dir();
-    let storage =
-        fleet::storage::db::Storage::open(root.path().join("health.sqlite")).expect("storage");
+    let storage = open_storage(root.path().join("health.sqlite")).expect("storage");
     let at = 1_794_830_400_000;
     let health =
         fleet::health::Recorder::new(std::rc::Rc::new(|_| {}), std::rc::Rc::new(move || at));

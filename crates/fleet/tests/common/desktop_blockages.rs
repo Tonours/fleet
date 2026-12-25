@@ -3,6 +3,7 @@
 use super::super::desktop_attention::LIFETIME_MS;
 use super::super::panes::{PaneDeps, PaneStatus, Seed, create_panes};
 use super::*;
+use crate::database::open_storage;
 use crate::harness::run::ProcessScanner;
 use crate::peer::native::{NativeError, ProcessInfo, ProcessTable};
 use crate::runtime::hc::{HcOptions, create_hc};
@@ -151,7 +152,7 @@ impl Rig {
             }))
         };
         let path = dir.path().join("fleet.sqlite");
-        let storage = Rc::new(Storage::open(&path).unwrap());
+        let storage = Rc::new(open_storage(&path).unwrap());
         let (run, _) = storage.begin_run(1).unwrap();
         let table = Rc::new(Table::default());
         let panes = create_panes(PaneDeps {

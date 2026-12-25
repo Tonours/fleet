@@ -1,3 +1,4 @@
+use super::common::database::open_storage;
 use crate::common::support::run;
 use crate::support::{Fake, fake, write_script};
 use fleet::config::schema::{AgentSpec, HarnessKind, HarnessProfile, SlackConfig};
@@ -126,7 +127,7 @@ fn rig_policy(
     let fake = fake();
     write_script(&fake.path("curl"), CURL);
     fake.key(&format!("{TOKEN}\n"));
-    let storage = Rc::new(Storage::open(db.path().join("fleet.sqlite")).expect("open"));
+    let storage = Rc::new(open_storage(db.path().join("fleet.sqlite")).expect("open"));
     if storage.run(1).ok().flatten().is_none() {
         let (run, _) = storage.begin_run(1).expect("run");
         storage
@@ -3689,7 +3690,7 @@ fn stopping_settles_nested_event_action_before_the_health_flush() {
         assert_eq!(*rig.acted_with.borrow(), ["ready"]);
         rig.slack.stop().await;
         rig.storage.close().unwrap();
-        let reopened = Storage::open(rig._db.path().join("fleet.sqlite")).unwrap();
+        let reopened = open_storage(rig._db.path().join("fleet.sqlite")).unwrap();
         let metrics = reopened
             .metrics(&iso_string(T0), &iso_string(T0 + 1))
             .unwrap()

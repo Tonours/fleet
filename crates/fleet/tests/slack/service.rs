@@ -1,3 +1,4 @@
+use super::common::database::open_storage;
 use crate::common::support::{Setup, run};
 use crate::common::{FleetFixture, write_fleet};
 use crate::support::{Fake, fake, write_script};
@@ -137,7 +138,7 @@ fn rig_over(db: TempDir, config: SlackConfig) -> Rig {
     write_script(&fake.path("curl"), CURL);
     fake.key(&format!("{TOKEN}\n"));
     let fresh = !db.path().join("fleet.sqlite").exists();
-    let storage = Rc::new(Storage::open(db.path().join("fleet.sqlite")).expect("open"));
+    let storage = Rc::new(open_storage(db.path().join("fleet.sqlite")).expect("open"));
     if fresh {
         let (run, _) = storage.begin_run(1).expect("run");
         storage

@@ -11,6 +11,7 @@ mod common;
 #[path = "common/platform.rs"]
 mod platform;
 
+use common::database::open_storage;
 use common::support::{Setup, call, run};
 use common::{FleetFixture, agent_file, files, project_file, temp_dir, write_fleet};
 use fleet::board::json::{board_json, feed_json};
@@ -151,7 +152,7 @@ fn pane(name: &str, cwd: &str) -> PaneFields {
 
 fn seeded() -> Seeded {
     let dir = temp_dir();
-    let storage = Storage::open(dir.path().join("fleet.sqlite")).expect("open storage");
+    let storage = open_storage(dir.path().join("fleet.sqlite")).expect("open storage");
     let (run, _) = storage.begin_run(1).expect("begin run");
     let run = run.id;
     let session = |id: &str, harness: &str, fields: Option<PaneFields>, agent: &str| {
@@ -337,7 +338,7 @@ fn board_phases_keep_the_failed_stage_and_original_storage_error() {
     let Seeded { storage, _dir, .. } = seeded();
     record_board_health(&storage);
     let fleet = fleet_dir();
-    let failed_storage = Storage::open(_dir.path().join("failed.sqlite")).unwrap();
+    let failed_storage = open_storage(_dir.path().join("failed.sqlite")).unwrap();
     failed_storage.close().unwrap();
     let failure = failed_storage.paused().unwrap_err();
     let message = failure.to_string();
@@ -383,7 +384,7 @@ fn board_phases_record_cancellation_without_finishing_later_stages() {
 fn board_observation_deadline_is_shared_across_zero_eight_and_forty_panes() {
     for count in [0, 8, 40] {
         let dir = temp_dir();
-        let storage = Rc::new(Storage::open(dir.path().join("fleet.sqlite")).unwrap());
+        let storage = Rc::new(open_storage(dir.path().join("fleet.sqlite")).unwrap());
         let (record, _) = storage.begin_run(1).unwrap();
         for index in 0..count {
             storage
@@ -1055,7 +1056,7 @@ fn carries_the_latest_brief() {
 fn passes_a_storage_error_on() {
     let Seeded { storage, _dir, .. } = seeded();
     let broken_dir = temp_dir();
-    let broken = Storage::open(broken_dir.path().join("x.sqlite")).expect("open");
+    let broken = open_storage(broken_dir.path().join("x.sqlite")).expect("open");
     broken.close().expect("close");
     let error = broken.proposal("x").expect_err("closed storage fails");
     let fleet = fleet_dir();
@@ -5029,13 +5030,13 @@ fn names_ci_only_for_a_fresh_observation_of_the_threads_own_pr() {
 // it: adds the live relay to each thread row, kept and recent ones too, none without one or once stopped
 #[test]
 fn thread_rows_carry_the_live_relay() {
-    use fleet::storage::db::{NewThread, RelayPhase, RelayRecord, Storage};
+    use fleet::storage::db::{NewThread, RelayPhase, RelayRecord};
     run(async {
         let fake = platform::fake_herdr();
         let wrapper = herdr_wrapper(&fake);
         let setup = Setup::with_fleet(fleet_dir_with(&wrapper.path().join("herdr")));
         std::fs::create_dir_all(setup.data_dir()).unwrap();
-        let storage = Storage::open(setup.data_dir().join("fleet.sqlite")).unwrap();
+        let storage = open_storage(setup.data_dir().join("fleet.sqlite")).unwrap();
         for id in ["t1", "t2", "t3", "t4", "t5"] {
             storage
                 .record_thread(&NewThread {

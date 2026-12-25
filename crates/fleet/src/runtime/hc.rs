@@ -2180,8 +2180,8 @@ mod connection_tests {
 #[cfg(test)]
 mod health_tests {
     use super::*;
+    use crate::database::open_storage;
     use crate::health::Recorder;
-    use crate::storage::db::Storage;
     use std::os::unix::fs::PermissionsExt;
     use std::rc::Rc;
 
@@ -2507,7 +2507,7 @@ done
         let dir = tempfile::tempdir().unwrap();
         let binary = dir.path().join("hc-test");
         let recorder = Recorder::new(Rc::new(|_| {}), Rc::new(|| 0));
-        let storage = Storage::open(dir.path().join("health.sqlite")).unwrap();
+        let storage = open_storage(dir.path().join("health.sqlite")).unwrap();
         storage.set_health_recorder(recorder.clone()).unwrap();
         std::fs::write(
             &binary,

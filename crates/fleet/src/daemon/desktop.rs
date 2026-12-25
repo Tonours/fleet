@@ -492,7 +492,7 @@ fn desktop_keeps_mission_links_and_pid_without_cli_details() {
     use crate::storage::db::{NewQuestion, QuestionFrom};
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("fleet.db");
-    let db = Storage::open(&path).unwrap();
+    let db = crate::database::open_storage(&path).unwrap();
     let raw = rusqlite::Connection::open(path).unwrap();
     raw.execute_batch(
         "INSERT INTO threads (id,project,slug,dir,task,state,created_by,created_at,updated_at)

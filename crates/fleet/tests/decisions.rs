@@ -11,6 +11,7 @@ mod common;
 mod platform;
 
 use board_io::{FakeInput, FakeOutput, fake_input, fake_output};
+use common::database::open_storage;
 use common::support::{Setup, call, run};
 use common::{FleetFixture, agent_file, files, inert_effect, temp_dir, write_fleet};
 use fleet::board::run::{CallFn, call_daemon, gated};
@@ -153,7 +154,7 @@ fn failed(error: &dyn std::fmt::Display) -> String {
 #[test]
 fn returns_a_whole_proposal_or_question_by_id() {
     let dir = temp_dir();
-    let storage = Storage::open(dir.path().join("fleet.sqlite")).expect("open");
+    let storage = open_storage(dir.path().join("fleet.sqlite")).expect("open");
     seed(&storage, now());
     let at = || now();
     let item = |params: Value| board_item(&storage, Some(&params), Some(&at));
@@ -257,7 +258,7 @@ async fn item_from_a_one_shot(frontmatter: &str) -> (Value, String) {
         }));
         let data = data_dir_of(&setup);
         {
-            let storage = Storage::open(data.join("fleet.sqlite")).expect("open");
+            let storage = open_storage(data.join("fleet.sqlite")).expect("open");
             let run_id = seed(&storage, now_ms());
             storage.end_run(run_id, RunEnd::Clean).expect("end run");
             storage.close().expect("close");
@@ -358,7 +359,7 @@ async fn boot(extra: impl FnOnce(&Storage, i64)) -> Booted {
     let data = data_dir_of(&setup);
     let base = now_ms();
     {
-        let storage = Storage::open(data.join("fleet.sqlite")).expect("open");
+        let storage = open_storage(data.join("fleet.sqlite")).expect("open");
         let run_id = seed(&storage, base);
         storage
             .record_proposal(&NewProposal {
@@ -722,7 +723,7 @@ fn jumps_to_a_blocked_pane_and_refuses_an_expired_proposal() {
         let expiry = at + 6000;
         {
             let storage =
-                Storage::open(data_dir_of(&booted.setup).join("fleet.sqlite")).expect("open");
+                open_storage(data_dir_of(&booted.setup).join("fleet.sqlite")).expect("open");
             storage
                 .record_proposal(&NewProposal {
                     expires_at: iso(expiry),

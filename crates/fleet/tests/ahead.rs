@@ -2,6 +2,7 @@ mod common;
 #[path = "common/platform.rs"]
 mod platform;
 
+use common::database::open_storage;
 use common::support::run;
 use fleet::daemon::ahead_processes::ShadowProcesses;
 use fleet::daemon::ahead_sandbox::{Sandbox, credential_paths, entry_bytes};
@@ -74,7 +75,7 @@ fn raw_sandbox_allows_own_work_and_refuses_external_files_git_credentials_and_ne
                 paths
             },
         };
-        let storage = Rc::new(Storage::open(private.path().join("fleet.sqlite")).expect("db"));
+        let storage = Rc::new(open_storage(private.path().join("fleet.sqlite")).expect("db"));
         let processes = ShadowProcesses::new(
             storage,
             Rc::new(LibcNative),
@@ -189,7 +190,7 @@ fn bubblewrap_holds_a_check_to_its_work_and_runtime() {
         };
         let db = common::temp_dir();
         let processes = ShadowProcesses::new(
-            Rc::new(Storage::open(db.path().join("fleet.sqlite")).expect("db")),
+            Rc::new(open_storage(db.path().join("fleet.sqlite")).expect("db")),
             Rc::new(LibcNative),
             Rc::new(|error| panic!("{}", error.message())),
         );
@@ -302,7 +303,7 @@ fn bubblewrap_refuses_what_it_cannot_hide_and_leaves_nothing_behind() {
             fs::create_dir(path).expect("mkdir");
         }
         let processes = ShadowProcesses::new(
-            Rc::new(Storage::open(root.join("fleet.sqlite")).expect("db")),
+            Rc::new(open_storage(root.join("fleet.sqlite")).expect("db")),
             Rc::new(LibcNative),
             Rc::new(|error| panic!("{}", error.message())),
         );
@@ -398,7 +399,7 @@ fn a_check_reads_no_protected_file_by_another_name() {
         common::support::bind_mount(&base.join("old"), &base.join("stack/child"));
         common::support::bind_mount(&base.join("new"), &base.join("stack"));
         let processes = ShadowProcesses::new(
-            Rc::new(Storage::open(root.join("fleet.sqlite")).expect("db")),
+            Rc::new(open_storage(root.join("fleet.sqlite")).expect("db")),
             Rc::new(LibcNative),
             Rc::new(|error| panic!("{}", error.message())),
         );
@@ -484,7 +485,7 @@ fn a_check_dies_with_a_fleet_that_was_killed() {
     if let Some(root) = std::env::var_os(ROOT).map(PathBuf::from) {
         return run(async {
             let processes = ShadowProcesses::new(
-                Rc::new(Storage::open(root.join("fleet.sqlite")).expect("db")),
+                Rc::new(open_storage(root.join("fleet.sqlite")).expect("db")),
                 Rc::new(LibcNative),
                 Rc::new(|error| panic!("{}", error.message())),
             );
@@ -2395,7 +2396,7 @@ print('{{"default_branch":"main"}}')
             .process_info(control.id() as i32)
             .expect("control birth");
         fs::create_dir_all(setup.data_dir()).expect("data");
-        let db = Storage::open(setup.data_dir().join("fleet.sqlite")).expect("db");
+        let db = open_storage(setup.data_dir().join("fleet.sqlite")).expect("db");
         for (lease, pid, info, started) in [
             ("orphan", stale.id() as i32, first, first.started_at_ms),
             (
@@ -2566,7 +2567,7 @@ int main(int argc,char **argv) {
             sensitive: vec![],
         };
         let processes = ShadowProcesses::new(
-            Rc::new(Storage::open(root.path().join("fleet.sqlite")).expect("db")),
+            Rc::new(open_storage(root.path().join("fleet.sqlite")).expect("db")),
             Rc::new(LibcNative),
             Rc::new(|e| panic!("{}", e.message())),
         );
@@ -2597,7 +2598,7 @@ fn raw_runner_keeps_timeout_signal_overflow_and_spawn_errors_distinct_from_repro
     run(async {
         let root = common::temp_dir();
         let registry = ShadowProcesses::new(
-            Rc::new(Storage::open(root.path().join("fleet.sqlite")).expect("db")),
+            Rc::new(open_storage(root.path().join("fleet.sqlite")).expect("db")),
             Rc::new(LibcNative),
             Rc::new(|e| panic!("{}", e.message())),
         );

@@ -684,6 +684,7 @@ pub(crate) fn deferred_relaunch(row: &str) -> String {
 #[cfg(test)]
 mod relaunch_tests {
     use super::{deferred_relaunch, immediate_relaunch};
+    use crate::database::open_storage;
     use crate::storage::db::Storage;
 
     fn relaunches(db: &Storage) -> i64 {
@@ -695,13 +696,13 @@ mod relaunch_tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("db");
         let first = immediate_relaunch("a:b:handover:01A");
-        let db = Storage::open(&path).unwrap();
+        let db = open_storage(&path).unwrap();
         db.record_autonomous("thread", "a:b", &first, Some("a:b"), "x")
             .unwrap();
         db.record_autonomous("thread", "a:b", &first, Some("a:b"), "x")
             .unwrap();
         drop(db);
-        let db = Storage::open(&path).unwrap();
+        let db = open_storage(&path).unwrap();
         db.record_autonomous("thread", "a:b", &first, Some("a:b"), "x")
             .unwrap();
         assert_eq!(relaunches(&db), 1, "a replayed callback is one episode");

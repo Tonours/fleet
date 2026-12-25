@@ -6,6 +6,7 @@ mod fixtures;
 #[path = "common/platform.rs"]
 mod platform;
 
+use common::database::open_storage;
 use common::support::{call, panic_on_fatal, run, spawn_daemon};
 use common::{FleetFixture, files, project_file, temp_dir, write_fleet};
 use fixtures::{MINUTE, ago, raw_rows, rows, spec_of, storage_error, subset};
@@ -304,7 +305,7 @@ fn seed(data_dir: &Path, body: impl FnOnce(&Storage)) {
         .mode(0o700)
         .create(data_dir)
         .expect("mkdir");
-    let storage = Storage::open(data_dir.join("fleet.sqlite")).expect("open");
+    let storage = open_storage(data_dir.join("fleet.sqlite")).expect("open");
     body(&storage);
     storage.close().expect("close");
 }
@@ -787,7 +788,7 @@ fn records_error_for_a_dispatch_that_throws_and_sends_storage_errors_to_on_fatal
         });
         let spec = spec_of(&fleet_dir.config_dir());
         let data = temp_dir();
-        let storage = Rc::new(Storage::open(data.path().join("fleet.sqlite")).expect("open"));
+        let storage = Rc::new(open_storage(data.path().join("fleet.sqlite")).expect("open"));
         storage
             .advance_schedule("alpha", "every", &ago(0), Some(&open_tick("alpha")))
             .expect("advance");
@@ -1003,7 +1004,7 @@ fn creates_one_report_event_per_ok_tick_of_a_slack_agent_with_text() {
                 .any(|agent| agent.name == "alpha" && agent.slack)
         );
         let data = temp_dir();
-        let storage = Rc::new(Storage::open(data.path().join("fleet.sqlite")).expect("open"));
+        let storage = Rc::new(open_storage(data.path().join("fleet.sqlite")).expect("open"));
         let ticks_of = |text: Option<String>, outcome: OneShotOutcome| {
             let storage = Rc::clone(&storage);
             let spec = spec.clone();

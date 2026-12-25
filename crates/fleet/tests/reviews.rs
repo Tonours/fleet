@@ -6,6 +6,7 @@ mod common;
 #[path = "common/platform.rs"]
 mod platform;
 
+use common::database::open_storage;
 use common::support::{FakeGh, fake_gh, run};
 use common::temp_dir;
 use fleet::config::schema::{AgentSpec, HarnessKind, HarnessProfile};
@@ -340,7 +341,7 @@ fn setup_in(repos: &[&Path], orgs: &[&str]) -> T {
 }
 
 fn setup_at(dir: TempDir, data_dir: PathBuf, repos: &[&Path], orgs: &[&str]) -> T {
-    let storage = Rc::new(Storage::open(data_dir.join("fleet.sqlite")).expect("open"));
+    let storage = Rc::new(open_storage(data_dir.join("fleet.sqlite")).expect("open"));
     let gh = fake_gh();
     let clock = Rc::new(Cell::new(t0()));
     let log: Rc<RefCell<Vec<String>>> = Rc::default();

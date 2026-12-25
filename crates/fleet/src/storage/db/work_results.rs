@@ -118,10 +118,11 @@ impl Storage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::database::open_storage;
     #[test]
     fn only_a_passed_agent_proof_updates_the_work() {
         let dir = tempfile::tempdir().unwrap();
-        let db = Storage::open(dir.path().join("test.db")).unwrap();
+        let db = open_storage(dir.path().join("test.db")).unwrap();
         db.with("thread", |c| {
             c.execute("INSERT INTO threads (id,project,slug,dir,task,state,created_by,created_at,updated_at) VALUES ('t','api','t','/tmp','read','working','owner','2026','2026')", [])?;
             Ok(())
@@ -161,7 +162,7 @@ mod tests {
 fn replacing_activity_preserves_wait_start_and_releases_only_removed_dependencies() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("activity.db");
-    let db = Storage::open(&path).unwrap();
+    let db = crate::database::open_storage(&path).unwrap();
     db.with("thread", |c| {
         c.execute("INSERT INTO threads (id,project,slug,dir,task,state,created_by,created_at,updated_at) VALUES ('t','api','t','/tmp','read','working','owner','2026','2026')", [])?;
         Ok(())
@@ -176,7 +177,7 @@ fn replacing_activity_preserves_wait_start_and_releases_only_removed_dependencie
     update.dependencies.pop();
     db.replace_work("t", &update, 200).unwrap();
     drop(db);
-    let db = Storage::open(&path).unwrap();
+    let db = crate::database::open_storage(&path).unwrap();
     let status = db.work_activity("t").unwrap().unwrap();
     assert_eq!(status.dependencies.len(), 1);
     assert_eq!(status.dependencies[0].since, 100);
@@ -297,7 +298,7 @@ impl Storage {
 #[test]
 fn activity_ends_with_the_session_and_a_finished_target_releases_the_wait() {
     let dir = tempfile::tempdir().unwrap();
-    let db = Storage::open(dir.path().join("activity.db")).unwrap();
+    let db = crate::database::open_storage(dir.path().join("activity.db")).unwrap();
     let (run, _) = db.begin_run(1).unwrap();
     for id in ["a", "b", "new"] {
         db.begin_session(id, run.id, "codex", None, None, None, None)
@@ -351,7 +352,7 @@ fn activity_ends_with_the_session_and_a_finished_target_releases_the_wait() {
 #[test]
 fn mission_results_include_a_finished_child_even_outside_the_recent_window() {
     let dir = tempfile::tempdir().unwrap();
-    let db = Storage::open(dir.path().join("activity.db")).unwrap();
+    let db = crate::database::open_storage(dir.path().join("activity.db")).unwrap();
     db.with("thread family", |c| {
         for (id,parent,state) in [("root",None,"working"),("child",Some("root"),"resolved"),("other",None,"working")] {
             c.execute("INSERT INTO threads (id,project,slug,dir,task,state,created_by,created_at,updated_at,parent) VALUES (?1,'api',?1,'/tmp','read',?2,'owner','2026','2026',?3)", params![id,state,parent])?;
@@ -372,7 +373,7 @@ fn mission_results_include_a_finished_child_even_outside_the_recent_window() {
 #[test]
 fn a_rerun_at_the_same_revision_keeps_both_dated_successes() {
     let dir = tempfile::tempdir().unwrap();
-    let db = Storage::open(dir.path().join("activity.db")).unwrap();
+    let db = crate::database::open_storage(dir.path().join("activity.db")).unwrap();
     db.with("thread", |c| {
         c.execute("INSERT INTO threads (id,project,slug,dir,task,state,created_by,created_at,updated_at) VALUES ('t','api','t','/tmp','read','working','owner','2026','2026')", [])?;
         for (completed,observed) in [(100,110),(900,910),(900,1000),(300,1500)] {
@@ -388,7 +389,7 @@ fn a_rerun_at_the_same_revision_keeps_both_dated_successes() {
 #[test]
 fn the_owner_wait_ends_on_answer_or_withdrawal() {
     let dir = tempfile::tempdir().unwrap();
-    let db = Storage::open(dir.path().join("activity.db")).unwrap();
+    let db = crate::database::open_storage(dir.path().join("activity.db")).unwrap();
     db.with("thread", |c| {
         c.execute("INSERT INTO threads (id,project,slug,dir,task,state,created_by,created_at,updated_at) VALUES ('t','api','t','/tmp','read','working','owner','2026','2026')", [])?;
         Ok(())

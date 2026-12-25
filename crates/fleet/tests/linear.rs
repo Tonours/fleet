@@ -1,5 +1,6 @@
 mod common;
 
+use common::database::open_storage;
 use common::support::run;
 use common::temp_dir;
 use fleet::config::schema::{
@@ -262,7 +263,7 @@ fn fake() -> Fake {
     write_script(&bin.join("security"), SECURITY);
     write_script(&bin.join("git"), GIT);
     fs::write(bin.join("key"), format!("{KEY}\n")).expect("key");
-    let storage = Rc::new(Storage::open(dir.path().join("fleet.sqlite")).expect("storage"));
+    let storage = Rc::new(open_storage(dir.path().join("fleet.sqlite")).expect("storage"));
     let fake = Fake {
         _dir: dir,
         bin,

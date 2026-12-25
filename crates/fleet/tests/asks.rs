@@ -9,6 +9,7 @@ mod platform;
 #[path = "common/sessions.rs"]
 mod sessions;
 
+use common::database::open_storage;
 use common::support::{Setup, run};
 use common::{
     FleetFixture, agent_file_default, files, project_file_default, temp_dir, write_fleet,
@@ -150,7 +151,7 @@ impl Unit {
 fn unit(deadline_ms: Option<i64>, wait_ms: Option<i64>) -> Unit {
     let dir = temp_dir();
     let path = dir.path().join("fleet.sqlite");
-    let storage = Rc::new(Storage::open(&path).expect("open"));
+    let storage = Rc::new(open_storage(&path).expect("open"));
     let (run, _) = storage.begin_run(1).expect("run");
     for name in ["alpha", "beta", "gamma", "delta"] {
         storage
@@ -1620,7 +1621,7 @@ fn only_the_owner_can_answer_a_linear_start_question() {
 fn lets_the_chief_ask_any_specialist_without_can_ask() {
     run(async {
         let dir = temp_dir();
-        let storage = Rc::new(Storage::open(dir.path().join("fleet.sqlite")).expect("open"));
+        let storage = Rc::new(open_storage(dir.path().join("fleet.sqlite")).expect("open"));
         let (run, _) = storage.begin_run(1).expect("run");
         for name in ["chief-of-staff", "gamma", "delta"] {
             storage
@@ -1660,7 +1661,7 @@ fn lets_the_chief_ask_any_specialist_without_can_ask() {
 fn lets_a_specialist_ask_ops_without_can_ask() {
     run(async {
         let dir = temp_dir();
-        let storage = Rc::new(Storage::open(dir.path().join("fleet.sqlite")).expect("open"));
+        let storage = Rc::new(open_storage(dir.path().join("fleet.sqlite")).expect("open"));
         let (run, _) = storage.begin_run(1).expect("run");
         for name in ["ops", "gamma", "delta"] {
             storage
@@ -1983,7 +1984,7 @@ fn of_session(id: &str) -> Caller {
 fn thread_unit() -> ThreadUnit {
     let dir = temp_dir();
     let path = dir.path().join("fleet.sqlite");
-    let storage = Rc::new(Storage::open(&path).expect("open"));
+    let storage = Rc::new(open_storage(&path).expect("open"));
     let (run, _) = storage.begin_run(1).expect("run");
     for name in ["alpha", "beta", "gamma", "delta"] {
         storage

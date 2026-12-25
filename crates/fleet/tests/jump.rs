@@ -11,6 +11,7 @@ mod platform;
 #[path = "common/sessions.rs"]
 mod sessions;
 
+use common::database::open_storage;
 use common::support::{Setup, call, run};
 use common::{FleetFixture, agent_file, files, temp_dir, write_fleet};
 use fake_runtime::FakeRuntime;
@@ -44,7 +45,7 @@ struct Seeded {
 
 fn seeded(runtime: &str) -> Seeded {
     let dir = temp_dir();
-    let storage = Rc::new(Storage::open(dir.path().join("fleet.sqlite")).expect("open"));
+    let storage = Rc::new(open_storage(dir.path().join("fleet.sqlite")).expect("open"));
     let (run, _) = storage.begin_run(1).expect("run");
     storage
         .begin_session("shot", run.id, "claude", None, Some("alpha"), None, None)
@@ -125,7 +126,7 @@ enum State {
 /// A `StorageError` as the TS test makes one: from a storage that failed.
 fn storage_error() -> CallError {
     let dir = temp_dir();
-    let storage = Storage::open(dir.path().join("fleet.sqlite")).expect("open");
+    let storage = open_storage(dir.path().join("fleet.sqlite")).expect("open");
     storage.close().expect("close");
     match storage.session("x") {
         Err(error) => CallError::Storage(error),

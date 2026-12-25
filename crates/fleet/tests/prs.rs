@@ -1,5 +1,6 @@
 mod common;
 
+use common::database::open_storage;
 use common::support::{FakeGh, fake_gh, run};
 use common::temp_dir;
 use fleet::config::schema::{
@@ -204,7 +205,7 @@ fn rig(slugs: &[&str]) -> Rig {
 /// A rig over the database already in `db`.
 fn rig_in(slugs: &[&str], db: TempDir) -> Rig {
     let gh = fake_gh();
-    let storage = Rc::new(Storage::open(db.path().join("fleet.sqlite")).expect("open"));
+    let storage = Rc::new(open_storage(db.path().join("fleet.sqlite")).expect("open"));
     let mut dirs = vec![db];
     let mut repos = Vec::new();
     for slug in slugs {
@@ -2942,7 +2943,7 @@ fn same_poll_comment_and_approval_follow_github_timestamps_in_both_orders() {
                     "unchanged observation"
                 );
                 let reopened =
-                    Rc::new(Storage::open(rig._dirs[0].path().join("fleet.sqlite")).unwrap());
+                    Rc::new(open_storage(rig._dirs[0].path().join("fleet.sqlite")).unwrap());
                 let pairs: Vec<_> = rig.repos.iter().map(|repo| ("p1", repo.as_str())).collect();
                 let resumed = watching(&rig.gh, &reopened, &rig.started, &rig.lines, &pairs);
                 rig.answer(&[&p], None, json!([]));

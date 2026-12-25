@@ -31,6 +31,7 @@ import { Check } from '#components/verifications';
 import { Button } from '#components/ui/button';
 import { present, questionKey, verificationRecourse } from './board';
 import { type Cursor, type Scope, type Space, pullKey, shortcuts, spaces } from './desktop';
+import type { MovedPull } from './dialogue';
 import { isDesktopMessageAvailable } from './dialogueState';
 import { Decision, type AnswerKeys } from './Decision';
 import { Help } from './Help';
@@ -63,7 +64,7 @@ import { ResultDialog } from './ResultDialog';
 import type { Pull } from './proofs';
 import { identity } from './requests';
 import { Conversation } from './Conversation';
-import { MovedColumn } from './Moved';
+import { MovedColumn, PullsDialog } from './Moved';
 import { QueuedMessages, useChiefQueue } from './ChiefQueue';
 import { useReturn } from './Return';
 import { Reviews } from './Reviews';
@@ -94,6 +95,7 @@ type Private = 'access' | 'blockages';
 type DialogState =
   | 'help'
   | 'search'
+  | { kind: 'pulls'; pulls: readonly MovedPull[] }
   | 'queue'
   | Private
   | `${Private}FromQueue`;
@@ -329,8 +331,8 @@ export const Workspace = memo(function Workspace(props: Props) {
     offline: props.disabled, target: props.target, connection: daemonKey, sleeping: true, finished: true,
   }), [board, props.disabled, props.target, daemonKey, props.day]);
   useLayoutEffect(() => {
-    if (!checks) setDialog((open) => (open?.startsWith('access') ? undefined : open));
-    if (!blockages) setDialog((open) => (open?.startsWith('blockages') ? undefined : open));
+    if (!checks) setDialog((open) => (typeof open === 'string' && open.startsWith('access') ? undefined : open));
+    if (!blockages) setDialog((open) => (typeof open === 'string' && open.startsWith('blockages') ? undefined : open));
   }, [checks, blockages]);
   const [recent, setRecent] = useState(false);
   const [personalReset, resetPersonal] = useState(0);
@@ -386,7 +388,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     ...tools.slice(1),
   ];
 
-  const Observation = dialog?.startsWith('blockages') ? Blockages : Access;
+  const Observation = typeof dialog === 'string' && dialog.startsWith('blockages') ? Blockages : Access;
 
   // Keep the exact question being read. Another group sharing a member can
   // have different choices, and an omission does not prove a resolution.
@@ -657,7 +659,10 @@ export const Workspace = memo(function Workspace(props: Props) {
   /** What a name or a number of the Chief's words opens. Null when its agent can no longer open. */
   function reachTold(opens: Opens) {
     if (opens.to === 'subject') return threadLink(opens.subject.thread);
-    if (opens.to === 'pulls') return { open: () => go('personal') };
+    if (opens.to === 'pulls')
+      return opens.pulls?.length
+        ? { open: () => setDialog({ kind: 'pulls', pulls: opens.pulls! }) }
+        : { open: () => go('personal') };
     if (opens.to === 'decided') return { open: () => openList({ kind: 'decided', decided: opens.decided, board }) };
     const { title, subjects } = opens;
     const rows = subjects.map(({ thread: id, name, fact }) => ({ id, name, does: fact }));
@@ -1153,9 +1158,10 @@ export const Workspace = memo(function Workspace(props: Props) {
       )}
       {(dialog === 'help' ||
         dialog === 'search' ||
+        typeof dialog === 'object' ||
         (dialog === 'queue' && entire) ||
-        (dialog?.startsWith('access') && checks) ||
-        (dialog?.startsWith('blockages') && blockages)) && (
+        (typeof dialog === 'string' && dialog.startsWith('access') && checks) ||
+        (typeof dialog === 'string' && dialog.startsWith('blockages') && blockages)) && (
         <ReturnFocus>
           {dialog === 'help' ? (
             <Help close={() => setDialog(undefined)} />
@@ -1169,6 +1175,15 @@ export const Workspace = memo(function Workspace(props: Props) {
               loaded={loaded.current}
               tools={offered}
               go={follow}
+              close={() => setDialog(undefined)}
+            />
+          ) : typeof dialog === 'object' && dialog.kind === 'pulls' ? (
+            <PullsDialog
+              pulls={dialog.pulls}
+              openPersonal={() => {
+                setDialog(undefined);
+                go('personal');
+              }}
               close={() => setDialog(undefined)}
             />
           ) : dialog === 'queue' ? (
@@ -1187,7 +1202,7 @@ export const Workspace = memo(function Workspace(props: Props) {
             <Observation
               scope={props}
               connection={connection}
-              openQueue={dialog.endsWith('FromQueue') && entire ? () => setDialog('queue') : undefined}
+              openQueue={typeof dialog === 'string' && dialog.endsWith('FromQueue') && entire ? () => setDialog('queue') : undefined}
               close={() => setDialog(undefined)}
             />
           )}

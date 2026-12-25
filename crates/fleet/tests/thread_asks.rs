@@ -987,7 +987,8 @@ fn a_message_too_long_for_a_pane_keeps_the_reference() {
         let t = rig();
         thread(&t, "t1", Some("s1"), "claude");
         pane(&t, &["s1"], FREE, "❯");
-        let fits = "é".repeat(6000);
+        // 6,000 characters while staying within agent::send's 8,192-byte limit.
+        let fits = format!("{}{}", "é".repeat(2000), "x".repeat(4000));
         message(&t, "t1", "fits", &fits);
         message(&t, "t1", "long", &"x".repeat(6001));
         t.env.threads.sweep().await.unwrap();

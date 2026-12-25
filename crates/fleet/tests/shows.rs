@@ -964,6 +964,7 @@ fn a_reply_runs_only_in_a_shape_that_gives_it_whole() {
     let after = "\nDone.\nREPLY_op\ntouch ran";
     let ran = "I ran `touch ran`";
     let runs = [
+        // `after` has no trailing LF, so bash runs `touch ran` without a CR in the filename.
         ("CRLF", format!("{typed}{after}").replace('\n', "\r\n")),
         (
             "CRLF, bare word",
@@ -997,8 +998,13 @@ fn a_reply_runs_only_in_a_shape_that_gives_it_whole() {
             format!("{{\n{from}\n}} <<'REPLY_op'{after}"),
         ),
         ("in a comment", format!("{from} # <<'A'\ntouch ran\nA")),
+        (
+            "commented opener",
+            format!("# {typed}\ntouch ran\nREPLY_op"),
+        ),
         ("here-string", format!("{from} <<<'A'\ntouch ran\nA")),
         ("here-string that runs", format!("{from} <<<\"{ran}\"")),
+        ("echo pipeline", format!("echo $(touch ran) | {from}")),
         ("printf", format!("printf '%s' \"{ran}\" | {from}")),
         (
             "substitution",

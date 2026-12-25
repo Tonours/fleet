@@ -74,6 +74,14 @@ export function propose({ own, proposals }: Writing, reference: ChatReference, f
   return { own, proposals: [...kept, known && touched(known) ? known : { label, canonical, proposed: text, text }] };
 }
 
+/** Each file with what it is for. One whose proposal has left without it waits in the field of the owner. */
+export const housed = <File extends { about?: string }>(files: readonly File[], { proposals }: Writing): File[] =>
+  files.map((file) =>
+    file.about === undefined || proposals.some(({ canonical }) => canonical === file.about)
+      ? file
+      : { ...file, about: undefined },
+  );
+
 /** What is in the field goes, and what waited under it comes back. */
 export const putAway = ({ own, proposals }: Writing): Writing =>
   proposals.length ? { own, proposals: proposals.slice(0, -1) } : { own: '', proposals };

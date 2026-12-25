@@ -779,7 +779,8 @@ test('A large screen adds a column, keeps the layout of the others and draws eve
     const before = await layout();
     await expect(page.locator('#list-pane')).toBeHidden();
     await page.setViewportSize({ width: 2200, height: 1300 });
-    await expect(page.locator('#list-pane')).toBeVisible({ visible: space === 'Fleet' });
+    const third = expect(page.locator('#list-pane'), space);
+    await (space === 'Fleet' ? third.toBeVisible() : third.toBeHidden());
     await afterWorkspaceResize(page);
     const after = await layout();
     expect([before.root, after.root], space).toEqual([16, 18]);

@@ -389,6 +389,26 @@ test('A refused send keeps its place, and its answer, before what waits next', {
   await expect(card(page).getByRole('button', { name: 'Envoyer la réponse' })).toBeEnabled();
 });
 
+test('An answer on its way keeps its place when a reading gives its question as read-only', { tag: '@flow' }, async ({ page }) => {
+  let failed = false;
+  const rig = await open(page, (board) => {
+    for (const one of board.needsYou.questions.items) if (failed && one.id === 'group') one.actionable = false;
+  }, true, true, { prepare: alone });
+  await option(page).first().click();
+  const held = rig.holdRequest('answer');
+  await card(page).getByRole('button', { name: 'Envoyer la réponse' }).click();
+  await expect.poll(held.waiting).toBe(true);
+  failed = true;
+  await rig.refresh();
+  await expect(card(page).getByRole('button', { name: 'Envoi…' })).toBeVisible();
+  await expect(request(page)).not.toContainText('lecture seule');
+  held.release('timeout');
+  await card(page).getByRole('button', { name: 'Vérifier l’envoi' }).click();
+  await expect(card(page)).toContainText('Aucun envoi enregistré.');
+  await rig.refresh();
+  await expect(request(page)).toContainText('Décision en lecture seule.');
+});
+
 test('A digit on the name of a subject answers nothing, and 1 goes to the question', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true);
   await expect(option(page).first()).toBeVisible();
@@ -402,6 +422,26 @@ test('A digit on the name of a subject answers nothing, and 1 goes to the questi
   await page.keyboard.press('2');
   await expect(page.locator('nav [aria-current=page]')).toContainText('Reviews');
   await expect(card(page).locator('input:checked')).toHaveCount(0);
+});
+
+test('Escape leaves the page where it is, and a digit then shows the answer that it picks', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 720 });
+  const rig = await open(page, undefined, true, true, { prepare: (chat) => { alone(chat); seedMessages(chat, 8); } });
+  await expect(option(page).first()).toBeVisible();
+  await composer(page).focus();
+  await scroll(page, 0);
+  await expect(recall(page)).toBeVisible();
+  const read = page.locator('[data-part=message]').first();
+  const y = await top(read);
+  await page.keyboard.press('Escape');
+  await expect(headline(page)).toBeFocused();
+  await expect(headline(page)).not.toBeInViewport();
+  expect(await top(read), 'what was being read stays').toBeCloseTo(y, 0);
+  const calls = rig.chat.decisions.calls.length;
+  await page.keyboard.press('1');
+  await expect(option(page).first().getByRole('radio')).toBeChecked();
+  await expect(option(page).first()).toBeInViewport({ ratio: 1 });
+  expect(rig.chat.decisions.calls, 'nothing leaves').toHaveLength(calls);
 });
 
 for (const on of [true, false])
@@ -657,6 +697,41 @@ test('A file read too late for its message stays in the field, to send', { tag: 
   await expect(about(page)).toHaveCount(0);
   await readFiles(page);
   await expect(page.locator('[data-part=attachment-chip]')).toHaveText(/tard\.txt/);
+});
+
+test('A file read once its message is sent, under another proposal, waits in the field of the owner', { tag: '@flow' }, async ({ page }) => {
+  await holdFiles(page);
+  const rig = await open(page, (board) => {
+    board.needsYou.questions = { items: [], more: 0 };
+    board.needsYou.unknown = {
+      items: [{ agent: 'slack', summary: 'Envoi Slack incertain' }, { agent: 'depot', summary: 'Publication incertaine' }],
+      more: 0,
+    };
+  }, true, true);
+  const { handle } = rig.chat;
+  let silent = true;
+  rig.chat.handle = (q) => {
+    const reply = handle(q);
+    return silent && (q.message || q.operation) ? 'timeout' : reply;
+  };
+  const talk = request(page).getByRole('button', { name: 'M’en parler' });
+  const files = page.locator('[data-part=attachment-chip]');
+  await talk.click();
+  await addFile(page, 'tard.txt');
+  await composer(page).press('Enter');
+  await expect(page.getByRole('button', { name: 'Vérifier l’envoi' })).toBeVisible();
+  await name(page, 'depot').click();
+  await talk.click();
+  await expect(about(page)).toHaveText('À propos de depot');
+  await readFiles(page);
+  await expect(files).toHaveCount(0);
+  silent = false;
+  await poll(page);
+  await expect(page.locator('[data-part=message]')).toHaveCount(1);
+  await expect(about(page)).toHaveText('À propos de depot');
+  await about(page).getByRole('button').click();
+  await expect(about(page)).toHaveCount(0);
+  await expect(files).toHaveText(/tard\.txt/);
 });
 
 test('The cross of a proposal promises the draft of the owner only when it comes back', { tag: '@flow' }, async ({ page }) => {
@@ -1308,10 +1383,12 @@ for (const [what, width, height] of [
       const shown = await questions.evaluateAll(
         (all) =>
           new Promise<number[]>((done) => {
+            /** The field covers what is under it. */
+            const under = innerHeight - document.querySelector('[data-part=composer]')!.getBoundingClientRect().top;
             const watch = new IntersectionObserver((entries) => {
               watch.disconnect();
               done(entries.filter((one) => one.intersectionRatio > 0.99).map(({ target }) => all.indexOf(target as HTMLElement)));
-            });
+            }, { rootMargin: `0px 0px -${Math.ceil(under)}px` });
             for (const one of all) watch.observe(one);
           }),
       );

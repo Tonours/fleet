@@ -62,7 +62,7 @@ import {
   type Watch,
 } from './dialogue';
 import type { Given } from './useAnswers';
-import { inField, propose, putAway, received, restored, sending, typed, type ChatReference, type Writing } from './writing';
+import { housed, inField, propose, putAway, received, restored, sending, typed, type ChatReference, type Writing } from './writing';
 import {
   INLINE_DEFAULT_PROFILE_ID,
   type CapabilityBlockReason,
@@ -1040,9 +1040,10 @@ export function Conversation({
     /** Another window may have written since: what the device keeps goes before what this one shows, if it could keep it. */
     const kept = [localStorage.getItem(key + ':draft'), localStorage.getItem(key + ':about:draft')] as const;
     if (!storageIssue && kept.some((text) => text !== null)) latest.current = restored(...kept, message);
-    write(received(latest.current, message));
+    const next = received(latest.current, message);
+    write(next);
     const gone = new Set(pendingAttachmentIds.current);
-    setAttachments((all) => all.filter((item) => !gone.has(item.id)));
+    setAttachments((all) => housed(all.filter((item) => !gone.has(item.id)), next));
     pendingAttachmentIds.current = [];
   }
   useLayoutEffect(() => {
@@ -1281,9 +1282,8 @@ export function Conversation({
       }
     }
     if (reads.current.delete(read) && accepted.length && alive.current) {
-      /** Its proposal has left without it: it waits in the field of the owner. */
-      const gone = !latest.current.proposals.some(({ canonical }) => canonical === read.about);
-      setAttachments((prev) => [...prev, ...accepted.map((file) => (gone ? { ...file, about: undefined } : file))]);
+      const now = latest.current;
+      setAttachments((prev) => housed([...prev, ...accepted], now));
       composerInput.current?.focus({ preventScroll: true });
     }
   }
@@ -1324,8 +1324,10 @@ export function Conversation({
     e.preventDefault();
     dragDepth.current = 0;
     setDragging(false);
-    if (!canStageFiles) return;
-    if (e.dataTransfer?.files?.length) void addFiles(e.dataTransfer.files);
+    if (!canStageFiles || !e.dataTransfer?.files?.length) return;
+    // The file is for the Chief: its field comes alive first, as with a click.
+    wake?.();
+    void addFiles(e.dataTransfer.files);
   }
 
   // The whole column takes a file. This root has no box: the blank under a short conversation belongs to the section.

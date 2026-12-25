@@ -51,7 +51,7 @@ export function Opening({
   heading: Ref<HTMLHeadingElement>;
   /** The id of what is asked: a screen reader says it after the headline. */
   asked?: string;
-  /** The digits of the answers act from the headline, while a single key can act there. */
+  /** The digits of the answers act from the headline, while a single key can act there. The one that is picked comes back into view. */
   keys: AnswerKeys;
   /** The requests that this reading does not hold. */
   leftOut?: ReactNode;

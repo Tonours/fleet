@@ -8,8 +8,8 @@ const unread = (id) => ({ id, decision: id, thread: undefined, text: 'Pourquoi '
 const ask = (id, thread) => ({ ...unread(id), thread });
 const check = { id: 'check', thread: null };
 const report = (thread) => ({ id: 'report', decision: 'report', thread });
-const gave = (id, thread) => ({ id, thread });
-const known = (more = {}) => ({ request: null, answered: null, moved: [], every, ...more });
+const gave = (id, thread) => [{ id, thread }];
+const known = (more = {}) => ({ request: null, answered: [], moved: [], every, ...more });
 const open = (more) => follow(null, 1, known(more));
 /** One reading after the other. Read twice, the second one changes nothing. */
 const then = (was, more, visit = 1) => {
@@ -23,7 +23,7 @@ test('at rest, the page is the one that asks, else the last answered, else the f
   const all = { request: ask('q1', 'photo'), answered: gave('q0', 'menus'), moved: ['export', 'ci'] };
   assert.deepEqual(page(open(all)), ['photo', 'q1', 1]);
   assert.deepEqual(page(open({ ...all, request: null })), ['menus', null, 1]);
-  assert.equal(open({ ...all, request: null, answered: null }).thread, 'export');
+  assert.equal(open({ ...all, request: null, answered: [] }).thread, 'export');
   assert.equal(open().thread, 'ci');
   assert.equal(open({ every: [] }).thread, null);
   assert.equal(open({ ...all, request: check }).thread, 'menus', 'a check has no subject to show');
@@ -140,6 +140,26 @@ test('after the last request, or before a check, the page stays on the agent tha
   const arrived = then(open({ moved: ['menus'] }), { request: ask('q1', 'photo') });
   assert.deepEqual(page(then(arrived, { answered })), ['photo', null, 2], 'its reply comes there');
   assert.equal(then(arrived, { answered: gave('q1', 'gone') }).thread, 'menus', 'nothing to read there');
+});
+
+test('of the agents answered at once, the page takes the one that the first column asked', () => {
+  const answered = [...gave('q1', 'photo'), ...gave('q2', 'export'), ...gave('q3', 'gone')];
+  for (const [id, thread] of [['q1', 'photo'], ['q2', 'export']]) {
+    const read = open({ request: ask(id, thread) });
+    assert.deepEqual(page(then(read, { answered })), page(read), 'its reason was beside');
+    const arrived = then(open({ moved: ['menus'] }), { request: ask(id, thread) });
+    assert.deepEqual(page(then(arrived, { answered })), [thread, null, 2]);
+  }
+  const arrived = then(open({ moved: ['menus'] }), { request: ask('q3', 'gone') });
+  assert.equal(then(arrived, { answered }).thread, 'menus', 'nothing to read there');
+});
+
+test('a new visit leaves the page on an agent answered at once with others, else takes the first one in the list', () => {
+  const answered = [...gave('q1', 'gone'), ...gave('q2', 'photo'), ...gave('q3', 'export')];
+  assert.equal(open({ answered }).thread, 'photo');
+  assert.equal(then(open({ moved: ['menus'] }), { answered }, 2).thread, 'photo');
+  const there = then(open({ request: ask('q4', 'export') }), {});
+  assert.deepEqual(page(then(there, { answered }, 2)), page(there));
 });
 
 test('a new visit chooses again, once what moved is known', () => {

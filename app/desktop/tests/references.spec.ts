@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { referenceIndex, textReferences } from '../src/references';
-import { headline, open, request, seedMessages } from './rig';
+import { afterWorkspaceResize, headline, open, request, seedMessages } from './rig';
 import { personal, personalPage } from './personal';
 
 type LinkWindow = Window & {
@@ -177,6 +177,8 @@ test('Revealing the resume control never moves the reader', { tag: '@flow' }, as
       await expect(page.locator('[data-part=composer]')).toContainText(file);
     }
     await composer.blur();
+    /** The app learns the new sizes with the next frame. Before it, the place aimed at is the end that it still knows. */
+    await afterWorkspaceResize(page);
     /** The return comes after the last message: past both. */
     const held = await main.evaluate(el => el.scrollTop = el.scrollHeight - el.clientHeight - 240);
     await expect(resume).toBeVisible();

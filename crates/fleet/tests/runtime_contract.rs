@@ -468,6 +468,7 @@ async fn forgets_an_agent_that_exits(rig: Rig) {
         .await
         .expect("panes");
     assert_eq!(panes.len(), 1);
+    assert_eq!(panes[0].agent, None);
     assert_eq!(code(rig.prompt("reply gone").await), "agent_not_found");
 }
 

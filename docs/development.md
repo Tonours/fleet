@@ -11,7 +11,7 @@ Work on a linked checkout ([Install](install.md#1-install-the-plugin)), so the d
 - node 24 with its npm: the fakes in `crates/fleet/tests/fixtures/*.cjs` run on it.
 - [jq](https://jqlang.org/download), which macOS 15 and later include.
 - [cargo-nextest](https://nexte.st), which runs the Rust suite: `sh scripts/install-nextest.sh` puts the version of CI next to `cargo`. It uses `curl` and `shasum`, which comes with Perl.
-- On Linux, a C compiler, `pkg-config`, OpenSSL's development files and bubblewrap: `sudo apt install build-essential pkg-config libssl-dev bubblewrap` on Debian and Ubuntu. The suite also uses `python3` and `unshare`, and needs unprivileged user namespaces. Ubuntu blocks them since 24.04: `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` allows them until the next boot.
+- On Linux, a C compiler, `pkg-config`, OpenSSL's development files and bubblewrap: `sudo apt install build-essential pkg-config libssl-dev bubblewrap` on Debian and Ubuntu. The suite also uses `/usr/bin/perl`, `python3` and `unshare`, and needs unprivileged user namespaces. Ubuntu blocks them since 24.04: `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` allows them until the next boot.
 - On a minimal Linux, the system libraries of Playwright's Chromium too. After `npm ci` in `app/desktop`, run `npx playwright install-deps chromium` there: it uses `sudo` and `apt`.
 
 ## Code map

@@ -1397,10 +1397,8 @@ fn sleeps_a_started_thread_once_idle_with_its_open_pr_at_its_branch_head_closes_
         let rendered = render_board(&snapshot, 200, None).expect("render");
         let want = "  ○ login  #7 · Checks running".to_string();
         assert!(rendered.contains(&want), "{rendered:#?}");
-        assert!(fake.calls().iter().any(|call| {
-            call.first().map(String::as_str) == Some("workspace")
-                && call.get(1).map(String::as_str) == Some("close")
-        }));
+        let closes = |call: &Vec<String>| call.join(" ").starts_with("workspace close");
+        wait_for(|| fake.calls().iter().any(closes), 20_000).await;
         let cwd = fs::canonicalize(format!("{project_dir}/threads/{id}")).expect("realpath");
         assert_eq!(gh.calls()[0]["cwd"], json!(cwd.display().to_string()));
         daemon.stop().await.expect("stop");

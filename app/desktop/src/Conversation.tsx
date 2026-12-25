@@ -820,7 +820,12 @@ export function Conversation({
   const draft = inField(writing);
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
   const files = attachments.filter((item) => item.about === about?.canonical);
-  const pendingAttachmentIds = useRef<string[]>([]);
+  /** The files of the message that this window sent, until it is settled. */
+  const pendingAttachmentIds = useRef<string[]>(undefined);
+  const held = useRef(attachments);
+  useLayoutEffect(() => {
+    held.current = attachments;
+  }, [attachments]);
   const [dragging, setDragging] = useState(false);
   const dragDepth = useRef(0);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -1033,14 +1038,16 @@ export function Conversation({
   /** The Chief or the queue has a message: its text and its files are no longer to send. */
   function arrived(message: StoredPendingMessage) {
     const key = prefix + id.current;
+    const gone = new Set(pendingAttachmentIds.current);
+    /** Another window sent it: the files of this one did not leave. */
+    const left = pendingAttachmentIds.current ? [] : held.current;
     /** Another window may have written since: what the device keeps goes before what this one shows, if it could keep it. */
     const kept = [localStorage.getItem(key + ':draft'), localStorage.getItem(key + ':about:draft')] as const;
     if (!storageIssue && kept.some((text) => text !== null)) latest.current = restored(...kept, message);
-    const next = received(latest.current, message);
+    const next = received(latest.current, message, left);
     write(next);
-    const gone = new Set(pendingAttachmentIds.current);
     setAttachments((all) => housed(all.filter((item) => !gone.has(item.id)), next));
-    pendingAttachmentIds.current = [];
+    pendingAttachmentIds.current = undefined;
   }
   useLayoutEffect(() => {
     if (!reference || !page) return;
@@ -1162,7 +1169,7 @@ export function Conversation({
       return;
     }
     // Drop only the tracking record. The draft, files and history are independent.
-    pendingAttachmentIds.current = [];
+    pendingAttachmentIds.current = undefined;
     setConflictingPending(undefined);
     setUncertain(false);
     setError('');
@@ -1466,7 +1473,7 @@ export function Conversation({
       if (reason === 'rejected' || reason === 'refused') {
         if (localStorage.getItem(key + ':pending') === pendingJson)
           localStore.removeItem(key + ':pending');
-        pendingAttachmentIds.current = [];
+        pendingAttachmentIds.current = undefined;
         if (alive.current && reason === 'rejected')
           setFeedback('Envoi refusé. Vérifie la dernière réponse avant de réessayer.');
       } else if (alive.current) {

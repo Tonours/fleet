@@ -64,9 +64,11 @@ export function waitingList({ questionEntries, verifications }: Pick<PresentedBo
       };
     }),
     ...verifications.map((check, i) => {
+      /** Only a reading without ids needs its words, and the rank of those that read the same. */
       const words = ({ kind, title, detail }: VerificationItem) => JSON.stringify([kind, title, detail]);
       const same = verifications.slice(0, i).filter((other) => words(other) === words(check)).length;
-      return { key: `${words(check)}#${same}`, name: subject(check), line: doubt(check).asked, check };
+      const key = check.id ? `${check.kind}:${check.id}` : `${words(check)}#${same}`;
+      return { key, name: subject(check), line: doubt(check).asked, check };
     }),
   ];
 }
@@ -81,9 +83,11 @@ export function about({ key, name, line, question, check }: Waiting): ChatRefere
   /** An older daemon gives no id: who asks, when, and the whole text make one. */
   if (!check) return { label: words, canonical: `question:${question?.id ?? markOf(key)} ${words}` };
   const about = [...new Set([name, check.title])].filter(Boolean).join(', ');
-  const same = Number(key.slice(key.lastIndexOf('#') + 1));
+  const same = check.id ? 0 : Number(key.slice(key.lastIndexOf('#') + 1));
   const rank = same ? ` (${same + 1})` : '';
-  return { label: name || check.title, canonical: `check:${check.kind} ${about}${rank}`, text: doubt(check).message };
+  /** One word: the path of a repository can have spaces. */
+  const id = check.id ? ':' + encodeURI(check.id) : '';
+  return { label: name || check.title, canonical: `check:${check.kind}${id} ${about}${rank}`, text: doubt(check).message };
 }
 
 /**

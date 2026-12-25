@@ -690,19 +690,113 @@ test('A file that is still being read leaves with the proposal it was for', { ta
   await expect(files).toHaveText(/à moi\.txt/);
 });
 
-test('A file read too late for its message stays in the field, to send', { tag: '@flow' }, async ({ page }) => {
+for (const when of ['once it arrived', 'while it is on its way'])
+  test(`A file read too late for its message, ${when}, stays in the field, to send`, { tag: '@flow' }, async ({ page }) => {
+    await holdFiles(page);
+    const rig = await open(page, (board) => {
+      board.needsYou.questions = { items: [], more: 0 };
+      board.needsYou.unknown = { items: [{ agent: 'slack', summary: 'Envoi Slack incertain' }], more: 0 };
+    }, true, true);
+    const { handle } = rig.chat;
+    let answer = () => {};
+    const answered = new Promise<void>((done) => (answer = done));
+    rig.chat.handle = ((q) => (q.message ? answered.then(() => handle(q)) : handle(q))) as typeof handle;
+    const file = page.locator('[data-part=attachment-chip]');
+    await request(page).getByRole('button', { name: 'M’en parler' }).click();
+    await addFile(page, 'tard.txt');
+    await composer(page).press('Enter');
+    await expect(composer(page)).not.toBeEditable();
+    if (when === 'while it is on its way') {
+      await readFiles(page);
+      await expect(file).toHaveText(/tard\.txt/);
+    }
+    answer();
+    await expect(page.locator('[data-part=message]')).toHaveCount(1);
+    await expect(about(page)).toHaveCount(0);
+    await expect(composer(page)).toHaveValue('');
+    if (when === 'once it arrived') await readFiles(page);
+    await expect(file).toHaveText(/tard\.txt/);
+  });
+
+test('A file read while its message goes to the queue stays in the field, to send', { tag: '@flow' }, async ({ page }) => {
   await holdFiles(page);
-  await open(page, (board) => {
+  const rig = await open(page, (board) => {
     board.needsYou.questions = { items: [], more: 0 };
     board.needsYou.unknown = { items: [{ agent: 'slack', summary: 'Envoi Slack incertain' }], more: 0 };
-  }, true, true);
+  }, true, true, {
+    prepare: (chat) => {
+      seedMessages(chat, 1);
+      Object.assign(chat.turns.at(-1)!, { state: 'pending', reply: null, finished: null });
+    },
+  });
+  const files = page.locator('[data-part=attachment-chip]');
   await request(page).getByRole('button', { name: 'M’en parler' }).click();
-  await addFile(page, 'tard.txt');
-  await composer(page).press('Enter');
-  await expect(page.locator('[data-part=message]')).toHaveCount(1);
-  await expect(about(page)).toHaveCount(0);
+  await addFile(page, 'premier.txt');
   await readFiles(page);
-  await expect(page.locator('[data-part=attachment-chip]')).toHaveText(/tard\.txt/);
+  await expect(files).toHaveText([/premier\.txt/]);
+  await addFile(page, 'tard.txt');
+  const saving = rig.holdRequest('save_attachments');
+  await page.getByRole('button', { name: 'Mettre en file' }).click();
+  await expect.poll(saving.waiting).toBe(true);
+  await readFiles(page);
+  await expect(files).toHaveText([/premier\.txt/, /tard\.txt/]);
+  saving.release([{ name: 'premier.txt', mime: 'text/plain', size: 6, path: '/tmp/fleet-test-attachments/premier.txt' }]);
+  await expect(about(page)).toHaveCount(0);
+  await expect(composer(page)).toHaveValue('');
+  await expect(files).toHaveText([/tard\.txt/]);
+});
+
+test('A message that another window sent leaves the file of this one with what it is for', { tag: '@flow' }, async ({ page }) => {
+  await holdFiles(page);
+  const rig = await open(page, (board) => {
+    board.needsYou.questions = { items: [], more: 0 };
+    board.needsYou.unknown = { items: [{ id: 'envoi', agent: 'slack', summary: 'Envoi Slack incertain' }], more: 0 };
+  }, true, true);
+  const messages = page.locator('[data-part=message]');
+  const files = page.locator('[data-part=attachment-chip]');
+  await composer(page).fill('Bonjour');
+  await composer(page).press('Enter');
+  await expect(messages).toHaveCount(1);
+  await request(page).getByRole('button', { name: 'M’en parler' }).click();
+  const text = await composer(page).inputValue();
+  await addFile(page, 'ici.txt');
+
+  // The other window sent the same text without a file, and has no answer yet.
+  const { handle } = rig.chat;
+  handle({ message: { message: 'Bonsoir', conversation: 'global', epoch: rig.state.epoch, operation: 'autre', previous: 1 } });
+  const { operation, previous, message } = rig.chat.turns.at(-1)!;
+  let answer: (() => void) | undefined;
+  const answered = new Promise<void>((done) => {
+    rig.chat.handle = ((q) => {
+      if (!q.operation) return handle(q);
+      answer = done;
+      return answered.then(() => handle(q));
+    }) as typeof handle;
+  });
+  const pending = await page.evaluate((sent) => {
+    const key = `fleet:dialogue:local:${sent.epoch}:global`;
+    const proposals = JSON.parse(localStorage.getItem(key + ':about:draft')!);
+    localStorage.setItem(key + ':about:draft', JSON.stringify(proposals.map((one: object) => ({ ...one, sent: true }))));
+    localStorage.setItem(key + ':pending', JSON.stringify({ ...sent, reference: proposals[0].canonical }));
+    return key + ':pending';
+  }, { epoch: rig.state.epoch, conversation: 'global', operation, previous, message, draft: text });
+  await poll(page);
+  await expect.poll(() => !!answer).toBe(true);
+  await readFiles(page);
+  await expect(files).toHaveText([/ici\.txt/]);
+  answer!();
+  await expect.poll(() => page.evaluate((key) => localStorage.getItem(key), pending)).toBe(null);
+  await expect(about(page)).toHaveText('À propos de slack');
+  await expect(composer(page)).toHaveValue(text);
+  await expect(files).toHaveText([/ici\.txt/]);
+
+  // Its own message takes both.
+  await composer(page).press('Enter');
+  await expect(messages).toHaveCount(3);
+  await expect(messages.last()).toContainText('ici.txt');
+  await expect(about(page)).toHaveCount(0);
+  await expect(files).toHaveCount(0);
+  await expect(composer(page)).toHaveValue('');
 });
 
 test('A file read once its message is sent, under another proposal, waits in the field of the owner', { tag: '@flow' }, async ({ page }) => {

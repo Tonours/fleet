@@ -49,6 +49,18 @@ test('a message that left takes its own text and no other', () => {
   assert.deepEqual(received(both, { ...pending, draft: 'Laisse tomber', message: 'x' }), { ...both, own: '' });
 });
 
+test('a message that another window sent leaves the proposal that this one has a file for', () => {
+  const sent = { ...pending, draft: tarifs.text, reference: tarifs.canonical, message: 'x' };
+  const open = propose(mine, tarifs, []);
+  const here = received(sending(open, sent), sent, [{}, { about: tarifs.canonical }]);
+  assert.equal(here.proposals.length, 1);
+  assert.equal(inField(here), tarifs.text);
+  assert.ok(!here.proposals[0].sent, 'this window did not send it');
+  assert.deepEqual(putAway(here), mine);
+  assert.deepEqual(received(open, sent, [{}, { about: menu.canonical }]), mine, 'the files of something else keep nothing');
+  assert.deepEqual(received(mine, { ...pending, draft: mine.own, message: 'x' }, [{}]).own, '', 'a file of the owner stays alone');
+});
+
 test('a message about a proposal that is gone takes nothing, even with the words of the owner', () => {
   const about = { ...pending, draft: mine.own, reference: tarifs.canonical, message: 'x' };
   assert.deepEqual(received(mine, about), mine);

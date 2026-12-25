@@ -88,13 +88,16 @@ export const putAway = ({ own, proposals }: Writing): Writing =>
 
 /**
  * A message has left, and its own text with it. What was written since stays, and so does every other text:
- * one about a proposal that is gone takes nothing.
+ * one about a proposal that is gone takes nothing. When another window sent it, `files` are the ones of this
+ * window: they did not leave, so the proposal that they are for stays with them, to send.
  */
-export function received({ own, proposals }: Writing, sent: StoredPendingMessage): Writing {
+export function received({ own, proposals }: Writing, sent: StoredPendingMessage, files: readonly { about?: string }[] = []): Writing {
   const { reference } = matchRecoveredDraft(sent, null);
   const about = proposals.find(({ canonical }) => canonical === reference);
   if (sent.reference && !about) return { own, proposals };
   const { clearDraft } = matchRecoveredDraft(sent, about?.text ?? own);
   if (!clearDraft) return { own, proposals };
+  if (about && files.some((file) => file.about === reference))
+    return { own, proposals: proposals.map((one) => (one === about ? { ...one, sent: undefined } : one)) };
   return about ? { own, proposals: proposals.filter((one) => one !== about) } : { own: '', proposals };
 }

@@ -91,12 +91,20 @@ export type Said = Lived | { told: Telling[] };
 const time = (item: Said) =>
   'turn' in item ? item.turn.sent : moment('answer' in item ? item.answer : item.told[item.told.length - 1]);
 
-/** What the Chief told goes at its time among the exchanges. News that come one after the other share a message. */
-export function among(lived: readonly Lived[], messages: readonly Telling[]): Said[] {
+/**
+ * What the Chief told goes at its time among the exchanges, and under all that showed when it `came`, by its
+ * rank: nothing drawn moves for news that a late board brings. News one after the other share a message.
+ */
+export function among(
+  lived: readonly Lived[],
+  messages: readonly Telling[],
+  came: ReadonlyMap<number, number> = new Map(),
+): Said[] {
   const page: Said[] = [...lived];
   for (const message of messages) {
+    const at = Math.max(moment(message), came.get(message.nth) ?? 0);
     let i = page.length;
-    while (i && time(page[i - 1]) > moment(message)) i--;
+    while (i && time(page[i - 1]) > at) i--;
     const last = page[i - 1];
     if (last && 'told' in last && !message.opening && !last.told[0].opening) last.told.push(message);
     else page.splice(i, 0, { told: [message] });

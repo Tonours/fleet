@@ -100,6 +100,9 @@ function Row({ line, now, reach, current, leaves }: Shown & { line: Line; curren
   );
 }
 
+/** The column before its first reading. */
+const nothing: Column = { raised: {}, since: '', lines: [], decided: null };
+
 /**
  * The third column of Fleet: what moved since the last mark, one line each, then what was decided for the
  * owner. It is the present. Nothing in it moves under the pointer.
@@ -120,6 +123,7 @@ export function MovedColumn({
   current?: string;
   openList: () => void;
 }) {
+  /** What the pointer is on. */
   const [held, keep] = useState<Column>();
   const asked = useId();
   const title = useRef<HTMLHeadingElement>(null);
@@ -134,6 +138,7 @@ export function MovedColumn({
     };
   }, []);
   const view = column && held ? hold(held, column) : column;
+  if (held && view && view === column && view !== held) keep(view);
   const lines = view?.lines ?? [];
   const decided = view?.decided;
   return (
@@ -148,7 +153,7 @@ export function MovedColumn({
       </div>
       <div
         className="scroller min-h-0 flex-1 overscroll-contain py-3 [overflow-anchor:none]"
-        onPointerEnter={() => keep(column)}
+        onPointerEnter={() => keep(column ?? nothing)}
         onPointerLeave={() => keep(undefined)}
       >
         {roster.stale && (

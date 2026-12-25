@@ -597,6 +597,7 @@ for (const [what, board] of [['named by the daemon', busy], ['of the other tests
     await day(page, board);
     // The others lead to the list.
     const doors = list(page).locator('li button[aria-label]:not([aria-label*="Filtrer"])');
+    await expect(doors.first()).toBeVisible();
     const count = await doors.count();
     expect(count).toBeGreaterThan(3);
     for (let i = 0; i < count; i++) {

@@ -567,7 +567,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   const reach = (item: Waiting) => () => toRequest(item);
 
   /** The daemon has the answer: what waits next takes the place, and the answer goes on in the conversation. */
-  function confirm(receipt: Receipt, draft?: Draft) {
+  function confirm(receipt: Receipt, draft: Draft | undefined, sent: boolean) {
     const focused = document.activeElement;
     const opening = title.current?.closest('[data-part=opening]');
     const asked = opening?.querySelector('[data-part=priority]');
@@ -576,7 +576,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     const mine = !!opening?.contains(focused) ||
       (there && (!focused || [document.body, main.current].some((el) => el === focused)));
     const ids = [receipt.id, ...predecessors(draft?.detail), ...(draft?.detail.questions ?? []).map(({ id }) => id)];
-    moved.act();
+    if (sent) moved.act();
     flushSync(() => {
       add(receipt, draft);
       setCommitted((all) => [...new Set([...all, ...ids])]);
@@ -1199,6 +1199,7 @@ export const Workspace = memo(function Workspace(props: Props) {
             roster={roster}
             keys={keys}
             shown={space === 'chief'}
+            onSent={moved.act}
             openList={() => setDialog({ kind: 'agents' })}
             close={closeSubject}
           />

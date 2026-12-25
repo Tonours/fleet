@@ -121,8 +121,8 @@ type Props = {
   onRead: (answers: Page['answers']) => void;
   /** What the owner missed while they were away, from an older daemon. */
   since?: ReactNode;
-  /** What the Chief told by itself, before this opening and since. */
-  spoken?: { before: readonly Telling[]; since: readonly Telling[] };
+  /** What the Chief told by itself, before this opening and since, and who learns that an opening is drawn. */
+  spoken?: { before: readonly Telling[]; since: readonly Telling[]; drew: (nth: number) => void };
   /** What its words open. */
   reach: Reach;
   /** The Chief or the queue has a message of the owner. */
@@ -1261,6 +1261,12 @@ export function Conversation({
   ].map(moment);
   /** The oldest answer of a full page: the daemon can have older ones that it leaves out. */
   const oldest = page?.answers?.length === mostAnswers ? page.answers[0].id : undefined;
+  /** All that shows was said by then. */
+  const end = Math.max(cleared.at, last?.sent ?? 0, ...times);
+  /** Where the page ended when each of the news came: its board can be older than the last message. */
+  const [came, arrive] = useState<ReadonlyMap<number, number>>(new Map());
+  const news = spoken?.since.filter(({ nth, opening }) => !opening && !came.has(nth)) ?? [];
+  if (news.length) arrive(new Map([...came, ...news.map(({ nth }): [number, number] => [nth, end])]));
   /** The turns up to this one, the answers that show, and what the Chief told by itself. */
   function hideThrough(seq: number, at = Math.max(cleared.at, ...times)) {
     if (!clearKey) return;
@@ -1621,7 +1627,7 @@ export function Conversation({
   if (above.raised !== raised) {
     if (before.length) setBefore([]);
     else if (page && !paging)
-      setAbove({ raised, seq: last?.seq ?? 0, at: Math.max(cleared.at, last?.sent ?? 0, ...times) });
+      setAbove({ raised, seq: last?.seq ?? 0, at: end });
   }
   /**
    * An answer of this window has its rank: `raised` never counts the one that raised it, until the next visit. Its time is all that
@@ -1667,7 +1673,7 @@ export function Conversation({
     const words = <MovedMessage messages={item.told} now={poll.at} reach={reach} />;
     /** The words of an opening come with it: they are no news, for the view nor for a screen reader. */
     return opening ? (
-      <div key={'told' + nth} data-part="return" aria-live="off" className={appear}>
+      <div key={'told' + nth} ref={() => spoken?.drew(nth)} data-part="return" aria-live="off" className={appear}>
         {words}
       </div>
     ) : (
@@ -1681,6 +1687,7 @@ export function Conversation({
     among(
       told.filter((item) => isNew(item) === fresh),
       before.length ? [] : (spoken?.[fresh ? 'since' : 'before'] ?? []).filter((one) => moment(one) > cleared.at),
+      came,
     ).map((item) => message(item, fresh));
   /** Once, after the private read mounts the editor, and after Fleet has its place back. */
   useEffect(() => {

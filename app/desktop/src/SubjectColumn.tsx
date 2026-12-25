@@ -168,6 +168,7 @@ export function SubjectColumn({
   roster,
   keys,
   shown,
+  onSent,
   close,
   openList,
 }: {
@@ -177,6 +178,7 @@ export function SubjectColumn({
   keys: AnswerKeys;
   /** Fleet shows. */
   shown: boolean;
+  onSent: () => void;
   close: () => void;
   openList: () => void;
 }) {
@@ -207,6 +209,7 @@ export function SubjectColumn({
       alive={alive && !hidden}
       arrival={arrival?.key === key ? arrival : undefined}
       write={write}
+      onSent={onSent}
       close={closable && !hidden ? close : undefined}
       leave={close}
       openList={openList}

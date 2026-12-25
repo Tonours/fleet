@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 process.env.TZ = 'Europe/Paris';
-const { headline, hold, keep, opening, plain, presentOf, since, tell } = await import('../src/opening.ts');
+const { act, headline, hold, keep, opening, plain, presentOf, since, tell } = await import('../src/opening.ts');
 
 const saturdayMorning = '2026-12-12T07:45:00.000Z';
 const ago = (minutes) => new Date(Date.parse(saturdayMorning) - minutes * 60_000).toISOString();
@@ -347,6 +347,7 @@ test('AC-4 · a name opens its subject, and a number exactly the subjects it cou
   assert.equal(behind(message, 'B'), 'B');
   assert.deepEqual(behind(message, 'douze sujets'), named(12));
   assert.deepEqual(behind(message, 'Cinq autres'), going);
+  assert.deepEqual(behind(message, 'six'), still);
   assert.equal(behind(message, 'Trois PR'), 'pulls');
   assert.equal(behind(message, 'deux questions'), 'decided');
   assert.deepEqual(behind(opening(scene({ finished: ['A'], still })).message, 'Six autres'), still);
@@ -551,6 +552,18 @@ test('AC-4 · an orphan worker is told alone, and two tickets of one family toge
   assert.equal(linesOf(tickets).length, 1);
 });
 
+test('AC-4 · a mission without its coordinator on the board is told once', () => {
+  const left = (id) => mission(id, [member('w1', presents.failed)], { root: 'c1' });
+  for (const [name, thread] of [
+    ['the coordinator moved', 'c1'],
+    ['another of its workers moved', 'w9'],
+  ]) {
+    const input = reading([left('c1')], [row(thread, { root: 'c1', state: 'resolved', resolution: 'done' })]);
+    assert.deepEqual(say(input), ['C1 est en échec, son agent s’en occupe.'], name);
+    assert.deepEqual(linesOf(input).map(({ key }) => key), ['thread:c1'], name);
+  }
+});
+
 test('AC-4 · a family is told by what all its agents do', () => {
   const { failed, finished, going, silent, stopped } = presents;
   const over = 'Depuis hier soir, C1 a fini.';
@@ -713,7 +726,7 @@ test('AC-6 · what was put away or left out of the list is said', () => {
 });
 
 test('AC-4 · an opening that comes back holds the request alone when nothing ended, failed or was decided', () => {
-  const quiet = [{ going: ['A'] }, { silent: ['A'] }, { prs: 2 }, { deleted: 1 }, { proposals: 1 }, { more: true }, { gap: true }];
+  const quiet = [{ going: ['A'] }, { silent: ['A'] }, { prs: 2 }, { deleted: 1 }, { proposals: 1 }, { gap: true }];
   for (const spec of quiet) {
     const { message, whole } = opening(scene(spec), true);
     assert.deepEqual([message, whole], [null, false], JSON.stringify(spec));
@@ -722,7 +735,8 @@ test('AC-4 · an opening that comes back holds the request alone when nothing en
     const { message, whole } = opening(scene(spec), true);
     assert.deepEqual([message, whole], [null, true], JSON.stringify(spec));
   }
-  for (const spec of [{ finished: ['A'] }, { failed: ['A'] }, { closed: ['A'] }, { decided: 1 }]) {
+  /** What is left out of the list needs a mark to come: it is told, however quiet the rest. */
+  for (const spec of [{ finished: ['A'] }, { failed: ['A'] }, { closed: ['A'] }, { decided: 1 }, ...quiet.map((one) => ({ ...one, more: true }))]) {
     assert.deepEqual(say(scene(spec), true), say(scene(spec)), JSON.stringify(spec));
     assert.equal(opening(scene(spec), true).whole, true, JSON.stringify(spec));
   }
@@ -835,18 +849,20 @@ test('AC-4 · the time of a line is the one of the last fact of its subject, or 
   assert.equal(timeOf({ activity: { tool: null, at: null, stalled: true } }, row('w1', { at: ago(9) })), null);
 });
 
-test('AC-3 · the third column shows the decisions, two of them above three, and their number opens them all', () => {
+test('AC-3 · the third column shows the decisions, two of them above three, and each number opens what it counts', () => {
   for (const [count, title, shown, more] of [
     [1, 'J’ai tranché une question pour toi', 1, null],
     [3, 'J’ai tranché trois questions pour toi', 3, null],
     [4, 'J’ai tranché quatre questions pour toi', 2, 'Voir les deux autres'],
     [10, 'J’ai tranché dix questions pour toi', 2, 'Voir les huit autres'],
   ]) {
-    const input = scene({ decided: count });
+    const input = scene({ decided: count, proposals: 1 });
     const { decided } = opening(input).column;
+    const { items } = input.decided;
+    assert.deepEqual([plain(decided.title), decided.shown], [title, items.slice(0, shown)]);
+    const others = { to: 'decided', decided: { proposals: 0, items: items.slice(shown) } };
+    assert.deepEqual(decided.more, more && { text: more, opens: others });
     const all = { to: 'decided', decided: input.decided };
-    assert.deepEqual([plain(decided.title), decided.shown], [title, input.decided.items.slice(0, shown)]);
-    assert.deepEqual(decided.more, more && { text: more, opens: all });
     assert.deepEqual(decided.title.filter((part) => typeof part !== 'string').map((part) => part.opens), [all]);
   }
   assert.equal(opening(scene()).column.decided, null);
@@ -901,12 +917,30 @@ test('AC-4 · a subject that ends or fails while the window is open is a new mes
     assert.deepEqual(messagesOf(window(before, after, overrides)), [], change);
 });
 
-test('AC-4 · a subject that finished while its request waited is told once it no longer waits', () => {
+test('AC-4 · what a subject became while its request waited is told once it no longer waits', () => {
   const asking = { decisions: ['q1'] };
-  const waiting = at(0, alone('A', 'finished', asking));
-  assert.deepEqual(newsOf(waiting, waiting), []);
-  assert.deepEqual(newsOf(waiting, at(1, alone('A', 'finished'))), [['A a fini, sa PR est fusionnée.']]);
-  assert.deepEqual(newsOf(at(0, alone('A', 'stopped', asking)), at(1, alone('A', 'stopped'))), []);
+  for (const [present, sentence] of [
+    ['finished', 'A a fini, sa PR est fusionnée.'],
+    ['closed', 'A s’arrête là, sa PR est fermée.'],
+    ['stopped', 'A est en échec, son agent est arrêté.'],
+  ]) {
+    const waiting = at(0, alone('A', present, asking));
+    assert.deepEqual(newsOf(waiting, waiting), [], present);
+    assert.deepEqual(newsOf(waiting, at(1, alone('A', present))), [[sentence]], present);
+    const before = at(0, alone('A', 'going', asking));
+    assert.deepEqual(newsOf(before, waiting, at(1, alone('A', present))), [[sentence]], present);
+    const start = at(0, alone('A', 'going', asking), alone('B', 'going'));
+    const other = at(1, alone('A', present, asking), alone('B', 'finished'));
+    assert.deepEqual(newsOf(start, other), [['B a fini, sa PR est fusionnée.']], `${present}, another one ends`);
+  }
+});
+
+test('AC-4 · a failure told before its subject asked is not told again after the answer', () => {
+  const first = listed(scene({ failed: ['A', 'B'] }));
+  const opened = tell(undefined, asked, first, first.board);
+  const board = (overrides) => at(1, alone('A', 'failed', overrides), alone('B', 'failed'));
+  const answered = [board({ decisions: ['q1'] }), board()].reduce((was, one) => freeze(tell(was, asked, first, one)), opened);
+  assert.deepEqual(messagesOf(answered), [['A et B sont en échec, leurs agents s’en occupent.']]);
 });
 
 test('AC-4 · the PRs of a family are told together', () => {
@@ -975,26 +1009,72 @@ test('AC-4 · an opening that comes back takes the place of what came without an
   const failure = ['B est en échec, son agent s’en occupe.'];
   const again = ['B est en échec, son agent s’en occupe. Un autre n’a pas bougé.'];
   const first = listed(scene({ finished: ['A'], going: ['B'] }));
-  const opened = tell(undefined, asked, first, first.board);
+  const opened = freeze(tell(undefined, asked, first, first.board));
   assert.deepEqual([messagesOf(opened), opened.whole, opened.reading], [[words], true, first]);
   const board = at(5, alone('A', 'finished'), alone('B', 'failed'));
-  const later1 = freeze(tell(opened, asked, first, board));
-  assert.deepEqual(messagesOf(later1), [words, failure]);
+  const follows = (was) => freeze(tell(was, asked, first, board));
+  assert.deepEqual(messagesOf(follows(opened)), [words, failure]);
 
   const back = { raised: {}, visit: 2 };
   const next = listed({ ...scene({ failed: ['B'], still: ['A'] }), board: at(40, alone('A', 'going'), alone('B', 'failed')) }, 1, back);
-  const after = (acted) => tell({ ...later1, acted }, back, next, next.board);
-  assert.deepEqual(messagesOf(after()), [again]);
-  assert.deepEqual(messagesOf(after(1)), [words, again]);
-  const all = freeze(after(2));
+  const after = (was) => freeze(tell(was, back, next, next.board));
+  assert.deepEqual(messagesOf(after(follows(opened))), [again]);
+  const on = tell(after(follows(opened)), back, next, at(50, alone('A', 'finished'), alone('B', 'failed')));
+  assert.deepEqual(on.messages.map(({ nth }) => nth), [2, 3], 'a rank is given once, even when its message goes');
+  assert.deepEqual(messagesOf(after(follows(act(opened)))), [words, again]);
+  const all = after(act(follows(opened)));
   assert.deepEqual([all.before.map(told), all.messages.map(told)], [[words, failure], [again]]);
-  assert.deepEqual([all.acted, all.reading], [undefined, next]);
+  assert.deepEqual([all.acted, all.reading], [false, next]);
   assert.deepEqual([...all.before, ...all.messages].map(({ nth }) => nth), [0, 1, 2], 'two of them can have the same time');
   assert.deepEqual(messagesOf(tell(all, { raised: {}, visit: 3 }, next, next.board)), [words, failure, again], 'its reading is not there yet');
+});
 
-  const third = { raised: {}, visit: 3 };
-  const quiet = tell(all, third, listed(scene({ going: ['A'] }), 1, third), next.board);
-  assert.deepEqual([messagesOf(quiet), quiet.whole], [[words, failure], false]);
+test('AC-6 · an opening that comes back is quiet only after the interval last told', () => {
+  let visit = 0;
+  /** The next opening, on a reading of what moved after `from`. */
+  const next = (was, from, spec) => {
+    const reading = listed(scene(spec), from, { raised: {}, visit: ++visit });
+    return freeze(tell(was, reading, reading, reading.board));
+  };
+  const quiet = { going: ['A'] };
+  const words = ['Un sujet avance.'];
+  const first = next(undefined, 1, quiet);
+  assert.deepEqual(messagesOf(first), [words]);
+
+  const again = next(first, 1, quiet);
+  assert.deepEqual([messagesOf(again), again.whole], [[words], true], 'it was not marked');
+  const failed = next(act(first), 1, quiet);
+  assert.deepEqual([messagesOf(failed), failed.whole], [[words, words], true], 'its mark failed');
+
+  const marked = next(act(first), 2, quiet);
+  assert.deepEqual([messagesOf(marked), marked.messages, marked.whole], [[words], [], false]);
+  const still = next(marked, 2, quiet);
+  assert.deepEqual([still.messages, still.whole], [[], false], 'nothing ended since the mark');
+  const cut = next(marked, 2, { ...quiet, more: true });
+  assert.deepEqual([cut.messages.length, cut.whole], [1, true], 'the rest comes after its mark');
+
+  const elsewhere = next(first, 2, quiet);
+  assert.deepEqual(messagesOf(elsewhere), [words], 'nothing takes the place of what the owner did not act on');
+  assert.deepEqual(messagesOf(next(elsewhere, 2, { finished: ['A'] })), [['Depuis hier soir, A a fini.']]);
+});
+
+test('AC-4 · news that no opening tells stay, until one does', () => {
+  const first = listed({ board: at(0, alone('A', 'going'), alone('B', 'going')), moved: moves([]), decided: decide(0) });
+  const both = at(5, alone('A', ready), alone('B', 'finished'));
+  const seen = freeze(tell(act(tell(undefined, asked, first, first.board)), asked, first, both));
+  const calm = ['Deux sujets n’ont pas bougé.'];
+  const [A, B] = ['A a fini, sa PR est prête à fusionner.', 'B a fini, sa PR est fusionnée.'];
+  assert.deepEqual(messagesOf(seen), [calm, [A, B]]);
+  const reopen = (was, threads, from, visit) => {
+    const reading = listed({ board: both, moved: moves(threads), decided: decide(0) }, from, { raised: {}, visit });
+    return freeze(tell(was, reading, reading, both));
+  };
+  const silent = reopen(seen, [], 2, 2);
+  assert.deepEqual([messagesOf(silent), silent.messages], [[calm, [A, B]], []], 'the journal does not know that they ended');
+  const one = reopen(silent, [row('B')], 2, 3);
+  assert.deepEqual(messagesOf(one), [calm, [A], ['Depuis hier soir, B a fini. Un autre n’a pas bougé.']]);
+  assert.deepEqual([...one.before, ...one.messages].map(({ nth }) => nth), [0, 1, 2]);
+  assert.equal(messagesOf(reopen(act(one), [row('A')], 3, 4)).length, 4, 'what the owner had read stays');
 });
 
 test('AC-4 · the request that comes back during a visit keeps the words, unless the owner did something', () => {
@@ -1005,7 +1085,7 @@ test('AC-4 · the request that comes back during a visit keeps the words, unless
   const back = tell(opened, again, next, first.board);
   assert.deepEqual([back.messages, back.reading, back.raised], [opened.messages, first, again.raised]);
   assert.equal(tell(back, again, next, first.board), back);
-  const acted = { ...opened, acted: 1 };
+  const acted = freeze(act(opened));
   assert.equal(tell(acted, again, first, first.board), acted, 'an opening waits for a reading of its own');
   assert.equal(tell(acted, again, next, first.board).reading, next);
 });
@@ -1044,8 +1124,10 @@ test('AC-6 · after a mark, what this opening showed stays in the third column w
     ],
   );
   assert.equal(column.lines[0].at, ago(5), 'the last fact, not the one that was marked');
-  assert.equal(column.since, 'Depuis hier soir');
+  assert.deepEqual([column.since, column.raised], ['Depuis hier soir', asked.raised]);
   assert.deepEqual(column.decided.shown.map(({ id }) => id), ['q0', 'q1', 'q9']);
+  const [opens] = column.decided.title.flatMap((part) => part.opens ?? []);
+  assert.equal(opens.decided.proposals, 1, 'one of them can be in both intervals');
   assert.equal(keep(marked, last).closed.decided.proposals, 1, 'counted once, however often it is read');
 
   const reopened = listed(scene({}), 2, { raised: {} });
@@ -1075,4 +1157,9 @@ test('AC-4 · nothing moves under the pointer: words follow in place, a new line
     counted.lines.map((line) => line.title),
     ['Douze avancent', 'Trois PR ont bougé', 'Deux n’ont pas bougé', 'Deux ont été rangés'],
   );
+
+  const back = { ...next, raised: {} };
+  assert.equal(hold({ ...shown, raised: {} }, back), back, 'the next opening comes whole');
+  assert.equal(hold(column({}), next), next, 'nothing has no place to keep');
+  assert.deepEqual(hold(column({ decided: 1 }), next).lines, [], 'a decision keeps its place, under no line');
 });

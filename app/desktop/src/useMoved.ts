@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import type { Scope } from './desktop';
-import { keep, presentOf, tell, type Asked, type Held, type Spoken, type Telling } from './opening';
+import { act as acted, keep, presentOf, tell, type Asked, type Held, type Spoken, type Telling } from './opening';
 import type { useReturn } from './Return';
 
 /**
@@ -17,28 +17,35 @@ export function useMoved(
   const [was, hold] = useState<Spoken>();
   const told = useMemo(() => tell(was, { raised, visit }, lists, board), [was, raised, visit, lists, board]);
   if (told !== was) hold(told);
-  const [held, show] = useState<Held>();
-  if (lists && lists !== held?.last) show(keep(held, lists));
+  const [kept, show] = useState<Held>();
+  /** The subject at rest is chosen once, in the pass where a reading comes. Its threads are the ones of that reading. */
+  const held = lists && lists !== kept?.last ? keep(kept, lists) : kept;
+  if (held !== kept) show(held);
   const present = useMemo(() => held && presentOf(held, board), [held, board]);
 
+  const here = told?.raised === raised;
   const marked = useRef<Spoken['reading']>(undefined);
-  /** The owner answered, wrote to the Chief or opened an agent: what this opening told is read. Nothing else marks. */
+  /** The last opening whose words the conversation drew. */
+  const drawn = useRef(-1);
+  /** The owner answered, wrote a message or opened an agent: what this opening told is read. Nothing else marks. */
   function act() {
     if (!told) return;
-    hold((now) => now && { ...now, acted: now.messages.length });
-    if (told.raised !== raised || disabled || board.paused || !(told.whole || column)) return;
-    if (marked.current === told.reading) return;
+    hold((now) => now && acted(now));
+    const words = told.messages.find(({ opening }) => opening);
+    const seen = column || (told.whole && (!words || words.nth <= drawn.current));
+    if (!lists || !here || !seen || disabled || board.paused || marked.current === told.reading) return;
     marked.current = told.reading;
     mark(told.reading);
   }
 
-  const here = told?.raised === raised;
   const shown = (messages: readonly Telling[]) => (column ? messages.filter(({ opening }) => !opening) : messages);
   return {
     /** What the Chief says by itself in the conversation: before this opening, then after it. */
     spoken: told && {
       before: shown(here ? told.before : [...told.before, ...told.messages]),
       since: shown(here ? told.messages : []),
+      /** The words of an opening are on the page. */
+      drew: (nth: number) => void (drawn.current = Math.max(drawn.current, nth)),
     },
     /** The words of an opening are in the conversation, or are being read: the request leaves them room at once. */
     brief: !column && (told ? [...told.before, ...told.messages].some(({ opening }) => opening) : lists === undefined),

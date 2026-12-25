@@ -294,4 +294,13 @@ test('what the Chief told goes at its time among the exchanges, and news one aft
   assert.deepEqual(order(told(21, true), told(22), told(23)), ['t1', 'a', 't2', [21], [22, 23]], 'an opening stays alone');
   assert.deepEqual(order(told(21), told(22, true)), ['t1', 'a', 't2', [21], [22]]);
   assert.equal(lived.length, 3, 'the exchanges stay as they were');
+
+  /** The board of these news was read before the last message, which already showed when they came. */
+  const late = { ...told(19), nth: 1 };
+  const came = new Map([[1, minute(20)]]);
+  const placed = (exchanges, ...messages) =>
+    among(exchanges, messages, came).map((item) => ('turn' in item ? `t${item.turn.seq}` : 'answer' in item ? item.answer.id : 'told'));
+  assert.deepEqual(placed(lived, late), ['t1', 'a', 't2', 'told']);
+  const next = weave({ turns: [turn(1, 10), turn(2, 20), turn(3, 21)], more: false, answers: [answer('b', 19)] });
+  assert.deepEqual(placed(next, late), ['t1', 'b', 't2', 'told', 't3'], 'then it keeps its place');
 });

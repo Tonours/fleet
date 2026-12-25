@@ -113,6 +113,8 @@ export interface Line {
 
 /** The third column: the present of what moved, then the decisions. */
 export interface Column {
+  /** The opening that it tells. */
+  raised: object;
   since: string;
   lines: Line[];
   decided: {
@@ -286,7 +288,8 @@ function gather({ board: snapshot, moved }: Omit<Lists, 'decided'>) {
   const rows = new Map<Mission, MovedThread[]>();
   const lost = new Map<string, MovedThread[]>();
   for (const row of moved.threads) {
-    const mission = home(row.thread) ?? home(row.root);
+    /** A mission keeps its root when the agent of it has left the board. */
+    const mission = home(row.thread) ?? home(row.root) ?? missions.find(({ root }) => root === row.root);
     if (mission) rows.set(mission, [...(rows.get(mission) ?? []), row]);
     else lost.set(row.root, [...(lost.get(row.root) ?? []), row]);
   }
@@ -379,14 +382,17 @@ function words({ board, moved, decided }: Lists, { told, still }: Gathered): Omi
   }
   /** Facts remain after the interval: one of these may have moved in them. */
   const calm = moved.more ? [] : still;
-  const unmoved = verb(calm.length, 'n’a', 'n’ont') + ' pas bougé';
+  const unmoved = (text: string): Sentence => [
+    count(text, calm, 'N’ont pas bougé'),
+    ` ${verb(calm.length, 'n’a', 'n’ont')} pas bougé.`,
+  ];
   if (going.length)
     sentences.push([
       count(capital(many(going.length, others())), going),
-      ` ${verb(going.length, 'avance', 'avancent')}${calm.length ? `, ${inWords(calm.length)} ${unmoved}` : ''}.`,
+      ` ${verb(going.length, 'avance', 'avancent')}${calm.length ? ', ' : '.'}`,
+      ...(calm.length ? unmoved(inWords(calm.length)) : []),
     ]);
-  else if (calm.length)
-    sentences.push([count(capital(many(calm.length, others())), calm, 'N’ont pas bougé'), ` ${unmoved}.`]);
+  else if (calm.length) sentences.push(unmoved(capital(many(calm.length, others()))));
   if (moved.prs)
     sentences.push([
       { text: pulls(moved.prs), opens: { to: 'pulls' } },
@@ -425,7 +431,7 @@ export const lineOf = (subject: Subject): Line => ({
 });
 
 /** Ten subjects by name. Above ten, more than three of a kind are one line that opens them. */
-function list({ board, moved, decided }: Lists, { told, still }: Gathered): Column {
+function list({ board, moved, decided }: Lists, { told, still }: Gathered): Omit<Column, 'raised'> {
   const lines = kinds.flatMap((kind): Line[] => {
     const subjects = told.filter((subject) => subject.kind === kind);
     if (told.length <= 10 || subjects.length <= 3) return subjects.map(lineOf);
@@ -451,16 +457,16 @@ function list({ board, moved, decided }: Lists, { told, still }: Gathered): Colu
 
   const { items } = decided;
   const title = settled(decided);
+  const rest = items.length > 3 ? items.slice(2) : [];
   return {
     since: since(moved.since, board.at),
     lines,
     decided: title && {
       title,
-      shown: items.length > 3 ? items.slice(0, 2) : items,
-      more:
-        items.length > 3
-          ? { text: `Voir les ${many(items.length - 2, 'autre')}`, opens: { to: 'decided', decided } }
-          : null,
+      shown: items.slice(0, items.length - rest.length),
+      more: rest.length
+        ? { text: `Voir les ${many(rest.length, 'autre')}`, opens: { to: 'decided', decided: { proposals: 0, items: rest } } }
+        : null,
     },
   };
 }
@@ -468,51 +474,59 @@ function list({ board, moved, decided }: Lists, { told, still }: Gathered): Colu
 const endings: Kind[] = ['failed', 'done', 'closed'];
 
 /**
- * What an opening tells. `again` is for one that comes back: it holds the request alone when nothing ended,
- * failed or was decided since.
+ * What an opening tells. `again` is for one that comes back after a mark: it holds the request alone when
+ * nothing ended, failed or was decided since. A cut interval is told: what follows it needs its mark to come.
  */
 export function opening(lists: Lists, again = false) {
   const { moved, decided } = lists;
   const gathered = gather(lists);
   const { told } = gathered;
-  const alone = again && !decided.items.length && !told.some(({ kind }) => endings.includes(kind));
+  const alone =
+    again && !moved.more && !decided.items.length && !told.some(({ kind }) => endings.includes(kind));
   return {
+    alone,
     message: alone ? null : words(lists, gathered),
     /** All that moved is named or counted: a mark can cover it. */
-    whole: !alone || !(told.length || moved.prs || moved.deleted || moved.more || moved.gap || decided.proposals),
+    whole: !alone || !(told.length || moved.prs || moved.deleted || moved.gap || decided.proposals),
+    /** The subjects that are named or counted because they moved. */
+    subjects: told.map(({ id }) => id),
     column: list(lists, gathered),
     /** The threads of what moved, failures first. */
     threads: told.flatMap(({ thread }) => thread ?? []),
   };
 }
 
-/** Where the subject of each agent stands. An end is not told while a request waits: it is still to tell. */
-function stands(board: Reading): ReadonlyMap<string, Kind> {
+type Stands = ReadonlyMap<string, Kind>;
+const stood = (was: Stands | undefined, { members }: Mission) => members.map(({ id }) => was?.get(id)).find(Boolean);
+
+/**
+ * Where the subject of each agent stands. While its request waits it stays where it was: how it ended or
+ * failed behind the request is still to tell.
+ */
+function stands(board: Reading, was?: Stands): Stands {
   return new Map(
     board.desktop.missions
       .filter(({ members }) => members.length)
       .flatMap((mission) => {
         const { kind } = describe(mission, board);
-        const told = ['done', 'closed'].includes(kind) && waits(mission, board) ? 'going' : kind;
+        const told = waits(mission, board) ? (stood(was, mission) ?? (endings.includes(kind) ? 'going' : kind)) : kind;
         return mission.members.map(({ id }): [string, Kind] => [id, told]);
       }),
   );
 }
 
+const naming = (subject: string) => (sentence: Sentence) =>
+  sentence.some((part) => typeof part !== 'string' && part.opens.to === 'subject' && part.opens.subject.id === subject);
+
 /** What ended or failed since, one sentence each. What was said last of a subject is not said again. */
-function news(said: readonly Telling[], was: Spoken['stands'], board: Reading): Omit<Telling, 'nth'> | null {
+function news(said: readonly Telling[], was: Stands, board: Reading): Omit<Telling, 'nth'> | null {
   const sentences = said.flatMap(({ paragraphs }) => paragraphs.flat());
-  const lastOf = (id: string) =>
-    sentences
-      .filter((sentence) =>
-        sentence.some((part) => typeof part !== 'string' && part.opens.to === 'subject' && part.opens.subject.id === id),
-      )
-      .at(-1);
+  const lastOf = (id: string) => sentences.filter(naming(id)).at(-1);
   const ended = board.desktop.missions
     .filter((mission) => mission.members.length && !waits(mission, board))
     .flatMap((mission) => {
       const subject = describe(mission, board);
-      const known = mission.members.map(({ id }) => was.get(id)).find(Boolean);
+      const known = stood(was, mission);
       return known && known !== subject.kind && endings.includes(subject.kind) ? [subject] : [];
     })
     .sort((a, b) => rank(a) - rank(b));
@@ -535,31 +549,62 @@ export interface Spoken extends Asked {
   /** The reading that the last opening told. A mark covers it, unless something was left out. */
   reading: Listed;
   whole: boolean;
+  /** Where the last interval that was told starts. */
+  from: number;
   /** Before this opening. */
   before: readonly Telling[];
   /** By this opening, then the news. */
   messages: readonly Telling[];
-  /** How many of them the owner had when they last did something. Undefined while they did nothing. */
-  acted?: number;
-  stands: ReadonlyMap<string, Kind>;
+  /** The owner did something since this opening. */
+  acted: boolean;
+  /** The rank that came next when they last did something: they had all the messages under it. */
+  had: number;
+  stands: Stands;
 }
 
-/** An opening. One that comes back takes the place of all that came without any action of the owner since. */
+const nthAfter = (said: readonly Telling[]) => (said.at(-1)?.nth ?? -1) + 1;
+const saidBy = ({ before, messages }: Spoken) => [...before, ...messages];
+
+/** The owner did something: they had all that was told. */
+export const act = (was: Spoken): Spoken => ({ ...was, acted: true, had: nthAfter(saidBy(was)) });
+
+/**
+ * An opening. One that comes back tells again what was not marked. Its words take the place of all that came
+ * without any action of the owner since, but for the news of a subject that they do not tell.
+ */
 function open(reading: Listed, was?: Spoken): Spoken {
-  const { message, whole } = opening(reading, !!was);
-  const { raised, visit, board } = reading;
-  const before = was ? [...was.before, ...was.messages.slice(0, was.acted ?? 0)] : [];
-  const messages = message ? [{ ...message, nth: before.length }] : [];
-  return { raised, visit, reading, whole, before, messages, stands: stands(board) };
+  const { raised, visit, board, from } = reading;
+  const { alone, message, whole, subjects } = opening(reading, !!was && from > was.from);
+  const all = was ? saidBy(was) : [];
+  const had = was?.had ?? 0;
+  const told = (said: Sentence[]) => subjects.some((id) => said.some(naming(id)));
+  const before = all.flatMap((one) => {
+    if (!message || one.nth < had) return one;
+    const paragraphs = one.opening ? [] : one.paragraphs.filter((said) => !told(said));
+    return paragraphs.length ? { ...one, paragraphs } : [];
+  });
+  return {
+    raised,
+    visit,
+    reading,
+    whole,
+    /** One that holds the request alone was not told. */
+    from: was && alone ? was.from : from,
+    before,
+    messages: message ? [{ ...message, nth: nthAfter(all) }] : [],
+    acted: false,
+    had,
+    stands: stands(board),
+  };
 }
 
 /** The same opening at another reading of the board: the same object when no subject changed. */
 function goOn(was: Spoken, board: Reading): Spoken {
-  const now = stands(board);
+  const now = stands(board, was.stands);
   if (now.size === was.stands.size && [...now].every(([id, kind]) => was.stands.get(id) === kind)) return was;
-  const said = [...was.before, ...was.messages];
+  const said = saidBy(was);
   const message = news(said, was.stands, board);
-  return { ...was, stands: now, messages: message ? [...was.messages, { ...message, nth: said.length }] : was.messages };
+  return { ...was, stands: now, messages: message ? [...was.messages, { ...message, nth: nthAfter(said) }] : was.messages };
 }
 
 /**
@@ -570,7 +615,7 @@ export function tell(was: Spoken | undefined, asked: Asked, lists: Listed | null
   const now = was && goOn(was, board);
   const { raised, visit } = asked;
   if (now?.raised === raised) return now;
-  if (now?.visit === visit && now.acted === undefined) return { ...now, raised };
+  if (now?.visit === visit && !now.acted) return { ...now, raised };
   return lists?.raised === raised ? open(lists, now) : now;
 }
 
@@ -586,12 +631,12 @@ function joined(shown: Lists | undefined, next: Lists): Lists {
       ...moved,
       since: shown.moved.since,
       gap: shown.moved.gap || moved.gap,
-      /** One of them can be in both intervals. The larger count is true of the two. */
+      /** One of them can be in both intervals. The larger count is true of the two, as for the proposals. */
       prs: Math.max(shown.moved.prs, moved.prs),
       deleted: Math.max(shown.moved.deleted, moved.deleted),
       threads: [...rows.values()],
     },
-    decided: { proposals: shown.decided.proposals + decided.proposals, items: [...items.values()] },
+    decided: { proposals: Math.max(shown.decided.proposals, decided.proposals), items: [...items.values()] },
   };
 }
 
@@ -605,10 +650,17 @@ export function keep(was: Held | undefined, last: Listed): Held {
   return { last, closed: was.last.from === last.from ? was.closed : joined(was.closed, was.last) };
 }
 /** The present of what moved, on the board of now. */
-export const presentOf = ({ last, closed }: Held, board: Reading) => opening({ ...joined(closed, last), board });
+export function presentOf({ last, closed }: Held, board: Reading) {
+  const { column, threads } = opening({ ...joined(closed, last), board });
+  return { column: { ...column, raised: last.raised }, threads };
+}
 
-/** While the pointer is on the column its lines keep their place: their words follow, a new line waits. */
+/**
+ * While the pointer is on the column its lines keep their place: their words follow, a new line waits. What
+ * comes whole is the next opening, which a mark can cover, and what takes the place of nothing.
+ */
 export function hold(shown: Column, next: Column): Column {
+  if (shown.raised !== next.raised || !(shown.lines.length || shown.decided)) return next;
   const now = new Map(next.lines.map((line) => [line.key, line]));
   return { ...shown, lines: shown.lines.map((line) => now.get(line.key) ?? line) };
 }

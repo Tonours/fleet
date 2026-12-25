@@ -528,7 +528,7 @@ for (const [entry, width, height] of [['/', 1280, 790], ['a click', 900, 420]] a
   });
 }
 
-for (const [way, height] of [['by scrolling up', 760], ['for the decision', 1000]] as const) {
+for (const [way, height] of [['by scrolling up', 760], ['but for its edge', 760], ['for the decision', 1000]] as const) {
   test(`A lost message found again does not move a reader who left the field ${way}`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width: 1280, height });
     await page.clock.install();
@@ -541,18 +541,26 @@ for (const [way, height] of [['by scrolling up', 760], ['for the decision', 1000
     await expect(page.getByText('Envoi à vérifier')).toBeAttached();
     const main = page.getByRole('main');
     await main.evaluate((el) => { el.scrollTop = 0; });
-    if (way === 'by scrolling up') {
-      await expect(input).toBeFocused();
-      await expect(input).not.toBeInViewport();
-    } else {
+    if (way === 'for the decision') {
       await page.getByRole('radio').first().focus();
       await expect(input).not.toBeFocused();
       await expect(input).toBeInViewport();
+    } else {
+      await expect(input).toBeFocused();
+      await expect(input).not.toBeInViewport();
     }
+    if (way === 'but for its edge') {
+      // The top of the field shows at the bottom of the view, on 10 px.
+      const top = (await input.boundingBox())!.y;
+      await main.evaluate((el, y) => { el.scrollTop = y - el.getBoundingClientRect().bottom + 10; }, top);
+      await expect(input).toBeInViewport();
+      await expect(input).not.toBeInViewport({ ratio: 0.5 });
+    }
+    const place = await main.evaluate((el) => el.scrollTop);
     held.release('timeout');
     await page.clock.fastForward(5100);
     await expect(input).toHaveValue('');
-    expect(await main.evaluate((el) => el.scrollTop)).toBe(0);
+    expect(await main.evaluate((el) => el.scrollTop)).toBe(place);
   });
 }
 

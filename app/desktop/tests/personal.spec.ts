@@ -599,6 +599,33 @@ test('G4 · a late decision keeps why nothing can be sent in view under a draft 
   await expect(input).toBeFocused();
 });
 
+test('G4 · a late decision does not move a reader who scrolled after the jump, then typed', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 420 });
+  const rig = await open(page, personal, true, true, { eligible: false });
+  const held = rig.holdRequest('decision');
+  await page.reload();
+  await expect.poll(held.waiting).toBe(true);
+  await page.keyboard.press('p');
+  await page.getByRole('button', { name: /Affiner les droits/ }).click();
+  await page.getByRole('button', { name: 'Préparer un brouillon' }).click();
+  const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+  await expect(input).toBeFocused();
+  const main = page.getByRole('main');
+  const top = () => main.evaluate((el) => el.scrollTop);
+  const jumped = await top();
+  await input.hover();
+  await page.mouse.wheel(0, -24);
+  await expect.poll(top).toBeLessThan(jumped);
+  await expect(input).toBeInViewport();
+  await page.keyboard.type('Vérifie');
+  const place = await top();
+  held.release(rig.chat.decisions.handle({ decision: { epoch: rig.state.epoch, id: 'group' } }));
+  await expect(page.getByRole('radio').first()).toBeAttached();
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  expect(await top()).toBe(place);
+  await expect(input).toBeFocused();
+});
+
 test('G4 · a deliberate jump reveals the draft and returns to the comment after reflow', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.clock.install();

@@ -73,7 +73,6 @@ import {
   verifyTurnReceipt,
 } from './dialogueState';
 import { dateLabel, momentLabel } from './board';
-import { inView } from './inView';
 import { linearTicket } from './planning';
 import type { Scope } from './desktop';
 import { doubtful, Followup } from './Followup';
@@ -899,19 +898,23 @@ export function Conversation({
   const transcript = useRef<HTMLDivElement>(null);
   const composerInput = useRef<HTMLTextAreaElement>(null);
   const revealedAt = useRef<number | null>(null);
+  const typed = useRef(false);
 
   // Auto-grow the borderless textarea cleanly like T3 Code (single line up to 220px).
   useLayoutEffect(() => {
     const el = composerInput.current;
     if (!el) return;
+    const main = scroller();
+    const followed = !!main && revealedAt.current === main.scrollTop;
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
-    // A line typed pushes the button, and why nothing can be sent, below the fold. Bring them back,
-    // unless the reader left the field, even for another window: a lost message found again empties it too.
-    if (!el.matches(':focus') || !inView(el)) return;
+    // The app also empties the draft, or gives it back: only what the owner types moves the page.
+    if (!main || !typed.current) return;
+    typed.current = false;
+    // A line typed pushes the button, and why nothing can be sent, below the fold. Bring them back.
     el.closest('[data-part=composer]')?.scrollIntoView({ block: 'nearest' });
-    // The reader did not move: a late decision is still followed.
-    if (revealedAt.current !== null) revealedAt.current = scroller()?.scrollTop ?? null;
+    // A late decision is still followed, but by a reader who had not moved since the jump.
+    revealedAt.current = followed ? main.scrollTop : null;
   }, [draft]);
   // Behind another space, `main` shows and scrolls that one.
   const hidden = () => !!transcript.current && !transcript.current.getClientRects().length;
@@ -1961,7 +1964,10 @@ export function Conversation({
                   rows={1}
                   readOnly={busy || uncertain}
                   value={draft}
-                  onChange={(e) => save(e.target.value)}
+                  onChange={(e) => {
+                    typed.current = true;
+                    save(e.target.value);
+                  }}
                   onPaste={onPaste}
                   onKeyDown={(e) => {
                     if (submitsMessage(e.nativeEvent)) {

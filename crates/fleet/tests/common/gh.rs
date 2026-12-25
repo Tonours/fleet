@@ -1,5 +1,7 @@
 //! A `gh` steered by the test: its PRs, or routes that say what a command
-//! answers, once or always, after a delay or a file.
+//! answers, once or always, after a delay or a file. Its PRs are those of one
+//! repository, whatever the folder of the call: a test with two repositories
+//! that have the same branch or number says the answers in routes.
 
 use super::stub::{Call, Reply, Stub, append_line};
 use serde_json::{Value, json};
@@ -94,7 +96,12 @@ fn answer(state: &Mutex<Value>, call: &Call) -> Result<Reply, Reply> {
     let found = match (at(0), at(1), call.after("--head")) {
         (Some("pr"), Some("view"), _) => prs
             .iter()
-            .find(|pr| pr["url"].as_str() == at(2))
+            .find(|pr| {
+                at(2).is_some_and(|pull| {
+                    pr["url"] == pull
+                        || pull.parse::<u64>().is_ok_and(|asked| pr["number"] == asked)
+                })
+            })
             .map(|pr| told(pr, &fields)),
         (Some("pr"), Some("list"), Some(head)) => prs
             .iter()

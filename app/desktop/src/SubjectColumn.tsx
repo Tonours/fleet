@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import type { Beside } from '#components/request';
 import { observedAgents, revalidateAgentRef, type AgentExactRef, type ObservedRoster } from './agents';
 import { AgentPane } from './AgentDetail';
+import { agentDraft, targetOf } from './AgentDialogue';
 import { follow, turn, type Asking, type AtRest, type Known } from './beside';
 import type { AnswerKeys } from './Decision';
 import type { Scope, Space } from './desktop';
@@ -115,6 +116,11 @@ export function useSubject(
     opened: !!opened,
     /** The owner can close it. */
     closable: !!opened && !atRest,
+    /** The owner left words for the agent that shows. Its field can be at rest. */
+    drafted() {
+      const to = columns ? targetOf(scope, pages[0]?.ref) : null;
+      return !!to && !!agentDraft(scope, to);
+    },
     /** The owner writes to it: the field for the Chief is at rest. */
     writes,
     /** Its field is alive: nothing stops it. */

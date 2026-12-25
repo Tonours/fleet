@@ -233,6 +233,35 @@ for (const from of ['inside Fleet', 'from another space'])
     await settled(page, calls);
   });
 
+for (const [when, words] of [['nothing is chosen', null], ['a check is chosen in the search', 'oscar']] as const)
+  test(`A message whose receipt is lost on Fleet is found at the next reading, when ${when}`, { tag: '@flow' }, async ({ page }) => {
+    const rig = await open(page, (board) => {
+      adjust(board);
+      board.needsYou.blocked = { items: [{ name: 'Oscar' }], more: 0 };
+    }, true, true);
+    const { handle } = rig.chat;
+    let silent = true;
+    rig.chat.handle = (q) => {
+      const reply = handle(q);
+      return silent && (q.message || q.operation) ? 'timeout' : reply;
+    };
+    const message = page.getByRole('textbox', { name: 'Message à Fleet' });
+    await message.fill('Où en est la démo ?');
+    await message.press('Enter');
+    await expect(talk(page).getByText('Envoi à vérifier')).toBeVisible();
+    if (words) {
+      await find(page, words);
+      await palette(page).getByRole('group', { name: 'À vérifier' }).getByRole('option').first().click();
+      await expect(page.locator('[data-part=request-from]')).toHaveText('Oscar, à vérifier\u00a0:');
+      await expect(talk(page).getByText('Envoi à vérifier')).toBeVisible();
+    }
+    silent = false;
+    await rig.refresh();
+    await expect(talk(page).getByText('Envoi à vérifier')).toHaveCount(0);
+    await expect(message).toHaveValue('');
+    expect(rig.chat.turns).toHaveLength(1);
+  });
+
 test('C2 · an open general conversation keeps its mode', { tag: '@flow' }, async ({ page }) => {
   const rig = await open(page, adjust, true, true);
   const message = page.getByRole('textbox', { name: 'Message à Fleet' });

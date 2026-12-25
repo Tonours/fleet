@@ -227,7 +227,10 @@ for (const height of [420, 900])
     await rig.refresh();
     await expect(page.locator('[data-part=message]')).toHaveCount(12);
     for (const [what, up] of [['a message', 0], ['an image', 0], ['an image that goes', 0], ['a text without room', 40]] as const) {
-      /** Two tasks, the scroll then what comes. Once more when a frame falls between them. */
+      /**
+       * Two tasks, the scroll then what comes. It says whether both came in one frame, which is what this test needs,
+       * and starts again when one falls between them. That is no result: where the reader is then is asserted below.
+       */
       const together = () => page.getByRole('main').evaluate(async (main, [what, up]) => {
         const settled = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
         const task = () => new Promise((done) => {
@@ -309,6 +312,36 @@ for (const width of [900, 1280])
       if (when !== 'as it gets there') await page.keyboard.press('End');
       await expect.poll(() => fromEnd(page)).toBeLessThan(2);
     });
+
+test('a reader back where the End key led stays there when more comes', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, clock(), true, true);
+  seedMessages(rig.chat, 14);
+  await rig.refresh();
+  await expect(page.locator('[data-part=message]')).toHaveCount(14);
+  const main = page.getByRole('main');
+  await main.evaluate((el) => (el.scrollTop = 0));
+  await main.press('End');
+  await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+  const [followed, stayed] = await main.evaluate(async (el) => {
+    const drawn = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    const comes = async () => {
+      const more = document.createElement('p');
+      more.style.height = '120px';
+      [...el.querySelectorAll('[data-part=message]')].at(-1)!.append(more);
+      await drawn();
+    };
+    const ended = el.scrollTop;
+    await comes();
+    const followed = el.scrollTop - ended;
+    /** The scroll bar tells no key and no wheel. */
+    el.scrollTop = ended;
+    await drawn();
+    await comes();
+    return [followed, el.scrollTop - ended];
+  });
+  expect(followed).toBeGreaterThan(119);
+  expect(stayed).toBeCloseTo(0, 0);
+});
 
 test('a reader back where the page ended stays there, after a key in the field, a wheel up or a click', { tag: '@flow' }, async ({ page }) => {
   const rig = await open(page, clock(), true, true);

@@ -38,7 +38,7 @@
   --success: #1e774b;
   --overlay: 0 0 0 1px rgb(0 0 0 / 0.08), 0 12px 32px -8px rgb(0 0 0 / 0.2); /* under what floats, nowhere else */
   --measure: 37.5rem; /* a line of about eighty characters */
-  --line: min(var(--measure), 62ch); /* a text in a narrower font than the one of the Mac keeps to that count */
+  --line: min(36rem, 62ch); /* about eighty characters too, in the font of the Mac and in a wider one */
   --column: clamp(1.5rem, 3.2vw, 3rem); /* on both sides of a column */
   /* A scroll bar that takes room stops a pinned head short of its edge: its line goes on beside it. */
   --head-line: linear-gradient(var(--border), var(--border)) 0 calc(3.5rem - 1px) / 100% 1px no-repeat;

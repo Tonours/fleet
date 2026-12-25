@@ -570,7 +570,7 @@ REPLY_<the same 8 characters>
 
 The answer goes straight to Fleet and leaves no file. It ends at the first line that is the closing word, so it must not hold that word.
 
-A sleeping agent, a message over 6,000 characters and a message whose typing failed get a reference instead. Run `fleet inbox <operation>` to read the message and acknowledge it. Then write the answer to a file and run `fleet inbox <operation> --file <reply-file>`. An answer to a message that was neither typed whole nor read is refused, and the refusal names the command to run first.
+A sleeping agent, a message over 6,000 characters and a message whose typing failed, or was cut short by a stop of the daemon, get a reference instead. Run `fleet inbox <operation>` to read the message and acknowledge it. Then write the answer to a file and run `fleet inbox <operation> --file <reply-file>`. An answer to a message that was neither typed whole nor read is refused, and the refusal names the command to run first.
 
 An answer is a nonempty UTF-8 text of at most 8192 bytes. Repeating the same answer is safe, a different second one is refused.
 

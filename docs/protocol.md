@@ -136,7 +136,9 @@ A missing receipt permits retry with the same operation and the original text.
 
 The private store keeps the message, receipt time and one correlated reply. A
 message is received once it is typed whole into its pane, or read with
-`fleet inbox`.
+`fleet inbox`. Fleet records the session before it types that text. If the
+runtime then reports a failure, or the daemon stops before the receipt, only the
+reference is typed next.
 The queue carries a reference and retrieval instructions. A private reply
 closes that wake with a fixed acknowledgement. The normal answer command
 rejects these wakes. The recipient

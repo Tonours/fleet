@@ -221,8 +221,10 @@ export async function open(
   });
   await page.goto('https://fleet.test');
   if (drawn) await expect(page.getByRole('navigation')).toBeVisible();
+  /** Over once the menu has gone too: as it leaves, the focus goes back to its button. */
   const refresh = async () => {
     await tool(page, /^Actualiser/);
+    await expect(page.getByRole('menu')).toHaveCount(0);
     await expect(page.locator('main')).toHaveAttribute('aria-busy', 'false');
   };
   return { ...demo, refresh, options, chat, holdRequest, attachmentsSaved };

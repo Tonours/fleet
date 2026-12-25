@@ -529,6 +529,8 @@ for (const way of ['a click', 'a digit'])
     const box = async (el: Locator) => (await el.boundingBox())!;
     /** Between the button and what is pinned under it. */
     const gap = async () => (await box(foot)).y - (await box(button)).y - (await box(button)).height;
+    /** The page scrolls a frame after a pick, and the second time the button is clear before it. */
+    const settled = () => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
     await expect(answers).toHaveCount(2);
     // The question fits, and its button is under the fade at first.
     await page.setViewportSize({ width: 390, height: 844 - Math.round(await gap()) + 8 });
@@ -542,6 +544,7 @@ for (const way of ['a click', 'a digit'])
         await page.keyboard.press(String(answer + 1));
       }
       await expect(answers.nth(answer)).toBeChecked();
+      await settled();
       await expect.poll(gap).toBeGreaterThanOrEqual(24);
       expect((await box(card)).y).toBeGreaterThanOrEqual((await box(main)).y);
     }

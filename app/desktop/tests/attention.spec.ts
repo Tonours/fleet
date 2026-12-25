@@ -305,13 +305,16 @@ test(
     }
 
     // The dot keeps its distance from the name, on a phone too.
-    for (const width of [390, 1280]) {
+    for (const width of [360, 390, 1280]) {
       await page.setViewportSize({ width, height: 800 });
-      const gap = await source(page).evaluate((el) => {
-        const [mark, name] = [...el.children].map((part) => part.getBoundingClientRect());
-        return name.left - mark.right;
+      const at = await source(page).evaluate((el) => {
+        const [mark, name] = el.children;
+        return {
+          gap: name.getBoundingClientRect().left - mark.getBoundingClientRect().right,
+          cut: name.scrollWidth > name.clientWidth,
+        };
       });
-      expect(gap, width + ' px').toBe(6);
+      expect(at, width + ' px').toEqual({ gap: 6, cut: false });
     }
 
     // The menu of the bar opens the whole diagnostic, and gives the focus back.

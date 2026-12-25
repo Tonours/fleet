@@ -54,7 +54,9 @@ test('Picking a choice does not move the button under the answers', { tag: '@flo
   await open(page, undefined, true, true);
   const next = card(page).getByRole('button', { name: 'Continuer' });
   const first = card(page).getByRole('radio').first();
-  const top = async () => (await next.boundingBox())!.y - (await card(page).boundingBox())!.y;
+  /** Read at once: a frame after a pick the page scrolls, and it would do so between two readings. */
+  const top = () =>
+    next.evaluate((el) => el.getBoundingClientRect().y - el.closest('[data-part=ask-decision]')!.getBoundingClientRect().y);
   await expect(first).toBeVisible();
   for (const width of [340, 360, 390, 524, 540, 1512]) {
     await page.setViewportSize({ width, height: 900 });

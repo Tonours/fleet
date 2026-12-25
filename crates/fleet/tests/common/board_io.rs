@@ -6,7 +6,7 @@ use fleet::board::run::{
     BoardInput, BoardOutput, CallFn, DataListener, FetchError, FetchFn, Writer,
 };
 use serde_json::Value;
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, RefCell, RefMut};
 use std::rc::Rc;
 
 pub struct FakeInput {
@@ -89,6 +89,7 @@ pub struct FakeOutput {
     pub rows_after: RefCell<Option<(String, usize)>>,
     pub frames_written: Cell<usize>,
     text: RefCell<String>,
+    terminal: RefCell<Terminal>,
     resize: RefCell<Option<Rc<dyn Fn()>>>,
     failure: RefCell<Option<Rc<dyn Fn()>>>,
 }
@@ -102,6 +103,7 @@ pub fn fake_output(columns: Option<usize>, rows: Option<usize>) -> Rc<FakeOutput
         rows_after: RefCell::new(None),
         frames_written: Cell::new(0),
         text: RefCell::new(String::new()),
+        terminal: RefCell::default(),
         resize: RefCell::new(None),
         failure: RefCell::new(None),
     })
@@ -135,18 +137,44 @@ impl FakeOutput {
 
     /// `frames(out)`: the screen at the end of each synchronized update.
     pub fn frames(&self) -> Vec<String> {
-        replay(&self.text())
-            .into_iter()
+        let terminal = self.terminal();
+        terminal
+            .frames
+            .iter()
             .map(|rows| rows.join("\r\n"))
             .collect()
     }
 
     /// The rows of the last frame (`[""]` before the first).
     pub fn screen(&self) -> Vec<String> {
-        replay(&self.text())
-            .pop()
-            .unwrap_or_else(|| vec![String::new()])
+        let terminal = self.terminal();
+        let last = terminal.frames.last().cloned();
+        last.unwrap_or_else(|| vec![String::new()])
     }
+
+    /// Tests read the screen in a loop: each update is replayed once, when it ends.
+    fn terminal(&self) -> RefMut<'_, Terminal> {
+        let mut terminal = self.terminal.borrow_mut();
+        let text = self.text.borrow();
+        let unread = &text[terminal.read..];
+        if let Some(start) = unread.rfind(UPDATE_END) {
+            play(&mut terminal, &unread[..start + UPDATE_END.len()]);
+        }
+        terminal
+    }
+}
+
+const UPDATE_END: &str = "\x1b[?2026l";
+
+#[derive(Default)]
+struct Terminal {
+    grid: Vec<Vec<String>>,
+    row: usize,
+    col: usize,
+    open: bool,
+    frames: Vec<Vec<String>>,
+    /// The bytes replayed so far.
+    read: usize,
 }
 
 /// Replay a written stream on a screen: cursor positions, erases and text
@@ -154,10 +182,21 @@ impl FakeOutput {
 /// screen at each end of a synchronized update, trailing spaces and empty
 /// rows dropped.
 pub fn replay(stream: &str) -> Vec<Vec<String>> {
-    let mut grid: Vec<Vec<String>> = Vec::new();
-    let (mut row, mut col) = (0usize, 0usize);
-    let mut open = false;
-    let mut frames = Vec::new();
+    let mut terminal = Terminal::default();
+    play(&mut terminal, stream);
+    terminal.frames
+}
+
+fn play(terminal: &mut Terminal, stream: &str) {
+    let Terminal {
+        grid,
+        row,
+        col,
+        open,
+        frames,
+        read,
+    } = terminal;
+    *read += stream.len();
     let chars: Vec<char> = stream.chars().collect();
     let mut at = 0;
     while at < chars.len() {
@@ -183,27 +222,27 @@ pub fn replay(stream: &str) -> Vec<Vec<String>> {
             };
             match end {
                 'H' => {
-                    row = number(0).unwrap_or(1).max(1) - 1;
-                    col = number(1).unwrap_or(1).max(1) - 1;
+                    *row = number(0).unwrap_or(1).max(1) - 1;
+                    *col = number(1).unwrap_or(1).max(1) - 1;
                 }
                 'J' if number(0) == Some(2) => grid.clear(),
                 'J' => {
-                    grid.truncate(row + 1);
-                    if let Some(line) = grid.get_mut(row) {
-                        line.truncate(col);
+                    grid.truncate(*row + 1);
+                    if let Some(line) = grid.get_mut(*row) {
+                        line.truncate(*col);
                     }
                 }
                 'K' => {
-                    if let Some(line) = grid.get_mut(row) {
-                        line.truncate(col);
+                    if let Some(line) = grid.get_mut(*row) {
+                        line.truncate(*col);
                     }
                 }
                 'h' | 'l' if params == "?2026" => {
                     if end == 'h' {
-                        open = true;
-                    } else if open {
-                        open = false;
-                        frames.push(rows_of(&grid));
+                        *open = true;
+                    } else if *open {
+                        *open = false;
+                        frames.push(rows_of(grid));
                     }
                 }
                 _ => {}
@@ -211,28 +250,27 @@ pub fn replay(stream: &str) -> Vec<Vec<String>> {
             continue;
         }
         let size = fleet::board::style::columns(char);
-        while grid.len() <= row {
+        while grid.len() <= *row {
             grid.push(Vec::new());
         }
         if size == 0 {
-            if col > 0
-                && let Some(cell) = grid[row].get_mut(col - 1)
+            if *col > 0
+                && let Some(cell) = grid[*row].get_mut(*col - 1)
             {
                 cell.push(char);
             }
             continue;
         }
-        let line = &mut grid[row];
-        while line.len() < col + size {
+        let line = &mut grid[*row];
+        while line.len() < *col + size {
             line.push(" ".to_string());
         }
-        line[col] = char.to_string();
+        line[*col] = char.to_string();
         for next in 1..size {
-            line[col + next] = String::new();
+            line[*col + next] = String::new();
         }
-        col += size;
+        *col += size;
     }
-    frames
 }
 
 fn rows_of(grid: &[Vec<String>]) -> Vec<String> {

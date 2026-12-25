@@ -2784,7 +2784,7 @@ mod journal_panel {
                 let clock = Rc::clone(&clock);
                 move || clock.get()
             })),
-            repaint_ms: Some(100),
+            repaint_ms: None,
             fetch_every_ms: Some(2_000),
             timeline: Some(timeline(db)),
             timeline_every_ms: None,
@@ -3096,17 +3096,17 @@ mod journal_panel {
             let rotated = dir.path().join("daemon.log.new");
             std::fs::write(&rotated, "rotated\n").unwrap();
             std::fs::rename(&rotated, &path).unwrap();
-            pass(200).await;
+            pass(1_100).await;
             let screen = drawn(&s);
             assert!(
                 screen.contains("rotated") && !screen.contains("three"),
                 "{screen}"
             );
             std::fs::write(&path, "x\n").unwrap();
-            pass(200).await;
+            pass(1_100).await;
             assert!(!drawn(&s).contains("rotated"));
             std::fs::remove_file(&path).unwrap();
-            pass(200).await;
+            pass(1_100).await;
             assert!(drawn(&s).contains(&format!("no daemon log at {}", path.display())));
             s.keys.emit("l");
             pass(200).await;

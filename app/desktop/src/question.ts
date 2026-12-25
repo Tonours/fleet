@@ -13,7 +13,7 @@ const wrapped = 60;
 const item = /^\s*(?:[-*+•–—>|#]+|[*_]*(?:\(?(?:\d{1,3}|[a-z])[.)]|option\s+\w+\s*[:.)])[*_]*)\s/i;
 const indented = /^(?: {2}|\t)/;
 const lowercase = /^\s*\p{Ll}/u;
-const shortForm = /(?:^|[^\p{L}])(?:\p{L}|cf|ex|vs)\.$/u;
+const shortForm = /(?:^|[^\p{L}])(?:\p{L}|[Cc]f|ex|vs|art|fig|Dr|Mrs?|Ms|MM|St)\.$/u;
 /** The end of a sentence, with the quotes and the marks it closes, or the end of a line. */
 const ends = /[.!?…]{1,3}(?:[^\S\n]?»|["”’)\]*_])*(?=\s|$)|\n/g;
 

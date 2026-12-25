@@ -91,8 +91,16 @@ test('a sentence that goes on after a quoted question asks nothing', () => {
 test('a point inside a name does not cut the question', () => {
   const version = 'On passe à la version 2.4 de fleet.test ou on attend la 3.0 ?';
   assert.equal(alone(version), version);
-  const rule = 'On suit la règle, cf. Annexe B, ou on attend ?';
-  assert.equal(alone(`La panne est rare. ${rule}`), rule);
+  for (const rule of [
+    'On suit la règle, cf. Annexe B, ou on attend ?',
+    'Cf. Annexe B, on suit la règle ?',
+    'On demande au Dr. Martin ou on attend ?',
+    'Should we ask Mrs. Smith or wait?',
+    'On garde la règle de l’art. 12 et de la fig. 3 ?',
+  ])
+    assert.equal(alone(`La panne est rare. ${rule}`), rule);
+  assert.equal(alone('La page répond en 200 ms. On garde le test ?'), 'On garde le test ?');
+  assert.equal(alone('Je ferme la PR. On garde le test ?'), 'On garde le test ?');
   assert.equal(alone('La panne est rare… On garde le test ?'), 'On garde le test ?');
 });
 

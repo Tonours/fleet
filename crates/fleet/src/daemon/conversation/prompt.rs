@@ -144,7 +144,9 @@ async fn subjects(board: &BoardDeps, written: &[AgentMessage], clock: &Clock) ->
         .collect();
     let mut list = topics(&snapshot).list;
     let wrote = |topic: &Topic| {
-        (topic.members.iter()).any(|m| written.iter().any(|to| to.thread == m.thread.id))
+        written.iter().any(|to| {
+            to.mission == topic.id || topic.members.iter().any(|m| m.thread.id == to.thread)
+        })
     };
     list.retain(|topic| match topic.stage {
         Stage::Needs => true,
@@ -561,6 +563,44 @@ mod tests {
                 subjects,
                 json!({"total": 201, "moreThreads": 1, "moreTickets": 2, "moreNeeds": 3})
             );
+        });
+    }
+
+    #[test]
+    fn a_message_to_a_worker_the_board_leaves_out_keeps_the_subject_of_its_mission() {
+        run(async {
+            let rig = rig();
+            for id in ["busy", "over", "orphan"] {
+                rig.thread(id, "working");
+            }
+            for n in 0..104 {
+                rig.thread(&format!("t{n}"), "failed");
+                rig.thread(&format!("old{n}"), "working");
+            }
+            for id in ["tests", "docs"] {
+                rig.thread(id, "working");
+            }
+            rig.raw.execute_batch(
+                "UPDATE threads SET state='resolved', resolution='done', resolved_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id='over' OR id LIKE 'old%';
+                 UPDATE threads SET parent='busy' WHERE id='tests';
+                 UPDATE threads SET parent='over' WHERE id='docs';
+                 UPDATE threads SET parent='gone' WHERE id='orphan';",
+            )
+            .unwrap();
+            let db = &rig.board.storage;
+            for (worker, mission) in [("tests", "busy"), ("docs", "over"), ("orphan", "gone")] {
+                db.start_agent_message((worker, worker), mission, worker, "g", "Go on", now_ms())
+                    .unwrap();
+            }
+            let subjects = rig.informed().await.1["subjects"].clone();
+            let threads: Vec<_> = (subjects["items"].as_array().unwrap().iter())
+                .map(|item| item["thread"].as_str().unwrap())
+                .collect();
+            assert_eq!(threads.len(), 30);
+            for (worker, subject) in [("tests", "busy"), ("docs", "over"), ("orphan", "orphan")] {
+                assert!(threads.contains(&subject), "{worker}: {threads:?}");
+            }
+            assert_eq!(subjects["moreThreads"], 8);
         });
     }
 

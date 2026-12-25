@@ -16,7 +16,7 @@ import { usePoll } from './pollClock';
 import { WebLink } from './WebLink';
 
 /** What a name or a number opens. Null when its agent can no longer open. */
-export type Reach = (opens: Opens) => Way | null;
+export type Reach = (opens: Opens, origin?: Reading) => Way | null;
 
 interface Shown {
   /** The time of the reading, which the dates are said from. */
@@ -140,8 +140,8 @@ export function MovedColumn({
     document.addEventListener('pointerover', over);
     return () => document.removeEventListener('pointerover', over);
   }, []);
-  /** The last column that came whole. */
-  const [held, keep] = useState(column);
+  /** The last column that came whole, with the reading that held its decisions. */
+  const [held, keep] = useState(() => ({ column, board }));
   const asked = useId();
   const title = useRef<HTMLHeadingElement>(null);
   /** A line can leave with the focus. */
@@ -154,8 +154,9 @@ export function MovedColumn({
       });
     };
   }, []);
-  const view = hovered && held && column ? hold(held, column) : column;
-  if (view === column && held !== column) keep(column);
+  const view = hovered && held.column && column ? hold(held.column, column) : column;
+  if (view === column && (held.column !== column || held.board !== board)) keep({ column, board });
+  const decidedBoard = view === column ? board : held.board;
   const lines = view?.lines ?? [];
   const decided = view?.decided;
   return (
@@ -196,7 +197,7 @@ export function MovedColumn({
         {decided && (
           <section aria-labelledby={asked} className="mt-3 border-t border-border pt-4 first:mt-0 first:border-0 first:pt-3">
             <h3 id={asked} className="m-0 px-(--inset) pb-1 text-sm font-medium text-muted-foreground">
-              <Phrase sentence={decided.title} reach={reach} />
+              <Phrase sentence={decided.title} reach={(opens) => reach(opens, decidedBoard)} />
             </h3>
             <ul className="m-0 list-none p-0">
               {decided.shown.map((item) => (
@@ -209,7 +210,7 @@ export function MovedColumn({
                     <AskedBy
                       item={item}
                       question={asked + encodeURIComponent(item.id)}
-                      board={board}
+                      board={decidedBoard}
                       when={(at) => dateLabel(at, board.at)}
                       /** Two of many keep to the words this column can hold: their page has the button. */
                       takeBack={decided.more ? undefined : takeBack}
@@ -222,7 +223,7 @@ export function MovedColumn({
               <Button
                 variant="ghost"
                 className="mx-[calc(var(--inset)-0.75rem)] mt-1"
-                onClick={reach(decided.more.opens)?.open ?? undefined}
+                onClick={reach(decided.more.opens, decidedBoard)?.open ?? undefined}
               >
                 {decided.more.text}
               </Button>

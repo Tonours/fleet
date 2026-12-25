@@ -673,13 +673,13 @@ export const Workspace = memo(function Workspace(props: Props) {
   }, [board, props.disabled, props.target, daemonKey]);
 
   /** What a name or a number of the Chief's words opens. Null when its agent can no longer open. */
-  function reachTold(opens: Opens) {
+  function reachTold(opens: Opens, origin?: Reading) {
     if (opens.to === 'subject') return threadLink(opens.subject.thread);
     if (opens.to === 'pulls')
       return opens.pulls?.length
         ? { open: () => setDialog({ kind: 'pulls', pulls: opens.pulls! }) }
         : { open: () => go('personal') };
-    if (opens.to === 'decided') return { open: () => openList({ kind: 'decided', decided: opens.decided, board }) };
+    if (opens.to === 'decided') return { open: () => openList({ kind: 'decided', decided: opens.decided, board: origin ?? board }) };
     const { title, subjects } = opens;
     const rows = subjects.map(({ thread: id, name, fact }) => ({ id, name, does: fact }));
     return { open: () => openList({ kind: 'counted', title, rows }) };

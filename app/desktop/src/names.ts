@@ -1,5 +1,5 @@
 import type { Snapshot } from './board';
-import { isIncludedMember, listedPull, memberPull, type Member } from './desktop.ts';
+import { isIncludedMember, isListedAgent, listedPull, memberPull, type Member } from './desktop.ts';
 
 const kinds = new Map([
   ['fix', 'Correction'],
@@ -55,6 +55,9 @@ const byName = once((board) => {
 });
 const membersOf = (name: string, board: Snapshot) => byName(board).get(name) ?? [];
 
+/** Whether the reading has this thread. */
+export const knows = (thread: string | null, board: Snapshot) => thread !== null && membersOf(thread, board).length > 0;
+
 /** The titles of the tickets, by their identifiers in lower case. */
 const tickets = once((board) =>
   new Map((board.desktop?.missions ?? [])
@@ -64,13 +67,16 @@ const tickets = once((board) =>
 const keyOf = (ticket: string) => ticket.split('-')[0];
 const keys = once((board) => new Set(['prd', 'eng', ...[...tickets(board).keys()].map(keyOf)]));
 
-/** The whole names of the agents that a list can show, by their titles in lower case. */
+/** The agents that a list can show, by their titles in lower case: the whole name of each one, and its mission. */
 const byTitle = once((board) => {
-  const found = new Map<string, Set<string>>();
-  for (const { id } of membersIn(board).filter(isIncludedMember)) {
-    const title = titleOf(id, board).toLowerCase();
-    found.set(title, (found.get(title) ?? new Set()).add(wholeName(id, board)));
-  }
+  const { missions = [], others = [], agents = [] } = board.desktop ?? {};
+  const found = new Map<string, { whole: string; mission?: string }[]>();
+  const add = (name: string, mission?: string) => {
+    const title = titleOf(name, board).toLowerCase();
+    found.set(title, [...(found.get(title) ?? []), { whole: wholeName(name, board), mission }]);
+  };
+  for (const { name, members } of missions) for (const { id } of members.filter(isIncludedMember)) add(id, name);
+  for (const { name } of [...others, ...agents.filter(isListedAgent)]) add(name);
   return found;
 });
 
@@ -78,20 +84,20 @@ const slugOf = (name: string, board: Snapshot) =>
   membersOf(name, board)[0]?.slug ?? name.replace(/^[\w.-]+\/(?=[a-z0-9-]+$)/, '');
 
 /**
- * What follows the ticket at the head of a name, or the title of the ticket when nothing does. As in
+ * The ticket at the head of a name, and what follows it, or the title of the ticket when nothing does. As in
  * `references.ts`, a key that no ticket of the reading has is a word: « SHA-256 du binaire », « step-2 ».
  */
-function afterTicket(name: string, board: Snapshot) {
+function ticketOf(name: string, board: Snapshot) {
   const [, id = '', rest] = /^([a-z][a-z0-9]{0,9}-\d+)(?:[ -]+(.+))?$/i.exec(name) ?? [];
   const ticket = id.toLowerCase();
   if (!keys(board).has(keyOf(ticket))) return;
-  return rest ?? tickets(board).get(ticket) ?? id.toUpperCase();
+  return { ticket: id.toUpperCase(), title: rest ?? tickets(board).get(ticket) };
 }
 
 /**
  * The PR behind a name that Fleet wrote itself: its title, or its number when no known PR has this name alone.
- * « phase-2-review » ends the same way, so the thread or a list has to confirm the PR. Only a list does it
- * after the key of a ticket.
+ * « phase-2-review » ends the same way, so the thread or a list has to confirm the PR. After the key of a ticket,
+ * the address of the PR has to write this very name.
  */
 function pullName(slug: string, members: Member[], board: Snapshot) {
   const [tail, number, kind] = /-(\d+)-(ci|conflict|review|council)$/.exec(slug) ?? [];
@@ -100,11 +106,12 @@ function pullName(slug: string, members: Member[], board: Snapshot) {
   const written = (repo: string) =>
     (repo.replace(/.*\//, '').toLowerCase().replace(/[^a-z0-9]/g, '-').replace(/^-+/, '')
       .slice(0, 30 - tail.length).replace(/-+$/, '') || 'pr') + tail;
-  const ticket = afterTicket(slug, board) !== undefined;
+  const ticket = !!ticketOf(slug, board);
   // « Mes PR » has the last title, and forgets a PR once it is merged.
   const own = members.flatMap((member) => {
-    if (ticket || member.pr?.number !== Number(number)) return [];
+    if (member.pr?.number !== Number(number)) return [];
     const pull = memberPull(member);
+    if (ticket && !(pull && written(pull.repo) === slug)) return [];
     return listedPull(pull, board)?.row ?? { repo: pull?.repo, title: member.pr.title };
   });
   const pulls = own.length
@@ -119,7 +126,8 @@ function pullName(slug: string, members: Member[], board: Snapshot) {
 
 /** The words of a name, without its ticket. */
 function words(name: string, board: Snapshot) {
-  const text = afterTicket(name, board) ?? name;
+  const { ticket, title } = ticketOf(name, board) ?? {};
+  const text = title ?? ticket ?? name;
   // Only a slug writes its spaces as hyphens.
   return /^[a-z0-9-]+$/.test(text) ? text.replaceAll('-', ' ') : text;
 }
@@ -128,7 +136,9 @@ function words(name: string, board: Snapshot) {
 export function wholeName(name: string, board: Snapshot): string {
   const slug = slugOf(name, board);
   const pull = pullName(slug, membersOf(name, board), board);
-  return pull ? `${capital(pull)} · ${slug}` : missionTitle(slug);
+  if (pull) return `${capital(pull)} · ${slug}`;
+  const { ticket, title } = ticketOf(slug, board) ?? {};
+  return title ? `${capital(words(slug, board))} · ${ticket}` : (ticket ?? missionTitle(slug));
 }
 
 /** The most that a title shows, its « … » included. */
@@ -145,12 +155,14 @@ function titleOf(name: string, board: Snapshot): string {
 
 /**
  * The name of a thread, a mission or an asker, as the sentences, the lists and the bar show it: the whole one when
- * another agent reads the same.
+ * another agent reads the same. A mission can read the same as its own agents.
  */
 export function shortName(name: string, board: Snapshot): string {
   const title = titleOf(name, board);
   const whole = wholeName(name, board);
-  return [...(byTitle(board).get(title.toLowerCase()) ?? [])].some((other) => other !== whole) ? whole : title;
+  const agent = membersOf(name, board).length > 0;
+  const others = (byTitle(board).get(title.toLowerCase()) ?? []).filter(({ mission }) => agent || mission !== name);
+  return others.some((other) => other.whole !== whole) ? whole : title;
 }
 
 /** The point of a sentence, unless its end has one already: a short name that is cut, « 12 déc. ». */

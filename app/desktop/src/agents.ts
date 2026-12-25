@@ -1,8 +1,11 @@
 import { waitingFor } from './activity.ts';
 import { dated, dateLabel, type Target } from './board.ts';
-import { isIncludedMember, memberPull, type AgentPull, type Member, type Mission, type Reading, type WorkResult } from './desktop.ts';
+import {
+  isIncludedMember, isListedAgent, memberPull,
+  type AgentPull, type Member, type Mission, type Reading, type WorkResult,
+} from './desktop.ts';
 import { memberState, silence, type MemberState } from './facts.ts';
-import { missionTitle, shortName, wholeName } from './names.ts';
+import { shortName, wholeName } from './names.ts';
 
 export type AgentSource = 'member' | 'other' | 'catalogue';
 export type AgentTone = 'success' | 'warning' | 'destructive' | 'muted';
@@ -66,13 +69,15 @@ export interface ObservedAgent {
   present: string;
   /** Orange is for the owner alone: an agent that waits for them. */
   presentTone: AgentTone | 'attention';
-  /** What the terminal and a long silence add to the present fact. */
+  /** What the terminal, a long silence and the announced phase add to the present fact. */
   beside: string[];
-  /** The terminal alone: the filters and the count of activities to check rest on it. */
+  /** What Fleet sees of its terminal, never what the agent announced. */
   statusLabel: string;
   terminalStateLabel: string | null;
   threadStateLabel: string | null;
-  phaseKey: 'code' | 'tests' | 'review' | 'waiting' | null;
+  /** How long it has given no sign, once the daemon calls it stalled. */
+  silence: string | null;
+  /** « Phase annoncée · Tests »: these are its own words. */
   phaseLabel: string | null;
   workObservedAt: number | null;
   workObservedInvalid: boolean;
@@ -214,8 +219,6 @@ function parseIsoPast(raw: string | null | undefined, nowMs: number): number | n
 
 const blockedThreadLabel = 'Fil bloqué';
 
-const waitingLabel = 'En attente';
-
 function named(recorded: string, board: Reading) {
   const name = shortName(recorded, board);
   const whole = wholeName(recorded, board);
@@ -230,7 +233,6 @@ function describeMemberStatus(
   member: Member,
   at: string,
   stale: boolean,
-  reportedPhase: ObservedAgent['phaseKey'],
 ): { statusLabel: string; terminalStateLabel: string; livePositive: boolean; tone: AgentTone; sortRank: number } {
   const paneState = member.pane?.state ?? null;
   const terminalStateLabel = paneState
@@ -270,31 +272,14 @@ function describeMemberStatus(
   if (member.state !== 'working') {
     return { statusLabel: 'État du fil inconnu', terminalStateLabel, livePositive: false, tone: 'warning', sortRank: 0 };
   }
-  if (reportedPhase === 'waiting') {
-    return { statusLabel: waitingLabel, terminalStateLabel, livePositive: false, tone: 'warning', sortRank: 1 };
-  }
   if (member.activity?.stalled) {
     return { statusLabel: silence(member.activity, at), terminalStateLabel, livePositive: false, tone: 'warning', sortRank: 1 };
   }
   // paneState === 'working' && member.state === 'working'
   if (stale) {
-    const phase = reportedPhase ? phaseLabels[reportedPhase] : null;
-    return {
-      statusLabel: phase ? `${phase} · dernier relevé` : 'Actif au relevé',
-      terminalStateLabel,
-      livePositive: false,
-      tone: 'muted',
-      sortRank: 2,
-    };
+    return { statusLabel: 'Actif au relevé', terminalStateLabel, livePositive: false, tone: 'muted', sortRank: 2 };
   }
-  const phase = reportedPhase ? phaseLabels[reportedPhase] : null;
-  return {
-    statusLabel: phase ?? 'En cours',
-    terminalStateLabel,
-    livePositive: true,
-    tone: 'success',
-    sortRank: 2,
-  };
+  return { statusLabel: 'En cours', terminalStateLabel, livePositive: true, tone: 'success', sortRank: 2 };
 }
 
 function describeOtherStatus(
@@ -329,8 +314,7 @@ function describeOtherStatus(
 function describeCatalogueStatus(
   state: string,
   stale: boolean,
-): { statusLabel: string; livePositive: boolean; tone: AgentTone; sortRank: number } | null {
-  if (state === 'none' || state === 'ok') return null;
+): { statusLabel: string; livePositive: boolean; tone: AgentTone; sortRank: number } {
   if (state === 'error') {
     return { statusLabel: 'Dernier passage en échec', livePositive: false, tone: 'destructive', sortRank: 6 };
   }
@@ -338,7 +322,7 @@ function describeCatalogueStatus(
     return { statusLabel: 'Bloqué', livePositive: false, tone: 'warning', sortRank: 6 };
   }
   if (state === 'waiting') {
-    return { statusLabel: waitingLabel, livePositive: false, tone: 'warning', sortRank: 6 };
+    return { statusLabel: 'En attente', livePositive: false, tone: 'warning', sortRank: 6 };
   }
   if (state === 'running' || state === 'working') {
     if (stale) {
@@ -410,14 +394,16 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
     const work = member.work ?? null;
     const workObservedAt = work ? validateWorkTimestamp(work.observed, nowMs) : null;
     const workObservedInvalid = !!work && workObservedAt === null;
-    const { statusLabel, terminalStateLabel, livePositive, tone, sortRank } =
-      describeMemberStatus(member, board.at, stale || cut, work && !workObservedInvalid ? work.phase : null);
+    const phase = work && phaseLabels[work.phase];
+    const phaseLabel = phase ? `Phase annoncée · ${phase}` : null;
+    const { statusLabel, terminalStateLabel, livePositive, tone, sortRank } = describeMemberStatus(member, board.at, stale || cut);
     const { kind, text: present } = memberState(member, board, statusLabel);
-    // A fact or an announced phase must not hide that the agent gives no sign.
-    const silent = member.activity?.stalled ? [silence(member.activity, board.at)] : [];
+    // Neither its fact nor its thread hides that the agent gives no sign.
+    const silent = member.activity?.stalled ? silence(member.activity, board.at) : null;
     // A thread is blocked by the question that it asks: once is enough.
     const said = [present, kind === 'waiting' && blockedThreadLabel];
-    const beside = [...new Set([statusLabel, ...silent])].filter((label) => !said.includes(label));
+    const beside = [...new Set([statusLabel, silent, !workObservedInvalid && phaseLabel])]
+      .flatMap((label) => (!label || said.includes(label) ? [] : label));
     const dependencies: DeclaredDependency[] = (work?.dependencies ?? []).map((dep) => {
       const since = validateWorkTimestamp(dep.since, nowMs);
       return {
@@ -440,8 +426,8 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
     const verifiedResult = validateWorkResult(member.success ?? null, nowMs);
     const pull = memberPull(member);
     const ticket = missionTicket(mission);
-    const mTitle = missionTitle(mission.name);
-    const sTitle = missionTitle(member.slug);
+    const mTitle = wholeName(mission.name, board);
+    const sTitle = wholeName(member.id, board);
 
     const hasExactIdentity = !!(
       ctx.connection &&
@@ -474,7 +460,7 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
       statusLabel,
       ...beside,
       terminalStateLabel,
-      work?.phase ? phaseLabels[work.phase] : null,
+      phaseLabel,
       work?.nextStep,
       work?.correction,
       waitingSummary,
@@ -504,8 +490,8 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
       statusLabel,
       terminalStateLabel,
       threadStateLabel: threadStateLabels[member.state] ?? 'État du fil inconnu',
-      phaseKey: work?.phase ?? null,
-      phaseLabel: work?.phase ? phaseLabels[work.phase] : null,
+      silence: silent,
+      phaseLabel,
       workObservedAt,
       workObservedInvalid,
       nextStep: work?.nextStep || null,
@@ -532,7 +518,7 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
     beside: [],
     thread: null,
     threadStateLabel: null,
-    phaseKey: null,
+    silence: null,
     phaseLabel: null,
     workObservedAt: null,
     workObservedInvalid: false,
@@ -581,9 +567,8 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
   });
 
   // 3. Catalogue entries (`desktop.agents`): last tick or one-shot, strictly separate from panes.
-  board.desktop.agents.forEach((agent) => {
+  board.desktop.agents.filter(isListedAgent).forEach((agent) => {
     const status = describeCatalogueStatus(agent.state, stale || cut);
-    if (!status) return;
     const recorded = safeAgentName(agent.name) ?? 'Agent catalogue';
     const { name, fullName } = named(recorded, board);
     const project = safeAgentName(agent.project);

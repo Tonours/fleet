@@ -5,7 +5,7 @@ import { cn } from '#lib/utils';
 import { dateLabel } from './board';
 import type { Reading } from './desktop';
 import type { Decided, DecidedItem } from './dialogue';
-import { point, shortName, wholeName } from './names';
+import { knows, point, shortName, wholeName } from './names';
 import { usePoll } from './pollClock';
 import { inWords, some } from './waiting';
 
@@ -39,6 +39,12 @@ export function DecidedLine({ decided, open }: { decided: Decided; open: () => v
   );
 }
 
+/** Who asked, by the name of its thread, else by the one that the daemon kept. */
+function Asker({ item: { thread, asker }, board }: { item: DecidedItem; board: Reading }) {
+  const who = knows(thread, board) ? thread : asker;
+  return who ? <span title={wholeName(who, board)}>{shortName(who, board)}</span> : 'On demandait';
+}
+
 /** What « Tranché pour toi » holds, five answers at a time. Its title and its frame belong to its place. */
 function DecidedPage({ decided, board, when }: { decided: Decided; board: Reading; when: (at: string) => string }) {
   const { items } = decided;
@@ -63,12 +69,7 @@ function DecidedPage({ decided, board, when }: { decided: Decided; board: Readin
             <p className={words}>{item.answer}</p>
             {item.why && <p className={words}>{item.why}</p>}
             <p className="m-0 mt-1 text-sm">
-              {item.asker ? (
-                <span title={wholeName(item.asker, board)}>{shortName(item.asker, board)}</span>
-              ) : (
-                'On demandait'
-              )}
-              , <time dateTime={item.at}>{when(item.at)}</time>
+              <Asker item={item} board={board} />, <time dateTime={item.at}>{when(item.at)}</time>
               {point(when(item.at))}
               {authors[item.by]}
             </p>

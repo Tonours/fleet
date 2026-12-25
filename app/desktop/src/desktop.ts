@@ -212,6 +212,9 @@ export function isIncludedMember(member: Member): boolean {
   );
 }
 
+/** Whether the lists show this agent of the catalogue: not before its first run, nor once the last one went well. */
+export const isListedAgent = ({ state }: Desktop['agents'][number]) => state !== 'none' && state !== 'ok';
+
 /** One pull request in one space. GitHub ignores the case of a repository. */
 export const pullKey = (space: 'personal' | 'reviews', pr: { repo: string; number: number }) =>
   space + ':' + pr.repo.toLowerCase() + '#' + pr.number;

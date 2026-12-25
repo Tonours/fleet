@@ -71,7 +71,7 @@ The button at the end of the bar names the source. Its menu holds **Tous les suj
 - **Refresh.** While the window is visible, it reads again five seconds after the previous reading ends. Hiding it pauses the readings and returning reads at once. **Actualiser** reads now and resets the retry delay. After a refusal or an incompatible reply, the readings stop until you use it.
 - **Dots.** An orange dot on **Fleet** says that a decision or a check waits for you there. A grey one on **Mes PR** or **Reviews** says that something came for you since your last visit on this device.
 - **Places are kept.** Changing space and coming back restores your scroll position, focus and draft. So does closing an agent that you opened from another space. A window that changes size keeps them too, with what you had opened.
-- **Names.** A list, a sentence and the title of a page give the words of a name, without its ticket, within 32 characters. A name that Fleet wrote for a pull request gives the title of this pull request, also once it is merged. The tooltip and **Détails** give the whole name, with its ticket. Every screen gives it when another agent would read the same.
+- **Names.** A list, a sentence and the title of a page give the words of a name, without its ticket, within 32 characters. A name that Fleet wrote for a pull request gives the title of this pull request, also once it is merged, or **PR 12** when no title is known. A number at the end of a name proves nothing alone: when neither its thread nor a list has this pull request, it stays a word, as in **Web 12 ci**. The tooltip and **Détails** give the whole name, with its ticket. Every screen gives it when another agent would read the same.
 - **Dates.** `08:20`, `hier, 19:12`, `mardi, 14:05`, then `12 déc.`. When the last reading is from another day, each date is whole: `12 déc., 19:12`. Only **Diagnostic** gives the whole date, with its seconds.
 - **Zoom.** Ctrl or Command with `+`, `-` or `0`, or Ctrl and the mouse wheel. The zoom returns to 100 percent when the window closes.
 
@@ -222,10 +222,10 @@ The first one opens at the end of **Ce qui t’attend**, and from the search. Th
   3. It failed: the agent, its checks, or a conflict that **Mes PR** shows.
   4. It is silent: **Sans activité depuis 14 min**, once it has given no sign for ten minutes.
   5. It is done: its pull request is ready to merge, for its thread or in **Mes PR**, and its terminal is not at work.
-  6. Else it goes on.
+  6. Else it is what Fleet sees of its terminal: **En cours**, or **Actif au relevé** when the reading is late.
 - When a rule before the fourth one gives the fact, a silence stands beside it: **CI en échec · Sans activité depuis 14 min**.
 - The page of the thread whose question is in the first column leaves this fact out.
-- The [note](cli.md#fleet-note---text-text----clear) of an agent never takes the place of its present fact.
+- Neither the [note](cli.md#fleet-note---text-text----clear) of an agent nor the phase it [announced](cli.md#fleet-activity---json-report) takes the place of its present fact. The phase stands beside it in the lists: **En cours · Phase annoncée · Tests**.
 - The state of a pull request carries its hour while GitHub does not answer: **CI en échec à 08:10**. What Fleet reads in a terminal stays as it is.
 - An empty list does not prove that all work stopped. **Voir les agents bloqués** checks the open sessions when the daemon offers it.
 - Only a row that matches exactly one thread opens a detail. Fleet checks the daemon, the thread and the session again at each refresh, and never substitutes another agent.

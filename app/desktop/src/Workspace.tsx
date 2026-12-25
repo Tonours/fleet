@@ -415,6 +415,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   /** Undefined while its decision is being read, null when it cannot be. */
   const read = told?.id && asking?.decision === told.id ? asking.question : undefined;
   const question = read ?? null;
+  const agent = question ? agentOf(question) : undefined;
   const requestId = question?.id ?? told?.id ?? first?.key;
   /** A decision kept outside the reading has a label and nobody's name: its words come once it is read. */
   const words = question?.text ?? (told?.asker ? told.text : undefined);
@@ -424,7 +425,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     decision: told?.id,
     thread: read === undefined && deciding && !props.disabled ? undefined : (read?.thread ?? threadOf(told?.asker, d.missions)),
     name: question ? asking?.name : (lost ? picked : first)?.name,
-    whole: question ? wholeName(agentOf(question), board) : (lost ? picked : first)?.whole,
+    whole: question ? agent && wholeName(agent, board) : (lost ? picked : first)?.whole,
     text: words === undefined || watchdog(words) ? undefined : words,
     question,
     asked: told?.createdAt,

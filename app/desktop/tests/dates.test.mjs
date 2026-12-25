@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 process.env.TZ = 'Europe/Paris';
-const { dated, dateLabel, dayLabel, momentLabel } = await import('../src/board.ts');
+const { dated, dateLabel, dayLabel, lasted, momentLabel } = await import('../src/board.ts');
 // A Monday.
 const now = '2026-08-03T10:00:00Z';
 /** The label for a reader who has the day of the snapshot. */
@@ -61,16 +61,35 @@ test('the snapshot of another day writes its dates whole: its « hier » is not 
 test('a date takes the word that introduces it', (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse(now) });
   for (const [value, ...expected] of [
-    ['2026-08-03T06:20:00Z', 'à 08:20', 'avant 08:20', 'depuis 08:20', 'jusqu’à 08:20'],
-    ['2026-08-02T17:12:00Z', 'hier, 19:12', 'avant hier, 19:12', 'depuis hier, 19:12', 'jusqu’à hier, 19:12'],
-    ['2026-07-28T12:05:00Z', 'mardi, 14:05', 'avant mardi, 14:05', 'depuis mardi, 14:05', 'jusqu’à mardi, 14:05'],
-    ['2026-07-12T12:05:00Z', 'le 12 juil.', 'avant le 12 juil.', 'depuis le 12 juil.', 'jusqu’au 12 juil.'],
-    ['2026-08-05T12:05:00Z', 'le 5 août, 14:05', 'avant le 5 août, 14:05', 'depuis le 5 août, 14:05', 'jusqu’au 5 août, 14:05'],
+    ['2026-08-03T06:20:00Z', 'à 08:20', 'de 08:20', 'avant 08:20', 'depuis 08:20', 'jusqu’à 08:20'],
+    ['2026-08-02T17:12:00Z', 'hier, 19:12', 'd’hier, 19:12', 'avant hier, 19:12', 'depuis hier, 19:12', 'jusqu’à hier, 19:12'],
+    ['2026-07-28T12:05:00Z', 'mardi, 14:05', 'de mardi, 14:05', 'avant mardi, 14:05', 'depuis mardi, 14:05', 'jusqu’à mardi, 14:05'],
+    ['2026-07-12T12:05:00Z', 'le 12 juil.', 'du 12 juil.', 'avant le 12 juil.', 'depuis le 12 juil.', 'jusqu’au 12 juil.'],
+    ['2026-08-05T12:05:00Z', 'le 5 août, 14:05', 'du 5 août, 14:05', 'avant le 5 août, 14:05', 'depuis le 5 août, 14:05', 'jusqu’au 5 août, 14:05'],
   ])
-    assert.deepEqual(['à', 'avant', 'depuis', 'jusqu’à'].map((word) => dated(word, value, now)), expected);
+    assert.deepEqual(['à', 'de', 'avant', 'depuis', 'jusqu’à'].map((word) => dated(word, value, now)), expected);
   // The next day, the hour of the same snapshot takes its date.
   t.mock.timers.setTime(Date.parse('2026-08-04T06:00:00Z'));
   assert.equal(dated('à', '2026-08-03T06:20:00Z', now), 'le 3 août, 08:20');
+});
+
+test('the end of a reading gives its day only when it is another one', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse(now) });
+  const read = (from, to) => lasted(Date.parse(from), Date.parse(to), now);
+  for (const [from, to, expected] of [
+    ['2026-08-03T09:05:10Z', '2026-08-03T09:05:50Z', 'de 11:05'],
+    ['2026-08-03T09:05:10Z', '2026-08-03T09:06:10Z', 'de 11:05 à 11:06'],
+    ['2026-08-02T09:05:10Z', '2026-08-02T09:06:10Z', 'd’hier, 11:05 à 11:06'],
+    ['2026-08-02T21:59:30Z', '2026-08-02T22:00:30Z', 'd’hier, 23:59 jusqu’à 00:00'],
+    ['2026-08-01T21:59:30Z', '2026-08-01T22:00:30Z', 'de samedi, 23:59 jusqu’à hier, 00:00'],
+    // One minute of two days is not one time.
+    ['2026-08-01T09:05:10Z', '2026-08-02T09:05:10Z', 'de samedi, 11:05 jusqu’à hier, 11:05'],
+  ])
+    assert.equal(read(from, to), expected);
+  // The next day, the same snapshot writes the date of each end that needs one.
+  t.mock.timers.setTime(Date.parse('2026-08-04T06:00:00Z'));
+  assert.equal(read('2026-08-03T09:05:10Z', '2026-08-03T09:06:10Z'), 'du 3 août, 11:05 à 11:06');
+  assert.equal(read('2026-08-02T21:59:30Z', '2026-08-02T22:00:30Z'), 'du 2 août, 23:59 jusqu’au 3 août, 00:00');
 });
 
 test('T16 · a day heading is relative, then dated', () => {

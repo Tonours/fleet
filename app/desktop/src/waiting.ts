@@ -1,5 +1,5 @@
 import { questionKey, type PresentedBoard, type Question, type Snapshot, type VerificationItem } from './board.ts';
-import type { Receipt } from './decisions';
+import type { Prompt, Receipt } from './decisions';
 import { capital, distinctNames, point, wholeName } from './names.ts';
 import { questionAlone, watchdog } from './question.ts';
 import type { ChatReference } from './writing';
@@ -49,8 +49,8 @@ export function doubt({ kind, title }: VerificationItem): { asked: string; why: 
   }
 }
 
-/** The agent that a question is about. An alert of the daemon names it in its text. */
-export const agentOf = ({ asker, text }: Pick<Question, 'asker' | 'text'>) => watchdog(text)?.slug ?? asker;
+/** The agent that a question is about, when the daemon tells it. Its own alerts name the agent in their text. */
+export const agentOf = ({ asker, text }: Pick<Prompt, 'asker' | 'text'>) => watchdog(text)?.slug ?? asker ?? undefined;
 
 /** All that waits, in the order the app asks it: decisions first, then checks. */
 export function waitingList(
@@ -148,7 +148,7 @@ export function handed(recipients: Receipt['recipients'], board: Snapshot, byNam
   const states = (['delivered', 'pending', 'unreachable'] as const).flatMap((state) => {
     const to = recipients
       .filter((r) => r.state === state)
-      .map(({ label }) => (label === undefined ? (state === 'delivered' ? 'un agent' : 'Un agent') : name(label)));
+      .map(({ label }) => (label ? name(label) : state === 'delivered' ? 'un agent' : 'Un agent'));
     return to.length ? [{ state, to, several: to.length > 1 }] : [];
   });
   if (!states.length) return ['Ta réponse est enregistrée.'];

@@ -1,6 +1,6 @@
 import { Revision } from './Revision';
 import { PullLink } from './WebLink';
-import { missionDisplay, PullTitle } from './Titles';
+import { PullTitle } from './Titles';
 import { Markdown, Reply } from './Markdown';
 import {
   ArrowUpRight,
@@ -20,6 +20,7 @@ import { StatusLabel } from '#components/status-label';
 import { dated, dateLabel } from './board';
 import { memberState, pullState } from './facts';
 import { memberPull, type Discuss, type Member, type Personal, type Scope } from './desktop';
+import { shortName, wholeName } from './names';
 import type { DiscussionAction } from './Conversation';
 import type { ReviewResult } from './proofs';
 import { checkRank } from './pull';
@@ -540,7 +541,8 @@ export function PersonalDetail({
           <div>
             <h3 className="text-sm font-semibold text-foreground">Mission liée</h3>
             <p className="mt-1 text-xs text-muted-foreground">
-              {missionDisplay(linkedMission, scope.board).title} · {memberState(holder, scope.board).text}
+              <span title={wholeName(linkedMission.name, scope.board)}>{shortName(linkedMission.name, scope.board)}</span> ·{' '}
+              {memberState(holder, scope.board).text}
             </p>
           </div>
         )}

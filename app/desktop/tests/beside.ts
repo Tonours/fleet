@@ -118,9 +118,9 @@ export async function day(
       for (const kind of ['unknown', 'proposals', 'blocked', 'trust'] as const) board.needsYou[kind] = { items: [], more: 0 };
       board.needsYou.questions = {
         items: waiting().map((ask) => {
-          const { id, text, asker, project } = prompt(ask);
+          const { id, text, project } = prompt(ask);
           const createdAt = new Date(ago(ask.minutes ?? 9)).toISOString();
-          return { id, text, asker, project, createdAt, actionable: true };
+          return { id, text, asker: label(ask.of), project, createdAt, actionable: true };
         }),
         more: 0,
       };
@@ -149,7 +149,8 @@ export async function day(
             recipients: detail.questions.map(({ thread, asker }) => ({ thread, label: asker, state: 'delivered' })),
           };
           chat.decisions.calls.push(q.answer);
-          receipts.set(operation, receipt);
+          // What became of it is asked by its operation, to the peer itself.
+          for (const kept of [receipts, chat.decisions.receipts]) kept.set(operation, receipt);
           return chat.decisions.flags.lost ? 'timeout' : { version: 1, ...receipt };
         };
         chat.stream.push(

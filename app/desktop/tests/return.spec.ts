@@ -618,6 +618,30 @@ for (const [name, later, words] of [
     await expect(sentence(page), 'behind the page, the card tells the new ones').toHaveText(words);
   });
 
+test('AC-3 · a decision has the name of its thread, else the one that it was signed with', { tag: '@flow' }, async ({ page }) => {
+  await start(
+    page,
+    (peer) => (peer.state.decided = decided(3, [
+      { thread: 't0', asker: null },
+      // Two projects can have one slug: the thread finds its own pull request.
+      { thread: 't1', asker: 'api-12-ci' },
+      { thread: 'gone', asker: 'prd-9-tidy-the-menu' },
+    ])),
+    ({ desktop: { missions: [first, second, third] } }) => {
+      first.members[0].slug = 'prd-8-export-csv';
+      for (const [{ members: [member] }, title] of [[second, 'fix: retry the export'], [third, 'fix: close the menu']] as const)
+        Object.assign(member, {
+          slug: 'api-12-ci',
+          pr: { number: 12, title, state: 'OPEN', url: `https://github.com/${member.project.toLowerCase()}/api/pull/12` },
+        });
+    },
+  );
+  await sentence(page).getByRole('button').click();
+  const names = decisions(page).getByRole('listitem').locator('p:last-child');
+  await expect(names).toHaveText([/^Export csv, /, /^Retry the export, /, /^Tidy the menu, /]);
+  await expect(names.first().getByText('Export csv', { exact: true })).toHaveAttribute('title', 'Export csv · PRD-8');
+});
+
 test('AC-3 · a pull request and an agent that arrive rename nobody in the page the owner reads', { tag: '@flow' }, async ({ page }) => {
   let arrived = false;
   await start(

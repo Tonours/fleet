@@ -3,8 +3,8 @@ import { beside, list, name } from './beside';
 import { sessions } from './blockages';
 import { personal } from './personal';
 import { entries } from './queue';
-import { about, faint, filled, find, open, raw, request, reviewChoices, shapes, stopped, tinted, unmarked } from './rig';
-import type { Member, Reading } from '../src/desktop';
+import { about, faint, filled, find, menu, open, raw, request, reviewChoices, shapes, stopped, tinted, unmarked } from './rig';
+import type { Member, Reading, WorkActivity } from '../src/desktop';
 import type { ReturnPage } from '../src/dialogue';
 
 // A Tuesday, 10:00 in Paris.
@@ -19,6 +19,15 @@ const pulls = (page: Page) => page.locator('[data-part=personal-desk]');
 /** Beside its name, in the head of its page. */
 const state = (page: Page) => name(page).locator('+ p');
 const row = (where: Locator, agent: string) => where.getByRole('listitem').filter({ hasText: agent });
+
+/** A block of « Détails ». */
+const block = (page: Page, title: string) =>
+  details(page).locator('section').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
+
+/** What an agent announced three days ago: the daemon keeps it for as long as the session. */
+const announced = (phase: WorkActivity['phase'], nextStep = ''): WorkActivity =>
+  ({ phase, nextStep, correction: null, observed: now - 3 * 86_400_000, dependencies: [] });
+const stalled = { tool: 'Bash', at: ago(14), stalled: true };
 
 /** What each agent wrote about itself. No screen says it in place of the present fact. */
 const note = 'CI au vert, prête à fusionner';
@@ -40,7 +49,7 @@ const threads: [slug: string, base: string, over?: Partial<Member>][] = [
     {
       stage: 'checks',
       fact: `#77 · Checks running · stalled 14 min · last tool Bash · note: ${note} (3m ago)`,
-      activity: { tool: 'Bash', at: ago(14), stalled: true },
+      activity: stalled,
       pr: { number: 77, state: 'OPEN', url: 'https://github.com/atelier/portail/pull/77' },
     },
   ],
@@ -272,27 +281,73 @@ test('The name of an agent stays when its PR is merged and leaves Mes PR', { tag
 test('A silent agent says so beside its failure, although it announced that it waits', { tag: '@flow' }, async ({ page }) => {
   await day(page, (b) => {
     fleet(b);
-    Object.assign(b.desktop.missions[1].members[0], {
-      activity: { tool: 'Bash', at: ago(14), stalled: true },
-      work: { phase: 'waiting', nextStep: '', correction: null, observed: now - 60_000, dependencies: [] },
-    });
+    Object.assign(b.desktop.missions[1].members[0], { activity: stalled, work: announced('waiting') });
+    // Its thread waits for the Chief, so its silence is not what its terminal says first.
+    Object.assign(b.desktop.missions[3].members[0], { activity: stalled, state: 'blocked', base: 'le chief décide' });
   });
   const agent = 'Affiner les droits';
-  const more = 'En attente · Sans activité depuis 14 min';
+  const silence = 'Sans activité depuis 14 min';
+  const more = `${silence} · Phase annoncée · En attente`;
   await expect(row(list(page), agent)).toHaveText(new RegExp(`^${agent}CI en échecweb · ${more}`));
   await look(page, agent);
   await expect(palette(page).getByRole('group', { name: 'Agents' }).getByRole('option')).toContainText('CI en échec · ' + more);
   await page.keyboard.press('Escape');
 
+  for (const [who, said, terminal] of [
+    [agent, 'CI en échec · ' + silence, silence],
+    ['Nightly audit', silence, 'Fil bloqué'],
+  ]) {
+    await list(page).getByRole('button', { name: who }).click();
+    await expect(state(page)).toHaveText(said);
+    await beside(page).getByRole('button', { name: 'Détails' }).click();
+    await expect(block(page, 'État du terminal')).toContainText(terminal);
+    await expect(block(page, 'État du terminal')).toContainText(silence);
+    await page.keyboard.press('Escape');
+  }
   await list(page).getByRole('button', { name: agent }).click();
-  await expect(state(page)).toHaveText('CI en échec');
-  await beside(page).getByRole('button', { name: 'Détails' }).click();
-  await expect(details(page)).toContainText('Sans activité depuis 14 min');
-  await page.keyboard.press('Escape');
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(beside(page).getByRole('region', { name: 'Maintenant' }))
-    .toContainText('CI en échec· Phase annoncée · En attente· Sans activité depuis 14 min');
+  await expect(beside(page).getByRole('region', { name: 'Maintenant' })).toContainText(`CI en échec· ${silence}· Phase annoncée · En attente`);
 });
+
+for (const [phase, label] of [['tests', 'Tests'], ['waiting', 'En attente']] as const)
+  test(`What Fleet sees comes first, and the phase that an agent announced stands beside it: ${phase}`, { tag: '@flow' }, async ({ page }) => {
+    const rig = await day(page, (b) => {
+      fleet(b);
+      b.desktop.missions[3].members[0].work = announced(phase, 'La réponse de Nora');
+    });
+    const agent = 'Nightly audit';
+    const phases = `Phase annoncée · ${label}`;
+    const line = row(list(page), agent);
+    const once = async (where: Locator) => expect((await where.innerText()).split(label)).toHaveLength(2);
+    await expect(line).toHaveText(new RegExp(`^${agent}En coursweb · ${phases}.*La réponse de Nora$`));
+    await once(line);
+    // Orange is for what waits for the owner.
+    await expect(line.locator('[data-part=dot]')).toHaveClass(/bg-success/);
+
+    await look(page, label);
+    const found = palette(page).getByRole('group', { name: 'Agents' }).getByRole('option');
+    await expect(found).toContainText(`${agent}web · En cours · ${phases}`);
+    await once(found);
+    await page.keyboard.press('Escape');
+
+    await line.getByRole('button').first().click();
+    await expect(state(page)).toHaveText('En cours');
+    await beside(page).getByRole('button', { name: 'Détails' }).click();
+    await expect(block(page, 'État du terminal')).toContainText('En cours');
+    await expect(block(page, 'État du terminal')).not.toContainText(label);
+    await expect(block(page, 'Déclaration de l’agent')).toContainText(phases);
+    await page.keyboard.press('Escape');
+
+    rig.state.offline = true;
+    await rig.refresh();
+    await expect(line).toHaveText(new RegExp(`^${agent}Actif au relevéweb · ${phases}`));
+    rig.state.offline = false;
+    await rig.refresh();
+    await page.setViewportSize({ width: 390, height: 844 });
+    const summary = beside(page).getByRole('region', { name: 'Maintenant' });
+    await expect(summary).toContainText(`En cours· ${phases}`);
+    await once(summary);
+  });
 
 test('A blocked agent has its name where the daemon only knows the id of its thread', { tag: '@flow' }, async ({ page }) => {
   await day(
@@ -360,6 +415,17 @@ test('An answer that is sent keeps the short name of who asked', { tag: '@flow' 
   await expect(queue.getByRole('definition').first()).toHaveText('portail · Export csv · PRD-1234');
 });
 
+test('A decision that does not say who asks is told as the one of an agent, before and after its answer', { tag: '@flow' }, async ({ page }) => {
+  const failures: string[] = [];
+  page.on('pageerror', (error) => failures.push(error.message));
+  await day(page, fleet, (chat) => void Object.assign(chat.decisions.item, { asker: null }));
+  await expect(request(page)).toContainText('Un agent te demande');
+  await expect(request(page)).not.toContainText('Export csv');
+  await (await reviewChoices(page)).getByRole('button', { name: /^Envoyer/ }).click();
+  await expect(page.locator('[data-part=answered]').filter({ hasText: 'Griser le bouton Exporter' })).toContainText('Un agent te demande\u00a0: ');
+  expect(failures).toEqual([]);
+});
+
 test('A board that outlives its day writes its dates whole, on every line that gives one', { tag: '@flow' }, async ({ page }) => {
   await page.clock.install({ time: now });
   const rig = await day(page, (b) => { fleet(b, { late: true }); personal(b); });
@@ -379,6 +445,9 @@ test('A board that outlives its day writes its dates whole, on every line that g
   // The night goes by, and the link does not come back.
   await page.clock.setSystemTime(now + 22 * 3_600_000);
   await read('depuis hier, 10:00', '15 déc., 10:00', 'CI en échec le 15 déc., 08:10');
+  await expect((await menu(page)).getByRole('menuitem', { name: /^Actualiser/ })).toContainText('relevé d’hier, 10:00');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toHaveCount(0);
   await page.getByRole('main').focus();
   await page.keyboard.press('p');
   await expect(pulls(page).getByRole('button', { name: /Affiner les droits/ })).toContainText('14 déc., 19:12');
@@ -441,10 +510,18 @@ for (const late of [false, true])
     await expect(result.getByText(/^Dernier relevé de Mes PR/)).toContainText(`${failed} · build`);
   });
 
-/** All that a screen can name: agents in and out of a thread, two that ask, each kind of check, a late source. */
+/** All that a screen can name: agents in and out of a thread, a ticket of Linear, two that ask, each kind of check, a late source. */
 function busy(b: Reading) {
   fleet(b, { late: true });
   personal(b);
+  const [, , , mission] = b.desktop.missions;
+  b.desktop.missions.push({
+    ...mission,
+    id: 'family:linear',
+    name: 'PRD-2828 Envoyer les factures',
+    ticket: { identifier: 'PRD-2828', title: 'Envoyer les factures', url: null },
+    members: [{ ...mission.members[0], id: 't5', slug: 'prd-2828', session: 's5', generation: '6'.repeat(64) }],
+  });
   b.desktop.others = [{ name: 'prd-55-lonely-pane', session: 'zz', state: 'working' }];
   b.desktop.agents = [{ name: 'eng-7-weekly-report', project: 'web', state: 'error', fact: 'ran 1h ago · failed' }];
   const { items } = b.needsYou.questions;
@@ -530,7 +607,12 @@ for (const [what, board] of [['named by the daemon', busy], ['of the other tests
 for (const colorScheme of ['light', 'dark'] as const)
   test(`The present fact and the short names keep the shapes of the app, ${colorScheme}`, { tag: '@component' }, async ({ page }) => {
     await page.emulateMedia({ colorScheme });
-    await day(page, (b) => { fleet(b, { late: true }); personal(b); });
+    await day(page, (b) => {
+      fleet(b, { late: true });
+      personal(b);
+      // The longest state: it failed, it is silent, and GitHub is late.
+      Object.assign(b.desktop.missions[2].members[0], { base: '#77 · Checks failed', work: announced('tests', 'Relire la page') });
+    });
     const measure = async (screen: string) => {
       for (const width of [390, 1512, 2560]) {
         await page.setViewportSize({ width, height: 944 });
@@ -552,7 +634,7 @@ for (const colorScheme of ['light', 'dark'] as const)
     await expect(subjects(page).getByRole('listitem')).toHaveCount(5);
     await measure('Activités observées');
     await subjects(page).getByRole('button', { name: /^Keep the filters/ }).click();
-    await expect(state(page)).toHaveText('Sans activité depuis 14 min');
+    await expect(state(page)).toHaveText('CI en échec à 08:10 · Sans activité depuis 14 min');
     await measure('La page de l’agent');
     // A long name and a long state are whole beside « × ».
     await page.setViewportSize({ width: 390, height: 844 });

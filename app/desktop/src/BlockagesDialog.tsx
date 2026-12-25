@@ -8,7 +8,7 @@ import {
   type BlockagePage,
   type SeenBlockage,
 } from './blockages';
-import { dated, dateLabel } from './board';
+import { dated, lasted } from './board';
 import type { Reading, Scope } from './desktop';
 import { exchange } from './dialogue';
 import { shortName, wholeName } from './names';
@@ -114,12 +114,10 @@ export function Blockages({ scope, connection, openQueue, close }: Props) {
   }
 
   const host = scope.target === 'local' ? 'ce poste' : scope.target;
-  /** The day shows as soon as the board's own reading is from another one. */
-  const when = (at: number) => dateLabel(at, scope.board.at);
   const shown = list?.rows.length ?? 0;
   const words = states[list?.rows[0]?.state ?? 'blocked'];
-  const since = list?.rows[0]?.seenAt ?? list?.observedAt ?? 0;
   const until = list?.observedAt ?? 0;
+  const since = list?.rows[0]?.seenAt ?? until;
 
   return (
     <Dialog
@@ -141,8 +139,7 @@ export function Blockages({ scope, connection, openQueue, close }: Props) {
               </span>
               <br />
               <span>
-                Relevé {dated('de', since, scope.board.at)}
-                {when(since) !== when(until) && ` à ${when(until)}`} ·{' '}
+                Relevé {lasted(since, until, scope.board.at)} ·{' '}
                 {plural(list.counts.open, 'session ouverte', 'sessions ouvertes')} sur {host}
               </span>
             </p>

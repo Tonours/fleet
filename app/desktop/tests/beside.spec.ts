@@ -518,13 +518,13 @@ test('After linked answers the first agent is beside, and the next visit keeps a
   await expect(request(page)).toHaveCount(0);
   await away(page, 30);
   await expect(headline(page)).toBeFocused();
-  await expect(name(page)).toHaveText('portail/droits-des-invites');
+  await expect(name(page)).toHaveText('Droits des invites');
   await expect(told(page)).toHaveText([rule.text]);
 });
 
 for (const [what, more, title, crosses] of [
-  ['leaves with it when another agent waits', [place], 'portail/filtres-de-recherche', 0],
-  ['stays for the reply when nothing waits', [], 'Oscar · portail', 1],
+  ['leaves with it when another agent waits', [place], 'Filtres de recherche', 0],
+  ['stays for the reply when nothing waits', [], 'Oscar', 1],
 ] as const)
   test(`The page that the owner opened on the agent of a linked question ${what}`, { tag: '@flow' }, async ({ page }) => {
     const { chat } = await day(page, { ...morning(), asks: [{ ...cause, linked: [rule] }, ...more] });
@@ -1567,18 +1567,18 @@ test('The app chooses the subject again when the owner is back after 30 minutes,
 
 test('The subject beside stays for an owner who comes back to a draft, though a request came', { tag: '@flow' }, async ({ page }) => {
   const rig = await day(page, { ...morning(), asks: [] });
-  await expect(name(page)).toHaveText('Iris · portail');
+  await expect(name(page)).toHaveAttribute('title', 'Iris · portail');
   await chief(page).fill('Un point ce soir');
   rig.asks.push(rule);
   await poll(page);
   await expect(why(page)).toBeVisible();
   await away(page, 30);
   await poll(page);
-  await expect(name(page)).toHaveText('Iris · portail');
+  await expect(name(page)).toHaveAttribute('title', 'Iris · portail');
   await expect(chief(page)).toHaveValue('Un point ce soir');
   await chief(page).fill('');
   await away(page, 30);
-  await expect(name(page)).toHaveText('portail/droits-des-invites');
+  await expect(name(page)).toHaveText('Droits des invites');
 });
 
 test('A page that leaves with the focus gives it to the one that takes its place', { tag: '@flow' }, async ({ page }) => {

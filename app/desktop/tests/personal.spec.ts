@@ -937,13 +937,28 @@ test('T1 · mission titles follow the repository even for equal PR numbers', { t
     prs.unshift({ ...prs[0], repo: 'atelier/docs', title: 'Mauvais dépôt' });
     b.desktop.missions = b.desktop.missions.slice(0, 1);
     const mission = b.desktop.missions[0];
-    mission.name = 'fix-42';
+    mission.name = 'portail-42-ci';
     mission.members = mission.members.slice(0, 1);
     mission.members[0].pr = { number: 42, state: 'open', url: 'https://github.com/Atelier/Portail/pull/42' };
   }, true);
   await page.keyboard.press('p');
   await page.getByRole('button', { name: /Affiner les droits/ }).click();
-  await expect(page.getByText('Mission liée').locator('..')).toContainText('Affiner les droits');
+  const linked = page.getByText('Mission liée').locator('..').getByText('Affiner les droits', { exact: true });
+  await expect(linked).toHaveAttribute('title', 'Affiner les droits · portail-42-ci');
+});
+
+test('A pull request names its mission without its ticket, and whole in the tooltip', { tag: '@flow' }, async ({ page }) => {
+  await open(page, b => {
+    personal(b);
+    b.desktop.missions = b.desktop.missions.slice(0, 1);
+    const [mission] = b.desktop.missions;
+    mission.name = 'prd-1234-export-csv';
+    Object.assign(mission.members[0], { slug: mission.name, pr: { number: 42, state: 'open', url: 'https://github.com/atelier/portail/pull/42' } });
+  }, true);
+  await page.keyboard.press('p');
+  const linked = page.getByText('Mission liée').locator('..');
+  await expect(linked).toHaveText(/^Mission liéeExport csv · /);
+  await expect(linked.getByText('Export csv', { exact: true })).toHaveAttribute('title', 'Export csv · PRD-1234');
 });
 
 test('T1 continuity · an hour boundary never replaces the inspected PR', { tag: '@flow' }, async ({ page }) => {

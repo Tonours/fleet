@@ -40,6 +40,31 @@ test('a name that is only a ticket takes its title, else stays the ticket', () =
   assert.equal(shortName('prd-2828', board()), 'PRD-2828');
 });
 
+test('a mission of Linear and its thread, which has the ticket alone, have one name, short and whole', () => {
+  const thread = { id: 't1', project: 'web', slug: 'prd-2828', state: 'working' };
+  const known = board({ missions: [{ name: 'PRD-2828 Export csv', ...mission('PRD-2828', 'Export csv', [thread]) }] });
+  for (const name of ['t1', 'prd-2828', 'web/prd-2828', 'PRD-2828 Export csv']) {
+    assert.equal(shortName(name, known), 'Export csv', name);
+    assert.equal(wholeName(name, known), 'Export csv · PRD-2828', name);
+  }
+  assert.equal(wholeName('prd-2828', board()), 'PRD-2828');
+  // The key of a team that only the tickets of the reading know.
+  assert.equal(wholeName('ops-7-rotate-keys', board({ missions: [mission('OPS-7', 'Rotate the keys')] })), 'Rotate keys · OPS-7');
+});
+
+test('the agents of a mission do not lengthen its name, and two of them still read apart', () => {
+  const agent = (id, slug) => ({ id, project: 'web', slug, state: 'working' });
+  const members = [agent('t1', 'prd-12-export-csv'), agent('t2', 'prd-13-export-csv')];
+  const linear = { name: 'PRD-11 Export csv', ...mission('PRD-11', 'Export csv', members) };
+  assert.equal(shortName(linear.name, board({ missions: [linear] })), 'Export csv');
+  // The first agent of a family gives it its name: this name is still the one of an agent.
+  const family = { name: 'prd-12-export-csv', members };
+  for (const [name, expected] of [['t1', 'PRD-12'], ['prd-12-export-csv', 'PRD-12'], ['t2', 'PRD-13']])
+    assert.equal(shortName(name, board({ missions: [family] })), 'Export csv · ' + expected, name);
+  const elsewhere = { name: 'Menu', members: [agent('t3', 'prd-14-export-csv')] };
+  assert.equal(shortName(linear.name, board({ missions: [linear, elsewhere] })), 'Export csv · PRD-11');
+});
+
 test('a name that Fleet wrote for a PR takes the title of this PR without its prefix', () => {
   // The names are the ones that `pr_slug` writes in `daemon/prs.rs`.
   for (const [repo, number, name] of [
@@ -100,9 +125,12 @@ test('a PR gives its title only when the name can come from no other one', () =>
 
 test('the name of a thread stays when its PR is merged and leaves the list', () => {
   const list = [pull('acme/api', 42, 'feat: sharpen the rights')];
-  const named = (pr, pulls = [], slug = 'api-42-ci') => shortName(slug, board({
+  const named = (pr, pulls = [], slug = 'api-42-ci', team = 'OPS-7') => shortName(slug, board({
     pulls,
-    missions: [{ members: [{ id: 't1', project: 'api', slug, pr: { number: 42, state: 'OPEN', url: 'https://github.com/acme/api/pull/42', ...pr } }] }],
+    missions: [
+      mission(team, 'Rotate the keys'),
+      { members: [{ id: 't1', project: 'api', slug, pr: { number: 42, state: 'OPEN', url: 'https://github.com/acme/api/pull/42', ...pr } }] },
+    ],
   }));
   const title = 'feat: sharpen the rights';
   assert.equal(named({ title }, list), 'Sharpen the rights');
@@ -115,6 +143,9 @@ test('the name of a thread stays when its PR is merged and leaves the list', () 
   // The PR of a thread names it only by its number, and never a ticket.
   assert.equal(named({ title, number: 7 }), 'Api 42 ci');
   assert.equal(named({ title }, [], 'prd-42-review'), 'Review');
+  // A repository can be called like a team. The address of the thread then writes this very name, which settles it.
+  for (const state of ['OPEN', 'MERGED']) assert.equal(named({ title, state }, [], 'api-42-ci', 'API-7'), 'Sharpen the rights');
+  assert.equal(named({ title, url: 'https://github.com/acme/web/pull/42' }, [], 'api-42-ci', 'API-7'), 'Ci');
 });
 
 test('a long name is cut at the end of a word, within 32 characters', () => {
@@ -189,6 +220,30 @@ test('an agent has its whole name on every screen when another one reads the sam
   // One that is over and still told is not the one at work.
   const after = read(agent('t1', 'web-42-ci', { state: 'resolved' }), agent('t2', 'web-42-review'));
   assert.deepEqual(['t1', 't2'].map((id) => shortName(id, after)), ['Export CSV · web-42-ci', 'Export CSV']);
+});
+
+test('an agent that a list shows outside the missions counts too', () => {
+  const read = (over) => {
+    const known = board({ missions: [{ members: [{ id: 't1', project: 'web', slug: 'prd-12-export-csv', state: 'working' }] }] });
+    Object.assign(known.desktop, over);
+    return known;
+  };
+  const pane = { session: 's1', name: 'eng-8-export-csv', state: 'working' };
+  const entry = (state) => ({ name: 'eng-9-export-csv', project: null, state, fact: '' });
+  for (const [over, ...expected] of [
+    [{ others: [pane] }, 'Export csv · PRD-12', 'Export csv · ENG-8'],
+    [{ agents: [entry('running')] }, 'Export csv · PRD-12', undefined, 'Export csv · ENG-9'],
+    [{ others: [pane], agents: [entry('error')] }, 'Export csv · PRD-12', 'Export csv · ENG-8', 'Export csv · ENG-9'],
+    // No list shows an agent of the catalogue whose last run went well.
+    [{ agents: [entry('ok')] }, 'Export csv'],
+    [{ agents: [entry('none')] }, 'Export csv'],
+  ])
+    for (const [i, name] of ['t1', 'eng-8-export-csv', 'eng-9-export-csv'].entries())
+      if (expected[i]) assert.equal(shortName(name, read(over)), expected[i], name);
+  // The project or the rank tells apart two agents of the catalogue that have one name.
+  const twice = board();
+  twice.desktop.agents = [entry('running'), { ...entry('running'), project: 'web' }];
+  assert.equal(shortName('eng-9-export-csv', twice), 'Export csv');
 });
 
 test('a reading is searched once, however many agents it names', () => {

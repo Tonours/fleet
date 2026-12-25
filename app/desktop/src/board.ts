@@ -477,12 +477,21 @@ export function dateLabel(value: string | number, reference?: string, now = new 
 
 const articles = { 'à': 'le', de: 'du', avant: 'avant le', depuis: 'depuis le', Depuis: 'Depuis le', 'jusqu’à': 'jusqu’au' };
 
-/** A date after the word that introduces it: « à 08:20 », « depuis hier, 19:12 », « jusqu’au 12 déc. ». */
+/** A date after the word that introduces it: « à 08:20 », « d’hier, 19:12 », « jusqu’au 12 déc. ». */
 export function dated(word: keyof typeof articles, value: string | number, reference: string): string {
   const label = dateLabel(value, reference);
   if (/^\d\d:/.test(label)) return `${word} ${label}`;
   if (/^\d/.test(label)) return `${articles[word]} ${label}`;
+  if (word === 'de' && label.startsWith('hier')) return `d’${label}`;
   return word === 'à' ? label : `${word} ${label}`;
+}
+
+/** What a reading took, after « relevé »: « de 10:00 à 10:05 ». Its end gives its day only when it is another one. */
+export function lasted(since: number, until: number, reference: string): string {
+  const [first, last] = [since, until].map((at) => new Date(at));
+  const start = dated('de', since, reference);
+  if (daysBetween(first, last) !== 0) return `${start} ${dated('jusqu’à', until, reference)}`;
+  return clock(first) === clock(last) ? start : `${start} à ${clock(last)}`;
 }
 
 /** A chosen moment read back with its timezone, so a clock change shows before it matters. */

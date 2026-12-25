@@ -438,7 +438,7 @@ export function dialogue(now = Date.now(), { eligible = false }: { eligible?: bo
       const answer = [...titles, answers[i].text?.trim()].filter(Boolean).join('\n');
       if (!answer) continue;
       const delivery = receipt.recipients?.find((one) => one.thread === thread)?.state ?? null;
-      const told = { id, at: receipt.committed, thread, asker: asker.split('/').at(-1)!, question: text, answer };
+      const told = { id, at: receipt.committed, thread, asker: asker?.split('/').at(-1) ?? null, question: text, answer };
       state.answers.push({ ...told, state: delivery });
     }
   }

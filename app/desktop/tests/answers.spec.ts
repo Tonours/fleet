@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import type { Receipt } from '../src/decisions';
 import type { Answered } from '../src/dialogue';
 import { beside, cause, day, guests, morning, name, now, place, portal, rule, search } from './beside';
 import { faint, headline, hide, open, plus, poll, request, reviewChoices, seedMessages, shapes, tinted, unmarked } from './rig';
@@ -531,6 +532,40 @@ test('An answer found again without its words gets them from the daemon', { tag:
   await expect(page.getByText(/^C’est transmis/)).toHaveCount(1);
   await expect(told(page).last()).toContainText('C’est transmis aux agents.');
 });
+
+for (const [width, height] of [[390, 844], [1512, 944]])
+  test(`An answer is kept when Fleet deletes the agent asleep that waited for it, at ${width} px`, { tag: '@flow' }, async ({ page }) => {
+    const failures: string[] = [];
+    page.on('pageerror', (error) => failures.push(error.message));
+    await page.setViewportSize({ width, height });
+    let recipient: Receipt['recipients'][number] = { thread: guests.id, label: guests.slug, state: 'pending' };
+    const { subjects } = await day(page, {
+      ...morning(),
+      asks: [cause, rule],
+      prepare({ decisions }) {
+        const { handle } = decisions;
+        decisions.handle = (q) => {
+          const reply = handle(q);
+          return typeof reply === 'object' && 'recipients' in reply ? { ...reply, recipients: [recipient] } : reply;
+        };
+      },
+    });
+    // The oldest question comes first.
+    await expect(request(page)).toContainText('Droits des invites attend ta décision.');
+    await answers(page);
+    const became = (words: string) => page.getByText(words, { exact: true }).filter({ visible: true });
+    await expect(told(page)).toContainText('L’agent aura ta réponse à son réveil.');
+    // One page says it above what waits next too.
+    await expect(became('Droits des invites aura ta réponse à son réveil.')).toHaveCount(width === 390 ? 1 : 0);
+    // The receipt keeps the id of the thread, and has no name to join.
+    recipient = { ...recipient, label: null, state: 'unreachable' };
+    subjects.splice(subjects.findIndex(({ id }) => id === guests.id), 1);
+    await poll(page);
+    await expect(told(page)).toContainText('Son agent n’est plus joignable, ta réponse est gardée.');
+    await expect(became('Son agent n’est plus joignable, ta réponse est gardée.')).toHaveCount(width === 390 ? 2 : 1);
+    await expect(request(page)).toContainText(asked);
+    expect(failures).toEqual([]);
+  });
 
 for (const [what, list] of [
   ['an older daemon', undefined],

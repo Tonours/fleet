@@ -223,3 +223,23 @@ test('several agents are told together when they are in the same state, by name 
     ],
   );
 });
+
+test('an agent that Fleet deleted has no name left, and the answer that waited for it is kept', () => {
+  // What the bridge sends: a thread deleted since has no row to join.
+  const { recipients } = JSON.parse(`{
+    "state": "committed", "id": "g1", "operation": "op1", "revision": null, "title": null, "cost": null,
+    "waiting": null, "deadline": null, "replaces": null, "successor": null, "ancestors": [],
+    "committed": "2026-12-24T08:40:00.000Z", "questions": [],
+    "recipients": [{ "thread": "t4", "label": null, "state": "unreachable" }]
+  }`);
+  for (const byName of [false, true])
+    assert.deepEqual(told(recipients, byName), ['Son agent n’est plus joignable, ta réponse est gardée.']);
+  assert.deepEqual(told([to('delivered', 'Portail'), ...recipients]), [
+    'C’est transmis à Portail.',
+    'Un agent n’est plus joignable, ta réponse est gardée.',
+  ]);
+  assert.deepEqual(told([{ thread: 't4', label: null, state: 'delivered' }, to('pending', 'Prix')]), [
+    'C’est transmis à un agent.',
+    'Prix aura ta réponse à son réveil.',
+  ]);
+});

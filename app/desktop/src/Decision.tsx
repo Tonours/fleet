@@ -655,9 +655,11 @@ export function Decision({
   const context = conflict ?? view;
   const linked = context?.questions ?? [];
   /** What this decision asks for, and what waits after it: two agents never read the same. */
-  const nameOf = distinctNames([...linked.map(agentOf), ...(coming ?? []).flatMap(({ agent }) => agent || [])], scope.board);
+  const agents = [...linked.map(agentOf), ...(coming ?? []).map(({ agent }) => agent)];
+  const nameOf = distinctNames(agents.flatMap((agent) => agent || []), scope.board);
+  const named = (agent?: string) => (agent ? nameOf(agent) : 'Un agent');
   const waiting = [
-    ...new Set(linked.filter((q) => context?.waiting?.includes(q.thread)).map((q) => nameOf(agentOf(q)))),
+    ...new Set(linked.filter((q) => context?.waiting?.includes(q.thread)).map((q) => named(agentOf(q)))),
   ];
   const step = draft?.step;
   const count = view?.questions.length ?? 0;
@@ -666,7 +668,8 @@ export function Decision({
   const unreadable = !from && !!problem;
   const items = scope.board.needsYou.questions.items;
   const asker = from ?? items.find((q) => q.id === id);
-  const name = asker && nameOf(agentOf(asker));
+  const agent = asker && agentOf(asker);
+  const name = named(agent);
   useLayoutEffect(() => onAsk?.(unreadable ? null : from, name), [from, unreadable, name]);
   const previousProject = view?.questions[0]?.project;
   const next =
@@ -1010,8 +1013,8 @@ export function Decision({
     const allReady = !!asking && asking.detail.questions.every((q, i) => ready(q, asking.answers[i]));
     const sendable = !busy && !scope.disabled && !scope.board.paused && !problem;
     const lead = {
-      name: name ?? 'Un agent',
-      whole: asker && wholeName(agentOf(asker), scope.board),
+      name,
+      whole: agent && wholeName(agent, scope.board),
       open: from && subjects?.(from.thread),
       heading: inlineHeading,
       headingId,

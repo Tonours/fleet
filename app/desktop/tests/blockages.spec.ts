@@ -142,6 +142,24 @@ test('G5c · the 101st session is reached, and each page keeps its own date', { 
   ]);
 });
 
+test('G5c · a reading that lasts gives its end the day only when it is another one', { tag: '@flow' }, async ({ page }) => {
+  const { blockages } = await start(page, { items: crowd() });
+  await consult(page, 100);
+  for (const [first, last, said] of [
+    ['2026-12-14T20:00:00Z', '2026-12-14T20:01:00Z', 'd’hier, 21:00 à 21:01'],
+    ['2026-12-12T20:00:00Z', '2026-12-12T20:01:00Z', 'de samedi, 21:00 à 21:01'],
+    ['2026-12-14T22:59:30Z', '2026-12-14T23:00:30Z', 'd’hier, 23:59 jusqu’à 00:00'],
+    ['2026-12-13T22:59:30Z', '2026-12-13T23:00:30Z', 'de dimanche, 23:59 jusqu’à hier, 00:00'],
+  ]) {
+    blockages.now = Date.parse(first);
+    await reload(page).click();
+    await expect(rows(page)).toHaveCount(100);
+    blockages.now = Date.parse(last);
+    await more(page).click();
+    await expect(view(page).getByText(`Relevé ${said} · 130 sessions ouvertes`)).toBeVisible();
+  }
+});
+
 // Only a whole population without any block may say that nobody is blocked.
 const free = /Aucun agent bloqué/;
 for (const [title, items, says, never] of [

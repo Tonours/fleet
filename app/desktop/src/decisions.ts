@@ -21,7 +21,8 @@ export interface Prompt {
   status: string;
   canReview?: boolean;
   text: string;
-  asker: string;
+  /** Null when the daemon does not say who asks. */
+  asker: string | null;
   project?: string;
   thread: string;
   options: { key: string; label: string }[];
@@ -55,7 +56,8 @@ export interface Receipt {
   operation: string;
   id: string;
   committed: string;
-  recipients: { thread: string; label?: string; state: Delivery }[];
+  /** A thread that Fleet deleted since has no label left. */
+  recipients: { thread: string; label?: string | null; state: Delivery }[];
 }
 
 export type DecisionAPI = {

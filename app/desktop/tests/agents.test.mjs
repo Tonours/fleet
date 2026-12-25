@@ -80,26 +80,28 @@ function makeMember(overrides = {}) {
 }
 
 /** The one agent of a mission named by its ticket. */
-const observed = (member) => observedAgents(
+const observed = (member, offline = false) => observedAgents(
   makeBoard({ missions: [{ id: 'm1', name: 'prd-12-export-csv', decisions: [], members: [makeMember(member)] }] }),
-  { offline: false, target: 'local', connection: 'test' },
+  { offline, target: 'local', connection: 'test' },
 ).items[0];
+/** What an agent announced about itself, a minute ago. */
+const announced = (phase, more) => ({ phase, nextStep: '', correction: null, observed: now - 60_000, dependencies: [], ...more });
 
 test('An agent says its present fact first and its terminal second, never its note', () => {
   const note = 'CI au vert, prête à fusionner';
   const stalled = { tool: 'Bash', at: new Date(now - 14 * 60_000).toISOString(), stalled: true };
   const { pane } = makeMember();
-  const waiting = { phase: 'waiting', nextStep: '', correction: null, observed: now - 60_000, dependencies: [] };
   const silence = 'Sans activité depuis 14 min';
+  const waits = 'Phase annoncée · En attente';
   for (const [member, present, tone, ...beside] of [
     [{}, 'En cours', 'success'],
     [{ base: 'Draft PR #7' }, 'PR en brouillon', 'muted', 'En cours'],
     [{ base: '#7 · Checks failed', stage: 'checks' }, 'CI en échec', 'destructive', 'En cours'],
     [{ base: '#7 · Checks failed', stage: 'checks', activity: stalled }, 'CI en échec', 'destructive', silence],
     // What it announced or its thread do not hide that it gives no sign.
-    [{ base: '#7 · Checks failed', stage: 'checks', activity: stalled, work: waiting }, 'CI en échec', 'destructive', 'En attente', silence],
+    [{ base: '#7 · Checks failed', stage: 'checks', activity: stalled, work: announced('waiting') }, 'CI en échec', 'destructive', silence, waits],
     [{ base: 'le chief décide', state: 'blocked', activity: stalled }, silence, 'warning', 'Fil bloqué'],
-    [{ activity: stalled, work: waiting }, silence, 'warning', 'En attente'],
+    [{ activity: stalled, work: announced('waiting') }, silence, 'warning', waits],
     [{ base: '#7 · Awaiting review', stage: 'review', activity: stalled }, silence, 'warning'],
     [{ base: 'le chief décide', state: 'blocked' }, 'Attend une décision', 'warning', 'Fil bloqué'],
     // The question that it asks blocks its thread, and is said once.
@@ -112,11 +114,34 @@ test('An agent says its present fact first and its terminal second, never its no
   ]) {
     const item = observed({ note, ...member });
     assert.deepEqual([item.present, item.presentTone, item.beside], [present, tone, beside]);
+    assert.equal(item.silence, member.activity ? silence : null);
     for (const label of beside) assert.match(item.searchText, new RegExp(label));
     assert.doesNotMatch(JSON.stringify(item), /CI au vert/);
     assert.match(item.searchText, new RegExp(present));
   }
   assert.match(observed({ base: 'Answer question', state: 'blocked' }).searchText, /Fil bloqué/);
+});
+
+test('An agent at work is what Fleet sees, and the phase that it announced stands beside it, once', () => {
+  const terminal = ({ statusLabel, terminalStateLabel, livePositive, tone, sortRank }) =>
+    ({ statusLabel, terminalStateLabel, livePositive, tone, sortRank });
+  // The daemon keeps an announcement for as long as the session.
+  const old = { observed: now - 3 * 86_400_000 };
+  for (const [offline, present, tone] of [[false, 'En cours', 'success'], [true, 'Actif au relevé', 'muted']])
+    for (const [phase, label] of [['code', 'Code'], ['tests', 'Tests'], ['review', 'Review'], ['waiting', 'En attente']]) {
+      const item = observed({ work: announced(phase, old) }, offline);
+      const said = 'Phase annoncée · ' + label;
+      assert.deepEqual([item.present, item.presentTone, item.beside], [present, tone, [said]]);
+      assert.match(item.searchText, new RegExp(said));
+      assert.deepEqual(terminal(item), terminal(observed({}, offline)), 'its terminal says the same without it');
+    }
+  const waits = observed({ work: announced('waiting', { nextStep: 'La réponse de Nora' }) });
+  assert.equal(waits.waitingSummary, 'La réponse de Nora');
+  // Without a date that holds, no list says it.
+  const { present, beside, phaseLabel } = observed({ work: announced('tests', { observed: now + 60_000 }) });
+  assert.deepEqual([present, beside, phaseLabel], ['En cours', [], 'Phase annoncée · Tests']);
+  // A newer daemon can send a phase that this app does not know.
+  assert.deepEqual(observed({ work: announced('deploying') }).beside, []);
 });
 
 test('An agent shows its short name, and keeps the whole one for the tooltip, the search and its page', () => {
@@ -139,6 +164,17 @@ test('An agent shows its short name, and keeps the whole one for the tooltip, th
     ['Tidy the old folders of the…', 'Tidy the old folders of the archive · ENG-8'],
     ['Nightly audit', 'Nightly audit · ENG-7'],
   ]);
+});
+
+test('A thread that Linear started and its mission have the title of their ticket, and it whole in the details', () => {
+  const pane = { agent: null, harness: 'Codex', state: 'working' };
+  const mission = {
+    id: 'm1', name: 'PRD-2828 Export csv', ticket: { identifier: 'PRD-2828', title: 'Export csv', url: null },
+    decisions: [], members: [makeMember({ slug: 'prd-2828', pane })],
+  };
+  const [item] = observedAgents(makeBoard({ missions: [mission] }), { offline: false, target: 'local', connection: 'test' }).items;
+  assert.deepEqual([item.name, item.missionName], ['Export csv', 'Export csv']);
+  assert.deepEqual([item.fullName, item.missionTitle, item.slugTitle], Array(3).fill('Export csv · PRD-2828'));
 });
 
 test('The hour of an old reading takes its day, in every sentence that gives it', (t) => {
@@ -234,6 +270,14 @@ test('G6 · keeps mission members, desktop.others and catalogue entries strictly
   assert.equal(safeAgentName('Iris'), 'Iris');
 });
 
+test('The list leaves out an agent of the catalogue that never ran, or whose last run went well', () => {
+  const agents = ['none', 'ok', 'error', 'running', 'paused'].map((state) => ({ name: state, project: null, state, fact: '' }));
+  const { items } = observedAgents(makeBoard({ agents }), { offline: false, target: 'local', connection: 'test' });
+  assert.deepEqual(items.map(({ name, present }) => `${name} · ${present}`).sort(), [
+    'Error · Dernier passage en échec', 'Paused · État inconnu', 'Running · Exécution en cours',
+  ]);
+});
+
 test('an agent keeps its key when another one leaves, and two alike have two keys', () => {
   const [first, second, third] = ['t1', 't2', 't3'].map((id) => makeMember({ id, slug: id, session: id, generation: id.at(-1).repeat(64) }));
   const pane = (name) => ({ session: name, name, state: 'working' });
@@ -259,15 +303,15 @@ test('an agent keeps its key when the one that read the same leaves and its name
     const board = makeBoard({
       missions: [{ id: 'm1', name: 'Portail', fact: '', decisions: [], members }],
       others: [{ session: 's1', name: 'eng-8-export', state: 'working' }],
-      agents: [{ name: 'eng-9-export', project: 'Portail', state: 'running', fact: 'ran 4m ago · running' }],
+      agents: [{ name: 'eng-9-audit', project: 'Portail', state: 'running', fact: 'ran 4m ago · running' }],
     });
     const { items } = observedAgents(board, { offline: false, target: 'local', connection: '{"pid":4242}' });
     return items.filter(({ source }) => source !== 'member');
   };
-  const before = read([makeMember({ id: 't1', slug: 'eng-7-export' })]);
+  const before = read([makeMember({ id: 't1', slug: 'eng-6-export' }), makeMember({ id: 't2', slug: 'eng-7-audit' })]);
   const after = read([]);
-  assert.deepEqual(before.map(({ name }) => name), ['Export · ENG-8', 'Export · ENG-9']);
-  assert.deepEqual(after.map(({ name }) => name), ['Export', 'Export']);
+  assert.deepEqual(before.map(({ name }) => name), ['Export · ENG-8', 'Audit · ENG-9']);
+  assert.deepEqual(after.map(({ name }) => name), ['Export', 'Audit']);
   assert.deepEqual(after.map(({ key }) => key), before.map(({ key }) => key));
 });
 
@@ -443,7 +487,7 @@ test('G6 · unrecognized thread state and future announcements cannot imply curr
   const future = view({ work: { phase: 'review', observed: now + 60000, nextStep: 'Relire la PR' } });
   assert.equal(future.statusLabel, 'En cours', 'only the working terminal is confirmed');
   assert.equal(future.workObservedInvalid, true);
-  assert.equal(future.phaseLabel, 'Review', 'keep the unverified report in the detail');
+  assert.equal(future.phaseLabel, 'Phase annoncée · Review', 'keep the unverified report in the detail');
 });
 
 test('G6 · an unknown success source must not be relabelled as a verified check', () => {

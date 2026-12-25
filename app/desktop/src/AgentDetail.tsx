@@ -48,8 +48,7 @@ function Now({ item, roster, when, latest }: {
 }) {
   const said = latest && excerpt(latest.body);
   // The present fact first, then what the terminal and the agent add to it.
-  const [present, ...beside] = [...new Set([item.present, ...item.beside, item.phaseLabel])]
-    .flatMap((label) => (!label ? [] : label === item.phaseLabel ? `Phase annoncée · ${label}` : label));
+  const [present, ...beside] = [...new Set([item.present, ...item.beside, item.phaseLabel])].flatMap((label) => label ?? []);
   const facts = [
     item.tool && <span key="tool">Dernier outil · {item.tool}{item.toolAt != null && <span className="text-muted-foreground tabular-nums"> · {when(item.toolAt)}</span>}</span>,
     item.waitingSummary && <span key="wait">Attente · <References text={item.waitingSummary} repo={item.pull?.repo} /></span>,
@@ -94,7 +93,7 @@ function Facts({ item, roster, when }: {
     !declared && 'Aucune phase déclarée dans ce relevé',
     !item.verifiedResult && 'Aucune réussite vérifiée pour ce fil dans ce relevé',
   ].filter(Boolean).join(' · ');
-  const states = [...new Set([...item.beside, item.terminalStateLabel, item.threadStateLabel])]
+  const states = [...new Set([item.silence, item.terminalStateLabel, item.threadStateLabel])]
     .filter((label) => label && label !== item.statusLabel)
     .join(' · ');
   const source = [
@@ -132,7 +131,7 @@ function Facts({ item, roster, when }: {
           </h3>
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <span className="text-sm/5 font-medium text-foreground">
-              {item.phaseLabel ? `Phase annoncée · ${item.phaseLabel}` : 'Annonce de l’agent'}
+              {item.phaseLabel ?? 'Annonce de l’agent'}
             </span>
             {item.workObservedAt != null && (
               <span className="text-xs/5 text-muted-foreground tabular-nums">
@@ -511,7 +510,7 @@ export function AgentPane({
         name={name}
         about={about}
         dot={<Dot tone={request ? 'attention' : item?.presentTone} />}
-        state={item?.present}
+        state={[...new Set([item?.present, item?.silence])].filter(Boolean).join(' · ')}
         asks={asks}
         request={request}
         details={

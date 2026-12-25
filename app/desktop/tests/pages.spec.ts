@@ -101,7 +101,8 @@ for (const size of ['phone', 'one', 'two', 'three'] as const)
     const bar = (await page.getByRole('banner').boundingBox())!;
     const title = (await name(page).boundingBox())!;
     expect(title.y + title.height <= bar.y + bar.height, 'its title is in the bar on one page').toBe(!columns(size));
-    await expect(page.getByRole('navigation')).toBeVisible({ visible: columns(size) });
+    const spaces = page.getByRole('navigation');
+    await (columns(size) ? expect(spaces).toBeVisible() : expect(spaces).toBeHidden());
     await expect(back(page)).toHaveCount(columns(size) ? 0 : 1);
     await expect(cross(page)).toHaveCount(columns(size) ? 1 : 0);
 
@@ -578,8 +579,11 @@ for (const size of ['phone', 'two', 'three'] as const)
       const y = (await row(list, subject).boundingBox())!.y;
       await row(list, subject).click();
       await expect(name(page)).toHaveText(subject);
-      await expect(list).toBeVisible({ visible: size === 'three' });
-      if (size !== 'three') await page.keyboard.press('Escape');
+      if (size === 'three') await expect(list).toBeVisible();
+      else {
+        await expect(list).toBeHidden();
+        await page.keyboard.press('Escape');
+      }
       expect(await spot(box)).toEqual(at);
       expect((await row(list, subject).boundingBox())!.y).toBe(y);
       if (size !== 'three') await expect(row(list, subject)).toBeFocused();
@@ -1192,7 +1196,7 @@ test('A window that changes size keeps what is open, both drafts, the files and 
     await expect(page.getByRole('heading', { name: 'Theme sombre', level: 2 })).toBeVisible();
     await expect(live(page)).toHaveValue('Pour le thème');
     await expect(live(page)).toBeFocused();
-    await expect(list).toBeVisible({ visible: size === 'three' });
+    await (size === 'three' ? expect(list).toBeVisible() : expect(list).toBeHidden());
   }
   expect(await spot(list.locator('.scroller'))).toEqual(at);
   await page.keyboard.press('Escape');

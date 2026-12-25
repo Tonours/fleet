@@ -88,7 +88,7 @@ The button at the end of the bar names the source. Its menu holds **Tous les suj
 | `J`, `K` | **Fleet** | Next, previous name, then the rows of the third column. The agent of that name shows beside. The conversation and the field where you write do not move |
 | `J`, `K` | **Mes PR**, **Reviews** | Next, previous item |
 | Left, Right | **Fleet** | Previous, next column. From a name, Right goes in its agent |
-| Up, Down | The title of an agent, or its empty field | Previous, next agent, in the order of **Tous les sujets** |
+| Up, Down | The page of an agent, or its empty field | Previous, next agent, in the order of **Tous les sujets** |
 | Up, Down | A row of a list | Previous, next row |
 | `/` | Anywhere | Write to the Chief |
 | `H` | **Mes PR** | Show the last hour only |
@@ -104,7 +104,7 @@ The button at the end of the bar names the source. Its menu holds **Tous les suj
 | Shift Enter | Chief or agent message | Insert a line break |
 | Ctrl or Command with `+`, `-`, `0` | Anywhere | Zoom in, zoom out, reset |
 
-Single-key shortcuts stay off in text fields, inside the answers and while a dialog is open. The headline and the question are the exception, and so is the page that shows its text beside the answers: a digit picks an answer from there and a letter keeps its meaning. The answer it picks comes back into view, and it leaves with Enter or the button only. From any other control, and from the name of anything else, a digit never answers. The arrows go on from an empty field, never from one that has words. No letter and no arrow closes a page. The window opens on the headline, and **Continuer** leads to the question. Enter or Space on a control scrolled out of view only shows that control again.
+Single-key shortcuts stay off in text fields, inside the answers and while a dialog is open. The headline and the question are the exception, and so is the page that shows its text beside the answers: a digit picks an answer from there and a letter keeps its meaning. The answer it picks comes back into view, and it leaves with Enter or the button only. From any other control, and from the name of anything else, a digit never answers. The arrows go on from an empty field, never from one that has words. What scrolls and has the focus keeps the arrows that scroll it: the text of an agent takes Up and Down, the changes of a file take all four. No letter and no arrow closes a page. The window opens on the headline, and **Continuer** leads to the question. Enter or Space on a control scrolled out of view only shows that control again.
 
 If you dictate or press keys by accident, clear **Raccourcis à une touche** at the bottom of help. It turns off `1`, `F`, `P`, `2`, `4`, `R`, `J`, `K`, `/`, `H` and `?` on this machine. A digit then picks nothing from the headline, the question or the page that shows its text. The keys of the answers, the arrows, Escape and Ctrl or Command K stay active, and **Raccourcis** in the menu of the source still opens help.
 
@@ -226,7 +226,7 @@ The first one opens at the end of **Ce qui t’attend**, and from the search. Th
 
 ## Observed agents
 
-**Tous les sujets** holds every agent of the reading once, also those that sleep or have finished. It opens when you ask for it: from the menu of the source, the search, the third column, or a list that a number opened. It is there by itself only in a third column that has [nothing else to tell](#what-moved). It takes the third column from 2,200 px, the second one from 1,200 px, the page in a narrower window.
+**Tous les sujets** holds every agent of the reading once, also those that sleep or have finished. It opens when you ask for it: from the menu of the source, the search, the third column, or a list that a number opened. One exception: with an older daemon that has [nothing to tell](#what-moved), it is in the third column by itself. It takes the third column from 2,200 px, the second one from 1,200 px, the page in a narrower window.
 
 - Its groups are **À toi**, **En échec**, **Sans activité**, **Au travail**, **Fini** and **En pause**, then **Autres activités**, which belong to no mission. **En pause** is an agent that sleeps, that waits for the Chief, or whose terminal waits.
 - A row is a name and what it does. An agent that waits for you says its question there when it is short.

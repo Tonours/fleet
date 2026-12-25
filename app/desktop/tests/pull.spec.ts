@@ -794,3 +794,23 @@ for (const colorScheme of ['light', 'dark'] as const)
       const wide = await beside(page).locator('.scroller').evaluateAll((all) => all.some((el) => el.scrollWidth > el.clientWidth));
       expect(wide, 'only the lines of a file go past the edge').toBe(false);
     });
+
+test('The changes of a file keep the arrows that scroll them: no column changes, no agent takes their place', { tag: '@flow' }, async ({ page }) => {
+  const pull = pulls();
+  const patch = ['@@ -0,0 +1,90 @@', ...Array.from({ length: 90 }, (_, i) => `+ligne ${i} ${'x'.repeat(300)}`)].join('\n');
+  pull.first.files[0] = changed('src/rates.ts', { patch });
+  await start(page, 'three', pull);
+  const changes = code(page, 'src/rates.ts');
+  await changes.focus();
+  const down = await words(page).evaluate((el) => el.scrollTop);
+  for (const [key, moves] of [
+    ['ArrowRight', () => expect.poll(() => changes.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0)],
+    ['ArrowLeft', () => expect.poll(() => changes.evaluate((el) => el.scrollLeft)).toBe(0)],
+    ['ArrowDown', () => expect.poll(() => words(page).evaluate((el) => el.scrollTop)).toBeGreaterThan(down)],
+    ['ArrowUp', () => expect.poll(() => words(page).evaluate((el) => el.scrollTop)).toBe(down)],
+  ] as const) {
+    await page.keyboard.press(key);
+    await moves();
+    await expect(changes).toBeFocused();
+  }
+});

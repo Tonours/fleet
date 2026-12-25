@@ -21,7 +21,7 @@ function Line({ row, kind, current, open }: { row: Row; kind?: Kind; current: bo
     <button
       type="button"
       data-item
-      data-subject={agent && id}
+      data-subject={agent ? id : request?.thread}
       title={whole}
       aria-current={current || undefined}
       onClick={(e) => {

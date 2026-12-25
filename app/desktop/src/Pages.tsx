@@ -77,6 +77,8 @@ const atRest = 'rest';
 const resident: OpenList = { key: 'every', list: { kind: 'every' } };
 
 const same = (a?: AgentExactRef, b?: AgentExactRef) => !!a && a.memberId === b?.memberId && a.generation === b.generation;
+/** The same exact agent, its session and the daemon that gave it included. */
+const alike = (a?: AgentExactRef, b?: AgentExactRef) => JSON.stringify(a) === JSON.stringify(b);
 /** One that sleeps has no session. */
 const goesOn = (a?: AgentExactRef, b?: AgentExactRef) => same(a, b) && (!a!.session || !b!.session || a!.session === b!.session);
 /** What has the focus as the owner acts. A dialog that closes gives it back later: the page reads it then. */
@@ -135,7 +137,7 @@ export function usePages(
   /** The last one read stays when its agent leaves the reading. */
   const [stays, keep] = useState<AgentExactRef>();
   const agent = find(now?.thread);
-  if (agent && JSON.stringify(agent) !== JSON.stringify(stays)) keep(agent);
+  if (agent && !alike(agent, stays)) keep(agent);
   const resting = agent ?? (stays?.memberId === now?.thread ? stays : undefined);
   /**
    * One page for one subject: the one it had. The words of a request can show before their agent is known: their
@@ -157,7 +159,7 @@ export function usePages(
   const wanted = pages.flatMap((page): Drawn | [] => {
     const { key, ref } = page;
     const has = (now?: AgentExactRef | null, shown = page.shown) =>
-      (now && !(same(now, ref) && now.session === ref?.session)) || shown !== page.shown ? { ...page, ref: now ?? ref, shown } : page;
+      (now && !alike(now, ref)) || shown !== page.shown ? { ...page, ref: now ?? ref, shown } : page;
     const item = exact(page);
     const words = key === rest ? now?.shown : page.shown;
     /** It fell asleep or woke: from here on, only the session that it has now is the exact one. */
@@ -191,8 +193,13 @@ export function usePages(
   /** Where the owner writes to it. Nowhere once it has finished: a draft that waits for it no longer keeps its page. */
   const to = item?.finished ? null : targetOf(scope, shown?.ref);
   /** The owner writes to it: the field for the Chief is at rest. */
-  const writes = columns && over === 'subject' && !!subject?.writing && !!to;
+  const writes = columns && over === 'subject' && !!subject?.writing;
+  if (writes && !to) listen();
 
+  /** The field for the Chief comes alive. */
+  function listen() {
+    set((open) => ({ ...open, subject: settled ? undefined : open.subject && { ...open.subject, writing: false } }));
+  }
   const beside: Beside = columns ? (shown && asks(shown)) || ask : undefined;
 
   /** Nothing covers what the first column asks. With three columns « Tous les sujets », or a part of it, stays. */
@@ -296,8 +303,10 @@ export function usePages(
     walk(id: string) {
       const ref = find(id);
       if (!ref || writes) return;
-      if (showsBy(ref)) leave('subject', true);
-      else put(ref, { walked: true, back: opener() });
+      /** What shows already goes on being read. */
+      const comes = walked || !same(ref, shown?.ref);
+      if (showsBy(ref)) leave('subject', comes);
+      else put(ref, { walked: comes, back: opener() });
     },
     /** Another subject in the place of this one. Closing it leads back to what opened the first. */
     turn(id: string) {
@@ -319,10 +328,7 @@ export function usePages(
       if (!shows || (subject?.key === shows && subject.writing)) return;
       set((open) => ({ ...open, subject: { ...(open.subject?.key === shows ? open.subject : { key: shows }), writing: true }, last: 'subject' }));
     },
-    /** The field for the Chief comes alive. */
-    listen() {
-      set((open) => ({ ...open, subject: settled ? undefined : open.subject && { ...open.subject, writing: false } }));
-    },
+    listen,
     /** What is open no longer leads back to where it was opened. */
     stay() {
       set((open) => {

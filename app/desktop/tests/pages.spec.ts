@@ -34,6 +34,16 @@ const words = (el: Locator, text: string) =>
   el.evaluate((node, text) => (node as HTMLElement).innerText.split(text).length - 1, text);
 const spot = (el: Locator) => el.evaluate((node) => [node.scrollTop, node.getBoundingClientRect().top]);
 const transcript = (page: Page) => page.getByRole('main');
+/** The owner reads further down. A page keeps the place that the browser has told it. */
+const scrolls = (box: Locator, to: number) =>
+  box.evaluate(
+    (el, to) =>
+      new Promise<void>((told) => {
+        el.addEventListener('scroll', () => told(), { once: true });
+        el.scrollTop = to;
+      }),
+    to,
+  );
 
 /** Opens a subject by its name, as the owner does from anywhere. */
 async function opens(page: Page, title: string) {
@@ -255,7 +265,7 @@ test('A page that shows again has the last text on top, unless the owner was rea
   await expect(top).toContainText('Essai 60.');
   await expect(beside(page).getByText('Les filtres sont faits.')).toHaveCount(0);
 
-  await box.evaluate((el) => (el.scrollTop = 600));
+  await scrolls(box, 600);
   const at = await spot(box);
   await page.keyboard.press('Escape');
   says(rig, 't2', 'Tout est vert.');
@@ -277,7 +287,7 @@ test('An agent that has another session while nobody reads its page is read from
   says(rig, 't2', long('Essai'), now - 60_000);
   await opens(page, 'Filtres de recherche');
   await expect(top).toContainText('Essai 60.');
-  await box.evaluate((el) => (el.scrollTop = 600));
+  await scrolls(box, 600);
   await page.keyboard.press('Escape');
 
   session = 'session-new';
@@ -361,7 +371,11 @@ test('A key that comes back to the subject at rest waits too before it is read',
   rig.calls.length = 0;
   await press('j', 'Droits des invites');
   await page.clock.runFor(1000);
-  expect(reads(rig), 'it was there').toEqual([]);
+  // Each reading comes in its turn: this one is after any other that the first J asked for.
+  await press('j', 'Reparer la ci');
+  await page.clock.runFor(150);
+  await expect.poll(() => reads(rig), 'the first one was there').toEqual(['t0']);
+  await press('k', 'Droits des invites');
   for (const [away, back] of [['j', 'k'], ['ArrowDown', 'ArrowUp']]) {
     if (away !== 'j') await name(page).focus();
     await press(away, 'Reparer la ci');
@@ -372,6 +386,32 @@ test('A key that comes back to the subject at rest waits too before it is read',
     await page.clock.runFor(1);
     await expect.poll(() => reads(rig), back).toEqual(['t1']);
   }
+});
+
+test('J on another name of the subject that shows does not read its PR again', { tag: '@flow' }, async ({ page }) => {
+  const pull = pulls({
+    ...morning(),
+    asks: [],
+    prepare(chat) {
+      seedMessages(chat, 2);
+      chat.turns.at(-1)!.reply = '`filtres-de-recherche` part ce soir, puis `filtres-de-recherche` revient avec `export-csv`.';
+    },
+  });
+  const rig = await day(page, pull);
+  const names = transcript(page).getByRole('link', { name: 'Ouvrir le fil filtres-de-recherche' });
+  await names.first().click();
+  await expect(name(page)).toHaveText('Filtres de recherche');
+  await expect.poll(() => pull.parts(240)).toEqual(['detail', 'files 1']);
+  await page.clock.pauseAt(now + 60_000);
+  await page.keyboard.press('j');
+  await expect(names.nth(1)).toBeFocused();
+  await page.clock.runFor(1000);
+  // The session of the next one is read after anything that the first J asked for.
+  await page.keyboard.press('j');
+  await expect(name(page)).toHaveText('Export csv');
+  await page.clock.runFor(150);
+  await expect.poll(() => reads(rig)).toContain('t3');
+  expect(pull.parts(240)).toEqual(['detail', 'files 1']);
 });
 
 test('J goes through what comes next too, → goes in and ← comes back to the name, while the question stays', { tag: '@flow' }, async ({ page }) => {
@@ -689,7 +729,7 @@ for (const size of ['phone', 'two'] as const)
     await files.nth(4).locator('summary').click();
     expect(await open()).toEqual([size === 'two', true, false, false, true, false]);
     const box = beside(page).locator('.scroller');
-    await box.evaluate((el) => (el.scrollTop = 180));
+    await scrolls(box, 180);
     const at = await spot(box);
     await name(page).focus();
     const seen = ['Iris'];
@@ -796,6 +836,16 @@ for (const size of ['phone', 'two', 'three'] as const)
     await expect(waits).toBeHidden();
     await expect(request(page).getByRole('button', { name: /autres$/ })).toBeFocused();
     await request(page).getByRole('button', { name: /autres$/ }).click();
+    if (size === 'three') {
+      for (const subject of ['Droits des invites', 'Reparer la ci']) {
+        await page.keyboard.press('j');
+        await expect(row(waits, subject)).toBeFocused();
+        await expect(name(page), 'the second column follows').toHaveText(subject);
+      }
+      await expect(request(page), 'the question stays').toContainText('Droits des invites attend ta décision.');
+      await page.keyboard.press('Escape');
+      await expect(name(page)).toHaveText('Droits des invites');
+    }
     await row(waits, 'Navigation au clavier').click();
     await expect(waits).toBeHidden();
     await expect(headline(page)).toBeFocused();
@@ -1101,6 +1151,24 @@ for (const size of ['phone', 'two', 'three'] as const)
     await expect(source(page)).toHaveAccessibleName(/hors connexion/);
     await details.click();
     await expect(facts).toBeVisible();
+  });
+
+for (const size of ['one', 'two'] as const)
+  test(`One Escape closes the menu of a page, the next one its page, ${size}`, { tag: '@flow' }, async ({ page }) => {
+    await resize(page, size);
+    await day(page, { ...morning(), asks: [], adjust: ({ desktop }) => void Object.assign(desktop, { jump: true }) });
+    await opens(page, 'Filtres de recherche');
+    const details = beside(page).getByRole('button', { name: 'Détails' });
+    await details.click();
+    const tool = page.getByRole('menuitem', { name: 'Ouvrir son terminal' });
+    await expect(tool).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(tool).toHaveCount(0);
+    await expect(details).toBeFocused();
+    await expect(name(page)).toHaveText('Filtres de recherche');
+    await page.keyboard.press('Escape');
+    if (columns(size)) await expect(name(page)).toHaveText('Droits des invites');
+    else await expect(beside(page)).toHaveCount(0);
   });
 
 test('What came of « Ouvrir son terminal » shows with what stops the field', { tag: '@flow' }, async ({ page }) => {

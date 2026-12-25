@@ -41,8 +41,8 @@ export function useWalk(pages: ReturnType<typeof usePages>, main: RefObject<HTML
       const every = columns();
       const column = every.findIndex((one) => one.contains(at));
       const arrow = key.startsWith('Arrow');
-      /** What scrolls keeps the keys that scroll it. */
-      if (arrow && (column < 0 || (at.matches('.scroller') && /Up|Down/.test(key)))) return false;
+      /** What scrolls keeps the keys that scroll it. The changes of a file also go left and right. */
+      if (arrow && (column < 0 || at.matches('pre') || (at.matches('.scroller') && /Up|Down/.test(key)))) return false;
       const talks = (one: HTMLElement) => one === main.current;
       const names = every.flatMap((one, column) =>
         [...one.querySelectorAll<HTMLElement>(talks(one) ? named : row)]

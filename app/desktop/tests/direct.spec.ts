@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import type { AgentMessage } from '../src/dialogue';
-import { beside, day, morning, name, now } from './beside';
+import { beside, day, morning, name, now, put } from './beside';
 import { faint, filled, poll, raw, shapes, tinted, unmarked } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris' });
@@ -197,6 +197,21 @@ test('A message that may have left is looked for, then sent again as the same on
   await expect(field(page)).toHaveValue('');
   await expect(field(page)).toBeEditable();
   await expect(field(page)).toBeFocused();
+});
+
+test('A message in doubt is never sent again to an agent that has finished since', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1512, height: 944 });
+  const rig = await day(page, morning());
+  await writes(page);
+  await field(page).fill(text);
+  await answers(rig, 'timeout', () => page.keyboard.press('Enter'));
+  put('merged', rig.subjects[2]);
+  await poll(page);
+  await expect(beside(page).getByRole('button', { name: 'Demander une suite au Chief…' })).toBeVisible();
+  await way(page, 'Vérifier le reçu');
+  await expect(line(page).getByRole('button', { name: 'Réessayer le même envoi' })).toBeDisabled();
+  expect(asked(rig).filter((one) => one.message)).toEqual([]);
+  expect(rig.chat.direct).toEqual([]);
 });
 
 test('A message whose text is lost can be given up, and is never sent again', { tag: '@flow' }, async ({ page }) => {

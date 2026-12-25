@@ -1986,6 +1986,48 @@ test('An agent that has finished gives its place to an owner who is back, though
   await expect(name(page)).toHaveText('Droits des invites');
 });
 
+test('An agent that finishes while the owner writes to it leaves the field to the Chief, and its place to the next visit', { tag: '@flow' }, async ({ page }) => {
+  const rig = await day(page, { ...morning(), asks: [] });
+  await atRest(page).click();
+  await live(page).fill('Et pour un lien partagé ?');
+  put('merged', rig.subjects[0]);
+  rig.asks.push(rule);
+  await poll(page);
+  await expect(beside(page)).toContainText('Cet agent a fini. Ton brouillon est gardé.');
+  await expect(chiefAtRest(page)).toHaveCount(0);
+  await expect(name(page)).toBeFocused();
+  await away(page, 30);
+  await expect(name(page)).toHaveText('Droits des invites');
+});
+
+test('The agent at rest goes on once Fleet has started again, and the one that the owner writes to waits to be opened again', { tag: '@flow' }, async ({ page }) => {
+  let pid = 1;
+  const rig = await day(page, {
+    ...morning(),
+    asks: [],
+    adjust: (board) => void (board.daemon = { pid, startedAt: new Date(now).toISOString() }),
+  });
+  await expect(atRest(page)).toBeEnabled();
+  /** Its session too is as it was. */
+  const restarts = async (said: string) => {
+    pid++;
+    rig.subjects[0].note = said;
+    says(rig, 't0', said);
+    await poll(page);
+  };
+  await restarts('La CI passe.');
+  await expect(beside(page).getByText('La CI passe.')).toBeVisible();
+  await atRest(page).click();
+  await live(page).fill('Et pour un lien partagé ?');
+  await restarts('Je relis le tout.');
+  await expect(beside(page)).toContainText('Cette activité a changé ou ne figure plus');
+  await expect(live(page)).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(beside(page).getByText('Je relis le tout.')).toBeVisible();
+  await expect(atRest(page)).toHaveAccessibleName('Écrire à l’agent : Et pour un lien partagé ?');
+  await expect(atRest(page)).toBeEnabled();
+});
+
 test('A page that leaves with the focus gives it to the one that takes its place', { tag: '@flow' }, async ({ page }) => {
   const rig = await day(page, {
     subjects: [{ ...portal }, { ...guests }],

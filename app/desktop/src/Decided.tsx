@@ -5,7 +5,7 @@ import { cn } from '#lib/utils';
 import { dateLabel } from './board';
 import type { Reading } from './desktop';
 import type { Decided, DecidedItem } from './dialogue';
-import { knows, point, shortName, wholeName } from './names';
+import { distinctNames, point, twinsOf, whoIs, wholeName } from './names';
 import { usePoll } from './pollClock';
 import { inWords, some } from './waiting';
 
@@ -41,8 +41,9 @@ export function DecidedLine({ decided, open }: { decided: Decided; open: () => v
 
 /** Who asked, by the name of its thread, else by the one that the daemon kept. */
 function Asker({ item: { thread, asker }, board }: { item: DecidedItem; board: Reading }) {
-  const who = knows(thread, board) ? thread : asker;
-  return who ? <span title={wholeName(who, board)}>{shortName(who, board)}</span> : 'On demandait';
+  const who = whoIs(thread, asker, board);
+  if (!who) return 'On demandait';
+  return <span title={wholeName(who, board)}>{distinctNames(twinsOf(who, board), board)(who)}</span>;
 }
 
 /** What « Tranché pour toi » holds, five answers at a time. Its title and its frame belong to its place. */

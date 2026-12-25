@@ -195,10 +195,25 @@ test('The page of an agent has its project when another one has the same whole n
     fleet(b);
     Object.assign(b.desktop.missions[3].members[0], { slug: 'prd-90-tidy-the-menu', project: 'api' });
   });
+  /** Who the owner writes to, in the discussion of this page. */
+  const written = async (agent: string) => {
+    await beside(page).getByRole('button', { name: /^Écrire à l’agent/ }).click();
+    await expect(beside(page).getByRole('heading', { name: 'Discussion avec ' })).toHaveText('Discussion avec ' + agent);
+    await beside(page).getByRole('textbox', { name: 'Message direct à ' + agent, exact: true }).fill('Où en es-tu ?');
+    await expect(beside(page).getByRole('button', { name: 'Envoyer à ' + agent, exact: true })).toBeEnabled();
+  };
   await list(page).getByRole('button', { name: 'Tidy the menu · api' }).click();
   await expect(name(page)).toHaveText('Tidy the menu · PRD-90 · api');
+  await written('Tidy the menu · PRD-90 · api');
   await list(page).getByRole('button', { name: 'Affiner les droits' }).click();
   await expect(name(page)).toHaveText('Affiner les droits');
+  await written('Affiner les droits');
+});
+
+test('No screen lists the conversations of the missions: their names have no project', { tag: '@flow' }, async ({ page }) => {
+  await day(page);
+  await expect(request(page)).toBeVisible();
+  await expect(page.getByText('Historique des missions')).toHaveCount(0);
 });
 
 test('Two agents that would read the same are told apart when they wait for one answer', { tag: '@flow' }, async ({ page }) => {
@@ -608,7 +623,7 @@ for (const [what, board] of [['named by the daemon', busy], ['of the other tests
       await beside(page).getByRole('button', { name: 'Détails' }).click();
       await expect(details(page)).toContainText(whole);
       // The ticket is in the whole name, there alone.
-      expect.soft((await raw(page)).filter((text) => !text.includes(agent)), agent).toEqual([]);
+      expect.soft(await raw(page, agent), agent).toEqual([]);
       await page.keyboard.press('Escape');
     }
   });

@@ -58,6 +58,17 @@ const membersOf = (name: string, board: Snapshot) => byName(board).get(name) ?? 
 /** Whether the reading has this thread. */
 export const knows = (thread: string | null, board: Snapshot) => thread !== null && membersOf(thread, board).length > 0;
 
+/**
+ * Who an agent is, from what the daemon keeps with a question: its thread, and a slug alone. Two projects can use one
+ * slug: the thread then says who, as long as the reading has it.
+ */
+export const whoIs = (thread: string | null, kept: string | null, board: Snapshot) =>
+  knows(thread, board) && (!kept || membersOf(kept, board).length > 1) ? thread : kept;
+
+/** An agent and those of the reading that have its slug, for `distinctNames` where one agent is named alone. */
+export const twinsOf = (name: string, board: Snapshot) =>
+  [name, ...membersOf(slugOf(name, board), board).map(({ id }) => id)];
+
 /** The titles of the tickets, by their identifiers in lower case. */
 const tickets = once((board) =>
   new Map((board.desktop?.missions ?? [])

@@ -1235,6 +1235,8 @@ export function Conversation({
   }
 
   const isPending = page?.turns.at(-1)?.state === 'pending';
+  // Nobody sees this list: `Workspace` gives `chiefHome` to the only conversation of the window. Its labels are slugs
+  // without a project: before it shows again, the daemon has to give the project of each mission.
   const missionName = distinctNames((page?.index ?? []).map(({ label }) => label), scope.board);
   const clearKey = !subject && page ? prefix + page.id + ':cleared' : undefined;
   const [clearMark, setClearMark] = useState<Cleared & { key: string }>();

@@ -54,8 +54,9 @@ fn exact(db: &Storage, req: &Read) -> CallResult<ThreadRecord> {
     Ok(row)
 }
 
-/// The private answers of this work, each with the turn that gave it: from its
-/// message, typed whole or read, to the next text that is not another message.
+/// The private answers of this work, each with the turn that gave it: bounded by
+/// the first non-message user row after the turn's start (never crossing intervening
+/// user turns), plus the interval after `answered` if the answer landed in a later turn.
 fn replies(
     db: &Storage,
     to: &agent::Target,
@@ -63,22 +64,30 @@ fn replies(
     typed: &HashMap<String, i64>,
 ) -> CallResult<Vec<(Range<i64>, String)>> {
     let messages = db.answered_agent_messages(&to.thread, &to.generation)?;
-    Ok(messages
-        .into_iter()
-        .filter_map(|message| {
-            let (received, answered) = (message.received?, message.answered?);
-            let first = typed.get(&message.operation).unwrap_or(&received);
-            let next = rows
-                .iter()
-                .filter(|row| !row.assistant && row.at > answered && !row.text.is_empty())
-                .map(|row| row.at)
-                .min();
-            Some((
-                received.min(*first)..next.unwrap_or(i64::MAX),
-                message.reply?,
-            ))
-        })
-        .collect())
+    let next_user = |after: i64| {
+        rows.iter()
+            .filter(|row| !row.assistant && row.at > after && !row.text.is_empty())
+            .map(|row| row.at)
+            .min()
+            .unwrap_or(i64::MAX)
+    };
+    let mut out = Vec::new();
+    for message in messages {
+        let (Some(received), Some(answered), Some(reply)) =
+            (message.received, message.answered, message.reply)
+        else {
+            continue;
+        };
+        let start = received.min(*typed.get(&message.operation).unwrap_or(&received));
+        let end = next_user(start);
+        out.push((start..end, reply.clone()));
+        if answered >= end {
+            out.push((answered..next_user(answered), reply));
+        }
+    }
+    // Remove longest matching replies first so a shorter reply never splits a longer one.
+    out.sort_by_key(|(_, reply)| std::cmp::Reverse(reply.trim().len()));
+    Ok(out)
 }
 
 pub(crate) async fn call(
@@ -134,13 +143,12 @@ pub(crate) async fn call(
     }
     let replies = replies(&db, &req.target, &speech.rows, &typed)?;
     for mut row in speech.rows {
-        for (_, reply) in replies
+        while let Some(beside) = replies
             .iter()
             .filter(|(turn, _)| row.assistant && turn.contains(&row.at))
+            .find_map(|(_, reply)| agent::beside_reply(&row.text, reply))
         {
-            while let Some(beside) = agent::beside_reply(&row.text, reply) {
-                row.text = beside;
-            }
+            row.text = beside;
         }
         if row.text.is_empty() {
             continue;
@@ -375,8 +383,35 @@ mod tests {
                 5,
                 Some(6),
             ),
+            (
+                "overlap-short",
+                "t",
+                mine,
+                "Short?",
+                Some("Alpha"),
+                35,
+                Some(36),
+            ),
+            (
+                "overlap-long",
+                "t",
+                mine,
+                "Long?",
+                Some("Alpha\n\nBeta"),
+                35,
+                Some(36),
+            ),
             ("not answered", "t", mine, "Sure?", None, 13, None),
             ("read", "t", mine, "When?", Some("In a week."), 22, Some(24)),
+            (
+                "late",
+                "t",
+                mine,
+                "Later?",
+                Some("Later reply."),
+                25,
+                Some(32),
+            ),
             (
                 "before",
                 "t",
@@ -418,6 +453,11 @@ mod tests {
             (20, "user", "Read your message.".into(), None),
             (21, "assistant", "In a week.".into(), Some("In a week.")),
             (23, "assistant", "In a week.".into(), None),
+            (28, "user", "Ordinary turn.".into(), None),
+            (29, "assistant", "Later reply.".into(), Some("Later reply.")),
+            (33, "assistant", "Later reply.".into(), None),
+            (34, "user", "Another turn.".into(), None),
+            (37, "assistant", "Alpha\n\nBeta".into(), None),
         ];
         let sessions = dir.path().join("projects/-work");
         std::fs::create_dir_all(&sessions).unwrap();

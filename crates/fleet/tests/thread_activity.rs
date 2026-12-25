@@ -374,7 +374,7 @@ fn a_command_is_not_told_between_a_private_message_and_its_answer() {
         (work.as_str(), true, None, None, "Bash"),
         (work.as_str(), true, Some(1), None, "Bash"),
         (work.as_str(), false, Some(1), None, "Bash"),
-        (work.as_str(), true, Some(1), Some(2), &told),
+        (work.as_str(), true, Some(1), Some(2), "Bash"),
         ("a thread of the same name", true, Some(1), None, &told),
     ] {
         raw.execute_batch("DELETE FROM desktop_agent_messages; DELETE FROM asks;")

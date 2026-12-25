@@ -529,7 +529,17 @@ pub struct Moved {
     gap: bool,
     deleted: u64,
     prs: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pulls: Option<Vec<MovedPull>>,
     threads: Vec<MovedThread>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MovedPull {
+    url: String,
+    subject: String,
+    at: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -618,6 +628,12 @@ impl Beside for Moved {
     const NAME: &'static str = "moved";
     fn fits(&self) -> bool {
         distinct(MOVED, self.threads.iter().map(|t| &t.thread))
+            && self.pulls.as_ref().is_none_or(|ps| {
+                ps.len() <= MOVED
+                    && ps
+                        .iter()
+                        .all(|p| named([&p.url, &p.subject]) && dated(&p.at))
+            })
             && dated(&self.since)
             && self.threads.iter().all(|t| {
                 t.last <= self.through.seq
@@ -1207,6 +1223,17 @@ mod tests {
         assert!(told(|v| v["threads"][0]["pr"]["state"] = json!("merged")));
         assert!(told(|v| v["threads"][0]["pr"]["state"] = json!("closed")));
         assert!(told(|v| v["threads"] = json!([])));
+        assert!(told(|v| v["pulls"] = json!([])));
+        assert!(told(|v| v["pulls"] = json!([{
+            "url": "https://github.com/demo/api/pull/7",
+            "subject": "demo/api#7",
+            "at": "2026-12-24T07:10:00.000Z"
+        }])));
+        assert!(!told(|v| v["pulls"] = json!([{
+            "url": "",
+            "subject": "demo/api#7",
+            "at": "2026-12-24T07:10:00.000Z"
+        }])));
         assert!(told(|v| v["gap"] = json!(true)));
         assert!(told(|v| many(v, 100)));
         assert!(!told(|v| many(v, 101)));

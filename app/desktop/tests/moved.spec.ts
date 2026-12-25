@@ -16,8 +16,12 @@ const since = (page: Page) => page.locator('[data-part=news]');
 const words = (page: Page, width: number) => (width > 2200 ? list(page) : opening(page));
 /** Its sentences, without its signature. */
 const said = async (page: Page, part = opening(page)) => (await part.locator('p').allInnerTexts()).map((text) => text.trim());
-const rows = async (page: Page) =>
-  (await list(page).getByRole('listitem').allInnerTexts()).map((text) => text.split('\n').filter((line) => line.trim()));
+/** The lines of the third column. It has none before its first reading. */
+async function rows(page: Page) {
+  const lines = list(page).getByRole('listitem');
+  await lines.first().waitFor();
+  return (await lines.allInnerTexts()).map((text) => text.split('\n').filter((line) => line.trim()));
+}
 const chief = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
 const dialog = (page: Page) => page.getByRole('dialog');
 
@@ -69,6 +73,10 @@ function moves(rig: Day, seq: number, ...subjects: Subject[]) {
   rig.chat.state.moved!.threads = [...threads, ...others];
 }
 const subject = ({ subjects }: Day, slug: string) => subjects.find((one) => one.slug === slug)!;
+/** Its line says 08:44 once this reading of the lists is drawn. The board alone does not change its time. */
+function again(rig: Day, { id }: Subject) {
+  rig.chat.state.moved!.threads.find(({ thread }) => thread === id)!.at = new Date(now - 60_000).toISOString();
+}
 
 for (const width of [1280, 1512] as const)
   test(`AC-4 · one message tells what moved, in view under the question, at ${width} px`, { tag: '@flow' }, async ({ page }) => {
@@ -495,7 +503,8 @@ test('The third column is the present: a line follows at once, and nothing moves
   await poll(page);
   await expect(line(clients)).toContainText('CI en échec, son agent est arrêté');
   expect(await titles(), 'its words follow, its place does not').toEqual([bills, filters, keys, photo, clients, access, calm]);
-  await page.mouse.move(600, 600);
+  /** Out of the window, where no element takes it. */
+  await page.mouse.move(wide.width + 40, 600);
   await expect.poll(titles).toEqual([clients, bills, filters, keys, photo, access, calm]);
 });
 
@@ -553,11 +562,42 @@ test('Under the pointer a column that was empty or still read shows its first li
   await expect(lines).toHaveText([/^Filtres de recherche/]);
   rig.subjects.push(bills);
   moves(rig, 1202, bills);
+  again(rig, filters);
   await poll(page);
-  await expect.poll(() => reads(rig).at(-1)!.cursor.seq).toBe(1202);
-  await expect(lines, 'then they keep their place').toHaveText([/^Filtres de recherche/]);
+  await expect(lines, 'then they keep their place').toHaveText([/^Filtres de recherche08:44/]);
   await page.mouse.move(600, 600);
   await expect(lines).toHaveText([/^Factures en double/, /^Filtres de recherche/]);
+});
+
+test('The column knows where the pointer is, though what it was on is gone', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize(wide);
+  const rig = await day(page, night());
+  const titles = async () => (await rows(page)).map(([title]) => title).slice(0, 6);
+  const line = (title: string) => list(page).getByRole('listitem').filter({ hasText: title }).first();
+  const before = await titles();
+  const [contacts, filters] = ['import-des-contacts', 'filtres-de-recherche'].map((slug) => subject(rig, slug));
+  await line('Export csv').hover();
+  /** No browser sends a `pointerout` from an element that was drawn away. From here none comes at all. */
+  await page.evaluate(() => window.addEventListener('pointerout', (e) => e.stopImmediatePropagation(), true));
+  await page.mouse.move(600, 600);
+  put('left', contacts);
+  moves(rig, 1210, contacts);
+  await poll(page);
+  const after = ['Import des contacts', ...before.slice(0, 5)];
+  await expect.poll(titles, 'it has left').toEqual(after);
+
+  put('left', filters);
+  for (const [seq, title, slug] of [
+    [1211, 'Export csv', 'export-csv'],
+    [1212, 'Photo de profil', 'photo-de-profil'],
+  ] as const) {
+    await line(title).hover();
+    moves(rig, seq, filters);
+    again(rig, subject(rig, slug));
+    await poll(page);
+    await expect(line(title)).toContainText('08:44');
+    expect(await titles(), 'it is on ' + title).toEqual(after);
+  }
 });
 
 test('A line that leaves with the focus gives it to the title of the column', { tag: '@flow' }, async ({ page }) => {

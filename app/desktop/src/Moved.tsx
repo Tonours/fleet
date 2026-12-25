@@ -100,9 +100,6 @@ function Row({ line, now, reach, current, leaves }: Shown & { line: Line; curren
   );
 }
 
-/** The column before its first reading. */
-const nothing: Column = { raised: {}, since: '', lines: [], decided: null };
-
 /**
  * The third column of Fleet: what moved since the last mark, one line each, then what was decided for the
  * owner. It is the present. Nothing in it moves under the pointer.
@@ -123,8 +120,19 @@ export function MovedColumn({
   current?: string;
   openList: () => void;
 }) {
-  /** What the pointer is on. */
-  const [held, keep] = useState<Column>();
+  const [hovered, hover] = useState(false);
+  /**
+   * The element that the pointer goes to tells where it is. React takes an enter and a leave from the element
+   * that it was on, and a browser sends nothing from that one once it is gone.
+   */
+  const watch = useCallback((el: HTMLElement | null) => {
+    if (!el) return;
+    const over = ({ target }: Event) => hover(el.contains(target as Node));
+    document.addEventListener('pointerover', over);
+    return () => document.removeEventListener('pointerover', over);
+  }, []);
+  /** The last column that came whole. */
+  const [held, keep] = useState(column);
   const asked = useId();
   const title = useRef<HTMLHeadingElement>(null);
   /** A line can leave with the focus. */
@@ -137,8 +145,8 @@ export function MovedColumn({
       });
     };
   }, []);
-  const view = column && held ? hold(held, column) : column;
-  if (held && view && view === column && view !== held) keep(view);
+  const view = hovered && held && column ? hold(held, column) : column;
+  if (view === column && held !== column) keep(column);
   const lines = view?.lines ?? [];
   const decided = view?.decided;
   return (
@@ -152,9 +160,10 @@ export function MovedColumn({
         </Button>
       </div>
       <div
+        ref={watch}
         className="scroller min-h-0 flex-1 overscroll-contain py-3 [overflow-anchor:none]"
-        onPointerEnter={() => keep(column ?? nothing)}
-        onPointerLeave={() => keep(undefined)}
+        /** Out of the window it goes to no element. */
+        onPointerLeave={() => hover(false)}
       >
         {roster.stale && (
           <StatusLabel as="p" tone="warning" className="mx-(--inset) my-3 text-sm">

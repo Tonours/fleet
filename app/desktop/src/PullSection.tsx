@@ -6,6 +6,7 @@ import { cn } from '#lib/utils';
 import { memberPull, type AgentPull } from './agents';
 import { dateLabel, lateHour } from './board';
 import { label, type Member, type Reading, type Scope } from './desktop';
+import { usePoll } from './pollClock';
 import { checkRank, checksLine, unfolded } from './pull';
 import { FileChanges, NextFiles } from './PullFiles';
 import { identity } from './requests';
@@ -74,7 +75,6 @@ function KnownPull({
   active: boolean;
   held: RefObject<HTMLElement | null>;
 }) {
-  const now = scope.board.at;
   const { page, files, busy, stale, problem, valid, unread, load } = usePull(scope, { ...pull, head: known.head });
 
   const asked = useRef<string>(undefined);
@@ -86,6 +86,8 @@ function KnownPull({
   const reads = active && !stale;
   /** One check that ends while another runs changes neither the state of the PR nor its date. */
   const running = !!page?.detail?.checks.items.some(({ status }) => checkRank(status) === 1);
+  /** A snapshot that brings nothing new moves this clock alone. */
+  const { at: now } = usePoll(reads);
   const due = reads && !!page?.detail && short && !problem && (files.length > 0 || tries < 2);
   useEffect(() => {
     if (!active) asked.current = undefined;

@@ -71,7 +71,9 @@ jobs:
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: apple
         with:
-          key: apple-files-macos-15-${{ hashFiles('scripts/apple-files.sh', 'crates/fleet/build.rs', 'crates/fleet/Cargo.toml', 'app/notifications/**', 'assets/brand/fleet-logo.png', 'Cargo.lock', 'Cargo.toml', '.github/cargo.toml') }}-
+          # ci.yml ends the key of a record with the number of its run, so only the start can match.
+          key: ${{ github.run_id }}
+          restore-keys: apple-files-macos-15-${{ hashFiles('scripts/apple-files.sh', 'crates/fleet/build.rs', 'crates/fleet/Cargo.toml', 'app/notifications/**', 'assets/brand/fleet-logo.png', 'Cargo.lock', 'Cargo.toml', '.github/cargo.toml') }}-
           path: target/apple
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
@@ -90,6 +92,9 @@ jobs:
           retention-days: 1
 
   native:
+    permissions:
+      contents: read
+      actions: read # to fetch what the job daemon uploaded
     strategy:
       matrix:
         os: [ubuntu-24.04, macos-15]

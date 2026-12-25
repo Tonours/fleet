@@ -135,7 +135,9 @@ test('a Mac takes the daemon that Linux compiles, or compiles it', () => {
   const programs = text => text.match(/--bin [\w-]+/g);
   assert.deepEqual(programs(daemon), programs(steps[build]));
   // ci.yml records what Linux needs under this key.
-  assert.equal(daemon.match(/key: (apple-files-.+)/)?.[1], file('ci.yml').match(/restore-keys: (apple-files-.+)/)?.[1]);
+  const record = workflow => workflow.match(/restore-keys: (apple-files-.+)/)?.[1];
+  assert.ok(record(daemon));
+  assert.equal(record(daemon), record(file('ci.yml')));
 });
 
 // crates/fleet/tests/ci.rs holds what this rule means: a push replaces the runs of its pull request, and each commit of main keeps its own.

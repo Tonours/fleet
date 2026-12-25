@@ -2321,7 +2321,9 @@ fn keeps_a_live_pane_open_when_herdr_cannot_answer_at_startup() {
 
 /// Returns once the daemon tracks the process that lingers: closing the pane
 /// only kills those. A request waits for the scan under way. The first one may
-/// have begun before the process, so the second waits for one that has not.
+/// have begun before the process. The next is due `TRACK_INTERVAL_MS` after it
+/// on the thread of this test, so it has begun once the pause ends, and the
+/// second request waits for its end.
 async fn linger(rig: &Rig, daemon: &Daemon, id: &str, mode: &str) -> i64 {
     assert_eq!(
         daemon

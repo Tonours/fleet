@@ -127,6 +127,8 @@ The other workflows:
 | [`cli-contract.yml`](../.github/workflows/cli-contract.yml) | Daily and on demand | Checks the harness flags fleet passes, as below. |
 | [`release.yml`](../.github/workflows/release.yml) | A pushed `v1.2.3` tag | Builds the binaries and Fleet Desktop for macOS and Linux, then publishes the GitHub release with them ([Release](#release)). |
 
+The two desktop workflows are cancelled by the rule of `ci.yml`: a new commit replaces the runs of its pull request, and each `main` commit keeps its own.
+
 `native` compiles without debug information, and its package without the optimizations of a release: CI reads what the package contains, it does not ship it. `release.yml` keeps the profiles of the manifests. The compiled dependencies come from a cache that only the runs of `main` write. A run without it takes longer and checks the same things, and `release.yml` never reads it.
 
 `cli-contract` installs the latest public release of `claude`, `codex` and `pi` from npm on an Ubuntu runner, with read-only `contents` permission, no checkout credentials, pinned actions and no secret. It checks that each flag and subcommand fleet passes still appears in that CLI's `--help` output (`codex exec --help` for Codex flags). It makes no API call. `hc` is not checked: it is not publicly installable.

@@ -118,6 +118,15 @@ test('the two desktop jobs run every interface test between them', () => {
   }
 });
 
+// crates/fleet/tests/ci.rs holds what this rule means: a push replaces the runs of its pull request, and each commit of main keeps its own.
+test('a push cancels the desktop workflows by the rule of ci.yml, each in its own group', () => {
+  const rule = file => readFileSync(join(root, '.github/workflows', file), 'utf8')
+    .match(/^concurrency:\n {2}group: ([\w-]+)-(\$\{\{.+\}\})\n {2}cancel-in-progress: (.+)$/m)?.slice(1);
+  const [, group, cancel] = rule('ci.yml');
+  assert.deepEqual(rule('desktop.yml'), ['desktop', group, cancel]);
+  assert.deepEqual(rule('desktop-visual.yml'), ['desktop-visual', group, cancel]);
+});
+
 test('it says what it leaves to CI', t => {
   assert.match(check(t).stdout, /check: passed.*\n.*left to CI, which has Linux: the daemon suite and the build of the desktop app there\n.*left to CI on every machine: the secret scan and the visual comparison\n$/);
   const { stdout } = check(t, linux);

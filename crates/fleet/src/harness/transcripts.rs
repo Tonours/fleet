@@ -9,6 +9,7 @@
 
 pub(crate) mod discussion;
 use super::kinds::whole_count;
+use super::reply::{INBOX, words};
 use crate::config::schema::ConfiguredHomes;
 use crate::time::iso_string;
 use jiff::Timestamp;
@@ -717,7 +718,6 @@ const TOOL_SUMMARY_KEYS: [&str; 6] = [
     "url",
 ];
 const TOOL_SUMMARY_CHARS: usize = 120;
-const PRIVATE_REPLY: &str = "fleet inbox";
 const FAILED_CHARS: usize = 200;
 const TURN_SCAN_LINES: usize = 1000;
 
@@ -734,17 +734,22 @@ enum Seen {
 }
 
 /// The first line only, since any session reads it: what a command writes
-/// stands below. A reply to the owner can stand on that line too.
+/// stands below. A reply to the owner can stand on that line too: its command
+/// is named alone, and so is the tool when another name can run that command.
 fn tool_text(name: &str, input: Option<&Value>) -> String {
+    static OTHER_NAME: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\binbox\b").expect("valid pattern"));
     let summary = object(input).and_then(|input| {
-        TOOL_SUMMARY_KEYS
-            .iter()
-            .find_map(|key| str_of(input, key).filter(|text| !text.is_empty()))
+        TOOL_SUMMARY_KEYS.iter().find_map(|key| {
+            let text = str_of(input, key).filter(|text| !text.is_empty())?;
+            Some((*key, text, words(text)))
+        })
     });
     match summary {
-        Some(summary) if summary.contains(PRIVATE_REPLY) => format!("{name}: {PRIVATE_REPLY}"),
-        Some(summary) => {
-            let line = summary.trim_start().lines().next().unwrap_or_default();
+        Some((_, _, words)) if words.contains(INBOX) => format!("{name}: {INBOX}"),
+        Some(("command", _, words)) if OTHER_NAME.is_match(&words) => name.to_string(),
+        Some((_, text, _)) => {
+            let line = text.trim_start().lines().next().unwrap_or_default();
             let short: String = line.chars().take(TOOL_SUMMARY_CHARS).collect();
             format!("{name}: {short}")
         }

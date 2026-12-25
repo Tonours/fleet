@@ -574,7 +574,7 @@ A sleeping agent, a message over 6,000 characters and a message whose typing fai
 
 An answer is a nonempty UTF-8 text of at most 8192 bytes. Repeating the same answer is safe, a different second one is refused.
 
-Keep both texts out of shared activity reports and notes. `fleet context` and the board show this command without its text.
+Keep both texts out of shared activity reports and notes. `fleet context` shows this command without its text, and only the name of the tool for a command that runs `inbox` under another name or for any command between a message and its answer. The board shows the names of tools only.
 
 ### fleet activity --json \<report\>
 

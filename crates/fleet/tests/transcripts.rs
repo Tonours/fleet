@@ -822,6 +822,23 @@ fn names_a_command_by_its_first_line_and_a_private_reply_by_its_command_alone() 
             "printf 'Private words' | fleet inbox op --file /dev/stdin",
             "fleet inbox",
         ),
+        ("fleet  inbox op --text 'Private words'", "fleet inbox"),
+        ("fleet\tinbox op --text 'Private words'", "fleet inbox"),
+        ("fleet \\\n  inbox op --text 'Private words'", "fleet inbox"),
+        ("fleet in\\\nbox op --text 'Private words'", "fleet inbox"),
+        ("'fleet' \"inbox\" op --text 'Private words'", "fleet inbox"),
+        (
+            "'/opt/an app/fleet' inbox op --text 'Private words'",
+            "fleet inbox",
+        ),
+        (
+            "cd /work && A=1 /opt/fleet  inbox op --text 'Private words'",
+            "fleet inbox",
+        ),
+        (
+            "printf 'Private words' > r.md; fleet  inbox op --file r.md",
+            "fleet inbox",
+        ),
     ] {
         for (kind, name, call) in [
             (
@@ -834,6 +851,39 @@ fn names_a_command_by_its_first_line_and_a_private_reply_by_its_command_alone() 
             let tool = turn_of(kind, &[call]).expect("turn").tool;
             assert_eq!(tool, Some(format!("{name}: {shown}")), "{kind}: {command}");
         }
+    }
+}
+
+/// A command can answer under another name of the program. No other tool can.
+#[test]
+fn names_the_tool_alone_when_its_command_can_hold_a_private_reply() {
+    for (name, input, shown) in [
+        (
+            "Bash",
+            json!({"command": "$FLEET inbox op --text 'Private words'"}),
+            "Bash",
+        ),
+        (
+            "Bash",
+            json!({"command": "\"${FLEET}\" \"inbox\" op --text 'Private words'"}),
+            "Bash",
+        ),
+        (
+            "Bash",
+            json!({"command": "fleet --pretty inbox op --text 'Private words'"}),
+            "Bash",
+        ),
+        (
+            "Bash",
+            json!({"command": "cat inboxes.md"}),
+            "Bash: cat inboxes.md",
+        ),
+        ("Grep", json!({"pattern": "inbox"}), "Grep: inbox"),
+        ("Read", json!({"file_path": "/inbox"}), "Read: /inbox"),
+    ] {
+        let what = input.to_string();
+        let turn = turn_of("claude", &[claude_call("/x", name, input, false)]).expect("turn");
+        assert_eq!(turn.tool.as_deref(), Some(shown), "{what}");
     }
 }
 

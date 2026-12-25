@@ -187,3 +187,18 @@ test('a long encoded question id is never truncated mid-prefix', () => {
   const fit = sent('a'.repeat(6500), { id: longId });
   assert.ok(fit?.startsWith(`Réf : question:${encodeURI(longId)} « `), 'keeps full routing prefix and question start');
 });
+
+test('a colliding thread id in a later reading never routes a correction to another mission or generation', () => {
+  const origin = board([member('t4', { generation: 'g-old' })]);
+  const later = board([member('t4', { generation: 'g-new' })]);
+  later.desktop.missions[0].id = 'm-other';
+  const { agent, reference } = takeBack(item, observedAgents(later, context).items, later.desktop, origin);
+  assert.equal(agent, undefined);
+  assert.equal(reference.note, gone);
+  // Same mission and generation still matches even when another mission reuses the thread id.
+  const both = board([member('t4', { generation: 'g-old' }), member('t4', { generation: 'g-new' })]);
+  const exact = takeBack(item, observedAgents(both, context).items, both.desktop, origin);
+  assert.equal(exact.agent?.exactRef?.missionId, 'm0');
+  assert.equal(exact.agent?.exactRef?.generation, 'g-old');
+  assert.equal(exact.reference.note, undefined);
+});

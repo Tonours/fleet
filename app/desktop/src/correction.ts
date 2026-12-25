@@ -17,9 +17,10 @@ const answered = (answer: string) => `, répondu pour moi : « ${answer} »`;
  * goes on.
  */
 export function takeBack(
-  { id, thread, question, answer }: DecidedItem,
+  { id, thread, asker, question, answer }: DecidedItem,
   agents: readonly ObservedAgent[],
   { agentDialogue, agentSend }: Reading['desktop'],
+  origin?: Reading,
 ): { agent?: ObservedAgent; reference: ChatReference } {
   const reference = {
     label: asked(question),
@@ -28,7 +29,34 @@ export function takeBack(
     text: 'Finalement, ',
     unfinished: true,
   };
-  const matching = thread ? agents.filter((one) => one.thread?.member === thread) : [];
+  let matching = thread ? agents.filter((one) => one.thread?.member === thread) : [];
+  if (thread && origin) {
+    const originMembers = origin.desktop.missions.flatMap((mission) =>
+      mission.members
+        .filter((member) => member.id === thread)
+        .map((member) => ({
+          missionId: mission.id,
+          memberId: member.id,
+          generation: member.generation,
+          project: member.project,
+          slug: member.slug,
+        })),
+    );
+    const narrowed =
+      originMembers.length > 1 && asker
+        ? originMembers.filter((m) => m.slug === asker || `${m.project}/${m.slug}` === asker)
+        : originMembers;
+    if (narrowed.length > 1) return { reference: { ...reference, note: 'Son agent n’est pas joignable d’ici.' } };
+    if (narrowed.length === 0) return { reference: { ...reference, note: 'Son agent n’est plus joignable.' } };
+    const [orig] = narrowed;
+    matching = matching.filter((one) =>
+      one.exactRef
+        ? one.exactRef.missionId === orig.missionId &&
+          one.exactRef.memberId === orig.memberId &&
+          one.exactRef.generation === orig.generation
+        : one.thread?.mission === orig.missionId && one.thread.member === orig.memberId,
+    );
+  }
   if (matching.length > 1) return { reference: { ...reference, note: 'Son agent n’est pas joignable d’ici.' } };
   const agent = matching[0];
   if (agent?.finished) return { reference: { ...reference, note: agentFinished } };

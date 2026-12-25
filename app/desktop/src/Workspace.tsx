@@ -30,7 +30,7 @@ import { Stopped, type Stop } from '#components/stopped';
 import { Check } from '#components/verifications';
 import { Button } from '#components/ui/button';
 import { present, questionKey, verificationRecourse } from './board';
-import { type Cursor, type Scope, type Space, pullKey, shortcuts, spaces } from './desktop';
+import { type Cursor, type Reading, type Scope, type Space, pullKey, shortcuts, spaces } from './desktop';
 import type { DecidedItem, MovedPull } from './dialogue';
 import { isDesktopMessageAvailable } from './dialogueState';
 import { Decision, type AnswerKeys } from './Decision';
@@ -644,8 +644,8 @@ export const Workspace = memo(function Workspace(props: Props) {
     pages.open(ref, !matched, toPages(searched), reference);
   }
   /** The owner takes back a decision that was made for them: a draft opens for who can hear it, and nothing leaves. */
-  function correct(item: DecidedItem) {
-    const { agent, reference } = takeBack(item, roster.items, d);
+  function correct(item: DecidedItem, origin?: Reading) {
+    const { agent, reference } = takeBack(item, roster.items, d, origin ?? board);
     if (agent) inspectAgent(agent, false, reference);
     else talkAbout(reference);
   }

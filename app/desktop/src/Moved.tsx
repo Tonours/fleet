@@ -126,7 +126,7 @@ export function MovedColumn({
   /** The subject that shows in the second column. */
   current?: string;
   /** Writes to who can hear that the owner takes a decision back. */
-  takeBack: (item: DecidedItem) => void;
+  takeBack: (item: DecidedItem, origin?: Reading) => void;
   openList: () => void;
 }) {
   const [hovered, hover] = useState(false);

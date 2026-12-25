@@ -51,7 +51,7 @@ export function AskedBy({ item, question, board, when, takeBack, children }: {
   board: Reading;
   when: (at: string) => string;
   /** Without it, the decision is only told. */
-  takeBack?: (item: DecidedItem) => void;
+  takeBack?: (item: DecidedItem, origin?: Reading) => void;
   /** Said after its date. */
   children?: ReactNode;
 }) {
@@ -67,7 +67,7 @@ export function AskedBy({ item, question, board, when, takeBack, children }: {
       {takeBack && (who || thread) && (
         <>
           {' '}
-          <Door open={() => takeBack(item)} aria-describedby={question}>
+          <Door open={() => takeBack(item, board)} aria-describedby={question}>
             Revenir dessus
           </Door>
         </>
@@ -83,7 +83,7 @@ export function AskedBy({ item, question, board, when, takeBack, children }: {
 export function DecidedPage({ decided, board, takeBack }: {
   decided: Decided;
   board: Reading;
-  takeBack?: (item: DecidedItem) => void;
+  takeBack?: (item: DecidedItem, origin?: Reading) => void;
 }) {
   const { at: now } = usePoll();
   const { items } = decided;

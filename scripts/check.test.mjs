@@ -127,6 +127,8 @@ test('a Mac takes the daemon that Linux compiles, or compiles it', () => {
   // Whatever becomes of the job on Linux, the Mac neither waits for a machine nor fails.
   assert.doesNotMatch(native, /^ {4}needs:/m);
   assert.match(steps[at('gh run download')], /id: daemon\n +if: runner\.os == 'macOS'\n +background: true\n +continue-on-error: true\n +timeout-minutes: \d\n/);
+  // Restoring the cache of another Cargo.lock deletes the programs of target/debug.
+  assert.ok(at('uses: Swatinem/rust-cache@') < at('gh run download'));
   const build = at('name: Build the daemon');
   assert.equal(at('wait: daemon'), build - 1);
   assert.match(steps[build], /\n +if: steps\.daemon\.outcome != 'success'\n +run: cargo build /);

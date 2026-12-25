@@ -605,6 +605,25 @@ test('The column knows where the pointer is, though what it was on is gone', { t
   }
 });
 
+test('After a mark the third column and « Tranché pour toi » say a count of two readings as the least there is', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize(wide);
+  const { moved, decided, ...today } = night();
+  const rig = await day(page, { ...today, moved: { ...moved, prs: 3, deleted: 1 }, decided: { ...decided, proposals: 4 } });
+  const lines = async () => (await rows(page)).map(([title]) => title);
+  expect(await lines()).toEqual(expect.arrayContaining(['Trois PR ont bougé', 'Un a été rangé']));
+  await acts['An agent opened'](page);
+  await expect.poll(() => rig.chat.reads.get('feed')).toBe(1200);
+  await page.keyboard.press('Escape');
+  await page.mouse.move(600, 600);
+  Object.assign(rig.chat.state.moved!, { prs: 1, deleted: 2 });
+  rig.chat.state.decided = { proposals: 2, items: [] };
+  moves(rig, 1201, subject(rig, 'export-csv'));
+  await poll(page);
+  await expect.poll(lines).toEqual(expect.arrayContaining(['Au moins trois PR ont bougé', 'Au moins deux ont été rangés']));
+  await list(page).getByRole('button', { name: 'deux questions' }).click();
+  await expect(dialog(page)).toContainText('J’ai aussi trié au moins quatre propositions.');
+});
+
 test('A line that leaves with the focus gives it to the title of the column', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize(wide);
   const rig = await day(page, night());
@@ -989,6 +1008,20 @@ test('What only the third column told shows in the conversation of a narrower wi
   await page.setViewportSize({ width: 1512, height: sizes[1512] });
   await expect(opening(page)).toHaveCount(1);
   await expect(answered).toHaveCount(0);
+});
+
+test('A subject that ends and leaves the board at once is told, then again by the next opening', { tag: '@flow' }, async ({ page }) => {
+  const rig = await day(page, night());
+  await expect(opening(page)).toHaveCount(1);
+  const filters = subject(rig, 'filtres-de-recherche');
+  put('merged', filters);
+  moves(rig, 1201, filters);
+  rig.subjects.splice(rig.subjects.indexOf(filters), 1);
+  await poll(page);
+  await expect(since(page).locator('p')).toHaveText(['Filtres de recherche a fini, sa PR est fusionnée.']);
+  await away(page);
+  await expect(since(page)).toHaveCount(0);
+  expect((await said(page))[0]).toMatch(/Depuis hier soir, Filtres de recherche, .* ont fini\./);
 });
 
 test('A subject that waits for the owner is told by its request, then with the others once it is answered', { tag: '@flow' }, async ({ page }) => {

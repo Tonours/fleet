@@ -7,7 +7,7 @@ import type { Reading } from './desktop';
 import type { Decided, DecidedItem } from './dialogue';
 import { knows, point, shortName, wholeName } from './names';
 import { usePoll } from './pollClock';
-import { inWords, some } from './waiting';
+import { inWords, some, sorted } from './waiting';
 
 const step = 5;
 const words = 'm-0 text-base whitespace-pre-wrap text-foreground';
@@ -33,7 +33,7 @@ export function DecidedLine({ decided, open }: { decided: Decided; open: () => v
           pour toi.
         </>
       ) : (
-        `J’ai trié ${some(decided.proposals, 'proposition')} pour toi.`
+        `J’ai trié ${sorted(decided)} pour toi.`
       )}
     </p>
   );
@@ -89,7 +89,7 @@ function DecidedPage({ decided, board, when }: { decided: Decided; board: Readin
         </Button>
       )}
       {decided.proposals > 0 && (
-        <p className="m-0 mt-3 text-base">J’ai aussi trié {some(decided.proposals, 'proposition')}.</p>
+        <p className="m-0 mt-3 text-base">J’ai aussi trié {sorted(decided)}.</p>
       )}
     </div>
   );

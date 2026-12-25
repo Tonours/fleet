@@ -24,8 +24,10 @@ use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
 /// Run `future` on a fresh `current_thread` runtime inside a `LocalSet`,
-/// the model the daemon runs on.
+/// the model the daemon runs on. Boxed at once: some tests filled the 2 MiB
+/// stack of their thread with copies of it.
 pub fn run<F: Future>(future: F) -> F::Output {
+    let future = Box::pin(future);
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

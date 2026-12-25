@@ -774,8 +774,8 @@ function Tracking({
 function clearedThrough(key: string | undefined): Cleared {
   if (!key) return { seq: 0, at: 0 };
   try {
-    const [seq, at] = (localStorage.getItem(key) ?? '').split(' ').map(Number);
-    return { seq: seq || 0, at: at || 0 };
+    const [seq, at, ...decisions] = (localStorage.getItem(key) ?? '').split(' ');
+    return { seq: Number(seq) || 0, at: Number(at) || 0, decisions: decisions.length ? decisions : undefined };
   } catch {
     return { seq: 0, at: 0 };
   }
@@ -1219,9 +1219,11 @@ export function Conversation({
   /** The turns up to this one, and the answers that show. */
   function hideThrough(seq: number, at = Math.max(cleared.at, ...times)) {
     if (!clearKey) return;
-    setClearMark({ key: clearKey, seq, at });
+    const last = told.flatMap((item) => ('answer' in item && moment(item.answer) === at ? item.answer.decision : []));
+    const decisions = at > 0 ? [...new Set([...(at === cleared.at ? (cleared.decisions ?? []) : []), ...last])] : [];
+    setClearMark({ key: clearKey, seq, at, decisions });
     try {
-      if (at > 0) localStore.setItem(clearKey, `${seq} ${at}`);
+      if (at > 0) localStore.setItem(clearKey, [seq, at, ...decisions].join(' '));
       else if (seq > 0) localStore.setItem(clearKey, String(seq));
       else localStore.removeItem(clearKey);
     } catch {

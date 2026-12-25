@@ -308,6 +308,17 @@ test('Clearing the view hides the exchanges with the messages, also once the app
   await expect(page.getByText('Historique masqué sur ce poste.')).toBeVisible();
   await expect(told(page)).toHaveCount(0);
 
+  /** Given in a terminal at the very time of the last one that was hidden. */
+  const last = Math.max(...chat.state.answers!.map((one) => Date.parse(one.at)));
+  chat.state.answers!.push(given('même', last));
+  await poll(page);
+  expect(await past(page)).toEqual(['Question même ?']);
+  await clear(page);
+  await expect(told(page)).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByText('Historique masqué sur ce poste.')).toBeVisible();
+  await expect(told(page)).toHaveCount(0);
+
   chat.state.answers!.push(given('neuve', at('08:46')));
   await poll(page);
   await expect(told(page)).toHaveCount(1);
@@ -321,10 +332,10 @@ test('Clearing the view hides the exchanges with the messages, also once the app
   expect(await past(page)).toEqual(['Question neuve ?', 'Tour 2']);
 
   await page.getByRole('button', { name: 'Afficher l’historique' }).click();
-  await expect(told(page)).toHaveCount(5);
+  await expect(told(page)).toHaveCount(6);
   await page.reload();
   await expect(turns(page)).toHaveCount(3);
-  await expect(told(page)).toHaveCount(5);
+  await expect(told(page)).toHaveCount(6);
 });
 
 test('A view cleared before the daemon told the answers hides those given before its last message', { tag: '@flow' }, async ({ page }) => {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { lastSent, weave } from '../src/answers.ts';
+import { lastSent, latest, weave } from '../src/answers.ts';
 import { answersOf, decidedOf } from '../src/dialogue.ts';
 
 const minute = (n) => Date.UTC(2026, 11, 24, 8, n);
@@ -124,6 +124,26 @@ test('two decisions can have one time: each one tells what became of its own ans
   assert.deepEqual(lastSent(answers.slice(0, 2)), answers.slice(0, 2));
   assert.deepEqual(lastSent(answers), answers.slice(2), 'the last one is the one that was sent alone');
   assert.deepEqual(lastSent([]), []);
+});
+
+test('at one time, the last decision is the one that the daemon tells last, or the one it does not have yet', () => {
+  const [a, b, c] = ['a', 'b', 'c'].map((id) => answer(id, 15));
+  const mine = [given('a', 15)];
+  assert.deepEqual(latest([a, b], mine), [b], 'a terminal answered after this window');
+  assert.deepEqual(latest([b, a], mine), mine, 'this window answered last, in its own words');
+  assert.deepEqual(latest([b, c], mine), mine, 'the daemon has not told it yet');
+  assert.deepEqual(latest([answer('b', 16)], mine), [answer('b', 16)]);
+  assert.deepEqual(latest([answer('b', 14)], mine), mine);
+  assert.deepEqual(latest([a, b], []), [b]);
+  assert.deepEqual(latest([], mine), mine);
+});
+
+test('an answer of the very time of a clear is new when it did not show', () => {
+  const answers = [answer('a', 15), answer('b', 15, linked), answer('c', 15, linked), answer('d', 15)];
+  const cleared = { seq: 0, at: minute(15), decisions: ['a', 'linked'] };
+  assert.deepEqual(shown({ turns: [], answers }, [], undefined, cleared), ['d']);
+  assert.deepEqual(shown({ turns: [] }, [given('a', 15), given('d', 15)], undefined, cleared), ['d']);
+  assert.deepEqual(shown({ turns: [], answers }, [], undefined, { seq: 0, at: minute(15) }), [], 'a mark without them');
 });
 
 test('an answer of this session shows on one page only', () => {

@@ -686,7 +686,8 @@ impl Storage {
     }
 
     /// The newest `limit` questions of agents the owner answered from `from` and
-    /// before `until`, oldest first. The app says when it got as many, since older
+    /// before `until`, oldest first, wherever they did: the app, a terminal, or
+    /// Slack, which takes an answer from the owner alone. The app says when it got as many, since older
     /// ones can be left out. Answers sent at once have one time: they keep the
     /// order of their decision, the one the owner read them in.
     pub(crate) fn owner_answers(

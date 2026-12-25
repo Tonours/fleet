@@ -628,7 +628,8 @@ for (const [what, board] of [['named by the daemon', busy], ['of the other tests
       await beside(page).getByRole('button', { name: 'Détails' }).click();
       await expect(details(page)).toContainText(whole);
       // The ticket is in the whole name, there alone.
-      expect.soft(await raw(page, whole), whole).toEqual([]);
+      const [ticketed] = whole.split(/ · [^·]+$/);
+      expect.soft(await raw(page, ticketed), whole).toEqual([]);
       await page.keyboard.press('Escape');
     }
   });

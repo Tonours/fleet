@@ -955,7 +955,7 @@ test('Who works is named when nothing waits, and the number opens them alone', {
   await expect(dialog).not.toContainText('Brume');
 });
 
-test('The list of who works keeps an agent when another one of its name leaves', { tag: '@flow' }, async ({ page }) => {
+test('The list of who works holds them alone, and keeps one when another of its name leaves', { tag: '@flow' }, async ({ page }) => {
   let both = true;
   await open(page, (board) => {
     board.needsYou.questions = { items: [], more: 0 };
@@ -968,11 +968,16 @@ test('The list of who works keeps an agent when another one of its name leaves',
   }, true, true);
   await line(page).getByRole('button', { name: 'Quatre agents' }).click();
   const dialog = page.getByRole('dialog', { name: 'Activités observées' });
-  await expect(dialog).toContainText('Iris');
+  const rows = dialog.getByRole('listitem');
+  const working = async () => {
+    await expect(dialog).toContainText('4 activités observées');
+    await expect(rows).toHaveCount(4);
+    await expect(rows.filter({ hasText: 'Iris' })).toContainText('En cours');
+  };
+  await working();
   both = false;
   await poll(page);
-  await expect(dialog).toContainText('4 activités observées');
-  await expect(dialog).toContainText('Iris');
+  await working();
 });
 
 test('Escape leaves one thing at a time, and nothing picked or written is lost', { tag: '@flow' }, async ({ page }) => {
@@ -1236,7 +1241,9 @@ for (const [where, width, height, text, ratio] of [
       },
     });
     if (text === null) await reviewChoices(page);
-    const asked = text === reason ? words(page) : request(page).locator('[data-part=request-text]').first();
+    const questions = text === reason ? words(page) : request(page).locator('[data-part=request-text]');
+    await expect(questions).toHaveCount(text === null ? 3 : 1);
+    const asked = questions.first();
     const send = card(page).getByRole('button', { name: /^Envoyer/ });
     const from = text === null ? send : option(page).last().getByRole('radio');
     await name(page, 'cinq autres').click();
@@ -1265,7 +1272,7 @@ for (const [where, width, height, text, ratio] of [
     ]) {
       await away();
       await act();
-      await expect(asked).toBeInViewport({ ratio });
+      for (const one of await questions.all()) await expect(one).toBeInViewport({ ratio });
       await expect(send).toBeInViewport({ ratio: 1 });
       const { y, height } = (await send.boundingBox())!;
       expect(y + height).toBeLessThan(await top(page.locator('[data-part=composer]')));
@@ -1276,33 +1283,74 @@ for (const [where, width, height, text, ratio] of [
     await expect(told(page).last()).toContainText('C’est transmis');
   });
 
+/** On one page, its last answers and its button show without the question. */
+const long = (chat: Chat) => {
+  alone(chat);
+  chat.decisions.item.options = Array.from({ length: 8 }, (_, i) => ({ key: `o${i}`, label: `Choix ${i + 1}\nUne ligne de plus` }));
+};
+
 for (const [what, width, height] of [
   ['an answer too far from its question to show with it', 390, 700],
   ['the review of linked answers in a window too low for it', 1280, 640],
+  ['the review of linked answers in a window that shows one at a time', 1280, 500],
 ] as const)
-  test(`AC-2 · ${what} leaves once the question has shown again`, { tag: '@flow' }, async ({ page }) => {
+  test(`AC-2 · ${what} leaves once every question has shown again`, { tag: '@flow' }, async ({ page }) => {
     const linked = what.startsWith('the review');
     await page.setViewportSize({ width, height });
-    const rig = await open(page, undefined, true, true, {
-      prepare: (chat) => {
-        if (linked) return;
-        alone(chat);
-        chat.decisions.item.options = Array.from({ length: 8 }, (_, i) => ({ key: `o${i}`, label: `Choix ${i + 1}\nUne ligne de plus` }));
-      },
-    });
+    const rig = await open(page, undefined, true, true, { prepare: (chat) => linked || long(chat) });
     if (linked) await reviewChoices(page);
     else await option(page).last().click();
-    /** The window is too low for the three questions of the review: they show again from the first one. */
-    const texts = card(page).locator('[data-part=request-text]');
-    if (linked) await expect(texts).toHaveCount(3);
-    const asked = linked ? texts.first() : words(page);
+    const questions = linked ? card(page).locator('[data-part=request-text]') : words(page);
+    const total = linked ? 3 : 1;
+    const read = new Set<number>();
+    const look = async () => {
+      await expect(questions).toHaveCount(total);
+      const shown = await questions.evaluateAll(
+        (all) =>
+          new Promise<number[]>((done) => {
+            const watch = new IntersectionObserver((entries) => {
+              watch.disconnect();
+              done(entries.filter((one) => one.intersectionRatio > 0.99).map(({ target }) => all.indexOf(target as HTMLElement)));
+            });
+            for (const one of all) watch.observe(one);
+          }),
+      );
+      for (const one of shown) read.add(one);
+    };
     const send = card(page).getByRole('button', { name: /^Envoyer/ });
     await send.evaluate((el) => el.scrollIntoView({ block: 'end' }));
-    await expect(asked).not.toBeInViewport();
+    await expect(questions.first()).not.toBeInViewport();
     await send.click();
-    await expect(asked).toBeInViewport({ ratio: 1 });
+    await expect(questions.first()).toBeInViewport({ ratio: 1 });
+    await look();
+    /** The owner goes back down to the button, and presses it again. */
+    for (let press = 1; press <= total; press++) {
+      await send.scrollIntoViewIfNeeded();
+      await look();
+      if (read.size === total) break;
+      await send.click();
+      await look();
+    }
+    expect([...read].sort()).toEqual([...Array(total).keys()]);
     await page.waitForTimeout(200);
     expect(rig.chat.decisions.calls).toEqual([]);
     await send.click();
     await expect(told(page).last()).toContainText('C’est transmis');
   });
+
+test('AC-2 · an answer changed since its question came back brings it back again', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 700 });
+  const rig = await open(page, undefined, true, true, { prepare: long });
+  const send = card(page).getByRole('button', { name: /^Envoyer/ });
+  for (const answer of [option(page).nth(7), option(page).nth(6)]) {
+    await answer.click();
+    await send.evaluate((el) => el.scrollIntoView({ block: 'end' }));
+    await expect(words(page)).not.toBeInViewport();
+    await send.click();
+    await expect(words(page)).toBeInViewport({ ratio: 1 });
+  }
+  await page.waitForTimeout(200);
+  expect(rig.chat.decisions.calls).toEqual([]);
+  await send.click();
+  await expect(told(page).last()).toContainText('C’est transmis');
+});

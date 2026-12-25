@@ -72,10 +72,10 @@ export function waitingList({ questionEntries, verifications }: Pick<PresentedBo
 }
 
 /** What a message about it tells the Chief, and the owner above the field. */
-export function about({ name, line, question, check }: Waiting): ChatReference {
+export function about({ key, name, line, question, check }: Waiting): ChatReference {
   const words = `« ${line} »`;
-  /** Without an id, from an older daemon, who asks tells it from another one that starts alike. */
-  if (!check) return { label: words, canonical: `question:${question?.id ?? `sans-id ${name},`} ${words}` };
+  /** Without an id, its key says it all: who asks, when, and the whole text. */
+  if (!check) return { label: words, canonical: `question:${question?.id ? `${question.id} ${words}` : key}` };
   const about = [...new Set([name, check.title])].filter(Boolean).join(', ');
   return { label: name || check.title, canonical: `check:${check.kind} ${about}`, text: doubt(check).message };
 }

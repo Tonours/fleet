@@ -347,6 +347,14 @@ function isIncludedMember(member: Member): boolean {
   );
 }
 
+/** The open panes this window has read, each with a number: a key that names none of them by its raw identity. */
+const panes = new Map<string, string>();
+function paneOf(session: string) {
+  const number = panes.get(session) ?? String(panes.size + 1);
+  panes.set(session, number);
+  return number;
+}
+
 /**
  * Project all observed agent activities from the current board snapshot.
  * Keeps mission members, unattached panes (`desktop.others`), and catalogue ticks/one-shots
@@ -529,7 +537,7 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
     const { statusLabel, terminalStateLabel, livePositive, tone, sortRank } = describeOtherStatus(other.state, stale || partial);
     items.push({
       ...outsideMission,
-      key: keyOf('other', name),
+      key: keyOf('other', paneOf(other.session)),
       source: 'other',
       sourceLabel: 'Panneau hors mission',
       route: 'section',

@@ -25,7 +25,7 @@ import { Textarea } from '#components/ui/textarea';
 import { cn } from '#lib/utils';
 import { exchange, operationId } from './dialogue';
 import { grow } from './growth';
-import { asks, bringBack, broughtBack, holds } from './inView';
+import { bringBack, broughtBack, holds, questionsOf } from './inView';
 import { ThreadLinks } from './Markdown';
 import { takeFirstDecision } from './firstDecision';
 import { singleKeys, useSingleKeys } from './singleKeys';
@@ -626,8 +626,8 @@ export function Decision({
   const inlineHeading = useRef<HTMLHeadingElement>(null);
   const moveFocus = useRef(false);
   const picked = useRef(false);
-  /** The answers as they were when a send brought the question back. In a window too low for both, the next one leaves. */
-  const checked = useRef<Answer[]>(undefined);
+  /** The questions that showed at a press of the button, or came back with it, since an answer changed. */
+  const reread = useRef<{ answers: Answer[]; questions: Set<Element> }>(undefined);
   const [editingFromReview, setEditingFromReview] = useState(false);
   const initial = useRef(initialDetail);
   const live = useRef(false);
@@ -853,6 +853,25 @@ export function Decision({
     picked.current = false;
   }, [draft?.answers]);
 
+  /**
+   * No answer leaves without its question: one that does not show comes back first. Where the questions cannot
+   * all show with the button, each of them comes back once.
+   */
+  function recalls(request: Element, answers: Answer[]) {
+    if (reread.current?.answers !== answers) reread.current = { answers, questions: new Set() };
+    const { questions } = reread.current;
+    const look = () => {
+      const { shown, hidden } = questionsOf(request);
+      for (const question of shown) questions.add(question);
+      return hidden;
+    };
+    const next = look().find((question) => holds(request) || !questions.has(question));
+    if (!next) return false;
+    bringBack(request, false, next);
+    questions.add(next);
+    look();
+    return true;
+  }
   async function send() {
     const canSendInlineSingle =
       inline !== undefined &&
@@ -874,12 +893,7 @@ export function Decision({
     )
       return;
     if (!draft.detail.questions.every((q, i) => ready(q, draft.answers[i]))) return;
-    const request = inline !== undefined && cardRef.current;
-    if (request && !asks(request, true) && (holds(request) || checked.current !== draft.answers)) {
-      checked.current = draft.answers;
-      bringBack(request);
-      return;
-    }
+    if (inline !== undefined && cardRef.current && recalls(cardRef.current, draft.answers)) return;
     const op = operationId();
     try {
       localStore.setItem(pending, op);

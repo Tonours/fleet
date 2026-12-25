@@ -172,7 +172,7 @@ Update the Herdr mod before turning silence on, since an older mod still sends i
 A request says who asks, then shows the question with its answers.
 
 - The question shows alone when one sentence of the text is clearly it. **Lire pourquoi** unfolds the rest. When no sentence is, or when the text holds two questions, the whole text shows. With two columns it shows its first lines, and **Lire pourquoi** gives the others.
-- Picking an answer never sends it. **Envoyer** keeps its place under the answers, in outline until it can act. No answer leaves while its question is out of view: the button brings both back first. In a window too low for the two together, the question comes back once and the next press sends. The review of linked answers follows the same rule, with each of its questions.
+- Picking an answer never sends it. **Envoyer** keeps its place under the answers, in outline until it can act. No answer leaves while its question is out of view: the button brings both back first. In a window too low for the two together, the question comes back once and the next press sends. The review of linked answers follows the same rule for each of its questions: where they cannot all show, they come back one after the other.
 - The recommended option comes first, marked **Conseillé** with its reason. It is never selected for you.
 - **Autre réponse** opens a free answer on a single-choice question. When you picked an option, add a note with **Ajouter une précision**. A note never replaces the options a multiple choice requires. An answer never goes to the Chief, and a message never answers a question.
 - A documented deadline is written in the sentence, in local time, and says when it has passed. What waiting costs is under the question.

@@ -51,15 +51,21 @@ function wordsOf(request: Element) {
 /** What must show of some words to read them. */
 const enough = (words: Element) => Math.min(words.getBoundingClientRect().height, 40);
 
-/** Whether a request shows some of what it asks, or `every` question of it: no answer leaves without its own. */
-export function asks(request: Element, every = false) {
+/** What a request asks, by what shows of it now: its only question, or each one that is read again. */
+export function questionsOf(request: Element) {
   const { top, bottom } = around(request);
   const shows = (words: Element) => {
     const box = words.getBoundingClientRect();
     return Math.min(box.bottom, bottom) - Math.max(box.top, top) >= enough(words);
   };
   const all = wordsOf(request);
-  return !all.length || (every ? all.every(shows) : all.some(shows));
+  return { shown: all.filter(shows), hidden: all.filter((words) => !shows(words)) };
+}
+
+/** Whether a request shows some of what it asks. */
+export function asks(request: Element) {
+  const { shown, hidden } = questionsOf(request);
+  return shown.length > 0 || !hidden.length;
 }
 
 /** Where a request stands in what shows of it: its first line, the end of what it asks first, and its button. */
@@ -82,11 +88,13 @@ export function holds(request: Element) {
 
 /**
  * Brings a request back with the button that answers it, the first one of its line: whole, or by the end of what
- * it asks. When they cannot show together, by its first line. After a pick only whole, or the answer just picked
- * would leave the view.
+ * it asks. When they cannot show together, by its first line, or by one of its questions. After a pick only whole,
+ * or the answer just picked would leave the view.
  */
-export function bringBack(request: Element, after = false) {
+export function bringBack(request: Element, after = false, question = wordsOf(request)[0]) {
   const { scroller, top, bottom, first, last } = stands(request);
   if (last - first <= bottom - top) scroller.scrollTop += Math.min(first - top, Math.max(0, last - bottom));
-  else if (!after) scroller.scrollTop += holds(request) ? last - bottom : first - top;
+  else if (after) return;
+  else if (holds(request)) scroller.scrollTop += last - bottom;
+  else scroller.scrollTop += (question === wordsOf(request)[0] ? first : question.getBoundingClientRect().top - 24) - top;
 }

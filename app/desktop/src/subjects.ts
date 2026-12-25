@@ -69,8 +69,7 @@ export function everySubject(board: Reading, waits: readonly Waiting[], agents: 
   /** What each agent waits for: the first of its requests. */
   const asked = new Map(waits.map((one) => [one.thread, asks(one)] as const).reverse());
   const seen = new Set<string>();
-  /** An older daemon names a blocked terminal, without its session: each has one row, and no check of one is lost. */
-  let stuck = 0;
+  /** A blocked terminal has one row, and no check of one is lost. */
   const checks = new Set(waits.filter(({ check }) => check?.kind === 'blocked'));
 
   for (const item of agents) {
@@ -80,9 +79,9 @@ export function everySubject(board: Reading, waits: readonly Waiting[], agents: 
     if (member) {
       if (seen.has(member.id)) continue;
       seen.add(member.id);
-      const own = [...checks].find(({ check }) => check!.id && check!.id === member.session);
-      if (own) checks.delete(own);
-      else if (member.pane?.state === 'blocked') stuck++;
+      /** An older daemon gives no session: it names the terminal of a thread by the id of that thread. */
+      const own = [...checks].find(({ check }) => (check!.id ? check!.id === member.session : check!.agent === member.id));
+      if (own && member.pane?.state === 'blocked') checks.delete(own);
       rows[kindOf(member, board)].push({ ...row, does: asked.get(member.id) ?? standing(item), agent: exactRef ?? undefined });
     } else if (item.source === 'other' && statusLabel === 'Bloqué') {
       const request = [...checks].find(({ whole }) => whole?.toLowerCase() === (fullName ?? name).toLowerCase());
@@ -94,7 +93,7 @@ export function everySubject(board: Reading, waits: readonly Waiting[], agents: 
   }
   for (const request of waits) {
     const { key: id, name, whole, line, thread, check } = request;
-    if (seen.has(thread ?? '') || (check?.kind === 'blocked' && (!checks.has(request) || (!check.id && checks.size <= stuck)))) continue;
+    if (seen.has(thread ?? '') || (check?.kind === 'blocked' && !checks.has(request))) continue;
     rows.wait.push({ id, name: name ?? line, whole, does: name ? asks(request) : '', request });
   }
 

@@ -86,7 +86,8 @@ export type DecidedItem = Omit<Answered, 'decision' | 'state'> & {
   by: 'chief' | 'coordinator' | 'specialist';
   why: string | null;
 };
-export type Decided = { proposals: number; items: DecidedItem[] };
+/** `least` comes from the app: it joined two readings and one proposal can be in both, so there are at least this many. */
+export type Decided = { proposals: number; items: DecidedItem[]; least?: boolean };
 /** Closed categories of a return fact. None of them claims a verified repair. */
 export type ReturnCategory =
   | 'relaunch'

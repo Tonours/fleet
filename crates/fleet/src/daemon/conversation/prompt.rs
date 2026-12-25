@@ -144,15 +144,15 @@ async fn subjects(board: &BoardDeps, written: &[AgentMessage], clock: &Clock) ->
         .collect();
     let mut list = topics(&snapshot).list;
     let wrote = |topic: &Topic| {
-        (topic.members.iter()).any(|m| written.iter().any(|to| to.thread == m.thread.id))
+        written.iter().any(|to| {
+            to.mission == topic.id || topic.members.iter().any(|m| m.thread.id == to.thread)
+        })
     };
     list.retain(|topic| match topic.stage {
         Stage::Needs => true,
         Stage::Done => wrote(topic),
         _ => topic.is_work(),
     });
-    let total =
-        list.len() + snapshot.threads.more + snapshot.tickets.more + hidden_needs(&snapshot);
     let ids: Vec<&str> = (list.iter().flat_map(|topic| &topic.members))
         .map(|member| member.thread.id.as_str())
         .collect();
@@ -210,7 +210,14 @@ async fn subjects(board: &BoardDeps, written: &[AgentMessage], clock: &Clock) ->
             ])
         })
         .collect();
-    Some(json!({"total": total, "items": items}))
+    let more = |count: usize| json!((count > 0).then_some(count));
+    Some(filled([
+        ("total", list.len().into()),
+        ("moreThreads", more(snapshot.threads.more)),
+        ("moreTickets", more(snapshot.tickets.more)),
+        ("moreNeeds", more(hidden_needs(&snapshot))),
+        ("items", items.into()),
+    ]))
 }
 
 /// Who a subject waits for, and what they must settle.
@@ -464,6 +471,7 @@ mod tests {
             assert!(data.get("sample").is_none());
             let subjects = &data["subjects"];
             assert_eq!(subjects["total"], 36);
+            assert_eq!(subjects.as_object().unwrap().len(), 2, "all is listed");
             let items = subjects["items"].as_array().unwrap();
             let names: Vec<_> = items
                 .iter()
@@ -508,10 +516,91 @@ mod tests {
             }
             rig.message("op", "told", "Keep the old name", now_ms());
             let subjects = rig.informed().await.1["subjects"].clone();
-            assert_eq!(subjects["total"], 105);
+            assert_eq!(
+                (&subjects["total"], &subjects["moreThreads"]),
+                (&json!(100), &json!(5))
+            );
             let items = subjects["items"].as_array().unwrap();
             assert_eq!(items.len(), 30);
             assert_eq!(items[29]["name"], "told");
+        });
+    }
+
+    #[test]
+    fn a_mission_counts_as_one_subject_and_what_the_board_leaves_out_is_told_apart() {
+        run(async {
+            let rig = rig();
+            rig.thread("search", "working");
+            for n in 0..100 {
+                rig.thread(&format!("t{n}"), "working");
+            }
+            rig.raw
+                .execute("UPDATE threads SET parent='search' WHERE id<>'search'", [])
+                .unwrap();
+            let subjects = rig.informed().await.1["subjects"].clone();
+            assert_eq!(subjects["items"].as_array().unwrap().len(), 1);
+            assert_eq!(subjects["total"], 1, "{subjects}");
+            assert_eq!(subjects["moreThreads"], 1);
+
+            let rows = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?1)";
+            for (more, insert) in [
+                (
+                    102,
+                    "INSERT INTO tickets (id,identifier,team,team_id,project,title,url,state,seen_updated_at,created_at,updated_at) SELECT 'k'||i,'ABC-'||i,'ABC','abc','api','Read','url','waiting','2026','2026','2026' FROM n",
+                ),
+                (
+                    103,
+                    "INSERT INTO questions (id,from_agent,chain,digest,text,options,status,created_at,escalated_at,escalation) SELECT 'q'||i,'alpha','c',i,'Which?','[]','open','2026','2026','Which?' FROM n",
+                ),
+            ] {
+                rig.raw
+                    .execute(&format!("{rows} {insert}"), [more])
+                    .unwrap();
+            }
+            let mut subjects = rig.informed().await.1["subjects"].clone();
+            subjects.as_object_mut().unwrap().remove("items").unwrap();
+            assert_eq!(
+                subjects,
+                json!({"total": 201, "moreThreads": 1, "moreTickets": 2, "moreNeeds": 3})
+            );
+        });
+    }
+
+    #[test]
+    fn a_message_to_a_worker_the_board_leaves_out_keeps_the_subject_of_its_mission() {
+        run(async {
+            let rig = rig();
+            for id in ["busy", "over", "orphan"] {
+                rig.thread(id, "working");
+            }
+            for n in 0..104 {
+                rig.thread(&format!("t{n}"), "failed");
+                rig.thread(&format!("old{n}"), "working");
+            }
+            for id in ["tests", "docs"] {
+                rig.thread(id, "working");
+            }
+            rig.raw.execute_batch(
+                "UPDATE threads SET state='resolved', resolution='done', resolved_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id='over' OR id LIKE 'old%';
+                 UPDATE threads SET parent='busy' WHERE id='tests';
+                 UPDATE threads SET parent='over' WHERE id='docs';
+                 UPDATE threads SET parent='gone' WHERE id='orphan';",
+            )
+            .unwrap();
+            let db = &rig.board.storage;
+            for (worker, mission) in [("tests", "busy"), ("docs", "over"), ("orphan", "gone")] {
+                db.start_agent_message((worker, worker), mission, worker, "g", "Go on", now_ms())
+                    .unwrap();
+            }
+            let subjects = rig.informed().await.1["subjects"].clone();
+            let threads: Vec<_> = (subjects["items"].as_array().unwrap().iter())
+                .map(|item| item["thread"].as_str().unwrap())
+                .collect();
+            assert_eq!(threads.len(), 30);
+            for (worker, subject) in [("tests", "busy"), ("docs", "over"), ("orphan", "orphan")] {
+                assert!(threads.contains(&subject), "{worker}: {threads:?}");
+            }
+            assert_eq!(subjects["moreThreads"], 8);
         });
     }
 

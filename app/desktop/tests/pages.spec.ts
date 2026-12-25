@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import type { AgentMessage } from '../src/dialogue';
 import { afternoon as busy, beside, cause, day, every, fold, guests, list, morning as quiet, name, night, now, place, portal, put, renders, rule, says, search, subjects, type Subject } from './beside';
 import { many, pulls } from './pull';
-import { choose, headline, menu, poll, recall, request, seedMessages, source } from './rig';
+import { choose, headline, menu, poll, recall, request, scrolls, seedMessages, source } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris', viewport: { width: 1512, height: 944 } });
 test.beforeEach(({ page }) => page.clock.install({ time: now }));
@@ -34,16 +34,6 @@ const words = (el: Locator, text: string) =>
   el.evaluate((node, text) => (node as HTMLElement).innerText.split(text).length - 1, text);
 const spot = (el: Locator) => el.evaluate((node) => [node.scrollTop, node.getBoundingClientRect().top]);
 const transcript = (page: Page) => page.getByRole('main');
-/** The owner reads further down. A page keeps the place that the browser has told it. */
-const scrolls = (box: Locator, to: number) =>
-  box.evaluate(
-    (el, to) =>
-      new Promise<void>((told) => {
-        el.addEventListener('scroll', () => told(), { once: true });
-        el.scrollTop = to;
-      }),
-    to,
-  );
 
 /** Opens a subject by its name, as the owner does from anywhere. */
 async function opens(page: Page, title: string) {
@@ -101,7 +91,8 @@ for (const size of ['phone', 'one', 'two', 'three'] as const)
     const bar = (await page.getByRole('banner').boundingBox())!;
     const title = (await name(page).boundingBox())!;
     expect(title.y + title.height <= bar.y + bar.height, 'its title is in the bar on one page').toBe(!columns(size));
-    await expect(page.getByRole('navigation')).toBeVisible({ visible: columns(size) });
+    const spaces = page.getByRole('navigation');
+    await (columns(size) ? expect(spaces).toBeVisible() : expect(spaces).toBeHidden());
     await expect(back(page)).toHaveCount(columns(size) ? 0 : 1);
     await expect(cross(page)).toHaveCount(columns(size) ? 1 : 0);
 
@@ -578,8 +569,11 @@ for (const size of ['phone', 'two', 'three'] as const)
       const y = (await row(list, subject).boundingBox())!.y;
       await row(list, subject).click();
       await expect(name(page)).toHaveText(subject);
-      await expect(list).toBeVisible({ visible: size === 'three' });
-      if (size !== 'three') await page.keyboard.press('Escape');
+      if (size === 'three') await expect(list).toBeVisible();
+      else {
+        await expect(list).toBeHidden();
+        await page.keyboard.press('Escape');
+      }
       expect(await spot(box)).toEqual(at);
       expect((await row(list, subject).boundingBox())!.y).toBe(y);
       if (size !== 'three') await expect(row(list, subject)).toBeFocused();
@@ -1192,7 +1186,7 @@ test('A window that changes size keeps what is open, both drafts, the files and 
     await expect(page.getByRole('heading', { name: 'Theme sombre', level: 2 })).toBeVisible();
     await expect(live(page)).toHaveValue('Pour le thème');
     await expect(live(page)).toBeFocused();
-    await expect(list).toBeVisible({ visible: size === 'three' });
+    await (size === 'three' ? expect(list).toBeVisible() : expect(list).toBeHidden());
   }
   expect(await spot(list.locator('.scroller'))).toEqual(at);
   await page.keyboard.press('Escape');
@@ -1201,6 +1195,19 @@ test('A window that changes size keeps what is open, both drafts, the files and 
   await expect(row(list, 'Theme sombre')).toBeFocused();
   await expect(live(page)).toHaveCount(0);
   await expect(chief(page)).toHaveValue('Pour le Chief');
+});
+
+test('A mission that a narrower window cuts can still be read whole', { tag: '@flow' }, async ({ page }) => {
+  await resize(page, 'three');
+  const task = { thread: 't3', id: 'task', source: 'task' as const, at: ago(40), text: 'Exporte les contacts avec les colonnes de la liste. '.repeat(4).trim() };
+  await day(page, { ...morning(), asks: [], prepare: (chat) => void chat.stream.unshift(task) });
+  await opens(page, 'Export csv');
+  const whole = beside(page).getByRole('button', { name: 'Voir la consigne complète' });
+  await expect(beside(page).getByText(task.text)).toBeVisible();
+  await expect(whole).toHaveCount(0);
+  await resize(page, 'phone');
+  await whole.click();
+  await expect(beside(page).getByRole('button', { name: 'Réduire' })).toBeVisible();
 });
 
 test('The menu holds « Tous les sujets » first', { tag: '@flow' }, async ({ page }) => {

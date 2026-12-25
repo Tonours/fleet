@@ -40,10 +40,13 @@ async function digit(page: Page, n: 1 | 2) {
   await expect(page.locator('nav [aria-current]')).toHaveAccessibleName(/^Fleet/);
   return chosen;
 }
-/** A click on plain text takes the focus from what had it, and gives it to nothing. */
-const away = (page: Page) => section(page).getByRole('heading').click();
-/** What a click on the words of the page gives the focus to. */
+/** What scrolls the words of the page. */
 const words = (page: Page) => beside(page).getByRole('region', { name: 'Conversation de l’agent' });
+/** A click on plain text takes the focus from what had it. What scrolls has it from then on, before anything leaves. */
+async function away(page: Page) {
+  await section(page).getByRole('heading').click();
+  await expect(words(page)).toBeFocused();
+}
 
 /** A reading that takes its time, until it is let go. */
 function held(part = '') {
@@ -244,7 +247,7 @@ test('What leaves with the focus gives it to the title of the page', { tag: '@fl
   await summary.focus();
   await away(page);
   await commit('d', 'src/after.ts');
-  await expect(words(page), 'the owner had left it').toBeFocused();
+  await expect(words(page), 'the owner had left it: what leaves takes no focus back').toBeFocused();
   await github(page).focus();
   await commit('e', 'src/last.ts');
   await expect(github(page), 'what stays keeps it').toBeFocused();
@@ -754,6 +757,52 @@ for (const [kind, adjust, state, dot] of [
     expect(pull.calls).toEqual([]);
   });
 
+test('What only GitHub knows is read again every five minutes: a check that ends, a base that moves alone', { tag: '@flow' }, async ({ page }) => {
+  const pull = pulls();
+  pull.first.fact = 'Checks running';
+  const run = (count: number) => checks().map((check, i) => (i < count ? { ...check, status: 'IN_PROGRESS' } : check));
+  pull.first.checks = run(2);
+  await start(page, 'two', pull);
+  /** The readings of the app itself: nothing moves in them but their hour. */
+  const passes = async (minutes: number) => {
+    pull.state.minutes = minutes;
+    for (let i = 0; i < 2; i++) {
+      const { snapshots } = pull.state;
+      await page.clock.runFor(5000);
+      await expect.poll(() => pull.state.snapshots).toBeGreaterThan(snapshots);
+    }
+  };
+  await expect(section(page)).toContainText('Deux contrôles tournent encore.');
+  await expect(rows(page)).toHaveCount(3);
+  pull.calls.length = 0;
+
+  // One ends, the other runs: GitHub gives the PR the same state and the same date.
+  pull.first.checks = run(1);
+  await passes(4);
+  expect(pull.parts(), 'not at each snapshot').toEqual([]);
+  await passes(6);
+  await expect(section(page)).toContainText('Un contrôle tourne encore.');
+  await expect(rows(page)).toHaveCount(3);
+  await passes(7);
+  expect(pull.parts()).toEqual(['detail']);
+
+  pull.first.checks = checks();
+  await passes(12);
+  await expect(section(page)).toContainText('contrôles sont verts.');
+  expect(pull.parts()).toEqual(['detail', 'detail']);
+
+  // Commits land on its base: its state, its date and its own commit stay, its files can change.
+  pull.calls.length = 0;
+  pull.first.base = 'd'.repeat(40);
+  pull.first.files = many(2, 'after');
+  await passes(16);
+  expect(pull.parts(), 'not before its time').toEqual([]);
+  await passes(18);
+  await expect(code(page, 'src/file-0.ts')).toContainText('+more after');
+  await passes(19);
+  expect(pull.parts()).toEqual(['detail', 'files 1']);
+});
+
 for (const [hours, moment] of [[1, 'à 07:45.'], [24, 'hier, 08:45.'], [13 * 24, 'le 3 déc.']] as const)
   test(`Checks that ran at an old reading say when: ${moment}`, { tag: '@flow' }, async ({ page }) => {
     const pull = pulls();
@@ -803,14 +852,19 @@ test('The changes of a file keep the arrows that scroll them: no column changes,
   const changes = code(page, 'src/rates.ts');
   await changes.focus();
   const down = await words(page).evaluate((el) => el.scrollTop);
-  for (const [key, moves] of [
-    ['ArrowRight', () => expect.poll(() => changes.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0)],
-    ['ArrowLeft', () => expect.poll(() => changes.evaluate((el) => el.scrollLeft)).toBe(0)],
-    ['ArrowDown', () => expect.poll(() => words(page).evaluate((el) => el.scrollTop)).toBeGreaterThan(down)],
-    ['ArrowUp', () => expect.poll(() => words(page).evaluate((el) => el.scrollTop)).toBe(down)],
+  for (const [key, box, moves] of [
+    ['ArrowRight', changes, () => expect.poll(() => changes.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0)],
+    ['ArrowLeft', changes, () => expect.poll(() => changes.evaluate((el) => el.scrollLeft)).toBe(0)],
+    ['ArrowDown', words(page), () => expect.poll(() => words(page).evaluate((el) => el.scrollTop)).toBeGreaterThan(down)],
+    ['ArrowUp', words(page), () => expect.poll(() => words(page).evaluate((el) => el.scrollTop)).toBe(down)],
   ] as const) {
+    /** A key pressed after the last step of a scroll, before the browser tells its end, scrolls nothing. */
+    const scroll = await box.evaluateHandle((el) => ({
+      end: new Promise<void>((done) => el.addEventListener('scrollend', () => done(), { once: true })),
+    }));
     await page.keyboard.press(key);
     await moves();
     await expect(changes).toBeFocused();
+    await scroll.evaluate(({ end }) => end);
   }
 });

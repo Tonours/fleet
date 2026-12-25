@@ -243,6 +243,31 @@ test('An exchange names its agent and opens it, or says « Un agent » once Flee
   await expect(beside(page).getByRole('button', { name: /^Fermer / })).toBeVisible();
 });
 
+test('Two agents of one name are told apart in the exchanges, and each name opens its own agent', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1512, height: 944 });
+  const twin = { ...search, id: 't9', agent: 'Zoé', project: 'clients', pr: undefined };
+  const together = { decision: 'ensemble' };
+  await day(page, {
+    subjects: [portal, search, twin],
+    prepare(chat) {
+      chat.state.answers = [
+        given('premier', at('08:10'), together),
+        given('second', at('08:10'), { ...together, thread: twin.id, state: 'pending' }),
+      ];
+    },
+  });
+  await expect(asking(page)).toHaveText([
+    'portail/filtres-de-recherche te demande\u00a0: Question premier ?',
+    'clients/filtres-de-recherche te demande\u00a0: Question second ?',
+  ]);
+  await expect(told(page).nth(1).locator(':scope > :last-child > p')).toHaveText([
+    'C’est transmis à portail/filtres-de-recherche.',
+    'clients/filtres-de-recherche aura ta réponse à son réveil.',
+  ]);
+  await told(page).nth(1).getByRole('button', { name: 'clients/filtres-de-recherche' }).click();
+  await expect(name(page)).toHaveAttribute('title', 'Zoé · clients');
+});
+
 test('An answer that the daemon tells says that its agent sleeps, then that the agent has it', { tag: '@flow' }, async ({ page }) => {
   const { chat } = await day(page, {
     subjects: [portal, search],
@@ -509,6 +534,28 @@ test('After an absence the second column waits for the conversation, unless the 
   holdRequest('conversation');
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(name(page), 'at once').toContainText('Nora');
+});
+
+test('After an absence in view, an older page does not say who was answered last', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1512, height: 944 });
+  const { chat } = await day(page, {
+    ...morning(),
+    asks: [],
+    prepare(chat) {
+      say(chat, ...every(1, 21, at('08:00')));
+      chat.state.answers = [given('ancienne', at('07:50'))];
+    },
+  });
+  await expect(told(page), 'the newest page has none').toHaveCount(0);
+  await older(page).click();
+  await expect(asking(page)).toHaveText([/Question ancienne \?/]);
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  chat.state.answers!.push(given('voisine', at('07:55')), given('pendant', at('08:50'), { thread: guests.id, asker: guests.slug }));
+  await page.clock.fastForward('30:00');
+  await expect(asking(page), 'the older page was read since').toHaveText([/Question ancienne \?/, /Question voisine \?/]);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(asking(page)).toHaveText([/Question pendant \?/]);
+  await expect(name(page)).toContainText('Oscar');
 });
 
 test('After an absence the page of an agent stays when it was answered at once with another one', { tag: '@flow' }, async ({ page }) => {

@@ -5,10 +5,10 @@ import { cn } from '#lib/utils';
 import { dateLabel } from './board';
 import type { Reading } from './desktop';
 import type { Decided, DecidedItem } from './dialogue';
-import { knows, point, shortName, wholeName } from './names';
+import { distinctNames, point, twinsOf, whoIs, wholeName } from './names';
 import { usePoll } from './pollClock';
 import { useStill } from './still';
-import { inWords, some } from './waiting';
+import { inWords, some, sorted } from './waiting';
 
 const step = 5;
 const words = 'm-0 text-base whitespace-pre-wrap text-foreground';
@@ -34,7 +34,7 @@ export function DecidedLine({ decided, open }: { decided: Decided; open: () => v
           pour toi.
         </>
       ) : (
-        `J’ai trié ${some(decided.proposals, 'proposition')} pour toi.`
+        `J’ai trié ${sorted(decided)} pour toi.`
       )}
     </p>
   );
@@ -56,11 +56,11 @@ export function AskedBy({ item, question, board, when, takeBack, children }: {
   children?: ReactNode;
 }) {
   const { thread, asker, at } = item;
-  const who = knows(thread, board) ? thread : asker;
+  const who = whoIs(thread, asker, board);
   const said = when(at);
   return (
     <>
-      {who ? <span title={wholeName(who, board)}>{shortName(who, board)}</span> : thread ? 'Un agent' : 'On demandait'},{' '}
+      {who ? <span title={wholeName(who, board)}>{distinctNames(twinsOf(who, board), board)(who)}</span> : thread ? 'Un agent' : 'On demandait'},{' '}
       <time dateTime={at}>{said}</time>
       {point(said)}
       {children}
@@ -128,7 +128,7 @@ export function DecidedPage({ decided, board, takeBack }: {
           </Button>
         )}
         {decided.proposals > 0 && (
-          <p className="m-0 mt-3 text-base">J’ai aussi trié {some(decided.proposals, 'proposition')}.</p>
+          <p className="m-0 mt-3 text-base">J’ai aussi trié {sorted(decided)}.</p>
         )}
       </div>
     </div>

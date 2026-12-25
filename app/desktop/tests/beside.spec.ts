@@ -297,7 +297,7 @@ test('What arrives while the owner types or reads turns no page, and « Lire pou
   await expect(beside(page)).toContainText('La CI casse au même endroit');
   await chief(page).fill('Je termine ma phrase');
   rig.subjects[0].state = 'working';
-  Object.assign(rig.subjects[2], { state: 'blocked', stage: 'needs', note: 'Tests rouges' });
+  Object.assign(rig.subjects[2], { state: 'blocked', note: 'Tests rouges' });
   await poll(page);
   await expect(name(page)).toHaveText('Iris');
   rig.asks.push(rule);
@@ -327,6 +327,7 @@ test('What arrives while the owner types or reads turns no page, and « Lire pou
 
 test('The one that asks is opened by its name over what is read, and Escape gives that back', { tag: '@flow' }, async ({ page }) => {
   const rig = await day(page, { ...morning(), asks: [] });
+  await expect(name(page)).toHaveText('Iris');
   rig.asks.push({ ...rule, minutes: 0 });
   await poll(page);
   const asker = request(page).getByRole('button', { name: 'Droits des invites', exact: true });
@@ -373,7 +374,7 @@ test('An answer turns the page to the next subject, and the last one stays for i
   await expect(beside(page), 'what it said before it asked').not.toContainText('après deux relances.');
 
   says(rig, 't0', 'Compris. Je corrige le serveur, puis je relance la CI.', now + 60_000);
-  Object.assign(rig.subjects[0], { state: 'working', stage: 'progress', note: 'Reprise' });
+  Object.assign(rig.subjects[0], { state: 'working', note: 'Reprise' });
   await poll(page);
   await expect(texts(page)).toHaveText([
     /On corrige la cause de la panne, ou on retire le test \?$/,
@@ -469,7 +470,7 @@ test('An agent that asks leaves its last words where the owner reads them, until
   expect(middle).toBeGreaterThan(300);
 
   says(rig, 't0', 'J’ai besoin de toi pour la suite.', now - 1000);
-  Object.assign(rig.subjects[0], { state: 'blocked', stage: 'needs', note: 'Attend ta réponse' });
+  Object.assign(rig.subjects[0], { state: 'blocked', note: 'Attend ta réponse' });
   rig.asks.push({ ...cause, text: long(6000), minutes: 0 });
   await poll(page);
   await expect(choice(page, 1)).toBeVisible();
@@ -717,6 +718,7 @@ test('After linked answers the first agent is beside, and the next visit keeps a
 
 test('The subject at rest that is opened by its name stays at rest, while linked questions of others wait', { tag: '@flow' }, async ({ page }) => {
   const rig = await day(page, { ...morning(), asks: [] });
+  await expect(name(page)).toHaveText('Iris');
   rig.asks.push({ ...rule, linked: [place] });
   await poll(page);
   await expect(choice(page, 1)).toBeVisible();
@@ -1539,6 +1541,44 @@ test('At rest too, messages to an agent that cannot be read say so, and can be r
   late.release('timeout');
   await expect(beside(page).locator('.foot')).toContainText('Lecture du fil privé impossible.');
   await expect(again, 'said once').toHaveCount(0);
+
+  rig.chat.direct[0].reply = 'La CI passe.';
+  await chiefAtRest(page).click();
+  await again.click();
+  await expect(beside(page), 'it had been read whole before').toContainText('La CI passe.');
+  await expect(again).toHaveCount(0);
+});
+
+test('« Réessayer » reads the messages before when they are what could not be read', { tag: '@flow' }, async ({ page }) => {
+  const start = { thread: 't0', id: 'start', source: 'agent' as const, at: now - 3_600_000, text: 'Je commence par les journaux.' };
+  const typed = Array.from({ length: 60 }, (_, i) => ({ thread: 't0', id: 'typed-' + i, source: 'terminal' as const, at: now - 3_000_000 + i, text: 'Continue.' }));
+  const rig = await day(page, { ...morning(), asks: [], prepare: (chat) => void chat.stream.unshift(start, ...typed) });
+  await fold(page).click();
+  const held = rig.holdRequest('agent-stream');
+  await beside(page).getByRole('button', { name: 'Messages précédents' }).click();
+  await expect.poll(held.calls).toBe(1);
+  held.release('timeout');
+  const failed = beside(page).getByRole('status');
+  await expect(failed).toContainText('Les messages précédents n’ont pas pu être lus.');
+  await expect(beside(page)).not.toContainText(start.text);
+  await failed.getByRole('button', { name: 'Réessayer' }).click();
+  await expect(beside(page)).toContainText(start.text);
+  await expect(failed).toHaveCount(0);
+});
+
+test('At rest, what comes while the messages before are read is read after them', { tag: '@flow' }, async ({ page }) => {
+  const typed = Array.from({ length: 61 }, (_, i) => ({ thread: 't0', id: 'typed-' + i, source: 'terminal' as const, at: now - 3_000_000 + i, text: 'Continue.' }));
+  const rig = await day(page, { ...morning(), asks: [], prepare: (chat) => void chat.stream.unshift(...typed) });
+  await fold(page).click();
+  const held = rig.holdRequest('agent-stream');
+  await beside(page).getByRole('button', { name: 'Messages précédents' }).click();
+  await expect.poll(held.calls).toBe(1);
+  rig.subjects[0].note = 'Reprise';
+  says(rig, 't0', 'La CI passe.');
+  await poll(page);
+  await expect.poll(held.calls).toBe(2);
+  held.release({ version: 1, lines: typed.slice(0, 2), more: false, matched: true, partial: false });
+  await expect(beside(page)).toContainText('La CI passe.');
 });
 
 test('A session that goes further back than what was read does not say that its agent said nothing', { tag: '@flow' }, async ({ page }) => {
@@ -1550,6 +1590,16 @@ test('A session that goes further back than what was read does not say that its 
   await expect(beside(page)).toContainText('Aucun message récent de l’agent.');
   await opens(page, 'Nora');
   await expect(beside(page)).toContainText('Aucun message de l’agent pour le moment.');
+});
+
+test('Work that came after the only words of an agent folds too, and opens under them', { tag: '@flow' }, async ({ page }) => {
+  const typed = { thread: 't0', id: 'typed', source: 'terminal' as const, at: now - 300_000, text: 'Relance le job.' };
+  await day(page, { ...morning(), asks: [], prepare: (chat) => void chat.stream.push(typed) });
+  await expect(texts(page)).toHaveText([portal.said!]);
+  await expect(fold(page)).toHaveText('Travail depuis 08:33');
+  await expect(beside(page)).not.toContainText(typed.text);
+  await fold(page).click();
+  await expect(beside(page).getByText(typed.text)).toBeVisible();
 });
 
 test('A host that does not give the sessions says so, not that the agent said nothing', { tag: '@flow' }, async ({ page }) => {
@@ -1567,7 +1617,7 @@ for (const [what, held, title, said] of [
 ] as const)
   test(`A report that cannot be read ${what}`, { tag: '@flow' }, async ({ page }) => {
     const reason = 'It has not answered for an hour.';
-    const report = `Watchdog: portail/droits-des-invites (t1) needs attention. ${reason} Inspect its task and current session before deciding how to continue.`;
+    const report = `Watchdog: droits-des-invites (t1) needs attention. ${reason} Inspect its task and current session before deciding how to continue.`;
     await day(page, {
       ...morning(),
       asks: [{ id: 'report', of: 't1', text: report }],
@@ -1873,6 +1923,17 @@ for (const [what, dialogue] of [['has nothing to sum up', true], ['has no conver
     await expect(all).toHaveCount(0);
     await expect(name(page)).toHaveText('Reparer la ci');
   });
+
+test('The recap that takes the place of a list with the focus gives it to the page beside', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 2560, height: 1440 });
+  const { chat } = await day(page, { ...morning(), prepare: (chat) => void chat.reads.set('feed', 1200) });
+  await subjects(page).getByRole('button', { name: /^Nora/ }).focus();
+  chat.reads.set('feed', 1100);
+  await poll(page);
+  await expect(list(page).locator('[data-part=return]')).toBeVisible();
+  await expect(subjects(page)).toHaveCount(0);
+  await expect(name(page)).toBeFocused();
+});
 
 test('One button is filled over the columns: the answer that is ready, before the message', { tag: '@flow' }, async ({ page }) => {
   await day(page, morning());

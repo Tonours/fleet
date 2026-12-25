@@ -124,7 +124,13 @@ function Clamped({ text, label, children }: { text: string; label: string; child
   const [long, setLong] = useState(false);
   useLayoutEffect(() => {
     const el = box.current;
-    if (el && !open) setLong(el.scrollHeight > el.clientHeight + 1);
+    if (!el || open) return;
+    const measure = () => setLong(el.scrollHeight > el.clientHeight + 1);
+    measure();
+    /** The window can get narrower. */
+    const sizes = new ResizeObserver(measure);
+    sizes.observe(el);
+    return () => sizes.disconnect();
   }, [text, open]);
   return (
     <>
@@ -278,18 +284,20 @@ function Exchange({
 
   const rest = entries.filter(({ key }) => key !== top?.id);
   const { past, since } = parted(rest, top?.at ?? top?.taken);
+  const older = past.length > 0 || earlier;
   const [open, unfold] = useState(unfolds);
   const [wide, widen] = useState(unfolds);
   if (unfolds && !wide) {
     widen(true);
     unfold(true);
   }
-  /** Its own words, and what the owner wrote. The rest of its work shows once it is unfolded. */
-  const under = since.filter(({ kind }) => open || kind === 'said' || kind === 'mine' || kind === 'reply');
+  /** Its own words, and what the owner wrote, always show. The rest of its work does once it is unfolded. */
+  const behind = ({ kind }: Entry) => kind === 'brief' || kind === 'step' || kind === 'peer';
+  const under = since.filter((one) => open || !behind(one));
   const working = past.some(({ kind }) => kind !== 'mine' && kind !== 'reply');
   const times = [...past.filter(({ kind }) => kind !== 'mine').map(({ time }) => time), ...(top && !top.plain ? [top.at!] : [])];
   const until = top?.at === undefined ? '' : dated('jusqu’à', top.at, now);
-  const folds = past.length > 0 || earlier;
+  const folds = older || since.some(behind);
   const history = useId();
 
   /** A live field says it of the messages to its agent, on its own line. */
@@ -297,7 +305,9 @@ function Exchange({
   const notice = !target
     ? !top && stopped
     : failed
-      ? 'Son dernier message n’a pas pu être lu.'
+      ? dialogue.missed
+        ? 'Les messages précédents n’ont pas pu être lus.'
+        : 'Son dernier message n’a pas pu être lu.'
       : top || since.length > 0 || (stopped && !known)
         ? null
         : !known
@@ -332,7 +342,11 @@ function Exchange({
               onClick={() => unfold(!open)}
               className="flex w-fit max-w-full cursor-pointer items-center gap-1 rounded-sm text-left text-sm/6 text-muted-foreground hover:text-foreground"
             >
-              {working ? [worked(times, dialogue.more), until].filter(Boolean).join(', ') : 'Échanges précédents'}
+              {working
+                ? [worked(times, dialogue.more), until].filter(Boolean).join(', ')
+                : older
+                  ? 'Échanges précédents'
+                  : `Travail ${dated('depuis', top?.at ?? since[0].time, now)}`}
               <ChevronRight aria-hidden className={cn('size-4 shrink-0 transition-transform duration-150 motion-reduce:transition-none', open && 'rotate-90')} />
             </button>
           ) : (
@@ -342,7 +356,7 @@ function Exchange({
             <div
               id={history}
               data-part="past"
-              className="mb-1 grid min-w-0 gap-3 text-sm text-muted-foreground [&_.reading-copy]:text-sm [&_.reading-copy]:text-muted-foreground"
+              className="mb-1 grid min-w-0 gap-3 text-sm text-muted-foreground empty:hidden [&_.reading-copy]:text-sm [&_.reading-copy]:text-muted-foreground"
             >
               {earlier && (
                 <Button variant="outline" className="w-fit" disabled={dialogue.loading || !!call || !reads} onClick={dialogue.before}>

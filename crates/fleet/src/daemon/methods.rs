@@ -1398,6 +1398,7 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
         let config_dir = options.config_dir.clone();
         let data_dir = options.data_dir.clone();
         let registry = Rc::clone(&registry);
+        let storage = Rc::clone(&storage);
         let log = Rc::clone(&log);
         methods.insert(
             "mode-set".into(),
@@ -1442,8 +1443,12 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
                     return Ok(json!({ "mode": name, "status": "unchanged" }));
                 }
                 // A message to the Chief has no run yet while it waits for the board.
-                let turns = core.live_turns.borrow().len();
-                let one_shots = core.running.borrow().len().max(turns);
+                let waits = |operation: &&String| {
+                    let turn = storage.desktop_operation_session(operation);
+                    !matches!(turn, Ok(Some((_, Some(_)))))
+                };
+                let waiting = core.live_turns.borrow().keys().filter(waits).count();
+                let one_shots = core.running.borrow().len() + waiting;
                 if one_shots > 0 && !force {
                     return Err(CallError::refused(format!(
                         "mode-set refused: {one_shots} one-shot session(s) running would be stopped; wait for them or pass force"

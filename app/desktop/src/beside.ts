@@ -21,8 +21,11 @@ export interface Asking {
 /** What the app knows when it chooses the subject at rest. A subject is the id of its thread. */
 export interface Known {
   request: Pick<Asking, 'id' | 'decision' | 'thread' | 'text'> | null;
-  /** What the owner answered last, at once: several questions can be linked. */
-  answered: readonly { id: string; thread: string | null }[];
+  /**
+   * What the owner answered last, at once, here or in a terminal: several questions can be linked.
+   * Undefined while it is being read.
+   */
+  answered: readonly { id: string; thread: string | null }[] | undefined;
   /** Failures first. Null while it is being read, empty when it cannot be. */
   moved: readonly string[] | null;
   /** « Tous les sujets », in their order. */
@@ -63,11 +66,11 @@ export function turn(was: AtRest | null, visit: number, request: Known['request'
  */
 export function follow(was: AtRest | null, visit: number, { request, answered, moved, every }: Known): AtRest | null {
   const id = request?.id ?? null;
-  /** Another choice would only pass. */
-  const unread = !readable(request) && request?.thread === undefined && !!request;
+  /** Another choice would only pass: who asks, or who got the last answer, is still being read. */
+  const unread = answered === undefined || (!readable(request) && request?.thread === undefined && !!request);
   /** Once a decision is read, its id gives way to the one of its question. */
   const same = was?.request === id || (!!was?.request && was.request === request?.decision);
-  const got = answered.filter(({ thread }) => thread && every.includes(thread));
+  const got = answered?.filter(({ thread }) => thread && every.includes(thread)) ?? [];
   const show = (thread: string | null): AtRest =>
     was?.thread === thread
       ? was.visit === visit && was.request === id

@@ -1,6 +1,6 @@
 //! Private owner operations have a separate capability and wire allowlist.
 use crate::{Failure, Target, desktop::Cursor};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 
 pub const STREAM: &str = "desktop-agent-stream";
 
@@ -380,6 +380,12 @@ pub struct Page {
     reviews: Option<Vec<crate::review_request::Watch>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub profiles: Vec<ProfileOption>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "beside"
+    )]
+    answers: Option<Vec<Answered>>,
 }
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Proposal {
@@ -404,6 +410,177 @@ pub struct Reading {
     archive: Vec<Summary>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     page: Option<ReturnPage>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "beside"
+    )]
+    decided: Option<Decided>,
+}
+
+/// Answers of the owner one page may carry, as the daemon cuts them there.
+const ANSWERS: usize = 200;
+
+/// Decisions one reading may carry. The daemon has at most the twenty facts of its page.
+const LISTED: usize = 50;
+
+/// A list the daemon adds beside a page.
+trait Beside: DeserializeOwned {
+    const NAME: &'static str;
+    fn fits(&self) -> bool;
+}
+
+/// Drops a malformed list, so that the page beside it still shows. The log names the list and
+/// never carries its texts.
+fn beside<'de, D: Deserializer<'de>, T: Beside>(from: D) -> Result<Option<T>, D::Error> {
+    let Some(value) = Option::<serde_json::Value>::deserialize(from)? else {
+        return Ok(None);
+    };
+    let list = serde_json::from_value(value).ok().filter(T::fits);
+    if list.is_none() {
+        eprintln!("fleet-desktop: dropped a malformed list: {}", T::NAME);
+    }
+    Ok(list)
+}
+
+/// A field that can be null is there all the same. Without this, serde reads one that is absent as null.
+fn nullable<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    from: D,
+) -> Result<Option<T>, D::Error> {
+    Option::deserialize(from)
+}
+
+/// What the owner answered, with its question. Answers of one decision were sent at once. No agent
+/// waits for an answer without a state.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Answered {
+    id: String,
+    decision: String,
+    at: String,
+    #[serde(deserialize_with = "nullable")]
+    thread: Option<String>,
+    #[serde(deserialize_with = "nullable")]
+    asker: Option<String>,
+    question: String,
+    answer: String,
+    #[serde(deserialize_with = "nullable")]
+    state: Option<Delivery>,
+}
+
+/// What became of an answer, in the words of its receipt.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Delivery {
+    Delivered,
+    Pending,
+    Unreachable,
+}
+
+/// What was decided for the owner between two readings.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Decided {
+    proposals: u64,
+    items: Vec<DecidedItem>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DecidedItem {
+    id: String,
+    at: String,
+    by: Author,
+    #[serde(deserialize_with = "nullable")]
+    thread: Option<String>,
+    #[serde(deserialize_with = "nullable")]
+    asker: Option<String>,
+    question: String,
+    answer: String,
+    #[serde(deserialize_with = "nullable")]
+    why: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Author {
+    Chief,
+    Coordinator,
+    Specialist,
+}
+
+impl Beside for Vec<Answered> {
+    const NAME: &'static str = "answers";
+    fn fits(&self) -> bool {
+        distinct(ANSWERS, self.iter().map(|a| &a.id))
+            && self.iter().all(|a| {
+                identified(&a.decision)
+                    && dated(&a.at)
+                    && named([&a.thread, &a.asker])
+                    && written([&a.question, &a.answer])
+            })
+    }
+}
+
+impl Beside for Decided {
+    const NAME: &'static str = "decided";
+    fn fits(&self) -> bool {
+        distinct(LISTED, self.items.iter().map(|i| &i.id))
+            && self.items.iter().all(|i| {
+                dated(&i.at)
+                    && named([&i.thread, &i.asker])
+                    && written([&i.question, &i.answer])
+                    && written(&i.why)
+            })
+    }
+}
+
+fn identified(id: &str) -> bool {
+    !id.is_empty() && id.chars().count() <= 128
+}
+
+fn distinct<'a>(most: usize, mut ids: impl Iterator<Item = &'a String>) -> bool {
+    let mut seen = std::collections::HashSet::new();
+    ids.all(|id| identified(id) && seen.insert(id)) && seen.len() <= most
+}
+
+/// An RFC 3339 instant in UTC, as the daemon writes it. The app drops in silence a list with a
+/// date it cannot read, so this refuses it first.
+fn dated(at: &str) -> bool {
+    let shape: String = at
+        .chars()
+        .map(|c| if c.is_ascii_digit() { '0' } else { c })
+        .collect();
+    let fraction = shape
+        .strip_prefix("0000-00-00T00:00:00")
+        .and_then(|end| end.strip_suffix('Z'));
+    let digits = |f: &str| !f.is_empty() && f.bytes().all(|b| b == b'0');
+    if at.len() > 40
+        || !fraction.is_some_and(|f| f.is_empty() || f.strip_prefix('.').is_some_and(digits))
+    {
+        return false;
+    }
+    let part = |from: usize, to: usize| at[from..to].parse::<u32>().unwrap_or(0);
+    let (year, month, day) = (part(0, 4), part(5, 7), part(8, 10));
+    let days = match month {
+        2 if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        1..=12 => 31,
+        _ => 0,
+    };
+    (1..=days).contains(&day) && part(11, 13) < 24 && part(14, 16) < 60 && part(17, 19) < 60
+}
+
+fn named(names: [&Option<String>; 2]) -> bool {
+    names
+        .into_iter()
+        .flatten()
+        .all(|n| !n.is_empty() && n.chars().count() <= 256)
+}
+
+fn written<'a>(texts: impl IntoIterator<Item = &'a String>) -> bool {
+    texts.into_iter().all(|t| t.chars().count() <= 2000)
 }
 
 /// Facts a page may carry, as the daemon reads at most one more to tell truncation.
@@ -760,6 +937,250 @@ mod tests {
         let mut pseudonym = paged(1, false);
         pseudonym["page"]["groups"][0]["label"] = json!("Fil 012345");
         assert!(reading(pseudonym).is_ok());
+    }
+
+    /// What both lists tell of a question.
+    fn exchange() -> serde_json::Value {
+        json!({
+            "id": "q1", "at": "2026-12-24T08:12:00.000Z", "thread": "t1", "asker": "export-csv",
+            "question": "Virgule ou point-virgule ?", "answer": "Un point-virgule"
+        })
+    }
+
+    fn answered() -> serde_json::Value {
+        let mut item = exchange();
+        item["decision"] = json!("q1");
+        item["state"] = json!("pending");
+        item
+    }
+
+    fn decided() -> serde_json::Value {
+        let mut chief = exchange();
+        chief["by"] = json!("chief");
+        chief["why"] = json!("Les tableurs français l'ouvrent.");
+        let mut other = exchange();
+        other["id"] = json!("q2");
+        other["by"] = json!("coordinator");
+        for field in ["thread", "asker", "why"] {
+            other[field] = json!(null);
+        }
+        json!({ "proposals": 4, "items": [chief, other] })
+    }
+
+    fn global(answers: Option<serde_json::Value>) -> serde_json::Value {
+        let mut page = json!({
+            "id": "global", "label": "Fleet", "root": null, "parent": null, "available": true,
+            "turns": [], "more": false, "index": [], "moreIndex": false, "quiet": false,
+            "watches": [], "reviews": []
+        });
+        if let Some(answers) = answers {
+            page["answers"] = answers;
+        }
+        page
+    }
+
+    #[test]
+    fn what_was_decided_and_answered_round_trips() {
+        let mut value = paged(3, false);
+        value["decided"] = decided();
+        let out = serde_json::to_value(reading(value).unwrap()).unwrap();
+        assert_eq!(out["decided"], decided());
+        let page: Page = serde_json::from_value(global(Some(json!([answered()])))).unwrap();
+        let out = serde_json::to_value(page).unwrap();
+        assert_eq!(out["answers"], json!([answered()]));
+
+        let out = serde_json::to_value(reading(paged(3, false)).unwrap()).unwrap();
+        assert!(out.get("decided").is_none(), "an older daemon: {out}");
+        let page: Page = serde_json::from_value(global(None)).unwrap();
+        let out = serde_json::to_value(page).unwrap();
+        assert!(out.get("answers").is_none(), "an older daemon: {out}");
+    }
+
+    #[test]
+    fn a_field_of_a_newer_daemon_is_ignored() {
+        let mut recap = paged(3, false);
+        recap["later"] = json!({ "items": [] });
+        let out = serde_json::to_value(reading(recap).expect("the recap shows")).unwrap();
+        assert!(out.get("later").is_none(), "{out}");
+        let mut page = global(None);
+        page["later"] = json!([]);
+        let page: Page = serde_json::from_value(page).expect("the conversation shows");
+        let out = serde_json::to_value(page).unwrap();
+        assert!(out.get("later").is_none(), "{out}");
+    }
+
+    /// Tells `count` decisions in the place of the first one.
+    fn several(decided: &mut serde_json::Value, count: usize) {
+        let first = decided["items"][0].clone();
+        let copy = |n| {
+            let mut item = first.clone();
+            item["id"] = json!(format!("q{n}"));
+            item
+        };
+        decided["items"] = (0..count).map(copy).collect();
+    }
+
+    #[test]
+    fn a_date_passes_when_the_app_can_read_it() {
+        let longest = format!("2026-12-24T08:12:00.{}Z", "0".repeat(19));
+        assert_eq!(longest.len(), 40);
+        for at in [
+            "2026-12-24T08:12:00.000Z",
+            "2026-12-24T08:12:00Z",
+            "2026-04-30T23:59:59.9Z",
+            "2028-02-29T00:00:00.000Z",
+            "2000-02-29T00:00:00.000Z",
+            &longest,
+        ] {
+            assert!(dated(at), "{at}");
+        }
+        for at in [
+            "",
+            "hier",
+            "Invalid Date",
+            "2026-12-24",
+            "2026-12-24T08:12:00",
+            "2026-12-24 08:12:00Z",
+            "2026-12-24T08:12:00.Z",
+            "2026-12-24T08:12:00000Z",
+            "2026-12-24T08:12:00.0é0Z",
+            "2026-12-24T08:12:00.000Z ",
+            "2026-00-24T08:12:00.000Z",
+            "2026-13-24T08:12:00.000Z",
+            "2026-12-00T08:12:00.000Z",
+            "2026-12-32T08:12:00.000Z",
+            "2026-04-31T08:12:00.000Z",
+            "2026-02-29T08:12:00.000Z",
+            "2100-02-29T08:12:00.000Z",
+            "2026-12-24T24:00:00.000Z",
+            "2026-12-24T08:60:00.000Z",
+            "2026-12-24T08:12:60.000Z",
+            &longest.replace("00Z", "000Z"),
+        ] {
+            assert!(!dated(at), "{at}");
+        }
+    }
+
+    #[test]
+    fn a_malformed_list_is_dropped_and_what_holds_it_still_shows() {
+        let kept = |edit: fn(&mut serde_json::Value)| {
+            let mut value = paged(3, false);
+            value["decided"] = decided();
+            edit(&mut value["decided"]);
+            let out = serde_json::to_value(reading(value).expect("the page shows")).unwrap();
+            assert_eq!(out["page"]["shown"], 3);
+            out.get("decided").is_some()
+        };
+        assert!(kept(|_| {}));
+        assert!(kept(|v| v["items"] = json!([])));
+        assert!(kept(|v| v["items"][0]["question"] = json!("é".repeat(2000))));
+        assert!(kept(|v| v["items"][0]["id"] = json!("é".repeat(128))));
+        assert!(kept(|v| v["items"][0]["thread"] = json!("é".repeat(256))));
+        assert!(kept(|v| v["items"][0]["asker"] = json!("é".repeat(256))));
+        assert!(kept(|v| several(v, 50)));
+        assert!(!kept(|v| *v = json!([])));
+        assert!(!kept(|v| v["extra"] = json!(1)));
+        assert!(!kept(|v| v["proposals"] = json!(-1)));
+        assert!(!kept(|v| v["items"][0]["extra"] = json!(1)));
+        assert!(!kept(|v| v["items"][0]["by"] = json!("owner")));
+        assert!(!kept(|v| v["items"][1]["id"] = json!("q1")));
+        assert!(!kept(|v| v["items"][0]["id"] = json!("")));
+        assert!(!kept(|v| v["items"][0]["id"] = json!("é".repeat(129))));
+        assert!(!kept(|v| v["items"][0]["at"] = json!("hier")));
+        assert!(!kept(|v| v["items"][0]["thread"] = json!("")));
+        assert!(!kept(|v| v["items"][0]["thread"] = json!("é".repeat(257))));
+        assert!(!kept(|v| v["items"][0]["asker"] = json!("é".repeat(257))));
+        assert!(!kept(|v| several(v, 51)));
+        for field in ["question", "answer", "why"] {
+            let mut value = paged(3, false);
+            value["decided"] = decided();
+            value["decided"]["items"][0][field] = json!("é".repeat(2001));
+            let out = serde_json::to_value(reading(value).unwrap()).unwrap();
+            assert!(out.get("decided").is_none(), "{field}");
+        }
+
+        let page = |answers| {
+            let page: Page = serde_json::from_value(global(Some(answers))).expect("the page shows");
+            serde_json::to_value(page).unwrap().get("answers").is_some()
+        };
+        assert!(page(json!([])));
+        assert!(!page(json!(null)));
+        assert!(!page(json!({ "q1": answered() })));
+        assert!(!page(json!([answered(), answered()])));
+        let mut item = answered();
+        item["by"] = json!("chief");
+        assert!(!page(json!([item])));
+        let mut item = answered();
+        item["answer"] = json!("é".repeat(2001));
+        assert!(!page(json!([item])));
+        let told = |state| {
+            let mut item = answered();
+            item["state"] = state;
+            page(json!([item]))
+        };
+        for state in ["delivered", "pending", "unreachable"] {
+            assert!(told(json!(state)), "{state}");
+        }
+        assert!(told(json!(null)), "no agent waits for it");
+        for wrong in [json!("committed"), json!("Pending"), json!(""), json!(1)] {
+            assert!(!told(wrong.clone()), "{wrong}");
+        }
+        let sent_with = |decision| {
+            let mut item = answered();
+            item["decision"] = decision;
+            page(json!([item]))
+        };
+        assert!(sent_with(json!("é".repeat(128))));
+        for wrong in [json!(null), json!(""), json!("é".repeat(129)), json!(1)] {
+            assert!(!sent_with(wrong.clone()), "{wrong}");
+        }
+        let many = |count: usize| -> serde_json::Value {
+            let copy = |n| {
+                let mut item = answered();
+                item["id"] = json!(format!("q{n}"));
+                item
+            };
+            (0..count).map(copy).collect()
+        };
+        assert!(page(many(200)));
+        assert!(!page(many(201)));
+    }
+
+    #[test]
+    fn a_field_that_can_be_null_is_there_all_the_same() {
+        let kept = |list: &str, item: serde_json::Value| {
+            let out = if list == "answers" {
+                let page: Page = serde_json::from_value(global(Some(json!([item])))).unwrap();
+                serde_json::to_value(page).unwrap()
+            } else {
+                let mut value = paged(3, false);
+                value["decided"] = json!({ "proposals": 0, "items": [item] });
+                serde_json::to_value(reading(value).unwrap()).unwrap()
+            };
+            out.get(list).is_some()
+        };
+        for (list, whole, nullable) in [
+            ("answers", answered(), ["thread", "asker", "state"]),
+            (
+                "decided",
+                decided()["items"][0].take(),
+                ["thread", "asker", "why"],
+            ),
+        ] {
+            assert!(kept(list, whole.clone()), "{list}");
+            for field in whole.as_object().unwrap().keys() {
+                let mut item = whole.clone();
+                item[field] = json!(null);
+                let can_be_null = nullable.contains(&field.as_str());
+                assert_eq!(
+                    kept(list, item.clone()),
+                    can_be_null,
+                    "{list}: {field} is null"
+                );
+                item.as_object_mut().unwrap().remove(field);
+                assert!(!kept(list, item), "{list}: no {field}");
+            }
+        }
     }
 
     #[test]

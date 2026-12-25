@@ -56,8 +56,10 @@ test('a report has no words to read beside it: the page waits for the agent that
   assert.deepEqual(page(then(reading, { request: report('menus') })), ['menus', 'report', 2]);
 });
 
-test('the first choice waits for what moved, so the page is not chosen twice', () => {
+test('the first choice waits for the last answer and for what moved, so the page is not chosen twice', () => {
   assert.equal(open({ moved: null }), null);
+  assert.equal(open({ answered: undefined }), null);
+  assert.equal(open({ answered: undefined, request: ask('q1', 'menus') }).thread, 'menus');
   assert.equal(open({ moved: null, request: ask('q1', 'menus') }).thread, 'menus');
   assert.equal(open({ moved: null, answered: gave('q0', 'photo') }).thread, 'photo');
 });
@@ -147,6 +149,17 @@ test('after the last request, or before a check, the page stays on the agent tha
   const arrived = then(open({ moved: ['menus'] }), { request: ask('q1', 'photo') });
   assert.deepEqual(page(then(arrived, { answered })), ['photo', null, 2], 'its reply comes there');
   assert.equal(then(arrived, { answered: gave('q1', 'gone') }).thread, 'menus', 'nothing to read there');
+});
+
+test('a request that left while the last answer is being read keeps its place until it says who got it', () => {
+  for (const request of [unread('q1'), ask('q1', null)]) {
+    const was = open({ request, answered: undefined });
+    const left = then(was, { answered: undefined });
+    assert.deepEqual(page(left), page(was));
+    assert.deepEqual(page(then(left, { answered: gave('q1', 'photo') })), ['photo', null, 2], 'its reply comes there');
+    assert.deepEqual(page(then(left, { answered: gave('q0', 'photo') })), page(was), 'an older answer');
+    assert.equal(then(left, { answered: undefined, request: ask('q2', 'export') }).thread, 'export', 'another request');
+  }
 });
 
 test('of the agents answered at once, the page takes the one that the first column asked', () => {

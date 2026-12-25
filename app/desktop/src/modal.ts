@@ -40,8 +40,8 @@ export function focusTitle() {
 
 /**
  * Remember what had the focus. The returned function hands it back once the
- * dialog is gone: to the opener, else to its row, else to wherever the same pull
- * request (`data-pull`) is listed by now, else to the title of the space.
+ * dialog is gone: to the opener, else to the one with its id, else to its row, else to
+ * wherever the same pull request (`data-pull`) is listed by now, else to the title of the space.
  * Another dialog can open in the same update. Nothing behind it takes the focus:
  * it would keep it if that dialog closed before its own first focus, a frame later.
  */
@@ -73,7 +73,9 @@ export function holdFocus() {
             `${visible}:is(button[data-pull="${CSS.escape(pull)}"], [data-pull="${CSS.escape(pull)}"] :is(summary, button))`,
           )
         : [];
-      for (const el of [opener, row, ...moved])
+      /** Drawn again in another column, when the window changed size under the dialog. */
+      const again = opener?.id ? document.getElementById(opener.id) : null;
+      for (const el of [opener, again, row, ...moved])
         if (
           el instanceof HTMLElement &&
           el.isConnected &&

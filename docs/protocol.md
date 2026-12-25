@@ -313,6 +313,30 @@ Every reply has `version` 1 and a `state`.
   connection to the runtime. The daemon then verifies again that the caller is the owner, before
   it returns a result or an error.
 
+## The owner's return
+
+Two lists give the owner the words of a decision: `decided` in `desktop-read` and `answers` in `desktop-conversation`. Only the owner's terminal and app get these lists. `desktop-snapshot`, which any session can read, has neither.
+
+With a page, `desktop-read` returns `decided` for the interval of that page:
+
+- `proposals`: how many proposals the Chief sorted.
+- `items`: the questions of agents that someone answered for the owner, oldest first. An item has `id`, `at`, `by` (`chief`, `coordinator` or `specialist`), `thread`, `asker`, `question`, `answer` and `why`, the text given beside an option or null.
+
+The Chief's page of `desktop-conversation` returns `answers`, what the owner answered, in the app, a terminal or Slack, while the turns of that page were sent, oldest first, the newest 200 at most. The app says when a page is full, since older ones can be left out. An answer has the fields of an item without `by` and `why`, a `decision` and a `state`. Its `answer` gives the first line of each option chosen, then the text added. When the app sent it, its `at` is the `committed` of the receipt. An answer is on one page only, and on the oldest one when it came before the first turn.
+
+Its `decision` is what it was sent with: the `id` of the receipt, or its own `id` when it was answered alone. It groups the answers sent at once, which keep the order of the questions in `desktop-decision`. The `at` does not: two decisions can have the same one.
+
+Its `state` is what became of it, in the words of the [decision receipt](desktop.md#decisions): `delivered`, `pending` until the agent gets it, or `unreachable`. It is null when no agent waits for the answer: a specialist asked, or Fleet acts on the answer itself. The app reads the page again while its window is in view, so a new state follows.
+
+In both lists:
+
+- `asker` is the name of the agent. It is null once Fleet deleted that agent. `thread` is null when a specialist asked.
+- A field that can be null is always there.
+- A text has at most 2,000 characters.
+- The checks Fleet opens itself are left out: chains `ladder`, `report`, `done`, `followup`, `watchdog`, `failed-group` and `breaker:`.
+
+The desktop bridge drops a malformed list and keeps the rest of the answer.
+
 ## Methods
 
 `stable` methods are supported for external clients under protocol 1.
@@ -357,7 +381,7 @@ version. Parameters below are required unless marked optional. Use the
 | `desktop-decision` | `owner-terminal` | Journal epoch and exactly one of `id` or `operation` | Ordered clarification with opaque revision and optional option images, conflict, committed receipt or absent operation | `internal` |
 | `desktop-answer` | `owner-terminal` | Epoch, id, revision, operation and all answers in order | One [decision receipt](desktop.md#decisions) or a conflict with current facts | `internal` |
 | `group-questions` | `any` | [Registration](cli.md#linked-questions) with current question tokens | Group id and current state. Owner, open chief or live coordinator in its own mission only | `internal` |
-| `desktop-conversation` | `owner-terminal` | Optional outgoing PR watches in the general page. Epoch, optional conversation id or explicit open with key and thread, before, offset | Private turn page, index, watches, policy and versioned `messageCapability` for the default and each profile | `internal` |
+| `desktop-conversation` | `owner-terminal` | Optional outgoing PR watches in the general page. Epoch, optional conversation id or explicit open with key and thread, before, offset | Private turn page, index, watches, policy and versioned `messageCapability` for the default and each profile. On the Chief's page, [`answers`](#the-owners-return) | `internal` |
 | `desktop-message` | `owner-terminal` | Epoch, conversation, operation, previous sequence, message, `profile` ID and opaque `fingerprint` from `messageCapability.profileIdentity` (v2) | Matching retries recover the stored turn before catalog lookup. A bound turn requires the original ID and fingerprint. Unbound v92 turns return `profileIdentity: null`. A mismatch or ineligible send returns `invalid` without dispatch | `internal` |
 | `desktop-fresh` | `owner-terminal` | Epoch and conversation | Version and the last turn left out of the Chief's context. Refused while a turn is pending | `internal` |
 | `desktop-agent-stream` | `owner-terminal` | Epoch, exact thread target, optional before line id | Dated task, harness text and peer exchanges, more, partial and matched | `internal` |
@@ -366,7 +390,7 @@ version. Parameters below are required unless marked optional. Use the
 | `desktop-advice` | `owner-terminal` | Epoch, root thread and operation | Private advice turn and optional proposal | `internal` |
 | `desktop-approve-advice` | `owner-terminal` | Epoch, operation and proposal revision | Coordination receipt by thread | `internal` |
 | `desktop-operation` | `owner-terminal` | Epoch and operation | Recorded turn or null | `internal` |
-| `desktop-read` | `owner-terminal` | Space, cursor, mark flag, starting sequence and optional page cursor `through` for acknowledgement | Bounded return summary, optional page of up to 20 facts and archive | `internal` |
+| `desktop-read` | `owner-terminal` | Space, cursor, mark flag, starting sequence and optional page cursor `through` for acknowledgement | Bounded return summary, optional page of up to 20 facts and archive. With a page, [`decided`](#the-owners-return) | `internal` |
 | `desktop-watch` | `owner-terminal` | Epoch and change (start, stop or policy) | Recorded watches and silence policy | `internal` |
 | `desktop-feed` | `any` | Optional journal cursor and exclusive `before` or `after`, limit 1 to 100 | Ordered journal window with bounds and reset signal | `internal` |
 | `desktop-reviews` | `any` | Optional `before` key and limit 1 to 100 | Retained attempts, total and next key | `internal` |

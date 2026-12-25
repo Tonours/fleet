@@ -50,6 +50,16 @@ export async function plus(page: Page) {
 export const poll = (page: Page) =>
   page.evaluate(() => void document.dispatchEvent(new Event('visibilitychange')));
 
+/** Another window covers the app, then leaves it in view. A hidden app reads nothing. */
+export const hide = (page: Page, hidden: boolean) =>
+  page.evaluate((hidden) => {
+    Object.defineProperties(document, {
+      hidden: { value: hidden, configurable: true },
+      visibilityState: { value: hidden ? 'hidden' : 'visible', configurable: true },
+    });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, hidden);
+
 /** What stops the owner, where it shows: above the field, or over a list. The cause, what is kept and the way out. */
 export const stopped = (page: Page) => page.locator('[data-part=stopped]:visible');
 

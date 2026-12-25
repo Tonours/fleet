@@ -64,7 +64,7 @@ export function useSubject(
   const settles = over && !over.from && next?.shown === null && JSON.stringify(agent) === JSON.stringify(over.ref);
   const now = settles ? { ...next, key: over.key, shown: over.shown ?? null } : next;
   /** Who has just got the answer. The page of one leaves with its question, once another agent has the place. */
-  const got = now !== chosen && answered.some(({ id }) => id === chosen?.request) ? answered.map(({ thread }) => thread) : [];
+  const got = now !== chosen && answered?.some(({ id }) => id === chosen?.request) ? answered.map(({ thread }) => thread) : [];
   if (settles || (over && got.includes(over.ref.memberId) && !got.includes(now?.thread ?? null))) show(undefined);
   if (now !== chosen) choose(now);
 

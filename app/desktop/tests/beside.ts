@@ -52,7 +52,7 @@ export async function day(
     dist?: string;
   },
 ) {
-  const receipts = new Map<string, Receipt>();
+  let receipts = new Map<string, Receipt>();
   const label = (id: string) => {
     const { project, slug } = subjects.find((one) => one.id === id)!;
     return project + '/' + slug;
@@ -125,6 +125,7 @@ export async function day(
       now,
       dist,
       prepare(chat) {
+        receipts = chat.decisions.receipts;
         chat.decisions.adapt = (board) => Object.assign(board, { desktop: { ...board.desktop, decisions: true } });
         const { handle } = chat.decisions;
         chat.decisions.handle = (q) => {
@@ -137,12 +138,12 @@ export async function day(
           if (!q.answer) return { version: 1, ...detail };
           const { operation } = q.answer;
           const receipt: Receipt = {
-            ...{ id, operation, state: 'committed', committed: new Date(now).toISOString() },
+            ...{ id, operation, state: 'committed', committed: new Date(chat.decisions.flags.committed ?? now).toISOString() },
             recipients: detail.questions.map(({ thread, asker }) => ({ thread, label: asker, state: 'delivered' })),
           };
           chat.decisions.calls.push(q.answer);
           receipts.set(operation, receipt);
-          return { version: 1, ...receipt };
+          return chat.decisions.flags.lost ? 'timeout' : { version: 1, ...receipt };
         };
         chat.stream.push(
           ...subjects.flatMap(({ id, said, saidAgo = 12 }) =>

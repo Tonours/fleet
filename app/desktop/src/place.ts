@@ -58,6 +58,8 @@ export function createPlace() {
   let drawn = 0;
   /** Where it ended when the owner sent the view on: the browser takes some frames to get there. 0 once they do something else. */
   let goal = 0;
+  /** How far up the owner has gone since they sent something. */
+  let away = 0;
   /** What had the keyboard in the request, if it showed, and the room it showed in. */
   let held: HTMLElement | null = null;
   let size = '';
@@ -165,9 +167,12 @@ export function createPlace() {
   const cut = () => main.scrollTop < put && main.scrollTop + main.clientHeight >= main.scrollHeight - 1;
   /** Scrolled a moment ago, its event is still to come. */
   const unread = () => Math.abs(main.scrollTop - put) > 1 && !cut();
+  /** How far up that was: `away` does not count it yet. */
+  const untold = () => (unread() ? put - main.scrollTop : 0);
 
   /** The owner scrolled, or something was brought into view: from there the view follows the end, or only what shows. */
   function moved() {
+    away += put - main.scrollTop;
     const answers = opening().querySelector('[data-part=priority]')?.contains(document.activeElement);
     const able = pinned || (!!news() && !answers);
     /** As far as the page went when the owner sent the view on: what has come under it since is still to follow. */
@@ -264,13 +269,21 @@ export function createPlace() {
 
   return {
     start,
-    request,
+    /** The owner goes to what waits. On one page, the view no longer leaves it for what they sent before. */
+    request() {
+      if (!pinned) away = Infinity;
+      request();
+    },
+    /** The owner sends something, from where they read now. */
+    sends() {
+      away = -untold();
+    },
     /**
-     * The owner has just written, or wants the last message: the view follows by what does not fit. Past the first
-     * line of a long one, its end is what is left to see.
+     * What the owner has `sent` shows, or they want the last message: the view follows by what does not fit. Past the
+     * first line of a long one, its end is what is left to see. Who has gone up to read since they sent it stays there.
      */
-    follow() {
-      if (hidden()) return;
+    follow(sent = false) {
+      if (hidden() || (sent && away + untold() >= 48)) return;
       const last = news();
       const begun = last && last.getBoundingClientRect().top < clearing(main).top - 1;
       follows = begun ? 'end' : pinned || last ? 'last' : 'request';

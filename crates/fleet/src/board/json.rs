@@ -44,6 +44,16 @@ pub(crate) fn shows_advice(text: &str) -> bool {
     !SUSPECT.is_match(text) && !look(text).is_empty()
 }
 
+/// A text as the owner reads it: its lines, with their blanks and controls folded.
+pub(crate) fn clean_lines(text: &str) -> String {
+    let lines: Vec<String> = text
+        .trim()
+        .lines()
+        .map(|line| js_trim(&TEXT_BLANKS.replace_all(line, " ")).to_string())
+        .collect();
+    lines.join("\n")
+}
+
 fn look(label: &str) -> String {
     let shown: String = label
         .chars()
@@ -93,13 +103,7 @@ fn decision(snapshot: &Snapshot, decision: &Decision) -> Value {
             .iter()
             .find(|question| question.id == decision.id)
     {
-        let text: Vec<String> = question
-            .text
-            .trim()
-            .lines()
-            .map(|line| js_trim(&TEXT_BLANKS.replace_all(line, " ")).to_string())
-            .collect();
-        out["text"] = json!(text.join("\n"));
+        out["text"] = json!(clean_lines(&question.text));
         let mut labels = HashSet::new();
         let faithful = !SUSPECT.is_match(&question.text)
             && question.options.iter().all(|option| {

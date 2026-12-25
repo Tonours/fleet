@@ -322,7 +322,7 @@ export function scenario(now = Date.parse(fixture.at)) {
   return { state, page, snapshot, reviews };
 }
 
-import type { AgentMessage, API, ReturnCategory, ReturnFact, ReturnGroup, Turn, Watch as Commitment } from '../src/dialogue';
+import type { AgentMessage, Answered, API, ReturnCategory, ReturnFact, ReturnGroup, Turn, Watch as Commitment } from '../src/dialogue';
 
 const subjects = [
   { key: '5a1c0e9b7d42', kind: 'thread', label: 'portail-ci' },
@@ -406,6 +406,10 @@ export function dialogue(now = Date.now(), { eligible = false }: { eligible?: bo
     fresh: 0,
     /** Apply the next mark, then lose its acknowledgement. */
     loseAck: false,
+    /** What was decided for the owner. An older daemon says nothing. */
+    decided: undefined as API['read'][1]['decided'],
+    /** What the owner answered to agents, in the app or in a terminal. An older daemon says nothing. */
+    answers: [] as Answered[] | undefined,
     available: eligible,
     messageCapability: defaultCapability,
     profiles: [
@@ -419,6 +423,21 @@ export function dialogue(now = Date.now(), { eligible = false }: { eligible?: bo
     ] as ProfileOption[] | undefined,
   };
   const index = new Map<string, string>();
+  /** An answer stays with its question: the title of each choice, then the text added. */
+  function keep({ epoch, id, operation, answers }: API['answer'][0], reply: unknown) {
+    const receipt = decisions.receipts.get(operation) ?? (reply as Partial<Receipt>);
+    const detail = decisions.handle({ decision: { epoch, id } }) as Partial<Detail>;
+    if (!receipt.committed) return;
+    for (const [i, { id, thread, asker, text, options }] of (detail.questions ?? []).entries()) {
+      if (!state.answers || state.answers.some((told) => told.id === id)) continue;
+      const titles = answers[i].keys.map((key) => options.find((one) => one.key === key)!.label.split('\n')[0]);
+      const answer = [...titles, answers[i].text?.trim()].filter(Boolean).join('\n');
+      if (!answer) continue;
+      const delivery = receipt.recipients?.find((one) => one.thread === thread)?.state ?? null;
+      const told = { id, at: receipt.committed, thread, asker: asker.split('/').at(-1)!, question: text, answer };
+      state.answers.push({ ...told, decision: receipt.id!, state: delivery });
+    }
+  }
   function handle(q: PrivateRequest) {
     if (state.refuse) return 'refused';
     if (q['agent-stream']) {
@@ -452,7 +471,11 @@ export function dialogue(now = Date.now(), { eligible = false }: { eligible?: bo
     if (q.review) return proofs.review(q.review);
     if (q.proof || q['proof-file']) return proofs.handle(q);
     if (q.ticket || q.plan) return planning.handle(q.ticket ?? q.plan!);
-    if (q.decision || q.answer) return decisions.handle(q);
+    if (q.decision || q.answer) {
+      const reply = decisions.handle(q);
+      if (q.answer) keep(q.answer, reply);
+      return reply;
+    }
     if (q.attention) return queue.handle(q.attention);
     if (q.access) return access.handle(q.access);
     if (q.blockages) return blockages.handle(q.blockages);
@@ -506,7 +529,14 @@ export function dialogue(now = Date.now(), { eligible = false }: { eligible?: bo
           return 'timeout';
         }
       }
-      return { version: 1, from, summary, archive, ...(page ? { page } : {}) };
+      return {
+        version: 1,
+        from,
+        summary,
+        archive,
+        ...(page ? { page } : {}),
+        ...(page && state.decided ? { decided: state.decided } : {}),
+      };
     }
     if (q.fresh) {
       const own = turns.filter((t) => t.conversation === q.fresh!.conversation);
@@ -521,6 +551,12 @@ export function dialogue(now = Date.now(), { eligible = false }: { eligible?: bo
       const label = root ? (projects[Number(root.substring(1))] ?? id) : 'Avec Fleet';
       if (open) index.set(id, label);
       const history = turns.filter((t) => t.conversation === id && (!before || t.seq < before));
+      const from = history.length > 20 ? history.at(-20)!.sent : -Infinity;
+      const until = turns.find((t) => t.conversation === id && before && t.seq >= before)?.sent ?? Infinity;
+      const answers = state.answers
+        ?.filter(({ at }) => Date.parse(at) >= from && Date.parse(at) < until)
+        .sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
+        .slice(-200);
       return {
         version: 1,
         id,
@@ -532,6 +568,7 @@ export function dialogue(now = Date.now(), { eligible = false }: { eligible?: bo
         ...(state.profiles !== undefined ? { profiles: state.profiles } : {}),
         turns: history.slice(-20),
         more: history.length > 20,
+        ...(id === 'global' && answers ? { answers } : {}),
         moreIndex: false,
         index: [...index].map(([id, label]) => ({ id, label })),
         quiet: state.quiet,
@@ -653,6 +690,8 @@ function decisionPeer() {
     skipped: false,
     deadline: undefined as number | undefined,
     context: undefined as Pick<Detail, 'waiting' | 'deadline' | 'cost'> | undefined,
+    /** When the daemon gets an answer, by its own clock. */
+    committed: undefined as number | undefined,
   };
   const item: Prompt = {
     id: 'q0',
@@ -806,7 +845,7 @@ function decisionPeer() {
           id,
           operation,
           state: 'committed',
-          committed: new Date().toISOString(),
+          committed: new Date(flags.committed ?? Date.now()).toISOString(),
           recipients: [
             ...new Map(
               detail.questions.map((q) => [

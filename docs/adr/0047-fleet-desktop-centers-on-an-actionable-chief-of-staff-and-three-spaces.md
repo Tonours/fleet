@@ -32,7 +32,7 @@ A new message requires the owner terminal, a configured Chief, the current profi
 - The more room there is, the less there is to open. The window has one column, two from 1,200 px, three from 2,200. The owner answers in the first, reads in the second, follows in the third. No column moves, there is no edge to drag and no footer, nothing opens by itself, and Escape comes back.
 - The conversation opens on what waits, one request at a time, decisions before checks. With columns the request stays at the top of the first one. On one page, one line above the field says that it waits and brings it back.
 - A choice answers the request, the field writes to the Chief or to one agent. An answer belongs to its question, and what the app proposes has its own draft.
-- What the owner answered stays in the conversation with its question.
+- What the owner answered stays in the conversation with its question. Decisions made for the owner show their question, answer, reason and author. These two lists reach the owner's terminal and app only. The checks Fleet opens itself are not decisions.
 - Amends ADR 0046: the label above the question, the clock and the bent arrow go, a deadline is written in the sentence.
 - Amends ADR 0015 for Desktop only: a question shows alone, with its whole text beside it, or one key away with « Lire pourquoi ». When no sentence is clearly the question, the text shows.
 - The PR of an agent shows under its words, with its files.

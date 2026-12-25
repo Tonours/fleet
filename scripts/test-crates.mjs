@@ -49,15 +49,17 @@ export function owners(names, read) {
 }
 
 /**
- * In a group, the root of a test file is its own module: `crate::` becomes `crate::r#<file>::`, except in strings, in
- * comments and before `common`, which every root has. `r#` lets the file have the name of a keyword.
+ * The text of a file that the test files `names` load. In a group, the root of a test file is its own module: `crate::` becomes
+ * `crate::r#<name>::`, except in strings, in comments and before `common`, which every root has. `r#` lets the file have the name of a
+ * keyword. A file with several roots can only name what the group itself has: `common` and the `shared` modules.
  */
-export function rooted(text, names) {
+export function rooted(file, text, names, shared = []) {
   const pattern = /\b[bc]?r(#*)"[\s\S]*?"\1|'\\?"'|"(?:[^"\\]|\\[\s\S])*"|\/\/.*|\/\*[\s\S]*?\*\/|\bcrate::(\w*)/g;
   return text.replaceAll(pattern, (found, _, next) => {
     if (next === undefined || next === 'common') return found;
-    if (names.length !== 1) throw new Error(`${names.join(' and ')} load the same file, so its ${found} has no single meaning in a group. Name it with super:: instead`);
-    return found.replace('crate::', `crate::r#${names[0]}::`);
+    if (names.length === 1) return found.replace('crate::', `crate::r#${names[0]}::`);
+    if (shared.includes(next)) return found;
+    throw new Error(`${file} is loaded by ${names.length} test files, so its ${found} has no single meaning in a group. Pass it as an argument instead`);
   });
 }
 
@@ -75,7 +77,8 @@ export function groups(sizes, count) {
 /**
  * Writes `count` test targets that hold the files of `tests/` as modules, and returns their names. The modules come from
  * a copy of `tests/` whose shared helpers only re-export those of the target, so each target compiles them once. A file
- * that `#[path]` names finds its own modules beside itself, as the root of a crate does.
+ * that `#[path]` names finds its own modules beside itself, as the root of a crate does. What a group would skip in silence is refused here,
+ * and so are the usual mistakes. The rest does not compile, which nobody can miss.
  */
 export function writeGroups(root, count) {
   const tests = join(root, 'crates/fleet/tests');
@@ -86,8 +89,11 @@ export function writeGroups(root, count) {
   const names = testFiles(root);
   const texts = names.map(name => readFileSync(join(tests, `${name}.rs`), 'utf8'));
   const helpers = sharedHelpers(texts);
-  const taken = names.find(name => ['common', ...helpers.values()].includes(name));
-  if (taken) throw new Error(`${taken}.rs has the name of a module that every group makes of tests/common. Give the file another one`);
+  const modules = new Map([['common', 'common/mod.rs']]);
+  for (const [module, file] of [...[...helpers].map(([helper, name]) => [name, `common/${helper}.rs`]), ...names.map(name => [name, `${name}.rs`])]) {
+    if (modules.has(module)) throw new Error(`${modules.get(module)} and ${file} would both be the module ${module} of a group. Give one of them another name`);
+    modules.set(module, file);
+  }
   const loaded = owners(names, file => readFileSync(join(tests, file), 'utf8'));
   // In a group, a test's name starts with its file: `--exact` with the short name matches nothing, and libtest then passes.
   const exact = readdirSync(tests, { recursive: true }).filter(file => file.endsWith('.rs') && file !== join('common', 'again.rs'))
@@ -95,8 +101,9 @@ export function writeGroups(root, count) {
   if (exact) throw new Error(`${exact} says --exact, which could run no test in CI and pass. Take the arguments from common/again.rs, which gives the whole name`);
   cpSync(tests, copy, { recursive: true });
   const stubs = new Map([['mod', 'common'], ...helpers].map(([helper, name]) => [`common/${helper}.rs`, `#[allow(unused_imports)]\npub use crate::${name}::*;\n`]));
-  for (const [file, by] of [...loaded, ['common/mod.rs', []]]) {
-    writeFileSync(join(copy, file), stubs.get(file) ?? rooted(readFileSync(join(copy, file), 'utf8'), [...by]));
+  for (const [file, by] of [...loaded, ['common/mod.rs', names]]) {
+    const text = rooted(file, readFileSync(join(copy, file), 'utf8'), [...by], [...helpers.values()]);
+    writeFileSync(join(copy, file), stubs.get(file) ?? text);
   }
 
   const bytes = path => (statSync(path).isDirectory() ? readdirSync(path).reduce((sum, entry) => sum + bytes(join(path, entry)), 0) : statSync(path).size);

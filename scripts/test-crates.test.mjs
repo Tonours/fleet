@@ -45,11 +45,12 @@ test('a new test file joins a group without being declared, and a second run sta
 });
 
 test('the grouped tests compile, share one copy of the helpers and keep the meaning of crate::', t => {
-  const helper = '#[path = "common/extra.rs"]\nmod extra;\n';
+  const helper = '#[path = "common/extra.rs"]\nmod extra;\n#[path = "common/seven.rs"]\nmod seven;\n';
   const folder = project(t, {
     'tests/common/mod.rs': 'pub mod again;\nuse std::sync::atomic::{AtomicUsize, Ordering};\nstatic CALLS: AtomicUsize = AtomicUsize::new(0);\npub fn calls() -> usize { CALLS.fetch_add(1, Ordering::SeqCst) + 1 }\n',
     'tests/common/again.rs': readFileSync(join(root, 'crates/fleet/tests/common/again.rs'), 'utf8'),
-    'tests/common/extra.rs': 'pub fn extra() -> usize { crate::common::calls(); 7 }\n',
+    'tests/common/extra.rs': 'pub fn extra() -> usize { crate::common::calls(); crate::seven::seven() }\n',
+    'tests/common/seven.rs': 'pub fn seven() -> usize { 7 }\n',
     'tests/common/rare.rs': 'pub fn rare() -> usize { crate::local() }\n',
     'tests/one.rs': `mod common;\n${helper}#[path = "common/rare.rs"]\nmod rare;\npub fn local() -> usize { 7 }\nmacro_rules! seven { () => { $crate::local() }; }\n#[test]\nfn works() { assert_eq!(extra::extra(), rare::rare()); assert_eq!(seven!(), 7); }\n`,
     'tests/two.rs': `mod common;\n${helper}#[path = "two/inner.rs"]\npub(crate) mod inner;\npub fn local() -> usize { 7 }\n#[test]\nfn works() { assert_eq!(inner::seven(), extra::extra()); }\n`,
@@ -66,10 +67,11 @@ test('the grouped tests compile, share one copy of the helpers and keep the mean
 
 test('crate:: means the test file, in macros too, except in strings, in comments and before common', () => {
   const same = ['"crate::a"', 'r#"say "crate::a""#', 'cr#"say "crate::a""#', '// crate::a', '/* crate::a */', 'crate::common::a', '$crate::common::a', 'pub(crate) fn a()'];
-  for (const text of same) assert.equal(rooted(text, ['one']), text);
-  assert.equal(rooted('$crate::a', ['one']), '$crate::r#one::a');
-  assert.equal(rooted(`'"'; use crate::{a}; "\\"crate::a"; crate::b()`, ['one']), `'"'; use crate::r#one::{a}; "\\"crate::a"; crate::r#one::b()`);
-  assert.throws(() => rooted('crate::b()', ['one', 'two']), /one and two load the same file/);
+  for (const text of same) assert.equal(rooted('one.rs', text, ['one']), text);
+  assert.equal(rooted('one.rs', '$crate::a', ['one']), '$crate::r#one::a');
+  assert.equal(rooted('one.rs', `'"'; use crate::{a}; "\\"crate::a"; crate::b()`, ['one']), `'"'; use crate::r#one::{a}; "\\"crate::a"; crate::r#one::b()`);
+  assert.equal(rooted('common/a.rs', 'crate::b::c()', ['one', 'two'], ['b']), 'crate::b::c()');
+  assert.throws(() => rooted('common/a.rs', 'crate::b()', ['one', 'two']), /common\/a\.rs is loaded by 2 test files, so its crate::b has no single meaning/);
 });
 
 test('a helper keeps the name that most tests give it, and one that a single test loads stays its own', () => {
@@ -104,9 +106,19 @@ test('a target that no group could hold is refused', t => {
     const folder = project(t, { [`tests/${name}.rs`]: '' });
     assert.throws(() => testFiles(folder), new RegExp(`Error: ${name} cannot name the module`));
   }
-  const load = 'mod common;\n#[path = "common/threads.rs"]\nmod support;\n';
-  const helper = project(t, { 'tests/common/mod.rs': '', 'tests/common/threads.rs': '', 'tests/one.rs': load, 'tests/two.rs': load, 'tests/support.rs': '' });
-  assert.throws(() => writeGroups(helper, 1), /support\.rs has the name of a module/);
+});
+
+test('two files that a group would give the same module, and a shared helper that needs the root of its test, are refused', t => {
+  const load = (file, name) => `mod common;\n#[path = "common/${file}.rs"]\nmod ${name};\npub fn local() {}\n`;
+  const pair = file => ({ [`tests/common/${file}.rs`]: '', [`tests/${file}1.rs`]: load(file, 'support'), [`tests/${file}2.rs`]: load(file, 'support') });
+  for (const [others, message] of [
+    [{ 'tests/support.rs': '' }, /common\/a\.rs and support\.rs would both be the module support/],
+    [pair('b'), /common\/a\.rs and common\/b\.rs would both be the module support/],
+    [{ 'tests/common/a.rs': 'pub fn a() { crate::local() }\n' }, /common\/a\.rs is loaded by 2 test files, so its crate::local has no single meaning/],
+  ]) {
+    const folder = project(t, { 'tests/common/mod.rs': '', ...pair('a'), ...others });
+    assert.throws(() => writeGroups(folder, 1), message);
+  }
 });
 
 for (const args of [[], ['0'], ['1.5'], ['four']]) {

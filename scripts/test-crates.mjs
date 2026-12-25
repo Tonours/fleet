@@ -21,16 +21,6 @@ export function testFiles(root) {
   return targets.map(({ name }) => name).sort();
 }
 
-/**
- * In a group, a test's name starts with its file: `--exact` with the short name matches nothing, and libtest then passes. A function that says
- * `--exact` has to build the name from `module_path!()`.
- */
-export function refuseExactNames(file, text) {
-  if (text.split(/\bfn (?=\w)/).some(body => body.includes('--exact') && !body.includes('module_path!()'))) {
-    throw new Error(`${file} starts its own binary again with --exact, which would run no test in CI and pass. Leave --exact out: the name alone finds the test`);
-  }
-}
-
 /** The files of `tests/common` that several tests load, each with the module name they all give it. */
 export function sharedHelpers(texts) {
   const names = new Map();
@@ -44,12 +34,15 @@ export function sharedHelpers(texts) {
   return new Map([...names].map(([helper, list]) => [helper, usual(list)]).filter(([helper, name]) => count(names.get(helper), name) > 1));
 }
 
-/** The test files that load each file of `tests/`, themselves included. */
+/** The test files that load each file of `tests/`, themselves included. Only `common` can be loaded without `#[path]`. */
 export function owners(names, read) {
   const found = new Map();
   const visit = (file, name) => {
     found.set(file, new Set([...(found.get(file) ?? []), name]));
-    for (const [, path] of read(file).matchAll(/^\s*#\[path = "([^"]+\.rs)"\]\s+mod /gm)) visit(join(dirname(file), path), name);
+    for (const [, path, module] of read(file).matchAll(/^\s*(?:#\[path = "([^"]+\.rs)"\]\s+)?(?:pub(?:\([^)]+\))?\s+)?mod\s+(?:r#)?(\w+);/gm)) {
+      if (path) visit(join(dirname(file), path), name);
+      else if (join(dirname(file), module) !== 'common') throw new Error(`${file} declares mod ${module} without its path, so its crate:: would mean the group. Write #[path = "..."] just above it`);
+    }
   };
   for (const name of names) visit(`${name}.rs`, name);
   return found;
@@ -96,7 +89,9 @@ export function writeGroups(root, count) {
   const taken = names.find(name => ['common', ...helpers.values()].includes(name));
   if (taken) throw new Error(`${taken}.rs has the name of a module that every group makes of tests/common. Give the file another one`);
   const loaded = owners(names, file => readFileSync(join(tests, file), 'utf8'));
-  for (const file of readdirSync(tests, { recursive: true }).filter(file => file.endsWith('.rs'))) refuseExactNames(file, readFileSync(join(tests, file), 'utf8'));
+  // In a group, a test's name starts with its file: `--exact` with the short name matches nothing, and libtest then passes.
+  const exact = readdirSync(tests, { recursive: true }).find(file => file.endsWith('.rs') && /--exact(?![-\w])/.test(readFileSync(join(tests, file), 'utf8')));
+  if (exact) throw new Error(`${exact} says --exact, which could run no test in CI and pass. Leave it out: the name alone finds the test`);
   cpSync(tests, copy, { recursive: true });
   const stubs = new Map([['mod', 'common'], ...helpers].map(([helper, name]) => [`common/${helper}.rs`, `#[allow(unused_imports)]\npub use crate::${name}::*;\n`]));
   for (const [file, by] of [...loaded, ['common/mod.rs', []]]) {

@@ -116,14 +116,8 @@ async fn run() {
 
 /// This test binary, running only [`serve`].
 pub fn command() -> Command {
-    let (_, module) = module_path!().split_once("::").expect("a module");
     let mut command = Command::new(std::env::current_exe().expect("test binary"));
-    command.args([
-        "--exact",
-        &format!("{module}::serve"),
-        "--ignored",
-        "--nocapture",
-    ]);
+    command.args(["effect_daemon::serve", "--ignored", "--nocapture"]);
     command
 }
 

@@ -2,8 +2,7 @@
 //! change. A command answers from the test process, but the shell and the agent
 //! of a pane are real processes, started by the program that was called.
 //!
-//! A pane starts one agent, and its listing names that agent even once it has
-//! ended: a test that needs another agent opens another pane. Only
+//! A pane starts one agent: a test that needs another opens another pane. Only
 //! `start-busy.json` makes a start answer that the pane is busy.
 
 use super::super::common::stub::{Call, Reply, append_line};
@@ -83,11 +82,12 @@ fn read_json(path: PathBuf) -> Value {
     serde_json::from_slice(&text).unwrap_or(Value::Null)
 }
 
-/// Readers never see half a file.
+/// Readers never see half a file, and two writers never share a draft.
 fn write_json(path: &Path, value: &Value) {
-    let draft = path.with_added_extension("draft");
+    let folder = path.parent().expect("the folder of a state file");
+    let draft = tempfile::NamedTempFile::new_in(folder).expect("create a state file");
     fs::write(&draft, value.to_string()).expect("write a state file");
-    fs::rename(&draft, path).expect("publish a state file");
+    draft.persist(path).expect("publish a state file");
 }
 
 #[derive(Default)]
@@ -478,13 +478,17 @@ impl Folder {
             .map(|entry| (*entry).clone())
     }
 
+    /// The agent of a pane, until its process ends.
+    fn running(&self, entry: &Value) -> Option<Value> {
+        let agent = self.agent(entry);
+        agent["pid"].as_i64().is_some_and(is_alive).then_some(agent)
+    }
+
     fn live_agent(&self, target: &str) -> Result<(Value, Value), Reply> {
-        let found = self.find(target).map(|entry| (self.agent(&entry), entry));
-        match found {
-            Some((agent, entry)) if agent["pid"].as_i64().is_some_and(is_alive) => {
-                Ok((entry, agent))
-            }
-            _ => fail(
+        let found = self.find(target);
+        match found.and_then(|entry| Some((self.running(&entry)?, entry))) {
+            Some((agent, entry)) => Ok((entry, agent)),
+            None => fail(
                 "agent_not_found",
                 format!("agent target {target} not found"),
             ),
@@ -629,9 +633,10 @@ impl Folder {
             }
             pane
         };
+        let kind = |entry: &Value| self.running(entry).unwrap_or_default()["kind"].take();
         let mut panes = Vec::new();
         if !is_true(&entry["rootClosed"]) {
-            panes.push(pane(entry, self.agent(entry)["kind"].take()));
+            panes.push(pane(entry, kind(entry)));
         }
         panes.extend(
             kept_tabs(entry)
@@ -639,7 +644,7 @@ impl Folder {
                 .map(|tab| pane(tab, tab["agent"].clone())),
         );
         let created = entries(&state).values().filter(|tab| tab["tabOf"] == id);
-        panes.extend(created.map(|tab| pane(tab, self.agent(tab)["kind"].take())));
+        panes.extend(created.map(|tab| pane(tab, kind(tab))));
         succeed(json!({ "type": "pane_list", "panes": panes }))
     }
 
@@ -703,10 +708,11 @@ impl Folder {
             None if agent.as_i64().is_some_and(is_alive) => agent,
             None => shell.clone(),
         };
+        let name = if front == *shell { "zsh" } else { "node" };
         let processes = if front.is_null() {
             json!([])
         } else {
-            json!([{ "pid": front, "name": "node" }])
+            json!([{ "pid": front, "name": name }])
         };
         told(shell, front, processes)
     }
@@ -720,6 +726,9 @@ impl Folder {
         if !(1..=300_000).contains(&timeout) {
             return usage("invalid --timeout");
         }
+        // Two starts at once never take the same refusal.
+        static REFUSING: Mutex<()> = Mutex::new(());
+        let refusing = REFUSING.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(remaining) = self
             .field("start-busy.json", "remaining")
             .as_i64()
@@ -734,6 +743,7 @@ impl Folder {
                 format!("agent target pane {id} is not an available shell"),
             );
         }
+        drop(refusing);
         let pane = self.pane(&entry);
         if let Some(shown) = self.field("start-mode.json", "screen").as_str() {
             let mut screen = fs::read_to_string(pane.join("screen.txt")).unwrap_or_default();

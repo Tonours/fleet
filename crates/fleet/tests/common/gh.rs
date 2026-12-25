@@ -1,8 +1,7 @@
 //! A `gh` steered by the test: its PRs, or routes that say what a command
 //! answers, once or always, after a delay or a file. Its PRs are those of one
-//! repository, whatever the folder of the call, and `pr list` only looks at the
-//! branch. A test with two repositories, or with a closed PR that `--state open`
-//! would leave out, says the answers in routes.
+//! repository, whatever the folder of the call: a test with two repositories
+//! that have the same branch or number says the answers in routes.
 
 use super::stub::{Call, Reply, Stub, append_line};
 use serde_json::{Value, json};
@@ -94,6 +93,7 @@ fn answer(state: &Mutex<Value>, call: &Call) -> Result<Reply, Reply> {
         return graphql(&state, prs, argv);
     }
     let fields: Vec<&str> = call.after("--json").unwrap_or("").split(',').collect();
+    let all = call.after("--state") == Some("all");
     let found = match (at(0), at(1), call.after("--head")) {
         (Some("pr"), Some("view"), _) => prs
             .iter()
@@ -106,7 +106,7 @@ fn answer(state: &Mutex<Value>, call: &Call) -> Result<Reply, Reply> {
             .map(|pr| told(pr, &fields)),
         (Some("pr"), Some("list"), Some(head)) => prs
             .iter()
-            .filter(|pr| pr["headRefName"] == head)
+            .filter(|pr| pr["headRefName"] == head && (all || pr["state"] == "OPEN"))
             .map(|pr| Some(told(pr, &fields)))
             .collect(),
         _ => None,
@@ -226,8 +226,9 @@ fn quoted<'a>(text: &'a str, key: &str) -> Option<&'a str> {
     rest.split('"').next()
 }
 
+/// The first 100, as many as Fleet asks for, and how many there are in all.
 fn page(nodes: Vec<Value>) -> Value {
-    json!({ "totalCount": nodes.len(), "nodes": nodes })
+    json!({ "totalCount": nodes.len(), "nodes": nodes[..nodes.len().min(100)] })
 }
 
 /// GitHub's answer about several PRs. One that is missing fails the command,

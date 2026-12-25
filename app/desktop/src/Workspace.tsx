@@ -31,7 +31,7 @@ import { Check } from '#components/verifications';
 import { Button } from '#components/ui/button';
 import { present, questionKey, verificationRecourse } from './board';
 import { type Cursor, type Reading, type Scope, type Space, pullKey, shortcuts, spaces } from './desktop';
-import type { Decided } from './dialogue';
+import type { Decided, MovedPull } from './dialogue';
 import { isDesktopMessageAvailable } from './dialogueState';
 import { DecidedDialog } from './Decided';
 import { Decision, type AnswerKeys } from './Decision';
@@ -67,7 +67,7 @@ import { ResultDialog } from './ResultDialog';
 import type { Pull } from './proofs';
 import { identity } from './requests';
 import { Conversation } from './Conversation';
-import { MovedColumn, SubjectsDialog } from './Moved';
+import { MovedColumn, PullsDialog, SubjectsDialog } from './Moved';
 import { QueuedMessages, useChiefQueue } from './ChiefQueue';
 import { useReturn } from './Return';
 import { Reviews } from './Reviews';
@@ -99,6 +99,7 @@ type DialogState =
   | 'search'
   | { kind: 'agents'; filter?: string; only?: string[] }
   | { kind: 'subjects'; title: string; subjects: Subject[] }
+  | { kind: 'pulls'; pulls: readonly MovedPull[] }
   | { kind: 'decided'; decided: Decided; board: Reading }
   | 'queue'
   | Private
@@ -659,7 +660,8 @@ export const Workspace = memo(function Workspace(props: Props) {
   /** What a name or a number of the Chief's words opens. Null when its agent can no longer open. */
   function reachTold(opens: Opens) {
     if (opens.to === 'subject') return threadLink(opens.subject.thread ?? '');
-    if (opens.to === 'pulls') return () => go('personal');
+    if (opens.to === 'pulls')
+      return opens.pulls?.length ? () => setDialog({ kind: 'pulls', pulls: opens.pulls! }) : () => go('personal');
     if (opens.to === 'decided') return () => setDialog({ kind: 'decided', decided: opens.decided, board });
     return () => setDialog({ kind: 'subjects', title: opens.title, subjects: opens.subjects });
   }
@@ -1165,6 +1167,15 @@ export const Workspace = memo(function Workspace(props: Props) {
               subjects={dialog.subjects}
               reach={reachTold}
               openList={() => setDialog({ kind: 'agents' })}
+              close={() => setDialog(undefined)}
+            />
+          ) : typeof dialog === 'object' && dialog.kind === 'pulls' ? (
+            <PullsDialog
+              pulls={dialog.pulls}
+              openPersonal={() => {
+                setDialog(undefined);
+                go('personal');
+              }}
               close={() => setDialog(undefined)}
             />
           ) : typeof dialog === 'object' ? (

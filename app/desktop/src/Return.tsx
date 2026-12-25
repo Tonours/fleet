@@ -181,7 +181,7 @@ export function useReturn(
   /** The lists follow the journal. A slow reading ends before the next one starts. */
   useEffect(() => {
     if (!lists || reading.current) return;
-    if (behind || lists.raised !== asked.raised || lists.visit !== asked.visit) again((n) => n + 1);
+    if (behind || problem || lists.raised !== asked.raised || lists.visit !== asked.visit) again((n) => n + 1);
   }, [poll]);
 
   function reread() {
@@ -384,5 +384,8 @@ export function useReturn(
     </div>
   ) : null;
 
+  // Only mark the shown lists as late once the journal cursor advances past them (`behind`):
+  // while the cursor matches, the shown lists are still the present (covered by moved.spec.ts),
+  // and `problem` still triggers automatic retries on subsequent polls above.
   return { summary: recap, lists, late: problem && behind ? lists?.board.at : undefined, mark };
 }

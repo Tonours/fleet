@@ -69,13 +69,34 @@ impl Tally {
 }
 
 /// The event of a PR names it `owner/repo#number`.
+fn pr_url(subject: &str) -> Option<String> {
+    let (repo, number) = subject.split_once('#')?;
+    let (owner, name) = repo.split_once('/')?;
+    let valid_part = |part: &str| {
+        !part.is_empty()
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    };
+    if !valid_part(owner)
+        || !valid_part(name)
+        || number.is_empty()
+        || !number.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    Some(format!(
+        "https://github.com/{}/{}/pull/{number}",
+        owner.to_lowercase(),
+        name.to_lowercase()
+    ))
+}
+
+/// The event of a PR names it `owner/repo#number`.
 fn subject(fact: &JournalEvent) -> Option<Subject> {
     match &fact.thread {
         Some(id) => Some(Subject::Thread(id.clone())),
-        None if fact.kind == "event" => {
-            let path = fact.subject.replacen('#', "/pull/", 1).to_lowercase();
-            Some(Subject::Pr(format!("https://github.com/{path}")))
-        }
+        None if fact.kind == "event" => pr_url(&fact.subject).map(Subject::Pr),
         None => None,
     }
 }
@@ -138,8 +159,11 @@ pub(super) fn moved(
             Subject::Thread(_) => None,
         })
         .collect();
+    // `pr_holders` orders closed (0) before open (1) and oldest before newest, so
+    // collecting into a BTreeMap keeps the newest open holder for each PR URL.
     let holders: BTreeMap<String, String> = db.pr_holders(&urls)?.into_iter().collect();
     let mut prs = 0;
+    let mut pulls = Vec::<(i64, Value)>::new();
     let mut news = BTreeMap::<&str, &(i64, String)>::new();
     for (subject, fact) in &tally.news {
         let id = match subject {
@@ -148,6 +172,14 @@ pub(super) fn moved(
                 Some(id) => id,
                 None => {
                     prs += 1;
+                    let label = url
+                        .strip_prefix("https://github.com/")
+                        .unwrap_or(url)
+                        .replacen("/pull/", "#", 1);
+                    pulls.push((
+                        fact.0,
+                        json!({ "url": url, "subject": label, "at": fact.1 }),
+                    ));
                     continue;
                 }
             },
@@ -155,6 +187,8 @@ pub(super) fn moved(
         let last = news.entry(id).or_insert(fact);
         *last = fact.max(*last);
     }
+    pulls.sort_by_key(|(last, _)| Reverse(*last));
+    let pulls: Vec<Value> = pulls.into_iter().map(|(_, value)| value).collect();
 
     let ids: Vec<&str> = news.keys().copied().collect();
     let threads = db.threads_by_id(&ids)?;
@@ -201,6 +235,7 @@ pub(super) fn moved(
         "gap": gap,
         "deleted": deleted,
         "prs": prs,
+        "pulls": pulls,
         "threads": rows,
     });
     Ok(Moved {

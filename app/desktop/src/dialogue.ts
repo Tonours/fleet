@@ -151,6 +151,7 @@ export type MovedThread = {
   /** The title stays once the PR has left the list of the owner. */
   pr: { number: number; title?: string | null; state: 'open' | 'merged' | 'closed'; url: string } | null;
 };
+export type MovedPull = { url: string; subject: string; at: string };
 /** The interval goes from the last reading, or without one from 24 hours before the cursor, to `through`. */
 export type Moved = {
   since: string;
@@ -164,6 +165,8 @@ export type Moved = {
   deleted: number;
   /** PRs that moved and that no agent holds. */
   prs: number;
+  /** Identities of unheld PRs that moved, newest first. Optional for older daemons. */
+  pulls?: readonly MovedPull[];
   threads: MovedThread[];
 };
 
@@ -226,6 +229,10 @@ export const movedOf = (moved: Moved | undefined, from: number, cursor: Cursor) 
   ends(moved.through, moved.more, from, cursor) &&
   counted(moved.deleted) &&
   counted(moved.prs) &&
+  (moved.pulls === undefined ||
+    (Array.isArray(moved.pulls) &&
+      moved.pulls.length <= 100 &&
+      moved.pulls.every((p) => named(p?.url) && named(p.subject) && dated(p.at)))) &&
   Array.isArray(moved.threads) &&
   moved.threads.length <= 100 &&
   new Set(moved.threads.map((t) => t?.thread)).size === moved.threads.length &&

@@ -33,7 +33,7 @@ export function useMoved(
     const through = (told.messages.at(-1)?.nth ?? told.before.at(-1)?.nth ?? -1) + 1;
     hold((now) => (now && now.reading === told.reading ? acted(now, through) : now));
     const words = told.messages.find(({ opening }) => opening);
-    const seen = column || (told.whole && (!words || words.nth <= drawn.current));
+    const seen = !told.withheld && (column || (told.whole && (!words || words.nth <= drawn.current)));
     if (!lists || !here || !seen || disabled || board.paused || marked.current === told.reading) return;
     marked.current = told.reading;
     mark(told.reading);
@@ -49,6 +49,7 @@ export function useMoved(
       since: shown(here ? told.messages : []),
       /** Identifies the unmarked opening across reloads so « Effacer l’affichage » keeps it hidden. */
       openingKey: `${told.reading.cursor.epoch}:${told.reading.from}:${told.reading.moved.through.seq}:${told.reading.moved.through.witness}`,
+      through: told.reading.moved.through,
       /** The words of an opening are on the page. */
       drew: (nth: number) => void (drawn.current = Math.max(drawn.current, nth)),
     },

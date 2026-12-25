@@ -1065,6 +1065,7 @@ test('A cursor witness change triggers a reread even when epoch and seq stay the
   await expect(opening(page)).toHaveCount(1);
   const count = reads(rig).length;
   witness = 'demo1200-pruned';
-  await poll(page);
+  // Drive an ordinary board poll without dispatching visibilitychange so visit stays unchanged.
+  await page.clock.fastForward(6100);
   await expect.poll(() => reads(rig).length).toBeGreaterThan(count);
 });

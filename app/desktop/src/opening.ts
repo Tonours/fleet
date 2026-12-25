@@ -1,6 +1,6 @@
 import { dateLabel, present, sourceFreshness, type Failure } from './board.ts';
 import type { Cursor, Member, Mission, Reading } from './desktop';
-import type { Decided, DecidedItem, Moved, MovedThread } from './dialogue';
+import type { Decided, DecidedItem, Moved, MovedPull, MovedThread } from './dialogue';
 import { memberState, silence } from './facts.ts';
 import { capital, distinctNames, wholeName } from './names.ts';
 import { counted, inWords, some, sorted } from './waiting.ts';
@@ -88,7 +88,7 @@ export interface Subject {
 export type Opens =
   | { to: 'subject'; subject: Subject }
   | { to: 'subjects'; title: string; subjects: Subject[] }
-  | { to: 'pulls' }
+  | { to: 'pulls'; pulls?: readonly MovedPull[] }
   | { to: 'decided'; decided: Decided };
 
 /** Words, with the names and the numbers that open something. */
@@ -312,8 +312,16 @@ function gather(lists: Pick<Lists, 'board' | 'moved'>) {
   const { board, rows } = complete(lists);
   const told: Found[] = [];
   const still: Found[] = [];
+  let withheld = false;
   for (const mission of board.desktop.missions) {
-    if (waits(mission, board)) continue;
+    if (waits(mission, board)) {
+      // Only block marking when a waiting mission has an ending/failure in this interval that
+      // would be lost on reload once its request clears; live waiting missions stay on the board.
+      if (rows.has(mission) && endings.includes(describe(mission, board, rows.get(mission)).kind)) {
+        withheld = true;
+      }
+      continue;
+    }
     const subject = describe(mission, board, rows.get(mission));
     /** The journal does not write that an agent goes silent. */
     const fell = subject.kind === 'silent' && Date.parse(subject.at ?? '') + SILENT_AFTER > Date.parse(lists.moved.since);
@@ -321,7 +329,7 @@ function gather(lists: Pick<Lists, 'board' | 'moved'>) {
     else if (!mission.members.every(over)) still.push(subject);
   }
   told.sort((a, b) => rank(a) - rank(b) || b.last - a.last);
-  return { told: named(told, board), still: named(still, board) };
+  return { told: named(told, board), still: named(still, board), withheld };
 }
 
 /** Subjects told together, each with a name that no other one has. */
@@ -369,6 +377,18 @@ function settled(decided: Decided): Sentence | null {
 
 type Gathered = ReturnType<typeof gather>;
 
+/** Open Mes PR when every counted PR is in the open-PR list; otherwise open the counted PRs themselves. */
+function pullsLink(board: Reading, moved: Moved): Opens {
+  const list = moved.pulls;
+  if (!list?.length) return { to: 'pulls' };
+  const open = new Set(
+    (board.prs?.groups ?? []).flatMap(({ items }) =>
+      items.map((pr) => `${pr.repo.toLowerCase()}#${pr.number}`),
+    ),
+  );
+  return list.every((pr) => open.has(pr.subject.toLowerCase())) ? { to: 'pulls' } : { to: 'pulls', pulls: list };
+}
+
 function words({ board, moved, decided }: Lists, { told, still }: Gathered): Omit<Telling, 'nth'> | null {
   const [failed, quiet, done, closed, going] = kinds.map((kind) => told.filter((subject) => subject.kind === kind));
   const sentences: Sentence[] = [];
@@ -404,9 +424,8 @@ function words({ board, moved, decided }: Lists, { told, still }: Gathered): Omi
     ]);
   else if (calm.length) sentences.push(unmoved(capital(many(calm.length, others()))));
   if (moved.prs)
-    // By design (PLAN.md, docs/desktop.md): `moved.prs` is a count only and leads to Mes PR (open pull requests).
     sentences.push([
-      { text: capital(pulls(moved.prs)), opens: { to: 'pulls' } },
+      { text: capital(pulls(moved.prs)), opens: pullsLink(board, moved) },
       ` ${verb(moved.prs, 'a', 'ont')}${sentences.length ? ' aussi' : ''} bougé.`,
     ]);
 
@@ -455,13 +474,15 @@ function list({ board, moved, decided, least }: Lists, { told, still }: Gathered
   const line = (key: string, title: string, opens: Opens | null = null, fact: string | null = null) =>
     lines.push({ key, kind: null, title, at: null, fact, opens });
   const atLeast = (joined: boolean | undefined, text: string) => capital(joined ? `au moins ${text}` : text);
-  if (moved.prs)
+  if (moved.prs) {
+    const opens = pullsLink(board, moved);
     line(
       'prs',
       `${atLeast(least?.prs, pulls(moved.prs))} ${verb(moved.prs, 'a', 'ont')} bougé`,
-      { to: 'pulls' },
-      'Dans Mes PR',
+      opens,
+      opens.to === 'pulls' && opens.pulls ? null : 'Dans Mes PR',
     );
+  }
   if (still.length && !moved.more)
     line(
       'still',
@@ -501,14 +522,16 @@ const endings: Kind[] = ['failed', 'done', 'closed'];
 export function opening(lists: Lists, again = false) {
   const { moved, decided } = lists;
   const gathered = gather(lists);
-  const { told } = gathered;
+  const { told, withheld } = gathered;
   const alone =
     again && !moved.more && !decided.items.length && !told.some(({ kind }) => endings.includes(kind));
   return {
     alone,
     message: alone ? null : words(lists, gathered),
+    /** A waiting mission has moved rows withheld from this opening: block marking until told. */
+    withheld,
     /** All that moved is named or counted: a mark can cover it. */
-    whole: !alone || !(told.length || moved.prs || moved.deleted || moved.gap || decided.proposals),
+    whole: !withheld && (!alone || !(told.length || moved.prs || moved.deleted || moved.gap || decided.proposals)),
     /** The subjects that are named or counted because they moved. */
     subjects: told,
     column: list(lists, gathered),
@@ -576,6 +599,8 @@ export interface Spoken extends Asked {
   /** The reading that the last opening told. A mark covers it, unless something was left out. */
   reading: Listed;
   whole: boolean;
+  /** True while a mission with moved rows in `reading` still has a pending request withholding its news. */
+  withheld: boolean;
   /** Where the last interval that was told starts. */
   from: number;
   /** Before this opening. */
@@ -605,7 +630,7 @@ export const act = (was: Spoken, through = nthAfter(saidBy(was))): Spoken => ({
  */
 function open(reading: Listed, was?: Spoken): Spoken {
   const { raised, visit, board, from } = reading;
-  const { alone, message, whole, subjects } = opening(reading, !!was && from > was.from);
+  const { alone, message, whole, withheld, subjects } = opening(reading, !!was && from > was.from);
   const all = was ? saidBy(was) : [];
   const had = was?.had ?? 0;
   const told = (said: Sentence[]) => subjects.some((subject) => said.some(naming(subject)));
@@ -619,6 +644,7 @@ function open(reading: Listed, was?: Spoken): Spoken {
     visit,
     reading,
     whole,
+    withheld,
     /** One that holds the request alone was not told. */
     from: was && alone ? was.from : from,
     before,
@@ -638,10 +664,20 @@ function goOn(was: Spoken, snapshot: Reading, lists: Listed | null | undefined):
   const recent = lists?.cursor.epoch === epoch && lists.cursor.seq === seq && lists.cursor.witness === witness;
   const board = recent ? complete({ board: snapshot, moved: lists.moved }).board : snapshot;
   const now = stands(board, was.stands);
-  if (now.size === was.stands.size && [...now].every(([id, kind]) => was.stands.get(id) === kind)) return was;
+  const withheld = was.withheld && gather({ board, moved: was.reading.moved }).withheld;
+  const unchanged =
+    withheld === was.withheld &&
+    now.size === was.stands.size &&
+    [...now].every(([id, kind]) => was.stands.get(id) === kind);
+  if (unchanged) return was;
   const said = saidBy(was);
   const message = news(said, was.stands, board);
-  return { ...was, stands: now, messages: message ? [...was.messages, { ...message, nth: nthAfter(said) }] : was.messages };
+  return {
+    ...was,
+    withheld,
+    stands: now,
+    messages: message ? [...was.messages, { ...message, nth: nthAfter(said) }] : was.messages,
+  };
 }
 
 /**
@@ -662,6 +698,14 @@ function joined(shown: Lists | undefined, next: Lists): Lists {
   const { moved, decided } = next;
   const rows = new Map([...shown.moved.threads, ...moved.threads].map((row) => [row.thread, row]));
   const items = new Map([...shown.decided.items, ...decided.items].map((item) => [item.id, item]));
+  const combinedPulls =
+    shown.moved.pulls || moved.pulls
+      ? [
+          ...new Map(
+            [...(shown.moved.pulls ?? []), ...(moved.pulls ?? [])].map((pr) => [pr.url.toLowerCase(), pr]),
+          ).values(),
+        ]
+      : undefined;
   /** The daemon counts them without a name. The larger count is right when the other one is zero. */
   const joins = (one: number, other: number, joined = false) => joined || (one > 0 && other > 0);
   return {
@@ -670,7 +714,8 @@ function joined(shown: Lists | undefined, next: Lists): Lists {
       ...moved,
       since: shown.moved.since,
       gap: shown.moved.gap || moved.gap,
-      prs: Math.max(shown.moved.prs, moved.prs),
+      prs: combinedPulls ? Math.max(combinedPulls.length, shown.moved.prs, moved.prs) : Math.max(shown.moved.prs, moved.prs),
+      ...(combinedPulls ? { pulls: combinedPulls } : {}),
       deleted: Math.max(shown.moved.deleted, moved.deleted),
       threads: [...rows.values()],
     },

@@ -236,6 +236,7 @@ export function AgentDialogue({ scope, contact, shown, summary, calling, onSent 
   const [older, setOlder] = useState(false);
   const [loading, setLoading] = useState(false);
   const [text, change] = useState(() => agentDraft(scope, target));
+  const [sendingText, setSendingText] = useState('');
   /** A message on its way is in the discussion. It comes back here when it could not leave. */
   const written = call === 'send' ? '' : text;
   useLayoutEffect(() => {
@@ -410,6 +411,7 @@ export function AgentDialogue({ scope, contact, shown, summary, calling, onSent 
       remember(operation);
     }
     sending.current = true;
+    if (!check) setSendingText(text);
     wait(check ? 'check' : 'send');
     calling?.(true);
     if (!check) pause(false);
@@ -444,6 +446,7 @@ export function AgentDialogue({ scope, contact, shown, summary, calling, onSent 
       } else if (check) warn('Confirmation indisponible.');
     } finally {
       sending.current = false;
+      setSendingText('');
       wait(undefined);
       calling?.(false);
     }
@@ -478,7 +481,7 @@ export function AgentDialogue({ scope, contact, shown, summary, calling, onSent 
       : [row];
   });
   if (call === 'send') {
-    lines.push({ key: 'request' + pending, time: Infinity, source: 'Toi', kind: 'mine', body: text, status: 'Envoi…' });
+    lines.push({ key: 'request' + pending, time: Infinity, source: 'Toi', kind: 'mine', body: sendingText, status: 'Envoi…' });
   }
   for (const entry of work) {
     const other = entry.peer || 'Autre agent';
@@ -620,7 +623,7 @@ export function AgentDialogue({ scope, contact, shown, summary, calling, onSent 
             className="min-h-8 min-w-0 flex-1 p-1 phone:min-h-11 phone:py-2.5"
             rows={1}
             value={written}
-            readOnly={!!pending || live === false || !mission || !board.desktop.agentSend}
+            readOnly={busy || !!pending || live === false || !mission || !board.desktop.agentSend}
             aria-keyshortcuts="Enter Control+Enter Meta+Enter"
             onKeyDown={(e) => {
               if (submitsMessage(e.nativeEvent) && !pending && !unsaved) {

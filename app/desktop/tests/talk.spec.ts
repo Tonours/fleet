@@ -227,7 +227,10 @@ for (const height of [420, 900])
     await rig.refresh();
     await expect(page.locator('[data-part=message]')).toHaveCount(12);
     for (const [what, up] of [['a message', 0], ['an image', 0], ['an image that goes', 0], ['a text without room', 40]] as const) {
-      /** Two tasks, the scroll then what comes. Once more when a frame falls between them. */
+      /**
+       * Two tasks, the scroll then what comes. It says whether both came in one frame, which is what this test needs,
+       * and starts again when one falls between them. That is no result: where the reader is then is asserted below.
+       */
       const together = () => page.getByRole('main').evaluate(async (main, [what, up]) => {
         const settled = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
         const task = () => new Promise((done) => {

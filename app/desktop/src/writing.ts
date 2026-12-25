@@ -127,12 +127,14 @@ export function remaining(
   here: (about?: string) => boolean,
 ): Writing {
   const sent = messages.map(extractOriginalDraftFromBody);
+  const subject = (about?: string) => about && subjectOf(about);
   const left = (words: string, about?: string) =>
-    !here(about) && sent.some(({ text, reference }) => text === words && reference === about);
+    !here(about) && sent.some(({ text, reference }) => text === words && subject(reference) === subject(about));
   return {
     own: !device.own && left(own) ? '' : own,
     proposals: proposals.filter(
-      ({ canonical, text }) => device.proposals.some((one) => one.canonical === canonical) || !left(text, canonical),
+      ({ canonical, text }) =>
+        device.proposals.some((one) => subjectOf(one.canonical) === subjectOf(canonical)) || !left(text, canonical),
     ),
   };
 }
@@ -142,23 +144,19 @@ export function remaining(
  * one about a proposal that is gone takes nothing. When another window sent it, `files` are the ones of this
  * window: they did not leave, so the proposal that they are for stays with them, to send. Once `apart`, the text
  * of the owner is no more the one draft of an older app: what that app sent takes nothing of it. What the owner
- * `wrote` in this window stays too, a proposal as well, even with the very words that another one sent.
- *
- * What is left came from the device, and only the exact words of the message leave. Nothing can be lost there: those
- * words are in the conversation, just sent. And no window keeps another draft with them: the device has one `:draft`
- * for a conversation, shared by every window and by the older app. The app that opens again after a send that was
- * cut cannot tell which window sent it. It has to clear these words, or the owner would send them twice.
+ * `keeps` stays too, even with the very words that were sent: what was typed in this window, and their own text when
+ * another window has sent the message. That one clears the draft that both have, and `remaining` follows it here.
  */
 export function received(
   { own, proposals }: Writing,
   sent: StoredPendingMessage,
   files: readonly { about?: string }[] = [],
   apart = false,
-  wrote = false,
+  keeps = false,
 ): Writing {
   const { reference } = matchRecoveredDraft(sent, null);
   const about = proposals.find(({ canonical }) => canonical === reference);
-  if (wrote || (!about && (sent.reference || (apart && sent.draft === undefined)))) return { own, proposals };
+  if (keeps || (!about && (sent.reference || (apart && sent.draft === undefined)))) return { own, proposals };
   const { clearDraft } = matchRecoveredDraft(sent, about?.text ?? own);
   if (!clearDraft) return { own, proposals };
   if (about && files.some((file) => file.about === reference))

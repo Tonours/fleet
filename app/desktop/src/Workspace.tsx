@@ -405,7 +405,8 @@ export const Workspace = memo(function Workspace(props: Props) {
   const first = lost ? undefined : kept ? waits.find((one) => one.question?.id === kept) : (known ?? waits[0]);
   const next = waits.filter((one) => one !== (lost ? known : first));
   const asks = first?.question;
-  const deciding = asks?.actionable && asks.id && d.decisions ? { id: asks.id, text: asks.text } : undefined;
+  /** One that keeps the place stays an answer to give or to verify, even if its thread has ended meanwhile. */
+  const deciding = asks?.id && d.decisions && (asks.actionable || asks.id === kept) ? { id: asks.id, text: asks.text } : undefined;
   const [asking, setAsking] = useState<{ decision: string; question?: Prompt | null }>();
   const told = lost ?? asks;
   /** Undefined while its decision is being read, null when it cannot be. */
@@ -784,6 +785,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     } else if (!main.current.contains(document.activeElement)) focusTitle();
   }, [goal, main]);
 
+  /** The page does not move: what was being read stays. A digit from there shows the answer that it picks. */
   const toTitle = () => title.current?.focus({ preventScroll: true });
   /** The last focus was beside the conversation. The browser can take it from a hidden column before this knows its width. */
   const aside = useRef(false);

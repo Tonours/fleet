@@ -26,15 +26,18 @@ const recent = 10_000;
 
 const waits = ({ receipt }: Given) => !!receipt?.recipients.some(({ state }) => state === 'pending');
 
+/** When the answers given at once were given. None come before all others. */
+const when = ([one]: readonly { at: string }[]) => (one ? moment(one) : 0);
+
 /**
  * What the owner answered since the window opened, and what became of it: an agent asleep gets its answer
- * later. A slow reading ends before the next one starts. `answered` is the last one, here or in a terminal:
- * undefined while the conversation that tells it is being read, at the start of a visit.
+ * later. A slow reading ends before the next one starts. `answered` is what they answered last, at once, here or
+ * in a terminal: undefined while the conversation that tells it is being read, at the start of a visit.
  */
 export function useAnswers(scope: Scope) {
   const [given, setGiven] = useState<Given[]>([]);
-  /** The last one that the daemon tells, null when it tells none. */
-  const [past, setPast] = useState<Answered | null>(null);
+  /** The last ones that the daemon tells, given at once. */
+  const [past, setPast] = useState<readonly Answered[]>([]);
   /** Since this visit started, an answer was given here or the conversation was read. */
   const [known, know] = useState(false);
   const readAt = useRef(0);
@@ -74,8 +77,8 @@ export function useAnswers(scope: Scope) {
   }
   /** Each page read tells its answers. Only a newer one counts: an older page, or a failure, takes nothing back. */
   function learn(answers: readonly Answered[] = []) {
-    const one = answers.find(({ at }) => at === answers.at(-1)?.at);
-    setPast((was) => (one && (!was || moment(one) > moment(was)) ? one : was));
+    const last = answers.filter(({ at }) => at === answers.at(-1)?.at);
+    setPast((was) => (when(last) > when(was) ? last : was));
     know(true);
     readAt.current = Date.now();
   }
@@ -83,8 +86,8 @@ export function useAnswers(scope: Scope) {
   function back() {
     know(Date.now() - readAt.current < recent);
   }
-  const mine = given.find(({ decision }) => decision === given.at(-1)?.decision);
-  const answered = mine && !(past && moment(past) > moment(mine)) ? mine : past;
+  const mine = given.filter(({ decision }) => decision === given.at(-1)?.decision);
+  const answered = when(past) > when(mine) ? past : mine;
   const reads = scope.board.desktop.dialogue && !scope.disabled;
   return { given, add, learn, back, answered: reads && !known ? undefined : answered };
 }

@@ -21,8 +21,11 @@ export interface Asking {
 /** What the app knows when it chooses the subject at rest. A subject is the id of its thread. */
 export interface Known {
   request: Pick<Asking, 'id' | 'decision' | 'thread' | 'text'> | null;
-  /** The last one the owner answered, here or in a terminal. Undefined while it is being read. */
-  answered: { id: string; thread: string | null } | null | undefined;
+  /**
+   * What the owner answered last, at once, here or in a terminal: several questions can be linked.
+   * Undefined while it is being read.
+   */
+  answered: readonly { id: string; thread: string | null }[] | undefined;
   /** Failures first. Null while it is being read, empty when it cannot be. */
   moved: readonly string[] | null;
   /** « Tous les sujets », in their order. */
@@ -67,6 +70,7 @@ export function follow(was: AtRest | null, visit: number, { request, answered, m
   const unread = !readable(request) && request?.thread === undefined && !!request;
   /** Once a decision is read, its id gives way to the one of its question. */
   const same = was?.request === id || (!!was?.request && was.request === request?.decision);
+  const got = answered?.filter(({ thread }) => thread && every.includes(thread)) ?? [];
   const show = (thread: string | null): AtRest =>
     was?.thread === thread
       ? was.visit === visit && was.request === id
@@ -77,7 +81,9 @@ export function follow(was: AtRest | null, visit: number, { request, answered, m
   if (was?.visit !== visit || (was.thread === null && was.shown === null)) {
     if (readable(request)) return turn(was, visit, request);
     if (unread || answered === undefined) return was;
-    if (answered?.thread && every.includes(answered.thread)) return show(answered.thread);
+    /** The page of one that got the last answer stays, its reply comes there. */
+    const last = got.find(({ thread }) => thread === was?.thread) ?? got[0];
+    if (last) return show(last.thread);
     return moved ? show(moved.find((one) => every.includes(one)) ?? every[0] ?? null) : was;
   }
   if (same || was.request === null) {
@@ -89,8 +95,8 @@ export function follow(was: AtRest | null, visit: number, { request, answered, m
   }
   if (readable(request)) return turn(was, visit, request);
   if (unread) return was;
-  const got = answered?.id === was.request ? answered.thread : null;
-  return got && every.includes(got) ? show(got) : { ...was, request: id };
+  const asked = got.find((one) => one.id === was.request);
+  return asked ? show(asked.thread) : { ...was, request: id };
 }
 
 /** The thread of a request that the board only names: its own label, when one thread alone has it. */

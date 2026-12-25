@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { inField, propose, putAway, received, restored, sending, typed } from '../src/writing.ts';
+import { housed, inField, propose, putAway, received, restored, sending, typed } from '../src/writing.ts';
 
 const tarifs = { label: 'Page des tarifs', canonical: 'check:unknown Page des tarifs', text: 'Vérifie si elle est partie.' };
 const menu = { label: '« Un seul menu ? »', canonical: 'question:q0 « Un seul menu ? »' };
@@ -53,6 +53,17 @@ test('a message about a proposal that is gone takes nothing, even with the words
   const about = { ...pending, draft: mine.own, reference: tarifs.canonical, message: 'x' };
   assert.deepEqual(received(mine, about), mine);
   assert.deepEqual(received(propose(mine, menu, []), about), propose(mine, menu, []));
+});
+
+test('a file whose proposal has left without it waits with the text of the owner', () => {
+  const files = [{ name: 'à moi' }, { name: 'menu', about: menu.canonical }, { name: 'tarifs', about: tarifs.canonical }];
+  const open = propose(propose(mine, tarifs, files), menu, files);
+  assert.equal(open.proposals.length, 2);
+  assert.deepEqual(housed(files, open), files);
+  assert.deepEqual(
+    housed(files, { ...open, proposals: open.proposals.slice(1) }).map(({ name, about }) => [name, about]),
+    [['à moi', undefined], ['menu', menu.canonical], ['tarifs', undefined]],
+  );
 });
 
 test('a message sent by an older window takes the text it was written in', () => {

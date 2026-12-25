@@ -231,12 +231,13 @@ export function AgentDialogue({ scope, contact, summary }: {
     m.members.some((a) => a.id === target.thread && a.generation === target.generation),
   );
   const worker = mission?.members.find((a) => a.id === target.thread);
+  /** Before the first reading the daemon alone knows whether the work goes on: it takes the message, or refuses it. */
   const locked =
     !board.desktop.agentSend ||
     disabled ||
     board.paused ||
     busy ||
-    !live ||
+    (live === undefined ? readFailed : !live) ||
     !worker ||
     !['working', 'blocked', 'sleeping'].includes(worker.state);
   const extended = !!board.desktop.agentStream;

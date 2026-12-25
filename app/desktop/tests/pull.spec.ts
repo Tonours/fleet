@@ -686,7 +686,7 @@ test('A narrower window keeps what was open, a wider one opens the others, one p
   expect(await unfolded(page)).toEqual([2]);
   await page.setViewportSize(sizes.two);
   await expect(rows(page)).toHaveCount(3);
-  expect(await unfolded(page)).toEqual([0, 2]);
+  await expect.poll(() => unfolded(page)).toEqual([0, 2]);
   await page.setViewportSize(sizes.three);
   await expect.poll(() => unfolded(page)).toEqual([0, 1, 2]);
 });
@@ -694,8 +694,8 @@ test('A narrower window keeps what was open, a wider one opens the others, one p
 const pr = (board: Reading) => board.desktop.missions[0].members[0].pr!;
 const mine = (board: Reading) => board.prs!.groups![0].items;
 for (const [kind, adjust, state, dot] of [
-  ['merged', (b) => ((pr(b).state = 'MERGED'), mine(b).shift()), 'Fusionnée', /bg-success/],
-  ['closed', (b) => ((pr(b).state = 'CLOSED'), mine(b).shift()), 'Fermée', /border-input/],
+  ['merged, still listed in Mes PR,', (b) => (pr(b).state = 'MERGED'), 'Fusionnée', /bg-success/],
+  ['closed, still listed in Mes PR,', (b) => (pr(b).state = 'CLOSED'), 'Fermée', /border-input/],
   ['of somebody else', (b) => mine(b).shift(), 'Ouverte à 08:43', /border-input/],
   ['without a known commit', (b) => (mine(b)[0].head = null), 'Contrôles en échec à 08:43', /bg-destructive/],
   ['on an older daemon', (b) => (b.desktop.personalDetail = undefined), 'Contrôles en échec à 08:43', /bg-destructive/],

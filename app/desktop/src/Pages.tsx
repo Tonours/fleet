@@ -120,6 +120,15 @@ export function usePages(
     board.desktop.missions
       .find((mission) => mission.id === ref.missionId)
       ?.members.find((member) => member.id === ref.memberId && member.generation === ref.generation);
+  const normalizeAsker = (id?: string | null, asker?: string | null) => {
+    if (!asker || asker.includes('/')) return asker;
+    const matches = every.filter((ref) => !id || ref.memberId === id);
+    const bySlug = matches.flatMap((ref) => {
+      const m = memberOf(ref);
+      return m && m.slug === asker ? [`${m.project}/${m.slug}`] : [];
+    });
+    return bySlug.length === 1 ? bySlug[0] : asker;
+  };
   /** Resolves an exact subject key directly, or a bare thread id only when unambiguous. */
   const find = (id?: string | null, asker?: string | null) => {
     if (!id) return undefined;
@@ -130,7 +139,7 @@ export function usePages(
     if (matches.length > 1 && asker) {
       const byAsker = matches.filter((ref) => {
         const m = memberOf(ref);
-        return m && `${m.project}/${m.slug}` === asker;
+        return m && (`${m.project}/${m.slug}` === asker || (!asker.includes('/') && m.slug === asker));
       });
       if (byAsker.length === 1) return byAsker[0];
     }
@@ -149,15 +158,19 @@ export function usePages(
   const [used, use] = useState<readonly string[]>([]);
   const [arrived, arrive] = useState<{ key: string; arrival: Arrival }>();
 
+  const normalizedAnswered = answered?.map((entry) => ({
+    ...entry,
+    asker: normalizeAsker(entry.thread, entry.asker),
+  }));
   const [chosen, choose] = useState<AtRest | null>(null);
-  const now = follow(chosen, visit, { request, answered, moved, every: ids });
+  const now = follow(chosen, visit, { request, answered: normalizedAnswered, moved, every: ids });
   /**
    * Who has just got the answer. The page of one leaves with its question, once another agent has the place, and
    * unless the owner writes there.
    */
   const got =
-    now !== chosen && answered?.some(({ id }) => id === chosen?.request)
-      ? answered.flatMap(({ thread, asker }) => find(thread, asker) ?? [])
+    now !== chosen && normalizedAnswered?.some(({ id }) => id === chosen?.request)
+      ? normalizedAnswered.flatMap(({ thread, asker }) => find(thread, asker) ?? [])
       : [];
   const read = pages.find(({ key }) => key === subject?.key);
   const nextAgent = find(now?.thread, now?.asker ?? (request?.thread === now?.thread ? request?.asker : undefined));

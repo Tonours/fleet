@@ -968,6 +968,10 @@ fn a_message_that_waits_for_the_board_yields_to_a_mode_change_a_pause_and_a_stop
         tokio::time::advance(Duration::from_secs(2)).await;
         tokio::task::yield_now().await;
         fs::remove_file(&hold).unwrap();
+        tokio::time::resume();
+        // Give any released board task time to wake and run on this runtime after stop().
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        tokio::task::yield_now().await;
         assert!(!fatal.get(), "the message read a closed database");
         assert_eq!((state("late").as_str(), runs("late")), ("pending", 0));
     });

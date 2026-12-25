@@ -260,6 +260,26 @@ impl Storage {
         })
     }
 
+    /// The decision that each of these questions was answered with, by the id in its
+    /// receipt. An answer given elsewhere than in the app has none and is left out.
+    pub(crate) fn answered_with(
+        &self,
+        questions: &[&str],
+    ) -> Result<BTreeMap<String, String>, StorageError> {
+        self.with("read what answers were sent with", |c| {
+            Ok(query_all(
+                c,
+                "SELECT d.question, r.decision FROM decision_deliveries d
+                 JOIN decision_receipts r ON r.operation=d.operation
+                 WHERE d.question IN (SELECT value FROM json_each(?))",
+                [json_text(questions)?],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?
+            .into_iter()
+            .collect())
+        })
+    }
+
     pub(crate) fn delivery_payload(&self, id: &str) -> Result<Option<String>, StorageError> {
         self.with("read answer batch", |c| {
             query_value(

@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { weave } from '../src/answers.ts';
+import { lastSent, weave } from '../src/answers.ts';
 import { answersOf, decidedOf } from '../src/dialogue.ts';
 
 const minute = (n) => Date.UTC(2026, 11, 24, 8, n);
 const turn = (seq, sent) => ({ seq, operation: `op-${seq}`, sent: minute(sent) });
 const answer = (id, at, more) => ({
   id,
+  decision: id,
   at: new Date(minute(at)).toISOString(),
   thread: 't1',
   asker: 'export-csv',
@@ -35,8 +36,15 @@ test('an answer given before the first turn, or without any turn, still shows', 
 });
 
 /** An answer of this window: the whole text, and what became of it after the last one of a decision. */
-const given = (id, at, more) => ({ ...answer(id, at), decision: id, receipt: null, ...more });
+const given = (id, at, more) => ({ ...answer(id, at), receipt: null, ...more });
 const receipt = (...recipients) => ({ recipients: recipients.map((state, i) => ({ thread: `t${i}`, state })) });
+/** Several questions answered at once. */
+const linked = { decision: 'linked' };
+/** Found again without its words. */
+const lost = { thread: null, asker: null, question: null, answer: null };
+/** What became of each answer that shows. */
+const states = (page, mine) =>
+  weave({ turns: [], more: false, ...page }, mine).map((x) => x.answer.recipients?.map(({ state }) => state));
 
 test('the copy of the daemon adds no second exchange, and changes no word of the one that shows', () => {
   const turns = [turn(1, 10), turn(2, 20)];
@@ -48,17 +56,12 @@ test('the copy of the daemon adds no second exchange, and changes no word of the
 });
 
 test('the copy of the daemon brings the words of an answer found again without them', () => {
-  const lost = { thread: null, asker: null, question: null, answer: null };
   const mine = [given('linked', 15, { ...lost, receipt: receipt('delivered', 'pending') })];
   assert.deepEqual(shown({ turns: [] }, mine), ['linked']);
-  const answers = [answer('a', 15), answer('b', 15, { thread: 't2' }), answer('c', 16)];
+  const answers = [answer('a', 15, linked), answer('b', 15, { ...linked, thread: 't2' }), answer('c', 16)];
   const told = weave({ turns: [], more: false, answers }, mine).map((x) => x.answer);
   assert.deepEqual(told.map(({ id, question }) => [id, question]), answers.map(({ id, question }) => [id, question]));
-  assert.deepEqual(told.map(({ recipients }) => recipients?.map(({ state }) => state)), [
-    undefined,
-    ['delivered', 'pending'],
-    ['delivered'],
-  ]);
+  assert.deepEqual(states({ answers }, mine), [undefined, ['delivered', 'pending'], ['delivered']]);
   /** A question that is a decision of its own keeps its id. */
   const alone = given('a', 15, { ...lost, receipt: receipt('unreachable') });
   const [{ answer: one }, ...rest] = weave({ turns: [], more: false, answers: [answer('a', 15)] }, [alone]);
@@ -66,16 +69,16 @@ test('the copy of the daemon brings the words of an answer found again without t
 });
 
 test('what became of the answers given together is told once, after the last one', () => {
-  const mine = [given('a', 15), given('b', 15), given('c', 15, { receipt: receipt('pending') })];
+  const mine = [given('a', 15, linked), given('b', 15, linked), given('c', 15, { ...linked, receipt: receipt('pending') })];
   const page = { turns: [], more: false };
   assert.deepEqual(weave(page, mine).map((x) => x.answer.recipients), [null, null, mine[2].receipt.recipients]);
 });
 
 test('without a receipt, what became of an answer is what the daemon says of it', () => {
   const answers = [
-    answer('a', 15, { thread: 't2', asker: null, state: 'pending' }),
-    answer('b', 15),
-    answer('c', 15),
+    answer('a', 15, { ...linked, thread: 't2', asker: null, state: 'pending' }),
+    answer('b', 15, linked),
+    answer('c', 15, linked),
     answer('d', 16, { state: 'unreachable' }),
     answer('a go that no agent waits for', 17, { state: null }),
     answer('a specialist asked', 18, { thread: null, state: null }),
@@ -92,18 +95,35 @@ test('without a receipt, what became of an answer is what the daemon says of it'
     [],
     [],
   ]);
-  const mine = [given('b', 15, { receipt: receipt('delivered', 'delivered') })];
+  const mine = [given('b', 15, { ...linked, receipt: receipt('delivered', 'delivered') })];
   assert.deepEqual(told(answers.slice(0, 1), mine).at(-1), mine[0].receipt.recipients, 'the receipt of this window goes first');
 });
 
 test('answers given together keep the order of their decision, told by this window, by the daemon or by both', () => {
   const order = ['c', 'a', 'b'];
-  const answers = order.map((id) => answer(id, 15));
-  const mine = order.map((id) => given(id, 15, id === 'b' && { receipt: receipt('delivered') }));
+  const answers = order.map((id) => answer(id, 15, linked));
+  const mine = order.map((id) => given(id, 15, { ...linked, receipt: id === 'b' ? receipt('delivered') : null }));
   for (const [page, own] of [[{}, mine], [{ answers }, mine], [{ answers }, []]])
     assert.deepEqual(shown({ turns: [], ...page }, own), order);
   const told = weave({ turns: [], more: false }, mine).map((x) => x.answer.recipients);
   assert.deepEqual(told, [null, null, mine[2].receipt.recipients], 'what became of them comes last');
+});
+
+test('two decisions can have one time: each one tells what became of its own answers', () => {
+  const each = [undefined, ['delivered'], ['pending']];
+  const mine = [
+    given('a', 15, linked),
+    given('b', 15, { ...linked, receipt: receipt('delivered') }),
+    given('c', 15, { receipt: receipt('pending') }),
+  ];
+  assert.deepEqual(states({}, mine), each, 'this window');
+  const answers = [answer('a', 15, linked), answer('b', 15, linked), answer('c', 15, { state: 'pending' })];
+  assert.deepEqual(states({ answers }, []), each, 'the daemon');
+  const again = [given('linked', 15, { ...lost, receipt: receipt('delivered') })];
+  assert.deepEqual(shown({ turns: [], answers: answers.slice(2) }, again), ['linked', 'c'], 'only its own copies take its place');
+  assert.deepEqual(lastSent(answers.slice(0, 2)), answers.slice(0, 2));
+  assert.deepEqual(lastSent(answers), answers.slice(2), 'the last one is the one that was sent alone');
+  assert.deepEqual(lastSent([]), []);
 });
 
 test('an answer of this session shows on one page only', () => {
@@ -137,10 +157,15 @@ test('a page that does not hold its promise loses its answers, never its turns',
     { id: '' },
     { id: 'x'.repeat(129) },
     { id: 4 },
+    { decision: '' },
+    { decision: 'x'.repeat(129) },
+    { decision: undefined },
     { at: 'yesterday' },
     { at: null },
     { thread: '' },
+    { thread: undefined },
     { asker: 3 },
+    { asker: undefined },
     { question: null },
     { question: 'x'.repeat(2001) },
     { answer: undefined },
@@ -152,9 +177,9 @@ test('a page that does not hold its promise loses its answers, never its turns',
   assert.ok(answersOf([answer('x'.repeat(128), 5, { thread: null, asker: null, question: '🙂'.repeat(2000) })]));
   assert.equal(answersOf([answer('a', 5), answer('a', 6)]), undefined);
   assert.equal(answersOf({ 0: answer('a', 5) }), undefined);
-  const many = Array.from({ length: 51 }, (_, i) => answer(`a${i}`, 5));
+  const many = Array.from({ length: 201 }, (_, i) => answer(`a${i}`, 5));
   assert.equal(answersOf(many), undefined);
-  assert.equal(answersOf(many.slice(1)).length, 50);
+  assert.equal(answersOf(many.slice(1)).length, 200);
   assert.equal(answersOf([null]), undefined);
 });
 
@@ -163,6 +188,9 @@ test('what was decided is one closed list and one count', () => {
   const decided = { proposals: 4, items: [item, { ...item, id: 'b', by: 'coordinator', why: 'Un lien se partage.' }] };
   assert.equal(decidedOf(decided), decided);
   assert.ok(decidedOf({ proposals: 0, items: [] }));
+  const many = Array.from({ length: 51 }, (_, i) => ({ ...item, id: `a${i}` }));
+  assert.equal(decidedOf({ proposals: 0, items: many }), undefined);
+  assert.equal(decidedOf({ proposals: 0, items: many.slice(1) }).items.length, 50);
   assert.equal(decidedOf(undefined), undefined);
   for (const wrong of [
     null,

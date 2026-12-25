@@ -442,7 +442,7 @@ export function dialogue(now = Date.now(), { eligible = false }: { eligible?: bo
       if (!answer) continue;
       const delivery = receipt.recipients?.find((one) => one.thread === thread)?.state ?? null;
       const told = { id, at: receipt.committed, thread, asker: asker?.split('/').at(-1) ?? null, question: text, answer };
-      state.answers.push({ ...told, state: delivery });
+      state.answers.push({ ...told, decision: receipt.id!, state: delivery });
     }
   }
   function handle(q: PrivateRequest) {
@@ -563,7 +563,7 @@ export function dialogue(now = Date.now(), { eligible = false }: { eligible?: bo
       const answers = state.answers
         ?.filter(({ at }) => Date.parse(at) >= from && Date.parse(at) < until)
         .sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
-        .slice(-50);
+        .slice(-200);
       return {
         version: 1,
         id,

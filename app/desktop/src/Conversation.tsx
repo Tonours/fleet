@@ -50,6 +50,7 @@ import {
   cachePrefix,
   clearDrafts,
   exchange,
+  mostAnswers,
   operationId,
   readAttachmentPreview,
   saveAttachments,
@@ -1223,6 +1224,8 @@ export function Conversation({
   const reachesMark = hiddenTurns && (page.turns[0]?.seq ?? 0) <= cleared.seq;
   const told = weave(page ?? { turns: [], more: false }, given, page?.loadedBefore?.sent, cleared);
   const times = told.flatMap((item) => ('answer' in item ? moment(item.answer) : []));
+  /** The oldest answer of a full page: the daemon can have older ones that it leaves out. */
+  const oldest = page?.answers?.length === mostAnswers ? page.answers[0].id : undefined;
   /** The turns up to this one, and the answers that show. */
   function hideThrough(seq: number, at = Math.max(cleared.at, ...times)) {
     if (!clearKey) return;
@@ -1605,6 +1608,11 @@ export function Conversation({
       </article>
     ) : (
       <article key={item.answer.id} data-part="answered" className={isNew(item) ? 'appear' : undefined}>
+        {item.answer.id === oldest && (
+          <p className="mb-4 text-sm text-muted-foreground">
+            Cette page montre {mostAnswers} réponses au plus, les plus récentes.
+          </p>
+        )}
         <Answered
           told={item.answer}
           open={item.answer.thread ? subjects?.(item.answer.thread) : null}

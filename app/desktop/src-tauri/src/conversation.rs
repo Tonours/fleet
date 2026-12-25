@@ -418,8 +418,10 @@ pub struct Reading {
     decided: Option<Decided>,
 }
 
-/// Entries one list may carry. The daemon cuts `answers` there, and `decided` has
-/// at most the twenty facts of its page.
+/// Answers of the owner one page may carry, as the daemon cuts them there.
+const ANSWERS: usize = 200;
+
+/// Decisions one reading may carry. The daemon has at most the twenty facts of its page.
 const LISTED: usize = 50;
 
 /// A list the daemon adds beside a page.
@@ -441,16 +443,28 @@ fn beside<'de, D: Deserializer<'de>, T: Beside>(from: D) -> Result<Option<T>, D:
     Ok(list)
 }
 
-/// What the owner answered, with its question. No agent waits for an answer without a state.
+/// A field that can be null is there all the same. Without this, serde reads one that is absent as null.
+fn nullable<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    from: D,
+) -> Result<Option<T>, D::Error> {
+    Option::deserialize(from)
+}
+
+/// What the owner answered, with its question. Answers of one decision were sent at once. No agent
+/// waits for an answer without a state.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Answered {
     id: String,
+    decision: String,
     at: String,
+    #[serde(deserialize_with = "nullable")]
     thread: Option<String>,
+    #[serde(deserialize_with = "nullable")]
     asker: Option<String>,
     question: String,
     answer: String,
+    #[serde(deserialize_with = "nullable")]
     state: Option<Delivery>,
 }
 
@@ -477,10 +491,13 @@ pub struct DecidedItem {
     id: String,
     at: String,
     by: Author,
+    #[serde(deserialize_with = "nullable")]
     thread: Option<String>,
+    #[serde(deserialize_with = "nullable")]
     asker: Option<String>,
     question: String,
     answer: String,
+    #[serde(deserialize_with = "nullable")]
     why: Option<String>,
 }
 
@@ -495,9 +512,12 @@ pub enum Author {
 impl Beside for Vec<Answered> {
     const NAME: &'static str = "answers";
     fn fits(&self) -> bool {
-        distinct(self.iter().map(|a| a.id.as_str()))
+        distinct(ANSWERS, self.iter().map(|a| &a.id))
             && self.iter().all(|a| {
-                dated(&a.at) && named([&a.thread, &a.asker]) && written([&a.question, &a.answer])
+                identified(&a.decision)
+                    && dated(&a.at)
+                    && named([&a.thread, &a.asker])
+                    && written([&a.question, &a.answer])
             })
     }
 }
@@ -505,7 +525,7 @@ impl Beside for Vec<Answered> {
 impl Beside for Decided {
     const NAME: &'static str = "decided";
     fn fits(&self) -> bool {
-        distinct(self.items.iter().map(|i| i.id.as_str()))
+        distinct(LISTED, self.items.iter().map(|i| &i.id))
             && self.items.iter().all(|i| {
                 dated(&i.at)
                     && named([&i.thread, &i.asker])
@@ -515,10 +535,13 @@ impl Beside for Decided {
     }
 }
 
-fn distinct<'a>(mut ids: impl Iterator<Item = &'a str>) -> bool {
+fn identified(id: &str) -> bool {
+    !id.is_empty() && id.chars().count() <= 128
+}
+
+fn distinct<'a>(most: usize, mut ids: impl Iterator<Item = &'a String>) -> bool {
     let mut seen = std::collections::HashSet::new();
-    ids.all(|id| !id.is_empty() && id.chars().count() <= 128 && seen.insert(id))
-        && seen.len() <= LISTED
+    ids.all(|id| identified(id) && seen.insert(id)) && seen.len() <= most
 }
 
 /// An RFC 3339 instant in UTC, as the daemon writes it. The app drops in silence a list with a
@@ -926,6 +949,7 @@ mod tests {
 
     fn answered() -> serde_json::Value {
         let mut item = exchange();
+        item["decision"] = json!("q1");
         item["state"] = json!("pending");
         item
     }
@@ -1100,6 +1124,62 @@ mod tests {
         assert!(told(json!(null)), "no agent waits for it");
         for wrong in [json!("committed"), json!("Pending"), json!(""), json!(1)] {
             assert!(!told(wrong.clone()), "{wrong}");
+        }
+        let sent_with = |decision| {
+            let mut item = answered();
+            item["decision"] = decision;
+            page(json!([item]))
+        };
+        assert!(sent_with(json!("é".repeat(128))));
+        for wrong in [json!(null), json!(""), json!("é".repeat(129)), json!(1)] {
+            assert!(!sent_with(wrong.clone()), "{wrong}");
+        }
+        let many = |count: usize| -> serde_json::Value {
+            let copy = |n| {
+                let mut item = answered();
+                item["id"] = json!(format!("q{n}"));
+                item
+            };
+            (0..count).map(copy).collect()
+        };
+        assert!(page(many(200)));
+        assert!(!page(many(201)));
+    }
+
+    #[test]
+    fn a_field_that_can_be_null_is_there_all_the_same() {
+        let kept = |list: &str, item: serde_json::Value| {
+            let out = if list == "answers" {
+                let page: Page = serde_json::from_value(global(Some(json!([item])))).unwrap();
+                serde_json::to_value(page).unwrap()
+            } else {
+                let mut value = paged(3, false);
+                value["decided"] = json!({ "proposals": 0, "items": [item] });
+                serde_json::to_value(reading(value).unwrap()).unwrap()
+            };
+            out.get(list).is_some()
+        };
+        for (list, whole, nullable) in [
+            ("answers", answered(), ["thread", "asker", "state"]),
+            (
+                "decided",
+                decided()["items"][0].take(),
+                ["thread", "asker", "why"],
+            ),
+        ] {
+            assert!(kept(list, whole.clone()), "{list}");
+            for field in whole.as_object().unwrap().keys() {
+                let mut item = whole.clone();
+                item[field] = json!(null);
+                let can_be_null = nullable.contains(&field.as_str());
+                assert_eq!(
+                    kept(list, item.clone()),
+                    can_be_null,
+                    "{list}: {field} is null"
+                );
+                item.as_object_mut().unwrap().remove(field);
+                assert!(!kept(list, item), "{list}: no {field}");
+            }
         }
     }
 

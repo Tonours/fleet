@@ -70,6 +70,8 @@ export type Page = Attention & {
 /** The question of an agent and its answer. An agent that Fleet deleted since keeps its id and loses its name. */
 export type Answered = {
   id: string;
+  /** What it was sent with: the decision of its receipt, or its own id when it was answered alone. */
+  decision: string;
   at: string;
   thread: string | null;
   asker: string | null;
@@ -79,7 +81,10 @@ export type Answered = {
   state: Delivery | null;
 };
 /** A question answered for the owner. `why` is the text given with an option. */
-export type DecidedItem = Omit<Answered, 'state'> & { by: 'chief' | 'coordinator' | 'specialist'; why: string | null };
+export type DecidedItem = Omit<Answered, 'decision' | 'state'> & {
+  by: 'chief' | 'coordinator' | 'specialist';
+  why: string | null;
+};
 export type Decided = { proposals: number; items: DecidedItem[] };
 /** Closed categories of a return fact. None of them claims a verified repair. */
 export type ReturnCategory =
@@ -135,7 +140,7 @@ const named = (value: unknown, limit = 256) => written(value, limit) && value !=
 const dated = (value: unknown) => written(value, 40) && Number.isFinite(Date.parse(value));
 const counted = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) >= 0;
 
-const exchanged = (item: Omit<Answered, 'state'> | null) =>
+const exchanged = (item: Omit<Answered, 'decision' | 'state'> | null) =>
   !!item &&
   named(item.id, 128) &&
   dated(item.at) &&
@@ -144,17 +149,21 @@ const exchanged = (item: Omit<Answered, 'state'> | null) =>
   written(item.question) &&
   written(item.answer);
 
-/** Fifty at most, each one once. */
-const listed = <T extends { id: string }>(items: T[] | undefined, fits: (item: T) => boolean) =>
+/** The most answers that the daemon tells on one page, the latest. */
+export const mostAnswers = 200;
+/** No longer than the daemon makes it, each one once. */
+const listed = <T extends { id: string }>(items: T[] | undefined, fits: (item: T) => boolean, most = 50) =>
   Array.isArray(items) &&
-  items.length <= 50 &&
+  items.length <= most &&
   items.every(fits) &&
   new Set(items.map((item) => item.id)).size === items.length;
 
 const states: Answered['state'][] = ['delivered', 'pending', 'unreachable', null];
 /** The list as the daemon promises it, else nothing: what holds it still shows. */
 export const answersOf = (answers: Answered[] | undefined) =>
-  listed(answers, (item) => exchanged(item) && states.includes(item.state)) ? answers : undefined;
+  listed(answers, (item) => exchanged(item) && named(item.decision, 128) && states.includes(item.state), mostAnswers)
+    ? answers
+    : undefined;
 
 const authors: DecidedItem['by'][] = ['chief', 'coordinator', 'specialist'];
 export const decidedOf = (decided: Decided | undefined) =>

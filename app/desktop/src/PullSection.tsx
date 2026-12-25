@@ -7,7 +7,7 @@ import { memberPull, type AgentPull } from './agents';
 import { dateLabel, lateHour } from './board';
 import { label, type Member, type Reading, type Scope } from './desktop';
 import { usePoll } from './pollClock';
-import { checkRank, checksLine, unfolded } from './pull';
+import { checksLine, unfolded } from './pull';
 import { FileChanges, NextFiles } from './PullFiles';
 import { identity } from './requests';
 import { pullHeading, statusText } from './Titles';
@@ -84,15 +84,14 @@ function KnownPull({
   const short = !page?.detail || files.length < Math.min(wanted, page.detail.changed);
   const [tries, setTries] = useState(0);
   const reads = active && !stale;
-  /** One check that ends while another runs changes neither the state of the PR nor its date. */
-  const running = !!page?.detail?.checks.items.some(({ status }) => checkRank(status) === 1);
   /** A snapshot that brings nothing new moves this clock alone. */
   const { at: now } = usePoll(reads);
   const due = reads && !!page?.detail && short && !problem && (files.length > 0 || tries < 2);
   useEffect(() => {
     if (!active) asked.current = undefined;
     if (!reads || busy) return;
-    const old = running && !problem && Date.parse(now) - askedAt.current > fresh;
+    /** One check that ends among others, or commits on its base, change neither the state of the PR nor its date. */
+    const old = !problem && Date.parse(now) - askedAt.current > fresh;
     if (unread || (valid && (old || asked.current !== known.mark))) {
       if (asked.current !== known.mark) setTries(0);
       asked.current = known.mark;

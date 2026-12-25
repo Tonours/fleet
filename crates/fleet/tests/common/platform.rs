@@ -12,6 +12,7 @@ use fleet::peer::native;
 use serde_json::Value;
 use std::fs;
 use std::io::{ErrorKind, Read};
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::Child;
@@ -30,7 +31,10 @@ pub fn node_path() -> PathBuf {
         let path = std::env::var_os("PATH").expect("a PATH");
         std::env::split_paths(&path)
             .map(|folder| folder.join("node"))
-            .find(|file| file.is_file())
+            .find(|file| {
+                file.metadata()
+                    .is_ok_and(|found| found.is_file() && found.permissions().mode() & 0o111 != 0)
+            })
             .and_then(|file| file.canonicalize().ok())
             .filter(|file| file.ends_with("node") && !is_script(file))
             .unwrap_or_else(|| {

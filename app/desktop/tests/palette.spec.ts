@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { Reading } from '../src/desktop';
-import { journal, open, reviewChoices, seedMessages, talk } from './rig';
+import { about, appWindow, headline, journal, open, request, reviewChoices, seedMessages, talk } from './rig';
 
 type Rig = Awaited<ReturnType<typeof open>>;
 
@@ -13,9 +13,13 @@ const storage = (page: Page) =>
   page.evaluate(() =>
     JSON.stringify(Object.entries(localStorage).filter(([key]) => !key.startsWith('fleet:seen:')).sort()),
   );
-/** The row, card or title that has the focus. */
+/** The row, card or title that has the focus. The headline has it for the request under it. */
 const focused = (page: Page) =>
-  page.evaluate(() => document.activeElement!.closest('[data-target]')?.getAttribute('data-target'));
+  page.evaluate(() => {
+    const at = document.activeElement!;
+    const asked = at.matches('[data-part=opening] h1') && document.querySelector('[data-part=priority] [data-target]');
+    return (asked || at).closest('[data-target]')?.getAttribute('data-target');
+  });
 
 async function find(page: Page, words: string) {
   await page.keyboard.press('Control+k');
@@ -52,12 +56,7 @@ function adjust(board: Reading) {
   board.prs!.requests = [{ repo: 'atelier/docs', number: 42, title: 'Guide relu', author: 'lea' }];
 }
 
-const pendingMessage = {
-  operation: 'op-pending',
-  conversation: 'global',
-  message: 'Où en est la migration ?',
-  previous: 2,
-};
+const pendingMessage = 'Où en est la migration ?';
 
 /** A message the daemon has recorded but whose receipt never came back. */
 async function unsettled(page: Page, shape = adjust) {
@@ -66,21 +65,17 @@ async function unsettled(page: Page, shape = adjust) {
     shape(b);
     b.at = new Date(Date.parse(b.at) + 1000 * ++tick).toISOString();
   };
-  const rig = await open(page, later, true, true);
-  seedMessages(rig.chat, 2);
+  const rig = await open(page, later, true, true, { prepare: (chat) => seedMessages(chat, 2) });
+  rig.chat.state.failAck = true;
+  const held = rig.holdRequest('operation');
+  const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+  await input.fill(pendingMessage);
+  await input.press('Enter');
+  await expect.poll(held.waiting).toBe(true);
+  await page.getByRole('main').focus();
   await page.keyboard.press('p');
-  // The composer saves its draft until it leaves, which would erase the one below.
-  await expect(page.locator('[data-part=composer]')).toHaveCount(0);
-  const { epoch } = rig.state;
-  const message = { ...pendingMessage, epoch, previous: rig.chat.turns.at(-1)!.seq };
-  rig.chat.handle({ message });
-  await page.evaluate(
-    ([key, text, pending]) => {
-      localStorage.setItem(key + ':draft', text);
-      localStorage.setItem(key + ':pending', pending);
-    },
-    [`fleet:dialogue:local:${epoch}:global`, message.message, JSON.stringify(message)],
-  );
+  await expect(here(page)).toHaveAccessibleName('Mes PR');
+  held.release('timeout');
   return rig;
 }
 
@@ -163,6 +158,7 @@ for (const [name, words, space, forget] of [
     await expect(here(page)).toHaveAccessibleName(space);
     await expect(page.getByText('Absent du dernier relevé')).toBeInViewport();
     await expect(page.locator('h1:visible').first()).toBeFocused();
+    await page.getByRole('main').focus();
     await page.keyboard.press('p');
     await page.keyboard.press('1');
     await expect(page.getByText('Absent du dernier relevé')).toHaveCount(0);
@@ -175,7 +171,7 @@ async function deferred(page: Page, rig: Rig) {
   await page.keyboard.press('Enter');
   await expect(here(page)).toHaveAccessibleName('Fleet');
   await expect(talk(page).getByText('Envoi à vérifier')).toBeVisible();
-  await expect(page.getByRole('textbox', { name: 'Message à Fleet' })).toHaveValue(pendingMessage.message);
+  await expect(page.getByRole('textbox', { name: 'Message à Fleet' })).toHaveValue(pendingMessage);
   await expect(talk(page).getByRole('button', { name: 'Envoyer', exact: true })).toBeDisabled();
   await rig.refresh();
   await rig.refresh();
@@ -189,7 +185,7 @@ async function deferred(page: Page, rig: Rig) {
 async function settled(page: Page, calls: ReturnType<typeof journal>) {
   await expect(talk(page).getByText('Envoi à vérifier')).toHaveCount(0);
   await expect(page.getByRole('textbox', { name: 'Message à Fleet' })).toHaveValue('');
-  expect(await storage(page)).not.toContain(pendingMessage.message);
+  expect(await storage(page)).not.toContain(pendingMessage);
   expect(calls.filter((q) => q.operation)).toHaveLength(1);
   expect(calls.filter((q) => q.message)).toEqual([]);
 }
@@ -211,19 +207,22 @@ for (const from of ['inside Fleet', 'from another space'])
     await settled(page, calls);
   });
 
+for (const [what, group, words] of [['An agent', 'Agents', 'iris'], ['A check', 'À vérifier', 'oscar']])
 for (const from of ['inside Fleet', 'from another space'])
-  test(`An agent chosen in the search, ${from}, leaves a pending message unchecked`, { tag: '@flow' }, async ({ page }) => {
+  test(`${what} chosen in the search, ${from}, leaves a pending message unchecked`, { tag: '@flow' }, async ({ page }) => {
     const rig = await unsettled(page, (board) => {
       adjust(board);
       Object.assign(board.desktop.missions[0].members[0], {
         generation: '1'.repeat(64),
         pane: { agent: 'Iris', state: 'working', harness: 'Codex' },
       });
+      board.needsYou.blocked = { items: [{ name: 'Oscar' }], more: 0 };
     });
     const calls = from === 'inside Fleet' ? await deferred(page, rig) : journal(rig.chat);
-    await find(page, 'iris');
-    await palette(page).getByRole('group', { name: 'Agents' }).getByRole('option').first().click();
-    await expect(page.getByRole('complementary', { name: /^Discussion · Iris/ })).toBeVisible();
+    await find(page, words);
+    await palette(page).getByRole('group', { name: group }).getByRole('option').first().click();
+    if (what === 'An agent') await expect(page.getByRole('complementary', { name: /^Discussion · Iris/ })).toBeVisible();
+    else await expect(page.locator('[data-part=request-from]')).toHaveText('Oscar, à vérifier\u00a0:');
     await expect(here(page)).toHaveAccessibleName('Fleet');
     await expect(talk(page).getByText('Envoi à vérifier')).toBeVisible();
     const reads = calls.filter((q) => q.conversation).length;
@@ -234,6 +233,35 @@ for (const from of ['inside Fleet', 'from another space'])
     await settled(page, calls);
   });
 
+for (const [when, words] of [['nothing is chosen', null], ['a check is chosen in the search', 'oscar']] as const)
+  test(`A message whose receipt is lost on Fleet is found at the next reading, when ${when}`, { tag: '@flow' }, async ({ page }) => {
+    const rig = await open(page, (board) => {
+      adjust(board);
+      board.needsYou.blocked = { items: [{ name: 'Oscar' }], more: 0 };
+    }, true, true);
+    const { handle } = rig.chat;
+    let silent = true;
+    rig.chat.handle = (q) => {
+      const reply = handle(q);
+      return silent && (q.message || q.operation) ? 'timeout' : reply;
+    };
+    const message = page.getByRole('textbox', { name: 'Message à Fleet' });
+    await message.fill('Où en est la démo ?');
+    await message.press('Enter');
+    await expect(talk(page).getByText('Envoi à vérifier')).toBeVisible();
+    if (words) {
+      await find(page, words);
+      await palette(page).getByRole('group', { name: 'À vérifier' }).getByRole('option').first().click();
+      await expect(page.locator('[data-part=request-from]')).toHaveText('Oscar, à vérifier\u00a0:');
+      await expect(talk(page).getByText('Envoi à vérifier')).toBeVisible();
+    }
+    silent = false;
+    await rig.refresh();
+    await expect(talk(page).getByText('Envoi à vérifier')).toHaveCount(0);
+    await expect(message).toHaveValue('');
+    expect(rig.chat.turns).toHaveLength(1);
+  });
+
 test('C2 · an open general conversation keeps its mode', { tag: '@flow' }, async ({ page }) => {
   const rig = await open(page, adjust, true, true);
   const message = page.getByRole('textbox', { name: 'Message à Fleet' });
@@ -241,7 +269,7 @@ test('C2 · an open general conversation keeps its mode', { tag: '@flow' }, asyn
   await page.getByRole('main').focus();
   await find(page, 'fleet');
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('heading', { level: 1, name: 'Chief' })).toBeFocused();
+  await expect(headline(page)).toBeFocused();
   await expect(message).toHaveValue('Brouillon en cours');
   rig.chat.state.failAck = true;
   await message.focus();
@@ -260,6 +288,7 @@ test(
     const groups = palette(page).locator('[cmdk-group-heading]');
     await expect(groups).toHaveText(['Espaces', 'Décisions']);
     await expect(palette(page).getByRole('option', { name: 'Mes PR' }).locator('kbd')).toHaveText('P');
+    await expect(palette(page).getByRole('option').locator('kbd'), 'a space has a key, what waits has none').toHaveCount(3);
     await expect(palette(page).getByText(/Écris un mot/)).toBeVisible();
     await box(page).fill('REVIEWS  introuvable');
     await expect(palette(page).getByRole('status')).toHaveText(
@@ -364,7 +393,7 @@ test('Moving back up keeps each result below the sticky search field', { tag: '@
 });
 
 test(
-  'S2.1 · the palette finds verifications and omissions, focuses their section reliably and writes nothing',
+  'S2.1 · the palette finds verifications and omissions, puts the one chosen first and writes nothing',
   { tag: '@flow' },
   async ({ page }) => {
     let vanish = false;
@@ -395,31 +424,29 @@ test(
     const before = await storage(page);
     const calls = journal(rig.chat);
 
-    // Non-lead verification (billing) opens the disclosure and focuses its summary reliably.
     await find(page, 'billing');
     const billingOption = palette(page).getByRole('group', { name: 'À vérifier' }).getByRole('option', { name: /billing/ });
     await expect(billingOption).toBeVisible();
     await billingOption.click();
     await expect(palette(page)).toHaveCount(0);
     await expect(here(page)).toHaveAccessibleName('Fleet');
-    await expect.poll(() => focused(page)).toBe('verifications:more');
-    await expect(page.locator('[data-part=verifications] details')).toHaveAttribute('open', '');
-    await expect(page.locator('[data-part=verifications] details')).toContainText('billing');
+    await expect(headline(page)).toBeFocused();
+    await expect(request(page)).toContainText('billing, à vérifier\u00a0:');
 
     // Homonyms both appear in Palette.
     await find(page, 'api');
     await expect(palette(page).getByRole('group', { name: 'À vérifier' }).getByRole('option', { name: /api/ })).toHaveCount(2);
     await page.keyboard.press('Escape');
 
-    // Lead verification (worker-paiement) focuses the main verification section reliably.
     await find(page, 'worker-paiement');
     await palette(page).getByRole('option', { name: /worker-paiement/ }).click();
-    await expect.poll(() => focused(page)).toBe('verifications');
+    await expect(headline(page)).toBeFocused();
+    await expect(request(page)).toContainText('worker-paiement, à vérifier\u00a0:');
 
-    // Omissions entry is searchable and reaches the section cleanly.
     await find(page, 'hors du relevé');
     await palette(page).getByRole('option', { name: /hors du relevé/ }).click();
-    await expect.poll(() => focused(page)).toBe('verifications:more');
+    await expect(headline(page)).toBeFocused();
+    await expect(page.locator('[data-part=opening]').getByText('Deux demandes ne sont pas dans ce relevé.')).toBeInViewport();
 
     expect(await storage(page)).toBe(before);
     onlyReads(calls);
@@ -436,6 +463,23 @@ test(
     await expect(page.locator('h1:visible').first()).toBeFocused();
   },
 );
+
+test('S2.1 · of two checks that read the same, the search opens the one that was chosen', { tag: '@flow' }, async ({ page }) => {
+  const ids = ['01K1', '01K2'];
+  const rig = await open(page, (b) => {
+    b.needsYou.questions = { items: [], more: 0 };
+    b.needsYou.proposals = { items: ids.map((id) => ({ id, agent: 'Factures', summary: 'Publier la version' })), more: 0 };
+  }, true, true);
+  const messages = page.locator('[data-part=message]');
+  for (const [i, id] of [...ids.entries()].reverse()) {
+    await find(page, 'Publier la version');
+    await entry(page, /Publier la version/).nth(i).click();
+    await request(page).getByRole('button', { name: 'M’en parler' }).click();
+    await talk(page).press('Enter');
+    await expect(messages).toHaveCount(ids.length - i);
+    expect(rig.chat.turns.at(-1)!.message).toContain(`check:proposal:${id} Factures`);
+  }
+});
 
 test(
   'S2.1 · searching a verification during an active decision draft keeps the draft intact',
@@ -454,7 +498,8 @@ test(
     await card.getByRole('radio', { name: /Griser/ }).check();
     await find(page, 'billing');
     await palette(page).getByRole('option', { name: /billing/ }).click();
-    await expect.poll(() => focused(page)).toBe('verifications:more');
+    await expect(request(page)).toContainText('billing, à vérifier\u00a0:');
+    await request(page).getByRole('button', { name: 'MCP', exact: true }).click();
     await expect(card.getByRole('radio', { name: /Griser/ })).toBeChecked();
   },
 );
@@ -467,6 +512,7 @@ test('T1 · a palette jump selects the review in both the detail and the discuss
     board.desktop.history.items = [];
     board.prs!.requests!.unshift({ repo: 'atelier/portail', number: 42, title: 'Portail', author: 'alice' });
   }, true, true);
+  await page.getByRole('main').focus();
   await page.keyboard.press('2');
   const info = page.getByRole('complementary', { name: 'PR d’un collègue' });
   await expect(info).toContainText('Portail');
@@ -477,10 +523,11 @@ test('T1 · a palette jump selects the review in both the detail and the discuss
   await rig.refresh();
   await expect(info).toContainText('Guide relu');
   await info.getByRole('button', { name: 'En parler à Fleet' }).click();
-  await expect(page.locator('[data-part=reference-chip]')).toHaveText('Réf · Review atelier/docs #42');
+  await expect(about(page)).toHaveText('À propos de la PR atelier/docs #42');
 });
 
 test('T2 · explain the pending decision instead of reporting another as missing', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize(appWindow);
   const rig = await open(page, undefined, true, true);
   const card = await reviewChoices(page);
   rig.chat.decisions.flags.lost = true;
@@ -499,6 +546,7 @@ test('T2 · explain the pending decision instead of reporting another as missing
 for (const key of ['p', '2']) {
   test(`T2 · slash from ${key} focuses the message after navigation`, { tag: '@flow' }, async ({ page }) => {
     await open(page, undefined, true, true);
+    await page.getByRole('main').focus();
     await page.keyboard.press(key);
     await expect(here(page)).toContainText(key === 'p' ? 'Mes PR' : 'Reviews');
     await page.keyboard.press('/');

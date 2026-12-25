@@ -154,6 +154,7 @@ test(
         { repo: 'atelier/vide', number: 42 },
       ];
     });
+    await page.getByRole('main').focus();
     await page.keyboard.press('4');
     expect(await outline(page, 'Reviews')).toEqual([
       'Reviews',
@@ -732,7 +733,7 @@ for (const width of [900, 1280]) {
       b.prs = null;
       b.desktop.watchError = true;
     }, true, true);
-    const verification = page.locator('[data-part=readonly-decision]').getByText('À vérifier');
+    const verification = page.locator('[data-part=readonly-decision]').getByText('Décision en lecture seule.');
     await expect.soft(verification).toHaveAttribute('data-tone', 'warning', { timeout: 1000 });
     await page.keyboard.press('2');
     for (const text of [/^Demandes GitHub indisponibles/, /^Relevé incomplet · Historique/]) {

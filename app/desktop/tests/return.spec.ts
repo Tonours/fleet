@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { open, seedMessages } from './rig';
+import { afterWorkspaceResize, open, seedMessages } from './rig';
 
 const block = (page: Page) => page.locator('[data-part=return]');
 const lu = (page: Page) => block(page).getByRole('button', { name: 'Lu', exact: true });
@@ -66,6 +66,21 @@ test('AC-3 · four keys open the recap, read it and mark it as read', { tag: '@f
   await expect.poll(() => marks.length).toBe(1);
   confirm();
   await expect(read(page)).toHaveCSS('visibility', 'visible');
+});
+
+test('AC-3 · the opened recap and its Lu stay in view when Tab follows Enter before the page is drawn', { tag: '@flow' }, async ({ page }) => {
+  const { marks } = await start(page);
+  await page.keyboard.press('j');
+  await expect(block(page).locator('summary')).toBeFocused();
+  /** Both keys in one frame: the page is told how much it grew with the focus already out of what grew. */
+  await block(page).evaluate((el) => {
+    el.querySelector('summary')!.click();
+    el.querySelector<HTMLElement>('[data-action=read]')!.focus();
+  });
+  await afterWorkspaceResize(page);
+  for (const part of [block(page).locator('summary'), lu(page)]) await expect(part).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press('Enter');
+  await expect.poll(() => marks.length).toBe(1);
 });
 
 test('AC-3 · a failed acknowledgement leaves Lu recoverable, and leaving clears the read banner', { tag: '@flow' }, async ({ page }) => {
@@ -299,8 +314,10 @@ test('G1 · once read, the hidden acknowledgement is no longer a stop for j and 
   await lu(page).click();
   await expect(read(page)).toHaveCSS('visibility', 'visible');
   await page.getByRole('main').focus();
-  await page.keyboard.press('k');
-  await expect(page.locator('main [data-item]:focus')).toHaveCount(1);
+  for (const key of ['k', 'j']) {
+    await page.keyboard.press(key);
+    await expect(page.getByRole('main')).toBeFocused();
+  }
 });
 
 test('G1 · archived repair wording from an older daemon reads as unverified', { tag: '@flow' }, async ({ page }) => {

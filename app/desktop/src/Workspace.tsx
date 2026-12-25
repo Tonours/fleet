@@ -1,8 +1,6 @@
-import { anchorTranscript, rememberTranscriptTop } from './transcriptAnchor';
 import { PollClock } from './pollClock';
-import { QuestionHeading, questionLabel } from './Titles';
-import { ArrowDown, ArrowUp, TriangleAlert } from 'lucide-react';
 import {
+  Fragment,
   memo,
   startTransition,
   useCallback,
@@ -10,6 +8,7 @@ import {
   useDeferredValue,
   useEffect,
   useEffectEvent,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -18,25 +17,40 @@ import {
   type RefObject,
 } from 'react';
 import { createPortal, flushSync } from 'react-dom';
-import { DecisionPicker } from '#components/decision-picker';
+import { AtWork } from '#components/at-work';
+import { Opening } from '#components/chief';
 import { FootLine } from '#components/foot-line';
 import { Notice } from '#components/notice';
+import { LostDecision } from '#components/lost-decision';
+import { Acts, Asked, prose } from '#components/request';
 import type { Tool } from '#components/tool-menu';
 import { Spaces } from '#components/spaces';
 import { StatusLabel } from '#components/status-label';
 import { Stopped, type Stop } from '#components/stopped';
-import { VerificationsSection } from '#components/verifications';
+import { Check } from '#components/verifications';
 import { Button } from '#components/ui/button';
-import { dateLabel, present, queueCueSummary, questionKey, type QuestionEntry } from './board';
+import { present, questionKey, verificationRecourse } from './board';
 import { type Cursor, type Scope, type Space, pullKey, shortcuts, spaces } from './desktop';
 import { isDesktopMessageAvailable } from './dialogueState';
-import { Decision } from './Decision';
+import { Decision, type AnswerKeys } from './Decision';
 import { Help } from './Help';
 import { singleKeys, useSingleKeys } from './singleKeys';
 import { holdTracking, trackingPlace } from './ReviewTracking';
-import { type Detail, type Draft, display, hasDecisionDraft, peek, pendingId } from './decisions';
-import { broughtBack, clearing, inView } from './inView';
-import { behindModal, focusTitle, ReturnFocus } from './modal';
+import {
+  type Detail,
+  type Draft,
+  type Prompt,
+  type Receipt,
+  hasDecisionDraft,
+  peek,
+  pendingId,
+  predecessors,
+} from './decisions';
+import { broughtBack, clearing, inView, isRead } from './inView';
+import { columns, useMedia } from './media';
+import { behindModal, focusTitle, modalOpen, ReturnFocus } from './modal';
+import { headline } from './opening';
+import { createPlace, type Place, type Unseen } from './place';
 import { Palette, type Goal, type Loaded } from './Palette';
 import { Access } from './AccessDialog';
 import { AgentPane, AgentsDialog } from './AgentDetail';
@@ -48,12 +62,15 @@ import { Queue } from './QueueDialog';
 import { ResultDialog } from './ResultDialog';
 import type { Pull } from './proofs';
 import { identity } from './requests';
-import { Conversation, type ChatReference } from './Conversation';
+import { Conversation } from './Conversation';
 import { QueuedMessages, useChiefQueue } from './ChiefQueue';
 import { useReturn } from './Return';
 import { Reviews } from './Reviews';
-import { useNews } from './visits';
+import { useAnswers } from './useAnswers';
+import { useNews, useVisit } from './visits';
+import { about, countOf, handed, reminder, waitingList, type Waiting } from './waiting';
 import { isRecent, Personal } from './Work';
+import type { ChatReference } from './writing';
 
 /**
  * Keeps native disclosure state and scroll anchors mounted while hidden. A hidden
@@ -72,7 +89,7 @@ type Private = 'access' | 'blockages';
 type DialogState =
   | 'help'
   | 'search'
-  | { kind: 'agents'; filter?: string }
+  | { kind: 'agents'; filter?: string; only?: string[] }
   | 'queue'
   | Private
   | `${Private}FromQueue`;
@@ -102,92 +119,24 @@ interface Props extends Scope {
   onDraftStateChange?: (hasDraft: boolean) => void;
 }
 
+/** What the first column asks now, for the subject beside it. A check has no thread. */
+export interface Asking {
+  id: string;
+  /** The one that asks. Unknown while the decision is being read. */
+  thread?: string | null;
+  question: Prompt | null;
+  /** When it asked, as the board says it. */
+  asked?: string;
+}
+
+/** A decision that keeps the place whatever the reading says: the owner asked for it, or its send met another one. */
+type Held =
+  | { id: string; text: string; kind: 'conflict' }
+  | { id: string; text: string; kind: 'requested'; detail: Detail };
+
 type Position = { top: number; focus?: HTMLElement; anchor?: HTMLElement; offset?: number; tracking?: number };
 
-type ReadingBookmark = {
-  scrollTop: number;
-  anchor?: HTMLElement;
-  turnSeq?: string;
-  blockIndex?: number;
-  offset?: number;
-  returnFocus?: HTMLElement | null;
-};
-
 const READABLE_BLOCK_SELECTOR = 'h1, h2, h3, h4, p, li, pre, blockquote, [data-part=web-link]';
-
-function captureReadingBookmark(main: HTMLElement, lastReadingFocus: HTMLElement | null): ReadingBookmark {
-  const view = clearing(main);
-  const transcript = main.querySelector<HTMLElement>('[data-part=transcript]');
-  let anchor: HTMLElement | undefined;
-  let turnSeq: string | undefined;
-  let blockIndex: number | undefined;
-
-  if (transcript) {
-    const turns = [...transcript.querySelectorAll<HTMLElement>('article[data-part=message][data-turn-seq]')];
-    const visibleTurns = turns.filter((turn) => {
-      const rect = turn.getBoundingClientRect();
-      return rect.height > 0 && rect.bottom > view.top + 8 && rect.top < view.bottom - 8;
-    });
-    for (const turn of visibleTurns) {
-      const blocks = [...turn.querySelectorAll<HTMLElement>(READABLE_BLOCK_SELECTOR)].filter(
-        (el) => el.getBoundingClientRect().height > 0,
-      );
-      const exactIndex = blocks.findIndex((el) => {
-        const rect = el.getBoundingClientRect();
-        return rect.top >= view.top + 4 && rect.top < view.bottom - 16;
-      });
-      const fallbackIndex =
-        exactIndex >= 0
-          ? exactIndex
-          : blocks.findIndex((el) => el.getBoundingClientRect().bottom > view.top + 8);
-      if (fallbackIndex >= 0) {
-        anchor = blocks[fallbackIndex];
-        turnSeq = turn.dataset.turnSeq;
-        blockIndex = fallbackIndex;
-        break;
-      }
-    }
-    if (!anchor && visibleTurns[0]) {
-      anchor = visibleTurns[0];
-      turnSeq = visibleTurns[0].dataset.turnSeq;
-    }
-  }
-
-  const returnFocus =
-    lastReadingFocus &&
-    lastReadingFocus.isConnected &&
-    main.contains(lastReadingFocus) &&
-    !!lastReadingFocus.closest('[data-part=composer], [data-part=transcript]')
-      ? lastReadingFocus
-      : null;
-
-  return {
-    scrollTop: main.scrollTop,
-    anchor,
-    turnSeq,
-    blockIndex,
-    offset: anchor ? anchor.getBoundingClientRect().top - main.getBoundingClientRect().top : undefined,
-    returnFocus,
-  };
-}
-
-function resolveBookmarkAnchor(main: HTMLElement, bookmark: ReadingBookmark): HTMLElement | undefined {
-  if (bookmark.anchor?.isConnected && bookmark.anchor.getClientRects().length > 0) {
-    return bookmark.anchor;
-  }
-  if (!bookmark.turnSeq) return undefined;
-  const turn = main.querySelector<HTMLElement>(
-    `[data-part=transcript] article[data-part=message][data-turn-seq="${CSS.escape(bookmark.turnSeq)}"]`,
-  );
-  if (!turn) return undefined;
-  if (bookmark.blockIndex !== undefined) {
-    const blocks = [...turn.querySelectorAll<HTMLElement>(READABLE_BLOCK_SELECTOR)].filter(
-      (el) => el.getBoundingClientRect().height > 0,
-    );
-    if (blocks[bookmark.blockIndex]) return blocks[bookmark.blockIndex];
-  }
-  return turn;
-}
 
 function remember(main: HTMLElement, focus?: HTMLElement): Position {
   const edge = main.getBoundingClientRect().top;
@@ -226,6 +175,25 @@ function remember(main: HTMLElement, focus?: HTMLElement): Position {
   return { top: main.scrollTop, focus, anchor, offset: anchor && anchor.getBoundingClientRect().top - edge };
 }
 
+/** Without the conversation, what waits is alone on its page, over what stops the owner. */
+function Alone({ place, opening, line }: { place: Place; opening: ReactNode; line: (unseen: Unseen) => ReactNode }) {
+  const list = useRef<HTMLDivElement>(null);
+  const foot = useRef<HTMLElement>(null);
+  const [unseen, setUnseen] = useState<Unseen>({ latest: false, request: false });
+  useLayoutEffect(() => place.attach(list.current!, foot.current!, setUnseen), [place]);
+  return (
+    <>
+      <div data-part="transcript" ref={list}>
+        <div data-part="room" aria-hidden />
+        {opening}
+      </div>
+      <footer ref={foot} data-part="foot" className="foot">
+        <FootLine>{line(unseen)}</FootLine>
+      </footer>
+    </>
+  );
+}
+
 function restore(main: HTMLElement, position?: Position) {
   main.scrollTop = position?.top ?? 0;
   if (position?.tracking !== undefined) holdTracking(main, position.tracking);
@@ -258,15 +226,6 @@ function restore(main: HTMLElement, position?: Position) {
       target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
   }
-}
-
-/** What waits on the owner is above or below the part of Fleet that shows. */
-function priorityOutOfView(scroller: HTMLElement, fleet: HTMLElement) {
-  const primary = fleet.querySelector('[data-part=priority]') ?? fleet.querySelector('[data-part=verifications]');
-  if (!primary) return false;
-  const view = clearing(scroller);
-  const rect = primary.getBoundingClientRect();
-  return rect.height > 0 && (rect.bottom <= view.top + 12 || rect.top >= view.bottom - 12);
 }
 
 export const Workspace = memo(function Workspace(props: Props) {
@@ -320,21 +279,19 @@ export const Workspace = memo(function Workspace(props: Props) {
     };
   }, []);
   const [committed, setCommitted] = useState<string[]>([]);
-  const [pinnedDecision, setPinnedDecision] = useState<
-    | { id: string; text: string; kind: 'receipt' | 'conflict' }
-    | { id: string; text: string; kind: 'requested'; detail: Detail }
-  >();
+  const [held, hold] = useState<Held>();
   const [chatRef, setChatRef] = useState<ChatReference | null>(null);
   const [revealComposer, setRevealComposer] = useState(false);
   const [conversationAvailable, setConversationAvailable] = useState<boolean>();
   const [conversationDraft, setConversationDraft] = useState(false);
-  const [priorityOffscreen, setPriorityOffscreen] = useState(false);
-  const [readingBookmark, setReadingBookmark] = useState<ReadingBookmark | null>(null);
-  const fleetRef = useRef<HTMLElement>(null);
-  const lastReadingFocus = useRef<HTMLElement | null>(null);
-  function markCommitted(id: string) {
-    setCommitted((ids) => (ids.includes(id) ? ids : [...ids, id]));
-  }
+  const [place] = useState(createPlace);
+  /** The opening comes after all that was said by then. */
+  const [raised, raise] = useState({ answers: 0 });
+  const { given, add } = useAnswers(props);
+  const title = useRef<HTMLHeadingElement>(null);
+  const keys: AnswerKeys = useRef(null);
+  const askedId = useId();
+  const wide = useMedia(columns);
   const decisionDraft = d.decisions && hasDecisionDraft(props, props.drafts);
   // What waits in the queue is said on the same line, by its number: it is no draft.
   const halted = stopped && <Stopped {...stopped} kept={conversationDraft || !!decisionDraft} />;
@@ -401,9 +358,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   const landed = useRef<{ focus: Element | null; top: number }>(null);
   // A space not redrawn yet still holds the actions of an earlier drawing.
   const shown = useRef(space);
-  const [picked, pick] = useState<QuestionEntry | undefined>(() =>
-    pending ? undefined : present(board).questionEntries[0],
-  );
+  const [picked, pick] = useState<Waiting | undefined>(() => (pending ? undefined : waitingList(present(board))[0]));
   const loaded = useRef<Loaded[]>([]);
   // What had the focus when the palette opened: the palette owns it from then on.
   const before = useRef<Element>(null);
@@ -418,16 +373,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   const noticeSlot = document.getElementById('notices');
 
   const presented = present(board, { committed });
-  const {
-    attention,
-    questions: visibleQuestions,
-    questionEntries,
-    verifications,
-    omitted,
-    partial,
-  } = presented;
-  const pendingExtra = !!pending && !visibleQuestions.some((q) => q.id === pending);
-  const queueCue = queueCueSummary(presented, pendingExtra);
+  const { attention, questions: visibleQuestions, questionEntries, verifications, omitted } = presented;
   const letters = useSingleKeys();
   const blocked = board.needsYou.blocked.items.length + omitted.counts.blocked;
   const trust = board.needsYou.trust.items.length + omitted.counts.trust;
@@ -444,48 +390,67 @@ export const Workspace = memo(function Workspace(props: Props) {
     offer(tools);
     return () => offer([]);
   }, [offer, tools]);
+  /** The search holds them all, and the queue that no menu holds. */
+  const offered: Tool[] = [
+    tools[0],
+    ...(entire ? [{ label: 'Toutes les demandes', open: () => setDialog('queue'), disabled: props.disabled }] : []),
+    ...entries,
+    ...tools.slice(1),
+  ];
 
   const Observation = typeof dialog === 'string' && dialog.startsWith('blockages') ? Blockages : Access;
 
   // Keep the exact question being read. Another group sharing a member can
   // have different choices, and an omission does not prove a resolution.
-  const currentEntry = picked && questionEntries.find(entry => entry.key === picked.key);
-  const lost = picked?.question.id && d.decisions && picked.question.actionable &&
-    !currentEntry?.question.actionable && !pinnedDecision && !pending && !committed.includes(picked.question.id)
+  const kept = d.decisions ? (pending ?? held?.id) : undefined;
+  /** A decision that keeps the place is counted, even once it has left the reading. */
+  const unread = kept !== undefined && !questionEntries.some((entry) => entry.question.id === kept) && {
+    key: `id:${kept}`,
+    question: { id: kept, asker: '', text: held?.text ?? 'Envoi en attente', actionable: true },
+  };
+  const waits = waitingList({ questionEntries: unread ? [unread, ...questionEntries] : questionEntries, verifications });
+  const known = picked && waits.find(({ key }) => key === picked.key);
+  const lost = picked?.question?.id && d.decisions && picked.question.actionable &&
+    !known?.question?.actionable && !kept && !committed.includes(picked.question.id)
     ? picked.question : undefined;
-  const selectedEntry = lost ? undefined : currentEntry ?? questionEntries[0];
-  const selectedQuestion = selectedEntry?.question;
-  const saved = lost?.id && peek(props, lost.id, props.drafts);
-  const alternatives = lost ? questionEntries.filter(entry => entry !== currentEntry) : [];
-  const lostHeading = useRef<HTMLHeadingElement>(null);
-  const decisionRoot = useRef<HTMLElement | null>(null);
-  // Both the editor and its suspended draft can disappear during a poll.
-  const editorRef = useCallback((editor: HTMLElement | null) => {
-    decisionRoot.current = editor;
-    if (!editor) return;
+  const first = lost ? undefined : kept ? waits.find((one) => one.question?.id === kept) : (known ?? waits[0]);
+  const next = waits.filter((one) => one !== (lost ? known : first));
+  const asks = first?.question;
+  /** One that keeps the place stays an answer to give or to verify, even if its thread has ended meanwhile. */
+  const deciding = asks?.id && d.decisions && (asks.actionable || asks.id === kept) ? { id: asks.id, text: asks.text } : undefined;
+  const [asking, setAsking] = useState<{ decision: string; question: Prompt | null }>();
+  const question = (deciding && asking?.decision === deciding.id && asking.question) || null;
+  const requestId = question?.id ?? (lost ?? asks)?.id ?? first?.key;
+  /** What the first column asks. It changes with the question, never with the news. Null when nothing waits. */
+  const request: Asking | null = requestId === undefined ? null : {
+    id: requestId,
+    thread: deciding ? question?.thread : null,
+    question,
+    asked: (lost ?? asks)?.createdAt,
+  };
+  /** A decision opened from the queue starts from the exact reading just verified. */
+  const [opened, countOpened] = useState(0);
+  const cardKey = lost ? `lost:${lost.id}` : deciding ? `${deciding.id}:${opened}` : first?.key;
+  /** The request that the app opens on is there at once. The next ones appear in its place. */
+  const [atFirst] = useState(cardKey);
+  /** What waits can leave with the focus, even during a poll. */
+  const card = useCallback((el: HTMLElement | null) => {
+    if (!el) return;
     return () => {
-      decisionRoot.current = null;
-      const focused = document.activeElement;
-      if (!focused || !editor.contains(focused)) return;
-      // Wheel scrolling can leave keyboard focus inside a card above the reader.
-      const main = editor.closest('main');
-      const viewport = main && clearing(main);
-      const bounds = focused.getBoundingClientRect();
-      const visible = viewport && bounds.bottom > viewport.top && bounds.top < viewport.bottom;
+      const held = document.activeElement;
+      if (!(held instanceof HTMLElement) || !el.contains(held)) return;
+      const seen = inView(held);
       // Snapshot anchoring finishes after layout effects. Respect any newer focus.
       queueMicrotask(() => {
         if (document.activeElement !== document.body) return;
-        const heading = decisionRoot.current?.querySelector('h2');
-        heading?.focus({ preventScroll: true });
-        if (visible) heading?.scrollIntoView({ block: 'nearest' });
+        title.current?.focus({ preventScroll: true });
+        if (seen) title.current?.parentElement?.scrollIntoView({ block: 'nearest' });
       });
     };
   }, []);
   useLayoutEffect(() => {
-    if (space === 'chief' && !pending && !pinnedDecision && !lost && selectedEntry?.key !== picked?.key) {
-      pick(selectedEntry);
-    }
-  }, [space, pending, pinnedDecision, lost, selectedEntry, picked]);
+    if (space === 'chief' && !kept && !lost && first?.key !== picked?.key) pick(first);
+  }, [space, kept, lost, first, picked]);
 
   const hasQuestionsOrPending = visibleQuestions.length > 0 || !!pending;
   const hasVerificationsOrOmitted = verifications.length > 0 || omitted.total > 0;
@@ -497,24 +462,36 @@ export const Workspace = memo(function Workspace(props: Props) {
       : 'Décisions en attente'
     : 'Vérifications en attente';
 
-  const hasAnotherActionable = visibleQuestions.some((q) => q.actionable && q.id);
-  const activeDecision =
-    pending && d.decisions
-      ? { id: pending, text: selectedQuestion?.id === pending ? selectedQuestion.text : 'Envoi en attente' }
-      : pinnedDecision && d.decisions
-        ? pinnedDecision
-        : selectedQuestion && selectedQuestion.actionable && selectedQuestion.id && d.decisions
-          ? { id: selectedQuestion.id, text: selectedQuestion.text }
-          : undefined;
-  const showReadOnlyCard = !activeDecision && !!selectedQuestion;
-  const showingReceipt = !!(
-    pinnedDecision?.kind === 'receipt' &&
-    activeDecision?.id === pinnedDecision.id &&
-    !pending
-  );
-  const showingPinned = !!(pinnedDecision && activeDecision?.id === pinnedDecision.id && !pending);
-  // ADR 0046: at most one filled (variant="default") CTA visible across `main`.
-  const hasFilledDecisionCta = !!activeDecision && (!showingReceipt || hasAnotherActionable);
+  /** A title that takes the focus shows it once a key was used: not when the app opens, nor after a click. */
+  const pointed = () => title.current?.closest('main')?.setAttribute('data-pointer-focus', '');
+  /** The answers that the owner gave before this visit. */
+  const [earlier, forget] = useState(0);
+  /** The app opened again while another space was on screen: Fleet starts from what waits once it is back. */
+  const late = useRef(false);
+  /** The app opens again, on what waits first now, unless the owner had left something open or half written. */
+  const visit = useVisit(board.at, () => {
+    forget(given.length);
+    if (pane || modalOpen() || conversationDraft || decisionDraft) return;
+    flushSync(() => {
+      if (!kept && !lost) pick(undefined);
+      raise({ answers: given.length });
+    });
+    late.current = space !== 'chief';
+    if (late.current) return;
+    place.start();
+    pointed();
+    title.current?.focus({ preventScroll: true });
+  });
+  const greeting = headline({
+    board,
+    now: board.at,
+    opened: visit.before,
+    answered: given.length > earlier,
+    committed,
+    error: props.disabled ? 'unavailable' : null,
+  });
+  const count = countOf(waits);
+  const last = given.length > raised.answers ? given.at(-1)?.receipt : undefined;
 
   function go(to: Space, quiet = false, inside = true) {
     defer(quiet);
@@ -551,33 +528,65 @@ export const Workspace = memo(function Workspace(props: Props) {
     setSpace(to);
   }
 
+  /** Under 75rem what is open covers the conversation: going there closes it. */
+  function toChief(quiet = false) {
+    if (!matchMedia('(min-width: 75rem)').matches) setPane(undefined);
+    go('chief', quiet);
+  }
+
+  /** What waits shows from its first line, with its keys. On one page it comes after all that was said. */
+  function toRequest(item?: Waiting, decision?: Held, quiet = false) {
+    flushSync(() => {
+      setDialog(undefined);
+      toChief(quiet);
+      if (pending && (item || decision)) {
+        if ((decision?.id ?? item?.question?.id) !== pending) setBlockedBySend(pending);
+      } else if (item || decision) {
+        if (item) pick(item);
+        hold(decision);
+      }
+      if (!wide) raise({ answers: given.length });
+    });
+    place.request();
+    title.current?.focus({ preventScroll: true });
+  }
+  const reach = (item: Waiting) => () => toRequest(item);
+
+  /** The daemon has the answer: what waits next takes the place, and the answer goes on in the conversation. */
+  function confirm(receipt: Receipt, draft?: Draft) {
+    const focused = document.activeElement;
+    const opening = title.current?.closest('[data-part=opening]');
+    const asked = opening?.querySelector('[data-part=priority]');
+    /** On one page the owner can read something else by the time the answer is there: the page stays with them. */
+    const there = wide || !asked || isRead(asked);
+    const mine = !!opening?.contains(focused) ||
+      (there && (!focused || [document.body, main.current].some((el) => el === focused)));
+    const ids = [receipt.id, ...predecessors(draft?.detail), ...(draft?.detail.questions ?? []).map(({ id }) => id)];
+    flushSync(() => {
+      add(receipt, draft);
+      setCommitted((all) => [...new Set([...all, ...ids])]);
+      hold(undefined);
+    });
+    if (wide || (there && mine)) place.request();
+    if (mine) title.current?.focus({ preventScroll: true });
+  }
+
   const canMessage = !props.disabled && !board.paused && isDesktopMessageAvailable(d) && conversationAvailable !== false;
   const discussion = d.dialogue ? { open: talkAbout, label: canMessage ? 'En parler à Fleet' : 'Préparer un brouillon' } : undefined;
 
   function talkAbout(ref: ChatReference) {
-    setReadingBookmark(null);
+    toChief();
     setRevealComposer(true);
     setChatRef(ref);
-    go('chief');
   }
 
   function selectDecisionById(id: string, detail?: Detail) {
-    const found = questionEntries.find((entry) => entry.question.id === id && entry.question.actionable);
-    if (detail) {
-      const text = detail.title ?? detail.questions[0]?.text ?? 'Décision';
-      setPinnedDecision({ id, text, kind: 'requested', detail });
-      if (found) pick(found);
-    } else if (found) {
-      pick(found);
-      setPinnedDecision(undefined);
-    } else return;
-    aim({ space: 'chief', target: 'question:' + id });
+    const found = waits.find((one) => one.question?.id === id && one.question.actionable);
+    if (detail) toRequest(found, { id, text: detail.title ?? detail.questions[0]?.text ?? 'Décision', kind: 'requested', detail });
+    else if (found) toRequest(found);
   }
 
-  // A decision opened from the queue starts from the exact reading just verified.
-  const [opened, countOpened] = useState(0);
   function decideExactly(detail: Detail) {
-    setDialog(undefined);
     countOpened((n) => n + 1);
     selectDecisionById(detail.id, detail);
   }
@@ -632,10 +641,10 @@ export const Workspace = memo(function Workspace(props: Props) {
   }, [board, props.disabled, props.target, daemonKey]);
 
   /** Follow the palette. It only moves the view and the focus. */
-  function reach(to: Goal) {
+  function follow(to: Goal) {
     if (to.tool) {
       // The search lists what the menu held when it opened. The tool may have left since.
-      const tool = [...tools, ...entries].find((tool) => tool.label === to.tool && !tool.disabled);
+      const tool = offered.find((tool) => tool.label === to.tool && !tool.disabled);
       setAbsent(tool ? undefined : to.tool);
       // The focus is back where it was before the search: what the tool opens returns it there.
       flushSync(() => setDialog(undefined));
@@ -647,187 +656,62 @@ export const Workspace = memo(function Workspace(props: Props) {
       return;
     }
 
-    let resolved: Goal = to;
+    /**
+     * Only a decision chosen there looks for the receipt of a message that is held back. On Fleet nothing is held back:
+     * the conversation looks for it at each of its readings, whatever the owner opens or does not. So a check chosen
+     * there changes nothing: it leaves the message held back when it was, and only then.
+     */
+    const quiet = !to.question && (space !== 'chief' || deferred);
+    /** What the search led to has left the reading: nothing takes its place. */
+    const miss = (what: string) => {
+      setDialog(undefined);
+      toChief(quiet);
+      setAbsent(what);
+    };
     if (to.accessList) {
       const scope = to.accessList;
       if (checks && !props.disabled && scope.target === props.target && scope.connection === daemonKey &&
           scope.epoch === d.feed.cursor.epoch) {
         setDialog('access');
-        return;
-      }
-      resolved = { space: 'chief', target: 'missing:verification' };
-    } else if (to.verification) {
+      } else miss('Vérification');
+      return;
+    }
+    if (to.verification) {
       const v = to.verification;
       const sameScope = v.target === props.target && v.epoch === board.desktop.feed.cursor.epoch;
-      if (!sameScope) {
-        resolved = { space: 'chief', target: 'missing:verification' };
-      } else if (v.omitted) {
-        resolved =
-          omitted.total > 0
-            ? { space: 'chief', target: verifications.length > 0 ? 'verifications:more' : 'verifications' }
-            : { space: 'chief', target: 'missing:verification' };
-      } else {
-        const currentIndex = verifications.findIndex(
-          (item) => item.kind === v.kind && item.title === v.title && item.detail === v.detail,
-        );
-        if (currentIndex === -1) {
-          resolved = { space: 'chief', target: 'missing:verification' };
-        } else if (currentIndex === 0) {
-          resolved = { space: 'chief', target: 'verifications' };
-        } else {
-          resolved = { space: 'chief', target: 'verifications:more' };
-        }
-      }
+      const item = waits.find(({ key }) => key === v.key);
+      if (sameScope && (v.key ? item : omitted.total)) toRequest(item, undefined, quiet);
+      else miss('Vérification');
+      return;
+    }
+    if (to.question) {
+      const { question } = to;
+      const { id } = question;
+      const found = waits.find((one) => one.question && (id ? one.question.id === id : one.question === question));
+      /** One that could be answered here is told lost in its own place, with its draft. */
+      const answerable = id && question.actionable && d.decisions && !committed.includes(id);
+      if (found) toRequest(found);
+      else if (answerable) {
+        toRequest(waitingList({ questionEntries: [{ key: questionKey(question), question }], verifications: [] })[0]);
+      } else miss('Décision');
+      return;
     }
 
-    const stayInChief = resolved.space === 'chief' && space === 'chief' && !resolved.question;
-    go(resolved.space, stayInChief ? deferred : resolved.space === 'chief' && !resolved.question);
+    if (to.space === 'chief') toChief(quiet);
+    else go(to.space);
     setDialog(undefined);
-    if (resolved.space === 'personal') resetPersonal(n => n + 1);
-    if (resolved.space === 'reviews') setReviewJump({ target: resolved.target });
-    if (resolved.question) {
-      if (pending && resolved.question.id !== pending) {
-        setBlockedBySend(pending);
-        aim({ space: 'chief', target: 'question:' + pending });
-        return;
-      }
-      setPinnedDecision(undefined);
-      const matched =
-        questionEntries.find((entry) => entry.question.id && entry.question.id === resolved.question!.id) ?? {
-          key: questionKey(resolved.question),
-          question: resolved.question,
-        };
-      pick(matched);
-    }
-    const pr = board.prs?.groups?.flatMap((g) => g.items).find((x) => pullKey('personal', x) === resolved.target);
+    if (to.space === 'personal') resetPersonal(n => n + 1);
+    if (to.space === 'reviews') setReviewJump({ target: to.target });
+    const pr = board.prs?.groups?.flatMap((g) => g.items).find((x) => pullKey('personal', x) === to.target);
     if (pr && !isRecent(pr, clock.read().at)) setRecent(false);
-    if (resolved.space === 'personal' && pr) {
+    if (to.space === 'personal' && pr) {
       setPersonalJump((prev) => ({ pull: identity(pr), seq: (prev?.seq ?? 0) + 1 }));
     }
     // The conversation can still be loading when the palette closes.
-    if (resolved.target === 'alert-settings' && d.dialogue && !props.disabled) {
-      visitAlerts(visit => visit + 1);
-    } else aim(resolved);
-  }
-
-  useEffect(() => {
-    const fleet = fleetRef.current;
-    if (!fleet) return;
-    const onFocusIn = (event: FocusEvent) => {
-      const target = event.target;
-      if (!(target instanceof HTMLElement) || !target.closest('[data-part=composer], [data-part=transcript]')) return;
-      // The line above the field leads to the request and back: the owner was not reading there.
-      if (!target.closest('[data-part=line]')) lastReadingFocus.current = target;
-    };
-    fleet.addEventListener('focusin', onFocusIn);
-    return () => fleet.removeEventListener('focusin', onFocusIn);
-  }, []);
-
-  useLayoutEffect(() => {
-    const scroller = main.current;
-    const fleet = fleetRef.current;
-    if (!scroller || !fleet || space !== 'chief') {
-      setPriorityOffscreen(false);
-      return;
-    }
-    const measure = () => {
-      const off = !!queueCue && priorityOutOfView(scroller, fleet);
-      setPriorityOffscreen(off);
-      if (off && scroller.scrollTop > 24) {
-        const transcript = fleet.querySelector<HTMLElement>('[data-part=transcript]');
-        if (transcript && transcript.getBoundingClientRect().top <= clearing(scroller).top + 24) {
-          setReadingBookmark(null);
-        }
-      }
-    };
-    measure();
-    scroller.addEventListener('scroll', measure, { passive: true });
-    const observer = new ResizeObserver(measure);
-    observer.observe(scroller);
-    observer.observe(fleet);
-    return () => {
-      scroller.removeEventListener('scroll', measure);
-      observer.disconnect();
-    };
-  }, [
-    main,
-    space,
-    queueCue?.label,
-    attention,
-    visibleQuestions.length,
-    verifications.length,
-    omitted.total,
-    Boolean(activeDecision),
-    showReadOnlyCard,
-  ]);
-
-  function jumpToPriority(pointer: boolean) {
-    const scroller = main.current;
-    const fleet = fleetRef.current;
-    if (!scroller || !fleet) return;
-    // A detail may have arrived in this frame, before its resize notification.
-    const transcript = fleet.querySelector<HTMLElement>('[data-part=transcript]');
-    if (transcript) anchorTranscript(transcript, scroller);
-    const heading =
-      // An answered card keeps its place with the way to the next decision.
-      fleet.querySelector<HTMLElement>('[data-part=priority] [data-action=next-decision]') ??
-      fleet.querySelector<HTMLElement>(
-        '[data-part=priority] [data-part=ask-decision]:not([data-settled]) :is(h1, h2), [data-part=priority] [data-part=readonly-decision] :is(h1, h2), [data-part=verifications] [data-part=verification-lead] h2',
-      ) ??
-      fleet.querySelector<HTMLElement>('[data-part=priority], [data-part=verifications]');
-    // In view already, nothing is left behind to come back to. Measured now: a scroll may not have been handled yet.
-    if (priorityOutOfView(scroller, fleet) || (scroller.scrollTop > 0 && heading && !inView(heading))) {
-      const bookmark = captureReadingBookmark(scroller, lastReadingFocus.current);
-      flushSync(() => {
-        setReadingBookmark(bookmark);
-        setPriorityOffscreen(false);
-      });
-    }
-    if (pointer) scroller.setAttribute('data-pointer-focus', '');
-    else scroller.removeAttribute('data-pointer-focus');
-    scroller.scrollTop = 0;
-    if (heading) {
-      if (heading.tabIndex < 0) heading.tabIndex = -1;
-      heading.focus({ preventScroll: true });
-      // From the top, what waits may still be below a short window.
-      heading.scrollIntoView({ block: 'nearest' });
-    } else {
-      scroller.focus({ preventScroll: true });
-    }
-  }
-
-  function returnToReading(pointer: boolean) {
-    const scroller = main.current;
-    const bookmark = readingBookmark;
-    if (!scroller || !bookmark) return;
-    const targetEl = resolveBookmarkAnchor(scroller, bookmark);
-    flushSync(() => {
-      setReadingBookmark(null);
-      // Restore the docked composer before returning keyboard focus to it.
-      // Waiting for the scroll event can reveal the field at the end of the list.
-      setPriorityOffscreen(true);
-    });
-    if (targetEl && bookmark.offset !== undefined) {
-      const currentOffset = targetEl.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
-      scroller.scrollTop += currentOffset - bookmark.offset;
-    } else {
-      scroller.scrollTop = bookmark.scrollTop;
-    }
-    if (pointer) scroller.setAttribute('data-pointer-focus', '');
-    else scroller.removeAttribute('data-pointer-focus');
-    // A disclosure may have resized above the bookmark in this very frame.
-    // The restored offset already includes it. Do not apply it again on resize.
-    const transcript = scroller.querySelector<HTMLElement>('[data-part=transcript]');
-    if (transcript) rememberTranscriptTop(transcript, scroller);
-    const restoreFocus = bookmark.returnFocus;
-    if (restoreFocus && restoreFocus.isConnected && restoreFocus.getClientRects().length > 0) {
-      restoreFocus.focus({ preventScroll: true });
-    } else if (!pointer && targetEl && targetEl.isConnected) {
-      if (targetEl.tabIndex < 0) targetEl.tabIndex = -1;
-      targetEl.focus({ preventScroll: true });
-    } else {
-      scroller.focus({ preventScroll: true });
-    }
+    if (to.target === 'alert-settings') {
+      if (d.dialogue && !props.disabled) visitAlerts(visit => visit + 1);
+      else setAbsent('Réglage des alertes');
+    } else aim(to);
   }
 
   useLayoutEffect(() => {
@@ -844,11 +728,25 @@ export const Workspace = memo(function Workspace(props: Props) {
     const at = landed.current;
     const focus = document.activeElement;
     if (!at || (at.focus === focus && at.top === main.current.scrollTop)) {
-      restore(main.current, positions.current[space]);
+      if (space !== 'chief') restore(main.current, positions.current[space]);
+      else {
+        if (late.current) place.start();
+        else place.back();
+        const last = late.current ? null : positions.current.chief?.focus;
+        (last?.isConnected && last.getClientRects().length ? last : title.current)?.focus({ preventScroll: true });
+      }
     }
     landed.current = settled === space ? null : { focus: document.activeElement, top: main.current.scrollTop };
     move.current = settled !== space;
-  }, [space, settled, main]);
+    if (space === 'chief' && !move.current) late.current = false;
+  }, [space, settled, main, place]);
+  /** The keys of the answers act as soon as the app opens. */
+  useLayoutEffect(() => {
+    pointed();
+    if (document.activeElement === document.body) title.current?.focus({ preventScroll: true });
+    document.addEventListener('pointerdown', pointed, true);
+    return () => document.removeEventListener('pointerdown', pointed, true);
+  }, []);
 
   // A slow conversation must not reclaim focus after a new interaction.
   useLayoutEffect(() => {
@@ -868,12 +766,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     if (!goal || !main.current) return;
     aim(undefined);
     const section = main.current.querySelector('[data-part=workspace] > section:not([hidden])');
-    const found =
-      goal.target &&
-      (section?.querySelector<HTMLElement>(`[data-target="${CSS.escape(goal.target)}"]`) ??
-        (goal.target === 'verifications:more'
-          ? section?.querySelector<HTMLElement>('[data-target="verifications"]')
-          : null));
+    const found = goal.target && section?.querySelector<HTMLElement>(`[data-target="${CSS.escape(goal.target)}"]`);
     if (found) {
       let ancestor = found.closest('details');
       while (ancestor) {
@@ -882,12 +775,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       }
     }
     const row: HTMLElement | null =
-      (found &&
-        (found.querySelector<HTMLElement>(
-          ':scope > :is(summary, h1, h2), :scope [data-part=ask-decision] :is(h1, h2), :scope [data-part=verification-lead] h2',
-        ) ??
-          found)) ||
-      null;
+      (found && (found.querySelector<HTMLElement>(':scope > :is(summary, h1, h2)') ?? found)) || null;
     if (row) {
       const isPersonalRow = row.matches('[data-part="personal-desk"] button[data-pull]');
       if (!isPersonalRow && !row.matches('summary')) row.tabIndex = -1;
@@ -902,12 +790,19 @@ export const Workspace = memo(function Workspace(props: Props) {
       // The list holding this row stays in sight: only the list scrolls, not the review being read.
       if (row.matches('[data-part=reviews-desk] button[data-item]')) main.current.scrollTop = scrollTop;
     } else if (goal.target) {
-      setAbsent(goal.question ? 'Décision' : goal.space === 'chief' ? 'Vérification' : 'Pull request');
+      setAbsent('Pull request');
       main.current.scrollTop = 0;
       focusTitle();
     } else if (!main.current.contains(document.activeElement)) focusTitle();
   }, [goal, main]);
 
+  /** The page does not move: what was being read stays. A digit from there shows the answer that it picks. */
+  const toTitle = () => title.current?.focus({ preventScroll: true });
+  /**
+   * Escape leaves one thing at a time: the text being written, what is unfolded, the page opened last, then the
+   * answers. A name that opens is no control of the answers: every key keeps its meaning there. The headline and
+   * the question are none either, but the digits stay with the options.
+   */
   const key = useEffectEvent((e: KeyboardEvent) => {
     main.current?.removeAttribute('data-pointer-focus');
     if (e.isComposing || e.defaultPrevented || e.altKey || !(e.target instanceof HTMLElement)) return;
@@ -920,27 +815,39 @@ export const Workspace = memo(function Workspace(props: Props) {
       }
       return;
     }
+    const at = e.target;
+    const asked = at.closest('[data-part=priority]');
+    if (at.matches('[data-part=opening] :is(h1, h2, h3)') && !(asked && asked.scrollHeight > asked.clientHeight) && place.page(e)) {
+      e.preventDefault();
+      return;
+    }
     if (key.length === 1 && !singleKeys()) return;
-    // Global shortcuts never fire inside inputs (including radios/checkboxes), textareas, or inline AskDecisionCard.
-    // Its title is no control: the letters work from there. The digits stay with its options.
-    if ((/^\d$/.test(key) || !e.target.matches('[data-part=ask-decision] :is(h2, h3)')) && e.target.closest(
-      'input, textarea, select, [role=combobox]:not([data-part=decision-picker]), [role=listbox], [role=menu], [contenteditable=true], [data-part=ask-decision]',
-    )) return;
+    const answers = at.closest('[data-part=ask-decision]');
+    if (key === 'escape') {
+      const fold = at.closest('details[open]');
+      if (at.matches('[data-part=composer] textarea, [data-part=ask-decision] textarea')) toTitle();
+      else if (fold instanceof HTMLDetailsElement) {
+        fold.open = false;
+        fold.querySelector('summary')?.focus();
+      } else if (space === 'chief' && pane) closePane();
+      else if (at.closest('[data-part=priority]')) toTitle();
+      else if (at.closest('input, textarea, select')) return;
+      else go('chief');
+      e.preventDefault();
+      return;
+    }
+    if (at.closest('input, textarea, select, [role=combobox], [role=listbox], [role=menu], [contenteditable=true]')) return;
+    if (!at.closest('[data-part=door]')) {
+      if (answers && !at.matches('h2, h3')) return;
+      if (/^\d$/.test(key) && deciding && (answers || at === title.current)) return;
+    }
     const item = e.target.closest<HTMLElement>('[data-item]');
     if (key === '?') setDialog('help');
     else if (Object.hasOwn(shortcuts, key)) {
-      const jump = shortcuts[key] === 'chief' && space === 'chief' && queueCue && !e.repeat;
-      flushSync(() => go(shortcuts[key], false, false));
-      if (jump) jumpToPriority(false);
+      if (shortcuts[key] !== 'chief' || space !== 'chief' || !request) flushSync(() => go(shortcuts[key], false, false));
+      else if (!e.repeat) toRequest();
     } else if (key === 'h' && space === 'personal') setRecent(!recent);
-    else if (key === 'escape') {
-      const open = e.target.closest('details[open]');
-      if (open instanceof HTMLDetailsElement) {
-        open.open = false;
-        open.querySelector('summary')?.focus();
-      } else if (pane && space === 'chief') closePane();
-      else go('chief');
-    } else if (key === 'j' || key === 'k') {
+    else if (key === 'j' || key === 'k') {
       const items = [...(main.current?.querySelectorAll<HTMLElement>('[data-item]') ?? [])].filter(
         (el) => el.getClientRects().length && !el.matches(':disabled, details:not([open]) details > summary'),
       );
@@ -949,7 +856,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       items[next]?.focus();
     } else if (key === '/') {
       // The message field may still be there, hidden: show it before the focus.
-      flushSync(() => go('chief'));
+      flushSync(toChief);
       const box = main.current?.querySelector<HTMLTextAreaElement>('[data-part=composer] textarea');
       if (box) {
         box.focus();
@@ -985,43 +892,140 @@ export const Workspace = memo(function Workspace(props: Props) {
     return () => scroller.removeEventListener('keydown', show, true);
   }, [main]);
 
-  // Until the request is pinned, the line above the field leads to it, and back to what was being read.
-  const visit = readingBookmark ? (
-    <Button
-      variant="link"
-      data-part="return-reading"
-      className="ml-auto gap-1.5 border-0 p-0 text-foreground"
-      onClick={(e) => returnToReading(e.detail > 0)}
-    >
-      <ArrowDown aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-      Revenir à la lecture
-    </Button>
-  ) : priorityOffscreen && queueCue ? (
-    <Button
-      variant="link"
-      data-part="offscreen-priority"
-      aria-label={queueCue.ariaLabel}
-      title={queueCue.ariaLabel}
-      className="ml-auto gap-1.5 border-0 p-0 text-foreground"
-      onClick={(e) => jumpToPriority(e.detail > 0)}
-    >
-      {queueCue.tone === 'attention' ? (
-        <span aria-hidden data-part="dot" className="size-2 shrink-0 rounded-xs bg-attention" />
-      ) : (
-        <TriangleAlert aria-hidden className="size-4 shrink-0 text-warning" />
+  const openQueue = entire && !props.disabled ? () => setDialog('queue') : undefined;
+  const openAccess = checks && !props.disabled ? () => setDialog('access') : undefined;
+  const { counts } = omitted;
+  /** The windows that hold what this reading leaves out. */
+  const leads = [
+    { label: 'Toutes les demandes', left: counts.questions + counts.unknown + counts.proposals, open: openQueue },
+    { label: 'Voir les agents bloqués', left: counts.blocked, open: openBlockages },
+    { label: 'Voir les accès', left: counts.trust, open: openAccess },
+  ].filter(({ left }) => left > 0);
+  const ways = { next, reach, openAll: openQueue };
+  const talk = d.dialogue && first ? () => talkAbout(about(first)) : undefined;
+  const advice = asks?.options?.find((o) => o.key === asks.recommended)?.label || asks?.recommendedText;
+  const live = roster.items.filter((agent) => agent.livePositive);
+  const opening = (
+    <Opening
+      headline={unread ? count : greeting.text}
+      heading={title}
+      asked={request ? askedId : undefined}
+      keys={keys}
+      leftOut={greeting.leftOut && (
+        <>
+          <StatusLabel tone="warning">{greeting.leftOut}</StatusLabel>
+          {leads.map(({ label, open }) => open && (
+            <Fragment key={label}>
+              {' '}
+              <Button variant="link" className="mr-2 border-0 p-0 text-foreground" onClick={open}>
+                {label}
+              </Button>
+            </Fragment>
+          ))}
+          {leads.some(({ open }) => !open) && ' ' + verificationRecourse(props.target)}
+        </>
       )}
-      {queueCue.label}
-      <ArrowUp aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+      told={!wide && request && last ? handed(last.recipients, true).join(' ') : null}
+      label={lost || asks ? 'À décider' : 'À vérifier'}
+    >
+      {request && (
+        <div
+          key={cardKey}
+          ref={card}
+          data-target={(lost ?? asks)?.id && `question:${(lost ?? asks)?.id}`}
+          className={cardKey === atFirst ? undefined : 'appear'}
+        >
+          {lost ? (
+            <LostDecision
+              question={lost}
+              headingId={askedId}
+              at={board.at}
+              readOnly={!!known}
+              saved={lost.id ? peek(props, lost.id, props.drafts) : undefined}
+              leave={() => {
+                pick(undefined);
+                toRequest(next[0]);
+              }}
+              {...ways}
+            />
+          ) : deciding ? (
+            <>
+              {pending && blockedBySend === pending && (
+                <p role="status" className="mt-0 mb-2 text-sm/5">
+                  Un envoi attend sa confirmation. Vérifie-le avant de changer de décision.
+                </p>
+              )}
+              <Decision
+                inline={deciding.text || 'Décision'}
+                memory={props.drafts}
+                scope={props}
+                id={deciding.id}
+                open={selectDecisionById}
+                initialDetail={!pending && held?.kind === 'requested' ? held.detail : undefined}
+                onConflict={() => hold({ ...deciding, kind: 'conflict' })}
+                onDismiss={() => {
+                  pick(undefined);
+                  hold(undefined);
+                }}
+                onAsk={(question) => setAsking({ decision: deciding.id, question })}
+                onAnswered={confirm}
+                headingId={askedId}
+                keys={keys}
+                idle={space !== 'chief'}
+                refresh={retry}
+                {...ways}
+              />
+            </>
+          ) : first?.check ? (
+            <Check
+              item={first.check}
+              target={props.target}
+              headingId={askedId}
+              openQueue={openQueue}
+              openAccess={openAccess}
+              openBlockages={openBlockages}
+              talk={talk}
+              written={conversationDraft}
+              {...ways}
+            />
+          ) : asks ? (
+            <div data-part="readonly-decision">
+              <Asked headingId={askedId} name={asks.asker} text={asks.text} until={asks.deadline} at={board.at}>
+                {advice && <p className={prose}>Recommandation · {advice.split('\n')[0]}</p>}
+              </Asked>
+              <StatusLabel as="p" tone="warning" className="mt-3 mb-0 text-sm/5">
+                Décision en lecture seule.
+              </StatusLabel>
+              <Acts {...ways}>
+                {talk && (
+                  <Button variant={conversationDraft ? 'outline' : 'default'} onClick={talk}>
+                    M’en parler
+                  </Button>
+                )}
+              </Acts>
+            </div>
+          ) : null}
+        </div>
+      )}
+    </Opening>
+  );
+  const recall = waits.length > 0 && (
+    <Button variant="link" data-part="recall" className="gap-2 border-0 p-0 text-foreground" onClick={() => toRequest(lost && next[0])}>
+      <span aria-hidden data-part="dot" className="size-2 shrink-0 rounded-xs bg-attention" />
+      {reminder(waits)}
     </Button>
-  ) : undefined;
-
-  const selectedAdvice =
-    selectedQuestion?.options?.find((o) => o.key === selectedQuestion.recommended)?.label ||
-    selectedQuestion?.recommendedText;
+  );
+  const atWork = !request && live.length > 0 && (
+    <AtWork
+      agents={live}
+      open={inspectAgent}
+      list={() => setDialog({ kind: 'agents', only: live.map(({ key }) => key) })}
+    />
+  );
 
   return (
     <ThreadLinks.Provider value={threadLink}>
-    <div data-part="workspace" data-reading-priority={readingBookmark ? '' : undefined}>
+    <div data-part="workspace">
       {nav &&
         createPortal(
           <Spaces
@@ -1033,7 +1037,7 @@ export const Workspace = memo(function Workspace(props: Props) {
               reviews: news.reviews && 'Nouvelle demande de review depuis ta dernière visite',
             }}
             go={(id, pointer) => {
-              if (pointer) main.current?.setAttribute('data-pointer-focus', '');
+              if (pointer) pointed();
               else main.current?.removeAttribute('data-pointer-focus');
               go(id, false, false);
             }}
@@ -1041,8 +1045,10 @@ export const Workspace = memo(function Workspace(props: Props) {
           />,
           nav,
         )}
-      {/* A decision that arrives is said once, politely: the card itself never takes the focus. */}
-      <p role="status" data-part="waiting-news" className="sr-only">{queueCue?.label}</p>
+      {/* What arrives is said once, politely: the request itself never takes the focus. */}
+      <p role="status" data-part="waiting-news" className="sr-only">
+        {[count, greeting.leftOut].filter(Boolean).join(' ')}
+      </p>
       {noticeSlot && (notice || absent) && createPortal(
         <>
           {notice && (
@@ -1088,14 +1094,15 @@ export const Workspace = memo(function Workspace(props: Props) {
               offline={props.disabled}
               committed={committed}
               loaded={loaded.current}
-              tools={[tools[0], ...entries, ...tools.slice(1)]}
-              go={reach}
+              tools={offered}
+              go={follow}
               openAgents={() => setDialog({ kind: 'agents' })}
               close={() => setDialog(undefined)}
             />
           ) : typeof dialog === 'object' && dialog.kind === 'agents' ? (
             <AgentsDialog
               initialFilter={dialog.filter}
+              only={dialog.only}
               onCheckBlockages={openBlockages}
               board={board}
               offline={props.disabled}
@@ -1152,196 +1159,53 @@ export const Workspace = memo(function Workspace(props: Props) {
         paneSlot,
       )}
 
-      <section ref={fleetRef} hidden={space !== 'chief'} aria-label="Fleet" className="flex min-h-[100cqh] flex-col">
+      <section hidden={space !== 'chief'} aria-label="Fleet" className="flex min-h-[calc(100cqh-var(--over,0px))] flex-col">
         <Tab active={space === 'chief'} from={from}>
-        <div data-part="head" className="-mx-(--inset) mb-6 max-[75rem]:flex-wrap max-[75rem]:gap-y-1">
-          <span
-            aria-hidden
-            className="inline-flex size-7 shrink-0 items-center justify-center rounded-md bg-surface-strong font-mono text-base font-bold tracking-tight text-foreground"
-          >
-            f_
-          </span>
-          <h1 className="mr-auto outline-none">Chief</h1>
-          {!pending && !showingPinned && questionEntries.length > 1 && selectedEntry && (
-            <DecisionPicker entries={questionEntries} current={selectedEntry} onPick={pick} />
-          )}
-          {entire && (
-            <Button variant="outline" aria-disabled={props.disabled} onClick={() => !props.disabled && setDialog('queue')}>
-              Toutes les demandes
-            </Button>
-          )}
-        </div>
-
-        {(activeDecision || showReadOnlyCard || lost) && (
-          <section data-anchor data-part="priority" aria-label="À décider" className="mb-2 grid gap-2.5 short:mb-1">
-            {lost && (
-              <article ref={editorRef} data-part="ask-decision" className="decision-surface grid gap-3">
-                <QuestionHeading as="h2" heading={lostHeading} text={lost.text} compact />
-                <StatusLabel as="p" role="status" tone="warning" className="m-0 text-sm/5">
-                  {currentEntry ? 'Décision en lecture seule.' : 'Décision absente du dernier relevé des demandes à traiter.'} Envoi suspendu.
-                </StatusLabel>
-                {saved && (
-                  <section className="grid gap-2">
-                    <h3 className="text-sm font-semibold">Brouillon conservé</h3>
-                    <p className="m-0 text-sm/5">Tu pourras retrouver ces réponses si la même décision redevient modifiable.</p>
-                    {saved.detail.questions.map((q, i) => {
-                      const answer = display(q, saved.answers[i]);
-                      return (
-                        <div key={q.id}>
-                          <p className="m-0 text-sm/5">{q.text}</p>
-                          <p className="m-0 text-sm/5 whitespace-pre-wrap">
-                            {answer ? <strong className="text-foreground">{answer}</strong> : 'Sans réponse'}
-                          </p>
-                        </div>
-                      );
-                    })}
-                  </section>
-                )}
-                {alternatives.length > 0 && (
-                  <p className="m-0 text-sm/5">{alternatives.length === 1 ? '1 autre demande' : `${alternatives.length} autres demandes`}</p>
-                )}
-                <Button variant="outline" className="justify-self-start" onClick={() => {
-                  const next = alternatives[0];
-                  pick(next);
-                  if (next?.question.id) aim({ space: 'chief', target: 'question:' + next.question.id });
-                  else focusTitle();
-                }}>
-                  {alternatives.length ? 'Décision suivante' : 'Fermer'}
-                </Button>
-              </article>
-            )}
-            {activeDecision && (
-              <div ref={editorRef} data-target={'question:' + activeDecision.id}>
-                {pending && blockedBySend === pending && (
-                  <p role="status" className="mb-2 text-sm/5">Un envoi attend sa confirmation. Vérifie-le avant de changer de décision.</p>
-                )}
-                <Decision
-                  key={activeDecision.id + ':' + opened}
-                  inline={activeDecision.text || 'Décision'}
-                  memory={props.drafts}
-                  scope={props}
-                  id={activeDecision.id}
-                  open={selectDecisionById}
-                  initialDetail={showingPinned && pinnedDecision?.kind === 'requested' ? pinnedDecision.detail : undefined}
-                  committed={committed}
-                  onCommit={(cid) => {
-                    markCommitted(cid);
-                    setPinnedDecision({ id: activeDecision.id, text: activeDecision.text, kind: 'receipt' });
-                  }}
-                  onConflict={() => {
-                    setPinnedDecision({ id: activeDecision.id, text: activeDecision.text, kind: 'conflict' });
-                  }}
-                  onDismiss={() => { pick(undefined); setPinnedDecision(undefined); }}
-                  idle={space !== 'chief'}
-                  refresh={retry}
-                />
-              </div>
-            )}
-
-            {showReadOnlyCard && selectedQuestion && (
-              <article
-                data-part="readonly-decision"
-                data-target={selectedQuestion.id ? 'question:' + selectedQuestion.id : undefined}
-                className="decision-surface grid gap-2"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <StatusLabel as="p" tone={selectedQuestion.actionable ? 'attention' : 'warning'} className="m-0 font-semibold">
-                    {selectedQuestion.actionable ? 'À décider' : 'À vérifier'}
-                  </StatusLabel>
-                  {selectedQuestion.createdAt && (
-                    <time className="text-xs text-muted-foreground">
-                      {dateLabel(selectedQuestion.createdAt, board.at)}
-                    </time>
-                  )}
-                </div>
-                <QuestionHeading as="h2" text={selectedQuestion.text} compact />
-                <p className="m-0 text-xs text-muted-foreground">
-                  {[selectedQuestion.project, selectedQuestion.asker].filter(Boolean).join(' · ')}
-                </p>
-                {selectedAdvice && (
-                  <p className="m-0 text-sm text-foreground">
-                    <strong>Recommandation · {selectedAdvice.split('\n')[0]}</strong>
-                  </p>
-                )}
-                {d.dialogue && (
-                  <div className="pt-1">
-                    <Button
-                      variant="outline"
-                      className="h-8 px-3 text-xs"
-                      onClick={() =>
-                        talkAbout({
-                          label: questionLabel(selectedQuestion.text),
-                          canonical: selectedQuestion.id
-                            ? `question:${selectedQuestion.id}`
-                            : `question:${selectedQuestion.project}:${questionLabel(selectedQuestion.text)}`,
-                        })
-                      }
-                    >
-                      {canMessage ? 'En parler au Chief' : 'Préparer un brouillon'}
-                    </Button>
-                  </div>
-                )}
-              </article>
-            )}
-          </section>
-        )}
-
-        <VerificationsSection
-          openQueue={entire && !props.disabled ? () => setDialog('queue') : undefined}
-          openAccess={checks && !props.disabled ? () => setDialog('access') : undefined}
-          openBlockages={openBlockages}
-          verifications={verifications}
-          omitted={omitted}
-          target={props.target}
-          compact={Boolean(activeDecision || showReadOnlyCard || lost)}
-        />
-
-        {d.dialogue && summary}
-
-        {d.dialogue ? (
-          space === 'chief' && (
+          {d.dialogue ? (
             <Conversation
+              key="global"
               chiefHome
+              active={space === 'chief'}
               outbox={outbox}
               alertsVisit={alertsVisit}
               inspect={inspect}
               consult={consult}
-              key="global"
               scope={props}
-              main={!hasFilledDecisionCta}
               open={() => go('chief')}
               deferred={deferred}
               settle={() => defer(false)}
-              around={() => null}
+              place={place}
+              opening={opening}
+              raised={raised}
+              given={given}
+              since={summary}
               reference={chatRef}
+              onReferenced={() => setChatRef(null)}
               revealComposer={revealComposer}
               onRevealed={() => setRevealComposer(false)}
-              onClearReference={() => setChatRef(null)}
               onMessageAvailabilityChange={setConversationAvailable}
               onDraftChange={setConversationDraft}
               stopped={halted}
-              visit={visit}
+              recall={recall}
+              atWork={atWork}
               clearDecisions={() => props.drafts.clear()}
             />
-          )
-        ) : (
-          <>
-            {attention === 0 && !pending && !showingPinned && (
-              <p data-anchor className="m-0">
-                {partial || props.disabled
-                  ? 'Dernier état connu · relevé partiel ou source à actualiser.'
-                  : 'Aucune décision en attente.'}
-              </p>
-            )}
-            <footer data-part="foot" className="foot">
-              <FootLine>
-                {halted}
-                <QueuedMessages queue={outbox} held />
-                {visit}
-              </FootLine>
-            </footer>
-          </>
-        )}
+          ) : (
+            <Alone
+              place={place}
+              opening={opening}
+              line={(unseen) =>
+                halted ? (
+                  <>
+                    {halted}
+                    <QueuedMessages queue={outbox} held />
+                  </>
+                ) : (
+                  (unseen.request && recall) || atWork
+                )
+              }
+            />
+          )}
         </Tab>
       </section>
 

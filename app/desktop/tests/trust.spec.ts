@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { repositories, type AccessItem } from './access';
 import { entries } from './queue';
-import { choose, faint, filled, journal, menu, open, source, tool, unmarked } from './rig';
+import { choose, faint, filled, find, journal, menu, open, request, source, tool, unmarked } from './rig';
 import type { Reading } from '../src/desktop';
 
 const now = Date.parse('2026-12-15T10:00:00Z');
@@ -198,8 +198,9 @@ test('G5b · without the capability nothing new is offered or asked', { tag: '@f
   );
   expect(await offered(page)).toBe(false);
   // Older peers keep their terminal guidance, on the board and in the queue.
-  await expect(page.locator('[data-part=verifications]')).toContainText('fleet control');
-  await page.getByRole('button', { name: 'Toutes les demandes' }).click();
+  await expect(request(page)).toContainText('api, à vérifier\u00a0:');
+  await expect(request(page)).toContainText('fleet control');
+  await find(page, 'Toutes les demandes');
   await expect(queue(page).getByRole('note')).toContainText('fleet control');
   await expect(queue(page).getByRole('button', { name: /accès par dépôt/ })).toHaveCount(0);
   expect(rig.chat.access.calls).toEqual([]);
@@ -208,7 +209,7 @@ test('G5b · without the capability nothing new is offered or asked', { tag: '@f
 test('G5b · access alone is reached with an empty board', { tag: '@flow' }, async ({ page }) => {
   const { chat } = await start(page, { adjust: empty });
   await expect(page.getByRole('button', { name: 'Toutes les demandes' })).toHaveCount(0);
-  await expect(page.locator('[data-part=verifications]')).toHaveCount(0);
+  await expect(request(page)).toHaveCount(0);
   await consult(page, 3);
   await expect(view(page).getByRole('button', { name: 'Retour aux demandes' })).toHaveCount(0);
   expect(chat.queue.calls).toEqual([]);
@@ -221,9 +222,9 @@ test('G5b · the partial summary leads to the exact accesses', { tag: '@flow' },
       b.needsYou.trust = { items: [{ project: 'api' }, { project: 'api' }], more: 1 };
     },
   });
-  const summary = page.locator('[data-part=verifications]');
-  await expect(summary).not.toContainText('fleet control');
-  const link = summary.getByRole('button', { name: 'Voir les accès par dépôt' });
+  await expect(request(page).locator('h2')).toHaveText('Claude Code ne fait pas encore confiance à ce dépôt.');
+  await expect(page.locator('[data-part=opening]')).not.toContainText('fleet control');
+  const link = request(page).getByRole('button', { name: 'Voir les accès' });
   expect(access.calls).toHaveLength(0);
   await link.press('Enter');
   await expect(rows(page)).toHaveCount(3);
@@ -241,9 +242,10 @@ test('G5b · blocked agents keep their own guidance beside the accesses', { tag:
       b.needsYou.trust.more = 1;
     },
   });
-  const summary = page.locator('[data-part=verifications]');
-  await expect(summary.getByRole('button', { name: 'Voir les accès par dépôt' })).toBeVisible();
-  await expect(summary).toContainText(/Agents bloqués · Consulte le détail sur ce poste avec fleet control/);
+  const opening = page.locator('[data-part=opening]');
+  await expect(opening).toContainText('Trois demandes ne sont pas dans ce relevé.');
+  await expect(opening.getByRole('button')).toHaveText(['Voir les accès']);
+  await expect(opening).toContainText(/Consulte le détail sur ce poste avec fleet control/);
 });
 
 test('G5b · the queue leads to the accesses and back, one private list at a time', { tag: '@flow' }, async ({ page }) => {
@@ -252,6 +254,7 @@ test('G5b · the queue leads to the accesses and back, one private list at a tim
     adjust: (b) => {
       empty(b);
       b.needsYou.trust.more = 3;
+      b.needsYou.unknown.more = 2;
     },
   });
   chat.queue.items = entries('unknown', 2, now, 'u');
@@ -302,6 +305,7 @@ for (const early of [true, false])
       adjust: (b) => {
         empty(b);
         b.needsYou.trust.more = 3;
+        b.needsYou.unknown.more = 2;
       },
     });
     chat.queue.items = entries('unknown', 2, now, 'u');
@@ -327,7 +331,7 @@ for (const early of [true, false])
 
 test('G5b · after an error the way back still reads nothing by itself', { tag: '@flow' }, async ({ page }) => {
   const rig = await start(page, { attention: true });
-  await page.getByRole('button', { name: 'Toutes les demandes' }).click();
+  await find(page, 'Toutes les demandes');
   const held = rig.holdRequest('access');
   await queue(page).getByRole('button', { name: 'Voir les accès par dépôt' }).click();
   await expect.poll(held.waiting).toBe(true);

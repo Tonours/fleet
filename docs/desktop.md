@@ -79,7 +79,7 @@ The button at the end of the bar names the source. Its menu holds **Tous les suj
 
 | Keys | Where | Action |
 | --- | --- | --- |
-| `1` | Anywhere | Go to **Fleet**, where you left it. On **Fleet**, move to the decision or check that waits. **Revenir à la lecture** brings you back |
+| `1` | Anywhere | Go to **Fleet**, where you left it. On **Fleet**, go to the request that waits |
 | `P` | Anywhere | Go to **Mes PR** |
 | `2` or `4` | Anywhere | Go to **Reviews** |
 | `J`, `K` | Anywhere | Next, previous item |
@@ -87,32 +87,38 @@ The button at the end of the bar names the source. Its menu holds **Tous les suj
 | `H` | **Mes PR** | Show the last hour only |
 | `?` | Anywhere | Open help |
 | Ctrl or Command K | Anywhere | Search |
-| Escape | Anywhere | Close one level: a dialog, an open section, an agent. Then return to **Fleet** |
-| `1` to `9` | Decision card | Pick or toggle an option, or open **Autre…** |
-| Up, Down | Decision card | Move between options |
-| Enter | Decision card, on an option | Continue, or send a single question |
-| Enter | Decision card, in free text | Insert a line break |
+| Escape | Anywhere | Leave one thing at a time: what floats, the text being written, the page opened last, then the answers. What you picked and wrote stays. From another space, return to **Fleet** |
+| `1` to `9` | The headline, the question or an answer | Pick or toggle an answer, or open **Autre réponse** |
+| Up, Down | An answer | Move between answers |
+| Enter | A picked answer | Continue, or send a single question. The button shows **↵** while Enter presses it |
+| Enter | A free answer | Insert a line break |
 | Enter | Chief or agent message | Send. During a Chief reply, queue the message |
 | Shift Enter | Chief or agent message | Insert a line break |
 | Ctrl or Command with `+`, `-`, `0` | Anywhere | Zoom in, zoom out, reset |
 
-Single-key shortcuts stay off in text fields, inside the decision card and while a dialog is open. The question heading is the exception: letter shortcuts still work from it. Enter or Space on a control scrolled out of view only shows that control again.
+Single-key shortcuts stay off in text fields, inside the answers and while a dialog is open. The headline and the question are the exception: the window opens on the first, **Continuer** leads to the second, a digit picks an answer from there and a letter keeps its meaning. The answer it picks comes back into view, and it leaves with Enter or the button only. From any other control a digit never answers. Enter or Space on a control scrolled out of view only shows that control again.
 
-If you dictate or press keys by accident, clear **Raccourcis à une touche** at the bottom of help. It turns off `1`, `P`, `2`, `4`, `J`, `K`, `/`, `H` and `?` on this machine. The keys of a decision card, Escape and Ctrl or Command K stay active, and **Raccourcis** in the menu of the source still opens help.
+If you dictate or press keys by accident, clear **Raccourcis à une touche** at the bottom of help. It turns off `1`, `P`, `2`, `4`, `J`, `K`, `/`, `H` and `?` on this machine. A digit then picks nothing from the headline or the question. The keys of the answers, Escape and Ctrl or Command K stay active, and **Raccourcis** in the menu of the source still opens help.
 
 ## Fleet
 
-**Fleet** is the home space. Pending decisions sit above the conversation with the Chief of Staff. See [Decisions](#decisions) for the cards.
+**Fleet** is the home space. It opens on what waits for you: a headline that counts it, then one request at a time, decisions before checks. The conversation with the Chief of Staff goes on under them. See [Decisions](#decisions) for what a request holds.
+
+- **With two columns**, the headline and the request stay at the top of the first one, and the conversation scrolls under them. A request longer than its room scrolls in its own.
+- **On one page**, they are its last message, and older exchanges are above. What is said from then on comes under them, your answers too. The page starts on them when the window opens, when you come back after 30 minutes without a draft, and when you choose the line above the field. They never move by themselves.
+- **Ensuite** names who waits next. Choose a name to put its request first. The rest opens **Ce qui t’attend**, the whole list. What comes while you are there waits there too, even a decision behind a check. When you come back after 30 minutes without a draft, what comes first has the place. Requests left out of the reading are counted in a sentence that leads to them.
+- **Above the field**, one line at most, the first that applies: what stops you from sending and the messages it holds back, what waits once its question has left the view, the messages in the queue, or the agents at work when nothing waits.
 
 ### Talk to the Chief
 
 Write at the bottom of the first column and press Enter. A message holds up to 8 KiB of text. While the Chief works, its steps and its reply appear as they come. Once it is done, the steps fold under **Étapes**.
 
-- **Following a reply.** The view follows a reply only from the end of the conversation. Scroll up to stop following. **Dernier message** returns to the bottom.
-- **Older turns.** The last three exchanges stay open. Click an earlier line to expand it. **Messages précédents** loads more.
+- **Following a reply.** The view follows a reply only from the end of the conversation. Scroll up to stop following. **Dernier message** returns to the last message.
+- **Older turns.** Every exchange stays open. **Messages précédents** loads more. A decision that you answer stays there too, with its question, your words and what became of them, until the window closes. **Lire la demande** gives the rest of its text.
 - **Profile.** The picker beside the message chooses the Claude, Codex or Pi profile that answers. If a stored profile no longer matches, Fleet asks you to choose again and never redirects the message to another one.
 - **Attachments.** Add files with **+**, drop them or paste them: up to 8, 15 MiB each and 30 MiB in total. This works only with **Ce poste**. Files are copied to `exchange/attachments` in the Fleet data directory, readable by your user only. Click an image to enlarge it.
-- **References.** From a PR or a review, **En parler à Fleet** opens the conversation with that PR attached. When sending is unavailable the button reads **Préparer un brouillon**.
+- **References.** From a PR or a review, **En parler à Fleet** opens the conversation with that PR attached. When sending is unavailable the button reads **Préparer un brouillon**. **M’en parler**, on a check or a decision that cannot be answered here, writes a message for you.
+- **Two drafts.** What the window proposes has its own draft, under **À propos de …**. Yours waits, and comes back once that message has left or once its cross has removed it. The two never leave together. A proposal that you changed, sent or gave files to waits under a newer one. A window opens with the draft that this device keeps, and clears it once a message has left with exactly its words, so you do not send it twice. What you typed in a window stays there until that window sends it.
 
 While the Chief replies, the send button puts your message in a queue. Queued messages stay on this device. They leave in order, one per completed reply, even while you read another space. Each keeps its profile, reference and attachments. A line above the field counts them and **Voir** lists them. Open a row to read it, or remove it with its cross before it leaves. While nothing can be sent they wait, still in reach. Once Fleet is back, they leave by themselves or the line says why they wait for **Reprendre**. After you reopen the window, the queue waits for **Reprendre** too.
 
@@ -163,19 +169,21 @@ Update the Herdr mod before turning silence on, since an older mod still sends i
 
 ## Decisions
 
-A decision card shows one question with its options.
+A request says who asks, then shows the question with its answers.
 
-- The recommended option comes first, marked **Recommandé** with its reason. It is never selected for you.
-- **Autre…** opens a free answer on a single-choice question. When you picked an option, add a note under **Précision (facultative)**. A note never replaces the options a multiple choice requires.
-- The clock shows a documented deadline in local time, and says when it has passed. The bent arrow shows what happens if you wait.
+- The question shows alone when one sentence of the text is clearly it. **Lire pourquoi** unfolds the rest. When no sentence is, or when the text holds two questions, the whole text shows. With two columns it shows its first lines, and **Lire pourquoi** gives the others.
+- Picking an answer never sends it. **Envoyer** keeps its place under the answers, in outline until it can act. No answer leaves while its question is out of view: the button brings both back first. In a window too low for the two together, the question comes back once and the next press sends. The review of linked answers follows the same rule for each of its questions: where they cannot all show, they come back one after the other.
+- The recommended option comes first, marked **Conseillé** with its reason. It is never selected for you.
+- **Autre réponse** opens a free answer on a single-choice question. When you picked an option, add a note with **Ajouter une précision**. A note never replaces the options a multiple choice requires. An answer never goes to the Chief, and a message never answers a question.
+- A documented deadline is written in the sentence, in local time, and says when it has passed. What waiting costs is under the question.
 - Some questions compare two images at the same scale. You can enlarge them without choosing. If an image is missing or does not match its digest, the text choices stay available.
 - [Linked questions](cli.md#linked-questions) go one after the other with **Continuer**, then a review of all answers. Fleet sends them together. The Herdr card only points to this window for them.
-- **Plus tard** or changing space sends nothing. Your draft stays on this device.
-- A card without options to pick is a summary, such as a watchdog or a group of failed threads. Use **En parler au Chief**.
+- Another request, another space or another page sends nothing. Your draft stays on this device, with the question it answers.
+- A request that cannot be answered here, such as a check, a watchdog or a group of failed threads, has a button for its window when there is one, and **M’en parler**.
 
-After you send, the receipt separates answers transmitted, answers waiting and agents that cannot be reached.
+The button reads **Envoi…** until the daemon has your answer. The next request then takes the place, and the answered one stays in the conversation: on one page, right under the next request. It says which agents have your answer, which ones will get it when they wake up and which ones cannot be reached. A send that is refused or uncertain keeps the place until you settle it.
 
-If the question changed meanwhile, Fleet refuses the answer. The card marks each question as added, removed, changed with both versions, answered elsewhere or unchanged, and waits for your review. Compatible drafts carry over.
+If the question changed meanwhile, Fleet refuses the answer. The request marks each question as added, removed, changed with both versions, answered elsewhere or unchanged, and waits for your review. Compatible drafts carry over.
 
 Limits: 4,096 characters per answer, and 7,800 UTF-16 units or 30 KiB per recipient. Shorten long notes if Fleet refuses them.
 
@@ -189,7 +197,7 @@ The home shows a summary. Three lists read more, only when you open, continue or
 | **Accès par dépôt** ([protocol](protocol.md#access-checks)) | Configured repositories that Claude Code does not trust yet: project, rank and a short reference, never a path | Get the `fleet config show` command that names the repository. Trust itself is given in Claude Code |
 | **Agents bloqués** ([protocol](protocol.md#blocked-agents)) | Open sessions observed as blocked, with their rank, opening time and a short reference | Nothing here. Open the agent on the host to find out why |
 
-The first one opens from the top of the first column. The last two are in the menu of the source.
+The first one opens at the end of **Ce qui t’attend**, and from the search. The last two are in the menu of the source.
 
 - What could not be read is counted apart. It is never shown as trusted or as not blocked. **Aucun agent bloqué vu** appears only when every open session was read.
 - Under hc a row reads **Bloqué ou en erreur**, because hc reports both the same way.
@@ -344,7 +352,7 @@ One rule covers every case: after a lost reply, check the original operation bef
 | **Relevé trop volumineux depuis** an hour | The reply is over 16 MiB. Use `fleet topo` |
 | **Fleet est en pause, rien ne part.** | You can read and check receipts. New sends wait |
 | **Envoi à vérifier** on a Chief message | **Vérifier l’envoi**. If the receipt cannot settle it, read the conversation, since the message may have arrived. **Oublier le suivi local** then removes the local record only, after a confirmation. It keeps the draft and leaves the queue paused |
-| The queue is paused | A changed conversation, profile or interrupted turn stopped it. Read the queue, then **Reprendre** |
+| The queue is paused | A changed conversation, profile or interrupted turn stopped it. Read the queue, then **Reprendre**. **Reprendre après ce tour** is off while older messages show |
 | A message to an agent without a receipt | **Vérifier le reçu**. **Réessayer le même envoi** appears only once no receipt was found, and reuses the same operation |
 | **Stockage local indisponible** | Drafts stay in memory and are lost when you close the window or change source. Fleet suspends answers if it cannot save the operation id |
 | A publication or a share without a reply | **Consulter l’opération**, then **Vérifier la publication**. No other publication can start for that PR meanwhile. If another section appeared, compare it with the last verified one first |
@@ -442,7 +450,7 @@ The window uses React, TypeScript and Vite, with a design system on Tailwind CSS
 | Text | Three sizes: 24 px on 32 for the title of a page and the question that waits, 16 on 24 for what is read, 14 on 20 for what helps |
 | Distances | 4, 8, 12, 16 or 24 px between two things and around them, in the components, the dialogs, **Mes PR** and **Reviews** |
 | Disabled controls | Say why beside the control and keep the draft editable |
-| Decision card | The question stays above the choices. A selection does not move **Continuer** |
+| Request | The question stays above its answers. Picking one does not move the button under them |
 | Focus | A grey tint on a control or a part of the page, a stronger outline on a field, a line in the text colour at the top of a list or a reading area. **Increase contrast** in macOS adds a ring in the text colour. Closing a dialog returns the focus to the opener |
 | Dialogs | Title and actions stay in place while the body scrolls. In a short window, the whole dialog scrolls. The second click of a double click never sends what just appeared |
 | Reading place | Refreshes, new replies and older pages never move the reader |
@@ -509,7 +517,7 @@ node tests/restart.mjs
 | [Journal and history](../crates/fleet/tests/desktop.rs) | Paging, late links, retained attempts, and agreement with the board over the local socket |
 | [Native contract](../app/desktop/src-tauri/tests/connection.rs) | Socket selection, method order, refusals, old or malformed peers, deadline and mismatched daemon |
 | [Window](../app/desktop/tests/window.spec.ts), [shell](../app/desktop/tests/shell.spec.ts), [spaces](../app/desktop/tests/spaces.spec.ts), [search](../app/desktop/tests/palette.spec.ts) | Navigation, keyboard, dated outage, late response after a source switch |
-| [Decisions](../app/desktop/tests/decision.spec.ts), [conversation](../app/desktop/tests/talk.spec.ts), [queue](../app/desktop/tests/queue.spec.ts), [return](../app/desktop/tests/return.spec.ts), [watches](../app/desktop/tests/tracking.spec.ts) | Answers and conflicts, lost acknowledgements, reading place, alerts |
+| [Decisions](../app/desktop/tests/decision.spec.ts), [conversation](../app/desktop/tests/talk.spec.ts), [queue](../app/desktop/tests/queue.spec.ts), [what waits](../app/desktop/tests/waiting.spec.ts), [return](../app/desktop/tests/return.spec.ts), [watches](../app/desktop/tests/tracking.spec.ts) | Answers and conflicts, lost acknowledgements, reading place, alerts |
 | [Agents](../app/desktop/tests/agents.spec.ts), [PRs and reviews](../app/desktop/tests/work.spec.ts), [results](../app/desktop/tests/result.spec.ts), [review requests](../app/desktop/tests/request.spec.ts) | Side pane, groups, evidence, sharing and requests |
 | [Restart](../app/desktop/tests/restart.mjs) | A real daemon, a stopped socket, receipt recovery and the CLI fallback for linked questions |
 | [Demo](../app/desktop/tests/demo.mjs) | The native window and a real local transport against a simulated daemon |
@@ -522,7 +530,7 @@ Type these words in the terminal that launched `npm run demo`, then refresh. The
 
 | Scenario | Steps |
 | --- | --- |
-| Decisions (R07, R08) | Answer two linked questions, choose **Plus tard**, reopen them and change the first answer from the review. Send once and check both recipients. Restart the demo for each conflict and type `replace`, `outside` or `withdraw` before sending |
+| Decisions (R07, R08) | Answer two linked questions, open **Mes PR**, come back and change the first answer from the review. Send once and check both recipients. Restart the demo for each conflict and type `replace`, `outside` or `withdraw` before sending |
 | Results (R11) | Press `P`, open **Affiner les droits** and its result. Compare the captures, complete the blocked test and review the section. Type `push` and reload: the earlier checks move to the history |
 | Review request (R12) | Preview a message, then type `push`: the old confirmation fails. Reload, repeat a check, publish the section and prepare a new preview. Then type `lost` before confirming, then reopen the request to find the receipt. In another run, type `unknown`, confirm, withdraw, type `found` and check the request: the late delivery stays withdrawn. `refused` simulates a refusal. The receipt is simulated and nothing reaches Slack |
 | Follow-up (R13, R14) | Confirm a request, then type `decision`, `unavailable` and `updated` one at a time. Type `obsolete` before withdrawing, and retire the earlier question from **Examiner la question précédente** |

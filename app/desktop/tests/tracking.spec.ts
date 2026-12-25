@@ -232,8 +232,11 @@ test('G9 · the alert setting is one key away from a long list, and opening it c
   await page.keyboard.press('Enter');
   await expect(section).toBeFocused();
   await expect(section).toBeInViewport({ ratio: 1 });
-  // The section holds the focus, not the box: a key pressed once too often cannot switch it.
+  /** The section holds the focus, not the box: a key pressed once too often cannot switch it, it reads on. */
+  const main = page.getByRole('main');
+  await main.evaluate((el) => el.addEventListener('scrollend', () => el.toggleAttribute('data-read'), { once: true }));
   await page.keyboard.press('Space');
+  await expect(main).toHaveAttribute('data-read');
   await page.keyboard.press('Enter');
   await expect(box).not.toBeChecked();
   await page.keyboard.press('Tab');
@@ -322,6 +325,7 @@ test('G9 · an uncertain alert is no decision to make', { tag: '@component' }, a
   const { watches, refresh, summary } = await start(page, [{}], { decisions: true });
   const rail = page.getByRole('navigation').first();
   await expect(page.getByRole('radio').first()).toBeVisible();
+  await page.getByRole('main').focus();
   const before = await rail.innerText();
   const priority = await page.locator('[data-part=priority]').innerText();
   watches[0].alert = 'unknown';

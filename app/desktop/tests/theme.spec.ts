@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { personal } from './personal';
 import { choose, faint, filled, open, seedMessages, shapes, tinted, tour, unmarked } from './rig';
+import { syntheticProfileOption } from './scenario';
 
 /** The colours the system and the top layer really use. */
 const paint = (page: Page) =>
@@ -92,21 +93,22 @@ for (const colorScheme of ['light', 'dark'] as const) {
 
   test(`G2 · a menu shows the line that Enter would choose, ${colorScheme}`, { tag: '@flow' }, async ({ page }) => {
     await page.emulateMedia({ colorScheme });
-    await open(page, undefined, true);
+    await open(page, undefined, true, false, {
+      prepare: (chat) => {
+        chat.state.profiles!.push(
+          syntheticProfileOption({ id: 'plan', provider: 'claude', model: 'claude-opus-5-5', available: true }),
+        );
+      },
+    });
     const tint = colorScheme === 'dark' ? 'rgb(50, 50, 50)' : 'rgb(233, 233, 233)';
-    for (const [opener, menu] of [
-      [/décisions en attente/, 'Décisions en attente'],
-      ['Choisir le profil et le modèle', 'Profils Fleet'],
-    ] as const) {
-      await page.getByRole('combobox', { name: opener }).click();
-      const lines = page.getByRole('listbox', { name: menu }).getByRole('option');
-      await lines.last().hover();
-      await expect(lines.last(), menu).toHaveCSS('background-color', tint);
-      const grounds = await lines.evaluateAll((all) => all.map((el) => getComputedStyle(el).backgroundColor));
-      expect(grounds.slice(0, -1).every((ground) => ground === 'rgba(0, 0, 0, 0)'), menu).toBe(true);
-      expect(await faint(page, 'texts'), menu).toEqual([]);
-      await page.keyboard.press('Escape');
-    }
+    await page.getByRole('combobox', { name: 'Choisir le profil et le modèle' }).click();
+    const lines = page.getByRole('listbox', { name: 'Profils Fleet' }).getByRole('option');
+    await lines.last().hover();
+    await expect(lines.last()).toHaveCSS('background-color', tint);
+    const grounds = await lines.evaluateAll((all) => all.map((el) => getComputedStyle(el).backgroundColor));
+    expect(grounds.length).toBeGreaterThan(1);
+    expect(grounds.slice(0, -1).every((ground) => ground === 'rgba(0, 0, 0, 0)')).toBe(true);
+    expect(await faint(page, 'texts')).toEqual([]);
   });
 }
 

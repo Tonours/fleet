@@ -4,7 +4,8 @@ import type { Mission, Personal, Reading } from './desktop';
 import { memberPull } from './agents';
 import { identity } from './requests';
 import { missionTitle } from './activity';
-export { missionTitle };
+import { questionAlone, restOf, watchdog } from './question';
+export { missionTitle, watchdog };
 
 /** Find a personal PR linked to any member of a mission. */
 export function linkedPr(mission: Mission, board: Reading): Personal | undefined {
@@ -112,29 +113,6 @@ export function PullTitle({ text, detail = false }: { text: string; detail?: boo
   );
 }
 
-// Match the daemon's envelope, not arbitrary mentions of the watchdog.
-export function watchdog(text: string) {
-  const report =
-    /^Watchdog: ([^()\n]+) \(([^()\n]+)\) needs attention\. (.*) Inspect its task and current session before deciding how to continue\.$/s.exec(
-      text,
-    );
-  if (!report) return;
-  const reason = report[3];
-  // The reason is free text. Only summarize the complete known observation.
-  const review =
-    /^(?:Both observations are identical(?: \(same fingerprint, same updatedAt, same screen\))?\. )?The agent reports it is done and waiting on an external re-review from @?([\w-]+)(?:, with no code left to write(?: and the pane idle, so there is no further progress and no running tool to justify a wait)?)?\.$/i.exec(
-      reason,
-    );
-  return review
-    ? {
-        slug: report[1],
-        title: 'Relecture externe en attente',
-        body:
-          'L’agent indique avoir terminé. Il attend une nouvelle relecture de la part de ' + review[1] + '.',
-      }
-    : { slug: report[1], title: 'Activité de l’agent à vérifier', body: reason };
-}
-
 export function questionLabel(text: string) {
   const report = watchdog(text);
   return report ? report.title + ' · ' + missionTitle(report.slug) : text;
@@ -155,16 +133,11 @@ export function QuestionHeading({
   as?: 'h1' | 'h2';
 }) {
   const notice = watchdog(text);
-  const full = text.trim();
-  const long = full.length > 140 || full.includes('\n');
-  const single = full.indexOf('?') === full.lastIndexOf('?');
-  const lead = single && full.match(/^[^?\n]{1,94}\?(?=\s)/)?.[0];
-  const last = single && full.match(/(?:^|\n)([^?\n]{1,94}\?)$/)?.[1];
-  const question = lead || last;
-  const standalone = question && !/^\s*(?:(?:\d+|[a-z])[.)]|\(\d+\)|[-*+•]|option \d+\s*:)\s/i.test(question);
-  const title = notice?.title ?? (long ? (standalone ? question : 'Question de l’agent') : text);
-  const context = standalone ? (lead ? full.slice(lead.length) : full.slice(0, -question.length)) : full;
-  const body = notice?.body ?? (long ? context.trim() : '');
+  const alone = questionAlone(text);
+  const whole = text.trim();
+  const short = whole.length <= 140 && !whole.includes('\n');
+  const title = notice?.title ?? alone?.question ?? (short ? whole : 'Question de l’agent');
+  const body = notice?.body ?? (alone ? restOf(alone) : short ? '' : whole);
   return (
     <>
       <Tag
@@ -183,7 +156,7 @@ export function QuestionHeading({
       )}
       {notice && (
         <details key={text} className="mb-5 text-sm text-muted-foreground">
-          <summary className="cursor-pointer">Rapport technique</summary>
+          <summary className="cursor-pointer text-muted-foreground">Rapport technique</summary>
           <p className="mt-2 whitespace-pre-wrap wrap-anywhere">{text}</p>
         </details>
       )}

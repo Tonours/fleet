@@ -1,5 +1,21 @@
 import { expect, test, type Page } from '@playwright/test';
-import { afterWorkspaceResize, attention, choose, dot, faint, filled, focusMark, journal, open, seedMessages, stopped, tinted } from './rig';
+import {
+  about,
+  afterWorkspaceResize,
+  attention,
+  choose,
+  dot,
+  faint,
+  filled,
+  focusMark,
+  headline,
+  journal,
+  open,
+  request,
+  seedMessages,
+  stopped,
+  tinted,
+} from './rig';
 import { personal } from './personal';
 import {
   syntheticDefaultIdentity,
@@ -12,13 +28,9 @@ import {
 const nav = (page: Page) => page.getByRole('navigation', { name: 'Espaces' });
 const askCard = (page: Page) => page.locator('[data-part=ask-decision]');
 const composer = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
-/** Reads `gap` px above the end, with the question out of view. */
+/** Reads `gap` px above the end. With columns the question stays in view over what is read. */
 async function readAt(page: Page, gap: number) {
-  const place = () => page.getByRole('main').evaluate((el, gap) => { el.scrollTop = el.scrollHeight - el.clientHeight - gap; }, gap);
-  await place();
-  // The way back to the question shows above the field a frame later. A reader at the end moves up for it.
-  await expect(page.locator('[data-part=offscreen-priority]')).toBeVisible();
-  await place();
+  await page.getByRole('main').evaluate((el, gap) => { el.scrollTop = el.scrollHeight - el.clientHeight - gap; }, gap);
   await page.clock.runFor(200);
 }
 /** The list shows before the focus moves off its button. Until then the button gets the keys, and drops End. */
@@ -85,7 +97,7 @@ test('AC-2 · key-paired OptionPreview keeps the right PNG when recommended move
   await page.reload();
   const options = askCard(page).locator('[data-part=option]');
   await expect(options.nth(0)).toContainText('Masquer le bouton');
-  await expect(options.nth(0)).toContainText('Recommandé');
+  await expect(options.nth(0)).toContainText('Conseillé');
   await expect(options.nth(1)).toContainText('Griser le bouton Exporter');
 
   const zoomButtons = askCard(page).getByRole('button', { name: /^Agrandir ·/ });
@@ -133,35 +145,37 @@ test('AC-2 · scoped keyboard shortcuts (1-9, Arrow, Enter) stay inside AskDecis
   await page.reload();
   await expect(askCard(page).getByRole('button', { name: 'Envoyer la réponse' })).toBeDisabled();
 
-  // ADR 0046: while actionable AskDecisionCard is visible, Envoyer is outline and card CTA is filled (at most 1 filled CTA).
-  expect(await filled(page)).toEqual(['Envoyer la réponse']);
+  expect(await filled(page)).toEqual([]);
 
   // Typing digits `1`, `2`, `p` inside Chief composer MUST NOT trigger option hotkeys or tab navigation.
   await composer(page).fill('12p');
   await expect(composer(page)).toHaveValue('12p');
   await expect(nav(page).locator('[aria-current=page]')).toHaveAccessibleName('Fleet');
   await expect(askCard(page).getByRole('radio', { checked: true })).toHaveCount(0);
+  expect(await filled(page)).toEqual(['Envoyer']);
 
-  // Focusing an option inside AskDecisionCard: pressing `2` picks option 2 (NOT Reviews tab!), pressing `3` opens Autre….
   await askCard(page).getByRole('radio').first().focus();
   await page.keyboard.press('2');
   await expect(nav(page).locator('[aria-current=page]')).toHaveAccessibleName('Fleet');
   await expect(askCard(page).getByRole('radio').nth(1)).toBeChecked();
+  expect(await filled(page)).toEqual(['Envoyer la réponse']);
 
-  // Pressing `3` activates inline `Autre…` and focuses its textarea; typing `12p` in `Autre…` writes literally!
   await page.keyboard.press('3');
-  const otherBox = askCard(page).getByRole('textbox', { name: /Autre réponse/ });
-  await expect(otherBox).toBeFocused();
-  await otherBox.type('12p custom');
-  await expect(otherBox).toHaveValue('12p custom');
+  const detail = askCard(page).getByRole('textbox', { name: 'Précision (facultative)' });
+  await expect(detail).toBeFocused();
+  await detail.pressSequentially('12p custom');
+  await expect(detail).toHaveValue('12p custom');
   await expect(nav(page).locator('[aria-current=page]')).toHaveAccessibleName('Fleet');
 
-  // ArrowUp returns to option 2 and Enter submits the single-question decision directly!
   await askCard(page).getByRole('radio').first().focus();
   await page.keyboard.press('ArrowDown');
   await expect(askCard(page).getByRole('radio').nth(1)).toBeChecked();
   await page.keyboard.press('Enter');
-  await expect(askCard(page).getByText('Réponses enregistrées')).toBeVisible();
+  const told = page.locator('[data-part=answered]');
+  await expect(told).toContainText('Masquer le bouton');
+  await expect(told).toContainText('12p custom');
+  await expect(told).toContainText('C’est transmis à l’agent.');
+  await expect(composer(page)).toHaveValue('12p');
 });
 
 test('AC-2 · non-actionable escalation renders read-only card and hands ADR 0046 CTA to composer', { tag: '@flow' }, async ({ page }) => {
@@ -183,16 +197,16 @@ test('AC-2 · non-actionable escalation renders read-only card and hands ADR 004
   const ro = page.locator('[data-part=readonly-decision]');
   await expect(ro).toBeVisible();
   await expect(ro).toContainText('Impossible de relancer 4 threads Failed sur api');
-  expect(await filled(page)).toEqual([]);
-  await ro.getByRole('button', { name: 'En parler au Chief' }).click();
-  await expect(page.locator('[data-part=reference-chip]')).toContainText('Impossible de relancer');
+  await expect(ro).toContainText('Décision en lecture seule.');
+  expect(await filled(page)).toEqual(['M’en parler']);
+  await ro.getByRole('button', { name: 'M’en parler' }).click();
+  await expect(about(page)).toHaveText('À propos de « Impossible de relancer 4 threads Failed sur api »');
   await expect(composer(page)).toBeFocused();
-  // Composer owns the single filled CTA when no actionable decision is active, once there is a text.
   await composer(page).fill('Que faire ?');
   expect(await filled(page)).toEqual(['Envoyer']);
 });
 
-test('AC-4 · Mes PR and Reviews attach a dismissible canonical reference chip and prepend it on send', { tag: '@flow' }, async ({ page }) => {
+test('AC-4 · Mes PR and Reviews say what the message is about, in a line that leaves, and tell it to the Chief', { tag: '@flow' }, async ({ page }) => {
   const rig = await open(page, personal, true, true);
   const calls = journal(rig.chat);
 
@@ -200,22 +214,20 @@ test('AC-4 · Mes PR and Reviews attach a dismissible canonical reference chip a
   await page.keyboard.press('p');
   await page.getByRole('button', { name: 'En parler à Fleet' }).click();
   await expect(nav(page).locator('[aria-current=page]')).toHaveAccessibleName('Fleet');
-  const chip = page.locator('[data-part=reference-chip]');
-  await expect(chip).toContainText('Réf · PR #42 · atelier/portail');
+  await expect(about(page)).toHaveText('À propos de la PR #42 · atelier/portail');
 
-  // Dismissing clears the chip cleanly.
-  await chip.getByRole('button', { name: 'Retirer la référence' }).click();
-  await expect(chip).toHaveCount(0);
+  await about(page).getByRole('button', { name: 'Retirer, et reprendre ton brouillon' }).click();
+  await expect(about(page)).toHaveCount(0);
 
   // From Reviews → En parler à Fleet → send with canonical header.
   await page.getByRole('main').focus();
   await page.keyboard.press('2');
   await page.getByRole('button', { name: 'En parler à Fleet' }).first().click();
-  await expect(chip).toContainText('Réf · Review');
+  await expect(about(page)).toContainText(/À propos de la PR \S+ #\d+/);
 
   await composer(page).fill('Peux-tu vérifier ce point ?');
   await composer(page).press('Enter');
-  await expect(chip).toHaveCount(0);
+  await expect(about(page)).toHaveCount(0);
   const sent = calls.filter((c) => c.message).at(-1)!.message!;
   expect(sent.message).toMatch(/^Réf : review:[^\n]+\n\nPeux-tu vérifier ce point \?$/);
 });
@@ -999,8 +1011,7 @@ test(
 
     await nav(page).getByRole('button', { name: /^Mes PR/ }).click();
     await page.getByRole('button', { name: 'En parler à Fleet' }).click();
-    const chip = page.locator('[data-part=reference-chip]');
-    await expect(chip).toContainText('Réf · PR #42');
+    await expect(about(page)).toContainText('À propos de la PR #42');
 
     await page.locator('input[type=file]').setInputFiles([
       { name: 'screen.png', mimeType: 'image/png', buffer: Buffer.from(tinyPngBase64, 'base64') },
@@ -1011,7 +1022,7 @@ test(
 
     await expect(page.getByText('Envoi à vérifier')).toBeVisible();
     await expect(composer(page)).toHaveValue('Brouillon protégé en cas de reçu discordant');
-    await expect(chip).toBeVisible();
+    await expect(about(page)).toBeVisible();
     await expect(page.locator('[data-part=attachment-chip]')).toHaveCount(1);
     const key = `fleet:dialogue:local:${rig.state.epoch}:global`;
     expect(await page.evaluate((k) => localStorage.getItem(k + ':pending'), key)).toBeTruthy();
@@ -1252,8 +1263,7 @@ test(
     // Attach a PR reference from Mes PR.
     await nav(page).getByRole('button', { name: /^Mes PR/ }).click();
     await page.getByRole('button', { name: 'En parler à Fleet' }).click();
-    const chip = page.locator('[data-part=reference-chip]');
-    await expect(chip).toContainText('Réf · PR #42');
+    await expect(about(page)).toContainText('À propos de la PR #42');
 
     // Stage an image attachment and type a quoted draft.
     await page.locator('input[type=file]').setInputFiles([
@@ -1291,7 +1301,7 @@ test(
     await page.getByRole('button', { name: 'Vérifier l’envoi' }).click();
     await expect(page.getByText('Envoi à vérifier')).toHaveCount(0);
     await expect(composer(page)).toHaveValue('');
-    await expect(chip).toHaveCount(0);
+    await expect(about(page)).toHaveCount(0);
     await expect(page.locator('[data-part=attachment-chip]')).toHaveCount(0);
     await expect(stopped(page)).toBeVisible();
     expect(rig.chat.state.dispatches).toBe(1);
@@ -1351,7 +1361,7 @@ test('keyboard navigation keeps long v2 profile lists inside a short 900x420 win
 });
 
 test(
-  'S2.1 · four trust checks alone mark Fleet outside home, show primary check and compact access without false all-clear',
+  'S2.1 · four trust checks alone mark Fleet outside home, and are asked one at a time without false all-clear',
   { tag: '@flow' },
   async ({ page }) => {
     const rig = await open(
@@ -1372,34 +1382,28 @@ test(
     const fleetTab = nav(page).getByRole('button', { name: 'Fleet', exact: true });
     const waiting = dot(page, 'Fleet');
 
-    // Inside Fleet: no orange dot, no orange text, no coloured ground, no false all-clear.
     await expect(waiting).toHaveCount(0);
-    await expect(page.getByText('Aucune décision en attente')).toHaveCount(0);
-    expect(await attention(page)).toEqual([]);
+    await expect(headline(page)).toHaveText(/Quatre vérifications t’attendent\.$/);
+    expect(await attention(page)).toEqual(['pastille']);
     expect(await tinted(page)).toEqual([]);
 
-    // Primary verification card clearly shows first trust check and sober CLI recourse (no pagination > 100).
-    const section = page.locator('[data-part=verifications]');
-    await expect(section).toBeVisible();
-    await expect(section).toContainText('Accès à vérifier');
-    await expect(section.getByRole('heading', { level: 2 })).toHaveText('api');
-    await expect(section).toContainText(/fleet control/);
-    await expect(section).toContainText(/fleet topo/);
-    await expect(section).toContainText(/100/);
+    const check = request(page);
+    const from = check.locator('[data-part=request-from]');
+    await expect(from).toHaveText('api, à vérifier :');
+    await expect(check.getByRole('heading')).toHaveText('Claude Code ne fait pas encore confiance à ce dépôt.');
+    await expect(check.locator('p').nth(1)).toHaveText(
+      'La confiance se donne dans Claude Code. Le détail est dans fleet control, sur ce poste.',
+    );
     // Summary-only: no invented link, approval button, or interpolated command.
-    await expect(section.locator('a')).toHaveCount(0);
-    await expect(section.getByRole('button')).toHaveCount(0);
-    await expect(section).not.toContainText('fleet control api');
-    await expect(section).not.toContainText('fleet topo api');
+    await expect(check.locator('a')).toHaveCount(0);
+    await expect(check.getByRole('button')).toHaveText(['M’en parler', 'web', 'billing', 'docs']);
+    await expect(check).not.toContainText('fleet control api');
+    await expect(check).not.toContainText('fleet topo api');
 
-    // Compact disclosure gives access to the remaining three trust checks.
-    const disclosure = section.locator('details');
-    await expect(disclosure).toBeVisible();
-    await expect(disclosure.locator('summary')).toContainText('3 autres');
-    await disclosure.locator('summary').click();
-    await expect(disclosure).toContainText('web');
-    await expect(disclosure).toContainText('billing');
-    await expect(disclosure).toContainText('docs');
+    await check.getByRole('button', { name: 'docs' }).click();
+    await expect(from).toHaveText('docs, à vérifier :');
+    await expect(headline(page)).toBeFocused();
+    await expect(check.getByRole('button')).toHaveText(['M’en parler', 'api', 'web', 'billing']);
 
     // From Mes PR and Reviews, Fleet tab shows the orange dot and accessible description.
     for (const key of ['p', '2'] as const) {
@@ -1418,14 +1422,14 @@ test(
   },
 );
 
-for (const [name, setup, heading, kindText] of [
+for (const [name, setup, heading, words] of [
   [
     'unknown alone',
     (b: Parameters<NonNullable<Parameters<typeof open>[1]>>[0]) => {
       b.needsYou.unknown = { items: [{ agent: 'slack', summary: 'Envoi Slack incertain' }], more: 0 };
     },
     'Envoi Slack incertain',
-    'Résultat à vérifier',
+    'slack, à vérifier :',
   ],
   [
     'proposal alone',
@@ -1433,15 +1437,15 @@ for (const [name, setup, heading, kindText] of [
       b.needsYou.proposals = { items: [{ agent: 'deploy', summary: 'Publier la release' }], more: 0 };
     },
     'Publier la release',
-    'Proposition à vérifier',
+    'deploy, à vérifier :',
   ],
   [
     'blocked alone',
     (b: Parameters<NonNullable<Parameters<typeof open>[1]>>[0]) => {
       b.needsYou.blocked = { items: [{ name: 'worker-paiement' }], more: 0 };
     },
-    'worker-paiement',
-    'Agent bloqué',
+    'Cet agent est bloqué.',
+    'worker-paiement, à vérifier :',
   ],
   [
     'omitted need alone',
@@ -1449,8 +1453,8 @@ for (const [name, setup, heading, kindText] of [
       b.needsYou.trust.more = 3;
       b.needsYou.questions.more = 2;
     },
-    '5 besoins hors de ce relevé',
-    'Relevé incomplet',
+    null,
+    'Cinq demandes ne sont pas dans ce relevé.',
   ],
 ] as const) {
   test(`S2.1 · ${name} signals Fleet outside home and blocks false all-clear in read-only mode`, { tag: '@flow' }, async ({ page }) => {
@@ -1468,13 +1472,12 @@ for (const [name, setup, heading, kindText] of [
       false,
     );
 
-    const section = page.locator('[data-part=verifications]');
-    await expect(section).toBeVisible();
-    await expect(section).toContainText(kindText);
-    await expect(section.getByRole('heading', { level: 2 })).toHaveText(heading);
-    await expect(section).toContainText(/fleet control/);
-    await expect(section).toContainText(/fleet topo/);
-    await expect(page.getByText('Aucune décision en attente')).toHaveCount(0);
+    const opening = page.locator('[data-part=opening]');
+    await expect(headline(page)).toHaveText(heading ? /Une vérification t’attend\.$/ : /Rien ne t’attend dans ce relevé\.$/);
+    await expect(opening).toContainText(words);
+    if (heading) await expect(request(page).getByRole('heading')).toHaveText(heading);
+    else await expect(request(page)).toHaveCount(0);
+    await expect(opening).toContainText(heading ? 'Le détail est dans fleet control, sur ce poste.' : /fleet control ou fleet topo/);
     expect(await filled(page)).toEqual([]);
 
     await page.getByRole('main').focus();
@@ -1490,7 +1493,7 @@ test(
   'S2.1 · excludes kept/desktop.hidden/PRs/watches from tab dot and avoids false all-clear on stale or partial reads',
   { tag: '@flow' },
   async ({ page }) => {
-    let mode: 'clean' | 'stale' | 'partial-pr' = 'clean';
+    let mode: 'clean' | 'watches' | 'stale' | 'partial-pr' = 'clean';
     const { refresh } = await open(
       page,
       (b) => {
@@ -1500,7 +1503,7 @@ test(
         b.desktop.watch = [
           { repo: 'atelier/portail', number: 42, sha: null, seenSha: null, seenAt: null, updatedAt: null, state: 'active' },
         ];
-        b.desktop.watchMore = 3;
+        if (mode === 'watches') b.desktop.watchMore = 3;
         if (mode === 'stale') b.sources[0].stale = true;
         if (mode === 'partial-pr') {
           b.prs!.read = 2;
@@ -1511,31 +1514,31 @@ test(
       false,
     );
 
-    // Clean empty with desktop.hidden=25, PRs and watches -> NO verification card, NO tab dot.
-    await expect(page.locator('[data-part=verifications]')).toHaveCount(0);
-    await expect(page.getByText('Aucune décision en attente.')).toBeVisible();
+    await expect(request(page)).toHaveCount(0);
+    await expect(headline(page)).toHaveText(/Rien ne t’attend\.$/);
     await page.getByRole('main').focus();
     await page.keyboard.press('p');
     await expect(dot(page, 'Fleet')).toHaveCount(0);
 
-    // Stale source with zero needs -> NO false green light.
-    await page.getByRole('main').focus();
-    await page.keyboard.press('1');
-    mode = 'stale';
-    await refresh();
-    await expect(page.getByText('Aucune décision en attente')).toHaveCount(0);
-    await expect(page.getByText(/Dernier état connu/)).toBeVisible();
-
-    // Partial PR readout with zero needs -> NO false green light.
-    mode = 'partial-pr';
-    await refresh();
-    await expect(page.getByText('Aucune décision en attente')).toHaveCount(0);
-    await expect(page.getByText(/Dernier état connu/)).toBeVisible();
+    for (const doubt of ['stale', 'partial-pr', 'watches'] as const) {
+      mode = doubt;
+      await refresh();
+      await expect(dot(page, 'Fleet')).toHaveCount(0);
+      await page.getByRole('main').focus();
+      await page.keyboard.press('1');
+      await expect(headline(page), doubt).toHaveText(/Rien ne t’attend dans ce relevé\.$/);
+      await expect(request(page)).toHaveCount(0);
+      mode = 'clean';
+      await refresh();
+      await expect(headline(page)).toHaveText(/Rien ne t’attend\.$/);
+      await page.getByRole('main').focus();
+      await page.keyboard.press('p');
+    }
   },
 );
 
 test(
-  'S2.1 · mixed needs keep single decision foreground, compact verifications, homonyms and deduplicated IDs',
+  'S2.1 · mixed needs ask one decision first, then the others, then the checks, with homonyms and deduplicated IDs',
   { tag: '@flow' },
   async ({ page }) => {
     await open(
@@ -1554,24 +1557,20 @@ test(
       { eligible: false },
     );
 
-    // Decision card stays primary with single filled CTA; picker shows 2 deduplicated questions.
     await expect(askCard(page)).toBeVisible();
-    await expect(page.getByRole('combobox', { name: /2 décisions en attente/ })).toBeVisible();
-    expect(await filled(page)).toEqual(['Continuer']);
+    await expect(headline(page)).toHaveText(/Deux décisions et cinq vérifications t’attendent\.$/);
+    await expect(page.locator('[data-part=opening]')).toContainText('Trois demandes ne sont pas dans ce relevé.');
+    expect(await filled(page)).toEqual([]);
     expect(await tinted(page)).toEqual([]);
 
-    // Compact verification section below shows primary unknown check + compact access to 4 homonyms + 3 omitted.
-    const section = page.locator('[data-part=verifications]');
-    await expect(section).toBeVisible();
-    await expect(section).toContainText('Résultat à vérifier');
-    await expect(section).toContainText('Envoi incertain');
-    const disclosure = section.locator('details');
-    await disclosure.locator('summary').click();
-    await expect(disclosure.locator('li')).toHaveCount(4);
-    await expect(disclosure.locator('li', { hasText: 'worker' })).toHaveCount(2);
-    await expect(disclosure.locator('li', { hasText: 'api' })).toHaveCount(2);
-    await expect(disclosure).toContainText(/2 décisions/);
-    await expect(disclosure).toContainText(/1 accès à vérifier/);
+    await expect(request(page)).toContainText('Ensuite : Navigation, slack et quatre autres.');
+    await request(page).getByRole('button', { name: 'quatre autres' }).click();
+    const rest = page.getByRole('region', { name: 'Ce qui t’attend' }).getByRole('listitem');
+    await expect(rest).toHaveCount(6);
+    await expect(rest.first()).toContainText('Navigation');
+    await expect(rest.nth(1)).toContainText('Envoi incertain');
+    await expect(rest.filter({ hasText: 'worker' })).toHaveCount(2);
+    await expect(rest.filter({ hasText: 'api' })).toHaveCount(2);
 
     // Outside Fleet, tab mark reflects both decisions and verifications.
     await page.getByRole('main').focus();
@@ -1635,12 +1634,10 @@ test(
     arrived = true;
     await rig.refresh();
 
-    // Open decision draft stays active and untouched; picker updates to 3; verifications appear below.
     await expect(card.getByRole('radio', { name: /Griser/ })).toBeChecked();
     await expect(card.getByRole('textbox')).toHaveValue('Brouillon décision en cours');
-    await expect(page.getByRole('combobox', { name: /3 décisions en attente/ })).toBeVisible();
-    await expect(page.locator('[data-part=verifications]')).toContainText('Accès à vérifier');
-    await expect(page.locator('[data-part=verifications]')).toContainText('api');
+    await expect(headline(page)).toHaveText(/Trois décisions et quatre vérifications t’attendent\.$/);
+    await expect(card).toContainText('Ensuite : API, Navigation et quatre autres.');
     await expect(composer(page)).toHaveValue('Brouillon message Chief');
     expect(rig.chat.state.dispatches).toBe(0);
     expect(rig.chat.decisions.calls).toEqual([]);
@@ -1649,7 +1646,7 @@ test(
 
 for (const colorScheme of ['light', 'dark'] as const) {
   test(
-    `S2.1 · verifications meet contrast and focus invariants and return to Fleet without scroll jump, ${colorScheme}`,
+    `S2.1 · the list of what waits meets contrast and focus invariants and keeps its place, ${colorScheme}`,
     { tag: '@flow' },
     async ({ page }) => {
       await page.emulateMedia({ colorScheme });
@@ -1668,21 +1665,19 @@ for (const colorScheme of ['light', 'dark'] as const) {
         { eligible: false },
       );
 
-      const section = page.locator('[data-part=verifications]');
-      await expect(section).toBeVisible();
+      const check = request(page);
+      await expect(check).toBeVisible();
       expect(await faint(page, 'texts')).toEqual([]);
       expect(await faint(page, 'outlines')).toEqual([]);
 
-      // Keyboard focus on the verification disclosure shows a grey tint, and a ring in ink, not orange,
-      // for who asks for more contrast.
-      const summary = section.locator('details summary');
-      await page.getByRole('main').focus();
-      await page.keyboard.press('j');
-      await expect(summary).toBeFocused();
-      expect(await focusMark(page, summary)).toMatchObject({ ring: null, asked: { width: 2, ink: true } });
+      const others = check.getByRole('button', { name: 'onze autres' });
+      await page.keyboard.press('Shift');
+      await others.focus();
+      expect(await focusMark(page, others)).toMatchObject({ ring: null, asked: { width: 2, ink: true } });
 
-      // Expand the compact list, scroll midway, switch to Mes PR and back: scroll stays put.
-      await summary.click();
+      await others.press('Enter');
+      const rest = page.getByRole('region', { name: 'Ce qui t’attend' });
+      await expect(rest.getByRole('listitem')).toHaveCount(13);
       expect(await faint(page, 'texts')).toEqual([]);
       const main = page.getByRole('main');
       await main.evaluate((el) => {
@@ -1698,10 +1693,11 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await expect(dot(page, 'Fleet')).toHaveCount(0);
       const afterScroll = await main.evaluate((el) => el.scrollTop);
       expect(Math.abs(afterScroll - beforeScroll)).toBeLessThanOrEqual(2);
+      await expect(rest).toBeVisible();
 
       // Switching source to macbook-work names the remote host in the verified CLI recourse.
       await choose(page, 'macbook-work');
-      await expect(section).toContainText('sur macbook-work avec fleet control ou fleet topo');
+      await expect(check).toContainText('Le détail est dans fleet control, sur macbook-work.');
     },
   );
 }
@@ -1735,7 +1731,8 @@ for (const removed of [false, true]) {
     } else {
       await expect(option).toBeVisible();
       await expect(option).not.toBeChecked();
-      await expect(page.getByRole('combobox', { name: /2 décisions en attente/ })).toBeVisible();
+      await expect(headline(page)).toHaveText(/Deux décisions t’attendent\.$/);
+      await expect(card).toContainText('Ensuite : Navigation.');
     }
     expect(rig.chat.decisions.calls).toEqual([]);
   });
@@ -1758,16 +1755,16 @@ for (const writing of ['decision', 'conversation']) {
       gone = true;
       await page.clock.fastForward(5100);
       await expect(card).toContainText('absente du dernier relevé');
-      const focused = writing === 'decision' ? card.locator('h2') : composer(page);
+      const focused = writing === 'decision' ? headline(page) : composer(page);
       await expect(focused).toBeFocused();
       await expect(focused).toBeInViewport({ ratio: 1 });
       await expect(card.getByText(/Préserver les raccourcis/)).toHaveCSS('font-weight', '600');
       await expect(card.getByText('Sans réponse').first()).toHaveCSS('font-weight', '400');
-      await expect(card).toContainText('1 autre demande');
+      await expect(card).toContainText('Ensuite : Navigation.');
       gone = false;
       await page.clock.fastForward(5100);
       await expect(card.getByRole('textbox')).toHaveValue('Préserver les raccourcis');
-      await expect(writing === 'decision' ? card.locator('h2') : composer(page)).toBeFocused();
+      await expect(focused).toBeFocused();
       expect(rig.chat.decisions.calls).toEqual([]);
     });
   }
@@ -1787,8 +1784,8 @@ for (const other of [false, true]) {
     await expect(card).toContainText('lecture seule');
     await expect(card).toContainText('Griser le bouton Exporter');
     await expect(card).not.toContainText('absente');
-    if (other) await expect(card).toContainText('1 autre demande');
-    else await expect(card).not.toContainText(/autre demande/);
+    if (other) await expect(card).toContainText('Ensuite : Navigation.');
+    else await expect(card).not.toContainText('Ensuite');
     await card.getByRole('button', { name: other ? 'Décision suivante' : 'Fermer' }).click();
     await expect(page.locator(other ? '[data-target="question:q1"]' : '[data-target="question:group"]')).toBeVisible();
     await expect(page.getByText('Envoi suspendu', { exact: false })).toHaveCount(0);
@@ -1841,7 +1838,8 @@ test('A wheel gesture cancels pending slash navigation while the conversation lo
 });
 
 for (const [width, height] of [[900, 650], [1280, 800], [1440, 900], [1680, 910]]) {
-  test(`A focused decision outside the viewport preserves the discussion at ${width}px @flow`, async ({ page }) => {
+  test(`A decision that leaves with the focus preserves the discussion at ${width}px @flow`, async ({ page }) => {
+    const wide = width >= 1200;
     await page.setViewportSize({ width, height });
     await page.clock.install();
     let gone = false;
@@ -1853,11 +1851,14 @@ for (const [width, height] of [[900, 650], [1280, 800], [1440, 900], [1680, 910]
     await card.getByRole('button', { name: 'Ajouter une précision' }).click();
     await card.getByRole('textbox').fill('Préserver les raccourcis');
     await afterWorkspaceResize(page);
-    await page.getByRole('main').evaluate(el => { el.scrollTop = el.scrollHeight - el.clientHeight - 155; });
+    const read = page.locator('[data-part=message]').nth(wide ? 6 : 2);
+    await read.evaluate(el => el.scrollIntoView({ block: 'start' }));
     await page.clock.runFor(200);
-    await expect(card).not.toBeInViewport();
+    if (wide) await expect(card).toBeInViewport({ ratio: 1 });
+    else await expect(card).not.toBeInViewport();
     await expect(card.getByRole('textbox')).toBeFocused();
-    const top = () => page.locator('[data-part=transcript]').evaluate(el => el.getBoundingClientRect().top);
+    await expect(read).toBeInViewport();
+    const top = () => read.evaluate(el => el.getBoundingClientRect().top);
     const position = await top();
     for (const removed of [true, false]) {
       gone = removed;
@@ -1865,7 +1866,7 @@ for (const [width, height] of [[900, 650], [1280, 800], [1440, 900], [1680, 910]
       if (removed) await expect(card).toContainText('absente du dernier relevé');
       else await expect(card.getByRole('textbox')).toHaveValue('Préserver les raccourcis');
       await page.clock.runFor(250);
-      await expect(card.locator('h2')).toBeFocused();
+      await expect(headline(page)).toBeFocused();
       await afterWorkspaceResize(page);
       expect(Math.abs((await top()) - position)).toBeLessThanOrEqual(1);
     }
@@ -1881,7 +1882,7 @@ test('A disconnected poll keeps the last board without shifting the transcript t
   await card.getByRole('textbox').fill('Préserver les raccourcis');
   await page.getByRole('main').evaluate(el => { el.scrollTop = el.scrollHeight - el.clientHeight - 155; });
   await page.clock.runFor(200);
-  const top = () => page.locator('[data-part=transcript]').evaluate(el => el.getBoundingClientRect().top);
+  const top = () => page.locator('[data-part=message]').nth(7).evaluate(el => el.getBoundingClientRect().top);
   const position = await top();
   for (const offline of [true, false]) {
     rig.state.offline = offline;
@@ -1912,10 +1913,10 @@ for (const [gap, changed] of [[155, true], [0, false], [0, true]] as const) {
       const card = askCard(page);
       const warning = card.locator('[data-tone=warning]').filter({ hasText: 'Lecture impossible' });
       await expect(warning).toBeVisible();
-      const message = page.locator('[data-part=message]').nth(7);
+      const message = page.locator('[data-part=message]').nth(gap ? 7 : 8);
       await expect(message).toBeAttached();
       await readAt(page, gap);
-      await expect(card).not.toBeInViewport();
+      await expect(card).toBeInViewport({ ratio: 1 });
       await expect(message).toBeInViewport();
       const top = () => message.evaluate(el => el.getBoundingClientRect().top);
       const initial = await top();

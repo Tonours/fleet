@@ -1,6 +1,5 @@
 import { createClock } from './pollClock';
 import { holdTracking, trackingPlace } from './ReviewTracking';
-import { anchorTranscript, rememberTranscriptTop } from './transcriptAnchor';
 import type { Cursor } from './desktop';
 import { clearing } from './inView';
 import { useMemo, useCallback, useLayoutEffect, useRef, useState } from 'react';
@@ -118,19 +117,9 @@ export function useSnapshot() {
               '[data-part=board] > *, [data-part=workspace] > :not([hidden]) > [data-anchor]',
             ),
           );
-      // A returning decision can shrink to a placeholder before its detail arrives.
-      // Settle any private resize still awaiting its observer, then capture
-      // the transcript before scrollTop is clamped by the new board.
-      const transcript = next && !unchanged && main.scrollTop > 0
-        ? main.querySelector<HTMLElement>('[data-part=workspace] > :not([hidden]) [data-part=transcript]')
-        : null;
-      if (transcript) anchorTranscript(transcript, main);
-      const bounds = transcript?.getBoundingClientRect();
-      const anchor = bounds && bounds.top <= top && bounds.bottom > top
-        ? transcript
-        : main.scrollTop > 0
-          ? candidates.find((el) => el.getBoundingClientRect().bottom > top)
-          : undefined;
+      const anchor = main.scrollTop > 0
+        ? candidates.find((el) => el.getBoundingClientRect().bottom > top)
+        : undefined;
       const offset = anchor?.getBoundingClientRect().top;
       const tracking = trackingPlace(main);
       if (next && main.querySelector('[data-part=empty] button:focus')) main.focus({ preventScroll: true });
@@ -154,9 +143,6 @@ export function useSnapshot() {
       else if (anchor?.isConnected && offset !== undefined) {
         main.scrollTop += anchor.getBoundingClientRect().top - offset;
       }
-      // flushSync includes layout updates such as clearing a detail error.
-      // The observer must compensate only changes after this final layout.
-      if (transcript?.isConnected) rememberTranscriptTop(transcript, main);
       pending = false;
 
       if (terminal) { stopped = true; return; }

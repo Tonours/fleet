@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { Reading } from '../src/desktop';
-import { afterWorkspaceResize, journal, open, seedMessages, source, tool, unmarked } from './rig';
+import { afterWorkspaceResize, headline, journal, open, request, seedMessages, source, tool, unmarked } from './rig';
 
 const now = Date.parse('2026-12-15T10:00:00Z');
 const palette = (page: Page) => page.getByRole('dialog', { name: 'Rechercher' });
@@ -142,6 +142,8 @@ test('G6 · finds Iris at 900px and 1680px, lists the seven beside the conversat
   // Wide 1680px: the second column lists all 7, a direct click opens the detail, and the transcript never moves.
   await page.setViewportSize({ width: 1680, height: 910 });
   await expect(overview(page)).toBeVisible();
+  /** The column shows at once. The conversation takes its place beside it with the next frame, the first one to be painted. */
+  await afterWorkspaceResize(page);
   const transcript = page.locator('[data-part=transcript]');
   const beforeBox = await transcript.boundingBox();
   await expect(overview(page).getByRole('listitem')).toHaveCount(7);
@@ -398,7 +400,7 @@ for (const mode of ['replace', 'reorder', 'keep'] as const)
     await searchBox(page).fill('Iris');
     const verifOpt = palette(page).getByRole('group', { name: 'À vérifier' }).getByRole('option', { name: /Iris Docs/ });
     await expect(verifOpt).toHaveCount(1);
-    await expect(verifOpt).toContainText('Section À vérifier');
+    await expect(verifOpt).toContainText('Agent bloqué');
 
     phase = 1;
     const beforePoll = tick;
@@ -408,13 +410,11 @@ for (const mode of ['replace', 'reorder', 'keep'] as const)
     const focusedText = await page.evaluate(() => document.activeElement?.textContent?.trim() ?? '');
     if (mode === 'replace') {
       expect(focusedText).not.toContain('Nova Docs');
-      await expect(page.getByText('Absent du dernier relevé')).toBeVisible();
-    } else if (mode === 'reorder') {
-      expect(focusedText).not.toContain('Basile');
-      await expect(page.locator('[data-part=verifications] details')).toHaveAttribute('open', '');
-      await expect(page.locator('[data-part=verifications] details')).toContainText('Iris Docs');
+      await expect(page.getByText('Vérification · Absent du dernier relevé')).toBeVisible();
+      await expect(headline(page)).toContainText('Deux vérifications t’attendent.');
     } else {
-      await expect(page.locator('[data-part=verifications]')).toContainText('Iris Docs');
+      await expect(headline(page)).toBeFocused();
+      await expect(request(page)).toContainText('Iris Docs, à vérifier\u00a0:');
     }
   });
 
@@ -953,6 +953,9 @@ test('Agent discussion interleaves peer exchanges, terminal and direct replies w
   expect(calls.filter(c=>c['agent-message']?.message)).toHaveLength(1);
   expect(calls.filter(c=>c.message)).toHaveLength(0);
   await box.fill('Un brouillon');
+  await page.keyboard.press('Escape');
+  await expect(box).not.toBeFocused();
+  await expect(box).toHaveValue('Un brouillon');
   await page.keyboard.press('Escape');
   await overview(page).getByRole('button',{name:/Iris · Docs/}).click();
   await expect(box).toHaveValue('');

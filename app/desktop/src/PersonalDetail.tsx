@@ -707,7 +707,7 @@ export function PersonalDetail({
                 event.currentTarget.focus({ preventScroll: true });
                 talkAbout
                   ? talkAbout.open({
-                      label: `PR #${pr.number} · ${pr.repo}`,
+                      label: `la PR #${pr.number} · ${pr.repo}`,
                       canonical: `pr:${pr.repo}#${pr.number}`,
                     })
                   : linkedMission && discuss?.(linkedMission.id, linkedMission.name);

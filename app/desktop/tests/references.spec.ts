@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { referenceIndex, textReferences } from '../src/references';
-import { open, seedMessages } from './rig';
+import { afterWorkspaceResize, headline, open, request, seedMessages } from './rig';
 import { personal, personalPage } from './personal';
 
 type LinkWindow = Window & {
@@ -139,11 +139,33 @@ test('A running step can grow in place, and the reader can resume following', { 
   await expect.poll(gap).toBeLessThan(2);
 });
 
+test('From the middle of a long last message, « Dernier message » shows its end', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 700 });
+  const rig = await open(page, b => { b.needsYou.questions.items = []; }, true, true, { prepare: chat => seedMessages(chat, 3) });
+  const handle = rig.chat.handle;
+  rig.chat.handle = q => {
+    const response = handle(q);
+    if (q.message) rig.chat.turns.at(-1)!.reply = Array.from({ length: 40 }, (_, i) => `Ligne ${i + 1}`).join('\n\n');
+    return response;
+  };
+  await page.getByRole('textbox', { name: 'Message à Fleet' }).fill('Tout le détail ?');
+  await page.keyboard.press('Enter');
+  const last = page.locator('[data-part=message]').last();
+  await expect(last).toContainText('Ligne 40');
+  await last.getByText('Ligne 15', { exact: true }).evaluate(el => el.scrollIntoView({ block: 'center' }));
+  await expect(last.getByText('Ligne 40', { exact: true })).not.toBeInViewport();
+  const resume = page.getByRole('button', { name: 'Dernier message' });
+  await resume.click();
+  await expect(last.getByText('Ligne 40', { exact: true })).toBeInViewport({ ratio: 1 });
+  await expect(resume).toHaveCount(0);
+});
+
 test('Revealing the resume control never moves the reader', { tag: '@flow' }, async ({ page }) => {
   await open(page, b => { b.needsYou.questions.items = []; }, true, true, { prepare: chat => seedMessages(chat, 10) });
   const main = page.getByRole('main');
   // An empty transcript cannot scroll, and the messages then open at the end: nobody has left it yet.
   await expect(page.locator('[data-part=message]').last()).toContainText('Tour 9');
+  await expect(page.locator('[data-part=return]')).toBeAttached();
   const composer = page.getByRole('textbox', { name: 'Message à Fleet' });
   const resume = page.getByRole('button', { name: 'Dernier message' });
   const long = 'Ligne\n'.repeat(12);
@@ -155,7 +177,10 @@ test('Revealing the resume control never moves the reader', { tag: '@flow' }, as
       await expect(page.locator('[data-part=composer]')).toContainText(file);
     }
     await composer.blur();
-    const held = await main.evaluate(el => el.scrollTop = el.scrollHeight - el.clientHeight - 120);
+    /** The app learns the new sizes with the next frame. Before it, the place aimed at is the end that it still knows. */
+    await afterWorkspaceResize(page);
+    /** The return comes after the last message: past both. */
+    const held = await main.evaluate(el => el.scrollTop = el.scrollHeight - el.clientHeight - 240);
     await expect(resume).toBeVisible();
     await resume.scrollIntoViewIfNeeded();
     expect(await main.evaluate(el => el.scrollTop)).toBeCloseTo(held, 0);
@@ -164,18 +189,26 @@ test('Revealing the resume control never moves the reader', { tag: '@flow' }, as
     expect(await main.evaluate(el => el.scrollTop)).toBeCloseTo(held, 0);
     await expect(resume).toBeInViewport({ ratio: 1 });
   }
-  // One pixel shorter, the composer scrolls away with the text: revealing the control must not reach the end.
+  /**
+   * One pixel shorter, the field scrolls away with the text: nothing hangs over it, and the reader stays. The opening
+   * goes from over the messages to under them, before this scroll or just after it: the place of a message tells
+   * whether the reader has moved, the scroll alone does not.
+   */
   await page.setViewportSize({ width: 1280, height: 479 });
   await page.evaluate(() => (document.activeElement as HTMLElement).blur());
-  await main.evaluate(el => el.scrollTop = el.scrollHeight - el.clientHeight - 400);
-  await expect(resume).toBeAttached();
-  await resume.evaluate(el => el.scrollIntoView({ block: 'nearest' }));
-  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  await expect(resume).toBeInViewport({ ratio: 0.9 });
+  const read = page.locator('[data-part=message]').nth(2);
+  const held = await read.evaluate(el => {
+    el.closest('main')!.scrollTop = 200;
+    return el.getBoundingClientRect().top;
+  });
+  await expect(page.locator('[data-part=message]').last()).not.toBeInViewport();
+  await expect(resume).toHaveCount(0);
+  await expect(read).toBeInViewport();
+  expect(await read.evaluate(el => el.getBoundingClientRect().top)).toBeCloseTo(held, 0);
 });
 
 test('Revealing a control of the foot or of the head leaves the reader in place while a decision is on screen', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.setViewportSize({ width: 1440, height: 1240 });
   const rig = await open(page, undefined, true, true);
   seedMessages(rig.chat, 3);
   await rig.refresh();
@@ -191,7 +224,8 @@ test('Revealing a control of the foot or of the head leaves the reader in place 
     page.getByRole('button', { name: 'Dernier message' }),
     composer.getByRole('button', { name: 'Envoyer', exact: true }),
     composer.getByRole('textbox'),
-    page.getByRole('combobox', { name: /décisions en attente/ }),
+    headline(page),
+    request(page).getByRole('button', { name: 'Interface', exact: true }),
   ]) {
     await expect(control).toBeInViewport({ ratio: 1 });
     await control.scrollIntoViewIfNeeded();
@@ -199,6 +233,21 @@ test('Revealing a control of the foot or of the head leaves the reader in place 
     await control.evaluate((el) => el.scrollIntoView({ block: 'nearest' }));
     expect(await main.evaluate((el) => el.scrollTop)).toBe(held);
   }
+  /** By keyboard, even when the field is higher than what shows of the conversation. */
+  await page.setViewportSize({ width: 1440, height: 1080 });
+  await page.getByRole('button', { name: 'Dernier message' }).focus();
+  for (let i = 0; i < 5; i++) {
+    await page.keyboard.press('Tab');
+    expect(await main.evaluate((el) => el.scrollTop)).toBe(held);
+  }
+  await expect(composer.getByRole('button', { name: 'Envoyer', exact: true })).toBeFocused();
+  await headline(page).focus();
+  await page.keyboard.press('/');
+  await expect(composer.getByRole('textbox')).toBeFocused();
+  expect(await main.evaluate((el) => el.scrollTop)).toBe(held);
+  /** Under 40 px of conversation the return would be cut in two: it waits for its room. */
+  await page.setViewportSize({ width: 1440, height: 860 });
+  await expect(page.getByRole('button', { name: 'Dernier message' })).toHaveCount(0);
 });
 
 test('The second column of Fleet tracks actual agents without moving the conversation', { tag: '@flow' }, async ({ page }) => {
@@ -214,6 +263,8 @@ test('The second column of Fleet tracks actual agents without moving the convers
   const agents = page.getByRole('complementary', {name:'Agents'});
   await expect(agents).toContainText('Iris');
   await expect(agents).not.toContainText('Oscar');
+  await expect(page.getByRole('radio').first()).toBeAttached();
+  await expect(page.locator('[data-part=return]')).toBeAttached();
   const chat = page.locator('[data-part=transcript]');
   const before = (await chat.boundingBox())!;
   const frame = (await agents.boundingBox())!;

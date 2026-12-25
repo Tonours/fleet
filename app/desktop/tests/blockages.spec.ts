@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { repositories } from './access';
 import { sessions, type Session } from './blockages';
 import { entries } from './queue';
-import { choose, faint, filled, journal, menu, open, source, stopped, tool, unmarked } from './rig';
+import { choose, faint, filled, find, headline, journal, menu, open, request, source, stopped, tool, unmarked } from './rig';
 import type { BlockageGap } from '../src/blockages';
 import type { Reading } from '../src/desktop';
 
@@ -10,7 +10,8 @@ const now = Date.parse('2026-12-15T10:00:00Z');
 const secret = '/Users/owner/clients/secret-path';
 const name = 'Agents bloqués';
 const main = (page: Page) => page.getByRole('main');
-const summary = (page: Page) => page.locator('[data-part=verifications]');
+/** What waits, and what the reading leaves out. */
+const opening = (page: Page) => page.locator('[data-part=opening]');
 const view = (page: Page) => page.getByRole('dialog', { name });
 const access = (page: Page) => page.getByRole('dialog', { name: 'Accès par dépôt' });
 const queue = (page: Page) => page.getByRole('dialog', { name: 'Toutes les demandes' });
@@ -237,8 +238,11 @@ test('G5c · without the capability nothing new is offered or asked', { tag: '@f
   );
   expect(await offered(page)).toEqual(['Accès par dépôt']);
   // Older peers keep their terminal guidance, on the board and in the queue.
-  await expect(summary(page)).toContainText('fleet control');
-  await page.getByRole('button', { name: 'Toutes les demandes' }).click();
+  await expect(request(page)).toContainText('iris, à vérifier\u00a0:');
+  await expect(request(page)).toContainText('fleet control');
+  await expect(request(page).getByRole('button', { name: /agents bloqués/ })).toHaveCount(0);
+  await expect(opening(page)).toContainText('Une demande n’est pas dans ce relevé. Consulte le détail sur ce poste avec fleet control');
+  await find(page, 'Toutes les demandes');
   await expect(queue(page).getByRole('note')).toContainText(/Agents bloqués · Consulte le détail sur ce poste avec fleet control/);
   await expect(queue(page).getByRole('button', { name: /agents bloqués/ })).toHaveCount(0);
   expect(rig.chat.blockages.calls).toEqual([]);
@@ -248,7 +252,8 @@ test('G5c · alone, it is reached with an empty board and reads nothing else', {
   const { chat } = await start(page, { adjust: empty });
   await expect(page.getByRole('button', { name: 'Toutes les demandes' })).toHaveCount(0);
   expect(await offered(page)).toEqual([name]);
-  await expect(summary(page)).toHaveCount(0);
+  await expect(request(page)).toHaveCount(0);
+  await expect(headline(page)).toContainText('Rien ne t’attend.');
   await consult(page, 3);
   await expect(view(page).getByRole('button', { name: 'Retour aux demandes' })).toHaveCount(0);
   expect(chat.queue.calls).toEqual([]);
@@ -264,11 +269,12 @@ test('G5c · a blocked-only summary leads straight to the agents', { tag: '@flow
       b.needsYou.blocked = { items: [{ name: 'iris' }, { name: 'iris' }], more: 1 };
     },
   });
-  await expect(summary(page)).not.toContainText(/attend ton aide|attend ta réponse/i);
-  await expect(summary(page)).toContainText('Résumé seul');
-  await expect(summary(page)).not.toContainText('fleet control');
-  await expect(summary(page).getByRole('button')).toHaveText(['Voir les agents bloqués']);
-  const link = summary(page).getByRole('button', { name: 'Voir les agents bloqués' });
+  await expect(opening(page)).not.toContainText(/attend ton aide|attend ta réponse/i);
+  await expect(headline(page)).toContainText('Deux vérifications t’attendent.');
+  await expect(request(page).locator('h2')).toHaveText('Cet agent est bloqué.');
+  await expect(opening(page)).not.toContainText('fleet control');
+  await expect(opening(page).getByRole('button', { name: /^(Voir|Consulter|Toutes)/ })).toHaveText(['Voir les agents bloqués', 'Voir les agents bloqués']);
+  const link = request(page).getByRole('button', { name: 'Voir les agents bloqués' });
   expect(blockages.calls).toHaveLength(0);
   await link.press('Enter');
   await expect(rows(page)).toHaveCount(3);
@@ -293,18 +299,19 @@ test('G5c · the summary offers each route its needs call for', { tag: '@flow' }
       b.needsYou.unknown.more = 1;
     },
   });
-  const routes = summary(page).getByRole('button');
-  await expect(routes).toHaveText(['Consulter les demandes', 'Voir les agents bloqués', 'Voir les accès par dépôt']);
-  await expect(summary(page)).not.toContainText('fleet control');
+  const routes = opening(page).getByRole('button');
+  await expect(opening(page)).toContainText('Quatre demandes ne sont pas dans ce relevé.');
+  await expect(routes).toHaveText(['Toutes les demandes', 'Voir les agents bloqués', 'Voir les accès']);
+  await expect(opening(page)).not.toContainText('fleet control');
   blocked = 0;
   await rig.refresh();
-  await expect(routes).toHaveText(['Consulter les demandes', 'Voir les accès par dépôt']);
+  await expect(routes).toHaveText(['Toutes les demandes', 'Voir les accès']);
   [blocked, trust] = [1, 1];
   rig.chat.access.enabled = false;
   await rig.refresh();
   // What no route reaches keeps its own guidance.
-  await expect(routes).toHaveText(['Consulter les demandes', 'Voir les agents bloqués']);
-  await expect(summary(page)).toContainText(/Accès à vérifier · Consulte le détail sur ce poste avec fleet control/);
+  await expect(routes).toHaveText(['Toutes les demandes', 'Voir les agents bloqués']);
+  await expect(opening(page)).toContainText(/Consulte le détail sur ce poste avec fleet control/);
 });
 
 test('G5c · the queue leads to the agents and back, one private list at a time', { tag: '@flow' }, async ({ page }) => {
@@ -314,6 +321,7 @@ test('G5c · the queue leads to the agents and back, one private list at a time'
     adjust: (b) => {
       empty(b);
       b.needsYou.blocked.more = 3;
+      b.needsYou.unknown.more = 2;
     },
   });
   chat.queue.items = entries('unknown', 2, now, 'u');
@@ -453,7 +461,7 @@ test('G5c · access needs alone come first in the queue, the menu keeps its orde
     },
   });
   expect(await offered(page)).toEqual(['Agents bloqués', 'Accès par dépôt']);
-  await page.getByRole('button', { name: 'Toutes les demandes' }).click();
+  await find(page, 'Toutes les demandes');
   await expect(queue(page).getByRole('note').getByRole('button')).toHaveText([
     'Voir les accès par dépôt',
     'Voir les agents bloqués',
@@ -577,7 +585,7 @@ test('G5c · a refusal removes the list and every entry to it', { tag: '@flow' }
     checks: true,
     adjust: (b) => void (b.needsYou.blocked.more = 2),
   });
-  await summary(page).getByRole('button', { name: 'Voir les agents bloqués' }).click();
+  await opening(page).getByRole('button', { name: 'Voir les agents bloqués' }).click();
   await expect(rows(page)).toHaveCount(100);
   rig.options.refuse = true;
   await more(page).click();
@@ -677,7 +685,7 @@ for (const eligible of [false, true])
     const rig = await start(page, { attention: true, checks: true, eligible, adjust: eight });
     const top = async () => Math.round((await editor(page).boundingBox())!.y);
     await expect(source(page)).toBeInViewport();
-    await expect(main(page).locator('[data-part=decision-picker]')).toHaveText(/8 décisions/);
+    await expect(headline(page)).toHaveText(/Huit décisions t’attendent\./);
     const both = await top();
     rig.blockages.enabled = false;
     await rig.refresh();

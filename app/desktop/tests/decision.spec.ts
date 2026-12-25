@@ -1,8 +1,10 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { Detail, Prompt } from '../src/decisions';
-import { draftChoices, journal, open, reviewChoices, secondClick } from './rig';
+import { appWindow, draftChoices, journal, open, reviewChoices, secondClick } from './rig';
 
 const card = (page: Page) => page.locator('[data-part=ask-decision]');
+/** The questions answered since the app opened. They stay in the conversation. */
+const answered = (page: Page) => page.locator('[data-part=answered]');
 const storage = (page: Page) => page.evaluate(() => JSON.stringify(Object.entries(localStorage).sort()));
 
 type Chat = Awaited<ReturnType<typeof open>>['chat'];
@@ -102,19 +104,20 @@ test('T28 · a pending answer is announced offline, not checked, even when quest
 });
 
 test(
-  'S1 · the inline options show numbered rows, recommendation badge, and keep reason and cost',
+  'S1 · the choices are numbered rows with a radio, the advised one says so, and reason and cost stay in view',
   { tag: '@component' },
   async ({ page }) => {
     await open(page, undefined, true, true);
     const option = card(page).locator('[data-part=option]');
-    await expect(option.first()).toContainText('Recommandé');
-    await expect(option.last()).not.toContainText('Recommandé');
+    await expect(option.first()).toContainText('Conseillé');
+    await expect(option.last()).not.toContainText('Conseillé');
     await expect(card(page).getByText(/Contacts et Dossiers font déjà ce choix/)).toBeVisible();
     await expect(card(page).getByText('Deux agents attendent cette règle.')).toBeVisible();
-    await expect(option.locator('svg:visible')).toHaveCount(0);
+    await expect(card(page).locator('[data-part=choice-key]')).toHaveText(['1', '2', '3']);
+    await expect(card(page).getByRole('radio', { checked: true })).toHaveCount(0);
     await card(page).getByRole('radio', { name: /Masquer/ }).check();
-    await expect(option.last().locator('svg')).toBeVisible();
-    await expect(option.first().locator('svg')).toBeHidden();
+    const disc = (i: number) => option.nth(i).locator('input').evaluate((el) => getComputedStyle(el).borderTopWidth);
+    expect([await disc(0), await disc(1)]).toEqual(['1px', '5px']);
     const look = (i: number) =>
       option.nth(i).evaluate((el) => {
         const s = getComputedStyle(el);
@@ -125,13 +128,40 @@ test(
   },
 );
 
+test('T20 · a choice is taken back before a word is written, and a precision stays open while others are ticked', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize(appWindow);
+  await open(page, undefined, true, true);
+  const next = card(page).getByRole('button', { name: 'Continuer' });
+  const precision = card(page).getByRole('textbox', { name: 'Précision (facultative)' });
+  const back = card(page).getByRole('button', { name: 'Reprendre ta réponse' });
+  await card(page).getByRole('radio', { name: /Griser/ }).check();
+  await expect(back).toHaveCount(0);
+  await card(page).getByRole('button', { name: 'Ajouter une précision' }).click();
+  await expect(precision).toBeFocused();
+  await back.click();
+  await expect(card(page).getByRole('radio', { checked: true })).toHaveCount(0);
+  await expect(card(page).getByRole('textbox', { name: 'Autre réponse' })).toBeFocused();
+  await expect(next).toBeDisabled();
+
+  await card(page).getByRole('radio', { name: /Griser/ }).check();
+  await next.click();
+  await card(page).getByRole('textbox', { name: 'Ta réponse' }).fill('Infobulle');
+  await next.click();
+  await card(page).getByRole('checkbox', { name: 'Dossiers' }).check();
+  await card(page).getByRole('button', { name: 'Ajouter une précision' }).click();
+  await expect(precision).toBeFocused();
+  await expect(back).toHaveCount(0);
+  await card(page).getByRole('checkbox', { name: 'Contacts' }).check();
+  await expect(precision).toBeVisible();
+});
+
 test('T20 · every kind of answer keeps its nature and its payload inline', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize(appWindow);
   const rig = await open(page, undefined, true, true);
   const next = card(page).getByRole('button', { name: /^(Continuer|Relire)$/ });
   await expect(card(page).getByText('Question 1 sur 3')).toBeVisible();
 
-  // Inline numbered `Autre…` reveals an inline textarea in place.
-  await card(page).getByRole('button', { name: /Autre…/ }).click();
+  await card(page).getByRole('button', { name: 'Autre réponse' }).click();
   const other = card(page).getByRole('textbox', { name: /Autre réponse/ });
   await expect(other).toBeFocused();
   await other.fill('   ');
@@ -139,12 +169,10 @@ test('T20 · every kind of answer keeps its nature and its payload inline', { ta
   await other.fill('Selon le rôle');
   await expect(next).toBeEnabled();
 
-  // Selecting an option keeps precision optional.
   await card(page).getByRole('radio', { name: /Griser/ }).check();
   await expect(card(page).getByRole('textbox', { name: 'Précision (facultative)' })).toHaveValue('Selon le rôle');
 
-  // Switch back to `Autre…` and continue to step 2 (text question).
-  await card(page).getByRole('button', { name: /Autre…/ }).click();
+  await card(page).getByRole('button', { name: 'Reprendre ta réponse' }).click();
   await expect(card(page).getByRole('radio', { checked: true })).toHaveCount(0);
   await next.click();
   const textField = card(page).getByRole('textbox', { name: 'Ta réponse' });
@@ -174,7 +202,7 @@ test('T20 · every kind of answer keeps its nature and its payload inline', { ta
   await next.click();
   await expect(natures).toHaveText(['Autre réponse', 'Ta réponse']);
   await footer(page).dblclick();
-  await expect(card(page).getByText('Réponses enregistrées')).toBeVisible();
+  await expect(answered(page)).toHaveCount(3);
   expect(rig.chat.decisions.calls.map((c) => c.answers)).toEqual([
     [
       { id: 'q0', keys: [], text: 'Selon le rôle' },
@@ -221,6 +249,7 @@ test('T21 · S2 · a conflict is told question by question inline', { tag: '@flo
 });
 
 test('9A-1 · a double click on `Relire` never sends', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize(appWindow);
   const rig = await open(page, undefined, true, true);
   const calls = journal(rig.chat);
   await draftChoices(page);
@@ -233,7 +262,7 @@ test('9A-1 · a double click on `Relire` never sends', { tag: '@flow' }, async (
   expect(calls.filter((q) => q.answer)).toEqual([]);
   await send.focus();
   await page.keyboard.press('Enter');
-  await expect(card(page).getByText('Réponses enregistrées')).toBeVisible();
+  await expect(answered(page)).toHaveCount(3);
   expect(calls.filter((q) => q.answer)).toHaveLength(1);
 });
 
@@ -253,15 +282,16 @@ test('G9 · F20 · recommended option moves first and keeps wording and ink', { 
   });
   await rig.refresh();
   const options = card(page).locator('[data-part=option]');
-  // Recommended option `ask` is sorted first with badge `Recommandé` and index `1`.
   await expect(options.nth(0)).toContainText('Demander');
-  await expect(options.nth(0)).toContainText('Recommandé');
+  await expect(options.nth(0)).toContainText('Conseillé');
+  await expect(options.nth(0).locator('[data-part=choice-key]')).toHaveText('1');
   await expect(options.nth(1)).toContainText(long);
   await expect(options.nth(2)).toContainText('Masquer le bouton');
   await expect(options.nth(2)).toContainText('Le menu reste plus court');
 });
 
 test('AC-2 · switching spaces during an active inline send never cancels the send or triggers absent cleanup', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize(appWindow);
   const rig = await open(page, undefined, true, true);
   await reviewChoices(page);
   const calls = journal(rig.chat);
@@ -284,7 +314,8 @@ test('AC-2 · switching spaces during an active inline send never cancels the se
     committed: '2026-12-14T12:00:00Z',
     recipients: [{ thread: 't1', label: 'Agent', state: 'delivered' }],
   });
-  await expect(card(page).getByText('Réponses enregistrées')).toBeVisible();
+  await expect(answered(page)).toHaveCount(3);
+  await expect(answered(page).last()).toContainText('C’est transmis à l’agent.');
 });
 
 test('An off-list successor is read by exact ID and never replaced by another decision', { tag: '@flow' }, async ({ page }) => {
@@ -344,7 +375,7 @@ test(
       const text = (el as HTMLElement).innerText;
       return {
         repeatedLabel: (text.match(/Masquer le bouton/g) ?? []).length,
-        repeatedBadge: (text.match(/Recommandé/g) ?? []).length,
+        repeatedBadge: (text.match(/Conseillé/g) ?? []).length,
         headingSize: parseFloat(getComputedStyle(el.querySelector('h2')!).fontSize),
         reasonInsideFirst: !!el
           .querySelector('[data-part=option]')
@@ -408,7 +439,7 @@ test(
     await expect(options).toHaveCount(2);
     await expect(options.nth(0)).toContainText('Griser le bouton Exporter');
     await expect(options.nth(1)).toContainText('Masquer le bouton');
-    await expect(c.getByText(/Recommand/)).toHaveCount(0);
+    await expect(c.getByText(/Conseillé|Recommand/)).toHaveCount(0);
     await expect(c.locator('input:checked')).toHaveCount(0);
 
     // Switching to a free-text recommendation without matching option key shows it once.
@@ -422,31 +453,45 @@ test(
     await expect(c.locator('[data-part=recommendation-note]')).toHaveCount(1);
     await expect(c.locator('[data-part=recommendation-note]')).toContainText('Griser partout Sauf sur mobile.');
     await expect(c.locator('[data-part=recommendation-note]')).toContainText('Cohérence avec les autres écrans.');
-    await expect(options.getByText('Recommandé')).toHaveCount(0);
+    await expect(options.getByText('Conseillé')).toHaveCount(0);
     await expect(c.locator('input:checked')).toHaveCount(0);
   },
 );
 
-test('the card names Enter to send only while an answer can be sent', { tag: '@flow' }, async ({ page }) => {
+test('the button shows Enter only while Enter sends', { tag: '@flow' }, async ({ page }) => {
   let paused = false;
   const rig = await open(page, (b) => (b.paused = paused), true, true, {
     prepare: (chat) => rewrite(chat, (d) => (d.questions = d.questions.slice(0, 1))),
   });
-  const c = page.locator('[data-part=ask-decision]');
-  const send = c.getByText('envoyer', { exact: true });
+  const c = card(page);
+  const enter = c.locator('[data-part=enter-key]');
   await c.getByRole('radio').first().check();
-  await expect(send).toBeVisible();
+  await expect(enter).toBeVisible();
+  await c.getByRole('heading').focus();
+  await expect(enter).toBeHidden();
   paused = true;
   await rig.refresh();
   await expect(c.getByRole('button', { name: 'Envoyer la réponse' })).toHaveAttribute('aria-disabled', 'true');
   await c.getByRole('radio').first().focus();
-  await expect(c.getByText('choisir', { exact: true })).toBeVisible();
-  await expect(send).toBeHidden();
+  await expect(enter).toBeHidden();
   await page.keyboard.press('Enter');
   expect(rig.chat.decisions.calls).toEqual([]);
 });
 
-test('a digit shows the option it chooses below the window, and Enter sends that one', { tag: '@flow' }, async ({ page }) => {
+test('the button that answers keeps its size when it shows Enter', { tag: '@flow' }, async ({ page }) => {
+  await open(page, undefined, true, true);
+  const review = await reviewChoices(page);
+  const send = review.getByRole('button', { name: 'Envoyer les 3 réponses' });
+  const enter = review.locator('[data-part=enter-key]');
+  await expect(enter).toBeHidden();
+  const { x, width } = (await send.boundingBox())!;
+  await page.keyboard.press('Shift');
+  await send.focus();
+  await expect(enter).toBeVisible();
+  expect(await send.boundingBox()).toMatchObject({ x, width });
+});
+
+test('a digit shows the option it chooses below the window, and Enter sends that one once its question has shown again', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 650 });
   const rig = await open(page, undefined, true, true, {
     prepare: (chat) =>
@@ -456,11 +501,12 @@ test('a digit shows the option it chooses below the window, and Enter sends that
         ];
       }),
   });
-  const c = page.locator('[data-part=ask-decision]');
+  const c = card(page);
   const last = c.locator('[data-part=option]').nth(8);
   await page.getByRole('main').focus();
   await page.keyboard.press('1');
-  await expect(c.getByRole('heading').first()).toBeFocused();
+  await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
+  await expect(c.locator('input:checked')).toHaveCount(0);
   await page.keyboard.press('1');
   await expect(c.locator('[data-part=option]').first().locator('input')).toBeChecked();
   await expect(last).not.toBeInViewport();
@@ -469,6 +515,16 @@ test('a digit shows the option it chooses below the window, and Enter sends that
   await expect(last.locator('input')).toBeFocused();
   await expect(last.locator('input')).toBeChecked();
   await expect(c.locator('input:checked')).toHaveCount(1);
+  const question = c.locator('h2');
+  await expect(question).not.toBeInViewport();
+  await page.keyboard.press('Enter');
+  await expect(question).toBeInViewport({ ratio: 1 });
+  await expect(last).not.toBeInViewport();
+  // The question took the place of the pick, which has the keyboard. A key on a control out of view only shows it
+  // again (`broughtBack`, called by `Workspace` before the control gets the key): this press never reaches `send`.
+  await page.keyboard.press('Enter');
+  await expect(last).toBeInViewport();
+  expect(rig.chat.decisions.calls).toEqual([]);
   await page.keyboard.press('Enter');
   await expect.poll(() => JSON.stringify(rig.chat.decisions.calls)).toContain('o9');
   expect(JSON.stringify(rig.chat.decisions.calls)).not.toContain('"o1"');
@@ -478,6 +534,7 @@ test(
   'G7 · keyboard journey covers comparison, free text, multiple bounds, single fix, interruption, stale revision, receipt and next decision without unintended submit',
   { tag: '@flow' },
   async ({ page }) => {
+    await page.setViewportSize(appWindow);
     const now = Date.parse('2026-12-15T10:00:00Z');
     const rig = await open(page, undefined, true, true, {
       now,
@@ -493,7 +550,7 @@ test(
     });
     // Add a third option to the multiple-choice step in this test so max: 2 overflow is exercised.
     rewrite(rig.chat, (d) => {
-      if (d.id !== 'group') return;
+      if (d.id !== 'group' || d.state !== 'open') return;
       d.revision = d.revision + '-g7';
       const multi = d.questions.find((q) => q.mode === 'multiple');
       if (multi && multi.options.length === 2) {
@@ -524,7 +581,6 @@ test(
     await expect(c.getByText(/Exporter doit rester visible/)).toBeHidden();
     await expect(c.locator('input:checked')).toHaveCount(0);
 
-    // ArrowDown past the last radio focuses `Autre…` without erasing the selection or auto-opening the textarea.
     const radios = c.getByRole('radio');
     await radios.nth(0).focus();
     await page.keyboard.press('2');
@@ -532,13 +588,12 @@ test(
     await page.keyboard.press('ArrowDown');
     await expect(c.locator('button[data-option-other]')).toBeFocused();
     await expect(radios.nth(1)).toBeChecked();
-    await expect(c.getByRole('textbox', { name: /Autre réponse/ })).toHaveCount(0);
+    await expect(c.getByRole('textbox')).toHaveCount(0);
     await page.keyboard.press('ArrowUp');
     await expect(radios.nth(1)).toBeFocused();
 
-    // Activate `Autre…` explicitly via key `3`; Enter in textarea inserts newline without submitting.
     await page.keyboard.press('3');
-    const custom = c.getByRole('textbox', { name: /Autre réponse/ });
+    const custom = c.getByRole('textbox', { name: 'Précision (facultative)' });
     await expect(custom).toBeFocused();
     await custom.type('Selon le rôle');
     await page.keyboard.press('Enter');
@@ -597,7 +652,8 @@ test(
     await expect(c.getByText('Question 1 sur 3')).toBeVisible();
     await expect(c.locator('h2')).toBeFocused();
     await page.keyboard.press('3');
-    await c.getByRole('textbox', { name: /Autre réponse/ }).fill('Griser avec info-bulle');
+    await expect(custom).toBeFocused();
+    await custom.fill('Griser avec info-bulle');
     const backToReview = c.getByRole('button', { name: 'Revenir à la relecture' });
     await expect(backToReview).toBeVisible();
     await backToReview.focus();
@@ -615,19 +671,17 @@ test(
     const conflictHeading = c.getByRole('heading', { name: 'Envoi suspendu' });
     await expect(conflictHeading).toBeVisible();
     await expect(conflictHeading).toBeFocused();
-    await expect(c.getByText('Réponses enregistrées')).toHaveCount(0);
+    await expect(answered(page)).toHaveCount(0);
     expect(rig.chat.decisions.calls).toHaveLength(1);
     expect(rig.chat.decisions.calls[0].revision).toBe('rev-group-g7');
 
-    // Open successor, verify changes, complete and submit -> receipt gets focus, then Tab reaches `Décision suivante`.
     const openCurrent = c.getByRole('button', { name: 'Ouvrir la version actuelle' });
-    // The conflict is visible before the post-submit refresh completes.
-    // Focusing a disabled button leaves Enter on the conflict heading.
+    // The reading that follows the refusal takes nothing away: the way on is there at once, and keeps the focus.
     await expect.poll(conflictRefresh.waiting).toBe(true);
-    await expect(openCurrent).toBeDisabled();
-    conflictRefresh.release(rig.chat.handle({ decision: { epoch: rig.state.epoch, id: 'group' } }));
     await expect(openCurrent).toBeEnabled();
     await openCurrent.focus();
+    conflictRefresh.release(rig.chat.handle({ decision: { epoch: rig.state.epoch, id: 'group' } }));
+    await page.waitForTimeout(150);
     await expect(openCurrent).toBeFocused();
     await page.keyboard.press('Enter');
     await c.getByRole('button', { name: 'Vérifier et continuer' }).click();
@@ -637,21 +691,19 @@ test(
     await submitFinal.focus();
     await page.keyboard.press('Enter');
 
-    const receiptHeading = c.locator('h2', { hasText: 'Réponses enregistrées' });
-    await expect(receiptHeading).toBeVisible();
-    await expect(receiptHeading).toBeFocused();
-    const recipient = c.getByText(/Réponses transmises/).first();
-    expect(await recipient.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(14);
+    await expect(answered(page)).toHaveCount(3);
+    const sent = answered(page).getByText(/^C’est transmis/);
+    await expect(sent).toHaveCount(1);
+    expect(await sent.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(14);
     expect(rig.chat.decisions.calls).toHaveLength(2);
     expect(rig.chat.decisions.calls[1].revision).not.toBe('rev-group-g7');
-
-    // Tab from receipt heading reaches `Décision suivante` and Enter opens the next decision with focus inside it.
-    await page.keyboard.press('Tab');
-    const nextBtn = c.getByRole('button', { name: 'Décision suivante' });
-    await expect(nextBtn).toBeFocused();
-    await page.keyboard.press('Enter');
-    await expect(c.locator('h2')).toBeFocused();
-    await expect(c.getByText('Réponses enregistrées')).toHaveCount(0);
+    await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
+    await expect(c.getByText('Question 1 sur 3')).toHaveCount(0);
+    await expect(c.locator('h2')).toHaveText('On garde les raccourcis du menu précédent ?');
+    await page.keyboard.press('1');
+    await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
+    await expect(c.getByRole('textbox')).toHaveValue('');
+    expect(rig.chat.decisions.calls).toHaveLength(2);
 
     // Chief draft and refusal survived the entire flow untouched.
     await expect(chiefComposer).toHaveValue('Brouillon Chief à préserver');
@@ -700,6 +752,7 @@ test('T1 continuity · Enter is a line break in a free response', { tag: '@flow'
   await field.fill('Ligne 1');
   await field.press('Enter');
   await expect(field).toHaveValue('Ligne 1\n');
-  await expect(question.getByText('continuer', { exact: true }).filter({ visible: true })).toHaveCount(0);
+  await expect(question.locator('[data-part=enter-key]')).toBeHidden();
+  await expect(question.getByText('Question 1 sur 3')).toBeVisible();
   expect(rig.chat.decisions.calls).toEqual([]);
 });

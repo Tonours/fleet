@@ -317,7 +317,8 @@ export function AgentPane({
       onKeyDown={(e) => {
         if (e.key !== 'Escape' || e.defaultPrevented || e.nativeEvent.isComposing) return;
         e.preventDefault();
-        close();
+        if (e.target instanceof HTMLTextAreaElement) title.current?.focus({ preventScroll: true });
+        else close();
       }}
       className="absolute inset-0 z-30 flex min-w-0 flex-col bg-background wrap-anywhere text-foreground transition-opacity duration-160 starting:opacity-0 motion-reduce:transition-none min-[75rem]:static min-[75rem]:h-full"
     >
@@ -402,6 +403,7 @@ export function AgentPane({
 
 export function AgentsDialog({
   initialFilter = '',
+  only,
   onCheckBlockages,
   board,
   offline,
@@ -415,6 +417,8 @@ export function AgentsDialog({
   target: Target;
   connection: string | null;
   initialFilter?: string;
+  /** The keys of the agents that a number stood for: this list holds no other. */
+  only?: readonly string[];
   onCheckBlockages?: () => void;
   onInspect: (item: ObservedAgent) => void;
   close: () => void;
@@ -422,13 +426,14 @@ export function AgentsDialog({
   const [query, setQuery] = useState(initialFilter);
   const input = useRef<HTMLInputElement>(null);
   const roster = observedAgents(board, { offline, target, connection });
+  const items = only ? roster.items.filter(({ key }) => only.includes(key)) : roster.items;
   const words = plain(query).split(/\s+/).filter(Boolean);
   const filtered = words.length
-    ? roster.items.filter((item) => {
+    ? items.filter((item) => {
         const hay = plain(item.searchText);
         return words.every((w) => hay.includes(w));
       })
-    : roster.items;
+    : items;
 
   return (
     <Dialog
@@ -441,7 +446,7 @@ export function AgentsDialog({
           <h2 className="m-0 text-sm/5 font-semibold text-foreground">Activités observées</h2>
           <p className="m-0 text-xs/5 text-muted-foreground tabular-nums">
             {roster.stale ? 'Dernier relevé' : 'Relevé'} de {roster.timeLabel} ·{' '}
-            {plural(roster.items.length, 'activité observée', 'activités observées')}
+            {plural(items.length, 'activité observée', 'activités observées')}
           </p>
         </>
       }
@@ -471,7 +476,7 @@ export function AgentsDialog({
           Un même agent peut avoir plusieurs activités. Seuls les fils de mission identifiés donnent accès à la discussion.
         </p>
 
-        {roster.items.length === 0 ? (
+        {items.length === 0 ? (
           <div className="grid justify-items-start gap-2">
             <p className="m-0 text-sm/5 text-muted-foreground">{roster.emptyNotice}</p>
             {onCheckBlockages && (

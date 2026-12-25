@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { personal } from './personal';
-import { draftChoices, journal, open, seedMessages } from './rig';
+import { about, appWindow, draftChoices, journal, open, recall, request, seedMessages } from './rig';
 
 const here = (page: Page) => page.locator('nav [aria-current]');
 const field = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
@@ -164,7 +164,7 @@ test('a quick round trip keeps the reading position of Fleet', { tag: '@flow' },
     true,
     { eligible: false },
   );
-  await page.locator('[data-part=verifications] details summary').click();
+  await request(page).getByRole('button', { name: /autres$/ }).click();
   // The return comes as soon as Mes PR has been laid out, before it has settled.
   const top = await page.evaluate(async () => {
     const main = document.querySelector('main')!;
@@ -235,22 +235,17 @@ test('a review out of reach goes at once, even behind another space', { tag: '@f
   expect(kept).not.toContain(true);
 });
 
-test('the way back to a decision leaves with Fleet', { tag: '@flow' }, async ({ page }) => {
+test('the line that says what waits leaves with Fleet', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 650 });
-  const rig = await open(page, undefined, true, true);
-  seedMessages(rig.chat, 9);
-  await rig.refresh();
+  await open(page, undefined, true, true, { prepare: (chat) => seedMessages(chat, 9) });
   const main = page.getByRole('main');
-  // The board refresh can finish before the separate conversation read. Without
-  // the messages the page is too short for the decision to leave the view.
   await expect(main.locator('[data-part=message]')).toHaveCount(9);
-  await main.evaluate((main) => (main.scrollTop = main.scrollHeight));
-  const cue = page.locator('[data-part=offscreen-priority]');
-  await expect(cue).toBeVisible();
+  await main.evaluate((main) => (main.scrollTop = 0));
+  await expect(recall(page)).toBeVisible();
   const kept = await page.evaluate(async () => {
     document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', bubbles: true, cancelable: true }));
     await Promise.resolve();
-    return !!document.querySelector('[data-part=offscreen-priority]')?.getClientRects().length;
+    return !!document.querySelector('[data-part=recall]')?.getClientRects().length;
   });
   expect(kept).toBe(false);
 });
@@ -290,6 +285,7 @@ test('a short conversation followed to its end does not scroll the next space', 
 });
 
 test('back in Fleet, an answer without its receipt is looked for at once', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize(appWindow);
   await page.clock.install();
   const rig = await open(page, undefined, true, true);
   const card = await draftChoices(page);
@@ -332,6 +328,7 @@ test('a scroll right after a move is kept', { tag: '@flow' }, async ({ page }) =
 
 test('an action drawn while its space was hidden still changes space', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true);
+  await page.getByRole('main').focus();
   await page.keyboard.press('2');
   await expect(page.getByRole('button', { name: 'En parler à Fleet' }).first()).toBeVisible();
   await page.keyboard.press('1');
@@ -343,7 +340,7 @@ test('an action drawn while its space was hidden still changes space', { tag: '@
     [...reviews.querySelectorAll('button')].find((button) => button.textContent!.includes('En parler à Fleet'))!.click();
   });
   await expect(here(page)).toContainText('Fleet');
-  await expect(page.locator('[data-part=reference-chip]')).toContainText('Réf · Review');
+  await expect(about(page)).toContainText('À propos de la PR atelier/docs #42');
 });
 
 for (const by of ['its label', 'the option itself']) {
@@ -410,6 +407,7 @@ test('an answer read behind another space does not scroll it', { tag: '@flow' },
   // before the answer, and the move is then made again.
   let drawn = false;
   for (let turn = 0; turn < 10 && !drawn; turn++) {
+    seedMessages(rig.chat, 10 + turn);
     await page.keyboard.press('1');
     await expect(here(page)).toContainText('Fleet');
     await page.waitForFunction(() => (window as unknown as { held: { ready: boolean } }).held.ready);
@@ -493,6 +491,7 @@ test('a review chosen while its space settles leaves its filter', { tag: '@flow'
       title: `Avis ${i}`,
     }));
   }, true, true);
+  await page.getByRole('main').focus();
   await page.keyboard.press('2');
   const filter = page.getByRole('searchbox', { name: 'Filtrer les reviews' });
   await filter.fill('Avis 3');

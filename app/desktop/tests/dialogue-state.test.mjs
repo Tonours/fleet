@@ -504,12 +504,10 @@ test('S0b · matchRecoveredDraft prevents substring clobbering while cleaning ex
   });
   assert.deepEqual(matchRecoveredDraft({ ...base, message: bodyWithRefAndFiles }, quoted), {
     clearDraft: true,
-    clearReference: true,
     reference: 'pr:atelier/portail#42',
   });
   assert.deepEqual(matchRecoveredDraft({ ...base, message: bodyWithRefAndFiles }, 'dossier'), {
     clearDraft: false,
-    clearReference: false,
     reference: 'pr:atelier/portail#42',
   });
 });

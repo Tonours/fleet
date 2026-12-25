@@ -15,7 +15,7 @@ const groups: [string, [string[], string][]][] = [
   [
     'Questions & décisions',
     [
-      [['1–9'], 'Choisir une option ou Autre…'],
+      [['1–9'], 'Choisir une option ou Autre réponse'],
       [['↑', '↓'], 'Naviguer entre les options'],
       [['Entrée'], 'Continuer ou envoyer'],
       [['Échap'], 'Fermer un dialogue'],

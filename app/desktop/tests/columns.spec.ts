@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { Reading } from '../src/desktop';
 import { personal } from './personal';
-import { afterWorkspaceResize, choose, dot, menu, open, poll, seedMessages, source, stopped, tool } from './rig';
+import { afterWorkspaceResize, choose, dot, menu, open, plus, poll, seedMessages, source, stopped, tool } from './rig';
 
 // Scroll bars that take room, as macOS draws them beside a mouse. The runner hides them otherwise.
 test.use({
@@ -51,7 +51,7 @@ const edges = (page: Page, selector: string) =>
 /** The bar, the two columns, their heads, the start of their titles, the field and the text over it. */
 const frame = async (page: Page) => ({
   bar: await edges(page, 'header:has(nav)'),
-  columns: await edges(page, 'main, #side-pane'),
+  columns: await edges(page, '[data-part=split] > *'),
   heads: await edges(page, ':is(main, #side-pane) [data-part=head]'),
   titles: (await edges(page, '[data-part=head] :is(h1, h2)')).map(([left]) => left),
   text: (await edges(page, 'main [data-part=transcript]')).map(([left, , right]) => [left, right]),
@@ -317,7 +317,11 @@ const states: Record<string, State> = {
 for (const [name, state] of Object.entries(states))
   test(`A source ${name} says so in words, once, and keeps the draft`, { tag: '@flow' }, async ({ page }) => {
     await page.clock.install({ time: now });
-    const rig = await open(page, state.board, true, true, { now });
+    let last!: Reading;
+    const rig = await open(page, (board) => {
+      state.board?.(board);
+      last = board;
+    }, true, true, { now });
     await field(page).fill('Un brouillon');
     if (state.failure) {
       rig.options.failure = state.failure;
@@ -333,7 +337,7 @@ for (const [name, state] of Object.entries(states))
       // A list has no field: the line stands under the bar, over all its columns.
       const kept = space === 'Fleet' ? ' Ton brouillon est gardé.' : '';
       await expect(stopped(page).getByRole('status'), space).toHaveText(state.stop ? [state.stop + kept] : []);
-      const [[, top]] = await edges(page, 'main');
+      const [[, top]] = await edges(page, '[data-part=split] > :first-child');
       const lines = (state.late ? 1 : 0) + (state.stop && !kept ? 1 : 0);
       expect(top, space).toBe(48 + 41 * lines);
       // Reading again can help a source that failed. A pause ends elsewhere.
@@ -345,8 +349,12 @@ for (const [name, state] of Object.entries(states))
     if (state.failure) {
       // From a list too.
       if (state.failure === 'offline') await tab(page, 'Reviews').click();
-      rig.options.failure = '';
+      /** The app also reads again by itself, and the button leaves with the failure: no answer comes before the click. */
+      const held = rig.holdRequest('snapshot');
       await stopped(page).getByRole('button', { name: 'Réessayer' }).click();
+      await expect.poll(held.waiting).toBe(true);
+      rig.options.failure = '';
+      held.release(last);
       await expect(stopped(page)).toHaveCount(0);
       await expect(source(page)).toHaveAccessibleName('Source Fleet : Ce poste, ' + (state.board ? 'relevé partiel' : 'tout est à jour'));
       await tab(page, 'Fleet').click();
@@ -520,6 +528,53 @@ test('No line of the open menu moves when the tools of Fleet come or go', { tag:
   expect(await lines()).toEqual(whole);
 });
 
+for (const [name, show, button] of [
+  ['the bar', menu, source],
+  ['the field', plus, (page: Page) => page.getByRole('button', { name: 'Joindre un fichier, nouvelle conversation' })],
+] as const)
+  test(`The menu of ${name} gives the keyboard back to its button, and leaves it in a field that is clicked`, { tag: '@flow' }, async ({ page }) => {
+    await open(page, iris, true, true);
+    await page.getByRole('complementary', { name: 'Agents' }).getByRole('button', { name: /^Iris/ }).click();
+    await expect(agent(page).getByRole('heading', { level: 2 })).toBeFocused();
+    const opened = async () => {
+      await show(page);
+      await expect(page.getByRole('menu')).toBeFocused();
+    };
+    await opened();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menu')).toHaveCount(0);
+    await expect(button(page)).toBeFocused();
+
+    for (const input of [field(page), agent(page).getByRole('textbox')]) {
+      await opened();
+      /** At its end: the menu of the field covers the start. */
+      const { width, height } = (await input.boundingBox())!;
+      await input.click({ position: { x: width - 8, y: height / 2 } });
+      await expect(page.getByRole('menu')).toHaveCount(0);
+      await expect(input).toBeFocused();
+      await page.keyboard.type('Bonjour');
+      await expect(input).toHaveValue('Bonjour');
+    }
+  });
+
+test('A menu opened from another one keeps the keyboard', { tag: '@flow' }, async ({ page }) => {
+  await open(page, undefined, true, true);
+  const attach = page.getByRole('button', { name: 'Joindre un fichier, nouvelle conversation' });
+  for (const [first, next] of [[source(page), attach], [attach, source(page)]]) {
+    await first.click();
+    await expect(page.getByRole('menu')).toBeFocused();
+    await next.click();
+    await expect(next).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByRole('menu')).toHaveCount(1);
+    await expect(page.getByRole('menu')).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(page.getByRole('menuitem').or(page.getByRole('menuitemradio')).first()).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menu')).toHaveCount(0);
+    await expect(next).toBeFocused();
+  }
+});
+
 test('The search finds what the menu holds', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true);
   const search = page.getByRole('dialog', { name: 'Rechercher' });
@@ -576,9 +631,45 @@ test('An agent opened from another space shows in Fleet, and Escape gives that s
   await tab(page, 'Fleet').click();
   await expect(agent(page).getByRole('textbox')).toHaveValue('À relire');
   await agent(page).getByRole('textbox').press('Escape');
+  await expect(agent(page).getByRole('heading', { level: 2 })).toBeFocused();
+  await page.keyboard.press('Escape');
   await expect(agent(page)).toHaveCount(0);
   await expect(tab(page, 'Fleet')).toHaveAttribute('aria-current', 'page');
 });
+
+for (const [width, height] of [[1512, 944], [900, 720]])
+  test(`One Escape closes what floats, and the space and the agent stay, at ${width} × ${height}`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await open(page, iris, true, true);
+    await tab(page, 'Mes PR').click();
+    await menu(page);
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menu')).toHaveCount(0);
+    await expect(tab(page, 'Mes PR')).toHaveAttribute('aria-current', 'page');
+    await tab(page, 'Fleet').click();
+    await page.keyboard.press('Control+k');
+    await page.getByRole('searchbox').fill('Iris');
+    await page.keyboard.press('Enter');
+    await expect(agent(page).getByRole('heading', { level: 2 })).toBeFocused();
+    const opened = page.getByRole('menu').or(page.getByRole('listbox'));
+    const openers = [source(page)];
+    if (width === 1512)
+      openers.push(
+        page.getByRole('button', { name: 'Joindre un fichier, nouvelle conversation' }),
+        page.getByRole('combobox', { name: 'Choisir le profil et le modèle' }),
+      );
+    for (const opener of openers)
+      for (const way of ['a click', 'a key']) {
+        if (way === 'a click') await opener.click();
+        else await opener.press('Enter');
+        await expect(opened, way).toBeVisible();
+        await page.keyboard.press('Escape');
+        await expect(opened, way).toHaveCount(0);
+        await expect(agent(page), way).toBeVisible();
+      }
+    await page.keyboard.press('Escape');
+    await expect(agent(page)).toHaveCount(0);
+  });
 
 test('The state of a PR carries its hour while GitHub is late', { tag: '@flow' }, async ({ page }) => {
   let late = false;
@@ -621,7 +712,7 @@ test('Every space goes down to the bottom of the window, under a late line too',
     for (const space of ['Fleet', 'Mes PR', 'Reviews']) {
       await tab(page, space).click();
       await whole(page, space);
-      const [[, top, , bottom]] = await edges(page, 'main');
+      const [[, top, , bottom]] = await edges(page, '[data-part=split] > :first-child');
       expect([top, bottom], space).toEqual([48 + line, 820]);
       const columns = await edges(page, '#side-pane, .decision-desk > *, .decision-desk aside');
       for (const column of columns) expect([column[1], column[3]], space).toEqual([48 + line, 820]);

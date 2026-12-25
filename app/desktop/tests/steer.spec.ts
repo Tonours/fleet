@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { journal, open, seedMessages, stopped } from './rig';
+import { about, journal, open, request, seedMessages, stopped } from './rig';
 import { syntheticEligibleCapability, syntheticFingerprint } from './scenario';
 import type { MessageCapability, Reading } from '../src/desktop';
 
@@ -307,6 +307,38 @@ test(
 );
 
 test(
+  'Steer · continues after the last turn, never after one of an older page',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const rig = await setup(page);
+    rig.answer();
+    seedMessages(rig.chat, 25);
+    const last = rig.chat.turns.at(-1)!;
+    Object.assign(last, { state: 'pending', reply: null, finished: null });
+    await rig.refresh();
+    await expect(page.getByText('Tour 24', { exact: true })).toBeVisible();
+    await rig.enqueue('Après le redémarrage');
+    Object.assign(last, { state: 'interrupted', finished: Date.now() });
+    const resume = queue(page).getByRole('button', { name: 'Reprendre après ce tour' });
+    await expect(resume).toBeEnabled();
+    await page.getByRole('button', { name: 'Messages précédents' }).press('Enter');
+    const oldest = page.getByText('Tour 0', { exact: true });
+    await expect(oldest).toBeVisible();
+    await expect(resume).toBeDisabled();
+    // The older messages stay on the screen until the last ones are read again.
+    const held = rig.holdRequest('conversation');
+    await page.getByRole('button', { name: 'Messages suivants' }).press('Enter');
+    await expect.poll(held.waiting).toBe(true);
+    await expect(oldest).toBeVisible();
+    await expect(resume).toBeDisabled();
+    held.release(rig.chat.handle({ conversation: { epoch: 'test', conversation: 'global' } }));
+    await resume.click();
+    await expect(queue(page)).toHaveCount(0);
+    expect(rig.chat.turns.at(-1)).toMatchObject({ message: 'Après le redémarrage', previous: last.seq });
+  },
+);
+
+test(
   'Steer · never sends an unknown operation twice or consumes the next entry',
   { tag: '@flow' },
   async ({ page }) => {
@@ -355,5 +387,39 @@ test(
     await expect(queue(page)).toHaveCount(0);
     expect(rig.sent()[0].message).toContain('Vérifie le fichier\n\n[Pièce jointe : notes.txt');
     await expect(composer(page)).toHaveValue('Ne pas envoyer ce brouillon');
+  },
+);
+
+test(
+  'Steer · what the app proposes while a file goes to the queue stays in the field, and the message leaves once',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const rig = await setup(page, (board) => {
+      board.needsYou.questions = { items: [], more: 0 };
+      board.needsYou.unknown = { items: [{ agent: 'slack', summary: 'Envoi Slack incertain' }], more: 0 };
+    });
+    await page
+      .locator('input[type=file]')
+      .setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('local content') });
+    await expect(page.locator('[data-part=attachment-chip]'), 'the file is read').toHaveCount(1);
+    await composer(page).fill('Vérifie le fichier');
+    const upload = rig.holdRequest('save_attachments');
+    await page.getByRole('button', { name: 'Mettre en file' }).click();
+    await expect.poll(upload.waiting).toBe(true);
+    await request(page).getByRole('button', { name: 'M’en parler' }).click();
+    await expect(about(page)).toHaveText('À propos de slack');
+    const proposed = await composer(page).inputValue();
+    upload.release([{ name: 'notes.txt', mime: 'text/plain', size: 13, path: '/tmp/fleet-test-attachments/notes.txt' }]);
+    await unfold(page);
+    await expect(queue(page)).toContainText('Vérifie le fichier');
+    await expect(about(page)).toHaveText('À propos de slack');
+    await expect(composer(page)).toHaveValue(proposed);
+    await about(page).getByRole('button').click();
+    await expect(composer(page)).toHaveValue('');
+    await expect(page.locator('[data-part=attachment-chip]')).toHaveCount(0);
+    rig.answer();
+    await expect.poll(() => rig.sent().length).toBe(1);
+    await expect(queue(page)).toHaveCount(0);
+    expect(rig.sent()[0].message).toContain('Vérifie le fichier\n\n[Pièce jointe : notes.txt');
   },
 );

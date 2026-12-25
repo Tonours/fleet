@@ -3402,7 +3402,7 @@ fn reads_the_prs_of_a_named_branch_while_it_fetches_the_base() {
         let began = started(&env, &named("free", "feat/eng-1-free")).await;
         assert_eq!(began.branch.as_deref(), Some("feat/eng-1-free"));
         assert_eq!(git(&repo.clone, &["rev-parse", "feat/eng-1-free"]), head);
-        gh.set(&json!({ "prs": [{ "number": 12 }] }));
+        gh.set(&json!({ "prs": [{ "number": 12, "headRefName": "feat/eng-2-taken" }] }));
         let text = refused(&env, &owner(), &named("taken", "feat/eng-2-taken")).await;
         assert!(text.ends_with("already has PR #12"), "{text}");
         assert!(!git(&repo.clone, &["worktree", "list"]).contains("taken"));
@@ -3505,7 +3505,7 @@ fn names_the_branch_after_checking_it_has_no_pr_and_refuses_bad_names() {
         );
         assert!(calls[0]["cwd"].as_str().expect("cwd").contains("clone"));
         assert_eq!(calls[0]["env"], json!({ "prompt": "1", "notifier": "1" }));
-        gh.set(&json!({ "prs": [{ "number": 12 }] }));
+        gh.set(&json!({ "prs": [{ "number": 12, "headRefName": "fix/eng-2-login" }] }));
         let text = refused(
             &env,
             &owner(),

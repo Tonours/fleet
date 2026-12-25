@@ -58,6 +58,7 @@ fn pr(extra: &[(&str, Value)]) -> Value {
         "number": 7,
         "url": "https://example.test/pull/7",
         "state": "OPEN",
+        "headRefName": BRANCH,
         "headRefOid": "a".repeat(40),
         "isCrossRepository": false,
         "reviewDecision": null,
@@ -2644,7 +2645,6 @@ fn wakes_a_sleeping_thread_whose_pr_check_fails_in_a_fresh_pane_with_the_event_i
         let repos = support::repos();
         let head = git(&repos.seed, &["rev-parse", "HEAD"]);
         let gh = fake_gh();
-        gh.set(&json!({ "prs": [pr(&[("headRefOid", json!(head))])] }));
         let project_dir = support::keep_dir();
         let fake = fake_herdr();
         let harness_dir = temp_dir();
@@ -2702,6 +2702,11 @@ fn wakes_a_sleeping_thread_whose_pr_check_fails_in_a_fresh_pane_with_the_event_i
             .as_str()
             .expect("id")
             .to_string();
+        let branch = format!("fleet/{id}-login");
+        gh.set(&json!({ "prs": [pr(&[
+            ("headRefName", json!(branch)),
+            ("headRefOid", json!(head)),
+        ])] }));
         let sleeping = format!("thread {id} sleeping:");
         wait_for(
             || {
@@ -2719,6 +2724,7 @@ fn wakes_a_sleeping_thread_whose_pr_check_fails_in_a_fresh_pane_with_the_event_i
         )
         .expect("note");
         gh.set(&json!({ "prs": [pr(&[
+            ("headRefName", json!(branch)),
             ("headRefOid", json!(head)),
             ("statusCheckRollup", json!([lint_json()])),
         ])] }));

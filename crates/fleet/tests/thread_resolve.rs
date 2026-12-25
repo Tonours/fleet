@@ -51,6 +51,7 @@ fn pr(extra: &[(&str, Value)]) -> Value {
         "number": 7,
         "url": "https://example.test/pull/7",
         "state": "MERGED",
+        "headRefName": BRANCH,
         "headRefOid": "0".repeat(40),
         "isCrossRepository": false,
         "reviewDecision": null,
@@ -1843,7 +1844,11 @@ fn removes_the_worktree_of_a_project_with_whitespace_from_the_threads_root_and_k
         fs::write(format!("{dir}.handoff.md"), "Finished.").expect("note");
         fs::write(format!("{dir}/draft"), "wip").expect("write");
         let head = git(&dir, &["rev-parse", "HEAD"]);
-        gh.set(&json!({ "prs": [pr(&[("headRefOid", json!(head))])] }));
+        let found = pr(&[
+            ("headRefName", json!(began.branch)),
+            ("headRefOid", json!(head)),
+        ]);
+        gh.set(&json!({ "prs": [found] }));
         t.threads.pr_sweep().await.expect("sweep");
         let last = || t.log().last().cloned().unwrap_or_default();
         assert!(
@@ -2267,6 +2272,7 @@ fn follows_the_branch_its_worktree_checked_out_once_that_branch_has_an_open_pr()
         let open = pr(&[
             ("number", json!(9)),
             ("state", json!("OPEN")),
+            ("headRefName", json!(other)),
             ("headRefOid", json!(t.head)),
         ]);
         let mine = json!({ "argv": ["pr", "list", "--head", BRANCH], "stdout": "[]" });

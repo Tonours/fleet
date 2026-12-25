@@ -91,19 +91,16 @@ fn answer(state: &Mutex<Value>, call: &Call) -> Result<Reply, Reply> {
         return graphql(&state, prs, argv);
     }
     let fields: Vec<&str> = call.after("--json").unwrap_or("").split(',').collect();
-    let head = call.after("--head").or(at(0));
-    let headed = |pr: &&Value| pr["headRefName"].as_str() == head;
-    let listed: Vec<Value> = prs
-        .iter()
-        .filter(headed)
-        .map(|pr| told(pr, &fields))
-        .collect();
-    let found = match (at(0), at(1)) {
-        (Some("pr"), Some("view")) => prs
+    let found = match (at(0), at(1), call.after("--head")) {
+        (Some("pr"), Some("view"), _) => prs
             .iter()
             .find(|pr| pr["url"].as_str() == at(2))
             .map(|pr| told(pr, &fields)),
-        (Some("pr"), Some("list")) if !listed.is_empty() => Some(json!(listed)),
+        (Some("pr"), Some("list"), Some(head)) => prs
+            .iter()
+            .filter(|pr| pr["headRefName"] == head)
+            .map(|pr| Some(told(pr, &fields)))
+            .collect(),
         _ => None,
     };
     let steered = route.as_ref().unwrap_or(&state);

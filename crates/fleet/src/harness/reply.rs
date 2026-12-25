@@ -42,13 +42,21 @@ static PLAIN: LazyLock<Regex> =
 static OPENS: LazyLock<Regex> = LazyLock::new(|| {
     let end = r#"(?:'([\w-]+)'|"([\w-]+)"|([\w-]+))"#;
     let (before, after) = (plain("#"), plain(""));
-    let pattern = format!(r"^{before}<<(-?)[ \t]*{end}(?:[ \t;&|>]{after})?$");
+    let pattern = format!(r"^({before})<<(-?)[ \t]*{end}(?:([ \t;&|>]{after}))?$");
     Regex::new(&pattern).expect("valid pattern")
 });
 
 /// A command that copies its text, and gives it to no other one.
 static COPIES: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[ \t]*cat\b[^;&|]*$").expect("valid pattern"));
+
+/// A command line segment that runs `fleet inbox` (or `... inbox ... --file ...`).
+fn names_inbox(part: &str) -> bool {
+    static OTHER_NAME: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\binbox\b.*--file\b").expect("valid pattern"));
+    let w = words(part);
+    w.contains(INBOX) || OTHER_NAME.is_match(&w)
+}
 
 /// A command with one blank between its words and without their quotes, which
 /// change nothing of the program that the shell runs.
@@ -75,9 +83,9 @@ fn answers(text: &str) -> bool {
 }
 
 fn text_under<'a>(opened: &Captures<'a>, lines: &mut Split<'a, char>) -> Option<Text<'a>> {
-    let quoted = opened.get(2).or(opened.get(3));
-    let end = quoted.or(opened.get(4))?.as_str();
-    let tabs = &opened[1] == "-";
+    let quoted = opened.get(3).or(opened.get(4));
+    let end = quoted.or(opened.get(5))?.as_str();
+    let tabs = &opened[2] == "-";
     let mut text = Vec::new();
     let closed = lines.any(|line| {
         text.push(line);
@@ -107,9 +115,24 @@ pub fn reply(command: &str) -> Option<Reply<'_>> {
         let mut rest = lines.clone();
         let line = lines.next()?;
         if let Some(opened) = OPENS.captures(line) {
+            let before = opened.get(1).map_or("", |m| m.as_str());
+            let after = opened.get(6).map_or("", |m| m.as_str());
+            // Only treat a heredoc opener as safe when the command receiving `<<` is itself
+            // `fleet inbox` (no pipe feeding it, though `cd ... && fleet inbox` is allowed),
+            // or a single `cat <<... | fleet inbox` pipeline. Otherwise (e.g.
+            // `bash <<'A' | fleet inbox ...`), classify Unclear.
+            let receiver = before.rsplit([';', '&']).next().unwrap_or(before);
+            let safe_inbox_opener = (names_inbox(receiver) && !receiver.contains('|'))
+                || (COPIES.is_match(before)
+                    && names_inbox(after)
+                    && after.matches('|').count() == 1
+                    && !after.contains([';', '&']));
+            if answers(line) && !safe_inbox_opener {
+                return Some(Reply::Unclear);
+            }
             rest = lines.clone();
             let text = text_under(&opened, &mut lines)?;
-            if answers(line) {
+            if safe_inbox_opener {
                 let more = lines.any(|line| !line.trim().is_empty());
                 return Some(match text {
                     Text { closed: false, .. } => Reply::Unclear,

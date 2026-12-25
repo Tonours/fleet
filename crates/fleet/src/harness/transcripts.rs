@@ -747,7 +747,11 @@ fn tool_text(name: &str, input: Option<&Value>) -> String {
     });
     match summary {
         Some((_, _, words)) if words.contains(INBOX) => format!("{name}: {INBOX}"),
-        Some(("command", _, words)) if OTHER_NAME.is_match(&words) => name.to_string(),
+        Some(("command", text, words))
+            if OTHER_NAME.is_match(&words) || text.contains(['$', '`']) =>
+        {
+            name.to_string()
+        }
         Some((_, text, _)) => {
             let line = text.trim_start().lines().next().unwrap_or_default();
             let short: String = line.chars().take(TOOL_SUMMARY_CHARS).collect();

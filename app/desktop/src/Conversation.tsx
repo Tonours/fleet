@@ -829,7 +829,8 @@ export function Conversation({
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
   const files = attachments.filter((item) => item.about === about?.canonical);
   /** The files of the message that this window sent, until it is settled. */
-  const pendingAttachmentIds = useRef<string[]>(undefined);
+  /** The files that left with a message of this window. */
+  const pendingAttachmentIds = useRef<{ operation: string; ids: string[] }>(undefined);
   const held = useRef(attachments);
   useLayoutEffect(() => {
     held.current = attachments;
@@ -1046,16 +1047,17 @@ export function Conversation({
   /** The Chief or the queue has a message: its text and its files are no longer to send. */
   function arrived(message: StoredPendingMessage) {
     const key = prefix + id.current;
-    const gone = new Set(pendingAttachmentIds.current);
+    const mine = pendingAttachmentIds.current?.operation === message.operation;
+    const gone = new Set(mine ? pendingAttachmentIds.current?.ids : []);
     /** Another window sent it: the files of this one did not leave. */
-    const left = pendingAttachmentIds.current ? [] : held.current;
+    const left = mine ? [] : held.current;
     /** Another window may have written since: what the device keeps goes before what this one shows, if it could keep it. */
     const kept = [localStorage.getItem(key + ':draft'), localStorage.getItem(key + ':about:draft')] as const;
     if (!storageIssue && kept.some((text) => text !== null)) latest.current = restored(...kept, message);
-    const next = received(latest.current, message, left);
+    const next = received(latest.current, message, left, kept[1] !== null);
     write(next);
     setAttachments((all) => housed(all.filter((item) => !gone.has(item.id)), next));
-    pendingAttachmentIds.current = undefined;
+    if (mine) pendingAttachmentIds.current = undefined;
   }
   useLayoutEffect(() => {
     if (!reference || !page) return;
@@ -1456,7 +1458,7 @@ export function Conversation({
         setFeedback('File locale indisponible. Brouillon conservé.');
         return;
       }
-      pendingAttachmentIds.current = pendingFiles.map((item) => item.id);
+      pendingAttachmentIds.current = { operation: op, ids: pendingFiles.map((item) => item.id) };
       arrived(pendingRecord);
       composerInput.current?.focus({ preventScroll: true });
       return;
@@ -1471,7 +1473,7 @@ export function Conversation({
       return;
     }
     if (about) write(sending(latest.current, pendingRecord));
-    pendingAttachmentIds.current = pendingFiles.map((item) => item.id);
+    pendingAttachmentIds.current = { operation: op, ids: pendingFiles.map((item) => item.id) };
     sent.current = op;
     sequence.current++;
     setBusy(true);
@@ -1556,7 +1558,10 @@ export function Conversation({
     else if (page && !paging)
       setAbove({ raised, seq: last?.seq ?? 0, at: Math.max(cleared.at, last?.sent ?? 0, ...times) });
   }
-  /** An answer of this window has its rank. Its time is all that is known of one given in a terminal. */
+  /**
+   * An answer of this window has its rank: `raised` does not count the one that raised it. Its time is all that
+   * is known of one given in a terminal.
+   */
   const isNew = (item: (typeof told)[number]) => {
     /** An older page is above the opening, even when all of it was said since. */
     if (page?.loadedBefore) return false;

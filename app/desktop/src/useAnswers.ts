@@ -51,10 +51,12 @@ export function useAnswers(scope: Scope) {
     reading.current = true;
     void Promise.allSettled(
       pending.map(async ({ receipt }) => {
-        /** The daemon never forgets a receipt: one that it does not find is not news of this answer. */
-        const now = await exchange(scope, 'decision', { epoch, operation: receipt!.operation });
-        if (now.state === 'committed')
-          setGiven((all) => all.map((one) => (one.receipt?.operation === now.operation ? { ...one, receipt: now } : one)));
+        const { operation } = receipt!;
+        const now = await exchange(scope, 'decision', { epoch, operation });
+        if (now.state !== 'committed' && now.state !== 'absent') return;
+        /** A daemon that lost the receipt cannot say who gets the answer: it was recorded, and nothing more is known. */
+        const next = now.state === 'committed' ? now : { ...receipt!, recipients: [] };
+        setGiven((all) => all.map((one) => (one.receipt?.operation === operation ? { ...one, receipt: next } : one)));
       }),
     ).then(() => {
       reading.current = false;

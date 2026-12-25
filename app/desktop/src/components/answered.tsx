@@ -45,7 +45,7 @@ export function Answered({
       {recipients && (
         <div className={question ? 'mt-4' : undefined}>
           <Signed at={at} now={now} />
-          {handed(recipients).map((line) => (
+          {handed(recipients, !question).map((line) => (
             <p key={line} className={prose}>
               {line}
             </p>

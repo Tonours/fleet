@@ -79,6 +79,7 @@ test('AC-3 · the opened recap and its Lu stay in view when Tab follows Enter be
     el.querySelector<HTMLElement>('[data-action=read]')!.focus();
   });
   await afterWorkspaceResize(page);
+  for (const part of [block(page).locator('summary'), lu(page)]) await expect(part).toBeInViewport({ ratio: 1 });
   await page.keyboard.press('Enter');
   await expect.poll(() => marks.length).toBe(1);
 });

@@ -463,6 +463,8 @@ export const Workspace = memo(function Workspace(props: Props) {
   const pointed = () => title.current?.closest('main')?.setAttribute('data-pointer-focus', '');
   /** The answers that the owner gave before this visit. */
   const [earlier, forget] = useState(0);
+  /** Each time the app opens again, the subject beside is chosen again too. */
+  const [openings, openAgain] = useState(1);
   /** The app opens again, on what waits first now, unless the owner had left something open or half written. */
   const visit = useVisit(board.at, () => {
     forget(given.length);
@@ -470,6 +472,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     if (subject.opened || modalOpen() || conversationDraft || decisionDraft) return;
     flushSync(() => {
       if (!kept && !lost) pick(undefined);
+      openAgain((n) => n + 1);
       if (space === 'chief') raise({ answers: given.length });
     });
     if (space !== 'chief') return;
@@ -477,7 +480,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     pointed();
     title.current?.focus({ preventScroll: true });
   });
-  const subject = useSubject(props, roster, daemonKey, request, answered, visit.count);
+  const subject = useSubject(props, roster, daemonKey, request, answered, openings);
   const greeting = headline({
     board,
     now: board.at,

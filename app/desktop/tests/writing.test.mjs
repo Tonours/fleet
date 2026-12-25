@@ -82,6 +82,8 @@ test('a message sent by an older window takes the text it was written in', () =>
   const message = 'Réf : pr:atelier/portail#42\n\nClasse le dossier';
   assert.equal(received({ own: 'Classe le dossier', proposals: [] }, { ...pending, message }).own, '');
   assert.equal(received({ own: 'dossier', proposals: [] }, { ...pending, message }).own, 'dossier');
+  const own = { own: 'Classe le dossier', proposals: [] };
+  assert.deepEqual(received(own, { ...pending, message }, [], true), own, 'not once the owner writes apart');
 });
 
 test('an app without proposals had one draft: what it sent about something leaves with its message', () => {

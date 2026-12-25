@@ -23,6 +23,25 @@ fn eligible_failure(conn: &Connection, id: &str, updated: &str) -> Res<bool> {
     .is_some())
 }
 
+impl QuestionRecord {
+    /// The answer in words, the option's label or else the text, and the text
+    /// given beside an option.
+    pub(crate) fn answer_words(&self) -> Option<(String, Option<String>)> {
+        let answer = self.answer.as_ref()?;
+        let label = answer.key.as_ref().and_then(|key| {
+            self.options
+                .iter()
+                .find(|option| &option.key == key)
+                .map(|option| option.label.clone())
+        });
+        let note = label.as_ref().and(answer.text.clone());
+        let words = label
+            .or_else(|| answer.text.clone())
+            .or_else(|| answer.key.clone());
+        Some((words.unwrap_or_default(), note))
+    }
+}
+
 impl Storage {
     /// `recordQuestion`: the record and whether this call created it.
     pub fn record_question(
@@ -605,23 +624,15 @@ impl Storage {
             let mut decided: Vec<Decided> = questions
                 .into_iter()
                 .filter_map(|question| {
-                    let answer = question.answer?;
-                    let label = answer.key.as_ref().and_then(|key| {
-                        question
-                            .options
-                            .iter()
-                            .find(|option| &option.key == key)
-                            .map(|option| option.label.clone())
-                    });
-                    let note = label.as_ref().and(answer.text.clone());
+                    let (answer, note) = question.answer_words()?;
                     let from = match &question.from {
                         QuestionFrom::Agent(name) | QuestionFrom::Thread(name) => name.clone(),
                     };
                     Some(Decided {
-                        at: answer.at,
+                        at: question.answer?.at,
                         by: question.answered_by?,
                         what: question.text,
-                        answer: label.or(answer.text).or(answer.key).unwrap_or_default(),
+                        answer,
                         kind: "question".to_string(),
                         project: question.project,
                         from: Some(from),
@@ -648,6 +659,56 @@ impl Storage {
             )?);
             decided.sort_by(|a, b| a.at.cmp(&b.at));
             Ok(decided)
+        })
+    }
+
+    /// The questions of agents that someone else than the owner answered in the
+    /// journal interval `(from, through]`, oldest first.
+    pub(crate) fn decided_between(
+        &self,
+        from: i64,
+        through: i64,
+    ) -> Result<Vec<QuestionRecord>, StorageError> {
+        self.with("read what was decided", |conn| {
+            query_all(
+                conn,
+                concat!(
+                    "SELECT q.* FROM journal j JOIN questions q ON q.id = j.subject
+                     WHERE j.seq > ? AND j.seq <= ? AND j.kind = 'question' AND j.text GLOB 'answered *'
+                       AND q.status = 'answered' AND q.answered_by <> 'owner' AND NOT ",
+                    own_check!("q"),
+                    " ORDER BY j.seq"
+                ),
+                params![from, through],
+                question_row,
+            )
+        })
+    }
+
+    /// The newest `limit` questions of agents the owner answered from `from` and
+    /// before `until`, oldest first.
+    pub(crate) fn owner_answers(
+        &self,
+        from: Option<&str>,
+        until: Option<&str>,
+        limit: i64,
+    ) -> Result<Vec<QuestionRecord>, StorageError> {
+        self.with("read the owner's answers", |conn| {
+            let mut answers = query_all(
+                conn,
+                concat!(
+                    "SELECT q.* FROM questions q
+                     WHERE q.status = 'answered' AND q.answered_by = 'owner'
+                       AND (?1 IS NULL OR q.answered_at >= ?1) AND (?2 IS NULL OR q.answered_at < ?2)
+                       AND NOT ",
+                    own_check!("q"),
+                    " ORDER BY q.answered_at DESC, q.rowid DESC LIMIT ?3"
+                ),
+                params![from, until, limit],
+                question_row,
+            )?;
+            answers.reverse();
+            Ok(answers)
         })
     }
 

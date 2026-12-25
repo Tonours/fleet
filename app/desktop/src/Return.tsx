@@ -5,8 +5,17 @@ import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { cn } from '#lib/utils';
 import { dateLabel } from './board';
+import { DecidedLine } from './Decided';
 import type { Cursor, Desktop, Scope, Space } from './desktop';
-import { exchange, type Return, type ReturnCategory, type ReturnPage, type WireSpace } from './dialogue';
+import {
+  decidedOf,
+  exchange,
+  type Decided,
+  type Return,
+  type ReturnCategory,
+  type ReturnPage,
+  type WireSpace,
+} from './dialogue';
 
 type Saved = Return & { cursor: Cursor; read?: boolean };
 
@@ -64,7 +73,7 @@ function fits(page: ReturnPage, from: number, cursor: Cursor) {
  * - Explicit-click-only `Lu` acknowledgement (typing or scrolling in the Chief
  *   chat never silently dismisses an unread recap).
  */
-export function useReturn(scope: Scope & { retry: () => void }, space: Space) {
+export function useReturn(scope: Scope & { retry: () => void }, space: Space, openDecided: (decided: Decided) => void) {
   const poll = usePoll(space === 'chief');
   const [visit, setVisit] = useState(0);
   const [retries, again] = useState(0);
@@ -108,7 +117,8 @@ export function useReturn(scope: Scope & { retry: () => void }, space: Space) {
 
   useLayoutEffect(() => {
     here.current = mapped;
-    if (mapped !== 'feed') setPreview((p) => (p?.read ? { ...p, summary: null, read: false } : p));
+    if (mapped !== 'feed')
+      setPreview((p) => (p?.read ? { ...p, summary: null, decided: undefined, read: false } : p));
   }, [mapped]);
 
   useEffect(() => {
@@ -128,12 +138,14 @@ export function useReturn(scope: Scope & { retry: () => void }, space: Space) {
       .then((result) => {
         if (!active || pending.current.has(mapped)) return;
         if (result.page && !fits(result.page, result.from, cursor)) throw 'invalid';
-        const reading = { ...result, cursor };
+        const reading = { ...result, decided: decidedOf(result.decided), cursor };
         positions.current.set(mapped, reading);
         if (mapped === 'feed') {
           setProblem(false);
           setPreview((p) =>
-            p?.read && !reading.summary ? { ...reading, summary: p.summary, read: true } : reading,
+            p?.read && !reading.summary
+              ? { ...reading, summary: p.summary, decided: p.decided, read: true }
+              : reading,
           );
         }
       })
@@ -219,6 +231,7 @@ export function useReturn(scope: Scope & { retry: () => void }, space: Space) {
     : headline
       ? `Depuis ton retour · ${prudent(headline).replace(/^Depuis ta dernière lecture,\s*/i, '')}`
       : `Reprises précédentes (${archive.length})`;
+  const decided = preview?.decided;
   const recap = hasContent ? (
     <div
       ref={recapRoot}
@@ -325,6 +338,7 @@ export function useReturn(scope: Scope & { retry: () => void }, space: Space) {
           </>
         ) : null}
       </div>
+      {decided && <DecidedLine decided={decided} open={() => openDecided(decided)} />}
     </div>
   ) : null;
 

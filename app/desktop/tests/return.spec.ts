@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
-import { open, seedMessages } from './rig';
+import { day, list, morning, name, now, search } from './beside';
+import { faint, filled, headline, open, poll, request, seedMessages, shapes, tinted, unmarked } from './rig';
 
 const block = (page: Page) => page.locator('[data-part=return]');
 const lu = (page: Page) => block(page).getByRole('button', { name: 'Lu', exact: true });
@@ -393,3 +394,255 @@ for (const lost of [false, true]) {
     expect(marks.map((mark) => mark.through?.seq)).toEqual([1195]);
   });
 }
+
+type Decided = NonNullable<Parameters<Prepare>[0]['state']['decided']>;
+
+/** `n` questions the Chief answered, one a minute from yesterday 21:00. */
+const decided = (n: number, edit: Partial<Decided['items'][number]>[] = [], proposals = 0): Decided => ({
+  proposals,
+  items: Array.from({ length: n }, (_, i) => ({
+    id: `q${i + 1}`,
+    at: new Date(new Date().setHours(-3, i, 0, 0)).toISOString(),
+    by: 'chief',
+    thread: null,
+    asker: 'export-csv',
+    question: `Question ${i + 1} ?`,
+    answer: `Réponse ${i + 1}.`,
+    why: null,
+    ...edit[i],
+  })),
+});
+const sentence = (page: Page) => page.locator('[data-part=decided]');
+const decisions = (page: Page) => page.getByRole('dialog', { name: 'Tranché pour toi' });
+
+test('AC-3 · the decisions made for the owner open from their number, five at a time', { tag: '@flow' }, async ({ page }) => {
+  await start(page, (peer) => {
+    peer.state.decided = decided(
+      11,
+      [
+        { why: 'Les tableurs français l’ouvrent.' },
+        { by: 'coordinator', thread: 't0' },
+        { by: 'specialist', asker: null },
+      ],
+      4,
+    );
+  });
+  await expect(sentence(page)).toHaveText('J’ai tranché onze questions pour toi.');
+  const door = sentence(page).getByRole('button', { name: 'onze questions' });
+  await door.focus();
+  await page.keyboard.press('Enter');
+  const items = decisions(page).getByRole('listitem');
+  await expect(items).toHaveCount(5);
+  await expect(items.nth(0).locator('p')).toHaveText([
+    'Question 1 ?',
+    'Réponse 1.',
+    'Les tableurs français l’ouvrent.',
+    /^export-csv, .*21:00\.$/,
+  ]);
+  await expect(items.nth(1).locator('p').last(), 'by the name of its mission').toHaveText(/^MCP, .*21:01\. Son coordinateur a répondu\.$/);
+  await expect(items.nth(2).locator('p').last()).toHaveText(/^On demandait, .*21:02\. Un spécialiste a répondu\.$/);
+  await expect(decisions(page).locator('[data-part=decided-page] > p')).toHaveText('J’ai aussi trié quatre propositions.');
+
+  await decisions(page).getByRole('button', { name: 'Voir les cinq suivantes' }).press('Enter');
+  await expect(items).toHaveCount(10);
+  await expect(items.nth(5)).toBeFocused();
+  await decisions(page).getByRole('button', { name: 'Voir l’autre' }).press('Enter');
+  await expect(items).toHaveCount(11);
+  await expect(items.nth(10)).toBeFocused();
+  await expect(decisions(page).getByRole('button')).toHaveText(['Fermer']);
+
+  await page.keyboard.press('Escape');
+  await expect(decisions(page)).toHaveCount(0);
+  await expect(door).toBeFocused();
+});
+
+for (const colorScheme of ['light', 'dark'] as const)
+  test(`AC-3 · the page of decisions keeps the shapes of the app, ${colorScheme}`, { tag: '@flow' }, async ({ page }) => {
+    await page.emulateMedia({ colorScheme });
+    await start(page, (peer) => {
+      const long = 'Un mot, puis unTrèsLongIdentifiantQuiNeSeCoupeNullePart'.repeat(4);
+      peer.state.decided = decided(7, [{ question: long, answer: long, why: long, asker: 'a'.repeat(80) }], 4);
+    });
+    await sentence(page).getByRole('button').click();
+    await expect(decisions(page).getByRole('listitem')).toHaveCount(5);
+    for (const width of [390, 1512, 2560]) {
+      await page.setViewportSize({ width, height: 844 });
+      expect(await faint(page, 'texts'), `${width}`).toEqual([]);
+      expect(await shapes(page), `${width}`).toEqual([]);
+      expect(await tinted(page), `${width}`).toEqual([]);
+      expect(await unmarked(page), `${width}`).toEqual([]);
+      expect(await filled(page), `${width}`).toEqual([]);
+      const wide = await decisions(page).evaluate((el) =>
+        [el, ...el.querySelectorAll('*')].filter((x) => x.scrollWidth > x.clientWidth + 1 && x.clientWidth).map((x) => x.tagName),
+      );
+      expect(wide, `${width}`).toEqual([]);
+    }
+  });
+
+for (const [width, height] of [[390, 844], [1512, 944], [2560, 1440]])
+  test(`AC-3 · the page of decisions opens over the window and closes alone, at ${width} px`, { tag: '@flow' }, async ({ page }) => {
+    await page.clock.install({ time: now });
+    await page.setViewportSize({ width, height });
+    await day(page, { ...morning(), prepare: (chat) => void (chat.state.decided = decided(7)) });
+    const columns = width >= 1200;
+    if (columns) {
+      await page.keyboard.press('Control+k');
+      await page.getByRole('searchbox').fill(search.agent);
+      await expect(page.getByRole('option')).toHaveCount(1);
+      await page.keyboard.press('Enter');
+      await expect(name(page)).toContainText(search.agent);
+    }
+    const field = page.getByRole('textbox', { name: 'Message à Fleet' });
+    await request(page).getByRole('radio').first().check();
+    await field.fill('Un brouillon.');
+    await expect(list(page).locator('[data-part=decided]')).toHaveCount(width >= 2200 ? 1 : 0);
+    const door = sentence(page).getByRole('button', { name: 'sept questions' });
+    await door.press('Enter');
+    const box = (await decisions(page).boundingBox())!;
+    expect(Math.abs(box.x + box.width / 2 - width / 2)).toBeLessThan(1);
+    expect(Math.abs(box.y + box.height / 2 - height / 2)).toBeLessThan(1);
+    await expect(decisions(page).getByRole('button', { name: 'Fermer' })).toBeFocused();
+    await page.keyboard.press('2');
+    await page.keyboard.press('Escape');
+    await expect(decisions(page)).toHaveCount(0);
+    await expect(door).toBeFocused();
+    await expect(request(page).getByRole('radio').first()).toBeChecked();
+    await expect(field).toHaveValue('Un brouillon.');
+    if (!columns) return;
+    await expect(name(page)).toContainText(search.agent);
+    await page.keyboard.press('Escape');
+    await expect(name(page)).not.toContainText(search.agent);
+  });
+
+test('AC-3 · the page of decisions keeps what it shows and its focus when the window changes size', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  await page.setViewportSize({ width: 2560, height: 1440 });
+  await day(page, { ...morning(), prepare: (chat) => void (chat.state.decided = decided(12)) });
+  await list(page).getByRole('button', { name: 'douze questions' }).press('Enter');
+  await decisions(page).getByRole('button', { name: 'Voir les cinq suivantes' }).press('Enter');
+  const items = decisions(page).getByRole('listitem');
+  for (const width of [1512, 390, 2560, 1512]) {
+    await page.setViewportSize({ width, height: 944 });
+    await expect(list(page).locator('[data-part=decided]')).toHaveCount(width >= 2200 ? 1 : 0);
+    await expect(items).toHaveCount(10);
+    await expect(items.nth(5)).toBeFocused();
+  }
+  await page.keyboard.press('Escape');
+  await expect(decisions(page)).toHaveCount(0);
+  await expect(sentence(page).getByRole('button', { name: 'douze questions' })).toBeFocused();
+});
+
+test('AC-3 · a sentence agrees with its count, and says when only proposals were sorted', { tag: '@flow' }, async ({ page }) => {
+  const { chat } = await start(page, (peer) => (peer.state.decided = decided(1)));
+  await expect(sentence(page)).toHaveText('J’ai tranché une question pour toi.');
+  for (const [list, words] of [
+    [decided(7), 'J’ai tranché sept questions pour toi.'],
+    [decided(17), 'J’ai tranché 17 questions pour toi.'],
+    [decided(0, [], 1), 'J’ai trié une proposition pour toi.'],
+    [decided(0, [], 4), 'J’ai trié quatre propositions pour toi.'],
+  ] as const) {
+    chat.state.decided = list;
+    await page.reload();
+    await expect(sentence(page)).toHaveText(words);
+  }
+  await expect(sentence(page).getByRole('button'), 'the sentence says it all').toHaveCount(0);
+  chat.state.decided = decided(7);
+  await page.reload();
+  await sentence(page).getByRole('button').click();
+  await expect(decisions(page).getByRole('button')).toHaveText(['Fermer', 'Voir les deux autres']);
+});
+
+test('AC-3 · the decisions stay as long as the card that tells them', { tag: '@flow' }, async ({ page }) => {
+  const { confirm, chat } = await start(page, (peer) => (peer.state.decided = decided(2)));
+  confirm();
+  await lu(page).click();
+  await expect(read(page)).toHaveCSS('visibility', 'visible');
+  await expect(sentence(page)).toBeVisible();
+  const comeBack = () => page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  const { handle } = chat;
+  const reading = (answer: () => unknown) =>
+    (chat.handle = ((q: Parameters<typeof handle>[0]) => (q.read ? answer() : handle(q))) as typeof handle);
+  await sentence(page).getByRole('button').click();
+  reading(() => 'timeout');
+  await comeBack();
+  await expect(page.locator('[data-part=return-error]')).toBeAttached();
+  await expect(decisions(page).getByRole('listitem'), 'a reading that fails closes nothing').toHaveCount(2);
+  await page.keyboard.press('Escape');
+  chat.handle = handle;
+  chat.state.decided = decided(0);
+  await comeBack();
+  await expect(page.locator('[data-part=return-error]')).toHaveCount(0);
+  await expect(sentence(page), 'a reading that finds nothing new changes nothing').toHaveText('J’ai tranché deux questions pour toi.');
+  await page.keyboard.press('p');
+  reading(() => new Promise(() => {}));
+  await page.keyboard.press('1');
+  await expect(page.locator('[data-part=recaps-bar]')).toBeVisible();
+  await expect(sentence(page), 'it left with its card, before the next reading').toHaveCount(0);
+});
+
+for (const [name, later, words] of [
+  ['other decisions', decided(1, [{ id: 'new', question: 'Nouvelle ?' }]), ['J’ai tranché une question pour toi.']],
+  ['no decision', decided(0), []],
+  ['an older daemon', undefined, []],
+] as const)
+  test(`AC-3 · new facts and ${name} change nothing in the page the owner reads`, { tag: '@flow' }, async ({ page }) => {
+    const { confirm, chat, state } = await start(page, (peer) => (peer.state.decided = decided(7, [], 4)));
+    confirm();
+    await lu(page).click();
+    await expect(read(page)).toHaveCSS('visibility', 'visible');
+    await sentence(page).getByRole('button').click();
+    await decisions(page).getByRole('button', { name: 'Voir les deux autres' }).click();
+    await expect(decisions(page).getByRole('listitem')).toHaveCount(7);
+    const before = await decisions(page).innerText();
+    state.latest = 1205;
+    chat.state.decided = later;
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(block(page)).toContainText('1 nouvelle de mission');
+    expect(await decisions(page).innerText()).toBe(before);
+    await expect(sentence(page), 'behind the page, the card tells the new ones').toHaveText(words);
+  });
+
+test('AC-3 · a pull request and a mission that arrive rename nobody in the page the owner reads', { tag: '@flow' }, async ({ page }) => {
+  const pull = { repo: 'atelier/exports', number: 12, title: 'Exports par lot' };
+  let arrived = false;
+  await start(
+    page,
+    (peer) => (peer.state.decided = decided(2, [{ thread: 't0' }, { thread: 'later' }])),
+    ({ desktop, prs, needsYou }) => {
+      const [mission] = desktop.missions;
+      const [member] = mission.members;
+      mission.name = 'exports-csv';
+      member.pr = { number: pull.number, state: 'OPEN', url: `https://github.com/${pull.repo}/pull/${pull.number}` };
+      if (!arrived) return;
+      prs!.groups![0].items.push({ ...prs!.groups![0].items[0], ...pull });
+      desktop.missions.push({ ...mission, id: 'later', name: 'Autre mission', members: [{ ...member, id: 'later', pr: null }] });
+      needsYou.questions.items.pop();
+    },
+  );
+  const door = sentence(page).getByRole('button');
+  const names = decisions(page).getByRole('listitem').locator('p:last-child');
+  await door.click();
+  await expect(names).toHaveText([/^exports-csv, /, /^export-csv, /]);
+  const waiting = await headline(page).innerText();
+  arrived = true;
+  await poll(page);
+  await expect(headline(page)).not.toHaveText(waiting);
+  await expect(names).toHaveText([/^exports-csv, /, /^export-csv, /]);
+  await page.keyboard.press('Escape');
+  await door.click();
+  await expect(names, 'opened again').toHaveText([/^Exports par lot, /, /^Autre mission, /]);
+});
+
+for (const [name, list] of [
+  ['an older daemon', undefined],
+  ['nothing decided', decided(0)],
+  ['a malformed list', { proposals: 1, items: [{ ...decided(1).items[0], by: 'owner' }] } as unknown as Decided],
+] as const)
+  test(`AC-13 · ${name} leaves today’s card alone`, { tag: '@flow' }, async ({ page }) => {
+    const { confirm } = await start(page, (peer) => (peer.state.decided = list));
+    await expect(block(page)).toContainText('Depuis ton retour');
+    await expect(sentence(page)).toHaveCount(0);
+    confirm();
+    await lu(page).click();
+    await expect(read(page)).toHaveCSS('visibility', 'visible');
+  });

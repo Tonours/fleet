@@ -158,6 +158,20 @@ macro_rules! thread_chain {
     };
 }
 
+/// SQL: question `$q` is a check Fleet opened itself, not a decision an agent asked for.
+/// `relay:` and `ticket:` stay out: they ask for a go, a decision only the owner makes.
+macro_rules! own_check {
+    ($q:literal) => {
+        concat!(
+            "(",
+            $q,
+            ".chain LIKE 'breaker:%' OR ",
+            $q,
+            ".chain IN ('ladder', 'report', 'done', 'followup', 'watchdog', 'failed-group'))"
+        )
+    };
+}
+
 /// SQL: thread `$t` has a coordinator that is not resolved or failed.
 macro_rules! open_coordinator {
     ($t:literal) => {

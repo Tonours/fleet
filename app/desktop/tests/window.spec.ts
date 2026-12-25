@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import fixture from './board.json' with { type: 'json' };
-import { choose, pressTool, source, stopped as line, tool } from './rig';
+import { choose, hide, pressTool, source, stopped as line, tool } from './rig';
 import { dateLabel, type Failure, type Snapshot, type Target } from '../src/board';
 
 type Read = (target: Target) => Snapshot | Failure | Promise<Snapshot | Failure>;
@@ -374,14 +374,10 @@ test('hidden windows pause polling and resume once on return', { tag: '@flow' },
   // Only this dialog gives the whole date.
   const time = page.getByRole('dialog', { name: 'Diagnostic' }).getByText(/^Relevé · /);
   await expect(time).toHaveText('Relevé · ' + dateLabel(1700000060000));
-  const hidden = (value: boolean) => page.evaluate((value) => {
-    Object.defineProperty(document, 'hidden', { value, configurable: true });
-    document.dispatchEvent(new Event('visibilitychange'));
-  }, value);
-  await hidden(true);
+  await hide(page, true);
   await page.clock.fastForward(30000);
   expect(reads).toBe(1);
-  await hidden(false);
+  await hide(page, false);
   await expect(time).toHaveText('Relevé · ' + dateLabel(1700000120000));
   expect(reads).toBe(2);
 });

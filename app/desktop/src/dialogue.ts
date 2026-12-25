@@ -1,4 +1,4 @@
-import { localKeys, localStore } from './localKeys';
+import { localKeys, localStore } from './localKeys.ts';
 import { invoke } from '@tauri-apps/api/core';
 import type { Scope, Space, Cursor } from './desktop';
 import type { MessageCapability, ProfileIdentity } from './dialogueState';
@@ -61,9 +61,23 @@ export type Page = Attention & {
   messageCapability?: MessageCapability | null;
   turns: Turn[];
   more: boolean;
+  /** What the owner answered between these turns, in the Chief's conversation only. Absent from older daemons. */
+  answers?: Answered[];
   index: { id: string; label: string }[];
   moreIndex: boolean;
 };
+/** The question of an agent and its answer. An agent that Fleet deleted since keeps its id and loses its name. */
+export type Answered = {
+  id: string;
+  at: string;
+  thread: string | null;
+  asker: string | null;
+  question: string;
+  answer: string;
+};
+/** A question answered for the owner. `why` is the text given with an option. */
+export type DecidedItem = Answered & { by: 'chief' | 'coordinator' | 'specialist'; why: string | null };
+export type Decided = { proposals: number; items: DecidedItem[] };
 /** Closed categories of a return fact. None of them claims a verified repair. */
 export type ReturnCategory =
   | 'relaunch'
@@ -106,7 +120,43 @@ export type Return = {
   archive: { at: number; text: string }[];
   /** Absent from older daemons, which keep the aggregate meaning. */
   page?: ReturnPage;
+  /** What was decided for the owner in the interval of `page`. Absent from older daemons. */
+  decided?: Decided;
 };
+
+/** The daemon cuts a text there, in characters. */
+const longest = 2000;
+const written = (value: unknown, limit = longest): value is string =>
+  typeof value === 'string' && [...value].length <= limit;
+const named = (value: unknown, limit = 256) => written(value, limit) && value !== '';
+const dated = (value: unknown) => written(value, 40) && Number.isFinite(Date.parse(value));
+const counted = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) >= 0;
+
+const exchanged = (item: Answered | null) =>
+  !!item &&
+  named(item.id, 128) &&
+  dated(item.at) &&
+  (item.thread === null || named(item.thread)) &&
+  (item.asker === null || named(item.asker)) &&
+  written(item.question) &&
+  written(item.answer);
+
+/** Fifty at most, each one once. */
+const listed = <T extends Answered>(items: T[] | undefined, fits: (item: T) => boolean) =>
+  Array.isArray(items) &&
+  items.length <= 50 &&
+  items.every(fits) &&
+  new Set(items.map((item) => item.id)).size === items.length;
+
+/** The list as the daemon promises it, else nothing: what holds it still shows. */
+export const answersOf = (answers: Answered[] | undefined) => (listed(answers, exchanged) ? answers : undefined);
+
+const authors: DecidedItem['by'][] = ['chief', 'coordinator', 'specialist'];
+export const decidedOf = (decided: Decided | undefined) =>
+  counted(decided?.proposals) &&
+  listed(decided?.items, (item) => exchanged(item) && authors.includes(item.by) && (item.why === null || written(item.why)))
+    ? decided
+    : undefined;
 export type Change =
   | { kind: 'policy'; quiet: boolean }
   | { kind: 'stop'; conversation: string }

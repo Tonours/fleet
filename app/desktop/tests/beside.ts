@@ -134,7 +134,7 @@ export async function day(
           if (!q.answer) return { version: 1, ...detail };
           const { operation } = q.answer;
           const receipt: Receipt = {
-            ...{ id, operation, state: 'committed', committed: new Date(now).toISOString() },
+            ...{ id, operation, state: 'committed', committed: new Date(chat.decisions.flags.committed ?? now).toISOString() },
             recipients: detail.questions.map(({ thread, asker }) => ({ thread, label: asker, state: 'delivered' })),
           };
           chat.decisions.calls.push(q.answer);

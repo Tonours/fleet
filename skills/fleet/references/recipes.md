@@ -101,7 +101,7 @@ Approving, rejecting, settling and answering are the owner's. The interlocutor a
 - `fleet approve <proposal-id>`, after reading its `args` in `fleet context`;
 - `fleet reject <proposal-id> --reason <wrong|unneeded|style|other> [--note <text>]`;
 - `fleet settle <proposal-id> <done|failed>` for an effect in `unknown`, once its real outcome is checked;
-- `fleet answer-question <question-id> --key <key>` or `--text <text>`.
+- `fleet answer-question <question-id> --key <key> --text <reason>`: the option, and the reason in one sentence, which the owner reads. `--text <answer>` alone when no option fits.
 
 A coordinator thread answers the questions its workers ask, because they go to it by default: `fleet answer-worker <question-id> --key <key>` (or `--text <text>`), from its own session. Those questions carry `"coordinator": true` in `fleet context`. When none of fleet, its memory, Linear, GitHub and the code holds the answer, it escalates the question: `fleet escalate <question-id> --text <the question rephrased for the owner> (--recommend <key> | --recommend-text <text>)`. `--recommend` must be one of the question's option keys. It asks one of its workers with `fleet ask thread <slug> --request <text> --wait`. The asks it sent show in its own `self.asks`. A worker's question goes to the decider instead once its coordinator is resolved or failed.
 

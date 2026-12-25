@@ -42,10 +42,11 @@ import { AlertDialog } from '#components/ui/alert-dialog';
 import { Button } from '#components/ui/button';
 import { Input } from '#components/ui/input';
 import { cn } from '#lib/utils';
-import { weave } from './answers';
+import { moment, weave, type Cleared } from './answers';
 import { columns, useMedia } from './media';
 import type { Place } from './place';
 import {
+  answersOf,
   cachePrefix,
   clearDrafts,
   exchange,
@@ -110,6 +111,8 @@ type Props = {
   raised: { answers: number };
   /** What the owner answered since the window opened. */
   given: readonly Given[];
+  /** A page was read, with the answers that the daemon tells, or could not be. */
+  onRead: (answers: Page['answers']) => void;
   /** What the owner missed while they were away. */
   since?: ReactNode;
   /** Import a Linear ticket as a mission. The message stays where it is. */
@@ -766,13 +769,14 @@ function Tracking({
   );
 }
 
-/** The last turn hidden on this device, 0 when nothing is hidden or storage is unreadable. */
-function clearedThrough(key: string | undefined) {
-  if (!key) return 0;
+/** Nothing is hidden when storage is unreadable. */
+function clearedThrough(key: string | undefined): Cleared {
+  if (!key) return { seq: 0, at: 0 };
   try {
-    return Number(localStorage.getItem(key)) || 0;
+    const [seq, at] = (localStorage.getItem(key) ?? '').split(' ').map(Number);
+    return { seq: seq || 0, at: at || 0 };
   } catch {
-    return 0;
+    return { seq: 0, at: 0 };
   }
 }
 
@@ -791,6 +795,7 @@ export function Conversation({
   opening,
   raised,
   given,
+  onRead,
   since,
   take,
   reference,
@@ -1070,7 +1075,9 @@ export function Conversation({
       if (id.current && data.id !== id.current) throw 'invalid';
       id.current = data.id;
       const key = prefix + data.id;
-      setPage({ ...data, loadedBefore: before.at(-1) });
+      const answers = answersOf(data.answers);
+      setPage({ ...data, answers, loadedBefore: before.at(-1) });
+      onRead(answers);
       setError('');
       let pending: string | null;
       try {
@@ -1134,7 +1141,9 @@ export function Conversation({
     loading.current = true;
     load()
       .catch((reason) => {
-        if (current()) issue(reason);
+        if (!current()) return;
+        issue(reason);
+        onRead(undefined);
       })
       .finally(() => {
         if (current()) loading.current = false;
@@ -1175,19 +1184,20 @@ export function Conversation({
 
   const isPending = page?.turns.at(-1)?.state === 'pending';
   const clearKey = !subject && page ? prefix + page.id + ':cleared' : undefined;
-  const [clearMark, setClearMark] = useState<{ key: string; seq: number; given: number }>();
-  const mark = clearKey && clearMark?.key === clearKey ? clearMark : { seq: clearedThrough(clearKey), given: 0 };
-  const cleared = mark.seq;
-  const hiddenTurns = !!page && (cleared > 0 || mark.given > 0);
+  const [clearMark, setClearMark] = useState<Cleared & { key: string }>();
+  const cleared = clearKey && clearMark?.key === clearKey ? clearMark : clearedThrough(clearKey);
+  const hiddenTurns = !!page && (cleared.seq > 0 || cleared.at > 0);
   // Older pages hold only cleared turns once this one reaches the marker; before that they still page back to it.
-  const reachesMark = hiddenTurns && (page.turns[0]?.seq ?? 0) <= cleared;
-  const told = weave(page ?? { turns: [], more: false }, given.slice(mark.given), page?.loadedBefore?.sent, cleared);
-  /** The turns up to this one, and the answers given so far. */
-  function hideThrough(seq: number, answers = given.length) {
+  const reachesMark = hiddenTurns && (page.turns[0]?.seq ?? 0) <= cleared.seq;
+  const told = weave(page ?? { turns: [], more: false }, given, page?.loadedBefore?.sent, cleared);
+  const times = told.flatMap((item) => ('answer' in item ? moment(item.answer) : []));
+  /** The turns up to this one, and the answers that show. */
+  function hideThrough(seq: number, at = Math.max(cleared.at, ...times)) {
     if (!clearKey) return;
-    setClearMark({ key: clearKey, seq, given: answers });
+    setClearMark({ key: clearKey, seq, at });
     try {
-      if (seq > 0) localStore.setItem(clearKey, String(seq));
+      if (at > 0) localStore.setItem(clearKey, `${seq} ${at}`);
+      else if (seq > 0) localStore.setItem(clearKey, String(seq));
       else localStore.removeItem(clearKey);
     } catch {
       setStorageIssue(true);
@@ -1195,7 +1205,7 @@ export function Conversation({
   }
   function clearView() {
     const settled = page?.turns.filter((t) => t.state !== 'pending').at(-1)?.seq ?? 0;
-    hideThrough(Math.max(settled, cleared));
+    hideThrough(Math.max(settled, cleared.seq));
   }
   async function startFresh() {
     if (!page || !clearKey) return;
@@ -1526,15 +1536,23 @@ export function Conversation({
     !!page &&
     (!chiefHome || !!alertsVisit || page.quiet || page.watches.length > 0 || (page.reviews?.length ?? 0) > 0);
   /** On one page the opening comes after what was said when it was raised, and before what was said since. */
-  const [above, setAbove] = useState<{ raised?: Props['raised']; seq: number }>({ seq: Infinity });
+  const [above, setAbove] = useState<{ raised?: Props['raised']; seq: number; at: number }>({
+    seq: Infinity,
+    at: Infinity,
+  });
   if (above.raised !== raised) {
     if (before.length) setBefore([]);
-    else if (page && !paging) setAbove({ raised, seq: last?.seq ?? 0 });
+    else if (page && !paging)
+      setAbove({ raised, seq: last?.seq ?? 0, at: Math.max(cleared.at, last?.sent ?? 0, ...times) });
   }
-  /** An older page is above the opening, even when all of it was said since. */
-  const isNew = (item: (typeof told)[number]) =>
-    !page?.loadedBefore &&
-    ('turn' in item ? item.turn.seq > above.seq : given.indexOf(item.answer) >= raised.answers);
+  /** An answer of this window has its rank. Its time is all that is known of one given in a terminal. */
+  const isNew = (item: (typeof told)[number]) => {
+    /** An older page is above the opening, even when all of it was said since. */
+    if (page?.loadedBefore) return false;
+    if ('turn' in item) return item.turn.seq > above.seq;
+    const rank = given.findIndex(({ id }) => id === item.answer.id);
+    return rank < 0 ? moment(item.answer) > above.at : rank >= raised.answers;
+  };
   const message = (item: (typeof told)[number]) =>
     'turn' in item ? (
       <article
@@ -1546,8 +1564,8 @@ export function Conversation({
         <Exchange turn={item.turn} at={poll.at} />
       </article>
     ) : (
-      <article key={item.answer.id + item.answer.at} data-part="answered" className={isNew(item) ? 'appear' : undefined}>
-        <Answered given={item.answer} open={item.answer.thread ? subjects?.(item.answer.thread) : null} now={poll.at} />
+      <article key={item.answer.id} data-part="answered" className={isNew(item) ? 'appear' : undefined}>
+        <Answered told={item.answer} open={item.answer.thread ? subjects?.(item.answer.thread) : null} now={poll.at} />
       </article>
     );
   /** Once, after the private read mounts the editor, and after Fleet has its place back. */

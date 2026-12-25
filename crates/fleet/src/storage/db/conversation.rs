@@ -202,6 +202,17 @@ impl Storage {
         })
     }
 
+    /// When the first turn from `seq` on was sent: a page of older turns ends there.
+    pub(crate) fn turn_sent(&self, id: &str, seq: i64) -> Result<Option<i64>, StorageError> {
+        self.with("read when a turn was sent", |c| {
+            query_value(
+                c,
+                "SELECT sent FROM desktop_turns WHERE conversation=? AND seq>=? ORDER BY seq LIMIT 1",
+                params![id, seq],
+            )
+        })
+    }
+
     pub(crate) fn start_turn(&self, turn: NewTurn<'_>) -> Result<(), StorageError> {
         let profile = turn.profile.map(|(_, identity)| identity);
         self.with("start desktop turn", |c| {
@@ -392,6 +403,18 @@ impl Storage {
                     relaunches: r.get(4)?,
                 })
             })?)
+        })
+    }
+
+    /// How many proposals the Chief sorted in `(start, end]`, each one once: a
+    /// row's subject is `proposal:<id>:<transition>`.
+    pub(crate) fn proposals_sorted(&self, start: i64, end: i64) -> Result<i64, StorageError> {
+        self.with("count sorted proposals", |c| {
+            Ok(c.prepare_cached(
+                "SELECT count(DISTINCT rtrim(rtrim(subject,'abcdefghijklmnopqrstuvwxyz'),':'))
+                 FROM journal WHERE seq>? AND seq<=? AND kind='autonomous' AND subject GLOB 'proposal:*'",
+            )?
+            .query_row(params![start, end], |r| r.get(0))?)
         })
     }
 

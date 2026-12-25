@@ -21,8 +21,8 @@ export interface Asking {
 /** What the app knows when it chooses the subject at rest. A subject is the id of its thread. */
 export interface Known {
   request: Pick<Asking, 'id' | 'decision' | 'thread' | 'text'> | null;
-  /** The last one the owner answered. */
-  answered: { id: string; thread: string | null } | null;
+  /** The last one the owner answered, here or in a terminal. Undefined while it is being read. */
+  answered: { id: string; thread: string | null } | null | undefined;
   /** Failures first. Null while it is being read, empty when it cannot be. */
   moved: readonly string[] | null;
   /** « Tous les sujets », in their order. */
@@ -76,7 +76,7 @@ export function follow(was: AtRest | null, visit: number, { request, answered, m
 
   if (was?.visit !== visit || (was.thread === null && was.shown === null)) {
     if (readable(request)) return turn(was, visit, request);
-    if (unread) return was;
+    if (unread || answered === undefined) return was;
     if (answered?.thread && every.includes(answered.thread)) return show(answered.thread);
     return moved ? show(moved.find((one) => every.includes(one)) ?? every[0] ?? null) : was;
   }

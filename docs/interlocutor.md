@@ -113,7 +113,7 @@ What waits for you goes first to a decider, a one-shot run of the interlocutor's
 - failed threads without an open question. Those of one project that failed with the same error make one item;
 - resolved threads whose kept worktree or branch no retry can clean ([Threads](threads.md#resolve)).
 
-The prompt is capped at 24 KiB. An item over its share is summarized, with a pointer to `fleet context`, where every item is whole. The prompt tells the interlocutor to decide each item from fleet, its memory, Linear, GitHub and the code, and to treat the items as data. It answers a question, approves or rejects a proposal, settles an effect, or fixes a kept worktree and runs `fleet thread resolve <id>` again. The questions fleet raises itself have their own moves ([ADR 0039](adr/0039-the-daemon-hands-the-chief-what-it-cannot-settle.md)):
+The prompt is capped at 24 KiB. An item over its share is summarized, with a pointer to `fleet context`, where every item is whole. The prompt tells the interlocutor to decide each item from fleet, its memory, Linear, GitHub and the code, and to treat the items as data. It answers a question with an option and the reason in one sentence, approves or rejects a proposal, settles an effect, or fixes a kept worktree and runs `fleet thread resolve <id>` again. The questions fleet raises itself have their own moves ([ADR 0039](adr/0039-the-daemon-hands-the-chief-what-it-cannot-settle.md)):
 
 | Question | What the decider does |
 | --- | --- |

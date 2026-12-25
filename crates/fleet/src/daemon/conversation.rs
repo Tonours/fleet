@@ -2,6 +2,7 @@
 //! No worker session or chat response can approve work or create a watch.
 mod advice;
 pub(super) mod agent;
+mod decided;
 mod resumption;
 pub(super) mod stream;
 use super::daemon::{Core, DaemonOneShotResult, OneShotRequest};
@@ -763,10 +764,17 @@ fn page(
     } else {
         None
     };
-    Ok(
-        json!({"version":1,"id":id,"label":label,"root":root,"parent":parent,"available":available,"turns":history,
-        "more":more,"index":index,"moreIndex":more_index,"quiet":db.desktop_quiet()?,"watches":db.desktop_watches()?,"reviews":if id=="global"{db.review_watches(None,now_ms(),orgs)?}else{Vec::new()}}),
-    )
+    let mut page = json!({"version":1,"id":id,"label":label,"root":root,"parent":parent,"available":available,"turns":history,
+        "more":more,"index":index,"moreIndex":more_index,"quiet":db.desktop_quiet()?,"watches":db.desktop_watches()?,"reviews":if id=="global"{db.review_watches(None,now_ms(),orgs)?}else{Vec::new()}});
+    if id == "global" {
+        let from = history.first().filter(|_| more).map(|turn| turn.sent);
+        let until = match before {
+            Some(seq) => db.turn_sent(id, seq)?,
+            None => None,
+        };
+        page["answers"] = decided::answers(db, from, until)?;
+    }
+    Ok(page)
 }
 
 fn resume(
@@ -825,6 +833,7 @@ fn resume(
     let mut value = json!({"version":1,"from":start,"summary":summary,"autonomous":counts.autonomous,
         "archive":resumption::archive(db.desktop_returns()?)});
     if let Some(page) = page {
+        value["decided"] = decided::decided(db, start, page.through.seq)?;
         value["page"] = page.value;
     }
     Ok(value)

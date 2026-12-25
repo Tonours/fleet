@@ -115,7 +115,8 @@ If you dictate or press keys by accident, clear **Raccourcis à une touche** at 
 Write at the bottom of the first column and press Enter. A message holds up to 8 KiB of text. While the Chief works, its steps and its reply appear as they come. Once it is done, the steps fold under **Étapes**.
 
 - **Following a reply.** The view follows a reply only from the end of the conversation. Scroll up to stop following. **Dernier message** returns to the last message.
-- **Older turns.** Every exchange stays open. **Messages précédents** loads more. A decision that you answer stays there too, with its question, your words and what became of them, until the window closes. **Lire la demande** gives the rest of its text.
+- **Older turns.** Every exchange stays open. **Messages précédents** loads more.
+- **Your answers.** What you answered to an agent, from this window or from a terminal, stays at its time in the conversation: the question, your words, what became of them. **Lire la demande** gives the whole text of the question. An older daemon does not tell them: those of this window then leave when it closes.
 - **Profile.** The picker beside the message chooses the Claude, Codex or Pi profile that answers. If a stored profile no longer matches, Fleet asks you to choose again and never redirects the message to another one.
 - **Attachments.** Add files with **+**, drop them or paste them: up to 8, 15 MiB each and 30 MiB in total. This works only with **Ce poste**. Files are copied to `exchange/attachments` in the Fleet data directory, readable by your user only. Click an image to enlarge it.
 - **References.** From a PR or a review, **En parler à Fleet** opens the conversation with that PR attached. When sending is unavailable the button reads **Préparer un brouillon**. **M’en parler**, on a check or a decision that cannot be answered here, writes a message for you.
@@ -125,7 +126,7 @@ While the Chief replies, the send button puts your message in a queue. Queued me
 
 To clear the view, open **+** beside the field:
 
-- **Effacer l’affichage**, or `/clear`, hides the settled turns on this device only. The Chief keeps its context. **Afficher l’historique** brings them back.
+- **Effacer l’affichage**, or `/clear`, hides the settled turns and your answers on this device only. The Chief keeps its context. **Afficher l’historique** brings them back.
 - **Nouvelle conversation…** also makes the Chief start afresh, like `fleet fresh`, after a confirmation. Fleet refuses it while a turn runs or while it is paused. Earlier turns stay stored and readable.
 
 ### Links in replies
@@ -141,6 +142,8 @@ If [`github.orgs`](configuration.md) is set on the selected daemon, it limits au
 ### Depuis ton retour
 
 This card is at the top of the third column, or in the conversation when the window is too narrow for one. It sums up what changed since your last reading, by subject, with failures first. Expand it for the dated facts. It says when an actor or a part of the history is missing. A relaunch counts as an attempt, not as a success.
+
+When someone answered agents for you, the card says how many questions were settled. Click the number to open **Tranché pour toi**: each question with its answer, the reason when one was given, the agent that asked, and who answered when it was not the Chief. When the Chief only sorted proposals, the card gives their number and opens nothing: **J’ai trié quatre propositions pour toi.** The checks that Fleet opens itself are not counted.
 
 Only **Lu** marks the changes as read. Scrolling, typing and refreshing do not. The card shows up to 20 facts at a time. When more remain, open the detail before **Lu**, which marks that page and loads the next one. Older summaries stay under **Reprises précédentes**.
 

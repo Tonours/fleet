@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
+import { moment } from './answers';
 import { spoken, type Draft, type Receipt } from './decisions';
 import type { Scope } from './desktop';
-import { exchange } from './dialogue';
+import { exchange, type Answered } from './dialogue';
 import { usePoll } from './pollClock';
 
 /** A question that the owner answered since the window opened. */
@@ -10,7 +11,7 @@ export interface Given {
   id: string;
   /** What was answered at once: several questions can be linked. */
   decision: string;
-  /** When the daemon had the answer. */
+  /** When the daemon had the answer, by its own clock: its copy has the same time, so the same page. */
   at: string;
   thread: string | null;
   asker: string | null;
@@ -20,14 +21,23 @@ export interface Given {
   receipt: Receipt | null;
 }
 
+/** A window that shows reads the conversation every five seconds. Hidden, it reads nothing. */
+const recent = 10_000;
+
 const waits = ({ receipt }: Given) => !!receipt?.recipients.some(({ state }) => state === 'pending');
 
 /**
  * What the owner answered since the window opened, and what became of it: an agent asleep gets its answer
- * later. A slow reading ends before the next one starts.
+ * later. A slow reading ends before the next one starts. `answered` is the last one, here or in a terminal:
+ * undefined while the conversation that tells it is being read, at the start of a visit.
  */
 export function useAnswers(scope: Scope) {
   const [given, setGiven] = useState<Given[]>([]);
+  /** The last one that the daemon tells, null when it tells none. */
+  const [past, setPast] = useState<Answered | null>(null);
+  /** Since this visit started, an answer was given here or the conversation was read. */
+  const [known, know] = useState(false);
+  const readAt = useRef(0);
   const pending = given.filter(waits);
   const reading = useRef(false);
   const poll = usePoll(pending.length > 0);
@@ -60,6 +70,21 @@ export function useAnswers(scope: Scope) {
       answer: spoken(q, draft.answers[i]),
     })) ?? [{ ...told, id: decision, thread: null, asker: null, question: null, answer: null }];
     setGiven((all) => [...all, ...questions.map((one, i) => (i === questions.length - 1 ? { ...one, receipt } : one))]);
+    know(true);
   }
-  return { given, add };
+  /** Each page read tells its answers. Only a newer one counts: an older page, or a failure, takes nothing back. */
+  function learn(answers: readonly Answered[] = []) {
+    const one = answers.find(({ at }) => at === answers.at(-1)?.at);
+    setPast((was) => (one && (!was || moment(one) > moment(was)) ? one : was));
+    know(true);
+    readAt.current = Date.now();
+  }
+  /** The owner is back. What they answered in a terminal while the window was hidden comes with the next reading. */
+  function back() {
+    know(Date.now() - readAt.current < recent);
+  }
+  const mine = given.find(({ decision }) => decision === given.at(-1)?.decision);
+  const answered = mine && !(past && moment(past) > moment(mine)) ? mine : past;
+  const reads = scope.board.desktop.dialogue && !scope.disabled;
+  return { given, add, learn, back, answered: reads && !known ? undefined : answered };
 }

@@ -56,8 +56,10 @@ test('a report has no words to read beside it: the page waits for the agent that
   assert.deepEqual(page(then(reading, { request: report('menus') })), ['menus', 'report', 2]);
 });
 
-test('the first choice waits for what moved, so the page is not chosen twice', () => {
+test('the first choice waits for the last answer and for what moved, so the page is not chosen twice', () => {
   assert.equal(open({ moved: null }), null);
+  assert.equal(open({ answered: undefined }), null);
+  assert.equal(open({ answered: undefined, request: ask('q1', 'menus') }).thread, 'menus');
   assert.equal(open({ moved: null, request: ask('q1', 'menus') }).thread, 'menus');
   assert.equal(open({ moved: null, answered: gave('q0', 'photo') }).thread, 'photo');
 });

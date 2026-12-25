@@ -31,7 +31,9 @@ import { Check } from '#components/verifications';
 import { Button } from '#components/ui/button';
 import { present, questionKey, verificationRecourse } from './board';
 import { type Cursor, type Scope, type Space, pullKey, shortcuts, spaces } from './desktop';
+import type { Decided } from './dialogue';
 import { isDesktopMessageAvailable } from './dialogueState';
+import { DecidedDialog, signed } from './Decided';
 import { Decision, type AnswerKeys } from './Decision';
 import { Help } from './Help';
 import { singleKeys, useSingleKeys } from './singleKeys';
@@ -93,6 +95,7 @@ type DialogState =
   | 'help'
   | 'search'
   | { kind: 'agents'; filter?: string; only?: string[] }
+  | { kind: 'decided'; decided: Decided }
   | 'queue'
   | Private
   | `${Private}FromQueue`;
@@ -272,7 +275,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   const [place] = useState(createPlace);
   /** The opening comes after all that was said by then. */
   const [raised, raise] = useState({ answers: 0 });
-  const { given, add } = useAnswers(props);
+  const { given, add, learn, back, answered } = useAnswers(props);
   const title = useRef<HTMLHeadingElement>(null);
   const keys: AnswerKeys = useRef(null);
   const askedId = useId();
@@ -353,7 +356,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   const [absent, setAbsent] = useState<string>();
   // A general conversation reached through the palette checks no pending message by itself.
   const [deferred, defer] = useState(false);
-  const { summary } = useReturn(props, space);
+  const { summary } = useReturn(props, space, (decided) => setDialog({ kind: 'decided', decided: signed(decided, board) }));
   const following = useMedia('(min-width: 137.5rem)');
   const nav = document.getElementById('spaces');
   const noticeSlot = document.getElementById('notices');
@@ -462,6 +465,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   /** The app opens again, on what waits first now, unless the owner had left something open or half written. */
   const visit = useVisit(board.at, () => {
     forget(given.length);
+    back();
     if (subject.opened || modalOpen() || conversationDraft || decisionDraft) return;
     flushSync(() => {
       if (!kept && !lost) pick(undefined);
@@ -472,7 +476,6 @@ export const Workspace = memo(function Workspace(props: Props) {
     pointed();
     title.current?.focus({ preventScroll: true });
   });
-  const answered = given.find(({ decision }) => decision === given.at(-1)?.decision) ?? null;
   const subject = useSubject(props, roster, daemonKey, request, answered, visit.count);
   const greeting = headline({
     board,
@@ -1107,6 +1110,8 @@ export const Workspace = memo(function Workspace(props: Props) {
               onInspect={inspectAgent}
               close={() => setDialog(undefined)}
             />
+          ) : typeof dialog === 'object' ? (
+            <DecidedDialog decided={dialog.decided} close={() => setDialog(undefined)} />
           ) : dialog === 'queue' ? (
             <Queue
               scope={props}
@@ -1176,6 +1181,7 @@ export const Workspace = memo(function Workspace(props: Props) {
               opening={opening}
               raised={raised}
               given={given}
+              onRead={learn}
               since={following ? undefined : summary}
               reference={chatRef}
               onReferenced={() => setChatRef(null)}

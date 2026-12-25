@@ -56,7 +56,7 @@ Every command, grouped by who may run it, with its flags and rules. `docs/cli.md
 - `fleet inbox <operation> [--file <reply-file>]`: answer the owner's private message from the recipient's active pane.
   - A `fleet: private message <operation>` typed in your pane holds the whole message and the command that answers it. Run that command as it stands, heredoc included, and never write its closing word in the reply: the shell would run the lines after it.
   - When a wake, a note or a line in your pane only names an operation, run `fleet inbox <operation>` first: that reads the message and acknowledges it. Then write the reply to a file and run it again with `--file <path>`. A reply before the read is refused.
-  - 8192 bytes at most. The same reply again is safe, a different one is refused. Keep both texts out of notes and activity reports.
+  - 8192 bytes at most. The same reply again is safe, a different one is refused. Keep both texts out of notes and activity reports. The chief reads them in its own `fleet context`: do not repeat them to it.
 - `fleet note (--text <text> | --clear)`: your thread's one-line progress note (200 characters at most), at each phase change; `fleet topo` shows it with its age.
 - `fleet remember (--text <text> | --text-file <path>) [--project | --shared]`: propose a memory line for your agent, its project, or with `--shared` (from `ops` only) the shared memory. From a thread it is always for the thread's project. The decider or the owner approves it.
 - `fleet day [<specialist>] [--since <time>]`: each specialist's ticks, started threads and decisions since 24 hours ago, for `ops`'s morning 1:1. From the owner or any open session.

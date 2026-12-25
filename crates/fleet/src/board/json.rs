@@ -64,7 +64,7 @@ fn look(label: &str) -> String {
     clean(&shown)
 }
 
-fn stage_key(stage: Stage) -> &'static str {
+pub(crate) fn stage_key(stage: Stage) -> &'static str {
     match stage {
         Stage::Needs => "needs",
         Stage::Triage => "triage",

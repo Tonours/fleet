@@ -1,6 +1,7 @@
 //! Private exchanges survive session rotation and thread pruning. The daemon
 //! checks the recipient's work generation in the same transaction as each write.
 use super::*;
+use std::collections::HashMap;
 
 #[derive(Debug, Serialize)]
 pub(crate) struct AgentMessage {
@@ -106,6 +107,39 @@ impl Storage {
                 [ask],
                 message,
             )
+        })
+    }
+
+    /// The latest messages of the owner to any agent since `since`, the oldest
+    /// first.
+    pub(crate) fn owner_messages(
+        &self,
+        since: i64,
+        limit: i64,
+    ) -> Result<Vec<AgentMessage>, StorageError> {
+        self.with("read owner messages", |c| {
+            query_all(
+                c,
+                "SELECT * FROM (SELECT * FROM desktop_agent_messages WHERE sent>=? ORDER BY seq DESC LIMIT ?) ORDER BY seq",
+                params![since, limit],
+                message,
+            )
+        })
+    }
+
+    /// When the journal last spoke of each of these threads.
+    pub(crate) fn last_moves(
+        &self,
+        threads: &[&str],
+    ) -> Result<HashMap<String, String>, StorageError> {
+        self.with("read last moves", |c| {
+            let rows = query_all(
+                c,
+                "SELECT json_each.value, (SELECT at FROM journal WHERE thread=json_each.value ORDER BY seq DESC LIMIT 1) FROM json_each(?)",
+                [json_text(threads)?],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)),
+            )?;
+            Ok(rows.into_iter().filter_map(|(id, at)| Some((id, at?))).collect())
         })
     }
 

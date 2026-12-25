@@ -41,3 +41,4 @@ A new message requires the owner terminal, a configured Chief, the current profi
 - The PR of an agent shows under its words, with its files.
 - An owner message to a live agent is typed whole into its pane. The journal, asks and wakes keep a reference. The agent's answer is stored beside the message.
 - « Tous les sujets » opens on request, in the place of what the owner reads, and replaces the list of agents that stayed in view. One exception: with an older daemon that has nothing to tell, it is in the third column by itself, so that this column is never empty. There is one subject, one list and one live field at a time. A page that closes gives back the place, the open files and the drafts.
+- The Chief reads the owner's recent direct messages in its exchange pane and in a Desktop turn, never in a run started from Slack. It does not copy them elsewhere.

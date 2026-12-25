@@ -557,7 +557,6 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
         "desktop-read",
         "desktop-watch",
     ] {
-        let storage = Rc::clone(&storage);
         let core = Rc::clone(&core);
         let on_fatal = Rc::clone(&options.on_fatal);
         let exchange_dir = options
@@ -567,11 +566,12 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
             .into_owned();
         let catalog = Rc::clone(&catalog);
         let threads = Rc::clone(&threads);
+        let board = Rc::clone(&board_deps);
         methods.insert(
             name.into(),
             sync_method(Access::OwnerTerminal, move |params, _| {
                 let value = super::conversation::call(
-                    Rc::clone(&storage),
+                    Rc::clone(&board),
                     Rc::clone(&core),
                     &catalog,
                     &exchange_dir,
@@ -676,6 +676,7 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
         let core = Rc::clone(&core);
         let jobs = Rc::clone(&jobs);
         let starts = Rc::clone(&threads);
+        let board = Rc::clone(&board_deps);
         let context_turns = Arc::new(Mutex::new(TurnCache::default()));
         methods.insert(
             "context".into(),
@@ -686,6 +687,7 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
                 let core = Rc::clone(&core);
                 let jobs = Rc::clone(&jobs);
                 let starts = Rc::clone(&starts);
+                let board = Rc::clone(&board);
                 let context_turns = Arc::clone(&context_turns);
                 async move {
                     // A late scan may hide a session: refuse (retryable)
@@ -768,8 +770,17 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
                             _ => {}
                         }
                     }
-                    let context = Value::Object(context);
-                    if index { super::coordination_context::index(&context) } else { Ok(context) }
+                    if index {
+                        return super::coordination_context::index(&Value::Object(context));
+                    }
+                    if super::exchange::reads_owner_messages(&storage, &(ctx.caller)())?
+                        && let Some(messages) = super::conversation::owner_messages(&storage, &board.fleet.timezone)?
+                    {
+                        // First: a harness shows the start of a long output, and the
+                        // next pane gets the end of this screen.
+                        context.shift_insert(0, "ownerMessages".into(), messages);
+                    }
+                    Ok(Value::Object(context))
                 }
             }),
         );
@@ -1430,7 +1441,9 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
                     super::modes::write_mode(&data_dir, &name).map_err(CallError::other)?;
                     return Ok(json!({ "mode": name, "status": "unchanged" }));
                 }
-                let one_shots = core.running.borrow().len();
+                // A message to the Chief has no run yet while it waits for the board.
+                let turns = core.live_turns.borrow().len();
+                let one_shots = core.running.borrow().len().max(turns);
                 if one_shots > 0 && !force {
                     return Err(CallError::refused(format!(
                         "mode-set refused: {one_shots} one-shot session(s) running would be stopped; wait for them or pass force"

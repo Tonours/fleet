@@ -161,7 +161,13 @@ export function usePages(
     asker: normalizeAsker(entry.thread, entry.asker),
   }));
   const [chosen, choose] = useState<AtRest | null>(null);
-  const now = follow(chosen, visit, { request, answered: normalizedAnswered, moved, every: ids });
+  const now = follow(chosen, visit, {
+    request,
+    answered: normalizedAnswered,
+    moved,
+    every: ids,
+    exact: every.map(exactSubjectKey),
+  });
   /**
    * Who has just got the answer. The page of one leaves with its question, once another agent has the place, and
    * unless the owner writes there.
@@ -171,7 +177,9 @@ export function usePages(
       ? normalizedAnswered.flatMap(({ thread, asker }) => find(thread, asker) ?? [])
       : [];
   const read = pages.find(({ key }) => key === subject?.key);
-  const nextAgent = find(now?.thread, now?.asker ?? (request?.thread === now?.thread ? request?.asker : undefined));
+  const nextAgent =
+    find(now?.thread, now?.asker ?? (request?.thread === now?.thread ? request?.asker : undefined)) ??
+    (now?.exact ? find(now.exact) : undefined);
   if (
     columns &&
     read?.ref &&
@@ -188,7 +196,9 @@ export function usePages(
   if (agent && !alike(agent, stays)) keep(agent);
   const resting =
     agent ??
-    (stays?.memberId === now?.thread && !every.some((one) => one.memberId === now?.thread && !same(one, stays))
+    (stays &&
+    ((now?.exact && exactSubjectKey(stays) === now.exact) ||
+      (stays.memberId === now?.thread && !every.some((one) => one.memberId === now?.thread && !same(one, stays))))
       ? stays
       : undefined);
   /**

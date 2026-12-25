@@ -286,4 +286,13 @@ test('colliding thread ids keep their asker and turn the page when the asker cha
   const next = then(first, { request: { ...ask('q2', 'ci'), decision: 'group', asker: 'portail/b' } });
   assert.equal(next.page, first.page + 1);
   assert.equal(next.asker, 'portail/b');
+  const fallback = follow(null, 1, {
+    request: null,
+    answered: [],
+    moved: [],
+    every: ['shared', 'shared'],
+    exact: ['["m1","shared","g1"]', '["m2","shared","g2"]'],
+  });
+  assert.equal(fallback.thread, 'shared');
+  assert.equal(fallback.exact, '["m1","shared","g1"]');
 });

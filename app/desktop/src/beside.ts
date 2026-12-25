@@ -33,6 +33,8 @@ export interface Known {
   moved: readonly string[] | null;
   /** « Tous les sujets », in their order. */
   every: readonly string[];
+  /** Optional exact subject keys aligned with `every`, used when bare thread ids collide. */
+  exact?: readonly string[];
 }
 
 /** The subject beside the conversation while the owner opened none, and what it was chosen for. */
@@ -46,6 +48,8 @@ export interface AtRest {
   thread?: string | null;
   /** Disambiguates colliding thread ids across missions when known. */
   asker?: string | null;
+  /** Exact subject key when chosen from `every` or `moved`, so colliding thread ids still open. */
+  exact?: string | null;
   /** Its number. Two questions of one subject have a page each: no reason stays beside the next question. */
   page: number;
 }
@@ -80,23 +84,40 @@ export function turn(was: AtRest | null, visit: number, request: Known['request'
  * turns no page, not even the one of its agent. One that takes the place of another does, and so does an answer.
  * A page with a question that has its answer takes the next one of its agent: no reason stays beside another question.
  */
-export function follow(was: AtRest | null, visit: number, { request, answered, moved, every }: Known): AtRest | null {
+export function follow(was: AtRest | null, visit: number, { request, answered, moved, every, exact }: Known): AtRest | null {
   const id = request?.id ?? null;
   /** Another choice would only pass: who asks, or who got the last answer, is still being read. */
   const unread = answered === undefined || (!readable(request) && request?.thread === undefined && !!request);
   /** Once a decision is read, its id gives way to the one of its question. */
   const same = was?.request === id || (!!was?.request && was.request === request?.decision);
   const got = answered?.filter(({ thread }) => thread && every.includes(thread)) ?? [];
-  const sameSubject = (thread: string | null | undefined, asker: string | null | undefined) =>
-    was?.thread === thread && (!was?.asker || !asker || was.asker === asker);
-  const show = (thread: string | null, asker?: string | null): AtRest => {
-    if (sameSubject(thread, asker)) {
+  const sameSubject = (thread: string | null | undefined, asker: string | null | undefined, exactKey?: string | null) =>
+    was?.thread === thread &&
+    (!was?.asker || !asker || was.asker === asker) &&
+    (!was?.exact || !exactKey || was.exact === exactKey);
+  const show = (thread: string | null, asker?: string | null, exactKey?: string | null): AtRest => {
+    if (sameSubject(thread, asker, exactKey)) {
       const nextAsker = was!.asker ?? asker;
-      return was!.visit === visit && was!.request === id && was!.asker === nextAsker
+      const nextExact = was!.exact ?? exactKey;
+      return was!.visit === visit && was!.request === id && was!.asker === nextAsker && was!.exact === nextExact
         ? was!
-        : { ...was!, visit, request: id, ...(nextAsker !== undefined ? { asker: nextAsker } : {}) };
+        : {
+            ...was!,
+            visit,
+            request: id,
+            ...(nextAsker !== undefined ? { asker: nextAsker } : {}),
+            ...(nextExact !== undefined ? { exact: nextExact } : {}),
+          };
     }
-    return { visit, request: id, shown: null, thread, ...(asker ? { asker } : {}), page: (was?.page ?? 0) + 1 };
+    return {
+      visit,
+      request: id,
+      shown: null,
+      thread,
+      ...(asker ? { asker } : {}),
+      ...(exactKey ? { exact: exactKey } : {}),
+      page: (was?.page ?? 0) + 1,
+    };
   };
 
   if (was?.visit !== visit || (was.thread === null && was.shown === null)) {
@@ -105,7 +126,10 @@ export function follow(was: AtRest | null, visit: number, { request, answered, m
     /** The page of one that got the last answer stays, its reply comes there. */
     const last = got.find(({ thread, asker }) => sameSubject(thread, asker)) ?? got[0];
     if (last) return show(last.thread, last.asker);
-    return moved ? show(moved.find((one) => every.includes(one)) ?? every[0] ?? null) : was;
+    if (!moved) return was;
+    const chosen = moved.find((one) => every.includes(one)) ?? every[0] ?? null;
+    const idx = chosen ? every.indexOf(chosen) : -1;
+    return show(chosen, undefined, idx >= 0 ? exact?.[idx] : undefined);
   }
   if (same || was.request === null) {
     const own = was.shown !== null &&

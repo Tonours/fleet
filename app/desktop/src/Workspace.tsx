@@ -674,7 +674,17 @@ export const Workspace = memo(function Workspace(props: Props) {
         : { open: () => go('personal') };
     if (opens.to === 'decided') return { open: () => openList({ kind: 'decided', decided: opens.decided, board }) };
     const { title, subjects } = opens;
-    const rows = subjects.map(({ thread: id, name, fact }) => ({ id, name, does: fact }));
+    const rows = subjects.map(({ id: missionId, thread: id, name, fact }) => {
+      const exact = roster.items.filter(
+        (one) => one.exactRef?.missionId === missionId && one.exactRef.memberId === id,
+      );
+      return {
+        id,
+        key: exact.length === 1 && exact[0].exactRef ? exactSubjectKey(exact[0].exactRef) : undefined,
+        name,
+        does: fact,
+      };
+    });
     return { open: () => openList({ kind: 'counted', title, rows }) };
   }
 

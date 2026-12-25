@@ -118,22 +118,6 @@ jobs:
       - run: npm ci --no-fund --no-audit
       - run: npx playwright install --only-shell chromium
       - run: npm run build
-      # Linux compiles the daemon meanwhile. When it cannot, "Build the daemon" does it here.
-      - name: Fetch the daemon
-        id: daemon
-        if: runner.os == 'macOS'
-        background: true
-        continue-on-error: true
-        timeout-minutes: 3
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          until gh run download ${{ github.run_id }} --name macos-daemon --dir ../../target/debug; do
-            [ "$state" != completed ] || exit 1
-            state="$(gh run view ${{ github.run_id }} --json jobs --jq '.jobs[] | select(.name == "daemon").status')"
-            sleep 5
-          done
-          chmod +x ../../target/debug/fleet ../../target/debug/fleet-daemon
       # The compiler works on one core most of the time: this half of the interface tests takes the others.
       - name: Test the other half of the interface
         id: other-half
@@ -149,6 +133,23 @@ jobs:
             .
           # The cache of main serves every pull request. One per pull request would push it out.
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      # Linux compiles the daemon meanwhile. When it cannot, "Build the daemon" does it here.
+      # After rust-cache, which deletes the programs of target/debug when it restores the cache of another Cargo.lock.
+      - name: Fetch the daemon
+        id: daemon
+        if: runner.os == 'macOS'
+        background: true
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          until gh run download ${{ github.run_id }} --name macos-daemon --dir ../../target/debug; do
+            [ "$state" != completed ] || exit 1
+            state="$(gh run view ${{ github.run_id }} --json jobs --jq '.jobs[] | select(.name == "daemon").status')"
+            sleep 5
+          done
+          chmod +x ../../target/debug/fleet ../../target/debug/fleet-daemon
       - if: runner.os == 'Linux'
         run: |
           # All native dependencies come from Ubuntu. Avoid unrelated vendor feeds on the runner.

@@ -763,31 +763,34 @@ test('Checks that run are read again every five minutes, and never once they are
   pull.first.fact = 'Checks running';
   const run = (count: number) => checks().map((check, i) => (i < count ? { ...check, status: 'IN_PROGRESS' } : check));
   pull.first.checks = run(2);
-  const { refresh } = await start(page, 'two', pull);
+  await start(page, 'two', pull);
+  /** The readings of the app itself: nothing moves in them but their hour. */
+  const passes = async (minutes: number) => {
+    pull.state.minutes = minutes;
+    for (let i = 0; i < 2; i++) {
+      const { snapshots } = pull.state;
+      await page.clock.runFor(5000);
+      await expect.poll(() => pull.state.snapshots).toBeGreaterThan(snapshots);
+    }
+  };
   await expect(section(page)).toContainText('Deux contrôles tournent encore.');
   await expect(rows(page)).toHaveCount(3);
   pull.calls.length = 0;
 
   // One ends, the other runs: GitHub gives the PR the same state and the same date.
   pull.first.checks = run(1);
-  pull.state.minutes = 4;
-  await refresh();
-  await refresh();
+  await passes(4);
   expect(pull.parts(), 'not at each snapshot').toEqual([]);
-  pull.state.minutes = 6;
-  await refresh();
+  await passes(6);
   await expect(section(page)).toContainText('Un contrôle tourne encore.');
   await expect(rows(page)).toHaveCount(3);
-  await refresh();
+  await passes(7);
   expect(pull.parts()).toEqual(['detail']);
 
   pull.first.checks = checks();
-  pull.state.minutes = 12;
-  await refresh();
+  await passes(12);
   await expect(section(page)).toContainText('contrôles sont verts.');
-  pull.state.minutes = 30;
-  await refresh();
-  await refresh();
+  await passes(30);
   expect(pull.parts()).toEqual(['detail', 'detail']);
 });
 

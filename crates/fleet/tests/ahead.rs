@@ -2,6 +2,7 @@ mod common;
 #[path = "common/platform.rs"]
 mod platform;
 
+use common::again::only;
 use common::database::open_storage;
 use common::support::run;
 use fleet::daemon::ahead_processes::ShadowProcesses;
@@ -364,8 +365,11 @@ fn bubblewrap_refuses_what_it_cannot_hide_and_leaves_nothing_behind() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_check_reads_no_protected_file_by_another_name() {
-    if !common::support::in_mount_namespace("a_check_reads_no_protected_file_by_another_name", &[])
-    {
+    if !common::support::in_mount_namespace(
+        module_path!(),
+        "a_check_reads_no_protected_file_by_another_name",
+        &[],
+    ) {
         return;
     }
     run(async {
@@ -516,7 +520,10 @@ fn a_check_dies_with_a_fleet_that_was_killed() {
         fs::create_dir(path).expect("mkdir");
     }
     let mut fleet = std::process::Command::new(std::env::current_exe().expect("test binary"))
-        .arg("a_check_dies_with_a_fleet_that_was_killed")
+        .args(only(
+            module_path!(),
+            "a_check_dies_with_a_fleet_that_was_killed",
+        ))
         .env(ROOT, &root)
         .stdout(std::process::Stdio::null())
         .spawn()
@@ -1851,12 +1858,13 @@ exec {} "$@"
     #[cfg(target_os = "linux")]
     #[test]
     fn logins_under_a_moved_config_home_stay_private_after_parent_read_grant() {
-        let name = "flow::logins_under_a_moved_config_home_stay_private_after_parent_read_grant";
+        let name = "logins_under_a_moved_config_home_stay_private_after_parent_read_grant";
         let Some(moved) = std::env::var_os("FLEET_TEST_MOVED_CONFIG") else {
             let tools = external_dir();
             let root = fs::canonicalize(tools.path()).expect("tools");
             let status = std::process::Command::new(std::env::current_exe().expect("test binary"))
-                .args([name, "--nocapture"])
+                .args(only(module_path!(), name))
+                .arg("--nocapture")
                 .env("FLEET_TEST_MOVED_CONFIG", &root)
                 .env("XDG_CONFIG_HOME", root.join("config"))
                 .env_remove("GH_CONFIG_DIR")

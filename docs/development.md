@@ -117,7 +117,7 @@ While you work, run the test file of what you change: `cargo nextest run --test 
 
 How the suite runs there:
 
-- [cargo-nextest](https://nexte.st) runs each test in a process of its own, twice as many at a time as the machine has cores. A test must not count on another one, on an idle machine, or on a `static` that another test filled. One that takes three minutes is stopped and named. A test file writes `#[path]` above each of its modules but `common`, and starts its own binary again without `--exact`.
+- [cargo-nextest](https://nexte.st) runs each test in a process of its own, twice as many at a time as the machine has cores. A test must not count on another one, on an idle machine, or on a `static` that another test filled. One that takes three minutes is stopped and named. A test file writes `#[path]` above each of its modules but `common`, and starts its own binary again with the arguments of `common/again.rs`.
 - `scripts/test-crates.mjs` groups the files of `crates/fleet/tests` in one crate per core, which compile in half the time of one program per file. A new file joins a group without being declared. In a group `router::finds_a_channel` of `tests/slack.rs` is called `slack::router::finds_a_channel`: repeat it with `cargo nextest run --test slack router::finds_a_channel`.
 - The compiled dependencies come from a cache. Fleet itself is always compiled from the checkout, and `release.yml` reads no cache. A run without the cache takes about a minute more.
 

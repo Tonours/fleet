@@ -3,6 +3,7 @@
 //! over the blocking client, and the `LocalSet` runner every async test uses.
 #![allow(dead_code)]
 
+use super::again::only;
 use super::database::place_database;
 use super::{Fleet, FleetFixture, temp_dir, write_fleet};
 use fleet::client::{ClientError, request};
@@ -36,11 +37,11 @@ pub fn run<F: Future>(future: F) -> F::Output {
     local.block_on(&runtime, future)
 }
 
-/// Runs `test` again in a mount namespace of its own, where it may mount, and
-/// in the others that `flags` ask `unshare` for. Whether this is already that
-/// run.
+/// Runs the `test` of `module` again in a mount namespace of its own, where it
+/// may mount, and in the others that `flags` ask `unshare` for. Whether this is
+/// already that run.
 #[cfg(target_os = "linux")]
-pub fn in_mount_namespace(test: &str, flags: &[&str]) -> bool {
+pub fn in_mount_namespace(module: &str, test: &str, flags: &[&str]) -> bool {
     const INSIDE: &str = "FLEET_TEST_MOUNT_NAMESPACE";
     if std::env::var_os(INSIDE).is_some() {
         return true;
@@ -49,7 +50,8 @@ pub fn in_mount_namespace(test: &str, flags: &[&str]) -> bool {
         .args(["--user", "--map-root-user", "--mount"])
         .args(flags)
         .arg(std::env::current_exe().expect("test binary"))
-        .args([test, "--nocapture"])
+        .args(only(module, test))
+        .arg("--nocapture")
         .env(INSIDE, "1")
         .output()
         .expect("unshare");

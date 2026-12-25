@@ -90,8 +90,9 @@ export function writeGroups(root, count) {
   if (taken) throw new Error(`${taken}.rs has the name of a module that every group makes of tests/common. Give the file another one`);
   const loaded = owners(names, file => readFileSync(join(tests, file), 'utf8'));
   // In a group, a test's name starts with its file: `--exact` with the short name matches nothing, and libtest then passes.
-  const exact = readdirSync(tests, { recursive: true }).find(file => file.endsWith('.rs') && /--exact(?![-\w])/.test(readFileSync(join(tests, file), 'utf8')));
-  if (exact) throw new Error(`${exact} says --exact, which could run no test in CI and pass. Leave it out: the name alone finds the test`);
+  const exact = readdirSync(tests, { recursive: true }).filter(file => file.endsWith('.rs') && file !== join('common', 'again.rs'))
+    .find(file => /--exact(?![-\w])/.test(readFileSync(join(tests, file), 'utf8')));
+  if (exact) throw new Error(`${exact} says --exact, which could run no test in CI and pass. Take the arguments from common/again.rs, which gives the whole name`);
   cpSync(tests, copy, { recursive: true });
   const stubs = new Map([['mod', 'common'], ...helpers].map(([helper, name]) => [`common/${helper}.rs`, `#[allow(unused_imports)]\npub use crate::${name}::*;\n`]));
   for (const [file, by] of [...loaded, ['common/mod.rs', []]]) {

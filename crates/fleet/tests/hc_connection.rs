@@ -1,3 +1,5 @@
+#[path = "common/again.rs"]
+mod again;
 #[path = "common/clock.rs"]
 mod clock;
 #[path = "common/database.rs"]
@@ -409,7 +411,8 @@ async fn shutdown_settles_pending_and_reaps_before_returning() {
 #[test]
 fn cancellation_and_overlap_leave_no_fds_or_children() {
     let status = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--ignored", "shutdown_resource_probe", "--nocapture"])
+        .args(again::only(module_path!(), "shutdown_resource_probe"))
+        .args(["--ignored", "--nocapture"])
         .status()
         .unwrap();
     assert!(status.success());

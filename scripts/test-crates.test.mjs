@@ -47,14 +47,15 @@ test('a new test file joins a group without being declared, and a second run sta
 test('the grouped tests compile, share one copy of the helpers and keep the meaning of crate::', t => {
   const helper = '#[path = "common/extra.rs"]\nmod extra;\n';
   const folder = project(t, {
-    'tests/common/mod.rs': 'use std::sync::atomic::{AtomicUsize, Ordering};\nstatic CALLS: AtomicUsize = AtomicUsize::new(0);\npub fn calls() -> usize { CALLS.fetch_add(1, Ordering::SeqCst) + 1 }\n',
+    'tests/common/mod.rs': 'pub mod again;\nuse std::sync::atomic::{AtomicUsize, Ordering};\nstatic CALLS: AtomicUsize = AtomicUsize::new(0);\npub fn calls() -> usize { CALLS.fetch_add(1, Ordering::SeqCst) + 1 }\n',
+    'tests/common/again.rs': readFileSync(join(root, 'crates/fleet/tests/common/again.rs'), 'utf8'),
     'tests/common/extra.rs': 'pub fn extra() -> usize { crate::common::calls(); 7 }\n',
     'tests/common/rare.rs': 'pub fn rare() -> usize { crate::local() }\n',
     'tests/one.rs': `mod common;\n${helper}#[path = "common/rare.rs"]\nmod rare;\npub fn local() -> usize { 7 }\nmacro_rules! seven { () => { $crate::local() }; }\n#[test]\nfn works() { assert_eq!(extra::extra(), rare::rare()); assert_eq!(seven!(), 7); }\n`,
     'tests/two.rs': `mod common;\n${helper}#[path = "two/inner.rs"]\npub(crate) mod inner;\npub fn local() -> usize { 7 }\n#[test]\nfn works() { assert_eq!(inner::seven(), extra::extra()); }\n`,
     'tests/two/inner.rs': 'pub fn seven() -> usize { crate::local() }\n',
     'tests/three.rs': 'mod common;\n#[test]\nfn both_other_tests_count_here() { while common::calls() < 3 { std::thread::yield_now(); } }\n',
-    'tests/type.rs': 'mod common;\npub fn local() -> usize { 7 }\n#[test]\nfn has_the_name_of_a_keyword() { assert_eq!(crate::local(), 7); }\n',
+    'tests/type.rs': 'mod common;\npub fn local() -> usize { 7 }\n#[test]\nfn has_the_name_of_a_keyword() {\n  assert_eq!(crate::local(), 7);\n  assert_eq!(Some(common::again::only(module_path!(), "has_the_name_of_a_keyword")[1].as_str()), std::thread::current().name());\n}\n',
   });
   assert.deepEqual(writeGroups(folder, 1), ['suite_1']);
   const result = spawnSync('cargo', ['test', '--offline', '--test', 'suite_1', '--', '--test-threads=3'], { cwd: folder, encoding: 'utf8', timeout: 60_000 });

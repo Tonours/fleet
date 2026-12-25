@@ -60,6 +60,35 @@ jobs:
         run: swift tests/layout.swift
       - run: npm run test:built -- --shard=1/2
 
+  # Linux compiles the daemon for the Mac of native, with the files that only a Mac makes and that ci.yml records.
+  daemon:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: apple
+        with:
+          key: apple-files-macos-15-${{ hashFiles('scripts/apple-files.sh', 'crates/fleet/build.rs', 'crates/fleet/Cargo.toml', 'app/notifications/**', 'assets/brand/fleet-logo.png', 'Cargo.lock', 'Cargo.toml', '.github/cargo.toml') }}-
+          path: target/apple
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          targets: aarch64-apple-darwin
+      - run: sh scripts/macos-from-linux.sh target/apple >> "$GITHUB_ENV"
+      - name: Compile and link the daemon for macOS
+        id: compile
+        if: steps.apple.outputs.cache-matched-key
+        continue-on-error: true
+        run: cargo build --config .github/cargo.toml --locked --target aarch64-apple-darwin --bin fleet-daemon --bin fleet
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.compile.outcome == 'success'
+        with:
+          name: macos-daemon
+          path: target/aarch64-apple-darwin/debug/fleet*
+          retention-days: 1
+
   native:
     strategy:
       matrix:
@@ -89,6 +118,22 @@ jobs:
       - run: npm ci --no-fund --no-audit
       - run: npx playwright install --only-shell chromium
       - run: npm run build
+      # Linux compiles the daemon meanwhile. When it cannot, "Build the daemon" does it here.
+      - name: Fetch the daemon
+        id: daemon
+        if: runner.os == 'macOS'
+        background: true
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          until gh run download ${{ github.run_id }} --name macos-daemon --dir ../../target/debug; do
+            [ "$state" != completed ] || exit 1
+            state="$(gh run view ${{ github.run_id }} --json jobs --jq '.jobs[] | select(.name == "daemon").status')"
+            sleep 5
+          done
+          chmod +x ../../target/debug/fleet ../../target/debug/fleet-daemon
       # The compiler works on one core most of the time: this half of the interface tests takes the others.
       - name: Test the other half of the interface
         id: other-half
@@ -124,7 +169,9 @@ jobs:
         background: true
         working-directory: app/desktop/src-tauri
         run: cargo test --locked
+      - wait: daemon
       - name: Build the daemon
+        if: steps.daemon.outcome != 'success'
         run: cargo build --manifest-path ../../Cargo.toml --locked --bin fleet-daemon --bin fleet
       # Without npm run package, which empties the folder the tests are being built from.
       - name: Build a local desktop package

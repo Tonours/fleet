@@ -29,8 +29,8 @@ function workflow(file, system, folder, jobs) {
   return commands;
 }
 
-// Each job prepares its own machine and runs its half of the interface tests. The script does all of it once.
-const desktopWorkflow = system => [...new Set(workflow('desktop.yml', system, 'app/desktop').map(command => command.replace(/ -- --shard=.*/, '')))];
+// Two jobs prepare their own machine and run their half of the interface tests. The script does all of it once.
+const desktopWorkflow = system => [...new Set(workflow('desktop.yml', system, 'app/desktop', ['interface', 'native']).map(command => command.replace(/ -- --shard=.*/, '')))];
 const helpers = '.: node --test scripts/*.test.mjs scripts/daily-improvement/*.test.mjs';
 
 function check(t, { system = 'Darwin', macos = '14.0', node = '24', without = [], failing = '', env = {} } = {}) {
@@ -116,6 +116,24 @@ test('the two desktop jobs run every interface test between them', () => {
     const halves = workflow('desktop.yml', system, 'app/desktop').filter(command => command.includes('test:built'));
     assert.deepEqual(halves.map(command => command.match(/ --shard=(\S+)/)?.[1]), ['1/2', '2/2']);
   }
+});
+
+test('a Mac takes the daemon that Linux compiles, or compiles it', () => {
+  const file = name => readFileSync(join(root, '.github/workflows', name), 'utf8');
+  const jobs = file('desktop.yml').split(/^ {2}(?=[\w-]+:\n)/m);
+  const [daemon, native] = ['daemon', 'native'].map(name => jobs.find(job => job.startsWith(`${name}:\n`)));
+  const steps = native.split(/^ {6}- /m);
+  const at = text => steps.findIndex(step => step.includes(text));
+  // Whatever becomes of the job on Linux, the Mac neither waits for a machine nor fails.
+  assert.doesNotMatch(native, /^ {4}needs:/m);
+  assert.match(steps[at('gh run download')], /id: daemon\n +if: runner\.os == 'macOS'\n +background: true\n +continue-on-error: true\n +timeout-minutes: \d\n/);
+  const build = at('name: Build the daemon');
+  assert.equal(at('wait: daemon'), build - 1);
+  assert.match(steps[build], /\n +if: steps\.daemon\.outcome != 'success'\n +run: cargo build /);
+  const programs = text => text.match(/--bin [\w-]+/g);
+  assert.deepEqual(programs(daemon), programs(steps[build]));
+  // ci.yml records what Linux needs under this key.
+  assert.equal(daemon.match(/key: (apple-files-.+)/)?.[1], file('ci.yml').match(/restore-keys: (apple-files-.+)/)?.[1]);
 });
 
 // crates/fleet/tests/ci.rs holds what this rule means: a push replaces the runs of its pull request, and each commit of main keeps its own.

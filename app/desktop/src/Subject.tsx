@@ -202,6 +202,7 @@ function Exchange({
   onSent,
   field,
   heading,
+  hold,
   toTop,
   atTop,
   unfolds,
@@ -229,6 +230,7 @@ function Exchange({
   onSent: () => void;
   field: RefObject<HTMLTextAreaElement | null>;
   heading: RefObject<HTMLHeadingElement | null>;
+  hold: () => void;
   toTop: () => void;
   atTop: () => boolean;
   /** Its work shows without being asked for. */
@@ -243,6 +245,9 @@ function Exchange({
     scope, target, name, moved: moved + (asked?.id ?? ''), shown, reads, often, onSent, reference, onReferenced,
   });
   const { entries, known, done, earlier, extended, text, ready, kept, take, pending, call } = dialogue;
+  // Re-anchor scroll synchronously on every Exchange commit (e.g. prepending older messages)
+  // rather than waiting a frame for Subject's ResizeObserver.
+  useLayoutEffect(hold);
 
   const last = lastSaid(entries);
   const request: Top | null = asked && {
@@ -687,6 +692,7 @@ export const Subject = memo(
               onSent={onSent}
               field={field}
               heading={title}
+              hold={still.hold}
               toTop={still.toTop}
               atTop={still.atTop}
               unfolds={unfolds}

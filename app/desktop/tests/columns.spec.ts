@@ -344,6 +344,22 @@ for (const [name, state] of Object.entries(states))
     await expect(field(page)).toHaveValue('Un brouillon');
   });
 
+test('A night offline is dated the same in the menu and above the field', { tag: '@flow' }, async ({ page }) => {
+  // 23:58 in Paris.
+  const evening = Date.parse('2026-07-16T21:58:00Z');
+  await page.clock.install({ time: evening });
+  const rig = await open(page, undefined, true, true, { now: evening });
+  rig.options.failure = 'offline';
+  await poll(page);
+  await expect(stopped(page).getByRole('status')).toHaveText('Hors connexion depuis 23:58.');
+  await expect(source(page)).toHaveAccessibleName('Source Fleet : Ce poste, hors connexion depuis 23:58');
+  await page.clock.fastForward('10:00');
+  await poll(page);
+  const [, since] = (await stopped(page).getByRole('status').textContent())!.match(/^Hors connexion (depuis .+)\.$/)!;
+  expect(since).not.toBe('depuis 23:58');
+  await expect(source(page)).toHaveAccessibleName('Source Fleet : Ce poste, hors connexion ' + since);
+});
+
 test('A conversation that is turned off stops the field, and says nothing over a list', { tag: '@flow' }, async ({ page }) => {
   await open(page, (board) => {
     board.desktop.dialogue = false;

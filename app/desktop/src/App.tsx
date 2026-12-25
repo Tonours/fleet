@@ -290,9 +290,11 @@ export default function App() {
   const pending = !!board?.desktop?.decisions && !!pendingId({ target, board: board as Reading });
   // The last reading that worked. A clock-only one does not draw the board again.
   const { at } = clock.read();
+  // The hour of a reading takes its date once the day has passed.
+  const day = new Date().toDateString();
   const freshness = useMemo(
     () => (board ? sourceFreshness(board, { error, at, pending }) : null),
-    [board, error, at, pending],
+    [board, error, at, pending, day],
   );
   const cause = board ? obstacle(board, target, error, at) : '';
   const stopped = useMemo<Stop | undefined>(

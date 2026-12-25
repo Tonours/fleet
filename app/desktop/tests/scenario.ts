@@ -560,7 +560,11 @@ export function dialogue(now = Date.now(), { eligible = false }: { eligible?: bo
           state.moved = { since: new Date(now).toISOString(), threads: state.moved.threads };
           state.decided &&= { proposals: 0, items: [] };
         }
-        const text = through ? page?.summary : summary;
+        const text = through
+          ? JSON.stringify(through) === JSON.stringify(end)
+            ? page?.summary
+            : returnSummary(returnFacts(from, point.seq, now), true)
+          : summary;
         if (text) archive.unshift({ text, at: now });
         if (state.loseAck) {
           state.loseAck = false;

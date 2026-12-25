@@ -659,7 +659,8 @@ export const Workspace = memo(function Workspace(props: Props) {
 
     /**
      * Only a decision chosen there looks for the receipt of a message that is held back. On Fleet nothing is held back:
-     * the conversation looks for it at each of its readings, whatever the owner opens.
+     * the conversation looks for it at each of its readings, whatever the owner opens or does not. So a check chosen
+     * there changes nothing: it leaves the message held back when it was, and only then.
      */
     const quiet = !to.question && (space !== 'chief' || deferred);
     /** What the search led to has left the reading: nothing takes its place. */

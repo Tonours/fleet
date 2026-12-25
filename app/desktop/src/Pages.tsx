@@ -5,7 +5,7 @@ import { Page, type Arrival } from '#components/page';
 import type { Beside } from '#components/request';
 import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
-import { exactAgent, type AgentExactRef, type ObservedRoster } from './agents';
+import { exactAgent, exactSubjectKey, type AgentExactRef, type ObservedRoster } from './agents';
 import { agentDraft, targetOf } from './AgentDialogue';
 import { follow, turn, type Asking, type AtRest, type Known } from './beside';
 import { DecidedPage } from './Decided';
@@ -118,9 +118,11 @@ export function usePages(
     board.desktop.missions
       .find((mission) => mission.id === ref.missionId)
       ?.members.find((member) => member.id === ref.memberId && member.generation === ref.generation);
-  /** Only resolves a bare thread id when it identifies one mission/member/generation unambiguously. */
+  /** Resolves an exact subject key directly, or a bare thread id only when unambiguous. */
   const find = (id?: string | null, asker?: string | null) => {
     if (!id) return undefined;
+    const byKey = every.find((ref) => exactSubjectKey(ref) === id);
+    if (byKey) return byKey;
     const matches = every.filter(({ memberId }) => memberId === id);
     if (matches.length === 1) return matches[0];
     if (matches.length > 1 && asker) {
@@ -289,7 +291,12 @@ export function usePages(
     three,
     all,
     groups,
-    every: ids,
+    every: every.map(exactSubjectKey),
+    /** Normalizes any data-subject attribute (exact key or bare thread id) to the key used in `every` and `subject`. */
+    subjectId(id: string) {
+      const ref = find(id);
+      return ref ? exactSubjectKey(ref) : id;
+    },
     /** In the order they came: a page that moved would lose its place. */
     subjects: left.map((page) => {
       const open = page.key === subject?.key;
@@ -322,7 +329,7 @@ export function usePages(
     /** Nothing says yet which subject comes first. */
     reading: !now,
     /** The subject beside the conversation, or in its place. */
-    subject: shown?.ref?.memberId ?? null,
+    subject: shown?.ref ? exactSubjectKey(shown.ref) : null,
     mission: shown?.ref?.missionId,
     /** The second column holds nothing. */
     empty: columns && !shown && over !== 'list',

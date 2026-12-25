@@ -81,10 +81,12 @@ const resident: OpenList = { key: 'every', list: { kind: 'every' } };
 const same = (a?: AgentExactRef, b?: AgentExactRef) => !!a && a.memberId === b?.memberId && a.generation === b.generation;
 /** The same exact agent, its session and the daemon that gave it included. */
 const alike = (a?: AgentExactRef, b?: AgentExactRef) => JSON.stringify(a) === JSON.stringify(b);
-/** One that sleeps or finishes has no session, and only a sleeping one wakes with a new one. */
+/** One that sleeps or finishes has no session, and may wake with a new one. */
 const goesOn = (a?: AgentExactRef, b?: AgentExactRef) =>
   same(a, b) &&
-  (a!.session === b!.session || (!b!.session && (b!.sleeping || b!.finished)) || (!a!.session && a!.sleeping && !!b!.session));
+  (a!.session === b!.session ||
+    (!b!.session && (b!.sleeping || b!.finished)) ||
+    (!a!.session && (a!.sleeping || a!.finished) && !!b!.session));
 /** What has the focus as the owner acts. A dialog that closes gives it back later: the page reads it then. */
 const opener = () => (modalOpen() ? undefined : holdFocus());
 let count = 0;

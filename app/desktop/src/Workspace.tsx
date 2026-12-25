@@ -87,7 +87,10 @@ import type { ChatReference } from './writing';
 function Tab({ active, from, children }: { active: boolean; from: object; children: React.ReactNode }) {
   const later = useDeferredValue(children);
   const drawn = useDeferredValue(from);
-  return active || from !== drawn || !later ? children : later;
+  const was = useRef(active);
+  const leaving = was.current && !active;
+  was.current = active;
+  return active || leaving || from !== drawn || !later ? children : later;
 }
 
 /** A private observation of its own, apart from the queue. */

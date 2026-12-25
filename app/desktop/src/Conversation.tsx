@@ -962,6 +962,8 @@ export function Conversation({
   const atRest = useRef<HTMLButtonElement>(null);
   /** What was typed in this window and has not left, by what it is about: `undefined` is the text of the owner. */
   const wrote = useRef(new Set<string | undefined>());
+  /** The receipt that the device had when this window opened: a send that was cut, whichever window made it. */
+  const cut = useRef<string>(undefined);
   const foot = useRef<HTMLDivElement>(null);
   const [unseen, setUnseen] = useState({ latest: false, request: false });
   useLayoutEffect(() => place.attach(transcript.current!, foot.current!, setUnseen), [place]);
@@ -1066,7 +1068,10 @@ export function Conversation({
     const { writing, apart } = newest(message);
     /** What was typed here is of this window, whatever another one sent or wrote since. */
     const now = mine ? writing : over(writing, latest.current, wrote.current);
-    const next = received(now, message, left, apart, !mine && wrote.current.has(answers(now, message)));
+    const answered = answers(now, message);
+    /** The text of the owner leaves with a send of this window, or with one that was cut before it opened. */
+    const theirs = !mine && answered === undefined && cut.current !== message.operation;
+    const next = received(now, message, left, apart, theirs || (!mine && wrote.current.has(answered)));
     write(next);
     setAttachments((all) => housed(all.filter((item) => !gone.has(item.id)), next));
     for (const about of wrote.current)
@@ -1108,6 +1113,7 @@ export function Conversation({
         if (!page) {
           latest.current = restored(localStorage.getItem(key + ':draft'), localStorage.getItem(key + ':about:draft'));
           wrote.current.clear();
+          cut.current = parsePendingMessage(localStorage.getItem(key + ':pending') ?? '')?.operation;
           setWriting(latest.current);
           const storedAnchor = parseDraftDefaultAnchor(localStorage.getItem(key + ':draft-profile'));
           if (storedAnchor !== undefined) {
@@ -1509,10 +1515,9 @@ export function Conversation({
       const { turn } = await exchange(scope, 'message', message);
       if (!verifyTurnReceipt(pendingRecord, turn, page.id, epoch).ok) throw 'mismatch';
       if (!alive.current) return;
-      if (localStorage.getItem(key + ':pending') === pendingJson) {
-        localStore.removeItem(key + ':pending');
-        arrived(pendingRecord);
-      }
+      if (localStorage.getItem(key + ':pending') === pendingJson) localStore.removeItem(key + ':pending');
+      /** Another window can have read this receipt first. What this one sent leaves its field all the same. */
+      arrived(pendingRecord);
       reload((n) => n + 1);
     } catch (reason) {
       if (reason === 'rejected' || reason === 'refused') {

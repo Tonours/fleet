@@ -128,6 +128,11 @@ test('without a receipt a text leaves once the device lost it and the conversati
   assert.deepEqual(remaining(open, empty, [], nowhere), open, 'an older window wrote over the device');
   assert.deepEqual(remaining(open, empty, [tarifs.text, `Réf : ${menu.canonical}\n\n${tarifs.text}`], nowhere), open, 'the same words about something else');
   assert.deepEqual(remaining(open, empty, both, (about) => !about), { ...open, proposals: [] }, 'typed here');
+  const [was, now] = ['Avant', 'Après'].map((label) => ({ label, canonical: `check:unknown:01K1 ${label}`, text: 'Vérifie' }));
+  const changed = [`Réf : ${now.canonical}\n\nVérifie`];
+  assert.deepEqual(remaining(propose(mine, was, []), mine, changed, nowhere), mine, 'its words changed since, its id did not');
+  const kept = propose(mine, was, []);
+  assert.deepEqual(remaining(kept, propose(mine, now, []), changed, nowhere), kept, 'the device has it by its id');
   assert.deepEqual(remaining(open, empty, both, (about) => about === tarifs.canonical), { ...open, own: '' }, 'with a file here');
 });
 

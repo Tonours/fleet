@@ -99,7 +99,6 @@ fn answer(state: &Mutex<Value>, call: &Call) -> Result<Reply, Reply> {
         return graphql(&state, prs, argv);
     }
     let fields: Vec<&str> = call.after("--json").unwrap_or("").split(',').collect();
-    let all = call.after("--state") == Some("all");
     let limit = call.after("--limit").map_or(Ok(30), str::parse);
     let found = match (at(0), at(1)) {
         (Some("pr"), Some("view")) => prs
@@ -113,7 +112,12 @@ fn answer(state: &Mutex<Value>, call: &Call) -> Result<Reply, Reply> {
             .map(|pr| told(pr, &fields)),
         (Some("pr"), Some("list")) => prs
             .iter()
-            .filter(|pr| all || pr["state"] == "OPEN")
+            .filter(|pr| match call.after("--state").unwrap_or("open") {
+                "all" => true,
+                // `gh` lists the merged ones too.
+                "closed" => pr["state"] != "OPEN",
+                state => pr["state"] == state.to_uppercase(),
+            })
             .filter(|pr| {
                 call.after("--head")
                     .is_none_or(|head| pr["headRefName"] == head)

@@ -95,6 +95,9 @@ export function useSubject(
         request: asks && request.text !== undefined ? request : null,
       };
     });
+  /** It fell asleep or woke: from here on, only the session that it has now is the exact one. */
+  const held = opened && pages[0].item?.exactRef;
+  if (held && held.session !== opened.ref.session) show((was) => was && { ...was, ref: held });
   const writes = columns && !!opened?.writing && !!opened.ref.privateRoot && !!board.desktop.agentDialogue;
   const alive = writes && !roster.stale && !!pages[0].item;
 
@@ -178,6 +181,7 @@ export function SubjectColumn({
   keys: AnswerKeys;
   /** Fleet shows. */
   shown: boolean;
+  /** An agent has a message of the owner. */
   onSent: () => void;
   close: () => void;
   openList: () => void;

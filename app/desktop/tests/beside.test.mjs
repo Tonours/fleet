@@ -212,9 +212,8 @@ test('a request that only names who asks has the thread of that name, when one a
 });
 
 const line = (source, at, text) => ({ id: source + at, source, at, text });
-const message = (sent, reply, answered) => ({ sent, message: 'Où en es-tu ?', reply, answered });
 
-test('the last words are those of the agent, at work or in reply to the owner', () => {
+test('the last words are those of the agent at work', () => {
   const lines = [
     line('task', 1, 'La mission.'),
     line('agent', 3, 'Je lance les tests.'),
@@ -224,13 +223,10 @@ test('the last words are those of the agent, at work or in reply to the owner', 
     line('incoming', 8, 'Oui.'),
     line('agent', 9, ' \n'),
   ];
-  const atWork = { at: 5, text: 'Les tests passent.' };
-  assert.deepEqual(lastWords(lines, []), atWork);
-  assert.deepEqual(lastWords(lines.toReversed(), []), atWork);
-  assert.deepEqual(lastWords(lines, [message(2, 'Bientôt.', 4)]), atWork);
-  const reply = { at: 10, text: 'C’est fini.' };
-  assert.deepEqual(lastWords(lines, [message(4, reply.text, reply.at), message(11, null, null)]), reply);
-  assert.equal(lastWords([line('task', 1, 'La mission.')], [message(2, null, null)]), null);
+  const last = { at: 5, text: 'Les tests passent.' };
+  assert.deepEqual(lastWords(lines), last);
+  assert.deepEqual(lastWords(lines.toReversed()), last);
+  assert.equal(lastWords([line('task', 1, 'La mission.')]), null);
 });
 
 test('newer words come under those being read, which stay', () => {

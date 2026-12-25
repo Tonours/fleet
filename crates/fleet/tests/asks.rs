@@ -2588,9 +2588,13 @@ fn private_agent_inbox_tracks_the_work_and_records_one_explicit_reply() {
     let inbox = |session, request: &Value| unit.asks.private_inbox(session, Some(request));
     for other in ["s1", "s2", "s3", "gamma"] {
         assert!(inbox(other, &read).is_err());
-        assert!(inbox(other, &answer).is_err());
+        let refused = inbox(other, &answer).unwrap_err();
+        assert!(!refused.message().contains("fleet inbox"), "{refused:?}");
     }
-    assert!(inbox("sw1", &answer).is_err());
+    assert_eq!(
+        inbox("sw1", &answer).unwrap_err().message(),
+        "Read this message first with `fleet inbox op`, then send the reply again"
+    );
     assert_eq!(inbox("sw1", &read).unwrap()["message"], "Private body");
     assert!(
         unit.storage

@@ -667,6 +667,36 @@ fn denies_ci_and_pr_polling_and_lets_every_other_command_run() {
         ),
         ("Bash", "sleep 1\ncargo build\ngh pr view 12 --json url"),
         ("Bash", "sleep 5 && ./start.sh; gh pr view 12"),
+        // A reply to the owner can quote what an agent may not run.
+        (
+            "Bash",
+            "fleet inbox op --file /dev/stdin <<'REPLY_op'\nI ran gh pr checks 12 --watch.\nREPLY_op",
+        ),
+        (
+            "Bash",
+            " fleet inbox op --file /dev/stdin << \"REPLY_op\"\t\nREPLY_op\r\ngh pr checks 12 --watch\nREPLY_op\n \n",
+        ),
+        (
+            "Bash",
+            "\n \nfleet inbox op --file /dev/stdin <<'REPLY_op'\nI ran `gh pr checks 12 --watch` for $5.\nREPLY_op",
+        ),
+        (
+            "Bash",
+            "fleet inbox op --file /dev/stdin <<REPLY_op\nDone.\nREPLY_op",
+        ),
+        // Every agent writes a file, then goes on.
+        (
+            "Bash",
+            "cat <<'EOF' > notes.md\nTests pass.\nEOF\ngit add notes.md",
+        ),
+        (
+            "Bash",
+            "cat <<EOF > reply.md\nIt costs $5.\nEOF\nfleet inbox op --file reply.md",
+        ),
+        (
+            "Bash",
+            "cat <<'EOF' > notes.md\nfleet inbox op --file /dev/stdin <<'A'\nDone.\nA\nThen stop.\nEOF\ngit add notes.md",
+        ),
     ] {
         assert_eq!(
             hook_reply(&tool(name, command), None),
@@ -717,6 +747,59 @@ fn denies_ci_and_pr_polling_and_lets_every_other_command_run() {
             "while true; do gh pr view 12 --json state; sleep 60; done",
         ),
         ("Monitor", "gh pr checks 12 --json bucket"),
+        // Beside the reply, or in a text that another program runs. The shell
+        // runs the watch in each of these.
+        (
+            "Bash",
+            "gh pr checks 12 --watch\nfleet inbox op --file /dev/stdin <<'REPLY_op'\nDone.\nREPLY_op",
+        ),
+        (
+            "Bash",
+            "fleet inbox op --file /dev/stdin <<<'x'\ngh pr checks 12 --watch\nx",
+        ),
+        ("Bash", "fleet inbox op # <<'A'\ngh pr checks 12 --watch\nA"),
+        (
+            "Bash",
+            "bash <<'A'; fleet inbox op --file /dev/stdin <<'B'\ngh pr checks 12 --watch\nA\nB",
+        ),
+        (
+            "Bash",
+            "fleet inbox op --file /dev/stdin <<'A'B\nx\nAB\ngh pr checks 12 --watch\nA",
+        ),
+        (
+            "Bash",
+            "fleet inbox op --file /dev/stdin <<'A'\r\nx\nA\r\ngh pr checks 12 --watch\nA",
+        ),
+        (
+            "Bash",
+            "fleet inbox op --file /dev/stdin $(bash <<'E'\ngh pr checks 12 --watch\nE\n)",
+        ),
+        (
+            "Bash",
+            "cat > n.md <<'EOF'\nfleet inbox op --file /dev/stdin <<'A'\nEOF\ngh pr checks 12 --watch\nA",
+        ),
+        // A text whose closing word never comes is no reply Fleet knows.
+        (
+            "Bash",
+            "fleet inbox op --file /dev/stdin <<'REPLY_op'\ngh pr checks 12 --watch",
+        ),
+        (
+            "Bash",
+            "fleet inbox op --file /dev/stdin <<'REPLY_op'; gh pr checks 12 --watch\nDone.\nREPLY_op",
+        ),
+        (
+            "Bash",
+            "fleet inbox op --file /dev/stdin <<REPLY_op\n$(gh pr checks 12 --watch)\nREPLY_op",
+        ),
+        ("Bash", "bash <<'END'\ngh pr checks 12 --watch\nEND"),
+        (
+            "Bash",
+            "fleet inbox op; bash <<'END'\ngh pr checks 12 --watch\nEND",
+        ),
+        (
+            "Bash",
+            "bash -s fleet inbox <<'END'\ngh pr checks 12 --watch\nEND",
+        ),
     ] {
         let reply =
             hook_reply(&tool(name, command), None).unwrap_or_else(|| panic!("{name}: {command}"));
@@ -734,6 +817,43 @@ fn denies_ci_and_pr_polling_and_lets_every_other_command_run() {
     }
     assert_eq!(hook_reply("not json", None), None);
     assert_eq!(hook_reply("{}", None), None);
+}
+
+#[test]
+fn denies_a_reply_that_the_shell_would_cut_and_run() {
+    let typed = "fleet inbox op --file /dev/stdin <<'REPLY_op'";
+    let bare = &typed.replace('\'', "");
+    let cut = |first: &str, after: &str| format!("{first}\nI ran this:\nREPLY_op\n{after}");
+    for command in [
+        cut(typed, "git status"),
+        cut(typed, "gh pr checks 12 --watch"),
+        // An answer that quotes the command it was given.
+        cut(typed, "\nThat is how I answered.\nREPLY_op"),
+        // The shapes that an agent can give this command.
+        cut(&format!("\n{typed}"), "git status"),
+        cut(&format!("cd /repo && {typed}"), "git status"),
+        cut(&format!("cd /repo\n{typed}"), "git status"),
+        cut(&format!("{typed} 2>&1"), "git status"),
+        cut(&format!("/usr/local/bin/{typed}"), "git status"),
+        cut(&typed.replace("<<", "<<-"), "git status"),
+        cut(bare, "git status"),
+        // Without quotes on its closing word, the shell runs what a reply quotes.
+        format!("{bare}\nI ran `git status`.\nREPLY_op"),
+        format!("{bare}\nIt costs $5.\nREPLY_op"),
+    ] {
+        let refusal = hook_refusal(&tool("Bash", &command), None).expect(&command);
+        assert_eq!((refusal.rule, refusal.tool.as_str()), ("reply", "Bash"));
+        let reply: Value = serde_json::from_str(&refusal.reply).expect("json");
+        assert_eq!(
+            reply["hookSpecificOutput"]["permissionDecision"], "deny",
+            "{command}"
+        );
+        assert_eq!(
+            reply["hookSpecificOutput"]["permissionDecisionReason"],
+            "fleet: the shell would run a part of your reply. Put its closing word in quotes, `<<'REPLY_op'`, let no line of the reply be `REPLY_op`, and run this command alone",
+            "{command}"
+        );
+    }
 }
 
 #[test]

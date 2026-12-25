@@ -7,7 +7,7 @@ mod support;
 use common::support::run;
 use common::{temp_dir, text};
 use fleet::config::schema::FleetSpec;
-use fleet::daemon::asks::thread_activity_cached;
+use fleet::daemon::asks::{thread_activities, thread_activity_cached};
 use fleet::daemon::board::{BoardDeps, board_snapshot};
 use fleet::daemon::panes::{PaneStateFn, PaneStatus};
 use fleet::daemon::threads::thread_marker;
@@ -301,6 +301,44 @@ fn board_rows_name_the_tool_without_its_input() {
         json!("Bash")
     );
     assert!(!snapshot.to_string().contains("sk-secret"));
+}
+
+// it: no shared read says a word of a reply to the owner, however its command gives it
+#[test]
+fn a_private_reply_is_named_by_its_command_in_every_shared_read() {
+    let a = setup(true);
+    for command in [
+        "fleet inbox op --file /dev/stdin <<'REPLY_op'\nPrivate words\nREPLY_op",
+        "fleet inbox op --text 'Private words'",
+        "printf 'Private words' | fleet inbox op --file /dev/stdin",
+    ] {
+        a.marked(&[json!({"type": "assistant", "isSidechain": false, "cwd": a.dir, "message": {"role": "assistant", "content": [
+            {"type": "tool_use", "id": "t", "name": "Bash", "input": {"command": command}},
+        ]}})]);
+        let (context, watchdog) = run(async {
+            let context = thread_activities(
+                &a.env.storage,
+                &a.homes,
+                &[("t1".into(), json!("working"))],
+                now_ms(),
+                Default::default(),
+                true,
+            )
+            .await
+            .expect("context");
+            let panes = support::Handle(Rc::clone(&a.env.panes));
+            let watchdog =
+                fleet::daemon::watchdog::snapshot(&a.env.storage, &panes, &a.homes, "t1")
+                    .await
+                    .expect("watchdog");
+            (context[0].clone(), watchdog)
+        });
+        assert_eq!(context["tool"], "Bash: fleet inbox");
+        assert_eq!(watchdog["activity"]["tool"], "Bash: fleet inbox");
+        for read in [context, watchdog, snapshot_of(&deps_of(&a, 0))] {
+            assert!(!read.to_string().contains("Private words"), "{read}");
+        }
+    }
 }
 
 // it: a session that has not called a tool yet has an activity without a tool

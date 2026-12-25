@@ -87,7 +87,17 @@ pub(crate) async fn call(
         peer: None,
         text: thread.task,
     }];
-    for row in speech.rows {
+    for mut row in speech.rows {
+        if !row.assistant {
+            row.text = agent::beside_typed(&row.text, |operation| {
+                Ok(db.agent_message(operation)?.is_some_and(|sent| {
+                    sent.thread == thread.id && sent.generation == req.target.generation
+                }))
+            })?;
+            if row.text.is_empty() {
+                continue;
+            }
+        }
         lines.push(Line {
             id: row.id,
             at: row.at,
@@ -194,5 +204,85 @@ mod tests {
         assert_eq!(older["more"], false);
         request["target"]["generation"] = json!("other");
         assert!(read(request).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn stream_leaves_out_the_typed_copy_of_this_threads_messages_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("db");
+        let db = Rc::new(Storage::open(&path).unwrap());
+        let raw = rusqlite::Connection::open(&path).unwrap();
+        raw.execute("INSERT INTO threads (id,project,slug,dir,task,state,created_by,created_at,updated_at) VALUES ('t','api','t','/work','Do the work','working','owner','2026-01-01T10:00:00Z','2026')", []).unwrap();
+        let thread = db.thread("t").unwrap().unwrap();
+        let generation = agent::generation(&thread);
+        let run = db.begin_run(1).unwrap().0;
+        let pane = crate::storage::db::PaneFields {
+            agent_name: "t".into(),
+            cwd: "/work".into(),
+            thread: Some("t".into()),
+        };
+        db.begin_session("s", run.id, "claude", Some(&pane), None, None, None)
+            .unwrap();
+        for (operation, thread, generation) in [
+            ("one", "t", generation.as_str()),
+            ("two", "t", generation.as_str()),
+            ("before", "t", "a thread of the same name"),
+            ("other", "u", generation.as_str()),
+        ] {
+            raw.execute("INSERT INTO desktop_agent_messages(operation,wake,mission,thread,generation,message,sent) VALUES (?1,?1,'t',?2,?3,'x',1)",[operation,thread,generation]).unwrap();
+        }
+        let copy = |operation| agent::typed(operation, "Private\n\nwords", Some("q1"));
+        let pasted = |operation| {
+            format!(
+                "\n\n<pasted_content id=\"6435\">\n{}\n</pasted_content id=\"6435\">\n",
+                copy(operation)
+            )
+        };
+        let marker = thread_marker("t", "api", "t", thread.kind);
+        let rows = [
+            format!("{marker}, working in /work."),
+            copy("one"),
+            pasted("one"),
+            format!("{}{}", pasted("one"), pasted("two")),
+            format!("Look first.\n{}\nThen go on.", copy("two")),
+            copy("unknown"),
+            copy("before"),
+            copy("other"),
+            "fleet: private message one".into(),
+        ];
+        let sessions = dir.path().join("projects/-work");
+        std::fs::create_dir_all(&sessions).unwrap();
+        let file: String = rows
+            .iter()
+            .map(|text| {
+                let row = json!({"type":"user","cwd":"/work","timestamp":"2026-01-02T10:00:00Z","message":{"role":"user","content":text}});
+                format!("{row}\n")
+            })
+            .collect();
+        std::fs::write(sessions.join("s.jsonl"), file).unwrap();
+        let homes = Homes {
+            claude: dir.path().display().to_string(),
+            pi: String::new(),
+            codex: String::new(),
+        };
+        let request = json!({"epoch":db.journal_epoch().unwrap(),"target":{"thread":"t","generation":generation,"root":"t"}});
+        let page = call(db, homes, Some(request)).await.unwrap();
+        let mut shown: Vec<_> = page["lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|line| line["source"] == "terminal")
+            .map(|line| line["text"].as_str().unwrap().to_string())
+            .collect();
+        shown.sort();
+        let mut kept = [
+            "Look first.\nThen go on.".to_string(),
+            copy("unknown"),
+            copy("before"),
+            copy("other"),
+            "fleet: private message one".into(),
+        ];
+        kept.sort();
+        assert_eq!(shown, kept);
     }
 }

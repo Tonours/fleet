@@ -98,13 +98,31 @@ impl Storage {
         })
     }
 
-    pub(crate) fn private_operation(&self, ask: &str) -> Result<Option<String>, StorageError> {
+    pub(crate) fn private_message(&self, ask: &str) -> Result<Option<AgentMessage>, StorageError> {
         self.with("identify private wake", |c| {
             query_one(
                 c,
-                "SELECT operation FROM desktop_agent_messages WHERE wake=?",
+                "SELECT * FROM desktop_agent_messages WHERE wake=?",
                 [ask],
-                |row| row.get(0),
+                message,
+            )
+        })
+    }
+
+    /// The ask of the oldest message `thread` was neither given nor read.
+    pub(crate) fn waiting_message(
+        &self,
+        thread: &str,
+        at: &str,
+    ) -> Result<Option<AskRecord>, StorageError> {
+        self.with("read waiting message", |c| {
+            query_one(
+                c,
+                "SELECT a.* FROM asks a JOIN desktop_agent_messages m ON m.wake=a.id
+                WHERE a.to_agent=? AND a.status='open' AND a.deadline_at>? AND a.typed_at IS NULL
+                AND m.received IS NULL ORDER BY m.seq LIMIT 1",
+                params![format!("{THREAD_ASK}{thread}"), at],
+                ask_row,
             )
         })
     }

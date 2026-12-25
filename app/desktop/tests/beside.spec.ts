@@ -77,7 +77,7 @@ async function answersBoth(page: Page) {
 const steps = Array.from({ length: 60 }, (_, i) => `Étape ${i + 1}, les filtres marchent.`).join('\n\n');
 
 /** The threads whose session was read, in order. */
-const reads = ({ calls }: Day) => calls.flatMap((call) => call['agent-history']?.target?.thread ?? []);
+const reads = ({ calls }: Day) => calls.flatMap((call) => call['agent-stream']?.target.thread ?? []);
 
 /** A question of an agent, of exactly this many characters. */
 function long(length: number) {
@@ -679,6 +679,37 @@ test('The page that the owner opened leaves with the question of its agent when 
   await expect(cross(page)).toHaveCount(0);
 });
 
+test('The page that the owner opened leaves too when the same reading gives its agent another session', { tag: '@flow' }, async ({ page }) => {
+  let nora: object = {};
+  const rig = await day(page, {
+    ...morning(),
+    asks: [],
+    adjust({ desktop, needsYou }) {
+      Object.assign(desktop.missions[2].members[0], nora);
+      for (const one of needsYou.questions.items) one.actionable = false;
+    },
+    prepare: (chat) => void (chat.state.answers = []),
+  });
+  await opens(page, 'Nora');
+  /** It sleeps while it waits for an answer that only a terminal can give, and the answer wakes it. */
+  rig.asks.push(place);
+  nora = { state: 'sleeping', session: null, pane: null };
+  await poll(page);
+  await expect(request(page)).toContainText('On met les filtres au-dessus de la liste, ou à gauche ?');
+  await expect(name(page)).toHaveText('Filtres de recherche');
+  await expect(cross(page)).toBeVisible();
+  const { id, of: thread, text: question } = place;
+  const at = new Date(now).toISOString();
+  rig.chat.state.answers!.push({ id, decision: id, at, thread, asker: search.slug, question, answer: 'À gauche', state: 'delivered' });
+  await poll(page);
+  await expect(page.locator('[data-part=answered]')).toHaveCount(1);
+  rig.asks.splice(0, 1, rule);
+  nora = { session: 'two' };
+  await poll(page);
+  await expect(name(page)).toHaveText('Droits des invites');
+  await expect(cross(page)).toHaveCount(0);
+});
+
 test('The page that the owner opened says that its session changed until it is closed, even after an answer', { tag: '@flow' }, async ({ page }) => {
   let session = 'one';
   const rig = await day(page, {
@@ -1177,49 +1208,29 @@ test('A field that has left with its page is no longer followed', { tag: '@flow'
   }
 });
 
-test('A late answer never shows under the name of another agent, nor one that names another thread', { tag: '@flow' }, async ({ page }) => {
+test('A late answer never shows under the name of another agent', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 2560, height: 1440 });
   // The words of Nora are the newest: under those of another agent they would show.
   const subjects = morning().subjects.map((one) => (one.id === 't2' ? { ...one, saidAgo: 1 } : one));
   const rig = await day(page, { ...morning(), subjects, asks: [] });
   await expect(beside(page)).toContainText('La CI casse au même endroit');
-  const reply = { version: 1, live: true, messages: [], events: [], earlier: false, more: false };
   const { handle } = rig.chat;
   const late: (() => void)[] = [];
   rig.chat.handle = (q) =>
-    q['agent-history']?.target?.thread === 't2' ? (new Promise((done) => late.push(() => done(handle(q)))) as never) : handle(q);
+    q['agent-stream']?.target.thread === 't2' ? (new Promise((done) => late.push(() => done(handle(q)))) as never) : handle(q);
   await opens(page, 'Nora');
   await expect.poll(() => late.length).toBe(1);
   await expect(beside(page)).toContainText('Chargement…');
   await expect(beside(page)).not.toContainText('La CI casse');
   await opens(page, 'Oscar');
   await expect(beside(page)).toContainText('Je compare la page des membres');
-  // The answer for Nora comes last, once Oscar has the page.
   late[0]();
   await page.clock.runFor(2000);
+  await expect.poll(() => reads(rig).slice(-2)).toEqual(['t2', 't1']);
   // Its answer left before this frame was asked for: by then the window has it, and has drawn.
   await afterWorkspaceResize(page);
   await expect(beside(page)).toContainText('Je compare la page des membres');
   await expect(beside(page)).not.toContainText('Les filtres sont faits');
-  rig.chat.handle = handle;
-
-  await cross(page).click();
-  const { target } = rig.calls.flatMap((call) => call['agent-history'] ?? [])[0];
-  const wrong = rig.holdRequest('agent-history');
-  rig.subjects[0].note = 'Reprise';
-  await poll(page);
-  await expect.poll(wrong.calls).toBe(1);
-  wrong.release({
-    ...reply,
-    messages: [
-      {
-        ...{ thread: 't1', generation: target!.generation, mission: target!.root, seq: 1 },
-        ...{ operation: 'op', message: 'Une question', sent: now, received: now, reply: 'Pas pour ici', answered: now + 1 },
-      },
-    ],
-  });
-  await expect(beside(page).getByRole('status')).toContainText('Son dernier message n’a pas pu être lu.');
-  await expect(beside(page)).not.toContainText('Pas pour ici');
 });
 
 test('A session that cannot be read says so and can be read again, and an outage is said over the field', { tag: '@flow' }, async ({ page }) => {
@@ -1237,12 +1248,13 @@ test('A session that cannot be read says so and can be read again, and an outage
   await expect(beside(page).getByRole('status')).toContainText('Son dernier message n’a pas pu être lu.');
   await expect(beside(page)).toContainText('La CI casse au même endroit');
   says(rig, 't0', 'Lu au second essai.', now - 1000);
-  const again = rig.holdRequest('agent-history');
+  const again = rig.holdRequest('agent-stream');
   await beside(page).getByRole('button', { name: 'Réessayer' }).press('Enter');
   await expect(name(page)).toBeFocused();
   await expect(beside(page).getByRole('button', { name: 'Réessayer' }), 'while it is read again').toHaveCount(0);
   await expect.poll(again.calls).toBe(1);
-  again.release({ version: 1, live: true, messages: [], events: [], earlier: false, more: false });
+  const lines = rig.chat.stream.filter(({ thread }) => thread === 't0');
+  again.release({ version: 1, lines, more: false, matched: true, partial: false });
   await expect(beside(page)).toContainText('Lu au second essai.');
   await expect(beside(page).getByRole('status')).toHaveCount(0);
 
@@ -1269,15 +1281,10 @@ test('A session that cannot be read says so and can be read again, and an outage
 
 test('A session that goes further back than what was read does not say that its agent said nothing', { tag: '@flow' }, async ({ page }) => {
   const typed = Array.from({ length: 60 }, (_, i) => ({ thread: 't0', id: 'typed-' + i, source: 'terminal' as const, at: now - 60_000 + i, text: 'Continue.' }));
-  const rig = await day(page, {
-    subjects: [portal, { ...guests, said: undefined }, { ...search, said: undefined }],
+  await day(page, {
+    subjects: [portal, guests, { ...search, said: undefined }],
     prepare: (chat) => chat.stream.push(...typed),
   });
-  await expect(beside(page)).toContainText('Aucun message récent de l’agent.');
-  const history = rig.holdRequest('agent-history');
-  await opens(page, 'Oscar');
-  await expect.poll(history.calls).toBe(1);
-  history.release({ version: 1, live: true, messages: [], events: [], earlier: false, more: true });
   await expect(beside(page)).toContainText('Aucun message récent de l’agent.');
   await opens(page, 'Nora');
   await expect(beside(page)).toContainText('Aucun message de l’agent pour le moment.');
@@ -1286,21 +1293,11 @@ test('A session that goes further back than what was read does not say that its 
 test('A host that does not give the sessions says so, not that the agent said nothing', { tag: '@flow' }, async ({ page }) => {
   const rig = await day(page, { ...morning(), asks: [], adjust: ({ desktop }) => (desktop.agentStream = false) });
   await expect(beside(page)).toContainText('Seuls les messages directs sont disponibles sur cet hôte.');
-  const reply = { version: 1, live: true, messages: [], events: [], earlier: false, more: false };
-  const history = rig.holdRequest('agent-history');
   await opens(page, 'Nora');
-  await expect.poll(history.calls).toBe(1);
-  history.release({ ...reply, more: true });
-  const next = rig.holdRequest('agent-history');
+  await page.clock.runFor(4000);
   await expect(beside(page)).toContainText('Seuls les messages directs sont disponibles sur cet hôte.');
-  // Read again 2 s later, it goes no further back.
-  await page.clock.runFor(2000);
-  await expect.poll(next.calls).toBe(1);
-  rig.calls.length = 0;
-  next.release(reply);
-  await page.clock.runFor(2000);
-  await expect.poll(() => reads(rig), 'the one that follows it').toContain('t2');
-  await expect(beside(page)).toContainText('Seuls les messages directs sont disponibles sur cet hôte.');
+  const read = rig.calls.filter((call) => call['agent-stream'] || call['agent-history']);
+  expect(read, 'its private thread is read in its discussion only').toEqual([]);
 });
 
 for (const [what, held, title, said] of [

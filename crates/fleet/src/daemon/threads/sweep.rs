@@ -813,6 +813,34 @@ impl Threads {
         self.track(&done);
     }
 
+    /// Types the owner messages that wait for this thread, the oldest first,
+    /// without waiting for the next pass.
+    pub fn messaged(self: &Rc<Self>, id: &str) {
+        let this = Rc::clone(self);
+        let id = id.to_string();
+        let done = spawn_eager(async move {
+            // The pass can hold the thread after it listed its messages.
+            this.free(&id).await;
+            if this.halted() || this.inflight.borrow().contains(&id) {
+                return;
+            }
+            // Another message can arrive while one is typed, and finds the
+            // thread held.
+            let typed = this.held(&id, async {
+                while let Some(ask) = this.storage.waiting_message(&id, &iso_string(now_ms()))? {
+                    if !this.type_ask(&ask, &id).await? {
+                        break;
+                    }
+                }
+                CallResult::Ok(())
+            });
+            if let Err(error) = typed.await {
+                this.report(&error);
+            }
+        });
+        self.track(&done);
+    }
+
     pub fn questioned(&self, thread: &str, question: &str) -> CallResult<()> {
         self.question_changed(thread);
         self.settle(thread, Some(question))

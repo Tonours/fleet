@@ -23,6 +23,7 @@ async function rows(page: Page) {
   return (await lines.allInnerTexts()).map((text) => text.split('\n').filter((line) => line.trim()));
 }
 const chief = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
+const direct = (page: Page) => page.getByRole('textbox', { name: /^Message direct à / });
 const dialog = (page: Page) => page.getByRole('dialog');
 
 const failure = 'Factures en double est en échec, son agent s’en occupe.';
@@ -35,7 +36,7 @@ const reads = ({ calls }: Day) => calls.flatMap(({ read }) => (read?.space === '
 const marks = (rig: Day) => reads(rig).filter(({ mark }) => mark);
 const point = (seq: number) => ({ epoch: 'demo', seq, witness: 'demo' + seq });
 
-/** The owner answers, writes to the Chief, or opens an agent. */
+/** The owner answers, writes to the Chief or to an agent, or opens one. */
 const acts = {
   async 'An answer'(page: Page) {
     await request(page).getByRole('radio').first().check();
@@ -49,6 +50,16 @@ const acts = {
   async 'An agent opened'(page: Page) {
     await page.getByRole('button', { name: /^Factures en double/ }).click();
     await expect(name(page)).toContainText('Maud');
+  },
+  async 'A direct message'(page: Page) {
+    /** On one page its agent is opened first, which marks already. */
+    if (await beside(page).count()) await beside(page).getByRole('button', { name: /^Écrire à l’agent/ }).click();
+    else await acts['An agent opened'](page);
+    await direct(page).fill('Quel test échoue ?');
+    await direct(page).press('Enter');
+    await expect(direct(page)).toHaveValue('');
+    /** Leaves its field. The next one closes its page. */
+    await page.keyboard.press('Escape');
   },
 };
 
@@ -361,38 +372,6 @@ test('AC-6 · a mark that fails says nothing, and the next opening covers the sa
   await expect.poll(() => marks(rig)).toEqual([{ cursor: point(1200), space: 'feed', mark: true, from: 1153, through: point(1200) }]);
 });
 
-for (const found of ['in its thread', 'by « Vérifier le reçu »'] as const)
-  test(`AC-6 · a message written to the agent at rest marks once it is accepted, not when its receipt is found again ${found}`, { tag: '@flow' }, async ({ page }) => {
-    const rig = await day(page, night());
-    await expect(opening(page)).toHaveCount(1);
-    await beside(page).getByRole('button', { name: /^Écrire à l’agent/ }).click();
-    const field = beside(page).getByRole('textbox', { name: 'Message direct à Iris' });
-    const { handle } = rig.chat;
-    let lost = ['agent-message', 'agent-history'];
-    rig.chat.handle = (q) => {
-      const reply = handle(q);
-      return lost.some((method) => method in q) ? 'timeout' : reply;
-    };
-    await field.fill('Garde le test.');
-    await field.press('Enter');
-    const check = beside(page).getByRole('button', { name: 'Vérifier le reçu' });
-    await expect(check).toBeEnabled();
-    lost = found === 'in its thread' ? [] : ['agent-history'];
-    if (lost.length) await check.click();
-    await expect.poll(async () => (await page.clock.runFor(2000), field.inputValue())).toBe('');
-    lost = [];
-    await page.clock.runFor(6000);
-    expect(marks(rig)).toEqual([]);
-    for (const words of ['Et relance la CI.', 'Merci.']) {
-      await field.fill(words);
-      await field.press('Enter');
-      await expect(field).toHaveValue('');
-    }
-    await expect.poll(() => marks(rig)).toEqual([
-      { cursor: point(1200), space: 'feed', mark: true, from: 1153, through: point(1200) },
-    ]);
-  });
-
 test('AC-6 · an answer marks nothing before the words of the opening are drawn', { tag: '@flow' }, async ({ page }) => {
   const rig = await day(page, { ...night(), asks: [cause, rule], prepare: (chat) => seedMessages(chat, 30) });
   await expect(opening(page)).toHaveCount(1);
@@ -427,6 +406,43 @@ test('AC-13 · once a later reading loses a list, only « Lu » marks', { tag: '
   await page.clock.runFor(6000);
   expect(marks(rig)).toEqual([]);
   await card.getByRole('button', { name: 'Lu', exact: true }).click();
+  await expect.poll(() => marks(rig).length).toBe(1);
+});
+
+test('AC-6 · a direct message that Fleet refuses, or whose receipt is found later, marks nothing', { tag: '@flow' }, async ({ page }) => {
+  const rig = await day(page, night());
+  await expect(opening(page)).toHaveCount(1);
+  const line = beside(page).locator('[data-part=line]:not([hidden] *)');
+  await beside(page).getByRole('button', { name: /^Écrire à l’agent/ }).click();
+  await direct(page).fill('Quel test échoue ?');
+  const refused = rig.holdRequest('agent-message');
+  await direct(page).press('Enter');
+  await expect.poll(refused.waiting).toBe(true);
+  refused.release('rejected');
+  await expect(line).toContainText('Envoi refusé.');
+
+  /** Fleet has it and its reply is lost: the discussion finds it, then the owner does for the next one. */
+  rig.chat.state.failAck = true;
+  for (const [seq, find] of [
+    [1, () => page.clock.runFor(2000)],
+    [2, () => line.getByRole('button', { name: 'Vérifier le reçu' }).click()],
+  ] as const) {
+    const held = rig.holdRequest('agent-history');
+    await direct(page).fill(`Message ${seq}`);
+    await direct(page).press('Enter');
+    await expect(line).toContainText('Envoi à vérifier.');
+    expect(rig.chat.direct).toHaveLength(seq);
+    if (seq === 1) held.release('timeout');
+    await find();
+    await expect(direct(page)).toHaveValue('');
+    held.release('timeout');
+  }
+  await page.clock.runFor(6000);
+  expect(marks(rig)).toEqual([]);
+
+  rig.chat.state.failAck = false;
+  await direct(page).fill('Merci.');
+  await direct(page).press('Enter');
   await expect.poll(() => marks(rig).length).toBe(1);
 });
 

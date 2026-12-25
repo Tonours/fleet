@@ -1,5 +1,6 @@
-//! An ordinary wake carries a reference only. The private exchange records
-//! receipt and reply separately from the lifecycle of that wake.
+//! An ordinary wake carries a reference only, and a live pane gets the whole
+//! message. The private exchange records receipt and reply separately from the
+//! lifecycle of that wake.
 use super::*;
 use crate::json::sha256_hex;
 use crate::storage::db::{SourceEvent, ThreadRecord, ThreadState};
@@ -20,6 +21,63 @@ pub(super) struct Target {
 // A coordinator ending changes the board grouping, not the work's parent.
 pub(in crate::daemon) fn private_root(row: &ThreadRecord) -> &str {
     row.parent.as_deref().unwrap_or(&row.id)
+}
+
+const OPENS: &str = "fleet: private message ";
+const OPENED: &str = " from the owner. Answer it before you go on.";
+const CLOSES: &str = "Do not copy this exchange anywhere else: no Slack, Linear, GitHub, note, memory, question or handover.";
+
+/// The whole message, as it is typed into a live pane. A failed write logs its
+/// first line, which therefore says nothing of the message.
+pub(in crate::daemon) fn typed(operation: &str, message: &str, question: Option<&str>) -> String {
+    // Some control characters are keys for the agent, and a NUL stops the
+    // write for good. The stored message keeps them.
+    let message: String = message
+        .chars()
+        .filter(|c| matches!(c, '\n' | '\t') || !c.is_control())
+        .collect();
+    let settles = question.map_or_else(String::new, |id| {
+        format!("If this settles your own question, run `fleet withdraw-question {id}` first.\n")
+    });
+    let end = format!("REPLY_{}", operation.chars().take(8).collect::<String>());
+    format!(
+        "{OPENS}{operation}{OPENED}\n\n{message}\n\n{settles}Answer with this one command, the owner reads it in Fleet Desktop. Never write {end} in your answer, it would end there:\nfleet inbox {operation} --file /dev/stdin <<'{end}'\n<your answer>\n{end}\n{CLOSES}"
+    )
+}
+
+/// What a terminal row says beside the messages Fleet typed, which the page
+/// shows from their own store. Claude Code keeps a pasted text inside
+/// `<pasted_content>`, and one row can hold several.
+pub(super) fn beside_typed(
+    row: &str,
+    known: impl Fn(&str) -> CallResult<bool>,
+) -> CallResult<String> {
+    let mut kept = Vec::new();
+    let (mut inside, mut found) = (false, false);
+    for line in row.lines() {
+        if inside {
+            inside = line.trim() != CLOSES;
+            continue;
+        }
+        let operation = line
+            .trim()
+            .strip_prefix(OPENS)
+            .and_then(|rest| rest.strip_suffix(OPENED));
+        if let Some(operation) = operation
+            && known(operation)?
+        {
+            (inside, found) = (true, true);
+            continue;
+        }
+        kept.push(line);
+    }
+    if !found {
+        return Ok(row.to_string());
+    }
+    kept.retain(|line| {
+        !line.starts_with("<pasted_content ") && !line.starts_with("</pasted_content")
+    });
+    Ok(kept.join("\n").trim().to_string())
 }
 
 fn current(db: &Storage, to: &Target) -> CallResult<()> {
@@ -137,6 +195,15 @@ pub(super) fn send(
 }
 
 #[test]
+fn a_command_that_fails_shows_no_word_of_the_message_it_types() {
+    let text = typed("op", "Private words\nmore", Some("q1"));
+    assert_eq!(
+        crate::exec::command_line("herdr", &[text]),
+        "herdr fleet: private message op from the owner. Answer it before you go on.…"
+    );
+}
+
+#[test]
 fn replay_queues_one_reference_and_keeps_history_when_the_work_ends() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
@@ -170,7 +237,7 @@ fn replay_queues_one_reference_and_keeps_history_when_the_work_ends() {
         .query_row("SELECT request FROM asks", [], |r| r.get(0))
         .unwrap();
     let wake = db.agent_message("op").unwrap().unwrap().wake;
-    assert_eq!(db.private_operation(&wake).unwrap().as_deref(), Some("op"));
+    assert_eq!(db.private_message(&wake).unwrap().unwrap().operation, "op");
     assert!(first["message"].get("wake").is_none());
     assert!(request_text.contains("fleet inbox op"));
     assert!(!request_text.contains("Private body"));

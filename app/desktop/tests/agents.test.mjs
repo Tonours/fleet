@@ -572,6 +572,38 @@ test('A reply names a thread by its unique slug or id, never an ambiguous or unk
   assert.equal(find(''), null);
 });
 
+test('An open agent can fall asleep and wake, and is never replaced by another one', () => {
+  /** Fleet sends a session and a pane only while the agent is awake. */
+  const awake = (session, agent = 'Iris') => ({ state: 'working', session, pane: { agent, harness: 'codex', state: 'working' } });
+  const asleep = { state: 'sleeping', session: null, pane: null };
+  const reading = (member, mission = 'm1') =>
+    makeBoard({ missions: [{ id: mission, name: 'Portail', members: [makeMember({ privateRoot: 'parent', ...member })] }] });
+  const ctx = { offline: false, target: 'local', connection: '{"pid":4242}' };
+  const opened = (member) => observedAgents(reading(member), { ...ctx, sleeping: true }).items[0].exactRef;
+  /** The reference that the page holds after this reading, or null when it closes. */
+  const holds = (ref, ...next) => revalidateAgentRef(reading(...next), ref, ctx)?.exactRef ?? null;
+
+  assert.deepEqual(holds(opened(awake('s1')), asleep), opened(asleep), 'falls asleep');
+  assert.deepEqual(holds(opened(asleep), asleep), opened(asleep), 'sleeps on');
+  const woken = holds(opened(asleep), awake('s2', 'Nova'));
+  assert.deepEqual(woken, opened(awake('s2', 'Nova')), 'wakes with a new session and its name');
+  assert.deepEqual(holds(woken, awake('s2', 'Nova')), woken, 'works on');
+
+  assert.equal(holds(woken, awake('s3', 'Nova')), null, 'another session in one reading');
+  assert.equal(holds(woken, awake('s2', 'Iris')), null, 'another name in one reading');
+  for (const [from, to, when] of [
+    [awake('s1'), asleep, 'falls asleep'],
+    [asleep, asleep, 'sleeps on'],
+    [asleep, awake('s2'), 'wakes'],
+  ]) {
+    assert.ok(holds(opened(from), to), `the same one ${when}`);
+    assert.equal(holds(opened(from), { ...to, generation: '9'.repeat(64) }), null, `another generation ${when}`);
+    assert.equal(holds(opened(from), { ...to, privateRoot: 'other' }), null, `another private root ${when}`);
+    assert.equal(holds(opened(from), { ...to, id: 't9' }), null, `another thread ${when}`);
+    assert.equal(holds(opened(from), to, 'm2'), null, `another mission ${when}`);
+  }
+});
+
 test('The lists hide sleeping threads, but an open discussion still finds its sleeping thread', () => {
   const sleeping = makeMember({ id: 'w2', state: 'sleeping', pane: { agent: 'Nova', state: 'working' } });
   const board = makeBoard({ missions: [{ id: 'm1', name: 'Portail', members: [makeMember(), sleeping] }] });

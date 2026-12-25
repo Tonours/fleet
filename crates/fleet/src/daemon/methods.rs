@@ -566,10 +566,11 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
             .to_string_lossy()
             .into_owned();
         let catalog = Rc::clone(&catalog);
+        let threads = Rc::clone(&threads);
         methods.insert(
             name.into(),
             sync_method(Access::OwnerTerminal, move |params, _| {
-                super::conversation::call(
+                let value = super::conversation::call(
                     Rc::clone(&storage),
                     Rc::clone(&core),
                     &catalog,
@@ -577,7 +578,13 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
                     Rc::clone(&on_fatal),
                     name,
                     params,
-                )
+                )?;
+                if name == "desktop-agent-message"
+                    && let Some(thread) = value["message"]["thread"].as_str()
+                {
+                    threads.messaged(thread);
+                }
+                Ok(value)
             }),
         );
     }
@@ -1488,9 +1495,7 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
         sync_method(Access::Any, move |params, ctx| {
             let fields = record(params.as_ref())?;
             let text = |name: &str| fields.get(name).and_then(Value::as_str).unwrap_or_default();
-            if text("source") != "hook"
-                || ![super::shows::RULE_ANTI_POLL, super::shows::RULE_ALLOW].contains(&text("rule"))
-            {
+            if text("source") != "hook" || !super::shows::RULES.contains(&text("rule")) {
                 return Err(CallError::range("friction takes a hook source and rule"));
             }
             if fields.get("tool").and_then(Value::as_str).is_none() {

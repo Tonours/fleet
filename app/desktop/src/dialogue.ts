@@ -275,6 +275,8 @@ export type AgentLine = {
   text: string;
 };
 export type AgentStream = { lines: AgentLine[]; more: boolean; matched: boolean; partial: boolean };
+/** Said in the place of the words of an agent, on a host that does not read its session. */
+export const directOnly = 'Seuls les messages directs sont disponibles sur cet hôte.';
 export type AgentEvent = Pick<import('./desktop').Entry, 'seq'|'at'|'kind'|'subject'|'text'>;
 export type AgentThread = AgentTarget & { seq: number; sent: number };
 export type AgentMessage = {

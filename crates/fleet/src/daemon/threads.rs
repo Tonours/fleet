@@ -2421,6 +2421,8 @@ pub struct Threads {
     pending: RefCell<Vec<Done>>,
     last_errors: Seen,
     not_typed: Seen,
+    /// The asks whose private text can be in a pane although its write failed.
+    half_typed: RefCell<HashSet<String>>,
     pr_errors: Seen,
     /// Halved each time a group fails, and doubled again after calm sweeps.
     prs_per_read: Cell<usize>,
@@ -2638,6 +2640,7 @@ pub fn create_threads(deps: ThreadDeps) -> Rc<Threads> {
         pending: RefCell::new(Vec::new()),
         last_errors: RefCell::new(HashMap::new()),
         not_typed: RefCell::new(HashMap::new()),
+        half_typed: RefCell::new(HashSet::new()),
         pr_errors: RefCell::new(HashMap::new()),
         prs_per_read: Cell::new(pulls::PRS_PER_READ),
         calm_sweeps: Cell::new(0),

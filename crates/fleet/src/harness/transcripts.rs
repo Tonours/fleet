@@ -717,6 +717,7 @@ const TOOL_SUMMARY_KEYS: [&str; 6] = [
     "url",
 ];
 const TOOL_SUMMARY_CHARS: usize = 120;
+const PRIVATE_REPLY: &str = "fleet inbox";
 const FAILED_CHARS: usize = 200;
 const TURN_SCAN_LINES: usize = 1000;
 
@@ -732,6 +733,8 @@ enum Seen {
     Assistant(Option<Failed>),
 }
 
+/// The first line only, since any session reads it: what a command writes
+/// stands below. A reply to the owner can stand on that line too.
 fn tool_text(name: &str, input: Option<&Value>) -> String {
     let summary = object(input).and_then(|input| {
         TOOL_SUMMARY_KEYS
@@ -739,13 +742,11 @@ fn tool_text(name: &str, input: Option<&Value>) -> String {
             .find_map(|key| str_of(input, key).filter(|text| !text.is_empty()))
     });
     match summary {
+        Some(summary) if summary.contains(PRIVATE_REPLY) => format!("{name}: {PRIVATE_REPLY}"),
         Some(summary) => {
-            let flat: String = summary
-                .chars()
-                .map(|c| if c == '\n' { ' ' } else { c })
-                .take(TOOL_SUMMARY_CHARS)
-                .collect();
-            format!("{name}: {flat}")
+            let line = summary.trim_start().lines().next().unwrap_or_default();
+            let short: String = line.chars().take(TOOL_SUMMARY_CHARS).collect();
+            format!("{name}: {short}")
         }
         None => name.to_string(),
     }

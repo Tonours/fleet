@@ -654,8 +654,9 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
 
 /**
  * Revalidate an exact local agent reference against the current board, target, connection and epoch.
- * Returns the matching ObservedAgent ONLY when target, connection, epoch, mission, member, generation,
- * session and recorded agent name all match unambiguously. Never falls back to a neighbor.
+ * Returns the matching ObservedAgent ONLY when target, connection, epoch, mission, member, generation and
+ * private root all match unambiguously, and its session and recorded agent name too while both readings
+ * have a session. One that sleeps has none, and wakes with a new one. Never falls back to a neighbor.
  */
 export function revalidateAgentRef(
   board: Reading,
@@ -672,9 +673,10 @@ export function revalidateAgentRef(
       item.exactRef.missionId === ref.missionId &&
       item.exactRef.memberId === ref.memberId &&
       item.exactRef.generation === ref.generation &&
-      item.exactRef.session === ref.session &&
       item.exactRef.privateRoot === ref.privateRoot &&
-      item.exactRef.agentName === ref.agentName,
+      (!item.exactRef.session ||
+        !ref.session ||
+        (item.exactRef.session === ref.session && item.exactRef.agentName === ref.agentName)),
   );
   return matches.length === 1 ? matches[0] : null;
 }

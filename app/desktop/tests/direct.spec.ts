@@ -1,0 +1,491 @@
+import { expect, test, type Page } from '@playwright/test';
+import { createHash } from 'node:crypto';
+import type { AgentMessage } from '../src/dialogue';
+import { beside, day, list, morning, name, now } from './beside';
+import { faint, filled, poll, raw, shapes, tinted, unmarked } from './rig';
+
+test.use({ timezoneId: 'Europe/Paris' });
+test.beforeEach(({ page }) => page.clock.install({ time: now }));
+
+type Day = Awaited<ReturnType<typeof day>>;
+
+const text = 'Quel test échoue ?';
+const calm = 'En direct · toutes les 2 s';
+const working = 'En file · l’agent finit d’abord son travail';
+
+/** The field for Nora, alive, then at rest. */
+const field = (page: Page) => page.getByRole('textbox', { name: 'Message direct à Nora' });
+const atRest = (page: Page) => beside(page).getByRole('button', { name: /^Écrire à l’agent/ });
+const chief = (page: Page) => page.getByRole('button', { name: /^Message à Fleet/ });
+const talk = (page: Page) => beside(page).getByRole('region', { name: 'Conversation de l’agent' });
+/** Where each message of the owner is. */
+const states = (page: Page) => talk(page).getByRole('status');
+/** The line above the field that shows. */
+const line = (page: Page) => beside(page).locator('[data-part=line]:not([hidden] *)');
+const says = (page: Page, words: string) => expect(line(page)).toHaveText(words, { useInnerText: true });
+/** Where the discussion and the field are. */
+const places = async (page: Page) =>
+  Promise.all([talk(page), beside(page).locator('.composer-box:not([hidden] *)')].map((part) => part.boundingBox()));
+const way = (page: Page, label: string) => line(page).getByRole('button', { name: label }).click();
+
+/** Opens the page of Nora, by its name. */
+async function opens(page: Page) {
+  await page.keyboard.press('Control+k');
+  await page.getByRole('searchbox').fill('Nora');
+  await expect(page.getByRole('option')).toHaveCount(1);
+  await page.keyboard.press('Enter');
+  await expect(name(page)).toHaveText('Nora');
+  await expect(name(page)).toBeFocused();
+}
+
+/** Brings its field alive. On one page it is already. */
+async function writes(page: Page) {
+  await opens(page);
+  if (await atRest(page).count()) await page.keyboard.press('Enter');
+  await expect(field(page)).toBeVisible();
+  await says(page, calm);
+}
+
+/** A message that Fleet has. */
+function kept({ chat }: Day, more: Partial<AgentMessage> = {}) {
+  const seq = chat.direct.length + 1;
+  const message: AgentMessage = {
+    ...{ mission: 'parent', thread: 't2', generation: createHash('sha256').update('t2').digest('hex') },
+    ...{ seq, operation: 'op-' + seq, message: text, sent: now, received: null, answered: null, reply: null },
+    ...more,
+  };
+  chat.direct.push(message);
+  return message;
+}
+
+/** The operation that this device keeps until its receipt. */
+const pending = (page: Page) =>
+  page.evaluate(() => Object.entries(localStorage).find(([key]) => key.endsWith(':pending'))![1].replace('retry:', ''));
+
+/** What Fleet was asked about messages, but for the requests that a flow held. Looking for a receipt has no text. */
+const asked = ({ calls }: Day) =>
+  calls.flatMap(({ 'agent-message': one }) => (one ? [{ operation: one.operation, message: one.message }] : []));
+
+/** Acts, then answers in the place of Fleet. */
+async function answers(rig: Day, reason: unknown, act: () => Promise<void>, meanwhile = async () => {}) {
+  const held = rig.holdRequest('agent-message');
+  await act();
+  await expect.poll(held.waiting).toBe(true);
+  await meanwhile();
+  held.release(reason);
+}
+
+/** Acts, then answers one reading of the discussion in the place of Fleet, and holds the next one: what it says stays. */
+async function reads(rig: Day, answer: unknown, act = async () => {}) {
+  const held = rig.holdRequest('agent-history');
+  await act();
+  await expect.poll(held.waiting).toBe(true);
+  held.release(answer);
+  return rig.holdRequest('agent-history');
+}
+
+test('A message says where it is, once, from its sending to its answer, and nothing moves the field', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1512, height: 944 });
+  let pane = { state: 'working', harness: 'codex' };
+  const rig = await day(page, {
+    ...morning(),
+    adjust: (board) => void Object.assign(board.desktop.missions[2].members[0].pane!, pane),
+  });
+  await writes(page);
+  const before = await places(page);
+  /** One state for each message, one line above the field, and both in their place. */
+  const shows = async (told: string[], stop = calm) => {
+    await expect(states(page)).toHaveText(told);
+    await says(page, stop);
+    await expect(beside(page).getByText(text).filter({ visible: true })).toHaveCount(1);
+    expect(await places(page)).toEqual(before);
+  };
+
+  await field(page).fill(text);
+  await beside(page).getByRole('button', { name: 'Pause' }).click();
+  await says(page, 'Lecture en pause');
+  const held = rig.holdRequest('agent-message');
+  await field(page).press('Enter');
+  await shows(['Envoi…']);
+  await expect(field(page)).toHaveValue('');
+  const place = await states(page).elementHandle();
+  const message = kept(rig, { operation: await pending(page) });
+  held.release({ version: 1, message });
+  await shows([`#1 · ${working} · 08:45`]);
+  expect(await place!.evaluate((el) => el.isConnected), 'its state changes in place').toBe(true);
+  await expect(field(page)).toBeFocused();
+
+  const heldBySomethingElse = [{ harness: 'claude' }, { state: 'idle' }];
+  for (const next of heldBySomethingElse) {
+    pane = { state: 'working', harness: 'pi' };
+    await poll(page);
+    await shows([`#1 · ${working} · 08:45`]);
+    pane = { ...pane, ...next };
+    await poll(page);
+    await shows(['#1 · En file · 08:45']);
+  }
+  message.received = now + 1000;
+  await page.clock.runFor(2000);
+  await shows(['#1 · Remis à l’agent · 08:45']);
+  Object.assign(message, { answered: now + 2000, reply: 'Celui du **formulaire**.' });
+  await page.clock.runFor(2000);
+  await shows(['#1 · Répondu · 08:45']);
+  await expect(talk(page).locator('strong').filter({ hasText: 'formulaire' })).toBeVisible();
+});
+
+test('A message that cannot leave stays in the field, under the reason, until it is written again', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1512, height: 944 });
+  const rig = await day(page, morning());
+  await writes(page);
+  await field(page).fill(text);
+  await answers(rig, 'rejected', () => page.keyboard.press('Enter'));
+  await says(page, 'Envoi refusé. Vérifie le destinataire.');
+  await expect(states(page)).toHaveCount(0);
+  await expect(field(page)).toHaveValue(text);
+  await expect(field(page)).toBeFocused();
+  await expect.poll(() => filled(page)).toEqual(['Envoyer à Nora']);
+
+  await page.keyboard.press('End');
+  await page.keyboard.type(' Merci.');
+  await says(page, calm);
+  await field(page).fill('é'.repeat(4097));
+  await page.keyboard.press('Enter');
+  await says(page, 'Message trop long. Limite de 8 Kio.');
+  await expect(states(page)).toHaveCount(0);
+  await field(page).fill('é'.repeat(4096));
+  await says(page, calm);
+  await page.keyboard.press('Enter');
+  await expect(states(page)).toHaveText([`#1 · ${working} · 08:45`]);
+  await expect(talk(page).getByText('é'.repeat(4096))).toHaveCount(1);
+  expect(rig.chat.direct).toHaveLength(1);
+});
+
+test('A message that may have left is looked for, then sent again as the same one', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1512, height: 944 });
+  const rig = await day(page, morning());
+  await writes(page);
+  const before = await places(page);
+  const enter = () => page.keyboard.press('Enter');
+  const check = () => way(page, 'Vérifier le reçu');
+  const again = () => way(page, 'Réessayer le même envoi');
+  const missing = 'Aucun reçu pour le moment. Vérifier le reçu Réessayer le même envoi';
+
+  await field(page).fill(text);
+  await answers(rig, 'timeout', enter);
+  await says(page, 'Envoi à vérifier. Vérifier le reçu');
+  const operation = await pending(page);
+  await expect(field(page)).not.toBeEditable();
+  await field(page).press('Enter');
+  await expect(beside(page).getByRole('button', { name: 'Envoyer à Nora' })).toBeDisabled();
+  await answers(rig, 'timeout', check, () => expect(states(page)).toHaveCount(0));
+  await says(page, 'Confirmation indisponible. Vérifier le reçu');
+  await check();
+  await says(page, missing);
+  await answers(rig, 'rejected', again, () => expect(states(page)).toHaveText(['Envoi…']));
+  await says(page, 'Nouvel essai refusé. Vérifie le reçu du premier envoi. Vérifier le reçu');
+  await check();
+  await says(page, missing);
+  expect(await places(page)).toEqual(before);
+  await expect.poll(() => filled(page)).toEqual([]);
+  expect(asked(rig)).toEqual([{ operation }, { operation }]);
+  expect(rig.chat.direct).toEqual([]);
+
+  await again();
+  await expect(states(page)).toHaveText([`#1 · ${working} · 08:45`]);
+  await says(page, calm);
+  expect(asked(rig).slice(2)).toEqual([{ operation, message: text }]);
+  expect(rig.chat.direct).toHaveLength(1);
+  await expect(field(page)).toHaveValue('');
+  await expect(field(page)).toBeEditable();
+  await expect(field(page)).toBeFocused();
+});
+
+test('A message whose text is lost can be given up, and is never sent again', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1512, height: 944 });
+  const rig = await day(page, morning());
+  await writes(page);
+  await field(page).fill(text);
+  await answers(rig, 'timeout', () => page.keyboard.press('Enter'));
+  await says(page, 'Envoi à vérifier. Vérifier le reçu');
+  await page.evaluate(() => {
+    for (const key of Object.keys(localStorage)) if (key.endsWith(':draft')) localStorage.removeItem(key);
+  });
+  await chief(page).click();
+  await atRest(page).click();
+  await says(page, 'Envoi à vérifier. Vérifier le reçu');
+  await way(page, 'Vérifier le reçu');
+  await says(
+    page,
+    'Aucun reçu pour le moment. Le brouillon a été effacé. Un envoi en cours peut encore arriver. Vérifier le reçu Quitter la vérification',
+  );
+  await way(page, 'Quitter la vérification');
+  await says(page, calm);
+  await expect(field(page)).toBeFocused();
+  await page.keyboard.type('Montre-moi les filtres.');
+  await expect(field(page)).toHaveValue('Montre-moi les filtres.');
+  expect(asked(rig).filter((one) => one.message)).toEqual([]);
+  expect(rig.chat.direct).toEqual([]);
+});
+
+test('At rest the field says that a message is not confirmed, and forgets the one that is', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1512, height: 944 });
+  const rig = await day(page, morning());
+  await writes(page);
+  await field(page).fill(text);
+  const held = rig.holdRequest('agent-message');
+  await page.keyboard.press('Enter');
+  await expect.poll(held.waiting).toBe(true);
+  await chief(page).click();
+  await expect(atRest(page)).toHaveAccessibleName('Écrire à l’agent : ' + text);
+  await says(page, '');
+  held.release('timeout');
+  await says(page, 'Envoi à vérifier.');
+
+  await atRest(page).click();
+  const checked = rig.holdRequest('agent-message');
+  await way(page, 'Vérifier le reçu');
+  await expect.poll(checked.waiting).toBe(true);
+  await chief(page).click();
+  await says(page, '');
+  checked.release({ version: 1, message: kept(rig, { operation: await pending(page) }) });
+  await expect(atRest(page)).toHaveText('Écrire à l’agent…');
+  await says(page, '');
+});
+
+test('A private message and its answer are in the discussion only', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 2560, height: 1440 });
+  const rig = await day(page, morning());
+  kept(rig, { message: 'Le mot de passe est framboise.', received: now, answered: now + 1000, reply: 'Compris : cassis.' });
+  /** Everything the page holds, its names and its tooltips too, but the discussion. */
+  const elsewhere = () =>
+    page.evaluate(() => {
+      const copy = document.documentElement.cloneNode(true) as HTMLElement;
+      copy.querySelector('[aria-label="Conversation de l’agent"]')?.remove();
+      return copy.outerHTML;
+    });
+  const nowhere = async () => expect(await elsewhere()).not.toMatch(/framboise|cassis/);
+  const work = beside(page).getByText('Les filtres sont faits.');
+
+  await opens(page);
+  await expect(work).toBeVisible();
+  await page.clock.runFor(4000);
+  await nowhere();
+  expect(rig.calls.filter((call) => call['agent-history'])).toEqual([]);
+  expect(await list(page).getByRole('listitem').count()).toBeGreaterThan(0);
+
+  await page.keyboard.press('Enter');
+  await expect(talk(page)).toContainText('Le mot de passe est framboise.');
+  await expect(talk(page)).toContainText('Compris : cassis.');
+  await expect(beside(page).getByRole('region', { name: 'Maintenant' })).toContainText('Les filtres sont faits.');
+  await nowhere();
+
+  for (const word of ['framboise', 'cassis']) {
+    await page.keyboard.press('Control+k');
+    await page.getByRole('searchbox').fill(word);
+    await expect(page.getByRole('dialog')).toContainText(`Aucun résultat pour « ${word} ».`);
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+  }
+
+  await chief(page).click();
+  await expect(work).toBeVisible();
+  await page.clock.runFor(4000);
+  await nowhere();
+
+  await atRest(page).click();
+  await expect(talk(page)).toContainText('Compris : cassis.');
+  rig.subjects[2].state = 'resolved';
+  await poll(page);
+  await expect(line(page)).toContainText('Cette activité a changé');
+  await expect(talk(page)).toHaveCount(0);
+  await nowhere();
+});
+
+test('A message wakes an agent that sleeps, on a page that stays open until its session is replaced', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1512, height: 944 });
+  const { slug } = morning().subjects[2];
+  /** Fleet sends a session and a pane only while the agent is awake. */
+  const asleep = { state: 'sleeping', session: null, pane: null };
+  const awake = (session: string) => ({ state: 'working', session, pane: { agent: 'Nora', state: 'working', harness: 'codex' } });
+  let nora: object = asleep;
+  const rig = await day(page, {
+    ...morning(),
+    prepare: ({ turns }) =>
+      void turns.push({
+        ...{ seq: 1, operation: 'names', conversation: 'global', previous: 0, recipient: 'chief-of-staff', profileIdentity: null },
+        ...{ message: 'Où en est la recherche ?', sent: now - 60_000, state: 'answered', reply: `\`${slug}\` attend.`, finished: now - 50_000 },
+      }),
+    adjust: (board) => void Object.assign(board.desktop.missions[2].members[0], nora),
+  });
+  await page.getByRole('link', { name: 'Ouvrir le fil ' + slug }).click();
+  await expect(name(page)).toHaveText('Filtres de recherche');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type(text);
+  await page.keyboard.press('Enter');
+  await expect(states(page)).toHaveText(['#1 · En file · 08:45']);
+  await page.keyboard.type('Et le tri ?');
+  for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowLeft');
+  const [before, box] = [await places(page), await page.evaluateHandle(() => document.activeElement as HTMLTextAreaElement)];
+  /** The same field, with the draft and the caret where the owner left them. */
+  const stays = async () => {
+    expect(await box.evaluate((el) => [el === document.activeElement, el.value, el.selectionStart])).toEqual([true, 'Et le tri ?', 7]);
+    expect(await places(page)).toEqual(before);
+  };
+  /** The next reading, with this agent. */
+  const next = async (told: object, title: string) => {
+    nora = told;
+    await poll(page);
+    await expect(name(page)).toHaveText(title);
+    await stays();
+  };
+
+  const [message] = rig.chat.direct;
+  message.received = now + 1000;
+  await next(awake('s1'), 'Nora');
+  await page.clock.runFor(2000);
+  await expect(states(page)).toHaveText(['#1 · Remis à l’agent · 08:45']);
+  Object.assign(message, { answered: now + 2000, reply: 'Celui du formulaire.' });
+  await page.clock.runFor(2000);
+  await expect(states(page)).toHaveText(['#1 · Répondu · 08:45']);
+  await expect(talk(page)).toContainText('Celui du formulaire.');
+  await stays();
+
+  await next(asleep, 'Filtres de recherche');
+  await next(awake('s2'), 'Nora');
+  await page.keyboard.press('Enter');
+  await expect(states(page)).toHaveText(['#1 · Répondu · 08:45', `#2 · ${working} · 08:45`]);
+  const sent = rig.calls.flatMap((call) => call['agent-message']?.target ?? []);
+  expect(sent).toEqual(Array(2).fill({ thread: message.thread, generation: message.generation, root: message.mission }));
+
+  await page.keyboard.type('Merci.');
+  nora = awake('s3');
+  await poll(page);
+  await expect(line(page)).toContainText('Cette activité a changé ou ne figure plus dans le dernier relevé.');
+  await expect(line(page)).toContainText('Ton brouillon est gardé.');
+  await expect(talk(page)).toHaveCount(0);
+});
+
+test('A private thread that cannot be read shows nothing of another one, keeps the draft and can be read again', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1512, height: 944 });
+  const rig = await day(page, morning());
+  const message = kept(rig, { received: now, answered: now + 1000, reply: 'Pas pour ici.' });
+  await writes(page);
+  await expect(talk(page)).toContainText('Pas pour ici.');
+  await chief(page).click();
+  const found = { version: 1, live: true, more: false, messages: [message] };
+  const next = await reads(rig, { ...found, messages: [{ ...message, thread: 't1' }] }, async () => {
+    await atRest(page).click();
+    await field(page).fill('Et le tri ?');
+  });
+  await says(page, 'Lecture du fil privé impossible. Ton brouillon est gardé. Actualiser le fil');
+  await expect(talk(page)).not.toContainText('Pas pour ici.');
+  await expect(beside(page).getByRole('button', { name: 'Envoyer à Nora' })).toBeDisabled();
+  await expect.poll(next.calls, 'it reads again by itself').toBe(1);
+  await way(page, 'Actualiser le fil');
+  await expect.poll(next.calls, 'and at once for the owner').toBe(2);
+  next.release(found);
+  await expect(talk(page)).toContainText('Pas pour ici.');
+  await says(page, calm);
+  await expect(field(page)).toBeFocused();
+  await expect(field(page)).toHaveValue('Et le tri ?');
+});
+
+test('The line names what stops a message, and says when a draft is kept', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1512, height: 944 });
+  let host: object = { agentStream: false };
+  const rig = await day(page, { ...morning(), adjust: (board) => void Object.assign(board.desktop, host) });
+  const only = 'Seuls les messages directs sont disponibles sur cet hôte.';
+  await opens(page);
+  await expect(beside(page)).toContainText(only);
+  await page.keyboard.press('Enter');
+  await expect(beside(page)).toContainText(only);
+  await says(page, calm);
+  await field(page).fill('Et le tri ?');
+  const stopped = async (words: string) => {
+    await says(page, words);
+    await expect(field(page)).toHaveValue('Et le tri ?');
+    await expect(beside(page).getByRole('button', { name: 'Envoyer à Nora' })).toBeDisabled();
+  };
+  const nothing = { version: 1, live: true, messages: [], more: false };
+  const over = await reads(rig, { ...nothing, live: false });
+  await stopped('Travail terminé ou indisponible · Lecture seule. Ton brouillon est gardé.');
+  await expect(field(page)).not.toBeEditable();
+  over.release(nothing);
+  await says(page, calm);
+
+  host = { agentSend: false };
+  await poll(page);
+  await stopped('Envoi indisponible · Lecture seule. Ton brouillon est gardé.');
+  await expect(field(page)).not.toBeEditable();
+  const unread = await reads(rig, 'timeout');
+  await stopped('Lecture du fil privé impossible. Ton brouillon est gardé. Actualiser le fil');
+  unread.release(nothing);
+  await stopped('Envoi indisponible · Lecture seule. Ton brouillon est gardé.');
+
+  host = {};
+  await poll(page);
+  await says(page, calm);
+  await page.evaluate(() => (Storage.prototype.setItem = () => { throw new Error('full'); }));
+  await field(page).press('End');
+  await page.keyboard.type(' Merci.');
+  await says(page, 'Brouillon en mémoire uniquement.');
+  await page.keyboard.press('Enter');
+  await expect(field(page)).toHaveValue(/^Et le tri \? Merci\./);
+  expect(asked(rig)).toEqual([]);
+});
+
+for (const [width, height] of [
+  [390, 844],
+  [1512, 944],
+  [2560, 1440],
+])
+  test(`Every state of a message is whole and calm at ${width} px`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    const rig = await day(page, { ...morning(), asks: [] });
+    const path = 'src/recherche/filtres/barre-de-filtres-avec-compteur-et-remise-a-zero-et-tri-par-date.test.tsx';
+    kept(rig, { sent: now - 60_000, received: now - 50_000, answered: now - 40_000, reply: 'Oui. ' + path });
+    kept(rig, { message: `${'Relis les trois cas du support. '.repeat(20)}\n\n${path}`, received: now });
+    kept(rig);
+    await writes(page);
+    const looks = async () => {
+      for (const check of [shapes, tinted, faint, unmarked, raw]) expect(await check(page), check.name).toEqual([]);
+      expect(await faint(page, 'texts')).toEqual([]);
+      expect((await filled(page)).length).toBeLessThanOrEqual(1);
+      const cut = await beside(page).evaluate((page) => {
+        const { left, right } = page.getBoundingClientRect();
+        return [...page.querySelectorAll('article, article *, [data-part=line] *, .composer-box *')]
+          .filter((el) => el.getClientRects().length && !el.closest('.sr-only'))
+          .filter((el) => {
+            const box = el.getBoundingClientRect();
+            const inside = getComputedStyle(el).display === 'inline' || el.scrollWidth <= el.clientWidth + 1;
+            return box.left < left - 1 || box.right > right + 1 || !inside;
+          })
+          .map((el) => el.tagName.toLowerCase() + ' · ' + el.textContent!.slice(0, 40));
+      });
+      expect(cut).toEqual([]);
+      const heights = await beside(page)
+        .locator('[data-part=line] button, .composer-box button')
+        .filter({ visible: true })
+        .evaluateAll((all) => all.map((el) => el.getBoundingClientRect().height));
+      expect(Math.min(...heights), 'a finger needs 44 px').toBeGreaterThanOrEqual(width < 521 ? 44 : 20);
+    };
+    await expect(states(page)).toHaveText([/Répondu/, /Remis à l’agent/, /l’agent finit d’abord son travail/]);
+    const written = (words: string) =>
+      talk(page).locator('p').filter({ hasText: words }).last().evaluate((el) => {
+        const { fontSize, lineHeight, color } = getComputedStyle(el);
+        return [fontSize, lineHeight, color];
+      });
+    expect(await written('Relis les trois cas'), 'the owner reads as the agent').toEqual(await written('Oui.'));
+    await looks();
+
+    await field(page).fill(text);
+    await answers(rig, 'timeout', () => field(page).press('Enter'), async () => {
+      await expect(states(page).last()).toHaveText('Envoi…');
+      await looks();
+    });
+    await says(page, 'Envoi à vérifier. Vérifier le reçu');
+    await looks();
+    await way(page, 'Vérifier le reçu');
+    await expect(line(page)).toContainText('Aucun reçu pour le moment.');
+    await looks();
+  });

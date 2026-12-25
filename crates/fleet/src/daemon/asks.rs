@@ -1148,9 +1148,10 @@ impl Asks {
         if ask.to.starts_with(THREAD_ASK) {
             self.thread_caller(session_id, &[ThreadState::Working, ThreadState::Blocked])?;
         }
-        if let Some(operation) = self.storage.private_operation(&id)? {
+        if let Some(turn) = self.storage.private_message(&id)? {
             return Err(CallError::refused(format!(
-                "Reply through fleet inbox {operation} --file <path>"
+                "Reply through fleet inbox {} --file <path>",
+                turn.operation
             )));
         }
         bytes_between(&answer, MAX_ASK_BYTES, "answer")?;
@@ -1382,8 +1383,14 @@ impl Asks {
                 return Err(refused());
             }
             if let Some(reply) = input.reply {
-                if turn.received.is_none()
-                    || reply.trim().is_empty()
+                // The text can reach the pane while the runtime reports a failure.
+                if turn.received.is_none() {
+                    return Err(CallError::refused(format!(
+                        "Read this message first with `fleet inbox {}`, then send the reply again",
+                        turn.operation
+                    )));
+                }
+                if reply.trim().is_empty()
                     || reply.len() > 8192
                     || turn
                         .reply

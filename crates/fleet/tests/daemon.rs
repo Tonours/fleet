@@ -1826,6 +1826,10 @@ fn logs_one_friction_line_per_hook_refusal_and_rejects_what_no_hook_sends() {
                 ["ok"],
             true
         );
+        assert_eq!(
+            send(json!({"source": "hook", "rule": "reply", "tool": "Bash"})).await["ok"],
+            true
+        );
         for bad in [
             json!({"source": "hook", "rule": "made-up", "tool": "Bash"}),
             json!({"source": "socket", "rule": "allow", "tool": "Bash"}),
@@ -1839,9 +1843,10 @@ fn logs_one_friction_line_per_hook_refusal_and_rejects_what_no_hook_sends() {
             .filter(|line| line.starts_with("friction "))
             .cloned()
             .collect();
-        assert_eq!(friction.len(), 2, "{friction:?}");
+        assert_eq!(friction.len(), 3, "{friction:?}");
         assert!(friction[0].starts_with("friction hook rule=allow tool=Bash caller="));
         assert!(friction[1].starts_with("friction hook rule=anti-poll tool=other caller="));
+        assert!(friction[2].starts_with("friction hook rule=reply tool=Bash caller="));
         assert!(friction.iter().all(|line| !line.contains("secret")));
         daemon.stop().await.expect("stop");
     });

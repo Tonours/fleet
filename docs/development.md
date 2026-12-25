@@ -146,7 +146,13 @@ interrupting it. State-transition tests wait for the observed state within a
 bounded deadline, so subprocess startup time is not mistaken for a failed
 transition on a busy machine.
 
-Integration fixtures pass `CARGO_BIN_EXE_fleet` as the daemon's CLI path. The on-demand `effect-daemon` example uses the executable reported by Cargo's JSON build output. Tests do not infer binary locations from their own executable directory, whose layout can change between Cargo versions.
+Integration fixtures pass `CARGO_BIN_EXE_fleet` as the daemon's CLI path. The daemon with a fake effect tool is the `effects` test binary itself, started again on its ignored test `serve`. Tests do not infer binary locations from their own executable directory, whose layout can change between Cargo versions.
+
+What each test repeats decides how long the suite takes:
+
+- `open_storage` (`tests/common/database.rs`) opens a copy of a database migrated once per build. Only a test of the migrations, or of a first start, calls `Storage::open` on a new path.
+- `Stub` (`tests/common/stub.rs`) stands in for a program such as `gh` or `herdr`: a small Perl client passes the call to the test process, which answers in Rust. It starts no Node or Python, and `/usr/bin/perl` is all it needs.
+- A test of a deadline waits with `skip_to_deadline` (`tests/common/clock.rs`), which moves the paused clock there once the call is under way.
 
 ## Docs stay in sync
 

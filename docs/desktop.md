@@ -160,7 +160,7 @@ When the window opens, the Chief tells what moved since your last reading: who f
 
 When you come back after 30 minutes, the Chief tells what moved since that mark. This takes the place of the news you did not act on, except for those of a subject that it does not tell. When nothing ended, failed or was decided since the mark, what waits for you comes back alone. After a long absence it says **Il y a d’autres nouvelles, je te les donne ensuite**: they come with the next opening, once this one is marked.
 
-An older daemon does not tell what moved, and the window refuses a malformed list. Then the card **Depuis ton retour** follows the request, or stands at the top of the third column over the agents at work. It sums up the changes by subject, up to 20 facts at a time, and only its **Lu** marks them as read. When more remain, open the detail before **Lu**, which marks that page and loads the next one. A relaunch counts as an attempt, not as a success. Older summaries stay under **Reprises précédentes**.
+An older daemon does not tell what moved, and the window refuses a malformed list. Then the card **Depuis ton retour** follows the request, or has the third column, which **Tous les sujets** takes when there is no card. The card sums up the changes by subject, up to 20 facts at a time, and only its **Lu** marks them as read. When more remain, open the detail before **Lu**, which marks that page and loads the next one. A relaunch counts as an attempt, not as a success. Older summaries stay under **Reprises précédentes**.
 
 ### Watches and silence
 
@@ -226,7 +226,7 @@ The first one opens at the end of **Ce qui t’attend**, and from the search. Th
 
 ## Observed agents
 
-**Tous les sujets** holds every agent of the reading once, also those that sleep or have finished. It opens only when you ask for it: from the menu of the source, the search, the third column, or a list that a number opened. It takes the third column from 2,200 px, the second one from 1,200 px, the page in a narrower window.
+**Tous les sujets** holds every agent of the reading once, also those that sleep or have finished. It opens when you ask for it: from the menu of the source, the search, the third column, or a list that a number opened. It is there by itself only in a third column that has [nothing else to tell](#what-moved). It takes the third column from 2,200 px, the second one from 1,200 px, the page in a narrower window.
 
 - Its groups are **À toi**, **En échec**, **Sans activité**, **Au travail**, **Fini** and **En pause**, then **Autres activités**, which belong to no mission. **En pause** is an agent that sleeps, that waits for the Chief, or whose terminal waits.
 - A row is a name and what it does. An agent that waits for you says its question there when it is short.

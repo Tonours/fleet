@@ -75,6 +75,18 @@ test('AC-3 · the keyboard alone opens the recap, reads it and marks it as read'
   await expect(read(page)).toHaveCSS('visibility', 'visible');
 });
 
+for (const on of ['the recap', 'Lu'])
+  test(`AC-3 · → on ${on} goes to the next column, and marks nothing`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 1512, height: 944 });
+    // Without facts to unfold, J stops on Lu.
+    const { marks } = await start(page, (chat) => void (chat.state.paged = on !== 'Lu'));
+    await reach(page, on === 'Lu' ? lu(page) : block(page).locator('summary'));
+    await page.keyboard.press('ArrowRight');
+    await expect(name(page)).toBeFocused();
+    await expect(block(page).locator('details[open]')).toHaveCount(0);
+    expect(marks).toHaveLength(0);
+  });
+
 test('AC-3 · the opened recap and its Lu stay in view when Tab follows Enter before the page is drawn', { tag: '@flow' }, async ({ page }) => {
   const { marks } = await start(page);
   await reach(page, block(page).locator('summary'));
@@ -501,11 +513,12 @@ for (const colorScheme of ['light', 'dark'] as const)
   });
 
 for (const [width, height] of [[390, 844], [1512, 944], [2560, 1440]])
-  test(`AC-3 · the page of decisions has the place of the subject, or of the conversation, and closes alone, at ${width} px`, { tag: '@flow' }, async ({ page }) => {
+  test(`AC-3 · the page of decisions has the column of the lists, or the place of the conversation, and closes alone, at ${width} px`, { tag: '@flow' }, async ({ page }) => {
     await page.clock.install({ time: now });
     await page.setViewportSize({ width, height });
     await day(page, { ...morning(), prepare: (chat) => void (chat.state.decided = decided(7)) });
     const columns = width >= 1200;
+    const three = width >= 2200;
     if (columns) {
       await page.keyboard.press('Control+k');
       await page.getByRole('searchbox').fill(search.agent);
@@ -516,12 +529,13 @@ for (const [width, height] of [[390, 844], [1512, 944], [2560, 1440]])
     const field = page.getByRole('textbox', { name: 'Message à Fleet' });
     await request(page).getByRole('radio').first().check();
     await field.fill('Un brouillon.');
-    await expect(list(page).locator('[data-part=decided]')).toHaveCount(width >= 2200 ? 1 : 0);
+    await expect(list(page).locator('[data-part=decided]')).toHaveCount(three ? 1 : 0);
     const door = sentence(page).getByRole('button', { name: 'sept questions' });
-    const box = await (columns ? beside(page) : page.getByRole('main')).boundingBox();
+    const box = await (three ? list(page) : columns ? beside(page) : page.getByRole('main')).boundingBox();
     await door.press('Enter');
     await expect(decisions(page).getByRole('heading', { level: 2 })).toBeFocused();
     expect(await decisions(page).boundingBox()).toEqual(box);
+    if (three) await expect(name(page), 'what is read stays').toContainText(search.agent);
     await page.keyboard.press('Escape');
     await expect(decisions(page)).toHaveCount(0);
     await expect(door).toBeFocused();

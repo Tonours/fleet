@@ -341,6 +341,31 @@ test('J goes through the names, the second column follows, and ten names read on
   await expect(subjects(page).locator('li button:focus')).toHaveText(new RegExp('^' + seen.at(-1)));
 });
 
+test('A key that comes back to the subject at rest waits too before it is read', { tag: '@flow' }, async ({ page }) => {
+  const rig = await day(page, { ...morning(), asks: [cause, rule, place] });
+  await expect(name(page)).toHaveText('Droits des invites');
+  await expect.poll(() => reads(rig)).toEqual(['t1']);
+  await page.clock.pauseAt(now + 60_000);
+  const press = async (key: string, subject: string) => {
+    await page.keyboard.press(key);
+    await expect(name(page)).toHaveText(subject);
+  };
+  rig.calls.length = 0;
+  await press('j', 'Droits des invites');
+  await page.clock.runFor(1000);
+  expect(reads(rig), 'it was there').toEqual([]);
+  for (const [away, back] of [['j', 'k'], ['ArrowDown', 'ArrowUp']]) {
+    if (away !== 'j') await name(page).focus();
+    await press(away, 'Reparer la ci');
+    rig.calls.length = 0;
+    await press(back, 'Droits des invites');
+    await page.clock.runFor(149);
+    expect(reads(rig), back).toEqual([]);
+    await page.clock.runFor(1);
+    await expect.poll(() => reads(rig), back).toEqual(['t1']);
+  }
+});
+
 test('J goes through what comes next too, → goes in and ← comes back to the name, while the question stays', { tag: '@flow' }, async ({ page }) => {
   await day(page, {
     ...morning(),
@@ -719,16 +744,17 @@ for (const size of ['phone', 'two', 'three'] as const)
       prepare: (chat) => { chat.queue.enabled = true; },
     });
     await expect(headline(page)).toBeVisible();
-    const second = columns(size) ? await beside(page).boundingBox() : null;
+    const box = columns(size) ? await (size === 'three' ? list(page) : beside(page)).boundingBox() : null;
     await request(page).getByRole('button', { name: /autres$/ }).click();
     const waits = page.getByRole('complementary', { name: 'Ce qui t’attend' });
     await expect(waits.getByRole('heading', { level: 2 })).toBeFocused();
     await expect(waits.getByRole('listitem')).toHaveCount(5);
-    if (second) expect(await waits.boundingBox(), 'in the second column').toEqual(second);
+    if (box) expect(await waits.boundingBox(), 'in the column of the lists').toEqual(box);
+    if (size === 'three') await expect(name(page), 'the one that asks stays beside').toHaveText('Droits des invites');
     const all = waits.getByRole('button', { name: 'Toutes les demandes' });
     const { left } = await firstLine(waits.locator('.scroller'));
     // Under the words of its title, or at the edge of a page whose title is in the bar.
-    expect(left).toBeCloseTo(second ? (await firstLine(waits.locator('[data-part=head]'))).left : 20, 0);
+    expect(left).toBeCloseTo(box ? (await firstLine(waits.locator('[data-part=head]'))).left : 20, 0);
     await all.click();
     await expect(page.getByRole('dialog', { name: 'Toutes les demandes' })).toBeVisible();
     await page.keyboard.press('Escape');
@@ -871,6 +897,14 @@ test('← and → change the column, stop at its ends, and close nothing', { tag
   await expect(page.getByRole('heading', { name: 'Filtres de recherche' })).toBeVisible();
 });
 
+test('→ on a number goes to the next column, and opens nothing', { tag: '@flow' }, async ({ page }) => {
+  await day(page, { ...morning(), asks: [] });
+  await page.getByRole('button', { name: /agents$/ }).focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(name(page)).toBeFocused();
+  await expect(page.locator('#side-pane > aside').filter({ visible: true })).toHaveCount(1);
+});
+
 test('F and R go to Fleet and to the reviews, like P to the owner’s PRs', { tag: '@flow' }, async ({ page }) => {
   await day(page, { ...morning(), asks: [] });
   const here = (space: string) => expect(page.locator('nav [aria-current]')).toHaveAccessibleName(new RegExp('^' + space));
@@ -966,16 +1000,22 @@ test('What the owner writes moves no word above it, and shows when it leaves', {
   held.release('internal');
 });
 
-test('« Tranché pour toi » is a page of the second column, and gives the place back', { tag: '@flow' }, async ({ page }) => {
-  await day(page, { ...morning(), asks: [], prepare: (chat) => { chat.state.decided = decided; } });
-  await page.locator('#decided').click();
-  const page2 = page.getByRole('complementary', { name: 'Tranché pour toi' });
-  await expect(page2.getByRole('heading', { level: 2 })).toBeFocused();
-  await expect(page.getByRole('dialog')).toHaveCount(0);
-  await page.keyboard.press('Escape');
-  await expect(page2).toBeHidden();
-  await expect(page.locator('#decided')).toBeFocused();
-});
+for (const size of ['two', 'three'] as const)
+  test(`« Tranché pour toi » is a page of the column of the lists, and gives the place back, ${size}`, { tag: '@flow' }, async ({ page }) => {
+    await resize(page, size);
+    await day(page, { ...morning(), asks: [], prepare: (chat) => { chat.state.decided = decided; } });
+    await expect(name(page)).toHaveText('Droits des invites');
+    const box = await (size === 'three' ? list(page) : beside(page)).boundingBox();
+    await page.locator('#decided').click();
+    const page2 = page.getByRole('complementary', { name: 'Tranché pour toi' });
+    await expect(page2.getByRole('heading', { level: 2 })).toBeFocused();
+    expect(await page2.boundingBox()).toEqual(box);
+    if (size === 'three') await expect(name(page), 'the subject beside stays').toHaveText('Droits des invites');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(page2).toBeHidden();
+    await expect(page.locator('#decided')).toBeFocused();
+  });
 
 for (const size of ['phone', 'two', 'three'] as const)
   test(`« Ouvrir son terminal » asks Fleet for it, and says what came of it, ${size}`, { tag: '@flow' }, async ({ page }) => {
@@ -1029,6 +1069,18 @@ for (const size of ['phone', 'two', 'three'] as const)
     await details.click();
     await expect(facts).toBeVisible();
   });
+
+test('What came of « Ouvrir son terminal » shows with what stops the field', { tag: '@flow' }, async ({ page }) => {
+  await day(page, { ...morning(), asks: [], adjust: ({ desktop }) => void Object.assign(desktop, { jump: true, agentSend: false }) });
+  await opens(page, 'Filtres de recherche');
+  await atRest(page).click();
+  const line = beside(page).locator('[data-part=line]');
+  await expect(line).toHaveText('Envoi indisponible · Lecture seule.');
+  await beside(page).getByRole('button', { name: 'Détails' }).click();
+  await page.getByRole('menuitem', { name: 'Ouvrir son terminal' }).click();
+  await expect(line).toContainText('Son terminal est affiché dans herdr.');
+  await expect(line).toContainText('Envoi indisponible · Lecture seule.');
+});
 
 test('A window that changes size keeps what is open, both drafts, the files and the place', { tag: '@flow' }, async ({ page }) => {
   await resize(page, 'three');

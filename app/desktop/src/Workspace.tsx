@@ -71,7 +71,7 @@ import { Pages, usePages, type List } from './Pages';
 import { watchdog } from './Titles';
 import { useAnswers } from './useAnswers';
 import { useMoved } from './useMoved';
-import { useWalk } from './useWalk';
+import { named, useWalk } from './useWalk';
 import { useNews, useVisit } from './visits';
 import { about, agentOf, countOf, handed, reminder, waitingList, type Waiting } from './waiting';
 import { isRecent, Personal } from './Work';
@@ -488,7 +488,9 @@ export const Workspace = memo(function Workspace(props: Props) {
   const asked = { raised, visit: visit.count };
   const recap = useReturn(props, space, asked, (decided) => openList({ kind: 'decided', decided, board }));
   const moved = useMoved(props, asked, recap, following);
-  const pages = usePages(props, daemonKey, roster, request, answered, moved, openings, waits);
+  /** An older daemon has nothing to put in the third column: it lists every subject. */
+  const spare = moved.column === null && !recap.summary;
+  const pages = usePages(props, daemonKey, roster, request, answered, moved, openings, waits, spare);
   const greeting = headline({
     board,
     now: board.at,
@@ -882,7 +884,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       return;
     }
     if (at.closest('textarea')) return;
-    if (!at.closest('[data-part=door]')) {
+    if (!at.closest(named)) {
       if (answers && !at.matches('h2, h3')) return;
       if (/^\d$/.test(key) && deciding && (answers || at === title.current || at.closest('[data-asks]'))) return;
     }

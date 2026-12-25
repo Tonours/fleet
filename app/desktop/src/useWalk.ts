@@ -3,8 +3,8 @@ import { inView } from './inView';
 import type { usePages } from './Pages';
 import { walk, type Place } from './walk';
 
-/** A name inside a sentence of the conversation, or a line of a list. */
-const named = '[data-part=door], [data-part=thread-link], [data-item]';
+/** A name inside a sentence of the conversation, or a line of a list. No key of the answers acts on it. */
+export const named = '[data-part=door], [data-part=thread-link], [data-item]';
 const row = '[data-item]:not(:disabled, details:not([open]) details > summary)';
 
 /** Whether a name shows: it can be on two lines. */
@@ -67,11 +67,8 @@ export function useWalk(pages: ReturnType<typeof usePages>, main: RefObject<HTML
         name.focus({ preventScroll: true });
         if (row) name.scrollIntoView({ block: 'nearest' });
         if (move.beside) pages.walk(move.beside);
-      } else if ('enter' in move) {
-        const { name, subject } = names[move.enter];
-        if (subject) pages.enter(subject);
-        else name.click();
-      } else if ('subject' in move) pages.turn(move.subject);
+      } else if ('enter' in move) pages.enter(move.enter);
+      else if ('subject' in move) pages.turn(move.subject);
       else {
         const title = talks(every[move.column]) ? headline.current : every[move.column].querySelector<HTMLElement>('h2');
         if (title) title.tabIndex = -1;

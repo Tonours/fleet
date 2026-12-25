@@ -33,8 +33,8 @@ type Move =
   | { subject: string }
   /** The focus goes to the title of this column. */
   | { column: number }
-  /** In the subject of this name. One that has none does what Enter does on it. */
-  | { enter: number };
+  /** In this subject. */
+  | { enter: string };
 
 function step({ columns, column, names, focus, subject, from }: Place, by: 1 | -1): Move | null {
   const inList = column === 1 && names.some((name) => name.column === 1);
@@ -72,7 +72,8 @@ export function walk(key: string, place: Place): Move | null {
     case 'ArrowRight': {
       const to = column + (key === 'ArrowRight' ? 1 : -1);
       if (to < 0 || to >= columns) return null;
-      if (to === 1 && column === 0 && names[focus]) return { enter: focus };
+      const met = to === 1 && column === 0 ? names[focus]?.subject : undefined;
+      if (met !== undefined) return { enter: met };
       const name = to === 0 && subject !== null ? names.findIndex((x) => x.column === 0 && x.subject === subject) : -1;
       return name < 0 ? { column: to } : { name };
     }

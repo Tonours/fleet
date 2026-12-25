@@ -51,8 +51,7 @@ interface Opened {
 interface OpenSubject extends Opened {
   /** Its field is alive. */
   writing?: boolean;
-  /** A key passes over it: the focus stayed on its name, that gets it back. */
-  walked?: boolean;
+  /** Gives the focus back to its name, which kept it while a key passed over it. */
   back?: () => void;
 }
 interface OpenList extends Opened {
@@ -66,12 +65,16 @@ interface Open {
   list?: OpenList;
   /** The one opened last: Escape closes it first. */
   last: Kind;
+  /** A key passes over the subject that shows, even the one at rest: it is read once the owner stays there. */
+  walked?: boolean;
 }
 
 /** How many subjects keep their page once they are closed. */
 const most = 10;
 /** The page of the subject at rest, whatever its key. */
 const atRest = 'rest';
+/** « Tous les sujets » in a third column that nothing else takes. The owner did not open it. */
+const resident: OpenList = { key: 'every', list: { kind: 'every' } };
 
 const same = (a?: AgentExactRef, b?: AgentExactRef) => !!a && a.memberId === b?.memberId && a.generation === b.generation;
 /** One that sleeps has no session. */
@@ -83,7 +86,7 @@ let count = 0;
 /**
  * The pages of Fleet beside the conversation: one subject and one list at a time, over the subject that the app
  * chooses. On one page only what the owner opened shows, in the place of the conversation. On three columns a list
- * of subjects takes the third one. One field is live at a time, the one for the Chief or the one here.
+ * takes the third one. One field is live at a time, the one for the Chief or the one here.
  */
 export function usePages(
   scope: Scope,
@@ -95,6 +98,8 @@ export function usePages(
   { threads: moved, act }: { threads: Known['moved']; /** The owner opens an agent. */ act: () => void },
   visit: number,
   waits: readonly Waiting[],
+  /** Nothing else takes the third column. */
+  spare: boolean,
 ) {
   const columns = useMedia('(min-width: 75rem)');
   const three = useMedia('(min-width: 137.5rem)');
@@ -108,8 +113,9 @@ export function usePages(
 
   /** One gesture can act twice: each time on what the last one left. */
   const [open, set] = useState<Open>({ last: 'list' });
-  const { subject, list, last } = open;
-  const leave = (kind: Kind) => set((open) => ({ ...open, [kind]: undefined }));
+  const { subject, last, walked } = open;
+  const list = open.list ?? (three && spare ? resident : undefined);
+  const leave = (kind: Kind, walked = false) => set((open) => ({ ...open, [kind]: undefined, walked }));
   const [pages, draw] = useState<readonly Drawn[]>([]);
   /** The pages that showed, the last one at the end. */
   const [used, use] = useState<readonly string[]>([]);
@@ -141,8 +147,8 @@ export function usePages(
   const twin = pages.find(({ key, ref, invalid }) => key !== own && !invalid && goesOn(resting, ref))?.key;
   const rest = twin && (twin === subject?.key || !pages.some(({ key }) => key === own)) ? twin : own;
 
-  /** A list of subjects in the third column. */
-  const aside = three && (list?.list.kind === 'every' || list?.list.kind === 'counted');
+  /** A list in the third column. */
+  const aside = three && !!list;
   /** What the owner opened that takes the second column, or the only page. */
   const over: Kind | undefined =
     subject && (!list || aside || last === 'subject') ? 'subject' : list && !aside ? 'list' : undefined;
@@ -170,11 +176,11 @@ export function usePages(
   /** Without what the owner opened, the second column shows the subject at rest. */
   const bare = columns && (!list || aside);
   /** The app shows this subject by itself, and nothing else is open under it: there is nothing to close. */
-  const resident = bare && !!subject && subject.key === rest && !subject.from;
+  const settled = bare && !!subject && subject.key === rest && !subject.from;
   /** Questions that are answered at once go from one agent to the other, and back, before their answer. */
   const linked = !!request?.decision && request.decision !== request.id;
   /** It is at rest from now on, unless the owner writes there: the next answer turns the page. */
-  if (resident && !subject.writing && !linked) leave('subject');
+  if (settled && !subject.writing && !linked) leave('subject');
   const top = ([last, last === 'list' ? 'subject' : 'list'] as const).find((kind) => open[kind]);
 
   const mine = (ref?: AgentExactRef) => !!request?.thread && ref?.memberId === request.thread;
@@ -189,8 +195,9 @@ export function usePages(
 
   const beside: Beside = columns ? (shown && asks(shown)) || ask : undefined;
 
-  /** Nothing covers what the first column asks. A list of the third column stays. */
-  const clear = () => set(({ list }) => ({ list: aside ? list : undefined, last: 'list' }));
+  /** Nothing covers what the first column asks. With three columns « Tous les sujets », or a part of it, stays. */
+  const clear = () =>
+    set(({ list }) => ({ list: three && (list?.list.kind === 'every' || list?.list.kind === 'counted') ? list : undefined, last: 'list' }));
   /** The page at rest has the words of what the first column asks. */
   const take = () => choose(turn(now, visit, request));
   /** The subject of what the first column asks takes the second one. */
@@ -203,20 +210,20 @@ export function usePages(
     arrive({ key: atRest, arrival: {} });
   }
   const pageOf = (ref: AgentExactRef) => left.find((page) => !page.invalid && same(ref, page.ref));
-  function put(ref: AgentExactRef, how: Omit<OpenSubject, 'key'>, invalid = false) {
+  function put(ref: AgentExactRef, { walked, ...how }: Omit<OpenSubject, 'key'> & Pick<Open, 'walked'>, invalid = false) {
     const page = invalid ? undefined : pageOf(ref);
     const key = page?.key ?? (invalid ? `left:${++count}` : JSON.stringify([ref.memberId, ref.generation]));
     const now = { key, ref, invalid, shown: mine(ref) ? request!.id : null };
     draw(page ? left.map((one) => (one === page ? now : one)) : [...left, now]);
     if (page?.key === rest && now.shown) take();
-    set((open) => ({ ...open, subject: { ...how, key }, last: 'subject' }));
+    set((open) => ({ ...open, subject: { ...how, key }, last: 'subject', walked }));
     if (how.arrival) arrive({ key, arrival: how.arrival });
   }
   /** Nothing has to be opened to show it. */
   const showsBy = (ref: AgentExactRef) => bare && same(ref, resting);
   /** What the owner opened gives its place to the subject at rest, whose title takes the focus. */
-  function settle() {
-    leave('subject');
+  function settle(walked = false) {
+    leave('subject', walked);
     arrive({ key: atRest, arrival: {} });
   }
 
@@ -252,13 +259,14 @@ export function usePages(
         waits: asked || (columns && mine(page.ref)) ? undefined : waits.find(({ thread }) => thread && thread === page.ref?.memberId),
         arrival: arrived && (arrived.key === page.key || (arrived.key === atRest && page.key === rest)) ? arrived.arrival : undefined,
         opened: open,
-        closes: open && !resident,
-        walked: open && !!subject.walked,
+        closes: open && !settled,
+        walked: !!walked,
         writing: open && !!subject.writing,
       };
     }),
     list: list && {
       ...list,
+      closes: !!open.list,
       hidden: over === 'subject' && !aside,
       arrival: arrived?.key === list.key ? arrived.arrival : undefined,
     },
@@ -288,7 +296,7 @@ export function usePages(
     walk(id: string) {
       const ref = find(id);
       if (!ref || writes) return;
-      if (showsBy(ref)) leave('subject');
+      if (showsBy(ref)) leave('subject', true);
       else put(ref, { walked: true, back: opener() });
     },
     /** Another subject in the place of this one. Closing it leads back to what opened the first. */
@@ -296,7 +304,7 @@ export function usePages(
       const ref = find(id);
       if (!ref) return;
       act();
-      if (showsBy(ref)) return settle();
+      if (showsBy(ref)) return settle(true);
       put(ref, { from: subject?.from, arrival: { back: subject?.back ?? subject?.arrival?.back ?? opener() }, walked: true });
     },
     /** `back` when it takes the place of another list. */
@@ -313,7 +321,7 @@ export function usePages(
     },
     /** The field for the Chief comes alive. */
     listen() {
-      set((open) => ({ ...open, subject: resident ? undefined : open.subject && { ...open.subject, writing: false } }));
+      set((open) => ({ ...open, subject: settled ? undefined : open.subject && { ...open.subject, writing: false } }));
     },
     /** What is open no longer leads back to where it was opened. */
     stay() {
@@ -419,7 +427,7 @@ export function Pages({
           shown={shown}
           hidden={list.hidden}
           arrival={list.arrival}
-          close={() => close('list')}
+          close={list.closes ? () => close('list') : undefined}
         >
           {(kind) => {
             if (kind.kind === 'decided') return <DecidedPage decided={kind.decided} board={kind.board} />;
@@ -490,7 +498,7 @@ function Listed({
       title={name}
       dot={state && <Dot tone={tones[state]} />}
       heading={heading}
-      list={list.kind === 'every' || list.kind === 'counted'}
+      list
     >
       {children(list)}
     </Page>

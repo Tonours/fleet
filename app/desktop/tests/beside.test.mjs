@@ -45,6 +45,25 @@ test('the words of a request show before its decision says who asks, and stay in
   assert.deepEqual(page(then(read, { request: { ...ask('q2', 'photo'), decision: 'decision' } })), ['photo', 'q2', 2]);
   const lost = then(then(was, { request: ask('q1', 'photo') }), { request: ask('q1', null) });
   assert.equal(lost.thread, 'photo', 'one that can no longer be answered keeps its page');
+  const sure = then(was, { request: ask('q1', 'photo') });
+  for (const again of [then(sure, { request: unread('q1') }, 2), turn(sure, 1, unread('q1'))])
+    assert.deepEqual(page(again), ['photo', 'q1', 1], 'its decision is read again');
+});
+
+test('the page of a group goes to the agent whose question comes first, once its decision is read', () => {
+  const group = { id: 'group', decision: 'group', text: 'Deux questions sur les rôles' };
+  const was = open({ request: { ...group, thread: 'menus' } });
+  assert.deepEqual(page(was), ['menus', 'group', 1], 'its label');
+  const first = { ...ask('q1', 'photo'), decision: 'group' };
+  const read = then(was, { request: first });
+  assert.deepEqual(page(read), ['photo', 'q1', 2], 'on a page of its own');
+  assert.equal(then(read, { request: first }), read);
+  assert.deepEqual(page(then(was, { request: first }, 2)), ['photo', 'q1', 2], 'the owner is back');
+  assert.deepEqual(page(turn(was, 1, first)), ['photo', 'q1', 2], 'the owner brings it');
+  const own = then(was, { request: { ...ask('q2', 'menus'), decision: 'group' } });
+  assert.deepEqual(page(own), ['menus', 'q2', 1], 'its label was right');
+  const other = then(open({ request: ask('q1', 'menus') }), { request: ask('q1', 'photo') });
+  assert.deepEqual(page(other), ['photo', 'q1', 2], 'whatever its id');
 });
 
 test('a report has no words to read beside it: the page waits for the agent that it is about', () => {

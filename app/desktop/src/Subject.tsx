@@ -37,6 +37,7 @@ import { useSingleKeys } from './singleKeys';
 import { useStill } from './still';
 import { tones } from './SubjectList';
 import { kindOf } from './subjects';
+import { named } from './useWalk';
 import type { Waiting } from './waiting';
 
 const gone = 'Cette activité a changé ou ne figure plus dans le dernier relevé. Aucune autre session n’a été substituée.';
@@ -86,6 +87,8 @@ interface Asked {
 /** The words over all that came since: those of a request, else the last ones of the agent. */
 interface Top extends Pick<Asked, 'id' | 'text' | 'question'> {
   at?: number;
+  /** When the page took them, for a request whose time is not known: only what comes after can be a reply. */
+  taken?: number;
   /** Shown as they were written, not as Markdown. */
   plain?: boolean;
 }
@@ -223,6 +226,7 @@ function Exchange({
     ...asked,
     id: 'request:' + asked.id,
     at: asked.at ? Date.parse(asked.at) : undefined,
+    taken: Date.parse(now),
     plain: true,
   };
   const newest: Top | null = request ?? (last ? { id: last.key, at: last.time, text: last.body } : null);
@@ -256,7 +260,7 @@ function Exchange({
   });
 
   const rest = entries.filter(({ key }) => key !== top?.id);
-  const { past, since } = parted(rest, top ? (top.at ?? Infinity) : undefined);
+  const { past, since } = parted(rest, top?.at ?? top?.taken);
   const [open, unfold] = useState(unfolds);
   const [wide, widen] = useState(unfolds);
   if (unfolds && !wide) {
@@ -271,9 +275,11 @@ function Exchange({
   const folds = past.length > 0 || earlier;
   const history = useId();
 
+  /** A live field says it of the messages to its agent, on its own line. */
+  const failed = !stopped && (dialogue.streamFailed || (dialogue.readFailed && !live));
   const notice = !target
     ? !top && stopped
-    : dialogue.streamFailed && !stopped
+    : failed
       ? 'Son dernier message n’a pas pu être lu.'
       : top || since.length > 0 || (stopped && !known)
         ? null
@@ -336,9 +342,9 @@ function Exchange({
             </div>
           )}
           {notice && (
-            <p role={dialogue.streamFailed ? 'status' : undefined} className="m-0 text-sm/6">
+            <p role={failed ? 'status' : undefined} className="m-0 text-sm/6">
               {notice}{' '}
-              {dialogue.streamFailed && !stopped && (
+              {failed && (
                 <Button
                   variant="link"
                   className="p-0"
@@ -565,7 +571,7 @@ export const Subject = memo(
             if (e.key !== 'Escape' || e.defaultPrevented || e.nativeEvent.isComposing) return;
             e.preventDefault();
             title.current?.focus({ preventScroll: true });
-          } else if (answers && /^[1-9]$/.test(e.key)) keys.current?.(e);
+          } else if (answers && /^[1-9]$/.test(e.key) && !(e.target as Element).closest(named)) keys.current?.(e);
         }}
         tools={
           item && (

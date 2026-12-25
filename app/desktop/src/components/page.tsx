@@ -74,7 +74,7 @@ export function Page({
   dot?: ReactNode;
   state?: string;
   tools?: ReactNode;
-  /** It lists subjects: with three columns it has the third one. */
+  /** A list: with three columns it has the third one. */
   list?: boolean;
   /** The digits answer from it. */
   asks?: boolean;

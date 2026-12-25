@@ -49,11 +49,15 @@ export interface AtRest {
 /** A check has nothing to read beside it. A decision has once it is read, or as soon as the board gives its words. */
 const readable = (request: Known['request']) => !!request && (!!request.thread || request.text !== undefined);
 
+/** The board gives a group the label of one agent. Its decision, once read, can start with the question of another. */
+const another = (thread: string | null | undefined, request: Known['request']) =>
+  !!thread && !!request?.thread && request.thread !== thread;
+
 /** The page of a request: its words, and its subject as soon as its decision says who asks. */
 export function turn(was: AtRest | null, visit: number, request: Known['request']): AtRest | null {
   if (!request || !readable(request)) return was;
   const { id, thread } = request;
-  if (was?.shown === id) return { ...was, visit, request: id, thread: was.thread ?? thread };
+  if (was?.shown === id && !another(was.thread, request)) return { ...was, visit, request: id, thread: was.thread ?? thread };
   return { visit, request: id, shown: id, thread, page: (was?.page ?? 0) + 1 };
 }
 
@@ -88,6 +92,7 @@ export function follow(was: AtRest | null, visit: number, { request, answered, m
   if (same || was.request === null) {
     const own = was.shown !== null &&
       ((same && was.shown === was.request) || (!!request?.thread && request.thread === was.thread));
+    if (own && another(was.thread, request)) return turn(was, visit, request);
     const shown = own ? id : was.shown;
     const thread = own ? (was.thread ?? request?.thread) : was.thread;
     return was.request === id && was.shown === shown && was.thread === thread ? was : { ...was, request: id, shown, thread };

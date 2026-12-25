@@ -196,6 +196,30 @@ test('The digits answer from the page of the one that asks, and from no other na
   await expect(choice(page, 2)).toBeChecked();
 });
 
+test('In the page of the one that asks, a digit on a name or in the menu picks no answer', { tag: '@flow' }, async ({ page }) => {
+  const rig = await day(page, { ...morning(), adjust: ({ desktop }) => void Object.assign(desktop, { jump: true }) });
+  says(rig, 't0', 'Le même test casse dans `filtres-de-recherche`.', now - 1000);
+  rig.subjects[0].note = 'Attend ta réponse';
+  await poll(page);
+  const free = request(page).getByRole('textbox');
+  const link = beside(page).getByRole('link', { name: 'Ouvrir le fil filtres-de-recherche' });
+  await link.focus();
+  await page.keyboard.press('3');
+  await expect(free, '« Autre réponse »').toHaveCount(0);
+  await expect(link).toBeFocused();
+  await page.keyboard.press('1');
+  await expect(headline(page), '1 goes to the question').toBeFocused();
+  await expect(picked(page)).toHaveCount(0);
+
+  await beside(page).getByRole('button', { name: 'Détails' }).click();
+  const tool = page.getByRole('menuitem', { name: 'Ouvrir son terminal' });
+  await expect(tool).toBeVisible();
+  for (const key of ['3', '2', '1']) await page.keyboard.press(key);
+  await expect(tool).toBeVisible();
+  await expect(free).toHaveCount(0);
+  await expect(picked(page)).toHaveCount(0);
+});
+
 for (const [where, width, height] of [
   // Going to the question closes the page that covers it. It is the same page that opens again.
   ['on one page', 900, 944],
@@ -406,6 +430,34 @@ test('Under a question whose time is not known, the words of before do not pass 
   await expect(beside(page)).not.toContainText('après deux relances.');
 });
 
+test('Under a question whose time is not known, what the owner writes to its agent shows, then the reply', { tag: '@flow' }, async ({ page }) => {
+  let at = now;
+  const rig = await day(page, {
+    ...morning(),
+    adjust(board) {
+      board.at = new Date(at).toISOString();
+      board.needsYou.questions.items.forEach((one) => delete one.createdAt);
+    },
+  });
+  await atRest(page).click();
+  await live(page).fill('Regarde aussi la page des tarifs.');
+  await page.keyboard.press('Enter');
+  const mine = beside(page).getByRole('article').filter({ hasText: 'Regarde aussi la page des tarifs.' });
+  await expect(mine).toContainText('En file');
+  rig.chat.direct[0].received = now + 1000;
+  await page.clock.runFor(2000);
+  await expect(mine).toContainText('Remis à l’agent');
+  Object.assign(rig.chat.direct[0], { answered: now + 2000, reply: 'Je la regarde aussi.' });
+  await page.clock.runFor(2000);
+  await expect(mine).toContainText('Répondu');
+  at = now + 5000;
+  await poll(page);
+  await afterWorkspaceResize(page);
+  await expect(beside(page).getByText('Je la regarde aussi.')).toBeVisible();
+  await expect(texts(page).first()).toHaveText(cause.text);
+  await expect(beside(page), 'what it said before').not.toContainText('après deux relances.');
+});
+
 test('An agent that asks leaves its last words where the owner reads them, until « Lire pourquoi »', { tag: '@flow' }, async ({ page }) => {
   const rig = await day(page, { subjects: [{ ...portal, state: 'working', said: steps }, search] });
   await expect(name(page)).toHaveText('Iris');
@@ -532,6 +584,66 @@ test('A request shows its words at once, and its agent once its decision is read
   await expect(name(page)).toHaveText('Droits des invites');
   await expect(name(page)).toBeFocused();
   expect(await text.boundingBox()).toEqual(at);
+});
+
+/** A group: the board gives it the label of Iris, and it starts with the question of Oscar. It cannot be read until `reads`. */
+async function group(page: Page) {
+  let refused = true;
+  const rig = await day(page, {
+    ...morning(),
+    asks: [{ ...cause, linked: [rule] }],
+    prepare({ decisions }) {
+      const { handle } = decisions;
+      decisions.handle = (q) => {
+        const reply = refused ? 'rejected' : handle(q);
+        if (typeof reply === 'object' && 'questions' in reply) reply.questions.reverse();
+        return reply;
+      };
+    },
+  });
+  await expect(request(page)).toContainText('Lecture impossible.');
+  await expect(name(page)).toHaveText('Reparer la ci');
+  return {
+    ...rig,
+    async reads() {
+      refused = false;
+      await request(page).getByRole('button', { name: 'Recharger' }).click();
+      await expect(request(page)).toContainText('Deux agents ont besoin de la même règle');
+    },
+  };
+}
+
+test('The page of a group goes to the agent whose question comes first, once its decision is read', { tag: '@flow' }, async ({ page }) => {
+  const rig = await group(page);
+  await rig.reads();
+  await expect(name(page)).toHaveText('Droits des invites');
+  await expect(texts(page)).toHaveText([rule.text]);
+  await expect.poll(() => reads(rig).at(-1)).toBe('t1');
+  await atRest(page).click();
+  await live(page).fill('Je regarde.');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => rig.chat.direct.map(({ thread }) => thread)).toEqual(['t1']);
+});
+
+test('A page where the owner writes to the label of a group keeps its agent, and takes no question of another', { tag: '@flow' }, async ({ page }) => {
+  const rig = await group(page);
+  await atRest(page).click();
+  await live(page).fill('Corrige la cause.');
+  await rig.reads();
+  await expect(why(page), 'its words are on another page').toBeVisible();
+  await expect(name(page)).toHaveText('Reparer la ci');
+  await expect(live(page)).toHaveValue('Corrige la cause.');
+  await expect(beside(page)).not.toContainText('Deux agents ont besoin de la même règle');
+  await name(page).focus();
+  await page.keyboard.press('3');
+  await expect(request(page).getByRole('textbox'), '« Autre réponse »').toHaveCount(0);
+
+  await choice(page, 1).check();
+  await request(page).getByRole('button', { name: 'Continuer' }).click();
+  await expect(request(page)).toContainText('On corrige la cause de la panne');
+  await expect(why(page), 'the next question is its own').toHaveCount(0);
+  await expect(texts(page).first()).toHaveText(cause.text);
+  await expect(live(page)).toHaveValue('Corrige la cause.');
 });
 
 test('A decision that is not in the reading has its words beside once it is read, never its label', { tag: '@flow' }, async ({ page }) => {
@@ -1269,6 +1381,32 @@ test('The session at rest is read once, then when it moved, and the one that is 
   expect(reads(rig), 'one page, where it does not show').toEqual([]);
 });
 
+test('A discussion that another space hides is not read, and is read again once Fleet is back', { tag: '@flow' }, async ({ page }) => {
+  const rig = await day(page, { ...morning(), asks: [] });
+  await opens(page, 'Nora');
+  await expect(beside(page)).toContainText('Les filtres sont faits.');
+  await page.clock.pauseAt(now + 60_000);
+  const read = () => rig.calls.filter((call) => call['agent-stream'] ?? call['agent-history']).length;
+  for (const [key, space] of [['p', 'Mes PR'], ['r', 'Reviews']]) {
+    await page.keyboard.press(key);
+    await expect(page.locator('nav [aria-current]')).toHaveAccessibleName(new RegExp('^' + space));
+    await expect
+      .poll(async () => {
+        const before = read();
+        await page.waitForTimeout(100);
+        return read() - before;
+      }, 'what was being read has come')
+      .toBe(0);
+    rig.calls.length = 0;
+    await page.clock.runFor(10_000);
+    expect(read(), space).toBe(0);
+    says(rig, 't2', `Dit pendant que tu lisais ${space}.`, now);
+    await page.keyboard.press('f');
+    await expect(beside(page), 'at once').toContainText(`Dit pendant que tu lisais ${space}.`);
+    expect(reads(rig)).toEqual(['t2']);
+  }
+});
+
 test('A field that has left with its page is no longer followed', { tag: '@flow' }, async ({ page }) => {
   await page.addInitScript(() => {
     const followed = new Set<Element>();
@@ -1366,6 +1504,41 @@ test('A session that cannot be read says so and can be read again, and an outage
   await expect(foot).not.toContainText('Discussion suspendue');
   await expect(atRest(page)).toBeVisible();
   expect(reads(rig)).toEqual(['t0']);
+});
+
+test('At rest too, messages to an agent that cannot be read say so, and can be read again', { tag: '@flow' }, async ({ page }) => {
+  const rig = await day(page, { ...morning(), asks: [] });
+  await expect(beside(page)).toContainText('La CI casse au même endroit');
+  await atRest(page).click();
+  await live(page).fill('Relance la CI.');
+  await page.keyboard.press('Enter');
+  await expect(beside(page)).toContainText('En file');
+  await chiefAtRest(page).click();
+  await expect(atRest(page)).toBeVisible();
+
+  const held = rig.holdRequest('agent-history');
+  Object.assign(rig.chat.direct[0], { received: now + 500, answered: now + 1000, reply: 'C’est relancé.' });
+  rig.subjects[0].note = 'Reprise';
+  await poll(page);
+  await expect.poll(held.calls).toBe(1);
+  held.release('timeout');
+  const again = beside(page).getByRole('button', { name: 'Réessayer' });
+  await expect(beside(page)).toContainText('Son dernier message n’a pas pu être lu.');
+  await expect(beside(page), 'what was read stays').toContainText('La CI casse au même endroit');
+  await expect(beside(page)).not.toContainText('C’est relancé.');
+  await again.press('Enter');
+  await expect(name(page)).toBeFocused();
+  await expect(beside(page)).toContainText('C’est relancé.');
+  await expect(again).toHaveCount(0);
+
+  await atRest(page).click();
+  const late = rig.holdRequest('agent-history');
+  await expect.poll(late.calls).toBe(1);
+  // No other reading comes by itself.
+  await page.clock.pauseAt(now + 120_000);
+  late.release('timeout');
+  await expect(beside(page).locator('.foot')).toContainText('Lecture du fil privé impossible.');
+  await expect(again, 'said once').toHaveCount(0);
 });
 
 test('A session that goes further back than what was read does not say that its agent said nothing', { tag: '@flow' }, async ({ page }) => {
@@ -1677,6 +1850,29 @@ test('With an older daemon the third column holds the return card, which j reach
   await expect(card).toHaveCount(1);
   await expect(atWork).toContainText('travaillent');
 });
+
+for (const [what, dialogue] of [['has nothing to sum up', true], ['has no conversation', false]] as const)
+  test(`The third column lists every subject when an older daemon ${what}`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 2560, height: 1440 });
+    await day(page, {
+      ...morning(),
+      adjust: ({ desktop }) => void (desktop.dialogue = dialogue),
+      prepare: (chat) => void chat.reads.set('feed', 1200),
+    });
+    const all = subjects(page);
+    await expect(all.getByRole('listitem')).toHaveCount(7);
+    await expect(all.getByRole('button', { name: /^Fermer/ }), 'there is nothing to close').toHaveCount(0);
+    await expect(headline(page)).toBeFocused();
+    await all.getByRole('button', { name: /^Nora/ }).click();
+    await expect(name(page)).toHaveText('Nora');
+    for (let i = 0; i < 2; i++) await page.keyboard.press('Escape');
+    await expect(name(page)).toHaveText('Reparer la ci');
+    await expect(all).toBeVisible();
+
+    await page.setViewportSize({ width: 2100, height: 1440 });
+    await expect(all).toHaveCount(0);
+    await expect(name(page)).toHaveText('Reparer la ci');
+  });
 
 test('One button is filled over the columns: the answer that is ready, before the message', { tag: '@flow' }, async ({ page }) => {
   await day(page, morning());

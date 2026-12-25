@@ -507,7 +507,7 @@ export function AgentField({ dialogue, name, field, line, write }: {
   dialogue: Dialogue;
   name: string;
   field: RefObject<HTMLTextAreaElement | null>;
-  /** Said there when nothing stops the owner. */
+  /** Said after what stops the owner. */
   line?: ReactNode;
   /** The owner writes here from now on. */
   write: () => void;
@@ -520,7 +520,10 @@ export function AgentField({ dialogue, name, field, line, write }: {
   }, [written, field]);
   return (
     <>
-      <FootLine>{halts(dialogue, () => field.current?.focus({ preventScroll: true })) || line}</FootLine>
+      <FootLine>
+        {halts(dialogue, () => field.current?.focus({ preventScroll: true }))}
+        {line}
+      </FootLine>
       <div className="composer-box flex items-end gap-2">
         <textarea
           spellCheck={false}

@@ -119,8 +119,9 @@ test('← and → change the column, stop at the ends and close nothing', () => 
   for (const key of ['ArrowLeft', 'ArrowRight']) assert.equal(walk(key, { ...wide, columns: 1, focus: 0 }), null);
 });
 
-test('→ on a name of the conversation goes in, and ← comes back to it', () => {
-  assert.deepEqual(walk('ArrowRight', { ...wide, focus: 1 }), { enter: 1 });
+test('→ on a name of the conversation goes in its subject, and ← comes back to it', () => {
+  assert.deepEqual(walk('ArrowRight', { ...wide, focus: 1 }), { enter: 'export' });
+  assert.deepEqual(walk('ArrowRight', { ...wide, focus: 2 }), { column: 1 }, 'what has no subject is not pressed');
   assert.deepEqual(walk('ArrowLeft', { ...wide, column: 1, subject: 'export' }), { name: 1 });
   assert.deepEqual(walk('ArrowLeft', { ...wide, column: 1, subject: 'photo' }), { column: 0 });
   assert.deepEqual(walk('ArrowLeft', { ...wide, column: 1, subject: null }), { column: 0 });

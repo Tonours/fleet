@@ -352,9 +352,15 @@ export async function tour(page: Page, visit: Visit) {
   await visit('Décision · dernière étape', 'Relire');
   await card.getByRole('button', { name: 'Relire', exact: true }).click();
   await visit('Décision · relecture', 'Envoyer les 3 réponses');
-  rig.chat.decisions.flags.change = 'replace';
+  // The question changes as the answer leaves: a reading that saw it before would take the button away.
+  const { handle } = rig.chat;
+  rig.chat.handle = (q) => {
+    if (q.answer) rig.chat.decisions.flags.change = 'replace';
+    return handle(q);
+  };
   await card.getByRole('button', { name: 'Envoyer les 3 réponses' }).click();
   await expect(card.getByText('Ouvrir la version actuelle')).toBeVisible();
+  rig.chat.handle = handle;
   await visit('Décision · conflit', 'Ouvrir la version actuelle');
   await card.getByRole('button', { name: 'Ouvrir la version actuelle' }).click();
   await expect(card.getByRole('button', { name: 'Vérifier et continuer' })).toBeVisible();

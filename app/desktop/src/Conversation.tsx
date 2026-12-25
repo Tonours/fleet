@@ -1044,24 +1044,27 @@ export function Conversation({
     setAttachments((all) => all.filter((item) => item.about !== canonical));
     for (const read of reads.current) if (read.about === canonical) reads.current.delete(read);
   }
+  /** Another window may have written since: what the device keeps goes before what this one shows, if it could keep it. */
+  function newest(message: StoredPendingMessage) {
+    const [own, about] = [':draft', ':about:draft'].map((name) => localStorage.getItem(prefix + id.current + name));
+    const writing = storageIssue || (own === null && about === null) ? latest.current : restored(own, about, message);
+    return { writing, apart: about !== null };
+  }
   /** The Chief or the queue has a message: its text and its files are no longer to send. */
   function arrived(message: StoredPendingMessage) {
-    const key = prefix + id.current;
     const mine = pendingAttachmentIds.current?.operation === message.operation;
     const gone = new Set(mine ? pendingAttachmentIds.current?.ids : []);
     /** Another window sent it: the files of this one did not leave. */
-    const left = mine ? [] : held.current;
-    /** Another window may have written since: what the device keeps goes before what this one shows, if it could keep it. */
-    const kept = [localStorage.getItem(key + ':draft'), localStorage.getItem(key + ':about:draft')] as const;
-    if (!storageIssue && kept.some((text) => text !== null)) latest.current = restored(...kept, message);
-    const next = received(latest.current, message, left, kept[1] !== null);
+    const left = mine ? [] : [...held.current, ...reads.current];
+    const { writing, apart } = newest(message);
+    const next = received(writing, message, left, apart);
     write(next);
     setAttachments((all) => housed(all.filter((item) => !gone.has(item.id)), next));
     if (mine) pendingAttachmentIds.current = undefined;
   }
   useLayoutEffect(() => {
     if (!reference || !page) return;
-    write(propose(latest.current, reference, attachments));
+    write(propose(latest.current, reference, [...attachments, ...reads.current]));
     onReferenced?.();
   }, [reference, page]);
 
@@ -1472,7 +1475,7 @@ export function Conversation({
       setStorageIssue(true);
       return;
     }
-    if (about) write(sending(latest.current, pendingRecord));
+    if (about) write(sending(latest.current, pendingRecord, newest(pendingRecord).writing));
     pendingAttachmentIds.current = { operation: op, ids: pendingFiles.map((item) => item.id) };
     sent.current = op;
     sequence.current++;
@@ -1546,8 +1549,9 @@ export function Conversation({
     !!page &&
     (!chiefHome || !!alertsVisit || page.quiet || page.watches.length > 0 || (page.reviews?.length ?? 0) > 0);
   /**
-   * On one page the opening comes after what was said when it was raised, and before what was said since, the
-   * owner's last answer too: the next request comes where they look, and what became of the answer right under it.
+   * On one page the opening comes after what was said when it was raised, and before what was said since. The answer
+   * that raised it is under it on purpose, though it is older: the next request takes the very place of the one that
+   * was answered, where the owner looks, and what became of their answer is right under it (docs/desktop.md).
    */
   const [above, setAbove] = useState<{ raised?: Props['raised']; seq: number; at: number }>({
     seq: Infinity,
@@ -1559,7 +1563,7 @@ export function Conversation({
       setAbove({ raised, seq: last?.seq ?? 0, at: Math.max(cleared.at, last?.sent ?? 0, ...times) });
   }
   /**
-   * An answer of this window has its rank: `raised` does not count the one that raised it. Its time is all that
+   * An answer of this window has its rank: `raised` never counts the one that raised it, until the next visit. Its time is all that
    * is known of one given in a terminal.
    */
   const isNew = (item: (typeof told)[number]) => {

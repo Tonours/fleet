@@ -606,7 +606,7 @@ test('Every space goes down to the bottom of the window, under a late line too',
   for (const line of [0, 41]) {
     late = line > 0;
     await rig.refresh();
-    await expect(page.locator('[data-part=late] p, [data-part=late] div').first()).toBeVisible({ visible: late });
+    await expect(page.locator('[data-part=late] > *')).toHaveCount(late ? 1 : 0);
     for (const space of ['Fleet', 'Mes PR', 'Reviews']) {
       await tab(page, space).click();
       const [[, top, , bottom]] = await edges(page, 'main');

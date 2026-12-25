@@ -787,15 +787,25 @@ for (const [change, drop] of [
 ] as const)
   test(`A tool found before ${change} opens nothing and says so`, { tag: '@flow' }, async ({ page }) => {
     await page.clock.install({ time: now });
-    const rig = await start(page, { checks: true, adjust: empty });
+    let gone = false;
+    const rig = await start(page, {
+      checks: true,
+      adjust: (board) => {
+        empty(board);
+        board.sources[0].stale = gone;
+      },
+    });
     await page.keyboard.press('p');
     await page.keyboard.press('Control+k');
     await page.getByRole('searchbox').fill('bloqués');
     const item = page.getByRole('group', { name: 'Menu' }).getByRole('option');
     await expect(item).toHaveText(name);
     if (drop) {
+      gone = true;
       rig.blockages.enabled = false;
       await page.clock.runFor(6_000);
+      // The reading without the tool also has a late source. Once its line shows, the page has that reading.
+      await expect(page.locator('[data-part=late]')).toContainText('GitHub ne répond plus');
     } else {
       const held = rig.holdRequest('snapshot');
       await page.clock.runFor(6_000);

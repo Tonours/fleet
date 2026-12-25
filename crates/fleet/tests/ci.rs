@@ -313,8 +313,11 @@ fn shards(workflow: &Value, tests: &str) -> Vec<u64> {
     shards
 }
 
-/// How a shard runs its slice, twice as many tests at a time as it has cores, then signs. Every machine holds the
-/// whole suite, so the slices leave no test out.
+/// The crates that hold the suite, the same on every machine: a slice is cut from the list of all tests, so a machine
+/// with other crates would leave some out.
+const CRATES: &str = r#"targets="$(node scripts/test-crates.mjs 4)""#;
+
+/// How a shard runs its slice, twice as many tests at a time as it has cores, then signs.
 fn run_and_sign(suite: &str, shards: &[u64], test_threads: u8) -> [String; 2] {
     let slice = format!("slice:${{{{ matrix.shard }}}}/{}", shards.len());
     [
@@ -354,7 +357,7 @@ fn runs_clippy_and_the_full_suite_on_linux() {
             r#"sudo apt-get "${sources[@]}" install -y bubblewrap"#,
             "sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0",
             "sudo mount -t tmpfs -o size=6g,mode=1777,nr_inodes=0 tmpfs /tmp",
-            r#"targets="$(node scripts/test-crates.mjs 4)""#,
+            CRATES,
             run.as_str(),
             "cargo test --config .github/cargo.toml --locked --no-fail-fast --doc",
             sign.as_str(),
@@ -395,7 +398,7 @@ fn runs_the_full_suite_on_macs_whether_or_not_linux_could_compile_it() {
     assert_eq!(
         commands(step("compile")),
         [
-            r#"targets="$(node scripts/test-crates.mjs 4)""#,
+            CRATES,
             "cargo nextest archive --config .github/cargo.toml --locked --target aarch64-apple-darwin $targets --archive-file target/suite.tar.zst"
         ]
     );
@@ -434,9 +437,11 @@ fn runs_the_full_suite_on_macs_whether_or_not_linux_could_compile_it() {
         (missing, "dtolnay/rust-toolchain"),
         (
             missing,
-            "sudo mdutil -a -i off\n\
-             targets=\"$(node scripts/test-crates.mjs 3)\"\n\
-             cargo nextest archive --config .github/cargo.toml --locked $targets --archive-file target/suite.tar.zst",
+            &format!(
+                "sudo mdutil -a -i off\n\
+                 {CRATES}\n\
+                 cargo nextest archive --config .github/cargo.toml --locked $targets --archive-file target/suite.tar.zst"
+            ),
         ),
         (
             Some("steps.linux-suite.outcome != 'success' && matrix.shard == 1"),

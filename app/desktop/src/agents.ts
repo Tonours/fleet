@@ -562,6 +562,7 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
     const project = safeAgentName(agent.project);
     items.push({
       ...outsideMission,
+      // Each one is a file of the configuration, by its name: no two share it.
       key: keyOf('catalogue', name, project),
       source: 'catalogue',
       sourceLabel: 'Catalogue',

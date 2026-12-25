@@ -1017,11 +1017,10 @@ export function Conversation({
     const key = prefix + id.current;
     try {
       const { own, proposals } = next;
-      /** Once empty, the list stays beside a text of the owner: without one, that text would pass for the one draft of an older app. */
-      const listed = proposals.length || (own && localStorage.getItem(key + ':about:draft'));
+      /** A text of the owner has its list beside it, even empty: without one it would pass for the one draft of an older app. */
       for (const [name, text] of [
         [':draft', own],
-        [':about:draft', listed ? JSON.stringify(proposals) : ''],
+        [':about:draft', kept ? JSON.stringify(proposals) : ''],
       ]) {
         if (text) localStore.setItem(key + name, text);
         else localStore.removeItem(key + name);
@@ -1544,7 +1543,10 @@ export function Conversation({
   const tracked =
     !!page &&
     (!chiefHome || !!alertsVisit || page.quiet || page.watches.length > 0 || (page.reviews?.length ?? 0) > 0);
-  /** On one page the opening comes after what was said when it was raised, and before what was said since. */
+  /**
+   * On one page the opening comes after what was said when it was raised, and before what was said since, the
+   * owner's last answer too: the next request comes where they look, and what became of the answer right under it.
+   */
   const [above, setAbove] = useState<{ raised?: Props['raised']; seq: number; at: number }>({
     seq: Infinity,
     at: Infinity,

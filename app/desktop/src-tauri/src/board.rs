@@ -76,17 +76,23 @@ pub struct Choice {
 
 #[derive(Debug, Deserialize, Serialize)]
 pub struct Proposal {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     pub agent: String,
     pub summary: String,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
 pub struct Blocked {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
     pub name: String,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
 pub struct Issue {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     pub project: String,
 }
 
@@ -163,8 +169,45 @@ mod tests {
         raw["threads"]["items"][0]["dir"] = json!("private");
         raw["needsYou"]["proposals"]["items"] =
             json!([{"agent":"ui", "summary":"ready", "args":"private"}]);
+        raw["needsYou"]["trust"]["items"] = json!([{"project":"api", "repo":"/private"}]);
         raw["prReviews"] = json!([{"report":"private"}]);
         let value: Snapshot = serde_json::from_value(raw).unwrap();
         assert!(!serde_json::to_string(&value).unwrap().contains("private"));
+    }
+
+    #[test]
+    fn a_check_reaches_the_window_with_what_tells_it_apart() {
+        let mut raw: Value = serde_json::from_str(include_str!("../../tests/board.json")).unwrap();
+        let checks = [
+            (
+                "unknown",
+                json!([{"id":"01K1","agent":"ui","summary":"sent?"}]),
+            ),
+            (
+                "proposals",
+                json!([{"id":"01K2","agent":"ui","summary":"ready"}]),
+            ),
+            (
+                "blocked",
+                json!([{"session":"fleet-api-1","name":"Import"}]),
+            ),
+            ("trust", json!([{"id":"9f86d081884c7d65","project":"api"}])),
+        ];
+        for (kind, items) in &checks {
+            raw["needsYou"][*kind]["items"] = items.clone();
+        }
+        let value: Snapshot = serde_json::from_value(raw.clone()).unwrap();
+        let shown = serde_json::to_value(value).unwrap();
+        for (kind, items) in &checks {
+            assert_eq!(&shown["needsYou"][*kind]["items"], items, "{kind}");
+        }
+        // An older daemon gives none of them: the window sees no empty one.
+        raw["needsYou"]["trust"]["items"] = json!([{"project":"api"}]);
+        let value: Snapshot = serde_json::from_value(raw).unwrap();
+        let shown = serde_json::to_value(value).unwrap();
+        assert_eq!(
+            shown["needsYou"]["trust"]["items"],
+            json!([{"project":"api"}])
+        );
     }
 }

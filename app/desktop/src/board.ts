@@ -42,7 +42,7 @@ export interface Snapshot {
     proposals: Page<Proposal>;
     unknown: Page<Proposal>;
     blocked: Page<{ name: string; session?: string }>;
-    trust: Page<{ project: string; repo?: string }>;
+    trust: Page<{ project: string; id?: string }>;
   };
   threads: Page<{
     id: string;
@@ -102,7 +102,7 @@ interface QuestionEntry {
 export interface VerificationItem {
   /** Local list key for rendering/search only; never a protocol identity or deep link. */
   key: string;
-  /** What the daemon calls it: the id of an action, the session of an agent, the path of a repository. */
+  /** What the daemon calls it: the id of an action, the session of an agent, the digest of a repository. */
   id?: string;
   kind: VerificationKind;
   kindLabel: string;
@@ -207,7 +207,7 @@ export function present(board: Snapshot, options: PresentOptions = {}) {
   }
   for (const item of trust.items) {
     pushVerification({
-      id: item.repo,
+      id: item.id,
       kind: 'trust',
       kindLabel: 'Accès à vérifier',
       title: item.project,

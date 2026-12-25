@@ -409,6 +409,40 @@ test('An answer on its way keeps its place when a reading gives its question as 
   await expect(request(page)).toContainText('Décision en lecture seule.');
 });
 
+for (const at of ['the button', 'the page'])
+  test(`An answer that arrives while the owner reads above leaves the page there, with the keyboard on ${at}`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 900, height: 640 });
+    const rig = await open(page, undefined, true, true, {
+      prepare: (chat) => {
+        seedMessages(chat, 14);
+        alone(chat);
+      },
+    });
+    await expect(page.locator('[data-part=message]')).toHaveCount(14);
+    await option(page).first().click();
+    const { handle } = rig.chat;
+    let arrive: (() => void) | undefined;
+    const arrived = new Promise<void>((done) => {
+      rig.chat.handle = ((q) => {
+        if (!q.answer) return handle(q);
+        arrive = done;
+        return arrived.then(() => handle(q));
+      }) as typeof handle;
+    });
+    await card(page).getByRole('button', { name: 'Envoyer la réponse' }).click();
+    await expect.poll(() => !!arrive).toBe(true);
+    if (at === 'the page') await main(page).focus();
+    await scroll(page, 0.3);
+    await expect(card(page)).not.toBeInViewport();
+    await expect(recall(page)).toBeVisible();
+    const from = await main(page).evaluate((el) => el.scrollTop);
+    arrive!();
+    await expect(told(page)).toHaveCount(1);
+    await expect(recall(page)).toBeVisible();
+    expect(Math.abs((await main(page).evaluate((el) => el.scrollTop)) - from)).toBeLessThanOrEqual(1);
+    await expect(at === 'the page' ? main(page) : headline(page)).toBeFocused();
+  });
+
 test('A digit on the name of a subject answers nothing, and 1 goes to the question', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true);
   await expect(option(page).first()).toBeVisible();
@@ -592,6 +626,25 @@ test('What an older app sent about something leaves its one draft with the recei
   await expect(composer(page)).toHaveValue('');
 });
 
+test('What another window sent about something leaves the same words that the owner wrote in this one', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, (board) => { board.needsYou.questions = { items: [], more: 0 }; }, true, true, {
+    prepare: (chat) => seedMessages(chat, 1),
+  });
+  const { operation, previous, message } = rig.chat.turns[0];
+  await composer(page).fill('D’accord');
+  const pending = await page.evaluate((sent) => {
+    const key = `fleet:dialogue:local:${sent.epoch}:global:pending`;
+    localStorage.setItem(key, JSON.stringify(sent));
+    return key;
+  }, {
+    epoch: rig.state.epoch, conversation: 'global', operation, previous, message,
+    draft: 'D’accord', reference: 'pr:atelier/portail#42',
+  });
+  await poll(page);
+  await expect.poll(() => page.evaluate((key) => localStorage.getItem(key), pending)).toBe(null);
+  await expect(composer(page)).toHaveValue('D’accord');
+});
+
 test('A message that arrives after its proposal was put away leaves the same words of the owner', { tag: '@flow' }, async ({ page }) => {
   const rig = await open(page, (board) => {
     board.needsYou.questions = { items: [], more: 0 };
@@ -629,7 +682,7 @@ test('A message arrives whole when the device could not keep its last words', { 
   await open(page, (board) => { board.needsYou.questions = { items: [], more: 0 }; }, true, true);
   const kept = () => page.evaluate(() => Object.entries(localStorage).filter(([key]) => key.endsWith(':draft')));
   await composer(page).fill('Où en est');
-  await expect.poll(kept).toHaveLength(1);
+  await expect.poll(kept).toHaveLength(2);
   await page.evaluate(() => {
     const write = Storage.prototype.setItem;
     Storage.prototype.setItem = function (key, value) {
@@ -1397,6 +1450,7 @@ for (const [what, options] of [
 for (const [where, width, height, text, ratio] of [
   ['on one page', 900, 620, reason, 1],
   ['with columns', 1280, 720, reason, 1],
+  // Its last lines and its button show together, so each press brings them back: none is the second one that sends.
   ['under a text longer than the window', 900, 720, 'On grise le bouton ? Ou on le masque ? ' + facts.repeat(16), 0.1],
   ['when three answers are read again', 1280, 820, null, 1],
 ] as const)

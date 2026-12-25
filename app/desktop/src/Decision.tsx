@@ -144,7 +144,7 @@ function Question({
 
   function toggleOption(key: string) {
     if (frozen) return;
-    if (!answer.text) write(false);
+    if (!answer.text && !added) write(false);
     const checked = answer.keys.includes(key);
     change({
       ...answer,
@@ -247,7 +247,7 @@ function Question({
           }}
         />
       </label>
-      {added && !multiple && !!answer.text?.trim() && (
+      {added && !multiple && (
         <Button
           variant="ghost"
           aria-disabled={frozen}

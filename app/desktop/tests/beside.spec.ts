@@ -1541,6 +1541,21 @@ test('At rest too, messages to an agent that cannot be read say so, and can be r
   await expect(again, 'said once').toHaveCount(0);
 });
 
+test('At rest, what comes while the messages before are read is read after them', { tag: '@flow' }, async ({ page }) => {
+  const typed = Array.from({ length: 61 }, (_, i) => ({ thread: 't0', id: 'typed-' + i, source: 'terminal' as const, at: now - 3_000_000 + i, text: 'Continue.' }));
+  const rig = await day(page, { ...morning(), asks: [], prepare: (chat) => void chat.stream.unshift(...typed) });
+  await fold(page).click();
+  const held = rig.holdRequest('agent-stream');
+  await beside(page).getByRole('button', { name: 'Messages précédents' }).click();
+  await expect.poll(held.calls).toBe(1);
+  rig.subjects[0].note = 'Reprise';
+  says(rig, 't0', 'La CI passe.');
+  await poll(page);
+  await expect.poll(held.calls).toBe(2);
+  held.release({ version: 1, lines: typed.slice(0, 2), more: false, matched: true, partial: false });
+  await expect(beside(page)).toContainText('La CI passe.');
+});
+
 test('A session that goes further back than what was read does not say that its agent said nothing', { tag: '@flow' }, async ({ page }) => {
   const typed = Array.from({ length: 60 }, (_, i) => ({ thread: 't0', id: 'typed-' + i, source: 'terminal' as const, at: now - 60_000 + i, text: 'Continue.' }));
   await day(page, {

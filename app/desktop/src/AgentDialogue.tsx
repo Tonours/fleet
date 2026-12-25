@@ -277,7 +277,7 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
         if (active) failRead(true);
       }
       if (!active) return;
-      if (whole) finish(moved);
+      if (whole && !older) finish(moved);
       if (older) {
         setLoading(false);
         setOlder(false);

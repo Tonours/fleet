@@ -946,9 +946,7 @@ fn runs_a_tick_again_after_kill_9_during_its_session_and_records_one_outcome() {
         wait_for(|| second.stderr().contains(&format!("tick {id} ok")), WAIT).await;
         second.signal(libc::SIGTERM);
         assert_eq!(second.exit().await, Some(0));
-        for pid in hung {
-            assert!(!is_alive(pid), "{pid} is still alive");
-        }
+        wait_for(|| !hung.iter().any(|pid| is_alive(*pid)), 1000).await;
         let ticks = ticks_of(&fixture.data_dir, "alpha");
         assert_eq!(ticks.len(), 1);
         subset(&ticks[0], &json!({"id": id, "outcome": "ok"}));

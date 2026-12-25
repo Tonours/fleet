@@ -12,7 +12,9 @@ use serde_json::Value;
 use std::cell::RefCell;
 use std::fs;
 use std::future::Future;
-use std::io::Read;
+use std::io::{Read, Write};
+use std::net::Shutdown;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
@@ -321,28 +323,19 @@ pub fn capture(command: &Path, args: &[&str], env: &[(String, String)]) -> Captu
 }
 
 /// `rawExchange(socketPath, payload)` of `test/daemon.test.ts`: write the
-/// payload, collect what comes back for 300 ms or until the peer closes.
+/// payload, close the writing side, collect what comes back until the peer
+/// closes too.
 pub async fn raw_exchange(socket: &Path, payload: String) -> String {
     let socket = socket.to_path_buf();
     tokio::task::spawn_blocking(move || {
-        use std::io::Write;
-        let mut stream = std::os::unix::net::UnixStream::connect(socket).expect("connect");
-        let _ = stream.set_write_timeout(Some(Duration::from_millis(300)));
+        let limit = Some(Duration::from_secs(10));
+        let mut stream = UnixStream::connect(socket).expect("connect");
+        stream.set_write_timeout(limit).expect("write timeout");
+        stream.set_read_timeout(limit).expect("read timeout");
         let _ = stream.write_all(payload.as_bytes());
-        let deadline = Instant::now() + Duration::from_millis(300);
+        let _ = stream.shutdown(Shutdown::Write);
         let mut received = Vec::new();
-        let mut chunk = [0u8; 8192];
-        while Instant::now() < deadline {
-            let _ = stream.set_read_timeout(Some(
-                deadline
-                    .saturating_duration_since(Instant::now())
-                    .max(Duration::from_millis(1)),
-            ));
-            match stream.read(&mut chunk) {
-                Ok(0) | Err(_) => break,
-                Ok(read) => received.extend_from_slice(&chunk[..read]),
-            }
-        }
+        let _ = stream.read_to_end(&mut received);
         String::from_utf8_lossy(&received).into_owned()
     })
     .await

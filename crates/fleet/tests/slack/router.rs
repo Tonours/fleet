@@ -5259,6 +5259,7 @@ fn stopping_leaves_a_running_chief_row_for_the_restart() {
         assert_eq!(rig.state("11.1"), SlackInboxState::Running);
         let slack = Rc::clone(&rig.slack);
         let stopping = tokio::task::spawn_local(async move { slack.stop().await });
+        tokio::task::yield_now().await;
         gate.notify_one();
         stopping.await.unwrap();
         assert_eq!(rig.state("11.1"), SlackInboxState::Running);

@@ -52,7 +52,8 @@ print text('reply');
 const SECURITY: &str = r#"#!/bin/sh
 dir="${0%/*}"
 printf '%s\n' "$@" > "$dir/security.args"
-if [ -f "$dir/key" ]; then cat "$dir/key"; else echo "not found" >&2; exit 44; fi
+echo $$ > "$dir/security.pid"
+if [ -f "$dir/key" ]; then exec cat "$dir/key"; else echo "not found" >&2; exit 44; fi
 "#;
 
 pub(crate) struct Fake {

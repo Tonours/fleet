@@ -217,8 +217,11 @@ impl T {
         self.env.log()
     }
 
+    /// Then a millisecond passes: a rotation in the same one would take this
+    /// note for a new one.
     fn write_note(&self) {
         self.write_note_at(now_ms());
+        skew_clock(1);
     }
 
     fn write_note_at(&self, at: i64) {

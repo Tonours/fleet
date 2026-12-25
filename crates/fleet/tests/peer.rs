@@ -600,9 +600,7 @@ fn kills_a_sigterm_trapping_one_shot_on_stop_and_closes_its_row() {
         let pending = tokio::task::spawn_local(async move { runner.run_one_shot(request).await });
         wait_for(|| !read_fake_log(&log_of(cwd.path())).is_empty(), 5000).await;
         daemon.stop().await.expect("stop");
-        for pid in logged_pids(&log_of(cwd.path())) {
-            assert!(!is_alive(pid));
-        }
+        expect_all_dead(&log_of(cwd.path())).await;
         let (result, session) = done(pending.await.expect("join").expect("run"));
         assert_eq!(result.outcome, OneShotOutcome::Interrupted);
         assert_eq!(

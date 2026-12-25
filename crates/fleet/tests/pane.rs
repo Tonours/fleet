@@ -199,6 +199,7 @@ async fn start(daemon: &Daemon, cwd: &Path, name: &str) -> String {
     )
 }
 
+/// A killed orphan keeps its process id until init reaps it.
 async fn alive_gone(condition: impl FnMut() -> bool) {
     wait_for(condition, 1000).await;
 }
@@ -2165,7 +2166,7 @@ fn leaves_panes_running_on_stop_re_tracks_them_and_sweeps_gone_or_dead_ones() {
         assert_eq!(read1(&daemon, &kept).await, refusal(&kept));
         daemon.end_pane_session(&kept).await.expect("end");
         daemon.stop().await.expect("stop");
-        assert!(!is_alive(kept_shell.into()));
+        alive_gone(|| !is_alive(kept_shell.into())).await;
     });
 }
 
@@ -2351,7 +2352,7 @@ fn lets_a_survivor_of_the_pane_close_clean_up_on_sigterm_before_the_session_ends
         )
         .expect("json");
         assert_eq!(trapped["response"], refusal(&id));
-        assert!(!is_alive(pid));
+        alive_gone(|| !is_alive(pid)).await;
         assert_eq!(rig.outcome_of(&id).as_deref(), Some("ended"));
         daemon.stop().await.expect("stop");
     });
@@ -2380,7 +2381,7 @@ fn kills_a_survivor_that_ignores_sigterm_once_the_grace_ends() {
         assert!(is_alive(pid));
         assert_eq!(rig.outcome_of(&id), None);
         assert_eq!(daemon.end_pane_session(&id).await.expect("again"), "ended");
-        assert!(!is_alive(pid));
+        alive_gone(|| !is_alive(pid)).await;
         assert_eq!(rig.outcome_of(&id).as_deref(), Some("ended"));
         assert_eq!(ending.await.expect("join").expect("end"), "ended");
         daemon.stop().await.expect("stop");
@@ -2576,11 +2577,7 @@ fn cuts_the_grace_short_when_the_daemon_stops() {
         daemon.stop().await.expect("stop");
         assert!(started.elapsed() < Duration::from_secs(5));
         assert_eq!(ending.await.expect("join").expect("end"), "ended");
-        assert!(
-            !is_alive(pid),
-            "process {pid} remained after daemon shutdown: {:?}",
-            rig.lines.borrow()
-        );
+        alive_gone(|| !is_alive(pid)).await;
     });
 }
 

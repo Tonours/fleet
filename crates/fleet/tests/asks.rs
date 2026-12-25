@@ -30,7 +30,7 @@ use fleet::storage::db::{
     NewQuestion, NewThread, PaneFields, QuestionFrom, QuestionOption, ReviewRecord, ReviewState,
     Storage, ThreadFields, ThreadState,
 };
-use fleet::time::parse_ms;
+use fleet::time::{now_ms, parse_ms};
 use platform::{install_fake_harness, node_path};
 use regex::Regex;
 use serde_json::{Value, json};
@@ -149,6 +149,22 @@ impl Unit {
 }
 
 fn unit(deadline_ms: Option<i64>, wait_ms: Option<i64>) -> Unit {
+    unit_at(deadline_ms, wait_ms, None)
+}
+
+/// Its asks expire after 50 ms on a clock that only the test moves.
+fn expiring_unit() -> (Unit, Rc<Cell<i64>>) {
+    let clock = Rc::new(Cell::new(now_ms()));
+    let read = Rc::clone(&clock);
+    let unit = unit_at(Some(50), None, Some(Rc::new(move || read.get())));
+    (unit, clock)
+}
+
+fn unit_at(
+    deadline_ms: Option<i64>,
+    wait_ms: Option<i64>,
+    now: Option<Rc<dyn Fn() -> i64>>,
+) -> Unit {
     let dir = temp_dir();
     let path = dir.path().join("fleet.sqlite");
     let storage = Rc::new(open_storage(&path).expect("open"));
@@ -164,6 +180,7 @@ fn unit(deadline_ms: Option<i64>, wait_ms: Option<i64>) -> Unit {
     let mut options = AsksOptions::new(Rc::clone(&storage), spec());
     options.deadline_ms = deadline_ms;
     options.wait_ms = wait_ms;
+    options.now = now;
     Unit {
         asks: create_asks(options),
         storage,
@@ -325,7 +342,7 @@ fn names_the_ask_after_its_caller_chain_callee_and_request_and_dedupes_it() {
 #[test]
 fn records_the_first_answer_from_the_callee_only_and_a_late_answer_on_an_expired_ask() {
     run(async {
-        let unit = unit(Some(50), None);
+        let (unit, clock) = expiring_unit();
         let id = id_of(&unit.ask_ok("alpha", "beta", "q").await);
         assert_eq!(
             answer(&unit, "gamma", json!({"id": id, "answer": "a"})),
@@ -348,7 +365,7 @@ fn records_the_first_answer_from_the_callee_only_and_a_late_answer_on_an_expired
             ),
             Err(size.into())
         );
-        sleep(80).await;
+        clock.update(|now| now + 80);
         assert_eq!(
             ask_result(&unit, &id).expect("result")["status"],
             json!("expired")
@@ -372,10 +389,10 @@ fn records_the_first_answer_from_the_callee_only_and_a_late_answer_on_an_expired
 #[test]
 fn applies_expiry_before_every_reader() {
     run(async {
-        let unit = unit(Some(50), None);
+        let (unit, clock) = expiring_unit();
         let via_ask = id_of(&unit.ask_ok("alpha", "beta", "r").await);
         let via_result = id_of(&unit.ask_ok("alpha", "gamma", "r").await);
-        sleep(80).await;
+        clock.update(|now| now + 80);
         let again = unit.ask_ok("alpha", "beta", "r").await;
         subset(
             &again,
@@ -389,10 +406,10 @@ fn applies_expiry_before_every_reader() {
             ask_result(&unit, &via_result).expect("result")["status"],
             json!("expired")
         );
-        let fresh = self::unit(Some(50), None);
+        let (fresh, clock) = expiring_unit();
         let late = id_of(&fresh.ask_ok("alpha", "beta", "r").await);
         let listed = id_of(&fresh.ask_ok("alpha", "gamma", "r").await);
-        sleep(80).await;
+        clock.update(|now| now + 80);
         let reply = answer(&fresh, "beta", json!({"id": late, "answer": "a"})).expect("answer");
         assert_eq!(reply["ask"]["status"], json!("expired"));
         let listing = context(&fresh, &Caller::Owner, json!({})).expect("context");
@@ -579,14 +596,14 @@ fn returns_at_once_when_its_client_is_already_gone() {
 #[test]
 fn asks_the_same_request_again_once_the_last_ask_passed_its_deadline() {
     run(async {
-        let unit = unit(Some(50), None);
+        let (unit, clock) = expiring_unit();
         let first = id_of(&unit.ask_ok("alpha", "beta", "r").await);
         answer(&unit, "beta", json!({"id": first, "answer": "old"})).expect("answer");
         subset(
             &unit.ask_ok("alpha", "beta", "r").await,
             json!({"id": first, "status": "answered", "answer": "old", "created": false}),
         );
-        sleep(80).await;
+        clock.update(|now| now + 80);
         let second = unit.ask_ok("alpha", "beta", "r").await;
         subset(
             &second,
@@ -596,7 +613,7 @@ fn asks_the_same_request_again_once_the_last_ask_passed_its_deadline() {
             &unit.ask_ok("alpha", "beta", "r").await,
             json!({"id": format!("{first}:2"), "created": false}),
         );
-        sleep(80).await;
+        clock.update(|now| now + 80);
         subset(
             &unit.ask_ok("alpha", "beta", "r").await,
             json!({"id": format!("{first}:3"), "status": "open", "created": true}),
@@ -608,7 +625,7 @@ fn asks_the_same_request_again_once_the_last_ask_passed_its_deadline() {
         let raw = rusqlite::Connection::open(&unit.path).expect("open");
         raw.execute("DELETE FROM asks WHERE id = ?", [&first])
             .expect("prune the first");
-        sleep(80).await;
+        clock.update(|now| now + 80);
         subset(
             &unit.ask_ok("alpha", "beta", "r").await,
             json!({"id": format!("{first}:4"), "status": "open", "created": true}),

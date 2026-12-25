@@ -287,7 +287,15 @@ impl Rig {
             .collect()
     }
 
+    /// The service sweeps once by itself when it starts. A later end of that sweep would also send
+    /// what this one makes ready: it is over once its reader of the keychain is gone.
     async fn sweep(&self) {
+        wait_for(|| {
+            let reader = fs::read_to_string(self.fake.path("security.pid")).unwrap_or_default();
+            let reader = reader.trim().parse();
+            reader.is_ok_and(|pid| fleet::peer::native::kill(pid, 0).is_err())
+        })
+        .await;
         self.slack.sweep().await;
         wait_for(|| !self.slack.busy()).await;
     }

@@ -686,7 +686,7 @@ test('A narrower window keeps what was open, a wider one opens the others, one p
   expect(await unfolded(page)).toEqual([2]);
   await page.setViewportSize(sizes.two);
   await expect(rows(page)).toHaveCount(3);
-  expect(await unfolded(page)).toEqual([0, 2]);
+  await expect.poll(() => unfolded(page)).toEqual([0, 2]);
   await page.setViewportSize(sizes.three);
   await expect.poll(() => unfolded(page)).toEqual([0, 1, 2]);
 });

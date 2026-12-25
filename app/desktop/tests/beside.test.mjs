@@ -102,6 +102,13 @@ test('what the agent beside asks takes the place of a question that has its answ
   assert.deepEqual(page(then(arrived, { request: ask('q2', 'menus') })), ['photo', 'q1', 1], 'another agent asks');
 });
 
+test('a page that shows a request takes its agent as soon as it is known, on a new visit too', () => {
+  const request = { ...ask('q1', undefined), text: 'On garde la bannière ?' };
+  const was = open({ request });
+  assert.deepEqual(page(was), [undefined, 'q1', 1]);
+  assert.deepEqual(page(follow(was, 2, known({ request: { ...request, thread: 'photo' } }))), ['photo', 'q1', 1]);
+});
+
 test('the owner can bring back the page of a request that arrived', () => {
   const request = ask('q1', 'photo');
   const was = then(open({ moved: ['menus'] }), { request });

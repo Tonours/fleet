@@ -557,6 +557,24 @@ for (const [name, show, button] of [
     }
   });
 
+test('A menu opened from another one keeps the keyboard', { tag: '@flow' }, async ({ page }) => {
+  await open(page, undefined, true, true);
+  const attach = page.getByRole('button', { name: 'Joindre un fichier, nouvelle conversation' });
+  for (const [first, next] of [[source(page), attach], [attach, source(page)]]) {
+    await first.click();
+    await expect(page.getByRole('menu')).toBeFocused();
+    await next.click();
+    await expect(next).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByRole('menu')).toHaveCount(1);
+    await expect(page.getByRole('menu')).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(page.getByRole('menuitem').or(page.getByRole('menuitemradio')).first()).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menu')).toHaveCount(0);
+    await expect(next).toBeFocused();
+  }
+});
+
 test('The search finds what the menu holds', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true);
   const search = page.getByRole('dialog', { name: 'Rechercher' });

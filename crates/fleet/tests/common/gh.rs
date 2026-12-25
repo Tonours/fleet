@@ -1,7 +1,8 @@
 //! A `gh` steered by the test: its PRs, or routes that say what a command
 //! answers, once or always, after a delay or a file. Its PRs are those of one
-//! repository, whatever the folder of the call: a test with two repositories
-//! that have the same branch or number says the answers in routes.
+//! repository, whatever the folder of the call, and `pr list` only looks at the
+//! branch. A test with two repositories, or with a closed PR that `--state open`
+//! would leave out, says the answers in routes.
 
 use super::stub::{Call, Reply, Stub, append_line};
 use serde_json::{Value, json};

@@ -1,6 +1,10 @@
 //! The `herdr` command line over a folder of state files that tests read and
 //! change. A command answers from the test process, but the shell and the agent
 //! of a pane are real processes, started by the program that was called.
+//!
+//! A pane starts one agent, and its listing names that agent even once it has
+//! ended: a test that needs another agent opens another pane. Only
+//! `start-busy.json` makes a start answer that the pane is busy.
 
 use super::super::common::stub::{Call, Reply, append_line};
 use super::is_alive;

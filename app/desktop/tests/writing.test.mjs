@@ -287,3 +287,24 @@ test('an agent has a message: the text that made it leaves, and no other', () =>
   const under = propose(both, menu, []);
   assert.deepEqual(delivered(under, letter(tarifs, same)), propose({ own: same, proposals: [] }, menu, []), 'under a newer one too');
 });
+
+test('a take-back updates a touched question draft metadata while preserving the owner words', () => {
+  const waiting = { label: '« On garde ? »', canonical: 'question:q1 « On garde ? »' };
+  const takeBack = {
+    label: '« On garde ? »',
+    canonical: 'question:q1 « On garde ? », répondu pour moi : « Oui »',
+    text: 'Finalement, ',
+    unfinished: true,
+  };
+  const edited = typed(propose(mine, waiting, []), 'Non, changeons.');
+  const updated = propose(edited, takeBack, []);
+  assert.equal(updated.proposals.length, 1);
+  assert.equal(updated.proposals[0].canonical, takeBack.canonical);
+  assert.equal(inField(updated), 'Non, changeons.');
+  assert.equal(toSend(updated), 'Non, changeons.');
+  const whitespace = typed(propose(mine, waiting, []), '   ');
+  const fresh = propose(whitespace, takeBack, []);
+  assert.equal(fresh.proposals[0].canonical, takeBack.canonical);
+  assert.equal(inField(fresh), 'Finalement, ');
+  assert.equal(toSend(fresh), '');
+});

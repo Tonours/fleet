@@ -113,14 +113,17 @@ const subjectOf = (canonical: string) => /^(?:question:\S+|check:[^\s:]+:\S+)(?=
  */
 export function propose({ own, proposals }: Writing, reference: ChatReference, files: readonly { about?: string }[]): Writing {
   const { label, canonical, text = '', unfinished, wrote, note } = reference;
-  const touched = (one: Proposal) =>
-    one.sent || one.text !== one.proposed || files.some(({ about }) => about === one.canonical);
+  const hasFile = (one: Proposal) => files.some(({ about }) => about === one.canonical);
+  const touched = (one: Proposal) => one.sent || one.text !== one.proposed || hasFile(one);
   const known = proposals.find((one) => subjectOf(one.canonical) === subjectOf(canonical));
   const kept = proposals.filter((one) => one !== known && touched(one));
-  const last =
-    known && touched(known)
-      ? { ...known, text: wrote ? [...new Set([said(known), wrote])].filter(Boolean).join('\n\n') : known.text }
-      : { label, canonical, proposed: text, text: wrote ?? text, ...(unfinished && { unfinished }) };
+  const merged = known && wrote ? [...new Set([said(known), wrote])].filter(Boolean).join('\n\n') : known?.text;
+  const keepKnown = known && (known.sent || hasFile(known) || (touched(known) && !!merged?.trim()));
+  const last = keepKnown
+    ? known.sent || hasFile(known)
+      ? { ...known, text: merged ?? known.text }
+      : { ...known, label, canonical, text: merged ?? known.text }
+    : { label, canonical, proposed: text, text: wrote ?? text, ...(unfinished && { unfinished }) };
   return { own, proposals: [...kept, { ...last, ...(note && { note }) }] };
 }
 

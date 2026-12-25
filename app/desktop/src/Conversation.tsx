@@ -1099,8 +1099,14 @@ export function Conversation({
     if (!reference || !page) return;
     const base = over(newest().writing, latest.current, wrote.current);
     if ((busy || uncertain) && joins(base, reference)) return;
-    if (write(propose(base, reference, [...attachments, ...reads.current]))) reference.taken?.();
-    if (reference.wrote) wrote.current.add(latest.current.proposals.at(-1)?.canonical);
+    const next = propose(base, reference, [...attachments, ...reads.current]);
+    const top = next.proposals.at(-1)?.canonical;
+    const prior = base.proposals.find((one) => !next.proposals.some((kept) => kept.canonical === one.canonical));
+    if (write(next)) reference.taken?.();
+    if (top && (reference.wrote || (prior && wrote.current.has(prior.canonical)))) {
+      if (prior && prior.canonical !== top) wrote.current.delete(prior.canonical);
+      wrote.current.add(top);
+    }
     onReferenced?.();
   }, [reference, page, busy, uncertain]);
 

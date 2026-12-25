@@ -400,6 +400,57 @@ fn a_command_is_not_told_between_a_private_message_and_its_answer() {
     }
 }
 
+#[test]
+fn a_command_arriving_during_a_batch_read_is_still_redacted() {
+    let a = setup(true);
+    let raw = rusqlite::Connection::open(format!("{}/fleet.sqlite", a.env.dir)).expect("database");
+    let row = a.env.thread("t1");
+    let work = json!([row.id, row.created_at, row.project, row.parent]).to_string();
+    let command = "echo 'Private words' > r.md";
+    for answered in [None, Some(2_i64)] {
+        raw.execute_batch("DELETE FROM desktop_agent_messages; DELETE FROM asks;")
+            .expect("clear");
+        let cache: std::sync::Arc<std::sync::Mutex<fleet::harness::transcripts::TurnCache>> =
+            Default::default();
+        let guard = cache.lock().expect("lock");
+        let items = vec![("t1".into(), json!("working"))];
+        let out = run(async {
+            let mut fut = Box::pin(thread_activities(
+                &a.env.storage,
+                &a.homes,
+                &items,
+                now_ms(),
+                std::sync::Arc::clone(&cache),
+                true,
+            ));
+            // Poll once so pre-read sampling completes (private=false) and the blocking task waits on `cache`.
+            let waker = std::task::Waker::noop();
+            let mut cx = std::task::Context::from_waker(waker);
+            assert!(fut.as_mut().poll(&mut cx).is_pending());
+            // While the blocking read is in flight, a private message is accepted and the agent runs a command with it.
+            raw.execute(
+                "INSERT INTO asks(id,from_agent,to_agent,chain,stack,request,session_id,status,created_at,deadline_at)
+                 SELECT 'op','owner','thread:t1','op','[]','x',session_id,'open','2026','9999' FROM threads WHERE id='t1'",
+                [],
+            )
+            .expect("ask");
+            raw.execute(
+                "INSERT INTO desktop_agent_messages(operation,wake,mission,thread,generation,message,sent,received,reply,answered)
+                 VALUES ('op','op','t1','t1',?1,'x',1,1,iif(?2 IS NULL,NULL,'x'),?2)",
+                rusqlite::params![fleet::json::sha256_hex(&work), answered],
+            )
+            .expect("message");
+            a.marked(&[json!({"type": "assistant", "isSidechain": false, "cwd": a.dir, "message": {"role": "assistant", "content": [
+                {"type": "tool_use", "id": "t", "name": "Bash", "input": {"command": command}},
+            ]}})]);
+            drop(guard);
+            fut.await.expect("context")
+        });
+        assert_eq!(out[0]["tool"], json!("Bash"), "answered: {answered:?}");
+        assert!(!out[0].to_string().contains("Private words"));
+    }
+}
+
 // it: a session that has not called a tool yet has an activity without a tool
 #[test]
 fn board_rows_before_any_tool_call_have_no_tool() {

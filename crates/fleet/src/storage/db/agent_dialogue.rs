@@ -215,6 +215,29 @@ impl Storage {
         })
     }
 
+    /// Watermark of private-message delivery/reply state for a `(thread, generation)`.
+    /// Comparing before and after a blocking transcript read catches any message that
+    /// arrived, was tried, received or answered during the read.
+    pub(crate) fn agent_privacy_watermark(
+        &self,
+        thread: &str,
+        generation: &str,
+    ) -> Result<(i64, i64, i64, i64), StorageError> {
+        self.with("read agent privacy watermark", |c| {
+            Ok(c.query_row(
+                "SELECT COALESCE(MAX(m.seq), 0),
+                        COALESCE(SUM(CASE WHEN a.session_id IS NOT NULL THEN 1 ELSE 0 END), 0),
+                        COUNT(m.received),
+                        COUNT(m.answered)
+                 FROM desktop_agent_messages m
+                 LEFT JOIN asks a ON a.id = m.wake
+                 WHERE m.thread=? AND m.generation=?",
+                [thread, generation],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )?)
+        })
+    }
+
     /// The messages that `thread` answered.
     pub(crate) fn answered_agent_messages(
         &self,

@@ -19,6 +19,7 @@ export interface AgentExactRef {
   memberId: string;
   generation: string;
   session: string | null;
+  sleeping: boolean;
   privateRoot: string | null;
   agentName: string;
 }
@@ -447,6 +448,7 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
           memberId: member.id,
           generation: member.generation!,
           session: member.session,
+          sleeping: member.state === 'sleeping',
           privateRoot: member.privateRoot ?? null,
           agentName: recorded,
         }
@@ -669,17 +671,25 @@ export function revalidateAgentRef(
   if (ref.connection !== ctx.connection) return null;
   if (ref.epoch !== board.desktop.feed.cursor.epoch) return null;
   const roster = observedAgents(board, { ...ctx, sleeping: true });
-  const matches = roster.items.filter(
-    (item) =>
-      item.exactRef !== null &&
-      item.exactRef.missionId === ref.missionId &&
-      item.exactRef.memberId === ref.memberId &&
-      item.exactRef.generation === ref.generation &&
-      item.exactRef.privateRoot === ref.privateRoot &&
-      (!item.exactRef.session ||
-        !ref.session ||
-        (item.exactRef.session === ref.session && item.exactRef.agentName === ref.agentName)),
-  );
+  const matches = roster.items.filter((item) => {
+    const next = item.exactRef;
+    if (!next) return false;
+    // Only a verified sleeping state may drop or acquire a session; a session-less
+    // working reading must never bridge session s1 to a replacement session s2.
+    const sameSession =
+      (next.session === ref.session &&
+        next.agentName === ref.agentName &&
+        (!!next.session || next.sleeping === ref.sleeping)) ||
+      (!next.session && next.sleeping) ||
+      (!ref.session && ref.sleeping && !!next.session);
+    return (
+      next.missionId === ref.missionId &&
+      next.memberId === ref.memberId &&
+      next.generation === ref.generation &&
+      next.privateRoot === ref.privateRoot &&
+      sameSession
+    );
+  });
   return matches.length === 1 ? matches[0] : null;
 }
 

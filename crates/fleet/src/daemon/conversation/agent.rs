@@ -27,15 +27,19 @@ const OPENS: &str = "fleet: private message ";
 const OPENED: &str = " from the owner. Answer it before you go on.";
 const CLOSES: &str = "Do not copy this exchange anywhere else: no Slack, Linear, GitHub, note, memory, question or handover.";
 
+fn sanitize_typed_message(message: &str) -> String {
+    // Some control characters are keys for the agent, and a NUL stops the
+    // write for good. The stored message keeps them.
+    message
+        .chars()
+        .filter(|c| matches!(c, '\n' | '\t') || !c.is_control())
+        .collect()
+}
+
 /// The whole message, as it is typed into a live pane. A failed write logs its
 /// first line, which therefore says nothing of the message.
 pub(in crate::daemon) fn typed(operation: &str, message: &str, question: Option<&str>) -> String {
-    // Some control characters are keys for the agent, and a NUL stops the
-    // write for good. The stored message keeps them.
-    let message: String = message
-        .chars()
-        .filter(|c| matches!(c, '\n' | '\t') || !c.is_control())
-        .collect();
+    let message = sanitize_typed_message(message);
     let settles = question.map_or_else(String::new, |id| {
         format!("If this settles your own question, run `fleet withdraw-question {id}` first.\n")
     });
@@ -45,39 +49,86 @@ pub(in crate::daemon) fn typed(operation: &str, message: &str, question: Option<
     )
 }
 
+fn match_typed_block(lines: &[&str], start: usize, operation: &str, stored: &str) -> Option<usize> {
+    let sanitized = sanitize_typed_message(stored);
+    let msg_lines: Vec<&str> = sanitized.split('\n').collect();
+    let mut cursor = start + 1;
+    // Blank line after opener
+    if lines.get(cursor)?.trim() != "" {
+        return None;
+    }
+    cursor += 1;
+    // Exact sanitized stored message lines (so a CLOSES sentinel inside the message never cuts removal short)
+    let body_end = cursor + msg_lines.len();
+    if lines.get(cursor..body_end)? != msg_lines.as_slice() {
+        return None;
+    }
+    cursor = body_end;
+    // Blank line after message
+    if lines.get(cursor)?.trim() != "" {
+        return None;
+    }
+    cursor += 1;
+    // Optional settle-question instruction line
+    if let Some(line) = lines.get(cursor)
+        && line.starts_with("If this settles your own question, run `fleet withdraw-question ")
+        && line.ends_with("` first.")
+    {
+        cursor += 1;
+    }
+    let end = format!("REPLY_{}", operation.chars().take(8).collect::<String>());
+    let footer = [
+        format!(
+            "Answer with this one command, the owner reads it in Fleet Desktop. Never write {end} in your answer, it would end there:"
+        ),
+        format!("fleet inbox {operation} --file /dev/stdin <<'{end}'"),
+        "<your answer>".to_string(),
+        end,
+        CLOSES.to_string(),
+    ];
+    for expected in &footer {
+        if lines.get(cursor)?.trim() != expected {
+            return None;
+        }
+        cursor += 1;
+    }
+    Some(cursor)
+}
+
 /// What a terminal row says beside the messages Fleet typed, which the page
 /// shows from their own store. Claude Code keeps a pasted text inside
 /// `<pasted_content>`, and one row can hold several.
 pub(super) fn beside_typed(
     row: &str,
-    mut known: impl FnMut(&str) -> CallResult<bool>,
-) -> CallResult<String> {
+    mut known: impl FnMut(&str) -> CallResult<Option<String>>,
+) -> CallResult<(String, Vec<String>)> {
+    let lines: Vec<&str> = row.lines().collect();
     let mut kept = Vec::new();
-    let (mut inside, mut found) = (false, false);
-    for line in row.lines() {
-        if inside {
-            inside = line.trim() != CLOSES;
-            continue;
-        }
-        let operation = line
+    let mut matched = Vec::new();
+    let mut i = 0;
+    while i < lines.len() {
+        let operation = lines[i]
             .trim()
             .strip_prefix(OPENS)
             .and_then(|rest| rest.strip_suffix(OPENED));
         if let Some(operation) = operation
-            && known(operation)?
+            && let Some(stored) = known(operation)?
+            && let Some(next) = match_typed_block(&lines, i, operation, &stored)
         {
-            (inside, found) = (true, true);
+            matched.push(operation.to_string());
+            i = next;
             continue;
         }
-        kept.push(line);
+        kept.push(lines[i]);
+        i += 1;
     }
-    if !found {
-        return Ok(row.to_string());
+    if matched.is_empty() {
+        return Ok((row.to_string(), matched));
     }
     kept.retain(|line| {
         !line.starts_with("<pasted_content ") && !line.starts_with("</pasted_content")
     });
-    Ok(kept.join("\n").trim().to_string())
+    Ok((kept.join("\n").trim().to_string(), matched))
 }
 
 /// A row of an agent without the lines that repeat `reply` word for word, which

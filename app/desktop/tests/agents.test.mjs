@@ -602,6 +602,11 @@ test('An open agent can fall asleep and wake, and is never replaced by another o
 
   assert.equal(holds(woken, awake('s3', 'Nova')), null, 'another session in one reading');
   assert.equal(holds(woken, awake('s2', 'Iris')), null, 'another name in one reading');
+  const sessionless = { state: 'working', session: null, pane: null };
+  assert.equal(holds(opened(awake('s1')), sessionless), null, 'working without a session never bridges s1 to s2');
+  assert.deepEqual(holds(opened(sessionless), sessionless), opened(sessionless), 'session-less working stays valid');
+  assert.equal(holds(opened(sessionless), awake('s2')), null, 'session-less working never accepts a new session');
+  assert.equal(holds(opened(asleep), sessionless), null, 'sleeping never wakes without a session');
   for (const [from, to, when] of [
     [awake('s1'), asleep, 'falls asleep'],
     [asleep, asleep, 'sleeps on'],

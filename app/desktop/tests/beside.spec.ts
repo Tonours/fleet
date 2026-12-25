@@ -1539,6 +1539,29 @@ test('At rest too, messages to an agent that cannot be read say so, and can be r
   late.release('timeout');
   await expect(beside(page).locator('.foot')).toContainText('Lecture du fil privé impossible.');
   await expect(again, 'said once').toHaveCount(0);
+
+  rig.chat.direct[0].reply = 'La CI passe.';
+  await chiefAtRest(page).click();
+  await again.click();
+  await expect(beside(page), 'it had been read whole before').toContainText('La CI passe.');
+  await expect(again).toHaveCount(0);
+});
+
+test('« Réessayer » reads the messages before when they are what could not be read', { tag: '@flow' }, async ({ page }) => {
+  const start = { thread: 't0', id: 'start', source: 'agent' as const, at: now - 3_600_000, text: 'Je commence par les journaux.' };
+  const typed = Array.from({ length: 60 }, (_, i) => ({ thread: 't0', id: 'typed-' + i, source: 'terminal' as const, at: now - 3_000_000 + i, text: 'Continue.' }));
+  const rig = await day(page, { ...morning(), asks: [], prepare: (chat) => void chat.stream.unshift(start, ...typed) });
+  await fold(page).click();
+  const held = rig.holdRequest('agent-stream');
+  await beside(page).getByRole('button', { name: 'Messages précédents' }).click();
+  await expect.poll(held.calls).toBe(1);
+  held.release('timeout');
+  const failed = beside(page).getByRole('status');
+  await expect(failed).toContainText('Les messages précédents n’ont pas pu être lus.');
+  await expect(beside(page)).not.toContainText(start.text);
+  await failed.getByRole('button', { name: 'Réessayer' }).click();
+  await expect(beside(page)).toContainText(start.text);
+  await expect(failed).toHaveCount(0);
 });
 
 test('At rest, what comes while the messages before are read is read after them', { tag: '@flow' }, async ({ page }) => {

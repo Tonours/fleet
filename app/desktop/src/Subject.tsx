@@ -280,7 +280,9 @@ function Exchange({
   const notice = !target
     ? !top && stopped
     : failed
-      ? 'Son dernier message n’a pas pu être lu.'
+      ? dialogue.missed
+        ? 'Les messages précédents n’ont pas pu être lus.'
+        : 'Son dernier message n’a pas pu être lu.'
       : top || since.length > 0 || (stopped && !known)
         ? null
         : !known

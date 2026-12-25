@@ -454,6 +454,7 @@ export function AgentPane({
     <AgentDialogue
       key={JSON.stringify(target)}
       scope={scope}
+      shown={shown}
       contact={{ target, name, mission: item.missionTitle || name }}
       summary={(latest) => <Now item={item} roster={roster} when={when} latest={latest} />}
     />

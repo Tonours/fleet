@@ -2,7 +2,6 @@ mod common;
 #[path = "common/platform.rs"]
 mod platform;
 
-use common::again::only;
 use common::database::open_storage;
 use common::support::run;
 use fleet::daemon::ahead_processes::ShadowProcesses;
@@ -520,7 +519,7 @@ fn a_check_dies_with_a_fleet_that_was_killed() {
         fs::create_dir(path).expect("mkdir");
     }
     let mut fleet = std::process::Command::new(std::env::current_exe().expect("test binary"))
-        .args(only(
+        .args(common::again::only(
             module_path!(),
             "a_check_dies_with_a_fleet_that_was_killed",
         ))
@@ -1863,7 +1862,7 @@ exec {} "$@"
             let tools = external_dir();
             let root = fs::canonicalize(tools.path()).expect("tools");
             let status = std::process::Command::new(std::env::current_exe().expect("test binary"))
-                .args(only(module_path!(), name))
+                .args(common::again::only(module_path!(), name))
                 .arg("--nocapture")
                 .env("FLEET_TEST_MOVED_CONFIG", &root)
                 .env("XDG_CONFIG_HOME", root.join("config"))

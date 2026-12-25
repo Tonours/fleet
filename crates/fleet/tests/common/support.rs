@@ -3,7 +3,6 @@
 //! over the blocking client, and the `LocalSet` runner every async test uses.
 #![allow(dead_code)]
 
-use super::again::only;
 use super::database::place_database;
 use super::{Fleet, FleetFixture, temp_dir, write_fleet};
 use fleet::client::{ClientError, request};
@@ -50,7 +49,7 @@ pub fn in_mount_namespace(module: &str, test: &str, flags: &[&str]) -> bool {
         .args(["--user", "--map-root-user", "--mount"])
         .args(flags)
         .arg(std::env::current_exe().expect("test binary"))
-        .args(only(module, test))
+        .args(super::again::only(module, test))
         .arg("--nocapture")
         .env(INSIDE, "1")
         .output()

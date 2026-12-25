@@ -26,13 +26,15 @@ The hand-written Desktop stylesheet decided action priority by position (`:last-
 
 ## Amendment: plain greys, thin lines and a soft focus (2026-12-24)
 
-Greys with some blue, five sizes of corner, shadows under what does not float and three coloured grounds had piled up over the shadcn base. The owner found the window crowded and too round, and its focus rings too hard.
+Greys with some blue, five sizes of corner, ten sizes of text, shadows under what does not float and three coloured grounds had piled up over the shadcn base. The owner found the window crowded and too round, and its focus rings too hard.
 
 - Greys have no hue. A colour is a dot, an icon, a word or a line of code, never the ground behind them. Orange is a sign only: its words stay in ink, because orange words would fall under 4.5:1 on a tinted line.
 - A list stands on the ground of the page. A tint tells the line in use and the line under the pointer, and it needs that ground to be seen.
 - Lines of 1 px divide the window. A shadow says that something floats over the page: a menu, a dialog, a tooltip, the button that leads to the last message.
 - Corners are 6 px, 4 px for a button, a key or a line of a menu, 2 px for a dot.
+- Text has three sizes: 24 px on 32 for the title of a page and the question that waits, 16 on 24 for what is read, 14 on 20 for what helps. The theme gives no other, so a class such as `text-lg` no longer exists.
+- Distances are 4, 8, 12, 16 and 24 px. A control adds 5 px above and below its line of 20 px, which makes 32 px with its outline.
 - The focus is a grey tint on a control or on a part of the page, a stronger outline on a field, a line in ink at the top of a list or of a reading area. The ring in ink comes back when the system asks for more contrast.
 - Red is the word of a button that destroys, not its ground. The filled button is the one that goes on.
 
-`tests/rig.ts` measures each of these rules on every surface, light and dark, with the contrasts it already held: 4.5:1 for a text, 3:1 for the outline of a control.
+`tests/rig.ts` measures these rules on every surface, light and dark, except the distances, with the contrasts it already held: 4.5:1 for a text, 3:1 for the outline of a control.

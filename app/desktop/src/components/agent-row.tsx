@@ -26,9 +26,9 @@ export function AgentRow({
   const showPull = pull && !(summary && new RegExp(`#${pull.number}(?!\\d)`).test(summary));
   const result = item.verifiedResult;
   return (
-    <li className="relative grid min-w-0 gap-1 py-2.5 wrap-anywhere has-[:hover:enabled]:bg-accent/50 motion-safe:transition-colors">
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-        <span aria-hidden className={`size-1.5 shrink-0 rounded-xs ${dot}`} />
+    <li className="relative grid min-w-0 gap-1 py-3 wrap-anywhere has-[:hover:enabled]:bg-accent/50 motion-safe:transition-colors">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span aria-hidden className={`size-2 shrink-0 rounded-xs ${dot}`} />
         {compact || item.route === 'detail' ? (
           <button
             type="button"
@@ -41,10 +41,10 @@ export function AgentRow({
         ) : (
           <span className="min-w-0 text-sm/5 font-medium">{item.name}</span>
         )}
-        <span className={`ml-auto text-[0.8125rem]/5 ${text}`}>{item.statusLabel}</span>
+        <span className={`ml-auto text-sm ${text}`}>{item.statusLabel}</span>
       </div>
       {(context || summary || showPull) && (
-        <div className="pl-3.5 text-[0.8125rem]/5 text-muted-foreground [&_button]:relative">
+        <div className="pl-4 text-sm text-muted-foreground [&_button]:relative">
           {context}
           {summary && summary !== item.project && (
             <>{context && ' · '}<References text={summary} repo={pull?.repo} /></>
@@ -54,12 +54,12 @@ export function AgentRow({
           )}
         </div>
       )}
-      {waiting && <p className="m-0 pl-3.5 text-sm/5 text-warning">{waiting}</p>}
+      {waiting && <p className="m-0 pl-4 text-sm/5 text-warning">{waiting}</p>}
       {item.workObservedInvalid && (
-        <p className="m-0 pl-3.5 text-sm/5 text-warning">Horodatage de l’annonce non vérifié.</p>
+        <p className="m-0 pl-4 text-sm/5 text-warning">Horodatage de l’annonce non vérifié.</p>
       )}
       {!compact && result && (
-        <p className="m-0 pl-3.5 text-sm/5 text-muted-foreground tabular-nums">
+        <p className="m-0 pl-4 text-sm/5 text-muted-foreground tabular-nums">
           Dernière réussite vérifiée · {[result.label, result.sourceLabel, result.shortRevision].filter(Boolean).join(' · ')}
         </p>
       )}

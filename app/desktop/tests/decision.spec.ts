@@ -50,6 +50,25 @@ test('T28 · a loaded inline decision stays editable offline', { tag: '@flow' },
   expect(calls.filter((q) => q.answer)).toEqual([]);
 });
 
+test('Picking a choice does not move the button under the answers', { tag: '@flow' }, async ({ page }) => {
+  await open(page, undefined, true, true);
+  const next = card(page).getByRole('button', { name: 'Continuer' });
+  const first = card(page).getByRole('radio').first();
+  const top = async () => (await next.boundingBox())!.y - (await card(page).boundingBox())!.y;
+  await expect(first).toBeVisible();
+  for (const width of [340, 360, 390, 524, 540, 1512]) {
+    await page.setViewportSize({ width, height: 900 });
+    // The draft would come back with its choice already picked.
+    await page.evaluate(() => localStorage.clear());
+    await page.reload();
+    await expect(first).toBeVisible();
+    const before = await top();
+    await first.check();
+    await expect(card(page).getByRole('button', { name: 'Ajouter une précision' })).toBeVisible();
+    expect(await top(), `at ${width} px`).toBe(before);
+  }
+});
+
 test('T28 · a pending answer is announced offline, not checked, even when question disappears', { tag: '@flow' }, async ({ page }) => {
   let dropQuestions = false;
   const rig = await open(
@@ -338,7 +357,7 @@ test(
     expect(facts).toEqual({
       repeatedLabel: 1,
       repeatedBadge: 1,
-      headingSize: 19,
+      headingSize: 24,
       reasonInsideFirst: true,
       reasonSize: 14,
       choiceKeys: ['1', '2', '3'],

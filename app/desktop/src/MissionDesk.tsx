@@ -32,7 +32,7 @@ function Line({ row }: { row: Rows[number] }) {
   return (
     <span className="grid w-full min-w-0 grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1">
       <span className="col-start-1 text-xs text-muted-foreground">{active[0].project}</span>
-      <strong className="col-start-1 text-base/5">{missionTitle(mission.name)}</strong>
+      <strong className="col-start-1 text-base">{missionTitle(mission.name)}</strong>
       <span className="col-start-2 row-start-2 tabular-nums">
         {minutes == null ? (
           'Heure inconnue'
@@ -41,7 +41,7 @@ function Line({ row }: { row: Rows[number] }) {
             {row.success?.completed == null && (
               <span className="text-xs text-muted-foreground">Observé · </span>
             )}
-            <strong className="text-lg">{minutes}</strong> min
+            <strong className="text-base">{minutes}</strong> min
           </>
         )}
       </span>
@@ -173,7 +173,7 @@ export function MissionDesk({
             <time dateTime={new Date(lastSuccess).toISOString()}>· {dateLabel(lastSuccess, at)}</time>
           )}
         </p>
-        <h2 className="mt-3 text-3xl font-semibold tracking-tight text-foreground">
+        <h2 className="mt-3 text-2xl font-semibold tracking-tight text-foreground">
           {success?.label ?? statusText(mission.fact)}
         </h2>
         {success && (

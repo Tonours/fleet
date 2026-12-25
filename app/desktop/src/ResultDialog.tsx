@@ -137,7 +137,7 @@ function Observation({ proof, pair, at, past, peers = [] }: {
           <strong>À reproduire</strong> · {c.steps}
         </p>
       ) : (
-        <Disclosure summary="Étapes et référence" className="mt-1.5 border-0 text-[0.8125rem]">
+        <Disclosure summary="Étapes et référence" className="mt-2 border-0 text-sm">
           <p>{c.steps}</p>
           {c.data && <p>Données · {c.data}</p>}
           <small>{c.base ? 'Comparaison · ' + c.base : 'Référence de comparaison non renseignée'}</small>
@@ -542,7 +542,7 @@ export function ResultDialog({
       <h3>À rejouer sur cette révision</h3>
       {v.repeat.slice(0, 12).map((s) => (
         <div key={s.scenario} className="my-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-          <span className="min-w-0 flex-[1_1_12rem] text-[0.8125rem]">{s.title}</span>
+          <span className="min-w-0 flex-[1_1_12rem] text-sm">{s.title}</span>
           <Button variant="outline" disabled={disabled} onClick={() => begin('record', s)}>
             Rejouer ce scénario
           </Button>
@@ -661,7 +661,7 @@ export function ResultDialog({
       close={close}
       header={
         <>
-          <h1 ref={title} tabIndex={-1} className="m-0 text-[0.9375rem]/5 font-semibold outline-none">
+          <h1 ref={title} tabIndex={-1} className="m-0 text-base font-semibold outline-none">
             {preview
               ? preview.proof
                 ? 'Partager les captures'
@@ -677,7 +677,7 @@ export function ResultDialog({
                     ? 'Résultat livré'
                     : 'Résultat de la PR'}
           </h1>
-          <div className="mt-0.5 flex flex-wrap items-center gap-x-3 text-muted-foreground">
+          <div className="mt-1 flex flex-wrap items-center gap-x-3 text-muted-foreground">
             <p className="m-0 text-sm">{pr.repo} #{pr.number}{known}</p>
             {shown && <Revision head={shown.head} peers={heads} />}
           </div>
@@ -729,7 +729,7 @@ export function ResultDialog({
       )}
       {busy && <p role="status">Vérification en cours…</p>}
       {proofs && (home || requesting) && (shown || standing) && (
-        <p data-part="tally" className="my-2 flex flex-wrap gap-1.5 text-sm font-medium text-foreground">
+        <p data-part="tally" className="my-2 flex flex-wrap gap-2 text-sm font-medium text-foreground">
           {shown
             ? parts(shown).map((part, i) => (
                 <Fragment key={part.text}>
@@ -761,7 +761,7 @@ export function ResultDialog({
       {proofs &&
         pending.map((entry) => (
           <div key={entry.operation} className={actions}>
-            <span className="text-[0.8125rem]">
+            <span className="text-sm">
               {entry.absent ? 'Sans reçu' : 'Envoi à vérifier'} · {shortRevision(entry.head, heads)}
             </span>
             <Button
@@ -836,7 +836,7 @@ export function ResultDialog({
               <label className={field}>
                 Ce qui doit changer
                 <Textarea
-                  className="mt-1.5"
+                  className="mt-2"
                   rows={4}
                   maxLength={1024}
                   value={editor.request}
@@ -848,7 +848,7 @@ export function ResultDialog({
                 <label className={field}>
                   Scénario
                   <Input
-                    className="mt-1.5"
+                    className="mt-2"
                     maxLength={120}
                     value={c.title}
                     onChange={(e) => update({ title: e.target.value })}
@@ -857,7 +857,7 @@ export function ResultDialog({
                 <label className={field}>
                   Étapes suivies
                   <Textarea
-                    className="mt-1.5"
+                    className="mt-2"
                     maxLength={1000}
                     value={c.steps}
                     onChange={(e) => update({ steps: e.target.value })}
@@ -866,7 +866,7 @@ export function ResultDialog({
                 <label className={field}>
                   Résultat
                   <NativeSelect
-                    className="mt-1.5"
+                    className="mt-2"
                     value={c.result}
                     onChange={(e) => update({ result: e.target.value as Check['result'] })}
                   >
@@ -877,14 +877,14 @@ export function ResultDialog({
                 <label className={field}>
                   Comportement observé
                   <Textarea
-                    className="mt-1.5"
+                    className="mt-2"
                     rows={3}
                     maxLength={2000}
                     value={c.after ?? ''}
                     onChange={(e) => update({ after: e.target.value })}
                   />
                 </label>
-                <label className="mt-3.5 flex items-start gap-2">
+                <label className="mt-4 flex items-start gap-2">
                   <input
                     type="checkbox"
                     className="mt-1 accent-foreground"
@@ -902,7 +902,7 @@ export function ResultDialog({
                     <label className={field}>
                       Commit de référence testé
                       <Input
-                        className="mt-1.5"
+                        className="mt-2"
                         value={c.base ?? ''}
                         onChange={(e) => update({ base: e.target.value.trim() })}
                       />
@@ -910,7 +910,7 @@ export function ResultDialog({
                     <label className={field}>
                       Données identiques utilisées
                       <Input
-                        className="mt-1.5"
+                        className="mt-2"
                         value={c.data ?? ''}
                         onChange={(e) => update({ data: e.target.value })}
                       />
@@ -918,7 +918,7 @@ export function ResultDialog({
                     <label className={field}>
                       Comportement avant
                       <Textarea
-                        className="mt-1.5"
+                        className="mt-2"
                         value={c.before ?? ''}
                         onChange={(e) => update({ before: e.target.value })}
                       />
@@ -927,7 +927,7 @@ export function ResultDialog({
                       <label key={side} className={field}>
                         {side} · PNG de 300 Kio maximum
                         <Input
-                          className="mt-1.5"
+                          className="mt-2"
                           type="file"
                           accept="image/png"
                           onChange={async (e) => {

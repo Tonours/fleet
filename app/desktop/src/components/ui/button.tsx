@@ -8,7 +8,7 @@ export const bleed =
 
 const styles = cva(
   // Labels wrap between words, never inside one.
-  'inline-flex max-w-full cursor-pointer items-center justify-center rounded-sm border border-transparent text-center text-[0.8125rem]/5 font-medium wrap-normal text-balance disabled:cursor-default disabled:opacity-50 aria-disabled:cursor-default aria-disabled:opacity-50',
+  'inline-flex max-w-full cursor-pointer items-center justify-center rounded-sm border border-transparent text-center text-sm font-medium wrap-normal text-balance disabled:cursor-default disabled:opacity-50 aria-disabled:cursor-default aria-disabled:opacity-50',
   {
     variants: {
       variant: {
@@ -21,10 +21,11 @@ const styles = cva(
         destructive: 'border-input bg-background text-destructive hover:bg-accent',
       },
       size: {
-        default: 'gap-1.5 px-2.5 py-1.25',
+        // One line of 20 px and its outline make a control of 32.
+        default: 'gap-2 px-3 py-1.25',
         icon: 'size-8 shrink-0 p-0',
         // One line of a list: it carries foreign text, so it may break anywhere.
-        row: `w-full justify-start gap-2.5 px-0 py-2 text-left font-normal text-wrap wrap-anywhere text-foreground ${bleed}`,
+        row: `w-full justify-start gap-2 px-0 py-2 text-left font-normal text-wrap wrap-anywhere text-foreground ${bleed}`,
       },
     },
     defaultVariants: { size: 'default' },

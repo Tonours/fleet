@@ -115,7 +115,7 @@ type Props = {
   stickyComposer?: boolean;
 };
 
-const said = 'm-0 text-base/[1.65] whitespace-pre-wrap text-foreground';
+const said = 'm-0 text-base whitespace-pre-wrap text-foreground';
 
 const MAX_ATTACHMENTS = 8;
 const MAX_ATTACHMENT_BYTES = 15 * 1024 * 1024;
@@ -224,7 +224,7 @@ function SentAttachmentChip({ item }: { item: ParsedAttachment }) {
         >
           <img src={src} alt="" className="block max-h-40 min-h-10 max-w-52 min-w-10 object-cover" />
         </ImagePreview>
-        <figcaption className="max-w-52 truncate px-2 py-1 text-[11px] text-muted-foreground">
+        <figcaption className="max-w-52 truncate px-2 py-1 text-xs text-muted-foreground">
           {item.name}
         </figcaption>
       </figure>
@@ -237,7 +237,7 @@ function SentAttachmentChip({ item }: { item: ParsedAttachment }) {
     >
       <FileText aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
       <span className="truncate font-medium">{item.name}</span>
-      <span className="shrink-0 text-[11px] text-muted-foreground">{item.sizeLabel}</span>
+      <span className="shrink-0 text-xs text-muted-foreground">{item.sizeLabel}</span>
     </span>
   );
 }
@@ -398,7 +398,7 @@ function UserMessageBubble({ raw, sent, at }: { raw: string; sent: number; at: s
       <div className="w-full rounded-md bg-secondary px-4 py-2.5">
         <h3 className="sr-only">Toi</h3>
         {parsed.ref && (
-          <div className="mb-1.5 inline-flex max-w-full items-center gap-1.5 rounded-sm bg-background/60 px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+          <div className="mb-1.5 inline-flex max-w-full items-center gap-1.5 rounded-sm bg-background/60 px-2 py-0.5 text-xs font-medium text-muted-foreground">
             <span className="truncate">Réf · <References text={parsed.ref} /></span>
           </div>
         )}
@@ -411,7 +411,7 @@ function UserMessageBubble({ raw, sent, at }: { raw: string; sent: number; at: s
         )}
         {parsed.text && <p className={said}><References text={parsed.text} /></p>}
       </div>
-      <time className="pr-1 text-[11px] text-muted-foreground">
+      <time className="pr-1 text-xs text-muted-foreground">
         {' '}
         {dateLabel(sent, at)}
       </time>
@@ -898,13 +898,28 @@ export function Conversation({
   const transcript = useRef<HTMLDivElement>(null);
   const composerInput = useRef<HTMLTextAreaElement>(null);
   const revealedAt = useRef<number | null>(null);
+  const typed = useRef(false);
 
   // Auto-grow the borderless textarea cleanly like T3 Code (single line up to 220px).
   useLayoutEffect(() => {
     const el = composerInput.current;
     if (!el) return;
+    const main = scroller();
+    const place = main?.scrollTop ?? 0;
+    const followed = revealedAt.current === place;
+    const height = el.offsetHeight;
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
+    if (!main) return;
+    // Measured, the field is short for a moment, and so is the page: it can lose its place.
+    main.scrollTop = place;
+    // The app also empties the draft, or gives it back: only what the owner types moves the page.
+    if (!typed.current) return;
+    typed.current = false;
+    // A line typed pushes the button, and why nothing can be sent, below the fold. Bring them back.
+    if (el.offsetHeight > height) el.closest('[data-part=composer]')?.scrollIntoView({ block: 'nearest' });
+    // A late decision is still followed, but by a reader who had not moved since the jump.
+    revealedAt.current = followed ? main.scrollTop : null;
   }, [draft]);
   // Behind another space, `main` shows and scrolls that one.
   const hidden = () => !!transcript.current && !transcript.current.getClientRects().length;
@@ -1919,7 +1934,7 @@ export function Conversation({
                         >
                           <FileText aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
                           <span className="truncate font-medium">{item.name}</span>
-                          <span className="shrink-0 text-[11px] text-muted-foreground">
+                          <span className="shrink-0 text-xs text-muted-foreground">
                             {formatFileSize(item.size)}
                           </span>
                           <button
@@ -1939,7 +1954,7 @@ export function Conversation({
                   spellCheck={false}
                   autoCorrect="off"
                   ref={composerInput}
-                  className="block max-h-[220px] min-h-[42px] w-full resize-none overflow-y-auto border-0 bg-transparent px-4 pt-3.5 pb-1.5 text-base/[1.55] text-foreground outline-none focus:outline-none focus-visible:outline-none placeholder:text-muted-foreground placeholder:opacity-100"
+                  className="block max-h-[220px] min-h-[42px] w-full resize-none overflow-y-auto border-0 bg-transparent px-4 pt-3.5 pb-1.5 text-base text-foreground outline-none focus:outline-none focus-visible:outline-none placeholder:text-muted-foreground placeholder:opacity-100"
                   aria-label="Message à Fleet"
                   aria-keyshortcuts="Enter Control+Enter Meta+Enter"
                   placeholder={
@@ -1954,7 +1969,10 @@ export function Conversation({
                   rows={1}
                   readOnly={busy || uncertain}
                   value={draft}
-                  onChange={(e) => save(e.target.value)}
+                  onChange={(e) => {
+                    typed.current = true;
+                    save(e.target.value);
+                  }}
                   onPaste={onPaste}
                   onKeyDown={(e) => {
                     if (submitsMessage(e.nativeEvent)) {
@@ -2032,7 +2050,7 @@ export function Conversation({
                 <p
                   data-part="message-unavailable"
                   role="status"
-                  className="mt-2 mb-0 px-1 text-sm leading-5 wrap-anywhere text-muted-foreground"
+                  className="mt-2 mb-0 px-1 text-sm wrap-anywhere text-muted-foreground"
                 >
                   {unavailableReasonCopy(resolvedCapability.reason, resolvedCapability.staleProfileId)}
                 </p>

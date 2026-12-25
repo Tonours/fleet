@@ -31,11 +31,11 @@ const valid = (value: string, max: number) =>
   value.trim() !== '' && new TextEncoder().encode(value).length <= max;
 const label = (s: string) => phases[s] ?? s;
 
-const row = 'mt-2.5 mb-3.5 flex flex-wrap items-end gap-2';
-const entry = 'mt-2.5 block min-w-0 flex-[1_1_11rem] text-[0.8125rem] text-muted-foreground';
+const row = 'mt-3 mb-4 flex flex-wrap items-end gap-2';
+const entry = 'mt-3 block min-w-0 flex-[1_1_11rem] text-sm text-muted-foreground';
 const title = 'mt-4 mb-1 text-base font-semibold text-foreground';
-const heading = 'mt-5 mb-1 text-sm font-semibold text-foreground';
-const prose = 'my-1.5 text-sm/5 whitespace-pre-wrap text-foreground';
+const heading = 'mt-6 mb-1 text-sm font-semibold text-foreground';
+const prose = 'my-2 text-sm/5 whitespace-pre-wrap text-foreground';
 
 /** A title taken from the first sentence. It is never cut inside a word. */
 function suggest(problem: string) {
@@ -52,7 +52,7 @@ function Content({ plan: p, at }: { plan: Plan; at: string }) {
       {c && (
         <>
           <p className={prose}>{c.result}</p>
-          <dl className="grid gap-2.5">
+          <dl className="grid gap-3">
             {[
               ['Périmètre', c.scope],
               ['Risques', c.risks],
@@ -104,7 +104,7 @@ function Work({ view, decide, inspect }: { view: View; decide?: Decide } & Inspe
     <>
       {!!(view.workers?.length || view.queued?.length) && <h3 className={heading}>Activité des agents</h3>}
       {view.workers?.map((w) => (
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 py-1.5" key={w.thread}>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 py-2" key={w.thread}>
           <strong>{label(w.role)}</strong> {w.label} · {w.state ? label(w.state) : 'Historique incomplet'}
           {w.decision && decide && (
             <Button variant="outline" onClick={() => decide(w.decision!)}>
@@ -417,7 +417,7 @@ export function Planning({
             </div>
           )}
           {mode !== 'list' && (
-            <Button variant="ghost" className="mt-2.5" disabled={disabled} onClick={list}>
+            <Button variant="ghost" className="mt-3" disabled={disabled} onClick={list}>
               ← Toutes les missions
             </Button>
           )}
@@ -551,7 +551,7 @@ export function Planning({
                   <small className="block">
                     {ticket.url} · {dateLabel(ticket.updated, scope.board.at)}
                   </small>
-                  <div className="my-1.5">
+                  <div className="my-2">
                     <CopyButton value={ticket.url} label="Copier le lien" />
                   </div>
                   {ticket.stale && (

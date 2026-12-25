@@ -81,8 +81,8 @@ export function Dialog({
           )}
         >
           {header != null && (
-            <div className={cn('flex shrink-0 flex-wrap items-start justify-between gap-x-3 py-2.5', inset)}>
-              <div className="min-w-0 flex-[1_1_9rem] py-1.5">{header}</div>
+            <div className={cn('flex shrink-0 flex-wrap items-start justify-between gap-x-3 py-3', inset)}>
+              <div className="min-w-0 flex-[1_1_9rem] py-1">{header}</div>
               <Base.Close render={<Button variant="ghost" className="ml-auto shrink-0" />}>{dismiss}</Base.Close>
             </div>
           )}

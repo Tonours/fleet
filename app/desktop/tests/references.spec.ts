@@ -294,7 +294,7 @@ test('Readable transcript and motion preferences on a wide window', { tag: '@com
   await expect(card).toContainText('Iris');
   const text = page.locator('[data-part=message] .reading-copy p').last();
   await expect(text).toHaveCSS('font-size', '16px');
-  expect(await text.evaluate(el => parseFloat(getComputedStyle(el).lineHeight))).toBeGreaterThanOrEqual(25);
+  await expect(text).toHaveCSS('line-height', '24px');
   await expect(text.getByRole('link')).toHaveCSS('transition-duration', '0s');
   await expect(card.locator('button').first()).toHaveCSS('transition-duration', '0s');
 });

@@ -48,7 +48,7 @@ function Brief({ body, expand }: { body: string; expand: () => void }) {
   }, [body, open]);
   return (
     <>
-      <div ref={box} className={cn(!open && 'max-h-[4.95rem] overflow-hidden')}>
+      <div ref={box} className={cn(!open && 'max-h-18 overflow-hidden')}>
         <Reply body={body} />
       </div>
       {long && (
@@ -458,7 +458,7 @@ export function AgentDialogue({ scope, contact, summary }: {
         </p>
       )}
       <div ref={list} role="region" aria-label="Conversation de l’agent" tabIndex={0}
-        className="min-h-48 flex-1 overflow-y-auto overscroll-contain border-y pr-2 focus-visible:border-foreground focus-visible:-outline-offset-2"
+        className="min-h-40 flex-1 overflow-y-auto overscroll-contain border-y pr-2 focus-visible:border-foreground focus-visible:-outline-offset-2"
         onScroll={e => {
           const el = e.currentTarget;
           const bottom = el.scrollHeight - el.clientHeight;
@@ -481,9 +481,9 @@ export function AgentDialogue({ scope, contact, summary }: {
               <div className="w-full rounded-md bg-secondary px-4 py-2.5 [&_.reading-copy]:mt-0 [&_.reading-copy>:first-child]:mt-0">
                 <span className="sr-only">{row.source}</span>
                 {row.kind === 'brief' ? <Brief body={row.body} expand={() => pause(true)} />
-                  : <p className="m-0 text-base/[1.65] whitespace-pre-wrap text-foreground">{row.body}</p>}
+                  : <p className="m-0 text-base whitespace-pre-wrap text-foreground">{row.body}</p>}
               </div>
-              <div className="pr-1 text-right text-[11px] text-muted-foreground">
+              <div className="pr-1 text-right text-xs text-muted-foreground">
                 {row.kind === 'brief' ? 'Mission' : row.status} · {dateLabel(row.time, board.at)}
               </div>
             </article>
@@ -525,7 +525,7 @@ export function AgentDialogue({ scope, contact, summary }: {
           ref={input}
           aria-label={'Message direct à ' + name}
           placeholder={'Question ou consigne pour ' + name + '…'}
-          className="block max-h-[30vh] min-h-12 w-full resize-y border-0 bg-transparent p-0 text-[0.9375rem]/6 text-foreground outline-none placeholder:text-muted-foreground placeholder:opacity-100"
+          className="block max-h-[30vh] min-h-12 w-full resize-y border-0 bg-transparent p-0 text-base text-foreground outline-none placeholder:text-muted-foreground placeholder:opacity-100"
           rows={2}
           value={text}
           readOnly={!!pending || live === false || !mission || !board.desktop.agentSend}

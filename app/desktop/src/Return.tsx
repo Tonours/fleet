@@ -222,7 +222,7 @@ export function useReturn(scope: Scope & { retry: () => void }, space: Space) {
       ref={recapRoot}
       tabIndex={-1}
       data-part={problem ? 'return-error' : headline ? 'return' : 'recaps-bar'}
-      className="mb-3 rounded-xl px-2.5 py-1.5 hover:bg-surface-subtle short:mb-1 short:py-0.5"
+      className="mb-3 rounded-xl px-2.5 py-1 hover:bg-surface-subtle short:mb-1 short:py-0.5"
     >
       <div className="flex flex-wrap items-center gap-2 has-[details[open]]:items-start">
         <div className="min-w-0 flex-1">
@@ -236,7 +236,7 @@ export function useReturn(scope: Scope & { retry: () => void }, space: Space) {
                 if (event.currentTarget.open && partial) setOpened(partial.through.seq);
               }}
             >
-              <div className="space-y-1.5 pt-2 text-[0.8125rem]/5 text-muted-foreground">
+              <div className="space-y-1.5 pt-2 text-sm text-muted-foreground">
                 {problem && (
                   <StatusLabel as="p" tone="warning" role="status">
                     Reprise à vérifier.
@@ -259,7 +259,7 @@ export function useReturn(scope: Scope & { retry: () => void }, space: Space) {
                     <p className="m-0 font-medium text-foreground">{group.label}</p>
                     <ul className="m-0 list-none space-y-0.5 p-0">
                       {group.facts.map((fact) => (
-                        <li key={fact.seq} data-category={fact.category} className="text-[0.8125rem]/5">
+                        <li key={fact.seq} data-category={fact.category} className="text-sm">
                           <time dateTime={fact.at}>{dateLabel(fact.at, poll.at)}</time> ·{' '}
                           {fact.category === 'failure' ? (
                             <StatusLabel tone="destructive">{categories[fact.category]}</StatusLabel>

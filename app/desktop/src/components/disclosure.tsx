@@ -20,12 +20,12 @@ export function Disclosure({
         data-item={item ? '' : undefined}
         className={cn('cursor-pointer list-none rounded-sm py-2 text-foreground hover:bg-accent [&::-webkit-details-marker]:hidden', bleed)}
       >
-        <span className="flex items-start gap-1.5">
-          <ChevronRight className="my-0.75 size-3.5 shrink-0 text-muted-foreground" />
+        <span className="flex items-start gap-2">
+          <ChevronRight className="my-0.5 size-4 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1 text-sm/5">{summary}</span>
         </span>
       </summary>
-      <div className="mb-1 ml-5 *:my-2 [&>details]:border-0">{children}</div>
+      <div className="mb-1 ml-6 *:my-2 [&>details]:border-0">{children}</div>
     </details>
   );
 }

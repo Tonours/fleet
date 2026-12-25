@@ -37,7 +37,7 @@ export function StatusLabel({ tone, as: Tag = 'span', badge, className, children
       )}
       {...props}
     >
-      {Icon && <Icon className={cn('mr-1.5 inline size-[1.1em] align-[-0.15em]', sign)} />}
+      {Icon && <Icon className={cn('mr-2 inline size-[1.1em] align-[-0.15em]', sign)} />}
       {children}
     </Tag>
   );

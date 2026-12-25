@@ -861,6 +861,9 @@ test('Agent discussion interleaves peer exchanges, terminal and direct replies w
   await expect(box).toHaveJSProperty('spellcheck', false);
   await expect(box).toHaveAttribute('autocorrect', 'off');
   const send = dialog.getByRole('button', { name: 'Envoyer à Iris' });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(send).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 1680, height: 910 });
   await expect(send).toBeInViewport({ ratio: 1 });
   const clearance = await dialog.locator('[data-part=agent-dialogue]').evaluate(el =>
     el.closest('[role=tabpanel]')!.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom);
@@ -962,6 +965,13 @@ test('Agent detail opens on what happens now and folds a long brief', { tag: '@c
   await expect.poll(() => log.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThanOrEqual(1);
   await expect(log.getByText('Consigne ligne 1', { exact: true })).toBeVisible();
   await expect(log.getByText('Consigne ligne 12', { exact: true })).not.toBeInViewport();
+  // The fold holds whole lines: no slice of the next one shows above the button.
+  const fold = await log.getByText('Consigne ligne 1', { exact: true }).evaluate((line) => {
+    let box = line.parentElement!;
+    while (getComputedStyle(box).overflowY !== 'hidden') box = box.parentElement!;
+    return box.clientHeight / parseFloat(getComputedStyle(line).lineHeight);
+  });
+  expect(fold).toBe(3);
   const more = log.getByRole('button', { name: 'Voir la consigne complète' });
   await expect(more).toHaveAttribute('aria-expanded', 'false');
   await more.click();

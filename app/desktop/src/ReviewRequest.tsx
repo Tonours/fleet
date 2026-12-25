@@ -17,10 +17,10 @@ import { mark, requestKeys } from './requests';
 import { read } from './useProofReceipts';
 
 /** A row of buttons. */
-export const actions = 'my-2.5 flex flex-wrap items-center gap-2';
+export const actions = 'my-3 flex flex-wrap items-center gap-2';
 /** A text shown exactly as it will be, or was, read elsewhere. */
 export const shown =
-  'my-1.5 rounded-md bg-secondary p-2.5 text-xs whitespace-pre-wrap wrap-anywhere text-foreground';
+  'my-2 rounded-md bg-secondary p-3 text-xs whitespace-pre-wrap wrap-anywhere text-foreground';
 const field = 'mt-3 block';
 
 type Choice = { key: string; id: string };
@@ -154,7 +154,7 @@ function Summary({ p }: { p: Invitation }) {
         {p.blocked > 1 ? 's' : ''} · {p.untested} à vérifier · {p.outstanding >= 13 ? '12+' : p.outstanding} à
         rejouer · {p.missing} {p.missing > 1 ? 'paires de captures absentes' : 'paire de captures absente'}
       </p>
-      <Disclosure summary="Détails techniques" className="border-0 text-[0.8125rem]">
+      <Disclosure summary="Détails techniques" className="border-0 text-sm">
         <p>
           Slack · {a.team} · {a.id}
         </p>
@@ -285,14 +285,14 @@ export function ReviewRequest({
           (examined === earlier.preview ? (
             <div>
               <p>Question d’une demande précédente</p>
-              <blockquote className="my-2 border-l-2 border-border bg-secondary py-2 pr-2.5 pl-3 text-sm whitespace-pre-wrap">
+              <blockquote className="my-2 border-l-2 border-border bg-secondary px-3 py-2 text-sm whitespace-pre-wrap">
                 {earlier.text}
               </blockquote>
               <p>
                 L’intervenant a échoué et ne peut plus recevoir de réponse. Retire cette question seulement si
                 elle est devenue inutile. Le suivi pourra reprendre sans transmettre de réponse.
               </p>
-              <Disclosure summary="Détails techniques" className="border-0 text-[0.8125rem]">
+              <Disclosure summary="Détails techniques" className="border-0 text-sm">
                 <p>
                   Question {earlier.question} · Demande {earlier.request}
                 </p>
@@ -616,7 +616,7 @@ export function ReviewRequest({
               <label className={field}>
                 Horodatage Slack du message, si tu le connais
                 <Input
-                  className="mt-1.5"
+                  className="mt-2"
                   value={ts}
                   placeholder="1234567890.123456"
                   onChange={(e) => at(e.target.value)}
@@ -665,7 +665,7 @@ export function ReviewRequest({
               </AlertDialog>
             </div>
           )}
-          <section className="mt-3 border-t border-border pt-3.5">
+          <section className="mt-3 border-t border-border pt-4">
             <Summary p={last.proposal} />
           </section>
         </>
@@ -729,7 +729,7 @@ export function ReviewRequest({
             <label className={field}>
               Destinataire Slack
               <NativeSelect
-                className="mt-1.5"
+                className="mt-2"
                 disabled={busy || away}
                 value={chosen?.key ?? ''}
                 onChange={(e) => change({ route: e.target.value })}
@@ -743,14 +743,14 @@ export function ReviewRequest({
               </NativeSelect>
             </label>
             {chosen && (
-              <Disclosure summary="Détails techniques" className="border-0 text-[0.8125rem]">
+              <Disclosure summary="Détails techniques" className="border-0 text-sm">
                 <p>Slack · {chosen.id}</p>
               </Disclosure>
             )}
             <label className={field}>
               Message de review
               <Input
-                className="mt-1.5"
+                className="mt-2"
                 disabled={busy || away}
                 value={draft.text}
                 onChange={(e) => change({ text: e.target.value })}

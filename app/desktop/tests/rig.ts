@@ -576,7 +576,8 @@ function marks(page: Page, ringed: boolean) {
     const differs = (a: number[], b: number[]) =>
       a.length !== b.length || a.some((v, i) => Math.abs(v - b[i]) >= 8);
     const bare = [...surface.querySelectorAll<HTMLElement>('button, a[href], input, textarea, select, summary, [tabindex]')]
-      .filter((el) => el.checkVisibility() && !el.matches(':disabled'))
+      // What keeps its place while hidden cannot take the focus.
+      .filter((el) => el.checkVisibility({ visibilityProperty: true }) && !el.matches(':disabled'))
       // Base UI hides its guards and the form proxy of a Select. What floats passes the focus on to a control,
       // and `outline-none` is said by a title that needs no mark.
       .filter((el) => !el.matches('[aria-hidden=true], [role=dialog], [role=menu], [role=listbox], [cmdk-root], [tabindex="-1"].outline-none'))
@@ -604,11 +605,17 @@ function marks(page: Page, ringed: boolean) {
 }
 
 /**
- * What breaks the shapes of the app: corners of 6 px, 4 px for a small control and 2 px for a
- * mark, and a shadow under what floats over the page, nowhere else.
+ * What breaks the shapes of the app: texts of 14, 16 and 24 px, corners of 6 px, 4 px for a small
+ * control and 2 px for a mark, and a shadow under what floats over the page, nowhere else.
  */
 export function shapes(page: Page) {
   return page.evaluate(() => {
+    const root = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16;
+    const sizes = [14, 16, 24].map((size) => size * root + 'px');
+    /** Words of its own, or the ones typed in it. The sign of Fleet is a drawing made of two letters. */
+    const writes = (el: Element) =>
+      el.matches('input, textarea, select') ||
+      [...el.childNodes].some(({ nodeType, textContent }) => nodeType === 3 && !['', 'f_'].includes(textContent!.trim()));
     const floating =
       '[role=dialog], [role=alertdialog], [role=menu], [role=listbox], [role=tooltip], [data-part=follow-latest]';
     return [...document.querySelectorAll<HTMLElement>('body, body *')]
@@ -634,6 +641,7 @@ export function shapes(page: Page) {
             return y !== 0 || blur > 0;
           });
         return [
+          ...(writes(el) && !sizes.includes(style.fontSize) ? [name + ' · texte ' + style.fontSize] : []),
           ...(corner && !el.matches('input[type=radio]') ? [name + ' · coin ' + corner] : []),
           ...(cast && !el.matches(floating) ? [name + ' · ombre'] : []),
         ];

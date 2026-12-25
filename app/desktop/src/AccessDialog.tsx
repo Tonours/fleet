@@ -38,7 +38,7 @@ function Entry({ row, read, busy, open }: { row: AccessRow; read: string; busy: 
   return (
     <li className="border-t border-border first:border-t-0">
       <Button variant="ghost" size="row" className="scroll-my-1 py-3 focus:bg-accent" data-reference={row.reference} aria-disabled={busy} onClick={open}>
-        <span className="grid min-w-0 flex-1 gap-0.5">
+        <span className="grid min-w-0 flex-1 gap-1">
           <span className="flex flex-wrap items-baseline justify-between gap-x-3">
             <span className="text-base/6 font-medium">{source(row)}</span>
             <span className="text-xs/5 text-muted-foreground tabular-nums">
@@ -71,7 +71,7 @@ function Exact({ scope, selection: { row, at } }: { scope: Scope; selection: Acc
       <h2 tabIndex={-1} data-part="exact" className="m-0 text-base/6 font-semibold">
         Confiance non accordée
       </h2>
-      <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-sm/5">
+      <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm/5">
         {facts.map(([name, value]) => (
           <div key={name} className="contents">
             <dt className="text-muted-foreground">{name}</dt>
@@ -88,7 +88,7 @@ function Exact({ scope, selection: { row, at } }: { scope: Scope; selection: Acc
         </p>
         {row.project && (
           <>
-            <code className="rounded-md bg-secondary px-2.5 py-1.5 text-[0.8125rem]/5 select-all">
+            <code className="rounded-md bg-secondary px-3 py-2 text-sm select-all">
               {`fleet config show projects/${row.project}.md`}
             </code>
             <p className="m-0">
@@ -167,7 +167,7 @@ export function Access({ scope, connection, openQueue, close }: Props) {
       className="w-[min(94vw,50rem)]"
       header={
         <>
-          <h2 className="m-0 text-lg/6 font-semibold text-foreground">Accès par dépôt</h2>
+          <h2 className="m-0 text-base font-semibold text-foreground">Accès par dépôt</h2>
           {list && (
             <p className="mt-1 mb-0 text-sm/5 text-muted-foreground">
               <span>

@@ -48,11 +48,11 @@ function MissionAside({
           : 'sticky top-0 h-[calc(100dvh-6.625rem)] w-[clamp(260px,21cqw,370px)] shrink-0 overflow-y-auto overscroll-contain border-l border-border px-[clamp(1rem,2cqw,2.25rem)] pb-6'
       }
     >
-      <div className="flex min-h-14 items-center gap-2 text-[0.8125rem] text-muted-foreground">
+      <div className="flex min-h-14 items-center gap-2 text-sm text-muted-foreground">
         <PanelRight className="size-4" />
         Mission
       </div>
-      <h2 className="mt-2 mb-1 text-lg/6 font-semibold tracking-tight text-foreground wrap-break-word">
+      <h2 className="mt-2 mb-1 text-base font-semibold tracking-tight text-foreground wrap-break-word">
         {headingTitle}
       </h2>
       {mission.members.every((m) => (m.note || m.fact) !== mission.fact) && (
@@ -67,7 +67,7 @@ function MissionAside({
             {!duplicateTitle && (
               <strong className="block text-sm text-foreground">{memberTitle}</strong>
             )}
-            <p className="mt-0.5 text-sm leading-relaxed text-muted-foreground">
+            <p className="mt-0.5 text-sm text-muted-foreground">
               {member.note || statusText(member.fact)}
             </p>
           </div>
@@ -255,7 +255,7 @@ export function DecisionDesk({
             className="border-b border-border pb-6"
           >
             <div data-part="decision-detail" data-target={'question:' + selected.id}>
-              <div className="flex min-h-14 flex-wrap items-center gap-2 py-2 text-[0.8125rem] text-muted-foreground">
+              <div className="flex min-h-14 flex-wrap items-center gap-2 py-2 text-sm text-muted-foreground">
                 {hidden && (
                   <Button
                     ref={toggle}
@@ -303,7 +303,7 @@ export function DecisionDesk({
                 {!editing &&
                   selected.priorityReason &&
                   !(selected.priorityReason === 'escalated' && watchdog(selected.text)) && (
-                    <p className="mb-3 text-[0.9375rem]/6">
+                    <p className="mb-3 text-base">
                       {reason[selected.priorityReason]}{' '}
                       {selected.deadline != null && <>Échéance · {dateLabel(selected.deadline, at)}</>}
                     </p>

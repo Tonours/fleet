@@ -28,11 +28,11 @@ function RemainingList({
   return (
     <div className="space-y-2 pt-1">
       {items.length > 0 && (
-        <ul className="m-0 list-none space-y-1.5 p-0">
+        <ul className="m-0 list-none space-y-2 p-0">
           {items.map((item) => (
             <li
               key={item.key}
-              className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 border-t border-border/60 pt-1.5 text-sm/5 first:border-t-0 first:pt-0"
+              className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-t border-border/60 pt-2 text-sm/5 first:border-t-0 first:pt-0"
             >
               <span className="min-w-0 flex-1 text-foreground">
                 <span className="font-medium">{item.title}</span>
@@ -44,7 +44,7 @@ function RemainingList({
         </ul>
       )}
       {omitted.total > 0 && (
-        <p className="m-0 border-t border-border/60 pt-1.5 text-xs/5 text-muted-foreground first:border-t-0 first:pt-0">
+        <p className="m-0 border-t border-border/60 pt-2 text-xs/5 text-muted-foreground first:border-t-0 first:pt-0">
           Hors de ce relevé · {omitted.breakdown.join(' · ')}.
         </p>
       )}
@@ -131,12 +131,12 @@ export function VerificationsSection({
         data-part="verifications"
         data-target="verifications"
         aria-label="Points à vérifier"
-        className="mb-3 grid gap-1.5 short:mb-2"
+        className="mb-3 grid gap-2 short:mb-2"
       >
-        <div data-part="verification-lead" className="grid gap-1 rounded-xl border px-3.5 py-2.5">
+        <div data-part="verification-lead" className="grid gap-1 rounded-xl border px-4 py-3">
           {primary ? (
             <>
-              <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
                 <StatusLabel as="span" tone="warning" className="text-xs font-semibold">
                   {primary.kindLabel}
                 </StatusLabel>
@@ -151,7 +151,7 @@ export function VerificationsSection({
                 <Disclosure
                   item
                   data-target="verifications:more"
-                  className="border-0 py-0 open:pb-0.5"
+                  className="border-0 py-0 open:pb-1"
                   summary={moreSummary(others.length, omitted.total)}
                 >
                   <RemainingList items={others} omitted={omitted} recourse={recourse} />
@@ -164,7 +164,7 @@ export function VerificationsSection({
             </>
           ) : (
             <>
-              <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
                 <StatusLabel as="span" tone="warning" className="text-xs font-semibold">
                   Relevé incomplet
                 </StatusLabel>
@@ -188,7 +188,7 @@ export function VerificationsSection({
       aria-label="À vérifier"
       className="mb-3 grid gap-2 short:mb-2"
     >
-      <article data-part="verification-lead" className="decision-surface grid gap-1.5">
+      <article data-part="verification-lead" className="decision-surface grid gap-2">
         {primary ? (
           <>
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -225,7 +225,7 @@ export function VerificationsSection({
         <Disclosure
           item
           data-target="verifications:more"
-          className="rounded-xl border px-3.5 py-0.5 open:pb-2.5"
+          className="rounded-xl border px-4 py-1 open:pb-3"
           summary={moreSummary(others.length, omitted.total)}
         >
           <RemainingList items={others} omitted={omitted} />

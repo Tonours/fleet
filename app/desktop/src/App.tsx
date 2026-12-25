@@ -70,7 +70,7 @@ function Board({ board, disconnected, target }: { board: Snapshot; disconnected:
         <h1>{partial || disconnected ? 'Dernier état connu' : 'Aucune décision en attente'}</h1>
       )}
 
-      <dl className="mt-5 flex flex-wrap gap-x-6.5 gap-y-1.5 border-b border-border pb-6 text-[0.8125rem]">
+      <dl className="mt-5 flex flex-wrap gap-x-6.5 gap-y-1.5 border-b border-border pb-6 text-sm">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <dt className="text-muted-foreground">Mes PR</dt>
           <dd className="font-semibold">{board.prs?.total ?? 'Indisponible'}</dd>
@@ -158,7 +158,7 @@ function DiagnosticsDialog({
   return (
     <Dialog
       label="Diagnostic"
-      header={<h1 className="m-0 text-[0.9375rem]/5 font-semibold">Diagnostic</h1>}
+      header={<h1 className="m-0 text-base font-semibold">Diagnostic</h1>}
       footer={
         <Button variant="outline" aria-disabled={loading} onClick={retry}>
           Actualiser
@@ -169,7 +169,7 @@ function DiagnosticsDialog({
     >
       <div className="space-y-4 text-sm">
         <section>
-          <h2 className="m-0 mb-1.5 text-xs font-semibold text-muted-foreground">Connexion Fleet</h2>
+          <h2 className="m-0 mb-2 text-xs font-semibold text-muted-foreground">Connexion Fleet</h2>
           <div className="rounded-xl border p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <StatusLabel
@@ -180,18 +180,18 @@ function DiagnosticsDialog({
               </StatusLabel>
               <span className="text-xs text-muted-foreground">Source · {names[target]}</span>
             </div>
-            <p className="mt-1.5 mb-0 text-xs text-muted-foreground">
+            <p className="mt-2 mb-0 text-xs text-muted-foreground">
               {error ? 'Dernière lecture · ' : 'Relevé · '}
               {dateLabel(at)}
             </p>
-            {error && <p className="mt-1.5 mb-0 text-xs text-foreground">{guidance(error, target)}</p>}
+            {error && <p className="mt-2 mb-0 text-xs text-foreground">{guidance(error, target)}</p>}
             {board.paused && !error && (
-              <p className="mt-1.5 mb-0 text-xs text-foreground">
+              <p className="mt-2 mb-0 text-xs text-foreground">
                 Fleet est en pause. Vérifie la date de chaque source.
               </p>
             )}
             {hasLocalDraft && (
-              <p className="mt-1.5 mb-0 text-xs font-medium text-foreground">
+              <p className="mt-2 mb-0 text-xs font-medium text-foreground">
                 Brouillon local conservé dans cette fenêtre.
               </p>
             )}
@@ -199,7 +199,7 @@ function DiagnosticsDialog({
         </section>
 
         <section>
-          <h2 className="m-0 mb-1.5 text-xs font-semibold text-muted-foreground">Fraîcheur des sources</h2>
+          <h2 className="m-0 mb-2 text-xs font-semibold text-muted-foreground">Fraîcheur des sources</h2>
           {board.sources.length > 0 ? (
             <ul className="m-0 list-none divide-y divide-border rounded-xl border px-3 py-1">
               {board.sources.map((source) => (
@@ -227,7 +227,7 @@ function DiagnosticsDialog({
         </section>
 
         <section>
-          <h2 className="m-0 mb-1.5 text-xs font-semibold text-muted-foreground">Portée du relevé</h2>
+          <h2 className="m-0 mb-2 text-xs font-semibold text-muted-foreground">Portée du relevé</h2>
           <div className="rounded-xl border p-3 text-sm text-foreground">
             {freshness.confirmedIdle ? (
               <p className="m-0 text-foreground">
@@ -300,7 +300,7 @@ export default function App() {
   return (
     <PollClock value={clock}>
       <header className="@container flex min-[70rem]:min-h-[3.875rem] flex-wrap items-center gap-x-2 border-b border-border bg-surface-subtle px-[clamp(0.625rem,2.5vw,1.375rem)]">
-        <div className="mr-auto flex shrink-0 items-center gap-2 text-sm font-semibold tracking-tight @min-[67rem]:text-[1.0625rem] @min-[67rem]:tracking-[-0.035em]">
+        <div className="mr-auto flex shrink-0 items-center gap-2 text-sm font-semibold tracking-tight @min-[67rem]:text-base @min-[67rem]:tracking-[-0.035em]">
           <img src={logo} alt="" width="20" height="20" className="rounded-sm @min-[67rem]:size-6" />
           <span className="sr-only @min-[18rem]:not-sr-only">Fleet</span>
         </div>
@@ -416,7 +416,7 @@ export default function App() {
         ref={feed}
         tabIndex={0}
         aria-label={board?.desktop && space ? 'Fleet · ' + space : 'Activité Fleet'}
-        className="column min-h-0 min-w-0 flex-1 [@media(min-height:30rem)]:has-[section:not([hidden])_[data-sticky]:not(:focus-within)]:scroll-pb-[calc(var(--composer,10.75rem)+0.25rem)] has-[section:not([hidden])_[data-part=composer]]:pb-0 overflow-y-auto pt-2.5 pb-11 wrap-anywhere focus-visible:-outline-offset-2 [overflow-anchor:none] [scrollbar-gutter:stable] [scrollbar-width:thin]"
+        className="column min-h-0 min-w-0 flex-1 [@media(min-height:30rem)]:has-[section:not([hidden])_[data-sticky]:not(:focus-within)]:scroll-pb-[calc(var(--composer,10.75rem)+0.25rem)] has-[section:not([hidden])_[data-part=composer]]:pb-0 overflow-y-auto pt-2 pb-11 wrap-anywhere focus-visible:-outline-offset-2 [overflow-anchor:none] [scrollbar-gutter:stable] [scrollbar-width:thin]"
       >
         {board?.desktop ? (
           <ReferenceScope board={board as Reading}>

@@ -914,8 +914,11 @@ export const Workspace = memo(function Workspace(props: Props) {
       // The message field may still be there, hidden: show it before the focus.
       flushSync(() => go('chief'));
       const box = main.current?.querySelector<HTMLTextAreaElement>('[data-part=composer] textarea');
-      if (box) box.focus();
-      else if (d.dialogue) setRevealComposer(true);
+      if (box) {
+        box.focus();
+        // With its button, and why nothing can be sent.
+        box.closest('[data-part=composer]')?.scrollIntoView({ block: 'nearest' });
+      } else if (d.dialogue) setRevealComposer(true);
     } else return;
     e.preventDefault();
   });
@@ -987,7 +990,7 @@ export const Workspace = memo(function Workspace(props: Props) {
                     )}
                     <Button
                       variant="ghost"
-                      className="group relative h-8 min-w-6 shrink-0 gap-2 px-1 text-xs/5 hover:bg-secondary aria-[current]:bg-secondary aria-[current]:font-semibold aria-[current]:text-foreground @min-[34rem]:px-2 @min-[34rem]:text-[0.8125rem]/5 @min-[50rem]:h-[2.1875rem] @min-[67rem]:px-3 @min-[67rem]:text-sm"
+                      className="group relative h-8 min-w-6 shrink-0 gap-2 px-1 text-xs/5 hover:bg-secondary aria-[current]:bg-secondary aria-[current]:font-semibold aria-[current]:text-foreground @min-[34rem]:px-2 @min-[34rem]:text-sm @min-[50rem]:h-[2.1875rem] @min-[67rem]:px-3 @min-[67rem]:text-sm"
                       aria-current={space === id ? 'page' : undefined}
                       aria-keyshortcuts={letters ? key : undefined}
                       aria-describedby={id === 'chief' && waiting ? 'waiting' : undefined}
@@ -1182,8 +1185,8 @@ export const Workspace = memo(function Workspace(props: Props) {
             prioritySlot,
         )}
         <Tab active={space === 'chief'} from={from}>
-        <div data-anchor className="mb-2 flex min-h-11 flex-wrap items-center justify-between gap-1 short:mb-1.5 short:min-h-8">
-          <div className="flex items-center gap-2 text-[0.8125rem] text-muted-foreground">
+        <div data-anchor className="mb-2 flex min-h-11 flex-wrap items-center justify-between gap-1 short:mb-1 short:min-h-8">
+          <div className="flex items-center gap-2 text-sm text-muted-foreground">
             <h1 className="m-0 text-sm font-medium tracking-tight">Fleet</h1>
             <ChevronRight className="size-3.5 opacity-60" aria-hidden />
             <span className="font-medium text-foreground">

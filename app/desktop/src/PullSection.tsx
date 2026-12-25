@@ -6,7 +6,7 @@ import { cn } from '#lib/utils';
 import { memberPull, type AgentPull } from './agents';
 import { dateLabel, lateHour } from './board';
 import { label, type Member, type Reading, type Scope } from './desktop';
-import { checksLine, unfolded } from './pull';
+import { checkRank, checksLine, unfolded } from './pull';
 import { FileChanges, NextFiles } from './PullFiles';
 import { identity } from './requests';
 import { pullHeading, statusText } from './Titles';
@@ -78,18 +78,23 @@ function KnownPull({
   const { page, files, busy, stale, problem, valid, unread, load } = usePull(scope, { ...pull, head: known.head });
 
   const asked = useRef<string>(undefined);
+  const askedAt = useRef(0);
   /** How many files the owner asked for. They are read 20 at a time, and all of them again when the base moved. */
   const [wanted, want] = useState(20);
   const short = !page?.detail || files.length < Math.min(wanted, page.detail.changed);
   const [tries, setTries] = useState(0);
   const reads = active && !stale;
+  /** One check that ends while another runs changes neither the state of the PR nor its date. */
+  const running = !!page?.detail?.checks.items.some(({ status }) => checkRank(status) === 1);
   const due = reads && !!page?.detail && short && !problem && (files.length > 0 || tries < 2);
   useEffect(() => {
     if (!active) asked.current = undefined;
     if (!reads || busy) return;
-    if (unread || (valid && asked.current !== known.mark)) {
+    const old = running && !problem && Date.parse(now) - askedAt.current > fresh;
+    if (unread || (valid && (old || asked.current !== known.mark))) {
       if (asked.current !== known.mark) setTries(0);
       asked.current = known.mark;
+      askedAt.current = Date.parse(now);
       void load('detail', true);
     } else if (due) {
       if (!files.length) setTries(tries + 1);

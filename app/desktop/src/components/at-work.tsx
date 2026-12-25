@@ -28,7 +28,7 @@ export function AtWork({
     (one.thread && other.thread
       ? one.exactRef && other.exactRef
         ? exactSubjectKey(one.exactRef) === exactSubjectKey(other.exactRef)
-        : one.thread.member === other.thread.member
+        : !one.exactRef && !other.exactRef && one.thread.member === other.thread.member
       : [one.source, other.source].sort().join() === 'catalogue,member' &&
         one.name === other.name && one.project === other.project && listed(one) < 2);
   const each = agents.filter((agent, i) => i === agents.findIndex((other) => same(agent, other)));

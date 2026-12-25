@@ -639,6 +639,7 @@ for (const [what, board] of [['named by the daemon', busy], ['of the other tests
     for (const words of ['', 'agent', 'pr', 'a']) {
       await look(page, words);
       await expect(palette(page).getByRole('option').first()).toBeVisible();
+      // `words` is the assertion message; `raw(page)` checks the whole screen without stripping anything.
       expect.soft(await raw(page), words).toEqual([]);
       await page.keyboard.press('Escape');
     }
@@ -687,3 +688,18 @@ for (const colorScheme of ['light', 'dark'] as const)
     await expect(pulls(page)).toContainText('CI en échec à 08:10');
     await measure('Mes PR');
   });
+
+test('The roster updates its date labels after midnight on an unchanged snapshot', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  await day(page, (b) => {
+    fleet(b, { late: true });
+    personal(b);
+    Object.assign(b.desktop.missions[2].members[0], { base: '#77 · Checks failed' });
+  });
+  await list(page).getByRole('button', { name: 'Toute la liste' }).click();
+  await expect(row(subjects(page), 'Keep the filters')).toContainText('CI en échec à 08:10');
+  // Cross midnight with the snapshot unchanged; the next clock-only poll refreshes `day`.
+  await page.clock.setSystemTime(now + 22 * 3_600_000);
+  await page.clock.fastForward(5_100);
+  await expect(row(subjects(page), 'Keep the filters')).toContainText('CI en échec le 15 déc., 08:10');
+});

@@ -781,6 +781,7 @@ export function attention(page: Page) {
 export function raw(page: Page, whole = '') {
   return page.evaluate((whole) => {
     const slug = /\b(?:prd|eng)-\d+-[a-z]/i;
+    const rawTicket = /\b(?:prd|eng)-\d+\b/;
     const machine = [
       /\b(?:Working|Idle|Sleeping|Starting|Pane blocked|Answer question|Merged|Finishing after|Failed|Queued|Stopped)\b/,
       /\b(?:Checks (?:running|failed)|Awaiting review|Changes requested|Ready to merge|Conflicts with base|Draft PR)\b/,
@@ -799,8 +800,8 @@ export function raw(page: Page, whole = '') {
         const typed = el.matches('input, textarea') ? (el as HTMLInputElement).value : '';
         const texts = [own, typed, ...['aria-label', 'placeholder', 'alt'].map((name) => el.getAttribute(name) ?? '')];
         return [
-          ...texts.filter((text) => [slug, /\b(?:PRD|ENG)-\d+\b/, ...machine].some((rule) => rule.test(left(text)))),
-          ...(el.title && [slug, ...machine].some((rule) => rule.test(left(el.title))) ? ['title · ' + el.title] : []),
+          ...texts.filter((text) => [slug, /\b(?:PRD|ENG)-\d+\b/i, ...machine].some((rule) => rule.test(left(text)))),
+          ...(el.title && [slug, rawTicket, ...machine].some((rule) => rule.test(left(el.title))) ? ['title · ' + el.title] : []),
         ];
       });
   }, whole);

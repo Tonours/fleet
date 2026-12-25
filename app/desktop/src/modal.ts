@@ -47,7 +47,8 @@ export function focusTitle() {
  */
 export function holdFocus() {
   const active = document.activeElement;
-  const raw = active && active !== document.body ? active : clicked;
+  // On macOS, WebKit gives the focus of a click on a button to what is around it.
+  const raw = active && active !== document.body && !active.contains(clicked) ? active : clicked;
   const opener = raw?.closest('button, summary, a, input, textarea, select, [tabindex]') ?? raw;
   const selection =
     opener instanceof HTMLTextAreaElement ||

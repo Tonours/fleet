@@ -1092,10 +1092,15 @@ export const Workspace = memo(function Workspace(props: Props) {
 
   return (
     <ThreadLinks.Provider value={threadLink}>
-    <div data-part="workspace" onFocus={({ target }) => {
-      aside.current = target.closest('#side-pane > aside, #list-pane');
-      steps.met(target);
-    }}>
+    <div
+      data-part="workspace"
+      onFocus={({ target }) => {
+        aside.current = target.closest('#side-pane > aside, #list-pane');
+        steps.met(target);
+      }}
+      // On macOS, WebKit gives no focus to the name that is clicked.
+      onClick={({ target }) => steps.met(target as Element)}
+    >
       {nav &&
         createPortal(
           <Spaces

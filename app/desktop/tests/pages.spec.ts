@@ -44,6 +44,14 @@ async function opens(page: Page, title: string) {
   await expect(name(page)).toBeFocused();
 }
 
+/** On macOS, WebKit gives the focus of a click on a button or a link to what is around it, or to nothing. */
+const clicksOnMac = (control: Locator) =>
+  control.evaluate((el: HTMLElement) => {
+    (document.activeElement as HTMLElement).blur();
+    el.parentElement!.closest<HTMLElement>('[tabindex]')?.focus({ preventScroll: true });
+    el.click();
+  });
+
 const decided = {
   proposals: 0,
   items: [
@@ -448,6 +456,31 @@ test('On three columns J goes on with what moved, the second column follows alon
   await expect.poll(marks).toBe(1);
 });
 
+test('A name clicked on a Mac, which gives it no focus, has it once its page closes, and J goes on from it', { tag: '@flow' }, async ({ page }) => {
+  await resize(page, 'three');
+  await day(page, {
+    ...named(night()),
+    prepare(chat) {
+      seedMessages(chat, 12);
+      chat.turns.at(-1)!.reply = 'J’ai relancé `export-csv`.';
+    },
+  });
+  const link = transcript(page).getByRole('link', { name: 'Ouvrir le fil export-csv' });
+  const clicks = async () => {
+    await clicksOnMac(link);
+    await expect(name(page)).toHaveText('Export csv');
+    await expect(name(page)).toBeFocused();
+  };
+  // J was in the third column, which has this subject too.
+  await row(list(page), 'Factures en double').focus();
+  await clicks();
+  await page.keyboard.press('j');
+  await expect(row(list(page), 'Factures en double'), 'what comes after the link').toBeFocused();
+  await clicks();
+  await page.keyboard.press('Escape');
+  await expect(link).toBeFocused();
+});
+
 test('From its title, the keys that read on move the page under it, and nothing else', { tag: '@flow' }, async ({ page }) => {
   const rig = await day(page, { ...afternoon(), asks: [], adjust: undefined, prepare: (chat) => seedMessages(chat, 12) });
   says(rig, 't2', Array.from({ length: 60 }, (_, i) => `Étape ${i + 1}, les filtres marchent.`).join('\n\n'), now - 30_000);
@@ -610,12 +643,12 @@ test('A row that had the focus never takes it from where the owner is since', { 
 test('A row that moved while its page was open comes back in view, with the focus', { tag: '@flow' }, async ({ page }) => {
   const rig = await day(page, afternoon());
   const list = await every(page);
-  await row(list, 'Invitations par lien').click();
+  await clicksOnMac(row(list, 'Invitations par lien'));
   await expect(name(page)).toHaveText('Invitations par lien');
   fails(rig, 'invitations-par-lien');
   await poll(page);
+  await expect(page.getByRole('list', { name: 'En échec', includeHidden: true })).toContainText('Invitations par lien');
   await page.keyboard.press('Escape');
-  await expect(list.getByRole('list', { name: 'En échec' })).toContainText('Invitations par lien');
   await expect(row(list, 'Invitations par lien')).toBeFocused();
   await expect(row(list, 'Invitations par lien')).toBeInViewport({ ratio: 1 });
 });

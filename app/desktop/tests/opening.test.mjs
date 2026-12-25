@@ -974,7 +974,7 @@ test('AC-4 · a subject that ended and left the board at once is told by the lis
     freeze(boardOf(missions, { at: later(minutes) }, { feed: { cursor: through(seq) } }));
   const lists = (from, seq, ...threads) =>
     listed({ board: from, moved: moves(threads, { through: through(seq) }), decided: decide(0) });
-  const ended = row('A', { state: 'resolved', resolution: 'merged', pr: pull(12, 'merged') });
+  const ended = (last) => row('A', { last, state: 'resolved', resolution: 'merged', pr: pull(12, 'merged') });
   const [A, B] = [alone('A', 'going'), alone('B', 'going')];
 
   const start = board(0, 1, A, B);
@@ -985,26 +985,26 @@ test('AC-4 · a subject that ended and left the board at once is told by the lis
   const waits = freeze(tell(opened, asked, first, without));
   assert.deepEqual(messagesOf(waits), [quiet], 'its row is not read yet');
 
-  const late = lists(board(4, 2, B), 2, row('A', { failed: true }));
+  const late = lists(board(4, 2, B), 2, row('A', { last: 2, failed: true }));
   assert.deepEqual(messagesOf(tell(waits, asked, late, without)), [quiet], 'the lists are older than the board');
-  const other = { ...lists(without, 3, ended), cursor: { ...through(3), epoch: 'x' } };
+  const other = { ...lists(without, 3, ended(3)), cursor: { ...through(3), epoch: 'x' } };
   assert.deepEqual(messagesOf(tell(waits, asked, other, without)), [quiet], 'they are of another journal');
-  const told = freeze(tell(waits, asked, lists(without, 3, ended), without));
+  const told = freeze(tell(waits, asked, lists(without, 3, ended(3)), without));
   assert.deepEqual(messagesOf(told), [quiet, ['A a fini, sa PR est fusionnée.']]);
   assert.equal(told.messages.at(-1).at, later(5));
-  assert.equal(tell(told, asked, lists(without, 3, ended), without), told, 'told once');
+  assert.equal(tell(told, asked, lists(without, 3, ended(3)), without), told, 'told once');
   assert.deepEqual(messagesOf(tell(told, asked, first, board(9, 4, B))), [quiet, ['A a fini, sa PR est fusionnée.']]);
 
   const back = board(9, 4, alone('A', 'finished'), B);
   assert.deepEqual(messagesOf(tell(waits, asked, first, back)), [quiet, ['A a fini, sa PR est fusionnée.']], 'it comes back ended');
   assert.deepEqual(messagesOf(tell(told, asked, first, back)), [quiet, ['A a fini, sa PR est fusionnée.']], 'it is not told again');
 
-  const beyond = freeze(tell(undefined, asked, lists(without, 3, row('A')), without));
+  const beyond = freeze(tell(undefined, asked, lists(without, 3, row('A', { last: 3 })), without));
   assert.deepEqual(messagesOf(beyond), [['Un sujet avance, un n’a pas bougé.']], 'the board never had it');
   const past = board(9, 4, B);
-  assert.deepEqual(messagesOf(tell(beyond, asked, lists(past, 4, ended), past))[1], ['A a fini, sa PR est fusionnée.']);
+  assert.deepEqual(messagesOf(tell(beyond, asked, lists(past, 4, ended(4)), past))[1], ['A a fini, sa PR est fusionnée.']);
 
-  const next = { ...lists(without, 3, ended), raised: {}, visit: 2 };
+  const next = { ...lists(without, 3, ended(3)), raised: {}, visit: 2 };
   assert.deepEqual(messagesOf(tell(told, next, next, without)), [['Depuis hier soir, A a fini. Un autre n’a pas bougé.']]);
 });
 
@@ -1258,4 +1258,58 @@ test('AC-4 · nothing moves under the pointer: words follow in place, a new line
   assert.equal(hold({ ...shown, raised: {} }, back), back, 'the next opening comes whole');
   assert.equal(hold(column({}), next), next, 'nothing has no place to keep');
   assert.deepEqual(hold(column({ decided: 1 }), next).lines, [], 'a decision keeps its place, under no line');
+});
+
+test('AC-6 · an action from an earlier reading never marks newer news as acted', () => {
+  const first = listed(scene({ finished: ['A'], going: ['B'] }));
+  const opened = tell(undefined, { raised: first.raised, visit: first.visit }, first, first.board);
+  assert.equal(opened.messages.length, 1);
+  const laterBoard = scene({ finished: ['A', 'B'] }).board;
+  const withNews = tell(opened, { raised: first.raised, visit: first.visit }, first, laterBoard);
+  assert.equal(withNews.messages.length, 2);
+  const through = opened.messages[0].nth + 1;
+  const marked = act(withNews, through);
+  assert.equal(marked.had, through, 'only what was told when the action started is covered');
+  assert.ok(withNews.messages[1].nth >= marked.had, 'newer news stays unread for the next opening');
+});
+
+test('AC-6 · a waiting mission with moved rows withholds marking until its request clears', () => {
+  const waitingBoard = boardOf([
+    alone('A', 'finished', { decisions: [{ id: 'q1', kind: 'question' }] }),
+    alone('B', 'going'),
+  ]);
+  const reading = listed({
+    board: waitingBoard,
+    moved: moves([row('A', { last: 10, state: 'resolved', resolution: 'merged' }), row('B', { last: 9 })]),
+    decided: decide(0),
+  });
+  const opened = tell(undefined, { raised: reading.raised, visit: reading.visit }, reading, waitingBoard);
+  assert.equal(opened.withheld, true, 'withheld while A still waits');
+  assert.equal(opened.whole, false, 'cannot be marked whole while A is withheld');
+  const clearedBoard = boardOf([alone('A', 'finished'), alone('B', 'going')]);
+  const cleared = tell(opened, { raised: reading.raised, visit: reading.visit }, reading, clearedBoard);
+  assert.equal(cleared.withheld, false, 'cleared once A is no longer waiting and its finish is told');
+  assert.deepEqual(messagesOf(cleared).at(-1), ['A a fini, sa PR est fusionnée.']);
+});
+
+test('AC-6 · unheld PRs open their own list when one has left Mes PR', () => {
+  const endedPull = { url: 'https://github.com/demo/api/pull/42', subject: 'demo/api#42', at: ago(5) };
+  const input = {
+    board: boardOf([]),
+    moved: moves([], { prs: 1, pulls: [endedPull] }),
+    decided: decide(0),
+  };
+  const result = opening(input);
+  const part = result.message.paragraphs[0][0][0];
+  assert.deepEqual(part.opens, { to: 'pulls', pulls: [endedPull] });
+  const openBoard = boardOf([], {
+    prs: {
+      total: 1,
+      read: 1,
+      requests: [],
+      groups: [{ key: 'open', items: [{ repo: 'demo/api', number: 42, title: 'Open', url: endedPull.url }] }],
+    },
+  });
+  const openResult = opening({ ...input, board: openBoard });
+  assert.deepEqual(openResult.message.paragraphs[0][0][0].opens, { to: 'pulls' });
 });

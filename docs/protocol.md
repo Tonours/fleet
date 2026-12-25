@@ -334,7 +334,7 @@ With a page, `desktop-read` returns `moved` and `decided`. Both cover the same i
 
 - `threads`: one row per agent, the latest first. `label` is its name, `last` the journal row of its last fact and `at` the time of that fact. `state`, `pr` and `failed` are those of now: `failed` says that the checks of its pull request are red. A closed agent keeps its pull request as Fleet last read it. `resolution` says how it ended: `merged`, `closed`, `done` or `owner`, a stop. It is null while the agent is open. `pr.title` is the title that the snapshot gives, null when Fleet has read none. A conflict is in the owner's list of pull requests, not here.
 - `root` is the coordinator of the agent, else the agent itself. An open agent has one only while that one is open. A closed agent keeps it.
-- News of a pull request that names no agent goes to the agent that holds it, an open one first, then the newest. `prs` counts the pull requests that no agent holds.
+- News of a pull request that names no agent goes to the agent that holds it, an open one first, then the newest. `prs` counts the pull requests that no agent holds, and `pulls` lists them (`{ url, subject, at }`, newest first).
 - `deleted` counts the agents that moved and that Fleet has deleted since.
 - The reviews that Fleet runs are left out. An agent that a session started has its row, whatever its name.
 - The wake of an agent that sleeps, for a message the owner wrote to it in Fleet Desktop, is no news. The recap leaves it out too.

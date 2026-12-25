@@ -786,10 +786,11 @@ export function attention(page: Page) {
 
 /**
  * What the screen still says as the daemon writes it: a slug, a ticket in a name, a fact or a state in English, the
- * date of a machine. A tooltip gives the whole name, so a ticket is at home there.
+ * date of a machine. A tooltip gives the whole name, so a ticket is at home there. Where a page gives one `whole` name
+ * too, that name alone is left out, not what stands beside it.
  */
-export function raw(page: Page) {
-  return page.evaluate(() => {
+export function raw(page: Page, whole = '') {
+  return page.evaluate((whole) => {
     const slug = /\b(?:prd|eng)-\d+-[a-z]/i;
     const machine = [
       /\b(?:Working|Idle|Sleeping|Starting|Pane blocked|Answer question|Merged|Finishing after|Failed|Queued|Stopped)\b/,
@@ -801,6 +802,7 @@ export function raw(page: Page) {
       /(?:^|\s)(?:à|le|au|avant|de) (?:hier|lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche),|\ble \d\d:\d\d/,
       /(?:^|\s)(?:à|de) \d{1,2}(?:er)? (?:janv|févr|mars|avr|mai|juin|juil|août|sept|oct|nov|déc)/,
     ];
+    const left = (text: string) => (whole ? text.replaceAll(whole, ' ') : text);
     return [...document.querySelectorAll<HTMLElement>('body *')]
       .filter((el) => el.checkVisibility({ visibilityProperty: true }))
       .flatMap((el) => {
@@ -808,11 +810,11 @@ export function raw(page: Page) {
         const typed = el.matches('input, textarea') ? (el as HTMLInputElement).value : '';
         const texts = [own, typed, ...['aria-label', 'placeholder', 'alt'].map((name) => el.getAttribute(name) ?? '')];
         return [
-          ...texts.filter((text) => [slug, /\b(?:PRD|ENG)-\d+\b/, ...machine].some((rule) => rule.test(text))),
-          ...(el.title && [slug, ...machine].some((rule) => rule.test(el.title)) ? ['title · ' + el.title] : []),
+          ...texts.filter((text) => [slug, /\b(?:PRD|ENG)-\d+\b/, ...machine].some((rule) => rule.test(left(text)))),
+          ...(el.title && [slug, ...machine].some((rule) => rule.test(left(el.title))) ? ['title · ' + el.title] : []),
         ];
       });
-  });
+  }, whole);
 }
 
 /**

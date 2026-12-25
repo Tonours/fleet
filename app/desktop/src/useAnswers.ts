@@ -78,7 +78,7 @@ export function useAnswers(scope: Scope) {
     setGiven((all) => [...all, ...questions.map((one, i) => (i === questions.length - 1 ? { ...one, receipt } : one))]);
     know(!!draft);
   }
-  /** Each page read tells its answers. Only the newest page counts: an older one, or a failure, takes nothing back. */
+  /** The newest page was read. A failure takes nothing back, nor do the messages that push the last answer off that page. */
   function learn(answers: readonly Answered[] = []) {
     setPast((was) => (when(answers) >= when(was) ? answers : was));
     know(true);

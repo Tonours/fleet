@@ -40,6 +40,8 @@ export function useMoved(
 
   const shown = (messages: readonly Telling[]) => (column ? messages.filter(({ opening }) => !opening) : messages);
   return {
+    /** The conversation, or the third column, tells this opening: a later reading that fails takes nothing from it. */
+    here: here && !!lists,
     /** What the Chief says by itself in the conversation: before this opening, then after it. */
     spoken: told && {
       before: shown(here ? told.before : [...told.before, ...told.messages]),

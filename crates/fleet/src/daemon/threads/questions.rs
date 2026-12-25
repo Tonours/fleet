@@ -255,10 +255,15 @@ impl Threads {
         if self.asked.borrow().contains_key(id) || !self.storage.pending_wakes(id)?.is_empty() {
             return Ok(false);
         }
-        let whole = private.as_ref().filter(|turn| {
-            turn.message.chars().count() <= ASK_INLINE_CHARS
-                && !self.half_typed.borrow().contains(&ask.id)
-        });
+        let whole = match &private {
+            Some(turn)
+                if turn.message.chars().count() <= ASK_INLINE_CHARS
+                    && !self.storage.message_tried(&ask.id)? =>
+            {
+                Some(turn)
+            }
+            _ => None,
+        };
         let typed: CallResult<Option<Result<PanePromptResult, String>>> = async {
             let state = self.panes.state(session.id.clone()).await?;
             let steer = session.harness == "claude"
@@ -311,7 +316,8 @@ impl Threads {
                 None => ask_prompt(&ask.id, &self.asker_label(&ask.from)?, &ask.request),
             };
             if whole.is_some() {
-                self.half_typed.borrow_mut().insert(ask.id.clone());
+                self.storage
+                    .mark_message_tried(&ask.id, Some(&session.id))?;
             }
             let typed = self
                 .panes
@@ -320,7 +326,7 @@ impl Threads {
             // A runtime can report a failure after the write. A pause and an
             // error come before it.
             if whole.is_some() && matches!(typed, Err(_) | Ok(PanePromptResult::Paused)) {
-                self.half_typed.borrow_mut().remove(&ask.id);
+                self.storage.mark_message_tried(&ask.id, None)?;
             }
             Ok(Some(Ok(typed?)))
         }
@@ -360,7 +366,6 @@ impl Threads {
             Ok(self.storage.mark_ask_typed(&ask.id, &iso_string(at))?)
         })?;
         self.not_typed.borrow_mut().remove(&ask.id);
-        self.half_typed.borrow_mut().remove(&ask.id);
         self.idle.borrow_mut().remove(id);
         self.log(&format!("thread {id}: ask {} typed", ask.id));
         Ok(true)

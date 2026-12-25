@@ -165,6 +165,72 @@ impl Storage {
             Ok(())
         })
     }
+
+    /// Keeps, before it is typed, the session that can then hold the whole
+    /// text of an owner message, or takes it back when nothing was written. No
+    /// session asked for that message, so its ask has this column free.
+    pub(crate) fn mark_message_tried(
+        &self,
+        ask: &str,
+        session: Option<&str>,
+    ) -> Result<(), StorageError> {
+        self.with("mark agent message tried", |c| {
+            execute(
+                c,
+                "UPDATE asks SET session_id=? WHERE id=?",
+                params![session, ask],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Whether a session can already hold the whole text of an owner message.
+    pub(crate) fn message_tried(&self, ask: &str) -> Result<bool, StorageError> {
+        self.with("read agent message tried", |c| {
+            Ok(query_value(
+                c,
+                "SELECT EXISTS(SELECT 1 FROM asks WHERE id=? AND session_id IS NOT NULL)",
+                [ask],
+            )?
+            .unwrap_or(false))
+        })
+    }
+
+    /// Whether `thread` can know a message of the owner that it has not answered:
+    /// it read it, or Fleet tried to type it whole.
+    pub(crate) fn owes_agent_reply(
+        &self,
+        thread: &str,
+        generation: &str,
+    ) -> Result<bool, StorageError> {
+        self.with("read agent reply owed", |c| {
+            Ok(query_value(
+                c,
+                "SELECT EXISTS(SELECT 1 FROM desktop_agent_messages m LEFT JOIN asks a ON a.id=m.wake
+                WHERE m.thread=? AND m.generation=? AND m.answered IS NULL
+                AND (m.received IS NOT NULL OR a.session_id IS NOT NULL))",
+                [thread, generation],
+            )?
+            .unwrap_or(false))
+        })
+    }
+
+    /// The messages that `thread` answered.
+    pub(crate) fn answered_agent_messages(
+        &self,
+        thread: &str,
+        generation: &str,
+    ) -> Result<Vec<AgentMessage>, StorageError> {
+        self.with("read answered agent messages", |c| {
+            query_all(
+                c,
+                "SELECT * FROM desktop_agent_messages
+                WHERE thread=? AND generation=? AND answered IS NOT NULL",
+                [thread, generation],
+                message,
+            )
+        })
+    }
 }
 
 #[test]

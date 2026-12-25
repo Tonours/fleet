@@ -49,6 +49,8 @@ export function pulls({ subjects, adjust, prepare, ...today }: Day = { subjects:
     late?: boolean;
     /** What GitHub answers to one part, or how long it takes before its usual answer. */
     answer?: (part: string) => unknown;
+    /** How many minutes went by since the window opened. */
+    minutes?: number;
     /** When GitHub was read. */
     at?: number;
     snapshots: number;
@@ -85,7 +87,7 @@ export function pulls({ subjects, adjust, prepare, ...today }: Day = { subjects:
     })),
     adjust(board: Parameters<NonNullable<Day['adjust']>>[0]) {
       adjust?.(board);
-      board.at = new Date(Date.parse(board.at) + 1000 * state.snapshots++).toISOString();
+      board.at = new Date(Date.parse(board.at) + 1000 * state.snapshots++ + 60_000 * (state.minutes ?? 0)).toISOString();
       if (state.late) board.sources[0] = { name: 'GitHub', readAt: board.sources[0].readAt, stale: true };
       board.desktop.personalDetail = true;
       board.prs!.groups = [

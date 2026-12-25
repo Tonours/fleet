@@ -1353,21 +1353,53 @@ fn a_message_goes_whole_until_a_write_of_it_can_have_reached_the_pane() {
             (vec![lost(), paused()], vec![&text, &line, &line]),
             (vec![lost(), changed()], vec![&text, &line, &line]),
         ] {
-            let t = rig();
-            thread(&t, "t1", Some("s1"), "claude");
-            pane(&t, &["s1"], FREE, "❯");
-            message(&t, "t1", "op", "Private body");
-            let what = format!("{results:?}");
-            for result in results {
-                t.env.panes.push_reply(result);
+            for restarts in [false, true] {
+                let mut t = rig();
+                thread(&t, "t1", Some("s1"), "claude");
+                pane(&t, &["s1"], FREE, "❯");
+                message(&t, "t1", "op", "Private body");
+                let what = format!("{results:?}, restarts: {restarts}");
+                for result in results.clone() {
+                    t.env.panes.push_reply(result);
+                }
+                // One pass more than it takes: the last one finds nothing left.
+                for _ in 0..=copies.len() {
+                    t.env.threads.sweep().await.unwrap();
+                    if restarts {
+                        t.env.threads = (t.env.restart)(&|_| {});
+                    }
+                }
+                let typed: Vec<String> = typed(&t).into_iter().map(|(_, text)| text).collect();
+                assert_eq!(typed.iter().collect::<Vec<_>>(), copies, "{what}");
             }
-            // One pass more than it takes: the last one finds nothing left.
-            for _ in 0..=copies.len() {
-                t.env.threads.sweep().await.unwrap();
-            }
-            let typed: Vec<String> = typed(&t).into_iter().map(|(_, text)| text).collect();
-            assert_eq!(typed.iter().collect::<Vec<_>>(), copies, "{what}");
         }
+    });
+}
+
+#[test]
+fn a_daemon_that_stops_while_it_types_a_message_leaves_the_reference_to_the_next_one() {
+    run(async {
+        let mut t = rig();
+        thread(&t, "t1", Some("s1"), "claude");
+        pane(&t, &["s1"], FREE, "❯");
+        message(&t, "t1", "op", "SECRETBODY");
+        let (_gate, pass) = held_pass(&t).await;
+        pass.abort();
+        assert!(pass.await.unwrap_err().is_cancelled());
+        assert_eq!(given(&t, "op"), (false, false));
+
+        *t.env.panes.hold.borrow_mut() = None;
+        t.env.threads = (t.env.restart)(&|_| {});
+        t.env.threads.sweep().await.unwrap();
+        let copies = vec![
+            ("s1".to_string(), whole("op", "SECRETBODY")),
+            ("s1".to_string(), reference("op")),
+        ];
+        assert_eq!(typed(&t), copies);
+        let read = inbox(&t, "s1", json!({"operation": "op"})).unwrap();
+        assert_eq!(read["message"], "SECRETBODY");
+        t.env.threads.sweep().await.unwrap();
+        assert_eq!(typed(&t), copies);
     });
 }
 

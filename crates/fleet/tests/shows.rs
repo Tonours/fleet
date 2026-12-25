@@ -837,9 +837,26 @@ fn denies_a_reply_that_the_shell_would_cut_and_run() {
         cut(&format!("/usr/local/bin/{typed}"), "git status"),
         cut(&typed.replace("<<", "<<-"), "git status"),
         cut(bare, "git status"),
+        format!(
+            "{}\nDone.\n\tREPLY_op\ngit status",
+            typed.replace("<<", "<<-")
+        ),
+        format!(
+            "{}\nDone.\n\t\tREPLY_op\ngit status",
+            bare.replace("<<", "<<-")
+        ),
+        cut(&typed.replace(' ', "  "), "git status"),
+        cut(&typed.replacen(' ', "\t", 1), "git status"),
+        cut(
+            &typed.replacen("fleet", "'/opt/an app/fleet'", 1),
+            "git status",
+        ),
+        cut(&typed.replacen("fleet", "\"$FLEET\"", 1), "git status"),
+        cut(&typed.replacen("fleet", "fleet --pretty", 1), "git status"),
         // Without quotes on its closing word, the shell runs what a reply quotes.
         format!("{bare}\nI ran `git status`.\nREPLY_op"),
         format!("{bare}\nIt costs $5.\nREPLY_op"),
+        format!("{bare}\nREPLY\\\n_op\ngit status\nREPLY_op"),
     ] {
         let refusal = hook_refusal(&tool("Bash", &command), None).expect(&command);
         assert_eq!((refusal.rule, refusal.tool.as_str()), ("reply", "Bash"));
@@ -852,6 +869,194 @@ fn denies_a_reply_that_the_shell_would_cut_and_run() {
             reply["hookSpecificOutput"]["permissionDecisionReason"],
             "fleet: the shell would run a part of your reply. Put its closing word in quotes, `<<'REPLY_op'`, let no line of the reply be `REPLY_op`, and run this command alone",
             "{command}"
+        );
+    }
+}
+
+/// A real shell says here what it makes of each shape. `fleet` keeps the answer
+/// that the shell gives it, and the file `ran` is there when the shell ran a
+/// line or a word of the reply.
+#[test]
+fn a_reply_runs_only_in_a_shape_that_gives_it_whole() {
+    let dir = tempfile::TempDir::new().expect("dir");
+    let programs = dir.path().join("an app");
+    std::fs::create_dir(&programs).expect("programs");
+    common::write_program(
+        &programs.join("fleet"),
+        "#!/bin/sh\nfor file; do :; done\ncat \"$file\" > \"$OUT/answer\"\n",
+    );
+    let path = std::env::var("PATH").expect("path");
+    let shell = |command: &str| {
+        for file in ["answer", "ran"] {
+            let _ = std::fs::remove_file(dir.path().join(file));
+        }
+        std::process::Command::new("bash")
+            .args(["-c", command])
+            .current_dir(dir.path())
+            .env("OUT", dir.path())
+            .env("PATH", format!("{}:{path}", programs.display()))
+            .stdin(std::process::Stdio::null())
+            .output()
+            .expect("bash");
+        (
+            std::fs::read_to_string(dir.path().join("answer")).unwrap_or_default(),
+            dir.path().join("ran").exists(),
+        )
+    };
+    let from = "fleet inbox op --file /dev/stdin";
+    let typed = &format!("{from} <<'REPLY_op'");
+    let tabs = typed.replace("<<", "<<-");
+    let program = programs.join("fleet").display().to_string();
+    let by_path = typed.replacen("fleet", &format!("'{program}'"), 1);
+
+    let rich = "I ran `touch ran`, $(touch ran) and\n REPLY_op\nIt's \"done\" for $5 \\\n";
+    let quotes = format!("{typed}\nx\nREPLY_op\ntouch ran");
+    for (shape, command, answer) in [
+        ("as typed", format!("{typed}\n{rich}REPLY_op"), rich),
+        (
+            "blank lines",
+            format!("\n{typed}\n{rich}REPLY_op\n\n"),
+            rich,
+        ),
+        (
+            "cd before",
+            format!("cd / && {typed}\n{rich}REPLY_op"),
+            rich,
+        ),
+        (
+            "cd above",
+            format!("cd \"$HOME\"\n{typed}\n{rich}REPLY_op"),
+            rich,
+        ),
+        (
+            "output joined",
+            format!("{typed} 2>&1\n{rich}REPLY_op"),
+            rich,
+        ),
+        (
+            "output piped",
+            format!("{typed} | cat\n{rich}REPLY_op"),
+            rich,
+        ),
+        ("by its path", format!("{by_path}\n{rich}REPLY_op"), rich),
+        ("tabs", format!("{tabs}\n\tDone.\n\tREPLY_op"), "Done.\n"),
+        (
+            "bare word",
+            format!("{from} <<REPLY_op\nDone.\nREPLY_op"),
+            "Done.\n",
+        ),
+        ("from cat", format!("cat <<'A' | {from}\n{rich}A"), rich),
+        (
+            "from a file",
+            format!("cat > r.md <<'A'\n{rich}A\nfleet inbox op --file r.md"),
+            rich,
+        ),
+        (
+            "quoted in another text",
+            format!("cat > \"$OUT/n.md\" <<'A'\n{quotes}\nA\ncat n.md"),
+            "",
+        ),
+    ] {
+        assert_eq!(hook_reply(&tool("Bash", &command), None), None, "{shape}");
+        assert_eq!(shell(&command), (answer.to_string(), false), "{shape}");
+    }
+
+    let after = "\nDone.\nREPLY_op\ntouch ran";
+    let ran = "I ran `touch ran`";
+    let runs = [
+        ("CRLF", format!("{typed}{after}").replace('\n', "\r\n")),
+        (
+            "CRLF, bare word",
+            format!("{from} <<A\r\nx\r\nA\r\ntouch ran\nA"),
+        ),
+        ("word in two parts", format!("{from} <<'REPLY'_op{after}")),
+        (
+            "word with a backslash",
+            format!("{from} <<\\REPLY_op{after}"),
+        ),
+        (
+            "word with a blank",
+            format!("{from} <<'A B'\nx\nA B\ntouch ran"),
+        ),
+        (
+            "word with a dot",
+            format!("{from} <<'A.B'\nx\nA.B\ntouch ran"),
+        ),
+        ("empty word", format!("{from} <<''\nx\n\ntouch ran")),
+        (
+            "two texts",
+            format!("{from} <<'A' <<'REPLY_op'\nx\nA{after}"),
+        ),
+        ("two commands", format!("cat <<'A'; {typed}\nx\nA{after}")),
+        (
+            "text piped from above",
+            format!("cat <<'REPLY_op' |{after}\n{from}"),
+        ),
+        (
+            "text of a group",
+            format!("{{\n{from}\n}} <<'REPLY_op'{after}"),
+        ),
+        ("in a comment", format!("{from} # <<'A'\ntouch ran\nA")),
+        ("here-string", format!("{from} <<<'A'\ntouch ran\nA")),
+        ("here-string that runs", format!("{from} <<<\"{ran}\"")),
+        ("printf", format!("printf '%s' \"{ran}\" | {from}")),
+        (
+            "substitution",
+            format!("fleet inbox op --file <(echo \"{ran}\")"),
+        ),
+        ("two lines", typed.replace(" --", " \\\n--") + after),
+        ("shift above", format!("echo $((1 << 2))\n{typed}{after}")),
+        ("open quote above", format!("echo 'a\nb'\n{typed}{after}")),
+        ("another shell", format!("bash -c \"{typed}{after}\"")),
+        (
+            "text of another shell",
+            format!("bash <<'A'\n{typed}{after}\nA"),
+        ),
+        (
+            "text piped to another shell",
+            format!("cat <<'A' | bash\n{typed}{after}\nA"),
+        ),
+        (
+            "text of a script that runs",
+            format!("cat > r.sh <<'A' && bash r.sh\n{typed}{after}\nA"),
+        ),
+        ("subshell", format!("({typed}\nx\nREPLY_op\n)\ntouch ran")),
+        (
+            "inside a word",
+            format!("echo $({typed}\nx\nREPLY_op\n)\ntouch ran"),
+        ),
+        (
+            "in a text that runs",
+            format!("cat <<A\n$({typed}{after})\nA"),
+        ),
+    ];
+    for (shape, command) in &runs {
+        assert!(shell(command).1, "the shell runs nothing of it: {shape}");
+    }
+    let depends_on_the_shell = [
+        ("word in $''", format!("{from} <<$'REPLY_op'{after}")),
+        (
+            "substitution by a file",
+            format!("fleet inbox op --file =(echo \"{ran}\")"),
+        ),
+        (
+            "word before )",
+            format!("echo $({typed}\nx\nREPLY_op)\ntouch ran"),
+        ),
+    ];
+    let takes_more_than_the_reply = [("never closed", format!("{typed}\nx\nREPLY_op \nls"))];
+    for (shape, command) in runs
+        .iter()
+        .chain(&depends_on_the_shell)
+        .chain(&takes_more_than_the_reply)
+    {
+        let refusal = hook_refusal(&tool("Bash", command), None).expect(shape);
+        assert_eq!((refusal.rule, refusal.tool.as_str()), ("reply", "Bash"));
+        let reply: Value = serde_json::from_str(&refusal.reply).expect("json");
+        assert_eq!(
+            reply["hookSpecificOutput"]["permissionDecisionReason"],
+            "fleet: the shell could run a part of a reply given this way. Run the command that came with the message as it stands and alone, or write the reply to a file and give its path to `--file`",
+            "{shape}"
         );
     }
 }

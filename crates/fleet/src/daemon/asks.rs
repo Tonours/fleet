@@ -358,6 +358,9 @@ pub(super) struct ActivityTarget {
     dir: String,
     since: f64,
     marker: String,
+    /// It has a private message to answer: any of its commands can hold a part
+    /// of that exchange, so its tool is named alone.
+    private: bool,
 }
 
 pub(super) fn activity_target(storage: &Storage, id: &str) -> CallResult<Option<ActivityTarget>> {
@@ -374,7 +377,11 @@ pub(super) fn activity_target(storage: &Storage, id: &str) -> CallResult<Option<
     else {
         return Ok(None);
     };
-    Ok(Some(target_for(&thread, &session)))
+    let generation = super::conversation::agent::generation(&thread);
+    Ok(Some(ActivityTarget {
+        private: storage.owes_agent_reply(id, &generation)?,
+        ..target_for(&thread, &session)
+    }))
 }
 
 pub(super) fn target_for(thread: &ThreadRecord, session: &SessionRecord) -> ActivityTarget {
@@ -383,6 +390,7 @@ pub(super) fn target_for(thread: &ThreadRecord, session: &SessionRecord) -> Acti
         dir: thread.dir.clone(),
         since: parse_ms(&session.started_at).map_or(f64::NAN, |ms| ms as f64),
         marker: thread_marker(&thread.id, &thread.project, &thread.slug, thread.kind),
+        private: false,
     }
 }
 
@@ -404,8 +412,12 @@ pub(super) fn activity_json(
         return Value::Null;
     };
     let stalled = working && parse_ms(&turn.at).is_some_and(|at| now - at > ACTIVITY_STALLED_MS);
+    let tool = turn.tool.as_deref().map(|tool| {
+        let name = tool.split(':').next().unwrap_or_default();
+        if target.private { name } else { tool }
+    });
     json!({
-        "tool": turn.tool,
+        "tool": tool,
         "running": turn.running,
         "at": turn.at,
         "toolAt": turn.tool_at,

@@ -227,6 +227,21 @@ test('several agents are told together when they are in the same state, by name 
   );
 });
 
+test('a receipt tells two agents of one name apart by their threads, also when it has one of them alone', () => {
+  const missions = ['web', 'api'].map((project) => ({ members: [{ id: project, project, slug: 'export-csv', state: 'working' }] }));
+  const known = { ...board(), desktop: { missions } };
+  const both = (first, second) => [
+    { thread: 'web', label: 'export-csv', state: first },
+    { thread: 'api', label: 'export-csv', state: second },
+  ];
+  assert.deepEqual(handed(both('delivered', 'delivered'), known, true), ['C’est transmis à web/export-csv et api/export-csv.']);
+  assert.deepEqual(handed(both('delivered', 'pending'), known), [
+    'C’est transmis à web/export-csv.',
+    'api/export-csv aura ta réponse à son réveil.',
+  ]);
+  assert.deepEqual(handed(both('delivered', 'pending').slice(1), known, true), ['api/export-csv aura ta réponse à son réveil.']);
+});
+
 test('an agent that Fleet deleted has no name left, and the answer that waited for it is kept', () => {
   // What the bridge sends: a thread deleted since has no row to join.
   const { recipients } = JSON.parse(`{

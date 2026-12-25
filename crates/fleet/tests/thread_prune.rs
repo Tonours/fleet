@@ -765,13 +765,15 @@ fn prune_bounds_slow_git_assessment() {
                 )
                 .unwrap();
         }
-        let start = Instant::now();
+        tokio::time::pause();
+        let (budget, wall) = (tokio::time::Instant::now(), Instant::now());
         let result = env
             .threads
             .prune(Some(&json!({"dryRun":true,"force":true})))
             .await
             .unwrap();
-        assert!(start.elapsed().as_secs() < 36, "{result}");
+        assert!(budget.elapsed().as_secs() < 36, "{result}");
+        assert!(wall.elapsed().as_secs() < 36, "{result}");
         assert_eq!(result["wouldRemove"], 0, "{result}");
         assert!(
             result["threads"]

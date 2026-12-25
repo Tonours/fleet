@@ -3869,6 +3869,7 @@ fn unknown_method_after_a_good_reply_still_says_so_then_recovers() {
 #[test]
 fn a_series_fetch_that_never_answers_ends_at_its_deadline_and_the_next_one_draws() {
     run(async {
+        tokio::time::pause();
         let asked = Rc::new(Cell::new(0));
         let series: SeriesFn = {
             let asked = Rc::clone(&asked);

@@ -1,5 +1,6 @@
 mod common;
 
+use common::clock::skip_to_deadline;
 use common::database::open_storage;
 use common::{temp_dir, text};
 use fleet::platform::notify::Sender;
@@ -322,11 +323,12 @@ async fn hc_without_a_sender_runs_notify_send_and_never_osascript() {
 async fn native_deadline_does_not_replay_an_ambiguous_send() {
     let root = temp_dir();
     let native = recorder(root.path(), "native", 0);
-    fs::write(&native, "#!/bin/sh\nexec sleep 30\n").expect("slow helper");
+    fs::write(&native, "#!/bin/sh\n: > \"$0.begun\"\nexec sleep 30\n").expect("slow helper");
+    let begun = root.path().join("native.begun");
     let legacy = recorder(root.path(), "legacy", 0);
     let herdr = adapter(false, &legacy, native);
-    let error = herdr
-        .notification_show("title", "body", Sound::Done)
+    let shown = herdr.notification_show("title", "body", Sound::Done);
+    let error = skip_to_deadline(shown, || begun.exists())
         .await
         .expect_err("deadline");
     assert_eq!(error.code, "timeout");

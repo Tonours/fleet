@@ -1,4 +1,6 @@
 //! Portable health recorder/storage tests; no native host or fixture processes.
+#[path = "common/clock.rs"]
+mod clock;
 #[path = "common/database.rs"]
 mod database;
 
@@ -381,12 +383,14 @@ done
                 }
             }).await.unwrap();
             drop(pending);
+        } else if mode == "timeout" {
+            let focus = clock::skip_to_deadline(hc.agent_focus("worker"), || ready.exists());
+            assert_eq!(focus.await.unwrap_err().code, "timeout");
         } else {
             let result = hc.agent_focus("worker").await;
             match mode {
                 "ok" => result.unwrap(),
                 "fail" => assert_eq!(result.unwrap_err().code, "hc_failed"),
-                "timeout" => assert_eq!(result.unwrap_err().code, "timeout"),
                 _ => unreachable!(),
             }
         }

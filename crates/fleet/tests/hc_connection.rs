@@ -1,3 +1,5 @@
+#[path = "common/clock.rs"]
+mod clock;
 #[path = "common/database.rs"]
 mod database;
 
@@ -341,8 +343,9 @@ async fn stderr_is_drained_and_its_generation_budget_is_bounded() {
 async fn mute_host_uses_the_existing_deadline_error_text() {
     let rig = Rig::new();
     rig.mode("mute");
-    let started = std::time::Instant::now();
-    let error = rig.hc.server_running().await.unwrap_err();
+    let started = tokio::time::Instant::now();
+    let answer = clock::skip_to_deadline(rig.hc.server_running(), || rig.pids().len() == 1);
+    let error = answer.await.unwrap_err();
     assert_eq!(error.code, "timeout");
     assert!(
         error

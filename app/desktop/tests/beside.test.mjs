@@ -275,3 +275,15 @@ test('a subject moved when its state, its step, its note, its result or its PR c
   ])
     assert.notEqual(movement({ ...member, ...change }), now, what);
 });
+
+test('colliding thread ids keep their asker and turn the page when the asker changes', () => {
+  const fresh = open({
+    answered: [{ id: 'q1', thread: 'ci', asker: 'portail/ci' }],
+  });
+  assert.equal(fresh.thread, 'ci');
+  assert.equal(fresh.asker, 'portail/ci');
+  const first = open({ request: { ...ask('q1', 'ci'), decision: 'group', asker: 'portail/a' } });
+  const next = then(first, { request: { ...ask('q2', 'ci'), decision: 'group', asker: 'portail/b' } });
+  assert.equal(next.page, first.page + 1);
+  assert.equal(next.asker, 'portail/b');
+});

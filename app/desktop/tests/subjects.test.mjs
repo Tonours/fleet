@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { observedAgents } from '../src/agents.ts';
+import { exactSubjectKey, observedAgents } from '../src/agents.ts';
 import { present } from '../src/board.ts';
 import { beside, everySubject, only, order, titles } from '../src/subjects.ts';
 import { waitingList } from '../src/waiting.ts';
@@ -290,6 +290,21 @@ test('a number opens exactly what it counts, and never a neighbour of an agent t
   assert.deepEqual([rows[1].name, rows[1].does], ['Nom de gone', 'ne figure plus dans le relevé']);
   const told = { id: 'c', name: 'Nom de c', does: 'CI en échec' };
   assert.equal(only(groups, [told])[0].rows[0].does, told.does, 'as the number told it');
+});
+
+test('counted subjects with colliding thread ids match by exact subject key and refuse ambiguous bare ids', () => {
+  const first = agent('shared', { slug: 'a', generation: 'g1', session: 's1' });
+  const second = agent('shared', { slug: 'b', generation: 'g2', session: 's2' });
+  const groups = read({ missions: [mission('m1', [first]), mission('m2', [second])] });
+  const exactRows = groups[0].rows.map((row) => ({
+    id: row.id,
+    key: exactSubjectKey(row.agent),
+    name: row.name,
+  }));
+  const matched = only(groups, exactRows)[0].rows;
+  assert.deepEqual(matched.map((row) => row.agent?.missionId), ['m1', 'm2']);
+  const bare = only(groups, [{ id: 'shared', name: 'Ambiguous' }])[0].rows;
+  assert.equal(bare[0].agent, undefined);
 });
 
 test('one goes from a subject to the next in the order of the page, and to nothing else', () => {

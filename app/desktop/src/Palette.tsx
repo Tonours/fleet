@@ -8,15 +8,14 @@ import { Input } from '#components/ui/input';
 import { Kbd } from '#components/ui/kbd';
 import type { Tool } from '#components/tool-menu';
 import { observedAgents, type AgentExactRef } from './agents';
-import { present, type Question, type Target, type VerificationKind } from './board';
+import { present, type Question, type Target } from './board';
 import { keyOf, pullKey, spaces, type Reading, type Space } from './desktop';
 import { useSingleKeys } from './singleKeys';
+import { waitingList } from './waiting';
 
 export interface VerificationGoal {
-  kind?: VerificationKind;
-  title?: string;
-  detail?: string;
-  omitted?: boolean;
+  /** The check, by its key in the list of what waits. Without one, what this reading leaves out. */
+  key?: string;
   target: Target;
   epoch: string;
 }
@@ -86,6 +85,7 @@ function list(
   };
 
   const checks: Entry[] = [];
+  const waits = waitingList({ questionEntries: [], verifications: view.verifications });
   const projects = new Map<string, number>();
   for (const { kind, title } of view.verifications) {
     if (kind === 'trust') projects.set(title, (projects.get(title) ?? 0) + 1);
@@ -110,13 +110,7 @@ function list(
     checks.push({
       id: 'verification:' + item.key,
       space: 'chief',
-      verification: {
-        kind: item.kind,
-        title: item.title,
-        detail: item.detail,
-        target,
-        epoch,
-      },
+      verification: { key: waits[index].key, target, epoch },
       name: item.title,
       detail: [item.kindLabel, item.detail].filter(Boolean).join(' · '),
       also: [item.kind, item.kindLabel, item.detail, item.note, 'a verifier'].filter(Boolean).join(' '),
@@ -126,11 +120,7 @@ function list(
     checks.push({
       id: 'verification:omitted',
       space: 'chief',
-      verification: {
-        omitted: true,
-        target,
-        epoch,
-      },
+      verification: { target, epoch },
       name: `${view.omitted.total} besoin${view.omitted.total > 1 ? 's' : ''} hors du relevé`,
       detail: `Relevé incomplet · ${view.omitted.breakdown.join(' · ')}`,
       also: 'incomplet omis hors releve fleet control fleet topo a verifier',

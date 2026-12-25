@@ -38,6 +38,7 @@ export function useAnswers(scope: Scope) {
     reading.current = true;
     void Promise.allSettled(
       pending.map(async ({ receipt }) => {
+        /** The daemon never forgets a receipt: one that it does not find is not news of this answer. */
         const now = await exchange(scope, 'decision', { epoch, operation: receipt!.operation });
         if (now.state === 'committed')
           setGiven((all) => all.map((one) => (one.receipt?.operation === now.operation ? { ...one, receipt: now } : one)));

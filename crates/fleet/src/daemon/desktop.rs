@@ -5,6 +5,7 @@ use crate::board::{
     model::Snapshot,
     render::clean,
 };
+use crate::json::sha256_hex;
 use crate::storage::db::{HistoryKey, JournalWindow, Storage};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -394,11 +395,19 @@ pub(super) fn attach_projection(
         &mut raw["needsYou"],
         &["questions", "unknown", "blocked", "trust", "proposals"],
     );
+    // Two repositories of a project read the same. The path stays here, its digest tells them apart.
+    for item in raw["needsYou"]["trust"]["items"]
+        .as_array_mut()
+        .into_iter()
+        .flatten()
+    {
+        item["id"] = item["repo"].as_str().map(sha256_hex).into();
+    }
     for (name, fields) in [
-        ("unknown", &["agent", "summary"][..]),
-        ("proposals", &["agent", "summary"]),
-        ("blocked", &["name"]),
-        ("trust", &["project"]),
+        ("unknown", &["id", "agent", "summary"][..]),
+        ("proposals", &["id", "agent", "summary"]),
+        ("blocked", &["session", "name"]),
+        ("trust", &["id", "project"]),
         (
             "questions",
             &[
@@ -519,7 +528,11 @@ fn desktop_keeps_mission_links_and_pid_without_cli_details() {
     let (topics, decisions) = super::decisions::question_views(&db, Some(20), 100).unwrap();
     let page = json!({"items":[],"more":0});
     let mut board = json!({"at":"2026-01-02T00:00:00Z","timezone":"UTC","paused":false,"daemon":{"pid":42,"rssBytes":0},
-      "needsYou":{"questions":topics,"unknown":page,"blocked":page,"proposals":page,"trust":page,"kept":page},
+      "needsYou":{"questions":topics,"kept":page,
+        "unknown":{"items":[{"id":"01K1","agent":"web","summary":"Sent?","args":"private"}],"more":0},
+        "proposals":{"items":[{"id":"01K2","agent":"web","summary":"Publish","args":"private"}],"more":0},
+        "blocked":{"items":[{"name":"Import","session":"fleet-api-1","since":"private"}],"more":0},
+        "trust":{"items":[{"project":"api","repo":"/private/api"},{"project":"api","repo":"/private/site"}],"more":0}},
       "panes":[],"agents":[],"sources":[],"threads":{"items":[super::asks::thread_fields(&thread,false,None,None)],"more":0},
       "scheduledTasks":[],"decided":[],"oneShots":page,"brief":null});
     let ticket = json!({"identifier":"PRD-19","title":"Read permissions","url":"https://linear.app/acme/issue/PRD-19"});
@@ -545,6 +558,28 @@ fn desktop_keeps_mission_links_and_pid_without_cli_details() {
     assert_eq!(q["actionable"], true);
     assert_eq!(q["priorityReason"], "blocked");
     assert_eq!(q["asker"], "api/work");
+    // Two checks can read the same. Each keeps what tells it apart, and a path stays in the daemon.
+    let needs = &result["needsYou"];
+    assert_eq!(
+        needs["unknown"]["items"],
+        json!([{"id":"01K1","agent":"web","summary":"Sent?"}])
+    );
+    assert_eq!(
+        needs["proposals"]["items"],
+        json!([{"id":"01K2","agent":"web","summary":"Publish"}])
+    );
+    assert_eq!(
+        needs["blocked"]["items"],
+        json!([{"name":"Import","session":"fleet-api-1"}])
+    );
+    let trust = needs["trust"]["items"].as_array().unwrap();
+    assert!(
+        trust
+            .iter()
+            .all(|one| one["project"] == "api" && one["id"].is_string())
+    );
+    assert_ne!(trust[0]["id"], trust[1]["id"]);
+    assert!(!needs.to_string().contains("private"));
     let mission = &result["desktop"]["missions"][0];
     assert_eq!(result["desktop"]["githubOrgs"], json!(["Acme"]));
     assert_eq!(mission["ticket"], ticket);

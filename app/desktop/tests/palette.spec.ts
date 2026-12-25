@@ -435,6 +435,23 @@ test(
   },
 );
 
+test('S2.1 · of two checks that read the same, the search opens the one that was chosen', { tag: '@flow' }, async ({ page }) => {
+  const ids = ['01K1', '01K2'];
+  const rig = await open(page, (b) => {
+    b.needsYou.questions = { items: [], more: 0 };
+    b.needsYou.proposals = { items: ids.map((id) => ({ id, agent: 'Factures', summary: 'Publier la version' })), more: 0 };
+  }, true, true);
+  const messages = page.locator('[data-part=message]');
+  for (const [i, id] of [...ids.entries()].reverse()) {
+    await find(page, 'Publier la version');
+    await entry(page, /Publier la version/).nth(i).click();
+    await request(page).getByRole('button', { name: 'M’en parler' }).click();
+    await talk(page).press('Enter');
+    await expect(messages).toHaveCount(ids.length - i);
+    expect(rig.chat.turns.at(-1)!.message).toContain(`check:proposal:${id} Factures`);
+  }
+});
+
 test(
   'S2.1 · searching a verification during an active decision draft keeps the draft intact',
   { tag: '@flow' },

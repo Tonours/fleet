@@ -17,7 +17,7 @@ function workflow(file, system, folder, jobs) {
     if (jobs && !jobs.includes(job.slice(0, job.indexOf(':')))) continue;
     for (const step of job.slice(job.indexOf('    steps:\n')).split(/^ {6}- /m)) {
       const only = step.match(/if: runner\.os == '(\w+)'/)?.[1];
-      if ((only && only !== system) || /apt-get/.test(step)) continue;
+      if ((only && only !== system) || /apt-get|install-nextest/.test(step)) continue;
       const run = step.match(/^ *run: \|\n([^]*)|^ *run: (.+)/m);
       if (!run) continue;
       const where = step.match(/working-directory: (\S+)/)?.[1] ?? folder;
@@ -32,7 +32,7 @@ function workflow(file, system, folder, jobs) {
 const desktopWorkflow = system => workflow('desktop.yml', system, 'app/desktop');
 const helpers = '.: node --test scripts/*.test.mjs scripts/daily-improvement/*.test.mjs';
 
-function check(t, { system = 'Darwin', macos = '14.0', node = '24', shard = '--shard 1 of 1', without = [], failing = '', env = {} } = {}) {
+function check(t, { system = 'Darwin', macos = '14.0', node = '24', without = [], failing = '', env = {} } = {}) {
   const bin = mkdtempSync(join(tmpdir(), 'fleet-check-'));
   t.after(() => rmSync(bin, { recursive: true }));
   const log = join(bin, 'log');
@@ -45,8 +45,9 @@ function check(t, { system = 'Darwin', macos = '14.0', node = '24', shard = '--s
     'pkg-config': 'exit 0',
     'dpkg-deb': 'exit 0',
     bwrap: 'exit 0',
+    'cargo-nextest': 'exit 0',
     swift: 'record "$@"',
-    node: `[ "$1" = -p ] && { echo ${node}; exit; }\n[ "$1" != scripts/test-shard.mjs ] || echo "${shard}"\nrecord "$@"`,
+    node: `[ "$1" = -p ] && { echo ${node}; exit; }\nrecord "$@"`,
     cargo: '[ -z "${CARGO_TARGET_DIR-}${CARGO_BUILD_TARGET_DIR-}" ] && record "$@"',
     npm: 'record "$@"',
     npx: 'record "$@"',
@@ -99,9 +100,11 @@ for (const system of ['macOS', 'Linux']) {
     const expected = [
       ...workflow('ci.yml', system, '.', ['node', 'format', `${own}-lint`, `${own}-tests`]),
       '.: cargo check --locked -p fleet --lib',
-    ].map(command => command.replace(' $targets', ' --shard 1 of 1'));
+      '.: cargo test --config .github/cargo.toml --locked --no-fail-fast --doc',
+    // A machine of CI compiles the tests in a few crates and runs its share. Here Cargo's own targets hold them all.
+    ].map(command => command.replace(/ \$targets .*/, ''));
     assert.ok(expected.includes(helpers));
-    assert.ok(expected.some(command => command.endsWith('--no-fail-fast --shard 1 of 1')));
+    assert.ok(expected.includes('.: cargo nextest run --config .github/cargo.toml --locked --no-fail-fast'));
     assert.deepEqual(expected.filter(command => command !== helpers && !commands.includes(command)), []);
     const ran = commands.find(command => command.startsWith('.: node --test '));
     const files = ['scripts', 'scripts/daily-improvement'].flatMap(folder =>
@@ -156,13 +159,6 @@ for (const [system, options] of [['macOS', {}], ['Linux', linux]]) {
   });
 }
 
-test('without a test target it stops instead of letting Cargo choose', t => {
-  const { status, stderr, commands } = check(t, { shard: '' });
-  assert.equal(status, 1);
-  assert.equal(commands.at(-1), '.: node scripts/test-shard.mjs 1 1');
-  assert.match(stderr, /failed: targets=/);
-});
-
 test('a failure names the command to repeat', t => {
   const { status, stderr, commands } = check(t, { failing: 'app/desktop: npm run check' });
   assert.equal(status, 1);
@@ -175,6 +171,7 @@ for (const [name, options, expected] of [
   ['node is missing', { without: ['node'] }, /node is missing\n.*nodejs\.org/],
   ['npm is missing', { without: ['npm'] }, /npm is missing\n.*Node 24.*nodejs\.org/],
   ['jq is missing', { without: ['jq'] }, /jq is missing\n.*jqlang\.org/],
+  ['cargo-nextest is missing', { without: ['cargo-nextest'] }, /cargo-nextest is missing\n.*sh scripts\/install-nextest\.sh/],
   ['macOS is too old for the browser', { macos: '13.7.8' }, /macOS 13\.7\.8 has no Chromium.*\n.*macOS 14 or later/],
   ['node is older than in CI', { node: '22' }, /node 22 is not the version CI runs\n.*Node 24: https:\/\/nodejs\.org/],
   ['node is newer than in CI', { node: '26' }, /node 26 is not the version CI runs\n.*Node 24: https:\/\/nodejs\.org/],

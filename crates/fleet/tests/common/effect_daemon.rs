@@ -2,6 +2,7 @@
 //! registered, configured by environment variables (never part of a release).
 //! The test binary runs itself again as this daemon, so no other build starts.
 
+use super::common::again::only;
 use super::fake_effect::{FAKE_EFFECT, fake_effect};
 use fleet::daemon::daemon::{Daemon, DaemonOptions, start_daemon};
 use fleet::storage::db::StorageError;
@@ -116,14 +117,10 @@ async fn run() {
 
 /// This test binary, running only [`serve`].
 pub fn command() -> Command {
-    let (_, module) = module_path!().split_once("::").expect("a module");
     let mut command = Command::new(std::env::current_exe().expect("test binary"));
-    command.args([
-        "--exact",
-        &format!("{module}::serve"),
-        "--ignored",
-        "--nocapture",
-    ]);
+    command
+        .args(only(module_path!(), "serve"))
+        .args(["--ignored", "--nocapture"]);
     command
 }
 

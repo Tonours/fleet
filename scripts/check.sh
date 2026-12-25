@@ -24,6 +24,7 @@ command -v node >/dev/null 2>&1 || refuse "node is missing" "install Node 24: ht
 command -v npm >/dev/null 2>&1 || refuse "npm is missing" "install it: it comes with Node 24 from https://nodejs.org, and is a package of its own on some Linux systems"
 # Without it the tests of main-ci-green.sh are skipped, and nothing says so.
 command -v jq >/dev/null 2>&1 || refuse "jq is missing" "install it: https://jqlang.org/download"
+command -v cargo-nextest >/dev/null 2>&1 || refuse "cargo-nextest is missing" "install the version CI runs: sh scripts/install-nextest.sh"
 major=$(node -p 'process.versions.node.split(".")[0]')
 [ "$major" = 24 ] || refuse "node $major is not the version CI runs" "install Node 24: https://nodejs.org"
 mac=false
@@ -65,10 +66,8 @@ if [ "$window" = true ]; then
 	step ./app/desktop 'npm run package'
 	[ "$debian" = false ] || step ./app/desktop 'sh tests/deb.sh'
 fi
-step . 'cargo build --config .github/cargo.toml --locked --examples'
+step . 'cargo nextest run --config .github/cargo.toml --locked --no-fail-fast'
 step . 'cargo test --config .github/cargo.toml --locked --no-fail-fast --doc'
-# Without a target Cargo would run its own selection: an empty list is a failure.
-step . 'targets="$(node scripts/test-shard.mjs 1 1)" && test -n "$targets" && cargo test --config .github/cargo.toml --locked --no-fail-fast $targets'
 
 echo
 echo "check: passed, with what this machine can run"

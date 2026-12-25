@@ -815,29 +815,41 @@ fn a_message_to_the_chief_goes_out_with_the_subjects_and_the_owners_messages() {
     });
 }
 
+/// Makes a program wait before it starts, as long as the file `hold` is there.
+fn held(program: &Path, hold: &Path) {
+    let real = program.with_extension("real");
+    fs::rename(program, &real).unwrap();
+    common::write_program(
+        program,
+        &format!(
+            "#!/bin/sh\nwhile [ -e '{}' ]; do sleep 0.02; done\nexec '{}' \"$@\"\n",
+            hold.display(),
+            real.display()
+        ),
+    );
+}
+
 /// A message that still waits for the board has no run yet. A change of mode
-/// counts it, a pause interrupts it, a stop leaves it to the next start.
+/// counts it once beside the others, a pause interrupts it, a stop leaves it to
+/// the next start.
 #[test]
 fn a_message_that_waits_for_the_board_yields_to_a_mode_change_a_pause_and_a_stop() {
     use common::support::{call, run};
     use common::{agent_file_default, files};
-    use fleet::daemon::daemon::start_daemon;
+    use fleet::config::schema::{HarnessKind, HarnessProfile};
+    use fleet::daemon::daemon::{OneShotRequest, start_daemon};
     use std::{cell::Cell, rc::Rc, time::Duration};
     run(async {
         let fake = platform::fake_herdr();
         let root = temp_dir();
         let root = fs::canonicalize(root.path()).unwrap();
         // The board asks this terminal for the state of the exchange's pane.
-        let hold = root.join("hold");
-        let herdr = common::fake_binary(&root, "herdr");
-        let script = format!(
-            "#!/bin/sh\nwhile [ -e '{}' ]; do sleep 0.02; done\nexec '{}' \"$@\"\n",
-            hold.display(),
-            fixtures::bound_herdr(&fake.binary, &fake.dir).display()
-        );
-        fs::write(&herdr, script).unwrap();
+        let (hold, busy) = (root.join("hold"), root.join("busy"));
+        let herdr = fixtures::bound_herdr(&fake.binary, &fake.dir);
+        held(&herdr, &hold);
         let chief = agent_file_default("harness:\n  kind: claude\n  model: opus");
         let setup = desk(&herdr, &root, files(&[("chief-of-staff.md", &chief)]));
+        held(&root.join("fake-harness"), &busy);
         let toml = setup.config_dir().join("fleet.toml");
         let modes = fs::read_to_string(&toml).unwrap() + "[modes.work]\n";
         fs::write(&toml, modes).unwrap();
@@ -864,14 +876,69 @@ fn a_message_that_waits_for_the_board_yields_to_a_mode_change_a_pause_and_a_stop
                 "previous": previous, "message": "Où en est login ?",
                 "profile": profile["id"], "fingerprint": profile["fingerprint"]})
         };
+        let turn = async |operation: &str| {
+            let operation = json!({"epoch": epoch, "operation": operation});
+            read("desktop-operation", operation).await["turn"].clone()
+        };
+        let refused = async || {
+            let mode = json!({"method": "mode-set", "params": {"name": "work"}});
+            call(&daemon.socket_path, mode).await.to_string()
+        };
+        let raw = Connection::open(setup.data_dir().join("fleet.sqlite")).unwrap();
+        let runs = |operation: &str| {
+            let count = "SELECT count(*) FROM sessions WHERE chain='desktop:'||?1";
+            raw.query_row(count, [operation], |row| row.get::<_, i64>(0))
+                .unwrap()
+        };
+        let state = |operation: &str| {
+            let state = "SELECT state FROM desktop_turns WHERE operation=?1";
+            raw.query_row(state, [operation], |row| row.get::<_, String>(0))
+                .unwrap()
+        };
+
+        let one_shot = || {
+            daemon.run_one_shot(OneShotRequest {
+                harness: HarnessProfile {
+                    kind: HarnessKind::Claude,
+                    model: None,
+                    args: None,
+                    context_limit: None,
+                },
+                prompt: "reply done".into(),
+                cwd: root.display().to_string(),
+                timeout_ms: 60_000,
+                agent: None,
+                chain: None,
+                stack: None,
+                ask: None,
+                label: Default::default(),
+            })
+        };
+        let counted = async {
+            read("desktop-message", sent("first", json!(0))).await;
+            let waits = refused().await;
+            assert!(waits.contains(" 3 one-shot session(s) running "), "{waits}");
+            fs::remove_file(&hold).unwrap();
+            platform::wait_for(|| runs("first") == 1, 20_000).await;
+            let works = refused().await;
+            assert!(works.contains(" 3 one-shot session(s) running "), "{works}");
+            fs::remove_file(&busy).unwrap();
+        };
+        for file in [&hold, &busy] {
+            fs::write(file, "").unwrap();
+        }
+        let (one, two, ()) = tokio::join!(one_shot(), one_shot(), counted);
+        assert!(one.is_ok() && two.is_ok());
+        platform::wait_for(|| state("first") != "pending", 20_000).await;
+        let first = turn("first").await;
+        read("desktop-snapshot", json!({})).await;
 
         fs::write(&hold, "").unwrap();
         // The second that the board has passes when the test says so, and whole:
         // a timer ends at the millisecond that follows.
         tokio::time::pause();
-        read("desktop-message", sent("ask", json!(0))).await;
-        let mode = json!({"method": "mode-set", "params": {"name": "work"}});
-        let refused = call(&daemon.socket_path, mode).await.to_string();
+        read("desktop-message", sent("ask", first["seq"].clone())).await;
+        let refused = refused().await;
         assert!(
             refused.contains(" 1 one-shot session(s) running "),
             "{refused}"
@@ -879,15 +946,11 @@ fn a_message_that_waits_for_the_board_yields_to_a_mode_change_a_pause_and_a_stop
         read("pause", json!({})).await;
         read("resume", json!({})).await;
         tokio::time::advance(Duration::from_secs(2)).await;
-        let operation = json!({"epoch": epoch, "operation": "ask"});
-        let turn = read("desktop-operation", operation).await["turn"].clone();
+        let turn = turn("ask").await;
         tokio::time::resume();
         fs::remove_file(&hold).unwrap();
         assert_eq!(turn["state"], "interrupted", "{turn}");
-        let raw = Connection::open(setup.data_dir().join("fleet.sqlite")).unwrap();
-        let runs = "SELECT count(*) FROM sessions WHERE chain LIKE 'desktop:%'";
-        let runs = || raw.query_row(runs, [], |row| row.get::<_, i64>(0)).unwrap();
-        assert_eq!(runs(), 0);
+        assert_eq!(runs("ask"), 0);
 
         // The board is free again, then held for another message.
         read("desktop-snapshot", json!({})).await;
@@ -899,9 +962,7 @@ fn a_message_that_waits_for_the_board_yields_to_a_mode_change_a_pause_and_a_stop
         tokio::task::yield_now().await;
         fs::remove_file(&hold).unwrap();
         assert!(!fatal.get(), "the message read a closed database");
-        let late = "SELECT state FROM desktop_turns WHERE operation='late'";
-        let late: String = raw.query_row(late, [], |row| row.get(0)).unwrap();
-        assert_eq!((late.as_str(), runs()), ("pending", 0));
+        assert_eq!((state("late").as_str(), runs("late")), ("pending", 0));
     });
 }
 

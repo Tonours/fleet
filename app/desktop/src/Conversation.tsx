@@ -64,7 +64,10 @@ import {
   type Watch,
 } from './dialogue';
 import type { Given } from './useAnswers';
-import { housed, inField, propose, putAway, received, restored, sending, typed, type ChatReference, type Writing } from './writing';
+import {
+  answers, housed, inField, over, propose, putAway, received, remaining, restored, sending, typed,
+  type ChatReference, type Writing,
+} from './writing';
 import {
   INLINE_DEFAULT_PROFILE_ID,
   type CapabilityBlockReason,
@@ -787,8 +790,8 @@ function Tracking({
 function clearedThrough(key: string | undefined): Cleared {
   if (!key) return { seq: 0, at: 0 };
   try {
-    const [seq, at] = (localStorage.getItem(key) ?? '').split(' ').map(Number);
-    return { seq: seq || 0, at: at || 0 };
+    const [seq, at, ...decisions] = (localStorage.getItem(key) ?? '').split(' ');
+    return { seq: Number(seq) || 0, at: Number(at) || 0, decisions: decisions.length ? decisions : undefined };
   } catch {
     return { seq: 0, at: 0 };
   }
@@ -970,8 +973,8 @@ export function Conversation({
   const composerInput = useRef<HTMLTextAreaElement>(null);
   const typing = useRef(false);
   const atRest = useRef<HTMLButtonElement>(null);
-  /** The text of the owner was typed in this window, and has not left. */
-  const wrote = useRef(false);
+  /** What was typed in this window and has not left, by what it is about: `undefined` is the text of the owner. */
+  const wrote = useRef(new Set<string | undefined>());
   const foot = useRef<HTMLDivElement>(null);
   const [unseen, setUnseen] = useState({ latest: false, request: false });
   useLayoutEffect(() => place.attach(transcript.current!, foot.current!, setUnseen), [place]);
@@ -1059,6 +1062,7 @@ export function Conversation({
     write(putAway(latest.current));
     setAttachments((all) => all.filter((item) => item.about !== canonical));
     for (const read of reads.current) if (read.about === canonical) reads.current.delete(read);
+    wrote.current.delete(canonical);
   }
   /** Another window may have written since: what the device keeps goes before what this one shows, if it could keep it. */
   function newest(message: StoredPendingMessage) {
@@ -1074,12 +1078,13 @@ export function Conversation({
     const left = mine ? [] : [...held.current, ...reads.current];
     const { writing, apart } = newest(message);
     /** What was typed here is of this window, whatever another one sent or wrote since. */
-    const typedHere = !mine && wrote.current;
-    if (typedHere) writing.own = latest.current.own;
-    const next = received(writing, message, left, apart, typedHere);
+    const now = mine ? writing : over(writing, latest.current, wrote.current);
+    const next = received(now, message, left, apart, !mine && wrote.current.has(answers(now, message)));
     write(next);
     setAttachments((all) => housed(all.filter((item) => !gone.has(item.id)), next));
-    if (!next.own) wrote.current = false;
+    for (const about of wrote.current)
+      if (about === undefined ? !next.own : !next.proposals.some(({ canonical }) => canonical === about))
+        wrote.current.delete(about);
     if (mine) pendingAttachmentIds.current = undefined;
   }
   useLayoutEffect(() => {
@@ -1115,7 +1120,7 @@ export function Conversation({
       try {
         if (!page) {
           latest.current = restored(localStorage.getItem(key + ':draft'), localStorage.getItem(key + ':about:draft'));
-          wrote.current = false;
+          wrote.current.clear();
           setWriting(latest.current);
           const storedAnchor = parseDraftDefaultAnchor(localStorage.getItem(key + ':draft-profile'));
           if (storedAnchor !== undefined) {
@@ -1137,9 +1142,14 @@ export function Conversation({
       }
       // A late rejection can clear the receipt after this view has reopened.
       if (pending === null) {
-        /** Another window sent the draft that both had, and its receipt is gone: this one would send it again. */
-        if (page && !storageIssue && !wrote.current && latest.current.own && !localStorage.getItem(key + ':draft'))
-          write({ ...latest.current, own: '' });
+        /** Another window sent the text that both had, and its receipt is gone: this one would send it again. */
+        if (page && !storageIssue) {
+          const kept = restored(localStorage.getItem(key + ':draft'), localStorage.getItem(key + ':about:draft'));
+          const files = [...held.current, ...reads.current];
+          const next = remaining(latest.current, kept, data.turns.map(({ message }) => message), (about) =>
+            wrote.current.has(about) || (!!about && files.some((file) => file.about === about)));
+          if (next.own !== latest.current.own || next.proposals.length < latest.current.proposals.length) write(next);
+        }
         setUncertain(false);
         setMissingPending(undefined);
         setConflictingPending(undefined);
@@ -1232,9 +1242,11 @@ export function Conversation({
   /** The turns up to this one, and the answers that show. */
   function hideThrough(seq: number, at = Math.max(cleared.at, ...times)) {
     if (!clearKey) return;
-    setClearMark({ key: clearKey, seq, at });
+    const last = told.flatMap((item) => ('answer' in item && moment(item.answer) === at ? item.answer.decision : []));
+    const decisions = at > 0 ? [...new Set([...(at === cleared.at ? (cleared.decisions ?? []) : []), ...last])] : [];
+    setClearMark({ key: clearKey, seq, at, decisions });
     try {
-      if (at > 0) localStore.setItem(clearKey, `${seq} ${at}`);
+      if (at > 0) localStore.setItem(clearKey, [seq, at, ...decisions].join(' '));
       else if (seq > 0) localStore.setItem(clearKey, String(seq));
       else localStore.removeItem(clearKey);
     } catch {
@@ -1779,6 +1791,7 @@ export function Conversation({
           ),
           !wide && <div key="room" aria-hidden data-part="room" />,
           !wide && <Fragment key="opening">{opening}</Fragment>,
+          /** With columns the page opens on the end of the conversation: the recap is there, under the last message, in view. */
           since && !before.length && (
             <div key="since" aria-live="off">
               {since}
@@ -2003,7 +2016,7 @@ export function Conversation({
               value={draft}
               onChange={(e) => {
                 typing.current = true;
-                if (!about) wrote.current = true;
+                wrote.current.add(about?.canonical);
                 write(typed(latest.current, e.target.value));
               }}
               onPaste={onPaste}

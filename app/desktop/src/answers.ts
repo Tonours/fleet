@@ -19,6 +19,8 @@ export interface Cleared {
   seq: number;
   /** In milliseconds, by the clock of the daemon. A mark of an older app has none. */
   at: number;
+  /** The decisions of that very time that showed. One that has the same time and did not show is new. */
+  decisions?: readonly string[];
 }
 
 /** When it was answered, in milliseconds. */
@@ -27,6 +29,14 @@ export const moment = ({ at }: { at: string }) => Date.parse(at);
 /** The answers sent last, at once: those of one decision. Two decisions can have the same time. */
 export const lastSent = <T extends { decision: string }>(answers: readonly T[]) =>
   answers.filter(({ decision }) => decision === answers.at(-1)?.decision);
+
+/** The later of two lists, by its last decision. At one time the order of the daemon says it, when it `told` both. */
+export function latest<T extends { decision: string; at: string }>(told: readonly T[], mine: readonly T[]) {
+  const [its, own] = [lastSent(told), lastSent(mine)];
+  if (!its.length || its[0].decision === own[0]?.decision) return own;
+  const after = !own.length || moment(its[0]) > moment(own[0]) || told.some(({ decision }) => decision === own[0].decision);
+  return after ? its : own;
+}
 
 /** What became of answers sent at once, as their receipt tells it: each agent once, in the same order. */
 const recipientsOf = (answers: readonly Answered[]): Receipt['recipients'] =>
@@ -50,7 +60,9 @@ export function weave(
 ): Lived[] {
   const hidden = turns.filter(({ seq }) => seq <= cleared.seq).at(-1);
   const from = (hidden ?? (more ? turns[0] : undefined))?.sent ?? 0;
-  const shows = (one: { at: string }) => moment(one) > cleared.at && moment(one) >= from && moment(one) < until;
+  const isNew = (one: { at: string; decision: string }) =>
+    moment(one) > cleared.at || (moment(one) === cleared.at && cleared.decisions?.includes(one.decision) === false);
+  const shows = (one: { at: string; decision: string }) => isNew(one) && moment(one) >= from && moment(one) < until;
   const told = answers.filter(shows);
   /** The copies of all that was sent with this answer: by its decision, since two decisions can have the same time. */
   const copies = ({ decision }: { decision: string }) => told.filter((copy) => copy.decision === decision);

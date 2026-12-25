@@ -16,7 +16,7 @@ import { movement, type Asking } from './beside';
 import { dated, dateLabel, type Target } from './board';
 import type { AnswerKeys } from './Decision';
 import type { Reading, Scope } from './desktop';
-import { AgentDialogue, agentDraft, type AgentLatest } from './AgentDialogue';
+import { AgentDialogue, agentDraft, targetOf, type AgentLatest } from './AgentDialogue';
 import { columns, useMedia } from './media';
 import { behindModal, focusTitle, holdFocus } from './modal';
 import { shortName, wholeName } from './names';
@@ -379,10 +379,7 @@ export function AgentPane({
   const member = board.desktop.missions
     .find(({ id }) => id === exactRef?.missionId)
     ?.members.find(({ id, generation }) => id === exactRef?.memberId && generation === exactRef.generation);
-  const target =
-    exactRef?.privateRoot && board.desktop.agentDialogue
-      ? { thread: exactRef.memberId, generation: exactRef.generation, root: exactRef.privateRoot }
-      : null;
+  const target = targetOf(scope, exactRef);
   const stopped =
     exactRef && !item
       ? gone

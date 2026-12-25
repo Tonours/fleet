@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { lastSent, moment } from './answers';
+import { lastSent, latest, moment } from './answers';
 import { spoken, type Draft, type Receipt } from './decisions';
 import type { Scope } from './desktop';
 import { exchange, type Answered } from './dialogue';
@@ -26,8 +26,8 @@ const recent = 10_000;
 
 const waits = ({ receipt }: Given) => !!receipt?.recipients.some(({ state }) => state === 'pending');
 
-/** When the answers given at once were given. None come before all others. */
-const when = ([one]: readonly { at: string }[]) => (one ? moment(one) : 0);
+/** When the last of them was given. None come before all others. */
+const when = (answers: readonly { at: string }[]) => (answers.length ? moment(answers.at(-1)!) : 0);
 
 /**
  * What the owner answered since the window opened, and what became of it: an agent asleep gets its answer
@@ -36,7 +36,7 @@ const when = ([one]: readonly { at: string }[]) => (one ? moment(one) : 0);
  */
 export function useAnswers(scope: Scope) {
   const [given, setGiven] = useState<Given[]>([]);
-  /** The last ones that the daemon tells, given at once. */
+  /** Those of the newest page that the daemon told. */
   const [past, setPast] = useState<readonly Answered[]>([]);
   /** False from the start of a visit, or from an answer found again, until something says who got the last one. */
   const [known, know] = useState(false);
@@ -78,10 +78,9 @@ export function useAnswers(scope: Scope) {
     setGiven((all) => [...all, ...questions.map((one, i) => (i === questions.length - 1 ? { ...one, receipt } : one))]);
     know(!!draft);
   }
-  /** Each page read tells its answers. Only a newer one counts: an older page, or a failure, takes nothing back. */
+  /** Each page read tells its answers. Only the newest page counts: an older one, or a failure, takes nothing back. */
   function learn(answers: readonly Answered[] = []) {
-    const last = lastSent(answers);
-    setPast((was) => (when(last) > when(was) ? last : was));
+    setPast((was) => (when(answers) >= when(was) ? answers : was));
     know(true);
     readAt.current = Date.now();
   }
@@ -91,7 +90,7 @@ export function useAnswers(scope: Scope) {
   }
   /** An answer found again without its words does not say who got it: the copy of the daemon does. */
   const mine = lastSent(given).filter(({ question }) => question !== null);
-  const answered = when(past) > when(mine) ? past : mine;
+  const answered = latest<Given | Answered>(past, mine);
   const reads = scope.board.desktop.dialogue && !scope.disabled;
   return { given, add, learn, back, answered: reads && !known ? undefined : answered };
 }

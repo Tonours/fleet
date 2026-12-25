@@ -109,7 +109,7 @@ for (const [size, open] of [['two', [0]], ['three', [0, 1, 2]]] as const)
     await expect(rows(page).nth(0).locator('summary')).toHaveText('rates.tssrc+2 −1');
     await expect(code(page, 'src/rates.ts')).toContainText('+more src/rates.ts');
     await expect(rows(page).nth(1).locator('summary')).toHaveText('pricing.tssrcextrait');
-    await expect(section(page).getByText('La suite est sur GitHub.')).toBeVisible({ visible: size === 'three' });
+    await expect(section(page).getByText('La suite est sur GitHub.').filter({ visible: true })).toHaveCount(size === 'three' ? 1 : 0);
     await expect(rows(page).nth(3)).toHaveText('logo.pngimgsans aperçu');
 
     await expect(beside(page).getByRole('button', { name: /^Fermer / })).toHaveCount(0);

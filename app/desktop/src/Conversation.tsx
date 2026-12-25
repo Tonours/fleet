@@ -1066,10 +1066,14 @@ export function Conversation({
     wrote.current.delete(canonical);
   }
   /** Another window may have written since: what the device keeps goes before what this one shows, if it could keep it. */
-  function newest(message: StoredPendingMessage) {
-    const [own, about] = [':draft', ':about:draft'].map((name) => localStorage.getItem(prefix + id.current + name));
-    const writing = storageIssue || (own === null && about === null) ? latest.current : restored(own, about, message);
-    return { writing, apart: about !== null };
+  function newest(message?: StoredPendingMessage) {
+    try {
+      const [own, about] = [':draft', ':about:draft'].map((name) => localStorage.getItem(prefix + id.current + name));
+      const writing = storageIssue || (own === null && about === null) ? latest.current : restored(own, about, message);
+      return { writing, apart: about !== null };
+    } catch {
+      return { writing: latest.current, apart: false };
+    }
   }
   /** The Chief or the queue has a message: its text and its files are no longer to send. */
   function arrived(message: StoredPendingMessage) {
@@ -1092,8 +1096,10 @@ export function Conversation({
     if (mine) pendingAttachmentIds.current = undefined;
   }
   useLayoutEffect(() => {
-    if (!reference || !page || ((busy || uncertain) && joins(latest.current, reference))) return;
-    if (write(propose(latest.current, reference, [...attachments, ...reads.current]))) reference.taken?.();
+    if (!reference || !page) return;
+    const base = over(newest().writing, latest.current, wrote.current);
+    if ((busy || uncertain) && joins(base, reference)) return;
+    if (write(propose(base, reference, [...attachments, ...reads.current]))) reference.taken?.();
     if (reference.wrote) wrote.current.add(latest.current.proposals.at(-1)?.canonical);
     onReferenced?.();
   }, [reference, page, busy, uncertain]);

@@ -217,6 +217,7 @@ export function letter(about: Pick<Proposal, 'canonical'> | undefined, ...parts:
   if (room(whole) >= 0) return whole;
   const { canonical = '' } = about ?? {};
   const prefix = /^(?:question:\S+|check:[^\s:]+:\S+|thread:\S+) /.exec(canonical)?.[0] ?? '';
+  // TextEncoder.encodeInto().read counts UTF-16 code units (matching String.slice), not UTF-8 bytes.
   const { read } = encoder.encodeInto(canonical, new Uint8Array(Math.max(0, room(told('…')))));
   return read < Math.max(least, prefix.length + 20) ? null : told(canonical.slice(0, read) + '…');
 }

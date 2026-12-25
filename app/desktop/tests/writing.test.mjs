@@ -258,6 +258,8 @@ test('a letter says what it is about on its first line, and is measured whole', 
   assert.equal(letter(tarifs, 'Vérifie demain.', ''), 'Réf : check:unknown Page des tarifs\n\nVérifie demain.');
   assert.equal(letter(undefined, 'Vérifie demain.', '[Pièce jointe]'), 'Vérifie demain.\n\n[Pièce jointe]');
   assert.equal(letter(undefined, 'é'.repeat(4096)).length, 4096);
+  const multibyte = letter({ canonical: 'question:q1 ' + 'é'.repeat(3000) }, 'a'.repeat(4000));
+  assert.ok(multibyte && new TextEncoder().encode(multibyte).length <= 8192, 'multibyte subject truncation stays within 8192 UTF-8 bytes');
   assert.equal(letter(undefined, 'é'.repeat(4096) + 'a'), null);
   assert.equal(letter(tarifs, 'é'.repeat(4096)), null);
 });

@@ -731,6 +731,25 @@ test('One field is live, and each text goes to the one it was written for', { ta
   expect(sent()).toHaveLength(2);
 });
 
+test('A message leaves before the thread of its agent is read, and stays in the field when it is refused', { tag: '@flow' }, async ({ page }) => {
+  const rig = await day(page, morning());
+  await atRest(page).click();
+  await live(page).fill('Corrige la cause.');
+  await chiefAtRest(page).click();
+  const history = rig.holdRequest('agent-history');
+  const message = rig.holdRequest('agent-message');
+  await atRest(page).click();
+  await expect.poll(history.waiting).toBe(true);
+  await page.keyboard.press('Enter');
+  await expect.poll(message.waiting).toBe(true);
+  message.release('rejected');
+  await expect(beside(page)).toContainText('Envoi refusé. Vérifie le destinataire.');
+  await expect(live(page)).toHaveValue('Corrige la cause.');
+  await page.keyboard.press('Enter');
+  await expect(live(page)).toHaveValue('');
+  expect(rig.chat.direct.map(({ thread, message }) => [thread, message])).toEqual([['t0', 'Corrige la cause.']]);
+});
+
 test('A text that this device refuses to keep stays in the field of its agent', { tag: '@flow' }, async ({ page }) => {
   await page.addInitScript(() => {
     const { setItem } = Storage.prototype;

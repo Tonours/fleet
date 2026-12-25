@@ -1613,7 +1613,7 @@ test('A pane outside the missions is not the agent of its name in one', { tag: '
     board.desktop.missions = [{ ...mission, members: [iris] }];
     board.desktop.others = [{ session: 's1', name: 'Iris', state: 'working' }];
   }, true, true);
-  await expect(line(page)).toHaveText('Iris (Mission) et Iris (Panneau hors mission) travaillent.');
+  await expect(line(page)).toHaveText('Iris · Mission et Iris · Panneau hors mission travaillent.');
 });
 
 test('One of a mission hides none of two that the catalogue has under its name', { tag: '@flow' }, async ({ page }) => {

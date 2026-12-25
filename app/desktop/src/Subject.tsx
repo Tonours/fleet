@@ -183,58 +183,60 @@ export function Subject({
         </div>
       </div>
       {live}
-      <div ref={column} hidden={!!live} className="column scroller flex min-h-0 flex-1 scroll-pb-20 flex-col overscroll-contain">
-        {told?.text && (
-          <Said at={told.asked} now={scope.board.at} text={told.text} plain className="max-w-(--line) py-6 text-base" />
-        )}
-        {told?.question && <OptionImages question={told.question} />}
-        {(newer.length > 0 || notice) && (
-          // A text right above it has the room between the two.
-          <div className="grid max-w-(--line) gap-6 py-6 text-base [div+&]:pt-0">
-            {newer.map((words) => (
-              <Said key={words.at} {...words} now={scope.board.at} className="appear" />
-            ))}
-            {notice && (
-              <p role={failed ? 'status' : undefined} className="m-0 text-sm/6">
-                {notice}{' '}
-                {failed && !stopped && (
-                  <Button
-                    variant="link"
-                    className="p-0"
-                    onClick={() => {
-                      document.getElementById(heading)?.focus();
-                      retry();
-                    }}
-                  >
-                    Réessayer
-                  </Button>
-                )}
-              </p>
-            )}
-          </div>
-        )}
-        {target && (
-          <div className="foot">
-            <FootLine>{stopped && <Stopped cause={stopped} kept={!!draft} />}</FootLine>
-            <button
-              type="button"
-              aria-disabled={!!stopped}
-              onClick={() => !stopped && write()}
-              className="composer-box flex w-full cursor-text items-center gap-2 p-1.75 text-left text-base text-muted-foreground not-aria-disabled:hover:border-muted-foreground aria-disabled:cursor-default"
-            >
-              <span className="min-w-0 flex-1 truncate p-1">
-                {draft && <span className="sr-only">Écrire à l’agent : </span>}
-                {draft || 'Écrire à l’agent…'}
-              </span>
-              <Kbd aria-hidden className="hidden h-5 group-has-[h2:focus-visible]/subject:inline-flex">
-                <CornerDownLeft className="size-3.5" />
-              </Kbd>
-              <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-sm border">
-                <ArrowUp className="size-4" />
-              </span>
-            </button>
-          </div>
-        )}
+      <div ref={column} hidden={!!live} className="column scroller min-h-0 flex-1 scroll-pb-20 overscroll-contain">
+        <div className="flex min-h-full flex-col">
+          {told?.text && (
+            <Said at={told.asked} now={scope.board.at} text={told.text} plain className="max-w-(--line) py-6 text-base" />
+          )}
+          {told?.question && <OptionImages question={told.question} />}
+          {(newer.length > 0 || notice) && (
+            // A text right above it has the room between the two.
+            <div className="grid max-w-(--line) gap-6 py-6 text-base [div+&]:pt-0">
+              {newer.map((words) => (
+                <Said key={words.at} {...words} now={scope.board.at} className="appear" />
+              ))}
+              {notice && (
+                <p role={failed ? 'status' : undefined} className="m-0 text-sm/6">
+                  {notice}{' '}
+                  {failed && !stopped && (
+                    <Button
+                      variant="link"
+                      className="p-0"
+                      onClick={() => {
+                        document.getElementById(heading)?.focus();
+                        retry();
+                      }}
+                    >
+                      Réessayer
+                    </Button>
+                  )}
+                </p>
+              )}
+            </div>
+          )}
+          {target && (
+            <div className="foot">
+              <FootLine>{stopped && <Stopped cause={stopped} kept={!!draft} />}</FootLine>
+              <button
+                type="button"
+                aria-disabled={!!stopped}
+                onClick={() => !stopped && write()}
+                className="composer-box flex w-full cursor-text items-center gap-2 p-1.75 text-left text-base text-muted-foreground not-aria-disabled:hover:border-muted-foreground aria-disabled:cursor-default"
+              >
+                <span className="min-w-0 flex-1 truncate p-1">
+                  {draft && <span className="sr-only">Écrire à l’agent : </span>}
+                  {draft || 'Écrire à l’agent…'}
+                </span>
+                <Kbd aria-hidden className="hidden h-5 group-has-[h2:focus-visible]/subject:inline-flex">
+                  <CornerDownLeft className="size-3.5" />
+                </Kbd>
+                <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-sm border">
+                  <ArrowUp className="size-4" />
+                </span>
+              </button>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

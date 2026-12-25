@@ -42,11 +42,13 @@ let html = """
     </div>
     <div id="side-pane">
       <aside class="absolute inset-0 z-30 min-[75rem]:static min-[75rem]:h-full">
-        <div data-part="subject" class="flex h-full min-h-0 min-w-0 flex-col [container-type:size]">
-          <header data-part="head" class="gutter"><h2>Agent</h2></header>
-          <div class="column scroller flex min-h-0 flex-1 flex-col">
-            <p>Agent</p>
-            <div class="foot"><button class="composer-box"></button></div>
+        <div data-part="subject" class="group/subject flex h-full min-h-0 min-w-0 flex-col [container-type:size]">
+          <div data-part="head" class="gutter"><h2>Agent</h2></div>
+          <div class="column scroller min-h-0 flex-1 scroll-pb-20 overscroll-contain">
+            <div class="flex min-h-full flex-col">
+              <p>Agent</p>
+              <div class="foot"><button class="composer-box"></button></div>
+            </div>
           </div>
         </div>
       </aside>
@@ -92,6 +94,10 @@ class LayoutCheck: NSObject, WKNavigationDelegate {
             if (Math.abs(value - expected) > 1) throw Error('\(label) ' + name + ' ' + value + ', expected ' + expected);
           };
           const box = (el) => el.getBoundingClientRect();
+          const fits = (name, el) => {
+            if (el.scrollWidth > el.clientWidth) throw Error('\(label) ' + name + ' scroll ' + el.scrollWidth + '/' + el.clientWidth);
+            near(name + ' horizontal bar', el.offsetHeight - el.clientHeight, 0);
+          };
           // On one page only what the owner opened shows.
           side.hidden = wide < 1200;
           near('root', parseFloat(getComputedStyle(document.documentElement).fontSize), root);
@@ -114,7 +120,7 @@ class LayoutCheck: NSObject, WKNavigationDelegate {
             near('bar right', box(header.querySelector('b')).right, wide - bar - inset);
             near('bar height', box(header).height, 3 * root);
             near('tab bottom', box(header.querySelector('button')).bottom, 3 * root - 1);
-            if (main.scrollWidth > main.clientWidth) throw Error('\(label) ' + name + ' scroll ' + main.scrollWidth + '/' + main.clientWidth);
+            fits(name, main);
             if (active) {
               const desk = box(sections[active].firstElementChild);
               near(name + ' desk left', desk.left, 0);
@@ -134,6 +140,7 @@ class LayoutCheck: NSObject, WKNavigationDelegate {
             if (two) {
               const heads = [side, list].map((pane) => pane.querySelector('[data-part=head]')).filter(shown);
               for (const head of heads) near('other heads', box(head).bottom, box(sections[0].firstElementChild).bottom);
+              fits('second column', side.querySelector('.scroller'));
               near('second text left', box(side.querySelector('p')).left, 5 * part + 1 + inset);
               near('second field bottom', box(side.querySelector('.foot')).bottom, box(main).bottom);
             }

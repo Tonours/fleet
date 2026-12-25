@@ -3,6 +3,8 @@
 #![allow(dead_code)]
 
 pub mod database;
+pub mod gh;
+pub mod stub;
 pub mod support;
 
 use std::fs;

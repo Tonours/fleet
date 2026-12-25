@@ -7,7 +7,8 @@ mod common;
 mod platform;
 
 use common::database::open_storage;
-use common::support::{FakeGh, fake_gh, run};
+use common::gh::{FakeGh, fake_gh};
+use common::support::run;
 use common::temp_dir;
 use fleet::config::schema::{AgentSpec, HarnessKind, HarnessProfile};
 use fleet::daemon::daemon::{DaemonOneShotResult, OneShotRequest};

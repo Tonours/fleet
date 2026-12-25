@@ -493,7 +493,7 @@ fn sleep_requires_quiescence_and_rebuilds_only_the_purged_worktree_on_wake() {
                 "node_modules/\n/target/\n/.cache\n!/packages/exception/node_modules/\n/packages/exception/node_modules/*\n!/packages/exception/node_modules/keep.txt\n",
             )
             .unwrap();
-            let gh = common::support::fake_gh();
+            let gh = common::gh::fake_gh();
             let head = git(&repo.clone, &["rev-parse", "HEAD"]);
             gh.set(&json!({"prs":[{
                 "number":7, "url":"https://example.test/pull/7",

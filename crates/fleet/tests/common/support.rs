@@ -13,7 +13,6 @@ use std::cell::RefCell;
 use std::fs;
 use std::future::Future;
 use std::io::Read;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
@@ -318,59 +317,6 @@ pub fn capture(command: &Path, args: &[&str], env: &[(String, String)]) -> Captu
         status: output.status.code(),
         stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
         stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-    }
-}
-
-/// `fakeGh()`: a `gh` stub steered through `gh-state.json` beside it.
-pub struct FakeGh {
-    pub binary: PathBuf,
-    root: TempDir,
-}
-
-pub fn fake_gh() -> FakeGh {
-    let root = temp_dir();
-    let binary = root.path().join("gh");
-    let script = fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests")
-            .join("fixtures")
-            .join("fake-gh.cjs"),
-    )
-    .expect("read fake-gh fixture");
-    let node = std::process::Command::new("node")
-        .args(["-p", "process.execPath"])
-        .output()
-        .expect("run node");
-    fs::write(
-        &binary,
-        format!(
-            "#!{}\n{script}",
-            String::from_utf8_lossy(&node.stdout).trim()
-        ),
-    )
-    .expect("write fake gh");
-    fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).expect("chmod fake gh");
-    FakeGh { binary, root }
-}
-
-impl FakeGh {
-    pub fn set(&self, state: &Value) {
-        fs::write(self.root.path().join("gh-state.json"), state.to_string())
-            .expect("write gh state");
-    }
-
-    pub fn forget_calls(&self) {
-        let _ = fs::remove_file(self.root.path().join("gh-calls.jsonl"));
-    }
-
-    pub fn calls(&self) -> Vec<Value> {
-        let Ok(text) = fs::read_to_string(self.root.path().join("gh-calls.jsonl")) else {
-            return Vec::new();
-        };
-        text.split('\n')
-            .filter(|line| !line.is_empty())
-            .filter_map(|line| serde_json::from_str(line).ok())
-            .collect()
     }
 }
 

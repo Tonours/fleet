@@ -197,7 +197,8 @@ fn a_pr_opened_over_30_days_ago_carries_the_history_note() {
 
 // ---- Slice 2: slots, scan freshness, message, observer ----
 
-use common::support::{FakeGh, fake_gh, run};
+use common::gh::{FakeGh, fake_gh};
+use common::support::run;
 use fleet::daemon::prs::{Prs, PrsDeps, create_prs};
 use fleet::daemon::recap::{Settings, scan_fresh, slot_at};
 use fleet::daemon::slack::blocks::{EventCard, event_message};

@@ -8,7 +8,8 @@ mod sessions;
 #[path = "common/threads.rs"]
 mod support;
 
-use common::support::{Setup, fake_gh, run};
+use common::gh::fake_gh;
+use common::support::{Setup, run};
 use common::{FleetFixture, agent_file, files, project_file_default, temp_dir, write_fleet};
 use fixtures::storage_error;
 use fleet::config::schema::{HarnessKind, HarnessProfile, LinearMode, ProjectLinear};

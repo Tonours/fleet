@@ -4,7 +4,8 @@ mod platform;
 #[path = "common/threads.rs"]
 mod support;
 
-use common::support::{fake_gh, run};
+use common::gh::fake_gh;
+use common::support::run;
 use fleet::daemon::socket::CallError;
 use fleet::daemon::threads::{ThreadError, ThreadStartResult};
 use fleet::peer::caller::Caller;
@@ -22,7 +23,7 @@ struct Rig {
     project_dir: String,
 }
 
-fn view(gh: &common::support::FakeGh, state: &str, fork: bool, sha: &str) {
+fn view(gh: &common::gh::FakeGh, state: &str, fork: bool, sha: &str) {
     gh.set(&json!({ "routes": [{
         "argv": ["pr", "view"],
         "stdout": json!({
@@ -35,11 +36,11 @@ fn view(gh: &common::support::FakeGh, state: &str, fork: bool, sha: &str) {
     }] }));
 }
 
-fn rig(state: &str, fork: bool) -> (Rig, common::support::FakeGh) {
+fn rig(state: &str, fork: bool) -> (Rig, common::gh::FakeGh) {
     rig_with(state, fork, GIT)
 }
 
-fn rig_with(state: &str, fork: bool, git_binary: &str) -> (Rig, common::support::FakeGh) {
+fn rig_with(state: &str, fork: bool, git_binary: &str) -> (Rig, common::gh::FakeGh) {
     let repo = repos();
     git(&repo.seed, &["checkout", "--quiet", "-b", "fix-7"]);
     fs::write(Path::new(&repo.seed).join("seven"), "7").expect("write");
@@ -217,7 +218,7 @@ fn refuses_a_closed_pr_a_fork_a_bare_number_in_several_repos_and_a_worker() {
     });
 }
 
-fn rig_with_two_repos() -> (Rig, common::support::FakeGh) {
+fn rig_with_two_repos() -> (Rig, common::gh::FakeGh) {
     let (a, b) = (repos(), repos());
     git(
         &a.clone,

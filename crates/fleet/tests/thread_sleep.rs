@@ -8,7 +8,8 @@ mod scripted;
 #[path = "common/threads.rs"]
 mod support;
 
-use common::support::{FakeGh, Setup, fake_gh, run};
+use common::gh::{FakeGh, fake_gh};
+use common::support::{Setup, run};
 use common::{FleetFixture, files, project_file_default, temp_dir, write_fleet};
 use fleet::board::model::Snapshot;
 use fleet::board::render::render_board;

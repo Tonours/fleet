@@ -9,7 +9,8 @@ mod scripted;
 mod support;
 
 use common::database::open_storage;
-use common::support::{FakeGh, Setup, fake_gh, run};
+use common::gh::{FakeGh, fake_gh};
+use common::support::{Setup, run};
 use common::{FleetFixture, files, project_file_default, temp_dir, write_fleet};
 use fleet::config::schema::{HarnessKind, HarnessProfile, ProjectSpec, Rules};
 use fleet::daemon::daemon::start_daemon;

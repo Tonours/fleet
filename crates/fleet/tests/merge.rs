@@ -1,7 +1,8 @@
 mod common;
 
 use common::database::open_storage;
-use common::support::{FakeGh, fake_gh, run};
+use common::gh::{FakeGh, fake_gh};
+use common::support::run;
 use common::temp_dir;
 use fleet::daemon::prs::{
     MERGE_FIELDS, MERGE_PATHS, Prs, PrsDeps, create_prs, merge_refusal, merge_target,

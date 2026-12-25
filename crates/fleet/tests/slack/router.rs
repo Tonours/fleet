@@ -2504,7 +2504,7 @@ fn shortcut_target_cardinality_and_ambiguous_source_transport_keep_the_dm_author
     });
 }
 
-fn source_prs(rig: &Rig, gh: &crate::common::support::FakeGh) -> Rc<fleet::daemon::prs::Prs> {
+fn source_prs(rig: &Rig, gh: &crate::common::gh::FakeGh) -> Rc<fleet::daemon::prs::Prs> {
     fleet::daemon::prs::create_prs(fleet::daemon::prs::PrsDeps {
         start_pinned: None,
         overview: None,
@@ -2550,7 +2550,7 @@ fn source_verdict_requires_current_head_review_proof_and_preserves_the_original_
             let rig = rig();
             rig.send(source_shortcut()).await;
             let origin = rig.storage.slack_review("th-2").unwrap().unwrap();
-            let gh = crate::common::support::fake_gh();
+            let gh = crate::common::gh::fake_gh();
             let prs = source_prs(&rig, &gh);
             POSTED_HANDLER.with(|handler| {
                 *handler.borrow_mut() = Some(Rc::new(move |run| {
@@ -9702,7 +9702,7 @@ fn assert_delayed_review_delivery(status: &str) {
             true,
         );
         let origin = rig.storage.slack_review("th-2").unwrap().unwrap();
-        let gh = crate::common::support::fake_gh();
+        let gh = crate::common::gh::fake_gh();
         let prs = fleet::daemon::prs::create_prs(fleet::daemon::prs::PrsDeps {
             start_pinned: None,
             overview: None,

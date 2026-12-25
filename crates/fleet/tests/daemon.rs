@@ -5,7 +5,8 @@ mod common;
 mod platform;
 
 use common::database::open_storage;
-use common::support::{Setup, call, fake_gh, raw_exchange, run, sqlite_read, try_call};
+use common::gh::fake_gh;
+use common::support::{Setup, call, raw_exchange, run, sqlite_read, try_call};
 use common::{
     Fleet, FleetFixture, agent_file_default, fake_binary, files, project_file_default, temp_dir,
     write_fleet,

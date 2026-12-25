@@ -326,7 +326,7 @@ export const rule: Ask = {
   of: 't1',
   minutes: 21,
   text:
-    'Deux agents ont besoin de la même règle avant de continuer. Aujourd’hui un invité voit la liste complète des membres quand il ouvre le partage d’un dossier, ' +
+    'Deux agents ont besoin de la même règle avant de continuer.\nAujourd’hui un invité voit la liste complète des membres quand il ouvre le partage d’un dossier, ' +
     'alors que la page des membres la lui cache. Le support a reçu trois messages à ce sujet ce mois-ci. Je propose de suivre la page des membres : ' +
     'l’invité voit seulement son équipe, partout. L’autre choix garde la liste complète et demande une option pour la cacher. ' +
     'Je n’ai rien changé pour l’instant, et les deux branches attendent ta réponse.',

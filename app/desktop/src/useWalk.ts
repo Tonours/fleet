@@ -51,6 +51,7 @@ export function useWalk(pages: ReturnType<typeof usePages>, main: RefObject<HTML
           .map((name) => ({ name, column, subject: name.dataset.subject, row: !talks(one) })),
       );
       const from = every.findIndex((one) => !!last.current && one.contains(last.current));
+      const opener = last.current ? names.findIndex(({ name }) => name === last.current) : -1;
       const place: Place = {
         columns: every.length as Place['columns'],
         column: Math.max(column, 0),
@@ -59,6 +60,7 @@ export function useWalk(pages: ReturnType<typeof usePages>, main: RefObject<HTML
         draft: at instanceof HTMLTextAreaElement ? at.value : undefined,
         subject: pages.subject,
         from: from < 0 ? undefined : from,
+        opener: opener < 0 ? undefined : opener,
         every: pages.every,
       };
       const move = walk(arrow ? key : key.toLowerCase(), place);
@@ -68,8 +70,10 @@ export function useWalk(pages: ReturnType<typeof usePages>, main: RefObject<HTML
         name.focus({ preventScroll: true });
         if (row) name.scrollIntoView({ block: 'nearest' });
         if (move.beside) pages.walk(move.beside);
-      } else if ('enter' in move) pages.enter(move.enter);
-      else if ('subject' in move) pages.turn(move.subject);
+      } else if ('enter' in move) {
+        if (place.focus >= 0) last.current = names[place.focus].name;
+        pages.enter(move.enter);
+      } else if ('subject' in move) pages.turn(move.subject);
       else {
         const title = talks(every[move.column]) ? headline.current : every[move.column].querySelector<HTMLElement>('h2');
         if (title) title.tabIndex = -1;

@@ -91,7 +91,7 @@ import {
 } from './dialogueState';
 import { dateLabel, momentLabel } from './board';
 import { linearTicket } from './planning';
-import type { Reading, Scope } from './desktop';
+import type { Cursor, Reading, Scope } from './desktop';
 import { doubtful, Followup } from './Followup';
 import { QueuedMessages, type ChiefQueue } from './ChiefQueue';
 
@@ -123,7 +123,13 @@ type Props = {
   /** What the owner missed while they were away, from an older daemon. */
   since?: ReactNode;
   /** What the Chief told by itself, before this opening and since, and who learns that an opening is drawn. */
-  spoken?: { before: readonly Telling[]; since: readonly Telling[]; drew: (nth: number) => void };
+  spoken?: {
+    before: readonly Telling[];
+    since: readonly Telling[];
+    openingKey?: string;
+    through?: Cursor;
+    drew: (nth: number) => void;
+  };
   /** What its words open. */
   reach: Reach;
   /** The Chief or the queue has a message of the owner. */
@@ -1233,18 +1239,59 @@ export function Conversation({
   // without a project: before it shows again, the daemon has to give the project of each mission.
   const missionName = distinctNames((page?.index ?? []).map(({ label }) => label), scope.board);
   const clearKey = !subject && page ? prefix + page.id + ':cleared' : undefined;
+  const clearChiefKey = clearKey ? clearKey + ':chief' : undefined;
   const [clearMark, setClearMark] = useState<Cleared & { key: string }>();
   const cleared = clearKey && clearMark?.key === clearKey ? clearMark : clearedThrough(clearKey);
-  /** What the Chief told by itself is hidden by its rank: one that comes later can have an older time, the one of its board. */
+  /** What the Chief told by itself is hidden by its rank in this session, and by its cleared cursor across reloads. */
   const [masked, mask] = useState<readonly number[]>([]);
-  const hiddenTurns = !!page && (cleared.seq > 0 || cleared.at > 0 || masked.length > 0);
+  type ClearedChief = { opening: string; through?: Cursor };
+  const parseClearedChief = (raw: string | null): ClearedChief | null => {
+    if (!raw) return null;
+    if (raw.startsWith('{')) {
+      try {
+        const parsed = JSON.parse(raw) as Partial<ClearedChief>;
+        return { opening: typeof parsed.opening === 'string' ? parsed.opening : '', through: parsed.through };
+      } catch {
+        return null;
+      }
+    }
+    return { opening: raw };
+  };
+  const [clearedChief, setClearedChief] = useState<{ key: string; mark: ClearedChief | null }>();
+  const hiddenChief: ClearedChief | null = clearChiefKey
+    ? clearedChief?.key === clearChiefKey
+      ? clearedChief.mark
+      : (() => {
+          try {
+            return parseClearedChief(localStorage.getItem(clearChiefKey));
+          } catch {
+            return null;
+          }
+        })()
+    : null;
+  const chiefClearedOpening = (item: Telling) => {
+    if (!item.opening || !hiddenChief) return false;
+    if (hiddenChief.opening && spoken?.openingKey === hiddenChief.opening) return true;
+    const saved = hiddenChief.through;
+    const cur = spoken?.through;
+    return (
+      !!saved &&
+      !!cur &&
+      cur.epoch === saved.epoch &&
+      cur.seq <= saved.seq &&
+      (cur.seq < saved.seq || cur.witness === saved.witness)
+    );
+  };
+  const hiddenTurns = !!page && (cleared.seq > 0 || cleared.at > 0 || masked.length > 0 || !!hiddenChief);
   // Older pages hold only cleared turns once this one reaches the marker; before that they still page back to it.
   const reachesMark = hiddenTurns && (page.turns[0]?.seq ?? 0) <= cleared.seq;
   const told = weave(page ?? { turns: [], more: false }, given, page?.loadedBefore?.sent, cleared);
   const times = told.flatMap((item) => ('answer' in item ? moment(item.answer) : []));
   /** It is on the last page, the only one with a field, so with something that clears. */
   const heard = (when: 'before' | 'since') =>
-    before.length ? [] : (spoken?.[when] ?? []).filter(({ nth }) => !masked.includes(nth));
+    before.length
+      ? []
+      : (spoken?.[when] ?? []).filter((item) => !masked.includes(item.nth) && !chiefClearedOpening(item));
   const shown = [...heard('before'), ...heard('since')];
   /** The oldest answer of a full page: the daemon can have older ones that it leaves out. */
   const oldest = page?.answers?.length === mostAnswers ? page.answers[0].id : undefined;
@@ -1252,7 +1299,8 @@ export function Conversation({
   const end = Math.max(cleared.at, last?.sent ?? 0, ...times, ...shown.map(moment));
   /** Where the page ended when each of the news came: its board can be older than the last message. */
   const [came, arrive] = useState<ReadonlyMap<number, number>>(new Map());
-  const news = spoken?.since.filter(({ nth, opening }) => !opening && !came.has(nth)) ?? [];
+  const latestPage = before.length === 0 && page?.loadedBefore === undefined;
+  const news = latestPage ? (spoken?.since.filter(({ nth, opening }) => !opening && !came.has(nth)) ?? []) : [];
   if (news.length) arrive(new Map([...came, ...news.map(({ nth }): [number, number] => [nth, end])]));
   /** The turns up to this one, the answers that show, and what shows of what the Chief told by itself. */
   function hideThrough(
@@ -1262,6 +1310,19 @@ export function Conversation({
   ) {
     if (!clearKey) return;
     mask(ranks);
+    const boardCursor = scope.board.desktop.feed.cursor;
+    const latestCursor =
+      spoken?.through && spoken.through.epoch === boardCursor.epoch && spoken.through.seq > boardCursor.seq
+        ? spoken.through
+        : boardCursor;
+    const nextChief: ClearedChief | null =
+      ranks.length > 0
+        ? {
+            opening: (shown.length > 0 ? spoken?.openingKey : hiddenChief?.opening) ?? hiddenChief?.opening ?? '',
+            through: shown.length > 0 ? latestCursor : hiddenChief?.through,
+          }
+        : null;
+    if (clearChiefKey) setClearedChief({ key: clearChiefKey, mark: nextChief });
     const last = told.flatMap((item) => ('answer' in item && moment(item.answer) === at ? item.answer.decision : []));
     const decisions = at > 0 ? [...new Set([...(at === cleared.at ? (cleared.decisions ?? []) : []), ...last])] : [];
     setClearMark({ key: clearKey, seq, at, decisions });
@@ -1269,6 +1330,10 @@ export function Conversation({
       if (at > 0) localStore.setItem(clearKey, [seq, at, ...decisions].join(' '));
       else if (seq > 0) localStore.setItem(clearKey, String(seq));
       else localStore.removeItem(clearKey);
+      if (clearChiefKey) {
+        if (nextChief) localStore.setItem(clearChiefKey, JSON.stringify(nextChief));
+        else localStore.removeItem(clearChiefKey);
+      }
     } catch {
       setStorageIssue(true);
     }

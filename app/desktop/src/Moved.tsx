@@ -4,13 +4,16 @@ import { Dot } from '#components/dot';
 import { Door, prose, type Way } from '#components/request';
 import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
+import { Dialog } from '#components/ui/dialog';
 import { cn } from '#lib/utils';
 import type { ObservedRoster } from './agents';
 import { dated, dateLabel } from './board';
 import { AskedBy } from './Decided';
 import type { Reading } from './desktop';
-import type { DecidedItem } from './dialogue';
+import type { DecidedItem, MovedPull } from './dialogue';
 import { hold, type Column, type Line, type Opens, type Sentence, type Telling } from './opening';
+import { usePoll } from './pollClock';
+import { WebLink } from './WebLink';
 
 /** What a name or a number opens. Null when its agent can no longer open. */
 export type Reach = (opens: Opens) => Way | null;
@@ -231,5 +234,33 @@ export function MovedColumn({
         )}
       </div>
     </aside>
+  );
+}
+/** PRs that moved without a holding agent when one or more have already left Mes PR. */
+export function PullsDialog({
+  pulls,
+  openPersonal,
+  close,
+}: {
+  pulls: readonly MovedPull[];
+  openPersonal: () => void;
+  close: () => void;
+}) {
+  const { at: now } = usePoll();
+  const title = pulls.length === 1 ? 'PR qui a bougé' : 'PR qui ont bougé';
+  return (
+    <Dialog label={title} header={<h1 className="m-0 text-base font-semibold">{title}</h1>} close={close} dismissible>
+      <ul className="-mx-(--inset) -mt-3 mb-0 list-none p-0 [--inset:min(1rem,5vw)]">
+        {pulls.map((pull) => (
+          <li key={pull.url} className="flex items-baseline justify-between gap-3 px-(--inset) py-2 text-base">
+            <WebLink href={pull.url} text={pull.subject} />
+            <span className="shrink-0 text-xs text-muted-foreground">{dateLabel(pull.at, now)}</span>
+          </li>
+        ))}
+      </ul>
+      <Button variant="ghost" className="mt-1 -ml-3" onClick={openPersonal}>
+        Mes PR
+      </Button>
+    </Dialog>
   );
 }

@@ -783,7 +783,15 @@ fn a_message_to_the_chief_goes_out_with_the_subjects_and_the_owners_messages() {
             "profile": profile["id"], "fingerprint": profile["fingerprint"]});
         read("desktop-message", sent).await;
         let given = setup.data_dir().join("exchange/fake-harness.log");
-        platform::wait_for(|| given.exists(), 20_000).await;
+        platform::wait_for(
+            || {
+                std::fs::read_to_string(&given)
+                    .ok()
+                    .is_some_and(|text| text.contains('\n'))
+            },
+            20_000,
+        )
+        .await;
         let run = platform::read_fake_log(&given).remove(0);
         let (words, data) = run["stdin"].as_str().unwrap().rsplit_once('\n').unwrap();
         assert!(words.starts_with("Périmètre GitHub de ce poste : org:example-org. "));

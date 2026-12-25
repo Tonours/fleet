@@ -21,6 +21,8 @@ export interface Place {
   subject: string | null;
   /** The column of the name that opened it. */
   from?: number;
+  /** The index in `names` of the name that opened it, when still visible. */
+  opener?: number;
   /** « Tous les sujets », in their order. */
   every: readonly string[];
 }
@@ -36,13 +38,19 @@ type Move =
   /** In this subject. */
   | { enter: string };
 
-function step({ columns, column, names, focus, subject, from }: Place, by: 1 | -1): Move | null {
+function step({ columns, column, names, focus, subject, from, opener }: Place, by: 1 | -1): Move | null {
   const inList = column === 1 && names.some((name) => name.column === 1);
   const walked = [...names.keys()].filter((name) => (names[name].column === 1) === inList);
   const find = (test: (name: Name) => boolean) => walked.findIndex((name) => test(names[name]));
   let at = walked.indexOf(focus);
   if (at < 0 && column === 1 && subject !== null) {
-    at = find((name) => name.subject === subject && (from === undefined || name.column === from));
+    const exact =
+      opener !== undefined &&
+      names[opener]?.subject === subject &&
+      (from === undefined || names[opener].column === from)
+        ? walked.indexOf(opener)
+        : -1;
+    at = exact >= 0 ? exact : find((name) => name.subject === subject && (from === undefined || name.column === from));
   } else if (at < 0 && column === 2) {
     at = find((name) => name.column === 2) - (by > 0 ? 1 : 0);
   }
@@ -54,7 +62,7 @@ function step({ columns, column, names, focus, subject, from }: Place, by: 1 | -
 
 /** What a key does from here. Null leaves it to the page: it writes, or it scrolls. */
 export function walk(key: string, place: Place): Move | null {
-  const { columns, column, names, focus, draft, subject, every } = place;
+  const { columns, column, names, focus, draft, subject, opener, every } = place;
   if (draft) return null;
   switch (key) {
     case 'j':
@@ -74,7 +82,14 @@ export function walk(key: string, place: Place): Move | null {
       if (to < 0 || to >= columns) return null;
       const met = to === 1 && column === 0 ? names[focus]?.subject : undefined;
       if (met !== undefined) return { enter: met };
-      const name = to === 0 && subject !== null ? names.findIndex((x) => x.column === 0 && x.subject === subject) : -1;
+      const remembered =
+        opener !== undefined && names[opener]?.column === 0 && names[opener]?.subject === subject ? opener : -1;
+      const name =
+        to === 0 && subject !== null
+          ? remembered >= 0
+            ? remembered
+            : names.findIndex((x) => x.column === 0 && x.subject === subject)
+          : -1;
       return name < 0 ? { column: to } : { name };
     }
     default:

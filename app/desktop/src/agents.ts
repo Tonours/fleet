@@ -19,6 +19,8 @@ export interface AgentExactRef {
   memberId: string;
   generation: string;
   session: string | null;
+  sleeping: boolean;
+  finished: boolean;
   privateRoot: string | null;
   agentName: string;
 }
@@ -439,6 +441,8 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
           memberId: member.id,
           generation: member.generation!,
           session: member.session,
+          sleeping: member.state === 'sleeping',
+          finished: isFinished(member),
           privateRoot: member.privateRoot ?? null,
           agentName: recorded,
         }
@@ -685,17 +689,25 @@ export function exactAgent(
   if (ref.target !== target) return null;
   if (ref.connection !== connection) return null;
   if (ref.epoch !== board.desktop.feed.cursor.epoch) return null;
-  const matches = agents.filter(
-    (item) =>
-      item.exactRef !== null &&
-      item.exactRef.missionId === ref.missionId &&
-      item.exactRef.memberId === ref.memberId &&
-      item.exactRef.generation === ref.generation &&
-      item.exactRef.privateRoot === ref.privateRoot &&
-      (!item.exactRef.session ||
-        !ref.session ||
-        (item.exactRef.session === ref.session && item.exactRef.agentName === ref.agentName)),
-  );
+  const matches = agents.filter((item) => {
+    const next = item.exactRef;
+    if (!next) return false;
+    // Only a verified sleeping or finished state may drop a session, and only sleeping
+    // may wake with a new one; a session-less working reading never bridges s1 to s2.
+    const sameSession =
+      (next.session === ref.session &&
+        next.agentName === ref.agentName &&
+        (!!next.session || (next.sleeping === ref.sleeping && next.finished === ref.finished))) ||
+      (!next.session && (next.sleeping || next.finished)) ||
+      (!ref.session && ref.sleeping && !!next.session);
+    return (
+      next.missionId === ref.missionId &&
+      next.memberId === ref.memberId &&
+      next.generation === ref.generation &&
+      next.privateRoot === ref.privateRoot &&
+      sameSession
+    );
+  });
   return matches.length === 1 ? matches[0] : null;
 }
 

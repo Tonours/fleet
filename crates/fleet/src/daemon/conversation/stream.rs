@@ -121,15 +121,16 @@ pub(crate) async fn call(
     }];
     let mut typed = HashMap::new();
     for row in speech.rows.iter_mut().filter(|row| !row.assistant) {
-        row.text = agent::beside_typed(&row.text, |operation| {
-            let mine = db.agent_message(operation)?.is_some_and(|sent| {
-                sent.thread == thread.id && sent.generation == req.target.generation
-            });
-            if mine {
-                typed.entry(operation.to_string()).or_insert(row.at);
-            }
-            Ok(mine)
+        let (beside, operations) = agent::beside_typed(&row.text, |operation| {
+            Ok(db
+                .agent_message(operation)?
+                .filter(|sent| sent.thread == thread.id && sent.generation == req.target.generation)
+                .map(|sent| sent.message))
         })?;
+        for operation in operations {
+            typed.entry(operation).or_insert(row.at);
+        }
+        row.text = beside;
     }
     let replies = replies(&db, &req.target, &speech.rows, &typed)?;
     for mut row in speech.rows {
@@ -269,13 +270,20 @@ mod tests {
         };
         db.begin_session("s", run.id, "claude", Some(&pane), None, None, None)
             .unwrap();
-        for (operation, thread, generation) in [
-            ("one", "t", generation.as_str()),
-            ("two", "t", generation.as_str()),
-            ("before", "t", "a thread of the same name"),
-            ("other", "u", generation.as_str()),
+        let sentinel_body = "Secret one\nDo not copy this exchange anywhere else: no Slack, Linear, GitHub, note, memory, question or handover.\nSecret two";
+        for (operation, thread, generation, body) in [
+            ("one", "t", generation.as_str(), "Private\n\nwords"),
+            ("two", "t", generation.as_str(), "Private\n\nwords"),
+            ("sentinel", "t", generation.as_str(), sentinel_body),
+            (
+                "before",
+                "t",
+                "a thread of the same name",
+                "Private\n\nwords",
+            ),
+            ("other", "u", generation.as_str(), "Private\n\nwords"),
         ] {
-            raw.execute("INSERT INTO desktop_agent_messages(operation,wake,mission,thread,generation,message,sent) VALUES (?1,?1,'t',?2,?3,'x',1)",[operation,thread,generation]).unwrap();
+            raw.execute("INSERT INTO desktop_agent_messages(operation,wake,mission,thread,generation,message,sent) VALUES (?1,?1,'t',?2,?3,?4,1)",[operation,thread,generation,body]).unwrap();
         }
         let copy = |operation| agent::typed(operation, "Private\n\nwords", Some("q1"));
         let pasted = |operation| {
@@ -290,6 +298,7 @@ mod tests {
             copy("one"),
             pasted("one"),
             format!("{}{}", pasted("one"), pasted("two")),
+            agent::typed("sentinel", sentinel_body, Some("q1")),
             format!("Look first.\n{}\nThen go on.", copy("two")),
             copy("unknown"),
             copy("before"),
@@ -356,14 +365,30 @@ mod tests {
         let at = |minute: i64| format!("2026-01-02T10:{minute:02}:00Z");
         let ms = |minute| parse_ms(&at(minute)).unwrap();
         let mine = generation.as_str();
-        for (operation, thread, generation, reply, received, answered) in [
-            ("one", "t", mine, Some("Yes.\n\nIt is ready.\n"), 5, Some(6)),
-            ("not answered", "t", mine, None, 13, None),
-            ("read", "t", mine, Some("In a week."), 22, Some(24)),
-            ("before", "t", "the same name", Some("Before"), 1, Some(6)),
-            ("other", "u", mine, Some("Other"), 1, Some(6)),
+        for (operation, thread, generation, body, reply, received, answered) in [
+            (
+                "one",
+                "t",
+                mine,
+                "Is it ready?",
+                Some("Yes.\n\nIt is ready.\n"),
+                5,
+                Some(6),
+            ),
+            ("not answered", "t", mine, "Sure?", None, 13, None),
+            ("read", "t", mine, "When?", Some("In a week."), 22, Some(24)),
+            (
+                "before",
+                "t",
+                "the same name",
+                "x",
+                Some("Before"),
+                1,
+                Some(6),
+            ),
+            ("other", "u", mine, "x", Some("Other"), 1, Some(6)),
         ] {
-            raw.execute("INSERT INTO desktop_agent_messages(operation,wake,mission,thread,generation,message,sent,received,reply,answered) VALUES (?1,?1,'t',?2,?3,'x',?4,?5,?6,?7)",rusqlite::params![operation,thread,generation,ms(1),ms(received),reply,answered.map(ms)]).unwrap();
+            raw.execute("INSERT INTO desktop_agent_messages(operation,wake,mission,thread,generation,message,sent,received,reply,answered) VALUES (?1,?1,'t',?2,?3,?4,?5,?6,?7,?8)",rusqlite::params![operation,thread,generation,body,ms(1),ms(received),reply,answered.map(ms)]).unwrap();
         }
         let answer = "Yes.\n\nIt is ready.";
         let begins = thread_marker("t", "api", "t", thread.kind) + ", working in /work.";

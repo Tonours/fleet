@@ -2403,27 +2403,30 @@ fn native_shadow_child_is_not_owner_on_real_daemon_socket_and_crash_recovery_che
         });
         let setup = Setup::with_fleet(fixture);
         let body = format!(
-            r#"#!/usr/bin/python3
-import socket,json,sys
-from pathlib import Path
-if '--method' not in sys.argv:
- print('{{}}');sys.exit(0)
-requests=[{{'id':1,'method':'ahead-list'}},{{'id':2,'method':'thread-follow','params':{{'id':'shadow-target','source':'slack','key':'D01234567:1.0'}}}},{{'id':3,'method':'thread-steer','params':{{'id':'shadow-target','request':'Untrusted shadow request'}}}}]
-responses=[]
-for request in requests:
- s=socket.socket(socket.AF_UNIX);s.settimeout(5);s.connect({socket})
- s.sendall(json.dumps(request).encode()+b'\n')
- reply=b''
- while b'\n' not in reply:
-  chunk=s.recv(4096)
-  if not chunk: break
-  reply+=chunk
- responses.append(json.loads(reply));s.close()
-temporary=Path({probe}).with_suffix('.tmp');temporary.write_text(json.dumps(responses));temporary.replace(Path({probe}))
-print('{{"default_branch":"main"}}')
+            r#"#!/usr/bin/perl
+use strict;
+use Socket;
+if (!grep {{ $_ eq '--method' }} @ARGV) {{ print "{{}}\n"; exit }}
+alarm 5;
+my @replies;
+for my $request (
+    '{{"id":1,"method":"ahead-list"}}',
+    '{{"id":2,"method":"thread-follow","params":{{"id":"shadow-target","source":"slack","key":"D01234567:1.0"}}}}',
+    '{{"id":3,"method":"thread-steer","params":{{"id":"shadow-target","request":"Untrusted shadow request"}}}}',
+) {{
+    socket(my $daemon, AF_UNIX, SOCK_STREAM, 0) or die "socket: $!";
+    connect($daemon, pack_sockaddr_un('{socket}')) or die "connect: $!";
+    syswrite($daemon, "$request\n") or die "write: $!";
+    push @replies, scalar <$daemon>;
+}}
+open my $file, '>', '{probe}.tmp' or die "open: $!";
+print $file '[', join(',', @replies), ']';
+close $file;
+rename '{probe}.tmp', '{probe}' or die "rename: $!";
+print qq({{"default_branch":"main"}}\n);
 "#,
-            socket = json!(setup.socket()),
-            probe = json!(probe)
+            socket = setup.socket().display(),
+            probe = probe.display()
         );
         fs::write(&gh, body).expect("probe script");
         fs::set_permissions(&gh, fs::Permissions::from_mode(0o700)).expect("chmod");

@@ -959,7 +959,15 @@ fn unavailable_daemon_observations_persist_and_restart_requires_dead_confirmed_u
             .expect("dead recorded run");
         let calls = root.path().join("launchctl-calls.jsonl");
         let launchctl = root.path().join("fake-launchctl");
-        fs::write(&launchctl,format!("#!/usr/bin/python3\nimport sys,json\nwith open({},'a') as out: out.write(json.dumps(sys.argv[1:])+'\\n')\n",json!(calls))).expect("native restart adapter");
+        let adapter = format!(
+            r#"#!/bin/sh
+start='['
+for argument; do printf '%s"%s"' "$start" "$argument"; start=','; done >> {calls}
+echo ']' >> {calls}
+"#,
+            calls = json!(calls)
+        );
+        fs::write(&launchctl, adapter).expect("native restart adapter");
         fs::set_permissions(&launchctl, fs::Permissions::from_mode(0o755)).expect("chmod");
         let job = WatchedJob::launchd(launchctl.to_str().expect("path"));
         let sample = json!({"id":"daemon","session":dead_run.id,"state":"dead"});

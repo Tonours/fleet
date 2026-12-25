@@ -532,6 +532,7 @@ for (const way of ['a click', 'a digit'])
     /** The page scrolls a frame after a pick, and the second time the button is clear before it. */
     const settled = () => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
     await expect(answers).toHaveCount(2);
+    await expect(foot.getByRole('textbox')).toBeVisible();
     // The question fits, and its button is under the fade at first.
     await page.setViewportSize({ width: 390, height: 844 - Math.round(await gap()) + 8 });
     for (const [at, answer] of [[0, 0], [140, 1]]) {
@@ -613,6 +614,8 @@ test('A line removed leaves a reader near the end where they are', { tag: '@flow
   await page.setViewportSize({ width: 1280, height: 420 });
   await open(page, personal, true, true, { prepare: (chat) => seedMessages(chat, 3) });
   await expect(page.getByText('Tour 2')).toBeAttached();
+  await expect(page.getByRole('radio').first()).toBeAttached();
+  await expect(page.locator('[data-part=return]')).toBeAttached();
   const input = page.getByRole('textbox', { name: 'Message à Fleet' });
   await input.click();
   await page.keyboard.type('Vérifie les droits');
@@ -712,6 +715,7 @@ for (const [way, height] of [
     await page.setViewportSize({ width: 1280, height });
     await page.clock.install();
     const rig = await open(page, personal, true, true);
+    await expect(page.getByRole('radio').first()).toBeVisible();
     const input = page.getByRole('textbox', { name: 'Message à Fleet' });
     await input.fill('Classe le dossier.\nPréviens-moi.');
     rig.chat.state.failAck = true;

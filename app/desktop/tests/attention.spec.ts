@@ -210,6 +210,8 @@ test(
 
     const main = page.getByRole('main');
     const anchor = page.getByText('Documentation', { exact: true });
+    await expect(main.locator('[data-part=message]')).toHaveCount(9);
+    await afterWorkspaceResize(page);
     await main.evaluate((el) => {
       el.scrollTop -= 155;
     });
@@ -460,6 +462,7 @@ for (const [width, height, colorScheme] of [
       arrived = true;
       await rig.refresh();
       await expect(page.locator('[data-part=ask-decision] h2')).toBeAttached();
+      await expect(page.getByRole('button', { name: 'Continuer' })).toBeAttached();
       await afterWorkspaceResize(page);
 
       const cue = page.locator('[data-part=offscreen-priority]');

@@ -592,6 +592,7 @@ test('G5c · another source starts empty and names its own host', { tag: '@flow'
   await consult(page, 3);
   await page.keyboard.press('Escape');
   await choose(page, 'macbook-work');
+  await expect(source(page)).toHaveAccessibleName(/macbook-work, tout est à jour/);
   await expect(view(page)).toHaveCount(0);
   rig.blockages.calls.length = 0;
   await consult(page, 3);

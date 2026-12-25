@@ -1,7 +1,7 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { Reading } from '../src/desktop';
 import { personal } from './personal';
-import { choose, dot, menu, open, poll, seedMessages, source, stopped, tool } from './rig';
+import { afterWorkspaceResize, choose, dot, menu, open, poll, seedMessages, source, stopped, tool } from './rig';
 
 // Scroll bars that take room, as macOS draws them beside a mouse. The runner hides them otherwise.
 test.use({
@@ -15,6 +15,15 @@ const field = (page: Page) => page.getByRole('textbox', { name: 'Message à Flee
 const tab = (page: Page, name: string) =>
   page.getByRole('navigation', { name: 'Espaces' }).getByRole('button', { name, exact: true });
 const agent = (page: Page) => page.getByRole('complementary', { name: 'Discussion · Iris' });
+/** A space is whole once it draws what it reads on its own, after the board: a decision, a pull request. The reviews come with the board. */
+function whole(page: Page, space: string) {
+  const last: Record<string, Locator> = {
+    Fleet: page.locator('[data-part=ask-decision]').getByRole('button', { name: 'Continuer' }),
+    'Mes PR': page.getByRole('button', { name: 'Actualiser le détail' }),
+    Reviews: page.getByRole('region', { name: 'Reviews', exact: true }),
+  };
+  return expect(last[space], space).toBeVisible();
+}
 
 /** One agent that the app can open and write to. */
 function iris(board: Reading) {
@@ -160,11 +169,12 @@ for (const width of [600, 1280, 1512, 2560])
       true,
       true,
     );
-    await expect(page.locator('[data-part=ask-decision]')).toBeVisible();
+    await whole(page, 'Fleet');
     expect(await cut(page), 'Fleet').toEqual([]);
     for (const [key, space] of [['p', 'Mes PR'], ['2', 'Reviews']]) {
       await page.keyboard.press(key);
       await expect(tab(page, space)).toHaveAttribute('aria-current', 'page');
+      await whole(page, space);
       expect(await cut(page), space).toEqual([]);
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), space).toBe(0);
       // The narrowest list, 292 px, less two insets of 24 px, its line and its scroll bar: a wider inset takes nothing more.
@@ -355,8 +365,9 @@ test('A night offline is dated the same in the menu and above the field', { tag:
   await expect(source(page)).toHaveAccessibleName('Source Fleet : Ce poste, hors connexion depuis 23:58');
   await page.clock.fastForward('10:00');
   await poll(page);
-  const [, since] = (await stopped(page).getByRole('status').textContent())!.match(/^Hors connexion (depuis .+)\.$/)!;
-  expect(since).not.toBe('depuis 23:58');
+  const said = stopped(page).getByRole('status');
+  await expect(said).toHaveText(/^Hors connexion depuis (?!23:58\.)/);
+  const [, since] = (await said.textContent())!.match(/^Hors connexion (depuis .+)\.$/)!;
   await expect(source(page)).toHaveAccessibleName('Source Fleet : Ce poste, hors connexion ' + since);
 });
 
@@ -609,6 +620,7 @@ test('Every space goes down to the bottom of the window, under a late line too',
     await expect(page.locator('[data-part=late] > *')).toHaveCount(late ? 1 : 0);
     for (const space of ['Fleet', 'Mes PR', 'Reviews']) {
       await tab(page, space).click();
+      await whole(page, space);
       const [[, top, , bottom]] = await edges(page, 'main');
       expect([top, bottom], space).toEqual([48 + line, 820]);
       const columns = await edges(page, '#side-pane, .decision-desk > *, .decision-desk aside');
@@ -631,7 +643,8 @@ test('A large screen keeps the layout and draws everything one eighth larger', {
     iris(board);
   }, true, true, { prepare: (chat) => seedMessages(chat, 4) });
   await page.getByRole('complementary', { name: 'Agents' }).getByRole('button', { name: /^Iris/ }).click();
-  await expect(agent(page)).toBeVisible();
+  await expect(agent(page)).toContainText('En direct');
+  await expect(page.getByText('Tour 3')).toBeVisible();
   /** How each part is laid out, without its size. A rule that waits for a width in rem could turn between the two. */
   const layout = () =>
     page.evaluate(() => {
@@ -645,9 +658,12 @@ test('A large screen keeps the layout and draws everything one eighth larger', {
     });
   for (const space of ['Fleet', 'Mes PR', 'Reviews']) {
     await tab(page, space).click();
+    await whole(page, space);
     await page.setViewportSize({ width: 2199, height: 1300 });
+    await afterWorkspaceResize(page);
     const before = await layout();
     await page.setViewportSize({ width: 2200, height: 1300 });
+    await afterWorkspaceResize(page);
     const after = await layout();
     expect([before.root, after.root], space).toEqual([16, 18]);
     expect(after.parts, space).toEqual(before.parts);

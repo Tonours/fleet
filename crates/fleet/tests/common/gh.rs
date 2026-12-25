@@ -112,6 +112,12 @@ fn answer(state: &Mutex<Value>, call: &Call) -> Result<Reply, Reply> {
         _ => None,
     };
     let steered = route.as_ref().unwrap_or(&state);
+    let silent = ["stdout", "stderr", "exit"]
+        .iter()
+        .all(|part| steered[part].is_null());
+    if at(0) == Some("pr") && at(1) == Some("view") && found.is_none() && silent {
+        return Err(refused("GraphQL: Could not resolve to a PullRequest\n"));
+    }
     if let Some(file) = steered["awaits"].as_str() {
         let asked = Instant::now();
         while !Path::new(file).exists() {

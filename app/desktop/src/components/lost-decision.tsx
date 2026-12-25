@@ -23,6 +23,7 @@ export function LostDecision({
   saved?: Draft;
   leave: () => void;
 }) {
+  const [next] = line.next ?? [];
   return (
     <div data-part="ask-decision">
       <Asked name={question.asker} text={question.text} headingId={headingId} at={at} />
@@ -51,7 +52,7 @@ export function LostDecision({
       )}
       <Acts {...line}>
         <Button variant="outline" onClick={leave}>
-          {line.next?.[0]?.question ? 'Décision suivante' : 'Fermer'}
+          {!next ? 'Fermer' : next.question ? 'Décision suivante' : 'Vérification suivante'}
         </Button>
       </Acts>
     </div>

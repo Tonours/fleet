@@ -70,6 +70,15 @@ test('a message about a question says which one, and leaves the first words to t
   });
 });
 
+test('two questions that an older daemon gives without an id are not one, though they start alike', () => {
+  const text = 'On garde l’ancien format ?';
+  const list = waitingList(present(board({ questions: page(ask(undefined, 'Factures', text), ask(undefined, 'Export', text)) })));
+  assert.deepEqual(list.map((one) => about(one).canonical), [
+    'question:sans-id Factures, « On garde l’ancien format ? »',
+    'question:sans-id Export, « On garde l’ancien format ? »',
+  ]);
+});
+
 test('a message about a check names its subject, and starts with what to ask', () => {
   const said = (needs) => about(waitingList(present(board(needs)))[0]);
   assert.deepEqual(said({ unknown: page({ agent: 'Page des tarifs', summary: 'Prévenir sur Slack' }) }), {

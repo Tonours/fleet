@@ -139,6 +139,27 @@ test('A running step can grow in place, and the reader can resume following', { 
   await expect.poll(gap).toBeLessThan(2);
 });
 
+test('From the middle of a long last message, « Dernier message » shows its end', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 700 });
+  const rig = await open(page, b => { b.needsYou.questions.items = []; }, true, true, { prepare: chat => seedMessages(chat, 3) });
+  const handle = rig.chat.handle;
+  rig.chat.handle = q => {
+    const response = handle(q);
+    if (q.message) rig.chat.turns.at(-1)!.reply = Array.from({ length: 40 }, (_, i) => `Ligne ${i + 1}`).join('\n\n');
+    return response;
+  };
+  await page.getByRole('textbox', { name: 'Message à Fleet' }).fill('Tout le détail ?');
+  await page.keyboard.press('Enter');
+  const last = page.locator('[data-part=message]').last();
+  await expect(last).toContainText('Ligne 40');
+  await last.getByText('Ligne 15', { exact: true }).evaluate(el => el.scrollIntoView({ block: 'center' }));
+  await expect(last.getByText('Ligne 40', { exact: true })).not.toBeInViewport();
+  const resume = page.getByRole('button', { name: 'Dernier message' });
+  await resume.click();
+  await expect(last.getByText('Ligne 40', { exact: true })).toBeInViewport({ ratio: 1 });
+  await expect(resume).toHaveCount(0);
+});
+
 test('Revealing the resume control never moves the reader', { tag: '@flow' }, async ({ page }) => {
   await open(page, b => { b.needsYou.questions.items = []; }, true, true, { prepare: chat => seedMessages(chat, 10) });
   const main = page.getByRole('main');

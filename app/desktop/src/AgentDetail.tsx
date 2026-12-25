@@ -426,7 +426,9 @@ export function AgentsDialog({
   const [query, setQuery] = useState(initialFilter);
   const input = useRef<HTMLInputElement>(null);
   const roster = observedAgents(board, { offline, target, connection });
-  const items = only ? roster.items.filter(({ key }) => only.includes(key)) : roster.items;
+  /** When one of two alike leaves, the other takes its key. */
+  const alike = (key: string) => key.replace(/#\d+$/, '');
+  const items = only ? roster.items.filter(({ key }) => only.some((one) => alike(one) === alike(key))) : roster.items;
   const words = plain(query).split(/\s+/).filter(Boolean);
   const filtered = words.length
     ? items.filter((item) => {

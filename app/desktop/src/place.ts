@@ -234,10 +234,15 @@ export function createPlace() {
   return {
     start,
     request,
-    /** The owner has just written: the view follows by what does not fit. */
+    /**
+     * The owner has just written, or wants the last message: the view follows by what does not fit. Past the first
+     * line of a long one, its end is what is left to see.
+     */
     follow() {
       if (hidden()) return;
-      follows = pinned || news() ? 'last' : 'request';
+      const last = news();
+      const begun = last && last.getBoundingClientRect().top < clearing(main).top - 1;
+      follows = begun ? 'end' : pinned || last ? 'last' : 'request';
       reach();
       settle();
     },

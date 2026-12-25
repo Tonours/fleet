@@ -316,6 +316,37 @@ test('What surrounded a question stays one click away once it has its answer', {
   await expect(told(page).last().getByText('Lire la demande')).toHaveCount(0);
 });
 
+test('What becomes of an answer is no longer asked once the private access is refused', { tag: '@flow' }, async ({ page }) => {
+  let closed = false;
+  let refused = 0;
+  await open(page, undefined, true, true, {
+    prepare: (chat) => {
+      alone(chat);
+      const { handle } = chat;
+      chat.handle = (q) => {
+        const asks = !!q.decision && 'operation' in q.decision;
+        if (asks && closed) return refused++, 'refused';
+        const reply = handle(q);
+        if (!(q.answer || asks) || !reply || typeof reply !== 'object') return reply;
+        const recipients = [{ thread: 't0', label: 'Interface', state: 'pending' }];
+        return { ...reply, recipients } as unknown as typeof reply;
+      };
+    },
+  });
+  await option(page).first().click();
+  await card(page).getByRole('button', { name: 'Envoyer la réponse' }).click();
+  await expect(told(page)).toContainText(question);
+  closed = true;
+  await poll(page);
+  await expect.poll(() => refused).toBe(1);
+  await expect(page.locator('[data-part=ask-decision] [data-part=option]')).toHaveCount(0);
+  for (let i = 0; i < 3; i++) {
+    await poll(page);
+    await page.waitForTimeout(100);
+  }
+  expect(refused).toBe(1);
+});
+
 test('What the owner answered after a clear stays when a message follows it, on a page that has older ones', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true, {
     prepare: (chat) => {
@@ -385,8 +416,9 @@ for (const on of [true, false])
       await page.getByRole('checkbox', { name: /Raccourcis à une touche/ }).uncheck();
       await page.keyboard.press('Escape');
     }
+    const shows = () => (on ? expect(digit).toBeVisible() : expect(digit).toBeHidden());
     await headline(page).focus();
-    await expect(digit).toBeVisible({ visible: on });
+    await shows();
     await page.keyboard.press('2');
     await expect(picked).toHaveCount(on ? 1 : 0);
     if (!on) {
@@ -400,7 +432,7 @@ for (const on of [true, false])
     await card(page).getByRole('textbox').fill('Infobulle');
     await next.click();
     await expect(words(page)).toBeFocused();
-    await expect(digit).toBeVisible({ visible: on });
+    await shows();
     await page.keyboard.press('2');
     await expect(picked).toHaveCount(on ? 1 : 0);
     if (!on) await expect(words(page)).toBeFocused();
@@ -522,6 +554,39 @@ test('What an older app sent about something leaves its one draft with the recei
   await expect(composer(page)).toHaveValue('');
 });
 
+test('A message that arrives after its proposal was put away leaves the same words of the owner', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, (board) => {
+    board.needsYou.questions = { items: [], more: 0 };
+    board.needsYou.unknown = { items: [{ agent: 'slack', summary: 'Envoi Slack incertain' }], more: 0 };
+  }, true, true);
+  // Nothing tells that it arrived before the proposal is put away.
+  const { handle } = rig.chat;
+  let silent = true;
+  rig.chat.handle = (q) => {
+    const reply = handle(q);
+    return silent && (q.message || q.operation) ? 'timeout' : reply;
+  };
+  await composer(page).fill('Laisse tomber.');
+  await request(page).getByRole('button', { name: 'M’en parler' }).click();
+  await composer(page).fill('Laisse tomber.');
+  await composer(page).press('Enter');
+  const check = page.getByRole('button', { name: 'Vérifier l’envoi' });
+  await expect(check).toBeVisible();
+  const kept = await page.evaluate(() => {
+    const [key, sent] = Object.entries(localStorage).find(([name]) => name.endsWith(':pending'))!;
+    localStorage.removeItem(key);
+    return [key, sent];
+  });
+  silent = false;
+  await poll(page);
+  await about(page).getByRole('button').click();
+  await expect(about(page)).toHaveCount(0);
+  await page.evaluate(([key, sent]) => localStorage.setItem(key, sent), kept);
+  await poll(page);
+  await expect.poll(() => page.evaluate((key) => localStorage.getItem(key), kept[0])).toBe(null);
+  await expect(composer(page)).toHaveValue('Laisse tomber.');
+});
+
 test('A message arrives whole when the device could not keep its last words', { tag: '@flow' }, async ({ page }) => {
   await open(page, (board) => { board.needsYou.questions = { items: [], more: 0 }; }, true, true);
   const kept = () => page.evaluate(() => Object.entries(localStorage).filter(([key]) => key.endsWith(':draft')));
@@ -541,8 +606,9 @@ test('A message arrives whole when the device could not keep its last words', { 
   expect(await kept()).toEqual([]);
 });
 
-test('A file that is still being read leaves with the proposal it was for', { tag: '@flow' }, async ({ page }) => {
-  await page.addInitScript(() => {
+/** The files that the owner adds are read when the test says so. */
+const holdFiles = (page: Page) =>
+  page.addInitScript(() => {
     const read = FileReader.prototype.readAsDataURL;
     const held: (() => Promise<unknown>)[] = [];
     FileReader.prototype.readAsDataURL = function (file) {
@@ -554,27 +620,45 @@ test('A file that is still being read leaves with the proposal it was for', { ta
     };
     Object.assign(window, { readFiles: () => Promise.all(held.splice(0).map((go) => go())) });
   });
+const readFiles = (page: Page) => page.evaluate(() => (window as unknown as { readFiles: () => Promise<unknown> }).readFiles());
+const addFile = (page: Page, name: string) =>
+  page.locator('input[type=file]').setInputFiles({ name, mimeType: 'text/plain', buffer: Buffer.from('À lire') });
+
+test('A file that is still being read leaves with the proposal it was for', { tag: '@flow' }, async ({ page }) => {
+  await holdFiles(page);
   await open(page, (board) => {
     board.needsYou.questions = { items: [], more: 0 };
     board.needsYou.unknown = { items: [{ agent: 'slack', summary: 'Envoi Slack incertain' }], more: 0 };
   }, true, true);
   const talk = request(page).getByRole('button', { name: 'M’en parler' });
   const files = page.locator('[data-part=attachment-chip]');
-  const add = (name: string) =>
-    page.locator('input[type=file]').setInputFiles({ name, mimeType: 'text/plain', buffer: Buffer.from('À lire') });
-  const read = () => page.evaluate(() => (window as unknown as { readFiles: () => Promise<unknown> }).readFiles());
-  await add('à moi.txt');
+  await addFile(page, 'à moi.txt');
   await talk.click();
-  await add('avant.txt');
+  await addFile(page, 'avant.txt');
   await about(page).getByRole('button').click();
   await expect(about(page)).toHaveCount(0);
   await talk.click();
   await expect(about(page)).toHaveText('À propos de slack');
-  await add('après.txt');
-  await read();
+  await addFile(page, 'après.txt');
+  await readFiles(page);
   await expect(files).toHaveText(/après\.txt/);
   await about(page).getByRole('button').click();
   await expect(files).toHaveText(/à moi\.txt/);
+});
+
+test('A file read too late for its message stays in the field, to send', { tag: '@flow' }, async ({ page }) => {
+  await holdFiles(page);
+  await open(page, (board) => {
+    board.needsYou.questions = { items: [], more: 0 };
+    board.needsYou.unknown = { items: [{ agent: 'slack', summary: 'Envoi Slack incertain' }], more: 0 };
+  }, true, true);
+  await request(page).getByRole('button', { name: 'M’en parler' }).click();
+  await addFile(page, 'tard.txt');
+  await composer(page).press('Enter');
+  await expect(page.locator('[data-part=message]')).toHaveCount(1);
+  await expect(about(page)).toHaveCount(0);
+  await readFiles(page);
+  await expect(page.locator('[data-part=attachment-chip]')).toHaveText(/tard\.txt/);
 });
 
 test('The cross of a proposal promises the draft of the owner only when it comes back', { tag: '@flow' }, async ({ page }) => {
@@ -739,6 +823,21 @@ test('A decision that can no longer be answered keeps its place on the next visi
   await expect(request(page)).toContainText('absente du dernier relevé');
 });
 
+test('A lost decision names what its button leads to when a check alone is left', { tag: '@flow' }, async ({ page }) => {
+  let asked = true;
+  const rig = await open(page, (board) => {
+    board.needsYou.questions = { items: asked ? board.needsYou.questions.items.slice(0, 1) : [], more: 0 };
+    board.needsYou.unknown = { items: [{ agent: 'slack', summary: 'Envoi Slack incertain' }], more: 0 };
+  }, true, true);
+  await expect(option(page)).toHaveCount(2);
+  asked = false;
+  await rig.refresh();
+  await expect(request(page)).toContainText('absente du dernier relevé');
+  await card(page).getByRole('button', { name: 'Vérification suivante' }).click();
+  await expect(request(page)).toContainText('slack');
+  await expect(request(page)).not.toContainText('absente du dernier relevé');
+});
+
 test('The line above the field leads to what waits, not to the decision that left', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 620 });
   let asked = true;
@@ -854,6 +953,26 @@ test('Who works is named when nothing waits, and the number opens them alone', {
   const dialog = page.getByRole('dialog', { name: 'Activités observées' });
   for (const name of names) await expect(dialog).toContainText(name);
   await expect(dialog).not.toContainText('Brume');
+});
+
+test('The list of who works keeps an agent when another one of its name leaves', { tag: '@flow' }, async ({ page }) => {
+  let both = true;
+  await open(page, (board) => {
+    board.needsYou.questions = { items: [], more: 0 };
+    board.desktop.missions = [];
+    board.desktop.agents = [];
+    board.desktop.others = [
+      ...(both ? [{ session: 's0', name: 'Iris', state: 'idle' }] : []),
+      ...['Iris', 'Atlas', 'Oscar', 'Sirocco'].map((name, i) => ({ session: `s${i + 1}`, name, state: 'working' })),
+    ];
+  }, true, true);
+  await line(page).getByRole('button', { name: 'Quatre agents' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Activités observées' });
+  await expect(dialog).toContainText('Iris');
+  both = false;
+  await poll(page);
+  await expect(dialog).toContainText('4 activités observées');
+  await expect(dialog).toContainText('Iris');
 });
 
 test('Escape leaves one thing at a time, and nothing picked or written is lost', { tag: '@flow' }, async ({ page }) => {
@@ -1173,7 +1292,10 @@ for (const [what, width, height] of [
     });
     if (linked) await reviewChoices(page);
     else await option(page).last().click();
-    const asked = linked ? card(page).locator('[data-part=request-text]').first() : words(page);
+    /** The window is too low for the three questions of the review: they show again from the first one. */
+    const texts = card(page).locator('[data-part=request-text]');
+    if (linked) await expect(texts).toHaveCount(3);
+    const asked = linked ? texts.first() : words(page);
     const send = card(page).getByRole('button', { name: /^Envoyer/ });
     await send.evaluate((el) => el.scrollIntoView({ block: 'end' }));
     await expect(asked).not.toBeInViewport();

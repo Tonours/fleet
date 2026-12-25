@@ -287,6 +287,8 @@ test('1 with columns moves the focus, never the conversation', { tag: '@flow' },
   const card = page.locator('[data-part=ask-decision]');
   await expect(page.locator('[data-part=message]')).toHaveCount(9);
   await expect(card.locator('[data-part=option]').first()).toBeVisible();
+  await main.focus();
+  await expect(headline(page)).not.toBeFocused();
   // One task: the page has not heard of the scroll when the key arrives.
   const left = await main.evaluate(el => {
     el.scrollTop = 200;

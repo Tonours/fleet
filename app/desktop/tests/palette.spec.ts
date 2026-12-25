@@ -259,6 +259,7 @@ test(
     const groups = palette(page).locator('[cmdk-group-heading]');
     await expect(groups).toHaveText(['Espaces', 'Décisions']);
     await expect(palette(page).getByRole('option', { name: 'Mes PR' }).locator('kbd')).toHaveText('P');
+    await expect(palette(page).getByRole('option').locator('kbd'), 'a space has a key, what waits has none').toHaveCount(3);
     await expect(palette(page).getByText(/Écris un mot/)).toBeVisible();
     await box(page).fill('REVIEWS  introuvable');
     await expect(palette(page).getByRole('status')).toHaveText(

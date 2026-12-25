@@ -32,8 +32,9 @@ export function useAnswers(scope: Scope) {
   const reading = useRef(false);
   const poll = usePoll(pending.length > 0);
   useEffect(() => {
-    if (!pending.length || scope.disabled || reading.current) return;
-    const { epoch } = scope.board.desktop.feed.cursor;
+    const { decisions, feed } = scope.board.desktop;
+    if (!pending.length || scope.disabled || !decisions || reading.current) return;
+    const { epoch } = feed.cursor;
     reading.current = true;
     void Promise.allSettled(
       pending.map(async ({ receipt }) => {

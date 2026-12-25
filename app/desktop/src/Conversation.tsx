@@ -444,7 +444,7 @@ function UserMessageBubble({ raw, sent, at }: { raw: string; sent: number; at: s
 /** One exchange: what the owner wrote, then what the Chief made of it. */
 function Exchange({ turn, at }: { turn: Turn; at: string }) {
   const { state, finished, live } = turn;
-  const steps = state === 'answered' ? turn.steps : state === 'pending' ? live?.steps : undefined;
+  const steps = state === 'pending' ? live?.steps : turn.steps;
   const words = state === 'answered' ? (turn.reply ?? '') : state === 'pending' ? live?.text : undefined;
   return (
     <>
@@ -1003,9 +1003,11 @@ export function Conversation({
     const key = prefix + id.current;
     try {
       const { own, proposals } = next;
+      /** Once empty, the list stays beside a text of the owner: without one, that text would pass for the one draft of an older app. */
+      const listed = proposals.length || (own && localStorage.getItem(key + ':about:draft'));
       for (const [name, text] of [
         [':draft', own],
-        [':about:draft', proposals.length ? JSON.stringify(proposals) : ''],
+        [':about:draft', listed ? JSON.stringify(proposals) : ''],
       ]) {
         if (text) localStore.setItem(key + name, text);
         else localStore.removeItem(key + name);
@@ -1275,7 +1277,9 @@ export function Conversation({
       }
     }
     if (reads.current.delete(read) && accepted.length && alive.current) {
-      setAttachments((prev) => [...prev, ...accepted]);
+      /** Its proposal has left without it: it waits in the field of the owner. */
+      const gone = !latest.current.proposals.some(({ canonical }) => canonical === read.about);
+      setAttachments((prev) => [...prev, ...accepted.map((file) => (gone ? { ...file, about: undefined } : file))]);
       composerInput.current?.focus({ preventScroll: true });
     }
   }

@@ -365,7 +365,7 @@ export function Palette({
                       {entry.detail}
                     </span>
                   )}
-                  {!entry.target && !entry.tool && letters && <Kbd aria-hidden>{keyOf(entry.space)}</Kbd>}
+                  {entry.id === entry.space && letters && <Kbd aria-hidden>{keyOf(entry.space)}</Kbd>}
                 </Command.Item>
               ))}
             </Command.Group>

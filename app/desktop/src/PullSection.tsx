@@ -16,8 +16,8 @@ import { useWebLink, WebLink } from './WebLink';
 type SeenPull = AgentPull & {
   state: string;
   tone?: 'success' | 'destructive';
-  /** Only for an open PR of the owner: what GitHub last said of it, without its age. */
-  known?: { title: string; head: string; fact: string };
+  /** Only for an open PR of the owner: `mark` changes with its state, without its age, and with what GitHub dates: another base has the same commit. */
+  known?: { title: string; head: string; mark: string };
 };
 
 /** The PR of an agent, as the snapshot tells it. */
@@ -36,7 +36,7 @@ export function seenPull(member: Member, board: Reading): SeenPull | null {
     if (words !== fact) seen.state = words;
     if (key === 'merge') seen.tone = 'success';
     else if (fact.startsWith('Checks failed')) seen.tone = 'destructive';
-    if (row.head) seen.known = { title: row.title, head: row.head, fact };
+    if (row.head) seen.known = { title: row.title, head: row.head, mark: fact + ' · ' + row.updatedAt };
   }
   seen.state += lateHour(board);
   return seen;
@@ -87,8 +87,8 @@ function KnownPull({
   useEffect(() => {
     if (!active) asked.current = undefined;
     if (!reads || busy) return;
-    if (unread || (valid && asked.current !== known.fact)) {
-      asked.current = known.fact;
+    if (unread || (valid && asked.current !== known.mark)) {
+      asked.current = known.mark;
       void load('detail', true);
     } else if (due) {
       if (!files.length) setTries(tries + 1);

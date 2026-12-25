@@ -300,7 +300,7 @@ for (const width of [900, 1280])
         else {
           /** What a flick does as a frame comes late: it goes to the end that shows, and the page has just grown. */
           const drawn = el.scrollHeight - el.clientHeight;
-          el.dispatchEvent(new WheelEvent('wheel'));
+          el.dispatchEvent(new WheelEvent('wheel', { deltaY: 120 }));
           comes();
           await null;
           el.scrollTop = drawn;
@@ -309,6 +309,43 @@ for (const width of [900, 1280])
       if (when !== 'as it gets there') await page.keyboard.press('End');
       await expect.poll(() => fromEnd(page)).toBeLessThan(2);
     });
+
+test('a reader back where the page ended stays there, after a key in the field, a wheel up or a click', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, clock(), true, true);
+  seedMessages(rig.chat, 14);
+  await rig.refresh();
+  await expect(page.locator('[data-part=message]')).toHaveCount(14);
+  const main = page.getByRole('main');
+  const last = page.locator('[data-part=message]').last();
+  for (const [what, act] of [
+    ['a key in the field', () => composer(page).press('Delete')],
+    ['a wheel up', async () => {
+      await last.hover();
+      await page.mouse.wheel(0, -40);
+      await expect.poll(() => fromEnd(page)).toBeCloseTo(40, 0);
+    }],
+    ['a click, once at the end', async () => {
+      await main.press('End');
+      await last.click();
+    }],
+  ] as const) {
+    await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+    await act();
+    const moved = await main.evaluate(async (el) => {
+      const drawn = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      const ended = el.scrollHeight - el.clientHeight;
+      const more = document.createElement('p');
+      more.style.height = '120px';
+      [...el.querySelectorAll('[data-part=message]')].at(-1)!.append(more);
+      await drawn();
+      el.scrollTop = ended;
+      await drawn();
+      return el.scrollTop - ended;
+    });
+    expect(moved, what).toBeCloseTo(0, 0);
+    await page.getByRole('button', { name: 'Dernier message' }).click();
+  }
+});
 
 test('each space has one title', { tag: '@component' }, async ({ page }) => {
   await open(page, undefined, true, true);

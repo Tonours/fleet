@@ -18,6 +18,15 @@ interface Line {
   height: number;
 }
 
+/** An act of the owner that sends the page on. In a field, the same keys move what they write. */
+const sendsOn = (act: Event) =>
+  act instanceof WheelEvent
+    ? act.deltaY > 0
+    : act instanceof KeyboardEvent &&
+      !act.shiftKey &&
+      ['End', 'PageDown', 'ArrowDown', ' '].includes(act.key) &&
+      !(act.target as Element).closest('input, textarea, select');
+
 /**
  * Where the owner reads in the conversation. Nothing that comes, leaves or grows moves it: read to
  * its end, it stays at its end, read above, the first lines in view keep their place. The opening is
@@ -42,8 +51,9 @@ export function createPlace() {
   let put = 0;
   /** Where it ended when its sizes were last told. What has grown since is not the owner's doing. */
   let ended = 0;
-  /** Where it ended when it was last drawn, and when the owner last sent the view on: the browser takes some frames to get there. */
+  /** Where it ended when it was last drawn. */
   let drawn = 0;
+  /** Where it ended when the owner sent the view on: the browser takes some frames to get there. 0 once they do something else. */
   let goal = 0;
   /** What had the keyboard in the request, if it showed, and the room it showed in. */
   let held: HTMLElement | null = null;
@@ -290,17 +300,17 @@ export function createPlace() {
       changes.observe(main, { childList: true, characterData: true, subtree: true, attributeFilter: ['open'] });
       main.addEventListener('scroll', read, { passive: true });
       for (const act of ['pointerdown', 'focusin']) main.addEventListener(act, touch);
-      const aim = () => {
-        goal = drawn;
+      const aim = (act: Event) => {
+        goal = sendsOn(act) ? drawn : 0;
       };
-      for (const act of ['keydown', 'wheel']) main.addEventListener(act, aim, { passive: true });
+      for (const act of ['keydown', 'wheel', 'pointerdown']) main.addEventListener(act, aim, { passive: true });
       return () => {
         cancelAnimationFrame(frame);
         sizes.disconnect();
         changes.disconnect();
         main.removeEventListener('scroll', read);
         for (const act of ['pointerdown', 'focusin']) main.removeEventListener(act, touch);
-        for (const act of ['keydown', 'wheel']) main.removeEventListener(act, aim);
+        for (const act of ['keydown', 'wheel', 'pointerdown']) main.removeEventListener(act, aim);
       };
     },
   };

@@ -10,7 +10,7 @@ Work on a linked checkout ([Install](install.md#1-install-the-plugin)), so the d
 - A stable Rust toolchain with `rustfmt` and `clippy`. macOS builds also use `xcrun swiftc`, `sips`, `iconutil` and `codesign`, supplied by macOS and its Command Line Tools.
 - node 24 with its npm: the fakes in `crates/fleet/tests/fixtures/*.cjs` run on it.
 - [jq](https://jqlang.org/download), which macOS 15 and later include.
-- On Linux, a C compiler, `pkg-config`, OpenSSL's development files and bubblewrap: `sudo apt install build-essential pkg-config libssl-dev bubblewrap` on Debian and Ubuntu. The suite also uses `python3` and `unshare`, and needs unprivileged user namespaces. Ubuntu blocks them since 24.04: `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` allows them until the next boot.
+- On Linux, a C compiler, `pkg-config`, OpenSSL's development files and bubblewrap: `sudo apt install build-essential pkg-config libssl-dev bubblewrap` on Debian and Ubuntu. The suite also uses `/usr/bin/perl`, `python3` and `unshare`, and needs unprivileged user namespaces. Ubuntu blocks them since 24.04: `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` allows them until the next boot.
 - On a minimal Linux, the system libraries of Playwright's Chromium too. After `npm ci` in `app/desktop`, run `npx playwright install-deps chromium` there: it uses `sudo` and `apt`.
 
 ## Code map

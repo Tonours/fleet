@@ -307,4 +307,14 @@ test('a take-back updates a touched question draft metadata while preserving the
   assert.equal(fresh.proposals[0].canonical, takeBack.canonical);
   assert.equal(inField(fresh), 'Finalement, ');
   assert.equal(toSend(fresh), '');
+  // Sending the older canonical from another window reconciles by subject id without duplicating.
+  const sentOld = { ...pending, draft: 'Non, changeons.', reference: waiting.canonical, message: 'x' };
+  const leaving = sending(edited, sentOld, updated);
+  assert.equal(leaving.proposals.length, 1);
+  assert.equal(leaving.proposals[0].sent, true);
+  assert.deepEqual(received(leaving, sentOld), mine);
+  // Newer words saved under the refreshed canonical stay instead of being overwritten or duplicated.
+  const newerWords = typed(updated, 'Finalement, gardons.');
+  assert.deepEqual(sending(edited, sentOld, newerWords), newerWords);
+  assert.deepEqual(received(newerWords, sentOld), newerWords);
 });

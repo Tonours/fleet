@@ -195,6 +195,7 @@ for (const [where, width, height, title] of [
     await expect(headline(page), '1 goes to the question').toBeFocused();
     await expect(choice(page, 1)).toBeVisible();
     await expect(choice(page, 1)).not.toBeChecked();
+    if (width < 1200) await expect(name(page), 'the page over the question is closed').toBeHidden();
     await opens(page, 'Iris', title);
     expect(await name(page).getAttribute('data-first'), 'another page, or the same one').toBe(width < 1200 ? null : '');
     await page.keyboard.press('2');
@@ -739,7 +740,7 @@ test('An agent that the owner writes to keeps its field alive when its name is c
 });
 
 test('Enter on the title of a column writes in its field, at rest or alive', { tag: '@flow' }, async ({ page }) => {
-  const { chat } = await day(page, morning());
+  const { chat, calls } = await day(page, morning());
   await expect(headline(page)).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(chief(page)).toBeFocused();
@@ -767,6 +768,10 @@ test('Enter on the title of a column writes in its field, at rest or alive', { t
   }
   await expect(live(page)).toHaveCount(0);
   await expect(chief(page)).toHaveValue('Un point ce soir.');
+  /** A message that left would be on its way before this reading, asked later, comes back. */
+  calls.length = 0;
+  await poll(page);
+  await expect.poll(() => calls.length).toBeGreaterThan(0);
   expect([...chat.direct, ...chat.turns], 'the key is held, nothing leaves').toEqual([]);
 });
 
@@ -1148,6 +1153,7 @@ test('A session that cannot be read says so and can be read again, and an outage
   await beside(page).getByRole('button', { name: 'Réessayer' }).press('Enter');
   await expect(name(page)).toBeFocused();
   await expect(beside(page).getByRole('button', { name: 'Réessayer' }), 'while it is read again').toHaveCount(0);
+  await expect.poll(again.calls).toBe(1);
   again.release({ version: 1, live: true, messages: [], events: [], earlier: false, more: false });
   await expect(beside(page)).toContainText('Lu au second essai.');
   await expect(beside(page).getByRole('status')).toHaveCount(0);
@@ -1182,6 +1188,7 @@ test('A session that goes further back than what was read does not say that its 
   await expect(beside(page)).toContainText('Aucun message récent de l’agent.');
   const history = rig.holdRequest('agent-history');
   await opens(page, 'Oscar');
+  await expect.poll(history.calls).toBe(1);
   history.release({ version: 1, live: true, messages: [], events: [], earlier: false, more: true });
   await expect(beside(page)).toContainText('Aucun message récent de l’agent.');
   await opens(page, 'Nora');
@@ -1194,6 +1201,7 @@ test('A host that does not give the sessions says so, not that the agent said no
   const reply = { version: 1, live: true, messages: [], events: [], earlier: false, more: false };
   const history = rig.holdRequest('agent-history');
   await opens(page, 'Nora');
+  await expect.poll(history.calls).toBe(1);
   history.release({ ...reply, more: true });
   const next = rig.holdRequest('agent-history');
   await expect(beside(page)).toContainText('Seuls les messages directs sont disponibles sur cet hôte.');
@@ -1520,6 +1528,22 @@ test('The app chooses the subject again when the owner is back after 30 minutes,
   await away(page, 30);
   await expect(name(page)).toHaveText('portail/reparer-la-ci');
   await expect(headline(page)).toBeFocused();
+});
+
+test('The subject beside stays for an owner who comes back to a draft, though a request came', { tag: '@flow' }, async ({ page }) => {
+  const rig = await day(page, { ...morning(), asks: [] });
+  await expect(name(page)).toHaveText('Iris · portail');
+  await chief(page).fill('Un point ce soir');
+  rig.asks.push(rule);
+  await poll(page);
+  await expect(why(page)).toBeVisible();
+  await away(page, 30);
+  await poll(page);
+  await expect(name(page)).toHaveText('Iris · portail');
+  await expect(chief(page)).toHaveValue('Un point ce soir');
+  await chief(page).fill('');
+  await away(page, 30);
+  await expect(name(page)).toHaveText('portail/droits-des-invites');
 });
 
 test('A page that leaves with the focus gives it to the one that takes its place', { tag: '@flow' }, async ({ page }) => {

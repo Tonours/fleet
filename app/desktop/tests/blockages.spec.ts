@@ -98,7 +98,8 @@ test('G5c · homonyms read apart, dated, and no row leads anywhere', { tag: '@fl
   await expect(view(page).getByRole('link')).toHaveCount(0);
   await rows(page).nth(1).click();
   await expect(rows(page)).toHaveCount(3);
-  expect(calls).toEqual([{ blockages: { epoch: 'demo' } }]);
+  // Each reading of the board brings its decision and its conversation with it.
+  expect(calls.filter((q) => !('decision' in q || 'conversation' in q))).toEqual([{ blockages: { epoch: 'demo' } }]);
   await page.keyboard.press('Escape');
   await expect(source(page)).toBeFocused();
 });

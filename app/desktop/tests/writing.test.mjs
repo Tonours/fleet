@@ -35,6 +35,14 @@ test('a proposal that was sent waits under the next one until it arrives, on the
   // Only the one that leaves is marked.
   const two = propose(propose(mine, tarifs, []), menu, [{ about: tarifs.canonical }]);
   assert.deepEqual(sending(two, { ...about, reference: menu.canonical }).proposals.map(({ sent }) => sent), [undefined, true]);
+  // What another window wrote since stays. The one that leaves is the one of this window.
+  const elsewhere = { own: 'Écrit ailleurs', proposals: [{ ...tarifs, proposed: '', text: 'Plus vieux' }, ...propose(mine, menu, []).proposals] };
+  const left = sending(propose(mine, tarifs, []), about, elsewhere);
+  assert.equal(left.own, 'Écrit ailleurs');
+  assert.deepEqual(left.proposals.map(({ canonical, text, sent }) => [canonical, text, sent]), [
+    [menu.canonical, elsewhere.proposals[1].text, undefined],
+    [tarifs.canonical, tarifs.text, true],
+  ]);
   // The text of the owner is no proposal, and nothing makes it leave.
   assert.deepEqual(propose(sending(mine, { ...pending, draft: mine.own, message: 'x' }), menu, []), propose(mine, menu, []));
 });

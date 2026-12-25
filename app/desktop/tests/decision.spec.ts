@@ -520,6 +520,7 @@ test('a digit shows the option it chooses below the window, and Enter sends that
   await page.keyboard.press('Enter');
   await expect(question).toBeInViewport({ ratio: 1 });
   await expect(last).not.toBeInViewport();
+  // The question took the place of the pick, which has the keyboard: a key brings back what it acts on before it acts.
   await page.keyboard.press('Enter');
   await expect(last).toBeInViewport();
   expect(rig.chat.decisions.calls).toEqual([]);

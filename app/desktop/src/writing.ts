@@ -54,11 +54,15 @@ export function typed({ own, proposals }: Writing, text: string): Writing {
   return last ? { own, proposals: [...proposals.slice(0, -1), { ...last, text }] } : { own: text, proposals };
 }
 
-/** A message is on its way. What it was written in is not one that nobody touched. */
-export const sending = ({ own, proposals }: Writing, { reference }: StoredPendingMessage): Writing => ({
-  own,
-  proposals: proposals.map((one) => (one.canonical === reference ? { ...one, sent: true } : one)),
-});
+/**
+ * A message is on its way. What it was written in is not one that nobody touched. `kept` is what the device has:
+ * another window may have written there since, and only the proposal that leaves is the one of this window.
+ */
+export function sending(shown: Writing, { reference }: StoredPendingMessage, kept = shown): Writing {
+  const leaves = shown.proposals.find(({ canonical }) => canonical === reference);
+  if (!leaves) return kept;
+  return { own: kept.own, proposals: [...kept.proposals.filter(({ canonical }) => canonical !== reference), { ...leaves, sent: true }] };
+}
 
 /**
  * A new proposal takes the field. One that the owner changed, sent, or gave files to, waits under it: they find
@@ -90,7 +94,9 @@ export const putAway = ({ own, proposals }: Writing): Writing =>
  * A message has left, and its own text with it. What was written since stays, and so does every other text:
  * one about a proposal that is gone takes nothing. When another window sent it, `files` are the ones of this
  * window: they did not leave, so the proposal that they are for stays with them, to send. Once `apart`, the text
- * of the owner is no more the one draft of an older app: what that app sent takes nothing of it.
+ * of the owner is no more the one draft of an older app: what that app sent takes nothing of it. A message that
+ * has its `draft` and no reference was that text, whichever window sent it: the windows share one, and the app that
+ * opens again after a send that was cut has to clear it, or the owner would send it twice.
  */
 export function received(
   { own, proposals }: Writing,

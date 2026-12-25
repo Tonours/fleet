@@ -818,6 +818,46 @@ test('A file that is still being read leaves with the proposal it was for', { ta
   await expect(files).toHaveText(/à moi\.txt/);
 });
 
+test('A file that is still being read keeps the proposal that another window sent', { tag: '@flow' }, async ({ page }) => {
+  await holdFiles(page);
+  const rig = await open(page, (board) => {
+    board.needsYou.questions = { items: [], more: 0 };
+    board.needsYou.unknown = { items: [{ agent: 'slack', summary: 'Envoi Slack incertain' }], more: 0 };
+  }, true, true, { prepare: (chat) => seedMessages(chat, 1) });
+  await request(page).getByRole('button', { name: 'M’en parler' }).click();
+  await addFile(page, 'à lire.txt');
+  const [turn] = rig.chat.turns;
+  const kept = await page.evaluate(({ epoch, operation, previous }) => {
+    const key = `fleet:dialogue:local:${epoch}:global`;
+    const { canonical, text } = JSON.parse(localStorage.getItem(key + ':about:draft')!)[0];
+    const message = `Réf : ${canonical}\n\n${text}`;
+    localStorage.setItem(key + ':pending', JSON.stringify({ epoch, conversation: 'global', operation, previous, message, draft: text, reference: canonical }));
+    return { message, pending: key + ':pending' };
+  }, { epoch: rig.state.epoch, operation: turn.operation, previous: turn.previous });
+  turn.message = kept.message;
+  await poll(page);
+  await expect.poll(() => page.evaluate((key) => localStorage.getItem(key), kept.pending)).toBe(null);
+  await readFiles(page);
+  await expect(page.locator('[data-part=attachment-chip]')).toHaveText(/à lire\.txt/);
+  await expect(about(page)).toHaveText('À propos de slack');
+});
+
+test('What another window wrote stays when this one sends something else', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, (board) => {
+    board.needsYou.questions = { items: [], more: 0 };
+    board.needsYou.unknown = { items: [{ agent: 'slack', summary: 'Envoi Slack incertain' }], more: 0 };
+  }, true, true);
+  await composer(page).fill('Avant');
+  await request(page).getByRole('button', { name: 'M’en parler' }).click();
+  await page.evaluate((epoch) => localStorage.setItem(`fleet:dialogue:local:${epoch}:global:draft`, 'Écrit ailleurs'), rig.state.epoch);
+  await composer(page).fill('Tu peux vérifier ?');
+  await page.evaluate((epoch) => localStorage.setItem(`fleet:dialogue:local:${epoch}:global:draft`, 'Écrit ailleurs'), rig.state.epoch);
+  await composer(page).press('Enter');
+  await expect(page.locator('[data-part=message]')).toContainText('Tu peux vérifier ?');
+  await expect(about(page)).toHaveCount(0);
+  await expect(composer(page)).toHaveValue('Écrit ailleurs');
+});
+
 for (const when of ['once it arrived', 'while it is on its way'])
   test(`A file read too late for its message, ${when}, stays in the field, to send`, { tag: '@flow' }, async ({ page }) => {
     await holdFiles(page);
@@ -952,6 +992,29 @@ test('A file whose message did not leave stays when another window has its messa
   await expect.poll(() => page.evaluate((key) => localStorage.getItem(key), pending)).toBe(null);
   await expect(composer(page)).toHaveValue('Lis ce fichier');
   await expect(files).toHaveText([/ici\.txt/]);
+});
+
+test('A proposal with a file that is still being read waits under the next one, with its file', { tag: '@flow' }, async ({ page }) => {
+  await holdFiles(page);
+  await open(page, (board) => {
+    board.needsYou.questions = { items: [], more: 0 };
+    board.needsYou.unknown = {
+      items: [{ agent: 'slack', summary: 'Envoi Slack incertain' }, { agent: 'depot', summary: 'Publication incertaine' }],
+      more: 0,
+    };
+  }, true, true);
+  const talk = request(page).getByRole('button', { name: 'M’en parler' });
+  const files = page.locator('[data-part=attachment-chip]');
+  await talk.click();
+  await addFile(page, 'pour slack.txt');
+  await name(page, 'depot').click();
+  await talk.click();
+  await expect(about(page)).toHaveText('À propos de depot');
+  await readFiles(page);
+  await expect(files).toHaveCount(0);
+  await about(page).getByRole('button').click();
+  await expect(about(page)).toHaveText('À propos de slack');
+  await expect(files).toHaveText(/pour slack\.txt/);
 });
 
 test('A file read once its message is sent, under another proposal, waits in the field of the owner', { tag: '@flow' }, async ({ page }) => {
@@ -1102,6 +1165,31 @@ test('On one page the owner finds what waits after 30 minutes away, not before, 
   await away(page, '45:00');
   await expect(headline(page)).not.toBeInViewport();
   await expect(composer(page)).toHaveValue('À finir');
+});
+
+test('On one page Fleet shows what waits after 30 minutes away on another space, and keeps its place before', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 720 });
+  const now = Date.parse('2026-12-15T10:00:00Z');
+  await page.clock.install({ time: now });
+  await open(page, undefined, true, true, { now, prepare: (chat) => seedMessages(chat, 12) });
+  await expect(page.locator('[data-part=message]')).toHaveCount(12);
+  await scroll(page, 0);
+  for (const [time, back] of [['29:00', false], ['30:00', true]] as const) {
+    await tab(page, 'Mes PR').click();
+    await away(page, time);
+    await tab(page, 'Fleet').click();
+    await expect(main(page)).toBeVisible();
+    await page.clock.runFor(500);
+    if (back) {
+      await expect(headline(page)).toBeInViewport({ ratio: 1 });
+      await expect(headline(page)).toBeFocused();
+    } else await expect(headline(page)).not.toBeInViewport();
+  }
+  await scroll(page, 0);
+  await tab(page, 'Mes PR').click();
+  await tab(page, 'Fleet').click();
+  await page.clock.runFor(500);
+  await expect(headline(page), 'once').not.toBeInViewport();
 });
 
 for (const space of ['Fleet', 'Mes PR'])

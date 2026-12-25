@@ -146,6 +146,7 @@ export function Asked({
     sizes.observe(lines);
     return () => sizes.disconnect();
   }, [text, why]);
+  const deadline = <Deadline until={until} at={at} />;
   const report = watchdog(text);
   if (report)
     return (
@@ -153,7 +154,7 @@ export function Asked({
         <Lead
           {...lead}
           name={missionTitle(report.slug)}
-          says={<>, à vérifier{'\u00a0'}:</>}
+          says={<>, à vérifier{deadline}{'\u00a0'}:</>}
           asked={report.title}
           aside={aside}
         />
@@ -166,7 +167,6 @@ export function Asked({
       </>
     );
   const alone = questionAlone(text);
-  const deadline = <Deadline until={until} at={at} />;
   const fold = (
     <Button variant="ghost" aria-expanded={why} aria-controls={reason} onClick={() => showWhy(!why)}>
       {why ? 'Replier' : 'Lire pourquoi'}

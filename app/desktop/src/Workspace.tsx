@@ -46,7 +46,7 @@ import {
   pendingId,
   predecessors,
 } from './decisions';
-import { broughtBack, clearing, inView } from './inView';
+import { broughtBack, clearing, inView, isRead } from './inView';
 import { columns, useMedia } from './media';
 import { behindModal, focusTitle, modalOpen, ReturnFocus } from './modal';
 import { headline } from './opening';
@@ -552,15 +552,19 @@ export const Workspace = memo(function Workspace(props: Props) {
   /** The daemon has the answer: what waits next takes the place, and the answer goes on in the conversation. */
   function confirm(receipt: Receipt, draft?: Draft) {
     const focused = document.activeElement;
-    const mine = !focused || [document.body, main.current].some((el) => el === focused) ||
-      !!title.current?.closest('[data-part=opening]')?.contains(focused);
+    const opening = title.current?.closest('[data-part=opening]');
+    const asked = opening?.querySelector('[data-part=priority]');
+    /** On one page the owner can read something else by the time the answer is there: the page stays with them. */
+    const there = wide || !asked || isRead(asked);
+    const mine = !!opening?.contains(focused) ||
+      (there && (!focused || [document.body, main.current].some((el) => el === focused)));
     const ids = [receipt.id, ...predecessors(draft?.detail), ...(draft?.detail.questions ?? []).map(({ id }) => id)];
     flushSync(() => {
       add(receipt, draft);
       setCommitted((all) => [...new Set([...all, ...ids])]);
       hold(undefined);
     });
-    if (mine || wide) place.request();
+    if (wide || (there && mine)) place.request();
     if (mine) title.current?.focus({ preventScroll: true });
   }
 
@@ -668,9 +672,8 @@ export const Workspace = memo(function Workspace(props: Props) {
     if (to.verification) {
       const v = to.verification;
       const sameScope = v.target === props.target && v.epoch === board.desktop.feed.cursor.epoch;
-      const item = waits.find(({ check }) =>
-        check && check.kind === v.kind && check.title === v.title && check.detail === v.detail);
-      if (sameScope && (v.omitted ? omitted.total : item)) toRequest(item, undefined, quiet);
+      const item = waits.find(({ key }) => key === v.key);
+      if (sameScope && (v.key ? item : omitted.total)) toRequest(item, undefined, quiet);
       else miss('Vérification');
       return;
     }

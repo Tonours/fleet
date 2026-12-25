@@ -30,7 +30,7 @@ test('two checks that read the same are told apart by what the daemon calls them
     unknown: ids.map((id) => ({ id, agent: 'Page des tarifs', summary: 'Prévenir sur Slack' })),
     proposals: ids.map((id) => ({ id, agent: 'Factures', summary: 'Publier la version' })),
     blocked: ids.map((session) => ({ session, name: 'Import des contacts' })),
-    trust: [1, 2, 3].map((i) => ({ repo: `/home/lea/mes dépôts/portail#${i}`, project: 'portail' })),
+    trust: ids.map((id) => ({ id, project: 'portail' })),
   };
   for (const [kind, items] of Object.entries(checks)) {
     const three = told({ [kind]: page(...items) });
@@ -109,9 +109,12 @@ test('a message about a check names its subject, and starts with what to ask', (
     text: 'Explique-moi ce que je dois vérifier avant de faire confiance à ce dépôt.',
   });
   assert.equal(said({ unknown: page({ summary: 'Prévenir sur Slack' }) }).label, 'Prévenir sur Slack');
+});
+
+test('two checks that an older daemon gives without an id are one subject for a message, even once one leaves', () => {
   const sent = { agent: 'Page des tarifs', summary: 'Prévenir sur Slack' };
-  const alike = waitingList(present(board({ unknown: page(sent, sent) }))).map((one) => about(one).canonical);
-  assert.deepEqual(alike, ['check:unknown Page des tarifs, Prévenir sur Slack', 'check:unknown Page des tarifs, Prévenir sur Slack (2)']);
+  const said = (...items) => waitingList(present(board({ unknown: page(...items) }))).map((one) => about(one).canonical);
+  assert.deepEqual(new Set(said(sent, sent, sent)), new Set(said(sent)));
 });
 
 test('a decision that no question tells alone shows how its text starts', () => {

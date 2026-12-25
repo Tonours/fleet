@@ -64,7 +64,7 @@ export function waitingList({ questionEntries, verifications }: Pick<PresentedBo
       };
     }),
     ...verifications.map((check, i) => {
-      /** Only a reading without ids needs its words, and the rank of those that read the same. */
+      /** An older daemon gives no id: its words make the key, and the rank of those that read the same. */
       const words = ({ kind, title, detail }: VerificationItem) => JSON.stringify([kind, title, detail]);
       const same = verifications.slice(0, i).filter((other) => words(other) === words(check)).length;
       const key = check.id ? `${check.kind}:${check.id}` : `${words(check)}#${same}`;
@@ -77,17 +77,18 @@ export function waitingList({ questionEntries, verifications }: Pick<PresentedBo
 const markOf = (key: string) =>
   [...key].reduce((mark, sign) => (Math.imul(mark, 31) + sign.codePointAt(0)!) >>> 0, 7).toString(36);
 
-/** What a message about it tells the Chief, and the owner above the field. Two alike do not share a draft. */
+/**
+ * What a message about it tells the Chief, and the owner above the field. The id of the daemon keeps two that
+ * read the same apart. Two checks without one are the same subject, with one draft: nobody could tell them apart.
+ */
 export function about({ key, name, line, question, check }: Waiting): ChatReference {
   const words = `« ${line} »`;
   /** An older daemon gives no id: who asks, when, and the whole text make one. */
   if (!check) return { label: words, canonical: `question:${question?.id ?? markOf(key)} ${words}` };
   const about = [...new Set([name, check.title])].filter(Boolean).join(', ');
-  const same = check.id ? 0 : Number(key.slice(key.lastIndexOf('#') + 1));
-  const rank = same ? ` (${same + 1})` : '';
-  /** One word: the path of a repository can have spaces. */
+  /** One word, whatever the name of a session. */
   const id = check.id ? ':' + encodeURI(check.id) : '';
-  return { label: name || check.title, canonical: `check:${check.kind}${id} ${about}${rank}`, text: doubt(check).message };
+  return { label: name || check.title, canonical: `check:${check.kind}${id} ${about}`, text: doubt(check).message };
 }
 
 /**

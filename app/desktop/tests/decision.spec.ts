@@ -128,6 +128,33 @@ test(
   },
 );
 
+test('T20 · a choice is taken back before a word is written, and a precision stays open while others are ticked', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize(appWindow);
+  await open(page, undefined, true, true);
+  const next = card(page).getByRole('button', { name: 'Continuer' });
+  const precision = card(page).getByRole('textbox', { name: 'Précision (facultative)' });
+  const back = card(page).getByRole('button', { name: 'Reprendre ta réponse' });
+  await card(page).getByRole('radio', { name: /Griser/ }).check();
+  await expect(back).toHaveCount(0);
+  await card(page).getByRole('button', { name: 'Ajouter une précision' }).click();
+  await expect(precision).toBeFocused();
+  await back.click();
+  await expect(card(page).getByRole('radio', { checked: true })).toHaveCount(0);
+  await expect(card(page).getByRole('textbox', { name: 'Autre réponse' })).toBeFocused();
+  await expect(next).toBeDisabled();
+
+  await card(page).getByRole('radio', { name: /Griser/ }).check();
+  await next.click();
+  await card(page).getByRole('textbox', { name: 'Ta réponse' }).fill('Infobulle');
+  await next.click();
+  await card(page).getByRole('checkbox', { name: 'Dossiers' }).check();
+  await card(page).getByRole('button', { name: 'Ajouter une précision' }).click();
+  await expect(precision).toBeFocused();
+  await expect(back).toHaveCount(0);
+  await card(page).getByRole('checkbox', { name: 'Contacts' }).check();
+  await expect(precision).toBeVisible();
+});
+
 test('T20 · every kind of answer keeps its nature and its payload inline', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize(appWindow);
   const rig = await open(page, undefined, true, true);

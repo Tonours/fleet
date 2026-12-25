@@ -68,6 +68,10 @@ export function asks(request: Element) {
   return shown.length > 0 || !hidden.length;
 }
 
+/** Whether the owner still has a request under their eyes: some of what it asks, or a button that answers it. */
+export const isRead = (request: Element) =>
+  asks(request) || [...request.querySelectorAll<HTMLElement>('[data-part=request-acts] button')].some(inView);
+
 /** Where a request stands in what shows of it: its first line, the end of what it asks first, and its button. */
 function stands(request: Element) {
   const [words = request] = wordsOf(request);

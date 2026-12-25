@@ -758,6 +758,39 @@ for (const [kind, adjust, state, dot] of [
     expect(pull.calls).toEqual([]);
   });
 
+test('Checks that run are read again every five minutes, and never once they are over', { tag: '@flow' }, async ({ page }) => {
+  const pull = pulls();
+  pull.first.fact = 'Checks running';
+  const run = (count: number) => checks().map((check, i) => (i < count ? { ...check, status: 'IN_PROGRESS' } : check));
+  pull.first.checks = run(2);
+  const { refresh } = await start(page, 'two', pull);
+  await expect(section(page)).toContainText('Deux contrôles tournent encore.');
+  await expect(rows(page)).toHaveCount(3);
+  pull.calls.length = 0;
+
+  // One ends, the other runs: GitHub gives the PR the same state and the same date.
+  pull.first.checks = run(1);
+  pull.state.minutes = 4;
+  await refresh();
+  await refresh();
+  expect(pull.parts(), 'not at each snapshot').toEqual([]);
+  pull.state.minutes = 6;
+  await refresh();
+  await expect(section(page)).toContainText('Un contrôle tourne encore.');
+  await expect(rows(page)).toHaveCount(3);
+  await refresh();
+  expect(pull.parts()).toEqual(['detail']);
+
+  pull.first.checks = checks();
+  pull.state.minutes = 12;
+  await refresh();
+  await expect(section(page)).toContainText('contrôles sont verts.');
+  pull.state.minutes = 30;
+  await refresh();
+  await refresh();
+  expect(pull.parts()).toEqual(['detail', 'detail']);
+});
+
 test('Checks that ran at an old reading say its hour', { tag: '@flow' }, async ({ page }) => {
   const pull = pulls();
   pull.first.checks = [{ name: 'prix', status: 'IN_PROGRESS', url: null }];

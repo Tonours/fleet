@@ -233,10 +233,10 @@ test('G9 · the alert setting is one key away from a long list, and opening it c
   await expect(section).toBeFocused();
   await expect(section).toBeInViewport({ ratio: 1 });
   /** The section holds the focus, not the box: a key pressed once too often cannot switch it, it reads on. */
-  const read = page.getByRole('main').evaluate((el) =>
-    new Promise<void>((done) => el.addEventListener('scrollend', () => done(), { once: true })));
+  const main = page.getByRole('main');
+  await main.evaluate((el) => el.addEventListener('scrollend', () => el.toggleAttribute('data-read'), { once: true }));
   await page.keyboard.press('Space');
-  await read;
+  await expect(main).toHaveAttribute('data-read');
   await page.keyboard.press('Enter');
   await expect(box).not.toBeChecked();
   await page.keyboard.press('Tab');

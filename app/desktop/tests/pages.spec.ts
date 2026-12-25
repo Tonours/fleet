@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import type { AgentMessage } from '../src/dialogue';
 import { afternoon as busy, beside, cause, day, every, fold, guests, list, morning as quiet, name, night, now, place, portal, put, renders, rule, says, search, subjects, type Subject } from './beside';
 import { many, pulls } from './pull';
-import { choose, headline, menu, poll, recall, request, seedMessages, source } from './rig';
+import { choose, headline, menu, poll, recall, request, scrolls, seedMessages, source } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris', viewport: { width: 1512, height: 944 } });
 test.beforeEach(({ page }) => page.clock.install({ time: now }));
@@ -34,16 +34,6 @@ const words = (el: Locator, text: string) =>
   el.evaluate((node, text) => (node as HTMLElement).innerText.split(text).length - 1, text);
 const spot = (el: Locator) => el.evaluate((node) => [node.scrollTop, node.getBoundingClientRect().top]);
 const transcript = (page: Page) => page.getByRole('main');
-/** The owner reads further down. A page keeps the place that the browser has told it. */
-const scrolls = (box: Locator, to: number) =>
-  box.evaluate(
-    (el, to) =>
-      new Promise<void>((told) => {
-        el.addEventListener('scroll', () => told(), { once: true });
-        el.scrollTop = to;
-      }),
-    to,
-  );
 
 /** Opens a subject by its name, as the owner does from anywhere. */
 async function opens(page: Page, title: string) {

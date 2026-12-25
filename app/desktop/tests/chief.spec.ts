@@ -12,6 +12,7 @@ import {
   journal,
   open,
   request,
+  scrolls,
   seedMessages,
   stopped,
   tinted,
@@ -1686,9 +1687,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await expect(rest.getByRole('listitem')).toHaveCount(14);
       expect(await faint(page, 'texts')).toEqual([]);
       const rows = rest.locator('.scroller');
-      await rows.evaluate((el) => {
-        el.scrollTop = 90;
-      });
+      await scrolls(rows, 90);
       const beforeScroll = await rows.evaluate((el) => el.scrollTop);
       expect(beforeScroll).toBeGreaterThan(50);
 

@@ -476,7 +476,7 @@ export function AgentPane({
       key={JSON.stringify(target)}
       scope={scope}
       shown={shown}
-      contact={{ target, name: item.name, mission: item.missionTitle || item.name }}
+      contact={{ target, name: twin ? about : item.name, mission: item.missionTitle || item.name }}
       summary={(latest) => <Now item={item} roster={roster} when={when} latest={latest} />}
       onSent={onSent}
     />

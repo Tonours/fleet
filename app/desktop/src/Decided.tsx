@@ -5,7 +5,7 @@ import { cn } from '#lib/utils';
 import { dateLabel } from './board';
 import type { Reading } from './desktop';
 import type { Decided, DecidedItem } from './dialogue';
-import { knows, point, shortName, wholeName } from './names';
+import { distinctNames, point, twinsOf, whoIs, wholeName } from './names';
 import { usePoll } from './pollClock';
 import { inWords, some, sorted } from './waiting';
 
@@ -42,11 +42,11 @@ export function DecidedLine({ decided, open }: { decided: Decided; open: () => v
 /** « Export csv, hier, 21:40. » By the name of its thread, else by the one that the daemon kept. */
 export function AskedBy({ item, board, when }: { item: DecidedItem; board: Reading; when: (at: string) => string }) {
   const { thread, asker, at } = item;
-  const who = knows(thread, board) ? thread : asker;
+  const who = whoIs(thread, asker, board);
   const said = when(at);
   return (
     <>
-      {who ? <span title={wholeName(who, board)}>{shortName(who, board)}</span> : 'On demandait'},{' '}
+      {who ? <span title={wholeName(who, board)}>{distinctNames(twinsOf(who, board), board)(who)}</span> : 'On demandait'},{' '}
       <time dateTime={at}>{said}</time>
       {point(said)}
     </>

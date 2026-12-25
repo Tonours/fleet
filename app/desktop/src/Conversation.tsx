@@ -117,7 +117,7 @@ type Props = {
   raised: { answers: number };
   /** What the owner answered since the window opened. */
   given: readonly Given[];
-  /** A page was read, with the answers that the daemon tells, or could not be. */
+  /** The newest page was read, with its answers, or could not be. An older one does not say who was answered last. */
   onRead: (answers: Page['answers']) => void;
   /** What the owner missed while they were away, from an older daemon. */
   since?: ReactNode;
@@ -1022,7 +1022,7 @@ export function Conversation({
   useLayoutEffect(() => {
     if (!sent.current || !page?.turns.some((turn) => turn.operation === sent.current)) return;
     sent.current = undefined;
-    place.follow();
+    place.follow(true);
   }, [page, place]);
   useEffect(
     () => () => {
@@ -1130,7 +1130,7 @@ export function Conversation({
       const key = prefix + data.id;
       const answers = answersOf(data.answers);
       setPage({ ...data, answers, loadedBefore: before.at(-1) });
-      onRead(answers);
+      if (!before.length) onRead(answers);
       setError('');
       let pending: string | null;
       try {
@@ -1206,7 +1206,7 @@ export function Conversation({
       .catch((reason) => {
         if (!current()) return;
         issue(reason);
-        onRead(undefined);
+        if (!before.length) onRead(undefined);
       })
       .finally(() => {
         if (current()) loading.current = false;
@@ -1246,6 +1246,8 @@ export function Conversation({
   }
 
   const isPending = page?.turns.at(-1)?.state === 'pending';
+  // Nobody sees this list: `Workspace` gives `chiefHome` to the only conversation of the window. Its labels are slugs
+  // without a project: before it shows again, the daemon has to give the project of each mission.
   const missionName = distinctNames((page?.index ?? []).map(({ label }) => label), scope.board);
   const clearKey = !subject && page ? prefix + page.id + ':cleared' : undefined;
   const [clearMark, setClearMark] = useState<Cleared & { key: string }>();
@@ -1466,6 +1468,7 @@ export function Conversation({
       return;
     // The send button is about to be disabled: keep the focus in the form.
     if (document.activeElement instanceof HTMLButtonElement) composerInput.current?.focus({ preventScroll: true });
+    place.sends();
     setFeedback('');
     setMissingPending(undefined);
     const op = operationId();

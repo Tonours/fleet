@@ -7,6 +7,7 @@ import { dated, lateHour } from './board';
 import { label, memberPull, type AgentPull, type Member, type Reading, type Scope } from './desktop';
 import { statusText } from './facts';
 import { capital, pullHeading } from './names';
+import { usePoll } from './pollClock';
 import { checksLine, unfolded } from './pull';
 import { FileChanges, NextFiles } from './PullFiles';
 import { identity } from './requests';
@@ -75,22 +76,27 @@ function KnownPull({
   active: boolean;
   held: RefObject<HTMLElement | null>;
 }) {
-  const now = scope.board.at;
   const { page, files, busy, stale, problem, valid, unread, load } = usePull(scope, { ...pull, head: known.head });
 
   const asked = useRef<string>(undefined);
+  const askedAt = useRef(0);
   /** How many files the owner asked for. They are read 20 at a time, and all of them again when the base moved. */
   const [wanted, want] = useState(20);
   const short = !page?.detail || files.length < Math.min(wanted, page.detail.changed);
   const [tries, setTries] = useState(0);
   const reads = active && !stale;
+  /** A snapshot that brings nothing new moves this clock alone. */
+  const { at: now } = usePoll(reads);
   const due = reads && !!page?.detail && short && !problem && (files.length > 0 || tries < 2);
   useEffect(() => {
     if (!active) asked.current = undefined;
     if (!reads || busy) return;
-    if (unread || (valid && asked.current !== known.mark)) {
+    /** One check that ends among others, or commits on its base, change neither the state of the PR nor its date. */
+    const old = !problem && Date.parse(now) - askedAt.current > fresh;
+    if (unread || (valid && (old || asked.current !== known.mark))) {
       if (asked.current !== known.mark) setTries(0);
       asked.current = known.mark;
+      askedAt.current = Date.parse(now);
       void load('detail', true);
     } else if (due) {
       if (!files.length) setTries(tries + 1);

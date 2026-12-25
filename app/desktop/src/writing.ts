@@ -103,13 +103,15 @@ export const answers = ({ proposals }: Writing, sent: StoredPendingMessage) =>
  */
 export function over(device: Writing, shown: Writing, wrote: ReadonlySet<string | undefined>): Writing {
   const here = shown.proposals.filter(({ canonical }) => wrote.has(canonical));
+  const inFront = here.filter((one) => one === shown.proposals.at(-1));
   const missing = here.filter((one) => !device.proposals.some(({ canonical }) => canonical === one.canonical));
-  const inFront = missing.filter((one) => one === shown.proposals.at(-1));
   return {
     own: wrote.has(undefined) ? shown.own : device.own,
     proposals: [
       ...missing.filter((one) => !inFront.includes(one)),
-      ...device.proposals.map((one) => here.find(({ canonical }) => canonical === one.canonical) ?? one),
+      ...device.proposals
+        .filter((one) => !inFront.some(({ canonical }) => canonical === one.canonical))
+        .map((one) => here.find(({ canonical }) => canonical === one.canonical) ?? one),
       ...inFront,
     ],
   };

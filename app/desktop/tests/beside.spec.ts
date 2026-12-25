@@ -274,7 +274,7 @@ test('What arrives while the owner types or reads turns no page, and « Lire pou
   await expect(beside(page)).toContainText('La CI casse au même endroit');
   await chief(page).fill('Je termine ma phrase');
   rig.subjects[0].state = 'working';
-  Object.assign(rig.subjects[2], { state: 'blocked', stage: 'needs', note: 'Tests rouges' });
+  Object.assign(rig.subjects[2], { state: 'blocked', note: 'Tests rouges' });
   await poll(page);
   await expect(name(page)).toHaveText('Iris');
   rig.asks.push(rule);
@@ -318,7 +318,7 @@ test('An answer turns the page to the next subject, and the last one stays for i
   await expect(beside(page), 'what it said before it asked').not.toContainText('après deux relances.');
 
   says(rig, 't0', 'Compris. Je corrige le serveur, puis je relance la CI.', now + 60_000);
-  Object.assign(rig.subjects[0], { state: 'working', stage: 'progress', note: 'Reprise' });
+  Object.assign(rig.subjects[0], { state: 'working', note: 'Reprise' });
   await poll(page);
   await expect(told(page)).toHaveText([
     /On corrige la cause de la panne, ou on retire le test \?$/,
@@ -373,7 +373,7 @@ test('An agent that asks leaves its last words where the owner reads them, until
   expect(middle).toBeGreaterThan(300);
 
   says(rig, 't0', 'J’ai besoin de toi pour la suite.', now - 1000);
-  Object.assign(rig.subjects[0], { state: 'blocked', stage: 'needs', note: 'Attend ta réponse' });
+  Object.assign(rig.subjects[0], { state: 'blocked', note: 'Attend ta réponse' });
   rig.asks.push({ ...cause, text: long(6000) });
   await poll(page);
   await expect(choice(page, 1)).toBeVisible();

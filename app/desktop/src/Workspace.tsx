@@ -914,8 +914,11 @@ export const Workspace = memo(function Workspace(props: Props) {
       // The message field may still be there, hidden: show it before the focus.
       flushSync(() => go('chief'));
       const box = main.current?.querySelector<HTMLTextAreaElement>('[data-part=composer] textarea');
-      if (box) box.focus();
-      else if (d.dialogue) setRevealComposer(true);
+      if (box) {
+        box.focus();
+        // With its button, and why nothing can be sent.
+        box.closest('[data-part=composer]')?.scrollIntoView({ block: 'nearest' });
+      } else if (d.dialogue) setRevealComposer(true);
     } else return;
     e.preventDefault();
   });

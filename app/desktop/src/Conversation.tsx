@@ -905,14 +905,19 @@ export function Conversation({
     const el = composerInput.current;
     if (!el) return;
     const main = scroller();
-    const followed = !!main && revealedAt.current === main.scrollTop;
+    const place = main?.scrollTop ?? 0;
+    const followed = revealedAt.current === place;
+    const height = el.offsetHeight;
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
+    if (!main) return;
+    // Measured, the field is short for a moment, and so is the page: it can lose its place.
+    main.scrollTop = place;
     // The app also empties the draft, or gives it back: only what the owner types moves the page.
-    if (!main || !typed.current) return;
+    if (!typed.current) return;
     typed.current = false;
     // A line typed pushes the button, and why nothing can be sent, below the fold. Bring them back.
-    el.closest('[data-part=composer]')?.scrollIntoView({ block: 'nearest' });
+    if (el.offsetHeight > height) el.closest('[data-part=composer]')?.scrollIntoView({ block: 'nearest' });
     // A late decision is still followed, but by a reader who had not moved since the jump.
     revealedAt.current = followed ? main.scrollTop : null;
   }, [draft]);

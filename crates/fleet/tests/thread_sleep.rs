@@ -1016,9 +1016,10 @@ fn reads_its_pr_alone_before_it_sleeps() {
             }],
         }));
         t.cycle().await;
-        let first = |call: &Value| format!("{} {}", call["argv"][0], call["argv"][1]);
-        let calls: Vec<_> = t.gh.calls().iter().map(first).collect();
-        assert_eq!(calls, [r#""pr" "list""#; 2]);
+        let asked = |call: &Value| [0, 1, 2, 3].map(|index| call["argv"][index].clone());
+        let calls: Vec<_> = t.gh.calls().iter().map(asked).collect();
+        let list = |branch| ["pr", "list", "--head", branch];
+        assert_eq!(calls, [list(BRANCH), list("feat/2")]);
         assert_eq!(t.state(), ThreadState::Working);
     });
 }

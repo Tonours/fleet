@@ -1426,6 +1426,9 @@ fn leaves_a_starting_thread_alone_and_leaves_the_thread_when_the_daemon_stops_du
         wait_for(|| t.gh.calls().len() == 2, 5000).await;
         t.t.stopping.set(true);
         sweep.await.expect("join").expect("sweep");
+        let calls = t.gh.calls();
+        let asked = calls.iter().map(|call| call["argv"][3].as_str());
+        assert!(asked.eq([Some("fleet/t2-next"), Some(BRANCH)]), "{calls:?}");
         assert_eq!(t.state("t2"), ThreadState::Sleeping);
         assert_eq!(t.state("t1"), ThreadState::Working);
         assert!(t.ended().is_empty());

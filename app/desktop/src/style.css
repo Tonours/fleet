@@ -292,7 +292,7 @@
     padding-bottom: 1.5rem;
   }
   [data-part=transcript] > :not(:first-child, [data-part=room]:first-child + *) { margin-top: 1.5rem }
-  [data-part=room] { float: left; width: 0; height: calc(100cqh - var(--composer, 10.75rem) - 1.5rem) }
+  [data-part=room] { float: left; width: 0; height: calc(100cqh - var(--composer, 10.75rem) - 1.5rem); margin-left: calc(-1 * var(--inset)) }
   [data-part=opening] { margin-inline: calc(-1 * var(--inset)); background: var(--background) }
   [data-part=opening] h1 { white-space: normal }
   /* One button is filled at a time: the answer that is ready goes before the message, unless the page of an agent covers it. */

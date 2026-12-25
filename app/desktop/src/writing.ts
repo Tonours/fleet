@@ -1,4 +1,4 @@
-import { matchRecoveredDraft, type StoredPendingMessage } from './dialogueState.ts';
+import { extractOriginalDraftFromBody, matchRecoveredDraft, type StoredPendingMessage } from './dialogueState.ts';
 
 /** What another part of the app wants to talk about with the Chief. */
 export interface ChatReference {
@@ -93,16 +93,61 @@ export const housed = <File extends { about?: string }>(files: readonly File[], 
 export const putAway = ({ own, proposals }: Writing): Writing =>
   proposals.length ? { own, proposals: proposals.slice(0, -1) } : { own: '', proposals };
 
+/** Which text a message is about: the proposal that it answers when it is still there, else the text of the owner. */
+export const answers = ({ proposals }: Writing, sent: StoredPendingMessage) =>
+  proposals.find(({ canonical }) => canonical === matchRecoveredDraft(sent, null).reference)?.canonical;
+
+/**
+ * What this window has goes over what the `device` keeps, for the texts that the owner `wrote` here: `undefined` is
+ * their own. The one in the field stays in the field.
+ */
+export function over(device: Writing, shown: Writing, wrote: ReadonlySet<string | undefined>): Writing {
+  const here = shown.proposals.filter(({ canonical }) => wrote.has(canonical));
+  const missing = here.filter((one) => !device.proposals.some(({ canonical }) => canonical === one.canonical));
+  const inFront = missing.filter((one) => one === shown.proposals.at(-1));
+  return {
+    own: wrote.has(undefined) ? shown.own : device.own,
+    proposals: [
+      ...missing.filter((one) => !inFront.includes(one)),
+      ...device.proposals.map((one) => here.find(({ canonical }) => canonical === one.canonical) ?? one),
+      ...inFront,
+    ],
+  };
+}
+
+/**
+ * Without a receipt left to read, a text has left when the device no longer keeps it and the conversation has a
+ * message with its very words, about the same thing. Another window sent it: this one would send it again. The device
+ * alone does not say it, since an older window can write over what it keeps. What is `here` is of this window.
+ */
+export function remaining(
+  { own, proposals }: Writing,
+  device: Writing,
+  messages: readonly string[],
+  here: (about?: string) => boolean,
+): Writing {
+  const sent = messages.map(extractOriginalDraftFromBody);
+  const left = (words: string, about?: string) =>
+    !here(about) && sent.some(({ text, reference }) => text === words && reference === about);
+  return {
+    own: !device.own && left(own) ? '' : own,
+    proposals: proposals.filter(
+      ({ canonical, text }) => device.proposals.some((one) => one.canonical === canonical) || !left(text, canonical),
+    ),
+  };
+}
+
 /**
  * A message has left, and its own text with it. What was written since stays, and so does every other text:
  * one about a proposal that is gone takes nothing. When another window sent it, `files` are the ones of this
  * window: they did not leave, so the proposal that they are for stays with them, to send. Once `apart`, the text
  * of the owner is no more the one draft of an older app: what that app sent takes nothing of it. What the owner
- * `wrote` in this window stays too, even with the very words that another one sent. The rest came from the device,
- * which has one `:draft` for a conversation, shared by every window and by the older app. So a text that comes from
- * it with the exact words of a message is the very draft that this message was written in, whichever window sent it,
- * and no other text of the owner. The app that opens again after a send that was cut has to clear it, or the owner
- * would send it twice.
+ * `wrote` in this window stays too, a proposal as well, even with the very words that another one sent.
+ *
+ * What is left came from the device, and only the exact words of the message leave. Nothing can be lost there: those
+ * words are in the conversation, just sent. And no window keeps another draft with them: the device has one `:draft`
+ * for a conversation, shared by every window and by the older app. The app that opens again after a send that was
+ * cut cannot tell which window sent it. It has to clear these words, or the owner would send them twice.
  */
 export function received(
   { own, proposals }: Writing,
@@ -113,7 +158,7 @@ export function received(
 ): Writing {
   const { reference } = matchRecoveredDraft(sent, null);
   const about = proposals.find(({ canonical }) => canonical === reference);
-  if (!about && (sent.reference || wrote || (apart && sent.draft === undefined))) return { own, proposals };
+  if (wrote || (!about && (sent.reference || (apart && sent.draft === undefined)))) return { own, proposals };
   const { clearDraft } = matchRecoveredDraft(sent, about?.text ?? own);
   if (!clearDraft) return { own, proposals };
   if (about && files.some((file) => file.about === reference))

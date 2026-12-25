@@ -755,28 +755,79 @@ for (const [what, own] of [
 
 test('A draft that another window has sent leaves this one too, even once its receipt is gone', { tag: '@flow' }, async ({ page }) => {
   const rig = await open(page, (board) => { board.needsYou.questions = { items: [], more: 0 }; }, true, true);
+  const { handle } = rig.chat;
+  let reads = 0;
+  rig.chat.handle = ((q) => {
+    if (q.conversation) reads++;
+    return handle(q);
+  }) as typeof handle;
+  /** One more reading of the conversation, and what this window makes of it. */
+  const reading = async () => {
+    const before = reads;
+    await poll(page);
+    await expect.poll(() => reads).toBeGreaterThan(before);
+    await afterWorkspaceResize(page);
+  };
   const key = `fleet:dialogue:local:${rig.state.epoch}:global:draft`;
   await composer(page).fill('D’accord');
   await expect.poll(() => page.evaluate((key) => localStorage.getItem(key), key)).toBe('D’accord');
   // This window opens again on the draft that both have.
   await page.reload();
   await expect(composer(page)).toHaveValue('D’accord');
+  // An older window that writes over what the device keeps has sent nothing.
   await page.evaluate((key) => localStorage.removeItem(key), key);
+  await reading();
+  await expect(composer(page)).toHaveValue('D’accord');
+  rig.chat.handle({ message: { message: 'D’accord', conversation: 'global', epoch: rig.state.epoch, operation: 'autre', previous: 0 } });
   await poll(page);
   await expect(composer(page)).toHaveValue('');
   // What is typed here is of this window.
-  await composer(page).fill('À finir');
+  await composer(page).fill('D’accord');
   await page.evaluate((key) => localStorage.removeItem(key), key);
-  const { handle } = rig.chat;
-  let reads = 0;
-  rig.chat.handle = (q) => {
-    if (q.conversation) reads++;
-    return handle(q);
+  await reading();
+  await expect(composer(page)).toHaveValue('D’accord');
+});
+
+test('A proposal that another window has sent leaves this one too, unless the owner typed in it here', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, (board) => {
+    board.needsYou.questions = { items: [], more: 0 };
+    board.needsYou.unknown = { items: [{ id: 'envoi', agent: 'slack', summary: 'Envoi Slack incertain' }], more: 0 };
+  }, true, true);
+  const talk = request(page).getByRole('button', { name: 'M’en parler' });
+  const base = `fleet:dialogue:local:${rig.state.epoch}:global`;
+  const field = () => page.evaluate((key) => JSON.parse(localStorage.getItem(key)!)[0] as { canonical: string; text: string }, base + ':about:draft');
+  let previous = 0;
+  /** The other window sends the proposal that both have. `told`: this one still finds its receipt. */
+  const sends = async (told: boolean) => {
+    const { canonical, text } = await field();
+    const operation = `autre-${previous}`;
+    const message = { epoch: rig.state.epoch, conversation: 'global', operation, previous, message: `Réf : ${canonical}\n\n${text}` };
+    rig.chat.handle({ message });
+    previous = rig.chat.turns.at(-1)!.seq;
+    await page.evaluate(([base, sent]) => {
+      localStorage.setItem(base + ':about:draft', '[]');
+      if (sent) localStorage.setItem(base + ':pending', sent);
+    }, [base, told ? JSON.stringify({ ...message, draft: text, reference: canonical }) : ''] as const);
+    await poll(page);
+    await expect.poll(() => page.evaluate((key) => localStorage.getItem(key), base + ':pending')).toBe(null);
   };
-  await poll(page);
-  await expect.poll(() => reads).toBeGreaterThan(0);
-  await afterWorkspaceResize(page);
-  await expect(composer(page)).toHaveValue('À finir');
+  for (const told of [true, false]) {
+    await talk.click();
+    await expect(about(page)).toHaveText('À propos de slack');
+    await sends(told);
+    await expect(about(page), told ? 'by its receipt' : 'by the conversation').toHaveCount(0);
+
+    await talk.click();
+    const { text } = await field();
+    await composer(page).fill(text + ' Merci');
+    await composer(page).fill(text);
+    await sends(told);
+    await expect(page.locator('[data-part=message]')).toHaveCount(rig.chat.turns.length);
+    await expect(about(page), 'typed here').toHaveText('À propos de slack');
+    await expect(composer(page)).toHaveValue(text);
+    await about(page).getByRole('button').click();
+    await expect(about(page)).toHaveCount(0);
+  }
 });
 
 test('What the owner typed here stays when another window sends the same words', { tag: '@flow' }, async ({ page }) => {
@@ -1730,8 +1781,12 @@ for (const [what, options] of [
     await rig.refresh();
     await expect(page.locator('[data-part=message]')).toHaveCount(12);
     /** What the question is asked with: its title, or the whole text when no sentence can be the title. */
-    const asked = async () =>
-      (await request(page).locator('[data-part=request-text]').count()) ? request(page).locator('[data-part=request-text]') : words(page);
+    const asked = async () => {
+      const whole = request(page).locator('[data-part=request-text]');
+      if (!(await whole.count())) return words(page);
+      await expect(whole, 'one question at a time').toHaveCount(1);
+      return whole;
+    };
     for (const [width, height] of [[390, 844], [1280, 820], [1512, 944], [2560, 1440], [1280, 410]]) {
       await page.setViewportSize({ width, height });
       await afterWorkspaceResize(page);

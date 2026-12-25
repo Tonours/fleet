@@ -421,11 +421,18 @@ export const Workspace = memo(function Workspace(props: Props) {
   /** A decision kept outside the reading has a label and nobody's name: its words come once it is read. */
   const words = question?.text ?? (told?.asker ? told.text : undefined);
   /** What the first column asks. It changes with the question, never with the news. Null when nothing waits. */
+  const fullAsker = (label?: string | null, project?: string | null) =>
+    !label ? undefined : label.includes('/') ? label : project ? `${project}/${label}` : label;
   const request: Asking | null = requestId === undefined ? null : {
     id: requestId,
     decision: told?.id,
     thread: read === undefined && deciding && !props.disabled ? undefined : (read?.thread ?? threadOf(told?.asker, d.missions)),
-    asker: agent ?? (lost ? picked : first)?.agent ?? told?.asker ?? null,
+    asker:
+      fullAsker(told?.asker, told?.project) ??
+      fullAsker(question?.asker, question?.project) ??
+      fullAsker(agent, question?.project ?? told?.project) ??
+      (lost ? picked : first)?.agent ??
+      null,
     name: question ? asking?.name : (lost ? picked : first)?.name,
     whole: question ? agent && wholeName(agent, board) : (lost ? picked : first)?.whole,
     text: words === undefined || watchdog(words) ? undefined : words,

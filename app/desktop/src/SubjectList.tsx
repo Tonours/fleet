@@ -2,6 +2,7 @@ import { Fragment, useId, useLayoutEffect, useRef, type FocusEvent, type ReactNo
 import { Dot } from '#components/dot';
 import { cn } from '#lib/utils';
 import { useStill } from './still';
+import { exactSubjectKey } from './agents';
 import { beside, titles, type Group, type Kind, type Row } from './subjects';
 
 export const tones = { wait: 'attention', fail: 'destructive', quiet: 'warning', work: 'muted', done: 'success', rest: 'muted', other: 'muted' } as const;
@@ -21,7 +22,7 @@ function Line({ row, kind, current, open }: { row: Row; kind?: Kind; current: bo
     <button
       type="button"
       data-item
-      data-subject={agent ? id : request?.thread}
+      data-subject={agent ? exactSubjectKey(agent) : request?.thread}
       title={whole}
       aria-current={current || undefined}
       onClick={(e) => {
@@ -99,11 +100,14 @@ export function SubjectList({
               </h3>
             )}
             <ul aria-labelledby={kind && id + kind} className={cn('m-0 list-none p-0', !kind && 'pt-1 phone:pt-0.5')}>
-              {rows.map((row) => (
-                <li key={row.id} data-target={row.id}>
-                  <Line row={row} kind={kind} current={!!row.agent && row.id === current} open={open} />
-                </li>
-              ))}
+              {rows.map((row) => {
+                const key = row.agent ? exactSubjectKey(row.agent) : row.id;
+                return (
+                  <li key={key} data-target={key}>
+                    <Line row={row} kind={kind} current={!!row.agent && key === current} open={open} />
+                  </li>
+                );
+              })}
             </ul>
           </Fragment>
         ))}

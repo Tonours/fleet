@@ -642,6 +642,9 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
   };
 }
 
+/** Unambiguous key for an exact observed agent across missions and generations. */
+export const exactSubjectKey = (ref: AgentExactRef) => JSON.stringify([ref.missionId, ref.memberId, ref.generation]);
+
 /** Its whole name and its project. */
 export const inFull = ({ fullName, name, project }: ObservedAgent) => [fullName ?? name, project].filter(Boolean).join(' · ');
 

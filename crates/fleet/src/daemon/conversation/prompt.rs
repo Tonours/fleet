@@ -156,7 +156,7 @@ async fn subjects(board: &BoardDeps, written: &[AgentMessage], clock: &Clock) ->
     list.retain(|topic| match topic.stage {
         Stage::Needs => true,
         Stage::Done => wrote(topic),
-        _ => topic.is_work(),
+        _ => topic.is_work() || topic.id.starts_with("oneshot:"),
     });
     let ids: Vec<&str> = (list.iter().flat_map(|topic| &topic.members))
         .map(|member| member.thread.id.as_str())

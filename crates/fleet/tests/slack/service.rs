@@ -1,7 +1,7 @@
 use super::common::database::open_storage;
 use crate::common::support::{Setup, run};
 use crate::common::{FleetFixture, write_fleet};
-use crate::support::{Fake, fake, write_script};
+use crate::support::{Fake, fake, write_curl};
 use fleet::config::schema::SlackConfig;
 use fleet::daemon::daemon::start_daemon;
 use fleet::daemon::slack::api::SlackApi;
@@ -22,59 +22,44 @@ use tempfile::TempDir;
 const TOKEN: &str = "xoxb-abcdefghij0123456789";
 const T0: i64 = 1_792_000_000_000;
 
-const CURL: &str = r#"#!/bin/sh
-dir="$(dirname "$0")"
-n=$(( $(cat "$dir/n" 2>/dev/null || echo 0) + 1 ))
-echo $n > "$dir/n"
-cat > "$dir/call.$n"
-method=$(sed -n 's/^url = ".*\/api\/\(.*\)"$/\1/p' "$dir/call.$n")
-queue="$dir/reply.$method"
-tab=$(printf '\t')
-if [ -s "$queue" ]; then
-  IFS= read -r line < "$queue"
-  sed '1d' "$queue" > "$queue.tmp"; mv "$queue.tmp" "$queue"
-  printf '%s\n%s' "${line%%$tab*}" "${line#*$tab}"
-elif [ -f "$dir/feed.$method" ]; then
-  # Serves conversations.history (newest first) or .replies (oldest first, root first)
-  # from the message list: ts<TAB>json per line. oldest and latest are exclusive,
-  # limit and the pagesize file bound a page, the cursor is the last ts of the page before.
-  call="$dir/call.$n"
-  str() { sed -n 's/.*[ "&]'"$1"'=\([^&"]*\).*/\1/p' "$call"; }
-  limit=$(str limit)
-  [ -n "$limit" ] || limit=100
-  size=$(cat "$dir/pagesize" 2>/dev/null)
-  if [ -n "$size" ] && [ "$size" -lt "$limit" ]; then limit=$size; fi
-  order=-r; replies=0
-  if [ "$method" = "conversations.replies" ]; then order=; replies=1; fi
-  sort -t "$tab" -n $order -k1,1 "$dir/feed.$method" | awk -F "$tab" \
-    -v oldest="$(str oldest)" -v latest="$(str latest)" -v cur="$(str cursor)" \
-    -v limit="$limit" -v replies="$replies" '
-    {
-      if (oldest != "" && !($1 + 0 > oldest + 0)) next
-      if (latest != "" && !($1 + 0 < latest + 0)) next
-      if (cur != "" && replies && !($1 + 0 > cur + 0)) next
-      if (cur != "" && !replies && !($1 + 0 < cur + 0)) next
-      if (n >= limit) { more = 1; exit }
-      msg[n++] = $2; last = $1
+const CURL: &str = r#"
+my $n = numbered();
+my $queued = queued();
+if (defined $queued) {
+    print $queued;
+} elsif (-f "$dir/feed.$method") {
+    # Serves conversations.history (newest first) or .replies (oldest first, root first)
+    # from the message list: ts<TAB>json per line. oldest and latest are exclusive,
+    # limit and the pagesize file bound a page, the cursor is the last ts of the page before.
+    my %asked = $call =~ /[ "&](\w+)=([^"&]*)/g;
+    my ($oldest, $latest, $cursor) = map { $_ // '' } @asked{qw(oldest latest cursor)};
+    my ($limit, $size) = ($asked{limit} || 100, text('pagesize'));
+    $limit = $size if $size ne '' && $size < $limit;
+    my $order = $method eq 'conversations.replies' ? 1 : -1;
+    my @page = grep {
+        my ($ts) = @$_;
+        ($oldest eq '' || $ts > $oldest) && ($latest eq '' || $ts < $latest)
+            && ($cursor eq '' || $order * ($ts <=> $cursor) > 0)
+    } sort { $order * ($a->[0] <=> $b->[0]) } map { [split /\t/] } split /\n/, text("feed.$method");
+    my ($more, $next) = ('false', '');
+    if (@page > $limit) {
+        $#page = $limit - 1;
+        ($more, $next) = ('true', $page[-1][0]);
     }
-    END {
-      printf "{\"ok\":true,\"messages\":["
-      for (i = 0; i < n; i++) printf "%s%s", (i ? "," : ""), msg[i]
-      printf "],\"has_more\":%s,\"response_metadata\":{\"next_cursor\":\"%s\"}}\n200 ", (more ? "true" : "false"), (more ? last : "")
-    }'
-elif [ "$method" = "chat.postMessage" ]; then
-  p=$(( $(cat "$dir/p" 2>/dev/null || echo 0) + 1 ))
-  echo $p > "$dir/p"
-  printf '{"ok":true,"channel":"D0DMCHAN","ts":"%s.000100"}\n200 ' "$p"
-elif [ "$method" = "conversations.open" ]; then
-  printf '{"ok":true,"channel":{"id":"D0DMCHAN"}}\n200 '
-elif [ "$method" = "auth.test" ]; then
-  printf '{"ok":true,"user_id":"U0BOT","bot_id":"B0BOT","url":"https://team.slack.com/"}\n200 '
-elif [ "$method" = "chat.scheduleMessage" ]; then
-  printf '{"ok":true,"scheduled_message_id":"Q%s"}\n200 ' "$n"
-else
-  printf '{"ok":true}\n200 '
-fi
+    my $messages = join ',', map { $_->[1] } @page;
+    print qq({"ok":true,"messages":[$messages],"has_more":$more,"response_metadata":{"next_cursor":"$next"}}\n200 );
+} elsif ($method eq 'chat.postMessage') {
+    my $p = count('p');
+    print qq({"ok":true,"channel":"D0DMCHAN","ts":"$p.000100"}\n200 );
+} elsif ($method eq 'conversations.open') {
+    print qq({"ok":true,"channel":{"id":"D0DMCHAN"}}\n200 );
+} elsif ($method eq 'auth.test') {
+    print qq({"ok":true,"user_id":"U0BOT","bot_id":"B0BOT","url":"https://team.slack.com/"}\n200 );
+} elsif ($method eq 'chat.scheduleMessage') {
+    print qq({"ok":true,"scheduled_message_id":"Q$n"}\n200 );
+} else {
+    print qq({"ok":true}\n200 );
+}
 "#;
 
 async fn wait_for(mut condition: impl FnMut() -> bool) {
@@ -135,7 +120,7 @@ fn rig_with(config: SlackConfig) -> Rig {
 
 fn rig_over(db: TempDir, config: SlackConfig) -> Rig {
     let fake = fake();
-    write_script(&fake.path("curl"), CURL);
+    write_curl(&fake.path("curl"), CURL);
     fake.key(&format!("{TOKEN}\n"));
     let fresh = !db.path().join("fleet.sqlite").exists();
     let storage = Rc::new(open_storage(db.path().join("fleet.sqlite")).expect("open"));
@@ -2182,7 +2167,7 @@ fn the_daemon_creates_nothing_without_a_slack_table() {
     run(async {
         for (slack, expected) in [(false, false), (true, true)] {
             let fake = fake();
-            write_script(&fake.path("curl"), CURL);
+            write_curl(&fake.path("curl"), CURL);
             fake.key(&format!("{TOKEN}\n"));
             let toml = format!(
                 "timezone = \"Europe/Paris\"\n[binaries]\nnode = \"/usr/bin/true\"\nherdr = \"/usr/bin/true\"\nclaude = \"/usr/bin/true\"\ncurl = \"{}\"\nsecurity = \"{}\"\n{}",

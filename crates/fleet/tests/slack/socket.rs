@@ -1,7 +1,7 @@
 use super::common::database::open_storage;
 use crate::common::support::{Setup, call, run};
 use crate::common::{FleetFixture, write_fleet};
-use crate::support::{Fake, fake, write_script};
+use crate::support::{Fake, fake, write_curl, write_script};
 use fleet::config::schema::SlackConfig;
 use fleet::daemon::daemon::start_daemon;
 use fleet::daemon::slack::api::SlackApi;
@@ -19,26 +19,24 @@ use tokio_tungstenite::{WebSocketStream, accept_async};
 const BOT_KEY: &str = "xoxb-socketbot0123456789";
 const APP_KEY: &str = "xapp-1-A0SOCKET-0123456789-abcdef";
 
-/// The lock is not a folder: on Ubuntu 26.04 two `mkdir` at once can both succeed.
-const CURL: &str = r#"#!/bin/sh
-dir="$(dirname "$0")"
-printf '%s\n' "$@" >> "$dir/argv"
-while ! (set -C; : > "$dir/lock") 2>/dev/null; do :; done
-n=$(( $(cat "$dir/n" 2>/dev/null || echo 0) + 1 ))
-echo $n > "$dir/n"
-rm "$dir/lock"
-cat > "$dir/call.$n"
-method=$(sed -n 's/^url = ".*\/api\/\(.*\)"$/\1/p' "$dir/call.$n")
-case "$method" in
-  auth.test) printf '{"ok":true,"user_id":"UBOT","url":"https://team.slack.com/"}\n200 ' ;;
-  apps.connections.open) if [ -f "$dir/ratelimited" ]; then printf '{"ok":false,"error":"ratelimited"}\n429 600'; else printf '{"ok":true,"url":"%s"}\n200 ' "$(cat "$dir/wsurl")"; fi ;;
-  chat.postMessage) if [ -f "$dir/authfail" ]; then printf '{"ok":false,"error":"invalid_auth"}\n200 '; else printf '{"ok":true,"ts":"1.000200"}\n200 '; fi ;;
-  *) printf '{"ok":true}\n200 ' ;;
-esac
+const CURL: &str = r#"
+add('argv', join '', map { "$_\n" } @ARGV);
+my $n = numbered();
+my $url = text('wsurl');
+my %answers = (
+    'auth.test' => qq({"ok":true,"user_id":"UBOT","url":"https://team.slack.com/"}\n200 ),
+    'apps.connections.open' => -f "$dir/ratelimited"
+        ? qq({"ok":false,"error":"ratelimited"}\n429 600)
+        : qq({"ok":true,"url":"$url"}\n200 ),
+    'chat.postMessage' => -f "$dir/authfail"
+        ? qq({"ok":false,"error":"invalid_auth"}\n200 )
+        : qq({"ok":true,"ts":"1.000200"}\n200 ),
+);
+print $answers{$method} // qq({"ok":true}\n200 );
 "#;
 
 const SECURITY: &str = r#"#!/bin/sh
-dir="$(dirname "$0")"
+dir="${0%/*}"
 # `lookup -- service <name>` on Linux, `find-generic-password -s <name>` on macOS.
 [ "$1" != lookup ] || shift
 echo "$3" >> "$dir/keys"
@@ -64,7 +62,7 @@ struct Rig {
 }
 
 fn prepare(fake: &Fake, url: &str) {
-    write_script(&fake.path("curl"), CURL);
+    write_curl(&fake.path("curl"), CURL);
     write_script(&fake.path("security"), SECURITY);
     std::fs::write(fake.path("bot"), format!("{BOT_KEY}\n")).expect("bot");
     std::fs::write(fake.path("app"), format!("{APP_KEY}\n")).expect("app");
@@ -513,15 +511,16 @@ fn assert_watcher_route(entry: &str) {
         prepare(&fake, &url);
         let curl = CURL
             .replace(
-                "  chat.postMessage)",
-                "  conversations.open) printf '{\"ok\":true,\"channel\":{\"id\":\"D0DMCHAN\"}}\\n200 ' ;;\n  chat.postMessage)",
+                "my %answers = (",
+                r#"my %answers = (
+    'conversations.open' => qq({"ok":true,"channel":{"id":"D0DMCHAN"}}\n200 ),"#,
             )
             .replace(
-                r#"printf '{"ok":true,"ts":"1.000200"}\n200 '"#,
-                r#"printf '{"ok":true,"channel":"D0DMCHAN","ts":"%s.000200"}\n200 ' "$n""#,
+                r#"{"ok":true,"ts":"1.000200"}"#,
+                r#"{"ok":true,"channel":"D0DMCHAN","ts":"$n.000200"}"#,
             );
-        write_script(&fake.path("curl"), &curl);
-        let gh = crate::common::support::fake_gh();
+        write_curl(&fake.path("curl"), &curl);
+        let gh = crate::common::gh::fake_gh();
         let head = "a".repeat(40);
         let own = entry == "own-refused";
         let author = if own { "me" } else { "other" };

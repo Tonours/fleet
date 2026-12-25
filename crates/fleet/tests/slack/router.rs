@@ -1,6 +1,6 @@
 use super::common::database::open_storage;
 use crate::common::support::run;
-use crate::support::{Fake, fake, write_script};
+use crate::support::{Fake, fake, write_curl, write_script};
 use fleet::config::schema::{AgentSpec, HarnessKind, HarnessProfile, SlackConfig};
 use fleet::daemon::daemon::{DaemonOneShotResult, OneShotRequest};
 use fleet::daemon::exchange::{Actor, actor, actor_label, owner_or_chief};
@@ -30,35 +30,22 @@ const TOKEN: &str = "xoxb-abcdefghij0123456789";
 const T0: i64 = 1_792_000_000_000;
 const DM: &str = "D0DMCHAN";
 
-/// The lock is not a folder: on Ubuntu 26.04 two `mkdir` at once can both succeed.
-const CURL: &str = r#"#!/bin/sh
-dir="$(dirname "$0")"
-while ! (set -C; : > "$dir/lock") 2>/dev/null; do :; done
-n=$(( $(cat "$dir/n" 2>/dev/null || echo 0) + 1 ))
-# Readers poll n while the writer is running. Publish only complete requests.
-cat > "$dir/call.$n" || { rm "$dir/lock"; exit 1; }
-echo $n > "$dir/n.tmp"
-mv "$dir/n.tmp" "$dir/n"
-rm "$dir/lock"
-method=$(sed -n 's/^url = ".*\/api\/\(.*\)"$/\1/p' "$dir/call.$n")
-while [ -f "$dir/hold.$method" ]; do sleep 0.01; done
-queue="$dir/reply.$method"
-tab=$(printf '\t')
-if [ -s "$queue" ]; then
-  IFS= read -r line < "$queue"
-  sed '1d' "$queue" > "$queue.tmp"; mv "$queue.tmp" "$queue"
-  printf '%s\n%s' "${line%%$tab*}" "${line#*$tab}"
-elif grep -q 'conversations.replies' "$dir/call.$n"; then
-  r=$(( $(cat "$dir/r" 2>/dev/null || echo 0) + 1 ))
-  echo $r > "$dir/r"
-  if [ -f "$dir/replies.$r" ]; then cat "$dir/replies.$r"; else printf '{"ok":false,"error":"internal_error"}\n200 '; fi
-elif grep -q 'auth.test' "$dir/call.$n"; then
-  printf '{"ok":true,"user_id":"U0BOT","url":"https://team.slack.com/"}\n200 '
-elif [ "$method" = "conversations.open" ]; then
-  printf '{"ok":true,"channel":{"id":"D0DMCHAN"}}\n200 '
-else
-  printf '{"ok":true,"channel":"D0DMCHAN","ts":"%s.000900"}\n200 ' "$n"
-fi
+const CURL: &str = r#"
+my $n = numbered();
+select undef, undef, undef, 0.01 while -f "$dir/hold.$method";
+my $queued = queued();
+if (defined $queued) {
+    print $queued;
+} elsif ($call =~ /conversations.replies/) {
+    my $r = count('r');
+    print -f "$dir/replies.$r" ? text("replies.$r") : qq({"ok":false,"error":"internal_error"}\n200 );
+} elsif ($call =~ /auth.test/) {
+    print qq({"ok":true,"user_id":"U0BOT","url":"https://team.slack.com/"}\n200 );
+} elsif ($method eq 'conversations.open') {
+    print qq({"ok":true,"channel":{"id":"D0DMCHAN"}}\n200 );
+} else {
+    print qq({"ok":true,"channel":"D0DMCHAN","ts":"$n.000900"}\n200 );
+}
 "#;
 
 struct Rig {
@@ -125,7 +112,7 @@ fn rig_policy(
     policy: Option<fleet::config::superagent::SourcePolicy>,
 ) -> Rig {
     let fake = fake();
-    write_script(&fake.path("curl"), CURL);
+    write_curl(&fake.path("curl"), CURL);
     fake.key(&format!("{TOKEN}\n"));
     let storage = Rc::new(open_storage(db.path().join("fleet.sqlite")).expect("open"));
     if storage.run(1).ok().flatten().is_none() {
@@ -2368,11 +2355,14 @@ fn shortcut_reassignment_repairs_inflight_old_http() {
             .unwrap();
         let script = fs::read_to_string(rig.fake.path("curl")).unwrap();
         let barrier = format!(
-            r#"if [ "$method" = reactions.add ] && grep -q '{}' "$dir/call.$n" && grep -q warning "$dir/call.$n"; then touch "$dir/blocked"; while [ ! -f "$dir/release" ]; do /bin/sleep 0.01; done; fi
+            r#"if ($method eq 'reactions.add' && $call =~ /{}/ && $call =~ /warning/) {{
+    keep('blocked', '');
+    select undef, undef, undef, 0.01 until -f "$dir/release";
+}}
 "#,
             source.ts
         );
-        let marker = "queue=\"$dir/reply.$method\"";
+        let marker = "my $queued =";
         assert!(script.contains(marker));
         write_script(
             &rig.fake.path("curl"),
@@ -7526,10 +7516,10 @@ fn a_refused_pr_of_a_multi_pr_mention_does_not_block_the_others() {
 const USER_TOKEN: &str = "xoxp-abcdefghij0123456789";
 
 const USER_SECURITY: &str = r#"#!/bin/sh
-dir="$(dirname "$0")"
+dir="${0%/*}"
 case "$*" in
-  *fleet-slack-user*) if [ -f "$dir/userkey" ]; then cat "$dir/userkey"; else echo "not found" >&2; exit 44; fi ;;
-  *) cat "$dir/key" ;;
+  *fleet-slack-user*) if [ -f "$dir/userkey" ]; then exec cat "$dir/userkey"; else echo "not found" >&2; exit 44; fi ;;
+  *) exec cat "$dir/key" ;;
 esac
 "#;
 

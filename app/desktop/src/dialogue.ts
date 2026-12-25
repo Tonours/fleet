@@ -288,8 +288,12 @@ export function submitsMessage(event: KeyboardEvent) {
 export const cachePrefix = (scope: Pick<Scope, 'target' | 'board'>) =>
   'fleet:dialogue:' + scope.target + ':' + scope.board.desktop.feed.cursor.epoch + ':';
 
+/** The drafts of agents that this device refused to keep, for as long as the window is open. */
+export const memory = new Map<string, string>();
+
 export function clearDrafts(scope: Scope) {
   const prefix = cachePrefix(scope);
+  for (const key of memory.keys()) if (key.startsWith(prefix)) memory.delete(key);
   for (const key of localKeys()) {
     if (key.startsWith(prefix) && (key.endsWith(':draft') || key.endsWith(':draft-profile'))) {
       localStore.removeItem(key);

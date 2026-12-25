@@ -10,7 +10,7 @@ import { cn } from '#lib/utils';
 import { dateLabel } from './board';
 import type { Member, Mission, Scope } from './desktop';
 import {
-  cachePrefix, exchange, operationId, submitsMessage,
+  cachePrefix, exchange, memory, operationId, submitsMessage,
   type AgentMessage, type AgentLine, type AgentTarget, type AgentThread, type LiveStep,
 } from './dialogue';
 
@@ -78,9 +78,6 @@ function saved(key: string) {
 }
 
 const threadKey = (scope: Scope, target: AgentTarget) => cachePrefix(scope) + 'agent:' + JSON.stringify(target);
-
-/** The drafts that this device refused to keep, for as long as the window is open. */
-const memory = new Map<string, string>();
 
 /** What waits in the field of an agent, on this device. */
 export function agentDraft(scope: Scope, target: AgentTarget) {

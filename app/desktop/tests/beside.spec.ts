@@ -178,7 +178,7 @@ test('The digits answer from the page of the one that asks, and from no other na
 });
 
 for (const [where, width, height, title] of [
-  // Going to the question closes the page that covers it: it opens again under the name of its agent.
+  // Going to the question closes the page that covers it. Then another page opens, under the name of its agent.
   ['on one page', 900, 944, 'Iris · portail'],
   ['in a low window', 1512, 460, 'portail/reparer-la-ci'],
 ] as const)
@@ -190,11 +190,13 @@ for (const [where, width, height, title] of [
     await name(page).focus();
     await expect(name(page)).toHaveText('portail/reparer-la-ci');
     await expect(request(page).locator('[data-part=choice-key]').first()).toBeHidden();
+    await name(page).evaluate((el) => el.setAttribute('data-first', ''));
     await page.keyboard.press('1');
     await expect(headline(page), '1 goes to the question').toBeFocused();
     await expect(choice(page, 1)).toBeVisible();
     await expect(choice(page, 1)).not.toBeChecked();
     await opens(page, 'Iris', title);
+    expect(await name(page).getAttribute('data-first'), 'another page, or the same one').toBe(width < 1200 ? null : '');
     await page.keyboard.press('2');
     await expect(page.locator('nav [aria-current]')).toHaveAccessibleName(/^Reviews/);
     await expect(request(page).getByRole('radio', { includeHidden: true }).nth(1)).not.toBeChecked();
@@ -306,6 +308,33 @@ test('An answer turns the page to the next subject, and the last one stays for i
   await expect(beside(page).locator('[data-part=head]')).toContainText('En cours');
   await expect(headline(page)).toBeFocused();
   expect(reads(rig)).toEqual(['t0', 't0']);
+});
+
+test('Under a question whose time is not known, the words of before do not pass for the reply', { tag: '@flow' }, async ({ page }) => {
+  const rig = await day(page, {
+    ...morning(),
+    adjust: ({ needsYou }) => needsYou.questions.items.forEach((one) => delete one.createdAt),
+  });
+  await answers(page);
+  await expect(request(page)).toHaveCount(0);
+  await expect.poll(() => reads(rig)).toEqual(['t0']);
+  await afterWorkspaceResize(page);
+  await expect(beside(page)).toContainText('J’ai vérifié que rien d’autre ne casse.');
+  await expect(beside(page)).not.toContainText('après deux relances.');
+});
+
+test('A question that an agent asks again with the same words shows from its first line', { tag: '@flow' }, async ({ page }) => {
+  const again = { ...cause, text: long(6000) };
+  const rig = await day(page, { ...morning(), asks: [again] });
+  const column = beside(page).locator('.column');
+  await expect(told(page)).toHaveText([again.text]);
+  await answers(page);
+  await expect(request(page)).toHaveCount(0);
+  expect(await column.evaluate((el) => (el.scrollTop = 400))).toBe(400);
+  rig.asks.push({ ...again, id: 'again', minutes: 1 });
+  await poll(page);
+  await expect(choice(page, 1)).toBeVisible();
+  await expect.poll(async () => (await scroll(column)).top).toBe(0);
 });
 
 test('An agent that asks leaves its last words where the owner reads them, until « Lire pourquoi »', { tag: '@flow' }, async ({ page }) => {
@@ -1293,6 +1322,14 @@ for (const [width, height] of [
     await first(page, 'portail/reparer-la-ci');
     await expect(name(page)).toHaveText('portail/reparer-la-ci');
     await expect(choice(page, 2)).toBeVisible();
+    // The app has had the time to check and to decode both.
+    await page.evaluate(async (all) => {
+      for (const png of all) {
+        await crypto.subtle.digest('SHA-256', new TextEncoder().encode(png));
+        await Object.assign(new Image(), { src: 'data:image/png;base64,' + png }).decode();
+      }
+    }, images.map(({ png }) => png));
+    await afterWorkspaceResize(page);
     await expect(page.locator('main img, #side-pane img')).toHaveCount(0);
   });
 

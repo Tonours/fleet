@@ -86,7 +86,7 @@ impl ArgvStub {
 /// A `StorageError` as the TS tests make one: from a storage that failed
 /// (the constructor is private to the storage module).
 pub fn storage_error() -> fleet::daemon::socket::CallError {
-    let dir = super::temp_dir();
+    let dir = super::common::temp_dir();
     let storage = open_storage(dir.path().join("fleet.sqlite")).expect("open");
     storage.close().expect("close");
     match storage.session("x") {

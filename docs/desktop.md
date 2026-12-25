@@ -183,7 +183,7 @@ A request says who asks, then shows the question with its answers.
 - Another request, another space or another page sends nothing. Your draft stays on this device, with the question it answers.
 - A request that cannot be answered here, such as a check, a watchdog or a group of failed threads, has a button for its window when there is one, and **M’en parler**.
 
-The button reads **Envoi…** until the daemon has your answer. The next request then takes the place, and the answered one stays in the conversation. It says which agents have your answer, which ones will get it when they wake up and which ones cannot be reached. A send that is refused or uncertain keeps the place until you settle it.
+The button reads **Envoi…** until the daemon has your answer. The next request then takes the place, and the answered one stays in the conversation: on one page, right under the next request. It says which agents have your answer, which ones will get it when they wake up and which ones cannot be reached. A send that is refused or uncertain keeps the place until you settle it.
 
 If the question changed meanwhile, Fleet refuses the answer. The request marks each question as added, removed, changed with both versions, answered elsewhere or unchanged, and waits for your review. Compatible drafts carry over.
 

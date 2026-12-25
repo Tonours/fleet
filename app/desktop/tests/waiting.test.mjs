@@ -96,6 +96,12 @@ test('two questions that an older daemon gives without an id are not one, though
   for (const words of told) assert.match(words, /^question:\S+ « On garde l’ancien format \? »$/);
 });
 
+test('two questions that read the same without an id are one subject for a message, even once one leaves', () => {
+  const one = ask(undefined, 'Factures', 'On garde l’ancien format ?');
+  const said = (...items) => waitingList(present(board({ questions: page(...items) }))).map((one) => about(one).canonical);
+  assert.deepEqual(new Set(said(one, one, one)), new Set(said(one)));
+});
+
 test('a message about a check names its subject, and starts with what to ask', () => {
   const said = (needs) => about(waitingList(present(board(needs)))[0]);
   assert.deepEqual(said({ unknown: page({ agent: 'Page des tarifs', summary: 'Prévenir sur Slack' }) }), {

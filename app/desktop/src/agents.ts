@@ -347,12 +347,13 @@ function isIncludedMember(member: Member): boolean {
   );
 }
 
-/** The open panes this window has read, each with a number: a key that names none of them by its raw identity. */
-const panes = new Map<string, string>();
-function paneOf(session: string) {
-  const number = panes.get(session) ?? String(panes.size + 1);
-  panes.set(session, number);
-  return number;
+/** What this window has read that has no id to show, each with a number: a key that names none of them by its raw identity. */
+const numbers = new Map<string, number>();
+function numberOf(...identity: (string | null | undefined)[]) {
+  const raw = JSON.stringify(identity);
+  const number = numbers.get(raw) ?? numbers.size + 1;
+  numbers.set(raw, number);
+  return String(number);
 }
 
 /**
@@ -537,7 +538,7 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
     const { statusLabel, terminalStateLabel, livePositive, tone, sortRank } = describeOtherStatus(other.state, stale || partial);
     items.push({
       ...outsideMission,
-      key: keyOf('other', paneOf(other.session)),
+      key: keyOf('other', numberOf('pane', other.session)),
       source: 'other',
       sourceLabel: 'Panneau hors mission',
       route: 'section',
@@ -562,8 +563,8 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
     const project = safeAgentName(agent.project);
     items.push({
       ...outsideMission,
-      // Each one is a file of the configuration, by its name: no two share it.
-      key: keyOf('catalogue', name, project),
+      // Each one is a file of the configuration. Two names can read the same once cleaned: the raw one tells them apart.
+      key: keyOf('catalogue', numberOf('catalogue', agent.name, agent.project)),
       source: 'catalogue',
       sourceLabel: 'Catalogue',
       route: 'section',

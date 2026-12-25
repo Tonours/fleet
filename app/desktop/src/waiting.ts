@@ -1,5 +1,5 @@
 import { missionTitle } from './activity.ts';
-import type { PresentedBoard, Question, VerificationItem } from './board';
+import { questionKey, type PresentedBoard, type Question, type VerificationItem } from './board.ts';
 import type { Receipt } from './decisions';
 import { questionAlone, watchdog } from './question.ts';
 import type { ChatReference } from './writing';
@@ -81,10 +81,10 @@ const markOf = (key: string) =>
  * What a message about it tells the Chief, and the owner above the field. The id of the daemon keeps two that
  * read the same apart. Two checks without one are the same subject, with one draft: nobody could tell them apart.
  */
-export function about({ key, name, line, question, check }: Waiting): ChatReference {
+export function about({ name, line, question, check }: Waiting): ChatReference {
   const words = `« ${line} »`;
-  /** An older daemon gives no id: who asks, when, and the whole text make one. */
-  if (!check) return { label: words, canonical: `question:${question?.id ?? markOf(key)} ${words}` };
+  /** An older daemon gives no id: who asks, when, and the whole text make one, whatever its rank. */
+  if (!check) return { label: words, canonical: `question:${question!.id || markOf(questionKey(question!))} ${words}` };
   const about = [...new Set([name, check.title])].filter(Boolean).join(', ');
   /** One word, whatever the name of a session. */
   const id = check.id ? ':' + encodeURI(check.id) : '';

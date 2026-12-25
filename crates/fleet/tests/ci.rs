@@ -751,3 +751,13 @@ fn checks_the_harness_cli_contract_daily_without_a_secret() {
     }
     assert!(text.contains("harness-cli-flags.txt"));
 }
+
+/// The groups of `scripts/test-crates.mjs` ignore the settings of a declared test, and would never
+/// run one with `harness = false`. Cargo finds the files of `tests/` without any table.
+#[test]
+fn declares_no_test_whose_settings_a_group_would_ignore() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+    let manifest: toml::Table =
+        toml::from_str(&fs::read_to_string(path).expect("manifest")).expect("TOML");
+    assert_eq!(manifest.get("test"), None);
+}

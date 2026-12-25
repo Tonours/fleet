@@ -9,14 +9,12 @@ const GENERATED = new RegExp(`^${GROUP}_\\d+$`);
 
 /** The integration tests that Cargo itself finds: the name of each file of `tests/`. Cargo gives `test: false` to a benchmark. */
 export function testFiles(root) {
-  if (/^\s*\[\[\s*test\s*\]\]/m.test(readFileSync(join(root, 'crates/fleet/Cargo.toml'), 'utf8'))) {
-    throw new Error('crates/fleet/Cargo.toml has a [[test]] table. A group ignores its settings, and with harness = false it would run no test and pass. Remove the table, and gate the file with #![cfg(feature = "...")] if it needs a feature');
-  }
   const args = ['metadata', '--no-deps', '--locked', '--format-version', '1'];
   const { packages } = JSON.parse(execFileSync('cargo', args, { cwd: root, encoding: 'utf8', maxBuffer: 2 ** 26 }));
   const targets = packages.flatMap(({ targets }) => targets)
     .filter(({ kind, name, test }) => test && kind[0] !== 'lib' && kind[0] !== 'bin' && !GENERATED.test(name));
-  for (const { kind, name, src_path } of targets) {
+  for (const { kind, name, src_path, 'required-features': features } of targets) {
+    if (features?.length) throw new Error(`${name} has required-features, which only Cargo can resolve. Gate its content with #![cfg(feature = "...")] instead`);
     if (kind[0] !== 'test' || !src_path.endsWith(`/tests/${name}.rs`)) throw new Error(`${name} is not a file of tests/, so no group would run it: ${src_path}`);
     if (!/^(?!(crate|self|Self|super|_)$)[A-Za-z_]\w*$/.test(name)) throw new Error(`${name} cannot name the module that a group makes of ${name}.rs. Choose a name that fits in "mod r#<name>;"`);
   }

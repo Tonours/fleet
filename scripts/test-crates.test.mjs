@@ -87,12 +87,10 @@ test('a test that starts its own binary with --exact is refused, since a group w
 });
 
 test('a target that no group could hold is refused', t => {
-  const example = project(t, { 'examples/shown.rs': 'fn main() {}\n' }, '[[example]]\nname = "shown"\ntest = true\n');
-  assert.throws(() => testFiles(example), /shown is not a file of tests\//);
-  for (const setting of ['path = "elsewhere.rs"', 'required-features = ["on"]', 'harness = false']) {
-    const declared = project(t, { 'tests/declared.rs': '' }, `[[test]]\nname = "declared"\n${setting}\n`);
-    assert.throws(() => testFiles(declared), /has a \[\[test\]\] table/);
-  }
+  const elsewhere = project(t, { 'elsewhere/declared.rs': '' }, '[[test]]\nname = "declared"\npath = "elsewhere/declared.rs"\n');
+  assert.throws(() => testFiles(elsewhere), /declared is not a file of tests\//);
+  const gated = project(t, { 'tests/wanted.rs': '' }, '[features]\ndefault = ["on"]\non = []\n[[test]]\nname = "wanted"\nrequired-features = ["on"]\n');
+  assert.throws(() => testFiles(gated), /wanted has required-features/);
   for (const name of ['two-words', '1st', 'self', 'Self', '_']) {
     const folder = project(t, { [`tests/${name}.rs`]: '' });
     assert.throws(() => testFiles(folder), new RegExp(`Error: ${name} cannot name the module`));

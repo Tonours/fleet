@@ -154,6 +154,14 @@ test('without a receipt a text leaves once the device lost it and the conversati
   const kept = propose(mine, was, []);
   assert.deepEqual(remaining(kept, propose(mine, now, []), changed, nowhere), kept, 'the device has it by its id');
   assert.deepEqual(remaining(open, empty, both, (about) => about === tarifs.canonical), { ...open, own: '' }, 'with a file here');
+  const bare = propose(mine, started, []);
+  const attached = [`Réf : ${started.canonical}\n\nAnalyse les pièces jointes.\n\n[Pièce jointe : capture.png (image/png, 12 o) -> /tmp/capture.png]`];
+  assert.deepEqual(remaining(bare, mine, attached, nowhere), mine, 'an unfinished proposal sent with a file alone leaves');
+  assert.deepEqual(remaining(bare, mine, attached, (about) => about === started.canonical), bare, 'unless this window has its own file for it');
+  const edited = typed(bare, 'Finalement, garde la grille.');
+  assert.deepEqual(remaining(edited, mine, attached, nowhere), edited, 'what the owner typed is not an attachment-only send');
+  const other = { ...started, canonical: 'question:q2 « Autre ? »' };
+  assert.deepEqual(remaining(propose(mine, other, []), mine, attached, nowhere), propose(mine, other, []), 'another question stays');
 });
 
 test('a draft that came from the device leaves with its message, one typed in this window stays', () => {

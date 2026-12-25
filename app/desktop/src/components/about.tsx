@@ -1,7 +1,7 @@
 import { X } from 'lucide-react';
 import { useLayoutEffect, type RefObject } from 'react';
 import { Button } from '#components/ui/button';
-import { inShort } from '../correction';
+import { sentSubject } from '../correction';
 import { References } from '../WebLink';
 import type { Proposal, Writing } from '../writing';
 
@@ -59,13 +59,9 @@ export function useItsEnd(field: RefObject<HTMLTextAreaElement | null>, about: P
   }, [field, about?.canonical]);
 }
 
-/** The first words of a reference are for who gets the message: what the owner reads comes after them. */
-const subjectOf = (reference: string) =>
-  reference.replace(/^(?:question|check):\S+ /, '').replace(/^(?:pr|review):/, 'la PR ');
-
 /** The same over a message that has left. */
 export const Sent = ({ reference }: { reference: string }) => (
   <p data-part="about" className="m-0 mb-1 text-muted-foreground">
-    À propos de <References text={inShort(subjectOf(reference))} />
+    À propos de <References text={sentSubject(reference)} />
   </p>
 );

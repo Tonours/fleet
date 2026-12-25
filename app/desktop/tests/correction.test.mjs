@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { observedAgents } from '../src/agents.ts';
-import { inShort, takeBack } from '../src/correction.ts';
+import { inShort, sentSubject, takeBack } from '../src/correction.ts';
 import { letter, propose, toSend } from '../src/writing.ts';
 
 const item = {
@@ -164,3 +164,18 @@ for (const [name, reading, note, edit] of [
     assert.equal(agent, undefined);
     assert.deepEqual(reference, { ...about(), note });
   });
+
+test('question ids that hold spaces stay apart when their drafts meet', () => {
+  const first = about({ id: 'a specialist asked', question: 'Première question ?' });
+  const second = about({ id: 'a go that no agent waits for', question: 'Seconde question ?' });
+  const touched = propose({ own: '', proposals: [] }, { ...first, wrote: 'Finalement, oui.' }, []);
+  const both = propose(touched, { ...second, wrote: 'Finalement, non.' }, []);
+  assert.equal(both.proposals.length, 2);
+  assert.equal(both.proposals[0].text, 'Finalement, oui.');
+  assert.equal(both.proposals[1].text, 'Finalement, non.');
+  assert.equal(inShort(first.canonical.replace(/^\S+ /, '')), `${first.label}, répondu pour moi : « ${item.answer} »`);
+  assert.equal(sentSubject('thread:t2 portail/filtres-de-recherche'), 'portail/filtres-de-recherche');
+  assert.equal(sentSubject(first.canonical), `${first.label}, répondu pour moi : « ${item.answer} »`);
+  assert.equal(sentSubject('check:unknown:01K1 Page des tarifs'), 'Page des tarifs');
+  assert.equal(sentSubject('pr:atelier/portail#42'), 'la PR atelier/portail#42');
+});

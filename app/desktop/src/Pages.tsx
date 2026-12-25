@@ -364,7 +364,7 @@ const names = { every: 'Tous les sujets', waits: 'Ce qui t’attend', decided: '
 /** What the Chief reads: the exact thread, then its name. */
 function reference(ref: AgentExactRef, name: string, board: Reading): ChatReference {
   const member = board.desktop.missions.flatMap(({ members }) => members).find(({ id }) => id === ref.memberId);
-  return { label: name, canonical: `thread:${ref.memberId} ${member ? `${member.project}/${member.slug}` : name}` };
+  return { label: name, canonical: `thread:${encodeURI(ref.memberId)} ${member ? `${member.project}/${member.slug}` : name}` };
 }
 
 export function Pages({

@@ -68,7 +68,7 @@ import {
 } from './dialogue';
 import type { Given } from './useAnswers';
 import {
-  answers, housed, inField, joins, keepWriting, letter, over, propose, putAway, received, remaining, restored, sending,
+  answers, attachmentOnly, housed, inField, joins, keepWriting, letter, over, propose, putAway, received, remaining, restored, sending,
   toSend, typed, type ChatReference, type Writing,
 } from './writing';
 import {
@@ -1486,7 +1486,7 @@ export function Conversation({
         return;
       }
     }
-    const body = letter(about, words.trim() ? words : 'Analyse les pièces jointes.', attachmentLines);
+    const body = letter(about, words.trim() ? words : attachmentOnly, attachmentLines);
     if (body === null) {
       setBusy(false);
       setFeedback('Message trop long. Limite de 8 Kio.');

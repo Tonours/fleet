@@ -168,6 +168,9 @@ export function over(device: Writing, shown: Writing, wrote: ReadonlySet<string 
   };
 }
 
+/** What leaves when the owner sends files without writing any words. */
+export const attachmentOnly = 'Analyse les pièces jointes.';
+
 /**
  * Without a receipt left to read, a text has left when the device no longer keeps it and the conversation has a
  * message with its very words, about the same thing. Another window sent it: this one would send it again. The device
@@ -181,13 +184,18 @@ export function remaining(
 ): Writing {
   const sent = messages.map(extractOriginalDraftFromBody);
   const subject = (about?: string) => about && subjectOf(about);
-  const left = (words: string, about?: string) =>
-    !here(about) && sent.some(({ text, reference }) => text === words && subject(reference) === subject(about));
+  const left = (words: string, about?: string, fallback?: string) =>
+    !here(about) &&
+    sent.some(
+      ({ text, reference }) =>
+        (text === words || (fallback !== undefined && text === fallback)) && subject(reference) === subject(about),
+    );
   return {
     own: !device.own && left(own) ? '' : own,
     proposals: proposals.filter(
-      ({ canonical, text }) =>
-        device.proposals.some((one) => subjectOf(one.canonical) === subjectOf(canonical)) || !left(text, canonical),
+      (one) =>
+        device.proposals.some((kept) => subjectOf(kept.canonical) === subjectOf(one.canonical)) ||
+        !left(one.text, one.canonical, said(one) ? undefined : attachmentOnly),
     ),
   };
 }

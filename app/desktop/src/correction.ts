@@ -23,7 +23,8 @@ export function takeBack(
 ): { agent?: ObservedAgent; reference: ChatReference } {
   const reference = {
     label: asked(question),
-    canonical: `question:${id} « ${inOneLine(question, Infinity)} »${answered(inOneLine(answer, Infinity))}`,
+    /** One word for the id, whatever characters a question id holds. */
+    canonical: `question:${encodeURI(id)} « ${inOneLine(question, Infinity)} »${answered(inOneLine(answer, Infinity))}`,
     text: 'Finalement, ',
     unfinished: true,
   };
@@ -42,3 +43,7 @@ export const inShort = (subject: string) =>
     /^« (?:(.*?) », répondu pour moi : « (.*?)(?: »)?|(.*…))$/,
     (_, question: string, answer: string, cut?: string) => (cut ? asked(cut) : asked(question) + answered(inOneLine(answer))),
   );
+
+/** The first words of a reference are for who gets the message: what the owner reads comes after them. */
+export const sentSubject = (reference: string) =>
+  inShort(reference.replace(/^(?:question|check|thread):\S+ /, '').replace(/^(?:pr|review):/, 'la PR '));

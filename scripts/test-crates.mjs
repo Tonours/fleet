@@ -56,15 +56,15 @@ export function owners(names, read) {
 }
 
 /**
- * In a group, the root of a test file is its own module: `crate::` becomes `crate::<file>::`, except in strings, in
- * comments and before `common`, which every root has.
+ * In a group, the root of a test file is its own module: `crate::` becomes `crate::r#<file>::`, except in strings, in
+ * comments and before `common`, which every root has. `r#` lets the file have the name of a keyword.
  */
 export function rooted(text, names) {
   const pattern = /\bb?r(#*)"[\s\S]*?"\1|'\\?"'|"(?:[^"\\]|\\[\s\S])*"|\/\/.*|\/\*[\s\S]*?\*\/|\bcrate::(\w*)/g;
   return text.replaceAll(pattern, (found, _, next) => {
     if (next === undefined || next === 'common') return found;
     if (names.length !== 1) throw new Error(`${names.join(' and ')} load the same file, so its ${found} has no single meaning in a group. Name it with super:: instead`);
-    return found.replace('crate::', `crate::${names[0]}::`);
+    return found.replace('crate::', `crate::r#${names[0]}::`);
   });
 }
 
@@ -109,7 +109,7 @@ export function writeGroups(root, count) {
     const modules = [
       'mod common;\n#[allow(unused_imports)]\nuse common::*;',
       ...[...helpers].map(([helper, name]) => `#[path = "common/${helper}.rs"]\nmod ${name};`),
-      ...group.map(name => `#[path = "../${GROUP}/${name}.rs"]\nmod ${name};`),
+      ...group.map(name => `#[path = "../${GROUP}/${name}.rs"]\nmod r#${name};`),
     ];
     writeFileSync(join(tests, `${target}.rs`), `${modules.join('\n')}\n`);
     return target;

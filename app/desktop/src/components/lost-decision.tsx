@@ -26,7 +26,7 @@ export function LostDecision({
   const [next] = line.next ?? [];
   return (
     <div data-part="ask-decision">
-      <Asked name={question.asker} text={question.text} headingId={headingId} at={at} />
+      <Asked name={question.asker} text={question.text} until={question.deadline} headingId={headingId} at={at} />
       <StatusLabel as="p" role="status" tone="warning" className="mt-3 mb-0 text-sm/5">
         {readOnly ? 'Décision en lecture seule.' : 'Décision absente du dernier relevé des demandes à traiter.'} Envoi
         suspendu.

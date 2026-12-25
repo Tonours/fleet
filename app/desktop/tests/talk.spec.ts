@@ -182,7 +182,7 @@ for (const way of ['down', 'up'])
       const { top } = rows[6].getBoundingClientRect();
       const more = document.createElement('p');
       more.style.height = '150px';
-      rows[down ? 0 : 7].append(more);
+      rows[0].append(more);
       await frames();
       return rows[6].getBoundingClientRect().top - top;
     }, way === 'down');

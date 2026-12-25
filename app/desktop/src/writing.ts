@@ -89,12 +89,18 @@ export const putAway = ({ own, proposals }: Writing): Writing =>
 /**
  * A message has left, and its own text with it. What was written since stays, and so does every other text:
  * one about a proposal that is gone takes nothing. When another window sent it, `files` are the ones of this
- * window: they did not leave, so the proposal that they are for stays with them, to send.
+ * window: they did not leave, so the proposal that they are for stays with them, to send. Once `apart`, the text
+ * of the owner is no more the one draft of an older app: what that app sent takes nothing of it.
  */
-export function received({ own, proposals }: Writing, sent: StoredPendingMessage, files: readonly { about?: string }[] = []): Writing {
+export function received(
+  { own, proposals }: Writing,
+  sent: StoredPendingMessage,
+  files: readonly { about?: string }[] = [],
+  apart = false,
+): Writing {
   const { reference } = matchRecoveredDraft(sent, null);
   const about = proposals.find(({ canonical }) => canonical === reference);
-  if (sent.reference && !about) return { own, proposals };
+  if (!about && (sent.reference || (apart && sent.draft === undefined))) return { own, proposals };
   const { clearDraft } = matchRecoveredDraft(sent, about?.text ?? own);
   if (!clearDraft) return { own, proposals };
   if (about && files.some((file) => file.about === reference))

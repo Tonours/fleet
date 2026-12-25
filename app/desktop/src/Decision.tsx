@@ -854,8 +854,9 @@ export function Decision({
   }, [draft?.answers]);
 
   /**
-   * No answer leaves without its question: one that does not show comes back first. Where the questions cannot
-   * all show with the button, each of them comes back once.
+   * No answer leaves without its question: one that does not show comes back first. Where the first question
+   * and the button can show together, so can all that is between them: every question shows after one press, and
+   * the next one sends. Where they cannot, each question comes back once.
    */
   function recalls(request: Element, answers: Answer[]) {
     if (reread.current?.answers !== answers) reread.current = { answers, questions: new Set() };

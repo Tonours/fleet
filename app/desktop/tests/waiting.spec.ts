@@ -398,7 +398,9 @@ test('A refused send keeps its place, and its answer, before what waits next', {
 test('An answer on its way keeps its place when a reading gives its question as read-only', { tag: '@flow' }, async ({ page }) => {
   let failed = false;
   const rig = await open(page, (board) => {
-    for (const one of board.needsYou.questions.items) if (failed && one.id === 'group') one.actionable = false;
+    const one = board.needsYou.questions.items.find(({ id }) => id === 'group')!;
+    one.deadline = Date.parse(board.at) + 3_600_000;
+    if (failed) one.actionable = false;
   }, true, true, { prepare: alone });
   await option(page).first().click();
   const held = rig.holdRequest('answer');
@@ -413,6 +415,52 @@ test('An answer on its way keeps its place when a reading gives its question as 
   await expect(card(page)).toContainText('Aucun envoi enregistré.');
   await rig.refresh();
   await expect(request(page)).toContainText('Décision en lecture seule.');
+  await expect(request(page).locator('time').first()).toHaveText(/^avant /);
+});
+
+test('An answer found again without its words says who got it, and no more once the daemon lost its receipt', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, undefined, true, true, { prepare: alone });
+  await option(page).first().click();
+  const sent = rig.holdRequest('answer');
+  await card(page).getByRole('button', { name: 'Envoyer la réponse' }).click();
+  await expect.poll(sent.waiting).toBe(true);
+  sent.release('timeout');
+  await expect(card(page).getByRole('button', { name: 'Vérifier l’envoi' })).toBeVisible();
+  const operation = await page.evaluate(() => {
+    const [key, operation] = Object.entries(localStorage).find(([name]) => name.includes(':decision:') && name.endsWith(':pending'))!;
+    localStorage.removeItem(key.replace(/:pending$/, ':draft'));
+    return operation;
+  });
+  const held = rig.holdRequest('decision');
+  await page.reload();
+  await expect.poll(held.waiting).toBe(true);
+  held.release({
+    state: 'committed', operation, id: 'group', committed: '2026-12-14T12:00:00Z',
+    recipients: [{ thread: 't0', label: 'Interface', state: 'pending' }],
+  });
+  await expect(told(page)).toContainText('Interface aura ta réponse à son réveil.');
+  // Its peer has no such receipt.
+  const calls = journal(rig.chat);
+  const asked = () => calls.filter(({ decision }) => decision && 'operation' in decision).length;
+  await poll(page);
+  await expect(told(page)).toContainText('Ta réponse est enregistrée.');
+  const once = asked();
+  await poll(page);
+  await poll(page);
+  expect(asked(), 'nothing more to ask').toBe(once);
+});
+
+test('On one page the next request comes where the last one was, and what became of the answer right under it', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 944 });
+  await open(page, undefined, true, true, { prepare: alone });
+  const y = await top(headline(page));
+  await option(page).first().click();
+  await card(page).getByRole('button', { name: 'Envoyer la réponse' }).click();
+  await expect(words(page)).toHaveText('On garde les raccourcis du menu précédent ?');
+  await expect(told(page)).toHaveCount(1);
+  await expect.poll(async () => Math.abs((await top(headline(page))) - y)).toBeLessThan(2);
+  const end = (await request(page).boundingBox())!;
+  expect(await top(told(page))).toBeGreaterThanOrEqual(end.y + end.height);
 });
 
 /** The answer to a decision waits until it is let go. */
@@ -654,24 +702,29 @@ test('What an older app sent about something leaves its one draft with the recei
   await expect(composer(page)).toHaveValue('');
 });
 
-test('What another window sent about something leaves the same words that the owner wrote in this one', { tag: '@flow' }, async ({ page }) => {
-  const rig = await open(page, (board) => { board.needsYou.questions = { items: [], more: 0 }; }, true, true, {
-    prepare: (chat) => seedMessages(chat, 1),
+for (const [what, own] of [
+  ['another window sent', { draft: 'D’accord', reference: 'pr:atelier/portail#42' }],
+  ['an older window sent', {}],
+] as const)
+  test(`What ${what} about something leaves the same words that the owner wrote in this one`, { tag: '@flow' }, async ({ page }) => {
+    const rig = await open(page, (board) => { board.needsYou.questions = { items: [], more: 0 }; }, true, true, {
+      prepare: (chat) => seedMessages(chat, 1),
+    });
+    const [turn] = rig.chat.turns;
+    turn.message = 'Réf : pr:atelier/portail#42\n\nD’accord';
+    const { operation, previous, message } = turn;
+    await composer(page).fill('D’accord');
+    const pending = await page.evaluate((sent) => {
+      const key = `fleet:dialogue:local:${sent.epoch}:global:pending`;
+      localStorage.setItem(key, JSON.stringify(sent));
+      return key;
+    }, {
+      epoch: rig.state.epoch, conversation: 'global', operation, previous, message, ...own,
+    });
+    await poll(page);
+    await expect.poll(() => page.evaluate((key) => localStorage.getItem(key), pending)).toBe(null);
+    await expect(composer(page)).toHaveValue('D’accord');
   });
-  const { operation, previous, message } = rig.chat.turns[0];
-  await composer(page).fill('D’accord');
-  const pending = await page.evaluate((sent) => {
-    const key = `fleet:dialogue:local:${sent.epoch}:global:pending`;
-    localStorage.setItem(key, JSON.stringify(sent));
-    return key;
-  }, {
-    epoch: rig.state.epoch, conversation: 'global', operation, previous, message,
-    draft: 'D’accord', reference: 'pr:atelier/portail#42',
-  });
-  await poll(page);
-  await expect.poll(() => page.evaluate((key) => localStorage.getItem(key), pending)).toBe(null);
-  await expect(composer(page)).toHaveValue('D’accord');
-});
 
 test('A message that arrives after its proposal was put away leaves the same words of the owner', { tag: '@flow' }, async ({ page }) => {
   const rig = await open(page, (board) => {
@@ -872,6 +925,33 @@ test('A message that another window sent leaves the file of this one with what i
   await expect(about(page)).toHaveCount(0);
   await expect(files).toHaveCount(0);
   await expect(composer(page)).toHaveValue('');
+});
+
+test('A file whose message did not leave stays when another window has its message', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, (board) => { board.needsYou.questions = { items: [], more: 0 }; }, true, true);
+  const files = page.locator('[data-part=attachment-chip]');
+  const { handle } = rig.chat;
+  let lost = true;
+  rig.chat.handle = (q) => (lost && q.message ? 'timeout' : handle(q));
+  await composer(page).fill('Lis ce fichier');
+  await addFile(page, 'ici.txt');
+  await expect(files).toHaveText([/ici\.txt/]);
+  await composer(page).press('Enter');
+  await page.getByRole('button', { name: 'Reprendre le brouillon' }).click();
+  await expect(page.getByRole('button', { name: 'Reprendre le brouillon' })).toHaveCount(0);
+  lost = false;
+
+  handle({ message: { message: 'Bonsoir', conversation: 'global', epoch: rig.state.epoch, operation: 'autre', previous: 0 } });
+  const { operation, previous, message } = rig.chat.turns.at(-1)!;
+  const pending = await page.evaluate((sent) => {
+    const key = `fleet:dialogue:local:${sent.epoch}:global:pending`;
+    localStorage.setItem(key, JSON.stringify(sent));
+    return key;
+  }, { epoch: rig.state.epoch, conversation: 'global', operation, previous, message, draft: 'Bonsoir' });
+  await poll(page);
+  await expect.poll(() => page.evaluate((key) => localStorage.getItem(key), pending)).toBe(null);
+  await expect(composer(page)).toHaveValue('Lis ce fichier');
+  await expect(files).toHaveText([/ici\.txt/]);
 });
 
 test('A file read once its message is sent, under another proposal, waits in the field of the owner', { tag: '@flow' }, async ({ page }) => {
@@ -1228,6 +1308,23 @@ test('The list of who works holds them alone, and keeps one when another of its 
   await working();
 });
 
+test('Two that work under one name are two, and one that two missions follow is one', { tag: '@flow' }, async ({ page }) => {
+  let alike = false;
+  const rig = await open(page, (board) => {
+    board.needsYou.questions = { items: [], more: 0 };
+    board.desktop.agents = [];
+    const [mission] = board.desktop.missions;
+    const [first] = mission.members;
+    const iris = { ...first, state: 'working', work: null, activity: null, pane: { ...first.pane!, agent: 'Iris', state: 'working' } } as typeof first;
+    board.desktop.missions = alike ? [] : ['m1', 'm2'].map((id) => ({ ...mission, id, members: [iris] }));
+    board.desktop.others = alike ? ['s1', 's2'].map((session) => ({ session, name: 'Iris', state: 'working' })) : [];
+  }, true, true);
+  await expect(line(page)).toHaveText('Iris travaille.');
+  alike = true;
+  await rig.refresh();
+  await expect(line(page)).toHaveText('Iris (activité 1 sur 2) et Iris (activité 2 sur 2) travaillent.');
+});
+
 test('Escape leaves one thing at a time, and nothing picked or written is lost', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1512, height: 944 });
   await open(page, (board) => {
@@ -1429,6 +1526,7 @@ for (const [what, options] of [
       const review = await reviewChoices(page);
       const held = rig.holdRequest('answer');
       await review.getByRole('button', { name: 'Envoyer les 3 réponses' }).click();
+      await expect.poll(held.waiting).toBe(true);
       held.release('timeout');
       await expect(card(page).getByRole('button', { name: 'Vérifier l’envoi' })).toBeVisible();
       rig.holdRequest('decision');
@@ -1540,6 +1638,7 @@ const long = (chat: Chat) => {
 
 for (const [what, width, height] of [
   ['an answer too far from its question to show with it', 390, 700],
+  ['the review of linked answers in a window that holds its first question and its button, not its title', 1280, 700],
   ['the review of linked answers in a window too low for it', 1280, 640],
   ['the review of linked answers in a window that shows one at a time', 1280, 500],
 ] as const)

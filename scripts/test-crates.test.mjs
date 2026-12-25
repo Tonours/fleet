@@ -93,6 +93,9 @@ test('a target that no group could hold is refused', t => {
   assert.throws(() => testFiles(gated), /wanted has required-features/);
   const hyphenated = project(t, { 'tests/two-words.rs': '' });
   assert.throws(() => testFiles(hyphenated), /two-words cannot name the module/);
+  const load = 'mod common;\n#[path = "common/threads.rs"]\nmod support;\n';
+  const helper = project(t, { 'tests/common/mod.rs': '', 'tests/common/threads.rs': '', 'tests/one.rs': load, 'tests/two.rs': load, 'tests/support.rs': '' });
+  assert.throws(() => writeGroups(helper, 1), /support\.rs has the name of a module/);
 });
 
 for (const args of [[], ['0'], ['1.5'], ['four']]) {

@@ -93,6 +93,8 @@ export function writeGroups(root, count) {
   const names = testFiles(root);
   const texts = names.map(name => readFileSync(join(tests, `${name}.rs`), 'utf8'));
   const helpers = sharedHelpers(texts);
+  const taken = names.find(name => ['common', ...helpers.values()].includes(name));
+  if (taken) throw new Error(`${taken}.rs has the name of a module that every group makes of tests/common. Give the file another one`);
   const loaded = owners(names, file => readFileSync(join(tests, file), 'utf8'));
   for (const file of loaded.keys()) refuseExactNames(file, readFileSync(join(tests, file), 'utf8'));
   cpSync(tests, copy, { recursive: true });

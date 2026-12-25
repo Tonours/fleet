@@ -198,14 +198,14 @@ export function MovedColumn({
             <ul className="m-0 list-none p-0">
               {decided.shown.map((item) => (
                 <li key={item.id} className="px-(--inset) py-3">
-                  <p id={asked + item.id} className="m-0 line-clamp-3 text-base font-medium text-foreground">
+                  <p id={asked + encodeURIComponent(item.id)} className="m-0 line-clamp-3 text-base font-medium text-foreground">
                     {item.question}
                   </p>
                   <p className="m-0 line-clamp-3 text-base text-foreground">{item.answer}</p>
                   <p className="m-0 mt-1 text-sm">
                     <AskedBy
                       item={item}
-                      question={asked + item.id}
+                      question={asked + encodeURIComponent(item.id)}
                       board={board}
                       when={(at) => dateLabel(at, board.at)}
                       /** Two of many keep to the words this column can hold: their page has the button. */

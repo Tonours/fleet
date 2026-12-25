@@ -109,13 +109,13 @@ export function DecidedPage({ decided, board, takeBack }: {
               tabIndex={-1}
               className="py-3 outline-none first:pt-0"
             >
-              <p id={page + item.id} className={cn(words, 'font-medium')}>
+              <p id={page + encodeURIComponent(item.id)} className={cn(words, 'font-medium')}>
                 {item.question}
               </p>
               <p className={words}>{item.answer}</p>
               {item.why && <p className={words}>{item.why}</p>}
               <p className="m-0 mt-1 text-sm">
-                <AskedBy item={item} question={page + item.id} board={board} when={(at) => dateLabel(at, now)} takeBack={takeBack}>
+                <AskedBy item={item} question={page + encodeURIComponent(item.id)} board={board} when={(at) => dateLabel(at, now)} takeBack={takeBack}>
                   {authors[item.by]}
                 </AskedBy>
               </p>

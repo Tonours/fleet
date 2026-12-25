@@ -332,8 +332,6 @@ fn access_refusal(
         return None;
     }
     let classified = caller();
-    // Trusted same-user OS boundary: an orphan reparented under PID 1 (Linux or macOS) can
-    // still reach `Caller::Owner`, an accepted limit documented in ADR 0053 and docs/superagent.md.
     if access == Access::OwnerTerminal {
         return match classified {
             Caller::Owner => None,

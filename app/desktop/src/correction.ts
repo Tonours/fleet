@@ -28,7 +28,9 @@ export function takeBack(
     text: 'Finalement, ',
     unfinished: true,
   };
-  const agent = agents.find((one) => one.thread?.member === thread);
+  const matching = thread ? agents.filter((one) => one.thread?.member === thread) : [];
+  if (matching.length > 1) return { reference: { ...reference, note: 'Son agent n’est pas joignable d’ici.' } };
+  const agent = matching[0];
   if (agent?.finished) return { reference: { ...reference, note: agentFinished } };
   if (agent?.hears && agent.exactRef?.privateRoot && agentDialogue && agentSend) return { agent, reference };
   return { reference: { ...reference, note: agent ? 'Son agent n’est pas joignable d’ici.' : 'Son agent n’est plus joignable.' } };

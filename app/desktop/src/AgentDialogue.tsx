@@ -501,7 +501,7 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
         note: agentFinished,
         taken() {
           const kept = uncovered(waiting(key));
-          if (inField(kept) === words) write(putAway(kept));
+          if (kept.proposals.at(-1)?.canonical === top?.canonical && inField(kept) === words) write(putAway(kept));
         },
       };
     },

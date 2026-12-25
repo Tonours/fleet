@@ -216,8 +216,9 @@ export function letter(about: Pick<Proposal, 'canonical'> | undefined, ...parts:
   const whole = told(about?.canonical);
   if (room(whole) >= 0) return whole;
   const { canonical = '' } = about ?? {};
+  const prefix = /^(?:question:\S+|check:[^\s:]+:\S+|thread:\S+) /.exec(canonical)?.[0] ?? '';
   const { read } = encoder.encodeInto(canonical, new Uint8Array(Math.max(0, room(told('…')))));
-  return read < least ? null : told(canonical.slice(0, read) + '…');
+  return read < Math.max(least, prefix.length + 20) ? null : told(canonical.slice(0, read) + '…');
 }
 
 /** An agent has a message, and its receipt holds nothing else: the text that made it has left. */

@@ -154,6 +154,7 @@ for (const [name, reading, note, edit] of [
   ['was deleted', board([member('t1')]), gone, { asker: null }],
   ['has no thread', board([member('t1')]), gone, { thread: null }],
   ['is in two missions', board([member('t4'), member('t4')]), away],
+  ['is in two missions with distinct generations', board([member('t4', { generation: 'g1' }), member('t4', { generation: 'g2' })]), away],
   ['has no root', board([member('t4', { privateRoot: null })]), away],
   ['is starting', board([member('t4', { state: 'starting' })]), away],
   ['can only be read from here', board([member('t4')], { agentSend: false }), away],
@@ -178,4 +179,11 @@ test('question ids that hold spaces stay apart when their drafts meet', () => {
   assert.equal(sentSubject(first.canonical), `${first.label}, répondu pour moi : « ${item.answer} »`);
   assert.equal(sentSubject('check:unknown:01K1 Page des tarifs'), 'Page des tarifs');
   assert.equal(sentSubject('pr:atelier/portail#42'), 'la PR atelier/portail#42');
+});
+
+test('a long encoded question id is never truncated mid-prefix', () => {
+  const longId = 'é'.repeat(128);
+  assert.equal(sent('a'.repeat(7500), { id: longId }), null, 'refuses rather than truncating the routing prefix');
+  const fit = sent('a'.repeat(6500), { id: longId });
+  assert.ok(fit?.startsWith(`Réf : question:${encodeURI(longId)} « `), 'keeps full routing prefix and question start');
 });

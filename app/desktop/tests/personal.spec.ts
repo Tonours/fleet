@@ -350,8 +350,42 @@ test('A base-only change rereads the detail once', { tag: '@flow' }, async ({ pa
   await page.getByRole('button', { name: 'Lire les fichiers' }).click();
   await expect.poll(hold.calls).toBe(1);
   hold.release({ version: 1, state: 'changed' });
+  const reread = rig.holdRequest('personal');
+  await expect.poll(reread.calls).toBe(1);
+  await expect(page.getByText(/GitHub lu le/)).toHaveCount(0);
+  reread.release(personalPage({ head: 'a'.repeat(40) }, Date.now()));
+  const again = rig.holdRequest('personal');
   await expect(page.getByRole('button', { name: 'Lire les fichiers' })).toBeEnabled();
   await expect(page.getByText(/GitHub lu le/)).toBeVisible();
+  expect(again.calls()).toBe(0);
+});
+
+test('Files of the commit before never join the next one', { tag: '@flow' }, async ({ page }) => {
+  let head = 'a'.repeat(40);
+  const rig = await open(
+    page,
+    (b) => {
+      personal(b);
+      b.prs!.groups![0].items[0].head = head;
+    },
+    true,
+  );
+  await page.keyboard.press('p');
+  await page.getByRole('button', { name: 'Fichiers', exact: true }).click();
+  const before = rig.holdRequest('personal');
+  await page.getByRole('button', { name: 'Lire les fichiers' }).click();
+  await expect.poll(before.calls).toBe(1);
+  const late = personalPage({ head, files: 1 }, Date.now());
+  const after = rig.holdRequest('personal');
+  head = 'b'.repeat(40);
+  await rig.refresh();
+  await expect.poll(after.calls).toBe(1);
+  after.release(personalPage({ head }, Date.now()));
+  await expect(page.getByText('Fichiers · 0 sur 1')).toBeVisible();
+  before.release(late);
+  await rig.refresh();
+  await expect(page.getByText('Fichiers · 0 sur 1')).toBeVisible();
+  await expect(page.getByText(/icon\.png/)).toHaveCount(0);
 });
 
 test('Restoring proofs clears an old GitHub error', { tag: '@flow' }, async ({ page }) => {

@@ -14,10 +14,9 @@ fn messenger_with_storage(f: &Fake, storage: Rc<Storage>) -> Rc<Slack> {
         &f.bin.join("test-helper"),
         "#!/bin/sh\necho xoxb-localtestonly\n",
     );
-    write_script(
-        &f.bin.join("test-post"),
-        include_str!("../fixtures/review-slack.py"),
-    );
+    if !f.bin.join("test-post").exists() {
+        f.stub("test-post", review_slack::answer);
+    }
     let mut config = SlackConfig {
         review_followup: f.bin.join("follow").exists(),
         owner: "UOWNER".into(),
@@ -649,7 +648,7 @@ fn delegated_review_tracks_the_decision_and_recovers_each_lost_receipt() {
         // Recreate the desktop-facing services and read the complete chain
         // from the same isolated database after the owner has been away.
         let expected = desktop(f, &c.l, json!({"action":"detail","id":"uuid"})).await;
-        let reopened = Rc::new(Storage::open(format!("{}/fleet.sqlite", c.env.dir)).unwrap());
+        let reopened = Rc::new(open_storage(format!("{}/fleet.sqlite", c.env.dir)).unwrap());
         let mut deps = f.deps(LinearMode::Live);
         deps.storage = reopened.clone();
         let linear = create_linear(deps);
@@ -1798,7 +1797,7 @@ fn replacement(mode: Replacement) {
                 rejected_retirements(&c, &raw, &retire, earlier).await;
                 c.slack.stop().await;
                 fs::remove_file(f.bin.join("follow")).unwrap();
-                let db = Rc::new(Storage::open(format!("{}/fleet.sqlite", e.dir)).unwrap());
+                let db = Rc::new(open_storage(format!("{}/fleet.sqlite", e.dir)).unwrap());
                 let off = messenger_with_storage(f, db.clone());
                 let fresh = service_with_storage(f, e, db);
                 fresh.follow_reviews(&off).await.unwrap();
@@ -1820,7 +1819,7 @@ fn replacement(mode: Replacement) {
                 assert_eq!(e.panes.starts.borrow().len(), ids.len());
                 assert_eq!(c.call(retire.clone()).await["state"], "retired");
                 fs::remove_file(f.bin.join("follow")).unwrap();
-                let reopened = Rc::new(Storage::open(format!("{}/fleet.sqlite", e.dir)).unwrap());
+                let reopened = Rc::new(open_storage(format!("{}/fleet.sqlite", e.dir)).unwrap());
                 let off = messenger_with_storage(f, reopened.clone());
                 let cold = service_with_storage(f, e, reopened);
                 assert_eq!(

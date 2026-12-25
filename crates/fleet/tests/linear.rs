@@ -1,6 +1,7 @@
 mod common;
 
 use common::database::open_storage;
+use common::stub::{Call, Reply, Stub};
 use common::support::run;
 use common::temp_dir;
 use fleet::config::schema::{
@@ -162,6 +163,7 @@ fn full(issue: &Issue) -> Value {
 }
 
 struct Fake {
+    stubs: RefCell<Vec<Stub>>,
     _dir: TempDir,
     bin: PathBuf,
     intake: PathBuf,
@@ -253,6 +255,7 @@ fn fake() -> Fake {
     fs::write(bin.join("key"), format!("{KEY}\n")).expect("key");
     let storage = Rc::new(open_storage(dir.path().join("fleet.sqlite")).expect("storage"));
     let fake = Fake {
+        stubs: RefCell::default(),
         _dir: dir,
         bin,
         intake,
@@ -358,6 +361,13 @@ fn ok(text: &str) -> CallResult<DaemonOneShotResult> {
 }
 
 impl Fake {
+    /// Installs a program that this test answers for.
+    fn stub(&self, name: &str, answer: fn(&Path, &Call) -> Reply) {
+        let root = self.bin.clone();
+        let stub = Stub::install(&self.bin.join(name), move |call| answer(&root, call));
+        self.stubs.borrow_mut().push(stub);
+    }
+
     fn respond(&self, name: &str, value: &Value) {
         fs::write(self.bin.join(format!("{name}.json")), value.to_string()).expect("respond");
     }
@@ -4826,6 +4836,10 @@ fn desktop_reopened_ticket_uses_a_fresh_verification_branch_and_grant() {
 #[path = "common/proofs.rs"]
 mod proofs;
 
+#[path = "common/proof_gh.rs"]
+mod proof_gh;
+#[path = "common/review_slack.rs"]
+mod review_slack;
 #[allow(dead_code)]
 #[path = "slack/support.rs"]
 mod slack_support;

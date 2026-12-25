@@ -22,17 +22,32 @@ use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
 /// `process.execPath`: the real `node` binary the fixtures run with (a PATH
-/// shim is a shell script and cannot be a shebang interpreter).
+/// shim is a shell script and cannot be a shebang interpreter). `node` is only
+/// started to ask it when the first one of the PATH is such a shim.
 pub fn node_path() -> PathBuf {
     static PATH: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     PATH.get_or_init(|| {
-        let output = std::process::Command::new("node")
-            .args(["-p", "process.execPath"])
-            .output()
-            .expect("run node");
-        PathBuf::from(String::from_utf8(output.stdout).expect("utf8").trim())
+        let path = std::env::var_os("PATH").expect("a PATH");
+        std::env::split_paths(&path)
+            .map(|folder| folder.join("node"))
+            .find(|file| file.is_file())
+            .and_then(|file| file.canonicalize().ok())
+            .filter(|file| file.ends_with("node") && !is_script(file))
+            .unwrap_or_else(|| {
+                let output = std::process::Command::new("node")
+                    .args(["-p", "process.execPath"])
+                    .output()
+                    .expect("run node");
+                PathBuf::from(String::from_utf8(output.stdout).expect("utf8").trim())
+            })
     })
     .clone()
+}
+
+fn is_script(file: &Path) -> bool {
+    let mut start = [0; 2];
+    let read = fs::File::open(file).and_then(|mut file| file.read_exact(&mut start));
+    read.is_err() || start == *b"#!"
 }
 
 fn fixture(name: &str) -> String {

@@ -123,7 +123,8 @@ for (const detail of ['unlinked', 'ambiguous', 'unavailable'])
       await expect(panel.getByLabel('Destinataire Slack')).toHaveCount(0);
       if (history === 'refused') {
         await panel.getByText('Historique des demandes').click();
-        await expect(panel.getByText(/Envoi refusé/)).toBeVisible();
+        // Sent one hour before, on the day of the window: an hour alone.
+        await expect(panel.getByText(/Envoi refusé/)).toHaveText(/^\d\d:\d\d · /);
         return;
       }
       if (history === 'receipt') return;

@@ -173,13 +173,17 @@ export const point = (end: string) => (/[….]$/.test(end) ? '' : '.');
  * one reads the same. The daemon can write one thread in several ways: it keeps one name.
  */
 export function distinctNames(names: string[], board: Snapshot): (name: string) => string {
+  /** The key of the thread, then how a question is signed: an id tells nothing to a person. */
   const thread = (name: string) => {
-    const members = membersOf(name, board);
-    return members.length === 1 ? members[0].id : name;
+    const [member, ...others] = membersOf(name, board);
+    return member && !others.length ? [member.id, `${member.project}/${member.slug}`] : [name, name];
   };
-  const rows = new Map(names.map((name) => [thread(name), [shortName(name, board), wholeName(name, board), name]]));
+  const rows = new Map(names.map((name) => {
+    const [key, signature] = thread(name);
+    return [key, [shortName(name, board), wholeName(name, board), signature]];
+  }));
   return (name) => {
-    const row = rows.get(thread(name)) ?? [];
+    const row = rows.get(thread(name)[0]) ?? [];
     return row.find((text, i) => [...rows.values()].every((other) => other === row || other[i] !== text)) ?? shortName(name, board);
   };
 }

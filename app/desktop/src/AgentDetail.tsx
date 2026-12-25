@@ -47,12 +47,12 @@ function Now({ item, roster, when, latest }: {
   latest?: AgentLatest;
 }) {
   const said = latest && excerpt(latest.body);
-  // The present fact first, then what the terminal and the agent add to it.
-  const [present, ...beside] = [...new Set([item.present, ...item.beside, item.phaseLabel])].flatMap((label) => label ?? []);
+  // On a date that does not hold, what the agent announced is no present: « Détails » tells it, with a warning.
+  const announces = !item.workObservedInvalid;
   const facts = [
     item.tool && <span key="tool">Dernier outil · {item.tool}{item.toolAt != null && <span className="text-muted-foreground tabular-nums"> · {when(item.toolAt)}</span>}</span>,
-    item.waitingSummary && <span key="wait">Attente · <References text={item.waitingSummary} repo={item.pull?.repo} /></span>,
-    item.nextStep && item.nextStep !== item.waitingSummary &&
+    announces && item.waitingSummary && <span key="wait">Attente · <References text={item.waitingSummary} repo={item.pull?.repo} /></span>,
+    announces && item.nextStep && item.nextStep !== item.waitingSummary &&
       <span key="next">Prochaine étape · <References text={item.nextStep} repo={item.pull?.repo} /></span>,
   ].filter(Boolean);
   return (
@@ -61,8 +61,8 @@ function Now({ item, roster, when, latest }: {
         <h3 className="m-0 text-xs/5 font-semibold text-muted-foreground">
           {roster.stale ? `Au dernier relevé · ${roster.timeLabel}` : 'Maintenant'}
         </h3>
-        <StatusLabel tone={item.presentTone} className="font-medium">{present}</StatusLabel>
-        {beside.map((label) => <span key={label} className="text-foreground">· {label}</span>)}
+        <StatusLabel tone={item.presentTone} className="font-medium">{item.present}</StatusLabel>
+        {item.beside.map((label) => <span key={label} className="text-foreground">· {label}</span>)}
       </div>
       {roster.staleNotice && (
         <StatusLabel as="p" tone="warning" className="m-0 text-sm/5">

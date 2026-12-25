@@ -72,7 +72,7 @@ The button at the end of the bar names the source. Its menu holds **Tous les suj
 - **Dots.** An orange dot on **Fleet** says that a decision or a check waits for you there. A grey one on **Mes PR** or **Reviews** says that something came for you since your last visit on this device.
 - **Places are kept.** Changing space and coming back restores your scroll position, focus and draft. So does closing an agent that you opened from another space. A window that changes size keeps them too, with what you had opened.
 - **Names.** A list, a sentence and the title of a page give the words of a name, without its ticket, within 32 characters. A name that Fleet wrote for a pull request gives the title of this pull request, also once it is merged, or **PR 12** when no title is known. A number at the end of a name proves nothing alone: when neither its thread nor a list has this pull request, it stays a word, as in **Web 12 ci**. The tooltip and **Détails** give the whole name, with its ticket. Every screen gives it when another agent would read the same.
-- **Dates.** `08:20`, `hier, 19:12`, `mardi, 14:05`, then `12 déc.`. When the last reading is from another day, each date is whole: `12 déc., 19:12`. Only **Diagnostic** gives the whole date, with its seconds.
+- **Dates.** `08:20`, `hier, 19:12`, `mardi, 14:05`, then `12 déc.` from the seventh day. A state read from a late source keeps its hour: **CI en échec le 12 déc., 08:10**. When the last reading is from another day, each date is whole: `12 déc., 19:12`. Only **Diagnostic** gives the whole date, with its seconds.
 - **Zoom.** Ctrl or Command with `+`, `-` or `0`, or Ctrl and the mouse wheel. The zoom returns to 100 percent when the window closes.
 
 **Rechercher** (Ctrl or Command K) finds spaces, decisions, checks, pull requests, agents, settings and the entries of the menu in the current snapshot. Typing sends nothing and stores nothing. If an entry left the snapshot or changed meanwhile, the window says **Absent du dernier relevé** and never opens a neighbour instead. Escape returns to where you were, with your draft and text selection.
@@ -151,7 +151,7 @@ Only **Lu** marks the changes as read. Scrolling, typing and refreshing do not. 
 
 ### Watches and silence
 
-**Ce que je suis pour toi** lists the threads and outgoing reviews that Fleet follows. It appears when there is something to follow, when silence is on, or when you open it from search. You can stop a watch after a confirmation, and the mission keeps running. This window has no form to start one. Fleet keeps at most 100 watches.
+**Ce que je suis pour toi** lists the threads and outgoing reviews that Fleet follows. Two threads that read the same have their project before their name. It appears when there is something to follow, when silence is on, or when you open it from search. You can stop a watch after a confirmation, and the mission keeps running. This window has no form to start one. Fleet keeps at most 100 watches.
 
 The folded line names what needs a look:
 
@@ -218,14 +218,14 @@ The first one opens at the end of **Ce qui t’attend**, and from the search. Th
 - Each row is one observed activity, so the same name can appear twice. Sleeping threads are left out of the list and of its count.
 - A row and the page of its agent give the present fact beside the name, by the first rule that matches:
   1. It waits for you: its terminal is blocked, or it asks a question that the Chief does not decide.
-  2. It is done: its work is over, or its pull request is merged.
+  2. It is done: its work is over, or its pull request is merged. The work is in the branch, so an agent that fails after the merge stays done.
   3. It failed: the agent, its checks, or a conflict that **Mes PR** shows.
   4. It is silent: **Sans activité depuis 14 min**, once it has given no sign for ten minutes.
   5. It is done: its pull request is ready to merge, for its thread or in **Mes PR**, and its terminal is not at work.
   6. Else it is what Fleet sees of its terminal: **En cours**, or **Actif au relevé** when the reading is late.
 - When a rule before the fourth one gives the fact, a silence stands beside it: **CI en échec · Sans activité depuis 14 min**.
 - The page of the thread whose question is in the first column leaves this fact out.
-- Neither the [note](cli.md#fleet-note---text-text----clear) of an agent nor the phase it [announced](cli.md#fleet-activity---json-report) takes the place of its present fact. The phase stands beside it in the lists: **En cours · Phase annoncée · Tests**.
+- Neither the [note](cli.md#fleet-note---text-text----clear) of an agent nor the phase it [announced](cli.md#fleet-activity---json-report) takes the place of its present fact. The phase stands beside it in the lists: **En cours · Phase annoncée · Tests**. When the date of an announcement does not hold, a row says so, and only **Détails** gives what was announced.
 - The state of a pull request carries its hour while GitHub does not answer: **CI en échec à 08:10**. What Fleet reads in a terminal stays as it is.
 - An empty list does not prove that all work stopped. **Voir les agents bloqués** checks the open sessions when the daemon offers it.
 - Only a row that matches exactly one thread opens a detail. Fleet checks the daemon, the thread and the session again at each refresh, and never substitutes another agent.
@@ -262,7 +262,7 @@ Select a PR to read it without leaving the window:
 | **Fichiers** | Pages of 20 files, up to 3,000, each patch cut at 4,000 characters |
 | **Démo** | The preview deployment of this exact commit: ready, pending, failed or inactive, with a link to copy |
 
-A partial reading says how much it received. Zero results or a green sample do not prove that everything passes. A push replaces the detail of the previous revision and keeps the section you were reading. PRs from your forks are readable too.
+A partial reading says how much it received. Zero results or a green sample do not prove that everything passes. A push replaces the detail of the previous revision and keeps the section you were reading. PRs from your forks are readable too. **Mission liée** names the one mission that has this pull request. When several of its agents hold it, the state is the one that needs you first, so a failure is told before the work that goes on or is over.
 
 ## Reviews
 
@@ -449,7 +449,7 @@ The [protocol](protocol.md) describes each operation.
 
 ### Projection v1
 
-- **`desktop-snapshot`** returns the board fields the window uses, with `daemon.pid`, `daemon.startedAt`, the first journal and review pages, mission membership and omission counts. Use `board` for everything. A member carries its `fact` with live signals and a note, and its `base` without them. A `fact` names the Chief for each blocked thread, a `base` says `Answer question` while a question of the thread waits for you. When an older daemon sends no `base`, the window cuts the signals from `fact` and finds the asker by its name. The `pr` of a member keeps its `title` after the merge, when **Mes PR** no longer lists it. It accepts the previous cursor and up to 300 thread ids. The journal watermark covers one SQLite transaction. Panes, watchers and PRs are observed apart, with their own dates.
+- **`desktop-snapshot`** returns the board fields the window uses, with `daemon.pid`, `daemon.startedAt`, the first journal and review pages, mission membership and omission counts. Use `board` for everything. A member carries its `fact` with live signals and a note, and its `base` without them. A `fact` names the Chief for each blocked thread, a `base` says `Answer question` while a question of the thread waits for you. When an older daemon sends no `base`, the window cuts the signals from `fact` and finds the asker by its name. The `pr` of a member keeps its last `title` after the merge, when **Mes PR** no longer lists it. It accepts the previous cursor and up to 300 thread ids. The journal watermark covers one SQLite transaction. Panes, watchers and PRs are observed apart, with their own dates.
 - **`desktop-feed`** pages the journal: a cursor (`epoch`, `seq`, `witness`), a limit of 50 by default and 100 at most, and one bound, `before` or `after`. Events are ascending. A changed epoch, a cursor ahead of the journal or a witness that does not match resets the reading. A pruned part has an explicit boundary. A deleted thread keeps its id, and a slug never stands for identity. No screen shows this journal today.
 - **`desktop-reviews`** pages the retained attempts, newest first, with a total and a continuation key (`epoch`, `at`, `id`). Page limits are the same. While **Reviews** is visible, the client refreshes one loaded page per snapshot. If a continuation changed, it drops the following pages so that none is skipped.
 

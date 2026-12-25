@@ -236,24 +236,29 @@ test('Two agents of one name are two at work, each with its project', { tag: '@f
 
 test('The dot of a request stays beside the first line of a long name', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
+  // Longer than a line of this page in the narrowest font of a system.
+  const slug = 'prd-77-keep-the-filters-of-the-list-on-return-from-another-space-or-from-another-source';
   await day(page, (b) => {
     fleet(b);
+    b.desktop.missions[2].members[0].slug = slug;
     b.desktop.missions[3].members[0].slug = 'prd-78-keep-the-filters-of-the-list-on-reload';
   }, (chat) => {
-    Object.assign(chat.decisions.item, { asker: 'web/prd-77-keep-the-filters-of-the-list-on-return', thread: 't2' });
+    Object.assign(chat.decisions.item, { asker: 'web/' + slug, thread: 't2' });
   });
   const from = request(page).locator('[data-part=request-from]');
-  const opens = from.getByRole('button', { name: 'Keep the filters of the list on return · PRD-77' });
+  const opens = from.getByRole('button', { name: 'Keep the filters of the list on return from another space or from another source · PRD-77' });
   const lines = await opens.evaluate((el) => {
     const range = document.createRange();
     range.selectNodeContents(el);
     return [...range.getClientRects()].map(({ x, top, bottom }) => ({ x, top, bottom }));
   });
-  expect(lines).toHaveLength(2);
+  expect(lines.length).toBeGreaterThan(1);
   const dot = (await from.locator('[data-part=dot]').boundingBox())!;
   expect(dot.y).toBeGreaterThan(lines[0].top);
   expect(dot.y + dot.height).toBeLessThan(lines[0].bottom);
   expect(dot.x + dot.width).toBeLessThan(lines[0].x);
+  const [name, line] = [(await opens.boundingBox())!, (await from.boundingBox())!];
+  expect(name.x + name.width, 'the end of the name').toBeLessThan(line.x + line.width + 1);
 });
 
 test('The name of an agent stays when its PR is merged and leaves Mes PR', { tag: '@flow' }, async ({ page }) => {
@@ -277,6 +282,26 @@ test('The name of an agent stays when its PR is merged and leaves Mes PR', { tag
   await expect(state(page)).toHaveText('PR fusionnée, l’agent termine');
   await expect(page.getByText('PR 42'), 'the title of its section alone').toHaveCount(1);
 });
+
+for (const [phase, label] of [['tests', 'Tests'], ['waiting', 'En attente']] as const)
+  test(`What an agent announced on a date that does not hold is in its details alone, with a warning: ${phase}`, { tag: '@flow' }, async ({ page }) => {
+    await day(page, (b) => {
+      fleet(b);
+      // One minute after the reading.
+      b.desktop.missions[3].members[0].work = { ...announced(phase, 'La réponse de Nora'), observed: now + 60_000 };
+    });
+    const agent = 'Nightly audit';
+    await expect(row(list(page), agent)).toHaveText(`${agent}En courswebHorodatage de l’annonce non vérifié.`);
+    await list(page).getByRole('button', { name: agent }).click();
+    await beside(page).getByRole('button', { name: 'Détails' }).click();
+    const said = block(page, 'Déclaration de l’agent');
+    for (const words of ['Phase annoncée · ' + label, 'La réponse de Nora', 'Horodatage de l’annonce non vérifié.'])
+      await expect(said).toContainText(words);
+    await page.keyboard.press('Escape');
+    // On one page, what it does now stands above its messages.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(beside(page).getByRole('region', { name: 'Maintenant' })).toHaveText('MaintenantEn cours');
+  });
 
 test('A silent agent says so beside its failure, although it announced that it waits', { tag: '@flow' }, async ({ page }) => {
   await day(page, (b) => {

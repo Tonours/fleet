@@ -173,7 +173,7 @@ test('G1 · a 21st fact keeps Lu to the opened page, then the rest is read again
 
   await block(page).locator('summary').click();
   const range = block(page).locator('[data-part=return-range]');
-  await expect(range).toContainText('20 premiers faits sur 21 · jusqu’au');
+  await expect(range).toContainText(/^20 premiers faits sur 21 · jusqu’à \d\d:\d\d\. /);
   const through = (await range.locator('time').getAttribute('datetime'))!;
   const shown = await block(page)
     .locator('li[data-category] time')

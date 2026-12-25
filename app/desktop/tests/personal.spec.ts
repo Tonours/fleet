@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import { about, open, poll, stopped } from './rig';
 import type { Reading } from '../src/desktop';
 import { personal, personalPage } from './personal';
+import { readAt } from './scenario';
 
 test(
   'Read GitHub details without linked proofs and show the limits of each section',
@@ -63,7 +64,7 @@ test(
     await expect.poll(held.calls).toBe(1);
     held.release('timeout');
     await expect(page.getByText(/Lecture GitHub incomplète/)).toBeVisible();
-    await expect(page.getByText(/GitHub lu le/)).toBeVisible();
+    await expect(page.getByText(/GitHub lu à \d\d:\d\d/)).toBeVisible();
     await expect(page.getByRole('button', { name: 'Lire les fichiers' })).toBeDisabled();
     await page.getByRole('button', { name: 'Actualiser le détail' }).click();
     await expect(page.getByRole('button', { name: 'Lire les fichiers' })).toBeEnabled();
@@ -210,7 +211,7 @@ test('An unavailable list keeps the dated detail and pauses reads', { tag: '@flo
   await page.getByRole('button', { name: 'Fichiers', exact: true }).click();
   available = false;
   await rig.refresh();
-  await expect(page.getByText(/GitHub lu le/)).toBeVisible();
+  await expect(page.getByText(/GitHub lu à \d\d:\d\d/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Lire les fichiers' })).toBeDisabled();
   available = true;
   await rig.refresh();
@@ -328,7 +329,7 @@ test('A partial list cannot replace the chosen PR permanently', { tag: '@flow' }
   await page.getByRole('button', { name: /Ma sélection/ }).click();
   const files = page.getByRole('button', { name: 'Fichiers', exact: true });
   await files.click();
-  await expect(page.getByText(/GitHub lu le/)).toBeVisible();
+  await expect(page.getByText(/GitHub lu à \d\d:\d\d/)).toBeVisible();
   await page.getByRole('button', { name: 'Lire les fichiers' }).focus();
   partial = true;
   await poll(page);
@@ -352,11 +353,11 @@ test('A base-only change rereads the detail once', { tag: '@flow' }, async ({ pa
   hold.release({ version: 1, state: 'changed' });
   const reread = rig.holdRequest('personal');
   await expect.poll(reread.calls).toBe(1);
-  await expect(page.getByText(/GitHub lu le/)).toHaveCount(0);
-  reread.release(personalPage({ head: 'a'.repeat(40) }, Date.now()));
+  await expect(page.getByText(/GitHub lu/)).toHaveCount(0);
+  reread.release(personalPage({ head: 'a'.repeat(40) }, readAt));
   const again = rig.holdRequest('personal');
   await expect(page.getByRole('button', { name: 'Lire les fichiers' })).toBeEnabled();
-  await expect(page.getByText(/GitHub lu le/)).toBeVisible();
+  await expect(page.getByText(/GitHub lu à \d\d:\d\d/)).toBeVisible();
   expect(again.calls()).toBe(0);
 });
 
@@ -448,11 +449,11 @@ test(
 test('A disconnected daemon keeps the dated PR without fresh reads', { tag: '@flow' }, async ({ page }) => {
   const rig = await open(page, personal, true);
   await page.keyboard.press('p');
-  await expect(page.getByText(/GitHub lu le/)).toBeVisible();
+  await expect(page.getByText(/GitHub lu à \d\d:\d\d/)).toBeVisible();
   rig.state.offline = true;
   await rig.refresh();
   await expect(page.getByText(/Dernière lecture disponible/)).toBeVisible();
-  await expect(page.getByText(/GitHub lu le/)).toBeVisible();
+  await expect(page.getByText(/GitHub lu à \d\d:\d\d/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Actualiser le détail' })).toBeDisabled();
 });
 
@@ -508,7 +509,7 @@ for (const [tab, name, extra] of [
   test('Focus after a slow read · ' + name, { tag: '@flow' }, async ({ page }) => {
     const rig = await open(page, personal, true);
     await page.keyboard.press('p');
-    await expect(page.getByText(/GitHub lu le/)).toBeVisible();
+    await expect(page.getByText(/GitHub lu à \d\d:\d\d/)).toBeVisible();
     const section = page.getByRole('button', { name: tab, exact: true });
     await section.click();
     const button = page.getByRole('button', { name, exact: true });
@@ -848,6 +849,24 @@ test('G8 · a mission needs one matching GitHub repository and number', { tag: '
   matches = 2;
   await rig.refresh();
   await expect(linked).toHaveCount(0);
+});
+
+test('The linked mission tells the failure of any agent that holds the pull request', { tag: '@flow' }, async ({ page }) => {
+  await open(page, b => {
+    personal(b);
+    b.desktop.missions = b.desktop.missions.slice(0, 1);
+    const [mission] = b.desktop.missions;
+    const pr = { number: 42, state: 'open', url: 'https://github.com/atelier/portail/pull/42' };
+    const [agent] = mission.members;
+    mission.members = [
+      { ...agent, id: 'm1', state: 'resolved', stage: 'done', base: 'Finished', pr },
+      { ...agent, id: 'm2', state: 'working', stage: 'checks', base: '#42 · Checks failed', pr },
+      // Another pull request says nothing of this one.
+      { ...agent, id: 'm3', state: 'blocked', stage: 'needs', base: 'Answer question', pr: { ...pr, number: 43, url: pr.url.replace('42', '43') } },
+    ];
+  }, true);
+  await page.keyboard.press('p');
+  await expect(page.getByText('Mission liée').locator('..')).toHaveText(/ · CI en échec$/);
 });
 
 test('G8 · return from a proof to the same comment after reflow', { tag: '@flow' }, async ({ page }) => {

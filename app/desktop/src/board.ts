@@ -332,7 +332,7 @@ export function lateLine(board: Snapshot): string {
 /** The hour of what GitHub last said, for a state that depends on it. Only when GitHub is late. */
 export function lateHour(board: Snapshot): string {
   const github = board.sources.find((source) => source.stale && source.name.toLowerCase() === 'github');
-  return github && observed(github) ? ' ' + dated('à', github.readAt!, board.at) : '';
+  return github && observed(github) ? ' ' + dated('à', github.readAt!, board.at, true) : '';
 }
 
 /** What stops the owner from sending, whoever answers: the cause, and since when. */
@@ -459,8 +459,9 @@ const daysBetween = (date: Date, reference: Date) =>
  * Every date of the app, as a person says it on the day of the snapshot, in local time.
  * Without a snapshot it is the whole date, with its seconds: only Diagnostic shows it.
  * The snapshot of another day than `now` is an old one: its « hier » is not the reader's, so the date is written.
+ * From the seventh day a date stands alone, unless what it dates needs its hour: `timed`.
  */
-export function dateLabel(value: string | number, reference?: string, now = new Date()): string {
+export function dateLabel(value: string | number, reference?: string, now = new Date(), timed = false): string {
   const date = new Date(value);
   if (!Number.isFinite(date.getTime())) return 'Date inconnue';
   if (!reference)
@@ -472,14 +473,14 @@ export function dateLabel(value: string | number, reference?: string, now = new 
   if (days === 1) return `hier, ${clock(date)}`;
   if (days > 1 && days < 7) return `${weekdays[date.getDay()]}, ${clock(date)}`;
   // What is to come keeps its hour, and its date: « mardi » names a past day.
-  return days < 0 ? `${dayOf(date, today)}, ${clock(date)}` : dayOf(date, today);
+  return days < 0 || timed ? `${dayOf(date, today)}, ${clock(date)}` : dayOf(date, today);
 }
 
 const articles = { 'à': 'le', de: 'du', avant: 'avant le', depuis: 'depuis le', Depuis: 'Depuis le', 'jusqu’à': 'jusqu’au' };
 
 /** A date after the word that introduces it: « à 08:20 », « d’hier, 19:12 », « jusqu’au 12 déc. ». */
-export function dated(word: keyof typeof articles, value: string | number, reference: string): string {
-  const label = dateLabel(value, reference);
+export function dated(word: keyof typeof articles, value: string | number, reference: string, timed = false): string {
+  const label = dateLabel(value, reference, undefined, timed);
   if (/^\d\d:/.test(label)) return `${word} ${label}`;
   if (/^\d/.test(label)) return `${articles[word]} ${label}`;
   if (word === 'de' && label.startsWith('hier')) return `d’${label}`;
@@ -489,8 +490,8 @@ export function dated(word: keyof typeof articles, value: string | number, refer
 /** What a reading took, after « relevé »: « de 10:00 à 10:05 ». Its end gives its day only when it is another one. */
 export function lasted(since: number, until: number, reference: string): string {
   const [first, last] = [since, until].map((at) => new Date(at));
-  const start = dated('de', since, reference);
-  if (daysBetween(first, last) !== 0) return `${start} ${dated('jusqu’à', until, reference)}`;
+  const start = dated('de', since, reference, true);
+  if (daysBetween(first, last) !== 0) return `${start} ${dated('jusqu’à', until, reference, true)}`;
   return clock(first) === clock(last) ? start : `${start} à ${clock(last)}`;
 }
 

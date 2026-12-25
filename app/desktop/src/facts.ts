@@ -156,11 +156,12 @@ export function memberState(member: Member, board: Snapshot, terminal?: string):
   if (pane === 'blocked') return { kind: 'waiting', text: terminal ?? statusText('Pane blocked') };
   // Once finished it no longer moves, so the hour of a late reading says nothing.
   if (member.state === 'resolved') return { kind: 'done', text: statusText(fact) };
-  // Its agent can still fail or ask the Chief something.
+  // A merged PR ends the work before a failure is looked for: an agent that fails after the merge takes nothing away.
   if (member.pr?.state === 'MERGED')
     return { kind: 'done', text: statusText(fact === 'Finishing after merge' ? fact : 'Merged') };
   if (member.state === 'failed') return { kind: 'failed', text: statusText(fact) };
-  // The daemon adds red checks to a fact that tells something else.
+  // The daemon adds red checks at the end of a fact that tells something else. Nothing follows them: one word of the PR
+  // gives its checks or its review, never both (`add_signals` in `daemon/board.rs`), and a note stands before.
   if (fact === 'Checks failed' || member.fact.endsWith(' · checks failed'))
     return { kind: 'failed', text: pullState('Checks failed', board) };
   if (listed?.row.fact.startsWith('Conflicts with base'))
@@ -174,3 +175,9 @@ export function memberState(member: Member, board: Snapshot, terminal?: string):
   const pull = fact !== whole || fact.startsWith('Draft PR ');
   return { kind: 'going', text: pull ? pullState(fact, board) : statusText(fact) };
 }
+
+const ranks: MemberState['kind'][] = ['waiting', 'failed', 'silent', 'going', 'done'];
+
+/** What to say of several agents on one thing: the state that needs the owner first. One that is over hides no other. */
+export const foremost = (members: Member[], board: Snapshot): MemberState | undefined =>
+  members.map((member) => memberState(member, board)).sort((a, b) => ranks.indexOf(a.kind) - ranks.indexOf(b.kind))[0];

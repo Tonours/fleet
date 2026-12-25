@@ -18,7 +18,7 @@ import { CopyButton } from '#components/copy-button';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
 import { dated, dateLabel } from './board';
-import { memberState, pullState } from './facts';
+import { foremost, pullState } from './facts';
 import { memberPull, type Discuss, type Member, type Personal, type Scope } from './desktop';
 import { shortName, wholeName } from './names';
 import type { DiscussionAction } from './Conversation';
@@ -209,7 +209,7 @@ export function PersonalDetail({
   };
   const matches = scope.board.desktop.missions.filter((mission) => mission.members.some(holds));
   const linkedMission = matches.length === 1 ? matches[0] : undefined;
-  const holder = linkedMission?.members.find(holds);
+  const linked = linkedMission && foremost(linkedMission.members.filter(holds), scope.board);
   const general = detail?.comments.items.length ?? 0;
   const threads = detail?.threads ?? [];
   const resolved = threads.filter(t => t.resolved === true).length;
@@ -537,12 +537,12 @@ export function PersonalDetail({
             </Button>
           )}
         </div>
-        {linkedMission && holder && (
+        {linkedMission && linked && (
           <div>
             <h3 className="text-sm font-semibold text-foreground">Mission liée</h3>
             <p className="mt-1 text-xs text-muted-foreground">
               <span title={wholeName(linkedMission.name, scope.board)}>{shortName(linkedMission.name, scope.board)}</span> ·{' '}
-              {memberState(holder, scope.board).text}
+              {linked.text}
             </p>
           </div>
         )}

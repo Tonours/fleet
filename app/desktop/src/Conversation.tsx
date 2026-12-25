@@ -5,7 +5,7 @@ import { grow } from './growth';
 import { References } from './WebLink';
 import { Reply, ThreadLinks } from './Markdown';
 import { TurnSteps } from './TurnSteps';
-import { shortName, wholeName } from './names';
+import { distinctNames, knows, shortName, wholeName } from './names';
 import {
   ArrowDown,
   ArrowUp,
@@ -485,7 +485,8 @@ function deadlineState(watch: Watch, at: string, quiet: boolean) {
 }
 
 function WatchLine({
-  board,
+  name,
+  whole,
   item,
   at,
   stop,
@@ -494,7 +495,8 @@ function WatchLine({
   setting,
   offline,
 }: {
-  board: Reading;
+  name: string;
+  whole: string;
   item: Watch;
   at: string;
   quiet: boolean;
@@ -515,14 +517,14 @@ function WatchLine({
   return (
     <article className="mb-4">
       <div className="flex flex-wrap items-baseline justify-between gap-x-5 gap-y-1">
-        <h3 title={wholeName(item.label, board)}>{shortName(item.label, board)}</h3>
+        <h3 title={whole}>{name}</h3>
         <AlertDialog
           trigger={
             <Button variant="outline" disabled={busy}>
               Arrêter le suivi
             </Button>
           }
-          title={`Arrêter le suivi de « ${shortName(item.label, board)} » ?`}
+          title={`Arrêter le suivi de « ${name} » ?`}
           action="Arrêter le suivi"
           disabled={busy}
           confirm={stop}
@@ -614,6 +616,11 @@ function Tracking({
   }, [alertsVisit]);
   const global = page.id === 'global';
   const watches = page.watches.filter((w) => global || w.conversation === page.id);
+  // Two projects can use one slug, so the thread names what a line stops. One that has left the reading has only the
+  // words of its label: the slug itself could designate its namesake.
+  const known = (w: Watch) => knows(w.thread, board);
+  const threadOf = (w: Watch) => (known(w) ? w.thread : shortName(w.label, board));
+  const nameOf = distinctNames(watches.map(threadOf), board);
   function start(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const data = new FormData(e.currentTarget);
@@ -672,7 +679,8 @@ function Tracking({
       {watches.map((item) => (
         <WatchLine
           key={item.conversation}
-          board={board}
+          name={nameOf(threadOf(item))}
+          whole={wholeName(known(item) ? item.thread : item.label, board)}
           item={item}
           at={at}
           quiet={page.quiet}

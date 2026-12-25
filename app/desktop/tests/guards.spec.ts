@@ -142,7 +142,7 @@ test('AC-3 · each step of every dialog fits at 150 % and 200 %', { tag: '@flow'
 });
 
 const asking: Record<string, (page: Page) => Promise<void>> = {
-  'Arrêter le suivi de « Navigation » ?': async (page) => {
+  'Arrêter le suivi de « Simplifier les menus » ?': async (page) => {
     let tick = 0;
     const { chat, refresh } = await open(
       page,

@@ -4,7 +4,7 @@ import { test } from 'node:test';
 
 // Playwright loads this file too, and its browsers take this zone: the one of `dates.test.mjs`.
 process.env.TZ = 'Europe/Paris';
-const { memberState, pullState, statusText } = await import('../src/facts.ts');
+const { foremost, memberState, pullState, statusText } = await import('../src/facts.ts');
 
 const rust = (file) => readFileSync(new URL('../../../crates/fleet/src/' + file, import.meta.url), 'utf8');
 const texts = (source) =>
@@ -150,6 +150,24 @@ test('a question of an agent waits for the owner, and one that the Chief decides
   ]);
 });
 
+test('several agents on one thing say what needs the owner first, then what goes on, and last what is over', () => {
+  const over = member({ base: 'Finished', state: 'resolved', stage: 'done' });
+  const works = member();
+  const failed = member({ base: '#7 · Checks failed', stage: 'checks' });
+  const silent = member({ activity: { tool: 'Bash', at: ago(14), stalled: true } });
+  const asks = member({ base: 'Answer question', state: 'blocked' });
+  for (const [members, text] of [
+    [[over], 'Travail terminé'],
+    [[over, works], 'En cours'],
+    [[works, over, silent], 'Sans activité depuis 14 min'],
+    [[over, works, silent, failed], 'CI en échec'],
+    [[over, failed, asks], 'Attend ta réponse'],
+    // Two alike: the first one.
+    [[failed, member({ base: 'Failed: harness exited 1', state: 'failed' })], 'CI en échec'],
+  ]) assert.equal(foremost(members, board())?.text, text);
+  assert.equal(foremost([], board()), undefined);
+});
+
 test('an older daemon does not say which agent asks: the question on the desk names it', () => {
   const old = { base: undefined, fact: 'le chief décide' };
   told([
@@ -169,6 +187,10 @@ test('then an agent is done once it is resolved or its PR is merged, whatever el
     [{ base: 'Saved work: uncommitted changes', state: 'resolved', stage: 'failed' }, 'done', 'Travail gardé · uncommitted changes'],
     [{ base: 'Finishing after merge', pr: pull(7, 'MERGED') }, 'done', 'PR fusionnée, l’agent termine'],
     [{ base: 'Finishing after merge', fact: 'Finishing after merge · checks failed', pr: pull(7, 'MERGED'), activity: stalled }, 'done', 'PR fusionnée, l’agent termine'],
+    // The work is in the branch: a failure of its agent after that takes nothing away from it.
+    [{ base: 'Failed: harness exited 1', state: 'failed', stage: 'failed', pr: pull(7, 'MERGED') }, 'done', 'PR fusionnée'],
+    // Closed without a merge, nothing is done: the failure is told.
+    [{ base: 'Failed: harness exited 1', state: 'failed', stage: 'failed', pr: pull(7, 'CLOSED') }, 'failed', 'En échec · harness exited 1'],
   ]);
 });
 
@@ -179,6 +201,8 @@ test('then it is failed: the agent, its checks, or a conflict that only « Mes P
     // The daemon adds red checks to a fact that tells something else.
     [{ ...chief, fact: 'le chief décide · note: almost (3m ago) · checks failed' }, 'failed', 'CI en échec'],
     [{ base: 'Working', fact: 'Working · note: #7 · Checks failed (3m ago)' }, 'going', 'En cours'],
+    [{ base: 'Working', fact: 'Working · note: lint · checks failed (3m ago)' }, 'going', 'En cours'],
+    [{ base: 'Working', fact: 'Working · note: lint · checks failed (3m ago) · review awaiting' }, 'going', 'En cours'],
   ]);
   const review = { base: '#7 · Awaiting review', stage: 'review', pr: pull(7) };
   const conflict = listed('blocked', 7, 'Conflicts with base · follow-up start queued');
@@ -230,9 +254,13 @@ test('then it is done when its PR is ready to merge and its terminal is not at w
 });
 
 test('an older daemon sends no base: the fact is read without its signals or its note', () => {
-  const fact = '#7 · Checks failed · stalled 14 min · last tool Bash · wake pending: ci · note: all green (3m ago) · review awaiting';
+  const signals = ' · stalled 14 min · last tool Bash · wake pending: ci · note: all green (3m ago)';
   for (const base of [undefined, null])
-    assert.deepEqual(state({ fact, base, stage: 'checks' }), { kind: 'failed', text: 'CI en échec' });
+    told([
+      [{ fact: '#7 · Checks failed' + signals, base, stage: 'checks' }, 'failed', 'CI en échec'],
+      [{ ...chief, fact: 'le chief décide' + signals + ' · checks failed', base }, 'failed', 'CI en échec'],
+      [{ ...chief, fact: 'le chief décide' + signals + ' · review awaiting', base }, 'going', 'Attend une décision'],
+    ]);
   assert.equal(state({ fact: 'Working · note: all green', base: undefined }).text, 'En cours');
 });
 
@@ -241,6 +269,10 @@ test('what comes from a late GitHub carries its hour, and nothing else does', (t
   const failed = { base: '#7 · Checks failed', stage: 'checks' };
   assert.equal(state(failed, github(110)).text, 'CI en échec à 08:10');
   assert.equal(state(failed, github(14 * 60)).text, 'CI en échec hier, 20:00');
+  // From the seventh day a date stands alone, but a state keeps its hour.
+  assert.equal(state(failed, github(6 * 24 * 60)).text, 'CI en échec mardi, 10:00');
+  assert.equal(state(failed, github(7 * 24 * 60)).text, 'CI en échec le 27 juil., 10:00');
+  assert.equal(pullState('Checks failed: build', board(github(40 * 24 * 60))), 'CI en échec le 24 juin, 10:00 · build');
   assert.equal(state({ base: 'Draft PR #7' }, github(110)).text, 'PR en brouillon à 08:10');
   const review = { base: '#7 · Awaiting review', stage: 'review', pr: pull(7), pane: pane('idle') };
   assert.equal(state(review, { ...github(110), ...listed('blocked', 7, 'Conflicts with base') }).text, 'PR en conflit à 08:10');

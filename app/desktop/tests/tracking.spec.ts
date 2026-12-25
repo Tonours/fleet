@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { journal, open, seedMessages } from './rig';
+import type { Reading } from '../src/desktop';
 
 /** The peer, the window and the watches share one date, so a deadline is never read against the real clock. */
 const now = Date.parse('2026-12-15T10:00:00Z');
@@ -26,7 +27,11 @@ type Line = Omit<typeof watch, 'deadline' | 'source' | 'action'> & {
 async function start(
   page: Page,
   lines: Partial<Line>[] = [{}],
-  { decisions = false, prepare }: { decisions?: boolean; prepare?: (chat: Rig['chat']) => void } = {},
+  { decisions = false, adjust, prepare }: {
+    decisions?: boolean;
+    adjust?: (board: Reading) => void;
+    prepare?: (chat: Rig['chat']) => void;
+  } = {},
 ) {
   let tick = 0;
   const rig = await open(
@@ -34,6 +39,7 @@ async function start(
     (b) => {
       b.at = new Date(now + 1000 * tick++).toISOString();
       if (!decisions) b.needsYou.questions.items = [];
+      adjust?.(b);
     },
     true,
     true,
@@ -304,7 +310,7 @@ test('G9 · no reminder can be postponed, and stopping stays the one explicit wa
   ]);
   await expect(panel).not.toContainText(/reporter|report[ée]|plus tard|rappelle|en sommeil|renvoyer/i);
 
-  const line = panel.getByRole('article').filter({ hasText: 'Navigation' });
+  const line = panel.getByRole('article').filter({ hasText: 'Simplifier les menus' });
   const dialog = page.getByRole('alertdialog');
   await line.getByRole('button').click();
   await dialog.getByRole('button', { name: 'Annuler' }).click();
@@ -319,6 +325,36 @@ test('G9 · no reminder can be postponed, and stopping stays the one explicit wa
   expect(changes()).toEqual([{ kind: 'stop', conversation: 'thread:t1' }]);
   // The other failure is still told.
   await expect(summary).toHaveText('Ce que je suis pour toi · Suivi à vérifier');
+});
+
+test('Two watches of one name each say which mission they stop', { tag: '@flow' }, async ({ page }) => {
+  const threads = [['t1', 'web', 'prd-12-export-csv'], ['t2', 'api', 'prd-12-export-csv'], ['t3', 'web', 'tidy-the-menu']];
+  const { summary, panel, changes } = await start(
+    page,
+    // The label is the slug of the thread, or its ticket. The last two threads have left the reading.
+    ['prd-12-export-csv', 'prd-12-export-csv', 'PRD-3', 'nightly-audit', 'prd-12-export-csv'].map((label) => ({ label })),
+    {
+      adjust: (b) => {
+        const [mission] = b.desktop.missions;
+        b.desktop.missions = threads.map(([id, project, slug]) => ({
+          ...mission,
+          id: 'thread:' + id,
+          name: slug,
+          decisions: [],
+          members: [{ ...mission.members[0], id, project, slug }],
+        }));
+      },
+    },
+  );
+  await summary.click();
+  const lines = panel.getByRole('article');
+  await expect(lines.getByRole('heading')).toHaveText(['web/prd-12-export-csv', 'api/prd-12-export-csv', 'Tidy the menu', 'Nightly audit', 'Export csv']);
+  for (const i of [0, 1, 4]) await expect(lines.nth(i).getByRole('heading')).toHaveAttribute('title', 'Export csv · PRD-12');
+  await lines.nth(1).getByRole('button', { name: 'Arrêter le suivi' }).click();
+  const dialog = page.getByRole('alertdialog', { name: 'Arrêter le suivi de « api/prd-12-export-csv » ?' });
+  await dialog.getByRole('button', { name: 'Arrêter le suivi' }).click();
+  await expect(lines.getByRole('heading')).toHaveText(['Export csv · PRD-12', 'Tidy the menu', 'Nightly audit', 'Export csv']);
+  expect(changes()).toEqual([{ kind: 'stop', conversation: 'thread:t2' }]);
 });
 
 test('G9 · an uncertain alert is no decision to make', { tag: '@component' }, async ({ page }) => {

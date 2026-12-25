@@ -197,6 +197,12 @@ test('several agents never read the same, and one agent keeps one name', () => {
     ['Export csv · PRD-9', 'Export csv · PRD-9', 'Export csv · PRD-9', 'Export csv · PRD-12'],
   );
   assert.equal(distinctNames(written, known)('web/tidy-the-menu'), 'Tidy the menu', 'out of the list');
+
+  // An id tells nothing to a person: a thread known by its id has its signature too.
+  const twins = [['t1', 'web'], ['t2', 'api']].map(([id, project]) => ({ id, project, slug: 'export-csv', state: 'working' }));
+  const two = board({ missions: twins.map((member) => ({ members: [member] })) });
+  assert.deepEqual(['t1', 't2'].map(distinctNames(['t1', 't2'], two)), ['web/export-csv', 'api/export-csv']);
+  assert.equal(distinctNames(['t2'], two)('t2'), 'Export csv');
 });
 
 test('an agent has its whole name on every screen when another one reads the same', () => {

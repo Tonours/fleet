@@ -84,6 +84,9 @@ test('the end of a reading gives its day only when it is another one', (t) => {
     ['2026-08-01T21:59:30Z', '2026-08-01T22:00:30Z', 'de samedi, 23:59 jusqu’à hier, 00:00'],
     // One minute of two days is not one time.
     ['2026-08-01T09:05:10Z', '2026-08-02T09:05:10Z', 'de samedi, 11:05 jusqu’à hier, 11:05'],
+    // From the seventh day a date stands alone, but not in front of an hour.
+    ['2026-07-12T09:05:10Z', '2026-07-12T09:06:10Z', 'du 12 juil., 11:05 à 11:06'],
+    ['2026-07-12T21:59:30Z', '2026-07-12T22:00:30Z', 'du 12 juil., 23:59 jusqu’au 13 juil., 00:00'],
   ])
     assert.equal(read(from, to), expected);
   // The next day, the same snapshot writes the date of each end that needs one.

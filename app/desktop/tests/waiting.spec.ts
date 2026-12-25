@@ -304,10 +304,10 @@ test('What surrounded a question stays one click away once it has its answer', {
   await told(page).getByText('Lire la demande').press('Enter');
   await expect(whole).toBeVisible();
   await expect.poll(() => faint(page, 'texts'), 'under the focus').toEqual([]);
-  // The daemon does not say when the agent asked. The answer has its hour.
+  // The daemon does not say when the agent asked. The answer has its hour, on the day of the window.
   const signed = told(page).getByRole('heading', { level: 3 });
   await expect(signed.first()).toHaveText('f_Chief');
-  await expect(signed.last().locator('time')).toHaveText(/\d\d:\d\d/);
+  await expect(signed.last().locator('time')).toHaveText(/^\d\d:\d\d$/);
   // Nothing surrounds the next one.
   await card(page).getByRole('textbox').fill('Oui, jusqu’en mars');
   await card(page).getByRole('button', { name: 'Envoyer la réponse' }).click();

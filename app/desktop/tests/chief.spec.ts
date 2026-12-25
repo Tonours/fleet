@@ -370,6 +370,8 @@ test(
     await input.press('Enter');
     const bubble = page.locator('[data-part=message]').last();
     await expect(bubble).toContainText('Regarde cette capture et ce log.');
+    // The peer and the window share one day: an hour alone.
+    await expect(bubble.locator('time').first()).toHaveText(/^\d\d:\d\d$/);
     await expect(bubble.locator('[data-part=sent-attachment]')).toHaveCount(2);
     await expect(bubble.locator('[data-part=sent-attachment] img')).toBeVisible();
     await expect(bubble).toContainText('debug.log');

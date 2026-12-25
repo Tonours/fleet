@@ -364,7 +364,7 @@ test('T24 · stopping a watch asks first', { tag: '@flow' }, async ({ page }) =>
   await rig.refresh();
   await page.getByText('Ce que je suis pour toi').click();
   const trigger = page.getByRole('button', { name: 'Arrêter le suivi' });
-  const dialog = page.getByRole('alertdialog', { name: 'Arrêter le suivi de « Navigation » ?' });
+  const dialog = page.getByRole('alertdialog', { name: 'Arrêter le suivi de « Simplifier les menus » ?' });
   for (const leave of ['Annuler', 'Escape']) {
     await trigger.click();
     await expect(dialog).toContainText('Fleet ne vérifiera plus la fin de cette mission');

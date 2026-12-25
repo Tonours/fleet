@@ -136,7 +136,7 @@ export async function open(
     drawn?: boolean;
   } = {},
 ) {
-  const chat = dialogue(now, { eligible });
+  const chat = dialogue(now ?? readAt, { eligible });
   prepare?.(chat);
   if (due != null) {
     chat.decisions.flags.context = {

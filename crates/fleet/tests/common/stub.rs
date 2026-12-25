@@ -15,14 +15,21 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 /// Without the modules of Perl, whose load costs more than the call: the
-/// numbers are `AF_UNIX` and `SOCK_STREAM`, the same on Linux and macOS.
+/// numbers are `AF_UNIX` and `SOCK_STREAM`, the same on Linux and macOS, and
+/// `F_GETPATH`, which tells the folder on macOS.
 const CLIENT: &str = r#"#!/usr/bin/perl
 my $path = "$0.sock";
 socket(my $test, 1, 1, 0) or die "socket: $!";
 connect($test, $^O eq 'darwin' ? pack('CCa*', 0, 1, "$path\0") : pack('Sa*', 1, "$path\0"))
     or die "$path: $!";
 select((select($test), $| = 1)[0]);
-my $cwd = readlink('/proc/self/cwd') // do { chomp(my $folder = `/bin/pwd -P`); $folder };
+my $cwd = readlink('/proc/self/cwd') // do {
+    open my $here, '<', '.' or die "the folder: $!";
+    my $folder = "\0" x 1024;
+    fcntl($here, 50, $folder) or die "the folder: $!";
+    $folder =~ s/\0.*//s;
+    $folder;
+};
 my $input = grep({ $_ eq '-' } @ARGV) ? do { local $/; <STDIN> } : '';
 my $call = join("\0", $$, scalar @ARGV, @ARGV, $cwd, $input, map { "$_=$ENV{$_}" } keys %ENV);
 print $test length($call), "\n", $call;

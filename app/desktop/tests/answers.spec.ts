@@ -509,6 +509,28 @@ test('After an absence the second column waits for the conversation, unless the 
   await expect(name(page), 'at once').toContainText('Nora');
 });
 
+test('After an absence in view, an older page does not say who was answered last', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1512, height: 944 });
+  const { chat } = await day(page, {
+    ...morning(),
+    asks: [],
+    prepare(chat) {
+      say(chat, ...every(1, 21, at('08:00')));
+      chat.state.answers = [given('ancienne', at('07:50'))];
+    },
+  });
+  await expect(told(page), 'the newest page has none').toHaveCount(0);
+  await older(page).click();
+  await expect(asking(page)).toHaveText([/Question ancienne \?/]);
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  chat.state.answers!.push(given('voisine', at('07:55')), given('pendant', at('08:50'), { thread: guests.id, asker: guests.slug }));
+  await page.clock.fastForward('30:00');
+  await expect(asking(page), 'the older page was read since').toHaveText([/Question ancienne \?/, /Question voisine \?/]);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(asking(page)).toHaveText([/Question pendant \?/]);
+  await expect(name(page)).toContainText('Oscar');
+});
+
 test('After an absence the page of an agent stays when it was answered at once with another one', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1512, height: 944 });
   const { chat } = await day(page, {

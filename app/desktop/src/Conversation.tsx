@@ -115,7 +115,7 @@ type Props = {
   raised: { answers: number };
   /** What the owner answered since the window opened. */
   given: readonly Given[];
-  /** A page was read, with the answers that the daemon tells, or could not be. */
+  /** The newest page was read, with its answers, or could not be. An older one does not say who was answered last. */
   onRead: (answers: Page['answers']) => void;
   /** What the owner missed while they were away. */
   since?: ReactNode;
@@ -1106,7 +1106,7 @@ export function Conversation({
       const key = prefix + data.id;
       const answers = answersOf(data.answers);
       setPage({ ...data, answers, loadedBefore: before.at(-1) });
-      onRead(answers);
+      if (!before.length) onRead(answers);
       setError('');
       let pending: string | null;
       try {
@@ -1182,7 +1182,7 @@ export function Conversation({
       .catch((reason) => {
         if (!current()) return;
         issue(reason);
-        onRead(undefined);
+        if (!before.length) onRead(undefined);
       })
       .finally(() => {
         if (current()) loading.current = false;

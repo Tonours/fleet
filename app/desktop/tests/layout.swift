@@ -31,9 +31,12 @@ let html = """
   <div data-part="split" data-columns class="relative grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)]">
     <div class="relative flex min-h-0 min-w-0 flex-col [container-type:size]">
       <main class="column scroller min-h-0 min-w-0 flex-1 wrap-anywhere"><div data-part="workspace">
-        <section aria-label="Fleet" class="flex min-h-[100cqh] flex-col">
-          <div data-part="head" class="-mx-(--inset) mb-6"><h1>Chief</h1></div>
-          <p>Fleet</p>
+        <section aria-label="Fleet" class="flex min-h-[calc(100cqh-var(--over,0px))] flex-col">
+          <div data-part="transcript">
+            <div data-part="room"></div>
+            <section data-part="opening"><div data-part="head"><h1>Chief</h1></div></section>
+            <p>Fleet</p>
+          </div>
           <div data-part="composer" class="foot"><form class="composer-box"><textarea></textarea></form></div>
         </section>
         <section aria-label="Mes PR" hidden><div class="decision-desk" data-interactive="true">Mes PR</div></section>
@@ -72,7 +75,7 @@ class LayoutCheck: NSObject, WKNavigationDelegate {
           const main = document.querySelector('main');
           const split = document.querySelector('[data-part=split]');
           const side = document.querySelector('[data-part=agent-overview]');
-          const sections = [...main.querySelectorAll('section')];
+          const sections = [...main.querySelectorAll('section[aria-label]')];
           if (sections.length !== 3) throw Error('expected 3 spaces, got ' + sections.length);
           const wide = \(Int(w));
           const root = wide >= 2200 ? 18 : 16;
@@ -82,6 +85,7 @@ class LayoutCheck: NSObject, WKNavigationDelegate {
           };
           const box = (el) => el.getBoundingClientRect();
           near('root', parseFloat(getComputedStyle(document.documentElement).fontSize), root);
+          if (wide >= 1200) main.querySelector('[data-part=room]').remove();
           for (const active of [0, 1, 0, 2, 0, 1, 2]) {
             sections.forEach((s, i) => s.hidden = i !== active);
             split.toggleAttribute('data-columns', active === 0);
@@ -106,10 +110,12 @@ class LayoutCheck: NSObject, WKNavigationDelegate {
             }
             const read = () => {
               const text = box(sections[0].querySelector('p'));
-              const [head, foot, area] = [box(sections[0].firstElementChild), box(main.querySelector('.foot')), box(main)];
+              const [head, foot, area] = [box(main.querySelector('[data-part=head]')), box(main.querySelector('.foot')), box(main)];
               near('text left', text.left, inset);
               near('text width', text.width, column - bar - 2 * inset);
-              near('head top', head.top, area.top);
+              near('head left', head.left, 0);
+              near('head width', head.width, two ? column : column - bar);
+              near('head top', head.top, box(main.parentElement).top);
               near('head height', head.height, 3.5 * root);
               near('field bottom', foot.bottom, area.bottom);
             };

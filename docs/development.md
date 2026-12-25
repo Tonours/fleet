@@ -10,6 +10,7 @@ Work on a linked checkout ([Install](install.md#1-install-the-plugin)), so the d
 - A stable Rust toolchain with `rustfmt` and `clippy`. macOS builds also use `xcrun swiftc`, `sips`, `iconutil` and `codesign`, supplied by macOS and its Command Line Tools.
 - node 24 with its npm: the fakes in `crates/fleet/tests/fixtures/*.cjs` run on it.
 - [jq](https://jqlang.org/download), which macOS 15 and later include.
+- [cargo-nextest](https://nexte.st), which runs the Rust suite: `sh scripts/install-nextest.sh` puts the version of CI next to `cargo`.
 - On Linux, a C compiler, `pkg-config`, OpenSSL's development files and bubblewrap: `sudo apt install build-essential pkg-config libssl-dev bubblewrap` on Debian and Ubuntu. The suite also uses `python3` and `unshare`, and needs unprivileged user namespaces. Ubuntu blocks them since 24.04: `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` allows them until the next boot.
 - On a minimal Linux, the system libraries of Playwright's Chromium too. After `npm ci` in `app/desktop`, run `npx playwright install-deps chromium` there: it uses `sudo` and `apt`.
 
@@ -94,7 +95,7 @@ The script runs the commands of CI as CI writes them, cheapest first: the format
 
 Each system leaves the checks of the other to CI. On Linux it builds the native window when the packages that the [desktop CI job](../.github/workflows/desktop.yml) lists are installed, and reads the package when `dpkg-deb` is there. Its last lines say what it left out. CI runs the desktop checks only when a pull request, or a push to `main`, changes the paths listed at the top of that job.
 
-While you work, run the test file of what you change: `cargo test --test <file>`, or `npx playwright test tests/<name>.spec.ts` in `app/desktop` after `npm run build`.
+While you work, run the test file of what you change: `cargo nextest run --test <file>` or `cargo test --test <file>`, or `npx playwright test tests/<name>.spec.ts` in `app/desktop` after `npm run build`.
 
 `cargo run --bin fleet-daemon` runs the daemon in the foreground. `sh plugin/fleet.sh build` builds a checkout with local changes from source, then `fleet restart` runs it.
 
@@ -106,15 +107,19 @@ While you work, run the test file of what you change: `cargo test --test <file>`
 | --- | --- | --- |
 | `node` | Ubuntu | `node --test scripts/*.test.mjs scripts/daily-improvement/*.test.mjs`, the helper scripts. |
 | `format` | Ubuntu | `cargo fmt --check`. |
-| `linux-lint` | Ubuntu | `cargo check --locked -p fleet --lib`, clippy as on macOS, the examples and the doc tests. |
-| `linux-tests` | Ubuntu, three machines | The other targets of `cargo test --locked --no-fail-fast`. |
-| `linux` | Ubuntu | Passes when the Linux lint and the three shares passed. |
-| `macos-lint` | macOS | `cargo clippy --locked --all-targets -- -D warnings`, the examples and the doc tests. |
-| `macos-tests` | macOS, three machines | The other targets of `cargo test --locked --no-fail-fast`. |
-| `macos` | Ubuntu | Passes when the lint and the three shares passed. |
+| `linux-lint` | Ubuntu | `cargo check --locked -p fleet --lib`, then clippy as on macOS. |
+| `linux-tests` | Ubuntu, two machines | The Rust suite, half on each machine, and the doc tests. |
+| `linux` | Ubuntu | Passes when the Linux lint and both halves passed. |
+| `macos-lint` | macOS | `cargo clippy --locked --all-targets -- -D warnings`. |
+| `macos-tests` | macOS, two machines | The Rust suite, half on each machine. |
+| `macos` | Ubuntu | Passes when the lint and both halves passed. |
 | `gitleaks` | Ubuntu | A pinned secret scan of the checked-out history. |
 
-`scripts/test-shard.mjs` deals the test targets Cargo lists: a new test joins a machine without being declared, and `node scripts/test-shard.mjs 1 3` prints a share.
+How the suite runs there:
+
+- [cargo-nextest](https://nexte.st) runs each test in a process of its own, twice as many at a time as the machine has cores. A test must not count on another one, on an idle machine, or on a `static` that another test filled. One that takes three minutes is stopped and named.
+- `scripts/test-crates.mjs` groups the files of `crates/fleet/tests` in one crate per core, which compile in half the time of one program per file. A new file joins a group without being declared. In a group `router::finds_a_channel` of `tests/slack.rs` is called `slack::router::finds_a_channel`: repeat it with `cargo nextest run --test slack router::finds_a_channel`.
+- The compiled dependencies come from a cache. Fleet itself is always compiled from the checkout, and `release.yml` reads no cache. A run without the cache takes about a minute more.
 
 Deliver a commit whose CI run passed, `macos` and `linux` jobs included. A new commit cancels the PR's earlier run. Each `main` commit has its own concurrency group, so newer commits do not replace its running or queued checks.
 

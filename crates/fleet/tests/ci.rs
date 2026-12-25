@@ -260,12 +260,23 @@ fn plain_commands(workflow: &Value, job: &str) -> Vec<String> {
         .collect()
 }
 
-/// What the lint of each system runs, and what its shards need first.
-const SYSTEMS: [(&str, &[&str], &[&str]); 2] = [
-    (
-        "linux",
-        &["cargo check --locked -p fleet --lib"],
-        &[
+/// What each system runs besides clippy and its share of the suite.
+struct System {
+    name: &'static str,
+    lint_first: &'static [&'static str],
+    tests_first: &'static [&'static str],
+    /// How many crates hold the integration tests: one per core of the machine.
+    crates: u8,
+    test_threads: u8,
+    tests_last: &'static [&'static str],
+}
+
+const SYSTEMS: [System; 2] = [
+    System {
+        name: "linux",
+        lint_first: &["cargo check --locked -p fleet --lib"],
+        tests_first: &[
+            "sh scripts/install-nextest.sh",
             "# Only from Ubuntu. Avoid unrelated vendor feeds on the runner.",
             "ubuntu=/etc/apt/sources.list.d/ubuntu.sources",
             r#"if [[ ! -s "$ubuntu" ]]; then ubuntu=/etc/apt/sources.list; fi"#,
@@ -274,18 +285,48 @@ const SYSTEMS: [(&str, &[&str], &[&str]); 2] = [
             r#"sudo apt-get "${sources[@]}" update"#,
             r#"sudo apt-get "${sources[@]}" install -y bubblewrap"#,
             "sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0",
+            "sudo mount -t tmpfs -o size=6g,mode=1777,nr_inodes=0 tmpfs /tmp",
         ],
-    ),
-    ("macos", &[], &[]),
+        crates: 4,
+        test_threads: 8,
+        tests_last: &["cargo test --config .github/cargo.toml --locked --no-fail-fast --doc"],
+    },
+    System {
+        name: "macos",
+        lint_first: &[],
+        tests_first: &["sudo mdutil -a -i off", "sh scripts/install-nextest.sh"],
+        crates: 3,
+        test_threads: 6,
+        tests_last: &[],
+    },
 ];
+
+/// The shards of a system's test job: `1..=n`, each in its own machine.
+fn shards(workflow: &Value, tests: &str) -> Vec<u64> {
+    let strategy = &workflow["jobs"][tests]["strategy"];
+    assert_eq!(strategy["fail-fast"].as_bool(), Some(false));
+    let matrix = strategy["matrix"].as_mapping().expect("matrix");
+    assert_eq!(matrix.len(), 1, "no include or exclude can drop a shard");
+    let shards: Vec<u64> = strategy["matrix"]["shard"]
+        .as_sequence()
+        .expect("shards")
+        .iter()
+        .map(|shard| shard.as_u64().expect("shard number"))
+        .collect();
+    assert!(shards.iter().copied().eq(1..=shards.len() as u64));
+    shards
+}
 
 #[test]
 fn runs_clippy_and_the_full_suite_on_each_system() {
     let workflow = workflow();
     assert!(workflow["env"].is_null());
     assert_eq!(workflow["defaults"]["run"]["shell"].as_str(), Some("bash"));
-    for (system, first, needs) in SYSTEMS {
-        let (lint, tests) = (format!("{system}-lint"), format!("{system}-tests"));
+    for system in SYSTEMS {
+        let (lint, tests) = (
+            format!("{}-lint", system.name),
+            format!("{}-tests", system.name),
+        );
         let rust = steps(&workflow, &lint)
             .into_iter()
             .find(|step| {
@@ -298,40 +339,31 @@ fn runs_clippy_and_the_full_suite_on_each_system() {
         assert_eq!(
             plain_commands(&workflow, &lint),
             [
-                first,
-                &[
-                    "cargo clippy --locked --all-targets -- -D warnings",
-                    "cargo build --config .github/cargo.toml --locked --examples",
-                    "cargo test --config .github/cargo.toml --locked --no-fail-fast --doc"
-                ]
+                system.lint_first,
+                &["cargo clippy --locked --all-targets -- -D warnings"]
             ]
             .concat()
         );
 
-        let strategy = &workflow["jobs"][tests.as_str()]["strategy"];
-        assert_eq!(strategy["fail-fast"].as_bool(), Some(false));
-        let matrix = strategy["matrix"].as_mapping().expect("matrix");
-        assert_eq!(matrix.len(), 1, "no include or exclude can drop a shard");
-        let shards: Vec<u64> = strategy["matrix"]["shard"]
-            .as_sequence()
-            .expect("shards")
-            .iter()
-            .map(|shard| shard.as_u64().expect("shard number"))
-            .collect();
-        assert!(shards.iter().copied().eq(1..=shards.len() as u64));
+        let shards = shards(&workflow, &tests);
         let targets = format!(
-            "targets=\"$(node scripts/test-shard.mjs ${{{{ matrix.shard }}}} {})\"",
-            shards.len()
+            "targets=\"$(node scripts/test-crates.mjs {})\"",
+            system.crates
+        );
+        // Every machine compiles the same suite, so the slices leave no test out.
+        let run = format!(
+            "cargo nextest run --config .github/cargo.toml --locked --no-fail-fast $targets \
+             --partition slice:${{{{ matrix.shard }}}}/{} --test-threads {}",
+            shards.len(),
+            system.test_threads
         );
         assert_eq!(
             plain_commands(&workflow, &tests),
             [
-                needs,
-                &[
-                    targets.as_str(),
-                    "cargo test --config .github/cargo.toml --locked --no-fail-fast $targets",
-                    "echo \"shard-${{ matrix.shard }}=passed\" >> \"$GITHUB_OUTPUT\""
-                ]
+                system.tests_first,
+                &[&targets, &run],
+                system.tests_last,
+                &["echo \"shard-${{ matrix.shard }}=passed\" >> \"$GITHUB_OUTPUT\""]
             ]
             .concat()
         );
@@ -348,9 +380,40 @@ fn runs_clippy_and_the_full_suite_on_each_system() {
 }
 
 #[test]
+fn restores_compiled_dependencies_but_never_fleet_itself() {
+    let workflow = workflow();
+    let cached: Vec<(&str, Value)> = workflow["jobs"]
+        .as_mapping()
+        .expect("jobs")
+        .iter()
+        .flat_map(|(name, job)| {
+            let name = name.as_str().expect("job name");
+            let steps = job["steps"].as_sequence().expect("steps").clone();
+            steps.into_iter().map(move |step| (name, step))
+        })
+        .filter(|(_, step)| {
+            step["uses"]
+                .as_str()
+                .is_some_and(|action| action.contains("cache"))
+        })
+        .collect();
+    assert_eq!(
+        cached.iter().map(|(job, _)| *job).collect::<Vec<_>>(),
+        ["linux-tests", "macos-tests"]
+    );
+    for (job, step) in cached {
+        assert_eq!(
+            step["with"]["path"].as_str(),
+            Some("target/debug/build/*\n!target/debug/build/fleet\n"),
+            "{job} compiles fleet from the checkout"
+        );
+    }
+}
+
+#[test]
 fn gives_one_verdict_per_system_from_its_lint_and_every_shard() {
     let workflow = workflow();
-    for (system, ..) in SYSTEMS {
+    for System { name: system, .. } in SYSTEMS {
         let verdict = &workflow["jobs"][system];
         assert!(verdict["continue-on-error"].is_null());
         assert_eq!(
@@ -379,14 +442,25 @@ fn gives_one_verdict_per_system_from_its_lint_and_every_shard() {
                 .expect("run the verdict")
                 .success()
         };
-        let all = "passed passed passed";
-        assert!(passes("success", "success", all));
-        for signed in ["", "passed passed", "passed  passed"] {
-            assert!(!passes("success", "success", signed), "signed {signed:?}");
+        let shards = shards(&workflow, &format!("{system}-tests"));
+        let all = vec!["passed"; shards.len()].join(" ");
+        assert!(passes("success", "success", &all));
+        // GitHub gives an empty string for a machine that signed nothing.
+        for missing in 0..shards.len() {
+            let mut signed = vec!["passed"; shards.len()];
+            signed[missing] = "";
+            let signed = signed.join(" ");
+            assert!(!passes("success", "success", &signed), "signed {signed:?}");
         }
+        assert!(!passes("success", "success", ""));
+        assert!(!passes(
+            "success",
+            "success",
+            &all.replacen("passed ", "", 1)
+        ));
         for result in ["failure", "cancelled", "skipped"] {
-            assert!(!passes(result, "success", all), "lint {result}");
-            assert!(!passes("success", result, all), "tests {result}");
+            assert!(!passes(result, "success", &all), "lint {result}");
+            assert!(!passes("success", result, &all), "tests {result}");
         }
     }
 }
@@ -449,6 +523,7 @@ fn releases_only_a_commit_whose_main_ci_run_passed() {
                 sha.len() == 40 && sha.chars().all(|c| c.is_ascii_hexdigit()),
                 "{action}"
             );
+            assert!(!action.contains("cache"), "a release compiles everything");
         }
     }
     for (name, artifact, path) in [

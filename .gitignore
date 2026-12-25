@@ -11,3 +11,5 @@ target/
 /app/mods/*/jsconfig.json
 docs/plan/
 docs/research/
+/crates/fleet/suite/
+/crates/fleet/tests/suite_*.rs

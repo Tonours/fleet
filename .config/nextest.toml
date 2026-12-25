@@ -1,0 +1,3 @@
+# A test that hangs is stopped after three minutes and named. Without this, it holds its job until the timeout of the job.
+[profile.default]
+slow-timeout = { period = "60s", terminate-after = 3 }

@@ -57,24 +57,21 @@ jobs:
         with:
           toolchain: stable
           components: clippy
-      - name: Check the library alone, lint, build the examples and run the doc tests
+      - name: Check the library alone, then lint
         run: |
           cargo check --locked -p fleet --lib
           cargo clippy --locked --all-targets -- -D warnings
-          cargo build --config .github/cargo.toml --locked --examples
-          cargo test --config .github/cargo.toml --locked --no-fail-fast --doc
 
   linux-tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2]
     outputs:
       shard-1: ${{ steps.suite.outputs.shard-1 }}
       shard-2: ${{ steps.suite.outputs.shard-2 }}
-      shard-3: ${{ steps.suite.outputs.shard-3 }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -83,8 +80,19 @@ jobs:
         with:
           node-version: 24
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        id: rust
         with:
           toolchain: stable
+      # Cargo builds each package in a folder of its name under target/debug/build, since 1.100.
+      - name: Restore the compiled dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: linux-dependencies-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/fleet/Cargo.toml', '.github/cargo.toml') }}
+          restore-keys: linux-dependencies-${{ steps.rust.outputs.cachekey }}-
+          path: |
+            target/debug/build/*
+            !target/debug/build/fleet
+      - run: sh scripts/install-nextest.sh
       - name: Let the tests build their sandboxes and mounts
         run: |
           # Only from Ubuntu. Avoid unrelated vendor feeds on the runner.
@@ -95,11 +103,14 @@ jobs:
           sudo apt-get "${sources[@]}" update
           sudo apt-get "${sources[@]}" install -y bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - name: Run a third of the test targets
+      - name: Keep the files of the tests in memory, since the disk of some runners is slow
+        run: sudo mount -t tmpfs -o size=6g,mode=1777,nr_inodes=0 tmpfs /tmp
+      - name: Compile the suite, run half of its tests, then the doc tests
         id: suite
         run: |
-          targets="$(node scripts/test-shard.mjs ${{ matrix.shard }} 3)"
-          cargo test --config .github/cargo.toml --locked --no-fail-fast $targets
+          targets="$(node scripts/test-crates.mjs 4)"
+          cargo nextest run --config .github/cargo.toml --locked --no-fail-fast $targets --partition slice:${{ matrix.shard }}/2 --test-threads 8
+          cargo test --config .github/cargo.toml --locked --no-fail-fast --doc
           echo "shard-${{ matrix.shard }}=passed" >> "$GITHUB_OUTPUT"
 
   # The one Linux verdict that the release workflow reads.
@@ -113,7 +124,7 @@ jobs:
       - name: Require the lint and every shard
         run: |
           test "${{ needs.linux-lint.result }} ${{ needs.linux-tests.result }}" = "success success"
-          test "${{ join(needs.linux-tests.outputs.*, ' ') }}" = "passed passed passed"
+          test "${{ join(needs.linux-tests.outputs.*, ' ') }}" = "passed passed"
 
   macos-lint:
     runs-on: macos-15
@@ -129,38 +140,47 @@ jobs:
         with:
           toolchain: stable
           components: clippy
-      - name: Lint, build the examples and run the doc tests
-        run: |
-          cargo clippy --locked --all-targets -- -D warnings
-          cargo build --config .github/cargo.toml --locked --examples
-          cargo test --config .github/cargo.toml --locked --no-fail-fast --doc
+      - run: cargo clippy --locked --all-targets -- -D warnings
 
   macos-tests:
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2]
     outputs:
       shard-1: ${{ steps.suite.outputs.shard-1 }}
       shard-2: ${{ steps.suite.outputs.shard-2 }}
-      shard-3: ${{ steps.suite.outputs.shard-3 }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
+      # It can take 8 s to answer, and nothing waits for it.
+      - name: Keep Spotlight from indexing what the job writes
+        background: true
+        run: sudo mdutil -a -i off
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        id: rust
         with:
           toolchain: stable
-      - name: Run a third of the test targets
+      - name: Restore the compiled dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: macos-dependencies-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/fleet/Cargo.toml', '.github/cargo.toml') }}
+          restore-keys: macos-dependencies-${{ steps.rust.outputs.cachekey }}-
+          path: |
+            target/debug/build/*
+            !target/debug/build/fleet
+      - run: sh scripts/install-nextest.sh
+      - name: Compile the suite and run half of its tests
         id: suite
         run: |
-          targets="$(node scripts/test-shard.mjs ${{ matrix.shard }} 3)"
-          cargo test --config .github/cargo.toml --locked --no-fail-fast $targets
+          targets="$(node scripts/test-crates.mjs 3)"
+          cargo nextest run --config .github/cargo.toml --locked --no-fail-fast $targets --partition slice:${{ matrix.shard }}/2 --test-threads 6
           echo "shard-${{ matrix.shard }}=passed" >> "$GITHUB_OUTPUT"
 
   # The one macOS verdict that main-ci-green.sh and the release workflow read.
@@ -174,7 +194,7 @@ jobs:
       - name: Require the lint and every shard
         run: |
           test "${{ needs.macos-lint.result }} ${{ needs.macos-tests.result }}" = "success success"
-          test "${{ join(needs.macos-tests.outputs.*, ' ') }}" = "passed passed passed"
+          test "${{ join(needs.macos-tests.outputs.*, ' ') }}" = "passed passed"
 
   gitleaks:
     runs-on: ubuntu-latest

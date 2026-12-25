@@ -1116,6 +1116,9 @@ export function Conversation({
       }
       // A late rejection can clear the receipt after this view has reopened.
       if (pending === null) {
+        /** Another window sent the draft that both had, and its receipt is gone: this one would send it again. */
+        if (page && !storageIssue && !wrote.current && latest.current.own && !localStorage.getItem(key + ':draft'))
+          write({ ...latest.current, own: '' });
         setUncertain(false);
         setMissingPending(undefined);
         setConflictingPending(undefined);

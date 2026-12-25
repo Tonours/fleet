@@ -16,7 +16,7 @@ export function testFiles(root) {
   for (const { kind, name, src_path, 'required-features': features } of targets) {
     if (features?.length) throw new Error(`${name} has required-features, which only Cargo can resolve. Gate its content with #![cfg(feature = "...")] instead`);
     if (kind[0] !== 'test' || !src_path.endsWith(`/tests/${name}.rs`)) throw new Error(`${name} is not a file of tests/, so no group would run it: ${src_path}`);
-    if (/\W/.test(name)) throw new Error(`${name} cannot name the module that a group makes of ${name}.rs. Use letters, digits and "_" only`);
+    if (!/^(?!(crate|self|Self|super|_)$)[A-Za-z_]\w*$/.test(name)) throw new Error(`${name} cannot name the module that a group makes of ${name}.rs. Choose a name that fits in "mod r#<name>;"`);
   }
   return targets.map(({ name }) => name).sort();
 }

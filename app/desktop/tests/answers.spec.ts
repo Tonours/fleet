@@ -113,6 +113,7 @@ for (const [width, height] of [[900, 720], [1512, 944]])
     await answers(page);
     await expect(told(page)).toContainText('C’est transmis à l’agent.');
     await expect(request(page).getByRole('heading', { level: 2 })).toHaveText(askedNext);
+    await expect(request(page).getByRole('radio').first()).toBeVisible();
     const exchange = (await told(page).elementHandle())!;
     await exchange.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((one) => one.finished)));
     const seen = () =>
@@ -412,7 +413,7 @@ test('The second column does not wait for an answer that nobody tells', { tag: '
 test('After an absence the second column holds the last one answered, here or in a terminal', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1512, height: 944 });
   const terminal = (id: string, time: string, { id: thread, slug: asker } = guests) => given(id, at(time), { thread, asker });
-  const { chat } = await day(page, {
+  const { chat, holdRequest } = await day(page, {
     ...morning(),
     asks: [place],
     prepare(chat) {
@@ -427,7 +428,11 @@ test('After an absence the second column holds the last one answered, here or in
   };
   await answers(page);
   await expect(told(page)).toHaveCount(2);
+  const held = holdRequest('conversation');
   await away();
+  /** The first reading of the visit chooses the page: what comes later is news. */
+  await expect.poll(held.waiting).toBe(true);
+  held.release(chat.handle({ conversation: { epoch: 'demo', conversation: 'global' } }));
   await expect(name(page)).toHaveText('portail/filtres-de-recherche');
   /** Given at once: the first one counts, as in this window. */
   chat.state.answers!.push(terminal('ensemble 1', '08:50'), terminal('ensemble 2', '08:50', portal));
@@ -435,7 +440,8 @@ test('After an absence the second column holds the last one answered, here or in
   await expect(told(page)).toHaveCount(4);
   await expect(name(page), 'news turn no page').toHaveText('portail/filtres-de-recherche');
   await older(page).click();
-  await expect(asking(page)).toContainText('Question ancienne ?');
+  /** A list waits for the older page. One line alone is refused at once while the four of the newest page still show. */
+  await expect(asking(page)).toHaveText([/Question ancienne \?/]);
   await away();
   await expect(name(page), 'an older page takes nothing back').toHaveText('Oscar · portail');
 });

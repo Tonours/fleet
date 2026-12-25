@@ -311,7 +311,7 @@
   /* Nothing is pinned in a window too low to read between them. */
   @media (min-height: 30rem) {
     main { --foot: calc(var(--composer, 10.75rem) + 0.25rem) }
-    [data-part=subject] { --foot: 7rem }
+    [data-part=subject] { --foot: calc(var(--subject-foot, 7rem) + 0.25rem) }
     .foot { position: sticky; bottom: 0; z-index: 10 }
     /* What comes into view stops short of what is pinned over it. A control that is part of it shows already:
        its margins keep the page still. What hangs above it, or scrolls inside it, needs none, nor does what has

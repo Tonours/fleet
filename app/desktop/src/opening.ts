@@ -197,7 +197,11 @@ function describe({ id, name, root, members }: Mission, board: Reading, rows: Mo
       : quiet.length && !busy
         ? ['silent', quiet[0]]
         : ['going', busy ?? left[0]];
-  /** A failure is in the hands of its own agent or its coordinator, never of another worker. */
+  /**
+   * A failure is in the hands of its own agent (`lead`) or its coordinator, never of another worker:
+   * when one worker handles its own failure while another failed worker is stopped, `lead` is that
+   * unhandled stopped worker so both the wording ("son agent est arrêté") and the link open it.
+   */
   const hands = [lead, ...live.filter((member) => member.id === root)];
   const mute = quiet.find((member) => hands.includes(member));
   const agent = hands.some(working) ? 'working' : mute ? 'silent' : 'stopped';
@@ -687,7 +691,7 @@ function goOn(was: Spoken, snapshot: Reading, lists: Listed | null | undefined):
 export function tell(was: Spoken | undefined, asked: Asked, lists: Listed | null | undefined, board: Reading) {
   const now = was && goOn(was, board, lists);
   const { raised, visit } = asked;
-  if (now?.raised === raised) return now;
+  if (now?.raised === raised && (!now.acted || now.reading.raised === raised)) return now;
   if (now?.visit === visit && !now.acted) return { ...now, raised };
   return lists?.raised === raised ? open(lists, now) : now;
 }

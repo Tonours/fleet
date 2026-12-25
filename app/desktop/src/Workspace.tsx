@@ -385,7 +385,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   }, [offer, tools]);
   /** The search holds them all, and the queue that no menu holds. */
   const offered: Tool[] = [
-    tools[0],
+    { ...tools[0], open: () => acts.current.openList({ kind: 'every' }, true) },
     ...(entire ? [{ label: 'Toutes les demandes', open: () => setDialog('queue'), disabled: props.disabled }] : []),
     ...entries,
     ...tools.slice(1),
@@ -425,6 +425,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     id: requestId,
     decision: told?.id,
     thread: read === undefined && deciding && !props.disabled ? undefined : (read?.thread ?? threadOf(told?.asker, d.missions)),
+    asker: agent ?? (lost ? picked : first)?.agent ?? told?.asker ?? null,
     name: question ? asking?.name : (lost ? picked : first)?.name,
     whole: question ? agent && wholeName(agent, board) : (lost ? picked : first)?.whole,
     text: words === undefined || watchdog(words) ? undefined : words,

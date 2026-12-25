@@ -809,19 +809,22 @@ fn resume(
             read = Some(saved.seq);
         }
     }
-    let start = read.unwrap_or(0);
+    let feed = space == "feed";
+    let moved = feed
+        .then(|| moved::moved(db, &cursor, read, reset, now_ms()))
+        .transpose()?;
+    // Align page, summary, and mark validation to the same effective start as `moved`
+    // (the 24-hour boundary when no reading point exists) so marking a partial page can
+    // never rewind past the day boundary and replay recent moved news.
+    let start = moved.as_ref().map_or_else(|| read.unwrap_or(0), |m| m.from);
     check(cursor.seq >= start)?;
     let counts = db.changes_since(start, cursor.seq)?;
-    let feed = space == "feed";
     let summary = feed
         .then(|| resumption::summary(reset || counts.total < cursor.seq - start, &counts))
         .flatten();
-    let lists = feed
-        .then(|| -> Result<_, StorageError> {
-            Ok((
-                resumption::page(db, &cursor, start, reset, &counts)?,
-                moved::moved(db, &cursor, read, reset, now_ms())?,
-            ))
+    let lists = moved
+        .map(|moved| -> Result<_, StorageError> {
+            Ok((resumption::page(db, &cursor, start, reset, &counts)?, moved))
         })
         .transpose()?;
     let (point, text) = match (&through, &lists) {

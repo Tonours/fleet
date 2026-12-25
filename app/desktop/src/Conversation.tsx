@@ -1259,15 +1259,22 @@ export function Conversation({
   const clearChiefKey = clearKey ? clearKey + ':chief' : undefined;
   const [clearMark, setClearMark] = useState<Cleared & { key: string }>();
   const cleared = clearKey && clearMark?.key === clearKey ? clearMark : clearedThrough(clearKey);
-  /** What the Chief told by itself is hidden by its rank in this session, and by its cleared cursor across reloads. */
+  /** What the Chief told by itself is hidden by its rank in this session, and by its cleared reading + ranks across reloads. */
   const [masked, mask] = useState<readonly number[]>([]);
-  type ClearedChief = { opening: string; through?: Cursor };
+  type ClearedChief = { opening: string; through?: Cursor; ranks?: number[]; at?: number };
   const parseClearedChief = (raw: string | null): ClearedChief | null => {
     if (!raw) return null;
     if (raw.startsWith('{')) {
       try {
         const parsed = JSON.parse(raw) as Partial<ClearedChief>;
-        return { opening: typeof parsed.opening === 'string' ? parsed.opening : '', through: parsed.through };
+        return {
+          opening: typeof parsed.opening === 'string' ? parsed.opening : '',
+          through: parsed.through,
+          ranks: Array.isArray(parsed.ranks)
+            ? parsed.ranks.filter((n): n is number => Number.isSafeInteger(n) && n >= 0)
+            : undefined,
+          at: typeof parsed.at === 'number' && Number.isFinite(parsed.at) ? parsed.at : undefined,
+        };
       } catch {
         return null;
       }
@@ -1286,18 +1293,20 @@ export function Conversation({
           }
         })()
     : null;
-  const chiefClearedOpening = (item: Telling) => {
-    if (!item.opening || !hiddenChief) return false;
+  const sameClearedReading = () => {
+    if (!hiddenChief) return false;
     if (hiddenChief.opening && spoken?.openingKey === hiddenChief.opening) return true;
     const saved = hiddenChief.through;
     const cur = spoken?.through;
-    return (
-      !!saved &&
-      !!cur &&
-      cur.epoch === saved.epoch &&
-      cur.seq <= saved.seq &&
-      (cur.seq < saved.seq || cur.witness === saved.witness)
-    );
+    return !!saved && !!cur && cur.epoch === saved.epoch && cur.seq === saved.seq && cur.witness === saved.witness;
+  };
+  const chiefClearedItem = (item: Telling) => {
+    if (!hiddenChief) return false;
+    if (item.opening) return sameClearedReading();
+    const ranks = hiddenChief.ranks ?? [];
+    if (!ranks.includes(item.nth)) return false;
+    if (sameClearedReading()) return true;
+    return !hiddenChief.opening && !spoken?.openingKey && moment(item) <= (hiddenChief.at ?? cleared.at);
   };
   const hiddenTurns = !!page && (cleared.seq > 0 || cleared.at > 0 || masked.length > 0 || !!hiddenChief);
   // Older pages hold only cleared turns once this one reaches the marker; before that they still page back to it.
@@ -1308,7 +1317,7 @@ export function Conversation({
   const heard = (when: 'before' | 'since') =>
     before.length
       ? []
-      : (spoken?.[when] ?? []).filter((item) => !masked.includes(item.nth) && !chiefClearedOpening(item));
+      : (spoken?.[when] ?? []).filter((item) => !masked.includes(item.nth) && !chiefClearedItem(item));
   const shown = [...heard('before'), ...heard('since')];
   /** The oldest answer of a full page: the daemon can have older ones that it leaves out. */
   const oldest = page?.answers?.length === mostAnswers ? page.answers[0].id : undefined;
@@ -1327,16 +1336,17 @@ export function Conversation({
   ) {
     if (!clearKey) return;
     mask(ranks);
-    const boardCursor = scope.board.desktop.feed.cursor;
-    const latestCursor =
-      spoken?.through && spoken.through.epoch === boardCursor.epoch && spoken.through.seq > boardCursor.seq
-        ? spoken.through
-        : boardCursor;
-    const nextChief: ClearedChief | null =
+    const mergedRanks =
       ranks.length > 0
+        ? [...new Set([...(sameClearedReading() ? (hiddenChief?.ranks ?? []) : []), ...ranks])]
+        : [];
+    const nextChief: ClearedChief | null =
+      mergedRanks.length > 0
         ? {
             opening: (shown.length > 0 ? spoken?.openingKey : hiddenChief?.opening) ?? hiddenChief?.opening ?? '',
-            through: shown.length > 0 ? latestCursor : hiddenChief?.through,
+            through: shown.length > 0 ? spoken?.through : hiddenChief?.through,
+            ranks: mergedRanks,
+            at: Math.max(at, ...shown.map(moment), hiddenChief?.at ?? 0),
           }
         : null;
     if (clearChiefKey) setClearedChief({ key: clearChiefKey, mark: nextChief });

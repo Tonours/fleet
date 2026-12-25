@@ -344,6 +344,7 @@
         max-height: calc(100% - var(--composer, 10.75rem) - 1.5rem);
         margin-inline: 0;
       }
+      [data-part=opening] > [data-part=head] { position: relative }
       [data-part=priority] {
         position: relative;
         min-height: 0;

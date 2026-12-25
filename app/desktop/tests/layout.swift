@@ -34,7 +34,10 @@ let html = """
         <section aria-label="Fleet" class="flex min-h-[calc(100cqh-var(--over,0px))] flex-col">
           <div data-part="transcript">
             <div data-part="room"></div>
-            <section data-part="opening"><div data-part="head"><h1>Chief</h1></div></section>
+            <section data-part="opening">
+              <div data-part="head"><h1>Chief</h1></div>
+              <section data-part="priority"><button class="min-h-11">Envoyer</button></section>
+            </section>
             <p>Fleet</p>
           </div>
           <div data-part="composer" class="foot"><form class="composer-box"><textarea></textarea></form></div>
@@ -117,6 +120,7 @@ class LayoutCheck: NSObject, WKNavigationDelegate {
               near('head width', head.width, two ? column : column - bar);
               near('head top', head.top, box(main.parentElement).top);
               near('head height', head.height, 3.5 * root);
+              near('request top', box(main.querySelector('[data-part=priority]')).top, head.bottom);
               near('field bottom', foot.bottom, area.bottom);
             };
             read();

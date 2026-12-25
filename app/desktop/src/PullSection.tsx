@@ -88,6 +88,7 @@ function KnownPull({
     if (!active) asked.current = undefined;
     if (!reads || busy) return;
     if (unread || (valid && asked.current !== known.mark)) {
+      if (asked.current !== known.mark) setTries(0);
       asked.current = known.mark;
       void load('detail', true);
     } else if (due) {
@@ -98,9 +99,11 @@ function KnownPull({
 
   /** What was read stays in its place until all that replaces it has come. Another commit takes it away at once. */
   const [{ page: before, files: shown }, show] = useState({ page, files });
-  if ((!short || problem === 'changed') && (page !== before || files !== shown)) {
+  /** The base moved twice while they were read: the ones of before would hide the way to the new ones. */
+  const lost = !!page?.detail && !busy && !files.length && tries > 1 && shown.length >= page.detail.changed;
+  if ((!short || problem === 'changed' || lost) && (page !== before || files !== shown)) {
     show({ page, files });
-    setTries(0);
+    if (!lost) setTries(0);
   }
   const told = page ?? before;
   const detail = told?.detail;

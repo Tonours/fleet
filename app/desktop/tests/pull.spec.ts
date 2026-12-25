@@ -483,6 +483,32 @@ test('A base that keeps moving stops the reading and leaves a way to the files',
   await expect(rows(page)).toHaveCount(40);
 });
 
+test('Files of a base that moved twice while they were read leave a way to the new ones', { tag: '@flow' }, async ({ page }) => {
+  const pull = pulls();
+  pull.first.files = many(2, 'before');
+  const { refresh } = await start(page, 'two', pull);
+  await expect(code(page, 'src/file-0.ts')).toContainText('+more before');
+  const moves = async (base: string) => {
+    pull.calls.length = 0;
+    pull.first.base = base.repeat(40);
+    pull.first.files = many(2, base);
+    pull.first.updatedAt = new Date(now + base.charCodeAt(0) * 60_000).toISOString();
+    await refresh();
+  };
+  pull.state.answer = (part) => (part === 'files 1' ? { version: 1, state: 'changed' } : undefined);
+  await moves('d');
+  const read = section(page).getByRole('button', { name: 'Lire les fichiers' });
+  await expect(read).toHaveAttribute('aria-disabled', 'false');
+  expect(pull.parts()).toEqual(['detail', 'files 1', 'detail', 'files 1', 'detail']);
+  await expect(rows(page)).toHaveCount(0);
+
+  // The next move is read as any other.
+  pull.state.answer = undefined;
+  await moves('e');
+  await expect(code(page, 'src/file-0.ts')).toContainText('+more e');
+  expect(pull.parts()).toEqual(['detail', 'files 1']);
+});
+
 test('A late source gives the state its hour, and promises no reading', { tag: '@flow' }, async ({ page }) => {
   const pull = pulls();
   const reading = held();

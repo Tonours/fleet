@@ -45,21 +45,23 @@ test('a new test file joins a group without being declared, and a second run sta
 });
 
 test('the grouped tests compile, share one copy of the helpers and keep what each of them means alone', t => {
-  const load = (...files) => ['mod common;', ...files.map(([file, name = file]) => `#[path = "common/${file}.rs"]\npub(crate) mod ${name};`), ''].join('\n');
+  const load = (...files) => ['mod common;', '#[cfg(any())]', '#[path = "common/never.rs"]', 'mod never;', ...files.map(([file, name = file]) => `#[path = "common/${file}.rs"]\npub(crate) mod ${name};`), ''].join('\n');
   const own = (value, checks) => `pub fn local() -> usize { ${value} }\n#[test]\nfn works() { ${checks.map(([left, right]) => `assert_eq!(${left}, ${right});`).join(' ')} }\n`;
   const folder = project(t, {
     'tests/common/mod.rs': 'pub mod again;\nuse std::sync::atomic::{AtomicUsize, Ordering};\nstatic CALLS: AtomicUsize = AtomicUsize::new(0);\npub fn calls() -> usize { CALLS.fetch_add(1, Ordering::SeqCst) + 1 }\n',
     'tests/common/again.rs': readFileSync(join(root, 'crates/fleet/tests/common/again.rs'), 'utf8'),
-    'tests/common/extra.rs': 'pub fn extra() -> usize { crate::common::calls(); crate::seven::seven() }\n',
+    'tests/common/extra.rs': 'pub fn extra() -> usize { crate::common::calls(); crate::r#match::seven() }\n',
     'tests/common/seven.rs': 'pub fn seven() -> usize { 7 }\n',
     // These need the root of their test, or share a module name with another file.
     'tests/common/needs.rs': '#[path = "deep.rs"]\nmod deep;\nuse crate::{local as mine};\npub fn needs() -> usize { mine() + super::local() + deep::deep() }\n',
     'tests/common/deep.rs': 'pub fn deep() -> usize { super::super::local() }\n',
     'tests/common/other.rs': 'pub fn seven() -> usize { 70 }\n',
+    // The tests load this one under a condition that never holds.
+    'tests/common/never.rs': 'compile_error!("a group loads it always");\n',
     // `extra` is shared, and `inner` gives its own copy another `super`.
     'tests/common/above.rs': 'pub fn above() -> usize { super::common::calls(); 1 }\n',
-    'tests/one.rs': `${load(['extra'], ['seven'], ['needs'], ['above'])}macro_rules! mine { () => { $crate::local() }; }\n${own(1, [['extra::extra()', 7], ['needs::needs()', 3], ['mine!()', 1], ['above::above()', 1]])}`,
-    'tests/two.rs': `${load(['extra'], ['seven'], ['needs'], ['above'])}#[path = "two/inner.rs"]\nmod inner;\n${own(2, [['extra::extra()', 7], ['needs::needs()', 6], ['inner::two()', 2], ['above::above()', 1], ['inner::above::above()', 1]])}`,
+    'tests/one.rs': `${load(['extra'], ['seven', 'r#match'], ['needs'], ['above'])}macro_rules! mine { () => { $crate::local() }; }\n${own(1, [['extra::extra()', 7], ['needs::needs()', 3], ['mine!()', 1], ['above::above()', 1]])}`,
+    'tests/two.rs': `${load(['extra'], ['seven', 'r#match'], ['needs'], ['above'])}#[path = "two/inner.rs"]\nmod inner;\n${own(2, [['extra::extra()', 7], ['needs::needs()', 6], ['inner::two()', 2], ['above::above()', 1], ['inner::above::above()', 1]])}`,
     'tests/two/inner.rs': '#[path = "../common/above.rs"]\npub mod above;\nmod helpers { pub fn calls() {} }\nuse helpers as common;\npub fn two() -> usize { crate::local() }\n',
     'tests/four.rs': `${load(['other', 'seven'])}#[test]\nfn works() { assert_eq!(seven::seven(), 70); }\n`,
     'tests/five.rs': `${load(['other', 'seven'], ['needs', 'three'])}${own(5, [['seven::seven()', 70], ['three::needs()', 15]])}`,
@@ -77,15 +79,19 @@ test('crate:: means the test, in macros too, except in strings and in comments',
   const same = ['"crate::a"', 'r#"say "crate::a""#', 'cr#"say "crate::a""#', '// crate::a', '/* crate::a */', 'pub(crate) fn a()', 'super::a'];
   for (const text of same) assert.equal(rooted(text, 'one'), text);
   assert.equal(rooted('$crate::a', 'one'), '$crate::r#one::a');
+  assert.equal(rooted('crate::r#type::a', 'one'), 'crate::r#one::r#type::a');
   assert.equal(rooted(`'"'; use crate::{a}; "\\"crate::a"; crate::b()`, 'one'), `'"'; use crate::r#one::{a}; "\\"crate::a"; crate::r#one::b()`);
   assert.equal(rooted('#[path = "a.rs"]\npub(crate) mod a;\n// #[path = "a.rs"] mod a;', 'one', path => `b/${path}`), '#[path = "b/a.rs"]\npub(crate) mod a;\n// #[path = "a.rs"] mod a;');
+  assert.equal(rooted('#[doc = "a.rs"]\n#[path = "a.rs"]\nmod a;', 'one', path => `b/${path}`), '#[doc = "a.rs"]\n#[path = "b/a.rs"]\nmod a;');
 });
 
 test('a group shares a helper under the name that most tests give it, unless it may need the root of a test', () => {
-  const load = (file, name = file) => `#[path = "common/${file}.rs"]\nmod ${name};\n`;
+  const load = (file, name = file) => `mod common;\n#[path = "common/${file}.rs"]\nmod ${name};\n`;
   const shared = (helpers, tests) => {
     const files = Object.fromEntries([...Object.entries(helpers).map(([name, text]) => [`common/${name}.rs`, text]), ...Object.entries(tests).map(([name, text]) => [`${name}.rs`, text])]);
-    return Object.fromEntries(sharedHelpers(Object.keys(tests), file => files[file]));
+    const { 'common/mod.rs': common, ...others } = Object.fromEntries(sharedHelpers(Object.keys(tests), file => files[file]));
+    assert.equal(common, 'common');
+    return others;
   };
   assert.deepEqual(shared({ hc: '', rare: '' }, { one: load('hc'), two: load('hc') + load('rare'), three: load('hc', 'other') }), { 'common/hc.rs': 'hc' });
   const pair = (...files) => ({ one: files.map(file => load(file)).join(''), two: files.map(file => load(file)).join('') });
@@ -98,14 +104,30 @@ test('a group shares a helper under the name that most tests give it, unless it 
   // Two files under one name: the one that more tests load is shared, but not with a helper whose tests mean the other. `d` is a test too.
   const twice = { one: load('b', 'x') + load('a'), two: load('b', 'x') + load('a'), d: load('c', 'x') + load('d'), e: load('c', 'x') + load('d'), f: load('c', 'x') };
   assert.deepEqual(shared({ a: 'crate::x::y()', b: '', c: '', d: '' }, twice), { 'common/c.rs': 'x' });
-  const ownCommon = { one: load('a', 'common') + load('b'), two: load('a', 'common') + load('b') };
-  assert.deepEqual(shared({ a: '', b: 'crate::common::x()' }, ownCommon), {});
+  for (const own of ['#[path = "common/a.rs"]\nmod common;\n', 'mod common { pub fn x() {} }\n']) {
+    const ownCommon = own + load('b').replace('mod common;\n', '');
+    assert.deepEqual(shared({ a: '', b: 'crate::common::x()' }, { one: ownCommon, two: ownCommon }), {});
+  }
+  // A helper that some system does without.
+  const linux = '#[cfg(target_os = "linux")]\n';
+  for (const attributes of [linux, `${linux}/// Its files.\n`, `${linux}#[allow(dead_code)]\n`]) {
+    const test = load('b') + load('c') + attributes + load('a').replace('mod common;\n', '');
+    assert.deepEqual(shared({ a: '', b: 'super::a::x()', c: '' }, { one: test, two: test }), { 'common/c.rs': 'c' }, attributes);
+  }
+  const alone = '//! Linux.\n#![cfg(target_os = "linux")]\n';
+  assert.deepEqual(shared({ a: '', b: '' }, { one: alone + load('a'), two: alone + load('a') + load('b'), three: load('b') }), {});
+  assert.deepEqual(shared({ a: alone }, pair('a')), {});
+  // One test of Linux does not take a helper from those that load it everywhere.
+  assert.deepEqual(shared({ a: '', b: 'super::a::x()', c: '' }, { ...pair('a', 'b', 'c'), three: alone + load('a') + load('b') + linux + load('c').replace('mod common;\n', '') }), all);
+  // `x` is another file there on Linux.
+  const system = `${linux}${load('c', 'x').replace('mod common;\n', '')}#[cfg(not(target_os = "linux"))]\n${load('b', 'x').replace('mod common;\n', '')}`;
+  assert.deepEqual(shared({ a: 'super::x::y()', b: '', c: '' }, { one: load('a') + load('b', 'x'), two: load('a') + load('b', 'x'), three: load('a') + system }), { 'common/b.rs': 'x' });
 });
 
 test('the module of a file has to say its path, inside tests/, and nothing is written elsewhere', t => {
   const path = '#[path = "inner/mod.rs"]\n';
-  assert.deepEqual(modules('one.rs', `mod common;\n${path}pub(crate) mod inner;\n// mod a;\nlet text = "\nmod b;";\n`), [{ loaded: 'inner/mod.rs', module: 'inner' }]);
-  assert.deepEqual(modules('two/inner.rs', '#[path = "../common/a.rs"] mod a;'), [{ loaded: 'common/a.rs', module: 'a' }]);
+  assert.deepEqual(modules('one.rs', `mod common;\n${path}pub(crate) mod inner;\n// mod a;\nlet text = "\nmod b;";\n`), [{ loaded: 'common/mod.rs', module: 'common', always: true }, { loaded: 'inner/mod.rs', module: 'inner', always: true }]);
+  assert.deepEqual(modules('two/inner.rs', '#[path = "../common/a.rs"] mod a;'), [{ loaded: 'common/a.rs', module: 'a', always: true }]);
   for (const text of ['mod inner;', 'pub mod r#inner;', `${path}#[allow(dead_code)]\nmod inner;`, 'mod outer {\n    mod inner;\n}', '#[path = "../src/inner.rs"]\nmod inner;']) {
     assert.throws(() => modules('one.rs', text), /one\.rs declares mod inner without the path of a file of tests\//);
   }

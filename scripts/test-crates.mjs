@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url';
 /** The test targets that this script writes, and the folder that holds a copy of `tests/` for their modules. */
 const GROUP = 'suite';
 const GENERATED = new RegExp(`^${GROUP}_\\d+$`);
+/** The one file that a test loads without `#[path]`, with `mod common;`. */
+const COMMON = join('common', 'mod.rs');
 
 /** The integration tests that Cargo itself finds: the name of each file of `tests/`. Cargo gives `test: false` to a benchmark. */
 export function testFiles(root) {
@@ -21,20 +23,25 @@ export function testFiles(root) {
   return targets.map(({ name }) => name).sort();
 }
 
-/**
- * Rust as this script reads it: strings and comments, where nothing is code, then a module that is a file of its own, then a path that goes
- * up to the root of the crate.
- */
-const TOKENS = /\b[bc]?r(#*)"[\s\S]*?"\1|'\\?"'|"(?:[^"\\]|\\[\s\S])*"|\/\/.*|\/\*[\s\S]*?\*\/|(?:#\[path = "(?<path>[^"]+)"\]\s+)?(?:\bpub(?:\([^):]+\))?\s+)?\bmod\s+(?:r#)?(?<module>\w+);|(?<up>\bcrate::|(?:\bsuper::)+)(?<next>\w*)/g;
+/** Rust as this script reads it. */
+const TOKENS = new RegExp([
+  // Strings and comments, where nothing is code.
+  /\b[bc]?r(#*)"[\s\S]*?"\1/, /'\\?"'/, /"(?:[^"\\]|\\[\s\S])*"/, /\/\/.*/, /\/\*[\s\S]*?\*\//,
+  // #[cfg(unix)] #[path = "a.rs"] pub(crate) mod a;
+  /(?<attribute>#\[(?!path\b)[^\]]*\]\s+(?:\/\/.*\s+)*)?(?:#\[path = "(?<path>[^"]+)"\]\s+)?(?:\bpub(?:\([^):]+\))?\s+)?\bmod\s+(?:r#)?(?<module>\w+);/,
+  // crate::a and super::super::a, which can go up to the root of the crate.
+  /(?<up>\bcrate::|(?:\bsuper::)+)(?:r#)?(?<next>\w*)/,
+].map(({ source }) => source).join('|'), 'g');
 const tokens = text => [...text.matchAll(TOKENS)].map(({ groups }) => groups);
+/** A file that does not exist on every system. */
+const conditional = text => /^#!\[cfg/m.test(text);
 
-/** The files that a file of `tests/` loads, each with its module name. Only `common`, which every group has, can do without `#[path]`. */
+/** The files that a file of `tests/` loads, each with its module name, and whether it always does: a `#[cfg]` can decide. */
 export function modules(file, text) {
-  return tokens(text).filter(({ module }) => module).flatMap(({ path, module }) => {
-    const loaded = join(dirname(file), path ?? module);
-    if (!path && loaded === 'common') return [];
-    if (!path || loaded.startsWith('..')) throw new Error(`${file} declares mod ${module} without the path of a file of tests/, so no group could load it. Write #[path = "..."] just above it`);
-    return [{ loaded, module }];
+  return tokens(text).filter(({ module }) => module).map(({ attribute, path, module }) => {
+    const loaded = join(dirname(file), path ?? join(module, 'mod.rs'));
+    if (loaded.startsWith('..') || (!path && loaded !== COMMON)) throw new Error(`${file} declares mod ${module} without the path of a file of tests/, so no group could load it. Write #[path = "..."] just above it`);
+    return { loaded, module, always: !attribute };
   });
 }
 
@@ -46,28 +53,29 @@ function namesInRoot(file, read, depth = 1) {
 }
 
 /**
- * The files of `tests/common` that a group compiles once, each with the module name that most tests give it. What such a helper names in the
- * root of its tests has to be the same in the group: `common`, or another shared helper. In doubt it is not shared, and each test compiles
- * its own, as it does alone.
+ * The files of `tests/common` that a group compiles once, each with the module name that most tests give it: `common` itself, and each helper
+ * that two tests load on every system and that names nothing in the root of its tests but these files. In doubt a helper is not shared: each
+ * test compiles its own, as it does alone.
  */
 export function sharedHelpers(names, read) {
   const uses = new Map();
   for (const name of names) {
-    const root = modules(`${name}.rs`, read(`${name}.rs`));
-    for (const { loaded, module } of root) if (dirname(loaded) === 'common') uses.set(loaded, [...(uses.get(loaded) ?? []), { module, root }]);
+    const text = read(`${name}.rs`);
+    const root = modules(`${name}.rs`, text);
+    const helpers = root.filter(({ loaded }) => dirname(loaded) === 'common');
+    for (const { loaded, module, always } of helpers) uses.set(loaded, [...(uses.get(loaded) ?? []), { module, root, everywhere: always && !conditional(text) }]);
   }
-  const shared = new Map();
+  uses.delete(COMMON);
+  const shared = new Map([[COMMON, 'common']]);
   for (const [file, list] of [...uses].sort(([, a], [, b]) => b.length - a.length)) {
-    const times = ({ module }) => list.filter(other => other.module === module).length;
+    const times = ({ module }) => list.filter(other => other.everywhere && other.module === module).length;
     const usual = list.reduce((best, use) => (times(use) > times(best) ? use : best));
-    if (times(usual) > 1 && !['common', ...names, ...shared.values()].includes(usual.module)) shared.set(file, usual.module);
+    const free = ![...names, ...shared.values()].includes(usual.module);
+    if (times(usual) > 1 && free && !conditional(read(file))) shared.set(file, usual.module);
   }
-  const inGroup = (name, root) => {
-    const own = root.find(({ module }) => module === name);
-    return own ? shared.get(own.loaded) === name : name === 'common';
-  };
+  const inGroup = (name, root) => root.some(({ loaded, module, always }) => always && module === name && shared.get(loaded) === name);
   const needsItsTest = file => namesInRoot(file, read).some(name => !uses.get(file).every(({ root }) => inGroup(name, root)));
-  for (let file; (file = [...shared.keys()].find(needsItsTest)); ) shared.delete(file);
+  for (let file; (file = [...uses.keys()].find(file => shared.has(file) && needsItsTest(file))); ) shared.delete(file);
   return shared;
 }
 
@@ -77,9 +85,11 @@ export function sharedHelpers(names, read) {
  */
 export function rooted(text, name, load = path => path) {
   return text.replaceAll(TOKENS, (found, ...match) => {
-    const { path, up, next } = match.at(-1);
-    if (path) return found.replace(path, load(path));
-    return up === 'crate::' ? `crate::r#${name}::${next}` : found;
+    const { path, up } = match.at(-1);
+    if (up) return up === 'crate::' ? found.replace(up, `crate::r#${name}::`) : found;
+    if (!path) return found;
+    const at = found.lastIndexOf(`"${path}"`) + 1;
+    return found.slice(0, at) + load(path) + found.slice(at + path.length);
   });
 }
 
@@ -115,7 +125,7 @@ export function writeGroups(root, count) {
   const names = testFiles(root);
   const helpers = sharedHelpers(names, read);
   cpSync(tests, copy, { recursive: true });
-  for (const [file, module] of [['common/mod.rs', 'common'], ...helpers]) writeFileSync(join(copy, file), `#[allow(unused_imports)]\npub use crate::${module}::*;\n`);
+  for (const [file, module] of helpers) writeFileSync(join(copy, file), `#[allow(unused_imports)]\npub use crate::r#${module}::*;\n`);
   const own = (path, name) => `${path.replace(/\.rs$/, '')}.${name}.rs`;
   const write = (file, name, as) => {
     const text = read(file);
@@ -131,8 +141,7 @@ export function writeGroups(root, count) {
   return groups(sizes, count).map((group, index) => {
     const target = `${GROUP}_${index + 1}`;
     const lines = [
-      'mod common;',
-      ...[...helpers].map(([file, module]) => `#[path = "${file}"]\nmod ${module};`),
+      ...[...helpers].map(([file, module]) => `#[path = "${file}"]\nmod r#${module};`),
       ...group.map(name => `#[path = "../${GROUP}/${name}.rs"]\nmod r#${name};`),
     ];
     writeFileSync(join(tests, `${target}.rs`), `${lines.join('\n')}\n`);

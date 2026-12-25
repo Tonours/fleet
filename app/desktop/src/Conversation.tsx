@@ -956,6 +956,8 @@ export function Conversation({
   const composerInput = useRef<HTMLTextAreaElement>(null);
   const typing = useRef(false);
   const atRest = useRef<HTMLButtonElement>(null);
+  /** The text of the owner was typed in this window, and has not left. */
+  const wrote = useRef(false);
   const foot = useRef<HTMLDivElement>(null);
   const [unseen, setUnseen] = useState({ latest: false, request: false });
   useLayoutEffect(() => place.attach(transcript.current!, foot.current!, setUnseen), [place]);
@@ -1057,9 +1059,13 @@ export function Conversation({
     /** Another window sent it: the files of this one did not leave. */
     const left = mine ? [] : [...held.current, ...reads.current];
     const { writing, apart } = newest(message);
-    const next = received(writing, message, left, apart);
+    /** What was typed here is of this window, whatever another one sent or wrote since. */
+    const typedHere = !mine && wrote.current;
+    if (typedHere) writing.own = latest.current.own;
+    const next = received(writing, message, left, apart, typedHere);
     write(next);
     setAttachments((all) => housed(all.filter((item) => !gone.has(item.id)), next));
+    if (!next.own) wrote.current = false;
     if (mine) pendingAttachmentIds.current = undefined;
   }
   useLayoutEffect(() => {
@@ -1095,6 +1101,7 @@ export function Conversation({
       try {
         if (!page) {
           latest.current = restored(localStorage.getItem(key + ':draft'), localStorage.getItem(key + ':about:draft'));
+          wrote.current = false;
           setWriting(latest.current);
           const storedAnchor = parseDraftDefaultAnchor(localStorage.getItem(key + ':draft-profile'));
           if (storedAnchor !== undefined) {
@@ -1960,6 +1967,7 @@ export function Conversation({
               value={draft}
               onChange={(e) => {
                 typing.current = true;
+                if (!about) wrote.current = true;
                 write(typed(latest.current, e.target.value));
               }}
               onPaste={onPaste}

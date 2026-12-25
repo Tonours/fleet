@@ -1,9 +1,14 @@
 use crate::common::temp_dir;
+use fleet::daemon::slack::Slack;
 use fleet::daemon::slack::api::SlackApi;
+use fleet::health::Recorder;
 use serde_json::{Value, json};
+use std::cell::Cell;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::Duration;
 use tempfile::TempDir;
 
 /// The start of every fake `curl`. It is Perl, one process, where a shell starts
@@ -52,7 +57,6 @@ print text('reply');
 const SECURITY: &str = r#"#!/bin/sh
 dir="${0%/*}"
 printf '%s\n' "$@" > "$dir/security.args"
-echo $$ > "$dir/security.pid"
 if [ -f "$dir/key" ]; then exec cat "$dir/key"; else echo "not found" >&2; exit 44; fi
 "#;
 
@@ -91,6 +95,39 @@ pub(crate) fn write_script(path: &Path, text: &str) {
 /// Writes a fake `curl` that gives these answers.
 pub(crate) fn write_curl(path: &Path, answers: &str) {
     write_script(path, &format!("{CURL_START}{answers}"));
+}
+
+/// The sweep that a Slack service does by itself when it starts. Until the service has read the
+/// keychain, that sweep has seen nothing yet.
+#[derive(Default)]
+pub(crate) struct FirstSweep(Rc<Cell<bool>>);
+
+impl FirstSweep {
+    /// The health recorder asks for the time when a program ends, and the keychain is the first one.
+    pub(crate) fn watch(&self, api: SlackApi) -> SlackApi {
+        let read = Rc::clone(&self.0);
+        let ended = move || {
+            read.set(true);
+            0
+        };
+        api.with_health(Recorder::new(Rc::new(|_| {}), Rc::new(ended)))
+    }
+
+    /// Exactly one sweep: the first one while it is still to come, since another beside it would
+    /// send what the first makes ready.
+    pub(crate) async fn or_sweep(&self, slack: &Slack) {
+        if self.0.get() {
+            return slack.sweep().await;
+        }
+        let read = async {
+            while !self.0.get() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(10), read)
+            .await
+            .expect("the service reads the keychain when it starts");
+    }
 }
 
 pub(crate) fn fake() -> Fake {

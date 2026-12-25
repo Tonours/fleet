@@ -1,6 +1,6 @@
 use super::common::database::open_storage;
 use crate::common::support::run;
-use crate::support::{Fake, fake, write_curl, write_script};
+use crate::support::{Fake, FirstSweep, fake, write_curl, write_script};
 use fleet::config::schema::{AgentSpec, HarnessKind, HarnessProfile, SlackConfig};
 use fleet::daemon::daemon::{DaemonOneShotResult, OneShotRequest};
 use fleet::daemon::exchange::{Actor, actor, actor_label, owner_or_chief};
@@ -65,6 +65,7 @@ struct Rig {
     act_says: Rc<RefCell<Result<(), String>>>,
     act_held: Rc<Cell<bool>>,
     sleep_held: Rc<Cell<bool>>,
+    first: FirstSweep,
     _db: TempDir,
 }
 
@@ -164,13 +165,14 @@ fn rig_policy(
             })
         })
     };
+    let first = FirstSweep::default();
     let slack = create_slack(SlackOptions {
         source_policy: policy,
         storage: Rc::clone(&storage),
-        api: SlackApi::new(
+        api: first.watch(SlackApi::new(
             fake.path("curl").to_str().expect("path"),
             fake.path("security").to_str().expect("path"),
-        ),
+        )),
         config,
         auto_verdict: AUTO_VERDICT.with(Cell::take),
         timezone: "UTC".to_string(),
@@ -255,6 +257,7 @@ fn rig_policy(
         act_says,
         act_held,
         sleep_held,
+        first,
         _db: db,
     }
 }
@@ -8404,7 +8407,7 @@ fn wait_check() {
 }
 
 async fn sweep_review(rig: &Rig) {
-    rig.slack.sweep().await;
+    rig.first.or_sweep(&rig.slack).await;
     rig.settled().await;
 }
 

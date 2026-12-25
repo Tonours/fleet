@@ -1,7 +1,7 @@
 use super::common::database::open_storage;
 use crate::common::support::{Setup, run};
 use crate::common::{FleetFixture, write_fleet};
-use crate::support::{Fake, fake, write_curl};
+use crate::support::{Fake, FirstSweep, fake, write_curl};
 use fleet::config::schema::SlackConfig;
 use fleet::daemon::daemon::start_daemon;
 use fleet::daemon::slack::api::SlackApi;
@@ -91,6 +91,7 @@ struct Rig {
     resolved: Rc<RefCell<Vec<String>>>,
     relaunched: Rc<RefCell<Vec<String>>>,
     logged: Rc<RefCell<Vec<String>>>,
+    first: FirstSweep,
     _db: TempDir,
 }
 
@@ -140,6 +141,7 @@ fn rig_over(db: TempDir, config: SlackConfig) -> Rig {
     let resolved = Rc::new(RefCell::new(Vec::<String>::new()));
     let relaunched = Rc::new(RefCell::new(Vec::<String>::new()));
     let logged = Rc::new(RefCell::new(Vec::<String>::new()));
+    let first = FirstSweep::default();
     let mut actions = crate::support::slack_actions(
         &storage,
         crate::support::idle_topo(),
@@ -175,10 +177,10 @@ fn rig_over(db: TempDir, config: SlackConfig) -> Rig {
     let slack = create_slack(SlackOptions {
         source_policy: None,
         storage: Rc::clone(&storage),
-        api: SlackApi::new(
+        api: first.watch(SlackApi::new(
             fake.path("curl").to_str().expect("path"),
             fake.path("security").to_str().expect("path"),
-        ),
+        )),
         config,
         auto_verdict: false,
         timezone: "UTC".to_string(),
@@ -233,6 +235,7 @@ fn rig_over(db: TempDir, config: SlackConfig) -> Rig {
         resolved,
         relaunched,
         logged,
+        first,
         _db: db,
     }
 }
@@ -287,16 +290,8 @@ impl Rig {
             .collect()
     }
 
-    /// The service sweeps once by itself when it starts. A later end of that sweep would also send
-    /// what this one makes ready: it is over once its reader of the keychain is gone.
     async fn sweep(&self) {
-        wait_for(|| {
-            let reader = fs::read_to_string(self.fake.path("security.pid")).unwrap_or_default();
-            let reader = reader.trim().parse();
-            reader.is_ok_and(|pid| fleet::peer::native::kill(pid, 0).is_err())
-        })
-        .await;
-        self.slack.sweep().await;
+        self.first.or_sweep(&self.slack).await;
         wait_for(|| !self.slack.busy()).await;
     }
 

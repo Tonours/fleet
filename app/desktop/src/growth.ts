@@ -2,8 +2,13 @@
 const widths = new WeakMap<Element, number>();
 /** A field shows again, or its column has another width: its text takes other lines. */
 const sizes = new ResizeObserver((entries) => {
-  for (const { target } of entries)
-    if (target.getBoundingClientRect().width !== widths.get(target)) grow(target as HTMLTextAreaElement);
+  for (const { target } of entries) {
+    /** It has left with its page, which tells a last size: nothing holds it here. */
+    if (!target.isConnected) {
+      sizes.unobserve(target);
+      widths.delete(target);
+    } else if (target.getBoundingClientRect().width !== widths.get(target)) grow(target as HTMLTextAreaElement);
+  }
 });
 
 /**

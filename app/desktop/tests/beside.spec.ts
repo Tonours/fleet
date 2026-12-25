@@ -178,7 +178,8 @@ test('The digits answer from the page of the one that asks, and from no other na
 });
 
 for (const [where, width, height, title] of [
-  // Going to the question closes the page that covers it. Then another page opens, under the name of its agent.
+  // Going to the question closes the page that covers it, for good: nothing of it is kept, neither what it wrote to nor
+  // who asked. Then another page opens, under the name of its agent. In a low window it is the same page all along.
   ['on one page', 900, 944, 'Iris · portail'],
   ['in a low window', 1512, 460, 'portail/reparer-la-ci'],
 ] as const)
@@ -1099,21 +1100,55 @@ test('The session at rest is read once, then when it moved, and the one that is 
   expect(reads(rig), 'one page, where it does not show').toEqual([]);
 });
 
+test('A field that has left with its page is no longer followed', { tag: '@flow' }, async ({ page }) => {
+  await page.addInitScript(() => {
+    const followed = new Set<Element>();
+    const { observe, unobserve } = ResizeObserver.prototype;
+    ResizeObserver.prototype.observe = function (el, options) {
+      if (el instanceof HTMLTextAreaElement) followed.add(el);
+      return observe.call(this, el, options);
+    };
+    ResizeObserver.prototype.unobserve = function (el) {
+      followed.delete(el);
+      return unobserve.call(this, el);
+    };
+    Object.assign(window, { followed });
+  });
+  await day(page, { ...morning(), asks: [] });
+  const followed = () =>
+    page.evaluate(() => [...(window as unknown as { followed: Set<Element> }).followed].map((el) => el.isConnected));
+  for (const agent of ['Nora', 'Oscar']) {
+    await opens(page, agent);
+    await atRest(page).click();
+    await expect(live(page)).toBeFocused();
+    await expect.poll(followed).toContain(true);
+    await cross(page).click();
+    await expect(live(page)).toHaveCount(0);
+    await expect.poll(followed, 'the field of its page is let go').not.toContain(false);
+  }
+});
+
 test('A late answer never shows under the name of another agent, nor one that names another thread', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 2560, height: 1440 });
   const rig = await day(page, { ...morning(), asks: [] });
   await expect(beside(page)).toContainText('La CI casse au même endroit');
   const reply = { version: 1, live: true, messages: [], events: [], earlier: false, more: false };
-  const held = rig.holdRequest('agent-history');
+  const { handle } = rig.chat;
+  const late: (() => void)[] = [];
+  rig.chat.handle = (q) =>
+    q['agent-history']?.target?.thread === 't2' ? (new Promise((done) => late.push(() => done(handle(q)))) as never) : handle(q);
   await opens(page, 'Nora');
-  await expect.poll(held.calls).toBe(1);
+  await expect.poll(() => late.length).toBe(1);
   await expect(beside(page)).toContainText('Chargement…');
   await expect(beside(page)).not.toContainText('La CI casse');
   await opens(page, 'Oscar');
-  await expect.poll(held.calls).toBe(2);
-  held.release(reply);
+  await expect(beside(page)).toContainText('Je compare la page des membres');
+  // The answer for Nora comes last, once Oscar has the page.
+  late[0]();
+  await page.clock.runFor(2000);
   await expect(beside(page)).toContainText('Je compare la page des membres');
   await expect(beside(page)).not.toContainText('Les filtres sont faits');
+  rig.chat.handle = handle;
 
   await cross(page).click();
   const { target } = rig.calls.flatMap((call) => call['agent-history'] ?? [])[0];

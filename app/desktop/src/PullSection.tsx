@@ -26,19 +26,19 @@ export function seenPull(member: Member, board: Reading): SeenPull | null {
   if (!pull) return null;
   const own = member.pr!.state;
   const seen: SeenPull = { ...pull, state: label(own), tone: own === 'MERGED' ? 'success' : undefined };
+  /** Merged or closed, its state is enough, even while « Mes PR » still lists it. */
+  if (own !== 'OPEN') return seen;
   for (const { key, items } of board.prs?.groups ?? []) {
     const row = items.find((pr) => identity(pr) === identity(pull));
     if (!row) continue;
     const [fact] = (key === 'merge' ? 'Ready to merge' : row.fact).split(' · ');
-    if (own === 'OPEN') {
-      const [words] = statusText(fact).split(' · ');
-      if (words !== fact) seen.state = words;
-      if (key === 'merge') seen.tone = 'success';
-      else if (fact.startsWith('Checks failed')) seen.tone = 'destructive';
-    }
+    const [words] = statusText(fact).split(' · ');
+    if (words !== fact) seen.state = words;
+    if (key === 'merge') seen.tone = 'success';
+    else if (fact.startsWith('Checks failed')) seen.tone = 'destructive';
     if (row.head) seen.known = { title: row.title, head: row.head, fact };
   }
-  if (own === 'OPEN') seen.state += lateHour(board);
+  seen.state += lateHour(board);
   return seen;
 }
 

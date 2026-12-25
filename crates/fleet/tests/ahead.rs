@@ -1164,63 +1164,72 @@ exec /usr/bin/git "$@"
         });
     }
 
+    /// Publishes a confirmed job while `gh` answers `url` for its pull request.
+    fn publication_answered(url: &str, valid: bool) {
+        run(async {
+            let fixture = Fixture::new();
+            fixture.remote(|state| state["pr_url"] = json!(url));
+            let ahead = fixture.engine(|_| {}, corrected());
+            ahead.start().expect("start");
+            ahead.poll().await;
+            let job = fixture.completed().await;
+            assert_eq!(job.state, "confirmed", "{:?}", job.note);
+            let params = json!({"id":job.id,"head":job.candidate});
+            let result = ahead.publish(&Caller::Owner, Some(&params)).await;
+            assert_eq!(result.is_ok(), valid, "{url}: {result:?}");
+            let stored = fixture
+                .storage
+                .ahead_job(&job.id)
+                .expect("read")
+                .expect("row");
+            assert_eq!(
+                stored.state,
+                if valid { "published" } else { "unknown" },
+                "{url}"
+            );
+            if valid {
+                assert_eq!(result.expect("published")["url"], url);
+            } else {
+                assert!(ahead.publish(&Caller::Owner, Some(&params)).await.is_err());
+                assert!(
+                    ahead
+                        .retry(&Caller::Owner, Some(&json!({"id":job.id})))
+                        .await
+                        .is_err()
+                );
+            }
+            assert_eq!(fixture.pushes().len(), 1, "{url}");
+            assert_eq!(
+                fixture
+                    .gh_calls()
+                    .iter()
+                    .filter(|call| call[0] == "pr")
+                    .count(),
+                1,
+                "{url}"
+            );
+            ahead.stop().await;
+        });
+    }
+
     #[test]
     fn publication_accepts_canonical_case_and_rejects_foreign_or_malformed_urls_without_retry() {
-        run(async {
-            for (url, valid) in [
-                ("https://github.com/O/R/pull/99", true),
-                ("https://github.com/o/other/pull/99", false),
-                ("https://github.com/o/r/pull/99/files", false),
-                ("https://github.com/o/r/pull/", false),
-                ("https://github.com/o/r/pull/9a", false),
-                ("http://github.com/o/r/pull/99", false),
-                ("https://github.com/o/r/pull/99?x=1", false),
-                ("https://github.com/o/r/pull/99#x", false),
-            ] {
-                let fixture = Fixture::new();
-                fixture.remote(|state| state["pr_url"] = json!(url));
-                let ahead = fixture.engine(|_| {}, corrected());
-                ahead.start().expect("start");
-                ahead.poll().await;
-                let job = fixture.completed().await;
-                assert_eq!(job.state, "confirmed", "{:?}", job.note);
-                let params = json!({"id":job.id,"head":job.candidate});
-                let result = ahead.publish(&Caller::Owner, Some(&params)).await;
-                assert_eq!(result.is_ok(), valid, "{url}: {result:?}");
-                let stored = fixture
-                    .storage
-                    .ahead_job(&job.id)
-                    .expect("read")
-                    .expect("row");
-                assert_eq!(
-                    stored.state,
-                    if valid { "published" } else { "unknown" },
-                    "{url}"
-                );
-                if valid {
-                    assert_eq!(result.expect("published")["url"], url);
-                } else {
-                    assert!(ahead.publish(&Caller::Owner, Some(&params)).await.is_err());
-                    assert!(
-                        ahead
-                            .retry(&Caller::Owner, Some(&json!({"id":job.id})))
-                            .await
-                            .is_err()
-                    );
-                }
-                assert_eq!(fixture.pushes().len(), 1, "{url}");
-                assert_eq!(
-                    fixture
-                        .gh_calls()
-                        .iter()
-                        .filter(|call| call[0] == "pr")
-                        .count(),
-                    1,
-                    "{url}"
-                );
-                ahead.stop().await;
-            }
-        });
+        publication_answered("https://github.com/O/R/pull/99", true);
+        publication_answered("https://github.com/o/other/pull/99", false);
+        publication_answered("https://github.com/o/r/pull/99/files", false);
+    }
+
+    #[test]
+    fn publication_rejects_an_absent_or_malformed_number_and_plain_http_without_retry() {
+        publication_answered("https://github.com/o/r/pull/", false);
+        publication_answered("https://github.com/o/r/pull/9a", false);
+        publication_answered("http://github.com/o/r/pull/99", false);
+    }
+
+    #[test]
+    fn publication_rejects_a_url_with_a_query_or_a_fragment_without_retry() {
+        publication_answered("https://github.com/o/r/pull/99?x=1", false);
+        publication_answered("https://github.com/o/r/pull/99#x", false);
     }
 
     #[test]

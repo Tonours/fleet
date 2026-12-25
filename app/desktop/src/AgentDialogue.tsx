@@ -188,8 +188,10 @@ export function AgentArchive({ scope, select }: { scope: Scope; select: (contact
   );
 }
 
-export function AgentDialogue({ scope, contact, summary }: {
+export function AgentDialogue({ scope, contact, shown, summary }: {
   scope: Scope; contact: AgentContact; summary?: (latest?: AgentLatest) => ReactNode;
+  /** Fleet shows. Another space hides it with its place, and its session is not read then. */
+  shown: boolean;
 }) {
   const { board, disabled } = scope;
   const { target, name } = contact;
@@ -311,7 +313,7 @@ export function AgentDialogue({ scope, contact, summary }: {
   });
 
   useEffect(() => {
-    if (disabled || busy || (paused && !older)) return;
+    if (!shown || disabled || busy || (paused && !older)) return;
     let active = true;
     let timer: number | undefined;
     async function refresh() {
@@ -332,7 +334,7 @@ export function AgentDialogue({ scope, contact, summary }: {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [disabled, busy, paused, older, reload, extended]);
+  }, [shown, disabled, busy, paused, older, reload, extended]);
 
   function forget(operation: string) {
     if (pendingOperation(receipt) === operation) localStore.removeItem(receipt);

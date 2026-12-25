@@ -1,6 +1,6 @@
 import type { Member } from '../src/desktop';
 import type { ChangedFile, Check } from '../src/pull';
-import { portal, search, type day } from './beside.ts';
+import { now, portal, search, type day } from './beside.ts';
 
 type Day = Parameters<typeof day>[1];
 type Request = { number: number; head: string; base?: string; files?: number };
@@ -35,6 +35,7 @@ export function pulls({ subjects, adjust, prepare, ...today }: Day = { subjects:
   const pull = (number: number, title: string, fact: string, head: string) => ({
     ...{ number, title, fact, head: head.repeat(40) },
     base: 'c'.repeat(40),
+    updatedAt: new Date(now).toISOString(),
     checks: checks(),
     files: [changed('src/rates.ts'), changed(`src/${number}.ts`), changed('ci.yml')],
   });
@@ -90,9 +91,8 @@ export function pulls({ subjects, adjust, prepare, ...today }: Day = { subjects:
       board.prs!.groups = [
         {
           key: 'blocked',
-          items: [first, second].map(({ number, title, fact, head }) => ({
-            ...{ repo: 'atelier/portail', number, title, fact, head },
-            updatedAt: board.at,
+          items: [first, second].map(({ number, title, fact, head, updatedAt }) => ({
+            ...{ repo: 'atelier/portail', number, title, fact, head, updatedAt },
             forYou: true,
           })),
         },

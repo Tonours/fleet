@@ -1302,18 +1302,19 @@ test('The list of who works holds them alone, and keeps one when another of its 
   await working();
 });
 
-test('Two that work under one name are two, and one that two missions follow is one', { tag: '@flow' }, async ({ page }) => {
+test('Two that work under one name are two, and one that is read twice is one', { tag: '@flow' }, async ({ page }) => {
   let alike = false;
   const rig = await open(page, (board) => {
     board.needsYou.questions = { items: [], more: 0 };
-    board.desktop.agents = [];
+    /** The catalogue has the one of the mission too, and one of another project. */
+    board.desktop.agents = alike ? [] : ['Portail', 'Docs'].map((project) => ({ name: 'Iris', project, state: 'running' as const, fact: 'Analyse CI' }));
     const [mission] = board.desktop.missions;
     const [first] = mission.members;
-    const iris = { ...first, state: 'working', work: null, activity: null, pane: { ...first.pane!, agent: 'Iris', state: 'working' } } as typeof first;
+    const iris = { ...first, state: 'working', work: null, activity: null, pane: { ...first.pane!, agent: 'Iris', state: 'working' }, project: 'Portail' } as typeof first;
     board.desktop.missions = alike ? [] : ['m1', 'm2'].map((id) => ({ ...mission, id, members: [iris] }));
     board.desktop.others = alike ? ['s1', 's2'].map((session) => ({ session, name: 'Iris', state: 'working' })) : [];
   }, true, true);
-  await expect(line(page)).toHaveText('Iris travaille.');
+  await expect(line(page)).toHaveText('Iris (Portail) et Iris (Docs) travaillent.');
   alike = true;
   await rig.refresh();
   await expect(line(page)).toHaveText('Iris (activité 1 sur 2) et Iris (activité 2 sur 2) travaillent.');

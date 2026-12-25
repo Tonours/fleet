@@ -3717,10 +3717,15 @@ fn an_accepted_post_whose_answer_was_never_read_is_not_sent_twice_after_a_restar
             ..cfg()
         };
         watcher_gh(&rig, &cfg);
-        let first = ask(&rig, watcher.path());
-        let waited = tokio::time::timeout(std::time::Duration::from_millis(1500), first).await;
-        assert!(waited.is_err(), "the answer was not read");
-        assert_eq!(posts(&rig), 1);
+        let posted = async {
+            while posts(&rig) == 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        };
+        tokio::select! {
+            read = ask(&rig, watcher.path()) => panic!("the answer was read: {read:?}"),
+            () = posted => {}
+        }
         // A new Prs holds none of the first one's memory.
         let again = watching(&rig.gh, &rig.storage, &rig.started, &rig.lines, &[]);
         let target = again.review_target("o/r", 7).await.unwrap();

@@ -20,7 +20,6 @@ use fleet::daemon::daemon::{
 };
 use fleet::daemon::panes::{PanePromptResult, PaneRequest, PaneStartResult, PaneStatus, pane_args};
 use fleet::daemon::socket::CallError;
-use fleet::harness::run::TRACK_INTERVAL_MS;
 use fleet::peer::native::{self, LibcNative, Native, NativeError, ProcessInfo, ProcessTable};
 use fleet::runtime::AgentStatus;
 use fleet::storage::db::{
@@ -2270,7 +2269,7 @@ fn kills_at_once_the_survivors_of_a_pane_another_shell_took_while_the_daemon_was
         let daemon = start_daemon(rig.options()).await.expect("start");
         let cwd = temp_dir();
         let id = start(&daemon, cwd.path(), "a").await;
-        let pid = linger(&rig, &daemon, &id, "ignore").await;
+        let pid = linger(&daemon, &id, "ignore").await;
         daemon.stop().await.expect("stop");
         let mut state = rig.state();
         state["workspaces"]["w1"]["reportedShellPid"] = json!(std::process::id());
@@ -2319,12 +2318,10 @@ fn keeps_a_live_pane_open_when_herdr_cannot_answer_at_startup() {
     });
 }
 
-/// Returns once the daemon tracks the process that lingers: closing the pane
-/// only kills those. A request waits for the scan under way. The first one may
-/// have begun before the process. The next is due `TRACK_INTERVAL_MS` after it
-/// on the thread of this test, so it has begun once the pause ends, and the
-/// second request waits for its end.
-async fn linger(rig: &Rig, daemon: &Daemon, id: &str, mode: &str) -> i64 {
+/// Returns once the daemon tracks the process that lingers, since closing the
+/// pane only kills those. The refusal says so: to name the session, the daemon
+/// has found the process that asked among the ones it tracks for it.
+async fn linger(daemon: &Daemon, id: &str, mode: &str) -> i64 {
     assert_eq!(
         daemon
             .prompt_pane_session(id, &format!("linger {mode}"), 10_000, true)
@@ -2333,12 +2330,13 @@ async fn linger(rig: &Rig, daemon: &Daemon, id: &str, mode: &str) -> i64 {
         prompt_idle()
     );
     let said = read1(daemon, id).await;
-    rig.owner("board").await;
-    tokio::time::sleep(Duration::from_millis(2 * TRACK_INTERVAL_MS)).await;
-    rig.owner("board").await;
-    said.strip_prefix("linger ")
+    let pid = said
+        .split(' ')
+        .nth(1)
         .and_then(|pid| pid.parse().ok())
-        .expect("pid")
+        .expect("pid");
+    assert_eq!(said, format!("linger {pid} {}", refusal(id)));
+    pid
 }
 
 // it: lets a survivor of the pane close clean up on SIGTERM, still as its session, before the session ends
@@ -2349,7 +2347,7 @@ fn lets_a_survivor_of_the_pane_close_clean_up_on_sigterm_before_the_session_ends
         let daemon = start_daemon(rig.options()).await.expect("start");
         let cwd = temp_dir();
         let id = start(&daemon, cwd.path(), "a").await;
-        let pid = linger(&rig, &daemon, &id, "trap").await;
+        let pid = linger(&daemon, &id, "trap").await;
         assert_eq!(daemon.end_pane_session(&id).await.expect("end"), "ended");
         let trapped: Value = serde_json::from_str(
             &std::fs::read_to_string(rig.fake.dir.join("w1_p1").join("trapped.json"))
@@ -2373,7 +2371,7 @@ fn kills_a_survivor_that_ignores_sigterm_once_the_grace_ends() {
         let daemon = Rc::new(start_daemon(options).await.expect("start"));
         let cwd = temp_dir();
         let id = start(&daemon, cwd.path(), "a").await;
-        let pid = linger(&rig, &daemon, &id, "ignore").await;
+        let pid = linger(&daemon, &id, "ignore").await;
         let ender = Rc::clone(&daemon);
         let session = id.clone();
         let ending =
@@ -2428,7 +2426,7 @@ fn goes_on_with_the_grace_and_the_kill_when_the_end_is_dropped_during_the_grace(
         let daemon = Rc::new(start_daemon(options).await.expect("start"));
         let cwd = temp_dir();
         let id = start(&daemon, cwd.path(), "a").await;
-        let pid = linger(&rig, &daemon, &id, "ignore").await;
+        let pid = linger(&daemon, &id, "ignore").await;
         let ender = Rc::clone(&daemon);
         let session = id.clone();
         let ending =
@@ -2485,7 +2483,7 @@ fn reports_once_the_storage_error_of_a_close_whose_end_was_dropped_before_the_er
         let (daemon, fatal) = fatal_daemon(&rig, 1000).await;
         let cwd = temp_dir();
         let id = start(&daemon, cwd.path(), "a").await;
-        linger(&rig, &daemon, &id, "ignore").await;
+        linger(&daemon, &id, "ignore").await;
         let ender = Rc::clone(&daemon);
         let session = id.clone();
         let ending =
@@ -2572,7 +2570,7 @@ fn cuts_the_grace_short_when_the_daemon_stops() {
         let daemon = Rc::new(start_daemon(options).await.expect("start"));
         let cwd = temp_dir();
         let id = start(&daemon, cwd.path(), "a").await;
-        let pid = linger(&rig, &daemon, &id, "ignore").await;
+        let pid = linger(&daemon, &id, "ignore").await;
         let ender = Rc::clone(&daemon);
         let session = id.clone();
         let ending =

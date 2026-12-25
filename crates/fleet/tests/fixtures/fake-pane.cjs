@@ -111,8 +111,8 @@ const roles = {
 				}, 300),
 			);
 		});
-		request("status", () =>
-			writeJson(join(pane, "linger.json"), { pid: process.pid }),
+		request("pause", (response) =>
+			writeJson(join(pane, "linger.json"), { pid: process.pid, response }),
 		);
 	},
 };
@@ -260,7 +260,7 @@ function agent(pane, start) {
 					const linger = readJson(join(pane, "linger.json"), null);
 					if (!linger) return;
 					clearInterval(wait);
-					show(`linger ${linger.pid}`);
+					show(`linger ${linger.pid} ${linger.response}`);
 					finish();
 				}, POLL_MS);
 				return;

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { day, list, morning, name, now, search } from './beside';
-import { faint, filled, headline, open, poll, request, seedMessages, shapes, tinted, unmarked } from './rig';
+import { afterWorkspaceResize, faint, filled, headline, open, poll, request, seedMessages, shapes, tinted, unmarked } from './rig';
 
 const block = (page: Page) => page.locator('[data-part=return]');
 const lu = (page: Page) => block(page).getByRole('button', { name: 'Lu', exact: true });
@@ -67,6 +67,20 @@ test('AC-3 · four keys open the recap, read it and mark it as read', { tag: '@f
   await expect.poll(() => marks.length).toBe(1);
   confirm();
   await expect(read(page)).toHaveCSS('visibility', 'visible');
+});
+
+test('AC-3 · the opened recap and its Lu stay in view when Tab follows Enter before the page is drawn', { tag: '@flow' }, async ({ page }) => {
+  const { marks } = await start(page);
+  await page.keyboard.press('j');
+  await expect(block(page).locator('summary')).toBeFocused();
+  /** Both keys in one frame: the page is told how much it grew with the focus already out of what grew. */
+  await block(page).evaluate((el) => {
+    el.querySelector('summary')!.click();
+    el.querySelector<HTMLElement>('[data-action=read]')!.focus();
+  });
+  await afterWorkspaceResize(page);
+  await page.keyboard.press('Enter');
+  await expect.poll(() => marks.length).toBe(1);
 });
 
 test('AC-3 · a failed acknowledgement leaves Lu recoverable, and leaving clears the read banner', { tag: '@flow' }, async ({ page }) => {

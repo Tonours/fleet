@@ -80,7 +80,10 @@ function stands(request: Element) {
   };
 }
 
-/** Whether what a request asks and the button that answers can show together. A scroll stops up to a pixel away. */
+/**
+ * Whether what a request asks and the button that answers can show together: with this button at the bottom of
+ * the view, the end of what it asks is under its top. A scroll stops up to a pixel away.
+ */
 export function holds(request: Element) {
   const { top, bottom, asked, last } = stands(request);
   return last - asked < bottom - top - 1;

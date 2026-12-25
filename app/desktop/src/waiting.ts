@@ -71,13 +71,19 @@ export function waitingList({ questionEntries, verifications }: Pick<PresentedBo
   ];
 }
 
-/** What a message about it tells the Chief, and the owner above the field. */
+/** A short mark of a key, without a space. */
+const markOf = (key: string) =>
+  [...key].reduce((mark, sign) => (Math.imul(mark, 31) + sign.codePointAt(0)!) >>> 0, 7).toString(36);
+
+/** What a message about it tells the Chief, and the owner above the field. Two alike do not share a draft. */
 export function about({ key, name, line, question, check }: Waiting): ChatReference {
   const words = `« ${line} »`;
-  /** Without an id, its key says it all: who asks, when, and the whole text. */
-  if (!check) return { label: words, canonical: `question:${question?.id ? `${question.id} ${words}` : key}` };
+  /** An older daemon gives no id: who asks, when, and the whole text make one. */
+  if (!check) return { label: words, canonical: `question:${question?.id ?? markOf(key)} ${words}` };
   const about = [...new Set([name, check.title])].filter(Boolean).join(', ');
-  return { label: name || check.title, canonical: `check:${check.kind} ${about}`, text: doubt(check).message };
+  const same = Number(key.slice(key.lastIndexOf('#') + 1));
+  const rank = same ? ` (${same + 1})` : '';
+  return { label: name || check.title, canonical: `check:${check.kind} ${about}${rank}`, text: doubt(check).message };
 }
 
 /**

@@ -247,7 +247,8 @@ jobs:
         if: steps.linux-suite.outcome != 'success'
         run: |
           sudo mdutil -a -i off
-          targets="$(node scripts/test-crates.mjs 3)"
+          # The same crates as macos-build: the Macs cut one list of tests in three, and a slice of another list would miss some.
+          targets="$(node scripts/test-crates.mjs 4)"
           cargo nextest archive --config .github/cargo.toml --locked $targets --archive-file target/suite.tar.zst
       - name: Record what Linux needs to compile the next one
         id: record

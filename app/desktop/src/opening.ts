@@ -404,6 +404,7 @@ function words({ board, moved, decided }: Lists, { told, still }: Gathered): Omi
     ]);
   else if (calm.length) sentences.push(unmoved(capital(many(calm.length, others()))));
   if (moved.prs)
+    // By design (PLAN.md, docs/desktop.md): `moved.prs` is a count only and leads to Mes PR (open pull requests).
     sentences.push([
       { text: capital(pulls(moved.prs)), opens: { to: 'pulls' } },
       ` ${verb(moved.prs, 'a', 'ont')}${sentences.length ? ' aussi' : ''} bougé.`,
@@ -591,8 +592,12 @@ export interface Spoken extends Asked {
 const nthAfter = (said: readonly Telling[]) => (said.at(-1)?.nth ?? -1) + 1;
 const saidBy = ({ before, messages }: Spoken) => [...before, ...messages];
 
-/** The owner did something: they had all that was told. */
-export const act = (was: Spoken): Spoken => ({ ...was, acted: true, had: nthAfter(saidBy(was)) });
+/** The owner did something: they had all that was told up to `through`. */
+export const act = (was: Spoken, through = nthAfter(saidBy(was))): Spoken => ({
+  ...was,
+  acted: true,
+  had: Math.max(was.had, through),
+});
 
 /**
  * An opening. One that comes back tells again what was not marked. Its words take the place of all that came
@@ -629,8 +634,8 @@ function open(reading: Listed, was?: Spoken): Spoken {
  * ended for a day, and a hundred agents at most (`daemon/board.rs`): lists as recent as it have the ones that left.
  */
 function goOn(was: Spoken, snapshot: Reading, lists: Listed | null | undefined): Spoken {
-  const { epoch, seq } = snapshot.desktop.feed.cursor;
-  const recent = lists?.cursor.epoch === epoch && lists.cursor.seq === seq;
+  const { epoch, seq, witness } = snapshot.desktop.feed.cursor;
+  const recent = lists?.cursor.epoch === epoch && lists.cursor.seq === seq && lists.cursor.witness === witness;
   const board = recent ? complete({ board: snapshot, moved: lists.moved }).board : snapshot;
   const now = stands(board, was.stands);
   if (now.size === was.stands.size && [...now].every(([id, kind]) => was.stands.get(id) === kind)) return was;

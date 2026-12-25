@@ -1259,3 +1259,16 @@ test('AC-4 · nothing moves under the pointer: words follow in place, a new line
   assert.equal(hold(column({}), next), next, 'nothing has no place to keep');
   assert.deepEqual(hold(column({ decided: 1 }), next).lines, [], 'a decision keeps its place, under no line');
 });
+
+test('AC-6 · an action from an earlier reading never marks newer news as acted', () => {
+  const first = listed(scene({ finished: ['A'], going: ['B'] }));
+  const opened = tell(undefined, { raised: first.raised, visit: first.visit }, first, first.board);
+  assert.equal(opened.messages.length, 1);
+  const laterBoard = scene({ finished: ['A', 'B'] }).board;
+  const withNews = tell(opened, { raised: first.raised, visit: first.visit }, first, laterBoard);
+  assert.equal(withNews.messages.length, 2);
+  const through = opened.messages[0].nth + 1;
+  const marked = act(withNews, through);
+  assert.equal(marked.had, through, 'only what was told when the action started is covered');
+  assert.ok(withNews.messages[1].nth >= marked.had, 'newer news stays unread for the next opening');
+});

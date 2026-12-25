@@ -175,8 +175,9 @@ export function useReturn(
   }, [enabled, mapped, visit, waiting, retries, asked.raised, asked.visit]);
 
   const lists = preview?.lists ?? (enabled && !preview && !problem ? undefined : null);
-  const { epoch, seq } = scope.board.desktop.feed.cursor;
-  const behind = !!lists && (lists.cursor.epoch !== epoch || lists.cursor.seq !== seq);
+  const { epoch, seq, witness } = scope.board.desktop.feed.cursor;
+  const behind =
+    !!lists && (lists.cursor.epoch !== epoch || lists.cursor.seq !== seq || lists.cursor.witness !== witness);
   /** The lists follow the journal. A slow reading ends before the next one starts. */
   useEffect(() => {
     if (!lists || reading.current) return;

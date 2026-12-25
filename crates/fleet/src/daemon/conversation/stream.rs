@@ -56,7 +56,8 @@ fn exact(db: &Storage, req: &Read) -> CallResult<ThreadRecord> {
 
 /// The private answers of this work, each with the turn that gave it: bounded by
 /// the first non-message user row after the turn's start (never crossing intervening
-/// user turns), plus the interval after `answered` if the answer landed in a later turn.
+/// user turns), plus the answering turn (`prev_user(answered)..next_user(answered)`)
+/// if the answer landed in a later turn.
 fn replies(
     db: &Storage,
     to: &agent::Target,
@@ -71,6 +72,15 @@ fn replies(
             .min()
             .unwrap_or(i64::MAX)
     };
+    let prev_user = |before: i64, floor: i64| {
+        rows.iter()
+            .filter(|row| {
+                !row.assistant && row.at >= floor && row.at <= before && !row.text.is_empty()
+            })
+            .map(|row| row.at)
+            .max()
+            .unwrap_or(floor)
+    };
     let mut out = Vec::new();
     for message in messages {
         let (Some(received), Some(answered), Some(reply)) =
@@ -82,7 +92,8 @@ fn replies(
         let end = next_user(start);
         out.push((start..end, reply.clone()));
         if answered >= end {
-            out.push((answered..next_user(answered), reply));
+            let turn_start = prev_user(answered, end);
+            out.push((turn_start..next_user(answered), reply));
         }
     }
     // Remove longest matching replies first so a shorter reply never splits a longer one.
@@ -453,8 +464,10 @@ mod tests {
             (20, "user", "Read your message.".into(), None),
             (21, "assistant", "In a week.".into(), Some("In a week.")),
             (23, "assistant", "In a week.".into(), None),
-            (28, "user", "Ordinary turn.".into(), None),
-            (29, "assistant", "Later reply.".into(), Some("Later reply.")),
+            (26, "user", "Intervening turn.".into(), None),
+            (27, "assistant", "Later reply.".into(), Some("Later reply.")),
+            (28, "user", "Answering turn.".into(), None),
+            (29, "assistant", "Later reply.".into(), None),
             (33, "assistant", "Later reply.".into(), None),
             (34, "user", "Another turn.".into(), None),
             (37, "assistant", "Alpha\n\nBeta".into(), None),

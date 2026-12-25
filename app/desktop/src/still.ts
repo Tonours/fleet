@@ -81,6 +81,8 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false) {
     };
   }, []);
   return {
+    /** Re-anchors scroll synchronously after a child subtree commits DOM changes. */
+    hold,
     /** It starts again from its first line, or will when it shows again. */
     toTop: () => {
       place.current = { top: 0, rows: [] };

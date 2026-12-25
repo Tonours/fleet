@@ -50,9 +50,9 @@ static OPENS: LazyLock<Regex> = LazyLock::new(|| {
 static COPIES: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[ \t]*cat\b[^;&|]*$").expect("valid pattern"));
 
-/// Extracts the unquoted command word and trailing arguments from a command segment,
-/// skipping any leading `KEY=VAL` environment assignments.
-fn first_word(part: &str) -> Option<(String, &str)> {
+/// Extracts the unquoted command word, whether it was a single double-quoted token,
+/// and trailing arguments from a command segment, skipping any leading `KEY=VAL` assignments.
+fn first_word(part: &str) -> Option<(String, bool, &str)> {
     let mut s = part.trim_start();
     while !s.is_empty() {
         let mut word = String::new();
@@ -70,6 +70,7 @@ fn first_word(part: &str) -> Option<(String, &str)> {
                 None => word.push(ch),
             }
         }
+        let raw = &s[..end];
         let rest = &s[end..];
         if let Some(eq) = word.find('=')
             && eq > 0
@@ -80,19 +81,24 @@ fn first_word(part: &str) -> Option<(String, &str)> {
             s = rest.trim_start();
             continue;
         }
-        return Some((word, rest));
+        let quoted_only = raw.starts_with('"')
+            && raw.ends_with('"')
+            && raw.len() >= 2
+            && !raw[1..raw.len() - 1].contains('"');
+        return Some((word, quoted_only, rest));
     }
     None
 }
 
-/// Whether `part` actually invokes `fleet inbox` (or `.../fleet inbox` / `$FLEET inbox`),
+/// Whether `part` actually invokes `fleet inbox` (or `.../fleet inbox` / `"$FLEET" inbox`),
 /// ignoring leading `KEY=VAL` assignments and flags before `inbox`, rather than running
-/// another command (such as `bash -s fleet inbox`) that merely mentions `fleet inbox`.
+/// another command (such as `bash -s fleet inbox`) or an unquoted variable expansion
+/// (such as `$FLEET` which undergoes word splitting).
 fn runs_inbox(part: &str) -> bool {
-    let Some((cmd, rest)) = first_word(part) else {
+    let Some((cmd, quoted_only, rest)) = first_word(part) else {
         return false;
     };
-    if !(cmd == "fleet" || cmd.ends_with("/fleet") || cmd == "$FLEET") {
+    if !(cmd == "fleet" || cmd.ends_with("/fleet") || (cmd == "$FLEET" && quoted_only)) {
         return false;
     }
     let w = words(rest);

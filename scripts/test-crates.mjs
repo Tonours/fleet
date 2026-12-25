@@ -8,7 +8,7 @@ const GROUP = 'suite';
 /** Their first line, and the one of the folder's `common/mod.rs`: the script deletes nothing without it. */
 const MARK = '// Written by scripts/test-crates.mjs, which deletes it when it runs again.\n';
 const written = path => existsSync(path) && readFileSync(path, 'utf8').startsWith(MARK);
-/** The one file that a test loads without `#[path]`, with `mod common;`. */
+/** The one file that tests load without `#[path]`, with `mod common;`. It is the same for all of them, so a group compiles it once. */
 const COMMON = join('common', 'mod.rs');
 
 /** The integration tests that Cargo itself finds: the name of each file of `tests/`. Cargo gives `test: false` to a benchmark. */
@@ -30,56 +30,19 @@ export function testFiles(root) {
 const TOKENS = new RegExp([
   // Strings and comments, where nothing is code.
   /\b[bc]?r(#*)"[\s\S]*?"\1/, /'\\?"'/, /"(?:[^"\\]|\\[\s\S])*"/, /\/\/.*/, /\/\*[\s\S]*?\*\//,
-  // #[cfg(unix)] #[path = "a.rs"] pub(crate) mod a;
-  /(?<attribute>#\[(?!path\b)[^\]]*\]\s+(?:\/\/.*\s+)*)?(?:#\[path = "(?<path>[^"]+)"\]\s+)?(?:\bpub(?:\([^):]+\))?\s+)?\bmod\s+(?:r#)?(?<module>\w+);/,
-  // crate::a and super::super::a, which can go up to the root of the crate.
-  /(?<up>\bcrate::|(?:\bsuper::)+)(?:r#)?(?<next>\w*)/,
+  // #[path = "a.rs"] pub(crate) mod a;
+  /(?:#\[path = "(?<path>[^"]+)"\]\s+)?(?:\bpub(?:\([^):]+\))?\s+)?\bmod\s+(?:r#)?(?<module>\w+);/,
+  // The start of crate::a, and of use crate as a;
+  /(?<crate>\bcrate)(?=::|\s+as\b)/,
 ].map(({ source }) => source).join('|'), 'g');
-const tokens = text => [...text.matchAll(TOKENS)].map(({ groups }) => groups);
-/** A file that does not exist on every system. */
-const conditional = text => /^#!\[cfg/m.test(text);
 
-/** The files that a file of `tests/` loads, each with its module name, and whether it always does: a `#[cfg]` can decide. */
+/** The files that a file of `tests/` loads, without `common`. */
 export function modules(file, text) {
-  return tokens(text).filter(({ module }) => module).map(({ attribute, path, module }) => {
+  return [...text.matchAll(TOKENS)].filter(({ groups: { module } }) => module).map(({ groups: { path, module } }) => {
     const loaded = join(dirname(file), path ?? join(module, 'mod.rs'));
     if (loaded.startsWith('..') || (!path && loaded !== COMMON)) throw new Error(`${file} declares mod ${module} without the path of a file of tests/, so no group could load it. Write #[path = "..."] just above it`);
-    return { loaded, module, always: !attribute };
-  });
-}
-
-/** What a file names in the root of the test that loads it: the word after `crate::`, or after enough `super::` to get there. */
-function namesInRoot(file, read, depth = 1) {
-  const text = read(file);
-  const named = tokens(text).filter(({ up }) => up === 'crate::' || up?.length >= depth * 'super::'.length).map(({ next }) => next);
-  return [...named, ...modules(file, text).flatMap(({ loaded }) => namesInRoot(loaded, read, depth + 1))];
-}
-
-/**
- * The files of `tests/common` that a group compiles once, each with the module name that most tests give it: `common` itself, and each helper
- * that two tests load on every system and that names nothing in the root of its tests but these files. In doubt a helper is not shared: each
- * test compiles its own, as it does alone.
- */
-export function sharedHelpers(names, read) {
-  const uses = new Map();
-  for (const name of names) {
-    const text = read(`${name}.rs`);
-    const root = modules(`${name}.rs`, text);
-    const helpers = root.filter(({ loaded }) => dirname(loaded) === 'common');
-    for (const { loaded, module, always } of helpers) uses.set(loaded, [...(uses.get(loaded) ?? []), { module, root, everywhere: always && !conditional(text) }]);
-  }
-  uses.delete(COMMON);
-  const shared = new Map([[COMMON, 'common']]);
-  for (const [file, list] of [...uses].sort(([, a], [, b]) => b.length - a.length)) {
-    const times = ({ module }) => list.filter(other => other.everywhere && other.module === module).length;
-    const usual = list.reduce((best, use) => (times(use) > times(best) ? use : best));
-    const free = ![...names, ...shared.values()].includes(usual.module);
-    if (times(usual) > 1 && free && !conditional(read(file))) shared.set(file, usual.module);
-  }
-  const inGroup = (name, root) => root.some(({ loaded, module, always }) => always && module === name && shared.get(loaded) === name);
-  const needsItsTest = file => namesInRoot(file, read).some(name => !uses.get(file).every(({ root }) => inGroup(name, root)));
-  for (let file; (file = [...uses.keys()].find(file => shared.has(file) && needsItsTest(file))); ) shared.delete(file);
-  return shared;
+    return loaded;
+  }).filter(loaded => loaded !== COMMON);
 }
 
 /**
@@ -88,11 +51,9 @@ export function sharedHelpers(names, read) {
  */
 export function rooted(text, name, load = path => path) {
   return text.replaceAll(TOKENS, (found, ...match) => {
-    const { path, up } = match.at(-1);
-    if (up) return up === 'crate::' ? found.replace(up, `crate::r#${name}::`) : found;
-    if (!path) return found;
-    const at = found.lastIndexOf(`"${path}"`) + 1;
-    return found.slice(0, at) + load(path) + found.slice(at + path.length);
+    const { path, crate } = match.at(-1);
+    if (crate) return `crate::r#${name}`;
+    return path ? found.replace(`"${path}"`, () => `"${load(path)}"`) : found;
   });
 }
 
@@ -108,10 +69,10 @@ export function groups(sizes, count) {
 }
 
 /**
- * Writes `count` test targets that hold the files of `tests/` as modules, and returns their names. The modules come from a copy of
- * `tests/`: a helper that the root of a test shares only re-exports the one of the target, and any other file has a copy per test that loads
- * it. A file that `#[path]` names finds its own modules beside itself, as the root of a crate does. What a group would skip in silence is
- * refused here. Two tests can still clash, for example when both implement a trait for the type of a helper: that does not compile.
+ * Writes `count` test targets that hold the files of `tests/` as modules, and returns their names. The modules come from a copy of `tests/`,
+ * where `common` only re-exports the one of the target, and each test has its own copy of the other files that it loads: they mean there what
+ * they mean when it runs alone. A file that `#[path]` names finds its own modules beside itself, as the root of a crate does. What a group
+ * would skip in silence is refused here.
  */
 export function writeGroups(root, count) {
   const tests = join(root, 'crates/fleet/tests');
@@ -127,16 +88,14 @@ export function writeGroups(root, count) {
   if (exact) throw new Error(`${exact} says --exact, which could run no test in CI and pass. Take the arguments from common/again.rs, which gives the whole name`);
 
   const names = testFiles(root);
-  const helpers = sharedHelpers(names, read);
-  mkdirSync(join(copy, 'common'), { recursive: true });
-  for (const [file, module] of helpers) writeFileSync(join(copy, file), `${MARK}#[allow(unused_imports)]\npub use crate::r#${module}::*;\n`);
+  mkdirSync(join(copy, dirname(COMMON)), { recursive: true });
+  writeFileSync(join(copy, COMMON), `${MARK}#[allow(unused_imports)]\npub use crate::common::*;\n`);
   cpSync(tests, copy, { recursive: true, force: false });
   const own = (path, name) => `${path.replace(/\.rs$/, '')}.${name}.rs`;
   const write = (file, name, as) => {
     const text = read(file);
-    const shares = loaded => file === as && helpers.has(loaded);
-    for (const { loaded } of modules(file, text)) if (!shares(loaded)) write(loaded, name, own(loaded, name));
-    writeFileSync(join(copy, as), rooted(text, name, path => (shares(join(dirname(file), path)) ? path : own(path, name))));
+    for (const loaded of modules(file, text)) write(loaded, name, own(loaded, name));
+    writeFileSync(join(copy, as), rooted(text, name, path => (join(dirname(file), path) === COMMON ? path : own(path, name))));
   };
   for (const name of names) write(`${name}.rs`, name, `${name}.rs`);
 
@@ -145,10 +104,7 @@ export function writeGroups(root, count) {
   const sizes = names.map(name => ({ name, bytes: bytes(join(tests, `${name}.rs`)) + (folders.has(name) ? bytes(join(tests, name)) : 0) }));
   return groups(sizes, count).map((group, index) => {
     const target = `${GROUP}_${index + 1}`;
-    const lines = [
-      ...[...helpers].map(([file, module]) => `#[path = "${file}"]\nmod r#${module};`),
-      ...group.map(name => `#[path = "../${GROUP}/${name}.rs"]\nmod r#${name};`),
-    ];
+    const lines = ['mod common;', ...group.map(name => `#[path = "../${GROUP}/${name}.rs"]\nmod r#${name};`)];
     writeFileSync(join(tests, `${target}.rs`), `${MARK}${lines.join('\n')}\n`);
     return target;
   });

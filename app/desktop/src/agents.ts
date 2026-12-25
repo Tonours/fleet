@@ -364,12 +364,11 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
 
   // The same worker in multiple missions is ambiguous, even if each mission ID is unique.
   const exactCounts = new Map<string, number>();
-  const activeMembers: { mission: Mission; member: Member; index: number }[] = [];
-  let memberSeq = 0;
+  const activeMembers: { mission: Mission; member: Member }[] = [];
   for (const mission of board.desktop.missions) {
     for (const member of mission.members) {
       if (!isIncludedMember(member)) continue;
-      activeMembers.push({ mission, member, index: memberSeq++ });
+      activeMembers.push({ mission, member });
       if (mission.id && member.id && member.generation) {
         const sig = JSON.stringify([member.id, member.generation]);
         exactCounts.set(sig, (exactCounts.get(sig) ?? 0) + 1);
@@ -378,9 +377,17 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
   }
 
   const items: ObservedAgent[] = [];
+  /** A row keeps its key when another one leaves, and two alike have two keys. */
+  const alike = new Map<string, number>();
+  const keyOf = (...words: (string | null)[]) => {
+    const same = JSON.stringify(words);
+    const n = alike.get(same) ?? 0;
+    alike.set(same, n + 1);
+    return `${same}#${n}`;
+  };
 
   // 1. Mission members (each retains ONLY its own pane, work, dependencies, PR, and verified thread result).
-  for (const { mission, member, index } of activeMembers) {
+  for (const { mission, member } of activeMembers) {
     if (member.state === 'sleeping' && !ctx.sleeping) continue;
     const name =
       safeAgentName(member.pane?.agent === member.session ? null : member.pane?.agent) ??
@@ -458,7 +465,7 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
     ];
 
     items.push({
-      key: `member:${mission.id}:${member.id}:${index}`,
+      key: keyOf('member', mission.id, member.id),
       source: 'member',
       sourceLabel: 'Mission',
       route: exactRef ? 'detail' : 'section',
@@ -517,12 +524,12 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
   };
 
   // 2. Unattached open panes (`desktop.others`): never invent project or expose raw session/process IDs.
-  board.desktop.others.forEach((other, index) => {
+  board.desktop.others.forEach((other) => {
     const name = (other.name !== other.session && safeAgentName(other.name)) || 'Session hors mission';
     const { statusLabel, terminalStateLabel, livePositive, tone, sortRank } = describeOtherStatus(other.state, stale || partial);
     items.push({
       ...outsideMission,
-      key: `other:${index}:${name}`,
+      key: keyOf('other', name),
       source: 'other',
       sourceLabel: 'Panneau hors mission',
       route: 'section',
@@ -540,14 +547,14 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
   });
 
   // 3. Catalogue entries (`desktop.agents`): last tick or one-shot, strictly separate from panes.
-  board.desktop.agents.forEach((agent, index) => {
+  board.desktop.agents.forEach((agent) => {
     const status = describeCatalogueStatus(agent.state, stale || partial);
     if (!status) return;
     const name = safeAgentName(agent.name) ?? 'Agent catalogue';
     const project = safeAgentName(agent.project);
     items.push({
       ...outsideMission,
-      key: `catalogue:${index}:${name}:${project ?? ''}`,
+      key: keyOf('catalogue', name, project),
       source: 'catalogue',
       sourceLabel: 'Catalogue',
       route: 'section',

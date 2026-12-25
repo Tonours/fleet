@@ -150,6 +150,21 @@ test('G6 · keeps mission members, desktop.others and catalogue entries strictly
   assert.equal(safeAgentName('Iris'), 'Iris');
 });
 
+test('an agent keeps its key when another one leaves, and two alike have two keys', () => {
+  const [first, second, third] = ['t1', 't2', 't3'].map((id) => makeMember({ id, slug: id, session: id, generation: id.at(-1).repeat(64) }));
+  const pane = (name) => ({ session: name, name, state: 'working' });
+  const entry = (name) => ({ name, project: 'Portail', state: 'running', fact: 'ran 4m ago · running' });
+  const read = (members, others, agents) => {
+    const board = makeBoard({ missions: [{ id: 'm1', name: 'Portail', fact: '', decisions: [], members }], others, agents });
+    return observedAgents(board, { offline: false, target: 'local', connection: '{"pid":4242}' }).items.map(({ key }) => key);
+  };
+  const before = read([first, second, third], ['Alix', 'Nora', 'Nora'].map(pane), ['Iris', 'Lou'].map(entry));
+  assert.equal(new Set(before).size, 8);
+  const after = read([second, third], ['Nora', 'Nora'].map(pane), [entry('Lou')]);
+  assert.equal(after.length, 5);
+  for (const key of after) assert.ok(before.includes(key), key);
+});
+
 test('G6 · preserves two same-project Iris homonyms with distinct keys, discriminators and proofs', () => {
   const board = makeBoard({
     missions: [

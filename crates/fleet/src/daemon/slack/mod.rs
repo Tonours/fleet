@@ -1022,6 +1022,7 @@ impl Slack {
 #[cfg(test)]
 mod health_shutdown_tests {
     use super::*;
+    use crate::database::open_storage;
     use crate::health::Recorder;
 
     #[tokio::test(flavor = "current_thread")]
@@ -1030,7 +1031,7 @@ mod health_shutdown_tests {
             .run_until(async {
                 let dir = tempfile::tempdir().unwrap();
                 let path = dir.path().join("health.sqlite");
-                let storage = Storage::open(&path).unwrap();
+                let storage = open_storage(&path).unwrap();
                 let recorder = Recorder::new(Rc::new(|_| {}), Rc::new(|| 0));
                 storage.set_health_recorder(recorder.clone()).unwrap();
                 let started = Rc::new(Notify::new());

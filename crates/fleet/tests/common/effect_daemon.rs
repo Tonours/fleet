@@ -1,17 +1,15 @@
 //! Port of `test/effect-daemon.ts`: the daemon with a fake effect tool
 //! registered, configured by environment variables (never part of a release).
+//! The test binary runs itself again as this daemon, so no other build starts.
 
-#[path = "../tests/common/fake_effect.rs"]
-mod fake_effect;
-
-use fake_effect::{FAKE_EFFECT, fake_effect};
+use super::fake_effect::{FAKE_EFFECT, fake_effect};
 use fleet::daemon::daemon::{Daemon, DaemonOptions, start_daemon};
 use fleet::storage::db::StorageError;
 use fleet::time::{iso_string, now_ms};
 use fleet::tools::registry::builtin_tools;
 use std::cell::RefCell;
 use std::io::Write;
-use std::process::exit;
+use std::process::{Command, exit};
 use std::rc::Rc;
 use tokio::signal::unix::{SignalKind, signal};
 
@@ -91,6 +89,7 @@ async fn run() {
         data_dir,
         Rc::new(|error: &StorageError| fail(error.message())),
     );
+    options.cli = Some(env!("CARGO_BIN_EXE_fleet").into());
     options.registry = Some(Rc::new(registry));
     options.log = Some(Rc::new(log));
     options.proposal_ttl_ms = number("FAKE_PROPOSAL_TTL_MS");
@@ -115,7 +114,23 @@ async fn run() {
     std::future::pending::<()>().await;
 }
 
-fn main() {
+/// This test binary, running only [`serve`].
+pub fn command() -> Command {
+    let (_, module) = module_path!().split_once("::").expect("a module");
+    let mut command = Command::new(std::env::current_exe().expect("test binary"));
+    command.args([
+        "--exact",
+        &format!("{module}::serve"),
+        "--ignored",
+        "--nocapture",
+    ]);
+    command
+}
+
+/// The daemon process: it exits with the daemon's status and never returns.
+#[test]
+#[ignore = "the daemon process of the crash tests"]
+fn serve() {
     std::panic::set_hook(Box::new(|info| {
         let message = info
             .payload()

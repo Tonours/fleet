@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
-use crate::common::temp_dir;
+use super::common::database::open_storage;
+use crate::common::{git_path, temp_dir};
 use fleet::config::schema::{
     FleetSpec, HARNESS_KINDS, HarnessKind, HarnessProfile, ProjectSpec, Rules,
 };
@@ -24,7 +25,6 @@ use tempfile::TempDir;
 
 pub type Remembered = Rc<RefCell<Vec<(String, String, String, String)>>>;
 
-pub const GIT: &str = "/usr/bin/git";
 /// An empty Pi editor: the cursor Pi draws in reverse video between two rules.
 pub const PI_EDITOR: &str = "────\n \x1b[7m \x1b[0m\n────";
 /// The default pane screen: an input box that reads empty on Pi and Codex.
@@ -52,7 +52,7 @@ pub fn as_session(session_id: &str) -> Caller {
 }
 
 pub fn git(cwd: &str, args: &[&str]) -> String {
-    let output = Command::new(GIT)
+    let output = Command::new(git_path())
         .args(["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t"])
         .args(args)
         .output()
@@ -87,11 +87,11 @@ pub fn repos() -> Repos {
     let seed = format!("{root}/seed");
     let clone = format!("{root}/clone");
     let ok = |status: std::process::ExitStatus| assert!(status.success());
-    ok(Command::new(GIT)
+    ok(Command::new(git_path())
         .args(["init", "--quiet", "--bare", "-b", "main", &origin])
         .status()
         .expect("git init"));
-    ok(Command::new(GIT)
+    ok(Command::new(git_path())
         .args(["clone", "--quiet", &origin, &seed])
         .stderr(std::process::Stdio::null())
         .status()
@@ -102,7 +102,7 @@ pub fn repos() -> Repos {
         clone: clone.clone(),
     };
     made.commit("one");
-    ok(Command::new(GIT)
+    ok(Command::new(git_path())
         .args(["clone", "--quiet", &origin, &clone])
         .stderr(std::process::Stdio::null())
         .status()
@@ -496,7 +496,7 @@ fn make_deps(
         },
         storage: Rc::clone(storage),
         panes: Rc::new(Handle(Rc::clone(stub))),
-        git: GIT.into(),
+        git: git_path().into(),
         context: Rc::new(|slug: &str| Ok(json!({ "project": slug, "threads": [] }))),
         log: {
             let log = Rc::clone(log);
@@ -566,7 +566,7 @@ pub fn reopened(env: Env, projects: Vec<ProjectSpec>) -> Env {
 }
 
 fn build(dir: String, projects: Vec<ProjectSpec>, extra: impl FnOnce(&mut ThreadDeps)) -> Env {
-    let storage = Rc::new(Storage::open(format!("{dir}/fleet.sqlite")).expect("open"));
+    let storage = Rc::new(open_storage(format!("{dir}/fleet.sqlite")).expect("open"));
     let (run, _) = storage
         .begin_run(i64::from(std::process::id()))
         .expect("begin run");

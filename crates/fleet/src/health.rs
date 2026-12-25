@@ -350,6 +350,7 @@ pub(crate) fn set_open_files_limit(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::database::open_storage;
     use std::cell::Cell;
 
     #[test]
@@ -361,7 +362,7 @@ mod tests {
             Rc::new(|| 0),
         );
         let dir = tempfile::tempdir().unwrap();
-        let storage = Storage::open(dir.path().join("fleet.sqlite")).unwrap();
+        let storage = open_storage(dir.path().join("fleet.sqlite")).unwrap();
         storage.set_health_recorder(recorder.clone()).unwrap();
         recorder.loop_delay(Duration::from_millis(5));
         recorder.loop_delay(Duration::from_millis(1_250));
@@ -399,7 +400,7 @@ mod tests {
     fn spawn_buckets_keep_completion_hour_and_retry_drained_counts_once() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("health.sqlite");
-        let storage = Storage::open(&path).unwrap();
+        let storage = open_storage(&path).unwrap();
         let recorder = Recorder::new(Rc::new(|_| {}), Rc::new(|| HOUR_MS + 2));
         storage.set_health_recorder(recorder.clone()).unwrap();
         let sink = recorder.command_spawn_sink("/bin/hc");
@@ -500,7 +501,7 @@ mod tests {
         recorder.record("socket.board", Outcome::Ok, Duration::from_secs(2));
         assert_eq!(logs.borrow().len(), 3);
         let dir = tempfile::tempdir().unwrap();
-        let storage = Storage::open(dir.path().join("health.sqlite")).unwrap();
+        let storage = open_storage(dir.path().join("health.sqlite")).unwrap();
         storage.set_health_recorder(recorder).unwrap();
         let m = storage
             .metrics(

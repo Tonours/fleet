@@ -1,5 +1,6 @@
 mod common;
 
+use common::database::open_storage;
 use common::support::run;
 use fleet::daemon::socket::CallError;
 use fleet::daemon::threads::cost::Cost;
@@ -40,7 +41,7 @@ fn setup() -> T {
     };
     fs::create_dir_all(&homes.claude).expect("claude home");
     let path = real.join("fleet.sqlite");
-    let storage = Rc::new(Storage::open(&path).expect("open storage"));
+    let storage = Rc::new(open_storage(&path).expect("open storage"));
     let (run, _) = storage.begin_run(1).expect("run");
     for id in ["t1", "t2"] {
         storage.record_thread(&thread(id, &cwd)).expect("thread");

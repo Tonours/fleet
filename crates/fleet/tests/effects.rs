@@ -4,6 +4,8 @@
 //! counterpart (`ToolRegistry` is a `HashMap`).
 
 mod common;
+#[path = "common/effect_daemon.rs"]
+mod effect_daemon;
 #[path = "common/fake_effect.rs"]
 mod fake_effect;
 #[path = "common/fixtures.rs"]
@@ -13,12 +15,13 @@ mod platform;
 #[path = "common/sessions.rs"]
 mod sessions;
 
-use common::support::{call, run, spawn_daemon_with};
+use common::database::open_storage;
+use common::support::{call, run, spawn_daemon_command};
 use common::{
     Fleet, FleetFixture, agent_file_default, files, temp_dir, text as path_text, write_fleet,
 };
 use fake_effect::{FAKE_EFFECT, FakeCall, fake_calls, fake_effect};
-use fixtures::{effect_daemon, raw_rows, subset};
+use fixtures::{raw_rows, subset};
 use fleet::daemon::daemon::start_daemon;
 use fleet::daemon::effects::{Effects, EffectsOptions, create_effects};
 use fleet::storage::db::{
@@ -221,7 +224,7 @@ fn executor_with(
 ) -> Harness {
     let source = temp_dir();
     let db = temp_dir();
-    let storage = Rc::new(Storage::open(db.path().join("fleet.sqlite")).expect("open"));
+    let storage = Rc::new(open_storage(db.path().join("fleet.sqlite")).expect("open"));
     seed_session(&storage);
     let lines = Rc::new(RefCell::new(Vec::<String>::new()));
     let fatal = Rc::new(RefCell::new(Vec::<String>::new()));
@@ -793,7 +796,7 @@ fn stops_within_its_bound_then_a_late_job_touches_no_storage_and_the_next_run_re
                 stop_wait_ms: Some(300),
             })
         };
-        let storage = Rc::new(Storage::open(&path).expect("open"));
+        let storage = Rc::new(open_storage(&path).expect("open"));
         seed_session(&storage);
         storage.record_proposal(&fields("HELD")).expect("proposal");
         let first = make(&storage);
@@ -978,7 +981,7 @@ fn seed(fixture: &Fixture, body: impl FnOnce(&Storage)) {
         .mode(0o700)
         .create(fixture.data_dir())
         .expect("data dir");
-    let storage = Storage::open(fixture.data_dir().join("fleet.sqlite")).expect("open");
+    let storage = open_storage(fixture.data_dir().join("fleet.sqlite")).expect("open");
     let run = seed_session(&storage);
     body(&storage);
     storage.end_run(run, RunEnd::Clean).expect("end run");
@@ -1240,16 +1243,23 @@ struct Crashed {
 async fn crash(fixture: &Fixture, hold: &str, reached: impl Fn(&str) -> bool) -> Crashed {
     let source = path_text(fixture.source());
     let env = [("FAKE_EFFECT_DIR", source.as_str())];
-    let binary = effect_daemon();
+    let start = || {
+        spawn_daemon_command(
+            effect_daemon::command(),
+            &fixture.config_dir(),
+            &fixture.data_dir(),
+            &env,
+        )
+    };
     flag(fixture.source(), hold);
-    let mut first = spawn_daemon_with(&binary, &fixture.config_dir(), &fixture.data_dir(), &env);
+    let mut first = start();
     first.ready().await.expect("first daemon");
     wait_for(|| reached(&first.stderr()), WAIT).await;
     first.signal(sigkill());
     first.exit().await;
     let calls_at_kill = fake_calls(fixture.source()).len();
     clear(fixture.source(), hold);
-    let mut second = spawn_daemon_with(&binary, &fixture.config_dir(), &fixture.data_dir(), &env);
+    let mut second = start();
     second.ready().await.expect("second daemon");
     Crashed {
         first,

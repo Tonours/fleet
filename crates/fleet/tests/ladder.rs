@@ -2,6 +2,7 @@
 
 mod common;
 
+use common::database::open_storage;
 use common::support::run;
 use common::temp_dir;
 use fleet::daemon::ladder::{Ladder, LadderDeps, NUDGE, create_ladder};
@@ -76,7 +77,7 @@ fn thread(storage: &Storage, id: &str, kind: Option<ThreadKind>) {
 
 fn rig(ids: &[&str]) -> Rig {
     let dir = temp_dir();
-    let storage = Rc::new(Storage::open(dir.path().join("fleet.sqlite")).expect("open"));
+    let storage = Rc::new(open_storage(dir.path().join("fleet.sqlite")).expect("open"));
     let (run_row, _) = storage.begin_run(1).expect("run");
     for id in ids {
         thread(&storage, id, None);

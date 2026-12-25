@@ -1,4 +1,8 @@
 //! The private owner queue over the real storage schema, with a fixed clock.
+#[path = "common/database.rs"]
+mod database;
+
+use database::open_storage;
 use fleet::daemon::decisions::{index, read, register};
 use fleet::daemon::desktop_attention::Attention;
 use fleet::peer::caller::Caller;
@@ -29,7 +33,7 @@ fn attention(clock: &Rc<Cell<i64>>) -> Attention {
 fn rig() -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("fleet.sqlite");
-    let db = Storage::open(&path).unwrap();
+    let db = open_storage(&path).unwrap();
     let raw = Connection::open(path).unwrap();
     raw.execute_batch("PRAGMA foreign_keys=OFF").unwrap();
     let clock = Rc::new(Cell::new(NOW));

@@ -3,6 +3,7 @@
 //! over the blocking client, and the `LocalSet` runner every async test uses.
 #![allow(dead_code)]
 
+use super::database::place_database;
 use super::{Fleet, FleetFixture, temp_dir, write_fleet};
 use fleet::client::{ClientError, request};
 use fleet::daemon::daemon::DaemonOptions;
@@ -11,8 +12,9 @@ use serde_json::Value;
 use std::cell::RefCell;
 use std::fs;
 use std::future::Future;
-use std::io::Read;
-use std::os::unix::fs::PermissionsExt;
+use std::io::{Read, Write};
+use std::net::Shutdown;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
@@ -22,8 +24,10 @@ use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
 /// Run `future` on a fresh `current_thread` runtime inside a `LocalSet`,
-/// the model the daemon runs on.
+/// the model the daemon runs on. Boxed at once: some tests filled the 2 MiB
+/// stack of their thread with copies of it.
 pub fn run<F: Future>(future: F) -> F::Output {
+    let future = Box::pin(future);
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -117,6 +121,14 @@ impl Setup {
     }
 
     pub fn with_fleet(fleet: Fleet) -> Self {
+        let setup = Self::first_start(fleet);
+        fs::create_dir(setup.data_dir()).expect("create the data directory");
+        place_database(&setup.data_dir().join("fleet.sqlite"));
+        setup
+    }
+
+    /// Without a data directory: the daemon creates it and its database.
+    pub fn first_start(fleet: Fleet) -> Self {
         Self {
             fleet,
             root: temp_dir(),
@@ -195,7 +207,15 @@ pub fn spawn_daemon_with(
     data_dir: &Path,
     env: &[(&str, &str)],
 ) -> SpawnedDaemon {
-    let mut command = Command::new(binary);
+    spawn_daemon_command(Command::new(binary), config_dir, data_dir, env)
+}
+
+pub fn spawn_daemon_command(
+    mut command: Command,
+    config_dir: &Path,
+    data_dir: &Path,
+    env: &[(&str, &str)],
+) -> SpawnedDaemon {
     command
         .envs(env.iter().copied())
         .env("FLEET_CONFIG_DIR", config_dir)
@@ -304,82 +324,20 @@ pub fn capture(command: &Path, args: &[&str], env: &[(String, String)]) -> Captu
     }
 }
 
-/// `fakeGh()`: a `gh` stub steered through `gh-state.json` beside it.
-pub struct FakeGh {
-    pub binary: PathBuf,
-    root: TempDir,
-}
-
-pub fn fake_gh() -> FakeGh {
-    let root = temp_dir();
-    let binary = root.path().join("gh");
-    let script = fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests")
-            .join("fixtures")
-            .join("fake-gh.cjs"),
-    )
-    .expect("read fake-gh fixture");
-    let node = std::process::Command::new("node")
-        .args(["-p", "process.execPath"])
-        .output()
-        .expect("run node");
-    fs::write(
-        &binary,
-        format!(
-            "#!{}\n{script}",
-            String::from_utf8_lossy(&node.stdout).trim()
-        ),
-    )
-    .expect("write fake gh");
-    fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).expect("chmod fake gh");
-    FakeGh { binary, root }
-}
-
-impl FakeGh {
-    pub fn set(&self, state: &Value) {
-        fs::write(self.root.path().join("gh-state.json"), state.to_string())
-            .expect("write gh state");
-    }
-
-    pub fn forget_calls(&self) {
-        let _ = fs::remove_file(self.root.path().join("gh-calls.jsonl"));
-    }
-
-    pub fn calls(&self) -> Vec<Value> {
-        let Ok(text) = fs::read_to_string(self.root.path().join("gh-calls.jsonl")) else {
-            return Vec::new();
-        };
-        text.split('\n')
-            .filter(|line| !line.is_empty())
-            .filter_map(|line| serde_json::from_str(line).ok())
-            .collect()
-    }
-}
-
 /// `rawExchange(socketPath, payload)` of `test/daemon.test.ts`: write the
-/// payload, collect what comes back for 300 ms or until the peer closes.
+/// payload, close the writing side, collect what comes back until the peer
+/// closes too.
 pub async fn raw_exchange(socket: &Path, payload: String) -> String {
     let socket = socket.to_path_buf();
     tokio::task::spawn_blocking(move || {
-        use std::io::Write;
-        let mut stream = std::os::unix::net::UnixStream::connect(socket).expect("connect");
-        let _ = stream.set_write_timeout(Some(Duration::from_millis(300)));
+        let limit = Some(Duration::from_secs(10));
+        let mut stream = UnixStream::connect(socket).expect("connect");
+        stream.set_write_timeout(limit).expect("write timeout");
+        stream.set_read_timeout(limit).expect("read timeout");
         let _ = stream.write_all(payload.as_bytes());
-        let deadline = Instant::now() + Duration::from_millis(300);
+        let _ = stream.shutdown(Shutdown::Write);
         let mut received = Vec::new();
-        let mut chunk = [0u8; 8192];
-        while Instant::now() < deadline {
-            let _ = stream.set_read_timeout(Some(
-                deadline
-                    .saturating_duration_since(Instant::now())
-                    .max(Duration::from_millis(1)),
-            ));
-            match stream.read(&mut chunk) {
-                Ok(0) | Err(_) => break,
-                Ok(read) => received.extend_from_slice(&chunk[..read]),
-            }
-        }
+        let _ = stream.read_to_end(&mut received);
         String::from_utf8_lossy(&received).into_owned()
     })
     .await

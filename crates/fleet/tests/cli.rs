@@ -5,6 +5,7 @@ mod common;
 #[path = "common/platform.rs"]
 mod platform;
 
+use common::database::open_storage;
 use common::support::{Setup, capture, run};
 use common::{
     FleetFixture, agent_file_default, files, project_file_default, temp_dir, write_fleet,
@@ -1529,13 +1530,22 @@ fn index_output_stays_under_the_byte_cap_with_pretty_requested() {
 
 #[test]
 fn index_read_commands_recover_only_the_callers_full_context_rows() {
+    index_reads_recover_full_rows("chief");
+}
+
+#[test]
+fn index_read_commands_recover_the_full_context_rows_of_a_worker() {
+    index_reads_recover_full_rows("worker");
+}
+
+fn index_reads_recover_full_rows(caller: &str) {
     use fleet::storage::db::{
-        NewQuestion, NewThread, PaneFields, QuestionFrom, Storage, ThreadFields, ThreadState,
+        NewQuestion, NewThread, PaneFields, QuestionFrom, ThreadFields, ThreadState,
     };
 
     run(async {
         let d = with_daemon().await;
-        let storage = Storage::open(d.data_dir.join("fleet.sqlite")).unwrap();
+        let storage = open_storage(d.data_dir.join("fleet.sqlite")).unwrap();
         for i in 0..101 {
             let id = format!("t{i:09}");
             storage
@@ -1627,82 +1637,80 @@ fn index_read_commands_recover_only_the_callers_full_context_rows() {
         let start = fleet::peer::native::process_info(pid)
             .unwrap()
             .started_at_ms;
-        for caller in ["chief", "worker"] {
-            storage
-                .set_session_process(caller, i64::from(pid), Some(start))
-                .unwrap();
-            let env = [
-                ("FLEET_SOCKET", text(&d.socket)),
-                ("FLEET_SESSION_ID", caller),
-            ];
-            let full = fleet(&["context", "p1"], &env).await;
-            assert_eq!(full.status, 0, "{}", full.stderr);
-            let full: Value = serde_json::from_str(&full.stdout).unwrap();
-            assert!(full.get("indexTotals").is_none());
-            let indexed = fleet(&["context", "p1", "--index"], &env).await;
-            assert_eq!(indexed.status, 0, "{}", indexed.stderr);
-            let index: Value = serde_json::from_str(&indexed.stdout).unwrap();
-            assert_eq!(
-                index["unlisted"]["threads"],
-                json!({"total":101,"listed":100})
-            );
-            assert_eq!(
-                index["unlisted"]["questions"],
-                json!({"total":101,"listed":100})
-            );
-            let command = index["indexReads"]["byId"].as_str().unwrap();
-            let mut ids: Vec<_> = index["threadStubs"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .flat_map(|group| group["ids"].as_array().unwrap())
-                .chain(
-                    index["threads"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .map(|row| &row["id"]),
-                )
-                .chain(
-                    index["questions"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .map(|row| &row["id"]),
-                )
-                .map(|id| id.as_str().unwrap())
-                .collect();
-            assert_eq!(ids.len(), 200);
-            assert!(
-                index["threadStubs"]
+        storage
+            .set_session_process(caller, i64::from(pid), Some(start))
+            .unwrap();
+        let env = [
+            ("FLEET_SOCKET", text(&d.socket)),
+            ("FLEET_SESSION_ID", caller),
+        ];
+        let full = fleet(&["context", "p1"], &env).await;
+        assert_eq!(full.status, 0, "{}", full.stderr);
+        let full: Value = serde_json::from_str(&full.stdout).unwrap();
+        assert!(full.get("indexTotals").is_none());
+        let indexed = fleet(&["context", "p1", "--index"], &env).await;
+        assert_eq!(indexed.status, 0, "{}", indexed.stderr);
+        let index: Value = serde_json::from_str(&indexed.stdout).unwrap();
+        assert_eq!(
+            index["unlisted"]["threads"],
+            json!({"total":101,"listed":100})
+        );
+        assert_eq!(
+            index["unlisted"]["questions"],
+            json!({"total":101,"listed":100})
+        );
+        let command = index["indexReads"]["byId"].as_str().unwrap();
+        let mut ids: Vec<_> = index["threadStubs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|group| group["ids"].as_array().unwrap())
+            .chain(
+                index["threads"]
                     .as_array()
                     .unwrap()
                     .iter()
-                    .any(|r| r["state"] == "resolved")
-            );
-            ids.push("99999999999999999999999999");
-            assert!(ids.iter().any(|id| id.len() == 66));
-            for batch in ids.chunks(10) {
-                let batch = batch.join(",");
-                let call = command.replace("<id>[,<id>...]", &batch);
-                let args: Vec<_> = call.split_whitespace().skip(1).collect();
-                let picked = fleet(&args, &env).await;
-                assert_eq!(picked.status, 0, "{}", picked.stderr);
-                let picked: Value = serde_json::from_str(&picked.stdout).unwrap();
-                for key in ["threads", "questions"] {
-                    let expected = full[key]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .filter(|row| batch.split(',').any(|id| row["id"] == id))
-                        .collect::<Vec<_>>();
-                    assert_eq!(picked[key], json!(expected), "{caller} {batch} {key}");
-                }
+                    .map(|row| &row["id"]),
+            )
+            .chain(
+                index["questions"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|row| &row["id"]),
+            )
+            .map(|id| id.as_str().unwrap())
+            .collect();
+        assert_eq!(ids.len(), 200);
+        assert!(
+            index["threadStubs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["state"] == "resolved")
+        );
+        ids.push("99999999999999999999999999");
+        assert!(ids.iter().any(|id| id.len() == 66));
+        for batch in ids.chunks(10) {
+            let batch = batch.join(",");
+            let call = command.replace("<id>[,<id>...]", &batch);
+            let args: Vec<_> = call.split_whitespace().skip(1).collect();
+            let picked = fleet(&args, &env).await;
+            assert_eq!(picked.status, 0, "{}", picked.stderr);
+            let picked: Value = serde_json::from_str(&picked.stdout).unwrap();
+            for key in ["threads", "questions"] {
+                let expected = full[key]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|row| batch.split(',').any(|id| row["id"] == id))
+                    .collect::<Vec<_>>();
+                assert_eq!(picked[key], json!(expected), "{caller} {batch} {key}");
             }
-            storage
-                .set_session_process(caller, i64::from(pid), None)
-                .unwrap();
         }
+        storage
+            .set_session_process(caller, i64::from(pid), None)
+            .unwrap();
         d.stop().await;
     });
 }
@@ -2211,7 +2219,7 @@ fn metrics_health_flushes_before_first_minute_and_shutdown_keeps_socket_calls() 
             )
             .unwrap();
         assert!(calls >= 2);
-        let reopened = fleet::storage::db::Storage::open(&path).unwrap();
+        let reopened = open_storage(&path).unwrap();
         let retained = reopened
             .metrics(
                 metrics["since"].as_str().unwrap(),

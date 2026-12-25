@@ -358,6 +358,7 @@ pub(super) fn page(
 mod tests {
     use super::super::resume;
     use super::*;
+    use crate::database::open_storage;
     use rusqlite::{Connection, params};
 
     fn point(db: &Storage) -> ReadPoint {
@@ -389,7 +390,7 @@ mod tests {
     fn open() -> (tempfile::TempDir, Storage, Connection) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("db");
-        let db = Storage::open(&path).unwrap();
+        let db = open_storage(&path).unwrap();
         let raw = Connection::open(path).unwrap();
         (dir, db, raw)
     }

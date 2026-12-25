@@ -522,7 +522,7 @@ impl Storage {
 #[test]
 fn schedule_batch_rolls_back_cursors_together_on_failure() {
     let dir = tempfile::tempdir().unwrap();
-    let db = Storage::open(dir.path().join("fleet.sqlite")).unwrap();
+    let db = crate::database::open_storage(dir.path().join("fleet.sqlite")).unwrap();
     let result = db.snapshot(true, || -> Result<(), StorageError> {
         db.advance_schedule("a", "first", "time", None)?;
         db.advance_schedule("a", "second", "time", None)?;

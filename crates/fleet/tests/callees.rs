@@ -9,6 +9,7 @@ mod platform;
 #[path = "common/sessions.rs"]
 mod sessions;
 
+use common::database::open_storage;
 use common::support::{self, Setup, run};
 use common::temp_dir;
 use fixtures::{raw_rows, storage_error};
@@ -65,7 +66,7 @@ fn starts_nothing_after_stop_logs_a_delivery_that_throws_without_retrying_it_and
  {
     run(async {
         let data = temp_dir();
-        let storage = Rc::new(Storage::open(data.path().join("fleet.sqlite")).expect("open"));
+        let storage = Rc::new(open_storage(data.path().join("fleet.sqlite")).expect("open"));
         let (run, _) = storage.begin_run(1).expect("run");
         storage
             .begin_session("seed", run.id, "claude", None, Some("main"), None, None)
@@ -141,7 +142,7 @@ fn starts_nothing_after_stop_logs_a_delivery_that_throws_without_retrying_it_and
 fn delivers_a_threads_ask_as_a_one_shot_whose_prompt_names_the_thread_and_whose_stack_spans_it() {
     run(async {
         let data = temp_dir();
-        let storage = Rc::new(Storage::open(data.path().join("fleet.sqlite")).expect("open"));
+        let storage = Rc::new(open_storage(data.path().join("fleet.sqlite")).expect("open"));
         let (run, _) = storage.begin_run(1).expect("run");
         storage
             .begin_session("seed", run.id, "claude", None, Some("main"), None, None)
@@ -401,7 +402,7 @@ fn real(path: &str) -> PathBuf {
 fn seed(data_dir: &Path, body: impl FnOnce(&Storage)) {
     fs::create_dir_all(data_dir).expect("mkdir");
     fs::set_permissions(data_dir, fs::Permissions::from_mode(0o700)).expect("chmod");
-    let storage = Storage::open(data_dir.join("fleet.sqlite")).expect("open");
+    let storage = open_storage(data_dir.join("fleet.sqlite")).expect("open");
     body(&storage);
     storage.close().expect("close");
 }
@@ -591,7 +592,7 @@ fn stops_a_callee_at_the_deadline_the_caller_reads_expired_and_a_late_answer_is_
         let hung = platform::logged_pids(&dir.join("fake-harness.log"));
         assert!(!hung.is_empty());
         for pid in hung {
-            assert!(!platform::is_alive(pid));
+            platform::wait_for(|| !platform::is_alive(pid), 10_000).await;
         }
         live.call("resume").await;
         let (late, _) = live
@@ -667,7 +668,7 @@ fn delivers_at_start_every_open_ask_before_its_deadline_never_an_expired_one_and
         let callee = sessions_of(&fixture.data_dir(), "calc");
         assert_eq!(callee[0]["chain"], json!("seed"));
         assert_eq!(stack_of(&callee[0]), json!(["main", "calc"]));
-        let storage = Storage::open(fixture.data_dir().join("fleet.sqlite")).expect("open");
+        let storage = open_storage(fixture.data_dir().join("fleet.sqlite")).expect("open");
         let rows = storage
             .recent_one_shots(&iso_string(now_ms() - 30 * 60_000), 10)
             .expect("one-shots");

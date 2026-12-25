@@ -5,6 +5,7 @@ mod common;
 #[path = "common/platform.rs"]
 mod platform;
 
+use common::database::open_storage;
 use common::temp_dir;
 use fleet::storage::db::{SERIES_QUERIES, Storage};
 use fleet::time::{iso_string, parse_ms};
@@ -32,7 +33,7 @@ struct Rig {
 fn rig() -> Rig {
     let dir = temp_dir();
     let path = dir.path().join("fleet.sqlite");
-    let storage = Storage::open(&path).expect("open");
+    let storage = open_storage(&path).expect("open");
     let raw = Connection::open(&path).expect("raw");
     raw.execute_batch("PRAGMA foreign_keys = OFF")
         .expect("pragma");

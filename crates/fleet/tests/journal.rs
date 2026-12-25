@@ -3,6 +3,7 @@
 
 mod common;
 
+use common::database::open_storage;
 use common::temp_dir;
 use fleet::storage::db::{
     AheadJob, CiChecks, Handover, JournalEvent, JournalFilter, NewQuestion, NewThread, NewTick,
@@ -111,7 +112,7 @@ struct Fixture {
 fn fixture() -> Fixture {
     let dir = temp_dir();
     let path = db_path(&dir);
-    let storage = Storage::open(&path).expect("open");
+    let storage = open_storage(&path).expect("open");
     storage.record_thread(&thread("t1")).expect("thread");
     Fixture {
         _dir: dir,
@@ -1031,13 +1032,15 @@ fn a_rollback_gap_resumes_above_the_old_seq() {
 
 #[test]
 fn the_epoch_is_random_per_database_and_stable_across_reopens() {
-    let first = fixture();
-    let second = fixture();
-    let epoch = first.storage.journal_epoch().expect("epoch");
+    let dir = temp_dir();
+    let open = |name: &str| Storage::open(dir.path().join(name)).expect("open");
+    let first = open("first.sqlite");
+    let epoch = first.journal_epoch().expect("epoch");
     assert_eq!(epoch.len(), 32);
-    assert_ne!(epoch, second.storage.journal_epoch().expect("epoch"));
-    drop(first.storage);
-    let reopened = Storage::open(&first.path).expect("reopen");
+    let second = open("second.sqlite");
+    assert_ne!(epoch, second.journal_epoch().expect("epoch"));
+    drop(first);
+    let reopened = open("first.sqlite");
     assert_eq!(reopened.journal_epoch().expect("epoch"), epoch);
 }
 

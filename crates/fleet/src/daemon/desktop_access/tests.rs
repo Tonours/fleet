@@ -2,6 +2,7 @@
 //! layouts and a synthetic Claude config. No installed file is read.
 use super::*;
 use crate::config::schema::{HarnessKind, HarnessProfile, ProjectSpec, Rules};
+use crate::database::open_storage;
 use rusqlite::{Connection, params};
 use serde_json::json;
 use std::cell::Cell;
@@ -93,7 +94,7 @@ fn rig() -> Rig {
     let root = fs::canonicalize(dir.path()).unwrap().join(SECRET);
     fs::create_dir(&root).unwrap();
     let path = dir.path().join("fleet.sqlite");
-    let storage = Rc::new(Storage::open(&path).unwrap());
+    let storage = Rc::new(open_storage(&path).unwrap());
     let raw = Connection::open(path).unwrap();
     raw.execute_batch("PRAGMA foreign_keys=OFF").unwrap();
     let access = DesktopAccess::new(

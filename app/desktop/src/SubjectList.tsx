@@ -59,7 +59,7 @@ export function SubjectList({
 }) {
   const id = useId();
   const box = useRef<HTMLDivElement>(null);
-  useStill(box);
+  useStill(box, true);
   /** The row that has the focus. It can move to another group, or behind the page that it opened. */
   const held = useRef<string>(undefined);
   useLayoutEffect(() => {

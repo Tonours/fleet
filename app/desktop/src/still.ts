@@ -10,7 +10,7 @@ const offset = (box: HTMLElement, row: Element) =>
  * a reading can draw the same one somewhere else. At the top nothing is held: what comes there shows. All that
  * scrolls is in one element.
  */
-export function useStill(box: RefObject<HTMLElement | null>) {
+export function useStill(box: RefObject<HTMLElement | null>, reorder = false) {
   const place = useRef<{ top: number; rows: Array<{ row: string; at: number }> }>({ top: 0, rows: [] });
   const away = useRef(false);
 
@@ -19,7 +19,16 @@ export function useStill(box: RefObject<HTMLElement | null>) {
     const el = box.current!;
     if (!shows()) return;
     const { top: edge, bottom } = el.getBoundingClientRect();
-    const rows = [...el.querySelectorAll<HTMLElement>('[data-target]')]
+    const candidates = [...el.querySelectorAll<HTMLElement>('[data-target]')];
+    if (!reorder) {
+      const first = candidates.find((row) => row.getBoundingClientRect().bottom > edge);
+      place.current = {
+        top: el.scrollTop,
+        rows: first?.dataset.target !== undefined ? [{ row: first.dataset.target, at: offset(el, first) }] : [],
+      };
+      return;
+    }
+    const rows = candidates
       .filter((row) => {
         const rect = row.getBoundingClientRect();
         return rect.bottom > edge && rect.top < bottom && row.dataset.target !== undefined;

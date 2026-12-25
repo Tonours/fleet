@@ -132,11 +132,12 @@ async fn subjects(board: &BoardDeps, written: &[AgentMessage], clock: &Clock) ->
     }
     let read = tokio::time::timeout(BOARD_WAIT, board_snapshot(board));
     let mut snapshot = Snapshot::from_value(read.await.ok()?.ok()?).ok()?;
-    // A note has its own place, with its hour.
+    // A note has its own place, with its hour, across every thread page consumed by `topics()`.
     let notes: HashMap<String, (Option<String>, String)> = snapshot
         .threads
         .items
         .iter_mut()
+        .chain(snapshot.recent.items.iter_mut())
         .filter_map(|thread| {
             let note = (thread.note_at.take(), thread.note.take()?);
             Some((thread.id.clone(), note))
@@ -189,8 +190,8 @@ async fn subjects(board: &BoardDeps, written: &[AgentMessage], clock: &Clock) ->
             fits
         })
         .collect();
-    // Bounded per-topic query so a high-volume topic can never crowd out older open questions
-    // on other selected topics while keeping total question loading strictly bounded.
+    // Bounded per-topic query (+1 probe row) so a high-volume topic never crowds out
+    // other selected topics while still surfacing `moreQuestions` when > 5 exist.
     const MAX_WAITS_PER_TOPIC: usize = 5;
     let mut items: Vec<Value> = Vec::with_capacity(selected.len());
     for topic in selected {
@@ -198,8 +199,9 @@ async fn subjects(board: &BoardDeps, written: &[AgentMessage], clock: &Clock) ->
         let thread_ids: Vec<&str> = topic.members.iter().map(|m| m.thread.id.as_str()).collect();
         let questions = board
             .storage
-            .open_questions_for_topics(&decision_ids, &thread_ids, MAX_WAITS_PER_TOPIC as i64)
+            .open_questions_for_topics(&decision_ids, &thread_ids, (MAX_WAITS_PER_TOPIC + 1) as i64)
             .ok()?;
+        let (waits, more_questions) = waits_for(topic, &snapshot, &questions);
         let note = (topic.members.iter())
             .filter_map(|member| notes.get(&member.thread.id))
             .max();
@@ -214,7 +216,8 @@ async fn subjects(board: &BoardDeps, written: &[AgentMessage], clock: &Clock) ->
             ("thread", json!(root.map(|member| &member.thread.id))),
             ("state", stage_key(topic.stage).into()),
             ("fact", cut(&topic.fact, 300).into()),
-            ("waitsFor", waits_for(topic, &snapshot, &questions)),
+            ("waitsFor", waits),
+            ("moreQuestions", json!(more_questions.then_some(true))),
             ("note", json!(note.map(|(_, text)| cut(text, 300)))),
             (
                 "noteAt",
@@ -227,22 +230,28 @@ async fn subjects(board: &BoardDeps, written: &[AgentMessage], clock: &Clock) ->
     Some(filled([
         ("total", list.len().into()),
         ("moreThreads", more(snapshot.threads.more)),
+        ("moreRecent", more(snapshot.recent.more)),
         ("moreTickets", more(snapshot.tickets.more)),
         ("moreNeeds", more(hidden_needs(&snapshot))),
         ("items", items.into()),
     ]))
 }
 
-/// Who a subject waits for, and what they must settle.
-fn waits_for(topic: &Topic, snapshot: &Snapshot, questions: &[QuestionRecord]) -> Value {
+/// Who a subject waits for, and what they must settle, plus whether additional open
+/// questions beyond `MAX_WAITS_PER_TOPIC` were omitted.
+fn waits_for(topic: &Topic, snapshot: &Snapshot, questions: &[QuestionRecord]) -> (Value, bool) {
     const MAX_WAITS_PER_TOPIC: usize = 5;
-    let asked: Vec<Value> = questions
+    let matching: Vec<&QuestionRecord> = questions
         .iter()
         .filter(|question| {
             topic.decisions.iter().any(|d| d.id == question.id)
                 || matches!(&question.from, QuestionFrom::Thread(id)
                     if topic.members.iter().any(|member| member.thread.id == *id))
         })
+        .collect();
+    let more_questions = matching.len() > MAX_WAITS_PER_TOPIC;
+    let asked: Vec<Value> = matching
+        .into_iter()
         .take(MAX_WAITS_PER_TOPIC)
         .map(|question| {
             let who = match question.escalated_at {
@@ -255,7 +264,7 @@ fn waits_for(topic: &Topic, snapshot: &Snapshot, questions: &[QuestionRecord]) -
         })
         .collect();
     if !asked.is_empty() {
-        return asked.into();
+        return (asked.into(), more_questions);
     }
     let (who, text) = if topic.stage == Stage::Needs {
         let text = topic.excerpt.as_ref().unwrap_or(&topic.fact);
@@ -265,9 +274,9 @@ fn waits_for(topic: &Topic, snapshot: &Snapshot, questions: &[QuestionRecord]) -
         (next.actor, next.reason)
     };
     if who == "unknown" {
-        return Value::Null;
+        return (Value::Null, false);
     }
-    json!([{"who": who, "text": cut(&text, TEXT_CHARS)}])
+    (json!([{"who": who, "text": cut(&text, TEXT_CHARS)}]), false)
 }
 
 /// One line of `chars` characters at most, `…` included.

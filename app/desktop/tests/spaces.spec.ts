@@ -250,7 +250,7 @@ test('the way back to a decision leaves with Fleet', { tag: '@flow' }, async ({ 
   const kept = await page.evaluate(async () => {
     document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', bubbles: true, cancelable: true }));
     await Promise.resolve();
-    return !!document.querySelector('[data-part=offscreen-priority]');
+    return !!document.querySelector('[data-part=offscreen-priority]')?.getClientRects().length;
   });
   expect(kept).toBe(false);
 });
@@ -309,7 +309,8 @@ test('back in Fleet, an answer without its receipt is looked for at once', { tag
 });
 
 test('a scroll right after a move is kept', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize({ width: 900, height: 650 });
+  // Low enough for the question alone to scroll: the conversation is read again after the move.
+  await page.setViewportSize({ width: 900, height: 420 });
   const rig = await open(page, undefined, true, true);
   seedMessages(rig.chat, 9);
   await rig.refresh();
@@ -666,12 +667,14 @@ test('the bottom margin of a list is there from its first frame', { tag: '@flow'
     const main = document.querySelector<HTMLElement>('main')!;
     document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', bubbles: true, cancelable: true }));
     const mine = document.querySelector<HTMLElement>('section[aria-label="Mes PR"]')!;
+    const margin = () =>
+      [main, mine.querySelector('[data-part=feed-column]')!].map((el) => getComputedStyle(el).paddingBottom).join(' + ');
     for (let i = 0; i < 200 && mine.hidden; i++) await Promise.resolve();
-    const first = getComputedStyle(main).paddingBottom;
+    const first = margin();
     await new Promise((done) => setTimeout(done, 300));
-    return [first, getComputedStyle(main).paddingBottom];
+    return [first, margin()];
   });
-  expect(then).toBe('44px');
+  expect(then).toBe('0px + 24px');
   expect(first).toBe(then);
 });
 

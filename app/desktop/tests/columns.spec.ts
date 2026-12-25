@@ -1,0 +1,658 @@
+import { expect, test, type Page } from '@playwright/test';
+import type { Reading } from '../src/desktop';
+import { personal } from './personal';
+import { choose, dot, menu, open, poll, seedMessages, source, stopped, tool } from './rig';
+
+// Scroll bars that take room, as macOS draws them beside a mouse. The runner hides them otherwise.
+test.use({
+  timezoneId: 'Europe/Paris',
+  launchOptions: { executablePath: process.env.CHROMIUM_PATH, ignoreDefaultArgs: ['--hide-scrollbars'] },
+});
+
+/** 08:12 in Paris: the made-up board has read GitHub at 08:10. */
+const now = Date.parse('2026-07-16T06:12:00Z');
+const field = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
+const tab = (page: Page, name: string) =>
+  page.getByRole('navigation', { name: 'Espaces' }).getByRole('button', { name, exact: true });
+const agent = (page: Page) => page.getByRole('complementary', { name: 'Discussion · Iris' });
+
+/** One agent that the app can open and write to. */
+function iris(board: Reading) {
+  Object.assign(board.desktop, { agentDialogue: true, agentSend: true, agentStream: true });
+  Object.assign(board.desktop.missions[0].members[0], {
+    generation: '1'.repeat(64),
+    privateRoot: 'parent',
+    pane: { agent: 'Iris', state: 'working', harness: 'Codex' },
+  });
+}
+
+/** The edges of what is drawn for a selector, as left, top, right and bottom. */
+const edges = (page: Page, selector: string) =>
+  page.evaluate(
+    (selector) =>
+      [...document.querySelectorAll(selector)]
+        .filter((el) => el.getClientRects().length)
+        .map((el) => {
+          const { left, top, right, bottom } = el.getBoundingClientRect();
+          return [left, top, right, bottom].map(Math.round);
+        }),
+    selector,
+  );
+
+/** The bar, the two columns, their heads, the start of their titles, the field and the text over it. */
+const frame = async (page: Page) => ({
+  bar: await edges(page, 'header:has(nav)'),
+  columns: await edges(page, 'main, #side-pane'),
+  heads: await edges(page, ':is(main, #side-pane) [data-part=head]'),
+  titles: (await edges(page, '[data-part=head] :is(h1, h2)')).map(([left]) => left),
+  text: (await edges(page, 'main [data-part=transcript]')).map(([left, , right]) => [left, right]),
+  field: await edges(page, 'main .composer-box'),
+});
+
+for (const [width, height] of [
+  [1280, 820],
+  [1512, 944],
+  [2560, 1440],
+])
+  test(`Nothing moves at ${width} px, with nothing open, an agent, a list or a long conversation`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    let bare = true;
+    const rig = await open(
+      page,
+      (board) => {
+        iris(board);
+        if (!bare) return;
+        board.needsYou.questions.items = [];
+        board.desktop.missions = [];
+        board.desktop.agents = [];
+      },
+      true,
+      true,
+    );
+    await expect(field(page)).toBeEditable();
+    const root = width < 2200 ? 16 : 18;
+    const inset = Math.min(3 * root, Math.max(1.5 * root, width * 0.032));
+    const middle = (width * 5) / 11;
+    // The second column starts with the line between the two.
+    const second = middle + 1 + inset;
+    const rest = await frame(page);
+    const near = (found: number[], wanted: number[]) =>
+      found.forEach((value, i) => expect(Math.abs(value - wanted[i]), `${found} for ${wanted}`).toBeLessThanOrEqual(1));
+    // Nothing waits and nobody works: both columns are there all the same, down to the bottom.
+    near(rest.bar[0], [0, 0, width, 3 * root]);
+    near(rest.columns[0], [0, 3 * root, middle, height]);
+    near(rest.columns[1], [middle, 3 * root, width, height]);
+    for (const head of rest.heads) near([head[1], head[3]], [3 * root, 6.5 * root]);
+    expect(rest.heads).toHaveLength(2);
+    near([rest.titles[1]], [second]);
+    near([rest.field[0][0], rest.field[0][3]], [inset, height - 1.5 * root]);
+    expect(rest.text[0]).toEqual([rest.field[0][0], rest.field[0][2]]);
+
+    bare = false;
+    await rig.refresh();
+    await expect(page.locator('[data-part=ask-decision]')).toBeVisible();
+    expect(await frame(page), 'a question and agents').toEqual(rest);
+
+    await tool(page, 'Tous les sujets');
+    await expect(page.getByRole('dialog', { name: 'Activités observées' })).toBeVisible();
+    expect(await frame(page), 'the whole list').toEqual(rest);
+    await page.keyboard.press('Escape');
+
+    await page.getByRole('complementary', { name: 'Agents' }).getByRole('button', { name: /^Iris/ }).click();
+    await expect(agent(page)).toBeVisible();
+    expect(await frame(page), 'an agent').toEqual(rest);
+    // Both fields stand on one line.
+    const [, beside] = await edges(page, '.composer-box');
+    near(beside, [second, rest.field[0][1], beside[2], rest.field[0][3]]);
+
+    seedMessages(rig.chat, 24);
+    await rig.refresh();
+    await expect(page.getByText('Tour 23')).toBeVisible();
+    expect(await frame(page), 'a long conversation').toEqual(rest);
+    for (const part of [0, 0.5, 1]) {
+      await page.getByRole('main').evaluate((el, part) => (el.scrollTop = part * el.scrollHeight), part);
+      expect(await frame(page), `scrolled to ${part}`).toEqual(rest);
+    }
+
+    await agent(page).getByRole('button', { name: 'Fermer' }).click();
+    await expect(agent(page)).toHaveCount(0);
+    expect(await frame(page), 'the agent closed').toEqual(rest);
+  });
+
+/** Words that a box or the window hides sideways. A name cut short keeps the whole of it in its title. */
+const cut = (page: Page) =>
+  page.evaluate(() => {
+    const found = new Set<string>();
+    const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    const range = document.createRange();
+    while (texts.nextNode()) {
+      const node = texts.currentNode;
+      const around = node.parentElement!;
+      if (!node.textContent!.trim() || !around.checkVisibility({ visibilityProperty: true }) || around.closest('.sr-only, option')) continue;
+      range.selectNodeContents(node);
+      const words = [...range.getClientRects()];
+      let clip: Element | null = around;
+      while (clip && getComputedStyle(clip).overflowX === 'visible') clip = clip.parentElement;
+      const edge = clip?.getBoundingClientRect() ?? { left: 0, right: innerWidth };
+      if (words.some((word) => word.right > edge.right + 1 || word.left < edge.left - 1) && !around.closest('[title]'))
+        found.add(around.textContent!.slice(0, 60));
+    }
+    return [...found];
+  });
+
+for (const width of [600, 1280, 1512, 2560])
+  test(`No row is cut at ${width} px`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const long = 'atelier/gestion-des-acces-partages';
+    await open(
+      page,
+      (board) => {
+        personal(board);
+        iris(board);
+        Object.assign(board.desktop.missions[1].members[0], {
+          pane: { agent: 'Un agent au nom qui prend toute la place de sa ligne', state: 'working', harness: 'Codex' },
+          project: long,
+        });
+        const [pull] = board.prs!.groups![0].items;
+        Object.assign(pull, { repo: long, title: 'Affiner les droits de chaque rôle, avec un titre qui prend plusieurs lignes dans la liste' });
+        board.prs!.requests!.push({ repo: long, number: 7, title: 'Relire les droits de chaque rôle, avec un titre qui prend plusieurs lignes' });
+      },
+      true,
+      true,
+    );
+    await expect(page.locator('[data-part=ask-decision]')).toBeVisible();
+    expect(await cut(page), 'Fleet').toEqual([]);
+    for (const [key, space] of [['p', 'Mes PR'], ['2', 'Reviews']]) {
+      await page.keyboard.press(key);
+      await expect(tab(page, space)).toHaveAttribute('aria-current', 'page');
+      expect(await cut(page), space).toEqual([]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), space).toBe(0);
+      // The narrowest list, 292 px, less two insets of 24 px, its line and its scroll bar: a wider inset takes nothing more.
+      const rows = await page.locator('.desk-row:visible').evaluateAll((rows) =>
+        rows.map((row) => row.clientWidth - 2 * parseFloat(getComputedStyle(row).paddingLeft)),
+      );
+      expect(Math.min(...rows), space).toBeGreaterThanOrEqual(232);
+    }
+  });
+
+/** What the bar, its menu, the line under it and the line above the field say of one reading. */
+interface State {
+  board?: (board: Reading) => void;
+  /** The next readings fail this way. */
+  failure?: string;
+  /** After the name of the source, for a screen reader. */
+  says: string;
+  /** Beside « Actualiser ». */
+  detail: string;
+  /** A dot beside the name. */
+  dot: boolean;
+  /** Under the bar, in every space. */
+  late?: string;
+  /** Above the field, before the kept draft. In a space without a field, under the bar. */
+  stop?: string;
+}
+const cutShort = (board: Reading) => {
+  board.needsYou.questions.more = 3;
+};
+const github = (board: Reading, readAt: string | null = board.sources[0].readAt!) => {
+  board.sources[0] = { name: 'GitHub', readAt, stale: true };
+};
+const states: Record<string, State> = {
+  'up to date': { says: 'tout est à jour', detail: 'à jour', dot: false },
+  'with a late GitHub': {
+    board: (board) => github(board),
+    says: 'GitHub ne répond plus depuis 08:10',
+    detail: 'GitHub : 08:10',
+    dot: true,
+    late: 'GitHub ne répond plus depuis 08:10. L’état des PR peut dater.',
+  },
+  'with a GitHub that never answered': {
+    board: (board) => github(board, null),
+    says: 'GitHub n’a pas encore répondu',
+    detail: 'GitHub : aucune lecture',
+    dot: true,
+    late: 'GitHub n’a pas encore répondu.',
+  },
+  'with two late sources': {
+    board: (board) => {
+      github(board);
+      board.sources.push({ name: 'Linear', readAt: new Date(now - 7 * 60_000).toISOString(), stale: true });
+    },
+    says: 'GitHub ne répond plus depuis 08:10, Linear ne répond plus depuis 08:05',
+    detail: '2 sources en retard',
+    dot: true,
+    late: 'GitHub ne répond plus depuis 08:10. L’état des PR peut dater. Linear ne répond plus depuis 08:05. Les tickets peuvent dater.',
+  },
+  'cut short': {
+    board: cutShort,
+    says: 'relevé partiel',
+    detail: 'relevé partiel',
+    dot: true,
+  },
+  paused: {
+    board: (board) => {
+      board.paused = true;
+    },
+    says: 'en pause',
+    detail: 'en pause',
+    dot: false,
+    stop: 'Fleet est en pause, rien ne part.',
+  },
+  'paused and cut short': {
+    board: (board) => {
+      board.paused = true;
+      cutShort(board);
+    },
+    says: 'en pause, relevé partiel',
+    detail: 'en pause, relevé partiel',
+    dot: true,
+    stop: 'Fleet est en pause, rien ne part.',
+  },
+  'paused with a late GitHub': {
+    board: (board) => {
+      board.paused = true;
+      github(board);
+    },
+    says: 'en pause, GitHub ne répond plus depuis 08:10',
+    detail: 'en pause, GitHub : 08:10',
+    dot: true,
+    late: 'GitHub ne répond plus depuis 08:10. L’état des PR peut dater.',
+    stop: 'Fleet est en pause, rien ne part.',
+  },
+  offline: {
+    failure: 'offline',
+    says: 'hors connexion depuis 08:12',
+    detail: 'relevé de 08:12',
+    dot: true,
+    stop: 'Hors connexion depuis 08:12.',
+  },
+  'offline after a reading cut short': {
+    board: cutShort,
+    failure: 'offline',
+    says: 'hors connexion depuis 08:12, relevé partiel',
+    detail: 'relevé de 08:12, relevé partiel',
+    dot: true,
+    stop: 'Hors connexion depuis 08:12.',
+  },
+  'too slow to answer': {
+    failure: 'timeout',
+    says: 'Fleet ne répond pas depuis 08:12',
+    detail: 'relevé de 08:12',
+    dot: true,
+    stop: 'Fleet ne répond pas depuis 08:12.',
+  },
+  unavailable: {
+    failure: 'unavailable',
+    says: 'relevé indisponible depuis 08:12',
+    detail: 'relevé de 08:12',
+    dot: true,
+    stop: 'Relevé indisponible depuis 08:12.',
+  },
+  'too large': {
+    failure: 'tooLarge',
+    says: 'relevé trop volumineux depuis 08:12',
+    detail: 'relevé de 08:12',
+    dot: true,
+    stop: 'Relevé trop volumineux depuis 08:12.',
+  },
+  unreadable: {
+    failure: 'invalid',
+    says: 'réponse de Fleet illisible depuis 08:12',
+    detail: 'relevé de 08:12',
+    dot: true,
+    stop: 'Réponse de Fleet illisible depuis 08:12.',
+  },
+};
+
+for (const [name, state] of Object.entries(states))
+  test(`A source ${name} says so in words, once, and keeps the draft`, { tag: '@flow' }, async ({ page }) => {
+    await page.clock.install({ time: now });
+    const rig = await open(page, state.board, true, true, { now });
+    await field(page).fill('Un brouillon');
+    if (state.failure) {
+      rig.options.failure = state.failure;
+      await poll(page);
+    }
+    await expect(field(page)).toHaveValue('Un brouillon');
+    await expect(source(page)).toHaveAccessibleName('Source Fleet : Ce poste, ' + state.says);
+    await expect(source(page).locator('[data-part=late-dot]')).toHaveCount(state.dot ? 1 : 0);
+    const late = page.locator('[data-part=late]');
+    for (const space of ['Mes PR', 'Reviews', 'Fleet']) {
+      await tab(page, space).click();
+      await expect(late, space).toHaveText(state.late ?? '');
+      // A list has no field: the line stands under the bar, over all its columns.
+      const kept = space === 'Fleet' ? ' Ton brouillon est gardé.' : '';
+      await expect(stopped(page).getByRole('status'), space).toHaveText(state.stop ? [state.stop + kept] : []);
+      const [[, top]] = await edges(page, 'main');
+      const lines = (state.late ? 1 : 0) + (state.stop && !kept ? 1 : 0);
+      expect(top, space).toBe(48 + 41 * lines);
+      // Reading again can help a source that failed. A pause ends elsewhere.
+      await expect(stopped(page).getByRole('button', { name: 'Réessayer' }), space).toHaveCount(state.failure ? 1 : 0);
+    }
+    const items = await menu(page);
+    await expect(items.getByRole('menuitem', { name: /^Actualiser/ })).toHaveText('Actualiser' + state.detail);
+    await page.keyboard.press('Escape');
+    if (state.failure) {
+      // From a list too.
+      if (state.failure === 'offline') await tab(page, 'Reviews').click();
+      rig.options.failure = '';
+      await stopped(page).getByRole('button', { name: 'Réessayer' }).click();
+      await expect(stopped(page)).toHaveCount(0);
+      await expect(source(page)).toHaveAccessibleName('Source Fleet : Ce poste, ' + (state.board ? 'relevé partiel' : 'tout est à jour'));
+      await tab(page, 'Fleet').click();
+    }
+    await expect(field(page)).toHaveValue('Un brouillon');
+  });
+
+test('A conversation that is turned off stops the field, and says nothing over a list', { tag: '@flow' }, async ({ page }) => {
+  await open(page, (board) => {
+    board.desktop.dialogue = false;
+  }, true, true);
+  const said = stopped(page).filter({ visible: true });
+  await expect(said).toHaveText('La conversation n’est pas activée sur ce poste.');
+  for (const space of ['Mes PR', 'Reviews']) {
+    await tab(page, space).click();
+    await expect(said, space).toHaveCount(0);
+    expect((await edges(page, 'main'))[0][1], space).toBe(48);
+  }
+});
+
+test('A dot marks what is new for the owner in another space, source by source, and nothing after a failed read', { tag: '@flow' }, async ({ page }) => {
+  let shape: (board: Reading) => void = () => {};
+  const rig = await open(page, (board) => shape(board), true, true);
+  const reread = async (next: (board: Reading) => void) => {
+    shape = next;
+    await rig.refresh();
+  };
+  const [mine, asked] = [dot(page, 'Mes PR'), dot(page, 'Reviews')];
+  // Never visited: what is marked for the owner is new.
+  await expect(mine).toBeVisible();
+  await expect(asked).toBeVisible();
+  await expect(tab(page, 'Mes PR')).toHaveAccessibleDescription('Du nouveau pour toi depuis ta dernière visite');
+  await expect(tab(page, 'Reviews')).toHaveAccessibleDescription('Nouvelle demande de review depuis ta dernière visite');
+  await tab(page, 'Mes PR').click();
+  await expect(mine).toHaveCount(0);
+  await tab(page, 'Fleet').click();
+  await expect(mine).toHaveCount(0);
+  await expect(tab(page, 'Mes PR')).toHaveAccessibleDescription('');
+  await expect(asked).toBeVisible();
+
+  const added = (board: Reading) => {
+    const { items } = board.prs!.groups![0];
+    items.push({ ...items[0], number: 99, title: 'Une PR de plus' });
+  };
+  await reread((board) => {
+    added(board);
+    board.prs!.groups![0].items.at(-1)!.forYou = false;
+  });
+  await expect(mine, 'not marked for the owner').toHaveCount(0);
+  await reread(added);
+  await expect(mine).toBeVisible();
+  // A list that could not be read says nothing new, and its silence does not count as a visit.
+  for (const failed of [
+    (board: Reading) => github(board),
+    (board: Reading) => Object.assign(board.prs!, { groups: null, requests: null }),
+    (board: Reading) => (board.prs = null),
+  ]) {
+    await reread((board) => {
+      added(board);
+      failed(board);
+    });
+    await expect(mine).toHaveCount(0);
+    await expect(asked).toHaveCount(0);
+    await tab(page, 'Mes PR').click();
+    await tab(page, 'Fleet').click();
+  }
+  await reread(added);
+  await expect(mine).toBeVisible();
+  rig.options.failure = 'offline';
+  await poll(page);
+  await expect(stopped(page)).toBeVisible();
+  await expect(mine).toHaveCount(0);
+  rig.options.failure = '';
+  await rig.refresh();
+  await expect(mine).toBeVisible();
+
+  // The device keeps what was seen, for each source on its own.
+  await tab(page, 'Mes PR').click();
+  await tab(page, 'Fleet').click();
+  await expect(mine).toHaveCount(0);
+  await page.reload();
+  await expect(asked).toBeVisible();
+  await expect(mine).toHaveCount(0);
+  await choose(page, 'macbook-work');
+  await expect(source(page)).toHaveAccessibleName(/macbook-work, tout est à jour/);
+  await expect(mine).toBeVisible();
+});
+
+test('The menu of the bar holds every subject, the sources and the tools, in one order', { tag: '@flow' }, async ({ page }) => {
+  await open(page, undefined, true, true, {
+    prepare: (chat) => {
+      for (const part of [chat.queue, chat.access, chat.blockages]) part.enabled = true;
+    },
+  });
+  const lines = async () => {
+    const items = await menu(page);
+    const all = await items.locator('[role^=menuitem]').evaluateAll((rows) =>
+      rows.map((row) => ({ says: row.textContent, checked: row.ariaChecked, height: row.getBoundingClientRect().height })),
+    );
+    await page.keyboard.press('Escape');
+    await expect(items).toHaveCount(0);
+    await expect(source(page)).toBeFocused();
+    return all;
+  };
+  const desk = await lines();
+  expect(desk.map((line) => line.says)).toEqual([
+    'Tous les sujets',
+    'Ce poste',
+    'macbook-work',
+    'Actualiserà jour',
+    'Diagnostic',
+    'Agents bloqués',
+    'Accès par dépôt',
+    'Raccourcis?',
+  ]);
+  expect(desk.map((line) => line.checked)).toEqual([null, 'true', 'false', null, null, null, null, null]);
+  expect(desk.every((line) => line.height === 32)).toBe(true);
+  // A phone has no key to learn, and a finger needs more room.
+  await page.setViewportSize({ width: 390, height: 844 });
+  const phone = await lines();
+  expect(phone.map((line) => line.says)).toEqual(desk.slice(0, -1).map((line) => line.says));
+  expect(phone.every((line) => line.height === 44)).toBe(true);
+});
+
+test('No line of the open menu moves when the tools of Fleet come or go', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, undefined, true, true);
+  const items = page.getByRole('menu').locator('[role^=menuitem]');
+  const lines = () =>
+    items.evaluateAll((rows) => rows.map((row) => [row.firstChild!.textContent, Math.round(row.getBoundingClientRect().top)]));
+  const every = page.getByRole('menuitem', { name: 'Tous les sujets' });
+
+  // A source that has not answered yet has no subject to list.
+  const first = rig.holdRequest('snapshot');
+  await choose(page, 'macbook-work');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await expect.poll(first.waiting).toBe(true);
+  await menu(page);
+  const early = await lines();
+  expect(early.map(([name]) => name)).toEqual(['Ce poste', 'macbook-work', 'Actualiser', 'Diagnostic']);
+  first.release('unavailable');
+  await expect(page.getByRole('navigation', { name: 'Espaces' })).toBeVisible();
+  expect(await lines()).toEqual(early);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+
+  // Fleet refuses the next reading: nothing is left to list.
+  await menu(page);
+  const whole = await lines();
+  expect(whole[0][0]).toBe('Tous les sujets');
+  rig.options.failure = 'refused';
+  await poll(page);
+  await expect(page.getByRole('heading', { name: 'Accès refusé par Fleet' })).toBeVisible();
+  await expect(every).toBeDisabled();
+  expect(await lines()).toEqual(whole);
+});
+
+test('The search finds what the menu holds', { tag: '@flow' }, async ({ page }) => {
+  await open(page, undefined, true, true);
+  const search = page.getByRole('dialog', { name: 'Rechercher' });
+  const reach = async (words: string, line: string) => {
+    await page.keyboard.press('Control+k');
+    await search.getByRole('searchbox').fill(words);
+    await expect(search.getByRole('option')).toHaveText([line]);
+    await page.keyboard.press('Enter');
+    await expect(search).toHaveCount(0);
+  };
+  await field(page).focus();
+  await reach('diagnostic', 'Diagnostic');
+  await expect(page.getByRole('dialog', { name: 'Diagnostic' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(field(page)).toBeFocused();
+  await reach('tous les sujets', 'Tous les sujets');
+  await expect(page.getByRole('dialog', { name: 'Activités observées' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await reach('actualiser', 'Actualiserà jour');
+  await expect(page.locator('header [aria-live]')).toHaveText('Relevé actualisé');
+  await reach('macbook', 'macbook-workSource Fleet');
+  await expect(source(page)).toHaveAccessibleName(/^Source Fleet : macbook-work/);
+});
+
+test('An agent opened from another space shows in Fleet, and Escape gives that space back', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1512, height: 944 });
+  await open(page, (board) => {
+    personal(board);
+    iris(board);
+  }, true, true);
+  const inspect = async () => {
+    await page.keyboard.press('Control+k');
+    await page.getByRole('searchbox').fill('Iris');
+    await expect(page.getByRole('option')).toHaveCount(1);
+    await page.keyboard.press('Enter');
+    await expect(agent(page).getByRole('heading', { level: 2 })).toBeFocused();
+    await expect(tab(page, 'Fleet')).toHaveAttribute('aria-current', 'page');
+  };
+  const row = page.getByRole('button', { name: /Navigation mobile/ });
+  await tab(page, 'Mes PR').click();
+  await row.focus();
+  await inspect();
+  await page.keyboard.press('Escape');
+  await expect(agent(page)).toHaveCount(0);
+  await expect(tab(page, 'Mes PR')).toHaveAttribute('aria-current', 'page');
+  await expect(row).toBeFocused();
+
+  // The owner changes space: the agent waits in Fleet with its draft, and leads back nowhere.
+  await inspect();
+  await agent(page).getByRole('textbox').fill('À relire');
+  await tab(page, 'Reviews').click();
+  await expect(agent(page)).toBeHidden();
+  expect(await edges(page, '#side-pane')).toEqual([]);
+  await tab(page, 'Fleet').click();
+  await expect(agent(page).getByRole('textbox')).toHaveValue('À relire');
+  await agent(page).getByRole('textbox').press('Escape');
+  await expect(agent(page)).toHaveCount(0);
+  await expect(tab(page, 'Fleet')).toHaveAttribute('aria-current', 'page');
+});
+
+test('The state of a PR carries its hour while GitHub is late', { tag: '@flow' }, async ({ page }) => {
+  let late = false;
+  await page.clock.install({ time: now });
+  const rig = await open(
+    page,
+    (board) => {
+      personal(board);
+      board.prs!.groups![0].items[0].fact = 'Checks failed';
+      if (late) github(board);
+    },
+    true,
+    true,
+    { now },
+  );
+  await tab(page, 'Mes PR').click();
+  const row = page.getByRole('button', { name: /Affiner les droits/ });
+  const state = page.getByRole('complementary', { name: 'État de la PR' });
+  await row.click();
+  await expect(row).toContainText('Contrôles en échec · ');
+  await expect(state.getByText('Contrôles en échec', { exact: true })).toBeVisible();
+  late = true;
+  await rig.refresh();
+  await expect(row).toContainText('Contrôles en échec à 08:10 · ');
+  await expect(state.getByText('Contrôles en échec à 08:10', { exact: true })).toBeVisible();
+});
+
+test('Every space goes down to the bottom of the window, under a late line too', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 820 });
+  let late = false;
+  const rig = await open(page, (board) => {
+    personal(board);
+    if (late) github(board);
+  }, true, true);
+  const sides: Record<string, number[][]> = {};
+  for (const line of [0, 41]) {
+    late = line > 0;
+    await rig.refresh();
+    await expect(page.locator('[data-part=late] p, [data-part=late] div').first()).toBeVisible({ visible: late });
+    for (const space of ['Fleet', 'Mes PR', 'Reviews']) {
+      await tab(page, space).click();
+      const [[, top, , bottom]] = await edges(page, 'main');
+      expect([top, bottom], space).toEqual([48 + line, 820]);
+      const columns = await edges(page, '#side-pane, .decision-desk > *, .decision-desk aside');
+      for (const column of columns) expect([column[1], column[3]], space).toEqual([48 + line, 820]);
+      const heads = await edges(page, '[data-part=head]');
+      expect(heads.length, space).toBeGreaterThan(1);
+      for (const head of heads) expect([head[1], head[3]], space).toEqual([48 + line, 104 + line]);
+      sides[space] = (await edges(page, '.decision-desk aside')).map(([left, , right]) => [left, right]);
+    }
+  }
+  expect(sides['Mes PR']).toHaveLength(2);
+  expect(sides.Reviews, 'both lists and both states on the same lines').toEqual(sides['Mes PR']);
+});
+
+test('A large screen keeps the layout and draws everything one eighth larger', { tag: '@flow' }, async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 2199, height: 1300 });
+  await open(page, (board) => {
+    personal(board);
+    iris(board);
+  }, true, true, { prepare: (chat) => seedMessages(chat, 4) });
+  await page.getByRole('complementary', { name: 'Agents' }).getByRole('button', { name: /^Iris/ }).click();
+  await expect(agent(page)).toBeVisible();
+  /** How each part is laid out, without its size. A rule that waits for a width in rem could turn between the two. */
+  const layout = () =>
+    page.evaluate(() => {
+      const root = parseFloat(getComputedStyle(document.documentElement).fontSize);
+      const parts = [...document.querySelectorAll('header *, [data-part=split] *')].map((el) => {
+        const { display, position, flexDirection, gridTemplateColumns, fontSize } = getComputedStyle(el);
+        const columns = display.includes('grid') ? gridTemplateColumns.split(' ').length : 0;
+        return [el.tagName, el.getAttribute('data-part'), display, position, flexDirection, columns, (parseFloat(fontSize) / root).toFixed(3)].join(' ');
+      });
+      return { root, parts };
+    });
+  for (const space of ['Fleet', 'Mes PR', 'Reviews']) {
+    await tab(page, space).click();
+    await page.setViewportSize({ width: 2199, height: 1300 });
+    const before = await layout();
+    await page.setViewportSize({ width: 2200, height: 1300 });
+    const after = await layout();
+    expect([before.root, after.root], space).toEqual([16, 18]);
+    expect(after.parts, space).toEqual(before.parts);
+  }
+});
+
+test('A choice gets square corners with its image, not while the image loads', { tag: '@flow' }, async ({ page }) => {
+  await page.addInitScript(() => {
+    const digest = crypto.subtle.digest.bind(crypto.subtle);
+    const held = new Promise<void>((resolve) => addEventListener('images', () => resolve(), { once: true }));
+    crypto.subtle.digest = async (...args) => {
+      await held;
+      return digest(...args);
+    };
+  });
+  await open(page, undefined, true, true, { compare: true });
+  const choice = page.locator('[data-part=option]').first();
+  await expect(choice).toBeVisible();
+  await expect(choice).toHaveCSS('border-top-left-radius', '6px');
+  await page.evaluate(() => dispatchEvent(new Event('images')));
+  await expect(page.locator('[data-part=ask-decision] img').first()).toBeVisible();
+  await expect(choice).toHaveCSS('border-top-left-radius', '0px');
+  await expect(choice).toHaveCSS('border-bottom-left-radius', '6px');
+});

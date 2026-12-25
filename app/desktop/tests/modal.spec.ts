@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { journal, open } from './rig';
+import { journal, open, source } from './rig';
 
 // Each entry opens one dialog of the application from the page.
 const dialogs: [string, (page: Page) => Promise<void>][] = [
@@ -87,7 +87,7 @@ test(
 for (const [name, show] of dialogs.slice(0, 2)) {
   test(`${name} has a single vertical scroller even when the controls wrap`, { tag: '@flow' }, async ({ page }) => {
     await open(page, undefined, true, true);
-    const trigger = page.getByRole('button', { name, exact: true }).first();
+    const trigger = name === 'Raccourcis' ? source(page) : page.getByRole('button', { name, exact: true });
     await trigger.focus();
     await show(page);
     const dialog = page.getByRole('dialog', { name });

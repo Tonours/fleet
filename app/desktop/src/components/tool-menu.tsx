@@ -1,0 +1,84 @@
+import { Menu } from '@base-ui/react/menu';
+import { createContext, useContext, useRef, type ReactElement, type ReactNode } from 'react';
+import { Kbd } from './ui/kbd';
+
+/** One tool of a menu. The search lists the ones of the bar too. */
+export interface Tool {
+  label: string;
+  open: () => void;
+  /** What it says of itself, at the right. */
+  detail?: string;
+  /** It cannot answer now. It keeps its place. */
+  disabled?: boolean;
+  /** The key that does the same, empty while single keys are off. A phone has none, and does not show the line. */
+  shortcut?: string;
+  /** It acts during the click and opens nothing here. The browser only lets a file be chosen like that. */
+  now?: boolean;
+}
+
+export const menuRow =
+  'flex min-h-8 cursor-pointer items-center justify-between gap-4 rounded-sm px-2 py-1.5 text-sm/5 data-disabled:cursor-default data-disabled:opacity-50 phone:min-h-11';
+
+export const MenuRule = () => <Menu.Separator className="-mx-1 my-1 h-px bg-border" />;
+
+const Choose = createContext<(tool: Tool) => void>(() => {});
+
+export function ToolLine({ tool }: { tool: Tool }) {
+  const choose = useContext(Choose);
+  // Only read when the menu opens.
+  if (tool.shortcut !== undefined && matchMedia('(max-width: 32.5rem)').matches) return null;
+  return (
+    <Menu.Item
+      className={menuRow}
+      disabled={tool.disabled}
+      aria-keyshortcuts={tool.shortcut || undefined}
+      onClick={() => (tool.now ? tool.open() : choose(tool))}
+    >
+      <span className="shrink-0">{tool.label}</span>
+      {tool.detail && <span className="text-right text-balance text-muted-foreground tabular-nums">{tool.detail}</span>}
+      {tool.shortcut && <Kbd aria-hidden>{tool.shortcut}</Kbd>}
+    </Menu.Item>
+  );
+}
+
+/** A menu whose tools can open a dialog. The focus comes back to its button. */
+export function ToolMenu({
+  trigger,
+  side,
+  align,
+  toggled,
+  children,
+}: {
+  trigger: ReactElement;
+  side: 'top' | 'bottom';
+  align: 'start' | 'end';
+  toggled?: (open: boolean) => void;
+  children: ReactNode;
+}) {
+  const button = useRef<HTMLButtonElement>(null);
+  const chosen = useRef<Tool>(undefined);
+  return (
+    <Menu.Root
+      modal={false}
+      onOpenChange={toggled}
+      // The line leaves with its menu. A dialog opened before that would give the focus back to
+      // nothing, so it opens once the menu is gone, from the button that stays.
+      onOpenChangeComplete={(open) => {
+        const tool = chosen.current;
+        chosen.current = undefined;
+        if (open || !tool) return;
+        button.current?.focus();
+        tool.open();
+      }}
+    >
+      <Menu.Trigger ref={button} render={trigger} />
+      <Menu.Portal>
+        <Menu.Positioner side={side} align={align} sideOffset={4} className="z-30">
+          <Menu.Popup finalFocus={() => !chosen.current} className="picker-list w-60">
+            <Choose value={(tool) => (chosen.current = tool)}>{children}</Choose>
+          </Menu.Popup>
+        </Menu.Positioner>
+      </Menu.Portal>
+    </Menu.Root>
+  );
+}

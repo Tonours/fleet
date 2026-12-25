@@ -1,12 +1,20 @@
 import { expect, test, type Page } from '@playwright/test';
-import { journal, open, seedMessages } from './rig';
-import { syntheticEligibleCapability } from './scenario';
+import { journal, open, seedMessages, stopped } from './rig';
+import { syntheticEligibleCapability, syntheticFingerprint } from './scenario';
+import type { MessageCapability, Reading } from '../src/desktop';
 
 const composer = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
 const queue = (page: Page) => page.getByRole('region', { name: 'Messages en file' });
 
-async function setup(page: Page) {
-  const rig = await open(page, undefined, true, true);
+/** The line above the field counts the messages that wait. « Voir » unfolds them. */
+async function unfold(page: Page) {
+  await expect(queue(page)).toContainText(/(message|messages) (partira|partiront|attend|attendent)/);
+  const see = queue(page).getByRole('button', { name: 'Voir' });
+  if (await see.isVisible()) await see.click();
+}
+
+async function setup(page: Page, adjust?: (board: Reading) => void, now?: number) {
+  const rig = await open(page, adjust, true, true, { now });
   seedMessages(rig.chat, 1);
   const first = rig.chat.turns[0];
   Object.assign(first, { state: 'pending', reply: null, finished: null });
@@ -17,11 +25,25 @@ async function setup(page: Page) {
     await composer(page).fill(text);
     await composer(page).press('Enter');
     await expect(composer(page)).toHaveValue('');
+    await unfold(page);
     await expect(queue(page)).toContainText(text);
   };
   return {
     ...rig,
     enqueue,
+    /** What the daemon says of the profile that would answer. */
+    profile(change: Partial<MessageCapability>) {
+      const capability = { ...syntheticEligibleCapability, ...change };
+      rig.chat.state.available = capability.available;
+      rig.chat.state.messageCapability = capability;
+      rig.chat.state.profiles![0].messageCapability = capability;
+      return capability;
+    },
+    /** The board notices a loss first here. A reading of the queue that fails before it stops the queue. */
+    async link(up: boolean) {
+      rig.options.failure = up ? '' : 'offline';
+      await rig.refresh();
+    },
     sent: () => calls.flatMap((c) => (c.message ? [c.message] : [])),
     answer() {
       Object.assign(first, { state: 'answered', reply: 'Terminé', finished: Date.now() });
@@ -98,11 +120,72 @@ test('Steer · recovery never overwrites an outbox changed since loading @flow',
   await expect(composer(page)).toHaveValue('À préserver');
   expect(await page.evaluate((k) => localStorage.getItem(k), key)).toBe(newer);
   await page.reload();
+  await unfold(page);
   await expect(queue(page)).toContainText('Déjà en file');
   await expect(queue(page)).toContainText('File restaurée en pause');
   await expect(composer(page)).toHaveValue('À préserver');
   expect(rig.sent()).toHaveLength(0);
 });
+
+for (const [stop, width, says] of [
+  ['the link falls', 1512, /^Hors connexion depuis \d\d:\d\d\.$/],
+  ['Fleet is paused', 1512, 'Fleet est en pause, rien ne part.'],
+  ['the profile is not available', 2199, 'Envoi désactivé. Fleet n’a pas pu vérifier l’isolation de ce profil.'],
+  ['the conversation is turned off', 2199, 'La conversation n’est pas activée sur ce poste.'],
+] as const)
+  test(`Steer · once ${stop}, what waits can be read and withdrawn, and does not leave`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width, height: 944 });
+    const now = Date.parse('2026-07-16T10:00:00Z');
+    await page.clock.install({ time: now });
+    let stops = false;
+    let capability: MessageCapability = syntheticEligibleCapability;
+    const rig = await setup(page, (board) => {
+      board.paused = stops && stop === 'Fleet is paused';
+      if (stops && stop === 'the conversation is turned off') board.desktop.dialogue = false;
+      board.desktop.chiefActions = capability.available;
+      board.desktop.messageCapability = capability;
+    }, now);
+    const turn = async (on: boolean) => {
+      stops = on;
+      if (stop === 'the profile is not available')
+        capability = rig.profile(on ? { available: false, reason: 'isolationUnverified' } : {});
+      await (stop === 'the link falls' ? rig.link(!on) : rig.refresh());
+    };
+    await rig.enqueue('À garder');
+    await rig.enqueue('À retirer');
+    await queue(page).getByRole('button', { name: 'Replier' }).click();
+    const waits = queue(page).getByRole('status');
+    await expect(waits).toHaveText('Deux messages partiront ensuite.');
+
+    await turn(true);
+    const cause = stopped(page).getByRole('status');
+    await expect(cause).toHaveText(says);
+    await expect(waits).toHaveText('Deux messages attendent.');
+    // One line: the cause, then what waits.
+    expect((await waits.boundingBox())!.y).toBe((await cause.boundingBox())!.y);
+    await queue(page).getByRole('button', { name: 'Voir' }).click();
+    // The messages take its whole width.
+    const [line, list] = [page.locator('[data-part=line]:visible'), queue(page).getByRole('list')];
+    for (const side of ['x', 'width'] as const) expect((await list.boundingBox())![side]).toBe((await line.boundingBox())![side]);
+    await expect(list).toContainText('À garder');
+    await queue(page).getByRole('button', { name: 'Retirer le message 2' }).click();
+    rig.answer();
+    await rig.refresh();
+    // While the Chief works, the queue reads the conversation every second.
+    await page.clock.runFor(1100);
+    await expect(waits).toHaveText('Un message attend.');
+    expect(rig.sent()).toEqual([]);
+
+    await turn(false);
+    if (stop === 'the profile is not available') {
+      // The answer came meanwhile. The queue stopped there: the owner looks at the profile first.
+      await expect(waits).toHaveText('Un message attend. Profil indisponible ou modifié. Vérifie le profil avant de reprendre.');
+      await queue(page).getByRole('button', { name: 'Reprendre' }).click();
+    }
+    await expect.poll(() => rig.sent().map((m) => m.message)).toEqual(['À garder']);
+    await expect(queue(page)).toHaveCount(0);
+    await expect(stopped(page)).toHaveCount(0);
+  });
 
 test('Steer · runs in order, cancels and preserves the next draft', { tag: '@flow' }, async ({ page }) => {
   const rig = await setup(page);
@@ -140,6 +223,7 @@ test('Steer · waits for each answer even in another space', { tag: '@flow' }, a
   rig.answer();
   await expect.poll(() => rig.sent().length).toBe(1);
   await page.getByRole('navigation', { name: 'Espaces' }).getByText('Fleet').click();
+  await unfold(page);
   await expect(queue(page)).toContainText('Étape 2');
   await expect(queue(page)).not.toContainText('Étape 1');
   Object.assign(rig.chat.turns.at(-1)!, { state: 'answered', reply: 'OK', finished: Date.now() });
@@ -166,15 +250,25 @@ test(
   'Steer · restores paused after reload and refuses a changed profile',
   { tag: '@flow' },
   async ({ page }) => {
-    const rig = await setup(page);
+    let capability: MessageCapability = syntheticEligibleCapability;
+    const rig = await setup(page, (board) => {
+      board.desktop.messageCapability = capability;
+    });
     await rig.enqueue('Vérifier la CI');
     await page.reload();
+    await unfold(page);
     await expect(queue(page)).toContainText('Vérifier la CI');
     rig.answer();
-    rig.chat.state.available = false;
-    rig.chat.state.messageCapability = { ...syntheticEligibleCapability, available: false };
+    // Nothing can leave at all: the line says why, then what waits, and offers nothing that cannot work.
+    capability = rig.profile({ available: false });
     await rig.refresh();
+    await expect(stopped(page)).toBeVisible();
+    await expect(queue(page).getByRole('status')).toHaveText('Un message attend.');
+    await expect(queue(page).getByRole('button', { name: 'Reprendre' })).toHaveCount(0);
     expect(rig.sent()).toHaveLength(0);
+    capability = rig.profile({ profileIdentity: { ...syntheticEligibleCapability.profileIdentity!, fingerprint: syntheticFingerprint('another') } });
+    await rig.refresh();
+    await expect(stopped(page)).toHaveCount(0);
     await queue(page).getByRole('button', { name: 'Reprendre' }).click();
     await expect(queue(page)).toContainText(/profil/i);
     expect(rig.sent()).toHaveLength(0);
@@ -246,18 +340,19 @@ test(
     await expect(page.locator('[data-part=attachment-chip]')).toHaveCount(1);
     await composer(page).fill('Vérifie le fichier');
     await page.getByRole('button', { name: 'Mettre en file' }).click();
+    await unfold(page);
     await expect(queue(page)).toContainText('notes.txt');
     await expect(page.locator('[data-part=attachment-chip]')).toHaveCount(0);
     await composer(page).fill('Ne pas envoyer ce brouillon');
-    rig.state.offline = true;
-    await rig.refresh();
-    await expect(queue(page)).toContainText('En pause');
+    await rig.link(false);
+    // One line above the field: what stops the owner, what is kept, then what waits.
+    await expect(stopped(page).getByRole('status')).toHaveText(/^Hors connexion depuis .+ Ton brouillon est gardé\.$/);
+    await expect(queue(page).getByRole('status')).toHaveText('Un message attend.');
     rig.answer();
     expect(rig.sent()).toHaveLength(0);
-    rig.state.offline = false;
-    await rig.refresh();
+    await rig.link(true);
+    await expect.poll(() => rig.sent().length).toBe(1);
     await expect(queue(page)).toHaveCount(0);
-    expect(rig.sent()).toHaveLength(1);
     expect(rig.sent()[0].message).toContain('Vérifie le fichier\n\n[Pièce jointe : notes.txt');
     await expect(composer(page)).toHaveValue('Ne pas envoyer ce brouillon');
   },

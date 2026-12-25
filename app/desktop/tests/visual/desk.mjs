@@ -2,6 +2,12 @@ import { expect } from '@playwright/test';
 import { join } from 'node:path';
 import { open, faint, filled } from '../rig.ts';
 
+/** The reading is over. The window before the menu of the bar said it on its « Actualiser » button. */
+export async function read(page) {
+  const button = page.getByRole('button', { name: 'Actualiser', exact: true, disabled: false });
+  await expect(page.locator('main[aria-busy=false]').or(button)).toBeVisible();
+}
+
 export async function dialogues(page, save, settle) {
   for (const [key, name] of [
     ['?', 'help'],
@@ -176,10 +182,7 @@ export async function conversationScene(page, dist, now, file, settle, isDark) {
     true,
     { dist, now },
   );
-  await expect(page.getByRole('button', { name: 'Actualiser', exact: true })).toHaveAttribute(
-    'aria-disabled',
-    'false',
-  );
+  await read(page);
   await expect(page.locator('[data-part=return]')).toBeVisible();
   await expect(page.locator('[data-part=priority]')).toHaveCount(0);
   await expect(page.getByRole('textbox', { name: 'Message à Fleet' })).toBeEditable();

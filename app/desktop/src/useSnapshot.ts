@@ -2,6 +2,7 @@ import { createClock } from './pollClock';
 import { holdTracking, trackingPlace } from './ReviewTracking';
 import { anchorTranscript, rememberTranscriptTop } from './transcriptAnchor';
 import type { Cursor } from './desktop';
+import { clearing } from './inView';
 import { useMemo, useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { drawWithFirstDecision } from './firstDecision';
@@ -106,7 +107,7 @@ export function useSnapshot() {
       fingerprint = payload ?? undefined;
       // A wrapped status or a reordered board can move the first visible
       // block. Commit between measurements so user input cannot interleave.
-      const top = main.getBoundingClientRect().top;
+      const top = clearing(main).top;
       const columnAnchors = main.querySelectorAll(
         '[data-part=workspace] > :not([hidden]) [data-part=feed-column] > [data-anchor]',
       );
@@ -114,7 +115,7 @@ export function useSnapshot() {
         ? Array.from(columnAnchors)
         : Array.from(
             main.querySelectorAll(
-              ':scope > :not([data-part=workspace]), [data-part=workspace] > :not([hidden]) > [data-anchor]',
+              '[data-part=board] > *, [data-part=workspace] > :not([hidden]) > [data-anchor]',
             ),
           );
       // A returning decision can shrink to a placeholder before its detail arrives.

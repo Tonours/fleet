@@ -6,6 +6,7 @@ import { useRef, useState } from 'react';
 import { Dialog } from '#components/ui/dialog';
 import { Input } from '#components/ui/input';
 import { Kbd } from '#components/ui/kbd';
+import type { Tool } from '#components/tool-menu';
 import { observedAgents, type AgentExactRef } from './agents';
 import { present, type Question, type Target, type VerificationKind } from './board';
 import { keyOf, pullKey, spaces, type Reading, type Space } from './desktop';
@@ -23,6 +24,8 @@ export interface VerificationGoal {
 /** Where the palette leads: a space, and the row, card, or dated local view to reach. */
 export interface Goal {
   space: Space;
+  /** A tool of the menu, by its name. It opens over the page and moves nothing. */
+  tool?: string;
   /** The `data-target` of that row. */
   target?: string;
   /** The decision that Fleet must show first. */
@@ -60,6 +63,7 @@ function list(
   target: Target,
   connection: string | null,
   offline: boolean,
+  tools: Tool[],
   committed?: readonly string[],
 ): { groups: [string, Entry[]][]; agentCount: number } {
   const view = present(board, { committed });
@@ -207,6 +211,18 @@ function list(
           : [],
       ],
       [
+        'Menu',
+        tools
+          .filter((tool) => !tool.disabled)
+          .map((tool, index) => ({
+            id: 'menu:' + index,
+            space: 'chief',
+            tool: tool.label,
+            name: tool.label,
+            detail: tool.detail,
+          })),
+      ],
+      [
         'PR',
         [
           ...(board.prs?.groups ?? []).flatMap((g) => g.items).map((pr) => pull('personal', pr)),
@@ -224,11 +240,11 @@ const plain = (text: string) =>
     .replace(/\p{Diacritic}/gu, '')
     .toLowerCase();
 
-/** A long list says nothing before a first word: pull requests and agents wait for it. */
+/** A long list says nothing before a first word: pull requests, agents and the menu wait for it. */
 const brief = new Set(['Espaces', 'Décisions', 'À vérifier']);
 
 /**
- * Choose a place, nothing else: no command, no conversation, no draft. The list is
+ * Choose a place or a tool of the menu, nothing else: no conversation, no draft. The list is
  * the one of the snapshot shown when the palette opened, so no row moves while typing.
  */
 export function Palette({
@@ -238,6 +254,7 @@ export function Palette({
   offline = false,
   committed,
   loaded,
+  tools,
   go,
   openAgents,
   close,
@@ -248,11 +265,12 @@ export function Palette({
   offline?: boolean;
   committed?: readonly string[];
   loaded: Loaded[];
+  tools: Tool[];
   go: (goal: Goal) => void;
   openAgents?: () => void;
   close: () => void;
 }) {
-  const [{ groups, agentCount }] = useState(() => list(board, loaded, target, connection, offline, committed));
+  const [{ groups, agentCount }] = useState(() => list(board, loaded, target, connection, offline, tools, committed));
   const [query, setQuery] = useState('');
   const letters = useSingleKeys();
   const input = useRef<HTMLInputElement>(null);
@@ -313,7 +331,7 @@ export function Palette({
                 aria-labelledby={undefined}
                 aria-expanded={undefined}
                 placeholder="Espace, décision, PR, vérification ou agent"
-                className="h-10 pl-9 text-base max-[32.5rem]:h-11"
+                className="h-10 pl-9 text-base phone:h-11"
               />
             </Command.Input>
           </div>
@@ -350,7 +368,7 @@ export function Palette({
                       {entry.detail}
                     </span>
                   )}
-                  {!entry.target && letters && <Kbd aria-hidden>{keyOf(entry.space)}</Kbd>}
+                  {!entry.target && !entry.tool && letters && <Kbd aria-hidden>{keyOf(entry.space)}</Kbd>}
                 </Command.Item>
               ))}
             </Command.Group>

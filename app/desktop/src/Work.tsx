@@ -24,7 +24,7 @@ import { Kbd } from '#components/ui/kbd';
 import { NativeSelect } from '#components/ui/native-select';
 import { cn } from '#lib/utils';
 import { waitingFor } from './activity';
-import { dateLabel } from './board';
+import { dateLabel, lateHour } from './board';
 import type { ReviewResult } from './proofs';
 import { Requests } from './ExistingRequests';
 import { useSingleKeys } from './singleKeys';
@@ -272,7 +272,7 @@ export function Fleet({
       >
         <aside
           aria-label="Liste de la flotte"
-          className="sticky top-0 flex h-[calc(100dvh-6.625rem)] flex-col border-r border-border px-3.5 pb-4"
+          className="sticky top-0 flex h-[100cqh] flex-col border-r border-border px-3.5 pb-4"
         >
           <div className="flex h-14 shrink-0 items-center justify-between gap-2 px-2">
             <h1 className="m-0 text-base font-semibold tracking-[-0.02em] text-foreground">Flotte</h1>
@@ -426,10 +426,10 @@ export function Fleet({
         </aside>
         <section
           aria-label="Détail de l’agent"
-          className="min-w-0 px-[clamp(1.5rem,3cqw,4rem)] pb-10 min-h-[calc(100dvh-6.625rem)]"
+          className="min-w-0 px-[clamp(1.5rem,3cqw,4rem)] pb-10 min-h-[100cqh]"
         >
           {chosenMission && chosenInfo ? (
-            <div className="mx-auto max-w-[54rem]">
+            <div className="mx-auto max-w-(--measure)">
               <div className="flex h-14 items-center justify-between gap-3 text-xs text-muted-foreground">
                 <div className="flex min-w-0 items-center gap-2">
                   <span className="truncate">{chosenMember?.project || chosenInfo.project || 'Flotte'}</span>
@@ -558,7 +558,7 @@ export function Fleet({
         </section>
         <aside
           aria-label="Mission"
-          className="sticky top-0 h-[calc(100dvh-6.625rem)] overflow-y-auto overscroll-contain border-l border-border px-[clamp(1.25rem,1.8cqw,2.25rem)] pb-8"
+          className="sticky top-0 h-[100cqh] overflow-y-auto overscroll-contain border-l border-border px-[clamp(1.25rem,1.8cqw,2.25rem)] pb-8"
         >
           <div className="flex h-14 items-center gap-2 text-xs text-muted-foreground">
             <UsersRound aria-hidden className="size-4" />
@@ -910,18 +910,11 @@ export function Personal({
   const requests = consult && (
     <Requests scope={scope} active={active} listed={listed} consult={consult} />
   );
-  const header = !prs ? (
-    <>
-      <h1 className="text-base">Mes PR</h1>
-      <StatusLabel as="p" tone="warning">
-        Lecture GitHub indisponible · {githubDate(board)}
-      </StatusLabel>
-    </>
-  ) : (
-    <>
-      <div data-anchor className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-        <h1 className="m-0 text-base tracking-tight">Mes PR</h1>
-        <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
+  const head = (
+    <div data-part="head" className={board.desktop.personalDetail ? undefined : '-mx-(--inset)'}>
+      <h1 className="mr-auto outline-none">Mes PR</h1>
+      {prs && (
+        <label className="flex cursor-pointer items-center gap-2">
           <input
             type="checkbox"
             className="m-0 accent-foreground"
@@ -932,8 +925,16 @@ export function Personal({
           Dernière heure
           {letters && <Kbd aria-hidden>H</Kbd>}
         </label>
-      </div>
-      <p data-anchor className="mt-1 text-xs">
+      )}
+    </div>
+  );
+  const reading = !prs ? (
+    <StatusLabel as="p" tone="warning" className="m-0">
+      Lecture GitHub indisponible · {githubDate(board)}
+    </StatusLabel>
+  ) : (
+    <>
+      <p data-anchor className="m-0">
         {prs.read} PR lues sur {prs.total}
         {prs.readAt && ' · ' + dateLabel(prs.readAt, board.at)}
       </p>
@@ -963,14 +964,15 @@ export function Personal({
         data-anchor
         data-interactive="true"
         data-part="personal-desk"
-        className="decision-desk min-[64rem]:grid min-[64rem]:grid-cols-[clamp(292px,23cqw,420px)_minmax(0,1fr)]"
+        className="decision-desk min-[64rem]:grid min-[64rem]:grid-cols-[var(--list)_minmax(0,1fr)]"
       >
         <aside
           aria-label="Liste des PR"
-          className="border-b border-border py-4 min-[64rem]:sticky min-[64rem]:top-0 min-[64rem]:h-[calc(100dvh-6.625rem)] min-[64rem]:max-h-[calc(100dvh-6.625rem)] min-[64rem]:overflow-y-auto min-[64rem]:border-r min-[64rem]:border-b-0 overscroll-contain"
+          className="border-b border-border pb-6 min-[64rem]:sticky min-[64rem]:top-0 min-[64rem]:h-[100cqh] min-[64rem]:scroller min-[64rem]:border-r min-[64rem]:border-b-0 overscroll-contain"
         >
-          <div className="px-6">
-            {header}
+          {head}
+          <div className="px-(--inset) pt-6">
+            {reading}
             {collapsible && (
               <Button
                 ref={toggleRef}
@@ -989,7 +991,7 @@ export function Personal({
               .filter((group) => group.items.length)
               .map((group) => (
                 <section key={group.key}>
-                  <h2 className="mt-6 mb-1 flex items-baseline justify-between px-6 text-xs font-semibold text-muted-foreground">
+                  <h2 className="mt-6 mb-1 flex items-baseline justify-between px-(--inset) text-xs font-semibold text-muted-foreground">
                     <span>{actions[group.key] || group.key}</span>
                     <span aria-hidden className="font-normal tabular-nums">
                       {group.items.length}
@@ -1015,7 +1017,7 @@ export function Personal({
                       className="desk-row"
                     >
                       <span className="flex items-baseline justify-between gap-2 text-xs text-muted-foreground">
-                        <span className="truncate">
+                        <span className="min-w-0">
                           {pr.repo}
                           {pr.forYou && ' · Pour toi'}
                         </span>
@@ -1029,18 +1031,18 @@ export function Personal({
                           /checks failed|contrôles en échec/i.test(pr.fact) && 'text-destructive font-medium',
                         )}
                       >
-                        {statusText(pr.fact)} · {pr.updatedAt ? dateLabel(pr.updatedAt, board.at) : 'Date inconnue'}
+                        {statusText(pr.fact) + lateHour(board)} · {pr.updatedAt ? dateLabel(pr.updatedAt, board.at) : 'Date inconnue'}
                       </span>
                     </Button>
                   ))}
                 </section>
               ))}
-            {prs && rows.length === 0 && <p className="px-6 py-3">Aucune PR dans cette sélection.</p>}
+            {prs && rows.length === 0 && <p className="px-(--inset) py-3">Aucune PR dans cette sélection.</p>}
           </div>
-          {requests && <div className="px-6">{requests}</div>}
+          {requests && <div className="px-(--inset)">{requests}</div>}
         </aside>
         {removed ? (
-          <p data-part="missing-pull" role="status" tabIndex={-1} className="m-6 self-start text-sm wrap-anywhere">
+          <p data-part="missing-pull" role="status" tabIndex={-1} className="mx-(--inset) my-6 self-start text-sm wrap-anywhere">
             {last.repo} #{last.number} est absente du dernier relevé. Sélectionne une autre PR dans la liste.
           </p>
         ) : selected ? (
@@ -1056,14 +1058,16 @@ export function Personal({
             talkAbout={talkAbout}
           />
         ) : (
-          prs && <p className="p-6">Aucune PR dans cette sélection.</p>
+          prs && <p className="px-(--inset) py-6">Aucune PR dans cette sélection.</p>
         )}
       </div>
     );
   }
   return (
     <>
-      {header}
+      {head}
+      <div data-part="feed-column" className="max-w-(--measure) py-6">
+      {reading}
       {requests}
       {prs && !groups.some((g) => g.items.length) && <p>Aucune PR dans cette sélection.</p>}
       {groups
@@ -1087,7 +1091,7 @@ export function Personal({
                       <span>
                         {pr.repo} #{pr.number}
                       </span>
-                      <span>{statusText(pr.fact)}</span>
+                      <span>{statusText(pr.fact) + lateHour(board)}</span>
                       {pr.forYou && <StatusLabel badge>Pour toi</StatusLabel>}
                     </span>
                   </>
@@ -1118,6 +1122,7 @@ export function Personal({
             ))}
           </section>
         ))}
+      </div>
     </>
   );
 }

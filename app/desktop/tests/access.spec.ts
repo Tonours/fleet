@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { Reading } from '../src/desktop';
-import { confirm, invitation, journal, open, result } from './rig';
+import { confirm, invitation, journal, open, result, source } from './rig';
 
 const prefix = 'fleet:dialogue:local:demo:review:atelier/portail#42:';
 const receipt = { operation: 'lost-1', edit: 'edit-1' };
@@ -10,7 +10,9 @@ const store = (page: Page, entries: Record<string, unknown>) =>
   page.evaluate((all) => {
     for (const [key, value] of Object.entries(all)) localStorage.setItem(key, JSON.stringify(value));
   }, entries);
-const keys = (page: Page) => page.evaluate(() => Object.keys(localStorage).sort());
+/** What a request keeps, without what each space showed at its last visit. */
+const keys = (page: Page) =>
+  page.evaluate(() => Object.keys(localStorage).filter((key) => !key.startsWith('fleet:seen:')).sort());
 /** The receipt still fits, the mark that should replace it does not. */
 const saturate = (page: Page) =>
   page.evaluate(() => {
@@ -591,7 +593,7 @@ for (const proofs of [true, false])
       await expect(consult).toHaveCount(1);
       cut(true);
       await poll();
-      await expect(page.getByText('Nouvel essai automatique')).toBeVisible();
+      await expect(source(page)).toHaveAccessibleName(/, hors connexion depuis /);
       await consult.click();
       await expect(dialog.getByText('Hors connexion · envoi suspendu')).toBeVisible();
       await expect(panel).toBeVisible();

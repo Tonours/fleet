@@ -282,7 +282,7 @@ The window opens on **Ce poste**, the daemon of this machine. To read a Mac over
 - on the Mac, **System Settings > General > Sharing > Remote Login**, on for the account that runs fleet;
 - a host named `macbook-work` in your `~/.ssh/config`, a name fixed in the code, that connects without a prompt. `ssh macbook-work true` checks it.
 
-Then choose **macbook-work** as the [source](desktop.md#read-a-real-daemon) in the header. The window reads no other machine, and no Linux daemon over SSH.
+Then choose **macbook-work** as the [source](desktop.md#read-a-real-daemon) in the bar. The window reads no other machine, and no Linux daemon over SSH.
 
 ### Check a download
 

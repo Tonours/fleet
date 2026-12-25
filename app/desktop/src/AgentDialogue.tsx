@@ -1,4 +1,5 @@
 import { localStore } from './localKeys';
+import { grow } from './growth';
 import { Reply } from './Markdown';
 import { TurnSteps } from './TurnSteps';
 import { missionTitle } from './Titles';
@@ -208,6 +209,11 @@ export function AgentDialogue({ scope, contact, summary }: {
   const [older, setOlder] = useState(false);
   const [loading, setLoading] = useState(false);
   const [text, change] = useState(() => saved(draft) ?? '');
+  useLayoutEffect(() => {
+    const el = input.current;
+    // In a low window a line typed pushes the button below the fold. Bring it back.
+    if (el && grow(el) && document.activeElement === el) el.parentElement!.scrollIntoView({ block: 'nearest' });
+  }, [text]);
   const [pending, remember] = useState(() => pendingOperation(receipt));
   const [missing, markMissing] = useState(false);
   const [unsaved, markUnsaved] = useState(false);
@@ -458,7 +464,7 @@ export function AgentDialogue({ scope, contact, summary }: {
         </p>
       )}
       <div ref={list} role="region" aria-label="Conversation de l’agent" tabIndex={0}
-        className="min-h-40 flex-1 overflow-y-auto overscroll-contain border-y pr-2 focus-visible:border-foreground focus-visible:-outline-offset-2"
+        className="scroller min-h-40 flex-1 overscroll-contain border-y pr-2 focus-visible:border-foreground focus-visible:-outline-offset-2"
         onScroll={e => {
           const el = e.currentTarget;
           const bottom = el.scrollHeight - el.clientHeight;
@@ -518,15 +524,14 @@ export function AgentDialogue({ scope, contact, summary }: {
       {board.paused && <p>Fleet en pause.</p>}
       {unsaved && <p role="status">Brouillon en mémoire uniquement.</p>}
       {pending && <p>{missing ? 'Aucun reçu pour le moment.' : 'Envoi à vérifier.'}</p>}
-      <div className="composer-box px-4 pt-3 pb-2.5">
+      <div className="composer-box">
         <textarea
           spellCheck={false}
           autoCorrect="off"
           ref={input}
           aria-label={'Message direct à ' + name}
           placeholder={'Question ou consigne pour ' + name + '…'}
-          className="block max-h-[30vh] min-h-12 w-full resize-y border-0 bg-transparent p-0 text-base text-foreground outline-none placeholder:text-muted-foreground placeholder:opacity-100"
-          rows={2}
+          rows={1}
           value={text}
           readOnly={!!pending || live === false || !mission || !board.desktop.agentSend}
           aria-keyshortcuts="Enter Control+Enter Meta+Enter"
@@ -538,9 +543,9 @@ export function AgentDialogue({ scope, contact, summary }: {
           }}
           onChange={(e) => edit(e.target.value)}
         />
-        <div className="mt-2 flex flex-wrap items-center justify-end gap-2 pt-1">
+        <div className="flex min-h-8 flex-wrap items-center justify-end gap-2">
           {!board.desktop.agentSend ? (
-            <p className="m-0 mr-auto text-xs">Envoi indisponible · Lecture seule.</p>
+            <p className="m-0 mr-auto px-1 text-xs">Envoi indisponible · Lecture seule.</p>
           ) : pending ? (
             <div className="flex w-full flex-wrap items-center gap-2">
               <Button variant="default" disabled={busy || disabled} onClick={firstClick(() => void send(true))}>
@@ -578,18 +583,21 @@ export function AgentDialogue({ scope, contact, summary }: {
             </div>
           ) : (
             <>
-              <span className="mr-auto text-xs text-muted-foreground">
-                {worker?.project ?? missionTitle(contact.mission)} · {missionTitle(name)} · Maj+Entrée pour une ligne
+              <span className="mr-auto min-w-0 px-1 text-xs text-muted-foreground">
+                {worker?.project ?? missionTitle(contact.mission)} · {missionTitle(name)}
+                <span className="phone:hidden"> · Maj+Entrée pour une ligne</span>
               </span>
-              <Kbd aria-hidden>Entrée</Kbd>
+              <Kbd aria-hidden className="phone:hidden">Entrée</Kbd>
               <Button
-                variant="default"
-                className="h-8 gap-1.5 px-3 text-xs font-medium"
+                variant={text.trim() ? 'default' : 'outline'}
+                size="icon"
+                className="phone:size-11"
+                aria-label={'Envoyer à ' + name}
+                title={`Envoyer à ${name} (Entrée)`}
                 disabled={locked || loading || !text.trim() || unsaved}
                 onClick={firstClick(() => void send(false))}
               >
-                <ArrowUp aria-hidden className="size-3.5" />
-                Envoyer à {name}
+                <ArrowUp aria-hidden className="size-4" />
               </Button>
             </>
           )}

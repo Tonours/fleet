@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   observedAgents,
-  needsActivityCheck,
   revalidateAgentRef,
   safeAgentName,
   threadLinks,
@@ -350,15 +349,15 @@ test('G6 · partial observations and sessions without a daemon identity remain d
   assert.equal(full.items.filter(item => item.exactRef).length, 1);
 });
 
-test('A thread can sleep or start without a terminal, but an unreadable terminal still needs attention', () => {
+test('A thread can sleep or start without a terminal, but an unreadable terminal is marked', () => {
   for (const [state, label] of [['sleeping', 'En veille'], ['starting', 'Démarrage'], ['working', 'État inconnu']]) {
     const member = makeMember({ state, pane: null, session: null });
     const board = makeBoard({ missions: [{ id: 'm', name: 'Projet', members: [member] }] });
     const status = () => observedAgents(board, { offline: false, target: 'local', connection: 'test', sleeping: true }).items[0];
     assert.equal(status().statusLabel, label);
-    assert.equal(needsActivityCheck(status()), state === 'working');
+    assert.equal(status().tone, state === 'working' ? 'warning' : 'muted');
     member.pane = { agent: 'Iris', state: 'unreadable' };
-    assert.equal(needsActivityCheck(status()), true);
+    assert.deepEqual([status().statusLabel, status().tone], ['Terminal illisible', 'warning']);
   }
 });
 

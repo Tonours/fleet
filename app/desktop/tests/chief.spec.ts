@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { afterWorkspaceResize, attention, faint, filled, focusMark, journal, open, seedMessages, tinted } from './rig';
+import { afterWorkspaceResize, attention, choose, dot, faint, filled, focusMark, journal, open, seedMessages, stopped, tinted } from './rig';
 import { personal } from './personal';
 import {
   syntheticDefaultIdentity,
@@ -12,6 +12,15 @@ import {
 const nav = (page: Page) => page.getByRole('navigation', { name: 'Espaces' });
 const askCard = (page: Page) => page.locator('[data-part=ask-decision]');
 const composer = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
+/** Reads `gap` px above the end, with the question out of view. */
+async function readAt(page: Page, gap: number) {
+  const place = () => page.getByRole('main').evaluate((el, gap) => { el.scrollTop = el.scrollHeight - el.clientHeight - gap; }, gap);
+  await place();
+  // The way back to the question shows above the field a frame later. A reader at the end moves up for it.
+  await expect(page.locator('[data-part=offscreen-priority]')).toBeVisible();
+  await place();
+  await page.clock.runFor(200);
+}
 
 for (const [dialogue, decisions, messageAvailable] of [
   [true, true, true],
@@ -39,21 +48,21 @@ for (const [dialogue, decisions, messageAvailable] of [
       await expect(nav(page).getByRole('button')).toHaveText([/^Fleet/, /^Mes PR/, /^Reviews/]);
       if (dialogue) {
         await expect(composer(page)).toBeVisible();
-        await expect(page.getByText('Chief of Staff · conseil')).toHaveCount(0);
+        // Only what is wrong is said. A field with nothing above it sends.
+        await expect(page.getByText('Chief of Staff ·')).toHaveCount(0);
+        await composer(page).fill('Point rapide');
         if (messageAvailable) {
-          await expect(page.getByText('Chief of Staff · actions actives')).toBeVisible();
-          await expect(page.getByText('Chief of Staff · actions techniques actives')).toBeVisible();
+          await expect(stopped(page)).toHaveCount(0);
+          await expect(page.getByRole('button', { name: 'Envoyer', exact: true })).toBeEnabled();
         } else {
-          await expect(page.getByText('Chief of Staff · actions actives')).toHaveCount(0);
-          await expect(page.getByText('Chief of Staff · actions techniques actives')).toHaveCount(0);
-          await expect(page.locator('[data-part=message-unavailable]')).toBeVisible();
+          await expect(stopped(page)).toBeVisible();
           await expect(page.getByRole('button', { name: 'Envoyer', exact: true })).toBeDisabled();
         }
       } else {
         await expect(composer(page)).toHaveCount(0);
-        await expect(
-          page.getByText(/La conversation avec Fleet n’est pas activée|Les décisions et la conversation ne sont pas disponibles/),
-        ).toBeVisible();
+        await expect(stopped(page)).toHaveText(
+          decisions ? 'La conversation n’est pas activée sur ce poste.' : 'Lecture seule sur ce poste.',
+        );
       }
       if (decisions) {
         await expect(askCard(page)).toBeVisible();
@@ -171,11 +180,13 @@ test('AC-2 · non-actionable escalation renders read-only card and hands ADR 004
   const ro = page.locator('[data-part=readonly-decision]');
   await expect(ro).toBeVisible();
   await expect(ro).toContainText('Impossible de relancer 4 threads Failed sur api');
-  // Composer owns the single filled CTA when no actionable decision is active.
-  expect(await filled(page)).toEqual(['Envoyer']);
+  expect(await filled(page)).toEqual([]);
   await ro.getByRole('button', { name: 'En parler au Chief' }).click();
   await expect(page.locator('[data-part=reference-chip]')).toContainText('Impossible de relancer');
   await expect(composer(page)).toBeFocused();
+  // Composer owns the single filled CTA when no actionable decision is active, once there is a text.
+  await composer(page).fill('Que faire ?');
+  expect(await filled(page)).toEqual(['Envoyer']);
 });
 
 test('AC-4 · Mes PR and Reviews attach a dismissible canonical reference chip and prepend it on send', { tag: '@flow' }, async ({ page }) => {
@@ -568,11 +579,8 @@ for (const [label, cap, legacyDesktop, legacyPage] of [
     };
     await page.reload();
 
-    await expect(page.getByText('Chief of Staff · actions actives')).toHaveCount(0);
-    await expect(page.getByText('Chief of Staff · actions techniques actives')).toHaveCount(0);
-    await expect(page.getByText('Chief of Staff · conseil')).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Envoyer', exact: true })).toBeDisabled();
-    await expect(page.locator('[data-part=message-unavailable]')).toBeVisible();
+    await expect(stopped(page)).toBeVisible();
     await expect(page.locator('[data-part=composer]')).not.toContainText('Configure un profil');
 
     await composer(page).fill('Ne dois pas partir');
@@ -629,11 +637,9 @@ test(
     // History (including v92 null-identity receipt), decisions and draft editing remain intact.
     await expect(page.getByText('Réponse historique v92 conservée.')).toBeVisible();
     await expect(askCard(page)).toBeVisible();
-    await expect(page.getByText('Chief of Staff · actions actives')).toHaveCount(0);
-    await expect(page.getByText('Chief of Staff · conseil')).toHaveCount(0);
 
     // One unobtrusive readable reason near the composer, not clipped at 900px, no misleading setup copy.
-    const notice = page.locator('[data-part=message-unavailable]');
+    const notice = stopped(page);
     await expect(notice).toBeVisible();
     await expect(notice).toContainText(/isolation/i);
     await expect(page.locator('[data-part=composer]')).not.toContainText('Configure un profil');
@@ -651,6 +657,8 @@ test(
     await expect(trigger).toBeVisible();
     await expect(trigger).toBeEnabled();
     await composer(page).focus();
+    // Past the « + » of the field.
+    await page.keyboard.press('Tab');
     await page.keyboard.press('Tab');
     await expect(trigger).toBeFocused();
     expect(await focusMark(page, trigger)).toMatchObject({ ring: null, asked: { width: 2, ink: true } });
@@ -728,7 +736,7 @@ test(
     await page.reload();
     const trigger = page.getByRole('combobox', { name: 'Choisir le profil et le modèle' });
     await expect(trigger).toContainText('sol');
-    await expect(page.locator('[data-part=message-unavailable]')).toContainText(/sélectionné à nouveau/i);
+    await expect(stopped(page)).toContainText(/sélectionné à nouveau/i);
     await expect(page.getByRole('button', { name: 'Envoyer', exact: true })).toBeDisabled();
     await composer(page).fill('Ne part pas sur v1 nu');
     await composer(page).press('Enter');
@@ -756,7 +764,7 @@ test(
     rig.chat.state.profiles = [profiles[0], recycledSol];
     await page.reload();
     await expect(trigger).toContainText('sol');
-    await expect(page.locator('[data-part=message-unavailable]')).toContainText(/changé/i);
+    await expect(stopped(page)).toContainText(/changé/i);
     await expect(page.getByRole('button', { name: 'Envoyer', exact: true })).toBeDisabled();
     await composer(page).fill('Recyclé bloqué');
     await composer(page).press('Enter');
@@ -778,7 +786,7 @@ test(
     }, JSON.stringify({ version: 2, id: 'removed-codex', fingerprint: syntheticFingerprint('removed-codex') }));
     await page.reload();
     await expect(trigger).toContainText('removed-codex');
-    await expect(page.locator('[data-part=message-unavailable]')).toContainText(/plus configuré/i);
+    await expect(stopped(page)).toContainText(/plus configuré/i);
     await composer(page).fill('Doit rester en brouillon');
     await composer(page).press('Enter');
     expect(sent).toHaveLength(2);
@@ -858,7 +866,7 @@ test(
     await rig.refresh();
     await nav(page).getByRole('button', { name: /^Fleet/ }).click();
 
-    await expect(page.locator('[data-part=message-unavailable]')).toContainText(/profil par défaut a changé/i);
+    await expect(stopped(page)).toContainText(/profil par défaut a changé/i);
     await expect(page.getByRole('button', { name: 'Envoyer', exact: true })).toBeDisabled();
     await composer(page).press('Enter');
     expect(sent).toEqual([]);
@@ -905,7 +913,7 @@ test(
     };
     await page.reload();
 
-    await expect(page.locator('[data-part=message-unavailable]')).toContainText(/profil par défaut/i);
+    await expect(stopped(page)).toContainText(/profil par défaut/i);
     await expect(page.getByRole('button', { name: 'Envoyer', exact: true })).toBeDisabled();
     await composer(page).fill('Ne doit pas prendre profiles[0]');
     await composer(page).press('Enter');
@@ -1281,7 +1289,7 @@ test(
     await expect(composer(page)).toHaveValue('');
     await expect(chip).toHaveCount(0);
     await expect(page.locator('[data-part=attachment-chip]')).toHaveCount(0);
-    await expect(page.locator('[data-part=message-unavailable]')).toBeVisible();
+    await expect(stopped(page)).toBeVisible();
     expect(rig.chat.state.dispatches).toBe(1);
   },
 );
@@ -1357,10 +1365,10 @@ test(
     );
 
     const fleetTab = nav(page).getByRole('button', { name: 'Fleet', exact: true });
-    const dot = nav(page).locator('[data-part=dot]');
+    const waiting = dot(page, 'Fleet');
 
     // Inside Fleet: no orange dot, no orange text, no coloured ground, no false all-clear.
-    await expect(dot).toHaveCount(0);
+    await expect(waiting).toHaveCount(0);
     await expect(page.getByText('Aucune décision en attente')).toHaveCount(0);
     expect(await attention(page)).toEqual([]);
     expect(await tinted(page)).toEqual([]);
@@ -1392,7 +1400,7 @@ test(
     for (const key of ['p', '2'] as const) {
       await page.getByRole('main').focus();
       await page.keyboard.press(key);
-      await expect(dot).toBeVisible();
+      await expect(waiting).toBeVisible();
       await expect(fleetTab).toHaveAccessibleDescription('Vérifications en attente');
       expect(await attention(page)).toEqual(['pastille']);
     }
@@ -1400,7 +1408,7 @@ test(
     // Returning to Fleet clears the dot and dispatches zero model turns.
     await page.getByRole('main').focus();
     await page.keyboard.press('1');
-    await expect(dot).toHaveCount(0);
+    await expect(waiting).toHaveCount(0);
     expect(rig.chat.state.dispatches).toBe(0);
   },
 );
@@ -1466,7 +1474,7 @@ for (const [name, setup, heading, kindText] of [
 
     await page.getByRole('main').focus();
     await page.keyboard.press('p');
-    await expect(nav(page).locator('[data-part=dot]')).toBeVisible();
+    await expect(dot(page, 'Fleet')).toBeVisible();
     await expect(nav(page).getByRole('button', { name: 'Fleet', exact: true })).toHaveAccessibleDescription(
       'Vérifications en attente',
     );
@@ -1503,7 +1511,7 @@ test(
     await expect(page.getByText('Aucune décision en attente.')).toBeVisible();
     await page.getByRole('main').focus();
     await page.keyboard.press('p');
-    await expect(nav(page).locator('[data-part=dot]')).toHaveCount(0);
+    await expect(dot(page, 'Fleet')).toHaveCount(0);
 
     // Stale source with zero needs -> NO false green light.
     await page.getByRole('main').focus();
@@ -1563,7 +1571,7 @@ test(
     // Outside Fleet, tab mark reflects both decisions and verifications.
     await page.getByRole('main').focus();
     await page.keyboard.press('p');
-    await expect(nav(page).locator('[data-part=dot]')).toBeVisible();
+    await expect(dot(page, 'Fleet')).toBeVisible();
     await expect(nav(page).getByRole('button', { name: 'Fleet', exact: true })).toHaveAccessibleDescription(
       'Décisions et vérifications en attente',
     );
@@ -1680,14 +1688,14 @@ for (const colorScheme of ['light', 'dark'] as const) {
 
       await main.focus();
       await page.keyboard.press('p');
-      await expect(nav(page).locator('[data-part=dot]')).toBeVisible();
+      await expect(dot(page, 'Fleet')).toBeVisible();
       await page.keyboard.press('1');
-      await expect(nav(page).locator('[data-part=dot]')).toHaveCount(0);
+      await expect(dot(page, 'Fleet')).toHaveCount(0);
       const afterScroll = await main.evaluate((el) => el.scrollTop);
       expect(Math.abs(afterScroll - beforeScroll)).toBeLessThanOrEqual(2);
 
       // Switching source to macbook-work names the remote host in the verified CLI recourse.
-      await page.getByLabel('Source Fleet').selectOption('macbook-work');
+      await choose(page, 'macbook-work');
       await expect(section).toContainText('sur macbook-work avec fleet control ou fleet topo');
     },
   );
@@ -1873,7 +1881,8 @@ test('A disconnected poll keeps the last board without shifting the transcript t
   for (const offline of [true, false]) {
     rig.state.offline = offline;
     await page.clock.fastForward(offline ? 5100 : 10500);
-    await expect(page.locator('[data-part=status]').getByRole('status')).toHaveText(offline ? 'Connexion interrompue' : 'Connecté');
+    // Once Fleet answers again, the line goes back to the profile, which cannot send.
+    await expect(stopped(page)).toContainText(offline ? 'Hors connexion depuis' : /isolation/i);
     await page.clock.runFor(250);
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await expect(card.getByRole('textbox')).toHaveValue('Préserver les raccourcis');
@@ -1900,9 +1909,7 @@ for (const [gap, changed] of [[155, true], [0, false], [0, true]] as const) {
       await expect(warning).toBeVisible();
       const message = page.locator('[data-part=message]').nth(7);
       await expect(message).toBeAttached();
-      const main = page.getByRole('main');
-      await main.evaluate((el, gap) => { el.scrollTop = el.scrollHeight - el.clientHeight - gap; }, gap);
-      await page.clock.runFor(200);
+      await readAt(page, gap);
       await expect(card).not.toBeInViewport();
       await expect(message).toBeInViewport();
       const top = () => message.evaluate(el => el.getBoundingClientRect().top);
@@ -1950,8 +1957,7 @@ for (const gap of [0, 155]) {
     await expect(warning).toBeVisible();
     const message = page.locator('[data-part=message]').nth(7);
     await expect(message).toBeAttached();
-    await page.getByRole('main').evaluate((el, gap) => { el.scrollTop = el.scrollHeight - el.clientHeight - gap; }, gap);
-    await page.clock.runFor(200);
+    await readAt(page, gap);
     // Refuse inside the page: a reply from the test process usually takes a frame or more.
     const retries = await page.evaluateHandle(() => {
       const bridge = (window as Window & typeof globalThis & {
@@ -1998,8 +2004,7 @@ for (const [gap, shrink] of [[155, false], [155, true], [0, true]] as const) {
       }));
       await page.clock.runFor(200);
     }
-    await page.getByRole('main').evaluate((el, gap) => { el.scrollTop = el.scrollHeight - el.clientHeight - gap; }, gap);
-    await page.clock.runFor(200);
+    await readAt(page, gap);
     const top = () => message.evaluate(el => el.getBoundingClientRect().top);
     const initial = await top();
     // Model a private detail resizing just before snapshot delivery in the same frame.
@@ -2031,8 +2036,7 @@ for (const gap of [0, 155]) {
     const messages = page.locator('[data-part=message]');
     await expect(messages).toHaveCount(9);
     const main = page.getByRole('main');
-    await main.evaluate((el, gap) => { el.scrollTop = el.scrollHeight - el.clientHeight - gap; }, gap);
-    await page.clock.runFor(200);
+    await readAt(page, gap);
     const position = await messages.nth(7).evaluate(el => el.getBoundingClientRect().top);
     // Expand the detail just before the new reply, before ResizeObserver can run.
     await page.evaluate(() => {

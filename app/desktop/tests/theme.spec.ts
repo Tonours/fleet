@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { personal } from './personal';
-import { faint, filled, open, seedMessages, shapes, tinted, tour, unmarked } from './rig';
+import { choose, faint, filled, open, seedMessages, shapes, tinted, tour, unmarked } from './rig';
 
 /** The colours the system and the top layer really use. */
 const paint = (page: Page) =>
@@ -83,7 +83,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       expect(await filled(page)).toEqual([]);
 
       state.offline = true;
-      await page.getByLabel('Source Fleet').selectOption('macbook-work');
+      await choose(page, 'macbook-work');
       await expect(page.locator('[data-part=empty]')).toBeVisible();
       await look('État vide');
       expect(await filled(page)).toEqual(['Réessayer']);
@@ -183,19 +183,24 @@ for (const colorScheme of ['light', 'dark'] as const) {
 }
 
 test(
-  'G1 · the measures see a faint hint and a faint control of the header',
+  'G1 · the measures see a faint hint and a faint control',
   { tag: '@flow' },
   async ({ page }) => {
-    await open(page, undefined, true);
+    // The filter comes with a list longer than six.
+    await open(page, (board) => {
+      board.prs!.requests = Array.from({ length: 8 }, (_, i) => ({ repo: 'atelier/app', number: 100 + i, title: `Avis ${i}` }));
+    }, true);
     await expect(page.getByPlaceholder('Parler au Chief of Staff…')).toBeEditable();
-    const source = page.getByLabel('Source Fleet');
     expect(await faint(page, 'texts')).toEqual([]);
-    expect(await faint(page)).toEqual([]);
     // The opacity counts, not only the colour.
     await page.addStyleTag({ content: 'textarea::placeholder {opacity: 0.6 !important}' });
     expect(await faint(page, 'texts')).toEqual([expect.stringContaining('Parler au Chief of Staff…')]);
-    await source.evaluate((el) => (el.style.borderColor = 'var(--border)'));
-    expect(await faint(page)).toEqual([expect.stringContaining('Source Fleet')]);
+    await page.keyboard.press('2');
+    const filter = page.getByPlaceholder('Filtrer les reviews…');
+    await expect(filter).toBeVisible();
+    expect(await faint(page)).toEqual([]);
+    await filter.evaluate((el) => (el.style.borderColor = 'var(--border)'));
+    expect(await faint(page)).toEqual([expect.stringContaining('Filtrer les reviews')]);
   },
 );
 

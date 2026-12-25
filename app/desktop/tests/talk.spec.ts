@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { writeFile } from 'node:fs/promises';
 import { afterWorkspaceResize, journal, open, seedMessages } from './rig';
 
 const composer = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
@@ -77,13 +78,8 @@ for (const [width, height] of [
       const bottom = await page.locator('[data-part=composer]').evaluate((el) => el.getBoundingClientRect().bottom);
       const mainBottom = await page.getByRole('main').evaluate((el) => el.getBoundingClientRect().bottom);
       expect(Math.abs(bottom - mainBottom)).toBeLessThan(1.5);
-      if (width === 900) {
-        const status = await page.locator('[data-part=status]').boundingBox();
-        expect(Math.abs(bottom - status!.y)).toBeLessThan(1.5);
-        expect(Math.abs(status!.y + status!.height - height)).toBeLessThan(1.5);
-      } else {
-        expect(Math.abs(bottom - height)).toBeLessThan(1.5);
-      }
+      // Nothing is under the field, at any width.
+      expect(Math.abs(bottom - height)).toBeLessThan(1.5);
 
       // Enter sends directly; Shift+Enter adds a newline.
       await composer(page).fill('Première ligne');
@@ -106,6 +102,19 @@ test('a reader at the end follows a new answer', { tag: '@flow' }, async ({ page
   seedMessages(rig.chat, 13);
   await rig.refresh();
   await expect(turns).toHaveCount(13);
+  await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+});
+
+test('a reader at the end keeps the last answer above a field that grows', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, clock(), true, true);
+  seedMessages(rig.chat, 12);
+  await rig.refresh();
+  await expect(page.locator('[data-part=message]')).toHaveCount(12);
+  await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+  const height = async () => (await page.locator('[data-part=composer]').boundingBox())!.height;
+  const before = await height();
+  await composer(page).fill('Première ligne\nDeuxième ligne\nTroisième ligne');
+  await expect.poll(height).toBeGreaterThan(before);
   await expect.poll(() => fromEnd(page)).toBeLessThan(2);
 });
 
@@ -163,8 +172,55 @@ test('a lost mission and a failed one are told apart', { tag: '@component' }, as
   await expect(silence).toHaveCSS('border-top-width', '1px');
 });
 
-for (const change of ['pause', 'offline', 'clock', 'decision'] as const) {
-  test(`Reading history stays anchored when a ${change} update grows the header`, { tag: '@flow' }, async ({ page }) => {
+test('A file can be dropped on the blank of the column, and the way there says so all along', { tag: '@flow' }, async ({ page }, info) => {
+  await page.setViewportSize({ width: 1280, height: 820 });
+  const rig = await open(page, (board) => {
+    board.needsYou.questions.items = [];
+  }, true, true);
+  const file = info.outputPath('notes.txt');
+  await writeFile(file, 'À lire');
+  const session = await page.context().newCDPSession(page);
+  // The browser itself finds what is under the pointer, and tells it what comes and what leaves.
+  const drag = async (type: 'dragEnter' | 'dragOver' | 'drop', at: { x: number; y: number }) => {
+    await session.send('Input.dispatchDragEvent', { type, ...at, data: { items: [], files: [file], dragOperationsMask: 1 } });
+  };
+  const over = (at: { x: number; y: number }) =>
+    page.evaluate(({ x, y }) => !!document.elementFromPoint(x, y)!.closest('[data-part=message], [data-part=composer], [data-part=head]'), at);
+  const overlay = page.locator('[data-part=drop-overlay]');
+  const files = page.locator('[data-part=attachment-chip]');
+  await expect(page.getByRole('textbox', { name: 'Message à Fleet' })).toBeEditable();
+
+  // An empty conversation, in the middle.
+  const middle = { x: 290, y: 430 };
+  expect(await over(middle)).toBe(false);
+  await drag('dragEnter', middle);
+  await drag('dragOver', middle);
+  await expect(overlay).toBeVisible();
+  await drag('drop', middle);
+  await expect(files).toHaveCount(1);
+  await expect(overlay).toHaveCount(0);
+
+  // From a message to the blank under it, then to the field.
+  seedMessages(rig.chat, 1);
+  await rig.refresh();
+  const box = (await page.locator('[data-part=message]').boundingBox())!;
+  const message = { x: 290, y: box.y + box.height / 2 };
+  const blank = { x: 290, y: box.y + box.height + 24 };
+  expect([await over(message), await over(blank)]).toEqual([true, false]);
+  await drag('dragEnter', message);
+  await expect(overlay).toBeVisible();
+  await overlay.evaluate((el) => el.setAttribute('data-first', ''));
+  for (const at of [message, blank, { x: 290, y: 760 }, blank]) {
+    await drag('dragOver', at);
+    // The same one: it never left.
+    await expect(page.locator('[data-part=drop-overlay][data-first]')).toBeVisible();
+  }
+  await drag('drop', blank);
+  await expect(files).toHaveCount(2);
+});
+
+for (const change of ['pause', 'offline', 'late', 'decision'] as const) {
+  test(`Reading history stays anchored when ${change === 'offline' ? 'an' : 'a'} ${change} update grows what is above it`, { tag: '@flow' }, async ({ page }) => {
     await page.clock.install();
     await page.setViewportSize({ width: 900, height: 640 });
     const now = Date.parse('2026-03-10T12:00:00Z');
@@ -172,6 +228,7 @@ for (const change of ['pause', 'offline', 'clock', 'decision'] as const) {
     const rig = await open(page, (board) => {
       board.at = new Date(now + (changed ? 10000 : 0)).toISOString();
       board.paused = change === 'pause' && changed;
+      board.sources[0].stale = change === 'late' && changed;
       if (change === 'decision' && !changed) board.needsYou.questions.items = [];
     }, true, true, { now });
     seedMessages(rig.chat, 20);
@@ -180,9 +237,10 @@ for (const change of ['pause', 'offline', 'clock', 'decision'] as const) {
     const row = page.locator('[data-part=message]').nth(7);
     await expect(row).toBeAttached();
     if (change !== 'decision') await expect(page.getByRole('radio').first()).toBeVisible();
-    const trigger = change === 'clock' ? 'time[datetime="2026-03-10T12:00:10.000Z"]' : '[data-tone=warning]';
+    // The line above the field, or the one under the bar.
+    const line = change === 'late' ? '[data-part=late] > *' : '[data-part=stopped]';
     await page.addStyleTag({ content:
-      `body:has([data-part=status] ${trigger}) [data-part=priority]::after { content: ""; display: block; height: 150px }`,
+      `body:has(${line}) [data-part=priority]::after { content: ""; display: block; height: 150px }`,
     });
     const height = change === 'decision' ? 0 : (await priority.boundingBox())!.height;
     await afterWorkspaceResize(page);

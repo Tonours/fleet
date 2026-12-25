@@ -8,7 +8,11 @@ const palette = (page: Page) => page.getByRole('dialog', { name: 'Rechercher' })
 const box = (page: Page) => page.getByRole('searchbox', { name: 'Rechercher une destination' });
 const entry = (page: Page, text: string | RegExp) => palette(page).getByRole('option', { name: text });
 const here = (page: Page) => page.locator('nav [aria-current]');
-const storage = (page: Page) => page.evaluate(() => JSON.stringify(Object.entries(localStorage).sort()));
+/** Without what each space showed at its last visit: going there writes it, for the dots of the bar. */
+const storage = (page: Page) =>
+  page.evaluate(() =>
+    JSON.stringify(Object.entries(localStorage).filter(([key]) => !key.startsWith('fleet:seen:')).sort()),
+  );
 /** The row, card or title that has the focus. */
 const focused = (page: Page) =>
   page.evaluate(() => document.activeElement!.closest('[data-target]')?.getAttribute('data-target'));
@@ -56,10 +60,10 @@ const pendingMessage = {
 };
 
 /** A message the daemon has recorded but whose receipt never came back. */
-async function unsettled(page: Page) {
+async function unsettled(page: Page, shape = adjust) {
   let tick = 0;
   const later = (b: Reading) => {
-    adjust(b);
+    shape(b);
     b.at = new Date(Date.parse(b.at) + 1000 * ++tick).toISOString();
   };
   const rig = await open(page, later, true, true);
@@ -207,6 +211,29 @@ for (const from of ['inside Fleet', 'from another space'])
     await settled(page, calls);
   });
 
+for (const from of ['inside Fleet', 'from another space'])
+  test(`An agent chosen in the search, ${from}, leaves a pending message unchecked`, { tag: '@flow' }, async ({ page }) => {
+    const rig = await unsettled(page, (board) => {
+      adjust(board);
+      Object.assign(board.desktop.missions[0].members[0], {
+        generation: '1'.repeat(64),
+        pane: { agent: 'Iris', state: 'working', harness: 'Codex' },
+      });
+    });
+    const calls = from === 'inside Fleet' ? await deferred(page, rig) : journal(rig.chat);
+    await find(page, 'iris');
+    await palette(page).getByRole('group', { name: 'Agents' }).getByRole('option').first().click();
+    await expect(page.getByRole('complementary', { name: /^Discussion · Iris/ })).toBeVisible();
+    await expect(here(page)).toHaveAccessibleName('Fleet');
+    await expect(talk(page).getByText('Envoi à vérifier')).toBeVisible();
+    const reads = calls.filter((q) => q.conversation).length;
+    await rig.refresh();
+    await expect.poll(() => calls.filter((q) => q.conversation).length).toBeGreaterThan(reads);
+    expect(calls.filter((q) => q.operation)).toEqual([]);
+    await talk(page).getByRole('button', { name: 'Vérifier l’envoi' }).click();
+    await settled(page, calls);
+  });
+
 test('C2 · an open general conversation keeps its mode', { tag: '@flow' }, async ({ page }) => {
   const rig = await open(page, adjust, true, true);
   const message = page.getByRole('textbox', { name: 'Message à Fleet' });
@@ -214,7 +241,7 @@ test('C2 · an open general conversation keeps its mode', { tag: '@flow' }, asyn
   await page.getByRole('main').focus();
   await find(page, 'fleet');
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('heading', { level: 1, name: 'Fleet' })).toBeFocused();
+  await expect(page.getByRole('heading', { level: 1, name: 'Chief' })).toBeFocused();
   await expect(message).toHaveValue('Brouillon en cours');
   rig.chat.state.failAck = true;
   await message.focus();

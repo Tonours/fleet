@@ -13,7 +13,7 @@ import { Kbd } from '#components/ui/kbd';
 import { Textarea } from '#components/ui/textarea';
 import { cn } from '#lib/utils';
 import { exchange, operationId } from './dialogue';
-import { broughtBack } from './inView';
+import { bringBack, broughtBack } from './inView';
 import { useSingleKeys } from './singleKeys';
 import { takeFirstDecision } from './firstDecision';
 import {
@@ -142,6 +142,8 @@ function Question({
           : [...answer.keys, key]
         : [key],
     });
+    // Once drawn: a pick can add a line to the question.
+    requestAnimationFrame(() => groupRef.current && bringBack(groupRef.current));
   }
 
   function openCustom() {
@@ -291,7 +293,7 @@ function Question({
                   className={cn(
                     'choice-row relative flex cursor-pointer items-start gap-3 px-3 py-2.75 text-sm/5 text-foreground short:py-1.75',
                     desk && 'text-base',
-                    images !== undefined && 'rounded-t-none',
+                    image && 'rounded-t-none',
                   )}
                 >
                   {desk && index < 9 && (

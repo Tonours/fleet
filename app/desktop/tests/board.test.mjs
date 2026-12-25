@@ -1,7 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fixture from './board.json' with { type: 'json' };
-import { dateLabel, failureOf, present, queueCueSummary, sourceFreshness } from '../src/board.ts';
+import {
+  dateLabel,
+  failureOf,
+  lateHour,
+  lateLine,
+  obstacle,
+  present,
+  queueCueSummary,
+  sourceFreshness,
+} from '../src/board.ts';
 
 test('a single priority, including hidden needs in the remaining count', () => {
   const snapshot = structuredClone(fixture);
@@ -301,13 +310,15 @@ test('G2 · sourceFreshness distinguishes confirmed idle, stale, partial, paused
   assert.equal(idle.kind, 'idle');
   assert.equal(idle.confirmedIdle, true);
   assert.equal(idle.tone, undefined);
-  assert.match(idle.label, /Repos confirmé/i);
+  assert.equal(idle.label, 'tout est à jour');
+  assert.equal(idle.detail, 'à jour');
 
   // Active attention with fresh sources is NOT idle.
   const active = sourceFreshness({ ...fixture, sources: empty().sources });
   assert.equal(active.kind, 'fresh');
   assert.equal(active.confirmedIdle, false);
   assert.equal(active.tone, undefined);
+  assert.equal(active.label, 'tout est à jour');
 
   // Stale source wins over idle, even when connected.
   const staleSnap = empty();
@@ -316,7 +327,14 @@ test('G2 · sourceFreshness distinguishes confirmed idle, stale, partial, paused
   assert.equal(stale.kind, 'stale');
   assert.equal(stale.confirmedIdle, false);
   assert.equal(stale.tone, 'warning');
-  assert.match(stale.label, /actualiser · github/i);
+  assert.equal(stale.label, 'GitHub n’a pas encore répondu');
+  assert.equal(stale.detail, 'GitHub : aucune lecture');
+  staleSnap.sources = [{ name: 'github', stale: true, readAt: at(8, 10) }];
+  assert.equal(sourceFreshness(staleSnap).label, 'GitHub ne répond plus depuis 08:10');
+  assert.equal(sourceFreshness(staleSnap).detail, 'GitHub : 08:10');
+  staleSnap.sources.push({ name: 'watcher', stale: true, readAt: at(8, 40) });
+  assert.equal(sourceFreshness(staleSnap).label, 'GitHub ne répond plus depuis 08:10, Le suivi des reviews ne répond plus depuis 08:40');
+  assert.equal(sourceFreshness(staleSnap).detail, '2 sources en retard');
 
   // Partial PR read.
   const partialSnap = empty();
@@ -325,7 +343,8 @@ test('G2 · sourceFreshness distinguishes confirmed idle, stale, partial, paused
   assert.equal(partial.kind, 'partial');
   assert.equal(partial.confirmedIdle, false);
   assert.equal(partial.tone, 'warning');
-  assert.match(partial.label, /Relevé partiel/i);
+  assert.equal(partial.label, 'relevé partiel');
+  assert.equal(partial.detail, 'relevé partiel');
 
   // Paused is never confirmed idle.
   const pausedSnap = empty();
@@ -334,12 +353,89 @@ test('G2 · sourceFreshness distinguishes confirmed idle, stale, partial, paused
   assert.equal(paused.kind, 'paused');
   assert.equal(paused.confirmedIdle, false);
   assert.equal(paused.tone, undefined);
+  assert.equal(paused.label, 'en pause');
+  // It comes first, since it stops every send. What the reading itself lacks is still said, with a dot.
+  const both = sourceFreshness({ ...staleSnap, paused: true });
+  assert.equal(both.kind, 'paused');
+  assert.equal(both.tone, 'warning');
+  assert.equal(both.label, 'en pause, GitHub ne répond plus depuis 08:10, Le suivi des reviews ne répond plus depuis 08:40');
+  assert.equal(both.detail, 'en pause, 2 sources en retard');
+  const cut = sourceFreshness({ ...partialSnap, paused: true });
+  assert.deepEqual([cut.kind, cut.tone, cut.label, cut.detail], ['paused', 'warning', 'en pause, relevé partiel', 'en pause, relevé partiel']);
 
   // Disconnected is never confirmed idle.
   const offline = sourceFreshness(empty(), { error: 'offline' });
   assert.equal(offline.kind, 'disconnected');
   assert.equal(offline.confirmedIdle, false);
-  assert.equal(offline.tone, undefined);
+  assert.equal(offline.tone, 'warning');
+  // It counts from the last reading that worked, and comes before everything else.
+  const lost = (error, snapshot = empty()) => sourceFreshness({ ...snapshot, paused: true }, { error, at: new Date().toISOString() });
+  assert.match(lost('offline').label, /^hors connexion depuis \d\d:\d\d$/);
+  assert.match(lost('timeout').label, /^Fleet ne répond pas depuis \d\d:\d\d$/);
+  assert.match(lost('offline').detail, /^relevé de \d\d:\d\d$/);
+  assert.match(lost('offline', partialSnap).label, /^hors connexion depuis \d\d:\d\d, relevé partiel$/);
+  assert.match(lost('offline', partialSnap).detail, /^relevé de \d\d:\d\d, relevé partiel$/);
+  assert.match(lost('offline', staleSnap).detail, /^relevé de \d\d:\d\d, 2 sources en retard$/);
+});
+
+/** An hour of the day of the fixture, in local time like the labels. */
+const at = (hours, minutes) => new Date(new Date(fixture.at).setHours(hours, minutes, 0, 0)).toISOString();
+
+test('A late source is said once, with its hour and what it makes doubtful', () => {
+  const snapshot = structuredClone(fixture);
+  snapshot.sources = [
+    { name: 'github', stale: false, readAt: at(8, 10) },
+    { name: 'linear', stale: false, readAt: at(8, 20) },
+    { name: 'watcher', stale: false, readAt: at(8, 30) },
+  ];
+  assert.equal(lateLine(snapshot), '');
+  assert.equal(lateHour(snapshot), '');
+  snapshot.sources[0].stale = true;
+  assert.equal(lateLine(snapshot), 'GitHub ne répond plus depuis 08:10. L’état des PR peut dater.');
+  assert.equal(lateHour(snapshot), ' à 08:10');
+  snapshot.sources[2].stale = true;
+  assert.equal(
+    lateLine(snapshot),
+    'GitHub ne répond plus depuis 08:10. L’état des PR peut dater. Le suivi des reviews ne répond plus depuis 08:30. Les reviews peuvent dater.',
+  );
+  // Another source says nothing about the state of a PR, and one that Desktop does not know keeps its name.
+  snapshot.sources = [{ name: 'linear', stale: true, readAt: at(8, 20) }, { name: 'meteo', stale: true, readAt: at(8, 25) }];
+  assert.equal(lateHour(snapshot), '');
+  assert.equal(lateLine(snapshot), 'Linear ne répond plus depuis 08:20. Les tickets peuvent dater. meteo ne répond plus depuis 08:25.');
+  // Without a first reading there is no hour to give.
+  snapshot.sources = [{ name: 'github', stale: true, readAt: null }];
+  assert.equal(lateLine(snapshot), 'GitHub n’a pas encore répondu.');
+  assert.equal(lateHour(snapshot), '');
+});
+
+test('What stops the owner from sending has one cause, the strongest first', () => {
+  const free = structuredClone(fixture);
+  free.paused = false;
+  free.desktop = { dialogue: true, decisions: true };
+  const now = new Date().toISOString();
+  assert.equal(obstacle(free, 'local', null, now), '');
+  const paused = { ...free, paused: true };
+  assert.equal(obstacle(paused, 'local', null, now), 'Fleet est en pause, rien ne part.');
+  for (const [error, cause] of [
+    ['offline', 'Hors connexion'],
+    ['timeout', 'Fleet ne répond pas'],
+    ['unavailable', 'Relevé indisponible'],
+    ['tooLarge', 'Relevé trop volumineux'],
+    ['invalid', 'Réponse de Fleet illisible'],
+    ['refused', 'Accès refusé par Fleet'],
+    ['incompatible', 'Version de Fleet incompatible'],
+  ])
+    assert.match(obstacle(paused, 'local', error, now), new RegExp(`^${cause} depuis \\d\\d:\\d\\d\\.$`));
+  assert.equal(
+    obstacle({ ...free, desktop: null }, 'local', null, now),
+    'Aperçu limité. Mets Fleet à jour pour répondre et lui écrire d’ici.',
+  );
+  assert.equal(obstacle({ ...free, desktop: {} }, 'local', null, now), 'Lecture seule sur ce poste.');
+  assert.equal(obstacle({ ...free, desktop: {} }, 'macbook-work', null, now), 'Lecture seule sur macbook-work.');
+  assert.equal(
+    obstacle({ ...free, desktop: { decisions: true } }, 'local', null, now),
+    'La conversation n’est pas activée sur ce poste.',
+  );
 });
 
 test('G2 · queueCueSummary covers 8 decisions + uncertain + omissions, verifications alone, and empty', () => {

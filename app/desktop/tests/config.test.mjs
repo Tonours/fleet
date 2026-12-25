@@ -58,9 +58,12 @@ test('G2 · no colour asks the browser to choose between light and dark', () => 
 
 // The measures of the flows read what is drawn at rest. This one holds under the pointer and the keyboard too.
 test('G2 · texts and signs read on every ground they can meet', () => {
-  const [light, dark] = [...readFileSync(new URL('style.css', sources), 'utf8').matchAll(/:root \{([^}]*)\}/g)].map(
-    ([, block]) => Object.fromEntries([...block.matchAll(/--([\w-]+): (#[0-9a-f]{6})/g)].map(([, name, hex]) => [name, hex])),
-  );
+  // A block that only sets a width is no theme.
+  const themes = [...readFileSync(new URL('style.css', sources), 'utf8').matchAll(/:root \{([^}]*)\}/g)]
+    .map(([, block]) => Object.fromEntries([...block.matchAll(/--([\w-]+): (#[0-9a-f]{6})/g)].map(([, name, hex]) => [name, hex])))
+    .filter((theme) => theme.background);
+  assert.deepEqual(themes.map((theme) => theme.background), ['#ffffff', '#181818']);
+  const [light, dark] = themes;
   const luminance = (hex) =>
     [1, 3, 5]
       .map((at) => parseInt(hex.slice(at, at + 2), 16) / 255)
@@ -87,11 +90,12 @@ test('G2 · texts and signs read on every ground they can meet', () => {
 });
 
 test('G2 · no ground has a colour of its own', () => {
+  const dots = ['Workspace.tsx', 'components/agent-row.tsx', 'components/source-menu.tsx', 'components/spaces.tsx'];
   for (const tone of ['attention', 'warning', 'destructive', 'success']) {
     assert.deepEqual(holding(`${tone}-soft`), [], tone);
     // A dot may be painted, never something that holds a text.
     assert.deepEqual(
-      holding(`bg-${tone}`).filter((file) => !['App.tsx', 'Workspace.tsx', 'components/agent-row.tsx'].includes(file)),
+      holding(`bg-${tone}`).filter((file) => !dots.includes(file)),
       [],
       tone,
     );

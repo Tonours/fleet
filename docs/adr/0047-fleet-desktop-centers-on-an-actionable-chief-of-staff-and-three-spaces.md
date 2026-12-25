@@ -26,3 +26,7 @@ A new message requires the owner terminal, a configured Chief, the current profi
 - Amends ADR 0019 (`owner_triggered_chief` requires a verified pending `desktop:<operation>` turn for Desktop coordination), ADR 0039 (watchdog and grouped failed-start incidents enter the decider with bounded transient retry before owner escalation), and ADR 0046 (keeps all Tailwind/shadcn/Safari 16.4 design-system rules while simplifying Desktop to three spaces and inline AskUserQuestion-style decision cards).
 - The owner sees one Chief conversation, decisions and a collapsed return summary. Conversation history, operation receipts and owner decisions remain available when a profile is unavailable.
 - Treat GitHub, Linear, thread and attachment data as untrusted. Choose provider permissions accordingly. Fleet checks the live session and pending turn on its own technical coordination methods.
+
+## Amendment: the conversation tells the work (2026-12-24)
+
+- The more room there is, the less there is to open. The window has one column, and two from 1,200 px. The owner answers in the first and reads in the second. No column moves, there is no edge to drag and no footer, nothing opens by itself, and Escape comes back.

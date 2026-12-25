@@ -11,7 +11,6 @@ import {
   CircleX,
   Clock3,
   GitBranch,
-  GitPullRequest,
   RefreshCw,
 } from 'lucide-react';
 import { useState, useEffect, useLayoutEffect, useRef } from 'react';
@@ -19,7 +18,7 @@ import { Button } from '#components/ui/button';
 import { CopyButton } from '#components/copy-button';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
-import { dateLabel } from './board';
+import { dateLabel, lateHour } from './board';
 import type { Discuss, Personal, Scope } from './desktop';
 import type { DiscussionAction } from './Conversation';
 import type { ReviewResult } from './proofs';
@@ -366,7 +365,7 @@ export function PersonalDetail({
   const sample = received ? received + (received === 1 ? ' contrôle reçu' : ' contrôles reçus') : 'Aucun contrôle reçu';
   return (
     <div
-      className="min-w-0 min-[64rem]:grid min-[64rem]:grid-cols-[minmax(0,1fr)_clamp(270px,21.5cqw,390px)]"
+      className="min-w-0 min-[64rem]:grid min-[64rem]:grid-cols-[minmax(0,1fr)_var(--state)]"
       onFocusCapture={(event) => {
         focused.current = event.target;
         trigger.current = null;
@@ -375,18 +374,18 @@ export function PersonalDetail({
     >
       <section
         aria-label="Détail GitHub"
-        className="min-w-0 space-y-4 wrap-anywhere px-pane pb-6"
+        className="min-w-0 space-y-4 wrap-anywhere px-(--inset) pb-6"
       >
-        <div className="flex min-h-14 flex-wrap items-center justify-between gap-2 py-2 text-xs text-muted-foreground">
-          <span className="flex items-center gap-1">
-            <span>{pr.repo}</span>
-            <ChevronRight aria-hidden className="size-3.5" />
+        <div data-part="head" className="-mx-(--inset) mb-6 text-sm/5 text-muted-foreground max-[64rem]:flex-wrap max-[64rem]:gap-y-1">
+          <span className="mr-auto flex min-w-0 items-center gap-1">
+            <span className="min-[64rem]:truncate">{pr.repo}</span>
+            <ChevronRight aria-hidden className="size-3.5 shrink-0" />
             <span className="font-medium text-foreground"><PullLink repo={pr.repo} number={pr.number} /></span>
           </span>
           {(detail || problem) && (
             <Button
               variant="ghost"
-              className="-mr-3"
+              className="-mr-3 shrink-0"
               disabled={busy || stale}
               onClick={() => {
                 setCommentHead(undefined);
@@ -445,7 +444,7 @@ export function PersonalDetail({
             ref={tabs}
             role="group"
             aria-label="Sections GitHub"
-            className="flex scroll-mt-20 flex-wrap gap-1"
+            className="flex scroll-mt-16 flex-wrap gap-1"
           >
             {sections.map((name) => {
               const count = name === 'Fichiers' && detail?.changed ? String(detail.changed) : '';
@@ -647,13 +646,12 @@ export function PersonalDetail({
       </section>
       <aside
         aria-label="État de la PR"
-        className="flex flex-col gap-6 px-6 pb-6 min-[64rem]:sticky min-[64rem]:top-0 min-[64rem]:h-[calc(100dvh-6.625rem)] min-[64rem]:max-h-[calc(100dvh-6.625rem)] min-[64rem]:overflow-y-auto min-[64rem]:border-l min-[64rem]:bg-surface-subtle overscroll-contain wrap-anywhere"
+        className="flex flex-col gap-6 px-(--inset) pb-6 min-[64rem]:sticky min-[64rem]:top-0 min-[64rem]:h-[100cqh] min-[64rem]:scroller min-[64rem]:border-l min-[64rem]:[--inset:1.5rem] overscroll-contain wrap-anywhere"
       >
-        <div className="flex h-14 shrink-0 items-center gap-2 text-xs text-muted-foreground">
-          <GitPullRequest aria-hidden className="size-4" />
-          <h2 className="m-0 text-xs font-medium text-muted-foreground">État de la PR</h2>
+        <div data-part="head" className="-mx-(--inset)">
+          <h2>État de la PR</h2>
         </div>
-        <p className="m-0 text-base font-semibold tracking-tight text-foreground">{statusText(pr.fact)}</p>
+        <p className="m-0 text-base font-semibold tracking-tight text-foreground">{statusText(pr.fact) + lateHour(scope.board)}</p>
         <div className={section === 'CI' ? 'max-[64rem]:hidden' : undefined}>
           <div className="flex items-baseline justify-between gap-2">
             <h3 className="text-sm font-semibold text-foreground">CI GitHub</h3>

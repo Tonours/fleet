@@ -1,12 +1,11 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Tabs } from '@base-ui/react/tabs';
+import { X } from 'lucide-react';
 import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { Dialog } from '#components/ui/dialog';
 import { Input } from '#components/ui/input';
 import {
-  blockedThreadLabel,
-  needsActivityCheck,
   observedAgents,
   revalidateAgentRef,
   type AgentExactRef,
@@ -16,7 +15,6 @@ import {
 import { dateLabel, type Target } from './board';
 import type { Reading, Scope } from './desktop';
 import { AgentDialogue, type AgentLatest } from './AgentDialogue';
-import { localStore } from './localKeys';
 import { holdFocus } from './modal';
 import { AgentRow } from '#components/agent-row';
 import { References, WebLink } from './WebLink';
@@ -79,21 +77,11 @@ function Now({ item, roster, when, latest }: {
   );
 }
 
-const shareKey = 'fleet:agent-pane:share';
-const fit = (share: number, cap = 70) => Math.min(cap, Math.max(30, Math.round(share)));
-function savedShare() {
-  const share = Number(localStorage.getItem(shareKey));
-  return share ? fit(share) : 50;
-}
-/** The largest share that leaves the workspace its 52rem: its desks need three columns. */
-function capFor(row: Element) {
-  const floor = 52 * parseFloat(getComputedStyle(document.documentElement).fontSize);
-  return fit(Math.floor((1 - floor / row.getBoundingClientRect().width) * 100));
-}
-
 /** The thread's terminal, its declaration, its verified result and its links. */
-function Facts({ item, when, declared, states, labels, empty }: {
+function Facts({ item, source, when, declared, states, labels, empty }: {
   item: ObservedAgent;
+  /** Which activity this is, where it was read and when. */
+  source: string;
   when: (ms: number | string) => string;
   declared: boolean;
   states: string;
@@ -113,6 +101,7 @@ function Facts({ item, when, declared, states, labels, empty }: {
           </StatusLabel>
           {item.harness && <span className="text-xs/5 text-muted-foreground">{item.harness}</span>}
         </div>
+        <p className="m-0 text-xs/5 text-muted-foreground tabular-nums">{source}</p>
         {states && <p className="m-0 text-sm/5 text-foreground">{states}</p>}
         {item.stalled && (
           <StatusLabel as="p" tone="warning" className="m-0 text-sm/5">
@@ -250,16 +239,14 @@ function Facts({ item, when, declared, states, labels, empty }: {
   );
 }
 
-/**
- * One observed thread beside the workspace. A split the owner can resize from
- * a wide window, the whole width of the workspace from a narrow one.
- */
+/** One observed thread in the second column of Fleet. On one page it covers what the owner was reading. */
 export function AgentPane({
   scope,
   connection,
   exactRef,
   initialName,
   invalid = false,
+  shown,
   openList,
   close,
 }: {
@@ -268,6 +255,8 @@ export function AgentPane({
   exactRef: AgentExactRef;
   initialName: string;
   invalid?: boolean;
+  /** Fleet shows. The other spaces hide it, with its place and its draft. */
+  shown: boolean;
   openList: () => void;
   close: () => void;
 }) {
@@ -288,33 +277,15 @@ export function AgentPane({
     item.terminalStateLabel !== item.statusLabel && item.terminalStateLabel,
     item.threadStateLabel !== item.statusLabel && item.threadStateLabel,
   ].filter(Boolean).join(' · ') : '';
+  const source = [
+    item?.discriminator,
+    item?.sourceLabel ?? 'Mission',
+    roster.stale ? `Dernier relevé de ${roster.timeLabel}` : `Relevé de ${roster.timeLabel}`,
+  ].filter(Boolean).join(' · ');
 
-  const [share, setShare] = useState(savedShare);
-  const [cap, setCap] = useState(70);
-  const [dragging, setDragging] = useState(false);
   const [settled, setSettled] = useState(false);
-  const shown = Math.min(share, cap);
   const pane = useRef<HTMLElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
-  const resize = (next: number) => {
-    const value = fit(next, cap);
-    setShare(value);
-    localStore.setItem(shareKey, String(value));
-  };
-  const pointed = (e: PointerEvent<HTMLElement>) => {
-    const row = e.currentTarget.closest('[data-part=split]');
-    if (!row) return shown;
-    const rect = row.getBoundingClientRect();
-    return fit(((rect.right - e.clientX) / rect.width) * 100, cap);
-  };
-  useLayoutEffect(() => {
-    const row = pane.current?.closest('[data-part=split]');
-    if (!row) return;
-    setCap(capFor(row));
-    const observer = new ResizeObserver(() => setCap(capFor(row)));
-    observer.observe(row);
-    return () => observer.disconnect();
-  }, []);
   // A closing palette hands the focus back in a microtask: the opener is read after it.
   useLayoutEffect(() => {
     let restore: (() => void) | undefined;
@@ -325,92 +296,61 @@ export function AgentPane({
     });
     return () => restore?.();
   }, []);
+  // On one page it hides what had the focus: when the owner comes back to Fleet, or makes the window narrower.
+  useLayoutEffect(() => {
+    if (!shown) return;
+    const beside = matchMedia('(min-width: 75rem)');
+    const take = () => {
+      if (!beside.matches && !pane.current?.contains(document.activeElement)) title.current?.focus({ preventScroll: true });
+    };
+    // The column shows once the bar knows the space.
+    queueMicrotask(take);
+    beside.addEventListener('change', take);
+    return () => beside.removeEventListener('change', take);
+  }, [shown]);
 
   return (
     <aside
       ref={pane}
       data-settled={settled || undefined}
       aria-label={`Discussion · ${heading}`}
-      style={{ '--pane': `${shown}%` } as CSSProperties}
       onKeyDown={(e) => {
         if (e.key !== 'Escape' || e.defaultPrevented || e.nativeEvent.isComposing) return;
         e.preventDefault();
         close();
       }}
-      className="@container absolute inset-0 z-30 flex min-w-0 flex-col bg-background wrap-anywhere text-foreground transition-[opacity,translate] duration-200 starting:translate-x-4 starting:opacity-0 motion-reduce:transition-none min-[75rem]:relative min-[75rem]:inset-auto min-[75rem]:w-(--pane) min-[75rem]:shrink-0 min-[75rem]:border-l min-[75rem]:border-border"
+      className="absolute inset-0 z-30 flex min-w-0 flex-col bg-background wrap-anywhere text-foreground transition-opacity duration-160 starting:opacity-0 motion-reduce:transition-none min-[75rem]:static min-[75rem]:h-full"
     >
-      <div
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="Largeur de la discussion"
-        aria-valuemin={30}
-        aria-valuemax={cap}
-        aria-valuenow={shown}
-        aria-valuetext={`${shown} %`}
-        tabIndex={0}
-        className="group absolute inset-y-0 -left-1 z-10 hidden w-2 cursor-col-resize touch-none min-[75rem]:block"
-        onPointerDown={(e) => {
-          e.currentTarget.setPointerCapture(e.pointerId);
-          setDragging(true);
-        }}
-        onPointerMove={(e) => dragging && setShare(pointed(e))}
-        onPointerUp={(e) => {
-          if (!dragging) return;
-          setDragging(false);
-          resize(pointed(e));
-        }}
-        onLostPointerCapture={() => setDragging(false)}
-        onDoubleClick={() => resize(50)}
-        onKeyDown={(e) => {
-          const step = { ArrowLeft: 5, ArrowRight: -5 }[e.key];
-          if (!step) return;
-          e.preventDefault();
-          resize(shown + step);
-        }}
-      >
-        <span className="absolute inset-y-0 left-1 w-px bg-border group-hover:w-0.5 group-hover:bg-input group-focus-visible:w-0.5 group-focus-visible:bg-ring" />
-        {dragging && (
-          <span className="absolute top-3 left-3 rounded-md bg-foreground px-1.5 py-0.5 text-xs text-background tabular-nums">
-            {shown} %
-          </span>
-        )}
-      </div>
-      <header className="flex shrink-0 flex-wrap items-start justify-between gap-x-3 gap-y-1 border-b border-border px-4 py-2.5">
-        <div className="min-w-0 flex-[1_1_12rem] py-1">
-          <h2 ref={title} tabIndex={-1} className="m-0 text-base/6 font-semibold text-foreground outline-none">
-            {heading}
-            {item?.project && <span className="font-normal text-muted-foreground"> · {item.project}</span>}
-          </h2>
-          <p className="m-0 text-xs/5 text-muted-foreground tabular-nums">
-            {[
-              item?.discriminator,
-              item?.sourceLabel ?? 'Mission',
-              roster.stale ? `Dernier relevé de ${roster.timeLabel}` : `Relevé de ${roster.timeLabel}`,
-            ]
-              .filter(Boolean)
-              .join(' · ')}
+      <header data-part="head" className="gutter max-[75rem]:flex-wrap max-[75rem]:gap-y-1">
+        <h2
+          ref={title}
+          tabIndex={-1}
+          title={heading}
+          className="flex min-w-0 outline-none max-[75rem]:block"
+        >
+          <span className="truncate max-[75rem]:whitespace-normal">{heading}</span>
+          {item?.project && (
+            <span className="shrink-[99999] overflow-hidden font-normal text-ellipsis whitespace-pre text-muted-foreground">
+              {' · ' + item.project}
+            </span>
+          )}
+        </h2>
+        {item && (
+          <p data-part="pane-status" className="m-0 shrink-0 max-[75rem]:order-last max-[75rem]:w-full">
+            <StatusLabel tone={item.tone} className="font-medium">{item.statusLabel}</StatusLabel>
           </p>
-        </div>
-        <div className="ml-auto flex shrink-0 items-center gap-1">
-          <Button variant="outline" onClick={openList}>
+        )}
+        <div className="-mr-2 ml-auto flex shrink-0 items-center">
+          <Button variant="ghost" className="phone:min-h-11" onClick={openList}>
             Activités observées
           </Button>
-          <Button variant="ghost" onClick={close}>
-            Fermer
+          <Button variant="ghost" size="icon" className="phone:size-11" aria-label="Fermer" onClick={close}>
+            <X aria-hidden className="size-4" />
           </Button>
         </div>
-        {item && (
-          <p data-part="pane-status" className="m-0 flex w-full flex-wrap items-baseline gap-x-2 text-sm/5">
-            <StatusLabel tone={item.tone} className="font-medium">{item.statusLabel}</StatusLabel>
-            {item.harness && <span className="text-muted-foreground">· {item.harness}</span>}
-            {item.phaseLabel && item.phaseLabel !== item.statusLabel && (
-              <span className="text-muted-foreground">· {item.phaseLabel}</span>
-            )}
-          </p>
-        )}
       </header>
       {!item ? (
-        <div className="grid gap-3 overflow-y-auto px-4 py-4">
+        <div className="scroller grid gap-3 px-(--inset) py-6">
           <StatusLabel as="p" tone="warning" className="m-0 text-sm/5">
             Cette activité a changé ou ne figure plus dans le dernier relevé. Aucune autre session n’a été substituée.
           </StatusLabel>
@@ -420,18 +360,18 @@ export function AgentPane({
         </div>
       ) : (
         <Tabs.Root defaultValue="talk" className="flex min-h-0 flex-1 flex-col">
-          <Tabs.List className="flex shrink-0 gap-1 border-b border-border px-4">
+          <Tabs.List className="flex shrink-0 gap-1 border-b border-border px-(--inset)">
             {[['talk', 'Discussion'], ['facts', 'État et liens']].map(([value, label]) => (
               <Tabs.Tab
                 key={value}
                 value={value}
-                className="-mb-px cursor-pointer border-b-2 border-transparent px-2 py-2 text-sm text-muted-foreground hover:text-foreground focus-visible:-outline-offset-2 data-[active]:border-foreground data-[active]:font-medium data-[active]:text-foreground"
+                className="-mb-px cursor-pointer border-b-2 border-transparent px-2 py-2 text-sm text-muted-foreground first:-ml-2 hover:text-foreground focus-visible:-outline-offset-2 data-[active]:border-foreground data-[active]:font-medium data-[active]:text-foreground"
               >
                 {label}
               </Tabs.Tab>
             ))}
           </Tabs.List>
-          <Tabs.Panel value="talk" keepMounted className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3">
+          <Tabs.Panel value="talk" keepMounted className="scroller min-h-0 flex-1 overscroll-contain px-(--inset) pt-3 pb-6 phone:pb-4">
             {exactRef.privateRoot && board.desktop.agentDialogue && !roster.stale ? (
               <AgentDialogue
                 key={`${exactRef.memberId}:${exactRef.generation}:${exactRef.privateRoot}`}
@@ -451,8 +391,8 @@ export function AgentPane({
               </div>
             )}
           </Tabs.Panel>
-          <Tabs.Panel value="facts" keepMounted className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3">
-            <Facts item={item} when={when} declared={declared} states={states} labels={labels} empty={empty} />
+          <Tabs.Panel value="facts" keepMounted className="scroller min-h-0 flex-1 overscroll-contain px-(--inset) pt-3 pb-6 phone:pb-4">
+            <Facts item={item} source={source} when={when} declared={declared} states={states} labels={labels} empty={empty} />
           </Tabs.Panel>
         </Tabs.Root>
       )}
@@ -462,7 +402,6 @@ export function AgentPane({
 
 export function AgentsDialog({
   initialFilter = '',
-  activityFilter,
   onCheckBlockages,
   board,
   offline,
@@ -476,22 +415,16 @@ export function AgentsDialog({
   target: Target;
   connection: string | null;
   initialFilter?: string;
-  activityFilter?: 'blocked' | 'check';
   onCheckBlockages?: () => void;
   onInspect: (item: ObservedAgent) => void;
   close: () => void;
 }) {
-  const [query, setQuery] = useState(
-    activityFilter === 'blocked' ? blockedThreadLabel : activityFilter === 'check' ? 'À vérifier' : initialFilter,
-  );
-  const [preset, setPreset] = useState(activityFilter);
+  const [query, setQuery] = useState(initialFilter);
   const input = useRef<HTMLInputElement>(null);
   const roster = observedAgents(board, { offline, target, connection });
   const words = plain(query).split(/\s+/).filter(Boolean);
   const filtered = words.length
     ? roster.items.filter((item) => {
-        if (preset === 'check') return needsActivityCheck(item);
-        if (preset === 'blocked') return item.statusLabel === blockedThreadLabel;
         const hay = plain(item.searchText);
         return words.every((w) => hay.includes(w));
       })
@@ -521,10 +454,7 @@ export function AgentsDialog({
           aria-label="Filtrer les activités observées"
           placeholder="Filtrer par nom, projet, statut, attente, PR ou source"
           value={query}
-          onChange={(e) => {
-            setPreset(undefined);
-            setQuery(e.currentTarget.value);
-          }}
+          onChange={(e) => setQuery(e.currentTarget.value)}
           className="text-sm"
         />
 

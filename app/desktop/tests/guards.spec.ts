@@ -2,6 +2,7 @@ import { test, expect, type Locator, type Page } from '@playwright/test';
 import {
   confirm,
   attention,
+  choose,
   faint,
   filled,
   invitation,
@@ -214,12 +215,16 @@ test('T3 · one filled action at most, always the expected one', { tag: '@flow' 
 
 test('T3 · talking or retrying leads when there is nothing to answer', { tag: '@flow' }, async ({ page }) => {
   const { state, refresh } = await open(page, undefined, true);
-  await expect(page.getByRole('textbox', { name: 'Message à Fleet' })).toBeVisible();
+  const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+  // The send button keeps its place, an outline as long as there is no text.
+  await expect(page.getByRole('button', { name: 'Envoyer', exact: true })).toBeVisible();
+  expect(await filled(page)).toEqual([]);
+  await input.fill('Point rapide');
   expect(await filled(page)).toEqual(['Envoyer']);
   state.offline = true;
   await refresh();
   expect(await filled(page)).toEqual(['Envoyer']);
-  await page.getByLabel('Source Fleet').selectOption('macbook-work');
+  await choose(page, 'macbook-work');
   await expect(page.getByRole('button', { name: 'Réessayer' })).toBeVisible();
   expect(await filled(page)).toEqual(['Réessayer']);
 });

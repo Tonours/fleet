@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { entries, type QueueItem } from './queue';
-import { faint, filled, journal, open, reviewChoices } from './rig';
+import { choose, faint, filled, journal, open, reviewChoices } from './rig';
 import type { Reading } from '../src/desktop';
 
 test.use({ timezoneId: 'Europe/Paris' });
@@ -311,7 +311,7 @@ test('G5a · a failed read shows its category, not its text', { tag: '@flow' }, 
   await more(page).click();
   await expect.poll(held.waiting).toBe(true);
   held.release(secret);
-  await expect(view(page).getByText(/Connexion interrompue/)).toBeVisible();
+  await expect(view(page).getByText(/Hors connexion/)).toBeVisible();
   await expect(rows(page)).toHaveCount(0);
   await expect(page.locator('body')).not.toContainText(secret);
 });
@@ -380,7 +380,7 @@ test('G5a · another source starts without the previous list', { tag: '@flow' },
   await opener(page).click();
   await expect.poll(held.waiting).toBe(true);
   await page.keyboard.press('Escape');
-  await page.getByRole('combobox', { name: 'Source' }).selectOption('macbook-work');
+  await choose(page, 'macbook-work');
   await expect(opener(page)).toBeVisible();
   held.release(old);
   await page.waitForTimeout(150);

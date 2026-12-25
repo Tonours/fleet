@@ -207,12 +207,7 @@ function parseIsoPast(raw: string | null | undefined, nowMs: number): number | n
   return ms;
 }
 
-export const blockedThreadLabel = 'Fil bloqué';
-
-// Waiting on an expected dependency alone does not require the owner's attention.
-export function needsActivityCheck(item: ObservedAgent) {
-  return item.tone === 'destructive' || (item.tone === 'warning' && item.statusLabel !== waitingLabel);
-}
+const blockedThreadLabel = 'Fil bloqué';
 
 const waitingLabel = 'En attente';
 

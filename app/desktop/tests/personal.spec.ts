@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { open } from './rig';
+import { open, poll, stopped } from './rig';
 import type { Reading } from '../src/desktop';
 import { personal, personalPage } from './personal';
 
@@ -236,9 +236,7 @@ test(
     await comments.click();
     const held = rig.holdRequest('personal');
     head = 'b'.repeat(40);
-    await page
-      .getByRole('button', { name: 'Actualiser', exact: true })
-      .evaluate((button) => (button as HTMLElement).click());
+    await poll(page);
     await expect.poll(held.calls).toBe(1);
     await expect(page.getByText('Faut-il aussi masquer le raccourci ?')).toHaveCount(0);
     await expect(comments).toBeFocused();
@@ -308,9 +306,7 @@ test(
     await expect(page.getByRole('button', { name: 'Fichiers', exact: true })).toBeFocused();
     await page.getByText('icon.png · Modifié').click();
     head = 'b'.repeat(40);
-    await page
-      .getByRole('button', { name: 'Actualiser', exact: true })
-      .evaluate((button) => (button as HTMLElement).click());
+    await poll(page);
     await expect(page.getByRole('button', { name: 'Copier la révision ' + head })).toBeVisible();
     await expect(files).toBeFocused();
   },
@@ -335,9 +331,7 @@ test('A partial list cannot replace the chosen PR permanently', { tag: '@flow' }
   await expect(page.getByText(/GitHub lu le/)).toBeVisible();
   await page.getByRole('button', { name: 'Lire les fichiers' }).focus();
   partial = true;
-  await page
-    .getByRole('button', { name: 'Actualiser', exact: true })
-    .evaluate((button) => (button as HTMLElement).click());
+  await poll(page);
   await expect(page.getByRole('button', { name: /Ma sélection/ })).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Ma sélection' })).toBeVisible();
   await expect(files).toBeFocused();
@@ -573,7 +567,7 @@ test('G4 · a late decision keeps a requested empty conversation and its send st
   await expect(input).toBeFocused();
   held.release(rig.chat.decisions.handle({ decision: { epoch: rig.state.epoch, id: 'group' } }));
   await expect(page.getByRole('radio').first()).toBeVisible();
-  await expect(page.locator('[data-part=message-unavailable]')).toBeInViewport({ ratio: 1 });
+  await expect(stopped(page)).toBeInViewport({ ratio: 1 });
   await expect(input).toBeFocused();
 });
 
@@ -595,7 +589,7 @@ test('G4 · a late decision keeps why nothing can be sent in view under a draft 
   await page.keyboard.type('quand le correctif est prêt.');
   held.release(rig.chat.decisions.handle({ decision: { epoch: rig.state.epoch, id: 'group' } }));
   await expect(page.getByRole('radio').first()).toBeAttached();
-  await expect(page.locator('[data-part=message-unavailable]')).toBeInViewport({ ratio: 1 });
+  await expect(stopped(page)).toBeInViewport({ ratio: 1 });
   await expect(input).toBeFocused();
 });
 
@@ -644,7 +638,7 @@ test('G4 · a deliberate jump reveals the draft and returns to the comment after
   await expect(input).toBeEditable();
   await expect(input).toBeInViewport({ ratio: 1 });
   await expect(page.locator('[data-part=reference-chip]')).toBeInViewport({ ratio: 1 });
-  await expect(page.locator('[data-part=message-unavailable]')).toBeInViewport({ ratio: 1 });
+  await expect(stopped(page)).toBeInViewport({ ratio: 1 });
   await expect(page.getByRole('button', { name: 'Envoyer', exact: true })).toBeDisabled();
   await input.fill('À vérifier');
   const main = page.getByRole('main');

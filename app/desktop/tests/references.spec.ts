@@ -166,7 +166,7 @@ test('Revealing the resume control never moves the reader', { tag: '@flow' }, as
   }
   // One pixel shorter, the composer scrolls away with the text: revealing the control must not reach the end.
   await page.setViewportSize({ width: 1280, height: 479 });
-  await resume.blur();
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
   await main.evaluate(el => el.scrollTop = el.scrollHeight - el.clientHeight - 400);
   await expect(resume).toBeAttached();
   await resume.evaluate(el => el.scrollIntoView({ block: 'nearest' }));
@@ -174,34 +174,34 @@ test('Revealing the resume control never moves the reader', { tag: '@flow' }, as
   await expect(resume).toBeInViewport({ ratio: 0.9 });
 });
 
-test('Revealing the resume control leaves the reader in place while a decision is on screen', { tag: '@flow' }, async ({ page }) => {
+test('Revealing a control of the foot or of the head leaves the reader in place while a decision is on screen', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const rig = await open(page, undefined, true, true);
   seedMessages(rig.chat, 3);
   await rig.refresh();
   const main = page.getByRole('main');
-  const resume = page.getByRole('button', { name: 'Dernier message' });
+  const composer = page.locator('[data-part=composer]');
   await page.getByRole('textbox', { name: 'Message à Fleet' }).fill('Ligne\n'.repeat(12));
   await page.locator('input[type=file]').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('x') });
-  const composer = page.locator('[data-part=composer]');
   await expect(composer).toContainText('notes.txt');
   await composer.getByRole('textbox').blur();
-  // The decision keeps the composer in the flow: leave it just below the edge, so only its control shows.
-  let held = 0;
-  await expect(async () => {
-    held = await main.evaluate(el => {
-      const top = el.querySelector('[data-part=composer]')!.getBoundingClientRect().top;
-      return el.scrollTop += Math.round(top - el.getBoundingClientRect().bottom) - 4;
-    });
-    await expect(composer).toHaveCSS('position', 'relative', { timeout: 500 });
-    await expect(resume).toBeInViewport({ ratio: 1, timeout: 500 });
-  }).toPass();
-  await resume.evaluate(el => el.scrollIntoView({ block: 'nearest' }));
-  expect(await main.evaluate(el => el.scrollTop)).toBeCloseTo(held, 0);
-  await expect(resume).toBeInViewport({ ratio: 1 });
+  const held = await main.evaluate((el) => (el.scrollTop = 60));
+  expect(held).toBe(60);
+  for (const control of [
+    page.getByRole('button', { name: 'Dernier message' }),
+    composer.getByRole('button', { name: 'Envoyer', exact: true }),
+    composer.getByRole('textbox'),
+    page.getByRole('combobox', { name: /décisions en attente/ }),
+  ]) {
+    await expect(control).toBeInViewport({ ratio: 1 });
+    await control.scrollIntoViewIfNeeded();
+    expect(await main.evaluate((el) => el.scrollTop)).toBe(held);
+    await control.evaluate((el) => el.scrollIntoView({ block: 'nearest' }));
+    expect(await main.evaluate((el) => el.scrollTop)).toBe(held);
+  }
 });
 
-test('The wide Fleet overview tracks actual agents without moving the conversation', { tag: '@flow' }, async ({ page }) => {
+test('The second column of Fleet tracks actual agents without moving the conversation', { tag: '@flow' }, async ({ page }) => {
   let running = true;
   await page.setViewportSize({width: 1680,height:850});
   const rig = await open(page, b => {
@@ -211,27 +211,24 @@ test('The wide Fleet overview tracks actual agents without moving the conversati
     ];
     b.desktop.missions = [];
   }, true, true);
-  const card = page.getByRole('complementary', {name:'Agents'});
-  await expect(card).toContainText('Iris');
-  await expect(card).not.toContainText('Oscar');
+  const agents = page.getByRole('complementary', {name:'Agents'});
+  await expect(agents).toContainText('Iris');
+  await expect(agents).not.toContainText('Oscar');
   const chat = page.locator('[data-part=transcript]');
   const before = (await chat.boundingBox())!;
-  const frame = (await card.boundingBox())!;
+  const frame = (await agents.boundingBox())!;
   expect(frame.x).toBeGreaterThan(before.x + before.width);
-  expect(1680 - frame.x - frame.width).toBeLessThanOrEqual(36);
-  expect(1680 - frame.x - frame.width).toBeGreaterThanOrEqual(16);
-  await card.getByRole('button', { name: /Activités observées/ }).click();
-  await expect(card.getByText('Iris')).toBeHidden();
-  expect(await chat.boundingBox()).toEqual(before);
-  await card.getByRole('button', { name: /Activités observées/ }).click();
+  expect(frame.x + frame.width).toBe(1680);
   running = false;
   await rig.refresh();
-  await expect(card).toContainText('Aucun agent en cours');
+  await expect(agents).toContainText('Aucun agent en cours');
+  expect([await chat.boundingBox(), await agents.boundingBox()]).toEqual([before, frame]);
   await page.keyboard.press('p');
-  await expect(card).toBeHidden();
+  await expect(agents).toBeHidden();
   await page.keyboard.press('1');
-  await page.setViewportSize({width:1280,height:850});
-  await expect(card).toBeHidden();
+  await expect(agents).toBeVisible();
+  await page.setViewportSize({width:1199,height:850});
+  await expect(agents).toBeHidden();
 });
 
 test('Inline and inherited GitHub references outside the work scope stay plain text', { tag: '@component' }, () => {

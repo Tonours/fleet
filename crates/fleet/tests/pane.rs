@@ -20,6 +20,7 @@ use fleet::daemon::daemon::{
 };
 use fleet::daemon::panes::{PanePromptResult, PaneRequest, PaneStartResult, PaneStatus, pane_args};
 use fleet::daemon::socket::CallError;
+use fleet::harness::run::TRACK_INTERVAL_MS;
 use fleet::peer::native::{self, LibcNative, Native, NativeError, ProcessInfo, ProcessTable};
 use fleet::runtime::AgentStatus;
 use fleet::storage::db::{
@@ -2317,6 +2318,8 @@ fn keeps_a_live_pane_open_when_herdr_cannot_answer_at_startup() {
     });
 }
 
+/// Returns once a periodic scan of the daemon has seen the process that
+/// lingers: closing the pane only kills those.
 async fn linger(daemon: &Daemon, id: &str, mode: &str) -> i64 {
     assert_eq!(
         daemon
@@ -2325,9 +2328,9 @@ async fn linger(daemon: &Daemon, id: &str, mode: &str) -> i64 {
             .expect("prompt"),
         prompt_idle()
     );
-    read1(daemon, id)
-        .await
-        .strip_prefix("linger ")
+    let said = read1(daemon, id).await;
+    tokio::time::sleep(Duration::from_millis(5 * TRACK_INTERVAL_MS)).await;
+    said.strip_prefix("linger ")
         .and_then(|pid| pid.parse().ok())
         .expect("pid")
 }
@@ -2791,7 +2794,7 @@ fn keeps_the_other_members_tab_when_the_start_that_opened_the_topic_workspace_fa
         let dir = record_topic(&rig, &[("t1", None), ("t2", Some("t1"))]);
         rig.fake.set(
             "process-info-error.json",
-            &json!({ "pane": "w1:p1", "code": "pane_not_found" }),
+            &json!({ "pane": "w1:p1", "code": "pane_not_found", "afterTab": true }),
         );
         let daemon = start_daemon(rig.options()).await.expect("start");
         let (first, second) = tokio::join!(

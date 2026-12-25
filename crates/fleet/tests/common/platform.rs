@@ -4,6 +4,10 @@
 //! stays untouched by this step.
 #![allow(dead_code)]
 
+#[path = "herdr.rs"]
+mod herdr;
+
+use crate::common::stub::Stub;
 use fleet::peer::native;
 use serde_json::Value;
 use std::fs;
@@ -114,7 +118,10 @@ impl Drop for TrackedChild {
 pub struct FakeHerdr {
     pub binary: PathBuf,
     pub dir: PathBuf,
+    /// The program of the agents, and of what they start.
+    pub pane: PathBuf,
     _owner: FixtureOwner,
+    _stub: Stub,
     _root: TempDir,
 }
 
@@ -259,14 +266,21 @@ impl Drop for FakeHerdr {
 pub fn fake_herdr() -> FakeHerdr {
     let root = crate::common::temp_dir();
     let binary = root.path().join("herdr");
-    install(&binary, "fake-herdr.cjs");
+    let pane = root.path().join("fake-pane");
+    install(&pane, "fake-pane.cjs");
+    let shell = root.path().join("fake-shell");
+    crate::common::write_program(&shell, herdr::SHELL);
     let dir = root.path().join("state");
     fs::create_dir(&dir).expect("state dir");
     let owner = FixtureOwner::start(&dir);
+    let herdr = herdr::Herdr::new([&shell, &pane].map(|path| path.display().to_string()));
+    let stub = Stub::install(&binary, move |call| herdr.answer(call));
     FakeHerdr {
         binary,
         dir,
+        pane,
         _owner: owner,
+        _stub: stub,
         _root: root,
     }
 }

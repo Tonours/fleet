@@ -95,11 +95,14 @@ test('two agents that wait never read the same, and one that waits twice keeps i
   assert.equal(list({ ...both, questions: page(both.questions.items[0]) })[0].name, 'Export csv');
 });
 
-test('an alert about an agent has the name of its subject, and says in French what to look at', () => {
+test('an alert about an agent has its name and its thread, and says in French what to look at', () => {
   const alert =
     'Watchdog: prd-42-export (abc) needs attention. CI failed. Inspect its task and current session before deciding how to continue.';
-  const [first] = list({ questions: page(ask('q1', 'MCP', alert)) });
+  const b = board({ questions: page(ask('q1', 'web/prd-42-export', alert)) });
+  const missions = [{ id: 'm', name: 'm', members: [{ id: 'abc', project: 'web', slug: 'prd-42-export', state: 'working' }] }];
+  const [first] = waitingList(present(b), { ...b, desktop: { missions } });
   assert.deepEqual([first.name, first.whole, first.line], ['Export', 'Export · PRD-42', 'Activité de l’agent à vérifier']);
+  assert.equal(first.thread, 'abc');
   assert.equal(about(first).label, '« Activité de l’agent à vérifier »');
 });
 

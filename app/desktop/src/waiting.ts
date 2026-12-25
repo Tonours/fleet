@@ -14,7 +14,7 @@ export interface Waiting {
   /** The agent behind this name, as the daemon writes it, and its whole name for the tooltip. */
   agent?: string;
   whole?: string;
-  /** Its thread, when this reading has one by that name. */
+  /** Its thread, when this reading has the one that asks. A report of the daemon is asked by the thread it is about. */
   thread?: string;
   /** What it waits for, in one line. */
   line: string;
@@ -52,7 +52,7 @@ export function doubt({ kind, title }: VerificationItem): { asked: string; why: 
   }
 }
 
-/** The agent that a question is about, when the daemon tells it. Its own alerts name the agent in their text. */
+/** The agent that a question is about, when the daemon tells it. Its own alerts have it in their text, by its slug alone. */
 export const agentOf = ({ asker, text }: Pick<Prompt, 'asker' | 'text'>) => watchdog(text)?.slug ?? asker ?? undefined;
 
 /** All that waits, in the order the app asks it: decisions first, then checks. */

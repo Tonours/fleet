@@ -104,8 +104,8 @@ export function follow(was: AtRest | null, visit: number, { request, answered, m
 }
 
 /**
- * The thread of a request that the board only names: its own label, when one thread alone has it. A new agent can
- * take the name of one that has finished.
+ * The thread of a request that the board only names: its own label, when one thread alone has it. A new agent takes
+ * the name of another one only once that one is resolved. One that failed keeps its name, and its question still waits.
  */
 export function threadOf(asker: string | undefined, missions: readonly { members: readonly Member[] }[]) {
   const found = missions

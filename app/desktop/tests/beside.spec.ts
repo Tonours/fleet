@@ -1615,7 +1615,7 @@ for (const [what, held, title, said] of [
 ] as const)
   test(`A report that cannot be read ${what}`, { tag: '@flow' }, async ({ page }) => {
     const reason = 'It has not answered for an hour.';
-    const report = `Watchdog: portail/droits-des-invites (t1) needs attention. ${reason} Inspect its task and current session before deciding how to continue.`;
+    const report = `Watchdog: droits-des-invites (t1) needs attention. ${reason} Inspect its task and current session before deciding how to continue.`;
     await day(page, {
       ...morning(),
       asks: [{ id: 'report', of: 't1', text: report }],

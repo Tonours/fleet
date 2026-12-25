@@ -1,7 +1,8 @@
 //! A `gh` steered by the test: its PRs, or routes that say what a command
-//! answers, once or always, after a delay or a file. Its PRs are those of one
-//! repository, whatever the folder of the call: a test with two repositories
-//! that have the same branch or number says the answers in routes.
+//! answers, once or always, after a delay or a file. Any other command fails.
+//! Its PRs are those of one repository, whatever the folder of the call: a test
+//! with two repositories that have the same branch or number says the answers
+//! in routes.
 
 use super::stub::{Call, Reply, Stub, append_line};
 use serde_json::{Value, json};
@@ -94,8 +95,9 @@ fn answer(state: &Mutex<Value>, call: &Call) -> Result<Reply, Reply> {
     }
     let fields: Vec<&str> = call.after("--json").unwrap_or("").split(',').collect();
     let all = call.after("--state") == Some("all");
-    let found = match (at(0), at(1), call.after("--head")) {
-        (Some("pr"), Some("view"), _) => prs
+    let limit = call.after("--limit").map_or(Ok(30), str::parse);
+    let found = match (at(0), at(1)) {
+        (Some("pr"), Some("view")) => prs
             .iter()
             .find(|pr| {
                 at(2).is_some_and(|pull| {
@@ -104,9 +106,14 @@ fn answer(state: &Mutex<Value>, call: &Call) -> Result<Reply, Reply> {
                 })
             })
             .map(|pr| told(pr, &fields)),
-        (Some("pr"), Some("list"), Some(head)) => prs
+        (Some("pr"), Some("list")) => prs
             .iter()
-            .filter(|pr| pr["headRefName"] == head && (all || pr["state"] == "OPEN"))
+            .filter(|pr| all || pr["state"] == "OPEN")
+            .filter(|pr| {
+                call.after("--head")
+                    .is_none_or(|head| pr["headRefName"] == head)
+            })
+            .take(limit.expect("a number after --limit"))
             .map(|pr| Some(told(pr, &fields)))
             .collect(),
         _ => None,
@@ -115,8 +122,13 @@ fn answer(state: &Mutex<Value>, call: &Call) -> Result<Reply, Reply> {
     let silent = ["stdout", "stderr", "exit"]
         .iter()
         .all(|part| steered[part].is_null());
-    if at(0) == Some("pr") && at(1) == Some("view") && found.is_none() && silent {
-        return Err(refused("GraphQL: Could not resolve to a PullRequest\n"));
+    if found.is_none() && silent {
+        if at(0) == Some("pr") && at(1) == Some("view") {
+            return Err(refused("GraphQL: Could not resolve to a PullRequest\n"));
+        }
+        if route.is_none() {
+            return Err(refused(format!("no answer to {argv:?} in this test\n")));
+        }
     }
     if let Some(file) = steered["awaits"].as_str() {
         let asked = Instant::now();
@@ -130,7 +142,7 @@ fn answer(state: &Mutex<Value>, call: &Call) -> Result<Reply, Reply> {
     pause(steered["delayMs"].as_u64().or(state["delayMs"].as_u64()));
     Ok(Reply {
         stdout: steered["stdout"].as_str().map_or_else(
-            || found.unwrap_or_else(|| json!(prs)).to_string(),
+            || found.map_or_else(String::new, |found| found.to_string()),
             str::to_string,
         ),
         stderr: steered["stderr"].as_str().unwrap_or("").into(),
@@ -189,10 +201,12 @@ fn graphql(state: &Value, prs: &[Value], argv: &[String]) -> Result<Reply, Reply
     }
     let number = given("number=").and_then(|number| number.parse::<i64>().ok());
     let pr = prs.iter().find(|pr| pr["number"].as_i64() == number);
-    let nodes: Vec<Value> = pr
+    let reviews = pr
         .and_then(|pr| pr["reviews"].as_array())
-        .into_iter()
-        .flatten()
+        .map_or(&[][..], Vec::as_slice);
+    // Fleet asks for the last 30.
+    let nodes: Vec<Value> = reviews[reviews.len().saturating_sub(30)..]
+        .iter()
         .map(|review| {
             json!({
                 "id": review["id"],

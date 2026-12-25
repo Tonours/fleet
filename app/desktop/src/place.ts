@@ -189,10 +189,12 @@ export function createPlace() {
   }
 
   /** Something came or left. The opening and the field get their room before the page is drawn, then the view is held. */
-  function change() {
+  function change(all: MutationRecord[]) {
     if (hidden()) return;
     const at = cut() ? put : main.scrollTop;
     if (make()) main.scrollTop = at;
+    /** What the owner unfolds is no news: from now on the page ends there for them. */
+    if (all.some(({ type }) => type === 'attributes')) ended = end();
     hold();
   }
 
@@ -278,7 +280,7 @@ export function createPlace() {
       for (const el of [list, main, foot, opening()]) sizes.observe(el);
       /** Something can leave and come back within a frame, at its size: the browser has cut the scroll in between. */
       const changes = new MutationObserver(change);
-      changes.observe(main, { childList: true, characterData: true, subtree: true });
+      changes.observe(main, { childList: true, characterData: true, subtree: true, attributeFilter: ['open'] });
       main.addEventListener('scroll', read, { passive: true });
       for (const act of ['pointerdown', 'focusin']) main.addEventListener(act, touch);
       return () => {

@@ -214,6 +214,23 @@ impl Storage {
             .unwrap_or(false))
         })
     }
+
+    /// The messages that `thread` answered.
+    pub(crate) fn answered_agent_messages(
+        &self,
+        thread: &str,
+        generation: &str,
+    ) -> Result<Vec<AgentMessage>, StorageError> {
+        self.with("read answered agent messages", |c| {
+            query_all(
+                c,
+                "SELECT * FROM desktop_agent_messages
+                WHERE thread=? AND generation=? AND answered IS NOT NULL",
+                [thread, generation],
+                message,
+            )
+        })
+    }
 }
 
 #[test]

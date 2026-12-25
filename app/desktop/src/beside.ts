@@ -109,7 +109,10 @@ export function threadOf(asker: string | undefined, missions: readonly { members
 
 export type Words = { at: number; text: string };
 
-/** The last thing that the agent said at work. Its answer to a direct message is private: it stays in their discussion. */
+/**
+ * The last thing that the agent said at work. Its answer to a direct message is private: it stays in their discussion.
+ * The daemon leaves out a word for word copy of it. The same answer in other words cannot be told from the rest.
+ */
 export const lastWords = (lines: readonly AgentLine[]) =>
   lines
     .filter(({ source, text }) => source === 'agent' && text.trim())

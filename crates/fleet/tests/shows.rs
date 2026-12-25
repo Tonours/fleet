@@ -1023,6 +1023,10 @@ fn a_reply_runs_only_in_a_shape_that_gives_it_whole() {
             format!("cat <<'A' | bash\n{typed}{after}\nA"),
         ),
         (
+            "shell piped to inbox",
+            format!("bash <<'A' | {from}\ntouch ran\nA"),
+        ),
+        (
             "text of a script that runs",
             format!("cat > r.sh <<'A' && bash r.sh\n{typed}{after}\nA"),
         ),

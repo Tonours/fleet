@@ -78,7 +78,8 @@ const atRest = 'rest';
 /** « Tous les sujets » in a third column that nothing else takes. The owner did not open it. */
 const resident: OpenList = { key: 'every', list: { kind: 'every' } };
 
-const same = (a?: AgentExactRef, b?: AgentExactRef) => !!a && a.memberId === b?.memberId && a.generation === b.generation;
+const same = (a?: AgentExactRef, b?: AgentExactRef) =>
+  !!a && a.missionId === b?.missionId && a.memberId === b?.memberId && a.generation === b?.generation;
 /** The same exact agent, its session and the daemon that gave it included. */
 const alike = (a?: AgentExactRef, b?: AgentExactRef) => JSON.stringify(a) === JSON.stringify(b);
 /** One that sleeps or finishes has no session, and may wake with a new one. */
@@ -115,7 +116,24 @@ export function usePages(
   const groups = everySubject(board, waits, all.items);
   const every = order(groups);
   const ids = every.map(({ memberId }) => memberId);
-  const find = (id?: string | null) => every.find(({ memberId }) => memberId === id);
+  const memberOf = (ref: AgentExactRef) =>
+    board.desktop.missions
+      .find((mission) => mission.id === ref.missionId)
+      ?.members.find((member) => member.id === ref.memberId && member.generation === ref.generation);
+  /** Only resolves a bare thread id when it identifies one mission/member/generation unambiguously. */
+  const find = (id?: string | null, asker?: string | null) => {
+    if (!id) return undefined;
+    const matches = every.filter(({ memberId }) => memberId === id);
+    if (matches.length === 1) return matches[0];
+    if (matches.length > 1 && asker) {
+      const byAsker = matches.filter((ref) => {
+        const m = memberOf(ref);
+        return m && `${m.project}/${m.slug}` === asker;
+      });
+      if (byAsker.length === 1) return byAsker[0];
+    }
+    return undefined;
+  };
   const exact = ({ ref, invalid }: Drawn) =>
     ref && !invalid ? exactAgent(ref, all.items, board, { target, connection }) : null;
 
@@ -135,16 +153,31 @@ export function usePages(
    * Who has just got the answer. The page of one leaves with its question, once another agent has the place, and
    * unless the owner writes there.
    */
-  const got = now !== chosen && answered?.some(({ id }) => id === chosen?.request) ? answered.map(({ thread }) => thread) : [];
+  const got =
+    now !== chosen && answered?.some(({ id }) => id === chosen?.request)
+      ? answered.flatMap(({ thread, asker }) => find(thread, asker) ?? [])
+      : [];
   const read = pages.find(({ key }) => key === subject?.key);
-  if (columns && read?.ref && got.includes(read.ref.memberId) && !got.includes(now?.thread ?? null) && !subject?.writing) leave('subject');
+  const nextAgent = find(now?.thread, request?.thread === now?.thread ? request?.asker : undefined);
+  if (
+    columns &&
+    read?.ref &&
+    got.some((ref) => same(ref, read.ref)) &&
+    !got.some((ref) => same(ref, nextAgent)) &&
+    !subject?.writing
+  )
+    leave('subject');
   if (now !== chosen) choose(now);
 
   /** The last one read stays when its agent leaves the reading. */
   const [stays, keep] = useState<AgentExactRef>();
-  const agent = find(now?.thread);
+  const agent = nextAgent;
   if (agent && !alike(agent, stays)) keep(agent);
-  const resting = agent ?? (stays?.memberId === now?.thread ? stays : undefined);
+  const resting =
+    agent ??
+    (stays?.memberId === now?.thread && !every.some((one) => one.memberId === now?.thread && !same(one, stays))
+      ? stays
+      : undefined);
   /**
    * One page for one subject: the one it had. The words of a request can show before their agent is known: their
    * page stays then, unless the owner opened the other one.
@@ -170,7 +203,7 @@ export function usePages(
     const words = key === rest ? now?.shown : page.shown;
     /** It fell asleep or woke: from here on, only the session that it has now is the exact one. */
     if (key === subject?.key) return has(item?.exactRef, words);
-    if (key === rest) return has(resting, words);
+    if (key === rest) return has(ref && resting && same(ref, resting) && !goesOn(ref, resting) ? undefined : resting, words);
     /** One that nobody reads leaves with its agent, or for the other page of its subject. */
     return item && !same(resting, ref) ? has(item.exactRef) : [];
   });
@@ -191,7 +224,8 @@ export function usePages(
   if (settled && !subject.writing && !linked) leave('subject');
   const top = ([last, last === 'list' ? 'subject' : 'list'] as const).find((kind) => open[kind]);
 
-  const mine = (ref?: AgentExactRef) => !!request?.thread && ref?.memberId === request.thread;
+  const askedRef = request?.thread ? find(request.thread, request.asker) : undefined;
+  const mine = (ref?: AgentExactRef) => !!askedRef && same(ref, askedRef);
   /** The words of what the first column asks are on this page. */
   const asks = ({ ref, shown }: Drawn) => !!request && shown != null && (shown === request.id || mine(ref));
   const shown = left.find(({ key }) => key === shows);
@@ -225,7 +259,7 @@ export function usePages(
   const pageOf = (ref: AgentExactRef) => left.find((page) => !page.invalid && same(ref, page.ref));
   function put(ref: AgentExactRef, { walked, ...how }: Omit<OpenSubject, 'key'> & Pick<Open, 'walked'>, invalid = false) {
     const page = invalid ? undefined : pageOf(ref);
-    const key = page?.key ?? (invalid ? `left:${++count}` : JSON.stringify([ref.memberId, ref.generation]));
+    const key = page?.key ?? (invalid ? `left:${++count}` : JSON.stringify([ref.missionId, ref.memberId, ref.generation]));
     const now = { key, ref, invalid, shown: mine(ref) ? request!.id : null };
     draw(page ? left.map((one) => (one === page ? now : one)) : [...left, now]);
     if (page?.key === rest && now.shown) take();
@@ -272,7 +306,10 @@ export function usePages(
         asks: asked,
         request: asked && request?.text !== undefined ? request : null,
         /** The first thing that it waits for, unless its page or the first column has it already. */
-        waits: asked || (columns && mine(page.ref)) ? undefined : waits.find(({ thread }) => thread && thread === page.ref?.memberId),
+        waits:
+          asked || (columns && mine(page.ref))
+            ? undefined
+            : waits.find(({ thread, agent }) => thread && same(page.ref, find(thread, agent))),
         arrival: arrived && (arrived.key === page.key || (arrived.key === atRest && page.key === rest)) ? arrived.arrival : undefined,
         opened: open,
         closes: open && !settled,

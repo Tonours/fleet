@@ -145,7 +145,11 @@ async fn subjects(board: &BoardDeps, written: &[AgentMessage], clock: &Clock) ->
     let mut list = topics(&snapshot).list;
     let wrote = |topic: &Topic| {
         written.iter().any(|to| {
-            to.mission == topic.id || topic.members.iter().any(|m| m.thread.id == to.thread)
+            to.mission == topic.id
+                || topic
+                    .members
+                    .iter()
+                    .any(|m| m.thread.id == to.thread || m.thread.id == to.mission)
         })
     };
     list.retain(|topic| match topic.stage {
@@ -176,10 +180,7 @@ async fn subjects(board: &BoardDeps, written: &[AgentMessage], clock: &Clock) ->
     order.sort_by_key(|(rank, moved, _)| (*rank, *moved));
     // The subject of a message is never cut, when the board lists it.
     let mut room = SUBJECTS.saturating_sub(list.iter().filter(|topic| wrote(topic)).count());
-    // Load all open questions (not capped at 100) so older unescalated questions for visible topics
-    // are never hidden from `waitsFor`.
-    let questions = board.storage.open_questions(None, i64::MAX).ok()?;
-    let items: Vec<Value> = order
+    let selected: Vec<&Topic> = order
         .into_iter()
         .map(|(_, _, topic)| topic)
         .filter(|topic| {
@@ -187,6 +188,24 @@ async fn subjects(board: &BoardDeps, written: &[AgentMessage], clock: &Clock) ->
             room -= usize::from(fits && !wrote(topic));
             fits
         })
+        .collect();
+    let decision_ids: Vec<&str> = selected
+        .iter()
+        .flat_map(|topic| topic.decisions.iter().map(|d| d.id.as_str()))
+        .collect();
+    let thread_ids: Vec<&str> = selected
+        .iter()
+        .flat_map(|topic| topic.members.iter().map(|m| m.thread.id.as_str()))
+        .collect();
+    // Bounded query scoped strictly to the selected visible topics so unrelated open
+    // questions neither hide older topic questions nor blow out prompt latency/size.
+    const MAX_PROMPT_QUESTIONS: i64 = 200;
+    let questions = board
+        .storage
+        .open_questions_for_topics(&decision_ids, &thread_ids, MAX_PROMPT_QUESTIONS)
+        .ok()?;
+    let items: Vec<Value> = selected
+        .into_iter()
         .map(|topic| {
             let note = (topic.members.iter())
                 .filter_map(|member| notes.get(&member.thread.id))
@@ -224,6 +243,7 @@ async fn subjects(board: &BoardDeps, written: &[AgentMessage], clock: &Clock) ->
 
 /// Who a subject waits for, and what they must settle.
 fn waits_for(topic: &Topic, snapshot: &Snapshot, questions: &[QuestionRecord]) -> Value {
+    const MAX_WAITS_PER_TOPIC: usize = 5;
     let asked: Vec<Value> = questions
         .iter()
         .filter(|question| {
@@ -231,6 +251,7 @@ fn waits_for(topic: &Topic, snapshot: &Snapshot, questions: &[QuestionRecord]) -
                 || matches!(&question.from, QuestionFrom::Thread(id)
                     if topic.members.iter().any(|member| member.thread.id == *id))
         })
+        .take(MAX_WAITS_PER_TOPIC)
         .map(|question| {
             let who = match question.escalated_at {
                 Some(_) => "owner",

@@ -870,6 +870,11 @@ fn names_the_tool_alone_when_its_command_can_hold_a_private_reply() {
         ),
         (
             "Bash",
+            json!({"command": "x=; fleet in${x}box op --file <(printf 'Private words')"}),
+            "Bash",
+        ),
+        (
+            "Bash",
             json!({"command": "fleet --pretty inbox op --text 'Private words'"}),
             "Bash",
         ),

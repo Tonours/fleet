@@ -279,7 +279,8 @@ function Exchange({
   useLayoutEffect(() => {
     if (!back || done === undefined) return;
     comes(false);
-    if (newest && newest.id !== top?.id && atTop()) choose(newest);
+    // Preserve an answered plain question (with its images) until the agent asks again.
+    if (newest && newest.id !== top?.id && (!top?.plain || newest.plain) && atTop()) choose(newest);
   });
 
   const rest = entries.filter(({ key }) => key !== top?.id);
@@ -323,6 +324,22 @@ function Exchange({
   /** A message on its way shows, wherever the owner reads. */
   const sent = call === 'send' && pending ? 'request' + pending : null;
   const page = useRef<HTMLDivElement>(null);
+  const foot = useRef<HTMLDivElement>(null);
+  const hasFoot = !!(target || line || (finished && talk));
+  useLayoutEffect(() => {
+    const el = foot.current;
+    const scroller = el?.closest<HTMLElement>('[data-part=subject]');
+    if (!el || !scroller) return;
+    const measure = () => scroller.style.setProperty('--subject-foot', `${el.offsetHeight}px`);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return () => scroller.style.removeProperty('--subject-foot');
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      scroller.style.removeProperty('--subject-foot');
+    };
+  }, [hasFoot]);
   useLayoutEffect(() => {
     if (sent) page.current!.querySelector(`[data-target="${CSS.escape(sent)}"]`)?.scrollIntoView({ block: 'nearest' });
   }, [sent]);
@@ -414,8 +431,8 @@ function Exchange({
         </div>
       </div>
       {children}
-      {(target || line || (finished && talk)) && (
-        <div className="foot">
+      {hasFoot && (
+        <div ref={foot} className="foot">
           {live ? (
             <AgentField dialogue={dialogue} name={name} field={field} line={line} write={write} />
           ) : (

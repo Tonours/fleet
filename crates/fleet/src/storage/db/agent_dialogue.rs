@@ -230,8 +230,8 @@ impl Storage {
         })
     }
 
-    /// Whether `thread` can know a message of the owner that it has not answered:
-    /// it read it, or Fleet tried to type it whole.
+    /// Whether `thread` can know a private message of the owner in this generation:
+    /// it read one, or Fleet tried to type one whole (including after it answered).
     pub(crate) fn owes_agent_reply(
         &self,
         thread: &str,
@@ -241,7 +241,7 @@ impl Storage {
             Ok(query_value(
                 c,
                 "SELECT EXISTS(SELECT 1 FROM desktop_agent_messages m LEFT JOIN asks a ON a.id=m.wake
-                WHERE m.thread=? AND m.generation=? AND m.answered IS NULL
+                WHERE m.thread=? AND m.generation=?
                 AND (m.received IS NOT NULL OR a.session_id IS NOT NULL))",
                 [thread, generation],
             )?

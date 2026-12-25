@@ -738,6 +738,32 @@ impl Storage {
         })
     }
 
+    pub fn open_questions_for_topics(
+        &self,
+        decision_ids: &[&str],
+        thread_ids: &[&str],
+        limit: i64,
+    ) -> Result<Vec<QuestionRecord>, StorageError> {
+        if decision_ids.is_empty() && thread_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.with("read open questions for visible topics", |conn| {
+            let decisions = json_text(decision_ids)?;
+            let threads = json_text(thread_ids)?;
+            query_all(
+                conn,
+                "SELECT * FROM questions
+                 WHERE status = 'open'
+                   AND (id IN (SELECT value FROM json_each(?1))
+                        OR from_thread IN (SELECT value FROM json_each(?2)))
+                 ORDER BY created_at DESC, rowid DESC
+                 LIMIT ?3",
+                params![decisions, threads, limit],
+                question_row,
+            )
+        })
+    }
+
     pub fn open_question_count(&self, project: Option<&str>) -> Result<i64, StorageError> {
         self.with("count open questions", |conn| {
             Ok(conn.prepare_cached("SELECT count(*) FROM questions WHERE status = 'open' AND (?1 IS NULL OR project = ?1)")?.query_row(

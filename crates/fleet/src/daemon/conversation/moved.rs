@@ -722,13 +722,15 @@ mod tests {
             "the row lost is older than that day"
         );
         let whole = end(&read["moved"]);
-        let told = desk.mark(&whole, 0, &whole).unwrap();
+        let start = read["from"].as_i64().unwrap();
+        assert!(start > 0, "effective start skips rows older than a day");
+        let told = desk.mark(&whole, start, &whole).unwrap();
         assert_eq!(names(&told), ["recent"]);
         assert_eq!(
             told["archive"][0]["text"],
             "Depuis ta dernière lecture, 1 nouvelle de mission."
         );
-        let again = desk.mark(&whole, 0, &whole).unwrap();
+        let again = desk.mark(&whole, start, &whole).unwrap();
         assert!(names(&again).is_empty());
         assert_eq!(again["archive"].as_array().unwrap().len(), 1);
 
@@ -742,7 +744,8 @@ mod tests {
             "the reading point is of another history"
         );
         let whole = end(&read["moved"]);
-        let told = desk.mark(&whole, 0, &whole).unwrap();
+        let start = read["from"].as_i64().unwrap();
+        let told = desk.mark(&whole, start, &whole).unwrap();
         assert_eq!(
             told["archive"][0]["text"],
             "Depuis ta dernière lecture, historique incomplet · 1 nouvelle de mission."
@@ -789,7 +792,10 @@ mod tests {
         let read = desk.read();
         let through = end(&read["moved"]);
         assert_eq!(end(&read["page"]), through);
-        let marked = desk.mark(&through, 0, &through).unwrap();
+        assert_eq!(read["page"]["shown"], 1);
+        let marked = desk
+            .mark(&through, read["from"].as_i64().unwrap(), &through)
+            .unwrap();
         assert_eq!(
             marked["archive"][0]["text"],
             "Depuis ta dernière lecture, 1 nouvelle de mission."

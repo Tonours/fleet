@@ -211,10 +211,10 @@ export const decidedOf = (decided: Decided | undefined) =>
     ? decided
     : undefined;
 
-/** A reading ends at its cursor, or before it when facts remain. */
+/** A reading ends at its cursor, or before it when facts remain. A row-less journal keeps a null witness when both match. */
 export const ends = (through: Cursor, more: boolean, from: number, cursor: Cursor) =>
   counted(through.seq) &&
-  named(through.witness, 128) &&
+  (named(through.witness, 128) || (!more && through.witness === null && cursor.witness === null)) &&
   through.epoch === cursor.epoch &&
   through.seq >= from &&
   (more ? through.seq < cursor.seq : through.seq === cursor.seq && through.witness === cursor.witness);

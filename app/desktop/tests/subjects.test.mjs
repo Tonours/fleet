@@ -207,7 +207,7 @@ test('a blocked terminal waits for the owner once, with its subject or alone', (
     { session: 's1', name: 'essai', state: 'blocked' },
     { session: 's2', name: 'veille', state: 'idle' },
   ];
-  const blocked = [{ name: 'portail-export' }, { name: 'essai' }];
+  const blocked = [{ name: 'export' }, { name: 'essai' }];
   const groups = read({ missions, others, needs: { blocked } });
   assert.deepEqual(page(groups), {
     'À toi': ['Essai: bloqué dans son terminal', 'Export: Bloqué'],
@@ -216,17 +216,20 @@ test('a blocked terminal waits for the owner once, with its subject or alone', (
   assert.equal(groups[0].rows[0].request.check.agent, 'essai');
   assert.deepEqual(
     page(read({ others, needs: { blocked } }))['À toi'],
-    ['Portail export: Cet agent est bloqué.', 'Essai: bloqué dans son terminal'],
+    ['Export: Cet agent est bloqué.', 'Essai: bloqué dans son terminal'],
     'the headline counts it, and the reading holds no agent for it',
   );
 });
 
-test('the session of a blocked terminal says whose check it is', () => {
-  const stuck = agent('export', { pane: pane('blocked'), fact: 'Pane blocked' });
-  const check = (id) => ({ name: 'portail-' + id, session: 's-' + id });
-  const rows = (...ids) => page(read({ missions: alone(stuck), needs: { blocked: ids.map(check) } }))['À toi'];
-  assert.deepEqual(rows('photo', 'export'), ['Portail photo: Cet agent est bloqué.', 'Export: Bloqué']);
-  assert.deepEqual(rows('photo'), ['Portail photo: Cet agent est bloqué.', 'Export: Bloqué'], 'the reading cut the other one');
+test('the session of a blocked terminal says whose check it is, or its name, which is the id of its thread', () => {
+  const rows = (blocked, state = 'blocked') => page(read({ missions: alone(agent('export', { pane: pane(state) })), needs: { blocked } }))['À toi'];
+  for (const check of [(id) => ({ name: id, session: 's-' + id }), (id) => ({ name: id })]) {
+    assert.deepEqual(rows(['photo', 'export'].map(check)), ['Photo: Cet agent est bloqué.', 'Export: Bloqué']);
+    assert.deepEqual(rows([check('photo')]), ['Photo: Cet agent est bloqué.', 'Export: Bloqué'], 'the reading cut the other one');
+  }
+  const own = 'Export: Cet agent est bloqué.';
+  assert.deepEqual(rows([{ name: 'export', session: 's-before' }]), [own, 'Export: Bloqué'], 'another terminal of this thread');
+  assert.deepEqual(rows([{ name: 'export' }], 'working'), [own], 'the one that this thread has now works');
 });
 
 test('a blocked terminal keeps its row when the reading cut its check', () => {

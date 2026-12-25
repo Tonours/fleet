@@ -49,6 +49,7 @@
               "state": "working",
               "stage": "needs",
               "fact": "working",
+              "base": "working",
               "branch": "feat/login",
               "limitedUntil": null,
               "activity": null,

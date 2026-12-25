@@ -5,7 +5,7 @@ import { grow } from './growth';
 import { References } from './WebLink';
 import { Reply, ThreadLinks } from './Markdown';
 import { TurnSteps } from './TurnSteps';
-import { missionTitle } from './Titles';
+import { shortName, wholeName } from './names';
 import {
   ArrowDown,
   ArrowUp,
@@ -84,7 +84,7 @@ import {
 } from './dialogueState';
 import { dateLabel, momentLabel } from './board';
 import { linearTicket } from './planning';
-import type { Scope } from './desktop';
+import type { Reading, Scope } from './desktop';
 import { doubtful, Followup } from './Followup';
 import { QueuedMessages, type ChiefQueue } from './ChiefQueue';
 
@@ -485,6 +485,7 @@ function deadlineState(watch: Watch, at: string, quiet: boolean) {
 }
 
 function WatchLine({
+  board,
   item,
   at,
   stop,
@@ -493,6 +494,7 @@ function WatchLine({
   setting,
   offline,
 }: {
+  board: Reading;
   item: Watch;
   at: string;
   quiet: boolean;
@@ -513,14 +515,14 @@ function WatchLine({
   return (
     <article className="mb-4">
       <div className="flex flex-wrap items-baseline justify-between gap-x-5 gap-y-1">
-        <h3>{missionTitle(item.label)}</h3>
+        <h3 title={wholeName(item.label, board)}>{shortName(item.label, board)}</h3>
         <AlertDialog
           trigger={
             <Button variant="outline" disabled={busy}>
               Arrêter le suivi
             </Button>
           }
-          title={`Arrêter le suivi de « ${item.label} » ?`}
+          title={`Arrêter le suivi de « ${shortName(item.label, board)} » ?`}
           action="Arrêter le suivi"
           disabled={busy}
           confirm={stop}
@@ -572,6 +574,7 @@ function WatchLine({
 }
 
 function Tracking({
+  board,
   inspect,
   consult,
   page,
@@ -581,6 +584,7 @@ function Tracking({
   alertsVisit,
   change,
 }: {
+  board: Reading;
   inspect?: Props['inspect'];
   consult?: Props['consult'];
   page: Page;
@@ -668,6 +672,7 @@ function Tracking({
       {watches.map((item) => (
         <WatchLine
           key={item.conversation}
+          board={board}
           item={item}
           at={at}
           quiet={page.quiet}
@@ -1585,7 +1590,12 @@ export function Conversation({
       </article>
     ) : (
       <article key={item.answer.id} data-part="answered" className={isNew(item) ? 'appear' : undefined}>
-        <Answered told={item.answer} open={item.answer.thread ? subjects?.(item.answer.thread) : null} now={poll.at} />
+        <Answered
+          told={item.answer}
+          open={item.answer.thread ? subjects?.(item.answer.thread) : null}
+          board={scope.board}
+          now={poll.at}
+        />
       </article>
     );
   /** Once, after the private read mounts the editor, and after Fleet has its place back. */
@@ -1641,6 +1651,7 @@ export function Conversation({
               )}
               {tracked && (
                 <Tracking
+                  board={scope.board}
                   alertsVisit={alertsVisit}
                   inspect={inspect}
                   consult={consult}
@@ -1655,8 +1666,14 @@ export function Conversation({
                 <Disclosure className="border-0" summary="Historique des missions">
                   {!page.index.length && <p>Aucune conversation de mission.</p>}
                   {page.index.map((item) => (
-                    <Button key={item.id} variant="ghost" size="row" onClick={() => history(item.id, item.label)}>
-                      {missionTitle(item.label)}
+                    <Button
+                      key={item.id}
+                      variant="ghost"
+                      size="row"
+                      title={wholeName(item.label, scope.board)}
+                      onClick={() => history(item.id, item.label)}
+                    >
+                      {shortName(item.label, scope.board)}
                     </Button>
                   ))}
                   {offset > 0 && (
@@ -2037,7 +2054,7 @@ export function Conversation({
               )}
               {messageAvailable && !chiefHome && (
                 <small className="truncate text-xs text-muted-foreground">
-                  {subject ? missionTitle(subject.label) : 'Conversation générale'}
+                  {subject ? shortName(subject.label, scope.board) : 'Conversation générale'}
                 </small>
               )}
               <Button

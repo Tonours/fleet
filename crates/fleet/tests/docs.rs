@@ -76,6 +76,26 @@ fn skills_fleet_skill_md_names_every_command_of_the_usage() {
     assert_eq!(missing_from("skills/fleet/SKILL.md"), Vec::<String>::new());
 }
 
+/// An agent reads the rule in its handoff, in the skill or in the docs: a place left behind asks another question.
+#[test]
+fn the_three_places_give_the_same_rule_for_writing_a_question() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for place in [
+        "crates/fleet/src/daemon/threads/handoff.rs",
+        "skills/fleet/SKILL.md",
+        "docs/threads.md",
+    ] {
+        let text = fs::read_to_string(root.join(place)).expect("place");
+        for rule in [
+            "rite the question alone on its first line, one sentence of at most 120 characters that ends with `?`",
+            "hat it changes comes next, within the first 300 characters",
+            "n option is a short title, and what it costs goes on a second line",
+        ] {
+            assert!(text.contains(rule), "{place}: {rule}");
+        }
+    }
+}
+
 fn protocol_methods() -> std::collections::BTreeMap<String, String> {
     let doc = include_str!("../../../docs/protocol.md");
     let (_, methods) = doc.split_once("## Methods\n").expect("method table");

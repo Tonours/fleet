@@ -1,6 +1,7 @@
 import type { ObservedAgent } from '../agents';
 import { phone, useMedia } from '../media';
-import { capital, inWords } from '../waiting';
+import { capital } from '../names';
+import { inWords } from '../waiting';
 import { Door, joined } from './request';
 
 /** Who works, when nothing waits for the owner. Too many for one line are counted: the number opens them, and only them. */
@@ -26,12 +27,12 @@ export function AtWork({
     const alike = each.filter((other) => other !== agent && other.name === agent.name);
     if (!alike.length) return '';
     const { project, discriminator, sourceLabel } = agent;
-    return ` (${(alike.some((other) => other.project === project) ? discriminator : project) ?? sourceLabel})`;
+    return ` · ${(alike.some((other) => other.project === project) ? discriminator : project) ?? sourceLabel}`;
   };
   const all = each.length <= most;
   const names = joined(
     each.slice(0, all ? most : most - 1).map((agent) => (
-      <Door key={agent.key} open={() => open(agent)}>
+      <Door key={agent.key} open={() => open(agent)} title={agent.fullName ?? undefined}>
         {agent.name}
         {mark(agent)}
       </Door>

@@ -710,12 +710,12 @@ test('The state of a PR carries its hour while GitHub is late', { tag: '@flow' }
   const row = page.getByRole('button', { name: /Affiner les droits/ });
   const state = page.getByRole('complementary', { name: 'État de la PR' });
   await row.click();
-  await expect(row).toContainText('Contrôles en échec · ');
-  await expect(state.getByText('Contrôles en échec', { exact: true })).toBeVisible();
+  await expect(row).toContainText('CI en échec · ');
+  await expect(state.getByText('CI en échec', { exact: true })).toBeVisible();
   late = true;
   await rig.refresh();
-  await expect(row).toContainText('Contrôles en échec à 08:10 · ');
-  await expect(state.getByText('Contrôles en échec à 08:10', { exact: true })).toBeVisible();
+  await expect(row).toContainText('CI en échec à 08:10 · ');
+  await expect(state.getByText('CI en échec à 08:10', { exact: true })).toBeVisible();
 });
 
 test('Every space goes down to the bottom of the window, under a late line too', { tag: '@flow' }, async ({ page }) => {

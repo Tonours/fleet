@@ -123,7 +123,10 @@ const questions = [
   'Autoriser une synchronisation manuelle ?',
 ];
 
-export function scenario(now = Date.parse(fixture.at)) {
+/** When the board of the fixtures was read. */
+export const readAt = Date.parse(fixture.at);
+
+export function scenario(now = readAt) {
   const date = (minutes: number) => new Date(now - minutes * 60000).toISOString();
   const state = { epoch: 'demo', latest: 1200, floor: 1, done: 0, offline: false, settled: false, batch: 0 };
   function page(query: Query = {}): FeedPage {
@@ -196,7 +199,8 @@ export function scenario(now = Date.parse(fixture.at)) {
       slug: names[i],
       state: i ? 'working' : 'blocked',
       stage: i ? 'progress' : 'needs',
-      fact: changes[i],
+      fact: i ? 'Working' : 'le chief décide',
+      base: i ? 'Working' : 'Answer question',
       session: 's' + i,
       pane: { agent: 'Agent ' + (i + 1), state: 'working', harness: 'Codex' },
       note: changes[i],

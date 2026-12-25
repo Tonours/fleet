@@ -13,12 +13,13 @@ import {
   type ObservedRoster,
 } from './agents';
 import { movement, type Asking } from './beside';
-import { dateLabel, type Target } from './board';
+import { dated, dateLabel, type Target } from './board';
 import type { AnswerKeys } from './Decision';
 import type { Reading, Scope } from './desktop';
 import { AgentDialogue, agentDraft, type AgentLatest } from './AgentDialogue';
 import { columns, useMedia } from './media';
 import { behindModal, focusTitle, holdFocus } from './modal';
+import { shortName, wholeName } from './names';
 import { PullSection, seenPull } from './PullSection';
 import { useSingleKeys } from './singleKeys';
 import { Subject } from './Subject';
@@ -36,15 +37,19 @@ const plural = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : 
 
 const excerpt = (text: string) => text.replace(/[*_`#>]+/g, '').replace(/\s+/g, ' ').trim();
 
+type When = (ms: number | string, word?: Parameters<typeof dated>[0]) => string;
+
 /** What the thread is doing right now, from the observed reading and the stream only. */
 function Now({ item, roster, when, latest }: {
   item: ObservedAgent;
   roster: ObservedRoster;
-  when: (ms: number) => string;
+  when: When;
   latest?: AgentLatest;
 }) {
   const said = latest && excerpt(latest.body);
-  const phase = item.phaseLabel && `Phase annoncée · ${item.phaseLabel}`;
+  // The present fact first, then what the terminal and the agent add to it.
+  const [present, ...beside] = [...new Set([item.present, ...item.beside, item.phaseLabel])]
+    .flatMap((label) => (!label ? [] : label === item.phaseLabel ? `Phase annoncée · ${label}` : label));
   const facts = [
     item.tool && <span key="tool">Dernier outil · {item.tool}{item.toolAt != null && <span className="text-muted-foreground tabular-nums"> · {when(item.toolAt)}</span>}</span>,
     item.waitingSummary && <span key="wait">Attente · <References text={item.waitingSummary} repo={item.pull?.repo} /></span>,
@@ -57,10 +62,8 @@ function Now({ item, roster, when, latest }: {
         <h3 className="m-0 text-xs/5 font-semibold text-muted-foreground">
           {roster.stale ? `Au dernier relevé · ${roster.timeLabel}` : 'Maintenant'}
         </h3>
-        <StatusLabel tone={item.tone} className="font-medium">
-          {phase && item.phaseLabel === item.statusLabel ? phase : item.statusLabel}
-        </StatusLabel>
-        {phase && item.phaseLabel !== item.statusLabel && <span className="text-foreground">· {phase}</span>}
+        <StatusLabel tone={item.presentTone} className="font-medium">{present}</StatusLabel>
+        {beside.map((label) => <span key={label} className="text-foreground">· {label}</span>)}
       </div>
       {roster.staleNotice && (
         <StatusLabel as="p" tone="warning" className="m-0 text-sm/5">
@@ -68,11 +71,6 @@ function Now({ item, roster, when, latest }: {
         </StatusLabel>
       )}
       {roster.partialNotice && <p className="m-0 text-sm/5 text-muted-foreground">{roster.partialNotice}</p>}
-      {item.stalled && (
-        <StatusLabel as="p" tone="warning" className="m-0 text-sm/5">
-          Sans activité récente observée dans le terminal.
-        </StatusLabel>
-      )}
       {facts.length > 0 && <p className="m-0 flex flex-wrap gap-x-4 text-sm/5 text-foreground">{facts}</p>}
       {latest && said && (
         <p className="m-0 truncate text-sm/5 text-muted-foreground" title={said}>
@@ -88,7 +86,7 @@ function Now({ item, roster, when, latest }: {
 function Facts({ item, roster, when }: {
   item: ObservedAgent;
   roster: ObservedRoster;
-  when: (ms: number | string) => string;
+  when: When;
 }) {
   const declared = !!item.phaseLabel || !!item.nextStep || !!item.correction || item.dependencies.length > 0;
   const labels = [item.missionTitle, item.slugTitle !== item.missionTitle && item.slugTitle].filter(Boolean).join(' · ');
@@ -96,14 +94,13 @@ function Facts({ item, roster, when }: {
     !declared && 'Aucune phase déclarée dans ce relevé',
     !item.verifiedResult && 'Aucune réussite vérifiée pour ce fil dans ce relevé',
   ].filter(Boolean).join(' · ');
-  const states = [
-    item.terminalStateLabel !== item.statusLabel && item.terminalStateLabel,
-    item.threadStateLabel !== item.statusLabel && item.threadStateLabel,
-  ].filter(Boolean).join(' · ');
+  const states = [...new Set([...item.beside, item.terminalStateLabel, item.threadStateLabel])]
+    .filter((label) => label && label !== item.statusLabel)
+    .join(' · ');
   const source = [
     item.discriminator,
     item.sourceLabel,
-    `${roster.stale ? 'Dernier relevé' : 'Relevé'} de ${roster.timeLabel}`,
+    `${roster.stale ? 'Dernier relevé' : 'Relevé'} ${roster.ofTime}`,
   ].filter(Boolean).join(' · ');
   return (
     <div className="grid gap-2.5">
@@ -120,11 +117,6 @@ function Facts({ item, roster, when }: {
         </div>
         <p className="m-0 text-xs/5 text-muted-foreground tabular-nums">{source}</p>
         {states && <p className="m-0 text-sm/5 text-foreground">{states}</p>}
-        {item.stalled && (
-          <StatusLabel as="p" tone="warning" className="m-0 text-sm/5">
-            Sans activité récente observée dans le terminal.
-          </StatusLabel>
-        )}
         {item.tool && (
           <p className="m-0 text-xs/5 text-muted-foreground">
             Dernier outil observé · {item.tool}
@@ -144,7 +136,7 @@ function Facts({ item, roster, when }: {
             </span>
             {item.workObservedAt != null && (
               <span className="text-xs/5 text-muted-foreground tabular-nums">
-                Annoncé à {when(item.workObservedAt)}
+                Annoncé {when(item.workObservedAt, 'à')}
               </span>
             )}
           </div>
@@ -176,7 +168,7 @@ function Facts({ item, roster, when }: {
                     </StatusLabel>
                     {dep.since != null ? (
                       <span className="text-xs/5 text-muted-foreground tabular-nums">
-                        Depuis {when(dep.since)}
+                        {when(dep.since, 'Depuis')}
                       </span>
                     ) : dep.sinceInvalid ? (
                       <span className="text-xs/5 text-warning">Date non vérifiée</span>
@@ -205,8 +197,8 @@ function Facts({ item, roster, when }: {
           </div>
           <p className="m-0 text-sm/5 text-foreground tabular-nums">
             {item.verifiedResult.completedAt != null
-              ? `Réussi à ${when(item.verifiedResult.completedAt)}`
-              : `Succès observé à ${when(item.verifiedResult.observedAt)} · heure de fin inconnue`}
+              ? `Réussi ${when(item.verifiedResult.completedAt, 'à')}`
+              : `Succès observé ${when(item.verifiedResult.observedAt, 'à')} · heure de fin inconnue`}
           </p>
           {item.verifiedResult.revision && (
             <p className="m-0 text-xs/5 text-muted-foreground">
@@ -372,16 +364,19 @@ export function AgentPane({
   openList: () => void;
 }) {
   const { board } = scope;
-  const when = (ms: number | string) => dateLabel(ms, board.at);
+  const when: When = (ms, word) => (word ? dated(word, ms, board.at) : dateLabel(ms, board.at));
   const digits = useSingleKeys();
   /** The answers show beside it: their digits act from here as from the headline. */
   const answers = useMedia(columns) && digits && asks;
   /** The name that the first column gives it stays for as long as this page. */
-  const [asker, keep] = useState(request?.name);
-  if (request?.name && request.name !== asker) keep(request.name);
-  const agent = item?.name ?? exactRef?.agentName;
-  const about = agent ? [agent, item?.project].filter(Boolean).join(' · ') : (asker ?? 'Un agent');
-  const name = agent ?? about;
+  const [asker, keep] = useState(request);
+  if (request?.name && (request.name !== asker?.name || request.whole !== asker.whole)) keep(request);
+  const whole = item ? (item.fullName ?? item.name) : exactRef && wholeName(exactRef.agentName, board);
+  /** Its whole name and its project, in its head too when another agent has the same name. */
+  const about = whole ? [whole, item?.project].filter(Boolean).join(' · ') : (asker?.whole ?? asker?.name ?? 'Un agent');
+  const twin = item && roster.items.some(({ key, name }) => key !== item.key && name === item.name);
+  const short = item?.name ?? (exactRef && shortName(exactRef.agentName, board));
+  const name = asker?.name ?? (twin ? about : short) ?? about;
   const member = board.desktop.missions
     .find(({ id }) => id === exactRef?.missionId)
     ?.members.find(({ id, generation }) => id === exactRef?.memberId && generation === exactRef.generation);
@@ -481,7 +476,7 @@ export function AgentPane({
     <AgentDialogue
       key={JSON.stringify(target)}
       scope={scope}
-      contact={{ target, name, mission: item.missionTitle || name }}
+      contact={{ target, name: item.name, mission: item.missionTitle || item.name }}
       summary={(latest) => <Now item={item} roster={roster} when={when} latest={latest} />}
     />
   ) : (
@@ -497,7 +492,7 @@ export function AgentPane({
       hidden={hidden}
       data-settled={(covers && settled) || undefined}
       data-asks={answers || undefined}
-      aria-label={`Discussion · ${asker ?? name}`}
+      aria-label={`Discussion · ${name}`}
       onKeyDown={(e) => {
         if (behindModal(e.nativeEvent)) return;
         if (answers && /^[1-9]$/.test(e.key) && !(e.target instanceof HTMLTextAreaElement)) keys.current?.(e);
@@ -513,10 +508,10 @@ export function AgentPane({
         target={target}
         moved={member ? movement(member) : ''}
         shown={shown && !hidden && !one}
-        name={asker ?? about}
+        name={name}
         about={about}
-        dot={<Dot tone={request ? 'attention' : item?.tone} />}
-        state={item?.statusLabel}
+        dot={<Dot tone={request ? 'attention' : item?.presentTone} />}
+        state={item?.present}
         asks={asks}
         request={request}
         details={
@@ -601,7 +596,7 @@ export function AgentsDialog({
         <>
           <h2 className="m-0 text-sm/5 font-semibold text-foreground">Activités observées</h2>
           <p className="m-0 text-xs/5 text-muted-foreground tabular-nums">
-            {roster.stale ? 'Dernier relevé' : 'Relevé'} de {roster.timeLabel} ·{' '}
+            {roster.stale ? 'Dernier relevé' : 'Relevé'} {roster.ofTime} ·{' '}
             {plural(items.length, 'activité observée', 'activités observées')}
           </p>
         </>

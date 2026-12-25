@@ -3,6 +3,7 @@ import { PullLink, References } from '../WebLink';
 import { Dot } from './dot';
 
 const colors = {
+  attention: 'text-foreground',
   success: 'text-success',
   destructive: 'text-destructive',
   warning: 'text-warning',
@@ -19,38 +20,42 @@ export function AgentRow({
 }) {
   const context = [item.project, item.source !== 'member' && item.sourceLabel, item.discriminator]
     .filter(Boolean).join(' · ');
+  const details = [context, ...item.beside].filter(Boolean).join(' · ');
+  const whole = item.fullName ?? undefined;
   const waiting = !item.workObservedInvalid && item.waitingSummary;
   const step = !item.workObservedInvalid && !waiting && item.nextStep;
-  const summary = step || item.tool || (!waiting && item.missionTitle);
+  const mission = item.missionName !== item.name && item.missionName;
+  const summary = step || item.tool || (!waiting && mission);
   const pull = item.pull;
   const showPull = pull && !(summary && new RegExp(`#${pull.number}(?!\\d)`).test(summary));
   const result = item.verifiedResult;
   return (
     <li className="relative grid min-w-0 gap-1 py-3 wrap-anywhere has-[:hover:enabled]:bg-accent/50 motion-safe:transition-colors">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <Dot tone={item.tone} />
+        <Dot tone={item.presentTone} />
         {compact || item.route === 'detail' ? (
           <button
             type="button"
             aria-label={[item.name, context, item.route === 'section' && 'Filtrer les activités'].filter(Boolean).join(' · ')}
+            title={whole}
             onClick={() => onInspect(item)}
             className="min-w-0 max-w-[90%] cursor-pointer rounded-sm text-left text-sm/5 font-medium text-foreground after:absolute after:inset-0 hover:underline focus-visible:-outline-offset-2"
           >
             {item.name}
           </button>
         ) : (
-          <span className="min-w-0 text-sm/5 font-medium">{item.name}</span>
+          <span className="min-w-0 text-sm/5 font-medium" title={whole}>{item.name}</span>
         )}
-        <span className={`ml-auto text-sm ${colors[item.tone]}`}>{item.statusLabel}</span>
+        <span className={`ml-auto text-sm ${colors[item.presentTone]}`}>{item.present}</span>
       </div>
-      {(context || summary || showPull) && (
+      {(details || summary || showPull) && (
         <div className="pl-4 text-sm text-muted-foreground [&_button]:relative">
-          {context}
+          {details}
           {summary && summary !== item.project && (
-            <>{context && ' · '}<References text={summary} repo={pull?.repo} /></>
+            <>{details && ' · '}<References text={summary} repo={pull?.repo} /></>
           )}
           {showPull && (
-            <>{(context || summary) && ' · '}<PullLink repo={pull.repo} number={pull.number} /></>
+            <>{(details || summary) && ' · '}<PullLink repo={pull.repo} number={pull.number} /></>
           )}
         </div>
       )}

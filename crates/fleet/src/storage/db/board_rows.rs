@@ -37,6 +37,7 @@ pub(crate) struct BoardRows {
     pub incidents: BTreeMap<String, Vec<CiIncident>>,
     pub wakes: BTreeMap<String, WakeRecord>,
     pub questions: BTreeMap<String, QuestionRecord>,
+    pub titles: BTreeMap<String, String>,
 }
 
 impl BoardRows {
@@ -106,8 +107,31 @@ impl Storage {
         })
     }
 
+    /// The title of the PR of each thread, from its newest event that names this PR. GitHub lists a PR
+    /// only while it is open, and a thread can have events of another kind or of another PR.
+    pub(crate) fn pull_titles(
+        &self,
+        threads: &[&str],
+    ) -> Result<BTreeMap<String, String>, StorageError> {
+        self.with("read PR titles", |c| {
+            Ok(query_all(
+                c,
+                "SELECT t.id,json_extract(e.body,'$.title') FROM threads t JOIN owner_events e ON e.rowid=(
+                    SELECT rowid FROM owner_events WHERE thread=t.id AND json_extract(body,'$.number')=t.pr_number
+                    AND json_extract(body,'$.title')<>'' ORDER BY created_at DESC,rowid DESC LIMIT 1)
+                 WHERE t.id IN (SELECT value FROM json_each(?))",
+                [json_text(threads)?],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?
+            .into_iter()
+            .collect())
+        })
+    }
+
     pub(crate) fn board_rows(&self, threads: &[&ThreadRecord]) -> Result<BoardRows, StorageError> {
         let links = Rc::new(self.thread_links(threads.iter().copied())?);
+        let titles =
+            self.pull_titles(&threads.iter().map(|t| t.id.as_str()).collect::<Vec<_>>())?;
         let ids: HashSet<_> = threads.iter().map(|t| &t.id).collect();
         let session_ids: HashSet<_> = threads
             .iter()
@@ -132,7 +156,7 @@ impl Storage {
             let ci=query_all(c,"SELECT thread,pr,head,read_at,unobserved<>1 AND checks='running' FROM ci_reads WHERE thread IN (SELECT value FROM json_each(?))",
             [&ids],|r|Ok((r.get(0)?,CiRead{pr:r.get(1)?,head:r.get(2)?,at:r.get(3)?,running:r.get(4)?})))?.into_iter().collect();
             let incidents = ci_recovery::incident_rows(c,&ids)?;
-            Ok(BoardRows {ci,links,sessions,steps,incidents,wakes,questions})
+            Ok(BoardRows {ci,links,sessions,steps,incidents,wakes,questions,titles})
         })
     }
 

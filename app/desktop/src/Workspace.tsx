@@ -30,10 +30,10 @@ import { Stopped, type Stop } from '#components/stopped';
 import { Check } from '#components/verifications';
 import { Button } from '#components/ui/button';
 import { present, questionKey, verificationRecourse } from './board';
-import { type Cursor, type Scope, type Space, pullKey, shortcuts, spaces } from './desktop';
+import { type Cursor, type Reading, type Scope, type Space, pullKey, shortcuts, spaces } from './desktop';
 import type { Decided } from './dialogue';
 import { isDesktopMessageAvailable } from './dialogueState';
-import { DecidedDialog, signed } from './Decided';
+import { DecidedDialog } from './Decided';
 import { Decision, type AnswerKeys } from './Decision';
 import { Help } from './Help';
 import { singleKeys, useSingleKeys } from './singleKeys';
@@ -52,6 +52,7 @@ import { broughtBack, clearing, inView, isRead } from './inView';
 import { threadOf, type Asking } from './beside';
 import { columns, useMedia } from './media';
 import { behindModal, focusTitle, modalOpen, ReturnFocus } from './modal';
+import { wholeName } from './names';
 import { headline } from './opening';
 import { createPlace, type Place, type Unseen } from './place';
 import { Palette, type Goal, type Loaded } from './Palette';
@@ -73,7 +74,7 @@ import { SubjectColumn, useSubject } from './SubjectColumn';
 import { watchdog } from './Titles';
 import { useAnswers } from './useAnswers';
 import { useNews, useVisit } from './visits';
-import { about, countOf, handed, reminder, waitingList, type Waiting } from './waiting';
+import { about, agentOf, countOf, handed, reminder, waitingList, type Waiting } from './waiting';
 import { isRecent, Personal } from './Work';
 import type { ChatReference } from './writing';
 
@@ -95,7 +96,7 @@ type DialogState =
   | 'help'
   | 'search'
   | { kind: 'agents'; filter?: string; only?: string[] }
-  | { kind: 'decided'; decided: Decided }
+  | { kind: 'decided'; decided: Decided; board: Reading }
   | 'queue'
   | Private
   | `${Private}FromQueue`;
@@ -105,6 +106,8 @@ interface Props extends Scope {
   main: RefObject<HTMLElement | null>;
   context: RefObject<{ cursor?: Cursor; threads?: string[] }>;
   retry: () => void;
+  /** The day of the reader. A board that outlives it is drawn again: its dates are then written whole. */
+  day: string;
   /** The scroller is announced under the name of the space it shows. */
   announce: (space: string) => void;
   /** Hand the tools of the board to the menu of the bar. */
@@ -326,7 +329,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   const daemonKey = board.daemon ? JSON.stringify(board.daemon) : null;
   const roster = useMemo(() => observedAgents(board, {
     offline: props.disabled, target: props.target, connection: daemonKey,
-  }), [board, props.disabled, props.target, daemonKey]);
+  }), [board, props.disabled, props.target, daemonKey, props.day]);
   useLayoutEffect(() => {
     if (!checks) setDialog((open) => (typeof open === 'string' && open.startsWith('access') ? undefined : open));
     if (!blockages) setDialog((open) => (typeof open === 'string' && open.startsWith('blockages') ? undefined : open));
@@ -346,7 +349,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   const landed = useRef<{ focus: Element | null; top: number }>(null);
   // A space not redrawn yet still holds the actions of an earlier drawing.
   const shown = useRef(space);
-  const [picked, pick] = useState<Waiting | undefined>(() => (pending ? undefined : waitingList(present(board))[0]));
+  const [picked, pick] = useState<Waiting | undefined>(() => (pending ? undefined : waitingList(present(board), board)[0]));
   const loaded = useRef<Loaded[]>([]);
   // What had the focus when the palette opened: the palette owns it from then on.
   const before = useRef<Element>(null);
@@ -356,7 +359,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   const [absent, setAbsent] = useState<string>();
   // A general conversation reached through the palette checks no pending message by itself.
   const [deferred, defer] = useState(false);
-  const { summary } = useReturn(props, space, (decided) => setDialog({ kind: 'decided', decided: signed(decided, board) }));
+  const { summary } = useReturn(props, space, (decided) => setDialog({ kind: 'decided', decided, board }));
   const following = useMedia('(min-width: 137.5rem)');
   const nav = document.getElementById('spaces');
   const noticeSlot = document.getElementById('notices');
@@ -397,7 +400,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     key: `id:${kept}`,
     question: { id: kept, asker: '', text: held?.text ?? 'Envoi en attente', actionable: true },
   };
-  const waits = waitingList({ questionEntries: unread ? [unread, ...questionEntries] : questionEntries, verifications });
+  const waits = waitingList({ questionEntries: unread ? [unread, ...questionEntries] : questionEntries, verifications }, board);
   const known = picked && waits.find(({ key }) => key === picked.key);
   const lost = picked?.question?.id && d.decisions && picked.question.actionable &&
     !known?.question?.actionable && !kept && !committed.includes(picked.question.id)
@@ -407,7 +410,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   const asks = first?.question;
   /** One that keeps the place stays an answer to give or to verify, even if its thread has ended meanwhile. */
   const deciding = asks?.id && d.decisions && (asks.actionable || asks.id === kept) ? { id: asks.id, text: asks.text } : undefined;
-  const [asking, setAsking] = useState<{ decision: string; question?: Prompt | null }>();
+  const [asking, setAsking] = useState<{ decision: string; question?: Prompt | null; name?: string }>();
   const told = lost ?? asks;
   /** Undefined while its decision is being read, null when it cannot be. */
   const read = told?.id && asking?.decision === told.id ? asking.question : undefined;
@@ -420,7 +423,8 @@ export const Workspace = memo(function Workspace(props: Props) {
     id: requestId,
     decision: told?.id,
     thread: read === undefined && deciding && !props.disabled ? undefined : (read?.thread ?? threadOf(told?.asker, d.missions)),
-    name: question?.asker ?? told?.asker,
+    name: question ? asking?.name : (lost ? picked : first)?.name,
+    whole: question ? wholeName(agentOf(question), board) : (lost ? picked : first)?.whole,
     text: words === undefined || watchdog(words) ? undefined : words,
     question,
     asked: told?.createdAt,
@@ -692,7 +696,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       const answerable = id && question.actionable && d.decisions && !committed.includes(id);
       if (found) toRequest(found);
       else if (answerable) {
-        toRequest(waitingList({ questionEntries: [{ key: questionKey(question), question }], verifications: [] })[0]);
+        toRequest(waitingList({ questionEntries: [{ key: questionKey(question), question }], verifications: [] }, board)[0]);
       } else miss('Décision');
       return;
     }
@@ -935,7 +939,7 @@ export const Workspace = memo(function Workspace(props: Props) {
           {leads.some(({ open }) => !open) && ' ' + verificationRecourse(props.target)}
         </>
       )}
-      told={!wide && request && last ? handed(last.recipients, true).join(' ') : null}
+      told={!wide && request && last ? handed(last.recipients, board, true).join(' ') : null}
       label={lost || asks ? 'À décider' : 'À vérifier'}
       beside={subject.beside}
       write={d.dialogue ? writeToChief : undefined}
@@ -950,6 +954,8 @@ export const Workspace = memo(function Workspace(props: Props) {
           {lost ? (
             <LostDecision
               question={lost}
+              name={picked?.name}
+              whole={picked?.whole}
               headingId={askedId}
               at={board.at}
               readOnly={!!known}
@@ -979,7 +985,7 @@ export const Workspace = memo(function Workspace(props: Props) {
                   pick(undefined);
                   hold(undefined);
                 }}
-                onAsk={(question) => setAsking({ decision: deciding.id, question })}
+                onAsk={(question, name) => setAsking({ decision: deciding.id, question, name })}
                 onAnswered={confirm}
                 headingId={askedId}
                 keys={keys}
@@ -991,6 +997,8 @@ export const Workspace = memo(function Workspace(props: Props) {
           ) : first?.check ? (
             <Check
               item={first.check}
+              name={first.name}
+              whole={first.whole}
               target={props.target}
               headingId={askedId}
               openQueue={openQueue}
@@ -1002,7 +1010,14 @@ export const Workspace = memo(function Workspace(props: Props) {
             />
           ) : asks ? (
             <div data-part="readonly-decision">
-              <Asked headingId={askedId} name={asks.asker} text={asks.text} until={asks.deadline} at={board.at}>
+              <Asked
+                headingId={askedId}
+                name={first?.name}
+                whole={first?.whole}
+                text={asks.text}
+                until={asks.deadline}
+                at={board.at}
+              >
                 {advice && <p className={prose}>Recommandation · {advice.split('\n')[0]}</p>}
               </Asked>
               <StatusLabel as="p" tone="warning" className="mt-3 mb-0 text-sm/5">
@@ -1124,7 +1139,7 @@ export const Workspace = memo(function Workspace(props: Props) {
               close={() => setDialog(undefined)}
             />
           ) : typeof dialog === 'object' ? (
-            <DecidedDialog decided={dialog.decided} close={() => setDialog(undefined)} />
+            <DecidedDialog decided={dialog.decided} board={dialog.board} close={() => setDialog(undefined)} />
           ) : dialog === 'queue' ? (
             <Queue
               scope={props}

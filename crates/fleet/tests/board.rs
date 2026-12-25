@@ -1228,7 +1228,7 @@ fn panel_snapshot() -> Value {
     })));
     let mut thread = working();
     thread["branch"] = json!("feat/login");
-    thread["pr"] = json!({ "number": 87, "state": "open", "waiting": null, "url": "https://github.com/o/r/pull/87" });
+    thread["pr"] = json!({ "number": 87, "title": "Log in\nwith a key", "state": "open", "waiting": null, "url": "https://github.com/o/r/pull/87" });
     thread["ticket"] = json!({ "identifier": "ENG-12", "title": "Log\nin" });
     value["threads"] = json!({ "items": [thread], "more": 0 });
     value["panes"] = json!([idle_pane("s9", "scratch")]);
@@ -1478,6 +1478,8 @@ fn thread_rows_carry_the_progress_note() {
         .find(|member| member["id"] == "t1")
         .expect("member");
     assert_eq!(member["note"], json!("review round 1"));
+    // The present fact is also sent alone, without the note and its signals.
+    assert_eq!(member["base"], json!("#87 · Status unavailable"));
     assert_eq!(member["noteAt"], thread_note_at(&value));
     assert_eq!(member["kept"], json!(false));
     let signal = "note: review round 1 (4m ago)";
@@ -1841,10 +1843,11 @@ fn builds_the_panel_data_as_json() {
         thread["members"],
         json!([{
             "id": "t1", "project": "p1", "slug": "login", "state": "working", "stage": "progress",
-            "fact": thread["members"][0]["fact"], "branch": "feat/login", "session": null,
+            "fact": thread["members"][0]["fact"], "base": "Answer question",
+            "branch": "feat/login", "session": null,
             "pane": null, "limitedUntil": null,
             "activity": null, "wake": null, "checks": null, "review": null, "note": null, "noteAt": null, "kept": false,
-            "pr": { "number": 87, "state": "open", "waiting": null, "url": "https://github.com/o/r/pull/87" },
+            "pr": { "number": 87, "title": "Log in with a key", "state": "open", "waiting": null, "url": "https://github.com/o/r/pull/87" },
             "ticket": { "identifier": "ENG-12", "title": "Log in", "url": null },
         }])
     );
@@ -2862,6 +2865,24 @@ fn keeps_a_thread_blocked_on_a_question_in_its_stage_unless_the_question_is_esca
     assert!(rows[0].starts_with("  ? login"));
     assert!(rows[0].contains("Answer question"));
     assert!(lines.iter().all(|line| !line.starts_with("In progress")));
+}
+
+// it: tells a client which thread asks the owner: the fact of a blocked thread names the chief in every case
+#[test]
+fn the_base_of_a_thread_says_when_one_of_its_questions_waits_for_the_owner() {
+    let asked = |id: &str| open_question(id, json!({ "thread": "t1" }), "Which scope?", json!([]));
+    let mut value = empty_with(needs_with(json!({
+        "questions": { "items": [asked("Q1"), asked("Q2")], "more": 0 },
+    })));
+    value["threads"]["items"] = json!([
+        thread_of("t1", "login", "blocked", json!({})),
+        thread_of("t2", "logout", "blocked", json!({ "parent": "t1" })),
+    ]);
+    let board = board_json(&snap(&value), None).expect("json");
+    let members = &board["stages"][0]["topics"][0]["members"];
+    let said = |index: usize| ["id", "fact", "base"].map(|key| members[index][key].clone());
+    assert_eq!(said(0), ["t1", "le chief décide", "Answer question"]);
+    assert_eq!(said(1), ["t2", "le chief décide", "le chief décide"]);
 }
 
 #[test]
@@ -5024,6 +5045,95 @@ fn names_ci_only_for_a_fresh_observation_of_the_threads_own_pr() {
     read.read_at = now();
     read.prs[0].url = "https://github.com/other/r/pull/7".into();
     assert_eq!(actor(&read), Value::Null);
+}
+
+// it: (no TS counterpart) a merged PR leaves GitHub's list, its title stays in the events of its thread
+#[test]
+fn the_pr_of_a_thread_has_the_last_title_that_its_events_tell() {
+    use fleet::storage::db::{EventChanges, EventKind, NewEvent, PrState, ThreadPr};
+    let Seeded { storage, _dir, .. } = seeded();
+    for (id, number) in [("merged", Some(7)), ("untold", Some(8)), ("plain", None)] {
+        storage.record_thread(&new_thread(id, id, None)).unwrap();
+        storage.prepare_thread(id, Some((id, "main"))).unwrap();
+        storage
+            .set_thread_state(id, ThreadState::Working, &ThreadFields::default())
+            .unwrap();
+        let pr = number.map(|number| ThreadPr {
+            number,
+            url: format!("https://github.com/o/r/pull/{number}"),
+            state: PrState::Merged,
+            waiting: None,
+        });
+        storage.set_thread_pr(id, pr.as_ref()).unwrap();
+    }
+    for (minutes, kind, thread, body) in [
+        (
+            50,
+            EventKind::Red,
+            "merged",
+            json!({ "number": 7, "title": "First words" }),
+        ),
+        (
+            40,
+            EventKind::Feedback,
+            "merged",
+            json!({ "number": 7, "title": "Sharpen the rights" }),
+        ),
+        // What came later tells another title: a ticket, another PR, or none.
+        (
+            30,
+            EventKind::Ticket,
+            "merged",
+            json!({ "identifier": "ENG-12", "title": "Log in" }),
+        ),
+        (
+            20,
+            EventKind::Red,
+            "merged",
+            json!({ "number": 9, "title": "Another PR" }),
+        ),
+        (
+            10,
+            EventKind::Red,
+            "merged",
+            json!({ "number": 7, "title": "" }),
+        ),
+        (
+            10,
+            EventKind::Red,
+            "plain",
+            json!({ "number": 7, "title": "Sharpen the rights" }),
+        ),
+    ] {
+        let event = NewEvent {
+            kind,
+            subject: format!("{thread}:{minutes}"),
+            body,
+            thread: Some(thread.into()),
+        };
+        storage
+            .apply_events(
+                &EventChanges {
+                    events: vec![event],
+                    ..EventChanges::default()
+                },
+                &iso(now() - minutes * MINUTE),
+            )
+            .unwrap();
+    }
+    let mut board = deps(
+        &storage,
+        spec_of(&fleet_dir()),
+        pane_fn(Box::new(|_| Ok(PaneStatus::Gone))),
+    );
+    board.now = Some(Rc::new(now));
+    let snapshot = snapshot_of(&board);
+    assert_eq!(
+        thread_json(&snapshot, "merged")["pr"]["title"],
+        "Sharpen the rights"
+    );
+    assert_eq!(thread_json(&snapshot, "untold")["pr"].get("title"), None);
+    assert_eq!(thread_json(&snapshot, "plain")["pr"], Value::Null);
 }
 
 // it: adds the live relay to each thread row, kept and recent ones too, none without one or once stopped

@@ -165,7 +165,7 @@ export function Subject({
               e.preventDefault();
               write();
             }}
-            className="min-w-0 shrink-[99999] truncate font-semibold outline-none max-[75rem]:whitespace-normal"
+            className="min-w-0 shrink-[99999] truncate font-semibold outline-none max-[75rem]:whitespace-normal!"
           >
             {name}
           </h2>

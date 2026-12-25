@@ -37,7 +37,7 @@ async function open(page: Page, read: Read) {
 const stopped = (page: Page) => line(page).getByRole('status');
 const limited = 'Aperçu limité. Mets Fleet à jour pour répondre et lui écrire d’ici.';
 /** The hour of a reading, on its own day. */
-const hour = (at: string) => dateLabel(at, at);
+const hour = (at: string) => dateLabel(at, at, new Date(at));
 
 const refresh = (page: Page) => tool(page, /^Actualiser/);
 
@@ -50,7 +50,7 @@ test('prioritizes the open question and distinguishes own PRs and requested revi
   await expect(page.locator('dl div').first()).toHaveText('Mes PR3');
   await expect(page.locator('dt').last()).toHaveText('Reviews demandées');
   await expect(page.locator('dd').last()).toHaveText('1 parmi les 50 plus anciennes');
-  await expect(page.getByRole('article').first()).toContainText('navigation');
+  await expect(page.getByRole('article').first()).toContainText('Navigation');
   // The bar holds the name and the source, nothing else: this daemon has no space to go to.
   await expect(page.getByRole('banner')).toHaveText('FleetCe poste');
   await expect(stopped(page)).toHaveText(limited);
@@ -78,7 +78,7 @@ test('polling preserves the dated snapshot and scroll anchor through a restart',
   const main = page.getByRole('main');
   await expect(stopped(page)).toHaveText(limited);
   await main.evaluate(el => { el.scrollTop = 470; });
-  const position = () => page.getByRole('article').filter({ hasText: 'sujet-6' })
+  const position = () => page.getByRole('article').filter({ hasText: 'Sujet 6' })
     .evaluate(el => el.getBoundingClientRect().top);
   const y = await position();
   await page.clock.fastForward(5100);
@@ -139,6 +139,7 @@ for (const [failure, message] of [
 }
 
 test('stale and incomplete data is explicit even on a narrow display', { tag: '@component' }, async ({ page }) => {
+  await page.clock.install({ time: new Date(fixture.at) });
   await page.setViewportSize({ width: 350, height: 460 });
   const stale: Snapshot & { prs: object } = structuredClone(fixture);
   stale.needsYou.questions.items = [];

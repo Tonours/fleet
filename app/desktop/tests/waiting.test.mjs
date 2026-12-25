@@ -13,10 +13,11 @@ const board = (needsYou) => ({
   prs: { total: 0, read: 0, requests: [] },
 });
 const page = (...items) => ({ items, more: 0 });
+const list = (needsYou, options) => waitingList(present(board(needsYou), options), board(needsYou));
 const ask = (id, asker, text, createdAt) => ({ id, asker, text, createdAt, actionable: true });
 
 test('a check keeps its key when another one leaves, and two alike have two keys', () => {
-  const keys = (...unknown) => waitingList(present(board({ unknown: page(...unknown) }))).map(({ key }) => key);
+  const keys = (...unknown) => list({ unknown: page(...unknown) }).map(({ key }) => key);
   const sent = { agent: 'Page des tarifs', summary: 'Prévenir sur Slack' };
   const paid = { agent: 'Factures', summary: 'Relancer le client' };
   assert.equal(keys(paid, sent)[1], keys(sent)[0]);
@@ -24,7 +25,7 @@ test('a check keeps its key when another one leaves, and two alike have two keys
 });
 
 test('two checks that read the same are told apart by what the daemon calls them, even once one leaves', () => {
-  const told = (needs) => waitingList(present(board(needs))).map((one) => [one.key, about(one).canonical]);
+  const told = (needs) => list(needs).map((one) => [one.key, about(one).canonical]);
   const ids = ['01K1', '01K2', '01K3'];
   const checks = {
     unknown: ids.map((id) => ({ id, agent: 'Page des tarifs', summary: 'Prévenir sur Slack' })),
@@ -41,23 +42,29 @@ test('two checks that read the same are told apart by what the daemon calls them
   }
 });
 
+test('a blocked agent keeps its key when the title of its PR gives it another name', () => {
+  const read = (...items) => {
+    const b = { ...board({ blocked: page({ name: 'api-12-ci' }) }), prs: { total: 1, read: 1, requests: [], groups: [{ key: 'progress', items }] } };
+    return waitingList(present(b), b)[0];
+  };
+  const [before, after] = [read(), read({ repo: 'acme/api', number: 12, title: 'fix: retry the export' })];
+  assert.deepEqual([before.name, after.name], ['Api 12 ci', 'Retry the export']);
+  assert.equal(after.key, before.key);
+});
+
 test('what waits is in one list, decisions first, then every check', () => {
-  const list = waitingList(
-    present(
-      board({
-        questions: page(
-          ask('q2', 'Prix avec taxe', 'On affiche les prix avec ou sans taxe ?', '2026-12-24T08:20:00.000Z'),
-          ask('q1', 'CI du portail', 'On corrige la cause ? La panne est rare.', '2026-12-24T08:10:00.000Z'),
-        ),
-        unknown: page({ agent: 'Page des tarifs', summary: 'Prévenir sur Slack' }),
-        proposals: page({ agent: 'Factures', summary: 'Publier la version' }),
-        blocked: page({ name: 'Import des contacts' }),
-        trust: page({ project: 'portail' }),
-      }),
+  const all = list({
+    questions: page(
+      ask('q2', 'Prix avec taxe', 'On affiche les prix avec ou sans taxe ?', '2026-12-24T08:20:00.000Z'),
+      ask('q1', 'CI du portail', 'On corrige la cause ? La panne est rare.', '2026-12-24T08:10:00.000Z'),
     ),
-  );
+    unknown: page({ agent: 'Page des tarifs', summary: 'Prévenir sur Slack' }),
+    proposals: page({ agent: 'Factures', summary: 'Publier la version' }),
+    blocked: page({ name: 'Import des contacts' }),
+    trust: page({ project: 'portail' }),
+  });
   assert.deepEqual(
-    list.map(({ name, line }) => [name, line]),
+    all.map(({ name, line }) => [name, line]),
     [
       ['CI du portail', 'On corrige la cause ?'],
       ['Prix avec taxe', 'On affiche les prix avec ou sans taxe ?'],
@@ -67,21 +74,37 @@ test('what waits is in one list, decisions first, then every check', () => {
       ['portail', 'Claude Code ne fait pas encore confiance à ce dépôt.'],
     ],
   );
-  assert.equal(new Set(list.map(({ key }) => key)).size, 6);
+  assert.equal(new Set(all.map(({ key }) => key)).size, 6);
+});
+
+test('two agents that wait never read the same, and one that waits twice keeps its name', () => {
+  const both = {
+    questions: page(ask('q1', 'web/prd-12-export-csv', 'On corrige ?'), ask('q2', 'web/prd-13-export-csv', 'On attend ?')),
+    unknown: page({ agent: 'web/prd-12-export-csv', summary: 'Prévenir sur Slack' }),
+    blocked: page({ name: 'prd-9-tidy-the-menu' }),
+  };
+  assert.deepEqual(
+    list(both).map(({ name, whole }) => [name, whole]),
+    [
+      ['Export csv · PRD-12', 'Export csv · PRD-12'],
+      ['Export csv · PRD-13', 'Export csv · PRD-13'],
+      ['Export csv · PRD-12', 'Export csv · PRD-12'],
+      ['Tidy the menu', 'Tidy the menu · PRD-9'],
+    ],
+  );
+  assert.equal(list({ ...both, questions: page(both.questions.items[0]) })[0].name, 'Export csv');
 });
 
 test('an alert about an agent has the name of its subject, and says in French what to look at', () => {
   const alert =
     'Watchdog: prd-42-export (abc) needs attention. CI failed. Inspect its task and current session before deciding how to continue.';
-  const [first] = waitingList(present(board({ questions: page(ask('q1', 'MCP', alert)) })));
-  assert.deepEqual([first.name, first.line], ['Export · PRD-42', 'Activité de l’agent à vérifier']);
+  const [first] = list({ questions: page(ask('q1', 'MCP', alert)) });
+  assert.deepEqual([first.name, first.whole, first.line], ['Export', 'Export · PRD-42', 'Activité de l’agent à vérifier']);
   assert.equal(about(first).label, '« Activité de l’agent à vérifier »');
 });
 
 test('a message about a question says which one, and leaves the first words to the owner', () => {
-  const [first] = waitingList(
-    present(board({ questions: page(ask('q1', 'CI du portail', 'La panne est rare. On corrige la cause ?')) })),
-  );
+  const [first] = list({ questions: page(ask('q1', 'CI du portail', 'La panne est rare. On corrige la cause ?')) });
   assert.deepEqual(about(first), {
     label: '« On corrige la cause ? »',
     canonical: 'question:q1 « On corrige la cause ? »',
@@ -90,20 +113,19 @@ test('a message about a question says which one, and leaves the first words to t
 
 test('two questions that an older daemon gives without an id are not one, though one agent starts both alike', () => {
   const texts = ['On garde l’ancien format ?\nPour les factures.', 'On garde l’ancien format ?\nPour les exports.'];
-  const list = waitingList(present(board({ questions: page(...texts.map((text) => ask(undefined, 'Factures', text))) })));
-  const told = list.map((one) => about(one).canonical);
+  const told = list({ questions: page(...texts.map((text) => ask(undefined, 'Factures', text))) }).map((one) => about(one).canonical);
   assert.equal(new Set(told).size, 2);
   for (const words of told) assert.match(words, /^question:\S+ « On garde l’ancien format \? »$/);
 });
 
 test('two questions that read the same without an id are one subject for a message, even once one leaves', () => {
   const one = ask(undefined, 'Factures', 'On garde l’ancien format ?');
-  const said = (...items) => waitingList(present(board({ questions: page(...items) }))).map((one) => about(one).canonical);
+  const said = (...items) => list({ questions: page(...items) }).map((one) => about(one).canonical);
   assert.deepEqual(new Set(said(one, one, one)), new Set(said(one)));
 });
 
 test('a message about a check names its subject, and starts with what to ask', () => {
-  const said = (needs) => about(waitingList(present(board(needs)))[0]);
+  const said = (needs) => about(list(needs)[0]);
   assert.deepEqual(said({ unknown: page({ agent: 'Page des tarifs', summary: 'Prévenir sur Slack' }) }), {
     label: 'Page des tarifs',
     canonical: 'check:unknown Page des tarifs, Prévenir sur Slack',
@@ -119,23 +141,25 @@ test('a message about a check names its subject, and starts with what to ask', (
 
 test('two checks that an older daemon gives without an id are one subject for a message, even once one leaves', () => {
   const sent = { agent: 'Page des tarifs', summary: 'Prévenir sur Slack' };
-  const said = (...items) => waitingList(present(board({ unknown: page(...items) }))).map((one) => about(one).canonical);
+  const said = (...items) => list({ unknown: page(...items) }).map((one) => about(one).canonical);
   assert.deepEqual(new Set(said(sent, sent, sent)), new Set(said(sent)));
+  // The Chief gets the whole name: the short one leaves its ticket out.
+  const blocked = about(list({ blocked: page({ name: 'prd-42-export' }) })[0]);
+  assert.deepEqual([blocked.label, blocked.canonical], ['Export', 'check:blocked Export · PRD-42']);
 });
 
 test('a decision that no question tells alone shows how its text starts', () => {
   const text = 'Deux agents ont besoin de la même règle.\n\nOn cache la liste ? On prévient les invités ?';
-  const [first] = waitingList(present(board({ questions: page(ask('q1', 'Droits des invités', text)) })));
+  const [first] = list({ questions: page(ask('q1', 'Droits des invités', text)) });
   assert.equal(first.line, 'Deux agents ont besoin de la même règle.');
 });
 
 test('an answered decision waits no more, and a check without an agent keeps its words', () => {
-  const list = waitingList(
-    present(board({ questions: page(ask('q1', 'CI du portail', 'On corrige ?')), unknown: page({ agent: '', summary: 'Prévenir sur Slack' }) }), {
-      committed: ['q1'],
-    }),
+  const left = list(
+    { questions: page(ask('q1', 'CI du portail', 'On corrige ?')), unknown: page({ agent: '', summary: 'Prévenir sur Slack' }) },
+    { committed: ['q1'] },
   );
-  assert.deepEqual(list.map(({ name, line }) => [name, line]), [[undefined, 'Prévenir sur Slack']]);
+  assert.deepEqual(left.map(({ name, line }) => [name, line]), [[undefined, 'Prévenir sur Slack']]);
 });
 
 const waits = (...names) => names.map((name, i) => ({ key: 'k' + i, name, line: 'Une demande' }));
@@ -169,24 +193,29 @@ test('the line above the field names the only decision that waits, else it count
 });
 
 const to = (state, label = state) => ({ thread: label, label, state });
+const told = (recipients, byName) => handed(recipients, board(), byName);
 
 test('an answer says what the daemon knows of it, and no more', () => {
-  assert.deepEqual(handed([to('delivered')]), ['C’est transmis à l’agent.']);
-  assert.deepEqual(handed([to('pending')]), ['L’agent aura ta réponse à son réveil.']);
-  assert.deepEqual(handed([to('unreachable')]), ['Son agent n’est plus joignable, ta réponse est gardée.']);
-  assert.deepEqual(handed([]), ['Ta réponse est enregistrée.']);
-  assert.deepEqual(handed([to('delivered', 'CI du portail')], true), ['C’est transmis à CI du portail.']);
-  assert.deepEqual(handed([{ thread: 't4', state: 'delivered' }], true), ['C’est transmis à l’agent.']);
+  assert.deepEqual(told([to('delivered')]), ['C’est transmis à l’agent.']);
+  assert.deepEqual(told([to('pending')]), ['L’agent aura ta réponse à son réveil.']);
+  assert.deepEqual(told([to('unreachable')]), ['Son agent n’est plus joignable, ta réponse est gardée.']);
+  assert.deepEqual(told([]), ['Ta réponse est enregistrée.']);
+  assert.deepEqual(told([to('delivered', 'CI du portail')], true), ['C’est transmis à CI du portail.']);
+  assert.deepEqual(told([{ thread: 't4', state: 'delivered' }], true), ['C’est transmis à l’agent.']);
+  // A name that is cut ends the sentence with its own sign.
+  assert.deepEqual(told([to('delivered', 'prd-7-keep-the-filters-of-the-list-on-return')], true), [
+    'C’est transmis à Keep the filters of the list on…',
+  ]);
 });
 
 test('several agents are told together when they are in the same state, by name when they are not', () => {
-  assert.deepEqual(handed([to('delivered', 'a'), to('delivered', 'b')]), ['C’est transmis aux agents.']);
-  assert.deepEqual(handed([to('pending', 'a'), to('pending', 'b')]), ['Les agents auront ta réponse à leur réveil.']);
-  assert.deepEqual(handed([to('unreachable', 'a'), to('unreachable', 'b')]), [
+  assert.deepEqual(told([to('delivered', 'a'), to('delivered', 'b')]), ['C’est transmis aux agents.']);
+  assert.deepEqual(told([to('pending', 'a'), to('pending', 'b')]), ['Les agents auront ta réponse à leur réveil.']);
+  assert.deepEqual(told([to('unreachable', 'a'), to('unreachable', 'b')]), [
     'Leurs agents ne sont plus joignables, ta réponse est gardée.',
   ]);
   assert.deepEqual(
-    handed([to('pending', 'Export'), to('delivered', 'Portail'), to('pending', 'Prix'), { thread: 't4', state: 'unreachable' }]),
+    told([to('pending', 'Export'), to('delivered', 'Portail'), to('pending', 'Prix'), { thread: 't4', state: 'unreachable' }]),
     [
       'C’est transmis à Portail.',
       'Export et Prix auront ta réponse à leur réveil.',

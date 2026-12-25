@@ -16,7 +16,7 @@ import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { Input } from '#components/ui/input';
-import { dateLabel, failureOf, failures } from './board';
+import { dated, dateLabel, failureOf, failures } from './board';
 import {
   label,
   pullKey,
@@ -135,7 +135,7 @@ function Facts({ run, badge = false }: { run: ReviewRun; badge?: boolean }) {
   );
 }
 
-function Outcome({ run, latest }: { run: ReviewRun; latest?: string }) {
+function Outcome({ run, at, latest }: { run: ReviewRun; at: string; latest?: string }) {
   return (
     <div
       data-part="outcome"
@@ -152,7 +152,7 @@ function Outcome({ run, latest }: { run: ReviewRun; latest?: string }) {
           )}
         </strong>
         <time className="text-xs text-muted-foreground">
-          {run.native ? 'Observation' : 'Demande'} · {dateLabel(run.at)}
+          {run.native ? 'Observation' : 'Demande'} · {dateLabel(run.at, at)}
         </time>
       </div>
       <div className="mt-1 text-sm text-muted-foreground">
@@ -317,14 +317,14 @@ function Review({
         </p>
       ))}
       {current.map((r) => (
-        <Outcome key={r.id} run={r} />
+        <Outcome key={r.id} run={r} at={at} />
       ))}
       {group.runs.length > current.length && (
         <Disclosure item summary="Essais précédents">
           {group.runs
             .filter((r) => !candidates.includes(r.head))
             .map((run) => (
-              <Outcome key={run.id} run={run} latest={latest?.head ?? undefined} />
+              <Outcome key={run.id} run={run} at={at} latest={latest?.head ?? undefined} />
             ))}
         </Disclosure>
       )}
@@ -661,7 +661,7 @@ export function Reviews({
                 <ChevronRight aria-hidden className="size-3.5 shrink-0" />
                 <span className="font-medium text-foreground"><PullLink repo={group.repo} number={group.number} /></span>
               </span>
-              <time className="shrink-0">Relevé à {dateLabel(board.at, board.at)}</time>
+              <time className="shrink-0">Relevé {dated('à', board.at, board.at)}</time>
             </div>
             <div className="max-w-(--measure)">
               <div className="py-6">
@@ -700,7 +700,7 @@ export function Reviews({
                     );
                   })}
                   {selected.current.map((run) => (
-                    <Outcome key={run.id} run={run} />
+                    <Outcome key={run.id} run={run} at={board.at} />
                   ))}
                   {!group.observations.length && !selected.current.length && (
                     <p className="text-sm text-muted-foreground">Aucun passage enregistré pour cette révision.</p>
@@ -711,7 +711,7 @@ export function Reviews({
                     {group.runs
                       .filter((r) => !selected.candidates.includes(r.head))
                       .map((run) => (
-                        <Outcome key={run.id} run={run} latest={selected.latest?.head ?? undefined} />
+                        <Outcome key={run.id} run={run} at={board.at} latest={selected.latest?.head ?? undefined} />
                       ))}
                   </Disclosure>
                 )}

@@ -79,9 +79,9 @@ test('G5c · homonyms read apart, dated, and no row leads anywhere', { tag: '@fl
   await consult(page, 3);
   await expect(view(page).getByText('3 sessions bloquées · 1 non bloquée · 0 sans état établi')).toBeInViewport();
   await expect(view(page).getByText('Relevé de 11:00 · 4 sessions ouvertes sur ce poste')).toBeInViewport();
-  await expect(rows(page).nth(0)).toContainText('iris · session 1 sur 3');
-  await expect(rows(page).nth(1)).toContainText('iris · session 3 sur 3');
-  await expect(rows(page).nth(2)).toContainText('nils');
+  await expect(rows(page).nth(0)).toContainText('Iris · session 1 sur 3');
+  await expect(rows(page).nth(1)).toContainText('Iris · session 3 sur 3');
+  await expect(rows(page).nth(2)).toContainText('Nils');
   await expect(rows(page).nth(2)).not.toContainText('session 1 sur 1');
   for (const [at, item, hour] of [[0, 0, '10:00'], [1, 2, '10:02'], [2, 3, '10:00']] as const) {
     await expect(rows(page).nth(at)).toContainText('Réf. ' + blockages.reference(blockages.sessions[item]).slice(0, 8));
@@ -239,7 +239,7 @@ test('G5c · without the capability nothing new is offered or asked', { tag: '@f
   );
   expect(await offered(page)).toEqual(['Accès par dépôt']);
   // Older peers keep their terminal guidance, on the board and in the queue.
-  await expect(request(page)).toContainText('iris, à vérifier\u00a0:');
+  await expect(request(page)).toContainText('Iris, à vérifier\u00a0:');
   await expect(request(page)).toContainText('fleet control');
   await expect(request(page).getByRole('button', { name: /agents bloqués/ })).toHaveCount(0);
   await expect(opening(page)).toContainText('Une demande n’est pas dans ce relevé. Consulte le détail sur ce poste avec fleet control');

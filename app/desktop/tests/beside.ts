@@ -57,13 +57,19 @@ export async function day(
     return project + '/' + slug;
   };
   const waiting = () => asks.filter(({ id }) => ![...receipts.values()].some((one) => one.id === id));
-  const prompt = ({ id, of, text, options = [], minutes = 9, linked: _, ...more }: Ask): Prompt => ({
+  /** Its present fact, as `board/topic.rs` writes it. */
+  const fact = ({ id, state, pr }: Subject) => {
+    if (waiting().some(({ of }) => of === id)) return 'Answer question';
+    if (state === 'blocked') return 'le chief décide';
+    return pr ? `#${pr.number} · Awaiting review` : 'Working';
+  };
+  const prompt = ({ id, of, text, options = [], minutes: _, linked: __, ...more }: Ask): Prompt => ({
     id,
     status: 'open',
     text,
     mode: options.length ? 'single' : 'text',
     seen: 'v1',
-    opened: ago(minutes),
+    opened: 0,
     asker: label(of),
     thread: of,
     project: label(of).split('/')[0],
@@ -89,15 +95,16 @@ export async function day(
         agentStream: true,
         agents: [],
         others: [],
-        missions: subjects.map(({ id, agent, slug, project, state = 'working', stage = 'progress', note = null, pr = null }) => ({
+        missions: subjects.map(({ id, agent, slug, project, state = 'working', stage = 'progress', note = null, pr = null }, i) => ({
           id: 'thread:' + id,
           name: slug,
-          fact: note ?? '',
+          fact: fact(subjects[i]),
           decisions: [],
           members: [
             {
               ...{ id, project, slug, state, stage, note, pr },
-              fact: note ?? '',
+              base: fact(subjects[i]),
+              fact: fact(subjects[i]) + (note ? ` · note: ${note} (1m ago)` : ''),
               generation: createHash('sha256').update(id).digest('hex'),
               privateRoot: 'parent',
               session: 'session-' + id,
@@ -111,8 +118,9 @@ export async function day(
       for (const kind of ['unknown', 'proposals', 'blocked', 'trust'] as const) board.needsYou[kind] = { items: [], more: 0 };
       board.needsYou.questions = {
         items: waiting().map((ask) => {
-          const { id, text, asker, project, opened } = prompt(ask);
-          return { id, text, asker, project, createdAt: new Date(opened).toISOString(), actionable: true };
+          const { id, text, asker, project } = prompt(ask);
+          const createdAt = new Date(ago(ask.minutes ?? 9)).toISOString();
+          return { id, text, asker, project, createdAt, actionable: true };
         }),
         more: 0,
       };

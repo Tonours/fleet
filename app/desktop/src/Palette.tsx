@@ -1,4 +1,4 @@
-import { pullHeading, questionLabel } from './Titles';
+import { questionLabel } from './Titles';
 import { Command } from 'cmdk';
 import { Search, X } from 'lucide-react';
 import { Button } from '#components/ui/button';
@@ -10,6 +10,7 @@ import type { Tool } from '#components/tool-menu';
 import { observedAgents, type AgentExactRef } from './agents';
 import { present, type Question, type Target } from './board';
 import { keyOf, pullKey, spaces, type Reading, type Space } from './desktop';
+import { pullHeading, shortName, wholeName } from './names';
 import { useSingleKeys } from './singleKeys';
 import { waitingList } from './waiting';
 
@@ -85,7 +86,7 @@ function list(
   };
 
   const checks: Entry[] = [];
-  const waits = waitingList({ questionEntries: [], verifications: view.verifications });
+  const waits = waitingList({ questionEntries: [], verifications: view.verifications }, board);
   const projects = new Map<string, number>();
   for (const { kind, title } of view.verifications) {
     if (kind === 'trust') projects.set(title, (projects.get(title) ?? 0) + 1);
@@ -113,7 +114,9 @@ function list(
       verification: { key: waits[index].key, target, epoch },
       name: item.title,
       detail: [item.kindLabel, item.detail].filter(Boolean).join(' · '),
-      also: [item.kind, item.kindLabel, item.detail, item.note, 'a verifier'].filter(Boolean).join(' '),
+      also: [item.kind, item.kindLabel, item.agent && wholeName(item.agent, board), item.agent, item.note, 'a verifier']
+        .filter(Boolean)
+        .join(' '),
     });
   });
   if (view.omitted.total > 0) {
@@ -134,7 +137,8 @@ function list(
       item.source === 'catalogue' ? 'Catalogue' : null,
       item.discriminator && (item.pull ? '#' + item.pull.number : item.slugTitle ?? item.missionTitle),
       item.discriminator,
-      item.statusLabel,
+      item.present,
+      ...item.beside,
       datedLabel,
       destination,
     ]
@@ -177,9 +181,9 @@ function list(
             id: 'question:' + q.id,
             space: 'chief',
             question: q,
-            name: questionLabel(q.text),
+            name: questionLabel(q.text, board),
             also: q.text,
-            detail: q.project ?? q.asker,
+            detail: q.project ?? shortName(q.asker, board),
           })),
       ],
       ['À vérifier', checks],

@@ -1,7 +1,8 @@
 import { Revision } from './Revision';
 import { PullLink } from './WebLink';
 import { usePoll } from './pollClock';
-import { missionDisplay, missionTitle, PullTitle, statusText } from './Titles';
+import { memberState, pullState, statusText } from './facts';
+import { missionDisplay, missionTitle, PullTitle } from './Titles';
 import { PersonalDetail } from './PersonalDetail';
 import type { DiscussionAction } from './Conversation';
 import {
@@ -24,7 +25,7 @@ import { Kbd } from '#components/ui/kbd';
 import { NativeSelect } from '#components/ui/native-select';
 import { cn } from '#lib/utils';
 import { waitingFor } from './activity';
-import { dateLabel, lateHour } from './board';
+import { dateLabel } from './board';
 import type { ReviewResult } from './proofs';
 import { Requests } from './ExistingRequests';
 import { useSingleKeys } from './singleKeys';
@@ -101,7 +102,7 @@ function Agent({ thread, board, mission, member, last, discuss, writeAgent }: Ro
           >
             {estimate && (estimate.late ? ' · Estimation dépassée' : ' · ≈ ' + estimate.percent + ' %')}
           </State>
-          <span className={sentence}>{member.note || statusText(member.fact)}</span>
+          <span className={sentence}>{memberState(member, board).text}</span>
         </span>
       }
     >
@@ -112,7 +113,7 @@ function Agent({ thread, board, mission, member, last, discuss, writeAgent }: Ro
       {member.work && (
         <>
           {member.work.dependencies.map(dep => (
-            <p key={dep.kind + ':' + dep.target}>{waitingFor(mission, dep)} · {dep.reason} · {dateLabel(dep.since, board.at)}</p>
+            <p key={dep.kind + ':' + dep.target}>{waitingFor(mission, dep, board)} · {dep.reason} · {dateLabel(dep.since, board.at)}</p>
           ))}
           {member.work.correction && <p>En correction · {member.work.correction}</p>}
           <p>Prochaine étape · {member.work.nextStep}</p>
@@ -384,7 +385,7 @@ export function Fleet({
                             </span>
                           </span>
                           <strong className="mt-0.5 block line-clamp-2 text-sm font-semibold text-foreground">
-                            {member.work?.correction || member.work?.nextStep || member.note || statusText(member.fact)}
+                            {memberState(member, board).text}
                           </strong>
                         </Button>
                       );
@@ -456,7 +457,7 @@ export function Fleet({
                 </h2>
                 <p className="mt-2 mb-0 max-w-[65ch] text-base text-muted-foreground">
                   {chosenMember
-                    ? chosenMember.note || statusText(chosenMember.fact)
+                    ? memberState(chosenMember, board).text
                     : statusText(chosenMission.fact) || 'Aucun agent sur cette mission.'}
                 </p>
                 {chosenInfo.subtitle && (
@@ -487,7 +488,7 @@ export function Fleet({
                       className="flex items-baseline justify-between gap-3 py-2 text-sm text-foreground"
                     >
                       <span>
-                        <strong>{waitingFor(chosenMission, dep)}</strong> · {dep.reason}
+                        <strong>{waitingFor(chosenMission, dep, board)}</strong> · {dep.reason}
                       </span>
                       <time className="shrink-0 text-xs">{dateLabel(dep.since, board.at)}</time>
                     </div>
@@ -574,7 +575,7 @@ export function Fleet({
                   className="mt-2 -ml-2 h-8 px-2 text-xs font-medium text-foreground"
                   onClick={() => openPr(chosenInfo.pr!)}
                 >
-                  PR #{chosenInfo.pr.number} · {statusText(chosenInfo.pr.fact)}
+                  PR #{chosenInfo.pr.number} · {pullState(chosenInfo.pr.fact, board)}
                   <ArrowUpRight aria-hidden className="size-3.5" />
                 </Button>
               )}
@@ -1031,7 +1032,7 @@ export function Personal({
                           /checks failed|contrôles en échec/i.test(pr.fact) && 'text-destructive font-medium',
                         )}
                       >
-                        {statusText(pr.fact) + lateHour(board)} · {pr.updatedAt ? dateLabel(pr.updatedAt, board.at) : 'Date inconnue'}
+                        {pullState(pr.fact, board)} · {pr.updatedAt ? dateLabel(pr.updatedAt, board.at) : 'Date inconnue'}
                       </span>
                     </Button>
                   ))}
@@ -1091,7 +1092,7 @@ export function Personal({
                       <span>
                         {pr.repo} #{pr.number}
                       </span>
-                      <span>{statusText(pr.fact) + lateHour(board)}</span>
+                      <span>{pullState(pr.fact, board)}</span>
                       {pr.forYou && <StatusLabel badge>Pour toi</StatusLabel>}
                     </span>
                   </>

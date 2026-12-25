@@ -1,5 +1,6 @@
 import { usePoll } from './pollClock';
-import { decisionTitle, missionDisplay, missionTitle, QuestionHeading, statusText, watchdog } from './Titles';
+import { memberState } from './facts';
+import { decisionTitle, missionDisplay, missionTitle, QuestionHeading, watchdog } from './Titles';
 import { MissionDesk } from './MissionDesk';
 import { activeMissions, kinds } from './activity';
 import { Fragment, useMemo, useEffectEvent, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
@@ -140,6 +141,7 @@ function Priority({
     <>
       {/* Keep MissionDesk mounted across temporary partial readings so selection, collapse and scroll return. */}
       <MissionDesk
+        board={board}
         writeAgent={writeAgent}
         scope={editor?.scope}
         at={at}
@@ -300,7 +302,7 @@ function News({
         ))}
         {mission?.members.map((m) => (
           <p key={m.id}>
-            {m.pane?.agent || missionTitle(m.slug)} · {m.note || statusText(m.fact)}
+            {m.pane?.agent || missionTitle(m.slug)} · {memberState(m, board).text}
             {m.pr && (
               <>
                 {' '}

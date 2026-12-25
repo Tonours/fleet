@@ -12034,6 +12034,10 @@ fn board_history_and_retention_seek_by_their_read_keys() {
             "idx_owner_events_kind_subject",
         ),
         (
+            "SELECT rowid FROM owner_events WHERE thread='t' AND json_extract(body,'$.number')=7 ORDER BY created_at DESC,rowid DESC LIMIT 1",
+            "idx_owner_events_thread",
+        ),
+        (
             "SELECT * FROM source_events ORDER BY created_at DESC,id DESC LIMIT 50",
             "idx_source_recent",
         ),

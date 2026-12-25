@@ -104,7 +104,7 @@ pub(super) fn render(
     if !discussion {
         lines.push("Work only in this folder.".into());
     }
-    lines.push("Decide yourself what is reversible and inside your task (a name, an approach, a test, a refactor the task needs), and write each such choice and its reason in your handoff note and in your PR. Ask with `fleet question --text <text> [--option <key>=<label>]...` (`--text-file <path>` for a long text) only for what is irreversible, outside your task, or leaves this machine beyond your branch and its PR, then stop and wait: the daemon types the answer here. Put the decision and what it changes in the question's first 300 characters: whoever decides may do it from that line alone.".into());
+    lines.push("Decide yourself what is reversible and inside your task (a name, an approach, a test, a refactor the task needs), and write each such choice and its reason in your handoff note and in your PR. Ask with `fleet question --text <text> [--option <key>=<label>]...` (`--text-file <path>` for a long text) only for what is irreversible, outside your task, or leaves this machine beyond your branch and its PR, then stop and wait: the daemon types the answer here. Write the question alone on its first line, one sentence of at most 120 characters that ends with `?`. What it changes comes next, within the first 300 characters: whoever decides may do it from those alone. An option is a short title, and what it costs goes on a second line.".into());
     lines.push(EFFECTS_FIRST.into());
     if let Some(rule) = &thread.relay {
         lines.push(rule.clone());

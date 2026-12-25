@@ -600,7 +600,7 @@ test('What the app proposes has its own draft, and the two never leave together'
   await composer(page).fill(mine);
   for (const leaves of [false, true]) {
     await request(page).getByRole('button', { name: 'M’en parler' }).click();
-    await expect(about(page)).toHaveText('À propos de slack');
+    await expect(about(page)).toHaveText('À propos de Slack');
     await expect(composer(page)).toHaveValue(proposed);
     await expect(composer(page)).toBeFocused();
     if (leaves) await composer(page).press('Enter');
@@ -630,21 +630,21 @@ for (const [end, reply] of [['refused', 'rejected'], ['without a receipt', 'time
     const talk = request(page).getByRole('button', { name: 'M’en parler' });
     await composer(page).fill('Où en est la démo ?');
     await talk.click();
-    await expect(about(page)).toHaveText('À propos de slack');
+    await expect(about(page)).toHaveText('À propos de Slack');
     const proposed = await composer(page).inputValue();
     await composer(page).press('Enter');
     await expect(composer(page)).not.toBeEditable();
-    await name(page, 'depot').click();
+    await name(page, 'Depot').click();
     await talk.click();
-    await expect(about(page)).toHaveText('À propos de depot');
+    await expect(about(page)).toHaveText('À propos de Depot');
     answer();
     if (end === 'refused') await expect(page.getByText(/^Envoi refusé/)).toBeVisible();
     if (end === 'without a receipt') await page.getByRole('button', { name: 'Reprendre le brouillon' }).click();
     await expect(composer(page)).toBeEditable();
-    await expect(about(page)).toHaveText('À propos de depot');
+    await expect(about(page)).toHaveText('À propos de Depot');
     await about(page).getByRole('button').click();
     if (reply) {
-      await expect(about(page)).toHaveText('À propos de slack');
+      await expect(about(page)).toHaveText('À propos de Slack');
       await expect(composer(page)).toHaveValue(proposed);
     } else await expect(composer(page)).toHaveValue('Où en est la démo ?');
   });
@@ -804,7 +804,7 @@ test('A file that is still being read leaves with the proposal it was for', { ta
   await about(page).getByRole('button').click();
   await expect(about(page)).toHaveCount(0);
   await talk.click();
-  await expect(about(page)).toHaveText('À propos de slack');
+  await expect(about(page)).toHaveText('À propos de Slack');
   await addFile(page, 'après.txt');
   await readFiles(page);
   await expect(files).toHaveText(/après\.txt/);
@@ -833,7 +833,7 @@ test('A file that is still being read keeps the proposal that another window sen
   await expect.poll(() => page.evaluate((key) => localStorage.getItem(key), kept.pending)).toBe(null);
   await readFiles(page);
   await expect(page.locator('[data-part=attachment-chip]')).toHaveText(/à lire\.txt/);
-  await expect(about(page)).toHaveText('À propos de slack');
+  await expect(about(page)).toHaveText('À propos de Slack');
 });
 
 test('What another window wrote stays when this one sends something else', { tag: '@flow' }, async ({ page }) => {
@@ -948,7 +948,7 @@ test('A message that another window sent leaves the file of this one with what i
   await expect(files).toHaveText([/ici\.txt/]);
   answer!();
   await expect.poll(() => page.evaluate((key) => localStorage.getItem(key), pending)).toBe(null);
-  await expect(about(page)).toHaveText('À propos de slack');
+  await expect(about(page)).toHaveText('À propos de Slack');
   await expect(composer(page)).toHaveValue(text);
   await expect(files).toHaveText([/ici\.txt/]);
 
@@ -1001,13 +1001,13 @@ test('A proposal with a file that is still being read waits under the next one, 
   const files = page.locator('[data-part=attachment-chip]');
   await talk.click();
   await addFile(page, 'pour slack.txt');
-  await name(page, 'depot').click();
+  await name(page, 'Depot').click();
   await talk.click();
-  await expect(about(page)).toHaveText('À propos de depot');
+  await expect(about(page)).toHaveText('À propos de Depot');
   await readFiles(page);
   await expect(files).toHaveCount(0);
   await about(page).getByRole('button').click();
-  await expect(about(page)).toHaveText('À propos de slack');
+  await expect(about(page)).toHaveText('À propos de Slack');
   await expect(files).toHaveText(/pour slack\.txt/);
 });
 
@@ -1032,15 +1032,15 @@ test('A file read once its message is sent, under another proposal, waits in the
   await addFile(page, 'tard.txt');
   await composer(page).press('Enter');
   await expect(page.getByRole('button', { name: 'Vérifier l’envoi' })).toBeVisible();
-  await name(page, 'depot').click();
+  await name(page, 'Depot').click();
   await talk.click();
-  await expect(about(page)).toHaveText('À propos de depot');
+  await expect(about(page)).toHaveText('À propos de Depot');
   await readFiles(page);
   await expect(files).toHaveCount(0);
   silent = false;
   await poll(page);
   await expect(page.locator('[data-part=message]')).toHaveCount(1);
-  await expect(about(page)).toHaveText('À propos de depot');
+  await expect(about(page)).toHaveText('À propos de Depot');
   await about(page).getByRole('button').click();
   await expect(about(page)).toHaveCount(0);
   await expect(files).toHaveText(/tard\.txt/);
@@ -1059,12 +1059,12 @@ test('The cross of a proposal promises the draft of the owner only when it comes
   await composer(page).fill('Où en est la démo ?');
   await talk.click();
   await composer(page).fill('Renvoie-le demain.');
-  await name(page, 'depot').click();
+  await name(page, 'Depot').click();
   await talk.click();
-  await expect(about(page)).toHaveText('À propos de depot');
+  await expect(about(page)).toHaveText('À propos de Depot');
   await expect(cross).toHaveAccessibleName('Retirer');
   await cross.click();
-  await expect(about(page)).toHaveText('À propos de slack');
+  await expect(about(page)).toHaveText('À propos de Slack');
   await expect(composer(page)).toHaveValue('Renvoie-le demain.');
   await expect(cross).toHaveAccessibleName('Retirer, et reprendre ton brouillon');
   await cross.click();
@@ -1216,7 +1216,7 @@ for (const space of ['Fleet', 'Mes PR'])
     if (elsewhere) await tab(page, 'Fleet').click();
     else await expect(headline(page)).toBeFocused();
     await expect(request(page)).toHaveAccessibleName('À décider');
-    await expect(request(page)).toContainText('Ensuite : slack.');
+    await expect(request(page)).toContainText('Ensuite : Slack.');
   });
 
 test('A decision that can no longer be answered keeps its place on the next visit', { tag: '@flow' }, async ({ page }) => {
@@ -1244,7 +1244,7 @@ test('A lost decision names what its button leads to when a check alone is left'
   await rig.refresh();
   await expect(request(page)).toContainText('absente du dernier relevé');
   await card(page).getByRole('button', { name: 'Vérification suivante' }).click();
-  await expect(request(page)).toContainText('slack');
+  await expect(request(page)).toContainText('Slack');
   await expect(request(page)).not.toContainText('absente du dernier relevé');
 });
 
@@ -1402,10 +1402,10 @@ test('Two that work under one name are two, and one that is read twice is one', 
     board.desktop.missions = alike ? [] : ['m1', 'm2'].map((id) => ({ ...mission, id, members: [iris] }));
     board.desktop.others = alike ? ['s1', 's2'].map((session) => ({ session, name: 'Iris', state: 'working' })) : [];
   }, true, true);
-  await expect(line(page)).toHaveText('Iris (Portail) et Iris (Docs) travaillent.');
+  await expect(line(page)).toHaveText('Iris · Portail et Iris · Docs travaillent.');
   alike = true;
   await rig.refresh();
-  await expect(line(page)).toHaveText('Iris (activité 1 sur 2) et Iris (activité 2 sur 2) travaillent.');
+  await expect(line(page)).toHaveText('Iris · activité 1 sur 2 et Iris · activité 2 sur 2 travaillent.');
 });
 
 test('Escape leaves one thing at a time, and nothing picked or written is lost', { tag: '@flow' }, async ({ page }) => {

@@ -1,20 +1,16 @@
 import type { Ref } from 'react';
-import type { Mission, Personal, Reading } from './desktop';
+import { listedPull, memberPull, type Mission, type Personal, type Reading } from './desktop';
 
-import { memberPull } from './agents';
 import { identity } from './requests';
-import { missionTitle } from './activity';
+import { missionTitle, pullHeading, shortName } from './names';
 import { questionAlone, restOf, watchdog } from './question';
 export { missionTitle, watchdog };
 
 /** Find a personal PR linked to any member of a mission. */
 export function linkedPr(mission: Mission, board: Reading): Personal | undefined {
-  const pulls = new Set(mission.members.flatMap((member) => {
-    const pull = memberPull(member);
-    return pull ? [identity(pull)] : [];
-  }));
-  if (pulls.size !== 1) return undefined;
-  return board.prs?.groups?.flatMap((g) => g.items).find((pr) => pulls.has(identity(pr)));
+  const pulls = mission.members.map(memberPull).filter((pull) => pull !== null);
+  if (new Set(pulls.map(identity)).size !== 1) return undefined;
+  return listedPull(pulls[0], board)?.row;
 }
 
 /**
@@ -44,58 +40,6 @@ export function missionDisplay(mission: Mission, board: Reading) {
   };
 }
 
-const facts = new Map([
-  ['Answer question', 'Réponse attendue'],
-  ['Checks failed', 'Contrôles en échec'],
-  ['Awaiting review', 'En attente de relecture'],
-  ['Ready to merge', 'Prête à fusionner'],
-  ['Draft', 'Brouillon'],
-  ['Conflicts with base', 'Conflits avec la branche de base'],
-  ['Blocked by branch rules', 'Fusion bloquée par les règles de la branche'],
-  ['Working', 'En cours'],
-  ['Starting', 'Démarrage'],
-  ['Queued', 'En file'],
-  ['Done', 'Terminé'],
-  ['Failed', 'En échec'],
-  ['Stopped', 'Arrêté'],
-  ['Approved', 'Approuvée'],
-  ['No review required', 'Aucune relecture requise'],
-  ['Changes requested', 'Modifications demandées'],
-  ['Review required', 'Relecture requise'],
-  ['Mergeable', 'Fusion possible'],
-  ['Waiting', 'En attente'],
-  ['no checks', 'Aucun contrôle'],
-  ['blocked by branch rules', 'Fusion bloquée par les règles de la branche'],
-]);
-
-export function statusText(text: string) {
-  return text
-    .split(' · ')
-    .map((part) => facts.get(part) ?? part.replace(/^Checks failed: /, 'Contrôles en échec · '))
-    .join(' · ');
-}
-
-const kinds = new Map([
-  ['fix', 'Correction'],
-  ['feat', 'Fonctionnalité'],
-  ['docs', 'Documentation'],
-  ['chore', 'Maintenance'],
-  ['refactor', 'Refactorisation'],
-  ['test', 'Tests'],
-  ['perf', 'Performance'],
-  ['ci', 'CI'],
-  ['build', 'Compilation'],
-  ['style', 'Style'],
-]);
-
-export function pullHeading(text: string) {
-  const match = /^([a-z]+)(?:\(([^()]+)\))?(!)?:\s+(.+)$/.exec(text);
-  const kind = match && kinds.get(match[1]);
-  if (!match || !kind) return { subject: text };
-  const context = [kind, match[2], match[3] && 'Changement incompatible'].filter(Boolean).join(' · ');
-  return { subject: match[4], context };
-}
-
 export function PullTitle({ text, detail = false }: { text: string; detail?: boolean }) {
   const { subject, context } = pullHeading(text);
   const heading = detail ? (
@@ -113,9 +57,9 @@ export function PullTitle({ text, detail = false }: { text: string; detail?: boo
   );
 }
 
-export function questionLabel(text: string) {
+export function questionLabel(text: string, board: Reading) {
   const report = watchdog(text);
-  return report ? report.title + ' · ' + missionTitle(report.slug) : text;
+  return report ? report.title + ' · ' + shortName(report.slug, board) : text;
 }
 
 export const decisionTitle =

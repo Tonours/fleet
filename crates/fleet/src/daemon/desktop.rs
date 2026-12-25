@@ -586,4 +586,5 @@ fn desktop_keeps_mission_links_and_pid_without_cli_details() {
     assert_eq!(mission["decisions"], json!(["q"]));
     assert_eq!(mission["success"]["label"], "Tests");
     assert_eq!(mission["members"][0]["work"]["phase"], "tests");
+    assert_eq!(mission["members"][0]["base"], "Answer question");
 }

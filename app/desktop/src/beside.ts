@@ -9,7 +9,9 @@ export interface Asking {
   decision?: string;
   /** The one that asks. Undefined while the decision is being read, null when no thread is known. */
   thread?: string | null;
+  /** The name that the first column gives it, and its whole name for the tooltip. */
   name?: string;
+  whole?: string;
   /** What is read beside the answers. The first column tells a check whole, and a report of the watchdog. */
   text?: string;
   /** The question as it is answered, once it is read. */

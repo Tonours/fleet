@@ -5,8 +5,8 @@ import { cn } from '#lib/utils';
 import { dateLabel } from './board';
 import type { Reading } from './desktop';
 import type { Decided, DecidedItem } from './dialogue';
+import { point, shortName, wholeName } from './names';
 import { usePoll } from './pollClock';
-import { missionDisplay, missionTitle } from './Titles';
 import { inWords, some } from './waiting';
 
 const step = 5;
@@ -39,20 +39,8 @@ export function DecidedLine({ decided, open }: { decided: Decided; open: () => v
   );
 }
 
-/**
- * The same decisions, each signed with the mission of the agent that asked, else with the name it had. The page
- * keeps them with it: a pull request or a mission that arrives changes no line under the reader.
- */
-export function signed(decided: Decided, board: Reading): Decided {
-  const sign = ({ thread, asker }: DecidedItem) => {
-    const mission = board.desktop.missions.find((m) => m.members.some((x) => x.id === thread));
-    return mission ? missionDisplay(mission, board).title : asker && missionTitle(asker);
-  };
-  return { ...decided, items: decided.items.map((item) => ({ ...item, asker: sign(item) })) };
-}
-
 /** What « Tranché pour toi » holds, five answers at a time. Its title and its frame belong to its place. */
-function DecidedPage({ decided, when }: { decided: Decided; when: (at: string) => string }) {
+function DecidedPage({ decided, board, when }: { decided: Decided; board: Reading; when: (at: string) => string }) {
   const { items } = decided;
   const [shown, show] = useState(step);
   const rest = items.length - shown;
@@ -75,7 +63,14 @@ function DecidedPage({ decided, when }: { decided: Decided; when: (at: string) =
             <p className={words}>{item.answer}</p>
             {item.why && <p className={words}>{item.why}</p>}
             <p className="m-0 mt-1 text-sm">
-              {item.asker ?? 'On demandait'}, <time dateTime={item.at}>{when(item.at)}</time>.{authors[item.by]}
+              {item.asker ? (
+                <span title={wholeName(item.asker, board)}>{shortName(item.asker, board)}</span>
+              ) : (
+                'On demandait'
+              )}
+              , <time dateTime={item.at}>{when(item.at)}</time>
+              {point(when(item.at))}
+              {authors[item.by]}
             </p>
           </li>
         ))}
@@ -92,8 +87,11 @@ function DecidedPage({ decided, when }: { decided: Decided; when: (at: string) =
   );
 }
 
-/** The page over the window. It keeps what it was opened with: a later reading changes nothing in it. */
-export function DecidedDialog({ decided, close }: { decided: Decided; close: () => void }) {
+/**
+ * The page over the window. It keeps what it was opened with, and `board`, the reading that names the agents: a later
+ * one changes nothing in it.
+ */
+export function DecidedDialog({ decided, board, close }: { decided: Decided; board: Reading; close: () => void }) {
   const { at: now } = usePoll();
   return (
     <Dialog
@@ -102,7 +100,7 @@ export function DecidedDialog({ decided, close }: { decided: Decided; close: () 
       close={close}
       dismissible
     >
-      <DecidedPage decided={decided} when={(at) => dateLabel(at, now)} />
+      <DecidedPage decided={decided} board={board} when={(at) => dateLabel(at, now)} />
     </Dialog>
   );
 }

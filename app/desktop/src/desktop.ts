@@ -100,12 +100,15 @@ export interface Member {
   state: string;
   stage: string;
   fact: string;
+  /** The fact without its signals or the agent's note. An older daemon does not send it. */
+  base?: string | null;
   note: string | null;
   session: string | null;
   wake: string | null;
   pane: { agent: string | null; harness: string; state: string } | null;
   activity: { tool: string | null; at: string | null; stalled: boolean } | null;
-  pr: { number: number; state: string; url: string | null } | null;
+  /** The title stays once the PR has left the list. An older daemon does not send it. */
+  pr: { number: number; title?: string | null; state: string; url: string | null } | null;
 }
 export interface Mission {
   ticket?: { identifier: string; title: string; url: string | null } | null;
@@ -198,9 +201,47 @@ export const missionOf = (missions: Mission[], agent: { name: string; project: s
     m.members.some((x) => x.pane?.agent === agent.name && (!agent.project || x.project === agent.project)),
   );
 
+/** The lists show this agent: it is not over, and something says that it exists. */
+export function isIncludedMember(member: Member): boolean {
+  if (['resolved', 'failed'].includes(member.state) || member.stage === 'done') return false;
+  return (
+    member.pane != null ||
+    member.session != null ||
+    member.work != null ||
+    ['working', 'blocked', 'sleeping', 'starting'].includes(member.state)
+  );
+}
+
 /** One pull request in one space. GitHub ignores the case of a repository. */
 export const pullKey = (space: 'personal' | 'reviews', pr: { repo: string; number: number }) =>
   space + ':' + pr.repo.toLowerCase() + '#' + pr.number;
+
+export interface AgentPull {
+  repo: string;
+  number: number;
+  url: string;
+}
+
+const pullUrlPattern = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/([1-9]\d*)\/?$/i;
+
+/** The pull request that a thread holds, when its link names the same one. */
+export function memberPull(member: Member): AgentPull | null {
+  const pr = member.pr;
+  if (!pr?.url) return null;
+  const match = pullUrlPattern.exec(pr.url);
+  if (!match || Number(match[2]) !== pr.number) return null;
+  return { repo: match[1], number: pr.number, url: pr.url };
+}
+
+/** The row of « Mes PR » that shows a pull request, and the key of its group. */
+export function listedPull(pull: { repo: string; number: number } | null, board: Snapshot) {
+  if (!pull) return null;
+  for (const { key, items } of board.prs?.groups ?? []) {
+    const row = items.find((item) => item.number === pull.number && pullKey('personal', item) === pullKey('personal', pull));
+    if (row) return { group: key, row };
+  }
+  return null;
+}
 
 export const labels: Record<string, string> = {
   working: 'En cours',

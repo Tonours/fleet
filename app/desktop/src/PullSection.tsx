@@ -3,13 +3,13 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type 
 import { Dot } from '#components/dot';
 import { Button } from '#components/ui/button';
 import { cn } from '#lib/utils';
-import { memberPull, type AgentPull } from './agents';
-import { dateLabel, lateHour } from './board';
-import { label, type Member, type Reading, type Scope } from './desktop';
+import { dated, lateHour } from './board';
+import { label, memberPull, type AgentPull, type Member, type Reading, type Scope } from './desktop';
+import { statusText } from './facts';
+import { capital, pullHeading } from './names';
 import { checksLine, unfolded } from './pull';
 import { FileChanges, NextFiles } from './PullFiles';
 import { identity } from './requests';
-import { pullHeading, statusText } from './Titles';
 import { usePull } from './usePull';
 import { useWebLink, WebLink } from './WebLink';
 
@@ -33,7 +33,8 @@ export function seenPull(member: Member, board: Reading): SeenPull | null {
     if (!row) continue;
     const [fact] = (key === 'merge' ? 'Ready to merge' : row.fact).split(' · ');
     const [words] = statusText(fact).split(' · ');
-    if (words !== fact) seen.state = words;
+    // Beside « PR 241 », « PR prête à fusionner » would say the word twice.
+    if (words !== fact) seen.state = capital(words.replace(/^PR /, ''));
     if (key === 'merge') seen.tone = 'success';
     else if (fact.startsWith('Checks failed')) seen.tone = 'destructive';
     if (row.head) seen.known = { title: row.title, head: row.head, fact };
@@ -128,7 +129,7 @@ function KnownPull({
 
   const reading = busy || unread || due;
   const blocked = reading || stale || !!problem;
-  const when = told?.at && Date.parse(now) - Date.parse(told.at) > fresh ? dateLabel(told.at, now) : '';
+  const when = told?.at && Date.parse(now) - Date.parse(told.at) > fresh ? dated('à', told.at, now) : '';
   return (
     <>
       <div className="px-(--inset) pt-1 pb-4 text-base wrap-anywhere text-muted-foreground *:max-w-(--line)">
@@ -159,7 +160,7 @@ function KnownPull({
           </p>
         ) : detail ? (
           <p className="appear m-0 text-base">
-            {checksLine(detail.checks, when && (when.includes('/') ? 'le ' : 'à ') + when).map((part, i) =>
+            {checksLine(detail.checks, when).map((part, i) =>
               typeof part === 'string' ? (
                 part
               ) : (

@@ -1,4 +1,5 @@
-import { capital, inWords } from './waiting.ts';
+import { capital, point } from './names.ts';
+import { inWords } from './waiting.ts';
 
 export type Check = { name: string; status: string; url: string | null };
 export type Checks = { partial: boolean; summary: string | null; items: Check[] };
@@ -77,7 +78,10 @@ export function checksLine({ items, partial }: Checks, moment?: string): Part[] 
   }
   if (partial) clauses.push(['d’autres n’ont pas été lus']);
   const parts = clauses.flatMap((clause, i) => (i ? [', ', ...clause] : clause)).filter(Boolean);
-  return [...parts, '.'].map((part, i) => (i || typeof part !== 'string' ? part : capital(part)));
+  const last = parts.at(-1);
+  return [...parts, typeof last === 'string' ? point(last) : '.'].map((part, i) =>
+    i || typeof part !== 'string' ? part : capital(part),
+  );
 }
 
 /** The changes of a file, line by line, each with its sign. What git says around them has none. */

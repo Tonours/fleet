@@ -9,6 +9,7 @@ use super::render::{
 };
 use super::topic::{Decision, Member, Stage, Topic, stalled_minutes, topics};
 use crate::config::schema::js_trim;
+use crate::storage::db::QuestionFrom;
 use regex::Regex;
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -178,6 +179,8 @@ fn member(snapshot: &Snapshot, member: &Member) -> Value {
         .session
         .as_deref()
         .and_then(|session| snapshot.panes.iter().find(|pane| pane.session == session));
+    let asks = (snapshot.needs_you.questions.items.iter())
+        .any(|question| matches!(&question.from, QuestionFrom::Thread(id) if *id == thread.id));
     json!({
         "id": thread.id,
         "project": clean(&thread.project),
@@ -185,6 +188,9 @@ fn member(snapshot: &Snapshot, member: &Member) -> Value {
         "state": thread.state,
         "stage": stage_key(member.stage),
         "fact": member.fact,
+        // The fact without its signals, for a client that writes its own sentence.
+        // The fact of a blocked thread names the chief, even when it asks the owner.
+        "base": if asks { "Answer question" } else { member.base.as_str() },
         "branch": thread.branch.as_deref().map(clean),
         "limitedUntil": thread.limited_until,
         "activity": thread.activity.as_ref().map(|activity| json!({
@@ -210,6 +216,7 @@ fn member(snapshot: &Snapshot, member: &Member) -> Value {
         })),
         "pr": thread.pr.as_ref().map(|pr| json!({
             "number": pr.number,
+            "title": pr.title.as_deref().map(clean),
             "state": pr.state,
             "waiting": pr.waiting,
             "url": pr.url,

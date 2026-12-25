@@ -1,4 +1,5 @@
-import { missionTitle, statusText } from './Titles';
+import { memberState, statusText } from './facts';
+import { missionTitle } from './Titles';
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowDownWideNarrow,
@@ -17,7 +18,7 @@ import { dateLabel } from './board';
 import { Button } from '#components/ui/button';
 import { waitingFor, type activeMissions } from './activity';
 import { MissionAdvice } from './MissionAdvice';
-import type { Discuss, Scope } from './desktop';
+import type { Discuss, Reading, Scope } from './desktop';
 
 type Rows = ReturnType<typeof activeMissions>;
 const phases = {
@@ -26,7 +27,7 @@ const phases = {
   review: { title: 'Review', icon: ScanEye },
 };
 
-function Line({ row }: { row: Rows[number] }) {
+function Line({ row, board }: { row: Rows[number]; board: Reading }) {
   const { active, mission, phases: current, correction, minutes, waiting } = row;
   const dependency = active.flatMap((m) => m.work?.dependencies ?? [])[0];
   return (
@@ -58,7 +59,7 @@ function Line({ row }: { row: Rows[number] }) {
         {waiting && (
           <span className="flex items-center gap-1">
             <Clock3 className="size-4" />
-            {dependency ? waitingFor(mission, dependency) : 'En attente'}
+            {dependency ? waitingFor(mission, dependency, board) : 'En attente'}
           </span>
         )}
         {!waiting && !current.length && 'Étape inconnue'}
@@ -74,6 +75,7 @@ function Line({ row }: { row: Rows[number] }) {
 }
 
 export function MissionDesk({
+  board,
   rows,
   writeAgent,
   scope,
@@ -82,6 +84,7 @@ export function MissionDesk({
   below,
   at,
 }: {
+  board: Reading;
   rows: Rows;
   writeAgent?: import('./AgentDialogue').WriteAgent;
   scope?: Scope;
@@ -140,7 +143,7 @@ export function MissionDesk({
               className="w-full justify-start px-3 py-3 text-left font-normal text-wrap wrap-anywhere text-foreground aria-[current=true]:bg-secondary"
               onClick={() => pick(row.mission.id)}
             >
-              <Line row={row} />
+              <Line row={row} board={board} />
             </Button>
           </div>
         ))}
@@ -234,10 +237,10 @@ export function MissionDesk({
               </span>
               <div>
                 <strong>{m.pane?.agent || missionTitle(m.slug)}</strong>
-                <p>{m.note || statusText(m.fact)}</p>
+                <p>{memberState(m, board).text}</p>
                 {m.work?.dependencies.map((dep) => (
                   <p key={dep.kind + ':' + dep.target}>
-                    {waitingFor(mission, dep)} · {dep.reason} · {dateLabel(dep.since, at)}
+                    {waitingFor(mission, dep, board)} · {dep.reason} · {dateLabel(dep.since, at)}
                   </p>
                 ))}
               </div>

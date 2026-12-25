@@ -409,10 +409,11 @@ test(
     await expect(palette(page).getByRole('group', { name: 'À vérifier' }).getByRole('option', { name: /api/ })).toHaveCount(2);
     await page.keyboard.press('Escape');
 
+    // Found by its whole name.
     await find(page, 'worker-paiement');
-    await palette(page).getByRole('option', { name: /worker-paiement/ }).click();
+    await palette(page).getByRole('option', { name: /Worker paiement/ }).click();
     await expect(headline(page)).toBeFocused();
-    await expect(request(page)).toContainText('worker-paiement, à vérifier\u00a0:');
+    await expect(request(page)).toContainText('Worker paiement, à vérifier\u00a0:');
 
     await find(page, 'hors du relevé');
     await palette(page).getByRole('option', { name: /hors du relevé/ }).click();
@@ -424,7 +425,7 @@ test(
 
     // If all verifications disappear while palette is open, selecting one announces absence on h1.
     await find(page, 'worker-paiement');
-    const goneOption = palette(page).getByRole('option', { name: /worker-paiement/ });
+    const goneOption = palette(page).getByRole('option', { name: /Worker paiement/ });
     await expect(goneOption).toBeVisible();
     vanish = true;
     const beforePoll = tick;

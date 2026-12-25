@@ -29,7 +29,7 @@ import { bringBack, broughtBack, holds, questionsOf } from './inView';
 import { ThreadLinks } from './Markdown';
 import { takeFirstDecision } from './firstDecision';
 import { singleKeys, useSingleKeys } from './singleKeys';
-import type { Waiting } from './waiting';
+import { agentOf, type Waiting } from './waiting';
 import {
   compare,
   compatibleImages,
@@ -48,6 +48,7 @@ import {
   type Detail,
 } from './decisions';
 import type { Scope } from './desktop';
+import { distinctNames, wholeName } from './names';
 
 const title = 'm-0 text-base/6 font-semibold @max-[20rem]:text-sm/5 whitespace-pre-wrap text-foreground';
 const note = 'm-0 text-sm whitespace-pre-wrap text-muted-foreground';
@@ -577,8 +578,8 @@ interface Props {
   returned?: DeskReturn;
   onConflict?: (id: string) => void;
   onDismiss?: () => void;
-  /** The question that shows, or the first one when they show together. Null when none can be read. */
-  onAsk?: (question?: Prompt | null) => void;
+  /** The question that shows, or the first one when they show together, and the name of its agent. Null when none can be read. */
+  onAsk?: (question?: Prompt | null, name?: string) => void;
   /** The daemon has the answer. The draft it was made from is unknown when it left before this window opened. */
   onAnswered?: (receipt: Receipt, draft?: Draft) => void;
   /** The id of what is asked. */
@@ -652,16 +653,21 @@ export function Decision({
   const [refused, setRefused] = useState('');
   const view = draft?.detail;
   const context = conflict ?? view;
+  const linked = context?.questions ?? [];
+  /** What this decision asks for, and what waits after it: two agents never read the same. */
+  const nameOf = distinctNames([...linked.map(agentOf), ...(coming ?? []).flatMap(({ agent }) => agent || [])], scope.board);
   const waiting = [
-    ...new Set(context?.questions.filter((q) => context.waiting?.includes(q.thread)).map((q) => q.asker)),
+    ...new Set(linked.filter((q) => context?.waiting?.includes(q.thread)).map((q) => nameOf(agentOf(q)))),
   ];
   const step = draft?.step;
   const count = view?.questions.length ?? 0;
   const reviewing = step === count;
   const from = (!conflict && view?.questions[step ?? 0]) || context?.questions[0];
   const unreadable = !from && !!problem;
-  useLayoutEffect(() => onAsk?.(unreadable ? null : from), [from, unreadable]);
   const items = scope.board.needsYou.questions.items;
+  const asker = from ?? items.find((q) => q.id === id);
+  const name = asker && nameOf(agentOf(asker));
+  useLayoutEffect(() => onAsk?.(unreadable ? null : from, name), [from, unreadable, name]);
   const previousProject = view?.questions[0]?.project;
   const next =
     receipt && !scope.disabled && !items.some((q) => q.id === id)
@@ -1004,7 +1010,8 @@ export function Decision({
     const allReady = !!asking && asking.detail.questions.every((q, i) => ready(q, asking.answers[i]));
     const sendable = !busy && !scope.disabled && !scope.board.paused && !problem;
     const lead = {
-      name: from?.asker ?? items.find((q) => q.id === id)?.asker ?? 'Un agent',
+      name: name ?? 'Un agent',
+      whole: asker && wholeName(agentOf(asker), scope.board),
       open: from && subjects?.(from.thread),
       heading: inlineHeading,
       headingId,
@@ -1014,7 +1021,7 @@ export function Decision({
         </Button>
       ),
     };
-    const others = waiting.filter((asker) => asker !== lead.name);
+    const others = waiting.filter((one) => one !== name);
     const notices = [
       scope.disabled && view && !operation && 'Hors connexion · Envoi suspendu',
       scope.board.paused && 'Fleet en pause · Envoi suspendu',

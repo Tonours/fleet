@@ -1,6 +1,8 @@
-import { missionTitle, waitingFor } from './activity.ts';
-import { dateLabel, type Target } from './board.ts';
-import type { Member, Mission, Reading, WorkResult } from './desktop';
+import { waitingFor } from './activity.ts';
+import { dated, dateLabel, type Target } from './board.ts';
+import { isIncludedMember, memberPull, type AgentPull, type Member, type Mission, type Reading, type WorkResult } from './desktop.ts';
+import { memberState, silence, type MemberState } from './facts.ts';
+import { missionTitle, shortName, wholeName } from './names.ts';
 
 export type AgentSource = 'member' | 'other' | 'catalogue';
 export type AgentTone = 'success' | 'warning' | 'destructive' | 'muted';
@@ -38,12 +40,6 @@ export interface DeclaredDependency {
   failed: boolean;
 }
 
-export interface AgentPull {
-  repo: string;
-  number: number;
-  url: string;
-}
-
 export interface AgentTicket {
   identifier: string;
   title: string;
@@ -60,10 +56,19 @@ export interface ObservedAgent {
   exactRef: AgentExactRef | null;
   /** Mission thread behind a member activity, so a reply naming it can open it. */
   thread: { mission: string; member: string } | null;
+  /** The short name, and the whole one with its ticket when the short one leaves something out. */
   name: string;
+  fullName: string | null;
   project: string | null;
   /** Safe disambiguator when homonyms share the same name and project/source. */
   discriminator: string | null;
+  /** What it is at now: its present fact, else its terminal. Never its note. */
+  present: string;
+  /** Orange is for the owner alone: an agent that waits for them. */
+  presentTone: AgentTone | 'attention';
+  /** What the terminal and a long silence add to the present fact. */
+  beside: string[];
+  /** The terminal alone: the filters and the count of activities to check rest on it. */
   statusLabel: string;
   terminalStateLabel: string | null;
   threadStateLabel: string | null;
@@ -78,10 +83,10 @@ export interface ObservedAgent {
   verifiedResult: VerifiedResult | null;
   pull: AgentPull | null;
   ticket: AgentTicket | null;
+  missionName: string | null;
   missionTitle: string | null;
   slugTitle: string | null;
   harness: string | null;
-  stalled: boolean;
   tool: string | null;
   toolAt: number | null;
   /** True ONLY for an observed live working activity on a fresh, unpaused, connected reading. */
@@ -103,6 +108,8 @@ export interface ObservedRoster {
   items: ObservedAgent[];
   at: string;
   timeLabel: string;
+  /** The same after « relevé »: « de 22:00 », « du 22 déc., 22:00 ». */
+  ofTime: string;
   stale: boolean;
   offline: boolean;
   paused: boolean;
@@ -138,7 +145,13 @@ const paneStateLabels: Record<string, string> = {
   unknown: 'État inconnu',
 };
 
-const pullUrlPattern = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/([1-9]\d*)\/?$/i;
+/** An agent that goes on takes the tone of its terminal. */
+const presentTones: Partial<Record<MemberState['kind'], ObservedAgent['presentTone']>> = {
+  waiting: 'attention',
+  done: 'success',
+  failed: 'destructive',
+  silent: 'warning',
+};
 
 /** Reject raw filesystem paths, control characters, or process/session tokens from display names. */
 export function safeAgentName(raw: string | null | undefined): string | null {
@@ -186,14 +199,6 @@ export function validateWorkResult(result: WorkResult | null | undefined, nowMs:
   };
 }
 
-export function memberPull(member: Member): AgentPull | null {
-  const pr = member.pr;
-  if (!pr?.url) return null;
-  const match = pullUrlPattern.exec(pr.url);
-  if (!match || Number(match[2]) !== pr.number) return null;
-  return { repo: match[1], number: pr.number, url: pr.url };
-}
-
 function missionTicket(mission: Mission): AgentTicket | null {
   const ticket = mission.ticket;
   if (!ticket?.url || !/^https:\/\/[^/\s]+/i.test(ticket.url)) return null;
@@ -211,12 +216,19 @@ const blockedThreadLabel = 'Fil bloqué';
 
 const waitingLabel = 'En attente';
 
+function named(recorded: string, board: Reading) {
+  const name = shortName(recorded, board);
+  const whole = wholeName(recorded, board);
+  return { name, fullName: whole.toLowerCase() === name.toLowerCase() ? null : whole };
+}
+
 function threadOnlyBlock(member: Member) {
   return member.state === 'blocked' && member.stage !== 'done' && member.pane?.state !== 'blocked';
 }
 
 function describeMemberStatus(
   member: Member,
+  at: string,
   stale: boolean,
   reportedPhase: ObservedAgent['phaseKey'],
 ): { statusLabel: string; terminalStateLabel: string; livePositive: boolean; tone: AgentTone; sortRank: number } {
@@ -262,7 +274,7 @@ function describeMemberStatus(
     return { statusLabel: waitingLabel, terminalStateLabel, livePositive: false, tone: 'warning', sortRank: 1 };
   }
   if (member.activity?.stalled) {
-    return { statusLabel: 'Sans activité récente', terminalStateLabel, livePositive: false, tone: 'warning', sortRank: 1 };
+    return { statusLabel: silence(member.activity, at), terminalStateLabel, livePositive: false, tone: 'warning', sortRank: 1 };
   }
   // paneState === 'working' && member.state === 'working'
   if (stale) {
@@ -337,16 +349,6 @@ function describeCatalogueStatus(
   return { statusLabel: 'État inconnu', livePositive: false, tone: 'warning', sortRank: 6 };
 }
 
-function isIncludedMember(member: Member): boolean {
-  if (['resolved', 'failed'].includes(member.state) || member.stage === 'done') return false;
-  return (
-    member.pane != null ||
-    member.session != null ||
-    member.work != null ||
-    ['working', 'blocked', 'sleeping', 'starting'].includes(member.state)
-  );
-}
-
 /** What this window has read that has no id to show, each with a number: a key that names none of them by its raw identity. */
 const numbers = new Map<string, number>();
 function numberOf(...identity: (string | null | undefined)[]) {
@@ -364,11 +366,11 @@ function numberOf(...identity: (string | null | undefined)[]) {
 export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRoster {
   const nowMs = Date.parse(board.at);
   const timeLabel = dateLabel(board.at, board.at);
+  const ofTime = dated('de', board.at, board.at);
   const stale = ctx.offline || board.paused;
-  const partial =
-    board.desktop.moreLive > 0 ||
-    board.desktop.moreWork > 0 ||
-    board.sources.some((s) => s.stale);
+  // No source reads a terminal: a late one says nothing against an agent at work.
+  const cut = board.desktop.moreLive > 0 || board.desktop.moreWork > 0;
+  const partial = cut || board.sources.some((s) => s.stale);
   const epoch = board.desktop.feed.cursor.epoch;
 
   // The same worker in multiple missions is ambiguous, even if each mission ID is unique.
@@ -398,21 +400,29 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
   // 1. Mission members (each retains ONLY its own pane, work, dependencies, PR, and verified thread result).
   for (const { mission, member } of activeMembers) {
     if (member.state === 'sleeping' && !ctx.sleeping) continue;
-    const name =
+    const recorded =
       safeAgentName(member.pane?.agent === member.session ? null : member.pane?.agent) ??
-      safeAgentName(missionTitle(member.slug)) ??
+      safeAgentName(member.slug) ??
       'Agent sans nom';
+    // Two projects can use one slug: the id finds the PR of this thread.
+    const { name, fullName } = named(recorded === member.slug ? member.id : recorded, board);
     const project = safeAgentName(member.project);
     const work = member.work ?? null;
     const workObservedAt = work ? validateWorkTimestamp(work.observed, nowMs) : null;
     const workObservedInvalid = !!work && workObservedAt === null;
     const { statusLabel, terminalStateLabel, livePositive, tone, sortRank } =
-      describeMemberStatus(member, stale || partial, work && !workObservedInvalid ? work.phase : null);
+      describeMemberStatus(member, board.at, stale || cut, work && !workObservedInvalid ? work.phase : null);
+    const { kind, text: present } = memberState(member, board, statusLabel);
+    // A fact or an announced phase must not hide that the agent gives no sign.
+    const silent = member.activity?.stalled ? [silence(member.activity, board.at)] : [];
+    // A thread is blocked by the question that it asks: once is enough.
+    const said = [present, kind === 'waiting' && blockedThreadLabel];
+    const beside = [...new Set([statusLabel, ...silent])].filter((label) => !said.includes(label));
     const dependencies: DeclaredDependency[] = (work?.dependencies ?? []).map((dep) => {
       const since = validateWorkTimestamp(dep.since, nowMs);
       return {
         kind: dep.kind,
-        label: waitingFor(mission, dep),
+        label: waitingFor(mission, dep, board),
         reason: dep.reason,
         since,
         sinceInvalid: dep.since != null && since === null,
@@ -452,14 +462,17 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
           generation: member.generation!,
           session: member.session,
           privateRoot: member.privateRoot ?? null,
-          agentName: name,
+          agentName: recorded,
         }
       : null;
 
     const searchParts = [
       name,
+      member.slug,
       project,
+      present,
       statusLabel,
+      ...beside,
       terminalStateLabel,
       work?.phase ? phaseLabels[work.phase] : null,
       work?.nextStep,
@@ -481,8 +494,13 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
       exactRef,
       thread: { mission: mission.id, member: member.id },
       name,
+      fullName,
       project,
       discriminator: null,
+      present,
+      // The green of a terminal at work says nothing of what its PR still waits for.
+      presentTone: presentTones[kind] ?? (present !== statusLabel && tone === 'success' ? 'muted' : tone),
+      beside,
       statusLabel,
       terminalStateLabel,
       threadStateLabel: threadStateLabels[member.state] ?? 'État du fil inconnu',
@@ -497,10 +515,10 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
       verifiedResult,
       pull,
       ticket,
+      missionName: shortName(mission.name, board),
       missionTitle: mTitle,
       slugTitle: sTitle,
       harness: safeAgentName(member.pane?.harness),
-      stalled: !!member.activity?.stalled,
       tool: member.activity?.tool || null,
       toolAt: parseIsoPast(member.activity?.at, nowMs),
       livePositive,
@@ -511,6 +529,7 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
   }
 
   const outsideMission = {
+    beside: [],
     thread: null,
     threadStateLabel: null,
     phaseKey: null,
@@ -524,18 +543,19 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
     verifiedResult: null,
     pull: null,
     ticket: null,
+    missionName: null,
     missionTitle: null,
     slugTitle: null,
     harness: null,
-    stalled: false,
     tool: null,
     toolAt: null,
   };
 
   // 2. Unattached open panes (`desktop.others`): never invent project or expose raw session/process IDs.
   board.desktop.others.forEach((other) => {
-    const name = (other.name !== other.session && safeAgentName(other.name)) || 'Session hors mission';
-    const { statusLabel, terminalStateLabel, livePositive, tone, sortRank } = describeOtherStatus(other.state, stale || partial);
+    const recorded = (other.name !== other.session && safeAgentName(other.name)) || 'Session hors mission';
+    const { name, fullName } = named(recorded, board);
+    const { statusLabel, terminalStateLabel, livePositive, tone, sortRank } = describeOtherStatus(other.state, stale || cut);
     items.push({
       ...outsideMission,
       key: keyOf('other', numberOf('pane', other.session)),
@@ -544,22 +564,28 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
       route: 'section',
       exactRef: null,
       name,
+      fullName,
       project: null,
       discriminator: null,
+      present: statusLabel,
+      presentTone: tone,
       statusLabel,
       terminalStateLabel,
       livePositive,
       tone,
-      searchText: [name, statusLabel, terminalStateLabel, 'panneau hors mission agent agents'].join(' '),
+      searchText: [name, fullName, statusLabel, terminalStateLabel, 'panneau hors mission agent agents']
+        .filter(Boolean)
+        .join(' '),
       sortRank,
     });
   });
 
   // 3. Catalogue entries (`desktop.agents`): last tick or one-shot, strictly separate from panes.
   board.desktop.agents.forEach((agent) => {
-    const status = describeCatalogueStatus(agent.state, stale || partial);
+    const status = describeCatalogueStatus(agent.state, stale || cut);
     if (!status) return;
-    const name = safeAgentName(agent.name) ?? 'Agent catalogue';
+    const recorded = safeAgentName(agent.name) ?? 'Agent catalogue';
+    const { name, fullName } = named(recorded, board);
     const project = safeAgentName(agent.project);
     items.push({
       ...outsideMission,
@@ -571,13 +597,16 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
       route: 'section',
       exactRef: null,
       name,
+      fullName,
       project,
       discriminator: null,
+      present: status.statusLabel,
+      presentTone: status.tone,
       statusLabel: status.statusLabel,
       terminalStateLabel: null,
       livePositive: status.livePositive,
       tone: status.tone,
-      searchText: [name, project, status.statusLabel, 'catalogue tick one-shot agent agents']
+      searchText: [name, fullName, project, status.statusLabel, 'catalogue tick one-shot agent agents']
         .filter(Boolean)
         .join(' '),
       sortRank: status.sortRank,
@@ -611,12 +640,12 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
   }
 
   const staleNotice = ctx.offline
-    ? `Connexion interrompue · dernier relevé de ${timeLabel}. Ces informations ne sont pas en direct.`
+    ? `Connexion interrompue · dernier relevé ${ofTime}. Ces informations ne sont pas en direct.`
     : board.paused
-      ? `Fleet en pause · relevé de ${timeLabel}.`
+      ? `Fleet en pause · relevé ${ofTime}.`
       : null;
   const partialNotice = partial
-    ? `Relevé partiel de ${timeLabel} : d’autres activités peuvent être absentes.`
+    ? `Relevé partiel ${ofTime} : d’autres activités peuvent être absentes.`
     : null;
   const emptyNotice =
     stale || partial
@@ -627,6 +656,7 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
     items,
     at: board.at,
     timeLabel,
+    ofTime,
     stale,
     offline: ctx.offline,
     paused: board.paused,

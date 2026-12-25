@@ -13,9 +13,9 @@ import {
 import { Dot } from '#components/dot';
 import { Button } from '#components/ui/button';
 import { cn } from '#lib/utils';
-import { missionTitle } from '../activity';
-import { dateLabel } from '../board';
+import { dated } from '../board';
 import { columns, useMedia } from '../media';
+import { point } from '../names';
 import { questionAlone, restOf, watchdog } from '../question';
 import { inWords, named, type Waiting } from '../waiting';
 
@@ -34,7 +34,7 @@ export const prose = 'm-0 max-w-(--line) text-base whitespace-pre-wrap wrap-anyw
  * of the answers acts on it, wherever it stands.
  */
 export function Door({ open, className, children, ...props }: ComponentProps<'button'> & { open?: (() => void) | null }) {
-  if (!open) return <strong className={cn('font-medium text-foreground', className)}>{children}</strong>;
+  if (!open) return <strong title={props.title} className={cn('font-medium text-foreground', className)}>{children}</strong>;
   return (
     <button
       type="button"
@@ -52,8 +52,9 @@ export function Door({ open, className, children, ...props }: ComponentProps<'bu
 }
 
 interface LeadProps {
-  /** The subject that asks. */
+  /** The subject that asks, and its whole name for the tooltip. */
   name?: string;
+  whole?: string;
   /** Opens it, when it can be opened from here. */
   open?: (() => void) | null;
   /** What the sentence says after the name. */
@@ -67,7 +68,7 @@ interface LeadProps {
 }
 
 /** The first lines of a request: who it comes from, then what is asked, in the largest size. */
-export function Lead({ name, open, says, asked, heading, headingId, aside }: LeadProps) {
+export function Lead({ name, whole, open, says, asked, heading, headingId, aside }: LeadProps) {
   const from = useId();
   const title = {
     ref: heading,
@@ -77,12 +78,19 @@ export function Lead({ name, open, says, asked, heading, headingId, aside }: Lea
   };
   const sentence = (
     <>
-      <Dot tone="attention" className={cn('mr-2 inline-block', asked ? 'align-[1px]' : 'align-[4px]')} />
-      {name && (
-        <Door open={open} className={asked ? undefined : 'font-semibold underline-offset-[5px]'}>
-          {name}
-        </Door>
-      )}
+      {/* A button is one block: on two lines it would leave the dot alone above it. */}
+      <span className="whitespace-nowrap">
+        <Dot tone="attention" className={cn('mr-2 inline-block', asked ? 'align-[1px]' : 'align-[4px]')} />
+        {name && (
+          <Door
+            open={open}
+            title={whole}
+            className={cn('max-w-[calc(100%-1rem)] align-top whitespace-normal', !asked && 'font-semibold underline-offset-[5px]')}
+          >
+            {name}
+          </Door>
+        )}
+      </span>
       {says}
     </>
   );
@@ -119,8 +127,7 @@ function Deadline({ until, at }: { until?: number | null; at: string }) {
         dateTime={new Date(until).toISOString()}
         className={cn('text-[length:inherit] font-medium whitespace-normal', passed ? 'text-warning' : 'text-foreground')}
       >
-        {passed ? 'échéance dépassée depuis ' : 'avant '}
-        {dateLabel(until, at)}
+        {passed ? 'échéance dépassée ' + dated('depuis', until, at) : dated('avant', until, at)}
       </time>
     </>
   );
@@ -170,13 +177,7 @@ export function Asked({
   if (report)
     return (
       <>
-        <Lead
-          {...lead}
-          name={missionTitle(report.slug)}
-          says={<>, à vérifier{deadline}{'\u00a0'}:</>}
-          asked={report.title}
-          aside={aside}
-        />
+        <Lead {...lead} says={<>, à vérifier{deadline}{'\u00a0'}:</>} asked={report.title} aside={aside} />
         <p className={cn(prose, 'mt-2 text-foreground')}>{report.body}</p>
         {children && <div className="mt-2">{children}</div>}
         <details className="mt-2 text-sm text-muted-foreground">
@@ -308,7 +309,7 @@ export function Acts({
             Ensuite{'\u00a0'}:{' '}
             {joined([
               ...shown.map((item) => (
-                <Door key={item.key} open={reach?.(item)}>
+                <Door key={item.key} open={reach?.(item)} title={item.whole}>
                   {item.name ?? item.line}
                 </Door>
               )),
@@ -320,7 +321,7 @@ export function Acts({
                   ]
                 : []),
             ])}
-            .
+            {others ? '.' : point(shown.at(-1)!.name ?? '')}
           </>
         )}
       </p>
@@ -331,7 +332,12 @@ export function Acts({
               const open = reach?.(item);
               const line = (
                 <span className="min-w-0 text-pretty text-muted-foreground wrap-anywhere">
-                  {item.name && <strong className="mr-1 font-medium text-foreground">{item.name}</strong>} {item.line}
+                  {item.name && (
+                    <strong title={item.whole} className="mr-1 font-medium text-foreground">
+                      {item.name}
+                    </strong>
+                  )}{' '}
+                  {item.line}
                 </span>
               );
               return (

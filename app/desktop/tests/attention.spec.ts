@@ -297,7 +297,7 @@ test(
     const dialog = page.getByRole('dialog', { name: 'Diagnostic' });
     await expect(dialog).toBeVisible();
     await expect(dialog).toContainText('Connecté');
-    await expect(dialog).toContainText('github');
+    await expect(dialog).toContainText('GitHub');
     await expect(dialog).toContainText('À actualiser');
     await expect(dialog).toContainText('10:12');
     await page.keyboard.press('Escape');

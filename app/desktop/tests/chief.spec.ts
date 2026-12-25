@@ -1433,7 +1433,7 @@ for (const [name, setup, heading, words] of [
       b.needsYou.unknown = { items: [{ agent: 'slack', summary: 'Envoi Slack incertain' }], more: 0 };
     },
     'Envoi Slack incertain',
-    'slack, à vérifier :',
+    'Slack, à vérifier :',
   ],
   [
     'proposal alone',
@@ -1441,7 +1441,7 @@ for (const [name, setup, heading, words] of [
       b.needsYou.proposals = { items: [{ agent: 'deploy', summary: 'Publier la release' }], more: 0 };
     },
     'Publier la release',
-    'deploy, à vérifier :',
+    'Deploy, à vérifier :',
   ],
   [
     'blocked alone',
@@ -1449,7 +1449,7 @@ for (const [name, setup, heading, words] of [
       b.needsYou.blocked = { items: [{ name: 'worker-paiement' }], more: 0 };
     },
     'Cet agent est bloqué.',
-    'worker-paiement, à vérifier :',
+    'Worker paiement, à vérifier :',
   ],
   [
     'omitted need alone',
@@ -1567,7 +1567,7 @@ test(
     expect(await filled(page)).toEqual([]);
     expect(await tinted(page)).toEqual([]);
 
-    await expect(request(page)).toContainText('Ensuite : Navigation, slack et quatre autres.');
+    await expect(request(page)).toContainText('Ensuite : Navigation, Slack et quatre autres.');
     await request(page).getByRole('button', { name: 'quatre autres' }).click();
     const rest = page.getByRole('region', { name: 'Ce qui t’attend' }).getByRole('listitem');
     await expect(rest).toHaveCount(6);

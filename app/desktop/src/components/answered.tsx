@@ -1,6 +1,7 @@
-import { missionTitle } from '../activity';
 import type { Told } from '../answers';
-import { questionAlone, restOf } from '../question';
+import type { Snapshot } from '../board';
+import { shortName, wholeName } from '../names';
+import { questionAlone, restOf, watchdog } from '../question';
 import { handed } from '../waiting';
 import { Signed } from './chief';
 import { Door, prose } from './request';
@@ -9,29 +10,35 @@ import { Door, prose } from './request';
 export const bubble =
   'ml-auto w-fit max-w-[min(80%,33.75rem)] rounded-md bg-secondary px-3 py-2 text-base wrap-anywhere text-foreground';
 
-/** The name of the one that asked. A card says its project too, and the daemon keeps the name alone. */
-const named = (asker: string) => missionTitle(asker.slice(asker.lastIndexOf('/') + 1));
-
 /** A question that got its answer, told as an exchange: what was asked, the owner's words, what became of them. */
 export function Answered({
   told: { asker, at, question, answer, recipients },
   open,
+  board,
   now,
 }: {
   told: Told;
   /** Opens the subject that asked, when it can be opened from here. */
   open?: (() => void) | null;
+  board: Snapshot;
   now: string;
 }) {
-  const alone = question && questionAlone(question);
+  const report = question && watchdog(question);
+  const alone = question && !report && questionAlone(question);
   return (
     <>
       {question && (
         <>
           <Signed now={now} />
           <p className={prose + ' text-pretty'}>
-            <Door open={open}>{asker ? named(asker) : 'Un agent'}</Door>
-            {alone ? ` te demande\u00a0: ${alone.question}` : ' attend ta décision.'}
+            <Door open={open} title={asker ? wholeName(asker, board) : undefined}>
+              {asker ? shortName(asker, board) : 'Un agent'}
+            </Door>
+            {report
+              ? `, à vérifier\u00a0: ${report.title}.`
+              : alone
+                ? ` te demande\u00a0: ${alone.question}`
+                : ' attend ta décision.'}
           </p>
           {(!alone || restOf(alone)) && (
             <details className="mt-1 text-sm text-muted-foreground">
@@ -45,7 +52,7 @@ export function Answered({
       {recipients && (
         <div className={question ? 'mt-4' : undefined}>
           <Signed at={at} now={now} />
-          {handed(recipients, !question).map((line) => (
+          {handed(recipients, board, !question).map((line) => (
             <p key={line} className={prose}>
               {line}
             </p>

@@ -84,11 +84,11 @@ for (const [width, height] of [[390, 844], [1512, 944], [2560, 1440]])
     const lines = drawn.map((text) => text.split('\n').filter((line) => line.trim()));
     expect(lines).toEqual([
       [
-        ...['f_', 'Chief', 'filtres-de-recherche te demande\u00a0: Question terminal ?', 'Réponse terminal.'],
+        ...['f_', 'Chief', 'Filtres de recherche te demande\u00a0: Question terminal ?', 'Réponse terminal.'],
         ...['f_', 'Chief', '08:10', 'C’est transmis à l’agent.'],
       ],
       [
-        ...['f_', 'Chief', `reparer-la-ci te demande\u00a0: ${asked}`, 'Lire la demande', 'Corriger la cause'],
+        ...['f_', 'Chief', `Reparer la ci te demande\u00a0: ${asked}`, 'Lire la demande', 'Corriger la cause'],
         ...['f_', 'Chief', '08:45', 'C’est transmis à l’agent.'],
       ],
     ]);
@@ -186,7 +186,7 @@ for (const [width, height] of [[900, 720], [1512, 944]])
     expect(await past(page)).toEqual([
       ...['Question ancienne ?', 'Tour 0', 'Tour 1', 'Tour 2', 'Tour 3', 'Question semaine ?', 'Tour 4'],
     ]);
-    await expect(told(page).last()).toContainText('08/12/2026 18:00');
+    await expect(told(page).last()).toContainText('Chief8 déc.');
     chat.state.answers!.push(given('neuve', now));
     await newer(page).click();
     await expect(turns(page)).toHaveCount(20);
@@ -208,15 +208,16 @@ test('An exchange names its agent and opens it, or says « Un agent » once Flee
     },
   });
   await expect(asking(page)).toHaveText([
-    'filtres-de-recherche te demande\u00a0: Question vivant ?',
+    'Filtres de recherche te demande\u00a0: Question vivant ?',
     'Un agent te demande\u00a0: Question disparu ?',
-    'revue-du-soir te demande\u00a0: Question dehors ?',
-    'Export csv · PRD-1234 te demande\u00a0: Question ticket ?',
+    'Revue du soir te demande\u00a0: Question dehors ?',
+    'Export csv te demande\u00a0: Question ticket ?',
   ]);
   await expect(told(page).nth(1)).toContainText('C’est transmis à l’agent.');
   for (const n of [1, 2]) await expect(told(page).nth(n).getByRole('button')).toHaveCount(0);
   await expect(name(page)).toContainText(portal.agent);
-  await told(page).nth(0).getByRole('button', { name: search.slug }).click();
+  await expect(asking(page).nth(3).getByText('Export csv', { exact: true })).toHaveAttribute('title', 'Export csv · PRD-1234');
+  await told(page).nth(0).getByRole('button', { name: 'Filtres de recherche' }).click();
   await expect(name(page)).toContainText(search.agent);
   await expect(beside(page).getByRole('button', { name: /^Fermer / })).toBeVisible();
 });
@@ -255,7 +256,7 @@ for (const colorScheme of ['light', 'dark'] as const)
     });
     for (const [width, height] of [[390, 844], [1512, 944], [2560, 1440]]) {
       await page.setViewportSize({ width, height });
-      await expect(asking(page)).toHaveText('droits-des-invites attend ta décision.');
+      await expect(asking(page)).toHaveText('Droits des invites attend ta décision.');
       const whole = told(page).locator('details p');
       await expect(whole).toBeHidden();
       await told(page).getByText('Lire la demande').click();
@@ -392,7 +393,7 @@ for (const lost of [false, true])
     await expect(beside(page)).toHaveText('DiscussionChargement…');
     held.release(chat.handle({ conversation: { epoch: 'demo', conversation: 'global' } }));
     await expect(told(page)).toContainText(askedNext);
-    await expect(name(page)).toHaveText('Nora · portail');
+    await expect(name(page)).toHaveText('Nora');
   });
 
 test('The second column does not wait for an answer that nobody tells', { tag: '@flow' }, async ({ page }) => {
@@ -403,11 +404,11 @@ test('The second column does not wait for an answer that nobody tells', { tag: '
   const { handle } = chat;
   chat.handle = (q) => (q.conversation ? 'rejected' : handle(q));
   await page.reload();
-  await expect(name(page)).toHaveText('Iris · portail');
+  await expect(name(page)).toHaveText('Iris');
   chat.handle = handle;
   chat.state.answers = undefined;
   await page.reload();
-  await expect(name(page)).toHaveText('Iris · portail');
+  await expect(name(page)).toHaveText('Iris');
 });
 
 test('After an absence the second column holds the last one answered, here or in a terminal', { tag: '@flow' }, async ({ page }) => {
@@ -433,17 +434,17 @@ test('After an absence the second column holds the last one answered, here or in
   /** The first reading of the visit chooses the page: what comes later is news. */
   await expect.poll(held.waiting).toBe(true);
   held.release(chat.handle({ conversation: { epoch: 'demo', conversation: 'global' } }));
-  await expect(name(page)).toHaveText('portail/filtres-de-recherche');
+  await expect(name(page)).toHaveText('Filtres de recherche');
   /** Given at once: the first one counts, as in this window. */
   chat.state.answers!.push(terminal('ensemble 1', '08:50'), terminal('ensemble 2', '08:50', portal));
   await poll(page);
   await expect(told(page)).toHaveCount(4);
-  await expect(name(page), 'news turn no page').toHaveText('portail/filtres-de-recherche');
+  await expect(name(page), 'news turn no page').toHaveText('Filtres de recherche');
   await older(page).click();
   /** A list waits for the older page. One line alone is refused at once while the four of the newest page still show. */
   await expect(asking(page)).toHaveText([/Question ancienne \?/]);
   await away();
-  await expect(name(page), 'an older page takes nothing back').toHaveText('Oscar · portail');
+  await expect(name(page), 'an older page takes nothing back').toHaveText('Oscar');
 });
 
 test('After an absence the second column waits for the conversation, unless the window stayed in view', { tag: '@flow' }, async ({ page }) => {

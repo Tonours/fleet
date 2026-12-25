@@ -238,7 +238,7 @@ test('an answer gives its place to the verification that waits, and stays in the
   await expect(headline(page)).toBeFocused();
   await rig.refresh();
   await expect(headline(page)).toHaveText(/^Une vérification t’attend/);
-  await expect(request(page)).toContainText('slack, à vérifier\u00a0:');
+  await expect(request(page)).toContainText('Slack, à vérifier\u00a0:');
   await expect(request(page).locator('h2')).toHaveText('Envoi Slack incertain');
   await page.getByRole('main').focus();
   await page.keyboard.press('1');

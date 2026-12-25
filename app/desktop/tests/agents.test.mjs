@@ -64,7 +64,8 @@ function makeMember(overrides = {}) {
     project: 'Portail',
     state: 'working',
     stage: 'progress',
-    fact: 'Tests API',
+    fact: 'Working',
+    base: 'Working',
     note: null,
     session: 's0',
     generation: '1'.repeat(64),
@@ -77,6 +78,89 @@ function makeMember(overrides = {}) {
     ...overrides,
   };
 }
+
+/** The one agent of a mission named by its ticket. */
+const observed = (member) => observedAgents(
+  makeBoard({ missions: [{ id: 'm1', name: 'prd-12-export-csv', decisions: [], members: [makeMember(member)] }] }),
+  { offline: false, target: 'local', connection: 'test' },
+).items[0];
+
+test('An agent says its present fact first and its terminal second, never its note', () => {
+  const note = 'CI au vert, prête à fusionner';
+  const stalled = { tool: 'Bash', at: new Date(now - 14 * 60_000).toISOString(), stalled: true };
+  const { pane } = makeMember();
+  const waiting = { phase: 'waiting', nextStep: '', correction: null, observed: now - 60_000, dependencies: [] };
+  const silence = 'Sans activité depuis 14 min';
+  for (const [member, present, tone, ...beside] of [
+    [{}, 'En cours', 'success'],
+    [{ base: 'Draft PR #7' }, 'PR en brouillon', 'muted', 'En cours'],
+    [{ base: '#7 · Checks failed', stage: 'checks' }, 'CI en échec', 'destructive', 'En cours'],
+    [{ base: '#7 · Checks failed', stage: 'checks', activity: stalled }, 'CI en échec', 'destructive', silence],
+    // What it announced or its thread do not hide that it gives no sign.
+    [{ base: '#7 · Checks failed', stage: 'checks', activity: stalled, work: waiting }, 'CI en échec', 'destructive', 'En attente', silence],
+    [{ base: 'le chief décide', state: 'blocked', activity: stalled }, silence, 'warning', 'Fil bloqué'],
+    [{ activity: stalled, work: waiting }, silence, 'warning', 'En attente'],
+    [{ base: '#7 · Awaiting review', stage: 'review', activity: stalled }, silence, 'warning'],
+    [{ base: 'le chief décide', state: 'blocked' }, 'Attend une décision', 'warning', 'Fil bloqué'],
+    // The question that it asks blocks its thread, and is said once.
+    [{ base: 'Answer question', state: 'blocked' }, 'Attend ta réponse', 'attention'],
+    [{ base: '#7 · Checks running', stage: 'checks', pane: { ...pane, state: 'blocked' } }, 'Bloqué', 'attention'],
+    [{ base: '#7 · Ready to merge', stage: 'review', pane: { ...pane, state: 'idle' } }, 'PR prête à fusionner', 'success', 'Inactif'],
+    [{ base: '#7 · Ready to merge', stage: 'review' }, 'PR prête à fusionner', 'muted', 'En cours'],
+    // An older daemon: the fact with its signals and its note, and no base.
+    [{ base: undefined, fact: `#7 · Checks failed · last tool Bash · note: ${note}`, stage: 'checks' }, 'CI en échec', 'destructive', 'En cours'],
+  ]) {
+    const item = observed({ note, ...member });
+    assert.deepEqual([item.present, item.presentTone, item.beside], [present, tone, beside]);
+    for (const label of beside) assert.match(item.searchText, new RegExp(label));
+    assert.doesNotMatch(JSON.stringify(item), /CI au vert/);
+    assert.match(item.searchText, new RegExp(present));
+  }
+  assert.match(observed({ base: 'Answer question', state: 'blocked' }).searchText, /Fil bloqué/);
+});
+
+test('An agent shows its short name, and keeps the whole one for the tooltip, the search and its page', () => {
+  const pane = { agent: null, harness: 'Codex', state: 'working' };
+  const item = observed({ slug: 'prd-12-export-csv', pane });
+  assert.deepEqual([item.name, item.fullName, item.missionName], ['Export csv', 'Export csv · PRD-12', 'Export csv']);
+  assert.equal(item.exactRef.agentName, 'prd-12-export-csv');
+  assert.match(item.searchText, /prd-12-export-csv/);
+  // The short name leaves nothing out: no tooltip repeats it.
+  assert.deepEqual([observed({ slug: 'checkout', pane }).name, observed({ slug: 'checkout', pane }).fullName], ['Checkout', null]);
+
+  const outside = observedAgents(
+    makeBoard({
+      agents: [{ name: 'eng-7-nightly-audit', project: null, state: 'running', fact: '' }],
+      others: [{ session: 's9', name: 'eng-8-tidy-the-old-folders-of-the-archive', state: 'working' }],
+    }),
+    { offline: false, target: 'local', connection: 'test' },
+  ).items;
+  assert.deepEqual(outside.map(({ name, fullName }) => [name, fullName]), [
+    ['Tidy the old folders of the…', 'Tidy the old folders of the archive · ENG-8'],
+    ['Nightly audit', 'Nightly audit · ENG-7'],
+  ]);
+});
+
+test('The hour of an old reading takes its day, in every sentence that gives it', (t) => {
+  const read = () => observedAgents(makeBoard(), { offline: true, target: 'local', connection: null });
+  t.mock.timers.enable({ apis: ['Date'], now });
+  assert.match(read().staleNotice, /dernier relevé de \d\d:\d\d\./);
+  t.mock.timers.setTime(now + 86_400_000);
+  assert.match(read().staleNotice, /dernier relevé du \d+(?:er)? \S+, \d\d:\d\d\./);
+});
+
+test('Two agents with one slug each show the title of their own PR', () => {
+  const held = (id, project, title) => makeMember({
+    id, project, slug: 'api-12-ci', pane: { agent: null, harness: 'Codex', state: 'working' },
+    pr: { number: 12, title, state: 'OPEN', url: `https://github.com/${project}/api/pull/12` },
+  });
+  const members = [held('t1', 'first', 'fix: retry the export'), held('t2', 'second', 'fix: close the menu')];
+  const { items } = observedAgents(
+    makeBoard({ missions: members.map((member) => ({ id: member.id, name: member.slug, decisions: [], members: [member] })) }),
+    { offline: false, target: 'local', connection: 'test' },
+  );
+  assert.deepEqual(items.map((item) => item.name).sort(), ['Close the menu', 'Retry the export']);
+});
 
 test('G6 · keeps mission members, desktop.others and catalogue entries strictly separate with zero proof borrowing', () => {
   const board = makeBoard({
@@ -165,9 +249,26 @@ test('an agent keeps its key when another one leaves, and two alike have two key
   for (const key of after) assert.ok(before.includes(key), key);
 
   /** Two files of the configuration can read the same once their names are cleaned. */
-  const [iris, twin] = read([], [], ['Iris', 'Iris '].map(entry));
-  assert.notEqual(iris, twin);
-  assert.deepEqual(read([], [], [entry('Iris ')]), [twin]);
+  const twins = ['Iris', 'Iris '].map(entry);
+  assert.deepEqual(new Set(twins.flatMap((one) => read([], [], [one]))), new Set(read([], [], twins)));
+  assert.equal(new Set(read([], [], twins)).size, 2);
+});
+
+test('an agent keeps its key when the one that read the same leaves and its name is short again', () => {
+  const read = (members) => {
+    const board = makeBoard({
+      missions: [{ id: 'm1', name: 'Portail', fact: '', decisions: [], members }],
+      others: [{ session: 's1', name: 'eng-8-export', state: 'working' }],
+      agents: [{ name: 'eng-9-export', project: 'Portail', state: 'running', fact: 'ran 4m ago · running' }],
+    });
+    const { items } = observedAgents(board, { offline: false, target: 'local', connection: '{"pid":4242}' });
+    return items.filter(({ source }) => source !== 'member');
+  };
+  const before = read([makeMember({ id: 't1', slug: 'eng-7-export' })]);
+  const after = read([]);
+  assert.deepEqual(before.map(({ name }) => name), ['Export · ENG-8', 'Export · ENG-9']);
+  assert.deepEqual(after.map(({ name }) => name), ['Export', 'Export']);
+  assert.deepEqual(after.map(({ key }) => key), before.map(({ key }) => key));
 });
 
 test('G6 · preserves two same-project Iris homonyms with distinct keys, discriminators and proofs', () => {
@@ -367,6 +468,15 @@ test('G6 · partial observations and sessions without a daemon identity remain d
   const full = observedAgents(board, { ...ctx, connection: 'test' });
   assert.equal(full.items.filter(item => item.livePositive).length, 3);
   assert.equal(full.items.filter(item => item.exactRef).length, 1);
+});
+
+test('A late source says nothing against an agent at work, whose terminal was just read', () => {
+  const board = makeBoard({ missions: [{ id: 'm', name: 'Portail', members: [makeMember()] }] });
+  board.sources = [{ name: 'github', stale: true, readAt: at }];
+  const roster = observedAgents(board, { target: 'local', connection: 'test', offline: false });
+  assert.equal(roster.partial, true);
+  assert.equal(roster.items[0].present, 'En cours');
+  assert.equal(roster.items[0].livePositive, true);
 });
 
 test('A thread can sleep or start without a terminal, but an unreadable terminal is marked', () => {

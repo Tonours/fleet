@@ -4,7 +4,7 @@ import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { cn } from '#lib/utils';
-import { dateLabel } from './board';
+import { dated, dateLabel } from './board';
 import { DecidedLine } from './Decided';
 import type { Cursor, Desktop, Scope, Space } from './desktop';
 import {
@@ -16,6 +16,7 @@ import {
   type ReturnPage,
   type WireSpace,
 } from './dialogue';
+import { point, shortName, wholeName } from './names';
 
 type Saved = Return & { cursor: Cursor; read?: boolean };
 
@@ -219,6 +220,7 @@ export function useReturn(scope: Scope & { retry: () => void }, space: Space, op
   const headline = page ? page.summary : (preview?.summary ?? null);
   const partial = page?.hasMore ? page : undefined;
   const last = partial && groups.flatMap((g) => g.facts).find((f) => f.seq === partial.through.seq);
+  const until = last ? dated('jusqu’à', last.at, poll.at) : '';
   const blocked = !!partial && opened !== partial.through.seq;
   const detailed = problem || groups.length > 0 || archive.length > 0;
   const bound = partial?.through.seq;
@@ -264,16 +266,18 @@ export function useReturn(scope: Scope & { retry: () => void }, space: Space, op
                     {partial.shown} premiers faits sur {partial.total}
                     {last && (
                       <>
-                        {' '}· jusqu’au <time dateTime={last.at}>{dateLabel(last.at, poll.at)}</time>
+                        {' '}· <time dateTime={last.at}>{until}</time>
                       </>
                     )}
-                    . Lu ne couvre que ces faits.
+                    {point(until)} Lu ne couvre que ces faits.
                   </p>
                 )}
                 {page?.gap && <p className="m-0 text-sm/5">Une partie de l’historique manque à ce relevé.</p>}
                 {groups.map((group) => (
                   <div key={group.key} data-part="return-subject" className="space-y-0.5">
-                    <p className="m-0 font-medium text-foreground">{group.label}</p>
+                    <p className="m-0 font-medium text-foreground" title={wholeName(group.label, scope.board)}>
+                      {shortName(group.label, scope.board)}
+                    </p>
                     <ul className="m-0 list-none space-y-0.5 p-0">
                       {group.facts.map((fact) => (
                         <li key={fact.seq} data-category={fact.category} className="text-sm">

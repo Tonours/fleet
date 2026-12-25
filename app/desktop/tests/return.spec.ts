@@ -181,7 +181,7 @@ test('G1 · a 21st fact keeps Lu to the opened page, then the rest is read again
   expect(through).toBe(shown.at(-1));
   await expect(block(page).locator('[data-part=return-subject]')).toHaveCount(3);
   await expect(block(page).locator('li[data-category]')).toHaveCount(20);
-  const subject = block(page).locator('[data-part=return-subject]', { hasText: 'portail-ci' });
+  const subject = block(page).locator('[data-part=return-subject]', { hasText: 'Portail ci' });
   await expect(subject.locator('li[data-category=relaunch]').first()).toContainText('Relance acceptée, résultat non vérifié');
   await expect(subject.locator('li[data-category=failure]').first()).toContainText('Échec enregistré');
   await expect(block(page).getByText('Ce relevé ne précise ni qui reprend la main ni quand vérifier la suite.')).toHaveCount(1);
@@ -376,7 +376,7 @@ test('I1 · failures lead the page without reordering the facts of a subject', {
   await paged(page);
   await block(page).locator('summary').click();
   const first = block(page).locator('[data-part=return-subject]').first();
-  await expect(first).toContainText('portail-ci', { timeout: 1500 });
+  await expect(first).toContainText('Portail ci', { timeout: 1500 });
   await expect(first.locator('[data-category=failure]').last()).toBeInViewport({ ratio: 1 });
   const dates = await first.locator('time').evaluateAll((times) => times.map((t) => t.getAttribute('datetime')));
   expect(dates).toEqual([...dates].sort());
@@ -436,7 +436,7 @@ test('AC-3 · the decisions made for the owner open from their number, five at a
       11,
       [
         { why: 'Les tableurs français l’ouvrent.' },
-        { by: 'coordinator', thread: 't0' },
+        { by: 'coordinator', asker: 'prd-1234-export-csv' },
         { by: 'specialist', asker: null },
       ],
       4,
@@ -452,9 +452,10 @@ test('AC-3 · the decisions made for the owner open from their number, five at a
     'Question 1 ?',
     'Réponse 1.',
     'Les tableurs français l’ouvrent.',
-    /^export-csv, .*21:00\.$/,
+    /^Export csv, .*21:00\.$/,
   ]);
-  await expect(items.nth(1).locator('p').last(), 'by the name of its mission').toHaveText(/^MCP, .*21:01\. Son coordinateur a répondu\.$/);
+  await expect(items.nth(1).locator('p').last()).toHaveText(/^Export csv, .*21:01\. Son coordinateur a répondu\.$/);
+  await expect(items.nth(1).getByText('Export csv', { exact: true })).toHaveAttribute('title', 'Export csv · PRD-1234');
   await expect(items.nth(2).locator('p').last()).toHaveText(/^On demandait, .*21:02\. Un spécialiste a répondu\.$/);
   await expect(decisions(page).locator('[data-part=decided-page] > p')).toHaveText('J’ai aussi trié quatre propositions.');
 
@@ -617,35 +618,32 @@ for (const [name, later, words] of [
     await expect(sentence(page), 'behind the page, the card tells the new ones').toHaveText(words);
   });
 
-test('AC-3 · a pull request and a mission that arrive rename nobody in the page the owner reads', { tag: '@flow' }, async ({ page }) => {
-  const pull = { repo: 'atelier/exports', number: 12, title: 'Exports par lot' };
+test('AC-3 · a pull request and an agent that arrive rename nobody in the page the owner reads', { tag: '@flow' }, async ({ page }) => {
   let arrived = false;
   await start(
     page,
-    (peer) => (peer.state.decided = decided(2, [{ thread: 't0' }, { thread: 'later' }])),
+    (peer) => (peer.state.decided = decided(2, [{ asker: 'exports-12-ci' }])),
     ({ desktop, prs, needsYou }) => {
-      const [mission] = desktop.missions;
-      const [member] = mission.members;
-      mission.name = 'exports-csv';
-      member.pr = { number: pull.number, state: 'OPEN', url: `https://github.com/${pull.repo}/pull/${pull.number}` };
       if (!arrived) return;
-      prs!.groups![0].items.push({ ...prs!.groups![0].items[0], ...pull });
-      desktop.missions.push({ ...mission, id: 'later', name: 'Autre mission', members: [{ ...member, id: 'later', pr: null }] });
+      const [mission] = desktop.missions;
+      const [pull] = prs!.groups![0].items;
+      prs!.groups![0].items.push({ ...pull, repo: 'atelier/exports', number: 12, title: 'Exports par lot' });
+      desktop.missions.push({ ...mission, id: 'later', members: [{ ...mission.members[0], id: 'later', slug: 'prd-1234-export-csv' }] });
       needsYou.questions.items.pop();
     },
   );
   const door = sentence(page).getByRole('button');
   const names = decisions(page).getByRole('listitem').locator('p:last-child');
   await door.click();
-  await expect(names).toHaveText([/^exports-csv, /, /^export-csv, /]);
+  await expect(names).toHaveText([/^Exports 12 ci, /, /^Export csv, /]);
   const waiting = await headline(page).innerText();
   arrived = true;
   await poll(page);
   await expect(headline(page)).not.toHaveText(waiting);
-  await expect(names).toHaveText([/^exports-csv, /, /^export-csv, /]);
+  await expect(names).toHaveText([/^Exports 12 ci, /, /^Export csv, /]);
   await page.keyboard.press('Escape');
   await door.click();
-  await expect(names, 'opened again').toHaveText([/^Exports par lot, /, /^Autre mission, /]);
+  await expect(names, 'opened again').toHaveText([/^Exports par lot, /, /^export-csv, /]);
 });
 
 for (const [name, list] of [

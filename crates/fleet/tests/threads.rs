@@ -8,7 +8,8 @@ mod sessions;
 #[path = "common/threads.rs"]
 mod support;
 
-use common::support::{Setup, fake_gh, run};
+use common::gh::fake_gh;
+use common::support::{Setup, run};
 use common::{FleetFixture, agent_file, files, project_file_default, temp_dir, write_fleet};
 use fixtures::storage_error;
 use fleet::config::schema::{HarnessKind, HarnessProfile, LinearMode, ProjectLinear};
@@ -41,8 +42,8 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use support::{
-    Env, GIT, IDLE, StartCall, WORKING, as_session, git, keep_dir, owner, params, project,
-    project_with, repos, setup, setup_with,
+    Env, IDLE, StartCall, WORKING, as_session, git, keep_dir, owner, params, project, project_with,
+    repos, setup, setup_with,
 };
 
 fn id_pattern() -> Regex {
@@ -3401,7 +3402,7 @@ fn reads_the_prs_of_a_named_branch_while_it_fetches_the_base() {
         let began = started(&env, &named("free", "feat/eng-1-free")).await;
         assert_eq!(began.branch.as_deref(), Some("feat/eng-1-free"));
         assert_eq!(git(&repo.clone, &["rev-parse", "feat/eng-1-free"]), head);
-        gh.set(&json!({ "prs": [{ "number": 12 }] }));
+        gh.set(&json!({ "prs": [{ "number": 12, "headRefName": "feat/eng-2-taken" }] }));
         let text = refused(&env, &owner(), &named("taken", "feat/eng-2-taken")).await;
         assert!(text.ends_with("already has PR #12"), "{text}");
         assert!(!git(&repo.clone, &["worktree", "list"]).contains("taken"));
@@ -3504,7 +3505,7 @@ fn names_the_branch_after_checking_it_has_no_pr_and_refuses_bad_names() {
         );
         assert!(calls[0]["cwd"].as_str().expect("cwd").contains("clone"));
         assert_eq!(calls[0]["env"], json!({ "prompt": "1", "notifier": "1" }));
-        gh.set(&json!({ "prs": [{ "number": 12 }] }));
+        gh.set(&json!({ "prs": [{ "number": 12, "headRefName": "fix/eng-2-login" }] }));
         let text = refused(
             &env,
             &owner(),
@@ -4193,11 +4194,12 @@ fn daemon_rig_with(tail: &str, thread_harness: &str) -> DaemonRig {
     let project_dir = support::keep_dir();
     let fleet = write_fleet(FleetFixture {
         toml: Some(format!(
-            "timezone = \"Europe/Paris\"\n[binaries]\nnode = \"{}\"\nherdr = \"{}\"\ngit = \"{GIT}\"\nclaude = \"{}\"\npi = \"{}\"\n{tail}",
+            "timezone = \"Europe/Paris\"\n[binaries]\nnode = \"{}\"\nherdr = \"{}\"\ngit = \"{git}\"\nclaude = \"{}\"\npi = \"{}\"\n{tail}",
             node_path().display(),
             herdr.display(),
             harness.display(),
-            harness.display()
+            harness.display(),
+            git = common::git_path()
         )),
         agents: files(&[(
             &format!("{INTERLOCUTOR}.md"),
@@ -5744,14 +5746,15 @@ fn rolls_back_what_a_failed_placement_made_and_keeps_an_older_branch() {
 case " $* " in
     *" worktree add "*)
         if [ -f '{control}/fail' ]; then
-            {GIT} "$@" >/dev/null 2>&1
+            {git} "$@" >/dev/null 2>&1
             echo 'fatal: placement broke' >&2
             exit 1
         fi
         ;;
 esac
-exec {GIT} "$@"
-"#
+exec {git} "$@"
+"#,
+                git = common::git_path()
             ),
         )
         .unwrap();

@@ -1,11 +1,11 @@
+use super::common::database::open_storage;
 use crate::common::support::{Setup, call, run};
 use crate::common::{FleetFixture, write_fleet};
-use crate::support::{Fake, fake, write_script};
+use crate::support::{Fake, fake, write_curl, write_script};
 use fleet::config::schema::SlackConfig;
-use fleet::daemon::daemon::start_daemon;
+use fleet::daemon::daemon::{Daemon, start_daemon};
 use fleet::daemon::slack::api::SlackApi;
 use fleet::daemon::slack::{Request, Slack, SlackOptions, TopoFn, create_slack};
-use fleet::storage::db::Storage;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::json;
 use std::cell::{Cell, RefCell};
@@ -19,26 +19,24 @@ use tokio_tungstenite::{WebSocketStream, accept_async};
 const BOT_KEY: &str = "xoxb-socketbot0123456789";
 const APP_KEY: &str = "xapp-1-A0SOCKET-0123456789-abcdef";
 
-/// The lock is not a folder: on Ubuntu 26.04 two `mkdir` at once can both succeed.
-const CURL: &str = r#"#!/bin/sh
-dir="$(dirname "$0")"
-printf '%s\n' "$@" >> "$dir/argv"
-while ! (set -C; : > "$dir/lock") 2>/dev/null; do :; done
-n=$(( $(cat "$dir/n" 2>/dev/null || echo 0) + 1 ))
-echo $n > "$dir/n"
-rm "$dir/lock"
-cat > "$dir/call.$n"
-method=$(sed -n 's/^url = ".*\/api\/\(.*\)"$/\1/p' "$dir/call.$n")
-case "$method" in
-  auth.test) printf '{"ok":true,"user_id":"UBOT","url":"https://team.slack.com/"}\n200 ' ;;
-  apps.connections.open) if [ -f "$dir/ratelimited" ]; then printf '{"ok":false,"error":"ratelimited"}\n429 600'; else printf '{"ok":true,"url":"%s"}\n200 ' "$(cat "$dir/wsurl")"; fi ;;
-  chat.postMessage) if [ -f "$dir/authfail" ]; then printf '{"ok":false,"error":"invalid_auth"}\n200 '; else printf '{"ok":true,"ts":"1.000200"}\n200 '; fi ;;
-  *) printf '{"ok":true}\n200 ' ;;
-esac
+const CURL: &str = r#"
+add('argv', join '', map { "$_\n" } @ARGV);
+my $n = numbered();
+my $url = text('wsurl');
+my %answers = (
+    'auth.test' => qq({"ok":true,"user_id":"UBOT","url":"https://team.slack.com/"}\n200 ),
+    'apps.connections.open' => -f "$dir/ratelimited"
+        ? qq({"ok":false,"error":"ratelimited"}\n429 600)
+        : qq({"ok":true,"url":"$url"}\n200 ),
+    'chat.postMessage' => -f "$dir/authfail"
+        ? qq({"ok":false,"error":"invalid_auth"}\n200 )
+        : qq({"ok":true,"ts":"1.000200"}\n200 ),
+);
+print $answers{$method} // qq({"ok":true}\n200 );
 "#;
 
 const SECURITY: &str = r#"#!/bin/sh
-dir="$(dirname "$0")"
+dir="${0%/*}"
 # `lookup -- service <name>` on Linux, `find-generic-password -s <name>` on macOS.
 [ "$1" != lookup ] || shift
 echo "$3" >> "$dir/keys"
@@ -64,7 +62,7 @@ struct Rig {
 }
 
 fn prepare(fake: &Fake, url: &str) {
-    write_script(&fake.path("curl"), CURL);
+    write_curl(&fake.path("curl"), CURL);
     write_script(&fake.path("security"), SECURITY);
     std::fs::write(fake.path("bot"), format!("{BOT_KEY}\n")).expect("bot");
     std::fs::write(fake.path("app"), format!("{APP_KEY}\n")).expect("app");
@@ -75,7 +73,7 @@ fn rig(url: &str) -> Rig {
     let fake = fake();
     prepare(&fake, url);
     let db = crate::common::temp_dir();
-    let storage = Rc::new(Storage::open(db.path().join("fleet.sqlite")).expect("open"));
+    let storage = Rc::new(open_storage(db.path().join("fleet.sqlite")).expect("open"));
     let lines = Rc::new(RefCell::new(Vec::<String>::new()));
     let sleeps = Rc::new(RefCell::new(Vec::<Duration>::new()));
     let limit = Rc::new(Cell::new(usize::MAX));
@@ -211,6 +209,21 @@ async fn send(ws: &mut Ws, value: serde_json::Value) {
     ws.send(Message::text(value.to_string()))
         .await
         .expect("send");
+}
+
+/// Reads to the end, which answers the close of the daemon as Slack does.
+async fn finish(mut ws: Ws) {
+    while ws.next().await.is_some() {}
+}
+
+async fn stop(daemon: &Daemon, ws: Option<Ws>) {
+    let closing = async {
+        if let Some(ws) = ws {
+            finish(ws).await;
+        }
+    };
+    let (stopped, ()) = tokio::join!(daemon.stop(), closing);
+    stopped.unwrap();
 }
 
 fn hello() -> serde_json::Value {
@@ -367,8 +380,10 @@ fn acks_while_a_follow_up_is_blocked() {
         assert_eq!(text(&mut ws).await, r#"{"envelope_id":"E2"}"#);
         wait_for(|| rig.started.get() == 2).await;
         send(&mut ws, json!({"type": "disconnect"})).await;
+        finish(ws).await;
         wait_for(|| rig.slack.status() == "disconnected: slack asked").await;
         rig.block.set(false);
+        rig.limit.set(usize::MAX);
         rig.slack.stop().await;
     });
 }
@@ -513,15 +528,16 @@ fn assert_watcher_route(entry: &str) {
         prepare(&fake, &url);
         let curl = CURL
             .replace(
-                "  chat.postMessage)",
-                "  conversations.open) printf '{\"ok\":true,\"channel\":{\"id\":\"D0DMCHAN\"}}\\n200 ' ;;\n  chat.postMessage)",
+                "my %answers = (",
+                r#"my %answers = (
+    'conversations.open' => qq({"ok":true,"channel":{"id":"D0DMCHAN"}}\n200 ),"#,
             )
             .replace(
-                r#"printf '{"ok":true,"ts":"1.000200"}\n200 '"#,
-                r#"printf '{"ok":true,"channel":"D0DMCHAN","ts":"%s.000200"}\n200 ' "$n""#,
+                r#"{"ok":true,"ts":"1.000200"}"#,
+                r#"{"ok":true,"channel":"D0DMCHAN","ts":"$n.000200"}"#,
             );
-        write_script(&fake.path("curl"), &curl);
-        let gh = crate::common::support::fake_gh();
+        write_curl(&fake.path("curl"), &curl);
+        let gh = crate::common::gh::fake_gh();
         let head = "a".repeat(40);
         let own = entry == "own-refused";
         let author = if own { "me" } else { "other" };
@@ -575,7 +591,7 @@ fn assert_watcher_route(entry: &str) {
         }));
         if entry == "old-row" {
             std::fs::create_dir_all(setup.data_dir()).unwrap();
-            let storage = Storage::open(setup.data_dir().join("fleet.sqlite")).unwrap();
+            let storage = open_storage(setup.data_dir().join("fleet.sqlite")).unwrap();
             storage
                 .insert_slack_review(&fleet::storage::db::SlackReview {
                     thread: format!("w-{}", "1".repeat(32)),
@@ -603,7 +619,7 @@ fn assert_watcher_route(entry: &str) {
             // Seed a pending thread review on the same own PR to prove own-PR refusal
             // runs BEFORE pending_slack_review_for deduplication.
             std::fs::create_dir_all(setup.data_dir()).unwrap();
-            let storage = Storage::open(setup.data_dir().join("fleet.sqlite")).unwrap();
+            let storage = open_storage(setup.data_dir().join("fleet.sqlite")).unwrap();
             storage
                 .record_thread_with_slack_review(
                     &fleet::storage::db::NewThread {
@@ -648,20 +664,23 @@ fn assert_watcher_route(entry: &str) {
         let mut options = setup.options();
         options.log = Some(Rc::new(|_| {}));
         let mut daemon = start_daemon(options).await.unwrap();
-        let mut ws = if slack_on {
+        let connect = async || {
             let mut ws = accept(&listener).await;
             send(&mut ws, hello()).await;
-            Some(ws)
+            ws
+        };
+        let mut ws = if slack_on {
+            Some(connect().await)
         } else {
             None
         };
         let pr = "https://github.com/o/r/pull/7";
-        let review_url = |daemon: &fleet::daemon::daemon::Daemon, target: &str| {
+        let review_url = |daemon: &Daemon, target: &str| {
             let socket = daemon.socket_path.clone();
             let target = target.to_string();
             async move { call(&socket, json!({"method":"review","params":{"url":target}})).await }
         };
-        let review = |daemon: &fleet::daemon::daemon::Daemon| review_url(daemon, pr);
+        let review = |daemon: &Daemon| review_url(daemon, pr);
         let count = |table: &str| {
             let db = rusqlite::Connection::open_with_flags(
                 setup.data_dir().join("fleet.sqlite"),
@@ -808,10 +827,11 @@ fn assert_watcher_route(entry: &str) {
                         .is_some_and(|l| l.contains("review watcher")),
                     "{first}"
                 );
-                daemon.stop().await.unwrap();
+                stop(&daemon, ws).await;
                 let mut options = setup.options();
                 options.log = Some(Rc::new(|_| {}));
                 daemon = start_daemon(options).await.unwrap();
+                ws = Some(connect().await);
                 let again = review(&daemon).await;
                 assert_eq!(again["ok"], json!(false), "{again}");
                 assert!(
@@ -860,7 +880,7 @@ fn assert_watcher_route(entry: &str) {
             }
             other => panic!("{other}"),
         }
-        daemon.stop().await.unwrap();
+        stop(&daemon, ws).await;
     });
 }
 

@@ -1,4 +1,5 @@
 mod common;
+use common::database::open_storage;
 use common::support::run;
 use fleet::config::schema::{AgentSpec, HarnessKind, HarnessProfile};
 use fleet::config::superagent::{Admission, Mode, SourcePolicy, SuperagentConfig};
@@ -19,7 +20,7 @@ use std::rc::Rc;
 
 fn store() -> (tempfile::TempDir, Rc<Storage>) {
     let dir = common::temp_dir();
-    let db = Rc::new(Storage::open(dir.path().join("fleet.sqlite")).expect("open"));
+    let db = Rc::new(open_storage(dir.path().join("fleet.sqlite")).expect("open"));
     (dir, db)
 }
 fn target(db: &Storage) {

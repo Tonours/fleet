@@ -4,10 +4,15 @@
 //! stays untouched by this step.
 #![allow(dead_code)]
 
+#[path = "herdr.rs"]
+mod herdr;
+
+use crate::common::stub::Stub;
 use fleet::peer::native;
 use serde_json::Value;
 use std::fs;
 use std::io::{ErrorKind, Read};
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::Child;
@@ -18,17 +23,35 @@ use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
 /// `process.execPath`: the real `node` binary the fixtures run with (a PATH
-/// shim is a shell script and cannot be a shebang interpreter).
+/// shim is a shell script and cannot be a shebang interpreter). `node` is only
+/// started to ask it when the first one of the PATH is such a shim.
 pub fn node_path() -> PathBuf {
     static PATH: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     PATH.get_or_init(|| {
-        let output = std::process::Command::new("node")
-            .args(["-p", "process.execPath"])
-            .output()
-            .expect("run node");
-        PathBuf::from(String::from_utf8(output.stdout).expect("utf8").trim())
+        let path = std::env::var_os("PATH").expect("a PATH");
+        std::env::split_paths(&path)
+            .map(|folder| folder.join("node"))
+            .find(|file| {
+                file.metadata()
+                    .is_ok_and(|found| found.is_file() && found.permissions().mode() & 0o111 != 0)
+            })
+            .and_then(|file| file.canonicalize().ok())
+            .filter(|file| file.ends_with("node") && !is_script(file))
+            .unwrap_or_else(|| {
+                let output = std::process::Command::new("node")
+                    .args(["-p", "process.execPath"])
+                    .output()
+                    .expect("run node");
+                PathBuf::from(String::from_utf8(output.stdout).expect("utf8").trim())
+            })
     })
     .clone()
+}
+
+fn is_script(file: &Path) -> bool {
+    let mut start = [0; 2];
+    let read = fs::File::open(file).and_then(|mut file| file.read_exact(&mut start));
+    read.is_err() || start == *b"#!"
 }
 
 fn fixture(name: &str) -> String {
@@ -114,7 +137,10 @@ impl Drop for TrackedChild {
 pub struct FakeHerdr {
     pub binary: PathBuf,
     pub dir: PathBuf,
+    /// The program of the agents, and of what they start.
+    pub pane: PathBuf,
     _owner: FixtureOwner,
+    _stub: Stub,
     _root: TempDir,
 }
 
@@ -259,14 +285,21 @@ impl Drop for FakeHerdr {
 pub fn fake_herdr() -> FakeHerdr {
     let root = crate::common::temp_dir();
     let binary = root.path().join("herdr");
-    install(&binary, "fake-herdr.cjs");
+    let pane = root.path().join("fake-pane");
+    install(&pane, "fake-pane.cjs");
+    let shell = root.path().join("fake-shell");
+    crate::common::write_program(&shell, herdr::SHELL);
     let dir = root.path().join("state");
     fs::create_dir(&dir).expect("state dir");
     let owner = FixtureOwner::start(&dir);
+    let herdr = herdr::Herdr::new([&shell, &pane].map(|path| path.display().to_string()));
+    let stub = Stub::install(&binary, move |call| herdr.answer(call));
     FakeHerdr {
         binary,
         dir,
+        pane,
         _owner: owner,
+        _stub: stub,
         _root: root,
     }
 }

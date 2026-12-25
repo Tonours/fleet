@@ -160,11 +160,12 @@ pub(crate) async fn call(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::database::open_storage;
     #[tokio::test]
     async fn stream_is_bound_to_the_work_and_pages_without_activity_or_private_wakes() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("db");
-        let db = Rc::new(Storage::open(&path).unwrap());
+        let db = Rc::new(open_storage(&path).unwrap());
         let raw = rusqlite::Connection::open(&path).unwrap();
         raw.execute("INSERT INTO threads (id,project,slug,dir,task,state,created_by,created_at,updated_at) VALUES ('t','api','t','/tmp','Do the work','sleeping','owner','2026-01-01T10:00:00Z','2026')", []).unwrap();
         let generation = agent::generation(&db.thread("t").unwrap().unwrap());

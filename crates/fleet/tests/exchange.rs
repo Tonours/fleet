@@ -12,6 +12,7 @@ mod fixtures;
 #[path = "common/platform.rs"]
 mod platform;
 
+use common::database::open_storage;
 use common::support::{Setup, call, run};
 use common::{FleetFixture, agent_file, files, temp_dir, write_fleet};
 use fixtures::storage_error;
@@ -587,7 +588,7 @@ impl std::ops::Deref for Rig {
 fn setup_with(spec: Option<AgentSpec>, extra: impl FnOnce(&Base) -> Extra) -> Rig {
     let storage_dir = temp_dir();
     let cwd_dir = temp_dir();
-    let storage = Rc::new(Storage::open(storage_dir.path().join("fleet.sqlite")).expect("open"));
+    let storage = Rc::new(open_storage(storage_dir.path().join("fleet.sqlite")).expect("open"));
     let (run, _) = storage
         .begin_run(i64::from(std::process::id()))
         .expect("run");
@@ -3613,7 +3614,7 @@ fn keeps_an_exchange_for_each_specialist_in_its_own_workspace_with_no_tab_name_a
             admitted_at: iso_string(now_ms()),
         };
         std::fs::create_dir_all(rig.setup.data_dir()).expect("mkdir");
-        let seeded = Storage::open(rig.setup.data_dir().join("fleet.sqlite")).expect("open");
+        let seeded = open_storage(rig.setup.data_dir().join("fleet.sqlite")).expect("open");
         seeded
             .advance_schedule(SPECIALIST, "manual", &tick.admitted_at, Some(&tick))
             .expect("admit");
@@ -4269,7 +4270,7 @@ fn pi_chief_with_empty_fleet_allow_skips_prepare_through_symlink_and_prepares_on
         let make_exchange = |cwd: String| {
             let storage_dir = temp_dir();
             let storage =
-                Rc::new(Storage::open(storage_dir.path().join("fleet.sqlite")).expect("open"));
+                Rc::new(open_storage(storage_dir.path().join("fleet.sqlite")).expect("open"));
             let (run, _) = storage
                 .begin_run(i64::from(std::process::id()))
                 .expect("run");

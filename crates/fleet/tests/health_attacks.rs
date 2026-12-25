@@ -2,12 +2,12 @@ mod common;
 #[path = "common/platform.rs"]
 mod platform;
 
+use common::database::open_storage;
 use common::support::{Setup, call, run};
 use fleet::daemon::daemon::start_daemon;
 use fleet::harness::run::{ReadCommandOptions, read_command};
 use fleet::health::{Outcome, Recorder};
 use fleet::peer::native;
-use fleet::storage::db::Storage;
 use fleet::time::{iso_string, now_ms};
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -45,7 +45,7 @@ setInterval(() => {
 }, 10);
 "#).unwrap();
         let mut clients = Vec::new();
-        let storage = Storage::open(setup.data_dir().join("fleet.sqlite")).unwrap();
+        let storage = open_storage(setup.data_dir().join("fleet.sqlite")).unwrap();
         let raw = rusqlite::Connection::open(setup.data_dir().join("fleet.sqlite")).unwrap();
         for id in ["s-worker", "s-coordinator"] {
             let input = dir.path().join(format!("{id}.in"));
@@ -122,7 +122,7 @@ setInterval(() => {
         assert_eq!(unbound["ok"], true, "{unbound}");
         assert!(unbound["result"]["health"].is_object());
         // Register the same actual worker in B: selecting another socket grants no role.
-        let b = Storage::open(other_setup.data_dir().join("fleet.sqlite")).unwrap();
+        let b = open_storage(other_setup.data_dir().join("fleet.sqlite")).unwrap();
         b.begin_session("s-worker", other.run.id, "claude", None, None, None, None)
             .unwrap();
         let pid = clients[0].0.0.id() as i32;
@@ -217,7 +217,7 @@ fn real_dispatch_refuses_bad_windows_and_keeps_markers_out_of_health() {
 async fn real_commands_bound_basenames_across_restart_and_hide_payloads() {
     let dir = common::temp_dir();
     let path = dir.path().join("health.sqlite");
-    let storage = Storage::open(&path).unwrap();
+    let storage = open_storage(&path).unwrap();
     let lines = Rc::new(RefCell::new(Vec::<String>::new()));
     let sink = lines.clone();
     let recorder = Recorder::new(
@@ -261,7 +261,7 @@ async fn real_commands_bound_basenames_across_restart_and_hide_payloads() {
     recorder.host(marker).finish(Outcome::Failed);
     recorder.host("terminal.list").finish(Outcome::Ok);
     storage.close().unwrap();
-    let reopened = Storage::open(&path).unwrap();
+    let reopened = open_storage(&path).unwrap();
     let fresh = Recorder::default();
     reopened.set_health_recorder(fresh.clone()).unwrap();
     let options = ReadCommandOptions {
@@ -304,7 +304,7 @@ async fn real_commands_bound_basenames_across_restart_and_hide_payloads() {
 async fn cancelled_child_is_reaped_and_failed_sql_retries_once_without_session_changes() {
     let dir = common::temp_dir();
     let path = dir.path().join("health.sqlite");
-    let storage = Storage::open(&path).unwrap();
+    let storage = open_storage(&path).unwrap();
     let recorder = Recorder::default();
     storage.set_health_recorder(recorder.clone()).unwrap();
     let options = ReadCommandOptions {

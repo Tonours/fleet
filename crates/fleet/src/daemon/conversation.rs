@@ -1497,6 +1497,7 @@ pub(super) fn call(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::database::open_storage;
     use crate::storage::db::{EventChanges, EventKind, NewEvent};
     use rusqlite::{Connection, params};
 
@@ -1554,7 +1555,7 @@ mod tests {
     fn scope_precedes_the_conversation_watch_limit_and_followup_queue() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("db");
-        let db = Storage::open(&path).unwrap();
+        let db = open_storage(&path).unwrap();
         let raw = Connection::open(&path).unwrap();
         raw.execute_batch(
             "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<42)
@@ -1577,7 +1578,7 @@ mod tests {
     fn stalled_reply_storage_signals_fatal_and_recovers_without_relaunch() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("db");
-        let db = Storage::open(&path).unwrap();
+        let db = open_storage(&path).unwrap();
         let other = Connection::open(&path).unwrap();
         stage_turn(&db, "global", "op", 0, "test").unwrap();
         other.execute_batch("BEGIN IMMEDIATE").unwrap();
@@ -1607,7 +1608,7 @@ mod tests {
         assert!(fatal.get());
         other.execute_batch("ROLLBACK").unwrap();
         drop(db);
-        let db = Storage::open(&path).unwrap();
+        let db = open_storage(&path).unwrap();
         db.recover_turns().unwrap();
         let (receipt, launch) = send(&db, "global", "op", 0, "test").unwrap();
         assert_eq!(receipt["turn"]["state"], "interrupted");
@@ -1617,7 +1618,7 @@ mod tests {
     #[test]
     fn chief_distinguishes_the_current_instruction_from_completed_and_interrupted_turns() {
         let dir = tempfile::tempdir().unwrap();
-        let db = Storage::open(dir.path().join("db")).unwrap();
+        let db = open_storage(dir.path().join("db")).unwrap();
         stage_turn(&db, "global", "a", 0, "Inspecte le test").unwrap();
         db.end_turn("a", Some("Test lu"), Some("s1")).unwrap();
         stage_turn(&db, "global", "b", 1, "Relance le test").unwrap();
@@ -1635,7 +1636,7 @@ mod tests {
     #[test]
     fn fresh_starts_the_chief_context_after_the_latest_turn_and_keeps_the_history() {
         let dir = tempfile::tempdir().unwrap();
-        let db = Storage::open(dir.path().join("db")).unwrap();
+        let db = open_storage(dir.path().join("db")).unwrap();
         let fresh = |conversation: &str| {
             run_req(
                 &db,
@@ -1677,7 +1678,7 @@ mod tests {
     fn replay_precedes_version_and_restart_does_not_dispatch_twice() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("db");
-        let db = Storage::open(&path).unwrap();
+        let db = open_storage(&path).unwrap();
         let (first, prompt) = stage_turn(&db, "global", "a", 0, "MCP ?").unwrap();
         assert_eq!(first["turn"]["state"], "pending");
         assert!(prompt.contains("MCP ?"));
@@ -1703,7 +1704,7 @@ mod tests {
             }
         }
         drop(db);
-        let db = Storage::open(&path).unwrap();
+        let db = open_storage(&path).unwrap();
         db.recover_turns().unwrap();
         let p = page(&db, &[], "global", None, 0, true).unwrap();
         assert_eq!(p["more"], true);
@@ -1723,7 +1724,7 @@ mod tests {
     fn mission_survives_ticket_link_and_recovers_after_a_split() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("db");
-        let db = Storage::open(&path).unwrap();
+        let db = open_storage(&path).unwrap();
         let raw = Connection::open(path).unwrap();
         for (id, parent) in [("root", None), ("child", Some("root"))] {
             raw.execute("INSERT INTO threads (id,project,slug,dir,task,state,created_by,created_at,updated_at,parent) VALUES (?1,'api',?1,'/tmp','read','working','owner','2026','2026',?2)",params![id,parent]).unwrap();
@@ -1792,7 +1793,7 @@ mod tests {
     fn successor_uses_the_ticket_history_and_tracks_the_current_work() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("db");
-        let db = Storage::open(&path).unwrap();
+        let db = open_storage(&path).unwrap();
         let raw = Connection::open(path).unwrap();
         raw.execute_batch(
             "INSERT INTO threads (id,project,slug,dir,task,state,created_by,created_at,updated_at)
@@ -1865,7 +1866,7 @@ mod tests {
     fn desktop_writes_reserve_the_writer_before_the_first_read() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("db");
-        let db = Storage::open(&path).unwrap();
+        let db = open_storage(&path).unwrap();
         let board = Connection::open(path).unwrap();
         board.busy_timeout(std::time::Duration::ZERO).unwrap();
         let request = Request::Watch {
@@ -1892,7 +1893,7 @@ mod tests {
     fn return_is_bounded_archived_per_space_and_ignores_rotation() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("db");
-        let db = Storage::open(&path).unwrap();
+        let db = open_storage(&path).unwrap();
         let raw = Connection::open(path).unwrap();
         let point = || {
             let seq = db.journal_window(None, None, 1).unwrap().newest;
@@ -1956,12 +1957,13 @@ mod tests {
 #[cfg(test)]
 mod advice_tests {
     use super::*;
+    use crate::database::open_storage;
     use rusqlite::{Connection, params};
 
     #[test]
     fn incomplete_advice_is_never_shown_as_source_or_actionable() {
         let dir = tempfile::tempdir().unwrap();
-        let db = Storage::open(dir.path().join("db")).unwrap();
+        let db = open_storage(dir.path().join("db")).unwrap();
         for (i, body) in [
             r#"{"reply":"truncated"#,
             r#"{"proposal":{}}"#,
@@ -1998,7 +2000,7 @@ mod advice_tests {
     fn coordination_requires_current_advice_and_one_owner_approval() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("db");
-        let db = Storage::open(&path).unwrap();
+        let db = open_storage(&path).unwrap();
         let raw = Connection::open(&path).unwrap();
         for (id, parent) in [("root", None), ("child", Some("root"))] {
             raw.execute("INSERT INTO threads (id,project,slug,dir,task,state,created_by,created_at,updated_at,parent) VALUES (?1,'api',?1,'/tmp','read','working','owner','2026','2026',?2)",params![id,parent]).unwrap();
@@ -2133,7 +2135,7 @@ mod advice_tests {
     #[test]
     fn desktop_inline_default_has_its_own_identity_even_with_an_equal_named_profile() {
         let dir = tempfile::tempdir().unwrap();
-        let db = Storage::open(dir.path().join("db")).unwrap();
+        let db = open_storage(dir.path().join("db")).unwrap();
         let agent = chief_agent(HarnessProfile {
             kind: HarnessKind::Pi,
             model: Some("example/model".into()),
@@ -2253,7 +2255,7 @@ mod advice_tests {
     #[test]
     fn desktop_message_launches_only_the_bound_profile_once() {
         let dir = tempfile::tempdir().unwrap();
-        let db = Storage::open(dir.path().join("db")).unwrap();
+        let db = open_storage(dir.path().join("db")).unwrap();
         let epoch = db.journal_epoch().unwrap();
         let profiles: BTreeMap<String, HarnessProfile> = BTreeMap::from([
             (
@@ -2322,7 +2324,7 @@ mod advice_tests {
                 }
 
                 let selected = option["id"].as_str().unwrap();
-                let isolated = Storage::open(dir.path().join(format!("{id}-{selected}"))).unwrap();
+                let isolated = open_storage(dir.path().join(format!("{id}-{selected}"))).unwrap();
                 let identity = &cap["profileIdentity"];
                 let params = json!({
                     "epoch":isolated.journal_epoch().unwrap(),"conversation":"global",
@@ -2412,7 +2414,7 @@ mod advice_tests {
     #[test]
     fn desktop_message_preserves_bounds_before_eligibility() {
         let dir = tempfile::tempdir().unwrap();
-        let db = Storage::open(dir.path().join("db")).unwrap();
+        let db = open_storage(dir.path().join("db")).unwrap();
         let epoch = db.journal_epoch().unwrap();
         let key = "a".repeat(100);
         let max_body = "é".repeat(4096);
@@ -2530,7 +2532,7 @@ mod advice_tests {
             );
         }
         drop(db);
-        let db = Storage::open(&path).unwrap();
+        let db = open_storage(&path).unwrap();
         db.recover_turns().unwrap();
         assert!(db.paused().unwrap());
         assert_eq!(read(&db), receipt);
@@ -2555,7 +2557,7 @@ mod advice_tests {
     fn desktop_bound_receipt_requires_original_intent_after_reconfiguration_and_restart() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("db");
-        let db = Storage::open(&path).unwrap();
+        let db = open_storage(&path).unwrap();
         let epoch = db.journal_epoch().unwrap();
         let mut agent = chief_agent(HarnessProfile {
             kind: HarnessKind::Pi,
@@ -2602,7 +2604,7 @@ mod advice_tests {
         db.set_paused(true).unwrap();
         drop(db);
 
-        let db = Storage::open(&path).unwrap();
+        let db = open_storage(&path).unwrap();
         db.recover_turns().unwrap();
         assert!(db.paused().unwrap());
         let mut replacement = agent.harness.clone();
@@ -2724,7 +2726,7 @@ mod advice_tests {
         use super::super::exchange::{DESKTOP_CHIEF_METHODS, desktop_method_refusal};
 
         let dir = tempfile::tempdir().unwrap();
-        let db = Storage::open(dir.path().join("db")).unwrap();
+        let db = open_storage(dir.path().join("db")).unwrap();
         let (run, _) = db.begin_run(1).unwrap();
         for chain in ["desktop-proposal:", "desktop-proposal:op-1"] {
             db.begin_session(
@@ -2774,7 +2776,7 @@ mod advice_tests {
         use crate::peer::caller::Caller;
 
         let dir = tempfile::tempdir().unwrap();
-        let db = Storage::open(dir.path().join("db")).unwrap();
+        let db = open_storage(dir.path().join("db")).unwrap();
         let (run, _) = db.begin_run(1).unwrap();
         db.set_specialists([("specialist".into(), vec![])]);
         let classify = |caller| actor(&db, &caller, "act", "acts");
@@ -2831,7 +2833,7 @@ mod advice_tests {
         use crate::peer::caller::Caller;
 
         let dir = tempfile::tempdir().unwrap();
-        let db = Storage::open(dir.path().join("db")).unwrap();
+        let db = open_storage(dir.path().join("db")).unwrap();
         let (run, _) = db.begin_run(1).unwrap();
         db.start_turn(NewTurn {
             operation: "op-1",
@@ -3118,7 +3120,7 @@ mod advice_tests {
     #[test]
     fn resume_normalizes_chief_space_and_counts_confirmed_autonomous_transitions() {
         let dir = tempfile::tempdir().unwrap();
-        let db = Storage::open(dir.path().join("db")).unwrap();
+        let db = open_storage(dir.path().join("db")).unwrap();
         // Record a confirmed autonomous resolution (deduplicated)
         db.record_autonomous("thread", "t1", "resolved", Some("t1"), "Résolu")
             .unwrap();

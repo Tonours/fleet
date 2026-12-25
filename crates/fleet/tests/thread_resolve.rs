@@ -6,7 +6,8 @@ mod platform;
 #[path = "common/threads.rs"]
 mod support;
 
-use common::support::{FakeGh, Setup, fake_gh, run};
+use common::gh::{FakeGh, fake_gh};
+use common::support::{Setup, run};
 use common::{FleetFixture, files, project_file_default, temp_dir, write_fleet};
 use fleet::board::model::Snapshot;
 use fleet::board::render::{need_entries, render_board};
@@ -31,7 +32,7 @@ use std::path::Path;
 use std::process::Command;
 use std::rc::Rc;
 use std::time::Duration;
-use support::{Env, GIT, WORKING, as_session, git, project_with, setup_with};
+use support::{Env, WORKING, as_session, git, project_with, setup_with};
 
 const BRANCH: &str = "fleet/t1-login";
 
@@ -50,6 +51,7 @@ fn pr(extra: &[(&str, Value)]) -> Value {
         "number": 7,
         "url": "https://example.test/pull/7",
         "state": "MERGED",
+        "headRefName": BRANCH,
         "headRefOid": "0".repeat(40),
         "isCrossRepository": false,
         "reviewDecision": null,
@@ -66,7 +68,8 @@ fn failing_git(fails: &str) -> String {
     fs::write(
         &path,
         format!(
-            "#!/bin/sh\ncase \"$*\" in *\"{fails}\"*) echo \"fatal: {fails} broke\" >&2; exit 1;; esac\nexec {GIT} \"$@\"\n"
+            "#!/bin/sh\ncase \"$*\" in *\"{fails}\"*) echo \"fatal: {fails} broke\" >&2; exit 1;; esac\nexec {git} \"$@\"\n",
+            git = common::git_path()
         ),
     )
     .expect("write git");
@@ -82,7 +85,7 @@ fn setup(git_binary: Option<String>, with_repo: bool) -> R {
     let repo = format!("{root}/repo");
     let remote = format!("{root}/origin.git");
     assert!(
-        Command::new(GIT)
+        Command::new(common::git_path())
             .args(["init", "--quiet", "-b", "main", &repo])
             .status()
             .expect("git init")
@@ -595,7 +598,8 @@ fn wrapped_git(on_remove: &str) -> String {
     fs::write(
         &path,
         format!(
-            "#!/bin/sh\ncase \"$*\" in *\"worktree remove\"*) eval last=\\${{$#}}; {on_remove};; esac\nexec {GIT} \"$@\"\n"
+            "#!/bin/sh\ncase \"$*\" in *\"worktree remove\"*) eval last=\\${{$#}}; {on_remove};; esac\nexec {git} \"$@\"\n",
+            git = common::git_path()
         ),
     )
     .expect("write git");
@@ -691,7 +695,8 @@ fn puts_the_worktree_back_when_git_cannot_drop_it() {
         );
         let u = setup(
             Some(wrapped_git(&format!(
-                "{GIT} \"$@\"; echo \"fatal: killed late\" >&2; exit 1"
+                "{git} \"$@\"; echo \"fatal: killed late\" >&2; exit 1",
+                git = common::git_path()
             ))),
             true,
         );
@@ -1421,6 +1426,9 @@ fn leaves_a_starting_thread_alone_and_leaves_the_thread_when_the_daemon_stops_du
         wait_for(|| t.gh.calls().len() == 2, 5000).await;
         t.t.stopping.set(true);
         sweep.await.expect("join").expect("sweep");
+        let calls = t.gh.calls();
+        let asked = calls.iter().map(|call| call["argv"][3].as_str());
+        assert!(asked.eq([Some("fleet/t2-next"), Some(BRANCH)]), "{calls:?}");
         assert_eq!(t.state("t2"), ThreadState::Sleeping);
         assert_eq!(t.state("t1"), ThreadState::Working);
         assert!(t.ended().is_empty());
@@ -1839,7 +1847,11 @@ fn removes_the_worktree_of_a_project_with_whitespace_from_the_threads_root_and_k
         fs::write(format!("{dir}.handoff.md"), "Finished.").expect("note");
         fs::write(format!("{dir}/draft"), "wip").expect("write");
         let head = git(&dir, &["rev-parse", "HEAD"]);
-        gh.set(&json!({ "prs": [pr(&[("headRefOid", json!(head))])] }));
+        let found = pr(&[
+            ("headRefName", json!(began.branch)),
+            ("headRefOid", json!(head)),
+        ]);
+        gh.set(&json!({ "prs": [found] }));
         t.threads.pr_sweep().await.expect("sweep");
         let last = || t.log().last().cloned().unwrap_or_default();
         assert!(
@@ -2081,7 +2093,8 @@ fn flaky_git(fails: &str, flag: &str) -> String {
     fs::write(
         &path,
         format!(
-            "#!/bin/sh\ncase \"$*\" in *\"{fails}\"*) if [ -e \"{flag}\" ]; then echo \"fatal: {fails} broke\" >&2; exit 1; fi;; esac\nexec {GIT} \"$@\"\n"
+            "#!/bin/sh\ncase \"$*\" in *\"{fails}\"*) if [ -e \"{flag}\" ]; then echo \"fatal: {fails} broke\" >&2; exit 1; fi;; esac\nexec {git} \"$@\"\n",
+            git = common::git_path()
         ),
     )
     .expect("write git");
@@ -2262,6 +2275,7 @@ fn follows_the_branch_its_worktree_checked_out_once_that_branch_has_an_open_pr()
         let open = pr(&[
             ("number", json!(9)),
             ("state", json!("OPEN")),
+            ("headRefName", json!(other)),
             ("headRefOid", json!(t.head)),
         ]);
         let mine = json!({ "argv": ["pr", "list", "--head", BRANCH], "stdout": "[]" });
@@ -2379,7 +2393,7 @@ fn a1_reports_inspection_failures_without_claiming_saved_work() {
         let u = setup(None, true);
         fs::rename(&u.dir, format!("{}.original", u.dir)).expect("replace with bare directory");
         assert!(
-            Command::new(GIT)
+            Command::new(common::git_path())
                 .args(["init", "--bare", "--quiet", &u.dir])
                 .status()
                 .expect("bare init")
@@ -2472,7 +2486,8 @@ fn a1_pins_the_locale_of_inspection_and_removal_errors() {
         for fails in ["status", "worktree remove"] {
             let path = format!("{}/git", support::keep_dir());
             fs::write(&path, format!(
-                "#!/bin/sh\ncase \"$*\" in *\"{fails}\"*) if [ \"${{LC_ALL-}}\" = C ]; then echo \"fatal: {fails} broke\"; else echo 'fatal: unpinned git locale'; fi >&2; exit 1;; esac\nexec {GIT} \"$@\"\n"
+                "#!/bin/sh\ncase \"$*\" in *\"{fails}\"*) if [ \"${{LC_ALL-}}\" = C ]; then echo \"fatal: {fails} broke\"; else echo 'fatal: unpinned git locale'; fi >&2; exit 1;; esac\nexec {git} \"$@\"\n",
+                git = common::git_path()
             )).expect("git wrapper");
             fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("executable");
             let t = setup(Some(path), true);

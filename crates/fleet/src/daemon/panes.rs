@@ -2368,6 +2368,7 @@ mod trust_dialog_tests {
 mod health_shutdown_tests {
     use super::*;
     use crate::config::schema::{Binaries, Runtime};
+    use crate::database::open_storage;
     use crate::health::Recorder;
     use crate::runtime::{RuntimeOptions, create_for};
     use std::os::unix::fs::PermissionsExt;
@@ -2378,7 +2379,7 @@ mod health_shutdown_tests {
             .run_until(async {
                 let dir = tempfile::tempdir().unwrap();
                 let path = dir.path().join("health.sqlite");
-                let storage = Rc::new(Storage::open(&path).unwrap());
+                let storage = Rc::new(open_storage(&path).unwrap());
                 let since = now_ms();
                 let recorder = Recorder::default();
                 storage.set_health_recorder(recorder.clone()).unwrap();

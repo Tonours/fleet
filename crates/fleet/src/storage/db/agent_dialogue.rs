@@ -153,7 +153,7 @@ impl Storage {
 fn replies_are_correlated_even_when_reversed_and_replayed() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("test.db");
-    let db = Storage::open(&path).unwrap();
+    let db = crate::database::open_storage(&path).unwrap();
     for op in ["first", "second"] {
         db.start_agent_message((op, op), "m", "t", "v", op, 1)
             .unwrap();
@@ -165,7 +165,7 @@ fn replies_are_correlated_even_when_reversed_and_replayed() {
         db.answer_agent_message(op, op, 3).unwrap();
     }
     drop(db);
-    let db = Storage::open(&path).unwrap();
+    let db = crate::database::open_storage(&path).unwrap();
     db.receive_agent_message("first", 4).unwrap();
     db.answer_agent_message("first", "changed", 5).unwrap();
     assert!(

@@ -4,6 +4,7 @@ mod common;
 #[path = "common/platform.rs"]
 mod platform;
 
+use common::database::open_storage;
 use common::support::{Setup, call, run, sqlite_read, try_call};
 use common::{FleetFixture, temp_dir, write_fleet};
 use fleet::config::schema::{HarnessKind, HarnessProfile};
@@ -16,7 +17,7 @@ use fleet::daemon::socket::{
 use fleet::harness::run::{OneShotOutcome, OneShotResult};
 use fleet::peer::caller::Caller;
 use fleet::peer::native::{self, Native, NativeError, ProcessInfo, ProcessTable};
-use fleet::storage::db::{Storage, StorageError};
+use fleet::storage::db::StorageError;
 use platform::{TrackedChild, is_alive, logged_pids, node_path, read_fake_log, wait_for};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
@@ -599,9 +600,7 @@ fn kills_a_sigterm_trapping_one_shot_on_stop_and_closes_its_row() {
         let pending = tokio::task::spawn_local(async move { runner.run_one_shot(request).await });
         wait_for(|| !read_fake_log(&log_of(cwd.path())).is_empty(), 5000).await;
         daemon.stop().await.expect("stop");
-        for pid in logged_pids(&log_of(cwd.path())) {
-            assert!(!is_alive(pid));
-        }
+        expect_all_dead(&log_of(cwd.path())).await;
         let (result, session) = done(pending.await.expect("join").expect("run"));
         assert_eq!(result.outcome, OneShotOutcome::Interrupted);
         assert_eq!(
@@ -666,7 +665,7 @@ fn sweeps_dead_rows_and_kills_the_tree_of_a_one_shot_that_outlived_its_daemon() 
                 .map(|info| info.started_at_ms)
                 .unwrap_or(0.0)
         };
-        let storage = Storage::open(data_dir.join("fleet.sqlite")).expect("open");
+        let storage = open_storage(data_dir.join("fleet.sqlite")).expect("open");
         let begin = |id: &str| {
             storage
                 .begin_session(id, 1, "claude", None, None, None, None)
@@ -748,7 +747,7 @@ fn classifies_a_kept_connection_again_on_every_owner_request() {
             let answer: Value =
                 serde_json::from_str(&next(Arc::clone(&reader)).await).expect("json");
             assert_eq!(answer, json!({"ok": true, "result": {"paused": false}}));
-            let storage = Storage::open(data_dir.join("fleet.sqlite")).expect("open");
+            let storage = open_storage(data_dir.join("fleet.sqlite")).expect("open");
             storage
                 .begin_session("late", daemon.run.id, "claude", None, None, None, None)
                 .expect("begin");
@@ -785,7 +784,7 @@ fn classifies_a_kept_connection_again_on_every_owner_request() {
 #[test]
 fn refuses_to_start_without_the_native_module_before_the_socket_probe() {
     run(async {
-        let setup = setup();
+        let setup = Setup::first_start(fleet(&["claude", "codex", "pi"]));
         let mut options = setup.options();
         options.native = Some(Rc::new(|| Err("the native module is missing".to_string())));
         match start_daemon(options).await {
@@ -1276,7 +1275,7 @@ fn answers_pipelined_requests_in_order_while_the_first_one_is_pending() {
 fn hands_a_storage_error_from_an_async_handler_to_on_fatal() {
     run(async {
         let root = temp_dir();
-        let storage = Rc::new(Storage::open(root.path().join("fleet.sqlite")).expect("open"));
+        let storage = Rc::new(open_storage(root.path().join("fleet.sqlite")).expect("open"));
         storage.close().expect("close");
         let mut methods = Methods::new();
         let reading = Rc::clone(&storage);
@@ -1459,7 +1458,7 @@ mod marks {
     }
 
     fn open_session(data_dir: &Path, run: i64, id: &str) {
-        let storage = Storage::open(data_dir.join("fleet.sqlite")).expect("open");
+        let storage = open_storage(data_dir.join("fleet.sqlite")).expect("open");
         storage
             .begin_session(id, run, "claude", None, None, None, None)
             .expect("begin");
@@ -1505,7 +1504,7 @@ mod marks {
             let data_dir = setup.data_dir();
             with_daemon(setup.options(), |daemon| async move {
                 open_session(&data_dir, daemon.run.id, "s-closed");
-                let storage = Storage::open(data_dir.join("fleet.sqlite")).expect("open");
+                let storage = open_storage(data_dir.join("fleet.sqlite")).expect("open");
                 storage
                     .end_session(
                         "s-closed",

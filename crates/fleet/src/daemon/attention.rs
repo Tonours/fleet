@@ -188,6 +188,7 @@ pub(super) async fn check_watches(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::database::open_storage;
     use serde_json::json;
     #[test]
     fn desktop_policy_keeps_operating_incidents_separate_from_work() {
@@ -231,7 +232,7 @@ mod tests {
     fn watch_activation_requires_a_matching_live_source_and_can_be_stopped() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("db");
-        let db = Storage::open(&path).unwrap();
+        let db = open_storage(&path).unwrap();
         db.bind_conversation("m", Some("t"), "ticket:T", "Z", 0)
             .unwrap();
         let start = |action: &str| {

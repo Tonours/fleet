@@ -10,6 +10,7 @@ mod platform;
 #[path = "common/sessions.rs"]
 mod sessions;
 
+use common::database::open_storage;
 use common::support::{call, run};
 use common::{Fleet, FleetFixture, agent_file, files, project_file, temp_dir, write_fleet};
 use fixtures::{MINUTE, ago, spec_of, subset};
@@ -188,7 +189,7 @@ impl Default for HarnessOptions {
 
 fn harness(endings: &[Ending], options: HarnessOptions) -> Harness {
     let dir = temp_dir();
-    let storage = Rc::new(Storage::open(dir.path().join("fleet.sqlite")).expect("open"));
+    let storage = Rc::new(open_storage(dir.path().join("fleet.sqlite")).expect("open"));
     let (run, _) = storage.begin_run(1).expect("run");
     let lines = Rc::new(RefCell::new(Vec::new()));
     let fatal = Rc::new(RefCell::new(Vec::new()));
@@ -665,7 +666,7 @@ fn shows_the_breaker_question_in_fleet_context_and_to_the_agents_sessions_and_ta
                 .create(&data_dir)
                 .expect("mkdir");
         }
-        let storage = Storage::open(data_dir.join("fleet.sqlite")).expect("open");
+        let storage = open_storage(data_dir.join("fleet.sqlite")).expect("open");
         let (seed_run, _) = storage.begin_run(1).expect("run");
         for index in 0..5 {
             seed_tick(&storage, &seed_run, "brief", fail1(), &ago(60 - index));

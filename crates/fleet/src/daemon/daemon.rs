@@ -3912,6 +3912,7 @@ pub(crate) fn exchange_agent_profile(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::database::open_storage;
 
     #[test]
     fn exchange_uses_the_pane_profile_for_argv_and_rotation() {
@@ -4029,7 +4030,7 @@ mod tests {
                 for yield_before_cancel in [false, true] {
                     let dir = tempfile::tempdir().unwrap();
                     let path = dir.path().join("health.sqlite");
-                    let storage = Storage::open(&path).unwrap();
+                    let storage = open_storage(&path).unwrap();
                     let health = crate::health::Recorder::new(Rc::new(|_| {}), Rc::new(|| 0));
                     storage.set_health_recorder(health.clone()).unwrap();
                     let active = Rc::new(Cell::new(0));
@@ -4361,7 +4362,7 @@ mod tests {
         tokio::task::LocalSet::new()
             .run_until(async {
                 let dir = tempfile::tempdir().unwrap();
-                let storage = Rc::new(Storage::open(dir.path().join("fleet.sqlite")).unwrap());
+                let storage = Rc::new(open_storage(dir.path().join("fleet.sqlite")).unwrap());
                 let (run, _) = storage.begin_run(1).unwrap();
 
                 let runtime = Rc::new(StubRuntime {
@@ -4424,7 +4425,7 @@ mod tests {
 
     fn timeline_storage(events: usize) -> (tempfile::TempDir, Storage) {
         let dir = tempfile::tempdir().expect("dir");
-        let storage = Storage::open(dir.path().join("fleet.sqlite")).expect("open");
+        let storage = open_storage(dir.path().join("fleet.sqlite")).expect("open");
         let raw = rusqlite::Connection::open(dir.path().join("fleet.sqlite")).expect("raw");
         for n in 0..events {
             raw.execute(
@@ -4582,7 +4583,7 @@ async fn prune_database(storage: &Storage, path: std::path::PathBuf, log: &dyn F
 async fn prune_worker_uses_full_and_rolls_back_before_retry() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("fleet.sqlite");
-    let store = Storage::open(&path).unwrap();
+    let store = crate::database::open_storage(&path).unwrap();
     let settings = Storage::open_board_maintenance(&path)
         .unwrap()
         .settings()
@@ -4615,7 +4616,7 @@ async fn prune_worker_uses_full_and_rolls_back_before_retry() {
 fn prune_worker_allows_ladder_to_reserve_its_write_before_reading() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("fleet.sqlite");
-    let store = Storage::open(&path).unwrap();
+    let store = crate::database::open_storage(&path).unwrap();
     let raw = rusqlite::Connection::open(path).unwrap();
     use crate::storage::db::{NewQuestion, QuestionFrom};
     store

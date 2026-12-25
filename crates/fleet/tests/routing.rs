@@ -2,6 +2,7 @@ mod common;
 #[path = "common/threads.rs"]
 mod support;
 
+use common::database::open_storage;
 use common::support::{Setup, call, run};
 use fleet::daemon::daemon::start_daemon;
 use fleet::daemon::routing::{owner_reply, recall, source_id, steer, subscription};
@@ -39,7 +40,7 @@ fn thread(db: &Storage, id: &str, state: ThreadState, parent: Option<&str>) {
 fn subscriptions_deliver_many_to_many_once_and_handback_survives_rotation_and_reopen() {
     let dir = common::temp_dir();
     let path = dir.path().join("fleet.sqlite");
-    let db = Storage::open(&path).expect("open");
+    let db = open_storage(&path).expect("open");
     for id in ["t1", "t2"] {
         thread(&db, id, ThreadState::Working, None);
     }
@@ -121,7 +122,7 @@ fn subscriptions_deliver_many_to_many_once_and_handback_survives_rotation_and_re
 #[test]
 fn owner_inputs_are_durable_under_pause_and_recall_preserves_event_thread_session_links() {
     let dir = common::temp_dir();
-    let db = Storage::open(dir.path().join("fleet.sqlite")).expect("open");
+    let db = open_storage(dir.path().join("fleet.sqlite")).expect("open");
     thread(&db, "t1", ThreadState::Sleeping, None);
     db.set_paused(true).expect("pause");
     let sent = steer(
@@ -164,7 +165,7 @@ fn owner_inputs_are_durable_under_pause_and_recall_preserves_event_thread_sessio
 #[test]
 fn subscription_authority_is_bound_to_current_session_and_coordinators_own_workers() {
     let dir = common::temp_dir();
-    let db = Storage::open(dir.path().join("fleet.sqlite")).expect("open");
+    let db = open_storage(dir.path().join("fleet.sqlite")).expect("open");
     let (run, _) = db.begin_run(123).expect("run");
     thread(&db, "c", ThreadState::Working, None);
     thread(&db, "t1", ThreadState::Working, Some("c"));
@@ -254,7 +255,7 @@ fn read_only_open_sees_wal_refuses_writes_and_mismatched_or_missing_schema() {
     let path = dir.path().join("fleet.sqlite");
     assert!(Storage::open_read_only(&path).is_err());
     assert!(!path.exists());
-    let db = Storage::open(&path).expect("open");
+    let db = open_storage(&path).expect("open");
     thread(&db, "t1", ThreadState::Sleeping, None);
     let before = std::fs::read(&path).expect("bytes");
     let reader = Storage::open_read_only(&path).expect("read-only live WAL");
@@ -615,7 +616,7 @@ fn socket_context_index_is_explicit_and_rejects_invalid_selectors() {
     run(async {
         let setup = Setup::new();
         let daemon = start_daemon(setup.options()).await.unwrap();
-        let writer = Storage::open(setup.data_dir().join("fleet.sqlite")).unwrap();
+        let writer = open_storage(setup.data_dir().join("fleet.sqlite")).unwrap();
         thread(&writer, "failed", ThreadState::Failed, None);
         writer
             .set_thread_state(
@@ -808,7 +809,7 @@ fn ticket_and_review_references_read_current_state_even_after_project_removal() 
 #[test]
 fn source_recall_and_ask_reads_are_private_to_recipients_and_controllers() {
     let dir = common::temp_dir();
-    let db = std::rc::Rc::new(Storage::open(dir.path().join("fleet.sqlite")).expect("db"));
+    let db = std::rc::Rc::new(open_storage(dir.path().join("fleet.sqlite")).expect("db"));
     let (run, _) = db.begin_run(123).expect("run");
     for id in ["t1", "t2"] {
         thread(&db, id, ThreadState::Working, None);
@@ -956,7 +957,7 @@ fn source_recall_and_ask_reads_are_private_to_recipients_and_controllers() {
 #[test]
 fn slack_subscription_keys_are_bound_to_the_thread_and_chief_roots_require_owner_consent() {
     let dir = common::temp_dir();
-    let db = Storage::open(dir.path().join("fleet.sqlite")).expect("db");
+    let db = open_storage(dir.path().join("fleet.sqlite")).expect("db");
     let (run, _) = db.begin_run(123).expect("run");
     thread(&db, "c", ThreadState::Working, None);
     thread(&db, "w", ThreadState::Working, Some("c"));
@@ -1071,7 +1072,7 @@ fn slack_subscription_keys_are_bound_to_the_thread_and_chief_roots_require_owner
 #[test]
 fn a_recipient_ending_during_evaluation_keeps_an_interrupted_receipt_instead_of_a_false_delivery() {
     let dir = common::temp_dir();
-    let db = Storage::open(dir.path().join("fleet.sqlite")).expect("db");
+    let db = open_storage(dir.path().join("fleet.sqlite")).expect("db");
     thread(&db, "t1", ThreadState::Working, None);
     let event = fleet::storage::db::SourceEvent {
         id: "e1".into(),
@@ -1104,7 +1105,7 @@ fn prune_removes_superagent_dependents_without_exposing_asks_and_daemon_can_rest
         let setup = Setup::new();
         std::fs::create_dir_all(setup.data_dir()).expect("data dir");
         let path = setup.data_dir().join("fleet.sqlite");
-        let db = std::rc::Rc::new(Storage::open(&path).expect("db"));
+        let db = std::rc::Rc::new(open_storage(&path).expect("db"));
         let mut ids = Vec::new();
         for id in ["gone", "live", "kept", "recent"] {
             thread(&db, id, ThreadState::Sleeping, None);

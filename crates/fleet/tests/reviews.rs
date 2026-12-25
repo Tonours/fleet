@@ -6,7 +6,9 @@ mod common;
 #[path = "common/platform.rs"]
 mod platform;
 
-use common::support::{FakeGh, fake_gh, run};
+use common::database::open_storage;
+use common::gh::{FakeGh, fake_gh};
+use common::support::run;
 use common::temp_dir;
 use fleet::config::schema::{AgentSpec, HarnessKind, HarnessProfile};
 use fleet::daemon::daemon::{DaemonOneShotResult, OneShotRequest};
@@ -29,7 +31,6 @@ use std::time::Duration;
 use tempfile::TempDir;
 use tokio::sync::oneshot;
 
-const GIT: &str = "/usr/bin/git";
 const MIN: i64 = 60_000;
 const VIEWER_ID: &str = "U_viewer";
 const TRUSTED_REQUESTER_ID: &str = "U_owner";
@@ -69,7 +70,7 @@ fn agent() -> AgentSpec {
 }
 
 fn git(dir: &Path, args: &[&str]) -> String {
-    let output = Command::new(GIT)
+    let output = Command::new(common::git_path())
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -340,7 +341,7 @@ fn setup_in(repos: &[&Path], orgs: &[&str]) -> T {
 }
 
 fn setup_at(dir: TempDir, data_dir: PathBuf, repos: &[&Path], orgs: &[&str]) -> T {
-    let storage = Rc::new(Storage::open(data_dir.join("fleet.sqlite")).expect("open"));
+    let storage = Rc::new(open_storage(data_dir.join("fleet.sqlite")).expect("open"));
     let gh = fake_gh();
     let clock = Rc::new(Cell::new(t0()));
     let log: Rc<RefCell<Vec<String>>> = Rc::default();
@@ -367,7 +368,7 @@ fn setup_at(dir: TempDir, data_dir: PathBuf, repos: &[&Path], orgs: &[&str]) -> 
         storage: Rc::clone(&storage),
         agent: agent(),
         gh: gh.binary.to_string_lossy().into_owned(),
-        git: GIT.to_string(),
+        git: common::git_path().to_string(),
         repos: repos
             .iter()
             .map(|repo| repo.to_string_lossy().into_owned())

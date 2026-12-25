@@ -1,5 +1,6 @@
 mod common;
 
+use common::database::open_storage;
 use common::temp_dir;
 use fleet::daemon::prs::{SeenPr, parse_search};
 use fleet::daemon::recap::{self, Ready};
@@ -112,7 +113,7 @@ fn each_condition_alone_removes_a_pr() {
 
 fn storage() -> (Storage, tempfile::TempDir) {
     let dir = temp_dir();
-    let storage = Storage::open(dir.path().join("fleet.sqlite")).expect("open");
+    let storage = open_storage(dir.path().join("fleet.sqlite")).expect("open");
     (storage, dir)
 }
 
@@ -196,7 +197,8 @@ fn a_pr_opened_over_30_days_ago_carries_the_history_note() {
 
 // ---- Slice 2: slots, scan freshness, message, observer ----
 
-use common::support::{FakeGh, fake_gh, run};
+use common::gh::{FakeGh, fake_gh};
+use common::support::run;
 use fleet::daemon::prs::{Prs, PrsDeps, create_prs};
 use fleet::daemon::recap::{Settings, scan_fresh, slot_at};
 use fleet::daemon::slack::blocks::{EventCard, event_message};
@@ -530,7 +532,7 @@ fn observer(at: &[u16]) -> Observer {
             .expect("git");
         assert!(status.success());
     }
-    let storage = Rc::new(Storage::open(&path).expect("open"));
+    let storage = Rc::new(open_storage(&path).expect("open"));
     let clock = Rc::new(Cell::new(paris("2026-11-18T09:05")));
     let prs = watching(&gh, &storage, &repo, &clock, at);
     Observer {

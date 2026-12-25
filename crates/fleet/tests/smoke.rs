@@ -5,7 +5,7 @@ mod common;
 mod platform;
 
 use common::temp_dir;
-use platform::{fake_herdr, is_alive};
+use platform::{fake_herdr, is_alive, wait_for_sync};
 use serde_json::json;
 use std::path::Path;
 use std::process::{Command, Output};
@@ -85,7 +85,7 @@ fn passes_every_scenario_against_the_fake_herdr_and_leaves_nothing_behind() {
             .iter()
             .all(|call| call[0] == "--session" && call[1] == "fleet-smoke")
     );
-    assert!(fake.pids().into_iter().all(|pid| !is_alive(pid)));
+    wait_for_sync(|| fake.pids().into_iter().all(|pid| !is_alive(pid)), 10_000);
 }
 
 // it: reports a failure, cleans up and exits 1
@@ -120,5 +120,5 @@ fn reports_a_failure_cleans_up_and_exits_1() {
         calls.contains(&"workspace close w1".to_string()),
         "{calls:?}"
     );
-    assert!(fake.pids().into_iter().all(|pid| !is_alive(pid)));
+    wait_for_sync(|| fake.pids().into_iter().all(|pid| !is_alive(pid)), 10_000);
 }

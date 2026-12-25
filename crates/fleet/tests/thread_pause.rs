@@ -6,6 +6,7 @@ mod platform;
 #[path = "common/threads.rs"]
 mod support;
 
+use common::database::open_storage;
 use common::support::{Setup, run};
 use common::{FleetFixture, files, project_file_default, temp_dir, write_fleet};
 use fleet::config::schema::{
@@ -160,7 +161,7 @@ struct T {
 
 fn setup() -> T {
     let dir = support::keep_dir();
-    let storage = Rc::new(Storage::open(format!("{dir}/fleet.sqlite")).expect("open"));
+    let storage = Rc::new(open_storage(format!("{dir}/fleet.sqlite")).expect("open"));
     let (run, _) = storage
         .begin_run(i64::from(std::process::id()))
         .expect("begin run");
@@ -205,7 +206,7 @@ fn setup() -> T {
         },
         storage: Rc::clone(&storage),
         panes: Rc::new(Handle(Rc::clone(&panes))),
-        git: support::GIT.into(),
+        git: common::git_path().into(),
         context: Rc::new(|_: &str| Ok(json!({}))),
         log: {
             let log = Rc::clone(&log);
@@ -773,7 +774,7 @@ fn sleeps_a_thread_still_working_when_a_daemon_starts_while_the_fleet_is_paused(
         wait_for(|| rig.working(), 20_000).await;
         first.stop().await.expect("stop");
         let storage =
-            Storage::open(rig.setup.data_dir().join("fleet.sqlite")).expect("open storage");
+            open_storage(rig.setup.data_dir().join("fleet.sqlite")).expect("open storage");
         storage.set_paused(true).expect("pause");
         storage.close().expect("close");
         let second = start_daemon(rig.options()).await.expect("start");

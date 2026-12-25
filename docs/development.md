@@ -10,7 +10,7 @@ Work on a linked checkout ([Install](install.md#1-install-the-plugin)), so the d
 - A stable Rust toolchain with `rustfmt` and `clippy`. macOS builds also use `xcrun swiftc`, `sips`, `iconutil` and `codesign`, supplied by macOS and its Command Line Tools.
 - node 24 with its npm: the fakes in `crates/fleet/tests/fixtures/*.cjs` run on it.
 - [jq](https://jqlang.org/download), which macOS 15 and later include.
-- On Linux, a C compiler, `pkg-config`, OpenSSL's development files and bubblewrap: `sudo apt install build-essential pkg-config libssl-dev bubblewrap` on Debian and Ubuntu. The suite also uses `python3` and `unshare`, and needs unprivileged user namespaces. Ubuntu blocks them since 24.04: `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` allows them until the next boot.
+- On Linux, a C compiler, `pkg-config`, OpenSSL's development files and bubblewrap: `sudo apt install build-essential pkg-config libssl-dev bubblewrap` on Debian and Ubuntu. The suite also uses `/usr/bin/perl`, `python3` and `unshare`, and needs unprivileged user namespaces. Ubuntu blocks them since 24.04: `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` allows them until the next boot.
 - On a minimal Linux, the system libraries of Playwright's Chromium too. After `npm ci` in `app/desktop`, run `npx playwright install-deps chromium` there: it uses `sudo` and `apt`.
 
 ## Code map
@@ -146,7 +146,13 @@ interrupting it. State-transition tests wait for the observed state within a
 bounded deadline, so subprocess startup time is not mistaken for a failed
 transition on a busy machine.
 
-Integration fixtures pass `CARGO_BIN_EXE_fleet` as the daemon's CLI path. The on-demand `effect-daemon` example uses the executable reported by Cargo's JSON build output. Tests do not infer binary locations from their own executable directory, whose layout can change between Cargo versions.
+Integration fixtures pass `CARGO_BIN_EXE_fleet` as the daemon's CLI path. The daemon with a fake effect tool is the `effects` test binary itself, started again on its ignored test `serve`. Tests do not infer binary locations from their own executable directory, whose layout can change between Cargo versions.
+
+What each test repeats decides how long the suite takes:
+
+- `open_storage` (`tests/common/database.rs`) opens a copy of a database migrated once per build. Only a test of the migrations, or of a first start, calls `Storage::open` on a new path.
+- `Stub` (`tests/common/stub.rs`) stands in for a program such as `gh` or `herdr`: a small Perl client passes the call to the test process, which answers in Rust. It starts no Node or Python, and `/usr/bin/perl` is all it needs.
+- A test of a deadline waits with `skip_to_deadline` (`tests/common/clock.rs`), which moves the paused clock there once the call is under way.
 
 ## Docs stay in sync
 

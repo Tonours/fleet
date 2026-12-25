@@ -1,5 +1,6 @@
 mod common;
 
+use common::database::open_storage;
 use common::temp_dir;
 use fleet::config::schema::FleetSpec;
 use fleet::daemon::asks::{Asks, AsksOptions, create_asks};
@@ -22,7 +23,7 @@ struct T {
 
 fn setup() -> T {
     let dir = temp_dir();
-    let storage = Rc::new(Storage::open(dir.path().join("fleet.sqlite")).expect("open"));
+    let storage = Rc::new(open_storage(dir.path().join("fleet.sqlite")).expect("open"));
     let run = storage.begin_run(1).expect("run").0.id;
     T {
         storage,

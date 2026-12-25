@@ -36,39 +36,53 @@ function Preview({ item, caption }: { item: Reference; caption?: string }) {
   );
 }
 
+/** A destination in the scope of the snapshot, what opens it, and what to say when that fails. */
+export function useWebLink(href?: string) {
+  const index = useContext(Snapshot);
+  const [failed, setFailed] = useState('');
+  const item = href ? describe(href, index) : undefined;
+  return {
+    item,
+    activate() {
+      setFailed('');
+      if (item) invoke('open_web_link', { url: item.url }).catch(() => setFailed(item.url));
+    },
+    failure: item && failed === item.url && (
+      <span role="status" className="block text-xs text-destructive select-text wrap-anywhere">Ouverture impossible · {item.url}</span>
+    ),
+  };
+}
+
 // Keep the webview on Fleet. Only an explicit activation invokes the native HTTPS opener.
-export function WebLink({ href, text, standalone = false, explicit = false }: {
+export function WebLink({ href, text, label, standalone = false, explicit = false }: {
   href?: string;
   text: string;
+  /** Says where the link leads, in place of the host after its words. */
+  label?: string;
   standalone?: boolean;
   explicit?: boolean;
 }) {
-  const index = useContext(Snapshot);
-  const [failed, setFailed] = useState(false);
-  const item = href && describe(href, index);
+  const { item, activate, failure } = useWebLink(href);
   if (!item) {
     // Preserve the author's original destination even when the work scope makes it inert.
     const show = explicit && href && href !== text && webUrl(href);
     return <>{text}{show && <span className="text-sm text-muted-foreground"> ({href})</span>}</>;
   }
   const caption = text !== href && text !== item.url ? text : undefined;
-  const activate = () => {
-    setFailed(false);
-    invoke('open_web_link', { url: item.url }).catch(() => setFailed(true));
-  };
   const card = standalone && item.kind !== 'web';
   const trigger = (
     <button
       type="button"
       data-part="web-link"
       role="link"
+      aria-label={label}
       onClick={activate}
       className={card
         ? 'my-1 inline-block w-[min(100%,24rem)] cursor-pointer rounded-xl border p-3 align-middle hover:bg-secondary'
         : 'inline cursor-pointer rounded-sm text-left font-medium text-foreground underline decoration-muted-foreground/60 underline-offset-[3px] hover:decoration-current'}
     >
       {card ? <Preview item={item} caption={caption} /> : caption ?? item.label}
-      {item.kind === 'web' && caption && <span className="text-xs text-muted-foreground"> ↗ {item.host}</span>}
+      {item.kind === 'web' && caption && !label && <span className="text-xs text-muted-foreground"> ↗ {item.host}</span>}
     </button>
   );
   return (
@@ -85,7 +99,7 @@ export function WebLink({ href, text, standalone = false, explicit = false }: {
           </Tooltip.Portal>
         </Tooltip.Root>
       )}
-      {failed && <span role="status" className="block text-xs text-destructive select-text wrap-anywhere">Ouverture impossible · {item.url}</span>}
+      {failure}
     </>
   );
 }

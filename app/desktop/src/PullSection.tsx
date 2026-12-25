@@ -1,0 +1,308 @@
+import { ArrowUpRight } from 'lucide-react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { Dot } from '#components/dot';
+import { Button } from '#components/ui/button';
+import { cn } from '#lib/utils';
+import { memberPull, type AgentPull } from './agents';
+import { dateLabel, lateHour } from './board';
+import { label, type Member, type Reading, type Scope } from './desktop';
+import { checksLine, unfolded } from './pull';
+import { FileChanges, NextFiles } from './PullFiles';
+import { identity } from './requests';
+import { pullHeading, statusText } from './Titles';
+import { usePull } from './usePull';
+import { useWebLink, WebLink } from './WebLink';
+
+type SeenPull = AgentPull & {
+  state: string;
+  tone?: 'success' | 'destructive';
+  /** Only for an open PR of the owner: what GitHub last said of it, without its age. */
+  known?: { title: string; head: string; fact: string };
+};
+
+/** The PR of an agent, as the snapshot tells it. */
+export function seenPull(member: Member, board: Reading): SeenPull | null {
+  const pull = memberPull(member);
+  if (!pull) return null;
+  const own = member.pr!.state;
+  const seen: SeenPull = { ...pull, state: label(own), tone: own === 'MERGED' ? 'success' : undefined };
+  for (const { key, items } of board.prs?.groups ?? []) {
+    const row = items.find((pr) => identity(pr) === identity(pull));
+    if (!row) continue;
+    const [fact] = (key === 'merge' ? 'Ready to merge' : row.fact).split(' · ');
+    if (own === 'OPEN') {
+      const [words] = statusText(fact).split(' · ');
+      if (words !== fact) seen.state = words;
+      if (key === 'merge') seen.tone = 'success';
+      else if (fact.startsWith('Checks failed')) seen.tone = 'destructive';
+    }
+    if (row.head) seen.known = { title: row.title, head: row.head, fact };
+  }
+  if (own === 'OPEN') seen.state += lateHour(board);
+  return seen;
+}
+
+/** What the owner folded and unfolded, by PR, until the app closes. */
+const folds = new Map<string, ReadonlyMap<string, boolean>>();
+/** A reading older than this says when it was made. */
+const fresh = 5 * 60_000;
+
+/** A line may break beside a link, even at a no-break space. A long name wraps between its quotation marks. */
+function Quoted({ children }: { children: ReactNode }) {
+  return (
+    <span className="whitespace-nowrap">
+      {'«\u00a0'}
+      <span className="inline-block max-w-[calc(100%-2rem)] whitespace-normal">{children}</span>
+      {'\u00a0»'}
+    </span>
+  );
+}
+
+/** Its key holds the commit, so another PR or another commit starts from nothing. */
+function KnownPull({
+  scope,
+  pull,
+  known,
+  opens,
+  active,
+  held,
+}: {
+  scope: Scope;
+  pull: SeenPull;
+  known: NonNullable<SeenPull['known']>;
+  opens: number;
+  active: boolean;
+  held: RefObject<HTMLElement | null>;
+}) {
+  const now = scope.board.at;
+  const { page, files, busy, stale, problem, valid, unread, load } = usePull(scope, { ...pull, head: known.head });
+
+  const asked = useRef<string>(undefined);
+  /** How many files the owner asked for. They are read 20 at a time, and all of them again when the base moved. */
+  const [wanted, want] = useState(20);
+  const short = !page?.detail || files.length < Math.min(wanted, page.detail.changed);
+  const [tries, setTries] = useState(0);
+  const reads = active && !stale;
+  const due = reads && !!page?.detail && short && !problem && (files.length > 0 || tries < 2);
+  useEffect(() => {
+    if (!active) asked.current = undefined;
+    if (!reads || busy) return;
+    if (unread || (valid && asked.current !== known.fact)) {
+      asked.current = known.fact;
+      void load('detail', true);
+    } else if (due) {
+      if (!files.length) setTries(tries + 1);
+      void load('files');
+    }
+  });
+
+  /** What was read stays in its place until all that replaces it has come. Another commit takes it away at once. */
+  const [{ page: before, files: shown }, show] = useState({ page, files });
+  if ((!short || problem === 'changed') && (page !== before || files !== shown)) {
+    show({ page, files });
+    setTries(0);
+  }
+  const told = page ?? before;
+  const detail = told?.detail;
+
+  const id = identity(pull);
+  const [, redraw] = useState(0);
+  function fold(path: string, open: boolean) {
+    folds.set(id, new Map(folds.get(id)).set(path, open));
+    redraw((n) => n + 1);
+  }
+  const [first, widen] = useState(opens);
+  if (opens > first) widen(opens);
+
+  const list = useRef<HTMLUListElement>(null);
+  const pressed = useRef<HTMLElement>(null);
+  /** The keyboard goes on from the first file that came, unless the owner went elsewhere meanwhile. */
+  useLayoutEffect(() => {
+    if (short || !pressed.current) return;
+    const stayed = held.current === pressed.current;
+    pressed.current = null;
+    if (!stayed) return;
+    const rows = [...(list.current?.children ?? [])].slice(wanted - 20);
+    rows.flatMap((row) => row.querySelector('summary') ?? [])[0]?.focus({ preventScroll: true });
+  }, [short]);
+
+  const reading = busy || unread || due;
+  const blocked = reading || stale || !!problem;
+  const when = told?.at && Date.parse(now) - Date.parse(told.at) > fresh ? dateLabel(told.at, now) : '';
+  return (
+    <>
+      <div className="px-(--inset) pt-1 pb-4 text-base wrap-anywhere text-muted-foreground *:max-w-(--line)">
+        <p title={known.title} className="m-0 text-base font-medium text-foreground first-letter:uppercase">
+          {pullHeading(known.title).subject}
+        </p>
+        {problem ? (
+          <p role="status" className="m-0 text-base">
+            {problem === 'changed' ? (
+              'Un nouveau commit vient d’arriver. Il sera lu au prochain relevé.'
+            ) : (
+              <>
+                La lecture de cette PR a échoué.{' '}
+                <Button
+                  variant="link"
+                  className="border-0 p-0 text-base text-foreground"
+                  aria-disabled={busy || stale}
+                  onClick={() => {
+                    if (busy || stale) return;
+                    setTries(0);
+                    void load('detail', true);
+                  }}
+                >
+                  Réessayer
+                </Button>
+              </>
+            )}
+          </p>
+        ) : detail ? (
+          <p className="appear m-0 text-base">
+            {checksLine(detail.checks, when && (when.includes('/') ? 'le ' : 'à ') + when).map((part, i) =>
+              typeof part === 'string' ? (
+                part
+              ) : (
+                <Quoted key={i}>
+                  <WebLink
+                    href={part.url ?? undefined}
+                    text={part.name}
+                    label={`Ouvrir le contrôle ${part.name} dans le navigateur`}
+                  />
+                </Quoted>
+              ),
+            )}
+          </p>
+        ) : (
+          reading && (
+            <p role="status" className="m-0 text-base">
+              Lecture en cours…
+            </p>
+          )
+        )}
+      </div>
+      {shown.length > 0 && (
+        <FileChanges ref={list} files={shown} open={unfolded(shown, first, folds.get(id))} fold={fold} />
+      )}
+      {detail && shown.length < detail.changed && (
+        <div className={cn('flex items-center gap-3 px-(--inset) pt-4', !shown.length && 'border-t')}>
+          {!shown.length && reading ? (
+            <p role="status" className="m-0">
+              Lecture des fichiers…
+            </p>
+          ) : (
+            <>
+              <NextFiles
+                read={shown.length}
+                className="phone:min-h-11"
+                aria-disabled={blocked}
+                onClick={({ currentTarget }) => {
+                  if (blocked) return;
+                  pressed.current = currentTarget;
+                  want(shown.length + 20);
+                  setTries(0);
+                }}
+              />
+              {shown.length > 0 && (
+                <span className="text-sm text-muted-foreground">
+                  {shown.length} fichiers sur {detail.changed}
+                </span>
+              )}
+            </>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+/**
+ * The PR of an agent, under its words: its state, its checks in one sentence, its files with their
+ * changes. `opens` is how many files are unfolded at first, `title` is the one of the page. One line
+ * and its link remain when the snapshot does not give the last commit, or when the daemon does not read a PR.
+ */
+export function PullSection({
+  scope,
+  pull,
+  opens,
+  active,
+  title,
+}: {
+  scope: Scope;
+  pull: SeenPull;
+  opens: number;
+  active: boolean;
+  title: RefObject<HTMLElement | null>;
+}) {
+  const heading = useId();
+  const { item, activate, failure } = useWebLink(pull.url);
+  const { known } = pull;
+  /** What has the focus in here. React tells no blur of what it takes off the page: it is still named then. */
+  const held = useRef<HTMLElement>(null);
+  /** What leaves with the focus gives it to the title of the page, where the digits still answer. */
+  const watch = useCallback(
+    (section: HTMLElement) => {
+      const give = () => {
+        if (!held.current || held.current.isConnected) return;
+        held.current = null;
+        if (document.activeElement === document.body) title.current?.focus({ preventScroll: true });
+      };
+      const changes = new MutationObserver(give);
+      changes.observe(section, { childList: true, subtree: true });
+      return () => {
+        changes.disconnect();
+        queueMicrotask(give);
+      };
+    },
+    [title],
+  );
+  return (
+    <section
+      ref={watch}
+      data-part="agent-pull"
+      aria-labelledby={heading}
+      onFocus={({ target }) => {
+        held.current = target;
+      }}
+      onBlur={({ target }) => {
+        /** Behind another window it keeps the focus. */
+        if (target !== document.activeElement) held.current = null;
+      }}
+      className="-mx-(--inset) border-t pb-6"
+    >
+      <div className="flex items-center gap-3 px-(--inset) pt-4">
+        <h3 id={heading} className="m-0 shrink-0 text-base font-semibold">
+          PR {pull.number}
+        </h3>
+        <p className="m-0 flex min-w-0 items-center gap-2 text-sm">
+          <Dot tone={pull.tone} />
+          {pull.state}
+        </p>
+        {item && (
+          <Button
+            variant="ghost"
+            role="link"
+            aria-label={`Ouvrir la PR ${pull.number} sur GitHub`}
+            className="-my-1 -mr-3 ml-auto shrink-0 phone:min-h-11"
+            onClick={activate}
+          >
+            GitHub
+            <ArrowUpRight aria-hidden className="size-4" />
+          </Button>
+        )}
+      </div>
+      {failure && <div className="px-(--inset) pt-1">{failure}</div>}
+      {known && scope.board.desktop.personalDetail && (
+        <KnownPull
+          key={identity(pull) + '@' + known.head}
+          scope={scope}
+          pull={pull}
+          known={known}
+          opens={opens}
+          active={active}
+          held={held}
+        />
+      )}
+    </section>
+  );
+}

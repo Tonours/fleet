@@ -40,6 +40,8 @@ interface Props {
   /** Its discussion, in the place of its words while its field is alive. */
   live?: ReactNode;
   headingRef?: Ref<HTMLHeadingElement>;
+  /** Its pull request, under its words. */
+  children?: ReactNode;
 }
 
 /**
@@ -109,7 +111,7 @@ function useWords(scope: Scope, target: AgentTarget | null, reads: boolean, move
 }
 
 export function Subject({
-  scope, target, moved, shown, name, about, dot, state, asks, request, details, close, stopped, draft, write, live, headingRef,
+  scope, target, moved, shown, name, about, dot, state, asks, request, details, close, stopped, draft, write, live, headingRef, children,
 }: Props) {
   const heading = useId();
   /** Once it is answered, its words stay over the ones that come, until its agent asks again. */
@@ -204,6 +206,7 @@ export function Subject({
           )}
         </div>
         {request?.question && <OptionImages question={request.question} />}
+        {children}
         {target && (
           <div className="foot">
             <FootLine>{stopped && <Stopped cause={stopped} kept={!!draft} />}</FootLine>

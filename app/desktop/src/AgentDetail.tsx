@@ -19,9 +19,11 @@ import type { Reading, Scope } from './desktop';
 import { AgentDialogue, agentDraft, type AgentLatest } from './AgentDialogue';
 import { columns, useMedia } from './media';
 import { behindModal, focusTitle, holdFocus } from './modal';
+import { PullSection, seenPull } from './PullSection';
 import { useSingleKeys } from './singleKeys';
 import { Subject } from './Subject';
 import { AgentRow } from '#components/agent-row';
+import { cn } from '#lib/utils';
 import { References, WebLink } from './WebLink';
 
 const plain = (text: string) =>
@@ -258,8 +260,16 @@ const gone = 'Cette activité a changé ou ne figure plus dans le dernier relev�
 
 const panel = 'scroller min-h-0 flex-1 overscroll-contain px-(--inset) pt-3 pb-6 min-[75rem]:pt-6 phone:pb-4';
 
-/** Its discussion. On one page its facts are behind a tab, beside the conversation they are in « Détails ». */
-function Talk({ one, facts, children }: { one: boolean; facts: ReactNode; children: ReactNode }) {
+/**
+ * Its discussion. On one page its facts are behind a tab, with its pull request under them. Beside the
+ * conversation they are in « Détails », and its pull request is under its words.
+ */
+function Talk({ one, facts, pull, children }: {
+  one: boolean;
+  facts: ReactNode;
+  pull: (active: boolean) => ReactNode;
+  children: ReactNode;
+}) {
   const [tab, choose] = useState('talk');
   return (
     <Tabs.Root value={one ? tab : 'talk'} onValueChange={choose} className="flex min-h-0 flex-1 flex-col">
@@ -275,7 +285,12 @@ function Talk({ one, facts, children }: { one: boolean; facts: ReactNode; childr
         ))}
       </Tabs.List>
       <Tabs.Panel value="talk" keepMounted className={panel}>{children}</Tabs.Panel>
-      {one && <Tabs.Panel value="facts" keepMounted className={panel}>{facts}</Tabs.Panel>}
+      {one && (
+        <Tabs.Panel value="facts" keepMounted className={cn(panel, 'space-y-6')}>
+          {facts}
+          {pull(tab === 'facts')}
+        </Tabs.Panel>
+      )}
     </Tabs.Root>
   );
 }
@@ -450,6 +465,18 @@ export function AgentPane({
   }, [writes]);
 
   const facts = item && <Facts item={item} roster={roster} when={when} />;
+  const three = useMedia('(min-width: 137.5rem)');
+  const seen = member && seenPull(member, board);
+  const pull = (active: boolean) =>
+    seen && (
+      <PullSection
+        scope={scope}
+        pull={seen}
+        opens={one ? 0 : three ? Infinity : 1}
+        active={shown && !hidden && active}
+        title={title}
+      />
+    );
   const discussion = !item ? null : target && !stopped ? (
     <AgentDialogue
       key={JSON.stringify(target)}
@@ -519,11 +546,13 @@ export function AgentPane({
               </p>
             </div>
           ) : (
-            talks && <Talk one={one} facts={facts}>{discussion}</Talk>
+            talks && <Talk one={one} facts={facts} pull={pull}>{discussion}</Talk>
           )
         }
         headingRef={title}
-      />
+      >
+        {!one && pull(!alive)}
+      </Subject>
     </aside>
   );
 }

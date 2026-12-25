@@ -35,3 +35,4 @@ A new message requires the owner terminal, a configured Chief, the current profi
 - What the owner answered stays in the conversation with its question.
 - Amends ADR 0046: the label above the question, the clock and the bent arrow go, a deadline is written in the sentence.
 - Amends ADR 0015 for Desktop only: a question shows alone, with its whole text beside it, or one key away with « Lire pourquoi ». When no sentence is clearly the question, the text shows.
+- The PR of an agent shows under its words, with its files.

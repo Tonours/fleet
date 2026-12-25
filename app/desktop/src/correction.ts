@@ -7,23 +7,33 @@ import type { ChatReference } from './writing';
 /** Why the Chief has a message about an agent that works no more. */
 export const agentFinished = 'Son agent a fini.';
 
+/** What the owner reads of a question: what it asks, else its start. */
+const asked = (question: string) => `« ${inOneLine(questionAlone(question)?.question ?? question)} »`;
+const answered = (answer: string) => `, répondu pour moi : « ${answer} »`;
+
 /**
  * The owner takes back a decision that was made for them. The agent that asked hears it while it can be written
- * to, else the Chief does. The first words are written, the owner goes on.
+ * to, else the Chief does: they get the question and its answer whole. The first words are written, the owner
+ * goes on.
  */
 export function takeBack(
   { id, thread, question, answer }: DecidedItem,
   agents: readonly ObservedAgent[],
   { agentDialogue, agentSend }: Reading['desktop'],
 ): { agent?: ObservedAgent; reference: ChatReference } {
-  const asked = `« ${inOneLine(questionAlone(question)?.question ?? question)} »`;
   const reference = {
-    label: asked,
-    canonical: `question:${id} ${asked}, répondu pour moi : « ${inOneLine(answer)} »`,
+    label: asked(question),
+    canonical: `question:${id} « ${inOneLine(question, Infinity)} »${answered(inOneLine(answer, Infinity))}`,
     text: 'Finalement, ',
   };
   const agent = agents.find((one) => one.thread?.member === thread);
   if (agent?.finished) return { reference: { ...reference, note: agentFinished } };
-  if (agent?.exactRef?.privateRoot && agentDialogue && agentSend) return { agent, reference };
-  return { reference: { ...reference, note: 'Son agent n’est plus joignable.' } };
+  if (agent?.hears && agent.exactRef?.privateRoot && agentDialogue && agentSend) return { agent, reference };
+  return { reference: { ...reference, note: agent ? 'Son agent n’est pas joignable d’ici.' : 'Son agent n’est plus joignable.' } };
 }
+
+/** The same for the owner, once it has left: the question is told as over the field, and its answer is cut too. */
+export const inShort = (subject: string) =>
+  subject.replace(/^« (.*?) », répondu pour moi : « (.*?)(?: »)?$/, (_, question: string, answer: string) =>
+    asked(question) + answered(inOneLine(answer)),
+  );

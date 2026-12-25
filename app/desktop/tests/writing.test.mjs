@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  answers, delivered, housed, inField, letter, over, propose, putAway, received, remaining, restored, sending, typed,
+  answers, delivered, housed, inField, joins, letter, over, propose, putAway, received, remaining, restored, sending, typed,
+  uncovered,
 } from '../src/writing.ts';
 
 const tarifs = { label: 'Page des tarifs', canonical: 'check:unknown Page des tarifs', text: 'Vérifie si elle est partie.' };
@@ -199,12 +200,48 @@ test('words that the owner wrote already are theirs: a newer proposal waits over
   assert.equal(inField(propose(propose(mine, tarifs, []), { ...tarifs, wrote }, [])), wrote, 'nobody had touched that one');
 });
 
+test('words that would join a text wait while a message is on its way: its receipt holds nothing else', () => {
+  const wrote = 'Vérifie demain.';
+  const about = { ...pending, draft: tarifs.text, reference: tarifs.canonical, message: 'x' };
+  const left = sending(propose(mine, tarifs, []), about);
+  assert.equal(joins(left, { ...tarifs, wrote }), true);
+  assert.deepEqual(received(propose(left, { ...tarifs, wrote }, []), about).proposals.length, 1, 'joined, what has left would stay to send');
+  assert.deepEqual(received(left, about), mine);
+  assert.equal(inField(propose(received(left, about), { ...tarifs, wrote }, [])), wrote, 'alone once it has arrived');
+  assert.equal(joins(left, tarifs), false, 'the words of the app join nothing');
+  assert.equal(joins(left, { ...menu, wrote }), false, 'nor do words about something else');
+  assert.equal(joins(mine, { ...tarifs, wrote }), false);
+  const told = { ...menu, canonical: 'question:q0 « Un seul menu, en haut ? »', wrote };
+  assert.equal(joins(propose(mine, menu, []), told), true, 'the same question, told with other words');
+});
+
+test('a proposal that the owner emptied hides nothing that waits under it', () => {
+  const changed = typed(propose(mine, tarifs, []), 'Laisse tomber');
+  assert.deepEqual(uncovered(typed(propose(changed, menu, []), '')), changed);
+  assert.deepEqual(uncovered(typed(propose(typed(propose(mine, tarifs, []), ' \n'), menu, []), '')), mine, 'nor do several');
+  assert.deepEqual(uncovered(changed), changed);
+  assert.deepEqual(uncovered(typed(propose({ own: '', proposals: [] }, menu, []), '')), { own: '', proposals: [] });
+});
+
 test('a letter says what it is about on its first line, and is measured whole', () => {
   assert.equal(letter(tarifs, 'Vérifie demain.', ''), 'Réf : check:unknown Page des tarifs\n\nVérifie demain.');
   assert.equal(letter(undefined, 'Vérifie demain.', '[Pièce jointe]'), 'Vérifie demain.\n\n[Pièce jointe]');
   assert.equal(letter(undefined, 'é'.repeat(4096)).length, 4096);
   assert.equal(letter(undefined, 'é'.repeat(4096) + 'a'), null);
   assert.equal(letter(tarifs, 'é'.repeat(4096)), null);
+});
+
+test('a letter that is too long cuts the end of a long subject, and never the words nor a short subject', () => {
+  const about = { canonical: 'question:q1 ' + 'b'.repeat(3000) };
+  const size = (text) => new TextEncoder().encode(text).length;
+  const room = 8192 - size(`Réf : ${about.canonical}\n\n`);
+  assert.equal(letter(about, 'a'.repeat(room)), `Réf : ${about.canonical}\n\n${'a'.repeat(room)}`);
+  const cut = letter(about, 'a'.repeat(room), 'z');
+  assert.equal(cut, `Réf : ${about.canonical.slice(0, -6)}…\n\n${'a'.repeat(room)}\n\nz`);
+  assert.equal(size(cut), 8192);
+  assert.equal(size(letter(about, 'a'.repeat(8192 - 212))), 8192, 'it keeps 200 characters');
+  assert.equal(letter(about, 'a'.repeat(8192 - 211)), null, 'and never less');
+  assert.equal(letter(tarifs, 'a'.repeat(8192 - size(`Réf : ${tarifs.canonical}\n\n`) + 1)), null);
 });
 
 test('an agent has a message: the text that made it leaves, and no other', () => {

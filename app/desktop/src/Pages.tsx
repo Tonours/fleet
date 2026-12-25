@@ -392,8 +392,8 @@ export function Pages({
   reach: (item?: Waiting) => () => void;
   /** Writes to the Chief. None when it cannot be written to. */
   talk?: (about: ChatReference) => void;
-  /** Writes to who can hear that the owner takes a decision back. */
-  takeBack: (item: DecidedItem) => void;
+  /** Writes to who can hear that the owner takes a decision back. None when the Chief cannot be written to. */
+  takeBack?: (item: DecidedItem) => void;
   /** A message left for an agent. */
   onSent: () => void;
   /** Today's whole queue. */

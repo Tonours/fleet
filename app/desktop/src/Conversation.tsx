@@ -68,8 +68,8 @@ import {
 } from './dialogue';
 import type { Given } from './useAnswers';
 import {
-  answers, housed, inField, keepWriting, letter, over, propose, putAway, received, remaining, restored, sending, typed,
-  type ChatReference, type Writing,
+  answers, housed, inField, joins, keepWriting, letter, over, propose, putAway, received, remaining, restored, sending,
+  typed, type ChatReference, type Writing,
 } from './writing';
 import {
   INLINE_DEFAULT_PROFILE_ID,
@@ -1083,11 +1083,12 @@ export function Conversation({
     if (mine) pendingAttachmentIds.current = undefined;
   }
   useLayoutEffect(() => {
-    if (!reference || !page) return;
+    if (!reference || !page || ((busy || uncertain) && joins(latest.current, reference))) return;
     write(propose(latest.current, reference, [...attachments, ...reads.current]));
+    if (reference.wrote) wrote.current.add(latest.current.proposals.at(-1)?.canonical);
     reference.taken?.();
     onReferenced?.();
-  }, [reference, page]);
+  }, [reference, page, busy, uncertain]);
 
   useEffect(() => {
     if (!active || scope.disabled || busy || (!id.current && paused)) return;

@@ -236,7 +236,7 @@ function Exchange({
   const dialogue = useAgentDialogue({
     scope, target, name, moved: moved + (asked?.id ?? ''), shown, reads, often, onSent, reference, onReferenced,
   });
-  const { entries, known, done, earlier, extended, text, pending, call } = dialogue;
+  const { entries, known, done, earlier, extended, text, take, pending, call } = dialogue;
 
   const last = lastSaid(entries);
   const request: Top | null = asked && {
@@ -405,13 +405,13 @@ function Exchange({
           ) : (
             <FootLine>
               {finished ? (
-                pending ? halts(dialogue, focus) : text && (
+                pending ? halts(dialogue, focus) : take && (
                   <Stopped cause="Cet agent a fini." kept>
                     {talk && (
                       <Button
                         variant="link"
                         className="border-0 p-0 text-foreground phone:min-h-11"
-                        onClick={firstClick(() => talk(dialogue.take()))}
+                        onClick={firstClick(() => talk(take()))}
                       >
                         Le reprendre avec le Chief
                       </Button>

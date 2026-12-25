@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import type { Reading } from '../src/desktop';
 import type { DecidedItem } from '../src/dialogue';
-import { beside, day, list, name, night, now, put } from './beside';
+import { beside, day, list, name, night, now, put, rule } from './beside';
 import { about, faint, filled, poll as ask, raw, request, shapes, tinted, unmarked } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris', viewport: { width: 1512, height: 944 } });
@@ -22,13 +23,15 @@ const items = [
 /** How many readings the daemon was asked for. */
 let readings = 0;
 /** A morning when these questions were settled for the owner. An agent without a terminal has no session. */
-const start = (page: Page, decided = items) =>
+const start = (page: Page, decided = items, adjust: (board: Reading) => void = () => {}, asks = night().asks) =>
   day(page, {
     ...night(),
+    asks,
     decided: { proposals: 0, items: decided },
-    adjust: ({ desktop }) => {
+    adjust: (board) => {
       readings++;
-      desktop.missions.forEach(({ members }) => members.forEach((one) => Object.assign(one, one.pane ? {} : { session: null })));
+      board.desktop.missions.forEach(({ members }) => members.forEach((one) => Object.assign(one, one.pane ? {} : { session: null })));
+      adjust(board);
     },
   });
 /** The window reads the board as it is now. While a reading of before is on its way it only waits for that one: ask again until a new one leaves. */
@@ -39,6 +42,12 @@ async function poll(page: Page) {
     expect(readings).toBeGreaterThan(before);
   }).toPass();
 }
+/** The agent that works on the filters ends its work while the window is open. */
+async function ends(page: Page, { subjects }: Day) {
+  put('merged', subjects.find(({ id }) => id === 't2')!);
+  await poll(page);
+  await expect(field(page)).toHaveCount(0);
+}
 
 /** The connection drops, or is back, and the window knows. */
 async function connected(rig: Day, on: boolean) {
@@ -47,8 +56,18 @@ async function connected(rig: Day, on: boolean) {
   await rig.refresh();
 }
 
+/** The owner leaves the window for half an hour. */
+async function away(page: Page) {
+  await page.evaluate(() => void window.dispatchEvent(new Event('blur')));
+  await page.clock.fastForward(30 * 60_000);
+  await page.evaluate(() => void window.dispatchEvent(new Event('focus')));
+}
+
 /** The field for the Chief, live or at rest. */
 const chief = (page: Page) => page.locator('[data-part=composer] textarea');
+const chiefAtRest = (page: Page) => page.getByRole('button', { name: /^Message à Fleet/ });
+/** What a finished agent offers for the text that it did not get. */
+const goesOn = (page: Page) => stop(page).getByRole('button', { name: 'Le reprendre avec le Chief' });
 const field = (page: Page) => page.getByRole('textbox', { name: /^Message direct à / });
 const line = (page: Page) => beside(page).locator('.composer-box [data-part=about]');
 /** The line over the field of an agent: what stops the owner. */
@@ -120,7 +139,8 @@ function says(rig: Day, reason: string) {
 }
 
 const address = '« Je garde les filtres dans l’adresse de la page ? »';
-const addressed = `Réf : question:address ${address}, répondu pour moi : « Oui, garde-les dans l’adresse. »\n\n`;
+/** Who reads the message gets the whole question, the bubble tells what it asks. */
+const addressed = 'Réf : question:address « Les deux marchent. Je garde les filtres dans l’adresse de la page ? », répondu pour moi : « Oui, garde-les dans l’adresse. »\n\n';
 const order = '« Je trie par date, ou par nom ? »';
 const escape = '« Échap ferme le panneau, ou vide d’abord la recherche ? »';
 const mine = 'Range la page d’accueil';
@@ -442,21 +462,21 @@ for (const [width, height] of sizes)
     await writes(page, 'Nora', 'Où en es-tu ?');
     await takesBack(page, 'Je garde les filtres');
     await page.keyboard.type('non.');
-    put('merged', rig.subjects.find(({ id }) => id === 't2')!);
-    await poll(page);
-    await expect(field(page)).toHaveCount(0);
+    await expect(chiefAtRest(page)).toHaveCount(width < 1200 ? 0 : 1);
+    await ends(page, rig);
     await stops(page, 'Cet agent a fini. Ton brouillon est gardé. Le reprendre avec le Chief');
-    const goesOn = stop(page).getByRole('button', { name: 'Le reprendre avec le Chief' });
+    await expect(name(page)).toBeFocused();
     const follows = beside(page).getByRole('button', { name: 'Demander une suite au Chief…' });
     await expect(follows).toBeVisible();
+    await expect(chiefAtRest(page), 'the field for the Chief is alive again, with its own draft').toHaveCount(0);
     await expect(chief(page)).toHaveValue(mine);
 
-    await goesOn.click();
+    await goesOn(page).click();
     await holds(chief(page), 'Finalement, non.');
     await expect(about(page)).toHaveText(`À propos de ${address} Son agent a fini.`);
     if (width < 1200) await opens(page, 'Filtres de recherche');
-    await expect(goesOn).toBeVisible();
-    await goesOn.click();
+    await expect(goesOn(page)).toBeVisible();
+    await goesOn(page).click();
     await holds(chief(page), 'Où en es-tu ?');
     await expect(about(page)).toHaveText('À propos de Filtres de recherche Son agent a fini.');
     expect(left(rig)).toEqual([]);
@@ -474,6 +494,87 @@ for (const [width, height] of sizes)
     expect(left(rig)).toEqual([written]);
   });
 
+/** Of the agent that is at rest beside the conversation: its pull request failed. */
+const round = [{ ...items[0], id: 'round', thread: 't4', asker: 'factures-en-double', question: 'J’arrondis au centime ?' }];
+/** The page at rest shows, and another agent asks. */
+async function rests(page: Page, rig: Day) {
+  await leaves(page);
+  await page.keyboard.press('Escape');
+  await expect(decisions(page)).toHaveCount(0);
+  if (!rig.asks.length) rig.asks.push(rule);
+  await poll(page);
+  await expect(request(page)).toBeVisible();
+}
+
+test('What « Revenir dessus » left with the agent at rest keeps its page for an owner who is back, even under a text that they emptied', { tag: '@flow' }, async ({ page }) => {
+  const rig = await start(page, round, undefined, []);
+  await expect(name(page)).toHaveText('Maud');
+  await takesBack(page, 'J’arrondis');
+  await page.keyboard.type('non.');
+  await rests(page, rig);
+  await away(page);
+  await expect(name(page)).toHaveText('Maud');
+  await beside(page).getByRole('button', { name: 'Écrire à l’agent : Finalement, non.' }).click();
+  await cross(line(page)).click();
+  await holds(field(page), '');
+  await page.keyboard.type('Où en es-tu ?');
+  await takesBack(page, 'J’arrondis');
+  await field(page).fill('');
+  await rests(page, rig);
+  await away(page);
+  await expect(name(page)).toHaveText('Maud');
+  await beside(page).getByRole('button', { name: 'Écrire à l’agent…' }).click();
+  await cross(line(page)).click();
+  await field(page).fill('');
+  await chiefAtRest(page).click();
+  await away(page);
+  await expect(name(page)).toHaveText('Droits des invites');
+});
+
+test('An agent that finishes while the owner takes a decision back leaves the field to the Chief and its place to the next visit, and keeps their words', { tag: '@flow' }, async ({ page }) => {
+  const rig = await start(page, round, undefined, []);
+  await takesBack(page, 'J’arrondis');
+  await rests(page, rig);
+  await beside(page).getByRole('button', { name: 'Écrire à l’agent : Finalement,' }).click();
+  await page.keyboard.type('non.');
+  put('merged', rig.subjects.find(({ id }) => id === 't4')!);
+  await poll(page);
+  await stops(page, 'Cet agent a fini. Ton brouillon est gardé. Le reprendre avec le Chief');
+  await expect(chiefAtRest(page)).toHaveCount(0);
+  await away(page);
+  await expect(name(page)).toHaveText('Droits des invites');
+  await opens(page, 'Factures en double');
+  await goesOn(page).click();
+  await holds(chief(page), 'Finalement, non.');
+  await page.keyboard.press('Escape');
+  await away(page);
+  await expect(chief(page), 'the draft for the Chief holds the opening as it is').toHaveValue('Finalement, non.');
+  await expect(about(page)).toHaveText('À propos de « J’arrondis au centime ? » Son agent a fini.');
+  expect(left(rig)).toEqual([]);
+});
+
+test('What an agent gave back for the Chief stays when another window writes over what the device keeps', { tag: '@flow' }, async ({ page }) => {
+  const rig = await start(page);
+  await takesBack(page, 'Je garde les filtres');
+  await page.keyboard.type('non.');
+  await ends(page, rig);
+  await goesOn(page).click();
+  await holds(chief(page), 'Finalement, non.');
+  const base = `fleet:dialogue:local:${rig.state.epoch}:global`;
+  const message = { epoch: rig.state.epoch, conversation: 'global', operation: 'autre', previous: 0, message: 'Où en est la démo ?' };
+  rig.chat.handle({ message });
+  await page.evaluate(([base, sent]) => {
+    localStorage.setItem(base + ':about:draft', '[]');
+    localStorage.setItem(base + ':pending', sent);
+  }, [base, JSON.stringify({ ...message, draft: message.message })] as const);
+  await poll(page);
+  await expect.poll(() => page.evaluate((key) => localStorage.getItem(key), base + ':pending')).toBe(null);
+  await expect(chief(page)).toHaveValue('Finalement, non.');
+  await expect(about(page)).toHaveText(`À propos de ${address} Son agent a fini.`);
+  await page.reload();
+  await expect(chief(page), 'and the device has it again').toHaveValue('Finalement, non.');
+});
+
 test('A message to verify is not taken to the Chief when its agent finishes', { tag: '@flow' }, async ({ page }) => {
   const rig = await start(page);
   await takesBack(page, 'Je garde les filtres');
@@ -481,10 +582,131 @@ test('A message to verify is not taken to the Chief when its agent finishes', { 
   says(rig, 'timeout');
   await sends(page);
   await stops(page, 'Envoi à vérifier. Vérifier le reçu');
-  put('merged', rig.subjects.find(({ id }) => id === 't2')!);
-  await poll(page);
-  await expect(field(page)).toHaveCount(0);
+  await ends(page, rig);
   await stops(page, 'Envoi à vérifier. Vérifier le reçu');
+});
+
+test('A proposal that the owner emptied hides nothing that they wrote to an agent that finishes', { tag: '@flow' }, async ({ page }) => {
+  const rig = await start(page);
+  await writes(page, 'Nora', 'Où en es-tu ?');
+  await takesBack(page, 'Je garde les filtres');
+  await page.keyboard.type('non.');
+  await leaves(page);
+  await takesBack(page, 'Je trie par date');
+  await field(page).fill('');
+  await ends(page, rig);
+  await stops(page, 'Cet agent a fini. Ton brouillon est gardé. Le reprendre avec le Chief');
+  await goesOn(page).click();
+  await holds(chief(page), 'Finalement, non.');
+  await expect(about(page)).toHaveText(`À propos de ${address} Son agent a fini.`);
+  await goesOn(page).click();
+  await holds(chief(page), 'Où en es-tu ?');
+  await expect(about(page)).toHaveText('À propos de Filtres de recherche Son agent a fini.');
+  await expect(stop(page), 'nothing waits there any more').toHaveText('');
+  expect(left(rig)).toEqual([]);
+});
+
+test('A finished agent has nothing to take when the owner emptied all that waited', { tag: '@flow' }, async ({ page }) => {
+  const rig = await start(page);
+  await takesBack(page, 'Je garde les filtres');
+  await field(page).fill('');
+  await ends(page, rig);
+  await expect(beside(page).getByRole('button', { name: 'Demander une suite au Chief…' })).toBeVisible();
+  await expect(stop(page)).toHaveText('');
+});
+
+/** What was written to an agent that has finished waits for the Chief, who has a message about the same question on its way. */
+async function meets(page: Page, rig: Day, end: string) {
+  await takesBack(page, 'Je garde les filtres');
+  await page.keyboard.type('non.');
+  await ends(page, rig);
+  await takesBack(page, 'Je garde les filtres');
+  await holds(chief(page), 'Finalement, ');
+  await page.keyboard.type('oui.');
+
+  const { handle } = rig.chat;
+  let settle = () => {};
+  const settled = new Promise<void>((done) => (settle = done));
+  rig.chat.handle = ((q) => {
+    if (q.message && end === 'has its receipt') return handle(q) && 'timeout';
+    if (q.message && end === 'is refused') return settled.then(() => 'rejected');
+    return q.message || q.operation ? settled.then(() => handle(q)) : handle(q);
+  }) as typeof handle;
+  await sends(page);
+  await expect(chief(page)).not.toBeEditable();
+  await opens(page, 'Filtres de recherche');
+  await goesOn(page).click();
+  await expect(chief(page)).toBeFocused();
+  await expect(chief(page), 'its receipt holds these words and no other').toHaveValue('Finalement, oui.');
+  await expect(goesOn(page), 'the text stays where it is until the field for the Chief has it').toBeVisible();
+  return settle;
+}
+
+for (const [end, then] of [
+  ['arrives', 'Finalement, non.'],
+  ['has its receipt', 'Finalement, non.'],
+  ['is refused', 'Finalement, oui.\n\nFinalement, non.'],
+])
+  test(`What was being written to an agent waits until the message to the Chief about the same question ${end}`, { tag: '@flow' }, async ({ page }) => {
+    const rig = await start(page);
+    const settle = await meets(page, rig, end);
+    settle();
+    await expect(chief(page)).toHaveValue(then);
+    await expect(about(page)).toHaveText(`À propos de ${address} Son agent a fini.`);
+    await expect(stop(page)).toHaveText('');
+    expect(left(rig)).toEqual(end === 'is refused' ? [] : [['chief', addressed + 'Finalement, oui.']]);
+    await cross(about(page)).click();
+    await holds(chief(page), '');
+  });
+
+test('What the owner goes on writing to an agent that works again is not taken from it with what waited for the Chief', { tag: '@flow' }, async ({ page }) => {
+  const rig = await start(page);
+  const filters = rig.subjects.findIndex(({ id }) => id === 't2');
+  const works = { ...rig.subjects[filters] };
+  const settle = await meets(page, rig, 'has its receipt');
+  rig.subjects[filters] = works;
+  await poll(page);
+  await beside(page).getByRole('button', { name: 'Écrire à l’agent : Finalement, non.' }).click();
+  await holds(field(page), 'Finalement, non.');
+  await page.keyboard.type(' Range-les.');
+
+  settle();
+  await expect(chief(page), 'the Chief gets the words that were given').toHaveValue('Finalement, non.');
+  await holds(field(page), 'Finalement, non. Range-les.');
+  await page.reload();
+  await expect(page.getByRole('navigation'), 'the keys of the app work').toBeVisible();
+  await opens(page, 'Nora');
+  await expect(beside(page).getByRole('button', { name: 'Écrire à l’agent : Finalement, non. Range-les.' })).toBeVisible();
+  expect(left(rig)).toEqual([['chief', addressed + 'Finalement, oui.']]);
+});
+
+test('A long question leaves whole, and the bubble stays short', { tag: '@flow' }, async ({ page }) => {
+  const long = 'Je garde les filtres dans l’adresse de la page, et je range la liste par date. '.repeat(20).trim();
+  const rig = await start(page, [{ ...items[0], question: long }, { ...items[2], question: long }]);
+  const reference = (id: string, answer: string) => `Réf : question:${id} « ${long} », répondu pour moi : « ${answer} »\n\nFinalement, non.`;
+  const told = /^À propos de « Je garde les filtres dans .{100,190}… », répondu pour moi : « (Oui, garde-les dans l’adresse|Il ferme le panneau)\. »$/;
+  await takesBack(page, 'Oui, garde-les');
+  await page.keyboard.type('non.');
+  await sends(page);
+  await expect.poll(() => left(rig)).toEqual([['t2', reference('address', 'Oui, garde-les dans l’adresse.')]]);
+  await expect(talk(page).getByRole('article').last().locator('[data-part=about]')).toHaveText(told);
+  await takesBack(page, 'Il ferme le panneau.');
+  await page.keyboard.type('non.');
+  await sends(page);
+  await expect.poll(() => left(rig).slice(1)).toEqual([['chief', reference('escape', 'Il ferme le panneau.')]]);
+  await expect(page.locator('[data-part=message] [data-part=about]')).toHaveText(told);
+});
+
+test('Once the conversation is turned off, the decisions that show are only told', { tag: '@flow' }, async ({ page }) => {
+  let off = false;
+  await start(page, items, ({ desktop }) => void (off && (desktop.dialogue = false)));
+  await door(page).click();
+  const rows = decisions(page).getByRole('listitem');
+  await expect(back(decisions(page), 'Échap ferme le panneau')).toBeVisible();
+  off = true;
+  await poll(page);
+  await expect(decisions(page).getByRole('button', { name: 'Revenir dessus' })).toHaveCount(0);
+  await expect(rows.nth(2).locator('p:last-child')).toHaveText('Navigation au clavier, hier, 21:07.');
 });
 
 test('While nothing can leave, the draft waits at rest and comes alive with the connection', { tag: '@flow' }, async ({ page }) => {

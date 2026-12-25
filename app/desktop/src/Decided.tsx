@@ -83,7 +83,7 @@ export function AskedBy({ item, question, board, when, takeBack, children }: {
 export function DecidedPage({ decided, board, takeBack }: {
   decided: Decided;
   board: Reading;
-  takeBack: (item: DecidedItem) => void;
+  takeBack?: (item: DecidedItem) => void;
 }) {
   const { at: now } = usePoll();
   const { items } = decided;

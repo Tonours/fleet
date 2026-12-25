@@ -10,14 +10,14 @@ import { Button, firstClick } from '#components/ui/button';
 import type { AgentExactRef } from './agents';
 import { dateLabel } from './board';
 import { agentFinished } from './correction';
-import type { Member, Mission, Scope } from './desktop';
+import { hears, type Member, type Mission, type Scope } from './desktop';
 import {
   cachePrefix, exchange, memory, operationId, submitsMessage,
   type AgentMessage, type AgentLine, type AgentTarget, type AgentThread,
 } from './dialogue';
 import type { Entry } from './session';
 import {
-  delivered, inField, keepWriting, letter, propose, putAway, readWriting, sending as onItsWay, typed,
+  delivered, inField, keepWriting, letter, propose, putAway, readWriting, sending as onItsWay, typed, uncovered,
   type ChatReference, type Writing,
 } from './writing';
 
@@ -49,8 +49,8 @@ function waiting(key: string): Writing {
   }
 }
 
-/** The words that would show in it. */
-export const agentDraft = (scope: Scope, target: AgentTarget) => inField(waiting(threadKey(scope, target)));
+/** The words that would show in it, or that wait under a proposal without a word. */
+export const agentDraft = (scope: Scope, target: AgentTarget) => inField(uncovered(waiting(threadKey(scope, target))));
 
 /** What the send button sends. Null when it is too long. */
 const letterOf = (writing: Writing) => letter(writing.proposals.at(-1), inField(writing));
@@ -227,7 +227,7 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
     busy ||
     (live === undefined ? readFailed : !live) ||
     !worker ||
-    !['working', 'blocked', 'sleeping'].includes(worker.state);
+    !hears(worker);
   const extended = !!board.desktop.agentStream;
 
   /** A read is tied to one immutable contact. Board refreshes must not starve a slow SSH read. */
@@ -438,6 +438,7 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
     });
   }
   entries.sort((a, b) => a.time - b.time);
+  const left = uncovered(writing);
 
   return {
     entries,
@@ -472,13 +473,22 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
       write(putAway(writing));
       warn('');
     },
-    /** What waits here, to go on with the Chief: this agent reads nothing more. It stays until the Chief's field has it. */
-    take: (): Partial<ChatReference> => ({
-      ...(about && { label: about.label, canonical: about.canonical, text: about.proposed }),
-      wrote: text,
-      note: agentFinished,
-      taken: () => write(putAway(writing)),
-    }),
+    /**
+     * What waits here, to go on with the Chief once this agent reads nothing more. It stays until the Chief's field
+     * has it, and for good when the owner went on with it meanwhile. None when nothing waits.
+     */
+    take: inField(left).trim() ? (): Partial<ChatReference> => {
+      const top = left.proposals.at(-1);
+      return {
+        ...(top && { label: top.label, canonical: top.canonical, text: top.proposed }),
+        wrote: inField(left),
+        note: agentFinished,
+        taken: () => {
+          const kept = uncovered(waiting(key));
+          if (inField(kept) === inField(left)) write(putAway(kept));
+        },
+      };
+    } : undefined,
     send,
     forget,
     warn,

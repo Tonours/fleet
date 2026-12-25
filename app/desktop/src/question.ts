@@ -75,13 +75,13 @@ export function questionAlone(text: string): Alone | null {
   return { before: text.slice(0, from), question: text.slice(from, to), after: text.slice(to) };
 }
 
-/** A text told inside a sentence: on one line, and cut after a word once it is longer than a question alone. */
-export function inOneLine(text: string) {
+/** A text told inside a sentence: on one line, and cut after a word past `most` characters, those of a question alone. */
+export function inOneLine(text: string, most = longest) {
   const line = text.trim().replace(/\s+/g, ' ');
   const signs = Array.from(line);
-  if (signs.length <= longest) return line;
-  const cut = signs.slice(0, longest - 1).join('');
-  const end = signs[longest - 1] === ' ' ? cut.length : cut.lastIndexOf(' ');
+  if (signs.length <= most) return line;
+  const cut = signs.slice(0, most - 1).join('');
+  const end = signs[most - 1] === ' ' ? cut.length : cut.lastIndexOf(' ');
   return (end > 0 ? cut.slice(0, end) : cut) + '…';
 }
 

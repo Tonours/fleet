@@ -1,6 +1,7 @@
 import { X } from 'lucide-react';
 import { useLayoutEffect, type RefObject } from 'react';
 import { Button } from '#components/ui/button';
+import { inShort } from '../correction';
 import { References } from '../WebLink';
 import type { Proposal, Writing } from '../writing';
 
@@ -65,6 +66,6 @@ const subjectOf = (reference: string) =>
 /** The same over a message that has left. */
 export const Sent = ({ reference }: { reference: string }) => (
   <p data-part="about" className="m-0 mb-1 text-muted-foreground">
-    À propos de <References text={subjectOf(reference)} />
+    À propos de <References text={inShort(subjectOf(reference))} />
   </p>
 );

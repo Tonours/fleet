@@ -111,6 +111,10 @@ export function propose({ own, proposals }: Writing, reference: ChatReference, f
   return { own, proposals: [...kept, { ...last, ...(note && { note }) }] };
 }
 
+/** Whether the words of this reference would join a text. While that one is on its way they wait: its receipt holds nothing else. */
+export const joins = ({ proposals }: Writing, { canonical, wrote }: ChatReference) =>
+  !!wrote && proposals.some((one) => subjectOf(one.canonical) === subjectOf(canonical));
+
 /** Each file with what it is for. One whose proposal has left without it waits in the field of the owner. */
 export const housed = <File extends { about?: string }>(files: readonly File[], { proposals }: Writing): File[] =>
   files.map((file) =>
@@ -122,6 +126,10 @@ export const housed = <File extends { about?: string }>(files: readonly File[], 
 /** What is in the field goes, and what waited under it comes back. */
 export const putAway = ({ own, proposals }: Writing): Writing =>
   proposals.length ? { own, proposals: proposals.slice(0, -1) } : { own: '', proposals };
+
+/** The same without the proposals on top that the owner emptied: what is under them waits too. */
+export const uncovered = (writing: Writing): Writing =>
+  writing.proposals.length && !inField(writing).trim() ? uncovered(putAway(writing)) : writing;
 
 /** Which text a message is about: the proposal that it answers when it is still there, else the text of the owner. */
 export const answers = ({ proposals }: Writing, sent: StoredPendingMessage) =>
@@ -171,11 +179,22 @@ export function remaining(
 
 /** The most that a message holds, for the Chief as for an agent. */
 const bytes = 8192;
+/** A subject told in fewer characters is never cut. */
+const least = 200;
 
-/** What leaves: what it is about on a line of its own, then the words and the files. Null when it is too long. */
+/**
+ * What leaves: what it is about on a line of its own, then the words and the files. When they do not fit together
+ * the end of a long subject gives way, and « … » shows it. Null when it is too long all the same.
+ */
 export function letter(about: Pick<Proposal, 'canonical'> | undefined, ...parts: string[]) {
-  const body = [about ? `Réf : ${about.canonical}` : '', ...parts].filter(Boolean).join('\n\n');
-  return new TextEncoder().encode(body).length > bytes ? null : body;
+  const encoder = new TextEncoder();
+  const told = (subject = '') => [subject && `Réf : ${subject}`, ...parts].filter(Boolean).join('\n\n');
+  const room = (body: string) => bytes - encoder.encode(body).length;
+  const whole = told(about?.canonical);
+  if (room(whole) >= 0) return whole;
+  const { canonical = '' } = about ?? {};
+  const { read } = encoder.encodeInto(canonical, new Uint8Array(Math.max(0, room(told('…')))));
+  return read < least ? null : told(canonical.slice(0, read) + '…');
 }
 
 /** An agent has a message, and its receipt holds nothing else: the text that made it has left. */

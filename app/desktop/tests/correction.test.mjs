@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { observedAgents } from '../src/agents.ts';
-import { takeBack } from '../src/correction.ts';
+import { inShort, takeBack } from '../src/correction.ts';
 import { letter, propose } from '../src/writing.ts';
 
 const item = {
@@ -63,33 +63,65 @@ test('the message tells the question, what was answered, then the words of the o
   );
 });
 
-test('a question is told by its only question, else from its start, always on one line', () => {
-  const label = (question) => about({ question }).label;
-  assert.equal(label('Les deux marchent.\n\nJe garde la liste, ou la grille ?\nRien ne presse.'), '« Je garde la liste, ou la grille ? »');
-  assert.equal(label('Deux points :\n1. La liste ?\n\n2. La grille ?'), '« Deux points : 1. La liste ? 2. La grille ? »');
-  assert.equal(about({ answer: 'Oui.\n\n- la liste\n- pas la grille' }).canonical.split(' : ')[1], '« Oui. - la liste - pas la grille »');
+test('the line tells the only question, else the start of the text, and what leaves has it all, each on one line', () => {
+  const { label, canonical } = about({
+    question: 'Les deux marchent.\n\nJe garde la liste, ou la grille ?\nRien ne presse.',
+    answer: 'Oui.\n\n- la liste\n- pas la grille',
+  });
+  assert.equal(label, '« Je garde la liste, ou la grille ? »');
+  assert.equal(
+    canonical,
+    'question:d1 « Les deux marchent. Je garde la liste, ou la grille ? Rien ne presse. », ' +
+      'répondu pour moi : « Oui. - la liste - pas la grille »',
+  );
+  assert.equal(about({ question: 'Deux points :\n1. La liste ?\n\n2. La grille ?' }).label, '« Deux points : 1. La liste ? 2. La grille ? »');
 });
 
-test('a long text is cut after a word, at 200 characters, and never inside a sign', () => {
-  const quoted = (answer) => /répondu pour moi : « (.*) »$/s.exec(about({ answer }).canonical)[1];
+test('once it has left, the owner reads it as over the field: the only question, and both texts cut', () => {
+  const read = (edit) => inShort(about(edit).canonical.replace(/^\S+ /, ''));
+  assert.equal(
+    read({ question: 'Les deux marchent.\n\nJe garde la liste, ou la grille ?\nRien ne presse.' }),
+    '« Je garde la liste, ou la grille ? », répondu pour moi : « Oui, garde-les dans l’adresse. »',
+  );
   const words = 'garder la liste '.repeat(40);
-  assert.equal(quoted(words), 'garder la liste '.repeat(12) + 'garder…');
-  const whole = 'a'.repeat(99) + ' ' + 'b'.repeat(100);
-  assert.equal(quoted(whole), whole);
-  assert.equal(quoted(whole + 'b'), 'a'.repeat(99) + '…');
-  assert.equal(quoted('a'.repeat(199) + ' b'), 'a'.repeat(199) + '…');
-  assert.equal(quoted('🙂'.repeat(300)), '🙂'.repeat(199) + '…');
-  assert.equal(about({ question: 'Un ? Deux ? ' + words }).label, `« Un ? Deux ? ${'garder la liste '.repeat(11)}garder la… »`);
+  const cut = `« ${'garder la liste '.repeat(12)}garder… »`;
+  assert.equal(read({ question: words, answer: words }), `${cut}, répondu pour moi : ${cut}`);
+  assert.equal(inShort(`« Je trie par date ? », répondu pour moi : « ${words}ou…`), `« Je trie par date ? », répondu pour moi : ${cut}`, 'one that lost its end to the words of the owner');
+  for (const other of ['« Deux points. Un seul menu ? »', 'la PR atelier/portail#42', 'slack, Envoi Slack incertain']) assert.equal(inShort(other), other);
 });
 
-test('a message stays under the 8,192 bytes that an agent and the Chief take, its quotes included', () => {
-  assert.equal(letter(undefined, 'é'.repeat(4096)).length, 4096);
-  assert.equal(letter(undefined, 'é'.repeat(4096) + 'a'), null);
-  const long = { question: '🙂'.repeat(500), answer: '🙂'.repeat(500) };
-  const room = 8192 - bytes(sent('', long));
-  assert.ok(room > 6400, `${room} bytes are left to the owner`);
-  assert.equal(bytes(sent('a'.repeat(room - 2), long)), 8192);
-  assert.equal(sent('a'.repeat(room - 1), long), null);
+test('the line cuts a long question after a word, at 200 characters, and never inside a sign', () => {
+  const told = (question) => about({ question }).label.slice(2, -2);
+  const words = 'garder la liste '.repeat(40);
+  assert.equal(told(words), 'garder la liste '.repeat(12) + 'garder…');
+  const whole = 'a'.repeat(99) + ' ' + 'b'.repeat(100);
+  assert.equal(told(whole), whole);
+  assert.equal(told(whole + 'b'), 'a'.repeat(99) + '…');
+  assert.equal(told('a'.repeat(199) + ' b'), 'a'.repeat(199) + '…');
+  assert.equal(told('🙂'.repeat(300)), '🙂'.repeat(199) + '…');
+  assert.equal(told('Un ? Deux ? ' + words), `Un ? Deux ? ${'garder la liste '.repeat(11)}garder la…`);
+});
+
+test('the longest question and answer leave whole, and still leave room for the words of the owner', () => {
+  const text = 'Je garde les filtres dans l’adresse de la page, et je range la liste par date. '.repeat(26).slice(0, 1999).trimEnd();
+  const long = { question: text + '.', answer: text + '!' };
+  const message = sent('Finalement, non.', long);
+  assert.ok(message.includes(`« ${long.question} », répondu pour moi : « ${long.answer} »\n\nFinalement, non.`));
+  assert.ok(8192 - bytes(message) > 3500, `${8192 - bytes(message)} bytes are left to the owner`);
+});
+
+test('the words of the owner are never refused for a long question: the end of what they are about is cut, and shows it', () => {
+  for (const sign of ['é', '題', '🙂']) {
+    const long = { question: sign.repeat(2000), answer: sign.repeat(2000) };
+    const whole = about(long).canonical;
+    const words = 'a'.repeat(4000);
+    const [subject, ...rest] = sent(words, long).split('\n\n');
+    assert.deepEqual(rest, [words]);
+    assert.ok(subject.endsWith('…'), sign);
+    assert.ok(whole.startsWith(subject.slice('Réf : '.length, -1)), `${sign} is never cut inside`);
+    const size = bytes(sent(words, long));
+    assert.ok(size <= 8192 && size > 8192 - bytes(sign), `${size} bytes`);
+  }
 });
 
 for (const state of ['working', 'blocked', 'sleeping'])
@@ -107,6 +139,8 @@ test('an agent that bears the id of another one as its name does not hear for it
 
 const finished = 'Son agent a fini.';
 const gone = 'Son agent n’est plus joignable.';
+/** It lives, and this window has no way to it. */
+const away = 'Son agent n’est pas joignable d’ici.';
 for (const [name, reading, note, edit] of [
   ['has finished', board([member('t1'), member('t4', { state: 'resolved' })]), finished],
   ['is done', board([member('t4', { stage: 'done' })]), finished],
@@ -114,9 +148,11 @@ for (const [name, reading, note, edit] of [
   ['has finished without a session nor a root', board([member('t4', { state: 'resolved', session: null, privateRoot: null })]), finished],
   ['was deleted', board([member('t1')]), gone, { asker: null }],
   ['has no thread', board([member('t1')]), gone, { thread: null }],
-  ['is in two missions', board([member('t4'), member('t4')]), gone],
-  ['has no root', board([member('t4', { privateRoot: null })]), gone],
-  ['cannot be written to from here', board([member('t4')], { agentSend: false }), gone],
+  ['is in two missions', board([member('t4'), member('t4')]), away],
+  ['has no root', board([member('t4', { privateRoot: null })]), away],
+  ['is starting', board([member('t4', { state: 'starting' })]), away],
+  ['can only be read from here', board([member('t4')], { agentSend: false }), away],
+  ['can be neither read nor written to from here', board([member('t4')], { agentDialogue: false, agentSend: false }), away],
 ])
   test(`the Chief hears it when the agent ${name}, and the line says why`, () => {
     const { agent, reference } = back(edit, reading);

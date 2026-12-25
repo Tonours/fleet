@@ -10,6 +10,14 @@ export interface Unseen {
 
 export type Place = ReturnType<typeof createPlace>;
 
+/** A part of the page, by its place in it and in what shows of it. Without a width it has no height either: it never shows. */
+interface Line {
+  el: Element;
+  top: number;
+  under: number;
+  height: number;
+}
+
 /**
  * Where the owner reads in the conversation. Nothing that comes, leaves or grows moves it: read to
  * its end, it stays at its end, read above, the first lines in view keep their place. The opening is
@@ -25,8 +33,11 @@ export function createPlace() {
    * its own, or only what shows. The page can be too short for a while: it gets there as soon as it can.
    */
   let follows: 'end' | 'last' | 'request' | 'lines' = 'end';
-  /** What was in view, by its place in the page and in what shows of it. The first one still there holds the view. */
-  let lines: { el: Element; top: number; under: number }[] = [];
+  /** What was in view. The first one still there holds the view. */
+  let lines: Line[] = [];
+  /** All the parts of the conversation, in view or not, and the height that showed. */
+  let parts: Line[] = [];
+  let room = 0;
   /** Where the page was put or read last. A scroll that ends there is not the owner's. */
   let put = 0;
   /** What was left under the view then. */
@@ -58,6 +69,12 @@ export function createPlace() {
     return last && (pinned || opening().compareDocumentPosition(last) & after) ? last : undefined;
   }
 
+  /** What shows of them `by` further. Where only the space between two of them shows, the one after it holds the view. */
+  const shown = (from: Line[], by = 0) =>
+    from
+      .filter(({ under, height }) => height > 0 && under + height > by + 8)
+      .filter(({ under }, i) => !i || under < by + room);
+
   function settle() {
     put = main.scrollTop;
     left = rest();
@@ -65,23 +82,19 @@ export function createPlace() {
     const focused = document.activeElement as HTMLElement | null;
     held = focused && opening().contains(focused) && inView(rowOf(focused)) ? focused : null;
     const view = clearing(main);
-    const ahead = (el: Element) => {
+    room = view.bottom - view.top;
+    const line = (el: Element): Line => {
       const box = el.getBoundingClientRect();
-      return !!el.clientWidth && box.height > 0 && box.bottom > view.top + 8;
+      return { el, top: top(el), under: box.top - view.top, height: el.clientWidth && box.height };
     };
-    const starts = (el: Element) => el.getBoundingClientRect().top < view.bottom;
-    const items = [...list.children]
-      .filter((el) => ahead(el) && !(pinned && el === opening()))
-      /** Where only the space between two of them shows, the one after it holds the view. */
-      .filter((el, i) => !i || starts(el));
+    parts = [...list.children].filter((el) => !(pinned && el === opening())).map(line);
+    const items = shown(parts);
     const block =
-      items[0]?.getBoundingClientRect().top < view.top &&
-      [...items[0].querySelectorAll('h1, h2, h3, p, li, pre, blockquote')].find((el) => ahead(el) && starts(el));
-    lines = [...(writes() ? [foot] : []), ...(block ? [block] : []), ...items].map((el) => ({
-      el,
-      top: top(el),
-      under: el.getBoundingClientRect().top - view.top,
-    }));
+      items[0]?.under < 0 &&
+      shown([...items[0].el.querySelectorAll('h1, h2, h3, p, li, pre, blockquote')].map(line)).find(
+        ({ under }) => under < room,
+      );
+    lines = [...(writes() ? [line(foot)] : []), ...(block ? [block] : []), ...items];
     cancelAnimationFrame(frame);
     frame = requestAnimationFrame(look);
   }
@@ -139,18 +152,22 @@ export function createPlace() {
     follows = rest() < 48 && (pinned || (!!news() && !answers)) ? 'end' : 'lines';
   }
 
-  /** The columns came, or left. What was read shows on. */
+  /** The columns came, or left. What was read shows on. A scroll still to come was made in the page as it is now. */
   function turn() {
     const line = lines.find(({ el }) => el.isConnected);
     const home = follows !== 'lines' || !line || (!pinned && opening().contains(line.el));
     pinned = !pinned;
     if (home) start();
-    else main.scrollTop += line.el.getBoundingClientRect().top - clearing(main).top - line.under;
+    else if (!unread()) main.scrollTop += line.el.getBoundingClientRect().top - clearing(main).top - line.under;
   }
 
   function hold() {
     if (hidden()) return;
-    if (unread()) moved();
+    if (unread()) {
+      moved();
+      /** The owner went there before anything changed: what stood there then holds the view. */
+      if (!writes()) lines = shown(parts, main.scrollTop - put);
+    }
     const unfolds = follows !== 'request' && main.querySelector('details[open]:focus-within');
     /** Only what pushes the end away is followed. A field that gets shorter brings it nearer: nobody moves. */
     const nearer = follows === 'end' && rest() <= left;

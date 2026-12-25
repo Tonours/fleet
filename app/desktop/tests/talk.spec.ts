@@ -165,6 +165,60 @@ for (const what of ['a field', 'an answer'])
     await expect.poll(() => fromEnd(page)).toBeLessThan(2);
   });
 
+for (const way of ['down', 'up'])
+  test(`a reader who jumps ${way} stays there when a message grows before the browser tells of the scroll`, { tag: '@flow' }, async ({ page }) => {
+    const rig = await open(page, clock(), true, true);
+    seedMessages(rig.chat, 12);
+    await rig.refresh();
+    await expect(page.locator('[data-part=message]')).toHaveCount(12);
+    await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+    const moved = await page.getByRole('main').evaluate(async (main, down) => {
+      const frames = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      const rows = [...main.querySelectorAll('[data-part=message]')];
+      main.scrollTop = down ? 0 : main.scrollHeight;
+      await frames();
+      /** The jump, then what an update does: all in one task, as when a frame comes late. */
+      rows[6].scrollIntoView({ block: 'start' });
+      const { top } = rows[6].getBoundingClientRect();
+      const more = document.createElement('p');
+      more.style.height = '150px';
+      rows[down ? 0 : 7].append(more);
+      await frames();
+      return rows[6].getBoundingClientRect().top - top;
+    }, way === 'down');
+    expect(Math.abs(moved)).toBeLessThan(1);
+  });
+
+for (const [what, from, to] of [['come', 479, 480], ['leave', 480, 479]] as const)
+  test(`a reader who jumps as the columns ${what} stays there`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: from });
+    await open(page, clock(), true, true, { prepare: (chat) => seedMessages(chat, 12) });
+    await expect(page.locator('[data-part=message]')).toHaveCount(12);
+    await expect(page.locator('[data-part=return]')).toBeAttached();
+    const jump = await page.getByRole('main').evaluateHandle(async (main) => {
+      const frames = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      const row = main.querySelectorAll('[data-part=message]')[2];
+      /** What has the keyboard in the opening would show on in the new room. */
+      (document.activeElement as HTMLElement).blur();
+      main.scrollTop = main.scrollHeight - main.clientHeight - 240;
+      await frames();
+      return {
+        moved: new Promise<number>((done) => {
+          addEventListener('resize', async () => {
+            /** The jump, then what an update does: the page is told of it before the scroll. */
+            row.scrollIntoView({ block: 'start' });
+            const { top } = row.getBoundingClientRect();
+            main.querySelector('[data-part=workspace]')!.append('');
+            await frames();
+            done(row.getBoundingClientRect().top - top);
+          }, { once: true });
+        }),
+      };
+    });
+    await page.setViewportSize({ width: 1280, height: to });
+    expect(Math.abs(await jump.evaluate(({ moved }) => moved))).toBeLessThan(1);
+  });
+
 test('each space has one title', { tag: '@component' }, async ({ page }) => {
   await open(page, undefined, true, true);
   for (const key of ['1', 'p', '2', '4']) {

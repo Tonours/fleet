@@ -1,7 +1,7 @@
 import type { AgentExactRef, ObservedAgent } from './agents';
 import type { Member, Reading } from './desktop';
 import { memberState } from './facts.ts';
-import { inFull, standing, toldApart } from './agents.ts';
+import { exactSubjectKey, inFull, standing, toldApart } from './agents.ts';
 import { questionAlone, watchdog } from './question.ts';
 import type { Waiting } from './waiting';
 
@@ -132,17 +132,28 @@ export function everySubject(board: Reading, waits: readonly Waiting[], agents: 
 export interface Counted {
   /** The thread whose page opens. */
   id: string;
+  /** Exact subject key when known, to disambiguate colliding thread ids across missions. */
+  key?: string;
   name: string;
   does?: string;
 }
 
 /** What a number counts, each once and nothing else. One that left the reading keeps its line. */
 export function only(groups: readonly Group[], counted: readonly Counted[]): Group[] {
-  const rows = new Map(groups.flatMap((group) => group.rows).map((row) => [row.id, row]));
+  const all = groups.flatMap((group) => group.rows);
+  const byKey = new Map(all.flatMap((row) => (row.agent ? [[exactSubjectKey(row.agent), row] as const] : [])));
+  const byId = new Map<string, Row[]>();
+  for (const row of all) {
+    const list = byId.get(row.id);
+    if (list) list.push(row);
+    else byId.set(row.id, [row]);
+  }
   return [
     {
-      rows: counted.map(({ id, name, does }) => {
-        const row = rows.get(id) ?? { id, does: 'ne figure plus dans le relevé' };
+      rows: counted.map(({ id, key, name, does }) => {
+        const byExact = key ? byKey.get(key) : undefined;
+        const sameId = byId.get(id);
+        const row = byExact ?? (sameId?.length === 1 ? sameId[0] : { id: key ?? id, does: 'ne figure plus dans le relevé' });
         return { ...row, name, does: does ?? row.does };
       }),
     },

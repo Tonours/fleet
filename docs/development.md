@@ -110,16 +110,19 @@ While you work, run the test file of what you change: `cargo nextest run --test 
 | `linux-lint` | Ubuntu | `cargo check --locked -p fleet --lib`, then clippy as on macOS. |
 | `linux-tests` | Ubuntu, two machines | The Rust suite, half on each machine, and the doc tests. |
 | `linux` | Ubuntu | Passes when the Linux lint and both halves passed. |
-| `macos-lint` | macOS | `cargo clippy --locked --all-targets -- -D warnings`. |
-| `macos-tests` | macOS, two machines | The Rust suite, half on each machine. |
-| `macos` | Ubuntu | Passes when the lint and both halves passed. |
+| `macos-lint` | Ubuntu | `cargo clippy --locked --all-targets -- -D warnings` for macOS. |
+| `macos-build` | Ubuntu on ARM | Compiles and links the Rust suite for macOS. |
+| `macos-tests` | macOS, three machines | The Rust suite, a third on each machine. |
+| `macos` | Ubuntu | Passes when the macOS lint and the three thirds passed. |
 | `gitleaks` | Ubuntu | A pinned secret scan of the checked-out history. |
 
 How the suite runs there:
 
 - [cargo-nextest](https://nexte.st) runs each test in a process of its own, twice as many at a time as the machine has cores. A test must not count on another one, on an idle machine, or on a `static` that another test filled. One that takes three minutes is stopped and named. A test file writes `#[path]` above each of its modules but `common`, and starts its own binary again with the arguments of `common/again.rs`.
 - `scripts/test-crates.mjs` groups the files of `crates/fleet/tests` in one crate per core, which compile in half the time of one program per file. A new file joins a group without being declared. In a group `router::finds_a_channel` of `tests/slack.rs` is called `slack::router::finds_a_channel`: repeat it with `cargo nextest run --test slack router::finds_a_channel`.
-- The compiled dependencies come from a cache. Fleet itself is always compiled from the checkout, and `release.yml` reads no cache. A run without the cache takes about a minute more.
+- The compiled dependencies come from a cache. Fleet itself is always compiled from the checkout, and `release.yml` reads no cache. A run without the cache takes about half a minute more.
+- GitHub gives the account five Macs at a time, so a Mac only runs the tests. `macos-build` compiles them on Linux with stable Rust and the linker that comes with it. `scripts/macos-from-linux.sh` stands in for Apple's tools with what a Mac recorded before (`scripts/apple-files.sh`): the notification app, SQLite, and the names of the system libraries and symbols that Fleet uses.
+- When there is no record, after a change of `build.rs`, of `app/notifications` or of the dependencies, or when the link meets a new system symbol, each Mac compiles the suite and the first one records again. The run takes about three minutes more, and the next one is fast. The verdict always comes from the Macs.
 
 Deliver a commit whose CI run passed, `macos` and `linux` jobs included. A new commit cancels the PR's earlier run. Each `main` commit has its own concurrency group, so newer commits do not replace its running or queued checks.
 
@@ -295,7 +298,7 @@ It publishes only a commit whose newest push CI run on `main` succeeded with its
 
 ### Runners
 
-Every CI job runs on a GitHub-hosted runner, `ubuntu-latest` or `macos-15` for `macos-lint` and `macos-tests`, for every event, forks included. The workflow has read-only `contents` permission, keeps no checkout credentials and pins every action to a commit SHA, so a fork's pull request runs with no secret and no write access. The `gitleaks` job downloads a pinned gitleaks release, checks its SHA-256, and scans the checked-out history (`--log-opts=HEAD`, so another branch cannot fail it) with `.gitleaks.toml` and `--redact`, so a leaked token fails the check without being printed.
+Every CI job runs on a GitHub-hosted runner, `ubuntu-latest`, `ubuntu-24.04-arm` for `macos-build` or `macos-15` for `macos-tests`, for every event, forks included. The workflow has read-only `contents` permission, keeps no checkout credentials and pins every action to a commit SHA, so a fork's pull request runs with no secret and no write access. The `gitleaks` job downloads a pinned gitleaks release, checks its SHA-256, and scans the checked-out history (`--log-opts=HEAD`, so another branch cannot fail it) with `.gitleaks.toml` and `--redact`, so a leaked token fails the check without being printed.
 
 ## Design records
 

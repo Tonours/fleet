@@ -473,7 +473,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     pointed();
     title.current?.focus({ preventScroll: true });
   });
-  const answered = given.find(({ decision }) => decision === given.at(-1)?.decision) ?? null;
+  const answered = given.filter(({ decision }) => decision === given.at(-1)?.decision);
   const subject = useSubject(props, roster, daemonKey, request, answered, visit.count);
   const greeting = headline({
     board,

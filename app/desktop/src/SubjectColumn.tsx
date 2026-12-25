@@ -62,9 +62,9 @@ export function useSubject(
   /** The app would show the last words of the same agent now: the page is at rest, in its place. */
   const settles = over && !over.from && next?.shown === null && JSON.stringify(agent) === JSON.stringify(over.ref);
   const now = settles ? { ...next, key: over.key, shown: over.shown ?? null } : next;
-  /** Who has just got the answer. Its page leaves with its question. */
-  const got = now !== chosen && answered?.id === chosen?.request ? answered?.thread : null;
-  if (settles || (over && over.ref.memberId === got && got !== now?.thread)) show(undefined);
+  /** Who has just got the answer. The page of one leaves with its question, once another agent has the place. */
+  const got = now !== chosen && answered.some(({ id }) => id === chosen?.request) ? answered.map(({ thread }) => thread) : [];
+  if (settles || (over && got.includes(over.ref.memberId) && !got.includes(now?.thread ?? null))) show(undefined);
   if (now !== chosen) choose(now);
 
   /** The last one read stays when its agent leaves the reading. */

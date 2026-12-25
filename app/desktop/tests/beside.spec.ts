@@ -46,6 +46,15 @@ async function answers(page: Page) {
   await page.keyboard.press('Enter');
 }
 
+/** Gives the first answer to two linked questions, reads both again and sends them. */
+async function answersBoth(page: Page) {
+  for (const next of ['Continuer', 'Relire']) {
+    await choice(page, 1).check();
+    await request(page).getByRole('button', { name: next }).click();
+  }
+  await request(page).getByRole('button', { name: 'Envoyer les 2 réponses' }).click();
+}
+
 /** A long message of an agent. */
 const steps = Array.from({ length: 60 }, (_, i) => `Étape ${i + 1}, les filtres marchent.`).join('\n\n');
 
@@ -169,6 +178,7 @@ test('The digits answer from the page of the one that asks, and from no other na
 });
 
 for (const [where, width, height, title] of [
+  // Going to the question closes the page that covers it: it opens again under the name of its agent.
   ['on one page', 900, 944, 'Iris · portail'],
   ['in a low window', 1512, 460, 'portail/reparer-la-ci'],
 ] as const)
@@ -290,6 +300,8 @@ test('An answer turns the page to the next subject, and the last one stays for i
     /On corrige la cause de la panne, ou on retire le test \?$/,
     'Compris. Je corrige le serveur, puis je relance la CI.',
   ]);
+  const asked = (await told(page).first().boundingBox())!;
+  expect((await beside(page).locator('time').last().boundingBox())!.y, '24 px under it').toBe(asked.y + asked.height + 24);
   await expect(beside(page).locator('[data-part=head]')).toContainText('En cours');
   await expect(headline(page)).toBeFocused();
   expect(reads(rig)).toEqual(['t0', 't0']);
@@ -444,6 +456,53 @@ test('Linked questions have the page of each one that asks', { tag: '@flow' }, a
   await expect(name(page)).toHaveText('portail/reparer-la-ci');
   await expect(beside(page)).toContainText('J’ai vérifié que rien d’autre ne casse.');
 });
+
+test('After linked answers the first agent is beside, and the next visit keeps another one of them that is there', { tag: '@flow' }, async ({ page }) => {
+  const rig = await day(page, {
+    ...morning(),
+    asks: [{ ...cause, linked: [rule] }],
+    adjust: ({ needsYou }) => needsYou.questions.items.forEach((one) => (one.actionable = one.id === 'cause')),
+    prepare({ decisions }) {
+      const { handle } = decisions;
+      // The receipt is lost on its way: the app reads it again by its operation.
+      decisions.handle = (q) => {
+        const reply = handle(q);
+        return q.answer ? 'timeout' : reply;
+      };
+    },
+  });
+  await answersBoth(page);
+  await expect(request(page)).toContainText('Réception à vérifier.');
+  await poll(page);
+  await expect(request(page)).toHaveCount(0);
+  await expect(told(page)).toHaveText([cause.text]);
+
+  rig.asks.push({ ...rule, id: 'again', minutes: 1 });
+  await poll(page);
+  await why(page).click();
+  await expect(name(page)).toBeFocused();
+  rig.asks.pop();
+  await poll(page);
+  await expect(request(page)).toHaveCount(0);
+  await away(page, 30);
+  await expect(headline(page)).toBeFocused();
+  await expect(name(page)).toHaveText('portail/droits-des-invites');
+  await expect(told(page)).toHaveText([rule.text]);
+});
+
+for (const [what, more, title, crosses] of [
+  ['leaves with it when another agent waits', [place], 'portail/filtres-de-recherche', 0],
+  ['stays for the reply when nothing waits', [], 'Oscar · portail', 1],
+] as const)
+  test(`The page that the owner opened on the agent of a linked question ${what}`, { tag: '@flow' }, async ({ page }) => {
+    const { chat } = await day(page, { ...morning(), asks: [{ ...cause, linked: [rule] }, ...more] });
+    await opens(page, 'Oscar');
+    await answersBoth(page);
+    await expect.poll(() => chat.decisions.calls.length).toBe(1);
+    await expect(request(page).getByText('Relis tes réponses')).toHaveCount(0);
+    await expect(name(page)).toHaveText(title);
+    await expect(cross(page)).toHaveCount(crosses);
+  });
 
 test('The page that the owner opened keeps its words when its agent asks, and is at rest once it has the answer', { tag: '@flow' }, async ({ page }) => {
   const rig = await day(page, { subjects: [portal, { ...search, said: steps }] });
@@ -776,6 +835,50 @@ test('A text that this device refuses to keep stays in the field of its agent', 
   await expect(atRest(page)).toHaveText('Écrire à l’agent…');
 });
 
+test('A file dropped on the column of the Chief brings its field alive, unless it cannot take one', { tag: '@flow' }, async ({ page }) => {
+  let ready = true;
+  await day(page, {
+    ...morning(),
+    adjust: ({ desktop }) => {
+      if (!ready) desktop.messageCapability = { version: 2, available: false, reason: 'isolationUnverified' };
+    },
+  });
+  const overlay = page.locator('[data-part=drop-overlay]');
+  const files = page.locator('[data-part=attachment-chip]');
+  const drag = (type: 'dragenter' | 'drop') =>
+    headline(page).evaluate((el, type) => {
+      const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(new File(['À lire'], 'notes.txt', { type: 'text/plain' }));
+      el.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer }));
+    }, type);
+  await chief(page).fill('Fais-moi un point ce soir.');
+  await atRest(page).click();
+  await live(page).fill('Corrige la cause.');
+  const takes = page.locator('input[type=file]');
+  ready = false;
+  await poll(page);
+  await expect(takes).toBeDisabled();
+  await drag('dragenter');
+  await drag('drop');
+  await page.clock.runFor(1000);
+  await expect(overlay).toHaveCount(0);
+  await expect(live(page)).toBeFocused();
+  await expect(chief(page)).toHaveCount(0);
+
+  ready = true;
+  await poll(page);
+  await expect(takes).toBeEnabled();
+  await drag('dragenter');
+  await expect(overlay).toBeVisible();
+  await expect(live(page), 'the file is not dropped yet').toBeFocused();
+  await drag('drop');
+  await expect(files).toHaveText(/^notes\.txt/);
+  await expect(overlay).toHaveCount(0);
+  await expect(chief(page)).toBeFocused();
+  await expect(chief(page)).toHaveValue('Fais-moi un point ce soir.');
+  await expect(atRest(page)).toHaveAccessibleName('Écrire à l’agent : Corrige la cause.');
+});
+
 test('Escape leaves one thing at a time, and keeps what was picked and written', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 2560, height: 1440 });
   await day(page, morning());
@@ -943,12 +1046,13 @@ test('The session at rest is read once, then when it moved, and the one that is 
     await page.clock.runFor(2000);
     await expect.poll(() => reads(rig)).toEqual(Array(i + 1).fill('t2'));
   }
+  rig.calls.length = 0;
   await cross(page).click();
   await expect(name(page)).toHaveText('Iris · portail');
-  rig.calls.length = 0;
   await page.clock.runFor(12_000);
-  expect(reads(rig), 'back on a session that did not move').toEqual([]);
+  expect(reads(rig), 'once, as its page shows again').toEqual(['t0']);
 
+  rig.calls.length = 0;
   await page.setViewportSize({ width: 900, height: 944 });
   await expect(beside(page)).toHaveCount(0);
   await poll(page);
@@ -1053,11 +1157,18 @@ test('A session that goes further back than what was read does not say that its 
 test('A host that does not give the sessions says so, not that the agent said nothing', { tag: '@flow' }, async ({ page }) => {
   const rig = await day(page, { ...morning(), asks: [], adjust: ({ desktop }) => (desktop.agentStream = false) });
   await expect(beside(page)).toContainText('Seuls les messages directs sont disponibles sur cet hôte.');
+  const reply = { version: 1, live: true, messages: [], events: [], earlier: false, more: false };
   const history = rig.holdRequest('agent-history');
   await opens(page, 'Nora');
-  history.release({ version: 1, live: true, messages: [], events: [], earlier: false, more: true });
-  // Read again 2 s later, it would say that there is nothing more.
-  rig.holdRequest('agent-history');
+  history.release({ ...reply, more: true });
+  const next = rig.holdRequest('agent-history');
+  await expect(beside(page)).toContainText('Seuls les messages directs sont disponibles sur cet hôte.');
+  // Read again 2 s later, it goes no further back.
+  await page.clock.runFor(2000);
+  await expect.poll(next.calls).toBe(1);
+  next.release(reply);
+  await page.clock.runFor(2000);
+  await expect.poll(() => reads(rig), 'the one that follows it').toContain('t2');
   await expect(beside(page)).toContainText('Seuls les messages directs sont disponibles sur cet hôte.');
 });
 
@@ -1178,6 +1289,44 @@ for (const [width, height] of [
     await expect(name(page)).toHaveText('portail/reparer-la-ci');
     await expect(choice(page, 2)).toBeVisible();
     await expect(page.locator('main img, #side-pane img')).toHaveCount(0);
+  });
+
+for (const [width, height] of [
+  [1512, 944],
+  [2560, 1440],
+])
+  test(`A question keeps its images in their place at ${width} px after its answer, until its agent asks again`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    const rig = await day(page, {
+      ...morning(),
+      asks: [{ ...place, renders: await renders(page) }],
+      adjust: ({ needsYou }) => needsYou.questions.items.forEach((one) => (one.actionable = one.id === 'place')),
+    });
+    const shown = beside(page).getByRole('region', { name: 'Images de la question' });
+    await expect(shown.locator('img')).toHaveCount(2);
+    await shown.evaluate((el) => el.setAttribute('data-first', ''));
+    const kept = beside(page).locator('p').filter({ hasText: place.text }).or(beside(page).locator('[data-first] img'));
+    const places = async () => Promise.all((await kept.all()).map((one) => one.boundingBox()));
+    const before = await places();
+    expect(before).toHaveLength(3);
+    await answers(page);
+    await expect(request(page)).toHaveCount(0);
+    expect(await places()).toEqual(before);
+
+    const reply = 'Compris. Je garde la liste entière.';
+    says(rig, 't2', reply, now + 60_000);
+    rig.subjects[2].note = 'Reprise';
+    await poll(page);
+    await expect(told(page)).toHaveText([place.text, reply]);
+    expect(await places()).toEqual(before);
+    const { y, height: tall } = before[2]!;
+    expect((await told(page).last().boundingBox())!.y, 'under the images').toBeGreaterThan(y + tall);
+
+    // Its decision cannot be read here: its words come alone.
+    rig.asks.push({ ...rule, id: 'again', of: 't2' });
+    await poll(page);
+    await expect(told(page)).toHaveText([rule.text]);
+    await expect(shown).toHaveCount(0);
   });
 
 test('« Lire pourquoi » unfolds in place on one page, and is gone where the reason is beside', { tag: '@flow' }, async ({ page }) => {

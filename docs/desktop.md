@@ -218,9 +218,9 @@ The first one opens at the end of **Ce qui t’attend**, and from the search. Th
 
 From 1,200 px the second column of **Fleet** always shows one thread. You open another one from its name, and Escape or **Fermer** closes it. If you opened it from another space, that space and your place come back. In a narrower window it covers the page.
 
-- **While you opened none,** the app shows the thread that asks, even when it sleeps, else the last one you answered, else the first of the list. It chooses when it opens, when the question changes, and when you come back after 30 minutes. A question or news that arrive never turn the page: what you read stays, and **Lire pourquoi** brings the question.
-- **Its page** shows the whole text of its question, then what the thread says after your answer, until it asks again. Without a question it shows the last thing it said, and keeps it when that thread asks. It is read when it shows and when the thread moves, and every two seconds when you opened it.
-- **One field is live at a time.** Click the field of the thread, or press Enter on its name, to write to it. Its discussion opens there and the field for the Chief waits with its draft. Each text goes only to the one it was written for.
+- **While you opened none,** the app shows the thread that asks, even when it sleeps, else the last one you answered, else the first of the list. When you answered several at once, the one that already shows stays. It chooses when it opens, when the question changes, and when you come back after 30 minutes. A question or news that arrive never turn the page: what you read stays, and **Lire pourquoi** brings the question.
+- **Its page** shows the whole text of its question, with its images, then what the thread says after your answer, until it asks again. Without a question it shows the last thing it said, and keeps it when that thread asks. It is read when it shows and when the thread moves, and every two seconds when you opened it.
+- **One field is live at a time.** Click the field of the thread, or press Enter on its name, to write to it. Its discussion opens there and the field for the Chief waits with its draft, until you click it or drop a file on its column. Each text goes only to the one it was written for.
 
 **Discussion** shows the task, the visible text of the Claude, Codex or Pi transcript, and the questions and answers between agents. It skips tool contents and internal reasoning, and says when history is missing.
 

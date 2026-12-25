@@ -112,9 +112,10 @@ export function Subject({
   scope, target, moved, shown, name, about, dot, state, asks, request, details, close, stopped, draft, write, live, headingRef,
 }: Props) {
   const heading = useId();
-  /** Once it is answered, its words stay over the ones that come, until its agent asks again. */
+  /** Once it is answered, its words and its images stay over what comes, until its agent asks again. */
   const [told, remember] = useState(request);
-  if (asks && (request?.id !== told?.id || request?.text !== told?.text)) remember(request);
+  const changed = request?.id !== told?.id || request?.text !== told?.text || request?.question !== told?.question;
+  if (asks && changed) remember(request);
   const column = useRef<HTMLDivElement>(null);
   const read = useRef(told?.text);
   useLayoutEffect(() => {
@@ -180,30 +181,35 @@ export function Subject({
       </div>
       {live}
       <div ref={column} hidden={!!live} className="column scroller flex min-h-0 flex-1 scroll-pb-20 flex-col overscroll-contain">
-        <div className="grid max-w-(--line) gap-6 py-6 text-base">
-          {told?.text && <Said at={told.asked} now={scope.board.at} text={told.text} plain />}
-          {newer.map((words) => (
-            <Said key={words.at} {...words} now={scope.board.at} className="appear" />
-          ))}
-          {notice && (
-            <p role={failed ? 'status' : undefined} className="m-0 text-sm/6">
-              {notice}{' '}
-              {failed && !stopped && (
-                <Button
-                  variant="link"
-                  className="p-0"
-                  onClick={() => {
-                    document.getElementById(heading)?.focus();
-                    retry();
-                  }}
-                >
-                  Réessayer
-                </Button>
-              )}
-            </p>
-          )}
-        </div>
-        {request?.question && <OptionImages question={request.question} />}
+        {told?.text && (
+          <Said at={told.asked} now={scope.board.at} text={told.text} plain className="max-w-(--line) py-6 text-base" />
+        )}
+        {told?.question && <OptionImages question={told.question} />}
+        {(newer.length > 0 || notice) && (
+          // A text right above it has the room between the two.
+          <div className="grid max-w-(--line) gap-6 py-6 text-base [div+&]:pt-0">
+            {newer.map((words) => (
+              <Said key={words.at} {...words} now={scope.board.at} className="appear" />
+            ))}
+            {notice && (
+              <p role={failed ? 'status' : undefined} className="m-0 text-sm/6">
+                {notice}{' '}
+                {failed && !stopped && (
+                  <Button
+                    variant="link"
+                    className="p-0"
+                    onClick={() => {
+                      document.getElementById(heading)?.focus();
+                      retry();
+                    }}
+                  >
+                    Réessayer
+                  </Button>
+                )}
+              </p>
+            )}
+          </div>
+        )}
         {target && (
           <div className="foot">
             <FootLine>{stopped && <Stopped cause={stopped} kept={!!draft} />}</FootLine>

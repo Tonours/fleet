@@ -127,6 +127,8 @@ export async function day(
         chat.decisions.adapt = (board) => Object.assign(board, { desktop: { ...board.desktop, decisions: true } });
         const { handle } = chat.decisions;
         chat.decisions.handle = (q) => {
+          const kept = q.decision && 'operation' in q.decision && receipts.get(q.decision.operation);
+          if (kept) return { version: 1, ...kept };
           const id = q.answer?.id ?? (q.decision && 'id' in q.decision ? q.decision.id : undefined);
           if (id === undefined) return handle(q);
           const detail = read(id);

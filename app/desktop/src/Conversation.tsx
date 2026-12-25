@@ -1324,8 +1324,10 @@ export function Conversation({
     e.preventDefault();
     dragDepth.current = 0;
     setDragging(false);
-    if (!canStageFiles) return;
-    if (e.dataTransfer?.files?.length) void addFiles(e.dataTransfer.files);
+    if (!canStageFiles || !e.dataTransfer?.files?.length) return;
+    // The file is for the Chief: its field comes alive first, as with a click.
+    wake?.();
+    void addFiles(e.dataTransfer.files);
   }
 
   // The whole column takes a file. This root has no box: the blank under a short conversation belongs to the section.

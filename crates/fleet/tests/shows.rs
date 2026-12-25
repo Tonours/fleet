@@ -1027,6 +1027,10 @@ fn a_reply_runs_only_in_a_shape_that_gives_it_whole() {
             format!("bash <<'A' | {from}\ntouch ran\nA"),
         ),
         (
+            "shell mentioning inbox",
+            "bash -s fleet inbox <<'REPLY_op'\ntouch ran\nREPLY_op".to_string(),
+        ),
+        (
             "text of a script that runs",
             format!("cat > r.sh <<'A' && bash r.sh\n{typed}{after}\nA"),
         ),

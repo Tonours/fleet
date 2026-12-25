@@ -492,10 +492,9 @@ fn an_owner_message_is_typed_and_answered_at_once_and_no_shared_read_shows_it() 
         let stream = read("desktop-agent-stream", page).await;
         assert_eq!(stream["matched"], true);
         let context = read("context", json!({})).await;
-        assert_eq!(
-            context["threads"][0]["activity"]["tool"],
-            "Bash: fleet inbox"
-        );
+        // Generation-wide redaction keeps shared tool activity to the tool name alone once
+        // a private message has been received in this generation.
+        assert_eq!(context["threads"][0]["activity"]["tool"], "Bash");
         let mut reads = vec![stream, context];
         for (method, params) in [
             ("context", json!({"project": "p1"})),

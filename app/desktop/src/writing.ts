@@ -98,8 +98,11 @@ export const putAway = ({ own, proposals }: Writing): Writing =>
  * one about a proposal that is gone takes nothing. When another window sent it, `files` are the ones of this
  * window: they did not leave, so the proposal that they are for stays with them, to send. Once `apart`, the text
  * of the owner is no more the one draft of an older app: what that app sent takes nothing of it. What the owner
- * `wrote` in this window stays too, even with the very words that another one sent. The rest came from the device:
- * the app that opens again after a send that was cut has to clear it, or the owner would send it twice.
+ * `wrote` in this window stays too, even with the very words that another one sent. The rest came from the device,
+ * which has one `:draft` for a conversation, shared by every window and by the older app. So a text that comes from
+ * it with the exact words of a message is the very draft that this message was written in, whichever window sent it,
+ * and no other text of the owner. The app that opens again after a send that was cut has to clear it, or the owner
+ * would send it twice.
  */
 export function received(
   { own, proposals }: Writing,

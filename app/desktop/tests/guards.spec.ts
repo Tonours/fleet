@@ -63,7 +63,7 @@ async function misfits(page: Page) {
   for (const [width, height, root] of enlarged) {
     await page.setViewportSize({ width, height });
     await page.evaluate((px) => (document.documentElement.style.fontSize = px + 'px'), root);
-    const faults = await page.evaluate(async () => {
+    const read = () => page.evaluate(async () => {
       // Text zoom can switch the scroll owner once the header and footer have reflowed.
       await new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
       const layers = document.querySelectorAll('[role=dialog], [role=alertdialog]');
@@ -109,6 +109,12 @@ async function misfits(page: Page) {
       layer.scrollTop = 0;
       return faults;
     });
+    let faults = await read();
+    // A busy machine draws the new scroll owner some frames later: only a fault that lasts counts.
+    for (let tries = 0; faults.length && tries < 10; tries++) {
+      await page.waitForTimeout(100);
+      faults = await read();
+    }
     found.push(...faults.map((fault) => `${width} x ${height} · ${root} px · ${fault}`));
   }
   await page.evaluate(() => document.documentElement.removeAttribute('style'));

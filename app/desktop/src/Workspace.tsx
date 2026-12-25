@@ -462,6 +462,8 @@ export const Workspace = memo(function Workspace(props: Props) {
   const [earlier, forget] = useState(0);
   /** Each time the app opens again, the subject beside is chosen again too. */
   const [openings, openAgain] = useState(1);
+  /** The app opened again while another space was on screen: Fleet starts from what waits once it is back. */
+  const late = useRef(false);
   /** The app opens again, on what waits first now, unless the owner had left something open or half written. */
   const visit = useVisit(board.at, () => {
     forget(given.length);
@@ -471,7 +473,8 @@ export const Workspace = memo(function Workspace(props: Props) {
       openAgain((n) => n + 1);
       if (space === 'chief') raise({ answers: given.length });
     });
-    if (space !== 'chief') return;
+    late.current = space !== 'chief';
+    if (late.current) return;
     place.start();
     pointed();
     title.current?.focus({ preventScroll: true });
@@ -724,13 +727,15 @@ export const Workspace = memo(function Workspace(props: Props) {
     if (!at || (at.focus === focus && at.top === main.current.scrollTop)) {
       if (space !== 'chief') restore(main.current, positions.current[space]);
       else {
-        place.back();
-        const last = positions.current.chief?.focus;
+        if (late.current) place.start();
+        else place.back();
+        const last = late.current ? null : positions.current.chief?.focus;
         (last?.isConnected && last.getClientRects().length ? last : title.current)?.focus({ preventScroll: true });
       }
     }
     landed.current = settled === space ? null : { focus: document.activeElement, top: main.current.scrollTop };
     move.current = settled !== space;
+    if (space === 'chief' && !move.current) late.current = false;
   }, [space, settled, main, place]);
   /** The keys of the answers act as soon as the app opens. */
   useLayoutEffect(() => {

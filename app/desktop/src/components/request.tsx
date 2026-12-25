@@ -165,6 +165,7 @@ export function Asked({
     sizes.observe(lines);
     return () => sizes.disconnect();
   }, [text, why]);
+  const deadline = <Deadline until={until} at={at} />;
   const report = watchdog(text);
   if (report)
     return (
@@ -172,7 +173,7 @@ export function Asked({
         <Lead
           {...lead}
           name={missionTitle(report.slug)}
-          says={<>, à vérifier{'\u00a0'}:</>}
+          says={<>, à vérifier{deadline}{'\u00a0'}:</>}
           asked={report.title}
           aside={aside}
         />
@@ -185,7 +186,6 @@ export function Asked({
       </>
     );
   const alone = questionAlone(text);
-  const deadline = <Deadline until={until} at={at} />;
   /** The end of the first line: the way to the words, and to the images, that do not show. */
   const end = (hides: boolean) => {
     const way = beside !== true && (hides || (beside && pictured)) && (

@@ -83,13 +83,14 @@ test('Fleet separates a watchdog alert from the original report', { tag: '@flow'
     (board) => {
       const first = board.needsYou.questions.items[0];
       board.needsYou.questions.items = [
-        { ...first, text, actionable: false, options: [], recommended: undefined },
+        { ...first, text, deadline: Date.parse(board.at) - 3_600_000, actionable: false, options: [], recommended: undefined },
       ];
     },
     true,
     true,
   );
   await expect(page.getByRole('heading', { name: 'Relecture externe en attente' })).toBeVisible();
+  await expect(page.locator('[data-part=request-from]')).toHaveText(/, à vérifier, échéance dépassée depuis .*\d\d:\d\d\s:$/);
   await expect(page.getByText(/L’agent.*alex/)).toBeVisible();
   await expect(page.getByText(text, { exact: true })).not.toBeVisible();
   for (const colorScheme of ['light', 'dark'] as const) {

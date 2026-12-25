@@ -824,6 +824,43 @@ test('A proposal that another window has sent leaves this one too, unless the ow
   }
 });
 
+test('A draft that this window opened with leaves when the window that sent it clears it, not by its receipt', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, (board) => { board.needsYou.questions = { items: [], more: 0 }; }, true, true);
+  const base = `fleet:dialogue:local:${rig.state.epoch}:global`;
+  const kept = (name: string) => page.evaluate((key) => localStorage.getItem(key), base + name);
+  await composer(page).fill('D’accord');
+  await expect.poll(() => kept(':draft')).toBe('D’accord');
+  await page.reload();
+  await expect(composer(page)).toHaveValue('D’accord');
+  const message = { epoch: rig.state.epoch, conversation: 'global', operation: 'autre', previous: 0, message: 'D’accord' };
+  rig.chat.handle({ message });
+  await page.evaluate(([key, sent]) => localStorage.setItem(key, sent), [base + ':pending', JSON.stringify({ ...message, draft: 'D’accord' })] as const);
+  await poll(page);
+  await expect.poll(() => kept(':pending')).toBe(null);
+  await expect(page.locator('[data-part=message]')).toHaveCount(1);
+  await expect(composer(page)).toHaveValue('D’accord');
+  expect(await kept(':draft')).toBe('D’accord');
+  await page.evaluate((key) => localStorage.removeItem(key), base + ':draft');
+  await poll(page);
+  await expect(composer(page)).toHaveValue('');
+});
+
+test('What this window sent leaves its field, though another one has read the receipt first', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, (board) => { board.needsYou.questions = { items: [], more: 0 }; }, true, true);
+  const { handle } = rig.chat;
+  let answer = () => {};
+  const answered = new Promise<void>((done) => (answer = done));
+  rig.chat.handle = ((q) => (q.message ? answered.then(() => handle(q)) : handle(q))) as typeof handle;
+  await composer(page).fill('D’accord');
+  await composer(page).press('Enter');
+  await expect(composer(page)).not.toBeEditable();
+  await page.evaluate((key) => localStorage.removeItem(key), `fleet:dialogue:local:${rig.state.epoch}:global:pending`);
+  answer();
+  await expect(composer(page)).toBeEditable();
+  await expect(composer(page)).toHaveValue('');
+  await expect(page.locator('[data-part=message]')).toHaveCount(1);
+});
+
 test('What the owner typed here stays when another window sends the same words', { tag: '@flow' }, async ({ page }) => {
   const rig = await open(page, (board) => { board.needsYou.questions = { items: [], more: 0 }; }, true, true, {
     prepare: (chat) => seedMessages(chat, 1),

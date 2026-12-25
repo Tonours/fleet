@@ -614,6 +614,8 @@ test('A discussion that another space hides is not read, and is read again once 
   await page.keyboard.press('Escape');
   await page.keyboard.press('p');
   await expect(page.locator('nav [aria-current]')).toHaveAccessibleName(/^Mes PR/);
+  // A reading may have left just before the switch.
+  await later();
   rig.calls.length = 0;
   for (let i = 0; i < 4; i++) await later();
   expect(reads(rig)).toEqual([]);

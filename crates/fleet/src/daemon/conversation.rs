@@ -20,12 +20,10 @@ use crate::storage::db::{NewTurn, ProfileIdentity, ReadPoint, Storage, StorageEr
 use crate::time::now_ms;
 use prompt::Prompt;
 pub(super) use prompt::owner_messages;
-use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::rc::Rc;
-use std::sync::LazyLock;
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -81,6 +79,8 @@ impl MessageCapability {
 
 /// Live streamed progress for an in-flight Desktop Chief one-shot (T3 Code–style
 /// thinking blocks, tool execution steps, and streamed partial response text).
+/// A tool leaves what it was asked, never what it gave back: any command can print
+/// what the owner wrote to an agent, and a turn is kept with its steps.
 #[derive(Debug, Clone, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct LiveStep {
@@ -147,11 +147,6 @@ fn summarize_tool_title(name: &str, input: &Value) -> (String, Option<String>) {
     }
     (name.to_string(), None)
 }
-
-/// A call of the `fleet` program, in any shell. `owner/fleet --state` is none.
-static FLEET_CALL: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"\bfleet[\\"']*\s+(?:--(?:compact|pretty)\s+)*[a-z]"#).expect("valid pattern")
-});
 
 impl LiveProgress {
     pub(super) fn ingest_line(&mut self, line: &str) {
@@ -501,13 +496,6 @@ impl LiveProgress {
                             .and_then(Value::as_str)
                             .unwrap_or("shell");
                         let title = format!("$ {}", compact(cmd, 88));
-                        // `fleet context` starts with the owner's private messages.
-                        let output = item
-                            .get("aggregated_output")
-                            .and_then(Value::as_str)
-                            .map(str::trim)
-                            .filter(|s| !s.is_empty() && !FLEET_CALL.is_match(cmd))
-                            .map(|s| compact(s, 1000));
                         let failed = item.get("status").and_then(Value::as_str) == Some("failed")
                             || item
                                 .get("exit_code")
@@ -520,16 +508,13 @@ impl LiveProgress {
                         };
                         if let Some(step) = self.steps.iter_mut().find(|s| s.id == item_id) {
                             step.title = title;
-                            if let Some(detail) = output {
-                                step.detail = Some(detail);
-                            }
                             step.status = status.into();
                         } else {
                             self.steps.push(LiveStep {
                                 id: item_id,
                                 kind: "tool".into(),
                                 title,
-                                detail: output,
+                                detail: None,
                                 status: status.into(),
                             });
                         }
@@ -2789,38 +2774,58 @@ mod advice_tests {
 
         lp.ingest_line(r#"{"type":"item.completed","item":{"id":"c1","type":"command_execution","command":"gh pr view 7","aggregated_output":"2 commits","exit_code":0,"status":"completed"}}"#);
         assert_eq!(lp.steps[1].status, "done");
-        assert_eq!(lp.steps[1].detail.as_deref(), Some("2 commits"));
+        assert_eq!(lp.steps[1].detail, None);
 
         lp.ingest_line(r#"{"type":"item.completed","item":{"id":"m1","type":"agent_message","text":"Tout est prêt."}}"#);
         assert_eq!(lp.text, "Tout est prêt.");
     }
 
     #[test]
-    fn a_step_never_keeps_what_a_fleet_command_printed() {
-        let kept = |command: &str| {
-            let mut lp = LiveProgress::default();
-            let output = json!({"ownerMessages": {"items": [{"owner": "SECRETBODY"}]}});
-            let item = json!({"id": "i1", "type": "command_execution", "command": command,
-                "exit_code": 0, "aggregated_output": output.to_string()});
-            let event = json!({"type": "item.completed", "item": item});
-            lp.ingest_line(&event.to_string());
-            let steps = lp.finalize_steps().unwrap();
-            assert!(steps.contains(r#""status":"done""#), "{steps}");
-            steps.contains("SECRETBODY")
+    fn a_step_tells_its_command_and_never_what_it_printed() {
+        let out = json!({"ownerMessages": {"items": [{"owner": "SECRETBODY"}]}}).to_string();
+        let events = |command: &str| {
+            let input = json!({"command": command});
+            let item = |kind: &str| {
+                json!({"type": kind, "item": {"id": "i1", "type": "command_execution",
+                    "command": command, "exit_code": 0, "aggregated_output": out}})
+            };
+            let said =
+                |kind: &str, block: Value| json!({"type": kind, "message": {"content": [block]}});
+            let call = json!({"type": "tool_use", "id": "i1", "name": "Bash", "input": input});
+            let result = json!({"type": "tool_result", "tool_use_id": "i1", "content": out});
+            [
+                vec![
+                    item("item.started"),
+                    item("item.updated"),
+                    item("item.completed"),
+                ],
+                vec![said("assistant", call), said("user", result)],
+                vec![
+                    json!({"type": "tool_execution_start", "toolCallId": "i1", "toolName": "Bash", "args": input}),
+                    json!({"type": "tool_execution_update", "toolCallId": "i1", "partialResult": out}),
+                    json!({"type": "tool_execution_end", "toolCallId": "i1", "result": out}),
+                ],
+            ]
         };
         for command in [
             "fleet context",
-            "fleet --compact context",
-            "bash -lc 'fleet context | head -c 900'",
-            r#"/bin/bash -lc "cd /repo && \"$HOME/.local/bin/fleet\" context""#,
-        ] {
-            assert!(!kept(command), "{command}");
-        }
-        for command in [
+            "f''leet context",
+            "f=fleet; $f context",
+            "sh ./facts.sh",
+            "cat facts.json",
             "gh pr view 7",
-            "bash -lc 'gh pr list -R example-org/fleet --state open'",
         ] {
-            assert!(kept(command), "{command}");
+            for events in events(command) {
+                let mut lp = LiveProgress::default();
+                for event in events {
+                    lp.ingest_line(&event.to_string());
+                    let live = serde_json::to_string(&lp).unwrap();
+                    assert!(!live.contains("SECRETBODY"), "{event} leaves {live}");
+                }
+                let steps = lp.finalize_steps().unwrap();
+                assert!(steps.contains(&format!("$ {command}")), "{steps}");
+                assert!(steps.contains(r#""status":"done""#), "{steps}");
+            }
         }
     }
 

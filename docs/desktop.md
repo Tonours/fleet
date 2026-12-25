@@ -119,7 +119,7 @@ If you dictate or press keys by accident, clear **Raccourcis à une touche** at 
 
 ### Talk to the Chief
 
-Write at the bottom of the first column and press Enter. A message holds up to 8 KiB of text. While the Chief works, its steps and its reply appear as they come. Once it is done, the steps fold under **Étapes**.
+Write at the bottom of the first column and press Enter. A message holds up to 8 KiB of text. While the Chief works, its steps and its reply appear as they come. Once it is done, the steps fold under **Étapes**. A step shows the command it ran, never what the command printed: that can hold what you wrote to your agents.
 
 - **What the Chief knows.** A message in the main conversation goes out with up to 30 subjects in progress, what each one waits for, and the last 10 messages you wrote to agents in 24 hours, with their answers. When the board is busy, a shorter extract of the subjects goes instead.
 - **Following a reply.** The view follows a reply only from the end of the conversation. Scroll up to stop following. **Dernier message** returns to the last message.

@@ -739,6 +739,27 @@ test('A decision that can no longer be answered keeps its place on the next visi
   await expect(request(page)).toContainText('absente du dernier relevé');
 });
 
+test('The line above the field leads to what waits, not to the decision that left', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 620 });
+  let asked = true;
+  const rig = await open(page, (board) => {
+    board.needsYou.unknown = { items: [{ agent: 'slack', summary: 'Envoi Slack incertain' }], more: 0 };
+    board.needsYou.questions = { items: asked ? board.needsYou.questions.items.slice(0, 1) : [], more: 0 };
+  }, true, true, { prepare: (chat) => seedMessages(chat, 12) });
+  await expect(option(page)).toHaveCount(2);
+  await scroll(page, 0);
+  await recall(page).click();
+  await expect(request(page)).toHaveAccessibleName('À décider');
+  asked = false;
+  await rig.refresh();
+  await expect(request(page)).toContainText('absente du dernier relevé');
+  await scroll(page, 0);
+  await expect(recall(page)).toHaveText('Une vérification t’attend.');
+  await recall(page).click();
+  await expect(request(page)).toHaveAccessibleName('À vérifier');
+  await expect(headline(page)).toBeFocused();
+});
+
 test('The line above the field leads to the request in one move', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 1000 });
   await open(page, undefined, true, true, {

@@ -144,6 +144,7 @@ test('Revealing the resume control never moves the reader', { tag: '@flow' }, as
   const main = page.getByRole('main');
   // An empty transcript cannot scroll, and the messages then open at the end: nobody has left it yet.
   await expect(page.locator('[data-part=message]').last()).toContainText('Tour 9');
+  await expect(page.locator('[data-part=return]')).toBeAttached();
   const composer = page.getByRole('textbox', { name: 'Message à Fleet' });
   const resume = page.getByRole('button', { name: 'Dernier message' });
   const long = 'Ligne\n'.repeat(12);
@@ -230,6 +231,8 @@ test('The second column of Fleet tracks actual agents without moving the convers
   const agents = page.getByRole('complementary', {name:'Agents'});
   await expect(agents).toContainText('Iris');
   await expect(agents).not.toContainText('Oscar');
+  await expect(page.getByRole('radio').first()).toBeAttached();
+  await expect(page.locator('[data-part=return]')).toBeAttached();
   const chat = page.locator('[data-part=transcript]');
   const before = (await chat.boundingBox())!;
   const frame = (await agents.boundingBox())!;

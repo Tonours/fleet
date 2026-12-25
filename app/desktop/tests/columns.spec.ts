@@ -317,7 +317,11 @@ const states: Record<string, State> = {
 for (const [name, state] of Object.entries(states))
   test(`A source ${name} says so in words, once, and keeps the draft`, { tag: '@flow' }, async ({ page }) => {
     await page.clock.install({ time: now });
-    const rig = await open(page, state.board, true, true, { now });
+    let last!: Reading;
+    const rig = await open(page, (board) => {
+      state.board?.(board);
+      last = board;
+    }, true, true, { now });
     await field(page).fill('Un brouillon');
     if (state.failure) {
       rig.options.failure = state.failure;
@@ -345,8 +349,12 @@ for (const [name, state] of Object.entries(states))
     if (state.failure) {
       // From a list too.
       if (state.failure === 'offline') await tab(page, 'Reviews').click();
-      rig.options.failure = '';
+      /** The app also reads again by itself, and the button leaves with the failure: no answer comes before the click. */
+      const held = rig.holdRequest('snapshot');
       await stopped(page).getByRole('button', { name: 'Réessayer' }).click();
+      await expect.poll(held.waiting).toBe(true);
+      rig.options.failure = '';
+      held.release(last);
       await expect(stopped(page)).toHaveCount(0);
       await expect(source(page)).toHaveAccessibleName('Source Fleet : Ce poste, ' + (state.board ? 'relevé partiel' : 'tout est à jour'));
       await tab(page, 'Fleet').click();

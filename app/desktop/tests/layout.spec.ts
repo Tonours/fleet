@@ -618,6 +618,7 @@ test('Typing within a line leaves the reader where they scrolled, a new line bri
   await page.setViewportSize({ width: 1280, height: 420 });
   await open(page, personal, true, true, { eligible: false });
   await expect(page.getByRole('radio').first()).toBeVisible();
+  await expect(page.locator('[data-part=return]')).toBeAttached();
   const input = page.getByRole('textbox', { name: 'Message à Fleet' });
   await input.click();
   await page.keyboard.type('Vérifie les droits');
@@ -689,6 +690,8 @@ async function noticeLeaves(page: Page, gap: number, early = false) {
   await open(page, personal, true, true, { prepare: (chat) => seedMessages(chat, 1) });
   const message = page.locator('[data-part=message]');
   await expect(message).toContainText('Tour 0');
+  await expect(page.getByRole('radio').first()).toBeAttached();
+  await expect(page.locator('[data-part=return]')).toBeAttached();
   await page.addStyleTag({
     content: 'main[data-notice] [data-part=transcript] { margin-top: 60px } main[data-high] [data-part=composer] { padding-bottom: 96px }',
   });
@@ -745,12 +748,14 @@ for (const [way, height] of [
     await page.clock.install();
     const rig = await open(page, personal, true, true);
     await expect(page.getByRole('radio').first()).toBeVisible();
+    await expect(page.locator('[data-part=return]')).toBeAttached();
     const input = page.getByRole('textbox', { name: 'Message à Fleet' });
     await input.fill('Classe le dossier.\nPréviens-moi.');
     rig.chat.state.failAck = true;
     const held = rig.holdRequest('operation');
     await input.press('Enter');
     await expect(page.getByText('Envoi à vérifier')).toBeAttached();
+    await expect(page.locator('[data-part=message]')).toContainText('Classe le dossier.');
     const main = page.getByRole('main');
     await main.evaluate((el) => { el.scrollTop = 0; });
     if (way === 'for the decision') {

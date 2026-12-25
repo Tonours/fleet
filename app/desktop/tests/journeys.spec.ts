@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { appWindow, choose, focusMark, menu, open, reviewChoices, stopped, talk, tool } from './rig';
+import { appWindow, choose, focusMark, menu, open, reviewChoices, source, stopped, talk, tool } from './rig';
 
 const here = (page: Page) => page.getByRole('navigation', { name: 'Espaces' }).locator('[aria-current=page]');
 const help = (page: Page) => page.getByRole('dialog', { name: 'Raccourcis' });
@@ -29,11 +29,16 @@ test('2.1.4 · single-key shortcuts turn off, and stay off', { tag: '@flow' }, a
   await expect(page.locator('[aria-keyshortcuts="P"], [aria-keyshortcuts="1"]')).toHaveCount(0);
   await expect((await menu(page)).locator('kbd, [aria-keyshortcuts]')).toHaveCount(0);
   await page.keyboard.press('Escape');
+  /** As it leaves, a frame later, the menu gives the focus back to its button, wherever the focus is by then. */
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await expect(source(page)).toBeFocused();
   await page.keyboard.press('Control+k');
   const palette = page.getByRole('dialog', { name: 'Rechercher' });
   await expect(palette.getByRole('option').first()).toBeVisible();
   await expect(palette.locator('[role=option] kbd')).toHaveCount(0);
   await page.keyboard.press('Escape');
+  await expect(palette).toHaveCount(0);
+  await expect(source(page)).toBeFocused();
 
   // The keys of a decision stay on its answers, and only there.
   await card(page).getByRole('heading').first().focus();
@@ -48,11 +53,13 @@ test('2.1.4 · single-key shortcuts turn off, and stay off', { tag: '@flow' }, a
   await silent();
 
   await page.keyboard.press('Control+k');
-  await expect(page.getByRole('dialog', { name: 'Rechercher' })).toBeVisible();
+  await expect(palette).toBeVisible();
   await page.keyboard.press('Escape');
+  await expect(palette).toHaveCount(0);
   await tool(page, /^Raccourcis/);
   await letters(page).check();
   await page.keyboard.press('Escape');
+  await expect(help(page)).toHaveCount(0);
   await page.getByRole('main').focus();
   await page.keyboard.press('p');
   await expect(here(page)).toContainText('Mes PR');
@@ -73,6 +80,7 @@ test('2.1.4 · without storage the shortcuts and the read-only view still work',
   await page.keyboard.press('?');
   await letters(page).uncheck();
   await page.keyboard.press('Escape');
+  await expect(help(page)).toHaveCount(0);
   await page.getByRole('main').focus();
   await page.keyboard.press('2');
   await expect(here(page)).toContainText('Mes PR');
@@ -91,12 +99,14 @@ test('2.1.4 · a full storage does not keep the shortcuts on', { tag: '@flow' },
   await letters(page).uncheck();
   await expect(letters(page)).not.toBeChecked();
   await page.keyboard.press('Escape');
+  await expect(help(page)).toHaveCount(0);
   await page.getByRole('main').focus();
   await page.keyboard.press('p');
   await expect(here(page)).toContainText('Fleet');
   await tool(page, /^Raccourcis/);
   await letters(page).check();
   await page.keyboard.press('Escape');
+  await expect(help(page)).toHaveCount(0);
   await page.getByRole('main').focus();
   await page.keyboard.press('p');
   await expect(here(page)).toContainText('Mes PR');

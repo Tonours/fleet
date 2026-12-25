@@ -78,7 +78,7 @@ impl Owner {
         let ready = root.path().join("ready.json");
         let runner = TrackedChild(
             Command::new(std::env::current_exe().expect("test binary"))
-                .args(["--ignored", "--exact", "fixture_owner_child", "--nocapture"])
+                .args(["--ignored", "fixture_owner_child", "--nocapture"])
                 .env("FLEET_OWNER_READY", &ready)
                 .env("FLEET_TEST_TMP", root.path())
                 .stdout(Stdio::null())

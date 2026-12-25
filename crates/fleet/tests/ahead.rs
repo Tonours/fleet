@@ -516,7 +516,7 @@ fn a_check_dies_with_a_fleet_that_was_killed() {
         fs::create_dir(path).expect("mkdir");
     }
     let mut fleet = std::process::Command::new(std::env::current_exe().expect("test binary"))
-        .args(["--exact", "a_check_dies_with_a_fleet_that_was_killed"])
+        .arg("a_check_dies_with_a_fleet_that_was_killed")
         .env(ROOT, &root)
         .stdout(std::process::Stdio::null())
         .spawn()
@@ -1856,7 +1856,7 @@ exec {} "$@"
             let tools = external_dir();
             let root = fs::canonicalize(tools.path()).expect("tools");
             let status = std::process::Command::new(std::env::current_exe().expect("test binary"))
-                .args(["--exact", name, "--nocapture"])
+                .args([name, "--nocapture"])
                 .env("FLEET_TEST_MOVED_CONFIG", &root)
                 .env("XDG_CONFIG_HOME", root.join("config"))
                 .env_remove("GH_CONFIG_DIR")

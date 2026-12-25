@@ -49,7 +49,7 @@ pub fn in_mount_namespace(test: &str, flags: &[&str]) -> bool {
         .args(["--user", "--map-root-user", "--mount"])
         .args(flags)
         .arg(std::env::current_exe().expect("test binary"))
-        .args(["--exact", test, "--nocapture"])
+        .args([test, "--nocapture"])
         .env(INSIDE, "1")
         .output()
         .expect("unshare");

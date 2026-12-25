@@ -100,7 +100,11 @@ fn resource_exhaustion_does_not_mean_down() {
     const CHILD: &str = "FLEET_CLIENT_TEST_FDS";
     if std::env::var_os(CHILD).is_none() {
         let output = std::process::Command::new("/bin/sh")
-            .args(["-c", "ulimit -n 64; exec \"$1\" --exact resource_exhaustion_does_not_mean_down --nocapture", "fleet-client-test"])
+            .args([
+                "-c",
+                "ulimit -n 64; exec \"$1\" resource_exhaustion_does_not_mean_down --nocapture",
+                "fleet-client-test",
+            ])
             .arg(std::env::current_exe().expect("test binary"))
             .env(CHILD, "1")
             .output()

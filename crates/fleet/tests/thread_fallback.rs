@@ -174,7 +174,7 @@ fn quota_handoff_bytes() {
     }
     let dir = common::temp_dir();
     let status = std::process::Command::new(std::env::current_exe().expect("test executable"))
-        .args(["--exact", "quota_handoff_bytes", "--nocapture"])
+        .args(["quota_handoff_bytes", "--nocapture"])
         .env("FLEET_HANDOFF_FIXTURE_CHILD", "1")
         .current_dir(dir.path())
         .status()

@@ -231,6 +231,11 @@ test('a request that only names who asks has the thread of that name, when one a
   for (const name of ['ci', 'portail/menus', 'portail/export', undefined]) assert.equal(threadOf(name, missions), null, name);
 });
 
+test('an agent that failed, or whose work is done, keeps its question: no other one can take its name', () => {
+  for (const ended of [{ state: 'failed' }, { state: 'working', stage: 'done' }])
+    assert.equal(threadOf('portail/ci', [{ members: [{ id: 't1', project: 'portail', slug: 'ci', ...ended }] }]), 't1');
+});
+
 test('a subject moved when its state, its step, its note, its result or its PR changed, not with each tool', () => {
   const member = {
     id: 'ci',

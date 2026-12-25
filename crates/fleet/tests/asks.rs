@@ -148,6 +148,14 @@ impl Unit {
 }
 
 fn unit(deadline_ms: Option<i64>, wait_ms: Option<i64>) -> Unit {
+    unit_at(deadline_ms, wait_ms, None)
+}
+
+fn unit_at(
+    deadline_ms: Option<i64>,
+    wait_ms: Option<i64>,
+    now: Option<Rc<dyn Fn() -> i64>>,
+) -> Unit {
     let dir = temp_dir();
     let path = dir.path().join("fleet.sqlite");
     let storage = Rc::new(Storage::open(&path).expect("open"));
@@ -163,6 +171,7 @@ fn unit(deadline_ms: Option<i64>, wait_ms: Option<i64>) -> Unit {
     let mut options = AsksOptions::new(Rc::clone(&storage), spec());
     options.deadline_ms = deadline_ms;
     options.wait_ms = wait_ms;
+    options.now = now;
     Unit {
         asks: create_asks(options),
         storage,
@@ -578,14 +587,16 @@ fn returns_at_once_when_its_client_is_already_gone() {
 #[test]
 fn asks_the_same_request_again_once_the_last_ask_passed_its_deadline() {
     run(async {
-        let unit = unit(Some(50), None);
+        let clock = Rc::new(Cell::new(fleet::time::now_ms()));
+        let read = Rc::clone(&clock);
+        let unit = unit_at(Some(50), None, Some(Rc::new(move || read.get())));
         let first = id_of(&unit.ask_ok("alpha", "beta", "r").await);
         answer(&unit, "beta", json!({"id": first, "answer": "old"})).expect("answer");
         subset(
             &unit.ask_ok("alpha", "beta", "r").await,
             json!({"id": first, "status": "answered", "answer": "old", "created": false}),
         );
-        sleep(80).await;
+        clock.set(clock.get() + 80);
         let second = unit.ask_ok("alpha", "beta", "r").await;
         subset(
             &second,
@@ -595,7 +606,7 @@ fn asks_the_same_request_again_once_the_last_ask_passed_its_deadline() {
             &unit.ask_ok("alpha", "beta", "r").await,
             json!({"id": format!("{first}:2"), "created": false}),
         );
-        sleep(80).await;
+        clock.set(clock.get() + 80);
         subset(
             &unit.ask_ok("alpha", "beta", "r").await,
             json!({"id": format!("{first}:3"), "status": "open", "created": true}),
@@ -607,7 +618,7 @@ fn asks_the_same_request_again_once_the_last_ask_passed_its_deadline() {
         let raw = rusqlite::Connection::open(&unit.path).expect("open");
         raw.execute("DELETE FROM asks WHERE id = ?", [&first])
             .expect("prune the first");
-        sleep(80).await;
+        clock.set(clock.get() + 80);
         subset(
             &unit.ask_ok("alpha", "beta", "r").await,
             json!({"id": format!("{first}:4"), "status": "open", "created": true}),

@@ -1,7 +1,8 @@
 import { threadOf } from './beside.ts';
 import { questionKey, type PresentedBoard, type Question, type Snapshot, type VerificationItem } from './board.ts';
 import type { Prompt, Receipt } from './decisions';
-import { capital, distinctNames, point, wholeName } from './names.ts';
+import type { Decided } from './dialogue';
+import { capital, distinctNames, point, twinsOf, whoIs, wholeName } from './names.ts';
 import { questionAlone, watchdog } from './question.ts';
 import type { ChatReference } from './writing';
 
@@ -14,7 +15,7 @@ export interface Waiting {
   /** The agent behind this name, as the daemon writes it, and its whole name for the tooltip. */
   agent?: string;
   whole?: string;
-  /** Its thread, when this reading has one by that name. */
+  /** Its thread, when this reading has the one that asks. A report of the daemon is asked by the thread it is about. */
   thread?: string;
   /** What it waits for, in one line. */
   line: string;
@@ -52,7 +53,7 @@ export function doubt({ kind, title }: VerificationItem): { asked: string; why: 
   }
 }
 
-/** The agent that a question is about, when the daemon tells it. Its own alerts name the agent in their text. */
+/** The agent that a question is about, when the daemon tells it. Its own alerts have it in their text, by its slug alone. */
 export const agentOf = ({ asker, text }: Pick<Prompt, 'asker' | 'text'>) => watchdog(text)?.slug ?? asker ?? undefined;
 
 /** All that waits, in the order the app asks it: decisions first, then checks. */
@@ -124,6 +125,9 @@ const list = new Intl.ListFormat('fr');
 export const some = (n: number, noun: string) =>
   `${inWords(n)} ${noun}${n > 1 ? 's' : ''}`.replace(/^un\b/, 'une');
 
+/** « quatre propositions », the ones that the Chief sorted. */
+export const sorted = ({ proposals, least }: Decided) => `${least ? 'au moins ' : ''}${some(proposals, 'proposition')}`;
+
 /** What waits, counted in one sentence, or nothing when nothing waits. */
 export function counted(decisions: number, checks: number) {
   const waits = [decisions && some(decisions, 'décision'), checks && some(checks, 'vérification')];
@@ -148,11 +152,12 @@ export function reminder(waiting: Waiting[]) {
  * its agent needs no name. Away from it, `byName` says who.
  */
 export function handed(recipients: Receipt['recipients'], board: Snapshot, byName = false): string[] {
-  const name = distinctNames(recipients.flatMap(({ label }) => label ?? []), board);
+  const agents = recipients.map(({ thread, label, state }) => ({ state, who: label && whoIs(thread, label, board) }));
+  const name = distinctNames(agents.flatMap(({ who }) => (who ? twinsOf(who, board) : [])), board);
   const states = (['delivered', 'pending', 'unreachable'] as const).flatMap((state) => {
-    const to = recipients
+    const to = agents
       .filter((r) => r.state === state)
-      .map(({ label }) => (label ? name(label) : state === 'delivered' ? 'un agent' : 'Un agent'));
+      .map(({ who }) => (who ? name(who) : state === 'delivered' ? 'un agent' : 'Un agent'));
     return to.length ? [{ state, to, several: to.length > 1 }] : [];
   });
   if (!states.length) return ['Ta réponse est enregistrée.'];

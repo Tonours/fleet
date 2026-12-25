@@ -5,7 +5,8 @@ import { walk, type Place } from './walk';
 
 /** A name inside a sentence of the conversation, or a line of a list. No key of the answers acts on it. */
 export const named = '[data-part=door], [data-part=thread-link], [data-item]';
-const row = '[data-item]:not(:disabled, details:not([open]) details > summary)';
+/** What cannot be pressed now takes no focus: the keys would stay before it. */
+const idle = ':disabled, details:not([open]) details > summary';
 
 /** Whether a name shows: it can be on two lines. */
 const shows = (name: HTMLElement) =>
@@ -45,8 +46,8 @@ export function useWalk(pages: ReturnType<typeof usePages>, main: RefObject<HTML
       if (arrow && (column < 0 || at.matches('pre') || (at.matches('.scroller') && /Up|Down/.test(key)))) return false;
       const talks = (one: HTMLElement) => one === main.current;
       const names = every.flatMap((one, column) =>
-        [...one.querySelectorAll<HTMLElement>(talks(one) ? named : row)]
-          .filter((name) => (talks(one) ? shows(name) : name.getClientRects().length))
+        [...one.querySelectorAll<HTMLElement>(talks(one) ? named : '[data-item]')]
+          .filter((name) => !name.matches(idle) && (talks(one) ? shows(name) : name.getClientRects().length))
           .map((name) => ({ name, column, subject: name.dataset.subject, row: !talks(one) })),
       );
       const from = every.findIndex((one) => !!last.current && one.contains(last.current));

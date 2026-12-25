@@ -66,12 +66,22 @@ export async function day(
     return project + '/' + slug;
   };
   const waiting = () => asks.filter(({ id }) => ![...receipts.values()].some((one) => one.id === id));
-  /** Its present fact, as `board/topic.rs` writes it. */
-  const fact = ({ id, state, pr, base }: Subject) => {
-    if (waiting().some(({ of }) => of === id)) return 'Answer question';
-    if (base) return base;
-    if (state === 'blocked') return 'le chief décide';
-    return pr ? `#${pr.number} · Awaiting review` : 'Working';
+  const asked = (id: string) => waiting().some(({ of, linked = [] }) => [of, ...linked.map((one) => one.of)].includes(id));
+  /**
+   * Its thread as `board/topic.rs` and `board/json.rs` write it. A question blocks it, and its fact names the Chief even
+   * when the owner is asked: only `base`, and the fact of its mission, say so.
+   */
+  const thread = ({ id, state: own = 'working', stage, base, note, pr }: Subject) => {
+    const state = own === 'working' && asked(id) ? 'blocked' : own;
+    const blocked = state === 'blocked';
+    const does = blocked ? 'le chief décide' : pr ? `#${pr.number} · Awaiting review` : own === 'sleeping' ? 'Sleeping' : 'Working';
+    const signals = (note ? ` · note: ${note} (1m ago)` : '') + (blocked && pr ? ' · review awaiting' : '');
+    return {
+      state,
+      stage: stage ?? (pr ? 'review' : 'progress'),
+      base: asked(id) ? 'Answer question' : (base ?? does),
+      fact: (base ?? does) + signals,
+    };
   };
   const prompt = ({ id, of, text, options = [], minutes: _, linked: __, ...more }: Ask): Prompt => ({
     id,
@@ -105,16 +115,15 @@ export async function day(
         agentStream: true,
         agents: [],
         others: [],
-        missions: subjects.map(({ id, agent, slug, project, state = 'working', stage = 'progress', note = null, pr = null, activity = null, pane }, i) => ({
+        missions: subjects.map(({ id, agent, slug, project, state, note = null, pr = null, activity = null, pane }, i) => ({
           id: 'thread:' + id,
           name: slug,
-          fact: fact(subjects[i]),
+          fact: asked(id) ? 'Answer question' : thread(subjects[i]).fact,
           decisions: [],
           members: [
             {
-              ...{ id, project, slug, state, stage, note, pr },
-              base: fact(subjects[i]),
-              fact: fact(subjects[i]) + (note ? ` · note: ${note} (1m ago)` : ''),
+              ...{ id, project, slug, note, pr },
+              ...thread(subjects[i]),
               generation: createHash('sha256').update(id).digest('hex'),
               privateRoot: 'parent',
               session: pane === null ? null : 'session-' + id,
@@ -252,7 +261,6 @@ export const portal: Subject = {
   project: 'portail',
   slug: 'reparer-la-ci',
   state: 'blocked',
-  stage: 'needs',
   said: 'La CI casse au même endroit après deux relances.',
 };
 export const guests: Subject = {
@@ -261,7 +269,6 @@ export const guests: Subject = {
   project: 'portail',
   slug: 'droits-des-invites',
   state: 'blocked',
-  stage: 'needs',
   said: 'Je compare la page des membres et celle du partage.',
 };
 export const search: Subject = {

@@ -467,6 +467,24 @@ test('The line names what stops a message, and says when a draft is kept', { tag
   expect(asked(rig)).toEqual([]);
 });
 
+test('A pause of Fleet takes the field away with its reason, and gives it back with its text', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 944 });
+  let paused = false;
+  const rig = await day(page, { ...morning(), adjust: (board) => void Object.assign(board, { paused }) });
+  await writes(page);
+  await field(page).fill(text);
+  paused = true;
+  await poll(page);
+  await expect(beside(page)).toContainText('Discussion suspendue jusqu’à la reprise de la connexion et du suivi.');
+  await expect(field(page)).toHaveCount(0);
+  await page.keyboard.press('Enter');
+  paused = false;
+  await poll(page);
+  await expect(field(page)).toHaveValue(text);
+  await says(page, calm);
+  expect(asked(rig)).toEqual([]);
+});
+
 for (const [width, height] of [
   [390, 844],
   [1512, 944],

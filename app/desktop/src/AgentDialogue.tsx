@@ -181,6 +181,8 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
   const [matched, setMatched] = useState(false);
   const [streamFailed, setStreamFailed] = useState(false);
   const [older, setOlder] = useState(false);
+  /** The messages before are what could not be read. */
+  const [missed, miss] = useState(false);
   const [loading, setLoading] = useState(false);
   const [text, change] = useState(() => (target ? agentDraft(scope, target) : ''));
   const [pending, remember] = useState(() => (target ? pendingOperation(receipt) : null));
@@ -277,7 +279,8 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
         if (active) failRead(true);
       }
       if (!active) return;
-      if (whole) finish(moved);
+      if (whole && !older) finish(moved);
+      miss(older && !whole);
       if (older) {
         setLoading(false);
         setOlder(false);
@@ -428,9 +431,13 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
     more: extended && earlier,
     loading,
     before: () => setOlder(true),
+    missed,
+    /** Reads once more what failed, though what came before it was read. */
     retry() {
       setStreamFailed(false);
       failRead(false);
+      if (missed) setOlder(true);
+      else finish(undefined);
       again((n) => n + 1);
     },
     text,

@@ -151,6 +151,10 @@ test('An agent shows its short name, and keeps the whole one for the tooltip, th
   assert.deepEqual([item.name, item.fullName], ['Export csv', 'Export csv · PRD-12']);
   assert.equal(item.exactRef.agentName, 'prd-12-export-csv');
   assert.match(item.searchText, /prd-12-export-csv/);
+  // The agent of a terminal can have a name of its own, beside the one of its thread.
+  const own = observed({ slug: 'suivi-portail', pane: { ...pane, agent: 'eng-7-nightly-audit' } });
+  assert.deepEqual([own.name, own.fullName], ['Nightly audit', 'Nightly audit · ENG-7']);
+  for (const words of ['Nightly audit · ENG-7', 'eng-7-nightly-audit', 'suivi-portail']) assert.ok(own.searchText.includes(words), words);
   // The short name leaves nothing out: no tooltip repeats it.
   assert.deepEqual([observed({ slug: 'checkout', pane }).name, observed({ slug: 'checkout', pane }).fullName], ['Checkout', null]);
 
@@ -165,6 +169,13 @@ test('An agent shows its short name, and keeps the whole one for the tooltip, th
     ['Tidy the old folders of the…', 'Tidy the old folders of the archive · ENG-8'],
     ['Nightly audit', 'Nightly audit · ENG-7'],
   ]);
+  for (const [i, words] of [
+    [0, 'Tidy the old folders of the archive · ENG-8'],
+    [0, 'eng-8-tidy-the-old-folders-of-the-archive'],
+    [1, 'Nightly audit · ENG-7'],
+    [1, 'eng-7-nightly-audit'],
+  ])
+    assert.ok(outside[i].searchText.includes(words), words);
 });
 
 test('A thread that Linear started has the title of its ticket, and it whole in the details', () => {
@@ -665,4 +676,15 @@ test('Two names that read the same are told apart, and a name alone stays short'
     t4: 'Menu · PRD-7',
     t5: 'Menu · PRD-8',
   });
+});
+
+test('Two names that read the same in two lists say which list they come from, unless their number tells them apart', () => {
+  const agents = [{ name: 'veille', project: 'Portail', state: 'running', fact: '' }];
+  const names = (...ids) => {
+    const members = ids.map((id) => makeMember({ id, slug: 'veille', pane: null }));
+    const { items } = observedAgents(makeBoard({ missions: [{ id: 'm1', name: 'A', members }], agents }), { offline: false, target: 'local', connection: 'c' });
+    return items.map((item) => toldApart(item, items)).sort();
+  };
+  assert.deepEqual(names('t1'), ['Veille · Portail · Catalogue', 'Veille · Portail · Mission']);
+  assert.deepEqual(names('t1', 't2'), ['Veille · Portail', 'Veille · Portail · activité 1 sur 2', 'Veille · Portail · activité 2 sur 2']);
 });

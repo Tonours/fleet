@@ -838,7 +838,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       if (page) page.focus({ preventScroll: true });
       else toTitle();
     });
-  }, [pages.columns, following, pages.page]);
+  }, [pages.columns, following, pages.page, pages.list?.key]);
   const steps = useWalk(pages, main, title);
   /**
    * Escape leaves one thing at a time: the text being written, what is unfolded in the conversation, the page
@@ -1218,6 +1218,7 @@ export const Workspace = memo(function Workspace(props: Props) {
           ) : (
             <MovedColumn
               column={moved.column}
+              late={recap.late}
               board={board}
               roster={roster}
               current={pages.mission}
@@ -1249,7 +1250,7 @@ export const Workspace = memo(function Workspace(props: Props) {
               raised={raised}
               given={given}
               onRead={learn}
-              since={following ? undefined : recap.summary}
+              since={following || moved.here ? undefined : recap.summary}
               spoken={moved.spoken}
               reach={reachTold}
               onSent={moved.act}

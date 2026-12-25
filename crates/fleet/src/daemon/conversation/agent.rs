@@ -50,7 +50,7 @@ pub(in crate::daemon) fn typed(operation: &str, message: &str, question: Option<
 /// `<pasted_content>`, and one row can hold several.
 pub(super) fn beside_typed(
     row: &str,
-    known: impl Fn(&str) -> CallResult<bool>,
+    mut known: impl FnMut(&str) -> CallResult<bool>,
 ) -> CallResult<String> {
     let mut kept = Vec::new();
     let (mut inside, mut found) = (false, false);
@@ -78,6 +78,14 @@ pub(super) fn beside_typed(
         !line.starts_with("<pasted_content ") && !line.starts_with("</pasted_content")
     });
     Ok(kept.join("\n").trim().to_string())
+}
+
+/// A row of an agent without the lines that repeat `reply` word for word, which
+/// the page shows from its own store. None when no line does.
+pub(super) fn beside_reply(row: &str, reply: &str) -> Option<String> {
+    let (row, copy) = (format!("\n{row}\n"), format!("\n{}\n", reply.trim()));
+    let (before, after) = row.split_once(&copy)?;
+    Some(format!("{before}\n{after}").trim().to_string())
 }
 
 fn current(db: &Storage, to: &Target) -> CallResult<()> {

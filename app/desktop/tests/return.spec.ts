@@ -287,31 +287,25 @@ test('G1 · Lu of the opened recap is shown again before Enter acknowledges', { 
 });
 
 test('G1 · in pause, j and k pass the acknowledgement that cannot be given', { tag: '@flow' }, async ({ page }) => {
-  await start(
-    page,
-    (peer) => (peer.state.paged = false),
-    (b) => {
-      b.paused = true;
-      b.needsYou.trust = { items: [{ project: 'api' }, { project: 'web' }, { project: 'docs' }], more: 0 };
-    },
-  );
-  await expect(lu(page)).toBeDisabled();
-  // The acknowledgement is the last row here: from the end, `k` starts at the one before.
-  const rows = await page.evaluate(() => {
-    const rows = [...document.querySelectorAll<HTMLElement>('main [data-item]')].filter(
-      (el) => el.getClientRects().length && !el.matches('details:not([open]) details > summary'),
-    );
-    return { total: rows.length, disabled: rows.findIndex((el) => el.matches(':disabled')) };
+  /** The whole recap shows between the question and the last message. */
+  await page.setViewportSize({ width: 1512, height: 944 });
+  const { chat } = await day(page, {
+    ...morning(),
+    adjust: (board) => void (board.paused = true),
+    prepare: (chat) => void (chat.state.paged = false),
   });
-  expect(rows.disabled).toBe(rows.total - 1);
-  const reached = new Set<number>();
-  for (let i = 1; i < rows.total; i++) {
-    await page.keyboard.press('k');
-    reached.add(await page.evaluate(() =>
-      [...document.querySelectorAll('main [data-item]')].indexOf(document.activeElement!)));
-  }
-  expect(reached).not.toContain(-1);
-  expect(reached.size).toBe(rows.total - 1);
+  await expect(lu(page)).toBeDisabled();
+  /** What comes since the window opened is under the recap. */
+  seedMessages(chat, 1);
+  chat.turns.at(-1)!.reply = 'Je relance `export-csv`.';
+  await poll(page);
+  const names = page.getByRole('main').locator('[data-part=door], [data-item], [data-part=thread-link]').filter({ visible: true });
+  await expect(names).toHaveText(['Reparer la ci', 'Lu', 'export-csv']);
+  await names.first().focus();
+  await page.keyboard.press('j');
+  await expect(names.last()).toBeFocused();
+  await page.keyboard.press('k');
+  await expect(names.first()).toBeFocused();
 });
 
 test('G1 · once read, the hidden acknowledgement is no longer a stop for j and k', { tag: '@flow' }, async ({ page }) => {
@@ -657,6 +651,19 @@ test('AC-3 · a decision has the name of its thread, else the one that it was si
   const names = decisions(page).getByRole('listitem').locator('p:last-child');
   await expect(names).toHaveText([/^Export csv, /, /^Retry the export, /, /^Tidy the menu, /]);
   await expect(names.first().getByText('Export csv', { exact: true })).toHaveAttribute('title', 'Export csv · PRD-8');
+});
+
+test('AC-3 · the decisions of two agents of one name have their projects', { tag: '@flow' }, async ({ page }) => {
+  await start(
+    page,
+    (peer) => (peer.state.decided = decided(2, [{ thread: 't0' }, { thread: 't1' }])),
+    ({ desktop }) => {
+      for (const { members: [member] } of desktop.missions.slice(0, 2)) member.slug = 'export-csv';
+    },
+  );
+  await sentence(page).getByRole('button').click();
+  const names = decisions(page).getByRole('listitem').locator('p:last-child');
+  await expect(names).toHaveText([/^MCP\/export-csv, /, /^Navigation\/export-csv, /]);
 });
 
 test('AC-3 · a pull request and an agent that arrive rename nobody in the page the owner reads', { tag: '@flow' }, async ({ page }) => {

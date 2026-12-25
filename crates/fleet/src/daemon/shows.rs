@@ -3,6 +3,7 @@ use super::socket::{CallError, CallResult};
 use crate::board::detail::HIDDEN;
 use crate::exec::shell_quote;
 use crate::harness::allow::{allowed, not_allowed, outside_allow};
+use crate::harness::reply::{Reply, reply};
 use crate::json::{js_stringify, sha256_hex};
 use crate::storage::db::{ProposalRecord, QuestionOption, QuestionRecord};
 use regex::Regex;
@@ -429,7 +430,7 @@ pub struct HookRefusal {
 pub const RULE_ANTI_POLL: &str = "anti-poll";
 /// The friction rule of an `allow` deny.
 pub const RULE_ALLOW: &str = "allow";
-/// The friction rule of a private reply that the shell would cut.
+/// The friction rule of a private reply that the shell cuts, or could cut.
 pub const RULE_REPLY: &str = "reply";
 /// The rules a hook may report.
 pub const RULES: [&str; 3] = [RULE_ANTI_POLL, RULE_ALLOW, RULE_REPLY];
@@ -460,28 +461,6 @@ pub fn friction_tool(tool: &str) -> &'static str {
         .unwrap_or("other")
 }
 
-/// The closing word of a reply in a heredoc, whatever is around its command,
-/// and whether the shell runs a part of it: the lines after that word or, when
-/// it has no quotes, a `$` or a backtick. The heredoc of another command is
-/// skipped.
-fn reply_end(command: &str) -> Option<(&str, bool)> {
-    static OPENED: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r#"<<-?[ \t]*(['"\\]?)([\w-]+)"#).expect("valid pattern"));
-    let mut lines = command.split('\n');
-    while let Some(line) = lines.next() {
-        let Some(opened) = OPENED.captures(line) else {
-            continue;
-        };
-        let (_, [quote, end]) = opened.extract();
-        let runs = quote.is_empty() && lines.clone().any(|line| line.contains(['$', '`']));
-        lines.find(|line| *line == end)?;
-        if line.contains("fleet inbox") {
-            return Some((end, runs || lines.any(|line| !line.trim().is_empty())));
-        }
-    }
-    None
-}
-
 pub fn hook_refusal(input: &str, allow: Option<&[String]>) -> Option<HookRefusal> {
     let input: Value = serde_json::from_str(input).unwrap_or(Value::Null);
     let tool = match input.get("tool_name").and_then(Value::as_str) {
@@ -503,7 +482,7 @@ pub fn hook_refusal(input: &str, allow: Option<&[String]>) -> Option<HookRefusal
             .unwrap_or_default(),
         _ => Vec::new(),
     };
-    let reply = reply_end(command);
+    let reply = reply(command);
     let polls = match tool {
         "CronCreate" => {
             let text = input["tool_input"].to_string();
@@ -514,7 +493,12 @@ pub fn hook_refusal(input: &str, allow: Option<&[String]>) -> Option<HookRefusal
             SCHEDULED_PR.is_match(&text)
         }
         "Monitor" => PR_POLL.is_match(command) || WATCH.is_match(command),
-        "Bash" if reply.is_some() && TYPED_REPLY.is_match(command) => false,
+        "Bash"
+            if matches!(reply, Some(Reply::Whole | Reply::Cut(_)))
+                && TYPED_REPLY.is_match(command) =>
+        {
+            false
+        }
         "Bash" => {
             WATCH.is_match(command)
                 || WATCH_POLL.is_match(command)
@@ -525,13 +509,15 @@ pub fn hook_refusal(input: &str, allow: Option<&[String]>) -> Option<HookRefusal
     };
     let (rule, reason) = if polls {
         (RULE_ANTI_POLL, "fleet: do not poll CI or the PR; end your turn: fleet wakes this session when checks finish, a review lands or the PR changes. Waits on anything else (a deploy, a service) are not refused".to_string())
-    } else if let Some((end, true)) = reply {
+    } else if let Some(Reply::Cut(end)) = reply {
         (
             RULE_REPLY,
             format!(
                 "fleet: the shell would run a part of your reply. Put its closing word in quotes, `<<'{end}'`, let no line of the reply be `{end}`, and run this command alone"
             ),
         )
+    } else if reply == Some(Reply::Unclear) {
+        (RULE_REPLY, "fleet: the shell could run a part of a reply given this way. Run the command that came with the message as it stands and alone, or write the reply to a file and give its path to `--file`".to_string())
     } else {
         match allow {
             Some(allow) if !allowed(allow, tool, command, &paths) => (

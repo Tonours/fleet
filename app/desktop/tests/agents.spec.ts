@@ -768,16 +768,24 @@ for (const [width, height] of [[1680, 910], [900, 420]])
     const top = () => last.evaluate((el) => el.getBoundingClientRect().top);
     // Safari does not put back by itself what a scroller loses.
     await page.addStyleTag({ content: '* { overflow-anchor: none }' });
-    const place = await top();
     const input = detail.getByRole('textbox', { name: 'Message direct à Iris' });
-    await input.click();
-    await page.keyboard.type('Vérifie les droits d’export.');
-    // Key by key: each one measures the field again, and a new line brings the button back.
-    for (const line of ['Préviens-moi', 'quand le correctif', 'est prêt.']) {
-      await page.keyboard.press('Shift+Enter');
-      await page.keyboard.type(line);
-      await expect(detail.getByRole('button', { name: 'Envoyer à Iris' })).toBeInViewport({ ratio: 1 });
-      expect(await top()).toBe(place);
+    /** Its last words and the field fit in any window. The page scrolls once its work is unfolded. */
+    for (const unfolded of [false, true]) {
+      await input.fill('');
+      if (unfolded) await fold(page).click();
+      await last.scrollIntoViewIfNeeded();
+      const place = await top();
+      await input.click();
+      await page.keyboard.type('Vérifie les droits d’export.');
+      // Key by key: each one measures the field again, and a new line brings the button back.
+      for (const line of ['Préviens-moi', 'quand le correctif', 'est prêt.']) {
+        await page.keyboard.press('Shift+Enter');
+        await page.keyboard.type(line);
+        await expect(detail.getByRole('button', { name: 'Envoyer à Iris' })).toBeInViewport({ ratio: 1 });
+        /** Nothing is pinned in a low window: a page that scrolls goes up there by the line that the button needs. */
+        if (unfolded && height < 480) await expect(last).toBeInViewport({ ratio: 1 });
+        else expect(await top(), 'a line typed moves nothing that is read: there is no correction to wait for').toBe(place);
+      }
     }
   });
 

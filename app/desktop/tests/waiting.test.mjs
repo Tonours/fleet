@@ -95,11 +95,14 @@ test('two agents that wait never read the same, and one that waits twice keeps i
   assert.equal(list({ ...both, questions: page(both.questions.items[0]) })[0].name, 'Export csv');
 });
 
-test('an alert about an agent has the name of its subject, and says in French what to look at', () => {
+test('an alert about an agent has its name and its thread, and says in French what to look at', () => {
   const alert =
     'Watchdog: prd-42-export (abc) needs attention. CI failed. Inspect its task and current session before deciding how to continue.';
-  const [first] = list({ questions: page(ask('q1', 'MCP', alert)) });
+  const b = board({ questions: page(ask('q1', 'web/prd-42-export', alert)) });
+  const missions = [{ id: 'm', name: 'm', members: [{ id: 'abc', project: 'web', slug: 'prd-42-export', state: 'working' }] }];
+  const [first] = waitingList(present(b), { ...b, desktop: { missions } });
   assert.deepEqual([first.name, first.whole, first.line], ['Export', 'Export · PRD-42', 'Activité de l’agent à vérifier']);
+  assert.equal(first.thread, 'abc');
   assert.equal(about(first).label, '« Activité de l’agent à vérifier »');
 });
 
@@ -222,6 +225,21 @@ test('several agents are told together when they are in the same state, by name 
       'Un agent n’est plus joignable, ta réponse est gardée.',
     ],
   );
+});
+
+test('a receipt tells two agents of one name apart by their threads, also when it has one of them alone', () => {
+  const missions = ['web', 'api'].map((project) => ({ members: [{ id: project, project, slug: 'export-csv', state: 'working' }] }));
+  const known = { ...board(), desktop: { missions } };
+  const both = (first, second) => [
+    { thread: 'web', label: 'export-csv', state: first },
+    { thread: 'api', label: 'export-csv', state: second },
+  ];
+  assert.deepEqual(handed(both('delivered', 'delivered'), known, true), ['C’est transmis à web/export-csv et api/export-csv.']);
+  assert.deepEqual(handed(both('delivered', 'pending'), known), [
+    'C’est transmis à web/export-csv.',
+    'api/export-csv aura ta réponse à son réveil.',
+  ]);
+  assert.deepEqual(handed(both('delivered', 'pending').slice(1), known, true), ['api/export-csv aura ta réponse à son réveil.']);
 });
 
 test('an agent that Fleet deleted has no name left, and the answer that waited for it is kept', () => {

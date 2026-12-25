@@ -126,61 +126,143 @@ jobs:
           test "${{ needs.linux-lint.result }} ${{ needs.linux-tests.result }}" = "success success"
           test "${{ join(needs.linux-tests.outputs.*, ' ') }}" = "passed passed"
 
+  # Clippy never links, so it checks the macOS code on Linux.
   macos-lint:
-    runs-on: macos-15
-    timeout-minutes: 60
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 24
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: stable
           components: clippy
-      - run: cargo clippy --locked --all-targets -- -D warnings
+          targets: aarch64-apple-darwin
+      - run: sh scripts/macos-from-linux.sh >> "$GITHUB_ENV"
+      - run: cargo clippy --locked --all-targets --target aarch64-apple-darwin -- -D warnings
+
+  # Linux compiles and links the macOS suite, so that the few Macs only run it. It cannot without the files that only a Mac makes, or when the
+  # link meets a system symbol that no Mac has recorded: then the Macs compile, and record.
+  macos-build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    continue-on-error: true
+    outputs:
+      suite: ${{ steps.upload.outputs.artifact-id }}
+      apple-files: ${{ steps.apple.outputs.cache-primary-key }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Restore the files that only a Mac makes
+        id: apple
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: apple-files-macos-15-${{ hashFiles('scripts/apple-files.sh', 'crates/fleet/build.rs', 'crates/fleet/Cargo.toml', 'app/notifications/**', 'assets/brand/fleet-logo.png', 'Cargo.lock', 'Cargo.toml', '.github/cargo.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: apple-files-macos-15-${{ hashFiles('scripts/apple-files.sh', 'crates/fleet/build.rs', 'crates/fleet/Cargo.toml', 'app/notifications/**', 'assets/brand/fleet-logo.png', 'Cargo.lock', 'Cargo.toml', '.github/cargo.toml') }}-
+          path: target/apple
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.apple.outputs.cache-matched-key
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        id: rust
+        if: steps.apple.outputs.cache-matched-key
+        with:
+          toolchain: stable
+          targets: aarch64-apple-darwin
+      - name: Restore the compiled dependencies
+        if: steps.apple.outputs.cache-matched-key
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: macos-from-linux-dependencies-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/fleet/Cargo.toml', '.github/cargo.toml') }}
+          restore-keys: macos-from-linux-dependencies-${{ steps.rust.outputs.cachekey }}-
+          path: |
+            target/debug/build/*
+            target/aarch64-apple-darwin/debug/build/*
+            !target/debug/build/fleet
+            !target/aarch64-apple-darwin/debug/build/fleet
+      # The tests keep the absolute paths of the machine that compiled them.
+      - name: Take the tools and the path of a Mac
+        if: steps.apple.outputs.cache-matched-key
+        run: |
+          sh scripts/install-nextest.sh
+          sh scripts/macos-from-linux.sh target/apple >> "$GITHUB_ENV"
+          sudo mkdir -p /Users/runner/work/fleet/fleet
+          sudo mount --bind "$GITHUB_WORKSPACE" /Users/runner/work/fleet/fleet
+      - name: Compile and link the macOS suite
+        id: compile
+        if: steps.apple.outputs.cache-matched-key
+        continue-on-error: true
+        working-directory: /Users/runner/work/fleet/fleet
+        run: |
+          targets="$(node scripts/test-crates.mjs 4)"
+          cargo nextest archive --config .github/cargo.toml --locked --target aarch64-apple-darwin $targets --archive-file target/suite.tar.zst
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        if: steps.compile.outcome == 'success'
+        with:
+          name: macos-suite
+          path: target/suite.tar.zst
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
 
   macos-tests:
+    # Whatever happened to macos-build, the Macs give the verdict.
+    if: ${{ !cancelled() }}
+    needs: macos-build
     runs-on: macos-15
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     outputs:
       shard-1: ${{ steps.suite.outputs.shard-1 }}
       shard-2: ${{ steps.suite.outputs.shard-2 }}
+      shard-3: ${{ steps.suite.outputs.shard-3 }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      # It can take 8 s to answer, and nothing waits for it.
-      - name: Keep Spotlight from indexing what the job writes
-        background: true
-        run: sudo mdutil -a -i off
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
+      - run: sh scripts/install-nextest.sh
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        id: linux-suite
+        if: needs.macos-build.outputs.suite
+        continue-on-error: true
+        with:
+          name: macos-suite
+          path: target
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-        id: rust
+        if: steps.linux-suite.outcome != 'success'
         with:
           toolchain: stable
-      - name: Restore the compiled dependencies
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Spotlight would index what the compiler writes.
+      - name: Compile the suite here, for want of the one from Linux
+        if: steps.linux-suite.outcome != 'success'
+        run: |
+          sudo mdutil -a -i off
+          targets="$(node scripts/test-crates.mjs 3)"
+          cargo nextest archive --config .github/cargo.toml --locked $targets --archive-file target/suite.tar.zst
+      - name: Record what Linux needs to compile the next one
+        id: record
+        if: steps.linux-suite.outcome != 'success' && matrix.shard == 1
+        continue-on-error: true
+        run: sh scripts/apple-files.sh target/apple
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.record.outcome == 'success' && needs.macos-build.outputs.apple-files
         with:
-          key: macos-dependencies-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/fleet/Cargo.toml', '.github/cargo.toml') }}
-          restore-keys: macos-dependencies-${{ steps.rust.outputs.cachekey }}-
-          path: |
-            target/debug/build/*
-            !target/debug/build/fleet
-      - run: sh scripts/install-nextest.sh
-      - name: Compile the suite and run half of its tests
+          key: ${{ needs.macos-build.outputs.apple-files }}
+          path: target/apple
+      - name: Run a third of the tests
         id: suite
         run: |
-          targets="$(node scripts/test-crates.mjs 3)"
-          cargo nextest run --config .github/cargo.toml --locked --no-fail-fast $targets --partition slice:${{ matrix.shard }}/2 --test-threads 6
+          cargo nextest run --archive-file target/suite.tar.zst --extract-to . --extract-overwrite --workspace-remap . --no-fail-fast --partition slice:${{ matrix.shard }}/3 --test-threads 6
           echo "shard-${{ matrix.shard }}=passed" >> "$GITHUB_OUTPUT"
 
   # The one macOS verdict that main-ci-green.sh and the release workflow read.
@@ -194,7 +276,7 @@ jobs:
       - name: Require the lint and every shard
         run: |
           test "${{ needs.macos-lint.result }} ${{ needs.macos-tests.result }}" = "success success"
-          test "${{ join(needs.macos-tests.outputs.*, ' ') }}" = "passed passed"
+          test "${{ join(needs.macos-tests.outputs.*, ' ') }}" = "passed passed passed"
 
   gitleaks:
     runs-on: ubuntu-latest

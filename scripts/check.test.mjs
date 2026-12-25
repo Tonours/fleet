@@ -96,13 +96,10 @@ for (const system of ['macOS', 'Linux']) {
 
   test(`on ${system} it runs the Rust and helper commands of ci.yml as they are written there`, t => {
     const { commands } = check(t, system === 'macOS' ? {} : linux);
-    const own = system.toLowerCase();
-    const expected = [
-      ...workflow('ci.yml', system, '.', ['node', 'format', `${own}-lint`, `${own}-tests`]),
-      '.: cargo check --locked -p fleet --lib',
-      '.: cargo test --config .github/cargo.toml --locked --no-fail-fast --doc',
+    // The macOS jobs make the same checks through Linux, which a Mac does not need.
+    const expected = workflow('ci.yml', system, '.', ['node', 'format', 'linux-lint', 'linux-tests'])
     // A machine of CI compiles the tests in a few crates and runs its share. Here Cargo's own targets hold them all.
-    ].map(command => command.replace(/ \$targets .*/, ''));
+      .map(command => command.replace(/ \$targets .*/, ''));
     assert.ok(expected.includes(helpers));
     assert.ok(expected.includes('.: cargo nextest run --config .github/cargo.toml --locked --no-fail-fast'));
     assert.deepEqual(expected.filter(command => command !== helpers && !commands.includes(command)), []);

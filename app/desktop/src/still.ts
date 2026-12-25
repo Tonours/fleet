@@ -11,16 +11,21 @@ const offset = (box: HTMLElement, row: Element) =>
  * scrolls is in one element.
  */
 export function useStill(box: RefObject<HTMLElement | null>) {
-  const place = useRef<{ top: number; row?: string; at: number }>({ top: 0, at: 0 });
+  const place = useRef<{ top: number; rows: Array<{ row: string; at: number }> }>({ top: 0, rows: [] });
   const away = useRef(false);
 
   const shows = () => !!box.current?.getClientRects().length;
   const read = () => {
     const el = box.current!;
     if (!shows()) return;
-    const edge = el.getBoundingClientRect().top;
-    const first = [...el.querySelectorAll<HTMLElement>('[data-target]')].find((row) => row.getBoundingClientRect().bottom > edge);
-    place.current = { top: el.scrollTop, row: first?.dataset.target, at: first ? offset(el, first) : 0 };
+    const { top: edge, bottom } = el.getBoundingClientRect();
+    const rows = [...el.querySelectorAll<HTMLElement>('[data-target]')]
+      .filter((row) => {
+        const rect = row.getBoundingClientRect();
+        return rect.bottom > edge && rect.top < bottom && row.dataset.target !== undefined;
+      })
+      .map((row) => ({ row: row.dataset.target!, at: offset(el, row) }));
+    place.current = { top: el.scrollTop, rows };
   };
   const hold = () => {
     const el = box.current!;
@@ -28,11 +33,29 @@ export function useStill(box: RefObject<HTMLElement | null>) {
       away.current = true;
       return;
     }
-    const { top, row, at } = place.current;
+    const { top, rows } = place.current;
     if (away.current) el.scrollTop = top;
     away.current = false;
-    const first = top > 0 && row !== undefined && el.querySelector(`[data-target="${CSS.escape(row)}"]`);
-    if (first) el.scrollTop += offset(el, first) - at;
+    if (top > 0 && rows.length) {
+      const deltas = rows.flatMap(({ row, at }) => {
+        const node = el.querySelector(`[data-target="${CSS.escape(row)}"]`);
+        return node ? [offset(el, node) - at] : [];
+      });
+      if (deltas.length) {
+        // Anchor to the shift shared by the most visible rows so a single row relocating
+        // to another section never drags the scroll position along with it.
+        let best = deltas[0];
+        let bestCount = 0;
+        for (const d of deltas) {
+          const count = deltas.filter((other) => Math.abs(other - d) < 1).length;
+          if (count > bestCount || (count === bestCount && Math.abs(d) < Math.abs(best))) {
+            best = d;
+            bestCount = count;
+          }
+        }
+        if (best) el.scrollTop += best;
+      }
+    }
     read();
   };
 
@@ -51,7 +74,7 @@ export function useStill(box: RefObject<HTMLElement | null>) {
   return {
     /** It starts again from its first line, or will when it shows again. */
     toTop: () => {
-      place.current = { top: 0, at: 0 };
+      place.current = { top: 0, rows: [] };
       if (shows()) box.current!.scrollTop = 0;
     },
     /** Nothing was read further down. One that comes back into view has its place first. */

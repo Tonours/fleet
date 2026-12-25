@@ -280,8 +280,8 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
       }
       if (!active) return;
       if (whole && !older) finish(moved);
-      miss(older && !whole);
       if (older) {
+        miss(!whole);
         setLoading(false);
         setOlder(false);
       } else if (often) timer = window.setTimeout(refresh, 2000);

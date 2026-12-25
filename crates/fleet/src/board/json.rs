@@ -179,8 +179,10 @@ fn member(snapshot: &Snapshot, member: &Member) -> Value {
         .session
         .as_deref()
         .and_then(|session| snapshot.panes.iter().find(|pane| pane.session == session));
-    let asks = (snapshot.needs_you.questions.items.iter())
-        .any(|question| matches!(&question.from, QuestionFrom::Thread(id) if *id == thread.id));
+    // The page of questions stops at 100. Who a thread waits for is read for each thread.
+    let asks = (thread.next_actor.as_ref()).is_some_and(|next| next.actor == "owner")
+        || (snapshot.needs_you.questions.items.iter())
+            .any(|question| matches!(&question.from, QuestionFrom::Thread(id) if *id == thread.id));
     json!({
         "id": thread.id,
         "project": clean(&thread.project),

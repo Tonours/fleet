@@ -2287,6 +2287,16 @@ fn live_board(storage: &Rc<Storage>) -> Value {
     snapshot_of(&board)
 }
 
+/// A thread as a client of `topo --json` or of Desktop reads it.
+fn member_json<'a>(board: &'a Value, id: &str) -> &'a Value {
+    let list = |value: &'a Value| value.as_array().into_iter().flatten();
+    list(&board["stages"])
+        .flat_map(|stage| list(&stage["topics"]))
+        .flat_map(|topic| list(&topic["members"]))
+        .find(|member| member["id"] == id)
+        .unwrap_or_else(|| panic!("member {id} missing"))
+}
+
 fn thread_json<'a>(snapshot: &'a Value, id: &str) -> &'a Value {
     snapshot["threads"]["items"]
         .as_array()
@@ -2874,15 +2884,68 @@ fn the_base_of_a_thread_says_when_one_of_its_questions_waits_for_the_owner() {
     let mut value = empty_with(needs_with(json!({
         "questions": { "items": [asked("Q1"), asked("Q2")], "more": 0 },
     })));
+    // The question of the second one waits for its coordinator.
+    let worker = json!({
+        "parent": "t1",
+        "nextActor": { "actor": "coordinator", "label": "Coordinator t1", "reason": "Open question", "at": null },
+    });
     value["threads"]["items"] = json!([
         thread_of("t1", "login", "blocked", json!({})),
-        thread_of("t2", "logout", "blocked", json!({ "parent": "t1" })),
+        thread_of("t2", "logout", "blocked", worker),
     ]);
     let board = board_json(&snap(&value), None).expect("json");
     let members = &board["stages"][0]["topics"][0]["members"];
     let said = |index: usize| ["id", "fact", "base"].map(|key| members[index][key].clone());
     assert_eq!(said(0), ["t1", "le chief décide", "Answer question"]);
     assert_eq!(said(1), ["t2", "le chief décide", "le chief décide"]);
+}
+
+// it: (no TS counterpart) the page of questions stops at 100, and a thread asks the owner whatever the rank of its question
+#[test]
+fn a_thread_whose_question_is_beyond_the_page_still_asks_the_owner() {
+    let Seeded { storage, _dir, .. } = seeded();
+    storage
+        .record_thread(&new_thread("last", "last", None))
+        .unwrap();
+    storage
+        .set_thread_state("last", ThreadState::Blocked, &ThreadFields::default())
+        .unwrap();
+    for rank in 0..=100 {
+        let id = format!("Q{rank:03}");
+        let from = match rank {
+            100 => QuestionFrom::Thread("last".into()),
+            _ => QuestionFrom::Agent("alpha".into()),
+        };
+        storage
+            .record_question(&NewQuestion {
+                id: id.clone(),
+                from,
+                project: None,
+                chain: id.clone(),
+                digest: id.clone(),
+                session_id: None,
+                text: "Which scope?".into(),
+                options: vec![],
+                created_at: iso(now() + rank),
+            })
+            .unwrap();
+        storage
+            .escalate_question(&id, "Which scope?", None, &iso(now() + rank))
+            .unwrap();
+    }
+    let raw = live_board(&storage);
+    let page = &raw["needsYou"]["questions"];
+    assert_eq!(
+        (page["items"].as_array().map(Vec::len), &page["more"]),
+        (Some(100), &json!(1))
+    );
+    assert!(!page["items"].to_string().contains("Q100"));
+    let board = board_json(&snap(&raw), None).expect("json");
+    let member = member_json(&board, "last");
+    assert_eq!(
+        (&member["fact"], &member["base"]),
+        (&json!("le chief décide"), &json!("Answer question"))
+    );
 }
 
 #[test]
@@ -5134,6 +5197,89 @@ fn the_pr_of_a_thread_has_the_last_title_that_its_events_tell() {
     );
     assert_eq!(thread_json(&snapshot, "untold")["pr"].get("title"), None);
     assert_eq!(thread_json(&snapshot, "plain")["pr"], Value::Null);
+}
+
+// it: (no TS counterpart) the end of a PR has its last title and names no thread
+#[test]
+fn a_pr_renamed_before_its_merge_keeps_its_last_title() {
+    use fleet::storage::db::{EventChanges, EventKind, NewEvent, PrState, ThreadPr};
+    let Seeded { storage, _dir, .. } = seeded();
+    for (id, repo) in [("renamed", "o/r"), ("elsewhere", "o/other")] {
+        storage.record_thread(&new_thread(id, id, None)).unwrap();
+        storage.prepare_thread(id, Some((id, "main"))).unwrap();
+        storage
+            .set_thread_state(id, ThreadState::Working, &ThreadFields::default())
+            .unwrap();
+        let pr = ThreadPr {
+            number: 7,
+            url: format!("https://github.com/{repo}/pull/7"),
+            state: PrState::Merged,
+            waiting: None,
+        };
+        storage.set_thread_pr(id, Some(&pr)).unwrap();
+    }
+    for (minutes, kind, repo, thread, title) in [
+        (30, EventKind::Red, "o/r", Some("renamed"), "First"),
+        (30, EventKind::Red, "o/other", Some("elsewhere"), "Another"),
+        // No event tells the new title before the last one.
+        (10, EventKind::Ended, "o/r", None, "Second"),
+    ] {
+        let event = NewEvent {
+            kind,
+            subject: format!("{repo}#7"),
+            body: json!({ "repo": repo, "number": 7, "title": title }),
+            thread: thread.map(str::to_string),
+        };
+        storage
+            .apply_events(
+                &EventChanges {
+                    events: vec![event],
+                    ..EventChanges::default()
+                },
+                &iso(real_now() - minutes * MINUTE),
+            )
+            .unwrap();
+    }
+    let raw = live_board(&storage);
+    assert_eq!(thread_json(&raw, "renamed")["pr"]["title"], "Second");
+    // The same number in another repository is another PR.
+    assert_eq!(thread_json(&raw, "elsewhere")["pr"]["title"], "Another");
+}
+
+// it: (no TS counterpart) one word of GitHub gives the checks or the review of a thread, so its fact ends with one of them
+#[test]
+fn a_thread_tells_its_checks_or_its_review_and_never_both() {
+    use fleet::storage::db::{PrState, ThreadPr};
+    let Seeded { storage, _dir, .. } = seeded();
+    // Every word of `waiting_of`, and the end of the fact of a thread that says something else.
+    let words = [
+        ("checks running", " · checks running"),
+        ("checks failed", " · checks failed"),
+        ("draft", ""),
+        ("awaiting review", " · review awaiting"),
+        ("changes requested", " · review changes-requested"),
+        ("approved, waiting for a merge", " · review approved"),
+    ];
+    for (number, (waiting, _)) in (1..).zip(words) {
+        let id = format!("t-{number}");
+        storage.record_thread(&new_thread(&id, &id, None)).unwrap();
+        storage.prepare_thread(&id, Some((&id, "main"))).unwrap();
+        storage
+            .set_thread_state(&id, ThreadState::Blocked, &ThreadFields::default())
+            .unwrap();
+        let pr = ThreadPr {
+            number,
+            url: format!("https://github.com/o/r/pull/{number}"),
+            state: PrState::Open,
+            waiting: Some(waiting.into()),
+        };
+        storage.set_thread_pr(&id, Some(&pr)).unwrap();
+    }
+    let board = board_json(&snap(&live_board(&storage)), None).expect("json");
+    for (number, (waiting, end)) in (1..).zip(words) {
+        let fact = member_json(&board, &format!("t-{number}"))["fact"].clone();
+        assert_eq!(fact, format!("le chief décide{end}"), "{waiting}");
+    }
 }
 
 // it: adds the live relay to each thread row, kept and recent ones too, none without one or once stopped

@@ -31,19 +31,19 @@ fn populated_handoff_bytes() {
             "worker",
             Some("parent"),
             ThreadKind::Thread,
-            "8482e65d2fdbd1f55eef38d9d0db68251ca073f9ff1ede14dd97cee6e43dd04e",
+            "da291a1e38800c8a66d1672b19bfff4e834ad104ab5c036937700ac8a25a5f60",
         ),
         (
             "coordinator",
             None,
             ThreadKind::Thread,
-            "8d3c818cf93b3107b26e7c366b3864e40bb8c11304139875b51f27cfc10e29e9",
+            "0ebb6a6590d073a25924a849bec63b4175bad0f176f82533f4a893f67eeef2be",
         ),
         (
             "discussion",
             None,
             ThreadKind::Discussion,
-            "ff614630b2a1f7b00a85bc9b96412da570838d21b7a3531d3e53f61943a4d6dc",
+            "0c68b8fb642db919a5879c248d479f7eb1dab5978df96c3591bb674443f06041",
         ),
     ] {
         let placed = Placed {

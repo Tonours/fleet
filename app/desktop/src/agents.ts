@@ -688,14 +688,14 @@ export function exactAgent(
   const matches = agents.filter((item) => {
     const next = item.exactRef;
     if (!next) return false;
-    // Only a verified sleeping or finished state may drop a session, and only sleeping
-    // may wake with a new one; a session-less working reading never bridges s1 to s2.
+    // Only a verified sleeping or finished state may drop or reacquire a session;
+    // a session-less working reading never bridges session s1 to a replacement session s2.
     const sameSession =
       (next.session === ref.session &&
         next.agentName === ref.agentName &&
         (!!next.session || (next.sleeping === ref.sleeping && next.finished === ref.finished))) ||
       (!next.session && (next.sleeping || next.finished)) ||
-      (!ref.session && ref.sleeping && !!next.session);
+      (!ref.session && (ref.sleeping || ref.finished) && !!next.session);
     return (
       next.missionId === ref.missionId &&
       next.memberId === ref.memberId &&

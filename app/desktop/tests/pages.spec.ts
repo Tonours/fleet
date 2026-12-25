@@ -701,6 +701,7 @@ test('Three columns that become two show the subject opened from a list, by a cl
     await expect(row(list, subject)).toBeFocused();
     await expect(row(list, subject)).toBeInViewport({ ratio: 1 });
     await resize(page, 'three');
+    await expect(name(page)).toBeVisible();
     await expect(row(list, subject)).toBeFocused();
   };
   await row(list, 'Theme sombre').click();

@@ -543,19 +543,26 @@ mod tests {
             assert_eq!(subjects["moreThreads"], 1);
 
             let rows = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?1)";
-            for (more, insert) in [
-                (
-                    102,
-                    "INSERT INTO tickets (id,identifier,team,team_id,project,title,url,state,seen_updated_at,created_at,updated_at) SELECT 'k'||i,'ABC-'||i,'ABC','abc','api','Read','url','waiting','2026','2026','2026' FROM n",
-                ),
-                (
-                    103,
-                    "INSERT INTO questions (id,from_agent,chain,digest,text,options,status,created_at,escalated_at,escalation) SELECT 'q'||i,'alpha','c',i,'Which?','[]','open','2026','2026','Which?' FROM n",
-                ),
-            ] {
-                rig.raw
-                    .execute(&format!("{rows} {insert}"), [more])
-                    .unwrap();
+            let tickets = "INSERT INTO tickets (id,identifier,team,team_id,project,title,url,state,seen_updated_at,created_at,updated_at) SELECT 'k'||i,'ABC-'||i,'ABC','abc','api','Read','url','waiting','2026','2026','2026' FROM n";
+            rig.raw
+                .execute(&format!("{rows} {tickets}"), [102])
+                .unwrap();
+            let db = &rig.board.storage;
+            for i in 1..=103 {
+                let id = format!("q{i}");
+                db.record_question(&NewQuestion {
+                    id: id.clone(),
+                    from: QuestionFrom::Agent("alpha".into()),
+                    project: None,
+                    chain: "c".into(),
+                    digest: i.to_string(),
+                    session_id: None,
+                    text: "Which?".into(),
+                    options: vec![],
+                    created_at: "2026".into(),
+                })
+                .unwrap();
+                db.escalate_question(&id, "Which?", None, "2026").unwrap();
             }
             let mut subjects = rig.informed().await.1["subjects"].clone();
             subjects.as_object_mut().unwrap().remove("items").unwrap();

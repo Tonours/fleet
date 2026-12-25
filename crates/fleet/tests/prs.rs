@@ -3724,7 +3724,9 @@ fn an_accepted_post_whose_answer_was_never_read_is_not_sent_twice_after_a_restar
         };
         tokio::select! {
             read = ask(&rig, watcher.path()) => panic!("the answer was read: {read:?}"),
-            () = posted => {}
+            sent = tokio::time::timeout(std::time::Duration::from_secs(20), posted) => {
+                sent.expect("a POST within 20 s");
+            }
         }
         // A new Prs holds none of the first one's memory.
         let again = watching(&rig.gh, &rig.storage, &rig.started, &rig.lines, &[]);

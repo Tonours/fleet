@@ -102,7 +102,16 @@ export function usePages(
   all: ObservedRoster,
   request: Asking | null,
   answered: Known['answered'],
-  { threads: moved, act }: { threads: Known['moved']; /** The owner opens an agent. */ act: () => void },
+  {
+    threads: moved,
+    subjects: movedSubjects,
+    act,
+  }: {
+    threads: Known['moved'];
+    subjects?: readonly { id: string; thread: string }[] | null;
+    /** The owner opens an agent. */
+    act: () => void;
+  },
   visit: number,
   waits: readonly Waiting[],
   /** Nothing else takes the third column. */
@@ -156,22 +165,53 @@ export function usePages(
   const [used, use] = useState<readonly string[]>([]);
   const [arrived, arrive] = useState<{ key: string; arrival: Arrival }>();
 
-  const normalizedAnswered = answered?.map((entry) => ({
-    ...entry,
-    asker: normalizeAsker(entry.thread, entry.asker),
-  }));
+  const requestExact = request?.thread ? find(request.thread, request.asker) : undefined;
+  const requestWithExact = request
+    ? { ...request, exact: requestExact ? exactSubjectKey(requestExact) : undefined }
+    : null;
+  const normalizedAnswered = answered?.map((entry) => {
+    const asker = normalizeAsker(entry.thread, entry.asker);
+    const resolved = find(entry.thread, asker);
+    return { ...entry, asker, exact: resolved ? exactSubjectKey(resolved) : undefined };
+  });
+  const movedKeys =
+    movedSubjects !== undefined
+      ? movedSubjects &&
+        movedSubjects.flatMap(({ id: missionId, thread }) => {
+          const exact = every.filter((ref) => ref.missionId === missionId && ref.memberId === thread);
+          return exact.length === 1 ? [exactSubjectKey(exact[0])] : [];
+        })
+      : moved;
   const [chosen, choose] = useState<AtRest | null>(null);
-  const now = follow(chosen, visit, { request, answered: normalizedAnswered, moved, every: ids });
+  const now = follow(chosen, visit, {
+    request: requestWithExact,
+    answered: normalizedAnswered,
+    moved: movedKeys,
+    every: ids,
+    exact: every.map(exactSubjectKey),
+  });
   /**
    * Who has just got the answer. The page of one leaves with its question, once another agent has the place, and
    * unless the owner writes there.
    */
   const got =
     now !== chosen && normalizedAnswered?.some(({ id }) => id === chosen?.request)
-      ? normalizedAnswered.flatMap(({ thread, asker }) => find(thread, asker) ?? [])
+      ? normalizedAnswered.flatMap(({ thread, asker, exact }) => (exact ? find(exact) : find(thread, asker)) ?? [])
       : [];
   const read = pages.find(({ key }) => key === subject?.key);
-  const nextAgent = find(now?.thread, now?.asker ?? (request?.thread === now?.thread ? request?.asker : undefined));
+  const findExact = (key: string) => {
+    const direct = find(key);
+    if (direct) return direct;
+    try {
+      const [missionId, memberId] = JSON.parse(key) as [string, string];
+      const replaced = every.filter((ref) => ref.missionId === missionId && ref.memberId === memberId);
+      if (replaced.length === 1) return replaced[0];
+    } catch {}
+    return undefined;
+  };
+  const nextAgent = now?.exact
+    ? findExact(now.exact)
+    : find(now?.thread, now?.asker ?? (request?.thread === now?.thread ? request?.asker : undefined));
   if (
     columns &&
     read?.ref &&
@@ -188,7 +228,9 @@ export function usePages(
   if (agent && !alike(agent, stays)) keep(agent);
   const resting =
     agent ??
-    (stays?.memberId === now?.thread && !every.some((one) => one.memberId === now?.thread && !same(one, stays))
+    (stays &&
+    ((now?.exact && exactSubjectKey(stays) === now.exact) ||
+      (stays.memberId === now?.thread && !every.some((one) => one.memberId === now?.thread && !same(one, stays))))
       ? stays
       : undefined);
   /**
@@ -199,7 +241,15 @@ export function usePages(
   /** What the owner holds stays the exact agent that it was opened for: a new one in its thread has its own page. */
   const own = at && read?.key === at && resting && !goesOn(resting, read.ref) ? at + '+' : at;
   const twin = pages.find(({ key, ref, invalid }) => key !== own && !invalid && goesOn(resting, ref))?.key;
-  const rest = twin && (twin === subject?.key || !pages.some(({ key }) => key === own)) ? twin : own;
+  const ownPage = pages.find(({ key }) => key === own);
+  const rest =
+    twin &&
+    (twin === subject?.key ||
+      !ownPage ||
+      ownPage.invalid ||
+      (resting && ownPage.ref && !goesOn(resting, ownPage.ref)))
+      ? twin
+      : own;
 
   /** A list in the third column. */
   const aside = three && !!list;
@@ -216,7 +266,11 @@ export function usePages(
     const words = key === rest ? now?.shown : page.shown;
     /** It fell asleep or woke: from here on, only the session that it has now is the exact one. */
     if (key === subject?.key) return has(item?.exactRef, words);
-    if (key === rest) return has(ref && resting && same(ref, resting) && !goesOn(ref, resting) ? undefined : resting, words);
+    if (key === rest)
+      return has(
+        key === shows && ref && resting && same(ref, resting) && !goesOn(ref, resting) ? undefined : resting,
+        words,
+      );
     /** One that nobody reads leaves with its agent, or for the other page of its subject. */
     return item && !same(resting, ref) ? has(item.exactRef) : [];
   });

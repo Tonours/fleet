@@ -97,8 +97,9 @@ export function watchdog(text: string) {
   return review
     ? {
         slug: report[1],
+        thread: report[2],
         title: 'Relecture externe en attente',
         body: `L’agent indique avoir terminé et attend une nouvelle relecture de la part de ${review[1]}.`,
       }
-    : { slug: report[1], title: 'Activité de l’agent à vérifier', body: reason };
+    : { slug: report[1], thread: report[2], title: 'Activité de l’agent à vérifier', body: reason };
 }

@@ -128,6 +128,7 @@ for (const [width, height] of [
     await every(page);
     expect(await frame(page), 'the whole list').toEqual({ ...rest, fields: both.slice(0, sides.length - 1) });
     await page.keyboard.press('Escape');
+    // Moved news is seeded above, so the third column holds MovedColumn (spare is false), not the resident subject list.
     await expect(subjects(page)).toHaveCount(0);
 
     await inspect(page);

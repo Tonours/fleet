@@ -241,7 +241,15 @@ export function usePages(
   /** What the owner holds stays the exact agent that it was opened for: a new one in its thread has its own page. */
   const own = at && read?.key === at && resting && !goesOn(resting, read.ref) ? at + '+' : at;
   const twin = pages.find(({ key, ref, invalid }) => key !== own && !invalid && goesOn(resting, ref))?.key;
-  const rest = twin && (twin === subject?.key || !pages.some(({ key }) => key === own)) ? twin : own;
+  const ownPage = pages.find(({ key }) => key === own);
+  const rest =
+    twin &&
+    (twin === subject?.key ||
+      !ownPage ||
+      ownPage.invalid ||
+      (resting && ownPage.ref && !goesOn(resting, ownPage.ref)))
+      ? twin
+      : own;
 
   /** A list in the third column. */
   const aside = three && !!list;
@@ -258,7 +266,11 @@ export function usePages(
     const words = key === rest ? now?.shown : page.shown;
     /** It fell asleep or woke: from here on, only the session that it has now is the exact one. */
     if (key === subject?.key) return has(item?.exactRef, words);
-    if (key === rest) return has(ref && resting && same(ref, resting) && !goesOn(ref, resting) ? undefined : resting, words);
+    if (key === rest)
+      return has(
+        key === shows && ref && resting && same(ref, resting) && !goesOn(ref, resting) ? undefined : resting,
+        words,
+      );
     /** One that nobody reads leaves with its agent, or for the other page of its subject. */
     return item && !same(resting, ref) ? has(item.exactRef) : [];
   });

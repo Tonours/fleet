@@ -39,3 +39,4 @@ A new message requires the owner terminal, a configured Chief, the current profi
 - Amends ADR 0015 for Desktop only: a question shows alone, with its whole text beside it, or one key away with « Lire pourquoi ». When no sentence is clearly the question, the text shows.
 - An agent's note never replaces the current fact.
 - The PR of an agent shows under its words, with its files.
+- An owner message to a live agent is typed whole into its pane. The journal, asks and wakes keep a reference. The agent's answer is stored beside the message.

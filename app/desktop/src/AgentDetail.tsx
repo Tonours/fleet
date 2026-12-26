@@ -12,11 +12,11 @@ import {
   type ObservedAgent,
   type ObservedRoster,
 } from './agents';
-import { movement, type Asking } from './beside';
+import { movement, type Asking, type Words } from './beside';
 import { dated, dateLabel, type Target } from './board';
 import type { AnswerKeys } from './Decision';
 import type { Reading, Scope } from './desktop';
-import { AgentDialogue, agentDraft, targetOf, type AgentLatest } from './AgentDialogue';
+import { AgentDialogue, agentDraft, agentUnsure, targetOf } from './AgentDialogue';
 import { columns, useMedia } from './media';
 import { behindModal, focusTitle, holdFocus } from './modal';
 import { shortName, wholeName } from './names';
@@ -44,9 +44,9 @@ function Now({ item, roster, when, latest }: {
   item: ObservedAgent;
   roster: ObservedRoster;
   when: When;
-  latest?: AgentLatest;
+  latest?: Words | null;
 }) {
-  const said = latest && excerpt(latest.body);
+  const said = latest && excerpt(latest.text);
   // On a date that does not hold, what the agent announced is no present: « Détails » tells it, with a warning.
   const announces = !item.workObservedInvalid;
   const facts = [
@@ -73,7 +73,7 @@ function Now({ item, roster, when, latest }: {
       {facts.length > 0 && <p className="m-0 flex flex-wrap gap-x-4 text-sm/5 text-foreground">{facts}</p>}
       {latest && said && (
         <p className="m-0 truncate text-sm/5 text-muted-foreground" title={said}>
-          Dernier message · <span className="tabular-nums">{when(latest.time)}</span> ·{' '}
+          Dernier message · <span className="tabular-nums">{when(latest.at)}</span> ·{' '}
           <span className="text-foreground">{said}</span>
         </p>
       )}
@@ -357,7 +357,7 @@ export function AgentPane({
   /** Changes each time that the owner opens it by its name. */
   arrival?: object;
   write: () => void;
-  /** The agent has a message of the owner. */
+  /** Fleet has a message of the owner for it. */
   onSent: () => void;
   /** Only for an agent that the owner opened. */
   close?: () => void;
@@ -397,6 +397,7 @@ export function AgentPane({
   const pane = useRef<HTMLElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const [settled, settle] = useState(!arrival);
+  const [calling, call] = useState(false);
   // A closing palette hands the focus back in a microtask: the opener is read after it.
   useLayoutEffect(() => {
     if (!arrival) return;
@@ -478,6 +479,7 @@ export function AgentPane({
       shown={shown}
       contact={{ target, name: twin ? about : item.name, mission: item.missionTitle || item.name }}
       summary={(latest) => <Now item={item} roster={roster} when={when} latest={latest} />}
+      calling={call}
       onSent={onSent}
     />
   ) : (
@@ -527,6 +529,7 @@ export function AgentPane({
         close={close}
         stopped={stopped}
         draft={target ? agentDraft(scope, target) : ''}
+        unsure={!!target && !calling && agentUnsure(scope, target)}
         write={() => {
           flushSync(write);
           enter();

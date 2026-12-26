@@ -9,6 +9,7 @@
 
 pub(crate) mod discussion;
 use super::kinds::whole_count;
+use super::reply::{INBOX, words};
 use crate::config::schema::ConfiguredHomes;
 use crate::time::iso_string;
 use jiff::Timestamp;
@@ -732,20 +733,29 @@ enum Seen {
     Assistant(Option<Failed>),
 }
 
+/// The first line only, since any session reads it: what a command writes
+/// stands below. A reply to the owner can stand on that line too: its command
+/// is named alone, and so is the tool when another name can run that command.
 fn tool_text(name: &str, input: Option<&Value>) -> String {
+    static OTHER_NAME: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\binbox\b").expect("valid pattern"));
     let summary = object(input).and_then(|input| {
-        TOOL_SUMMARY_KEYS
-            .iter()
-            .find_map(|key| str_of(input, key).filter(|text| !text.is_empty()))
+        TOOL_SUMMARY_KEYS.iter().find_map(|key| {
+            let text = str_of(input, key).filter(|text| !text.is_empty())?;
+            Some((*key, text, words(text)))
+        })
     });
     match summary {
-        Some(summary) => {
-            let flat: String = summary
-                .chars()
-                .map(|c| if c == '\n' { ' ' } else { c })
-                .take(TOOL_SUMMARY_CHARS)
-                .collect();
-            format!("{name}: {flat}")
+        Some((_, _, words)) if words.contains(INBOX) => format!("{name}: {INBOX}"),
+        Some(("command", text, words))
+            if OTHER_NAME.is_match(&words) || text.contains(['$', '`']) =>
+        {
+            name.to_string()
+        }
+        Some((_, text, _)) => {
+            let line = text.trim_start().lines().next().unwrap_or_default();
+            let short: String = line.chars().take(TOOL_SUMMARY_CHARS).collect();
+            format!("{name}: {short}")
         }
         None => name.to_string(),
     }

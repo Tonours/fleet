@@ -19,6 +19,7 @@ export interface AgentExactRef {
   memberId: string;
   generation: string;
   session: string | null;
+  sleeping: boolean;
   privateRoot: string | null;
   agentName: string;
 }
@@ -447,6 +448,7 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
           memberId: member.id,
           generation: member.generation!,
           session: member.session,
+          sleeping: member.state === 'sleeping',
           privateRoot: member.privateRoot ?? null,
           agentName: recorded,
         }
@@ -656,8 +658,9 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
 
 /**
  * Revalidate an exact local agent reference against the current board, target, connection and epoch.
- * Returns the matching ObservedAgent ONLY when target, connection, epoch, mission, member, generation,
- * session and recorded agent name all match unambiguously. Never falls back to a neighbor.
+ * Returns the matching ObservedAgent ONLY when target, connection, epoch, mission, member, generation and
+ * private root all match unambiguously, and its session and recorded agent name too while both readings
+ * have a session. One that sleeps has none, and wakes with a new one. Never falls back to a neighbor.
  */
 export function revalidateAgentRef(
   board: Reading,
@@ -668,16 +671,25 @@ export function revalidateAgentRef(
   if (ref.connection !== ctx.connection) return null;
   if (ref.epoch !== board.desktop.feed.cursor.epoch) return null;
   const roster = observedAgents(board, { ...ctx, sleeping: true });
-  const matches = roster.items.filter(
-    (item) =>
-      item.exactRef !== null &&
-      item.exactRef.missionId === ref.missionId &&
-      item.exactRef.memberId === ref.memberId &&
-      item.exactRef.generation === ref.generation &&
-      item.exactRef.session === ref.session &&
-      item.exactRef.privateRoot === ref.privateRoot &&
-      item.exactRef.agentName === ref.agentName,
-  );
+  const matches = roster.items.filter((item) => {
+    const next = item.exactRef;
+    if (!next) return false;
+    // Only a verified sleeping state may drop or acquire a session; a session-less
+    // working reading must never bridge session s1 to a replacement session s2.
+    const sameSession =
+      (next.session === ref.session &&
+        next.agentName === ref.agentName &&
+        (!!next.session || next.sleeping === ref.sleeping)) ||
+      (!next.session && next.sleeping) ||
+      (!ref.session && ref.sleeping && !!next.session);
+    return (
+      next.missionId === ref.missionId &&
+      next.memberId === ref.memberId &&
+      next.generation === ref.generation &&
+      next.privateRoot === ref.privateRoot &&
+      sameSession
+    );
+  });
   return matches.length === 1 ? matches[0] : null;
 }
 

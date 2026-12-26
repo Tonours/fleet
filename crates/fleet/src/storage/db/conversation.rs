@@ -488,10 +488,13 @@ impl Storage {
     }
 }
 
-/// Mission news the recap counts. Rotation, resumption and relaunch wakes are bookkeeping.
+/// Mission news the recap counts. Rotation, resumption and relaunch wakes are bookkeeping, and
+/// the owner knows what they wrote to an agent: `<thread>:asked:<ask>` is the wake of an ask.
 const RETURN_UPDATE: &str = "(kind='event' OR (kind='wake' AND
     text NOT GLOB 'dropped *' AND text NOT GLOB 'rotated*' AND
-    text NOT GLOB 'resumed*' AND text NOT GLOB 'handover*'))";
+    text NOT GLOB 'resumed*' AND text NOT GLOB 'handover*' AND
+    NOT EXISTS (SELECT 1 FROM desktop_agent_messages
+                WHERE wake=substr(journal.subject,length(journal.thread)+8))))";
 
 /// An accepted relaunch, matched on the thread column so ids may hold colons.
 /// It must agree with `relaunch` in `daemon::conversation::resumption`.

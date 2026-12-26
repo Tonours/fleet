@@ -225,22 +225,22 @@ fn quota_handoff_fixtures() {
         assert!(full.ends_with(note), "{full}");
         assert_eq!(
             sha256_hex(&full),
-            "84709d65444f1daf0dade1e9595cecd1e6561f0cc3213b0f0f9de927a19a4542"
+            "768ba7ff90c26db969359a231cf0291590d96a3435ad1ff50da3f06103472a1b"
         );
         let instructions = "i".repeat(243 * 1024);
         let fixed_bytes = full.len() - note.len() + instructions.len();
         for (size, expected_sha) in [
             (
                 LIMIT - 1,
-                "20d4a8ade2dafc5ab7e0a0c0da0b524ed74f47763cf5d060e36124de5356a50c",
+                "8820ddeffd9db3c92be8eb7d2a3d561f691471408114e19ad486c7d80526bc9d",
             ),
             (
                 LIMIT,
-                "b87f6003acd2db9a8064c7488db068d9f092ae9767c6456b4549a0eaad7bfaf9",
+                "995ebea9054460298ca5feec7e9b43642ba923c7c5cdc77e26561c6c3fc5b63e",
             ),
             (
                 LIMIT + 1,
-                "ddc62550132382d6c32d63efe365a0ac6510fc0737edf27237c71b30afe46f34",
+                "d276297fc1543c9c9a3abdc44a67b50586d34a329675c2be884a5ba88b566380",
             ),
         ] {
             let note = format!("é{}", "n".repeat(size - fixed_bytes - "é".len()));

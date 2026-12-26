@@ -71,10 +71,18 @@ export function useSubject(
   if (settles || (over && got.includes(over.ref.memberId) && !got.includes(now?.thread ?? null))) show(undefined);
   if (now !== chosen) choose(now);
 
-  /** The last one read stays when its agent leaves the reading. */
+  /** The last one read stays when its agent leaves the reading, and guards the at-rest page against session jumps. */
   const [last, keep] = useState<AgentExactRef>();
-  if (agent && JSON.stringify(agent) !== JSON.stringify(last)) keep(agent);
-  const ref = agent ?? (last?.memberId === now?.thread ? last : undefined);
+  const lastValidated =
+    last && last.memberId === now?.thread
+      ? revalidateAgentRef(board, last, { offline, target, connection })?.exactRef ?? null
+      : undefined;
+  const nextLast =
+    last && last.memberId === now?.thread
+      ? lastValidated ?? last
+      : agent;
+  if (nextLast && JSON.stringify(nextLast) !== JSON.stringify(last)) keep(nextLast);
+  const ref = (last?.memberId === now?.thread ? (lastValidated ?? last) : undefined) ?? agent;
   const rest: Page | undefined =
     now && (ref || now.shown !== null) ? { key: keyOf(now), ref, shown: now.shown } : undefined;
 
@@ -95,6 +103,11 @@ export function useSubject(
         request: asks && request.text !== undefined ? request : null,
       };
     });
+  /** It fell asleep or woke: from here on, only the session that it has now is the exact one. */
+  const held = opened && pages[0].item?.exactRef;
+  if (held && (held.session !== opened.ref.session || held.sleeping !== opened.ref.sleeping)) {
+    show((was) => was && { ...was, ref: held });
+  }
   const writes = columns && !!opened?.writing && !!opened.ref.privateRoot && !!board.desktop.agentDialogue;
   const alive = writes && !roster.stale && !!pages[0].item;
 
@@ -178,6 +191,7 @@ export function SubjectColumn({
   keys: AnswerKeys;
   /** Fleet shows. */
   shown: boolean;
+  /** An agent has a message of the owner. */
   onSent: () => void;
   close: () => void;
   openList: () => void;

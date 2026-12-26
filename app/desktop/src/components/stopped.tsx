@@ -1,4 +1,5 @@
 import { TriangleAlert } from 'lucide-react';
+import type { ReactNode } from 'react';
 import { Button } from './ui/button';
 
 export interface Stop {
@@ -14,9 +15,12 @@ export function Stopped({
   kept = false,
   retry,
   busy,
+  children,
 }: Stop & {
   /** A draft of the owner waits here. */
   kept?: boolean;
+  /** Its other ways out. */
+  children?: ReactNode;
 }) {
   return (
     <div data-part="stopped" className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-sm/5">
@@ -30,6 +34,7 @@ export function Stopped({
           Réessayer
         </Button>
       )}
+      {children}
     </div>
   );
 }

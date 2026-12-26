@@ -8,7 +8,7 @@ import { cn } from '#lib/utils';
 import { lastWords, under, type Asking, type Words } from './beside';
 import { dateLabel } from './board';
 import type { Scope } from './desktop';
-import { cachePrefix, exchange, type AgentTarget } from './dialogue';
+import { cachePrefix, directOnly, exchange, type AgentTarget } from './dialogue';
 import { Markdown } from './Markdown';
 import { OptionImages } from './OptionPreview';
 
@@ -35,6 +35,8 @@ interface Props {
   /** Why nothing is read nor written now. */
   stopped?: string;
   draft?: string;
+  /** Nobody knows whether its last message left. */
+  unsure?: boolean;
   /** Goes to its field, which comes alive. */
   write: () => void;
   /** Its discussion, in the place of its words while its field is alive. */
@@ -66,13 +68,8 @@ function useWords(scope: Scope, target: AgentTarget | null, reads: boolean, move
   }
   const load = useEffectEvent(async (agent: AgentTarget) => {
     const { epoch } = board.desktop.feed.cursor;
-    const [work, direct] = await Promise.all([
-      board.desktop.agentStream ? exchange(scope, 'agent-stream', { epoch, target: agent }) : null,
-      exchange(scope, 'agent-history', { epoch, target: agent }),
-    ]);
-    if (direct.messages.some((m) => m.thread !== agent.thread || m.generation !== agent.generation || m.mission !== agent.root))
-      throw new Error('Invalid agent history');
-    return { last: lastWords(work?.lines ?? [], direct.messages), more: !!work?.more || direct.more };
+    const { lines, more } = await exchange(scope, 'agent-stream', { epoch, target: agent });
+    return { last: lastWords(lines), more };
   });
   if (!reads && read !== undefined) done(undefined);
   const due = reads && (opened || read !== moved);
@@ -111,7 +108,7 @@ function useWords(scope: Scope, target: AgentTarget | null, reads: boolean, move
 }
 
 export function Subject({
-  scope, target, moved, shown, name, about, dot, state, asks, request, details, close, stopped, draft, write, live, headingRef, children,
+  scope, target, moved, shown, name, about, dot, state, asks, request, details, close, stopped, draft, unsure, write, live, headingRef, children,
 }: Props) {
   const heading = useId();
   /** Once it is answered, its words and its images stay over what comes, until its agent asks again. */
@@ -128,7 +125,8 @@ export function Subject({
     read.current = lead;
     column.current!.scrollTop = 0;
   });
-  const reads = shown && !live && !request && !stopped && !!target;
+  const streams = !!scope.board.desktop.agentStream;
+  const reads = shown && !live && !request && !stopped && !!target && streams;
   const { said, more, failed, retry } = useWords(scope, target, reads, moved + (told?.id ?? ''), !!close);
   /** Under a question without its time nothing is newer: the words of before would pass for the reply. */
   const since = told ? Date.parse(told.asked ?? '') : 0;
@@ -143,12 +141,12 @@ export function Subject({
         : told || newer.length || (stopped && !said)
           ? null
           : !said
-            ? 'Chargement…'
-            : !scope.board.desktop.agentStream
-              ? 'Seuls les messages directs sont disponibles sur cet hôte.'
-              : more
-                ? 'Aucun message récent de l’agent.'
-                : 'Aucun message de l’agent pour le moment.';
+            ? streams
+              ? 'Chargement…'
+              : directOnly
+            : more
+              ? 'Aucun message récent de l’agent.'
+              : 'Aucun message de l’agent pour le moment.';
 
   return (
     <div data-part="subject" className="group/subject flex h-full min-h-0 min-w-0 flex-col [container-type:size]">
@@ -219,7 +217,9 @@ export function Subject({
           {children}
           {target && (
             <div className="foot">
-              <FootLine>{stopped && <Stopped cause={stopped} kept={!!draft} />}</FootLine>
+              <FootLine>
+                {stopped ? <Stopped cause={stopped} kept={!!draft} /> : unsure && <Stopped cause="Envoi à vérifier." />}
+              </FootLine>
               <button
                 type="button"
                 aria-disabled={!!stopped}

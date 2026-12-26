@@ -1,6 +1,6 @@
 import type { Prompt } from './decisions';
 import type { Member } from './desktop';
-import type { AgentLine, AgentMessage } from './dialogue';
+import type { AgentLine } from './dialogue';
 
 /** What the first column asks now. */
 export interface Asking {
@@ -109,16 +109,14 @@ export function threadOf(asker: string | undefined, missions: readonly { members
 
 export type Words = { at: number; text: string };
 
-/** The last thing that the agent said, at work or in reply to the owner. */
-export function lastWords(lines: readonly AgentLine[], messages: readonly AgentMessage[]) {
-  const said: Words[] = [
-    ...lines.filter(({ source }) => source === 'agent').map(({ at, text }) => ({ at, text })),
-    ...messages.flatMap(({ answered: at, reply: text }) => (at != null && text != null ? [{ at, text }] : [])),
-  ];
-  return said
-    .filter(({ text }) => text.trim())
-    .reduce<Words | null>((last, words) => (last && last.at > words.at ? last : words), null);
-}
+/**
+ * The last thing that the agent said at work. Its answer to a direct message is private: it stays in their discussion.
+ * The daemon leaves out a word for word copy of it. The same answer in other words cannot be told from the rest.
+ */
+export const lastWords = (lines: readonly AgentLine[]) =>
+  lines
+    .filter(({ source, text }) => source === 'agent' && text.trim())
+    .reduce<Words | null>((last, { at, text }) => (last && last.at > at ? last : { at, text }), null);
 
 /** What was read stays in its place, newer words come under it. */
 export const under = (said: readonly Words[], last: Words | null) =>

@@ -122,6 +122,7 @@ pub(super) fn render(
         lines.push("Report work changes with `fleet activity --json '{\"phase\":\"tests\",\"nextStep\":\"Check exports\",\"dependencies\":[]}'`. Use code, tests, review or waiting. Replace all waits with entries containing kind (agent, owner or external), target (thread ID, your question ID or party) and reason. Include correction only while fixing a failure. Only for a passed check add success with reference, revision, label and completed (Unix milliseconds). Use a stable reference per test run and omit private text.".into());
     }
     lines.push(RUN_ALONE.into());
+    lines.push("The owner may also write to you here, in a `fleet: private message …`: answer it with the one command it shows, the only one with a heredoc.".into());
     lines.push(BATCH_READS.into());
     lines.push(format!(
         "Before you stop, write your handoff note to {}: what is done, what you tried and dropped, what is left. {CONCISE_HANDOFF} The daemon gives it to your next session. {PLAN_HANDOFF}",

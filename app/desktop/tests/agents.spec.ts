@@ -898,11 +898,11 @@ test('Agent discussion refreshes older pending replies and stops revisiting sett
   await discuss(page, /Iris · App/);
   const dialog = pane(page);
   await dialog.getByRole('button', { name: 'Messages précédents' }).click();
-  await expect(dialog).toContainText('#1 · En file');
+  await expect(dialog).toContainText('#1 · En file · l’agent finit d’abord son travail');
   rig.chat.direct[0].received = now;
   await dialog.getByRole('button', { name: 'Reprendre' }).click();
-  await expect(dialog).toContainText('#1 · Reçu');
-  expect(cursors(), 'its last words, then its discussion').toEqual([undefined, undefined, 2, undefined, 2]);
+  await expect(dialog).toContainText('#1 · Remis à l’agent');
+  expect(cursors()).toEqual([undefined, 2, undefined, 2]);
   Object.assign(rig.chat.direct[0], { answered: now + 1000, reply: 'Réponse tardive' });
   await page.clock.fastForward(2500);
   await expect(dialog).toContainText('#1 · Répondu');
@@ -956,7 +956,7 @@ test('Agent discussion interleaves peer exchanges, terminal and direct replies w
   const delayed = rig.holdRequest('agent-history');
   rig.chat.state.failAck=true;
   await box.press('Enter');
-  await expect(dialog).toContainText('Confirmation indisponible');
+  await expect(dialog).toContainText('Envoi à vérifier');
   expect(rig.chat.direct).toHaveLength(1);
   expect(rig.chat.direct[0]).toMatchObject({thread:'t0',generation:'1'.repeat(64),mission:'parent',message:'Vérifie aussi\nle focus'});
   rig.chat.state.failAck=false;
@@ -966,7 +966,7 @@ test('Agent discussion interleaves peer exchanges, terminal and direct replies w
   await expect(box).toHaveValue('');
   rig.chat.direct[0].received=now+1000;
   await page.clock.fastForward(2500);
-  await expect(dialog).toContainText('Reçu');
+  await expect(dialog).toContainText('Remis à l’agent');
   Object.assign(rig.chat.direct[0],{answered:now+2000,reply:'**Focus vérifié.**'});
   await page.clock.fastForward(2500);
   await expect(dialog).toContainText('Répondu');

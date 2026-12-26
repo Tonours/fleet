@@ -250,7 +250,9 @@ pub(super) fn moved(
 mod tests {
     use super::super::resume;
     use crate::daemon::socket::CallResult;
-    use crate::storage::db::{NewQuestion, QuestionAnswer, QuestionFrom, ReadPoint, Storage};
+    use crate::storage::db::{
+        NewQuestion, NewWake, QuestionAnswer, QuestionFrom, ReadPoint, Storage, WakeRuleName,
+    };
     use crate::time::{iso_string, now_ms, parse_ms};
     use rusqlite::{Connection, params};
     use serde_json::{Value, json};
@@ -297,10 +299,12 @@ mod tests {
                 .unwrap();
         }
 
+        /// As `thread_prune` does: the wakes of an agent go before it.
         fn delete(&self, id: &str) {
-            self.raw
-                .execute("DELETE FROM threads WHERE id=?", [id])
-                .unwrap();
+            for (table, column) in [("wakes", "thread"), ("threads", "id")] {
+                let sql = format!("DELETE FROM {table} WHERE {column}=?");
+                self.raw.execute(&sql, [id]).unwrap();
+            }
         }
 
         /// What Fleet read of the PR of an agent, which has this title.
@@ -333,6 +337,21 @@ mod tests {
         /// News of an agent, an hour ago.
         fn wake(&self, thread: &str, text: &str) {
             self.at(HOUR, "wake", Some(thread), "key", text);
+        }
+
+        /// The wake of a sleeping agent for an ask, as `type_ask` records it.
+        fn ask(&self, thread: &str, ask: &str) {
+            let wake = NewWake {
+                key: format!("{thread}:asked:{ask}"),
+                rule: WakeRuleName::Asked,
+                event: "reference".into(),
+                cause: None,
+                question_id: None,
+                session_id: None,
+                head: None,
+            };
+            let recorded = self.db.record_wakes(thread, &[wake]).unwrap();
+            assert_eq!(recorded.len(), 1);
         }
 
         /// News of a PR that names no agent, an hour ago.
@@ -571,6 +590,36 @@ mod tests {
         assert_eq!(names(&read), ["town", "asked", "work"]);
         assert_eq!(read["moved"]["deleted"], 1);
         assert_eq!(read["moved"]["prs"], 0);
+    }
+
+    #[test]
+    fn an_owner_message_that_wakes_an_agent_is_no_news_of_it() {
+        let desk = Desk::new();
+        for id in ["written", "asked", "both"] {
+            desk.agent(id, id, None);
+            desk.set(id, "state", "sleeping");
+        }
+        for (thread, ask) in [("written", "a1"), ("both", "a2")] {
+            desk.db
+                .start_agent_message((ask, ask), thread, thread, "v", "Et le serveur ?", 1)
+                .unwrap();
+            desk.ask(thread, ask);
+        }
+        desk.ask("asked", "a3");
+        desk.ask("both", "a4");
+        for deleted in [false, true] {
+            if deleted {
+                desk.delete("written");
+            }
+            let read = desk.read();
+            assert_eq!(names(&read), ["both", "asked"], "deleted: {deleted}");
+            assert_eq!(read["moved"]["deleted"], 0);
+            assert_eq!(read["page"]["total"], 2);
+            assert_eq!(
+                read["page"]["summary"],
+                "Depuis ta dernière lecture, 2 nouvelles de mission."
+            );
+        }
     }
 
     #[test]

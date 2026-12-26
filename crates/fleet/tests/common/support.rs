@@ -174,6 +174,39 @@ pub fn sqlite_read<T>(
     db.query_row(sql, [], read).expect("query database")
 }
 
+/// Every table that holds `word`.
+pub fn tables_with(db: &rusqlite::Connection, word: &str) -> Vec<String> {
+    let names: Vec<String> = db
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+        .expect("tables")
+        .query_map([], |row| row.get(0))
+        .expect("tables")
+        .collect::<Result<_, _>>()
+        .expect("names");
+    assert!(names.len() > 20, "{names:?}");
+    names
+        .into_iter()
+        .filter(|name| {
+            let mut read = db
+                .prepare(&format!("SELECT * FROM \"{name}\""))
+                .expect("table");
+            let columns = read.column_count();
+            let mut rows = read.query([]).expect("rows");
+            while let Some(row) = rows.next().expect("row") {
+                for column in 0..columns {
+                    use rusqlite::types::ValueRef::{Blob, Text};
+                    if let Text(bytes) | Blob(bytes) = row.get_ref(column).expect("value")
+                        && String::from_utf8_lossy(bytes).contains(word)
+                    {
+                        return true;
+                    }
+                }
+            }
+            false
+        })
+        .collect()
+}
+
 pub struct SpawnedDaemon {
     child: Child,
     output: Arc<Mutex<String>>,

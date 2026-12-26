@@ -2,22 +2,25 @@ mod common;
 #[path = "common/threads.rs"]
 mod support;
 
-use common::support::run;
+use common::support::{run, tables_with};
 use fleet::config::schema::{FleetSpec, ProjectSpec};
 use fleet::daemon::asks::{Asks, AsksOptions, create_asks};
-use fleet::daemon::panes::PaneStatus;
+use fleet::daemon::panes::{PanePromptResult, PaneStatus};
 use fleet::daemon::socket::CallError;
+use fleet::daemon::tasks::Done;
 use fleet::daemon::threads::ask_prompt;
 use fleet::harness::run::AbortSignal;
 use fleet::peer::caller::Caller;
 use fleet::runtime::AgentStatus;
 use fleet::storage::db::{
-    NewSlackPost, NewThread, PaneFields, Resolved, SessionEnd, SessionOutcome, SlackInboxKind,
-    SlackInboxRow, SlackInboxState, SlackKind, ThreadFields, ThreadResolution, ThreadState,
+    NewQuestion, NewSlackPost, NewThread, PaneFields, QuestionFrom, Resolved, SessionEnd,
+    SessionOutcome, SlackInboxKind, SlackInboxRow, SlackInboxState, SlackKind, ThreadFields,
+    ThreadResolution, ThreadState,
 };
 use fleet::time::{iso_string, now_ms};
 use serde_json::{Value, json};
 use std::rc::Rc;
+use std::time::Duration;
 use support::{Env, project_with, setup};
 
 struct Rig {
@@ -792,34 +795,655 @@ fn chief_requests_keep_idle_delivery_and_do_not_steer_a_working_thread() {
     });
 }
 
+/// What the asks and the wakes keep of an owner message.
+fn reference(operation: &str) -> String {
+    format!("Private owner message. Read with fleet inbox {operation}.")
+}
+
+/// The whole message, as an agent finds it in its pane.
+fn whole(operation: &str, body: &str) -> String {
+    whole_with(operation, body, "")
+}
+
+fn whole_with(operation: &str, body: &str, question: &str) -> String {
+    let end = format!("REPLY_{}", operation.chars().take(8).collect::<String>());
+    format!(
+        "fleet: private message {operation} from the owner. Answer it before you go on.\n\n\
+         {body}\n\n\
+         {question}Answer with this one command, the owner reads it in Fleet Desktop. Never write {end} in your answer, it would end there:\n\
+         fleet inbox {operation} --file /dev/stdin <<'{end}'\n\
+         <your answer>\n\
+         {end}\n\
+         Do not copy this exchange anywhere else: no Slack, Linear, GitHub, note, memory, question or handover."
+    )
+}
+
+fn database(t: &Rig) -> rusqlite::Connection {
+    rusqlite::Connection::open(format!("{}/fleet.sqlite", t.env.dir)).expect("database")
+}
+
+/// Records an owner message as Fleet Desktop does, and returns its ask.
+fn message(t: &Rig, thread: &str, operation: &str, body: &str) -> String {
+    let sent = fleet::daemon::routing::steer(
+        &t.env.storage,
+        &Caller::Owner,
+        Some(&json!({"id": thread, "request": reference(operation)})),
+    )
+    .expect("reference");
+    let ask = t
+        .env
+        .storage
+        .source_links(Some(sent["event"].as_str().expect("event")), None)
+        .expect("links")[0]["ask"]
+        .as_str()
+        .expect("ask")
+        .to_string();
+    let row = t.env.thread(thread);
+    let generation = fleet::json::sha256_hex(
+        &json!([row.id, row.created_at, row.project, row.parent]).to_string(),
+    );
+    database(t)
+        .execute(
+            "INSERT INTO desktop_agent_messages(operation,wake,mission,thread,generation,message,sent)
+             VALUES (?1,?2,?3,?3,?4,?5,1)",
+            rusqlite::params![operation, ask, thread, generation, body],
+        )
+        .expect("message");
+    ask
+}
+
+/// Whether Fleet counts the message as given to the agent, its ask as typed.
+fn given(t: &Rig, operation: &str) -> (bool, bool) {
+    database(t)
+        .query_row(
+            "SELECT m.received IS NOT NULL, a.typed_at IS NOT NULL
+             FROM desktop_agent_messages m JOIN asks a ON a.id = m.wake WHERE m.operation = ?1",
+            [operation],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .expect("message row")
+}
+
+/// What two messages leave in the pane.
+fn first_then_second() -> Vec<(String, String)> {
+    [("first", "One"), ("second", "Two")]
+        .map(|(operation, body)| ("s1".into(), whole(operation, body)))
+        .into()
+}
+
+/// A pass that waits inside the first text it types, until its gate opens.
+async fn held_pass(t: &Rig) -> (Done, tokio::task::JoinHandle<()>) {
+    let gate = Done::new();
+    *t.env.panes.hold.borrow_mut() = Some(gate.clone());
+    let threads = Rc::clone(&t.env.threads);
+    let pass = tokio::task::spawn_local(async move { threads.sweep().await.unwrap() });
+    while typed(t).is_empty() {
+        tokio::task::yield_now().await;
+    }
+    (gate, pass)
+}
+
+fn inbox(t: &Rig, session: &str, request: Value) -> Result<Value, String> {
+    t.asks
+        .private_inbox(session, Some(&request))
+        .map_err(|error| error.message().to_string())
+}
+
+const FREE: PaneStatus = PaneStatus::Agent(AgentStatus::Idle);
+const BUSY: PaneStatus = PaneStatus::Agent(AgentStatus::Working);
+
 #[test]
-fn private_wakes_only_direct_the_recipient_to_the_inbox() {
+fn a_sleeping_agent_is_only_directed_to_the_inbox() {
     run(async {
-        for sleeping in [false, true] {
+        let t = rig();
+        thread(&t, "t1", None, "codex");
+        t.env
+            .storage
+            .set_thread_state("t1", ThreadState::Sleeping, &ThreadFields::default())
+            .unwrap();
+        let ask = message(&t, "t1", "op", "Private body");
+        t.env.threads.messaged("t1");
+        t.env.threads.sweep().await.unwrap();
+        let wakes = t.env.storage.pending_wakes("t1").unwrap();
+        assert_eq!(wakes.len(), 1);
+        assert_eq!(wakes[0].event, reference("op"));
+        assert_eq!(
+            wakes[0].key,
+            format!("t1:asked:{ask}"),
+            "`RETURN_UPDATE` reads it"
+        );
+        assert_eq!(given(&t, "op"), (false, true));
+        assert!(typed(&t).is_empty());
+    });
+}
+
+#[test]
+fn an_agent_that_read_a_message_and_slept_without_an_answer_is_woken_for_it() {
+    run(async {
+        let t = rig();
+        thread(&t, "t1", Some("s1"), "claude");
+        message(&t, "t1", "op", "Private body");
+        inbox(&t, "s1", json!({"operation": "op"})).unwrap();
+        t.env
+            .storage
+            .set_thread_state("t1", ThreadState::Sleeping, &ThreadFields::default())
+            .unwrap();
+        t.env.threads.sweep().await.unwrap();
+        let wakes = t.env.storage.pending_wakes("t1").unwrap();
+        assert_eq!(wakes.len(), 1);
+        assert_eq!(wakes[0].event, reference("op"));
+        assert!(typed(&t).is_empty());
+    });
+}
+
+#[test]
+fn a_live_agent_gets_the_whole_message_at_once_and_only_its_table_keeps_it() {
+    run(async {
+        let t = rig();
+        thread(&t, "t1", Some("s1"), "codex");
+        pane(&t, &["s1"], FREE, "›");
+        let body = "SECRETBODY?\n\n\tindented\n/help\n!ls\n#note\n@notes.md";
+        message(&t, "t1", "12345678-90", body);
+        t.env.threads.messaged("t1");
+        assert_eq!(typed(&t), vec![("s1".into(), whole("12345678-90", body))]);
+        assert_eq!(given(&t, "12345678-90"), (true, true));
+        // The pass every 10 s finds nothing left.
+        t.env.threads.sweep().await.unwrap();
+        assert_eq!(typed(&t).len(), 1);
+        let reply = json!({"operation": "12345678-90", "reply": "SECRETREPLY"});
+        assert_eq!(inbox(&t, "s1", reply).unwrap()["answered"], true);
+        for word in ["SECRETBODY", "SECRETREPLY"] {
+            assert_eq!(
+                tables_with(&database(&t), word),
+                ["desktop_agent_messages"],
+                "{word}"
+            );
+            assert!(!t.env.log().join("\n").contains(word), "{:?}", t.env.log());
+        }
+    });
+}
+
+#[test]
+fn a_typed_message_loses_the_characters_that_are_keys_and_keeps_them_in_store() {
+    run(async {
+        let t = rig();
+        thread(&t, "t1", Some("s1"), "codex");
+        pane(&t, &["s1"], FREE, "›");
+        let body = "a\x1b[201~b\0c\x03d\r\n\te\u{9b}f\x7fg";
+        message(&t, "t1", "op", body);
+        t.env.threads.sweep().await.unwrap();
+        assert_eq!(
+            typed(&t),
+            vec![("s1".into(), whole("op", "a[201~bcd\n\tefg"))]
+        );
+        let kept = inbox(&t, "s1", json!({"operation": "op"})).unwrap();
+        assert_eq!(kept["message"], body);
+    });
+}
+
+#[test]
+fn a_message_too_long_for_a_pane_keeps_the_reference() {
+    run(async {
+        let t = rig();
+        thread(&t, "t1", Some("s1"), "claude");
+        pane(&t, &["s1"], FREE, "❯");
+        // 6,000 characters while staying within agent::send's 8,192-byte limit.
+        let fits = format!("{}{}", "é".repeat(2000), "x".repeat(4000));
+        message(&t, "t1", "fits", &fits);
+        message(&t, "t1", "long", &"x".repeat(6001));
+        t.env.threads.sweep().await.unwrap();
+        assert_eq!(
+            typed(&t),
+            vec![
+                ("s1".into(), whole("fits", &fits)),
+                ("s1".into(), reference("long")),
+            ]
+        );
+        assert_eq!(given(&t, "fits"), (true, true));
+        assert_eq!(given(&t, "long"), (false, true));
+    });
+}
+
+#[test]
+fn an_owner_message_waits_for_a_pane_that_can_take_it() {
+    run(async {
+        for (harness, state, screen, takes) in [
+            ("claude", FREE, "❯", true),
+            ("claude", BUSY, "❯", true),
+            ("claude", FREE, "❯ half typed", false),
+            ("claude", BUSY, "❯ half typed", false),
+            (
+                "claude",
+                PaneStatus::Agent(AgentStatus::Blocked),
+                "❯",
+                false,
+            ),
+            (
+                "claude",
+                PaneStatus::Agent(AgentStatus::Unknown),
+                "❯",
+                false,
+            ),
+            ("codex", FREE, "›", true),
+            ("codex", BUSY, "›", false),
+            ("codex", FREE, "› half typed", false),
+            ("pi", BUSY, support::PI_EDITOR, false),
+        ] {
+            let what = format!("{harness} {state:?} {screen}");
             let t = rig();
-            thread(&t, "t1", (!sleeping).then_some("s1"), "codex");
-            if sleeping {
-                t.env
-                    .storage
-                    .set_thread_state("t1", ThreadState::Sleeping, &ThreadFields::default())
-                    .unwrap();
-            } else {
-                pane(&t, &["s1"], PaneStatus::Agent(AgentStatus::Idle), "›");
-            }
-            let request = "Read and reply with fleet inbox op";
-            let asked = ask(&t, "t1", request).await.unwrap();
-            let id = asked["id"].as_str().unwrap();
-            let db = rusqlite::Connection::open(format!("{}/fleet.sqlite", t.env.dir)).unwrap();
-            db.execute("INSERT INTO desktop_agent_messages(operation,wake,mission,thread,generation,message,sent)
-                        VALUES ('op',?1,'t1','t1','v1','Private body',1)", [id]).unwrap();
+            thread(&t, "t1", Some("s1"), harness);
+            pane(&t, &["s1"], state, screen);
+            message(&t, "t1", "op", "Private body");
+            t.env.threads.messaged("t1");
+            assert_eq!(typed(&t).len(), usize::from(takes), "{what}");
+            assert_eq!(given(&t, "op"), (takes, takes), "{what}");
+            pane(
+                &t,
+                &["s1"],
+                FREE,
+                match harness {
+                    "claude" => "❯",
+                    "pi" => support::PI_EDITOR,
+                    _ => "›",
+                },
+            );
             t.env.threads.sweep().await.unwrap();
-            if sleeping {
-                let wakes = t.env.storage.pending_wakes("t1").unwrap();
-                assert_eq!(wakes.len(), 1);
-                assert_eq!(wakes[0].event, request);
-            } else {
-                assert_eq!(typed(&t), vec![("s1".into(), request.into())]);
+            assert_eq!(typed(&t), vec![("s1".into(), whole("op", "Private body"))]);
+            assert_eq!(given(&t, "op"), (true, true), "{what}");
+        }
+    });
+}
+
+#[test]
+fn an_owner_message_waits_for_the_pause_a_wake_and_its_own_runtime() {
+    run(async {
+        let t = rig();
+        thread(&t, "t1", Some("s1"), "claude");
+        pane(&t, &["s1"], FREE, "❯");
+        message(&t, "t1", "op", "Private body");
+        let waits = |why: &str| {
+            t.env.threads.messaged("t1");
+            assert!(typed(&t).is_empty(), "{why}");
+            assert_eq!(given(&t, "op"), (false, false), "{why}");
+        };
+        t.env.storage.set_paused(true).unwrap();
+        waits("paused");
+        t.env.storage.set_paused(false).unwrap();
+        t.env.panes.foreign.set(true);
+        waits("another runtime");
+        t.env.panes.foreign.set(false);
+        database(&t)
+            .execute(
+                "INSERT INTO wakes(thread,key,rule,event,created_at) VALUES ('t1','k','worker','x','2026')",
+                [],
+            )
+            .unwrap();
+        waits("a wake");
+        database(&t).execute("DELETE FROM wakes", []).unwrap();
+        t.env.threads.messaged("t1");
+        assert_eq!(typed(&t).len(), 1);
+    });
+}
+
+#[test]
+fn a_new_session_takes_the_message_the_old_one_never_got() {
+    run(async {
+        let t = rig();
+        thread(&t, "t1", Some("s1"), "claude");
+        pane(&t, &["s1"], FREE, "❯ half typed");
+        message(&t, "t1", "op", "Private body");
+        t.env.threads.sweep().await.unwrap();
+        t.env
+            .end_session("s1", fleet::storage::db::SessionOutcome::Gone);
+        t.env.session("s2", "t1", "t1");
+        t.env
+            .storage
+            .set_thread_state(
+                "t1",
+                ThreadState::Working,
+                &ThreadFields {
+                    session_id: Some("s2".into()),
+                    error: None,
+                },
+            )
+            .unwrap();
+        pane(&t, &["s2"], FREE, "❯");
+        t.env.threads.sweep().await.unwrap();
+        assert_eq!(typed(&t), vec![("s2".into(), whole("op", "Private body"))]);
+    });
+}
+
+#[test]
+fn a_session_that_ends_without_an_answer_leaves_the_reference_to_the_next_one() {
+    run(async {
+        let t = rig();
+        t.env.panes.start_with.set("started");
+        thread(&t, "t1", Some("old"), "claude");
+        pane(&t, &["old", "s1"], FREE, "❯");
+        message(&t, "t1", "op", "SECRETBODY");
+        t.env.threads.messaged("t1");
+        assert_eq!(typed(&t).len(), 1);
+        t.env.end_session("old", SessionOutcome::Gone);
+        t.env
+            .storage
+            .set_thread_state("t1", ThreadState::Sleeping, &ThreadFields::default())
+            .unwrap();
+        database(&t)
+            .execute(
+                "INSERT INTO wakes(thread,key,rule,event,created_at) VALUES ('t1','k','worker','x','2026')",
+                [],
+            )
+            .unwrap();
+        t.env.threads.sweep().await.unwrap();
+        let (session, note) = typed(&t).pop().unwrap();
+        assert_eq!(session, "s1");
+        assert!(note.contains(&reference("op")), "{note}");
+        assert!(!note.contains("SECRETBODY"), "{note}");
+        // The agent was given the message once, and its next session can read it.
+        assert_eq!(given(&t, "op"), (true, true));
+        let read = inbox(&t, "s1", json!({"operation": "op"})).unwrap();
+        assert_eq!(read["message"], "SECRETBODY");
+    });
+}
+
+#[test]
+fn two_messages_reach_the_agent_in_the_order_they_were_sent() {
+    run(async {
+        let t = rig();
+        thread(&t, "t1", Some("s1"), "claude");
+        message(&t, "t1", "first", "One");
+        message(&t, "t1", "second", "Two");
+        // The input box empties between the two asks of one pass.
+        t.env.panes.set_state("s1", BUSY);
+        for screen in ["❯ half typed", "❯", "❯", "❯"] {
+            t.env
+                .panes
+                .screens
+                .borrow_mut()
+                .push_back(Ok(screen.into()));
+        }
+        t.env.threads.sweep().await.unwrap();
+        assert!(typed(&t).is_empty(), "{:?}", typed(&t));
+        t.env.threads.sweep().await.unwrap();
+        assert_eq!(typed(&t), first_then_second());
+        t.env.threads.sweep().await.unwrap();
+        assert_eq!(typed(&t).len(), 2);
+    });
+}
+
+#[test]
+fn the_oldest_waiting_message_goes_first_at_once_too() {
+    run(async {
+        let t = rig();
+        thread(&t, "t1", Some("s1"), "claude");
+        pane(&t, &["s1"], BUSY, "❯ half typed");
+        for (operation, body) in [("expired", "Zero"), ("first", "One")] {
+            message(&t, "t1", operation, body);
+            t.env.threads.messaged("t1");
+        }
+        // Nobody will type this one any more, so it holds nothing back.
+        database(&t)
+            .execute("UPDATE asks SET deadline_at='2020' WHERE id=(SELECT wake FROM desktop_agent_messages WHERE operation='expired')", [])
+            .unwrap();
+        pane(&t, &["s1"], BUSY, "❯");
+        message(&t, "t1", "second", "Two");
+        t.env.threads.messaged("t1");
+        assert_eq!(typed(&t), first_then_second());
+    });
+}
+
+#[test]
+fn a_message_sent_while_another_is_typed_follows_it_at_once() {
+    run(async {
+        let t = rig();
+        thread(&t, "t1", Some("s1"), "claude");
+        pane(&t, &["s1"], BUSY, "❯");
+        let gate = Done::new();
+        *t.env.panes.hold.borrow_mut() = Some(gate.clone());
+        for (operation, body) in [("first", "One"), ("second", "Two")] {
+            message(&t, "t1", operation, body);
+            t.env.threads.messaged("t1");
+        }
+        assert_eq!(typed(&t).len(), 1);
+        gate.finish();
+        for _ in 0..50 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(typed(&t), first_then_second());
+    });
+}
+
+#[test]
+fn a_message_sent_while_the_pass_holds_its_agent_follows_at_once() {
+    run(async {
+        let mut t = rig();
+        t.env.threads = (t.env.restart)(&|deps| deps.busy_wait_ms = Some(5_000));
+        thread(&t, "t1", Some("s1"), "claude");
+        pane(&t, &["s1"], BUSY, "❯");
+        message(&t, "t1", "first", "One");
+        let (gate, pass) = held_pass(&t).await;
+        message(&t, "t1", "second", "Two");
+        t.env.threads.messaged("t1");
+        assert_eq!(typed(&t).len(), 1);
+        gate.finish();
+        pass.await.unwrap();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while typed(&t).len() < 2 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
             }
+        })
+        .await
+        .expect("the second message is typed before the next pass");
+        assert_eq!(typed(&t), first_then_second());
+    });
+}
+
+#[test]
+fn the_pass_and_the_immediate_call_type_a_message_once() {
+    run(async {
+        // The call comes while the pass types.
+        let t = rig();
+        thread(&t, "t1", Some("s1"), "claude");
+        pane(&t, &["s1"], FREE, "❯");
+        message(&t, "t1", "op", "Private body");
+        let (gate, pass) = held_pass(&t).await;
+        t.env.threads.messaged("t1");
+        gate.finish();
+        pass.await.unwrap();
+        assert_eq!(typed(&t).len(), 1);
+
+        // The call types while the pass still holds the list it read before.
+        let t = rig();
+        thread(&t, "t0", Some("s0"), "claude");
+        thread_named(&t, ("p1", "other"), "t1", Some("s1"), "claude", None);
+        pane(&t, &["s0", "s1"], FREE, "❯");
+        message(&t, "t0", "slow", "For the first agent");
+        message(&t, "t1", "op", "Private body");
+        let (gate, pass) = held_pass(&t).await;
+        *t.env.panes.hold.borrow_mut() = None;
+        t.env.threads.messaged("t1");
+        assert_eq!(typed(&t).len(), 2);
+        gate.finish();
+        pass.await.unwrap();
+        assert_eq!(typed(&t).len(), 2, "{:?}", typed(&t));
+    });
+}
+
+#[test]
+fn a_message_the_agent_read_while_its_pane_was_checked_is_not_typed() {
+    run(async {
+        let t = rig();
+        thread(&t, "t1", Some("s1"), "claude");
+        pane(&t, &["s1"], FREE, "❯");
+        message(&t, "t1", "op", "Private body");
+        let asks = Rc::clone(&t.asks);
+        *t.env.panes.state_hook.borrow_mut() = Some(Rc::new(move |_| {
+            asks.private_inbox("s1", Some(&json!({"operation": "op"})))
+                .expect("read");
+            Box::pin(async { Some(Ok(FREE)) })
+        }));
+        t.env.threads.messaged("t1");
+        assert!(typed(&t).is_empty());
+    });
+}
+
+#[test]
+fn a_reply_to_a_text_the_runtime_lost_track_of_names_the_command_to_run_first() {
+    run(async {
+        for pass_first in [true, false] {
+            let t = rig();
+            thread(&t, "t1", Some("s1"), "claude");
+            pane(&t, &["s1"], FREE, "❯");
+            message(&t, "t1", "op", "SECRETBODY");
+            // A runtime can quote the text it could not confirm.
+            t.env.panes.push_reply(Ok(PanePromptResult::RuntimeError {
+                code: "timeout".into(),
+                message: format!("no answer to {}", whole("op", "SECRETBODY")),
+            }));
+            t.env.threads.messaged("t1");
+            assert_eq!(given(&t, "op"), (false, false));
+            let log = t.env.log().join("\n");
+            assert!(log.contains("waits: timeout"), "{log}");
+            assert!(!log.contains("SECRETBODY"), "{log}");
+
+            let mut copies = vec![("s1".to_string(), whole("op", "SECRETBODY"))];
+            if pass_first {
+                t.env.threads.sweep().await.unwrap();
+                copies.push(("s1".into(), reference("op")));
+                assert_eq!(typed(&t), copies);
+            }
+            let reply = json!({"operation": "op", "reply": "Private reply"});
+            assert_eq!(
+                inbox(&t, "s1", reply.clone()).unwrap_err(),
+                "Read this message first with `fleet inbox op`, then send the reply again"
+            );
+            let read = inbox(&t, "s1", json!({"operation": "op"})).unwrap();
+            assert_eq!(read["message"], "SECRETBODY");
+            t.env.threads.sweep().await.unwrap();
+            assert_eq!(inbox(&t, "s1", reply).unwrap()["answered"], true);
+            t.env.threads.sweep().await.unwrap();
+            assert_eq!(typed(&t), copies);
+            let stored: String = database(&t)
+                .query_row("SELECT reply FROM desktop_agent_messages", [], |row| {
+                    row.get(0)
+                })
+                .unwrap();
+            assert_eq!(stored, "Private reply");
+        }
+    });
+}
+
+#[test]
+fn a_message_goes_whole_until_a_write_of_it_can_have_reached_the_pane() {
+    run(async {
+        let lost = || {
+            Ok(PanePromptResult::RuntimeError {
+                code: "timeout".into(),
+                message: String::new(),
+            })
+        };
+        let paused = || Ok(PanePromptResult::Paused);
+        let changed = || Err(CallError::refused("the thread session changed"));
+        let (text, line) = (whole("op", "Private body"), reference("op"));
+        for (results, copies) in [
+            // Nothing was written.
+            (vec![paused()], vec![&text, &text]),
+            (vec![changed()], vec![&text, &text]),
+            // The first write left a doubt, whatever comes next.
+            (vec![lost(), lost()], vec![&text, &line, &line]),
+            (vec![lost(), paused()], vec![&text, &line, &line]),
+            (vec![lost(), changed()], vec![&text, &line, &line]),
+        ] {
+            for restarts in [false, true] {
+                let mut t = rig();
+                thread(&t, "t1", Some("s1"), "claude");
+                pane(&t, &["s1"], FREE, "❯");
+                message(&t, "t1", "op", "Private body");
+                let what = format!("{results:?}, restarts: {restarts}");
+                for result in results.clone() {
+                    t.env.panes.push_reply(result);
+                }
+                // One pass more than it takes: the last one finds nothing left.
+                for _ in 0..=copies.len() {
+                    t.env.threads.sweep().await.unwrap();
+                    if restarts {
+                        t.env.threads = (t.env.restart)(&|_| {});
+                    }
+                }
+                let typed: Vec<String> = typed(&t).into_iter().map(|(_, text)| text).collect();
+                assert_eq!(typed.iter().collect::<Vec<_>>(), copies, "{what}");
+            }
+        }
+    });
+}
+
+#[test]
+fn a_daemon_that_stops_while_it_types_a_message_leaves_the_reference_to_the_next_one() {
+    run(async {
+        let mut t = rig();
+        thread(&t, "t1", Some("s1"), "claude");
+        pane(&t, &["s1"], FREE, "❯");
+        message(&t, "t1", "op", "SECRETBODY");
+        let (_gate, pass) = held_pass(&t).await;
+        pass.abort();
+        assert!(pass.await.unwrap_err().is_cancelled());
+        assert_eq!(given(&t, "op"), (false, false));
+
+        *t.env.panes.hold.borrow_mut() = None;
+        t.env.threads = (t.env.restart)(&|_| {});
+        t.env.threads.sweep().await.unwrap();
+        let copies = vec![
+            ("s1".to_string(), whole("op", "SECRETBODY")),
+            ("s1".to_string(), reference("op")),
+        ];
+        assert_eq!(typed(&t), copies);
+        let read = inbox(&t, "s1", json!({"operation": "op"})).unwrap();
+        assert_eq!(read["message"], "SECRETBODY");
+        t.env.threads.sweep().await.unwrap();
+        assert_eq!(typed(&t), copies);
+    });
+}
+
+#[test]
+fn an_agent_that_waits_for_the_owner_is_told_how_to_settle_its_own_question() {
+    run(async {
+        for (plan, chain, line) in [
+            (
+                false,
+                "t1",
+                "If this settles your own question, run `fleet withdraw-question q1` first.\n",
+            ),
+            // Only the owner's own answer opens a plan.
+            (true, "t1", ""),
+            // The daemon asks this one about the agent.
+            (false, "breaker:rotated:t1", ""),
+        ] {
+            let t = rig();
+            thread(&t, "t1", Some("s1"), "claude");
+            pane(&t, &["s1"], FREE, "❯");
+            t.env
+                .storage
+                .record_question(&NewQuestion {
+                    id: "q1".into(),
+                    from: QuestionFrom::Thread("t1".into()),
+                    project: Some("p1".into()),
+                    chain: chain.into(),
+                    digest: "d".into(),
+                    session_id: Some("s1".into()),
+                    text: "Which way?".into(),
+                    options: Vec::new(),
+                    created_at: iso_string(now_ms()),
+                })
+                .unwrap();
+            database(&t)
+                .execute("UPDATE questions SET plan=?1", [plan])
+                .unwrap();
+            message(&t, "t1", "op", "Take the first way.");
+            t.env.threads.messaged("t1");
+            assert_eq!(
+                typed(&t),
+                vec![("s1".into(), whole_with("op", "Take the first way.", line))]
+            );
         }
     });
 }

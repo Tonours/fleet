@@ -134,7 +134,11 @@ Sending requires a current target and a nonempty message of at most 8192
 bytes. Reuse the operation ID to recover its receipt by omitting the message.
 A missing receipt permits retry with the same operation and the original text.
 
-The private store keeps the message, receipt time and one correlated reply.
+The private store keeps the message, receipt time and one correlated reply. A
+message is received once it is typed whole into its pane, or read with
+`fleet inbox`. Fleet records the session before it types that text. If the
+runtime then reports a failure, or the daemon stops before the receipt, only the
+reference is typed next.
 The queue carries a reference and retrieval instructions. A private reply
 closes that wake with a fixed acknowledgement. The normal answer command
 rejects these wakes. The recipient
@@ -333,6 +337,7 @@ With a page, `desktop-read` returns `moved` and `decided`. Both cover the same i
 - News of a pull request that names no agent goes to the agent that holds it, an open one first, then the newest. `prs` counts the pull requests that no agent holds, and `pulls` lists them (`{ url, subject, at }`, newest first).
 - `deleted` counts the agents that moved and that Fleet has deleted since.
 - The reviews that Fleet runs are left out. An agent that a session started has its row, whatever its name.
+- The wake of an agent that sleeps, for a message the owner wrote to it in Fleet Desktop, is no news. The recap leaves it out too.
 
 `decided` has:
 
@@ -422,7 +427,7 @@ version. Parameters below are required unless marked optional. Use the
 | `followup-cancel` | `any` | `id` | `id`, `outcome` | `internal` |
 | `followup-list` | `any` | None | Open `followups`, oldest first | `internal` |
 | `fresh` | `owner` | Optional `agent` | Exchange rotation or start result | `internal` |
-| `friction` | `any` | `source` (`hook`), `rule` (`anti-poll` or `allow`), `tool` | `null`; the daemon logs one `friction` line | `internal` |
+| `friction` | `any` | `source` (`hook`), `rule` (`anti-poll`, `allow` or `reply`), `tool` | `null`; the daemon logs one `friction` line | `internal` |
 | `hello` | `any` | None | Protocol, Fleet and SQLite versions, runtime capabilities and method access map described above | `stable` |
 | `item` | `owner` | `id` | `kind` and either `question` (with `seen`, the hash of what it draws and of its opening) or `proposal`; the handler further limits reads to the owner and chief-of-staff | `internal` |
 | `job-stop` | `any` | `id` | `job`, `stopped` | `internal` |

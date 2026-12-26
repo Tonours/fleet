@@ -37,7 +37,7 @@ Your call there is the owner's call, and the owner's writes apply at once with n
 
 ## How to run a command
 
-- One plain `fleet` command per shell call: never chained (`&&`, `;`), piped, in a subshell or a heredoc. A permission such as `Bash(fleet:*)` allows only that shape.
+- One plain `fleet` command per shell call: never chained (`&&`, `;`), piped, in a subshell or a heredoc. A permission such as `Bash(fleet:*)` allows only that shape. The one exception is the answer to a private message of the owner: run the command that message shows, heredoc included.
 - A long text goes in a file written with your file tools, passed as `--<option>-file <path>` (`--from <path>` for `config put`, `--args-file` for `propose`). A text starting with `-` goes as `--<option>=<text>`.
 - Exit 0 is success. Exit 1 is a refusal, an unreachable daemon or an unreadable input file (reason on stderr). Exit 2 is a usage error, followed by the usage.
 - Read `fleet context` before acting, and quote it rather than guess. With the owner, name a thread by its slug (`<project>/<slug>`), never by its id, and a PR by its full URL.

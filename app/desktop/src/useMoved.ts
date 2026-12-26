@@ -27,7 +27,7 @@ export function useMoved(
   const marked = useRef<Spoken['reading']>(undefined);
   /** The last opening whose words the conversation drew. */
   const drawn = useRef(-1);
-  /** The owner answered, wrote a message or opened an agent: what this opening told is read. Nothing else marks. */
+  /** The owner answered, wrote to the Chief or to an agent, or opened one: what this opening told is read. Nothing else marks. */
   function act() {
     if (!told) return;
     const through = (told.messages.at(-1)?.nth ?? told.before.at(-1)?.nth ?? -1) + 1;

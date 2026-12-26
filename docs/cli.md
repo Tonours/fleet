@@ -71,7 +71,7 @@ Commands that take a text accept it inline or from a file: `--text <text>` or `-
 - Giving neither: `missing --<option> or --<file option>`.
 - A text that starts with `-` is written `--<option>=<text>`.
 
-Sessions run one plain `fleet` command per shell call, never chained, piped or with a heredoc, and write long texts to a file with their file tools. A permission such as `Bash(fleet:*)` allows only that shape.
+Sessions run one plain `fleet` command per shell call, never chained, piped or with a heredoc, and write long texts to a file with their file tools. A permission such as `Bash(fleet:*)` allows only that shape. One command takes a heredoc: the one that comes with a private message of the owner ([`fleet inbox`](#fleet-inbox-operation---file-reply-file)).
 
 ## Hook
 
@@ -88,6 +88,10 @@ It reads the hook's JSON on stdin and denies a session that would poll what flee
 - a CronCreate whose input names a PR, CI or `gh pr`.
 
 The reason is `fleet: do not poll CI or the PR; end your turn: fleet wakes this session when checks finish, a review lands or the PR changes. Waits on anything else (a deploy, a service) are not refused`. For anything else it prints nothing: a `gh run list`, a `sleep` that waits on something else and a loop over other commands run.
+
+The answer to a [private message](#fleet-inbox-operation---file-reply-file) can quote any of these commands: the hook does not look inside it when its command is the one Fleet typed. On that shape and on the usual others (a `cd` before it, a redirection after it, a path to `fleet`), the hook denies an answer that the shell would run a part of: a line follows its closing word, or that word has no quotes and the answer holds a `$`, a backtick or a line that ends with `\`. The reason is then `fleet: the shell would run a part of your reply …`.
+
+The shell can read any other shape in a way that Fleet does not expect: two heredocs, a comment before the closing word, a closing word in two parts, an `echo` piped to `fleet inbox`, a here-string, a command inside another one. The hook denies every answer given this way, even one that would run nothing: `fleet: the shell could run a part of a reply given this way …`. It does not look at an answer that comes from a file.
 
 An agent with an [`allow`](configuration.md#agents) list gets it as `--fleet-allow`; `fleet hook` then also denies what the list does not allow: `fleet: <tool> is not in this agent's allow list`.
 
@@ -556,7 +560,21 @@ Asks a question, with optional option keys: 1 to 8 lowercase letters or digits, 
 
 ### fleet inbox &lt;operation&gt; [--file &lt;reply-file&gt;]
 
-Run `fleet inbox <operation>` from the recipient's active pane to read a private message and acknowledge receipt. Use the operation reference from the wake. To reply, run `fleet inbox <operation> --file <reply-file>` with a nonempty UTF-8 reply of at most 8192 bytes. Repeating the same reply is safe. A different second reply is refused. Keep both texts out of shared activity reports and notes.
+Answers a private message the owner wrote in Fleet Desktop. Only its recipient can, from its active pane. Fleet types the whole message there, with the one command that answers it:
+
+```sh
+fleet inbox <operation> --file /dev/stdin <<'REPLY_<first 8 characters of the operation>'
+<your answer>
+REPLY_<the same 8 characters>
+```
+
+The answer goes straight to Fleet and leaves no file. It ends at the first line that is the closing word, so it must not hold that word.
+
+A sleeping agent, a message over 6,000 characters and a message whose typing failed, or was cut short by a stop of the daemon, get a reference instead. Run `fleet inbox <operation>` to read the message and acknowledge it. Then write the answer to a file and run `fleet inbox <operation> --file <reply-file>`. An answer to a message that was neither typed whole nor read is refused, and the refusal names the command to run first.
+
+An answer is a nonempty UTF-8 text of at most 8192 bytes. Repeating the same answer is safe, a different second one is refused.
+
+Keep both texts out of shared activity reports and notes. `fleet context` shows this command without its text, and only the name of the tool for a command that runs `inbox` under another name, uses shell expansion, or runs in a generation that has received or been typed a private message. The board shows the names of tools only.
 
 ### fleet activity --json \<report\>
 

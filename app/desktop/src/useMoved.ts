@@ -59,6 +59,8 @@ export function useMoved(
     column: lists ? present?.column : lists,
     /** The threads of what moved, failures first. Null while they are being read, empty when they cannot be. */
     threads: lists === null ? [] : lists?.visit === visit && present ? present.threads : null,
+    /** The moved subjects with mission identity, failures first. */
+    subjects: lists === null ? [] : lists?.visit === visit && present ? present.subjects : null,
     act,
   };
 }

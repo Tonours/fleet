@@ -23,12 +23,12 @@ export interface Asking {
 
 /** What the app knows when it chooses the subject at rest. A subject is the id of its thread. */
 export interface Known {
-  request: Pick<Asking, 'id' | 'decision' | 'thread' | 'asker' | 'text'> | null;
+  request: (Pick<Asking, 'id' | 'decision' | 'thread' | 'asker' | 'text'> & { exact?: string | null }) | null;
   /**
    * What the owner answered last, at once, here or in a terminal: several questions can be linked.
    * Undefined while it is being read.
    */
-  answered: readonly { id: string; thread: string | null; asker?: string | null }[] | undefined;
+  answered: readonly { id: string; thread: string | null; asker?: string | null; exact?: string | null }[] | undefined;
   /** Failures first. Null while it is being read, empty when it cannot be. */
   moved: readonly string[] | null;
   /** « Tous les sujets », in their order. */
@@ -58,15 +58,17 @@ export interface AtRest {
 const readable = (request: Known['request']) => !!request && (!!request.thread || request.text !== undefined);
 
 /** The board gives a group the label of one agent. Its decision, once read, can start with the question of another. */
-const another = (was: Pick<AtRest, 'thread' | 'asker'> | null | undefined, request: Known['request']) =>
+const another = (was: Pick<AtRest, 'thread' | 'asker' | 'exact'> | null | undefined, request: Known['request']) =>
   !!was?.thread &&
   !!request?.thread &&
-  (request.thread !== was.thread || (!!was.asker && !!request.asker && request.asker !== was.asker));
+  (request.thread !== was.thread ||
+    (!!was.exact && !!request.exact && request.exact !== was.exact) ||
+    (!!was.asker && !!request.asker && request.asker !== was.asker));
 
 /** The page of a request: its words, and its subject as soon as its decision says who asks. */
 export function turn(was: AtRest | null, visit: number, request: Known['request']): AtRest | null {
   if (!request || !readable(request)) return was;
-  const { id, thread, asker } = request;
+  const { id, thread, asker, exact } = request;
   if (was?.shown === id && !another(was, request))
     return {
       ...was,
@@ -74,8 +76,17 @@ export function turn(was: AtRest | null, visit: number, request: Known['request'
       request: id,
       thread: was.thread ?? thread,
       ...(was.asker || asker ? { asker: was.asker ?? asker } : {}),
+      ...(was.exact || exact ? { exact: was.exact ?? exact } : {}),
     };
-  return { visit, request: id, shown: id, thread, ...(asker ? { asker } : {}), page: (was?.page ?? 0) + 1 };
+  return {
+    visit,
+    request: id,
+    shown: id,
+    thread,
+    ...(asker ? { asker } : {}),
+    ...(exact ? { exact } : {}),
+    page: (was?.page ?? 0) + 1,
+  };
 }
 
 /**
@@ -90,11 +101,19 @@ export function follow(was: AtRest | null, visit: number, { request, answered, m
   const unread = answered === undefined || (!readable(request) && request?.thread === undefined && !!request);
   /** Once a decision is read, its id gives way to the one of its question. */
   const same = was?.request === id || (!!was?.request && was.request === request?.decision);
-  const got = answered?.filter(({ thread }) => thread && every.includes(thread)) ?? [];
+  const got =
+    answered?.filter(({ thread, exact: exactKey }) =>
+      exactKey
+        ? Boolean(exact?.includes(exactKey))
+        : Boolean(thread && (exact ? every.filter((id) => id === thread).length === 1 : every.includes(thread))),
+    ) ?? [];
   const sameSubject = (thread: string | null | undefined, asker: string | null | undefined, exactKey?: string | null) =>
     was?.thread === thread &&
-    (!was?.asker || !asker || was.asker === asker) &&
-    (!was?.exact || !exactKey || was.exact === exactKey);
+    (was?.exact && exactKey
+      ? was.exact === exactKey
+      : was?.exact
+        ? !exact
+        : !was?.asker || !asker || was.asker === asker);
   const show = (thread: string | null, asker?: string | null, exactKey?: string | null): AtRest => {
     if (sameSubject(thread, asker, exactKey)) {
       const nextAsker = was!.asker ?? asker;
@@ -124,28 +143,46 @@ export function follow(was: AtRest | null, visit: number, { request, answered, m
     if (readable(request)) return turn(was, visit, request);
     if (unread) return was;
     /** The page of one that got the last answer stays, its reply comes there. */
-    const last = got.find(({ thread, asker }) => sameSubject(thread, asker)) ?? got[0];
-    if (last) return show(last.thread, last.asker);
+    const last = got.find(({ thread, asker, exact: exactKey }) => sameSubject(thread, asker, exactKey)) ?? got[0];
+    if (last) return show(last.thread, last.asker, last.exact);
     if (!moved) return was;
-    const chosen = moved.find((one) => every.includes(one)) ?? every[0] ?? null;
-    const idx = chosen ? every.indexOf(chosen) : -1;
-    return show(chosen, undefined, idx >= 0 ? exact?.[idx] : undefined);
+    const movedMatch = moved.find(
+      (one) => (exact && exact.includes(one)) || every.filter((id) => id === one).length === 1,
+    );
+    if (movedMatch !== undefined) {
+      const idx = exact?.includes(movedMatch) ? exact.indexOf(movedMatch) : every.indexOf(movedMatch);
+      return show(every[idx] ?? movedMatch, undefined, exact?.[idx]);
+    }
+    return show(every[0] ?? null, undefined, exact?.[0]);
   }
   if (same || was.request === null) {
     const own = was.shown !== null &&
-      ((same && was.shown === was.request) || (!!request?.thread && sameSubject(request.thread, request.asker)));
+      ((same && was.shown === was.request) ||
+        (!!request?.thread && sameSubject(request.thread, request.asker, request.exact)));
     if (own && another(was, request)) return turn(was, visit, request);
     const shown = own ? id : was.shown;
     const thread = own ? (was.thread ?? request?.thread) : was.thread;
     const asker = own ? (was.asker ?? request?.asker) : was.asker;
-    return was.request === id && was.shown === shown && was.thread === thread && was.asker === asker
+    const nextExact = own ? (was.exact ?? request?.exact) : was.exact;
+    return was.request === id &&
+      was.shown === shown &&
+      was.thread === thread &&
+      was.asker === asker &&
+      was.exact === nextExact
       ? was
-      : { ...was, request: id, shown, thread, ...(asker !== undefined ? { asker } : {}) };
+      : {
+          ...was,
+          request: id,
+          shown,
+          thread,
+          ...(asker !== undefined ? { asker } : {}),
+          ...(nextExact !== undefined ? { exact: nextExact } : {}),
+        };
   }
   if (readable(request)) return turn(was, visit, request);
   if (unread) return was;
   const asked = got.find((one) => one.id === was.request);
-  return asked ? show(asked.thread, asked.asker) : { ...was, request: id };
+  return asked ? show(asked.thread, asked.asker, asked.exact) : { ...was, request: id };
 }
 
 /**

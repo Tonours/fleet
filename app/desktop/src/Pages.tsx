@@ -102,7 +102,16 @@ export function usePages(
   all: ObservedRoster,
   request: Asking | null,
   answered: Known['answered'],
-  { threads: moved, act }: { threads: Known['moved']; /** The owner opens an agent. */ act: () => void },
+  {
+    threads: moved,
+    subjects: movedSubjects,
+    act,
+  }: {
+    threads: Known['moved'];
+    subjects?: readonly { id: string; thread: string }[] | null;
+    /** The owner opens an agent. */
+    act: () => void;
+  },
   visit: number,
   waits: readonly Waiting[],
   /** Nothing else takes the third column. */
@@ -156,15 +165,28 @@ export function usePages(
   const [used, use] = useState<readonly string[]>([]);
   const [arrived, arrive] = useState<{ key: string; arrival: Arrival }>();
 
-  const normalizedAnswered = answered?.map((entry) => ({
-    ...entry,
-    asker: normalizeAsker(entry.thread, entry.asker),
-  }));
+  const requestExact = request?.thread ? find(request.thread, request.asker) : undefined;
+  const requestWithExact = request
+    ? { ...request, exact: requestExact ? exactSubjectKey(requestExact) : undefined }
+    : null;
+  const normalizedAnswered = answered?.map((entry) => {
+    const asker = normalizeAsker(entry.thread, entry.asker);
+    const resolved = find(entry.thread, asker);
+    return { ...entry, asker, exact: resolved ? exactSubjectKey(resolved) : undefined };
+  });
+  const movedKeys =
+    movedSubjects !== undefined
+      ? movedSubjects &&
+        movedSubjects.flatMap(({ id: missionId, thread }) => {
+          const exact = every.filter((ref) => ref.missionId === missionId && ref.memberId === thread);
+          return exact.length === 1 ? [exactSubjectKey(exact[0])] : [];
+        })
+      : moved;
   const [chosen, choose] = useState<AtRest | null>(null);
   const now = follow(chosen, visit, {
-    request,
+    request: requestWithExact,
     answered: normalizedAnswered,
-    moved,
+    moved: movedKeys,
     every: ids,
     exact: every.map(exactSubjectKey),
   });
@@ -174,12 +196,22 @@ export function usePages(
    */
   const got =
     now !== chosen && normalizedAnswered?.some(({ id }) => id === chosen?.request)
-      ? normalizedAnswered.flatMap(({ thread, asker }) => find(thread, asker) ?? [])
+      ? normalizedAnswered.flatMap(({ thread, asker, exact }) => (exact ? find(exact) : find(thread, asker)) ?? [])
       : [];
   const read = pages.find(({ key }) => key === subject?.key);
-  const nextAgent =
-    find(now?.thread, now?.asker ?? (request?.thread === now?.thread ? request?.asker : undefined)) ??
-    (now?.exact ? find(now.exact) : undefined);
+  const findExact = (key: string) => {
+    const direct = find(key);
+    if (direct) return direct;
+    try {
+      const [missionId, memberId] = JSON.parse(key) as [string, string];
+      const replaced = every.filter((ref) => ref.missionId === missionId && ref.memberId === memberId);
+      if (replaced.length === 1) return replaced[0];
+    } catch {}
+    return undefined;
+  };
+  const nextAgent = now?.exact
+    ? findExact(now.exact)
+    : find(now?.thread, now?.asker ?? (request?.thread === now?.thread ? request?.asker : undefined));
   if (
     columns &&
     read?.ref &&

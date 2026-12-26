@@ -8,7 +8,9 @@ import { behindModal, holdFocus } from '../modal';
 export interface Arrival {
   /** Gives the focus back to what opened it. Without it, the page reads what had the focus. */
   back?: () => void;
-  /** Its title has had the focus. */
+  /** To write there: its field takes the focus when it is alive. */
+  writes?: boolean;
+  /** Its title or its field has had the focus. */
   met?: boolean;
 }
 
@@ -62,6 +64,7 @@ export function Page({
   list,
   asks,
   heading,
+  enter,
   onEnter,
   onKeyDown,
   children,
@@ -79,6 +82,8 @@ export function Page({
   /** The digits answer from it. */
   asks?: boolean;
   heading: RefObject<HTMLHeadingElement | null>;
+  /** Puts the focus in its field. False when it has none that is alive. */
+  enter?: () => boolean;
   /** What Enter does on its title. */
   onEnter?: () => void;
   onKeyDown?: (e: KeyboardEvent<HTMLElement>) => void;
@@ -94,7 +99,7 @@ export function Page({
       if (!current) return;
       arrival.met = true;
       arrival.back ??= holdFocus();
-      heading.current?.focus({ preventScroll: true });
+      if (!(arrival.writes && enter?.())) heading.current?.focus({ preventScroll: true });
       meet(arrival);
     });
     return () => {

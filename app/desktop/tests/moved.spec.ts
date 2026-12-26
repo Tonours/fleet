@@ -199,9 +199,13 @@ test('AC-4 · with three columns the third one names them, failures first, and t
     [
       'Échap ferme le panneau, ou vide d’abord la recherche ?',
       'Il ferme le panneau, comme dans le reste de l’app.',
-      'Navigation au clavier, hier, 21:05.',
+      'Navigation au clavier, hier, 21:05. Revenir dessus',
     ],
-    ['Je garde les filtres dans l’adresse de la page ?', 'Oui, pour pouvoir partager un lien.', 'Filtres de recherche, hier, 22:05.'],
+    [
+      'Je garde les filtres dans l’adresse de la page ?',
+      'Oui, pour pouvoir partager un lien.',
+      'Filtres de recherche, hier, 22:05. Revenir dessus',
+    ],
   ]);
   await expect(page.getByRole('main').locator('[data-part=return]')).toHaveCount(0);
   await expect(page.getByRole('main')).not.toContainText('Navigation au clavier');
@@ -295,7 +299,7 @@ test('AC-3 · the third column says who asked and when as « Tranché pour toi �
   Object.assign(first, { thread: 'gone', asker: 'prd-1234-partage-de-dossier' });
   Object.assign(second, { thread: 'gone', asker: null, at: new Date(now - 12 * 86_400_000).toISOString() });
   await day(page, today);
-  const lines = ['Partage de dossier, hier, 21:05.', 'On demandait, 4 déc.'];
+  const lines = ['Partage de dossier, hier, 21:05. Revenir dessus', 'Un agent, 4 déc. Revenir dessus'];
   const asked = list(page).getByRole('region').getByRole('listitem').locator('p:last-child');
   await expect(asked).toHaveText(lines);
   await expect(asked.getByText('Partage de dossier', { exact: true })).toHaveAttribute('title', 'Partage de dossier · PRD-1234');

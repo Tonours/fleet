@@ -100,7 +100,7 @@ const markOf = (key: string) =>
 export function about({ name, whole, line, question, check }: Waiting): ChatReference {
   const words = `« ${line} »`;
   /** An older daemon gives no id: who asks, when, and the whole text make one, whatever its rank. */
-  if (!check) return { label: words, canonical: `question:${question!.id || markOf(questionKey(question!))} ${words}` };
+  if (!check) return { label: words, canonical: `question:${encodeURI(question!.id || markOf(questionKey(question!)))} ${words}` };
   const about = [whole, check.kind !== 'blocked' && check.title].filter(Boolean).join(', ');
   /** One word, whatever the name of a session. */
   const id = check.id ? ':' + encodeURI(check.id) : '';

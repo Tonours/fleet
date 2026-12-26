@@ -30,8 +30,8 @@ import { Stopped, type Stop } from '#components/stopped';
 import { Check } from '#components/verifications';
 import { Button } from '#components/ui/button';
 import { present, questionKey, verificationRecourse } from './board';
-import { type Cursor, type Scope, type Space, pullKey, shortcuts, spaces } from './desktop';
-import type { MovedPull } from './dialogue';
+import { type Cursor, type Reading, type Scope, type Space, pullKey, shortcuts, spaces } from './desktop';
+import type { DecidedItem, MovedPull } from './dialogue';
 import { isDesktopMessageAvailable } from './dialogueState';
 import { Decision, type AnswerKeys } from './Decision';
 import { Help } from './Help';
@@ -63,6 +63,7 @@ import { Queue } from './QueueDialog';
 import { ResultDialog } from './ResultDialog';
 import type { Pull } from './proofs';
 import { identity } from './requests';
+import { takeBack } from './correction';
 import { Conversation } from './Conversation';
 import { MovedColumn, PullsDialog } from './Moved';
 import { QueuedMessages, useChiefQueue } from './ChiefQueue';
@@ -646,14 +647,20 @@ export const Workspace = memo(function Workspace(props: Props) {
     pages.openList(list, toPages(searched));
   }
   /** A name never selects a particular activity: the list holds the ones that nothing else can open. */
-  function inspectAgent({ exactRef: ref }: Pick<ObservedAgent, 'exactRef'>, searched?: boolean) {
+  function inspectAgent({ exactRef: ref }: Pick<ObservedAgent, 'exactRef'>, searched?: boolean, reference?: ChatReference) {
     if (!ref) return openList({ kind: 'every' }, searched);
     const matched = revalidateAgentRef(board, ref, {
       offline: props.disabled,
       target: props.target,
       connection: daemonKey,
     });
-    pages.open(ref, !matched, toPages(searched));
+    pages.open(ref, !matched, toPages(searched), reference);
+  }
+  /** The owner takes back a decision that was made for them: a draft opens for who can hear it, and nothing leaves. */
+  function correct(item: DecidedItem, origin?: Reading) {
+    const { agent, reference } = takeBack(item, roster.items, d, origin ?? board);
+    if (agent) inspectAgent(agent, false, reference);
+    else talkAbout(reference);
   }
   function closePage(kind?: 'subject' | 'list') {
     const from = pages.close(kind);
@@ -679,13 +686,13 @@ export const Workspace = memo(function Workspace(props: Props) {
   }, [board, props.disabled, props.target, daemonKey]);
 
   /** What a name or a number of the Chief's words opens. Null when its agent can no longer open. */
-  function reachTold(opens: Opens) {
+  function reachTold(opens: Opens, origin?: Reading) {
     if (opens.to === 'subject') return threadLink(opens.subject.thread);
     if (opens.to === 'pulls')
       return opens.pulls?.length
         ? { open: () => setDialog({ kind: 'pulls', pulls: opens.pulls! }) }
         : { open: () => go('personal') };
-    if (opens.to === 'decided') return { open: () => openList({ kind: 'decided', decided: opens.decided, board }) };
+    if (opens.to === 'decided') return { open: () => openList({ kind: 'decided', decided: opens.decided, board: origin ?? board }) };
     const { title, subjects } = opens;
     const rows = subjects.map(({ id: missionId, thread: id, name, fact }) => {
       const exact = roster.items.filter(
@@ -1255,6 +1262,7 @@ export const Workspace = memo(function Workspace(props: Props) {
             close={closePage}
             reach={reach}
             talk={d.dialogue ? talkAbout : undefined}
+            takeBack={d.dialogue ? correct : undefined}
             onSent={moved.act}
             openQueue={openQueue}
             openBlockages={openBlockages}
@@ -1274,6 +1282,7 @@ export const Workspace = memo(function Workspace(props: Props) {
               roster={roster}
               current={pages.mission}
               reach={reachTold}
+              takeBack={correct}
               openList={() => openList({ kind: 'every' })}
             />
           )}

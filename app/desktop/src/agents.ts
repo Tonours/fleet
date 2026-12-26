@@ -1,7 +1,7 @@
 import { waitingFor } from './activity.ts';
 import { dated, dateLabel, type Target } from './board.ts';
 import {
-  isFinished, isIncludedMember, isListedAgent, memberPull,
+  hears, isFinished, isIncludedMember, isListedAgent, memberPull,
   type AgentPull, type Member, type Mission, type Reading, type WorkResult,
 } from './desktop.ts';
 import { memberState, silence } from './facts.ts';
@@ -96,6 +96,8 @@ export interface ObservedAgent {
   livePositive: boolean;
   /** It works no more: its page is there to read, and nothing can be written to it. */
   finished: boolean;
+  /** Its state lets it get a message. One that starts gets none yet. */
+  hears: boolean;
   tone: AgentTone;
   searchText: string;
   sortRank: number;
@@ -501,6 +503,7 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
       toolAt: parseIsoPast(member.activity?.at, nowMs),
       livePositive,
       finished: isFinished(member),
+      hears: hears(member),
       tone,
       searchText: searchParts.filter(Boolean).join(' '),
       sortRank,
@@ -509,6 +512,7 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
 
   const outsideMission = {
     finished: false,
+    hears: false,
     beside: [],
     thread: null,
     threadStateLabel: null,

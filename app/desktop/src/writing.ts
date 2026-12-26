@@ -1,13 +1,22 @@
 import { extractOriginalDraftFromBody, matchRecoveredDraft, type StoredPendingMessage } from './dialogueState.ts';
+import { localStore } from './localKeys.ts';
 
-/** What another part of the app wants to talk about with the Chief. */
+/** What another part of the app wants to talk about, with the Chief or with an agent. */
 export interface ChatReference {
   /** Says it in « À propos de … ». */
   label: string;
-  /** Says it to the Chief, on one line. */
+  /** Says it to who reads the message, on one line. */
   canonical: string;
   /** The first words, that the owner can change. */
   text?: string;
+  /** They only start a sentence. Alone they are no message. */
+  unfinished?: boolean;
+  /** What the owner wrote already, in the place of these words. */
+  wrote?: string;
+  /** Takes what they wrote out of the field where it was, once this one holds it. */
+  taken?: () => void;
+  /** Why the Chief has it, and not the agent it is about. */
+  note?: string;
 }
 
 /** A text that the app proposed. It says what it is about, and never touches what the owner writes. */
@@ -16,11 +25,14 @@ export interface Proposal {
   canonical: string;
   proposed: string;
   text: string;
+  /** What was proposed only starts a sentence. */
+  unfinished?: boolean;
   /** The owner sent it. Until it arrives it is theirs, as if they had changed it. */
   sent?: boolean;
+  note?: string;
 }
 
-/** What waits to leave for the Chief: the text of the owner, and what the app proposed over it. The last one is in the field. */
+/** What waits to leave for the Chief or an agent: the text of the owner, and what the app proposed over it. The last one is in the field. */
 export interface Writing {
   own: string;
   proposals: readonly Proposal[];
@@ -28,10 +40,20 @@ export interface Writing {
 
 export const inField = ({ own, proposals }: Writing) => proposals.at(-1)?.text ?? own;
 
+/** What the owner says in a proposal. A sentence that the app started says nothing until they go on with it. */
+const said = ({ unfinished, proposed, text }: Proposal) => (unfinished && proposed.startsWith(text.trim()) ? '' : text);
+
+/** What can leave of it. */
+export function toSend({ own, proposals }: Writing) {
+  const top = proposals.at(-1);
+  return top ? said(top) : own;
+}
+
 const isProposal = (one: unknown): one is Proposal =>
   !!one &&
   typeof one === 'object' &&
-  ['label', 'canonical', 'proposed', 'text'].every((key) => typeof Reflect.get(one, key) === 'string');
+  ['label', 'canonical', 'proposed', 'text'].every((key) => typeof Reflect.get(one, key) === 'string') &&
+  ['string', 'undefined'].includes(typeof Reflect.get(one, 'note'));
 
 /**
  * What this device keeps from one window to the next. An older app had one draft for all: what it `sent` about
@@ -48,38 +70,71 @@ export function restored(own: string | null, proposals: string | null, sent?: St
   return { own: own ?? '', proposals: Array.isArray(list) ? list.filter(isProposal) : [] };
 }
 
+export const readWriting = (key: string) =>
+  restored(localStorage.getItem(key + ':draft'), localStorage.getItem(key + ':about:draft'));
+
+/** Throws when this device refuses to keep it. */
+export function keepWriting(key: string, { own, proposals }: Writing) {
+  /** A text of the owner has its list beside it, even empty: without one it would pass for the one draft of an older app. */
+  const kept = own || proposals.length > 0;
+  for (const [name, text] of [
+    [':draft', own],
+    [':about:draft', kept ? JSON.stringify(proposals) : ''],
+  ]) {
+    if (text) localStore.setItem(key + name, text);
+    else localStore.removeItem(key + name);
+  }
+}
+
 /** The keys that were pressed go to the text in the field, and to no other. */
 export function typed({ own, proposals }: Writing, text: string): Writing {
   const last = proposals.at(-1);
   return last ? { own, proposals: [...proposals.slice(0, -1), { ...last, text }] } : { own: text, proposals };
 }
 
+/** The question or the check that a proposal is about: its id stays when its words change. Without an id, its words are all there is. */
+const subjectOf = (canonical: string) => /^(?:question:\S+|check:[^\s:]+:\S+)(?= )/.exec(canonical)?.[0] ?? canonical;
+
 /**
  * A message is on its way. What it was written in is not one that nobody touched. `kept` is what the device has:
  * another window may have written there since, and only the proposal that leaves is the one of this window. When the
  * device has other words for that one, another window wrote them later: they did not leave, and they stay.
  */
-export function sending(shown: Writing, { reference }: StoredPendingMessage, kept = shown): Writing {
+export function sending(shown: Writing, { reference }: Pick<StoredPendingMessage, 'reference'>, kept = shown): Writing {
   const leaves = shown.proposals.find(({ canonical }) => canonical === reference);
-  if (!leaves || kept.proposals.some(({ canonical, text }) => canonical === reference && text !== leaves.text)) return kept;
-  return { own: kept.own, proposals: [...kept.proposals.filter(({ canonical }) => canonical !== reference), { ...leaves, sent: true }] };
+  if (!leaves) return kept;
+  const subject = subjectOf(leaves.canonical);
+  if (kept.proposals.some(({ canonical, text }) => subjectOf(canonical) === subject && text !== leaves.text)) return kept;
+  return {
+    own: kept.own,
+    proposals: [...kept.proposals.filter(({ canonical }) => subjectOf(canonical) !== subject), { ...leaves, sent: true }],
+  };
 }
-
-/** The question or the check that a proposal is about: its id stays when its words change. Without an id, its words are all there is. */
-const subjectOf = (canonical: string) => /^(?:question:\S+|check:[^\s:]+:\S+)(?= )/.exec(canonical)?.[0] ?? canonical;
 
 /**
  * A new proposal takes the field. One that the owner changed, sent, or gave files to, waits under it: they find
- * it back when this one leaves. One that nobody touched makes room.
+ * it back when this one leaves. One that nobody touched makes room. What they wrote already joins what they wrote
+ * here about the same thing.
  */
 export function propose({ own, proposals }: Writing, reference: ChatReference, files: readonly { about?: string }[]): Writing {
-  const { label, canonical, text = '' } = reference;
-  const touched = (one: Proposal) =>
-    one.sent || one.text !== one.proposed || files.some(({ about }) => about === one.canonical);
+  const { label, canonical, text = '', unfinished, wrote, note } = reference;
+  const hasFile = (one: Proposal) => files.some(({ about }) => about === one.canonical);
+  const touched = (one: Proposal) => one.sent || one.text !== one.proposed || hasFile(one);
   const known = proposals.find((one) => subjectOf(one.canonical) === subjectOf(canonical));
   const kept = proposals.filter((one) => one !== known && touched(one));
-  return { own, proposals: [...kept, known && touched(known) ? known : { label, canonical, proposed: text, text }] };
+  const merged = known && wrote ? [...new Set([said(known), wrote])].filter(Boolean).join('\n\n') : known?.text;
+  const keepKnown = known && (known.sent || hasFile(known) || (touched(known) && !!merged?.trim()));
+  const last = keepKnown
+    ? known.sent || hasFile(known)
+      ? { ...known, text: merged ?? known.text }
+      : { ...known, label, canonical, text: merged ?? known.text }
+    : { label, canonical, proposed: text, text: wrote ?? text, ...(unfinished && { unfinished }) };
+  return { own, proposals: [...kept, { ...last, ...(note && { note }) }] };
 }
+
+/** Whether a reference targets a proposal already in the field. While that one is on its way it waits so its receipt does not consume the new reference. */
+export const joins = ({ proposals }: Writing, { canonical }: ChatReference) =>
+  proposals.some((one) => subjectOf(one.canonical) === subjectOf(canonical));
 
 /** Each file with what it is for. One whose proposal has left without it waits in the field of the owner. */
 export const housed = <File extends { about?: string }>(files: readonly File[], { proposals }: Writing): File[] =>
@@ -93,9 +148,17 @@ export const housed = <File extends { about?: string }>(files: readonly File[], 
 export const putAway = ({ own, proposals }: Writing): Writing =>
   proposals.length ? { own, proposals: proposals.slice(0, -1) } : { own: '', proposals };
 
+/** The same without the proposals on top that the owner emptied: what is under them waits too. */
+export const uncovered = (writing: Writing): Writing =>
+  writing.proposals.length && !inField(writing).trim() ? uncovered(putAway(writing)) : writing;
+
 /** Which text a message is about: the proposal that it answers when it is still there, else the text of the owner. */
-export const answers = ({ proposals }: Writing, sent: StoredPendingMessage) =>
-  proposals.find(({ canonical }) => canonical === matchRecoveredDraft(sent, null).reference)?.canonical;
+export const answers = ({ proposals }: Writing, sent: StoredPendingMessage) => {
+  const { reference } = matchRecoveredDraft(sent, null);
+  return reference === undefined
+    ? undefined
+    : proposals.find(({ canonical }) => subjectOf(canonical) === subjectOf(reference))?.canonical;
+};
 
 /**
  * What this window has goes over what the `device` keeps, for the texts that the owner `wrote` here: `undefined` is
@@ -104,18 +167,23 @@ export const answers = ({ proposals }: Writing, sent: StoredPendingMessage) =>
 export function over(device: Writing, shown: Writing, wrote: ReadonlySet<string | undefined>): Writing {
   const here = shown.proposals.filter(({ canonical }) => wrote.has(canonical));
   const inFront = here.filter((one) => one === shown.proposals.at(-1));
-  const missing = here.filter((one) => !device.proposals.some(({ canonical }) => canonical === one.canonical));
+  const missing = here.filter(
+    (one) => !device.proposals.some(({ canonical }) => subjectOf(canonical) === subjectOf(one.canonical)),
+  );
   return {
     own: wrote.has(undefined) ? shown.own : device.own,
     proposals: [
       ...missing.filter((one) => !inFront.includes(one)),
       ...device.proposals
-        .filter((one) => !inFront.some(({ canonical }) => canonical === one.canonical))
-        .map((one) => here.find(({ canonical }) => canonical === one.canonical) ?? one),
+        .filter((one) => !inFront.some(({ canonical }) => subjectOf(canonical) === subjectOf(one.canonical)))
+        .map((one) => here.find(({ canonical }) => subjectOf(canonical) === subjectOf(one.canonical)) ?? one),
       ...inFront,
     ],
   };
 }
+
+/** What leaves when the owner sends files without writing any words. */
+export const attachmentOnly = 'Analyse les pièces jointes.';
 
 /**
  * Without a receipt left to read, a text has left when the device no longer keeps it and the conversation has a
@@ -130,15 +198,49 @@ export function remaining(
 ): Writing {
   const sent = messages.map(extractOriginalDraftFromBody);
   const subject = (about?: string) => about && subjectOf(about);
-  const left = (words: string, about?: string) =>
-    !here(about) && sent.some(({ text, reference }) => text === words && subject(reference) === subject(about));
+  const left = (words: string, about?: string, fallback?: string) =>
+    !here(about) &&
+    sent.some(
+      ({ text, reference }) =>
+        (text === words || (fallback !== undefined && text === fallback)) && subject(reference) === subject(about),
+    );
   return {
     own: !device.own && left(own) ? '' : own,
     proposals: proposals.filter(
-      ({ canonical, text }) =>
-        device.proposals.some((one) => subjectOf(one.canonical) === subjectOf(canonical)) || !left(text, canonical),
+      (one) =>
+        device.proposals.some((kept) => subjectOf(kept.canonical) === subjectOf(one.canonical)) ||
+        !left(one.text, one.canonical, said(one) ? undefined : attachmentOnly),
     ),
   };
+}
+
+/** The most that a message holds, for the Chief as for an agent. */
+const bytes = 8192;
+/** A subject told in fewer characters is never cut. */
+const least = 200;
+
+/**
+ * What leaves: what it is about on a line of its own, then the words and the files. When they do not fit together
+ * the end of a long subject gives way, and « … » shows it. Null when it is too long all the same.
+ */
+export function letter(about: Pick<Proposal, 'canonical'> | undefined, ...parts: string[]) {
+  const encoder = new TextEncoder();
+  const told = (subject = '') => [subject && `Réf : ${subject}`, ...parts].filter(Boolean).join('\n\n');
+  const room = (body: string) => bytes - encoder.encode(body).length;
+  const whole = told(about?.canonical);
+  if (room(whole) >= 0) return whole;
+  const { canonical = '' } = about ?? {};
+  const prefix = /^(?:question:\S+|check:[^\s:]+:\S+|thread:\S+) /.exec(canonical)?.[0] ?? '';
+  // TextEncoder.encodeInto().read counts UTF-16 code units (matching String.slice), not UTF-8 bytes.
+  const { read } = encoder.encodeInto(canonical, new Uint8Array(Math.max(0, room(told('…')))));
+  return read < Math.max(least, prefix.length + 20) ? null : told(canonical.slice(0, read) + '…');
+}
+
+/** An agent has a message, and its receipt holds nothing else: the text that made it has left. */
+export function delivered({ own, proposals }: Writing, message: string): Writing {
+  const left = proposals.find((one) => letter(one, one.text) === message);
+  if (left) return { own, proposals: proposals.filter((one) => one !== left) };
+  return { own: own === message ? '' : own, proposals };
 }
 
 /**
@@ -157,11 +259,14 @@ export function received(
   keeps = false,
 ): Writing {
   const { reference } = matchRecoveredDraft(sent, null);
-  const about = proposals.find(({ canonical }) => canonical === reference);
+  const about =
+    reference === undefined
+      ? undefined
+      : proposals.find(({ canonical }) => subjectOf(canonical) === subjectOf(reference));
   if (keeps || (!about && (sent.reference || (apart && sent.draft === undefined)))) return { own, proposals };
   const { clearDraft } = matchRecoveredDraft(sent, about?.text ?? own);
   if (!clearDraft) return { own, proposals };
-  if (about && files.some((file) => file.about === reference))
+  if (about && files.some((file) => file.about === about.canonical || file.about === reference))
     return { own, proposals: proposals.map((one) => (one === about ? { ...one, sent: undefined } : one)) };
   return about ? { own, proposals: proposals.filter((one) => one !== about) } : { own: '', proposals };
 }

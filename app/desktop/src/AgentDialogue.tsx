@@ -1,19 +1,25 @@
 import { localStore } from './localKeys';
 import { grow } from './growth';
 import { missionTitle } from './Titles';
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { ArrowUp } from 'lucide-react';
+import { About, useItsEnd } from '#components/about';
 import { FootLine } from '#components/foot-line';
 import { Stopped } from '#components/stopped';
 import { Button, firstClick } from '#components/ui/button';
 import type { AgentExactRef } from './agents';
 import { dateLabel } from './board';
-import type { Member, Mission, Scope } from './desktop';
+import { agentFinished } from './correction';
+import { hears, type Member, type Mission, type Scope } from './desktop';
 import {
   cachePrefix, exchange, memory, operationId, submitsMessage,
   type AgentMessage, type AgentLine, type AgentTarget, type AgentThread,
 } from './dialogue';
 import type { Entry } from './session';
+import {
+  delivered, inField, keepWriting, letter, propose, putAway, readWriting, sending as onItsWay, toSend, typed, uncovered,
+  type ChatReference, type Writing,
+} from './writing';
 
 export type AgentContact = { target: AgentTarget; name: string; mission: string };
 export type WriteAgent = (mission: Mission, member: Member) => void;
@@ -35,10 +41,19 @@ export const targetOf = ({ board }: Scope, ref?: AgentExactRef | null): AgentTar
     : null;
 
 /** What waits in the field of an agent, on this device. */
-export function agentDraft(scope: Scope, target: AgentTarget) {
-  const draft = threadKey(scope, target) + ':draft';
-  return memory.get(draft) ?? saved(draft) ?? '';
+function waiting(key: string): Writing {
+  try {
+    return memory.get(key) ?? readWriting(key);
+  } catch {
+    return { own: '', proposals: [] };
+  }
 }
+
+/** The words that would show in it, or that wait under a proposal without a word. */
+export const agentDraft = (scope: Scope, target: AgentTarget) => inField(uncovered(waiting(threadKey(scope, target))));
+
+/** What the send button sends. Null when it is too long. */
+const letterOf = (writing: Writing) => letter(writing.proposals.at(-1), inField(writing));
 
 // A retry shares its operation with the first send. Mark it locally so a
 // delayed refusal of that first send cannot erase an outstanding retry.
@@ -147,7 +162,7 @@ export function AgentArchive({ scope, select }: { scope: Scope; select: (contact
  * What the owner reads of an agent, and writes to it. It holds for one exact agent: another one has its own.
  * Its session is read once when its page shows, and again when it moved.
  */
-export function useAgentDialogue({ scope, target, name, moved, shown, reads, often, onSent }: {
+export function useAgentDialogue({ scope, target, name, moved, shown, reads, often, onSent, reference, onReferenced }: {
   scope: Scope;
   /** None when this host gives no way to it. */
   target: AgentTarget | null;
@@ -161,11 +176,13 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
   often: boolean;
   /** Fleet has the message that the owner sent. A receipt found later is not told. */
   onSent: () => void;
+  /** What the app proposes to tell it, until its field has it. */
+  reference?: ChatReference;
+  onReferenced: () => void;
 }) {
   const { board, disabled } = scope;
   const epoch = board.desktop.feed.cursor.epoch;
   const key = target ? threadKey(scope, target) : '';
-  const draft = key + ':draft';
   const receipt = key + ':pending';
   const sending = useRef(false);
   const [call, wait] = useState<'send' | 'check'>();
@@ -184,17 +201,20 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
   /** The messages before are what could not be read. */
   const [missed, miss] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [text, change] = useState(() => (target ? agentDraft(scope, target) : ''));
+  const [writing, change] = useState(() => waiting(key));
   const [sendingText, setSendingText] = useState('');
+  const about = writing.proposals.at(-1);
+  const text = inField(writing);
+  const ready = !!toSend(writing).trim();
   const [pending, remember] = useState(() => (target ? pendingOperation(receipt) : null));
   const [missing, markMissing] = useState(false);
-  const [unsaved, markUnsaved] = useState(() => memory.has(draft));
+  const [unsaved, markUnsaved] = useState(() => memory.has(key));
   const [seen, see] = useState(shown);
   if (shown !== seen) {
     see(shown);
     /** Another window of this device can have written there since. */
     if (shown && target && !busy) {
-      change(agentDraft(scope, target));
+      change(waiting(key));
       remember(pendingOperation(receipt));
     }
   }
@@ -211,7 +231,7 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
     busy ||
     (live === undefined ? readFailed : !live) ||
     !worker ||
-    !['working', 'blocked', 'sleeping'].includes(worker.state);
+    !hears(worker);
   const extended = !!board.desktop.agentStream;
 
   /** A read is tied to one immutable contact. Board refreshes must not starve a slow SSH read. */
@@ -300,23 +320,29 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
     markMissing(false);
   }
 
-  function edit(value: string) {
-    change(value);
-    warn('');
+  function write(next: Writing) {
+    change(next);
     try {
-      if (value) localStore.setItem(draft, value);
-      else localStore.removeItem(draft);
-      memory.delete(draft);
+      keepWriting(key, next);
+      if (next.own || next.proposals.length > 0) localStore.setItem(key + ':rev', operationId());
+      else localStore.removeItem(key + ':rev');
+      memory.delete(key);
       markUnsaved(false);
     } catch {
-      memory.set(draft, value);
+      memory.set(key, next);
       markUnsaved(true);
     }
   }
-  function settle(message: AgentMessage) {
-    const operation = message.operation;
-    if (pendingOperation(receipt) === operation && message.message === text && saved(draft) === text) edit('');
-    else change(saved(draft) ?? '');
+  /** A message to verify keeps the field: sent again, it is the same. */
+  useLayoutEffect(() => {
+    if (!reference || !target || pending) return;
+    write(propose(waiting(key), reference, []));
+    onReferenced();
+  }, [reference, pending]);
+  function settle({ operation, message }: AgentMessage) {
+    const kept = waiting(key);
+    if (pendingOperation(receipt) === operation) write(delivered(kept, message));
+    else change(kept);
     forget(operation);
     warn('');
   }
@@ -327,21 +353,24 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
       sending.current ||
       disabled ||
       loading ||
-      (check ? !pending : locked || !text.trim() || (!!pending && !missing))
+      (check ? !pending : locked || !ready || (!!pending && !missing))
     )
       return;
-    if (!check && new TextEncoder().encode(text).length > 8192) {
+    const body = check ? undefined : letterOf(writing);
+    if (body === null) {
       warn('Message trop long. Limite de 8 Kio.');
       return;
     }
     const operation = pending ?? operationId();
     if (!check) {
       try {
-        if (saved(draft) !== text || pendingOperation(receipt) !== pending) {
+        const kept = readWriting(key);
+        if (letterOf(kept) !== body || pendingOperation(receipt) !== pending) {
           warn('Ce brouillon a changé sur ce poste. Rouvre le fil avant de poursuivre.');
           return;
         }
         localStore.setItem(receipt, pending ? 'retry:' + operation : operation);
+        if (about) write(onItsWay(writing, { reference: about.canonical }, kept));
       } catch {
         warn('Reçu impossible à conserver. Rien envoyé.');
         return;
@@ -349,7 +378,7 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
       remember(operation);
     }
     sending.current = true;
-    if (!check) setSendingText(text);
+    if (!check) setSendingText(body ?? text);
     wait(check ? 'check' : 'send');
     markMissing(false);
     warn('');
@@ -358,13 +387,13 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
         target,
         epoch,
         operation,
-        ...(check ? {} : { message: text }),
+        ...(check ? {} : { message: body }),
       });
       if (!message) {
         markMissing(true);
         return;
       }
-      if (!matches(target, message) || message.operation !== operation || (!check && message.message !== text)) throw new Error();
+      if (!matches(target, message) || message.operation !== operation || (!check && message.message !== body)) throw new Error();
       settle(message);
       if (!check) onSent();
       show((items) => [...items.filter((m) => m.seq !== message.seq), message].sort((a, b) => a.seq - b.seq));
@@ -403,7 +432,8 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
       ? [{ key: 'reply' + m.seq, time: m.answered, kind: 'reply', body: m.reply } as const]
       : []),
   ]);
-  if (call === 'send') entries.push({ key: 'request' + pending, time: Infinity, kind: 'mine', body: sendingText, status: 'Envoi…' });
+  if (call === 'send')
+    entries.push({ key: 'request' + pending, time: Infinity, kind: 'mine', body: sendingText, status: 'Envoi…' });
   const kinds = { task: 'brief', terminal: 'step', agent: 'said', outgoing: 'peer', incoming: 'peer' } as const;
   for (const { id, at, source, peer, text } of extended ? stream : []) {
     const other = peer || 'Autre agent';
@@ -444,9 +474,50 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
       again((n) => n + 1);
     },
     text,
-    edit,
+    /** The owner has something to send. */
+    ready,
+    /** What waits here, even under a text that they emptied. */
+    kept: inField(uncovered(writing)).trim(),
+    edit(value: string) {
+      write(typed(writing, value));
+      warn('');
+    },
     /** A message on its way is in the discussion. It comes back here when it could not leave. */
     written: call === 'send' ? '' : text,
+    proposals: call === 'send' ? [] : writing.proposals,
+    putAway() {
+      write(putAway(writing));
+      warn('');
+    },
+    /**
+     * What waits on this device, to go on with the Chief once this agent reads nothing more. It stays until the Chief's
+     * field has it, and for good when the owner went on with it meanwhile. None when it has left since this page showed.
+     */
+    take(): Partial<ChatReference> | undefined {
+      const now = waiting(key);
+      const rev = saved(key + ':rev');
+      change(now);
+      const left = uncovered(now);
+      const words = inField(left);
+      if (!words.trim()) return;
+      const top = left.proposals.at(-1);
+      return {
+        ...(top && { label: top.label, canonical: top.canonical, text: top.proposed, unfinished: top.unfinished }),
+        wrote: toSend(left) || (top && words !== top.proposed ? words : undefined),
+        note: agentFinished,
+        taken() {
+          const kept = uncovered(waiting(key));
+          if (
+            saved(key + ':rev') !== rev ||
+            (memory.has(key) && memory.get(key) !== now) ||
+            kept.proposals.at(-1)?.canonical !== top?.canonical ||
+            inField(kept) !== words
+          )
+            return;
+          write(putAway(kept));
+        },
+      };
+    },
     send,
     forget,
     warn,
@@ -469,7 +540,7 @@ export type Dialogue = ReturnType<typeof useAgentDialogue>;
  * these buttons can go.
  */
 export function halts(dialogue: Dialogue, focus: () => void): ReactNode {
-  const { text, send, forget, warn, call, pending, missing, error, unsaved, readFailed, locked, closed, offered, retry } = dialogue;
+  const { text, ready, kept, send, forget, warn, call, pending, missing, error, unsaved, readFailed, locked, closed, offered, retry } = dialogue;
   const way = (label: string, act: () => void, off = false) => (
     <Button variant="link" className="border-0 p-0 text-foreground phone:min-h-11" disabled={off} onClick={firstClick(() => {
       focus();
@@ -488,7 +559,7 @@ export function halts(dialogue: Dialogue, focus: () => void): ReactNode {
       ].join(' ')}>
         <div className="flex flex-wrap gap-x-4">
           {way('Vérifier le reçu', () => void send(true), !!call)}
-          {missing && text && way('Réessayer le même envoi', () => void send(false), locked || !text.trim())}
+          {missing && text && way('Réessayer le même envoi', () => void send(false), locked || !ready)}
           {why && way('Quitter la vérification', () => {
             try {
               forget(pending);
@@ -504,13 +575,13 @@ export function halts(dialogue: Dialogue, focus: () => void): ReactNode {
   if (unsaved) return <Stopped cause="Brouillon en mémoire uniquement." />;
   if (readFailed) {
     return (
-      <Stopped cause="Lecture du fil privé impossible." kept={!!text}>
+      <Stopped cause="Lecture du fil privé impossible." kept={!!kept}>
         {way('Actualiser le fil', retry)}
       </Stopped>
     );
   }
-  if (closed) return <Stopped cause="Travail terminé ou indisponible · Lecture seule." kept={!!text} />;
-  return !offered && <Stopped cause="Envoi indisponible · Lecture seule." kept={!!text} />;
+  if (closed) return <Stopped cause="Travail terminé ou indisponible · Lecture seule." kept={!!kept} />;
+  return !offered && <Stopped cause="Envoi indisponible · Lecture seule." kept={!!kept} />;
 }
 
 /** The live field of an agent, and what stops the owner above it. */
@@ -523,24 +594,36 @@ export function AgentField({ dialogue, name, field, line, write }: {
   /** The owner writes here from now on. */
   write: () => void;
 }) {
-  const { text, written, edit, send, pending, unsaved, locked, closed, offered, loading, call } = dialogue;
+  const { ready, written, proposals, putAway, edit, send, pending, unsaved, locked, closed, offered, loading, call } = dialogue;
+  const about = useId();
   useLayoutEffect(() => {
     const el = field.current;
     // In a low window a line typed pushes the button below the fold. Bring it back.
     if (el && grow(el) && document.activeElement === el) el.parentElement!.scrollIntoView({ block: 'nearest' });
   }, [written, field]);
+  useItsEnd(field, proposals.at(-1));
   return (
     <>
       <FootLine>
         {halts(dialogue, () => field.current?.focus({ preventScroll: true }))}
         {line}
       </FootLine>
-      <div className="composer-box flex items-end gap-2">
+      <div className="composer-box flex flex-wrap items-end gap-2">
+        <About
+          id={about}
+          proposals={proposals}
+          disabled={!!pending}
+          putAway={() => {
+            putAway();
+            field.current?.focus({ preventScroll: true });
+          }}
+        />
         <textarea
           spellCheck={false}
           autoCorrect="off"
           ref={field}
           aria-label={'Message direct à ' + name}
+          aria-describedby={proposals.length ? about : undefined}
           placeholder="Écrire à l’agent…"
           className="min-h-8 min-w-0 flex-1 p-1 phone:min-h-11 phone:py-2.5"
           rows={1}
@@ -558,12 +641,12 @@ export function AgentField({ dialogue, name, field, line, write }: {
           onChange={(e) => edit(e.target.value)}
         />
         <Button
-          variant={text.trim() && !pending ? 'default' : 'outline'}
+          variant={ready && !pending ? 'default' : 'outline'}
           size="icon"
           className="phone:size-11"
           aria-label={'Envoyer à ' + name}
           title={`Envoyer à ${name} (Entrée · Maj+Entrée pour une ligne)`}
-          disabled={locked || loading || !!pending || !text.trim() || unsaved}
+          disabled={locked || loading || !!pending || !ready || unsaved}
           onClick={firstClick(() => void send(false))}
         >
           <ArrowUp aria-hidden className="size-4" />

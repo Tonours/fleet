@@ -30,6 +30,7 @@ import {
   type FormEvent,
   type ReactNode,
 } from 'react';
+import { About, Sent, useItsEnd } from '#components/about';
 import { Answered, bubble } from '#components/answered';
 import { Signed } from '#components/chief';
 import { Disclosure } from '#components/disclosure';
@@ -67,8 +68,8 @@ import {
 } from './dialogue';
 import type { Given } from './useAnswers';
 import {
-  answers, housed, inField, over, propose, putAway, received, remaining, restored, sending, typed,
-  type ChatReference, type Writing,
+  answers, attachmentOnly, housed, inField, joins, keepWriting, letter, over, propose, putAway, received, remaining, restored, sending,
+  toSend, typed, type ChatReference, type Writing,
 } from './writing';
 import {
   INLINE_DEFAULT_PROFILE_ID,
@@ -436,10 +437,6 @@ function ProfilePicker({
   );
 }
 
-/** The first words of a reference are for the Chief: what the owner reads comes after them. */
-const subjectOf = (reference: string) =>
-  reference.replace(/^(?:question|check):\S+ /, '').replace(/^(?:pr|review):/, 'la PR ');
-
 function UserMessageBubble({ raw, sent, at }: { raw: string; sent: number; at: string }) {
   const parsed = parseUserMessage(raw);
   return (
@@ -447,11 +444,7 @@ function UserMessageBubble({ raw, sent, at }: { raw: string; sent: number; at: s
       <h3 className="sr-only">
         Toi, <time>{dateLabel(sent, at)}</time>
       </h3>
-      {parsed.ref && (
-        <p data-part="about" className="m-0 mb-1 text-muted-foreground">
-          À propos de <References text={subjectOf(parsed.ref)} />
-        </p>
-      )}
+      {parsed.ref && <Sent reference={parsed.ref} />}
       {parsed.attachments.length > 0 && (
         <div className={cn('flex flex-wrap items-start gap-2', parsed.text && 'mb-2')}>
           {parsed.attachments.map((item, idx) => (
@@ -1008,13 +1001,7 @@ export function Conversation({
     // Under 30rem of height the field is not pinned: a line typed pushes its button below the fold. Bring it back.
     if (taller) el.closest('[data-part=composer]')?.scrollIntoView({ block: 'nearest' });
   }, [draft]);
-  /** Another text takes the field: the owner goes on at its end. */
-  useLayoutEffect(() => {
-    const el = composerInput.current;
-    if (!el?.matches(':focus')) return;
-    el.setSelectionRange(el.value.length, el.value.length);
-    el.scrollTop = el.scrollHeight;
-  }, [about?.canonical]);
+  useItsEnd(composerInput, about);
   const [storageIssue, setStorageIssue] = useState(false);
   const alive = useRef(true);
   const sequence = useRef(0);
@@ -1046,6 +1033,7 @@ export function Conversation({
           : 'Lecture à vérifier. Les données affichées peuvent être anciennes.',
     );
   }
+  /** Whether this device keeps it. */
   function write(next: Writing) {
     latest.current = next;
     setWriting(next);
@@ -1055,22 +1043,16 @@ export function Conversation({
     }
     const key = prefix + id.current;
     try {
-      const { own, proposals } = next;
-      /** A text of the owner has its list beside it, even empty: without one it would pass for the one draft of an older app. */
-      for (const [name, text] of [
-        [':draft', own],
-        [':about:draft', kept ? JSON.stringify(proposals) : ''],
-      ]) {
-        if (text) localStore.setItem(key + name, text);
-        else localStore.removeItem(key + name);
-      }
+      keepWriting(key, next);
       if (!kept && !attachments.length) {
         localStore.removeItem(key + ':draft-profile');
         setDraftDefaultAnchor(undefined);
       }
       setStorageIssue(false);
+      return true;
     } catch {
       setStorageIssue(true);
+      return false;
     }
   }
   /** The files being read, by what they are for. */
@@ -1084,10 +1066,14 @@ export function Conversation({
     wrote.current.delete(canonical);
   }
   /** Another window may have written since: what the device keeps goes before what this one shows, if it could keep it. */
-  function newest(message: StoredPendingMessage) {
-    const [own, about] = [':draft', ':about:draft'].map((name) => localStorage.getItem(prefix + id.current + name));
-    const writing = storageIssue || (own === null && about === null) ? latest.current : restored(own, about, message);
-    return { writing, apart: about !== null };
+  function newest(message?: StoredPendingMessage) {
+    try {
+      const [own, about] = [':draft', ':about:draft'].map((name) => localStorage.getItem(prefix + id.current + name));
+      const writing = storageIssue || (own === null && about === null) ? latest.current : restored(own, about, message);
+      return { writing, apart: about !== null };
+    } catch {
+      return { writing: latest.current, apart: false };
+    }
   }
   /** The Chief or the queue has a message: its text and its files are no longer to send. */
   function arrived(message: StoredPendingMessage) {
@@ -1111,9 +1097,18 @@ export function Conversation({
   }
   useLayoutEffect(() => {
     if (!reference || !page) return;
-    write(propose(latest.current, reference, [...attachments, ...reads.current]));
+    const base = over(newest().writing, latest.current, wrote.current);
+    if ((busy || uncertain) && joins(base, reference)) return;
+    const next = propose(base, reference, [...attachments, ...reads.current]);
+    const top = next.proposals.at(-1)?.canonical;
+    const prior = base.proposals.find((one) => !next.proposals.some((kept) => kept.canonical === one.canonical));
+    if (write(next)) reference.taken?.();
+    if (top && (reference.wrote || (prior && wrote.current.has(prior.canonical)))) {
+      if (prior && prior.canonical !== top) wrote.current.delete(prior.canonical);
+      wrote.current.add(top);
+    }
     onReferenced?.();
-  }, [reference, page]);
+  }, [reference, page, busy, uncertain]);
 
   useEffect(() => {
     if (!active || scope.disabled || busy || (!id.current && paused)) return;
@@ -1578,14 +1573,8 @@ export function Conversation({
         return;
       }
     }
-    const textPart = draft.trim() ? draft : 'Analyse les pièces jointes.';
-    const parts = [
-      about ? `Réf : ${about.canonical}` : '',
-      textPart,
-      attachmentLines,
-    ].filter(Boolean);
-    const body = parts.join('\n\n');
-    if (new TextEncoder().encode(body).length > 8192) {
+    const body = letter(about, words.trim() ? words : attachmentOnly, attachmentLines);
+    if (body === null) {
       setBusy(false);
       setFeedback('Message trop long. Limite de 8 Kio.');
       return;
@@ -1793,7 +1782,8 @@ export function Conversation({
   const subjectId = useId();
   const refresh = clearKey && scope.board.desktop.chiefFresh;
   const locked = disabled || uncertain || isPending;
-  const sendable = !!draft.trim() || files.length > 0;
+  const words = toSend(writing);
+  const sendable = !!words.trim() || files.length > 0;
   const halted =
     stopped ||
     (page && !messageAvailable && (
@@ -2065,25 +2055,16 @@ export function Conversation({
                 onClick={wake}
               />
             )}
-            {about && (
-              <p id={subjectId} inert={!!wake} data-part="about" className="m-0 flex items-center justify-between gap-2 pl-1">
-                <span className="min-w-0 truncate">À propos de {about.label}</span>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="shrink-0 phone:size-11"
-                  aria-label={writing.proposals.length > 1 ? 'Retirer' : 'Retirer, et reprendre ton brouillon'}
-                  title="Retirer"
-                  disabled={busy || uncertain}
-                  onClick={() => {
-                    leaveField();
-                    composerInput.current?.focus({ preventScroll: true });
-                  }}
-                >
-                  <X aria-hidden className="size-4" />
-                </Button>
-              </p>
-            )}
+            <About
+              id={subjectId}
+              proposals={writing.proposals}
+              inert={!!wake}
+              disabled={busy || uncertain}
+              putAway={() => {
+                leaveField();
+                composerInput.current?.focus({ preventScroll: true });
+              }}
+            />
             {files.length > 0 && (
               <div inert={!!wake} className="flex flex-wrap items-center gap-2 p-1 pb-2">
                 {files.map((item) =>
@@ -2144,7 +2125,7 @@ export function Conversation({
                 queueing && messageAvailable
                   ? 'Ajouter une consigne après la réponse…'
                   : about
-                  ? 'Poser une question sur cet élément…'
+                  ? about.note ? 'Demander une suite au Chief…' : 'Poser une question sur cet élément…'
                   : subject
                     ? 'Parler de cette mission…'
                     : messageAvailable ? 'Écrire au Chief…' : 'Préparer un brouillon…'

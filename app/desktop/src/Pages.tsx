@@ -11,7 +11,7 @@ import { follow, turn, type Asking, type AtRest, type Known } from './beside';
 import { DecidedPage } from './Decided';
 import type { AnswerKeys } from './Decision';
 import type { Reading, Scope, Space } from './desktop';
-import type { Decided } from './dialogue';
+import type { Decided, DecidedItem } from './dialogue';
 import { useMedia } from './media';
 import { holdFocus, modalOpen } from './modal';
 import { Subject } from './Subject';
@@ -51,6 +51,8 @@ interface Opened {
 interface OpenSubject extends Opened {
   /** Its field is alive. */
   writing?: boolean;
+  /** What the app proposes to tell it, until its field has it. */
+  reference?: ChatReference;
   /** Gives the focus back to its name, which kept it while a key passed over it. */
   back?: () => void;
 }
@@ -341,16 +343,19 @@ export function usePages(
     arrive({ key: atRest, arrival: {} });
   }
 
-  /** The page of this exact agent, and the focus on its title. Opening is reading: a field that is alive stays so. */
-  function reveal(ref: AgentExactRef, invalid = false, from?: Space) {
+  /**
+   * The page of this exact agent, and the focus on its title. Opening is reading: a field that is alive stays so.
+   * With a `reference` it opens to write: the focus goes to its field, over the words that are proposed.
+   */
+  function reveal(ref: AgentExactRef, invalid = false, from?: Space, reference?: ChatReference) {
     act();
     const origin = from ?? subject?.from;
-    const writing = !!subject?.writing && same(ref, read?.ref);
+    const writing = !!reference || (!!subject?.writing && same(ref, read?.ref));
     if (!writing && !invalid && !origin && showsBy(ref)) {
       if (mine(ref)) take();
       return settle();
     }
-    put(ref, { from: origin, writing, arrival: { back: opener() } }, invalid);
+    put(ref, { from: origin, writing, reference, arrival: { back: opener(), writes: !!reference } }, invalid);
   }
 
   return {
@@ -384,6 +389,7 @@ export function usePages(
         closes: open && !settled,
         walked: !!walked,
         writing: open && !!subject.writing,
+        reference: open ? subject.reference : undefined,
       };
     }),
     list: list && {
@@ -414,6 +420,8 @@ export function usePages(
       if (ref) reveal(ref);
     },
     open: reveal,
+    /** The field of the subject holds the words that it was opened with. */
+    referenced: () => set((open) => ({ ...open, subject: open.subject && { ...open.subject, reference: undefined } })),
     /** Its page shows, and the focus stays on its name. The field where the owner writes does not leave. */
     walk(id: string) {
       const ref = find(id);
@@ -473,11 +481,11 @@ function reference(ref: AgentExactRef, name: string, board: Reading): ChatRefere
   const member = board.desktop.missions
     .find(({ id }) => id === ref.missionId)
     ?.members.find(({ id, generation }) => id === ref.memberId && generation === ref.generation);
-  return { label: name, canonical: `thread:${ref.memberId} ${member ? `${member.project}/${member.slug}` : name}` };
+  return { label: name, canonical: `thread:${encodeURI(ref.memberId)} ${member ? `${member.project}/${member.slug}` : name}` };
 }
 
 export function Pages({
-  pages: { columns, three, all, groups, subjects, list, subject, reading, empty, open, write, openList },
+  pages: { columns, three, all, groups, subjects, list, subject, reading, empty, open, referenced, write, openList },
   scope,
   waits,
   keys,
@@ -485,6 +493,7 @@ export function Pages({
   close,
   reach,
   talk,
+  takeBack,
   onSent,
   openQueue,
   openBlockages,
@@ -500,6 +509,8 @@ export function Pages({
   reach: (item?: Waiting) => () => void;
   /** Writes to the Chief. None when it cannot be written to. */
   talk?: (about: ChatReference) => void;
+  /** Writes to who can hear that the owner takes a decision back. None when the Chief cannot be written to. */
+  takeBack?: (item: DecidedItem, origin?: Reading) => void;
   /** A message left for an agent. */
   onSent: () => void;
   /** Today's whole queue. */
@@ -520,7 +531,8 @@ export function Pages({
           asks={asks}
           waits={waits}
           respond={waits ? reach(waits) : asks && !columns ? reach() : undefined}
-          talk={talk && ref && item ? () => talk(reference(ref, item.name, board)) : undefined}
+          talk={talk && ref && item ? (words) => talk({ ...reference(ref, item.name, board), ...words }) : undefined}
+          onReferenced={referenced}
           keys={keys}
           one={!columns}
           three={three}
@@ -553,7 +565,7 @@ export function Pages({
           close={list.closes ? () => close('list') : undefined}
         >
           {(kind) => {
-            if (kind.kind === 'decided') return <DecidedPage decided={kind.decided} board={kind.board} />;
+            if (kind.kind === 'decided') return <DecidedPage decided={kind.decided} board={kind.board} takeBack={takeBack} />;
             const rows: Row[] = waits.map((one) => ({
               id: one.key,
               name: one.name ?? one.line,

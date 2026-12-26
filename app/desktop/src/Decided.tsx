@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Door } from '#components/request';
 import { Button } from '#components/ui/button';
 import { cn } from '#lib/utils';
 import { dateLabel } from './board';
@@ -39,16 +40,38 @@ export function DecidedLine({ decided, open }: { decided: Decided; open: () => v
   );
 }
 
-/** « Export csv, hier, 21:40. » By the name of its thread, else by the one that the daemon kept. */
-export function AskedBy({ item, board, when }: { item: DecidedItem; board: Reading; when: (at: string) => string }) {
+/**
+ * « Export csv, hier, 21:40. Revenir dessus » By the name of its thread, else by the one that the daemon kept. When no
+ * agent asked, nobody would hear that the owner takes it back.
+ */
+export function AskedBy({ item, question, board, when, takeBack, children }: {
+  item: DecidedItem;
+  /** The id of its question on the page. */
+  question: string;
+  board: Reading;
+  when: (at: string) => string;
+  /** Without it, the decision is only told. */
+  takeBack?: (item: DecidedItem, origin?: Reading) => void;
+  /** Said after its date. */
+  children?: ReactNode;
+}) {
   const { thread, asker, at } = item;
   const who = whoIs(thread, asker, board);
   const said = when(at);
   return (
     <>
-      {who ? <span title={wholeName(who, board)}>{distinctNames(twinsOf(who, board), board)(who)}</span> : 'On demandait'},{' '}
+      {who ? <span title={wholeName(who, board)}>{distinctNames(twinsOf(who, board), board)(who)}</span> : thread ? 'Un agent' : 'On demandait'},{' '}
       <time dateTime={at}>{said}</time>
       {point(said)}
+      {children}
+      {takeBack && (who || thread) && (
+        <>
+          {' '}
+          <Door open={() => takeBack(item, board)} aria-describedby={question}>
+            Revenir dessus
+          </Door>
+        </>
+      )}
     </>
   );
 }
@@ -57,10 +80,15 @@ export function AskedBy({ item, board, when }: { item: DecidedItem; board: Readi
  * What « Tranché pour toi » holds, five answers at a time. Its title and its frame belong to its place. It keeps
  * what it was opened with, and `board`, the reading that names the agents: a later one changes nothing in it.
  */
-export function DecidedPage({ decided, board }: { decided: Decided; board: Reading }) {
+export function DecidedPage({ decided, board, takeBack }: {
+  decided: Decided;
+  board: Reading;
+  takeBack?: (item: DecidedItem, origin?: Reading) => void;
+}) {
   const { at: now } = usePoll();
   const { items } = decided;
   const box = useRef<HTMLDivElement>(null);
+  const page = useId();
   useStill(box);
   const [shown, show] = useState(step);
   const rest = items.length - shown;
@@ -81,12 +109,15 @@ export function DecidedPage({ decided, board }: { decided: Decided; board: Readi
               tabIndex={-1}
               className="py-3 outline-none first:pt-0"
             >
-              <p className={cn(words, 'font-medium')}>{item.question}</p>
+              <p id={page + encodeURIComponent(item.id)} className={cn(words, 'font-medium')}>
+                {item.question}
+              </p>
               <p className={words}>{item.answer}</p>
               {item.why && <p className={words}>{item.why}</p>}
               <p className="m-0 mt-1 text-sm">
-                <AskedBy item={item} board={board} when={(at) => dateLabel(at, now)} />
-                {authors[item.by]}
+                <AskedBy item={item} question={page + encodeURIComponent(item.id)} board={board} when={(at) => dateLabel(at, now)} takeBack={takeBack}>
+                  {authors[item.by]}
+                </AskedBy>
               </p>
             </li>
           ))}

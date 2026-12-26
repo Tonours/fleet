@@ -524,7 +524,7 @@ test('A sentence that ends with a day has one point', { tag: '@flow' }, async ({
   await back.locator('summary').click();
   await expect(back.locator('[data-part=return-range]')).toHaveText('20 premiers faits sur 21 · jusqu’au 3 déc. Lu ne couvre que ces faits.');
   await page.getByRole('button', { name: 'une question', exact: true }).click();
-  await expect(page.getByRole('complementary', { name: 'Tranché pour toi' }).getByRole('listitem').locator('p').last()).toHaveText('Export csv, 3 déc.');
+  await expect(page.getByRole('complementary', { name: 'Tranché pour toi' }).getByRole('listitem').locator('p').last()).toHaveText('Export csv, 3 déc. Revenir dessus');
 });
 
 for (const late of [false, true])

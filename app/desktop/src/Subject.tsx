@@ -10,12 +10,13 @@ import {
   type RefObject,
 } from 'react';
 import { flushSync } from 'react-dom';
+import { Sent } from '#components/about';
 import { bubble } from '#components/answered';
 import { Dot } from '#components/dot';
 import { FootLine } from '#components/foot-line';
 import { Page, type Place } from '#components/page';
 import { Stopped } from '#components/stopped';
-import { Button } from '#components/ui/button';
+import { Button, firstClick } from '#components/ui/button';
 import { Kbd } from '#components/ui/kbd';
 import { cn } from '#lib/utils';
 import { AgentField, halts, targetOf, useAgentDialogue } from './AgentDialogue';
@@ -26,6 +27,7 @@ import { dated, dateLabel } from './board';
 import type { AnswerKeys } from './Decision';
 import type { Scope } from './desktop';
 import { directOnly, exchange, type AgentTarget } from './dialogue';
+import { extractOriginalDraftFromBody } from './dialogueState';
 import { Markdown } from './Markdown';
 import { columns, phone, useMedia } from './media';
 import { shortName, wholeName } from './names';
@@ -39,6 +41,7 @@ import { tones } from './SubjectList';
 import { kindOf } from './subjects';
 import { named } from './useWalk';
 import type { Waiting } from './waiting';
+import type { ChatReference } from './writing';
 
 const gone = 'Cette activité a changé ou ne figure plus dans le dernier relevé. Aucune autre session n’a été substituée.';
 
@@ -58,8 +61,11 @@ interface Props extends Place {
   waits?: Waiting;
   /** Puts its question first. */
   respond?: () => void;
-  /** Writes to the Chief about it. */
-  talk?: () => void;
+  /** Writes to the Chief about it, or goes on there with what the owner wrote here. */
+  talk?: (words?: Partial<ChatReference>) => void;
+  /** What the app proposes to tell it, until its field has it. */
+  reference?: ChatReference;
+  onReferenced: () => void;
   keys: AnswerKeys;
   /** The owner opened it: it is read every 2 s. */
   opened: boolean;
@@ -140,16 +146,21 @@ function Clamped({ text, label, children }: { text: string; label: string; child
 
 /** One thing of the exchange, with its time. */
 function Said({ entry: { key, kind, body, source, time, status }, now, past }: { entry: Entry; now: string; past?: boolean }) {
-  if (kind === 'mine')
+  if (kind === 'mine') {
+    const { reference } = extractOriginalDraftFromBody(body);
     return (
       <article data-target={key} className={cn(bubble, 'text-base')}>
         <span className="sr-only">Toi</span>
-        <p className="m-0 text-base whitespace-pre-wrap text-foreground">{body}</p>
+        {reference && <Sent reference={reference} />}
+        <p className="m-0 text-base whitespace-pre-wrap text-foreground">
+          {reference ? body.slice(body.indexOf('\n\n') + 2) : body}
+        </p>
         <p role="status" className="m-0 mt-1">
           <span className="mr-1">{status}</span> {Number.isFinite(time) && <time>{dateLabel(time, now)}</time>}
         </p>
       </article>
     );
+  }
   const who = kind === 'brief' ? 'Mission' : kind === 'step' ? 'Dans son terminal' : source;
   const text =
     kind === 'step' ? <p className="m-0 whitespace-pre-wrap">{body.trim()}</p> : <Markdown body={body} />;
@@ -182,6 +193,8 @@ function Exchange({
   brought,
   respond,
   talk,
+  reference,
+  onReferenced,
   stopped,
   finished,
   live,
@@ -207,7 +220,9 @@ function Exchange({
   /** The first column brought what it asks: its words take the place of what is read. */
   brought: boolean;
   respond?: () => void;
-  talk?: () => void;
+  talk?: Props['talk'];
+  reference?: ChatReference;
+  onReferenced: () => void;
   stopped?: string;
   finished: boolean;
   live: boolean;
@@ -226,8 +241,10 @@ function Exchange({
   children?: ReactNode;
 }) {
   const now = scope.board.at;
-  const dialogue = useAgentDialogue({ scope, target, name, moved: moved + (asked?.id ?? ''), shown, reads, often, onSent });
-  const { entries, known, done, earlier, extended, text, pending, call } = dialogue;
+  const dialogue = useAgentDialogue({
+    scope, target, name, moved: moved + (asked?.id ?? ''), shown, reads, often, onSent, reference, onReferenced,
+  });
+  const { entries, known, done, earlier, extended, text, ready, kept, take, pending, call } = dialogue;
   // Re-anchor scroll synchronously on every Exchange commit (e.g. prepending older messages)
   // rather than waiting a frame for Subject's ResizeObserver.
   useLayoutEffect(hold);
@@ -332,6 +349,8 @@ function Exchange({
     if (sent) page.current!.querySelector(`[data-target="${CSS.escape(sent)}"]`)?.scrollIntoView({ block: 'nearest' });
   }, [sent]);
   const focus = () => heading.current?.focus({ preventScroll: true });
+  /** What a click brings into the field. While it cannot be clicked, what waits there. */
+  const drafted = stopped ? kept : text;
   return (
     <>
       <div ref={page} className="text-base">
@@ -409,7 +428,7 @@ function Exchange({
             </div>
           )}
           {respond && (
-            <Button variant={text.trim() && live ? 'outline' : 'default'} className="-mt-2 w-fit px-6 phone:min-h-11" onClick={respond}>
+            <Button variant={ready && live ? 'outline' : 'default'} className="-mt-2 w-fit px-6 phone:min-h-11" onClick={respond}>
               Y répondre
               <CornerDownLeft aria-hidden className="hidden size-4 group-has-[h2:focus-visible]/page:block phone:hidden!" />
             </Button>
@@ -424,9 +443,25 @@ function Exchange({
           ) : (
             <FootLine>
               {finished ? (
-                pending ? halts(dialogue, focus) : text && <Stopped cause="Cet agent a fini." kept />
+                pending ? halts(dialogue, focus) : kept && (
+                  <Stopped cause="Cet agent a fini." kept>
+                    {talk && (
+                      <Button
+                        variant="link"
+                        className="border-0 p-0 text-foreground phone:min-h-11"
+                        onClick={firstClick(() => {
+                          const words = take();
+                          if (words) talk(words);
+                          else focus();
+                        })}
+                      >
+                        Le reprendre avec le Chief
+                      </Button>
+                    )}
+                  </Stopped>
+                )
               ) : stopped ? (
-                target && <Stopped cause={stopped} kept={!!text} />
+                target && <Stopped cause={stopped} kept={!!kept} />
               ) : (
                 pending && !call && <Stopped cause="Envoi à vérifier." />
               )}
@@ -437,8 +472,8 @@ function Exchange({
             ? talk && <AtRest words="Demander une suite au Chief…" act={talk} hinted={!respond} />
             : !live && target && (
                 <AtRest
-                  words={text || 'Écrire à l’agent…'}
-                  label={text ? 'Écrire à l’agent' : undefined}
+                  words={drafted || 'Écrire à l’agent…'}
+                  label={drafted ? 'Écrire à l’agent' : undefined}
                   act={write}
                   off={!!stopped}
                   hinted={!respond}
@@ -498,6 +533,8 @@ export const Subject = memo(
     waits,
     respond,
     talk,
+    reference,
+    onReferenced,
     keys,
     opened,
     walked,
@@ -544,8 +581,10 @@ export const Subject = memo(
 
     const enter = () => {
       const { current: words } = field;
-      words?.focus({ preventScroll: true });
-      words?.setSelectionRange(words.value.length, words.value.length);
+      if (!words) return false;
+      words.focus({ preventScroll: true });
+      words.setSelectionRange(words.value.length, words.value.length);
+      return true;
     };
     /** What stops its field takes the focus away with it: its title holds it until the field is back. */
     const lost = useRef(false);
@@ -601,6 +640,7 @@ export const Subject = memo(
         state={(!request || one) && item ? standing(item) : undefined}
         asks={answers}
         heading={title}
+        enter={enter}
         onEnter={act}
         onKeyDown={(e) => {
           if (e.target instanceof HTMLTextAreaElement) {
@@ -643,6 +683,8 @@ export const Subject = memo(
               brought={!!request}
               respond={respond}
               talk={talk}
+              reference={reference}
+              onReferenced={onReferenced}
               stopped={stopped}
               finished={finished}
               live={live}

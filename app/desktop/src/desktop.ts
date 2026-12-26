@@ -208,6 +208,9 @@ export const missionOf = (missions: Mission[], agent: { name: string; project: s
 /** Nothing more will come from it. */
 export const isFinished = ({ state, stage }: Member) => ['resolved', 'failed'].includes(state) || stage === 'done';
 
+/** The daemon takes a message for it: not while it starts, nor once it is over. */
+export const hears = ({ state }: Member) => ['working', 'blocked', 'sleeping'].includes(state);
+
 /** The lists show this agent: it is not over, and something says that it exists. */
 export function isIncludedMember(member: Member): boolean {
   if (isFinished(member)) return false;

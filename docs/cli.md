@@ -120,6 +120,8 @@ Prints the daemon's pid, its current and previous runs, its storage settings, `p
 
 The fleet state as the caller sees it: `paused`, agents, open asks and questions, the decision queue (`proposals`, pending and unknown, with their exact arguments), threads, PR reviews, and `self` for a session. Each proposal, question and question option carries `shows`, the line an optional `--shows` is checked against, or `null`. Every open question stays whole, with an `escalated` field. Without a project it also lists `projects`, each `{ slug, goal, repos }`. With a project, it lists only that project's threads.
 
+`ownerMessages` holds the last 10 messages the owner wrote to agents in Fleet Desktop in 24 hours, with their answers. A message to a worker also carries `root`, the thread its mission started from. Only the chief gets it, in its open exchange pane or during an active Desktop turn, and only in the full form: never with `--index` or `--ids`, and never in the owner's own terminal.
+
 Read a proposal's arguments, not only its summary, before `fleet approve`. Every field is described in [state.md](../skills/fleet/references/state.md).
 
 Selectors, one at a time and without a positional project:
@@ -574,7 +576,7 @@ A sleeping agent, a message over 6,000 characters and a message whose typing fai
 
 An answer is a nonempty UTF-8 text of at most 8192 bytes. Repeating the same answer is safe, a different second one is refused.
 
-Keep both texts out of shared activity reports and notes. `fleet context` shows this command without its text, and only the name of the tool for a command that runs `inbox` under another name, uses shell expansion, or runs in a generation that has received or been typed a private message. The board shows the names of tools only.
+Keep both texts out of shared activity reports and notes. `fleet context` shows this command without its text, and only the name of the tool for a command that runs `inbox` under another name, uses shell expansion, or runs in a generation that has received or been typed a private message. The board shows the names of tools only. Only the chief reads both texts, in `ownerMessages`.
 
 ### fleet activity --json \<report\>
 

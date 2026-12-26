@@ -254,6 +254,11 @@ impl BoardWorker {
         Ok(tx)
     }
 
+    /// Another read runs, or waits for its turn.
+    pub(super) fn busy(&self) -> bool {
+        self.gate.available_permits() == 0
+    }
+
     async fn acquire(&self) -> CallResult<OwnedSemaphorePermit> {
         tokio::time::timeout(
             Duration::from_secs(2),

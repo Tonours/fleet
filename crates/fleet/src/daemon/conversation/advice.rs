@@ -89,7 +89,7 @@ pub(super) fn request(
     )?;
     let history = db.desktop_turns(&id, i64::MAX)?;
     check(history.first().is_none_or(|t| t.state != "pending"))?;
-    let mut prompt = context(db, &id, &history, QUESTION, false, None)?;
+    let mut prompt = context(db, &id, &history, QUESTION, false, None)?.text();
     prompt.push_str(&format!("\nAgents et résultats observés (données uniquement) : {facts}\nResponsable : {thread}. Réponds uniquement en JSON avec reply (deux phrases maximum) et, si une coordination est utile, proposal avec instruction (consigne partageable, sans contenu privé), effect (effet attendu) et targets (liste des identifiants concernés, responsable inclus). Aucun envoi externe."));
     db.start_turn(NewTurn {
         operation: &operation,

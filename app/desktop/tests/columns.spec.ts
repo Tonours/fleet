@@ -1,7 +1,8 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { Reading } from '../src/desktop';
+import { every, news, subjects } from './beside';
 import { personal } from './personal';
-import { afterWorkspaceResize, choose, dot, menu, open, plus, poll, seedMessages, source, stopped, tool } from './rig';
+import { afterWorkspaceResize, choose, dot, menu, open, plus, poll, seedMessages, source, stopped } from './rig';
 
 // Scroll bars that take room, as macOS draws them beside a mouse. The runner hides them otherwise.
 test.use({
@@ -53,7 +54,7 @@ const edges = (page: Page, selector: string) =>
   page.evaluate(
     (selector) =>
       [...document.querySelectorAll(selector)]
-        .filter((el) => el.getClientRects().length)
+        .filter((el) => el.getClientRects().length && el.checkVisibility({ visibilityProperty: true }))
         .map((el) => {
           const { left, top, right, bottom } = el.getBoundingClientRect();
           return [left, top, right, bottom].map(Math.round);
@@ -64,7 +65,7 @@ const edges = (page: Page, selector: string) =>
 /** The bar, the columns, their heads and what starts them, the fields and the text over the first one. */
 const frame = async (page: Page) => ({
   bar: await edges(page, 'header:has(nav)'),
-  columns: await edges(page, '[data-part=split] > *'),
+  columns: await edges(page, '[data-part=split] > *, #side-pane > aside'),
   heads: await edges(page, '[data-part=split] [data-part=head]'),
   starts: (await edges(page, '[data-part=split] [data-part=head] > :first-child')).map(([left]) => left),
   text: (await edges(page, 'main [data-part=transcript]')).map(([left, , right]) => [left, right]),
@@ -90,6 +91,7 @@ for (const [width, height] of [
       },
       true,
       true,
+      { prepare: ({ state }) => Object.assign(state, { moved: news([]), decided: { proposals: 0, items: [] } }) },
     );
     await expect(field(page)).toBeEditable();
     const [root, parts] = width < 2200 ? [16, 5 + 6] : [18, 5 + 6 + 4];
@@ -123,10 +125,11 @@ for (const [width, height] of [
     // Both fields stand on one line.
     near([both[1][0], both[1][3]], [sides[0] + 1 + inset, both[0][3]]);
 
-    await tool(page, 'Tous les sujets');
-    await expect(page.getByRole('dialog', { name: 'Activités observées' })).toBeVisible();
-    await still('the whole list');
+    await every(page);
+    expect(await frame(page), 'the whole list').toEqual({ ...rest, fields: both.slice(0, sides.length - 1) });
     await page.keyboard.press('Escape');
+    // Moved news is seeded above, so the third column holds MovedColumn (spare is false), not the resident subject list.
+    await expect(subjects(page)).toHaveCount(0);
 
     await inspect(page);
     await still('an agent');
@@ -621,7 +624,7 @@ test('The search finds what the menu holds', { tag: '@flow' }, async ({ page }) 
   await page.keyboard.press('Escape');
   await expect(field(page)).toBeFocused();
   await reach('tous les sujets', 'Tous les sujets');
-  await expect(page.getByRole('dialog', { name: 'Activités observées' })).toBeVisible();
+  await expect(subjects(page)).toBeVisible();
   await page.keyboard.press('Escape');
   await reach('actualiser', 'Actualiserà jour');
   await expect(page.locator('header [aria-live]')).toHaveText('Relevé actualisé');
@@ -651,7 +654,7 @@ test('An agent opened from another space shows in Fleet, and Escape gives that s
   await agent(page).getByRole('textbox').fill('À relire');
   await tab(page, 'Reviews').click();
   await expect(agent(page)).toBeHidden();
-  expect(await edges(page, '#side-pane')).toEqual([]);
+  expect(await edges(page, '#side-pane > aside')).toEqual([]);
   await tab(page, 'Fleet').click();
   await expect(agent(page).getByRole('textbox')).toHaveValue('À relire');
   await agent(page).getByRole('textbox').press('Escape');
@@ -672,13 +675,16 @@ for (const [width, height] of [[1512, 944], [900, 720]])
     await expect(tab(page, 'Mes PR')).toHaveAttribute('aria-current', 'page');
     await tab(page, 'Fleet').click();
     await inspect(page);
-    const opened = page.getByRole('menu').or(page.getByRole('listbox'));
-    const openers = [source(page)];
-    if (width === 1512)
-      openers.push(
-        page.getByRole('button', { name: 'Joindre un fichier, nouvelle conversation' }),
-        page.getByRole('combobox', { name: 'Choisir le profil et le modèle' }),
-      );
+    const opened = page.getByRole('menu').or(page.getByRole('listbox')).or(page.getByRole('dialog'));
+    /** On one page the bar is the head of the agent. */
+    const openers =
+      width === 1512
+        ? [
+            source(page),
+            page.getByRole('button', { name: 'Joindre un fichier, nouvelle conversation' }),
+            page.getByRole('combobox', { name: 'Choisir le profil et le modèle' }),
+          ]
+        : [agent(page).getByRole('button', { name: 'Détails' })];
     for (const opener of openers)
       for (const way of ['a click', 'a key']) {
         if (way === 'a click') await opener.click();
@@ -735,7 +741,7 @@ test('Every space goes down to the bottom of the window, under a late line too',
       await whole(page, space);
       const [[, top, , bottom]] = await edges(page, '[data-part=split] > :first-child');
       expect([top, bottom], space).toEqual([48 + line, 820]);
-      const columns = await edges(page, '#side-pane, .decision-desk > *, .decision-desk aside');
+      const columns = await edges(page, '#side-pane > aside, .decision-desk > *, .decision-desk aside');
       for (const column of columns) expect([column[1], column[3]], space).toEqual([48 + line, 820]);
       const heads = await edges(page, '[data-part=head]');
       expect(heads.length, space).toBeGreaterThan(1);

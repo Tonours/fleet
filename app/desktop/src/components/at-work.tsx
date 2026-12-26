@@ -1,4 +1,4 @@
-import type { ObservedAgent } from '../agents';
+import { exactSubjectKey, type ObservedAgent } from '../agents';
 import { phone, useMedia } from '../media';
 import { capital } from '../names';
 import { inWords } from '../waiting';
@@ -12,7 +12,8 @@ export function AtWork({
 }: {
   agents: readonly ObservedAgent[];
   open: (agent: ObservedAgent) => void;
-  list: () => void;
+  /** Opens the ones that are counted. */
+  list: (agents: readonly ObservedAgent[]) => void;
 }) {
   const most = useMedia(phone) ? 2 : 3;
   /** In the catalogue two agents never have the same name in one project, but two names can read the same once cleaned. */
@@ -25,7 +26,12 @@ export function AtWork({
   const same = (one: ObservedAgent, other: ObservedAgent) =>
     one === other ||
     (one.thread && other.thread
-      ? one.thread.member === other.thread.member
+      ? one.exactRef && other.exactRef
+        ? exactSubjectKey(one.exactRef) === exactSubjectKey(other.exactRef)
+        : !one.exactRef &&
+          !other.exactRef &&
+          one.thread.member === other.thread.member &&
+          one.thread.generation === other.thread.generation
       : [one.source, other.source].sort().join() === 'catalogue,member' &&
         one.name === other.name && one.project === other.project && listed(one) < 2);
   const each = agents.filter((agent, i) => i === agents.findIndex((other) => same(agent, other)));
@@ -39,7 +45,12 @@ export function AtWork({
   const all = each.length <= most;
   const names = joined(
     each.slice(0, all ? most : most - 1).map((agent) => (
-      <Door key={agent.key} open={() => open(agent)} title={agent.fullName ?? undefined}>
+      <Door
+        key={agent.key}
+        open={() => open(agent)}
+        subject={agent.exactRef ? exactSubjectKey(agent.exactRef) : undefined}
+        title={agent.fullName ?? undefined}
+      >
         {agent.name}
         {mark(agent)}
       </Door>
@@ -53,7 +64,7 @@ export function AtWork({
         </>
       ) : (
         <>
-          <Door open={list}>{capital(inWords(each.length))} agents</Door> travaillent, dont {names}.
+          <Door open={() => list(each)}>{capital(inWords(each.length))} agents</Door> travaillent, dont {names}.
         </>
       )}
     </p>

@@ -153,6 +153,8 @@ export interface Desktop {
   access?: boolean;
   /** The blocked pane agents, negotiated apart from the two others. */
   blockages?: boolean;
+  /** Showing the terminal of an agent in herdr, negotiated apart too. */
+  jump?: boolean;
   version: 1;
   feed: FeedPage;
   history: HistoryPage;
@@ -188,6 +190,8 @@ export const shortcuts: Record<string, Space> = {
   p: 'personal',
   '2': 'reviews',
   '4': 'reviews',
+  f: 'chief',
+  r: 'reviews',
 };
 /** The key that opens a space, as printed on the keyboard. */
 export const keyOf = (space: Space) =>
@@ -201,9 +205,12 @@ export const missionOf = (missions: Mission[], agent: { name: string; project: s
     m.members.some((x) => x.pane?.agent === agent.name && (!agent.project || x.project === agent.project)),
   );
 
+/** Nothing more will come from it. */
+export const isFinished = ({ state, stage }: Member) => ['resolved', 'failed'].includes(state) || stage === 'done';
+
 /** The lists show this agent: it is not over, and something says that it exists. */
 export function isIncludedMember(member: Member): boolean {
-  if (['resolved', 'failed'].includes(member.state) || member.stage === 'done') return false;
+  if (isFinished(member)) return false;
   return (
     member.pane != null ||
     member.session != null ||

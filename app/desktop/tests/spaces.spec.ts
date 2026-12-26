@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { personal } from './personal';
-import { about, appWindow, draftChoices, journal, open, recall, request, seedMessages } from './rig';
+import { about, appWindow, draftChoices, journal, open, recall, seedMessages } from './rig';
 
 const here = (page: Page) => page.locator('nav [aria-current]');
 const field = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
@@ -162,9 +162,9 @@ test('a quick round trip keeps the reading position of Fleet', { tag: '@flow' },
     },
     true,
     true,
-    { eligible: false },
+    { eligible: false, prepare: (chat) => seedMessages(chat, 12) },
   );
-  await request(page).getByRole('button', { name: /autres$/ }).click();
+  await expect(page.getByText('Tour 11')).toBeAttached();
   // The return comes as soon as Mes PR has been laid out, before it has settled.
   const top = await page.evaluate(async () => {
     const main = document.querySelector('main')!;

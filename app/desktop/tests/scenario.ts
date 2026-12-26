@@ -441,6 +441,8 @@ export function dialogue(now = Date.now(), { eligible = false }: { eligible?: bo
     decided: undefined as API['read'][1]['decided'],
     /** What moved since the last mark. An older daemon says nothing. */
     moved: undefined as News | undefined,
+    /** Why the terminal of an agent cannot be shown. */
+    jump: undefined as 'rejected' | 'internal' | undefined,
     /** What the owner answered to agents, in the app or in a terminal. An older daemon says nothing. */
     answers: [] as Answered[] | undefined,
     available: eligible,
@@ -512,6 +514,7 @@ export function dialogue(now = Date.now(), { eligible = false }: { eligible?: bo
     if (q.attention) return queue.handle(q.attention);
     if (q.access) return access.handle(q.access);
     if (q.blockages) return blockages.handle(q.blockages);
+    if (q.jump) return state.jump ?? { ...q.jump, name: 'agent' };
     if (q.read) {
       const { cursor, mark, space, through } = q.read;
       const from = reads.get(space) ?? 0;

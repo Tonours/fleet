@@ -72,8 +72,8 @@ export interface Subject {
   /** Its whole name and its ticket, for the tooltip. */
   whole: string;
   kind: Kind;
-  /** The thread whose agent opens. Null when no agent is left. */
-  thread: string | null;
+  /** The thread whose page opens. */
+  thread: string;
   agent: (typeof agents)[number];
   /** For how long this agent has given no sign. */
   quiet: string;
@@ -215,12 +215,12 @@ function describe({ id, name, root, members }: Mission, board: Reading, rows: Mo
     members: members.map((member) => member.id),
     signature: own?.project ? `${own.project}/${name}` : name,
     kind,
-    thread:
-      (
-        hands.find(working) ??
-        mute ??
-        [...hands, ...live].find(({ state }) => !['resolved', 'failed'].includes(state))
-      )?.id ?? null,
+    thread: (
+      hands.find(working) ??
+      mute ??
+      [...hands, ...live].find(({ state }) => state !== 'resolved') ??
+      lead
+    ).id,
     ...tended,
     outcome: outcome(ready, counted, kind),
     at: kind === 'silent' ? (lead.activity?.at ?? null) : (news?.at ?? null),
@@ -454,7 +454,7 @@ const groups: Record<Kind, string> = {
 };
 
 /** One subject on its line. */
-export const lineOf = (subject: Subject): Line => ({
+const lineOf = (subject: Subject): Line => ({
   key: subject.id,
   kind: subject.kind,
   title: subject.name,
@@ -540,7 +540,7 @@ export function opening(lists: Lists, again = false) {
     subjects: told,
     column: list(lists, gathered),
     /** The threads of what moved, failures first. */
-    threads: told.flatMap(({ thread }) => thread ?? []),
+    threads: told.map(({ thread }) => thread),
   };
 }
 
@@ -746,8 +746,8 @@ export function keep(was: Held | undefined, last: Listed): Held {
 }
 /** The present of what moved, on the board of now. */
 export function presentOf({ last, closed }: Held, board: Reading) {
-  const { column, threads } = opening({ ...joined(closed, last), board });
-  return { column: { ...column, raised: last.raised }, threads };
+  const { column, threads, subjects } = opening({ ...joined(closed, last), board });
+  return { column: { ...column, raised: last.raised }, threads, subjects };
 }
 
 /**

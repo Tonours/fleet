@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
-import { open, pressTool, request, source, stopped } from './rig';
+import { open, pressTool, source, stopped } from './rig';
 import { personal } from './personal';
 
 // Exercise the real controls and IPC fixtures. The optional gallery never ships with Fleet.
@@ -10,7 +10,7 @@ const states = {
   pressed: 'Bouton de souris enfoncé',
   selected: 'Choix sélectionné',
   focus: 'Navigation au clavier',
-  list: 'Tout ce qui attend ensuite',
+  list: 'Tout ce qui attend',
   disabled: 'Brouillon modifiable, envoi désactivé',
   busy: 'Actualisation en cours',
   error: 'Hors connexion',
@@ -58,12 +58,13 @@ async function visit(page: Page, save: (state: State) => Promise<void>) {
   expect(await next.boundingBox()).toEqual(box);
 
   const others = card.getByRole('button', { name: 'cinq autres' });
-  const list = request(page).getByRole('region', { name: 'Ce qui t’attend' });
+  const list = page.getByRole('complementary', { name: 'Ce qui t’attend' });
   await others.press('Enter');
   await expect(list).toBeVisible();
   await save('list');
-  await others.press('Enter');
-  await expect(list).toBeHidden();
+  await page.keyboard.press('Escape');
+  await expect(list).toHaveCount(0);
+  await expect(others).toBeFocused();
 
   await page.keyboard.press('/');
   const input = page.getByRole('textbox', { name: 'Message à Fleet' });

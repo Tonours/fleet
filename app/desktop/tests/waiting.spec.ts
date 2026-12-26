@@ -1540,9 +1540,26 @@ test('Who works is named when nothing waits, and the number opens them alone', {
   await rig.refresh();
   await expect(line(page)).toHaveText('Quatre agents travaillent, dont Atlas et Iris.');
   await line(page).getByRole('button', { name: 'Quatre agents' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Activités observées' });
-  for (const name of names) await expect(dialog).toContainText(name);
-  await expect(dialog).not.toContainText('Brume');
+  const list = page.getByRole('complementary', { name: 'Au travail' });
+  await expect(list.getByRole('listitem')).toHaveText(names.map((name) => new RegExp('^' + name)));
+});
+
+test('The number of who works opens as many, told apart as in its line', { tag: '@flow' }, async ({ page }) => {
+  await open(page, (board) => {
+    board.needsYou.questions = { items: [], more: 0 };
+    /** The catalogue has the one of the mission too. */
+    board.desktop.agents = [['Iris', 'Portail'], ['Iris', 'Docs'], ['Atlas', 'Portail'], ['Oscar', 'Portail']].map(
+      ([name, project]) => ({ name, project, state: 'running' as const, fact: 'Analyse CI' }),
+    );
+    const [mission] = board.desktop.missions;
+    const [first] = mission.members;
+    const pane = { ...first.pane!, agent: 'Iris', state: 'working' };
+    board.desktop.missions = [{ ...mission, members: [{ ...first, project: 'Portail', state: 'working', work: null, activity: null, pane } as typeof first] }];
+  }, true, true);
+  await expect(line(page)).toHaveText('Quatre agents travaillent, dont Iris · Portail et Atlas.');
+  await line(page).getByRole('button', { name: 'Quatre agents' }).click();
+  const rows = page.getByRole('complementary', { name: 'Au travail' }).getByRole('listitem');
+  await expect(rows).toHaveText([/^Iris · Portail/, /^Atlas/, /^Iris · Docs/, /^Oscar/]);
 });
 
 test('The list of who works holds them alone, and keeps one when another of its name leaves', { tag: '@flow' }, async ({ page }) => {
@@ -1557,12 +1574,10 @@ test('The list of who works holds them alone, and keeps one when another of its 
     ];
   }, true, true);
   await line(page).getByRole('button', { name: 'Quatre agents' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Activités observées' });
-  const rows = dialog.getByRole('listitem');
+  const rows = page.getByRole('complementary', { name: 'Au travail' }).getByRole('listitem');
   const working = async () => {
-    await expect(dialog).toContainText('4 activités observées');
     await expect(rows).toHaveCount(4);
-    await expect(rows.filter({ hasText: 'Iris' })).toContainText('En cours');
+    await expect(rows.filter({ hasText: 'Iris' })).toHaveText('Iris en cours');
   };
   await working();
   both = false;
@@ -1867,40 +1882,34 @@ for (const [what, options] of [
     expect(rig.chat.decisions.calls).toEqual([]);
   });
 
+/**
+ * The window is low enough for the question to leave by the top while its answers show. With columns it never is:
+ * what is under the answers is one sentence.
+ */
 for (const [where, width, height, text, ratio] of [
-  ['on one page', 900, 620, reason, 1],
-  ['with columns', 1280, 720, reason, 1],
+  ['on one page', 900, 600, reason, 1],
   // Its last lines and its button show together, so each press brings them back: none is the second one that sends.
-  ['under a text longer than the window', 900, 720, 'On grise le bouton ? Ou on le masque ? ' + facts.repeat(16), 0.1],
-  ['when three answers are read again', 1280, 820, null, 1],
+  ['under a text longer than the window', 900, 600, 'On grise le bouton ? Ou on le masque ? ' + facts.repeat(16), 0.1],
 ] as const)
   test(`AC-2 · an answer never leaves without its question, however often it is sent, ${where}`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width, height });
     const rig = await open(page, undefined, true, true, {
       prepare: (chat) => {
-        if (text === null) return;
         alone(chat);
         chat.decisions.item.text = text;
       },
     });
-    if (text === null) await reviewChoices(page);
-    const questions = text === reason ? words(page) : request(page).locator('[data-part=request-text]');
-    await expect(questions).toHaveCount(text === null ? 3 : 1);
-    const asked = questions.first();
+    const asked = text === reason ? words(page) : request(page).locator('[data-part=request-text]');
+    await expect(asked).toHaveCount(1);
     const send = card(page).getByRole('button', { name: /^Envoyer/ });
-    const from = text === null ? send : option(page).last().getByRole('radio');
-    await name(page, 'cinq autres').click();
-    if (text === null) await send.focus();
-    else {
-      await headline(page).focus();
-      await page.keyboard.press('2');
-      await expect(from).toBeChecked();
-    }
+    const from = option(page).last().getByRole('radio');
+    await headline(page).focus();
+    await page.keyboard.press('2');
+    await expect(from).toBeChecked();
     /** The question has just left by the top. What answers it still shows. */
     const away = async () => {
       await asked.evaluate((el) => {
-        const own = el.closest('[data-part=priority]')!;
-        const page = own.scrollHeight > own.clientHeight ? own : el.closest('main')!;
+        const page = el.closest('main')!;
         page.scrollTop += el.getBoundingClientRect().bottom - page.getBoundingClientRect().top;
       });
       await expect(asked).not.toBeInViewport();
@@ -1915,7 +1924,7 @@ for (const [where, width, height, text, ratio] of [
     ]) {
       await away();
       await act();
-      for (const one of await questions.all()) await expect(one).toBeInViewport({ ratio });
+      await expect(asked).toBeInViewport({ ratio });
       await expect(send).toBeInViewport({ ratio: 1 });
       const { y, height } = (await send.boundingBox())!;
       expect(y + height).toBeLessThan(await top(page.locator('[data-part=composer]')));
@@ -1935,6 +1944,7 @@ const long = (chat: Chat) => {
 for (const [what, width, height] of [
   ['an answer too far from its question to show with it', 390, 700],
   ['the review of linked answers in a window that holds its first question and its button, not its title', 1280, 700],
+  ['an answer in columns too low to hold it with its question', 1280, 570],
   ['the review of linked answers in a window too low for it', 1280, 640],
   ['the review of linked answers in a window that shows one at a time', 1280, 500],
 ] as const)

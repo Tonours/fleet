@@ -1,12 +1,12 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '#components/ui/button';
-import { Dialog } from '#components/ui/dialog';
 import { cn } from '#lib/utils';
 import { dateLabel } from './board';
 import type { Reading } from './desktop';
 import type { Decided, DecidedItem } from './dialogue';
 import { distinctNames, point, twinsOf, whoIs, wholeName } from './names';
 import { usePoll } from './pollClock';
+import { useStill } from './still';
 import { inWords, some, sorted } from './waiting';
 
 const step = 5;
@@ -53,9 +53,15 @@ export function AskedBy({ item, board, when }: { item: DecidedItem; board: Readi
   );
 }
 
-/** What « Tranché pour toi » holds, five answers at a time. Its title and its frame belong to its place. */
-function DecidedPage({ decided, board, when }: { decided: Decided; board: Reading; when: (at: string) => string }) {
+/**
+ * What « Tranché pour toi » holds, five answers at a time. Its title and its frame belong to its place. It keeps
+ * what it was opened with, and `board`, the reading that names the agents: a later one changes nothing in it.
+ */
+export function DecidedPage({ decided, board }: { decided: Decided; board: Reading }) {
+  const { at: now } = usePoll();
   const { items } = decided;
+  const box = useRef<HTMLDivElement>(null);
+  useStill(box);
   const [shown, show] = useState(step);
   const rest = items.length - shown;
   /** The first of the new ones: the keyboard goes on from it, as the button leaves with the last ones. */
@@ -64,51 +70,36 @@ function DecidedPage({ decided, board, when }: { decided: Decided; board: Readin
     if (shown > step) next.current?.focus({ preventScroll: true });
   }, [shown]);
   return (
-    <div data-part="decided-page">
-      <ul className="m-0 list-none p-0">
-        {items.slice(0, shown).map((item, i) => (
-          <li
-            key={item.id}
-            ref={i === shown - step ? next : undefined}
-            tabIndex={-1}
-            className="py-3 outline-none first:pt-0"
-          >
-            <p className={cn(words, 'font-medium')}>{item.question}</p>
-            <p className={words}>{item.answer}</p>
-            {item.why && <p className={words}>{item.why}</p>}
-            <p className="m-0 mt-1 text-sm">
-              <AskedBy item={item} board={board} when={when} />
-              {authors[item.by]}
-            </p>
-          </li>
-        ))}
-      </ul>
-      {rest > 0 && (
-        <Button variant="ghost" className="-ml-3" onClick={() => show(shown + step)}>
-          {rest === 1 ? 'Voir l’autre' : rest > step ? 'Voir les cinq suivantes' : `Voir les ${inWords(rest)} autres`}
-        </Button>
-      )}
-      {decided.proposals > 0 && (
-        <p className="m-0 mt-3 text-base">J’ai aussi trié {sorted(decided)}.</p>
-      )}
+    <div ref={box} data-part="decided-page" className="column scroller min-h-0 flex-1 overscroll-contain py-6 [overflow-anchor:none]">
+      <div className="max-w-(--line)">
+        <ul className="m-0 list-none p-0">
+          {items.slice(0, shown).map((item, i) => (
+            <li
+              key={item.id}
+              data-target={item.id}
+              ref={i === shown - step ? next : undefined}
+              tabIndex={-1}
+              className="py-3 outline-none first:pt-0"
+            >
+              <p className={cn(words, 'font-medium')}>{item.question}</p>
+              <p className={words}>{item.answer}</p>
+              {item.why && <p className={words}>{item.why}</p>}
+              <p className="m-0 mt-1 text-sm">
+                <AskedBy item={item} board={board} when={(at) => dateLabel(at, now)} />
+                {authors[item.by]}
+              </p>
+            </li>
+          ))}
+        </ul>
+        {rest > 0 && (
+          <Button variant="ghost" className="-ml-3" onClick={() => show(shown + step)}>
+            {rest === 1 ? 'Voir l’autre' : rest > step ? 'Voir les cinq suivantes' : `Voir les ${inWords(rest)} autres`}
+          </Button>
+        )}
+        {decided.proposals > 0 && (
+          <p className="m-0 mt-3 text-base">J’ai aussi trié {sorted(decided)}.</p>
+        )}
+      </div>
     </div>
-  );
-}
-
-/**
- * The page over the window. It keeps what it was opened with, and `board`, the reading that names the agents: a later
- * one changes nothing in it.
- */
-export function DecidedDialog({ decided, board, close }: { decided: Decided; board: Reading; close: () => void }) {
-  const { at: now } = usePoll();
-  return (
-    <Dialog
-      label="Tranché pour toi"
-      header={<h1 className="m-0 text-base font-semibold">Tranché pour toi</h1>}
-      close={close}
-      dismissible
-    >
-      <DecidedPage decided={decided} board={board} when={(at) => dateLabel(at, now)} />
-    </Dialog>
   );
 }

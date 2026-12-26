@@ -151,6 +151,7 @@ pub enum Request {
     Attention(crate::attention::Request),
     Access(crate::access::Request),
     Blockages(crate::blockages::Request),
+    Jump(crate::jump::Request),
     Review(Box<crate::review_request::Request>),
     Personal(crate::personal::Request),
     Proof(Box<crate::proofs::Request>),
@@ -836,6 +837,7 @@ pub enum Reply {
     Queue(Box<crate::attention::Reply>),
     Access(Box<crate::access::Reply>),
     Blockages(Box<crate::blockages::Reply>),
+    Jump(crate::jump::Reply),
     Review(Box<crate::review_request::View>),
     Personal(Box<crate::personal::View>),
     Proof(Box<crate::proofs::View>),
@@ -862,6 +864,7 @@ pub async fn exchange(target: Target, request: Request) -> Result<Reply, Failure
         Request::Attention(request) => request.valid(),
         Request::Access(request) => request.valid(),
         Request::Blockages(request) => request.valid(),
+        Request::Jump(request) => request.valid(),
         _ => true,
     };
     if !valid {
@@ -872,7 +875,10 @@ pub async fn exchange(target: Target, request: Request) -> Result<Reply, Failure
         .as_object()
         .and_then(|o| o.iter().next())
         .ok_or(Failure::Invalid)?;
-    let method = format!("desktop-{key}");
+    let method = match &request {
+        Request::Jump(_) => crate::jump::METHOD.to_owned(),
+        _ => format!("desktop-{key}"),
+    };
     let result = crate::call(target, &method, params.clone()).await?;
     match request {
         Request::AgentStream { .. } => return stream(result).map(Reply::AgentStream),
@@ -890,6 +896,7 @@ pub async fn exchange(target: Target, request: Request) -> Result<Reply, Failure
             return crate::blockages::reading(&request, result)
                 .map(|reply| Reply::Blockages(Box::new(reply)));
         }
+        Request::Jump(request) => return crate::jump::reading(&request, result).map(Reply::Jump),
         Request::Review(_) => serde_json::from_value(result).map(Reply::Review),
         Request::Personal(_) => serde_json::from_value(result).map(Reply::Personal),
         Request::Proof(_) => serde_json::from_value(result).map(Reply::Proof),

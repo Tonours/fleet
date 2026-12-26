@@ -36,8 +36,7 @@ export interface Goal {
   accessList?: { target: Target; epoch: string; connection: string | null };
   /** An exact unambiguous mission worker to inspect locally after revalidation. */
   agentRef?: AgentExactRef;
-  agentName?: string;
-  /** Open the dated "Activités observées" section directly. */
+  /** An activity that belongs to no subject: « Tous les sujets » holds it. */
   agentsSection?: boolean;
 }
 
@@ -55,6 +54,8 @@ interface Entry extends Goal {
   detail?: string;
   /** Searched, never shown. */
   also?: string;
+  /** Where an entry without a page leads. Shown, never searched. */
+  leads?: string;
 }
 
 function list(
@@ -65,10 +66,11 @@ function list(
   offline: boolean,
   tools: Tool[],
   committed?: readonly string[],
-): { groups: [string, Entry[]][]; agentCount: number } {
+): [string, Entry[]][] {
   const view = present(board, { committed });
   const epoch = board.desktop.feed.cursor.epoch;
-  const roster = observedAgents(board, { offline, target, connection });
+  /** The ones that sleep and the ones that have finished have a page too. */
+  const roster = observedAgents(board, { offline, target, connection, sleeping: true, finished: true });
   const datedLabel = roster.stale ? `Dernier relevé ${roster.timeLabel}` : `Relevé ${roster.timeLabel}`;
 
   const pull = (space: 'personal' | 'reviews', pr: Loaded): Entry => {
@@ -131,7 +133,6 @@ function list(
   }
 
   const agentEntries: Entry[] = roster.items.map((item, index) => {
-    const destination = item.route === 'detail' ? null : 'Section Activités observées';
     const detail = [
       item.project ?? (item.source === 'other' ? 'Panneau hors mission' : 'Projet non renseigné'),
       item.source === 'catalogue' ? 'Catalogue' : null,
@@ -140,7 +141,6 @@ function list(
       item.present,
       ...item.beside,
       datedLabel,
-      destination,
     ]
       .filter(Boolean)
       .join(' · ');
@@ -151,77 +151,64 @@ function list(
       space: 'chief',
       target: 'agents',
       agentRef: item.exactRef ?? undefined,
-      agentName: item.name,
       agentsSection: item.route === 'section',
       name: item.name,
       detail,
       also: item.searchText,
+      leads: item.route === 'detail' ? undefined : 'Tous les sujets',
     };
   });
 
-  agentEntries.push({
-    id: 'agents:section',
-    space: 'chief',
-    target: 'agents',
-    agentsSection: true,
-    name: 'Toutes les activités observées',
-    detail: `${roster.items.length} activité${roster.items.length > 1 ? 's' : ''} · ${datedLabel} · Section Activités observées`,
-    also: 'agents activites observees liste catalogue panneau tous',
-  });
-
-  return {
-    agentCount: roster.items.length,
-    groups: [
-      ['Espaces', (Object.keys(spaces) as Space[]).map((space) => ({ id: space, space, name: spaces[space] }))],
-      [
-        'Décisions',
-        view.questions
-          .filter((q) => q.id)
-          .map((q) => ({
-            id: 'question:' + q.id,
+  return [
+    ['Espaces', (Object.keys(spaces) as Space[]).map((space) => ({ id: space, space, name: spaces[space] }))],
+    [
+      'Décisions',
+      view.questions
+        .filter((q) => q.id)
+        .map((q) => ({
+          id: 'question:' + q.id,
+          space: 'chief',
+          question: q,
+          name: questionLabel(q.text, board),
+          also: q.text,
+          detail: q.project ?? shortName(q.asker, board),
+        })),
+    ],
+    ['À vérifier', checks],
+    ['Agents', agentEntries],
+    [
+      'Réglages',
+      board.desktop.dialogue && !offline
+        ? [{
+            id: 'alert-settings',
             space: 'chief',
-            question: q,
-            name: questionLabel(q.text, board),
-            also: q.text,
-            detail: q.project ?? shortName(q.asker, board),
-          })),
-      ],
-      ['À vérifier', checks],
-      ['Agents', agentEntries],
+            target: 'alert-settings',
+            name: 'Réglage des alertes',
+            detail: 'Silence coordonné avec Herdr et Slack',
+            also: 'notifications',
+          }]
+        : [],
+    ],
+    [
+      'Menu',
+      tools
+        .filter((tool) => !tool.disabled)
+        .map((tool, index) => ({
+          id: 'menu:' + index,
+          space: 'chief',
+          tool: tool.label,
+          name: tool.label,
+          detail: tool.detail,
+        })),
+    ],
+    [
+      'PR',
       [
-        'Réglages',
-        board.desktop.dialogue && !offline
-          ? [{
-              id: 'alert-settings',
-              space: 'chief',
-              target: 'alert-settings',
-              name: 'Réglage des alertes',
-              detail: 'Silence coordonné avec Herdr et Slack',
-              also: 'notifications',
-            }]
-          : [],
-      ],
-      [
-        'Menu',
-        tools
-          .filter((tool) => !tool.disabled)
-          .map((tool, index) => ({
-            id: 'menu:' + index,
-            space: 'chief',
-            tool: tool.label,
-            name: tool.label,
-            detail: tool.detail,
-          })),
-      ],
-      [
-        'PR',
-        [
-          ...(board.prs?.groups ?? []).flatMap((g) => g.items).map((pr) => pull('personal', pr)),
-          ...loaded.map((pr) => pull('reviews', pr)),
-        ],
+        ...(board.prs?.groups ?? []).flatMap((g) => g.items).map((pr) => pull('personal', pr)),
+        ...loaded.map((pr) => pull('reviews', pr)),
       ],
     ],
-  };
+  ];
 }
 
 /** Accents and case never matter. */
@@ -247,7 +234,6 @@ export function Palette({
   loaded,
   tools,
   go,
-  openAgents,
   close,
 }: {
   board: Reading;
@@ -258,10 +244,9 @@ export function Palette({
   loaded: Loaded[];
   tools: Tool[];
   go: (goal: Goal) => void;
-  openAgents?: () => void;
   close: () => void;
 }) {
-  const [{ groups, agentCount }] = useState(() => list(board, loaded, target, connection, offline, tools, committed));
+  const [groups] = useState(() => list(board, loaded, target, connection, offline, tools, committed));
   const [query, setQuery] = useState('');
   const letters = useSingleKeys();
   const input = useRef<HTMLInputElement>(null);
@@ -284,28 +269,17 @@ export function Palette({
       focus={input}
       className="h-[min(80vh,34rem)] max-h-none w-[min(94vw,36rem)]"
       footer={
-        <>
-          <p aria-hidden className="m-0 mr-auto flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-            <span>
-              <Kbd>↑</Kbd> <Kbd>↓</Kbd> Choisir
-            </span>
-            <span>
-              <Kbd>Entrée</Kbd> Ouvrir
-            </span>
-            <span>
-              <Kbd>Échap</Kbd> Fermer
-            </span>
-          </p>
-          {openAgents && (
-            <Button
-              variant="ghost"
-              className="text-muted-foreground hover:text-foreground"
-              onClick={openAgents}
-            >
-              Activités observées ({agentCount})
-            </Button>
-          )}
-        </>
+        <p aria-hidden className="m-0 mr-auto flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+          <span>
+            <Kbd>↑</Kbd> <Kbd>↓</Kbd> Choisir
+          </span>
+          <span>
+            <Kbd>Entrée</Kbd> Ouvrir
+          </span>
+          <span>
+            <Kbd>Échap</Kbd> Fermer
+          </span>
+        </p>
       }
     >
       <Command label="Destinations" shouldFilter={false} loop vimBindings={false}>
@@ -356,7 +330,7 @@ export function Palette({
                   <span className="min-w-0 flex-1">{entry.name}</span>
                   {entry.detail && (
                     <span className="max-w-[60%] text-right text-xs/5 text-muted-foreground">
-                      {entry.detail}
+                      {[entry.detail, entry.leads].filter(Boolean).join(' · ')}
                     </span>
                   )}
                   {entry.id === entry.space && letters && <Kbd aria-hidden>{keyOf(entry.space)}</Kbd>}

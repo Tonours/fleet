@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useId, useRef, useState } from 'react';
 import { Signed } from '#components/chief';
 import { Dot } from '#components/dot';
-import { Door, prose } from '#components/request';
+import { Door, prose, type Way } from '#components/request';
 import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { Dialog } from '#components/ui/dialog';
@@ -11,12 +11,12 @@ import { dated, dateLabel } from './board';
 import { AskedBy } from './Decided';
 import type { Reading } from './desktop';
 import type { MovedPull } from './dialogue';
-import { hold, lineOf, type Column, type Line, type Opens, type Sentence, type Subject, type Telling } from './opening';
+import { hold, type Column, type Line, type Opens, type Sentence, type Telling } from './opening';
 import { usePoll } from './pollClock';
 import { WebLink } from './WebLink';
 
 /** What a name or a number opens. Null when its agent can no longer open. */
-export type Reach = (opens: Opens) => (() => void) | null;
+export type Reach = (opens: Opens) => Way | null;
 
 interface Shown {
   /** The time of the reading, which the dates are said from. */
@@ -30,7 +30,7 @@ function Phrase({ sentence, reach }: { sentence: Sentence; reach: Reach }) {
     typeof part === 'string' ? (
       part
     ) : (
-      <Door key={i} open={reach(part.opens)} title={part.opens.to === 'subject' ? part.opens.subject.whole : undefined}>
+      <Door key={i} {...reach(part.opens)} title={part.opens.to === 'subject' ? part.opens.subject.whole : undefined}>
         {part.text}
       </Door>
     ),
@@ -72,7 +72,7 @@ const tones = { failed: 'destructive', silent: 'warning', done: 'success', close
 
 function Row({ line, now, reach, current, leaves }: Shown & { line: Line; current?: string; leaves?: (el: HTMLElement | null) => void }) {
   const { kind, title, whole, at, fact, opens } = line;
-  const open = opens && reach(opens);
+  const way = opens && reach(opens);
   const words = (
     <>
       <Dot tone={kind ? tones[kind] : 'muted'} className="self-center" />
@@ -81,7 +81,7 @@ function Row({ line, now, reach, current, leaves }: Shown & { line: Line; curren
       {fact && <span className="col-span-2 col-start-2">{fact}</span>}
     </>
   );
-  if (!open)
+  if (!way?.open)
     return (
       <div title={whole} className={row}>
         {words}
@@ -92,9 +92,10 @@ function Row({ line, now, reach, current, leaves }: Shown & { line: Line; curren
       ref={leaves}
       type="button"
       data-item
+      data-subject={way.subject}
       title={whole}
-      aria-current={opens.to === 'subject' && opens.subject.id === current ? true : undefined}
-      onClick={open}
+      aria-current={opens?.to === 'subject' && opens.subject.id === current ? true : undefined}
+      onClick={way.open}
       className={cn(row, 'cursor-pointer hover:bg-accent aria-[current]:bg-accent motion-safe:transition-colors')}
     >
       {words}
@@ -209,7 +210,7 @@ export function MovedColumn({
               <Button
                 variant="ghost"
                 className="mx-[calc(var(--inset)-0.75rem)] mt-1"
-                onClick={reach(decided.more.opens) ?? undefined}
+                onClick={reach(decided.more.opens)?.open ?? undefined}
               >
                 {decided.more.text}
               </Button>
@@ -223,32 +224,6 @@ export function MovedColumn({
     </aside>
   );
 }
-
-/** What a number opens: the subjects that it counts, as they were then, and the way to all of them. */
-export function SubjectsDialog({
-  title,
-  subjects,
-  reach,
-  openList,
-  close,
-}: Pick<Shown, 'reach'> & { title: string; subjects: readonly Subject[]; openList: () => void; close: () => void }) {
-  const { at: now } = usePoll();
-  return (
-    <Dialog label={title} header={<h1 className="m-0 text-base font-semibold">{title}</h1>} close={close} dismissible>
-      <ul className="-mx-(--inset) -mt-3 mb-0 list-none p-0 [--inset:min(1rem,5vw)]">
-        {subjects.map((subject) => (
-          <li key={subject.id}>
-            <Row line={lineOf(subject)} now={now} reach={reach} />
-          </li>
-        ))}
-      </ul>
-      <Button variant="ghost" className="mt-1 -ml-3" onClick={openList}>
-        Tous les sujets
-      </Button>
-    </Dialog>
-  );
-}
-
 /** PRs that moved without a holding agent when one or more have already left Mes PR. */
 export function PullsDialog({
   pulls,

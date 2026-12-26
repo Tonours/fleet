@@ -311,11 +311,13 @@
   /* Nothing is pinned in a window too low to read between them. */
   @media (min-height: 30rem) {
     main { --foot: calc(var(--composer, 10.75rem) + 0.25rem) }
+    [data-part=subject] { --foot: calc(var(--subject-foot, 7rem) + 0.25rem) }
     .foot { position: sticky; bottom: 0; z-index: 10 }
     /* What comes into view stops short of what is pinned over it. A control that is part of it shows already:
        its margins keep the page still. What hangs above it, or scrolls inside it, needs none, nor does what has
        the keyboard there: the page keeps no room under it then. */
-    main:has(section:not([hidden]) .foot:not(:focus-within)) { scroll-padding-bottom: var(--foot) }
+    main:has(section:not([hidden]) .foot:not(:focus-within)),
+    [data-part=subject]:has(.foot:not(:focus-within)) { scroll-padding-bottom: var(--foot) }
     .foot:not(:focus-within) :not([data-part=follow-latest], ol *) { scroll-margin-block: var(--foot) calc(-1 * var(--foot)) }
     @media (min-width: 64rem) {
       main:not(:has([data-part=head]:focus-within)) { scroll-padding-top: 3.5rem }
@@ -374,22 +376,36 @@
   /* Fleet: the owner answers in the first column, reads in the second and follows in the third. Under 75rem
      there is one page, and what the owner opens covers it. The other spaces hide the second column and the
      third, with what is open in them. */
-  [data-part=split] > :is(#side-pane, #list-pane) { min-width: 0; min-height: 0 }
+  [data-part=split] > #side-pane { display: contents }
   [data-part=split]:not([data-columns]) > #side-pane, [data-part=split] > #list-pane { display: none }
   /* It is one grey darker than what is read, like the bar. */
-  [data-part=split] > #list-pane { --background: var(--surface-subtle); background: var(--background) }
+  [data-part=split] > #list-pane { min-width: 0; min-height: 0; --background: var(--surface-subtle); background: var(--background) }
   @media (min-width: 75rem) {
     [data-part=split][data-columns] { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr) }
-    [data-part=split] > :is(#side-pane, #list-pane) { border-left: 1px solid var(--border) }
+    [data-part=split] > #list-pane { border-left: 1px solid var(--border) }
+    #side-pane > aside { grid-area: 1 / 2; border-left: 1px solid var(--border) }
+    :is(#side-pane, #list-pane) > aside > [data-part=head] { min-height: var(--head, 3.5rem) }
   }
   @media (min-width: 137.5rem) {
     [data-part=split][data-columns] { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr) minmax(0, 4fr) }
-    [data-part=split][data-columns] > #list-pane { display: block }
+    [data-part=split][data-columns] > #list-pane { display: block; grid-area: 1 / 3 }
+    #side-pane > aside[data-list] { grid-area: 1 / 3; --background: var(--surface-subtle) }
+    [data-part=split]:has(> #side-pane > aside[data-list]) > #list-pane { visibility: hidden }
   }
   @media (width < 75rem) {
-    [data-part=split] > #side-pane { display: contents }
     /* It leaves the page out of the tab order and shortcuts, once it has read its opener there. */
-    [data-part=split][data-columns]:has(> #side-pane > aside[data-settled]) > :first-child { visibility: hidden }
+    [data-part=split][data-columns]:has(> #side-pane > aside[data-settled]) > :first-child,
+    header:has(~ [data-part=split] > #side-pane > aside[data-settled]) > div { visibility: hidden }
+    #side-pane > aside > [data-part=head] {
+      position: fixed;
+      inset: 0 0 auto;
+      gap: 0.5rem;
+      min-height: 3rem;
+      padding-block: 0;
+      background: var(--surface-subtle);
+      @variant phone { gap: 0.25rem; min-height: 3.25rem }
+    }
+    #side-pane > aside > [data-part=head] h2 { font-size: 0.875rem; line-height: 1.25rem }
   }
   /* A desk goes from one edge of the window to the other, and each of its columns has its own insets. */
   .decision-desk {
@@ -491,7 +507,7 @@
 
 @layer components {
   /* Give long answers a steady baseline, with more air between topics than list items. */
-  .reading-copy p { margin: 0; font: inherit; color: inherit }
+  .reading-copy :where(p) { margin: 0; font: inherit; color: inherit }
   .reading-copy > * + * { margin-top: 0.75rem }
   .reading-copy > :is(ul,ol,pre,blockquote) + p { margin-top: 1rem }
   .reading-copy > :first-child { margin-top: 0 }
@@ -502,7 +518,7 @@
 
   /* Feedback only on direct interaction. Polling, scroll position and live output never animate. */
   @media (prefers-reduced-motion: no-preference) {
-    .desk-row, [data-part=agent-overview] li,
+    .desk-row,
     [data-part=web-link], [data-part=follow-latest] {
       transition: background-color 100ms ease-out,
         text-decoration-color 100ms ease-out, box-shadow 120ms ease-out, scale 90ms ease-out;

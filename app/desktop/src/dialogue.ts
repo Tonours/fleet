@@ -342,6 +342,8 @@ export type API = import('./ReviewRequest').ReviewAPI &
     fresh: [{ epoch: string; conversation: string }, { fresh: number }];
     read: [{ cursor: Cursor; space: WireSpace; mark: boolean; from?: number; through?: Cursor }, Return];
     watch: [{ epoch: string; change: Change }, Attention];
+    /** herdr shows the terminal of this session. */
+    jump: [{ session: string }, { session: string }];
   };
 
 export function exchange<K extends keyof API>(

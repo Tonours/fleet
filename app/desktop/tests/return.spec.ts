@@ -1,5 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
-import { day, list, morning, name, now, search } from './beside';
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { beside, day, list, morning, name, now, search } from './beside';
 import { afterWorkspaceResize, faint, filled, headline, open, poll, request, seedMessages, shapes, tinted, unmarked } from './rig';
 
 const block = (page: Page) => page.locator('[data-part=return]');
@@ -23,6 +23,13 @@ async function start(page: Page, prepare?: Prepare, adjust?: Parameters<typeof o
   }) as unknown as typeof original;
   return { ...rig, marks, confirm };
 }
+
+/** J goes from name to name, those of the request first, until this one. */
+const reach = (page: Page, name: Locator) =>
+  expect(async () => {
+    await page.keyboard.press('j');
+    await expect(name).toBeFocused({ timeout: 100 });
+  }).toPass();
 
 test('AC-3 · with an older daemon the return recap starts collapsed and is acknowledged only on explicit Lu click', { tag: '@flow' }, async ({ page }) => {
   const { marks, confirm, chat } = await start(page);
@@ -53,11 +60,10 @@ test('AC-3 · with an older daemon the return recap starts collapsed and is ackn
   expect(chat.reads.get('feed')).toBe(1200);
 });
 
-test('AC-3 · four keys open the recap, read it and mark it as read', { tag: '@flow' }, async ({ page }) => {
+test('AC-3 · the keyboard alone opens the recap, reads it and marks it as read', { tag: '@flow' }, async ({ page }) => {
   const { marks, confirm } = await start(page);
   await expect(block(page)).toContainText('Depuis ton retour');
-  await page.keyboard.press('j');
-  await expect(block(page).locator('summary')).toBeFocused();
+  await reach(page, block(page).locator('summary'));
   await page.keyboard.press('Enter');
   await expect(block(page).locator('details')).toHaveAttribute('open', '');
   await page.keyboard.press('Tab');
@@ -69,10 +75,21 @@ test('AC-3 · four keys open the recap, read it and mark it as read', { tag: '@f
   await expect(read(page)).toHaveCSS('visibility', 'visible');
 });
 
+for (const on of ['the recap', 'Lu'])
+  test(`AC-3 · → on ${on} goes to the next column, and marks nothing`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 1512, height: 944 });
+    /** Without facts to unfold, J stops on Lu. */
+    const { marks } = await start(page, (chat) => void (chat.state.paged = on !== 'Lu'));
+    await reach(page, on === 'Lu' ? lu(page) : block(page).locator('summary'));
+    await page.keyboard.press('ArrowRight');
+    await expect(name(page)).toBeFocused();
+    await expect(block(page).locator('details[open]')).toHaveCount(0);
+    expect(marks).toHaveLength(0);
+  });
+
 test('AC-3 · the opened recap and its Lu stay in view when Tab follows Enter before the page is drawn', { tag: '@flow' }, async ({ page }) => {
   const { marks } = await start(page);
-  await page.keyboard.press('j');
-  await expect(block(page).locator('summary')).toBeFocused();
+  await reach(page, block(page).locator('summary'));
   /** Both keys in one frame: the page is told how much it grew with the focus already out of what grew. */
   await block(page).evaluate((el) => {
     el.querySelector('summary')!.click();
@@ -227,8 +244,7 @@ test('G1 · an older daemon keeps one plain line and acknowledges the whole inte
   const { marks, confirm, chat } = await start(page, (peer) => (peer.state.paged = false));
   await expect(block(page)).toContainText('Depuis ton retour · 47 nouvelles de mission.');
   await expect(block(page).locator('details, summary')).toHaveCount(0);
-  await page.keyboard.press('j');
-  await expect(lu(page)).toBeFocused();
+  await reach(page, lu(page));
   await lu(page).click();
   await expect.poll(() => marks.length).toBe(1);
   expect(marks[0]).not.toHaveProperty('through');
@@ -243,8 +259,7 @@ test('G1 · Lu scrolled out of view is shown again before Enter acknowledges', {
     peer.state.paged = false;
     seedMessages(peer, 9);
   });
-  await page.keyboard.press('j');
-  await expect(lu(page)).toBeFocused();
+  await reach(page, lu(page));
   await page.getByRole('main').evaluate((el) => {
     el.scrollTop = el.scrollTop > 200 ? 0 : el.scrollHeight;
   });
@@ -272,31 +287,25 @@ test('G1 · Lu of the opened recap is shown again before Enter acknowledges', { 
 });
 
 test('G1 · in pause, j and k pass the acknowledgement that cannot be given', { tag: '@flow' }, async ({ page }) => {
-  await start(
-    page,
-    (peer) => (peer.state.paged = false),
-    (b) => {
-      b.paused = true;
-      b.needsYou.trust = { items: [{ project: 'api' }, { project: 'web' }, { project: 'docs' }], more: 0 };
-    },
-  );
-  await expect(lu(page)).toBeDisabled();
-  // The acknowledgement is the last row here: from the end, `k` starts at the one before.
-  const rows = await page.evaluate(() => {
-    const rows = [...document.querySelectorAll<HTMLElement>('main [data-item]')].filter(
-      (el) => el.getClientRects().length && !el.matches('details:not([open]) details > summary'),
-    );
-    return { total: rows.length, disabled: rows.findIndex((el) => el.matches(':disabled')) };
+  /** The whole recap shows between the question and the last message. */
+  await page.setViewportSize({ width: 1512, height: 944 });
+  const { chat } = await day(page, {
+    ...morning(),
+    adjust: (board) => void (board.paused = true),
+    prepare: (chat) => void (chat.state.paged = false),
   });
-  expect(rows.disabled).toBe(rows.total - 1);
-  const reached = new Set<number>();
-  for (let i = 1; i < rows.total; i++) {
-    await page.keyboard.press('k');
-    reached.add(await page.evaluate(() =>
-      [...document.querySelectorAll('main [data-item]')].indexOf(document.activeElement!)));
-  }
-  expect(reached).not.toContain(-1);
-  expect(reached.size).toBe(rows.total - 1);
+  await expect(lu(page)).toBeDisabled();
+  /** What comes since the window opened is under the recap. */
+  seedMessages(chat, 1);
+  chat.turns.at(-1)!.reply = 'Je relance `export-csv`.';
+  await poll(page);
+  const names = page.getByRole('main').locator('[data-part=door], [data-item], [data-part=thread-link]').filter({ visible: true });
+  await expect(names).toHaveText(['Reparer la ci', 'Lu', 'export-csv']);
+  await names.first().focus();
+  await page.keyboard.press('j');
+  await expect(names.last()).toBeFocused();
+  await page.keyboard.press('k');
+  await expect(names.first()).toBeFocused();
 });
 
 test('G1 · once read, the hidden acknowledgement is no longer a stop for j and k', { tag: '@flow' }, async ({ page }) => {
@@ -315,9 +324,9 @@ test('G1 · once read, the hidden acknowledgement is no longer a stop for j and 
   await lu(page).click();
   await expect(read(page)).toHaveCSS('visibility', 'visible');
   await page.getByRole('main').focus();
-  for (const key of ['k', 'j']) {
+  for (const key of ['k', 'j', 'j', 'j', 'j', 'k', 'k', 'k', 'k']) {
     await page.keyboard.press(key);
-    await expect(page.getByRole('main')).toBeFocused();
+    expect(await block(page).evaluate((el) => el.contains(document.activeElement))).toBe(false);
   }
 });
 
@@ -428,7 +437,7 @@ const decided = (n: number, edit: Partial<Decided['items'][number]>[] = [], prop
   })),
 });
 const sentence = (page: Page) => page.locator('[data-part=decided]');
-const decisions = (page: Page) => page.getByRole('dialog', { name: 'Tranché pour toi' });
+const decisions = (page: Page) => page.getByRole('complementary', { name: 'Tranché pour toi' });
 
 test('AC-3 · the decisions made for the owner open from their number, five at a time', { tag: '@flow' }, async ({ page }) => {
   await start(page, (peer) => {
@@ -457,7 +466,7 @@ test('AC-3 · the decisions made for the owner open from their number, five at a
   await expect(items.nth(1).locator('p').last()).toHaveText(/^Export csv, .*21:01\. Son coordinateur a répondu\.$/);
   await expect(items.nth(1).getByText('Export csv', { exact: true })).toHaveAttribute('title', 'Export csv · PRD-1234');
   await expect(items.nth(2).locator('p').last()).toHaveText(/^On demandait, .*21:02\. Un spécialiste a répondu\.$/);
-  await expect(decisions(page).locator('[data-part=decided-page] > p')).toHaveText('J’ai aussi trié quatre propositions.');
+  await expect(decisions(page).locator('[data-part=decided-page] > div > p')).toHaveText('J’ai aussi trié quatre propositions.');
 
   await decisions(page).getByRole('button', { name: 'Voir les cinq suivantes' }).press('Enter');
   await expect(items).toHaveCount(10);
@@ -465,7 +474,7 @@ test('AC-3 · the decisions made for the owner open from their number, five at a
   await decisions(page).getByRole('button', { name: 'Voir l’autre' }).press('Enter');
   await expect(items).toHaveCount(11);
   await expect(items.nth(10)).toBeFocused();
-  await expect(decisions(page).getByRole('button')).toHaveText(['Fermer']);
+  await expect(decisions(page).getByRole('button')).toHaveAccessibleName('Fermer Tranché pour toi');
 
   await page.keyboard.press('Escape');
   await expect(decisions(page)).toHaveCount(0);
@@ -487,7 +496,9 @@ for (const colorScheme of ['light', 'dark'] as const)
       expect(await shapes(page), `${width}`).toEqual([]);
       expect(await tinted(page), `${width}`).toEqual([]);
       expect(await unmarked(page), `${width}`).toEqual([]);
-      expect(await filled(page), `${width}`).toEqual([]);
+      /** The question beside it can have one. */
+      expect((await filled(page)).length, `${width}`).toBeLessThanOrEqual(width < 1200 ? 0 : 1);
+      await expect(decisions(page).locator('[data-variant=default]')).toHaveCount(0);
       const wide = await decisions(page).evaluate((el) =>
         [el, ...el.querySelectorAll('*')].filter((x) => x.scrollWidth > x.clientWidth + 1 && x.clientWidth).map((x) => x.tagName),
       );
@@ -496,11 +507,12 @@ for (const colorScheme of ['light', 'dark'] as const)
   });
 
 for (const [width, height] of [[390, 844], [1512, 944], [2560, 1440]])
-  test(`AC-3 · the page of decisions opens over the window and closes alone, at ${width} px`, { tag: '@flow' }, async ({ page }) => {
+  test(`AC-3 · the page of decisions has the column of the lists, or the place of the conversation, and closes alone, at ${width} px`, { tag: '@flow' }, async ({ page }) => {
     await page.clock.install({ time: now });
     await page.setViewportSize({ width, height });
     await day(page, { ...morning(), prepare: (chat) => void (chat.state.decided = decided(7)) });
     const columns = width >= 1200;
+    const three = width >= 2200;
     if (columns) {
       await page.keyboard.press('Control+k');
       await page.getByRole('searchbox').fill(search.agent);
@@ -511,14 +523,13 @@ for (const [width, height] of [[390, 844], [1512, 944], [2560, 1440]])
     const field = page.getByRole('textbox', { name: 'Message à Fleet' });
     await request(page).getByRole('radio').first().check();
     await field.fill('Un brouillon.');
-    await expect(list(page).locator('[data-part=decided]')).toHaveCount(width >= 2200 ? 1 : 0);
+    await expect(list(page).locator('[data-part=decided]')).toHaveCount(three ? 1 : 0);
     const door = sentence(page).getByRole('button', { name: 'sept questions' });
+    const box = await (three ? list(page) : columns ? beside(page) : page.getByRole('main')).boundingBox();
     await door.press('Enter');
-    const box = (await decisions(page).boundingBox())!;
-    expect(Math.abs(box.x + box.width / 2 - width / 2)).toBeLessThan(1);
-    expect(Math.abs(box.y + box.height / 2 - height / 2)).toBeLessThan(1);
-    await expect(decisions(page).getByRole('button', { name: 'Fermer' })).toBeFocused();
-    await page.keyboard.press('2');
+    await expect(decisions(page).getByRole('heading', { level: 2 })).toBeFocused();
+    expect(await decisions(page).boundingBox()).toEqual(box);
+    if (three) await expect(name(page), 'what is read stays').toContainText(search.agent);
     await page.keyboard.press('Escape');
     await expect(decisions(page)).toHaveCount(0);
     await expect(door).toBeFocused();
@@ -565,7 +576,7 @@ test('AC-3 · a sentence agrees with its count, and says when only proposals wer
   chat.state.decided = decided(7);
   await page.reload();
   await sentence(page).getByRole('button').click();
-  await expect(decisions(page).getByRole('button')).toHaveText(['Fermer', 'Voir les deux autres']);
+  await expect(decisions(page).getByRole('button', { name: 'Voir les deux autres' })).toBeVisible();
 });
 
 test('AC-3 · the decisions stay as long as the card that tells them', { tag: '@flow' }, async ({ page }) => {

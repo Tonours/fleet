@@ -1,3 +1,4 @@
+import { threadOf } from './beside.ts';
 import { questionKey, type PresentedBoard, type Question, type Snapshot, type VerificationItem } from './board.ts';
 import type { Prompt, Receipt } from './decisions';
 import type { Decided } from './dialogue';
@@ -14,6 +15,8 @@ export interface Waiting {
   /** The agent behind this name, as the daemon writes it, and its whole name for the tooltip. */
   agent?: string;
   whole?: string;
+  /** Its thread, when this reading has the one that asks. A report of the daemon is asked by the thread it is about. */
+  thread?: string;
   /** What it waits for, in one line. */
   line: string;
   question?: Question;
@@ -50,7 +53,7 @@ export function doubt({ kind, title }: VerificationItem): { asked: string; why: 
   }
 }
 
-/** The agent that a question is about, when the daemon tells it. Its own alerts name the agent in their text. */
+/** The agent that a question is about, when the daemon tells it. Its own alerts have it in their text, by its slug alone. */
 export const agentOf = ({ asker, text }: Pick<Prompt, 'asker' | 'text'>) => watchdog(text)?.slug ?? asker ?? undefined;
 
 /** All that waits, in the order the app asks it: decisions first, then checks. */
@@ -61,13 +64,17 @@ export function waitingList(
   // Only a reading without ids needs the words of a check, and the rank of those that read the same.
   // The short name of a blocked agent is its title too, and can change with its PR.
   const words = ({ kind, title, agent }: VerificationItem) => JSON.stringify([kind, kind === 'blocked' ? '' : title, agent]);
+  const missions = board.desktop?.missions ?? [];
+  const knownThread = (id?: string) => (id && missions.some(({ members }) => members.some((m) => m.id === id)) ? id : undefined);
   const list: Waiting[] = [
     ...questionEntries.map(({ key, question }) => {
       const { text } = question;
+      const report = watchdog(text);
       return {
         key,
         agent: agentOf(question),
-        line: watchdog(text)?.title ?? questionAlone(text)?.question ?? text.trim().split('\n', 1)[0],
+        thread: knownThread(report?.thread) ?? threadOf(question.asker, missions) ?? undefined,
+        line: report?.title ?? questionAlone(text)?.question ?? text.trim().split('\n', 1)[0],
         question,
       };
     }),

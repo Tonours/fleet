@@ -591,6 +591,7 @@ interface Props {
   /** What waits after this one, and what puts one of them first. */
   next?: Waiting[];
   reach?: (item: Waiting) => () => void;
+  /** « Ce qui t’attend ». */
   openAll?: () => void;
   idle?: boolean;
   memory: Map<string, Draft>;
@@ -1019,7 +1020,7 @@ export function Decision({
     const lead = {
       name,
       whole: agent && wholeName(agent, scope.board),
-      open: from && subjects?.(from.thread),
+      ...(from && subjects?.(from.thread)),
       heading: inlineHeading,
       headingId,
       aside: initialDetail && onDismiss && (

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { follow, lastWords, movement, threadOf, turn, under } from '../src/beside.ts';
+import { follow, movement, threadOf, turn } from '../src/beside.ts';
 
 const every = ['ci', 'export', 'menus', 'photo'];
 /** A question as the board gives it, then as its decision does: only the second one says who asks. */
@@ -45,6 +45,25 @@ test('the words of a request show before its decision says who asks, and stay in
   assert.deepEqual(page(then(read, { request: { ...ask('q2', 'photo'), decision: 'decision' } })), ['photo', 'q2', 2]);
   const lost = then(then(was, { request: ask('q1', 'photo') }), { request: ask('q1', null) });
   assert.equal(lost.thread, 'photo', 'one that can no longer be answered keeps its page');
+  const sure = then(was, { request: ask('q1', 'photo') });
+  for (const again of [then(sure, { request: unread('q1') }, 2), turn(sure, 1, unread('q1'))])
+    assert.deepEqual(page(again), ['photo', 'q1', 1], 'its decision is read again');
+});
+
+test('the page of a group goes to the agent whose question comes first, once its decision is read', () => {
+  const group = { id: 'group', decision: 'group', text: 'Deux questions sur les rôles' };
+  const was = open({ request: { ...group, thread: 'menus' } });
+  assert.deepEqual(page(was), ['menus', 'group', 1], 'its label');
+  const first = { ...ask('q1', 'photo'), decision: 'group' };
+  const read = then(was, { request: first });
+  assert.deepEqual(page(read), ['photo', 'q1', 2], 'on a page of its own');
+  assert.equal(then(read, { request: first }), read);
+  assert.deepEqual(page(then(was, { request: first }, 2)), ['photo', 'q1', 2], 'the owner is back');
+  assert.deepEqual(page(turn(was, 1, first)), ['photo', 'q1', 2], 'the owner brings it');
+  const own = then(was, { request: { ...ask('q2', 'menus'), decision: 'group' } });
+  assert.deepEqual(page(own), ['menus', 'q2', 1], 'its label was right');
+  const other = then(open({ request: ask('q1', 'menus') }), { request: ask('q1', 'photo') });
+  assert.deepEqual(page(other), ['photo', 'q1', 2], 'whatever its id');
 });
 
 test('a report has no words to read beside it: the page waits for the agent that it is about', () => {
@@ -200,44 +219,21 @@ test('an empty page takes the first subject that comes', () => {
   assert.deepEqual(page(then(empty, { every: [], request: ask('q1', 'gone') })), ['gone', 'q1', 2]);
 });
 
-test('a request that only names who asks has the thread of that name, when one alone has it', () => {
+test('a request that only names who asks has the thread of that name, when one alone at work has it', () => {
   const thread = (id, project, slug) => ({ id, project, slug });
   const missions = [
     { members: [thread('t1', 'portail', 'ci'), thread('t2', 'portail', 'menus')] },
     { members: [thread('t3', 'outils', 'ci'), thread('t4', 'portail', 'menus')] },
+    { members: [{ ...thread('t5', 'portail', 'ci'), state: 'resolved' }] },
   ];
   assert.equal(threadOf('portail/ci', missions), 't1');
   assert.equal(threadOf('outils/ci', missions), 't3');
   for (const name of ['ci', 'portail/menus', 'portail/export', undefined]) assert.equal(threadOf(name, missions), null, name);
 });
 
-const line = (source, at, text) => ({ id: source + at, source, at, text });
-
-test('the last words are those of the agent at work', () => {
-  const lines = [
-    line('task', 1, 'La mission.'),
-    line('agent', 3, 'Je lance les tests.'),
-    line('agent', 5, 'Les tests passent.'),
-    line('terminal', 6, 'npm test'),
-    line('outgoing', 7, 'Peux-tu relire ?'),
-    line('incoming', 8, 'Oui.'),
-    line('agent', 9, ' \n'),
-  ];
-  const last = { at: 5, text: 'Les tests passent.' };
-  assert.deepEqual(lastWords(lines), last);
-  assert.deepEqual(lastWords(lines.toReversed()), last);
-  assert.equal(lastWords([line('task', 1, 'La mission.')]), null);
-});
-
-test('newer words come under those being read, which stay', () => {
-  const first = { at: 5, text: 'Les tests passent.' };
-  const said = under([], first);
-  assert.deepEqual(said, [first]);
-  assert.equal(under(said, { ...first }), said, 'read again, nothing new');
-  assert.equal(under(said, { at: 4, text: 'Je lance les tests.' }), said, 'a shorter reading');
-  assert.equal(under(said, null), said);
-  const next = { at: 8, text: 'La PR est prête.' };
-  assert.deepEqual(under(said, next), [first, next]);
+test('an agent that failed, or whose work is done, keeps its question: no other one can take its name', () => {
+  for (const ended of [{ state: 'failed' }, { state: 'working', stage: 'done' }])
+    assert.equal(threadOf('portail/ci', [{ members: [{ id: 't1', project: 'portail', slug: 'ci', ...ended }] }]), 't1');
 });
 
 test('a subject moved when its state, its step, its note, its result or its PR changed, not with each tool', () => {
@@ -278,4 +274,42 @@ test('a subject moved when its state, its step, its note, its result or its PR c
     ['no PR left', { pr: null }],
   ])
     assert.notEqual(movement({ ...member, ...change }), now, what);
+});
+
+test('colliding thread ids keep their asker and turn the page when the asker changes', () => {
+  const fresh = open({
+    answered: [{ id: 'q1', thread: 'ci', asker: 'portail/ci' }],
+  });
+  assert.equal(fresh.thread, 'ci');
+  assert.equal(fresh.asker, 'portail/ci');
+  const first = open({ request: { ...ask('q1', 'ci'), decision: 'group', asker: 'portail/a' } });
+  const next = then(first, { request: { ...ask('q2', 'ci'), decision: 'group', asker: 'portail/b' } });
+  assert.equal(next.page, first.page + 1);
+  assert.equal(next.asker, 'portail/b');
+  const fallback = follow(null, 1, {
+    request: null,
+    answered: [],
+    moved: [],
+    every: ['shared', 'shared'],
+    exact: ['["m1","shared","g1"]', '["m2","shared","g2"]'],
+  });
+  assert.equal(fallback.thread, 'shared');
+  assert.equal(fallback.exact, '["m1","shared","g1"]');
+  const movedSecond = follow(null, 1, {
+    request: null,
+    answered: [],
+    moved: ['["m2","shared","g2"]'],
+    every: ['shared', 'shared'],
+    exact: ['["m1","shared","g1"]', '["m2","shared","g2"]'],
+  });
+  assert.equal(movedSecond.exact, '["m2","shared","g2"]');
+  const answerOther = follow(fallback, 2, {
+    request: null,
+    answered: [{ id: 'q2', thread: 'shared', asker: 'portail/b', exact: '["m2","shared","g2"]' }],
+    moved: [],
+    every: ['shared', 'shared'],
+    exact: ['["m1","shared","g1"]', '["m2","shared","g2"]'],
+  });
+  assert.equal(answerOther.page, fallback.page + 1);
+  assert.equal(answerOther.exact, '["m2","shared","g2"]');
 });

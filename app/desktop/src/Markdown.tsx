@@ -1,25 +1,27 @@
 import { createContext, memo, useContext, type ReactNode } from 'react';
 import { Check } from 'lucide-react';
+import type { Way } from '#components/request';
 import { References, WebLink } from './WebLink';
 import { sectionRepo } from './references';
 import { marked, type Token, type Tokens } from 'marked';
 
-/** Resolve inline code naming a known thread to the action that opens it. */
-export type ThreadLink = (token: string) => (() => void) | null;
+/** Resolve inline code naming a known thread to what opens it. */
+export type ThreadLink = (token: string) => Way | null;
 export const ThreadLinks = createContext<ThreadLink | null>(null);
 
 const codeClass = 'rounded-sm bg-secondary px-1 py-0.5 font-mono text-sm text-foreground';
 
 function InlineCode({ text }: { text: string }) {
-  const open = useContext(ThreadLinks)?.(text);
-  if (!open) return <code className={codeClass}>{text}</code>;
+  const way = useContext(ThreadLinks)?.(text);
+  if (!way?.open) return <code className={codeClass}>{text}</code>;
   return (
     <button
       type="button"
       role="link"
       data-part="thread-link"
+      data-subject={way.subject}
       aria-label={`Ouvrir le fil ${text}`}
-      onClick={open}
+      onClick={way.open}
       className="inline cursor-pointer rounded-sm text-left underline decoration-muted-foreground/60 underline-offset-[3px] hover:decoration-current"
     >
       <code className={codeClass}>{text}</code>

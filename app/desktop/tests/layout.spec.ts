@@ -477,20 +477,19 @@ test(
   },
 );
 
-/** Unfolds all that waits after the request, and goes to its last line. */
+const waits = (page: Page) => page.getByRole('complementary', { name: 'Ce qui t’attend' });
+/** Opens all that waits, and goes to its last line. */
 async function lastToCome(page: Page) {
-  const others = request(page).getByRole('button', { name: 'cinq autres' });
-  await others.focus();
-  await page.keyboard.press('Enter');
-  await expect(others).toHaveAttribute('aria-expanded', 'true');
-  const lines = request(page).getByRole('region', { name: 'Ce qui t’attend' }).getByRole('listitem').getByRole('button');
-  await expect(lines).toHaveCount(7);
-  for (let i = 0; i < 7; i++) await page.keyboard.press('Tab');
+  await request(page).getByRole('button', { name: 'cinq autres' }).press('Enter');
+  await expect(waits(page).getByRole('heading', { level: 2 })).toBeFocused();
+  const lines = waits(page).getByRole('listitem').getByRole('button');
+  await expect(lines).toHaveCount(8);
+  for (let i = 0; i < 8; i++) await page.keyboard.press('j');
   await expect(lines.last()).toBeFocused();
   return lines;
 }
 
-test('Fleet keeps a long queue one key away, under the request', { tag: '@flow' }, async ({ page }) => {
+test('Fleet keeps a long queue one key away from the request', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 720 });
   const rig = await open(page, personal, true, true);
   const card = page.locator('[data-part=ask-decision]');
@@ -872,7 +871,7 @@ test('A decision put first from the list leaves navigation shortcuts to Fleet', 
   await open(page, personal, true, true);
   await lastToCome(page);
   await page.keyboard.press('Enter');
-  await expect(request(page).getByRole('region', { name: 'Ce qui t’attend' })).toBeHidden();
+  await expect(waits(page)).toHaveCount(0);
   await expect(headline(page)).toBeFocused();
   const question = page.locator('[data-part=readonly-decision]');
   await expect(question).toContainText('Autoriser une synchronisation manuelle');

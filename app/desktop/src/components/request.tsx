@@ -29,16 +29,23 @@ export const Beside = createContext<Beside>(undefined);
 /** What is read under a question: about 80 characters a line. */
 export const prose = 'm-0 max-w-(--line) text-base whitespace-pre-wrap wrap-anywhere';
 
+/** What a name opens, and the thread that shows beside the conversation while a key passes over it. */
+export interface Way {
+  open?: (() => void) | null;
+  subject?: string;
+}
+
 /**
  * A name in a sentence. The sentence is grey, the name is in ink, and its line says that it opens. No key
  * of the answers acts on it, wherever it stands.
  */
-export function Door({ open, className, children, ...props }: ComponentProps<'button'> & { open?: (() => void) | null }) {
+export function Door({ open, subject, className, children, ...props }: ComponentProps<'button'> & Way) {
   if (!open) return <strong title={props.title} className={cn('font-medium text-foreground', className)}>{children}</strong>;
   return (
     <button
       type="button"
       data-part="door"
+      data-subject={subject}
       onClick={open}
       className={cn(
         'inline cursor-pointer rounded-sm text-left font-medium text-foreground underline decoration-input decoration-1 underline-offset-4 wrap-anywhere hover:decoration-current',
@@ -51,12 +58,10 @@ export function Door({ open, className, children, ...props }: ComponentProps<'bu
   );
 }
 
-interface LeadProps {
+interface LeadProps extends Way {
   /** The subject that asks, and its whole name for the tooltip. */
   name?: string;
   whole?: string;
-  /** Opens it, when it can be opened from here. */
-  open?: (() => void) | null;
   /** What the sentence says after the name. */
   says: ReactNode;
   /** What is asked, alone. Without it the sentence itself is the heading. */
@@ -68,7 +73,7 @@ interface LeadProps {
 }
 
 /** The first lines of a request: who it comes from, then what is asked, in the largest size. */
-export function Lead({ name, whole, open, says, asked, heading, headingId, aside }: LeadProps) {
+export function Lead({ name, whole, open, subject, says, asked, heading, headingId, aside }: LeadProps) {
   const from = useId();
   const title = {
     ref: heading,
@@ -84,6 +89,7 @@ export function Lead({ name, whole, open, says, asked, heading, headingId, aside
         {name && (
           <Door
             open={open}
+            subject={subject}
             title={whole}
             className={cn('max-w-[calc(100%-1rem)] align-top whitespace-normal', !asked && 'font-semibold underline-offset-[5px]')}
           >
@@ -187,14 +193,18 @@ export function Asked({
       </>
     );
   const alone = questionAlone(text);
-  /** The end of the first line: the way to the words, and to the images, that do not show. */
+  /**
+   * The end of the first line: the way to the words, and to the images, that do not show. It keeps its place while
+   * they are beside: what is asked does not move when another subject takes theirs.
+   */
   const end = (hides: boolean) => {
-    const way = beside !== true && (hides || (beside && pictured)) && (
+    const way = (hides || (beside && pictured)) && (
       <Button
         variant="ghost"
+        className={cn(beside === true && 'invisible')}
         aria-expanded={beside ? undefined : why}
         aria-controls={beside ? undefined : reason}
-        onClick={beside ?? (() => unfold(!why))}
+        onClick={beside === true ? undefined : (beside ?? (() => unfold(!why)))}
       >
         {why ? 'Replier' : 'Lire pourquoi'}
       </Button>
@@ -288,13 +298,11 @@ export function Acts({
   next?: Waiting[];
   /** Puts one of them first, when it can be from here. */
   reach?: (item: Waiting) => () => void;
-  /** Today's whole queue. */
+  /** « Ce qui t’attend ». */
   openAll?: () => void;
   /** The one that answers comes first. It is drawn at the end of the line. */
   children?: ReactNode;
 }) {
-  const [listed, list] = useState(false);
-  const all = useId();
   const { shown, others } = named(next);
   return (
     <div data-part="request-acts" className="mt-4 flex flex-row-reverse flex-wrap items-center gap-x-4 gap-y-2">
@@ -309,13 +317,13 @@ export function Acts({
             Ensuite{'\u00a0'}:{' '}
             {joined([
               ...shown.map((item) => (
-                <Door key={item.key} open={reach?.(item)} title={item.whole}>
+                <Door key={item.key} open={reach?.(item)} subject={item.thread} title={item.whole}>
                   {item.name ?? item.line}
                 </Door>
               )),
               ...(others
                 ? [
-                    <Door key="others" open={() => list(!listed)} aria-expanded={listed} aria-controls={all}>
+                    <Door key="others" open={openAll}>
                       {others === 1 ? 'une autre' : inWords(others) + ' autres'}
                     </Door>,
                   ]
@@ -325,41 +333,6 @@ export function Acts({
           </>
         )}
       </p>
-      {others > 0 && (
-        <section id={all} hidden={!listed} aria-label="Ce qui t’attend" className="w-full">
-          <ul className="m-0 list-none border-t border-border p-0">
-            {next.map((item) => {
-              const open = reach?.(item);
-              const line = (
-                <span className="min-w-0 text-pretty text-muted-foreground wrap-anywhere">
-                  {item.name && (
-                    <strong title={item.whole} className="mr-1 font-medium text-foreground">
-                      {item.name}
-                    </strong>
-                  )}{' '}
-                  {item.line}
-                </span>
-              );
-              return (
-                <li key={item.key} className="border-b border-border text-sm">
-                  {open ? (
-                    <Button variant="ghost" size="row" onClick={open}>
-                      {line}
-                    </Button>
-                  ) : (
-                    <div className="px-px py-2.25">{line}</div>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-          {openAll && (
-            <Button variant="outline" className="mt-3" onClick={openAll}>
-              Toutes les demandes
-            </Button>
-          )}
-        </section>
-      )}
     </div>
   );
 }

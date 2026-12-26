@@ -95,6 +95,17 @@ export async function afterWorkspaceResize(page: Page) {
   }));
 }
 
+/** The owner reads further down. The app keeps the place that the browser has told it: a key pressed sooner loses it. */
+export const scrolls = (box: Locator, to: number) =>
+  box.evaluate(
+    (el, to) =>
+      new Promise<void>((told) => {
+        el.addEventListener('scroll', () => told(), { once: true });
+        el.scrollTop = to;
+      }),
+    to,
+  );
+
 export function seedMessages(chat: ReturnType<typeof dialogue>, count: number) {
   for (let i = 0; i < count; i++)
     chat.handle({

@@ -1,6 +1,5 @@
 import type { Prompt } from './decisions';
 import type { Member } from './desktop';
-import type { AgentLine } from './dialogue';
 
 /** What the first column asks now. */
 export interface Asking {
@@ -9,6 +8,8 @@ export interface Asking {
   decision?: string;
   /** The one that asks. Undefined while the decision is being read, null when no thread is known. */
   thread?: string | null;
+  /** The project/slug label of who asks, used to disambiguate colliding thread ids across missions. */
+  asker?: string | null;
   /** The name that the first column gives it, and its whole name for the tooltip. */
   name?: string;
   whole?: string;
@@ -22,16 +23,18 @@ export interface Asking {
 
 /** What the app knows when it chooses the subject at rest. A subject is the id of its thread. */
 export interface Known {
-  request: Pick<Asking, 'id' | 'decision' | 'thread' | 'text'> | null;
+  request: (Pick<Asking, 'id' | 'decision' | 'thread' | 'asker' | 'text'> & { exact?: string | null }) | null;
   /**
    * What the owner answered last, at once, here or in a terminal: several questions can be linked.
    * Undefined while it is being read.
    */
-  answered: readonly { id: string; thread: string | null }[] | undefined;
+  answered: readonly { id: string; thread: string | null; asker?: string | null; exact?: string | null }[] | undefined;
   /** Failures first. Null while it is being read, empty when it cannot be. */
   moved: readonly string[] | null;
   /** « Tous les sujets », in their order. */
   every: readonly string[];
+  /** Optional exact subject keys aligned with `every`, used when bare thread ids collide. */
+  exact?: readonly string[];
 }
 
 /** The subject beside the conversation while the owner opened none, and what it was chosen for. */
@@ -43,21 +46,47 @@ export interface AtRest {
   shown: string | null;
   /** Undefined while the decision that names it is being read. */
   thread?: string | null;
+  /** Disambiguates colliding thread ids across missions when known. */
+  asker?: string | null;
+  /** Exact subject key when chosen from `every` or `moved`, so colliding thread ids still open. */
+  exact?: string | null;
   /** Its number. Two questions of one subject have a page each: no reason stays beside the next question. */
   page: number;
-  /** The key of the page that the owner had opened, and reads on. */
-  key?: string;
 }
 
 /** A check has nothing to read beside it. A decision has once it is read, or as soon as the board gives its words. */
 const readable = (request: Known['request']) => !!request && (!!request.thread || request.text !== undefined);
 
+/** The board gives a group the label of one agent. Its decision, once read, can start with the question of another. */
+const another = (was: Pick<AtRest, 'thread' | 'asker' | 'exact'> | null | undefined, request: Known['request']) =>
+  !!was?.thread &&
+  !!request?.thread &&
+  (request.thread !== was.thread ||
+    (!!was.exact && !!request.exact && request.exact !== was.exact) ||
+    (!!was.asker && !!request.asker && request.asker !== was.asker));
+
 /** The page of a request: its words, and its subject as soon as its decision says who asks. */
 export function turn(was: AtRest | null, visit: number, request: Known['request']): AtRest | null {
   if (!request || !readable(request)) return was;
-  const { id, thread } = request;
-  if (was?.shown === id) return { ...was, visit, request: id, thread: was.thread ?? thread };
-  return { visit, request: id, shown: id, thread, page: (was?.page ?? 0) + 1 };
+  const { id, thread, asker, exact } = request;
+  if (was?.shown === id && !another(was, request))
+    return {
+      ...was,
+      visit,
+      request: id,
+      thread: was.thread ?? thread,
+      ...(was.asker || asker ? { asker: was.asker ?? asker } : {}),
+      ...(was.exact || exact ? { exact: was.exact ?? exact } : {}),
+    };
+  return {
+    visit,
+    request: id,
+    shown: id,
+    thread,
+    ...(asker ? { asker } : {}),
+    ...(exact ? { exact } : {}),
+    page: (was?.page ?? 0) + 1,
+  };
 }
 
 /**
@@ -66,61 +95,106 @@ export function turn(was: AtRest | null, visit: number, request: Known['request'
  * turns no page, not even the one of its agent. One that takes the place of another does, and so does an answer.
  * A page with a question that has its answer takes the next one of its agent: no reason stays beside another question.
  */
-export function follow(was: AtRest | null, visit: number, { request, answered, moved, every }: Known): AtRest | null {
+export function follow(was: AtRest | null, visit: number, { request, answered, moved, every, exact }: Known): AtRest | null {
   const id = request?.id ?? null;
   /** Another choice would only pass: who asks, or who got the last answer, is still being read. */
   const unread = answered === undefined || (!readable(request) && request?.thread === undefined && !!request);
   /** Once a decision is read, its id gives way to the one of its question. */
   const same = was?.request === id || (!!was?.request && was.request === request?.decision);
-  const got = answered?.filter(({ thread }) => thread && every.includes(thread)) ?? [];
-  const show = (thread: string | null): AtRest =>
-    was?.thread === thread
-      ? was.visit === visit && was.request === id
-        ? was
-        : { ...was, visit, request: id }
-      : { visit, request: id, shown: null, thread, page: (was?.page ?? 0) + 1 };
+  const got =
+    answered?.filter(({ thread, exact: exactKey }) =>
+      exactKey
+        ? Boolean(exact?.includes(exactKey))
+        : Boolean(thread && (exact ? every.filter((id) => id === thread).length === 1 : every.includes(thread))),
+    ) ?? [];
+  const sameSubject = (thread: string | null | undefined, asker: string | null | undefined, exactKey?: string | null) =>
+    was?.thread === thread &&
+    (was?.exact && exactKey
+      ? was.exact === exactKey
+      : was?.exact
+        ? !exact
+        : !was?.asker || !asker || was.asker === asker);
+  const show = (thread: string | null, asker?: string | null, exactKey?: string | null): AtRest => {
+    if (sameSubject(thread, asker, exactKey)) {
+      const nextAsker = was!.asker ?? asker;
+      const nextExact = was!.exact ?? exactKey;
+      return was!.visit === visit && was!.request === id && was!.asker === nextAsker && was!.exact === nextExact
+        ? was!
+        : {
+            ...was!,
+            visit,
+            request: id,
+            ...(nextAsker !== undefined ? { asker: nextAsker } : {}),
+            ...(nextExact !== undefined ? { exact: nextExact } : {}),
+          };
+    }
+    return {
+      visit,
+      request: id,
+      shown: null,
+      thread,
+      ...(asker ? { asker } : {}),
+      ...(exactKey ? { exact: exactKey } : {}),
+      page: (was?.page ?? 0) + 1,
+    };
+  };
 
   if (was?.visit !== visit || (was.thread === null && was.shown === null)) {
     if (readable(request)) return turn(was, visit, request);
     if (unread) return was;
     /** The page of one that got the last answer stays, its reply comes there. */
-    const last = got.find(({ thread }) => thread === was?.thread) ?? got[0];
-    if (last) return show(last.thread);
-    return moved ? show(moved.find((one) => every.includes(one)) ?? every[0] ?? null) : was;
+    const last = got.find(({ thread, asker, exact: exactKey }) => sameSubject(thread, asker, exactKey)) ?? got[0];
+    if (last) return show(last.thread, last.asker, last.exact);
+    if (!moved) return was;
+    const movedMatch = moved.find(
+      (one) => (exact && exact.includes(one)) || every.filter((id) => id === one).length === 1,
+    );
+    if (movedMatch !== undefined) {
+      const idx = exact?.includes(movedMatch) ? exact.indexOf(movedMatch) : every.indexOf(movedMatch);
+      return show(every[idx] ?? movedMatch, undefined, exact?.[idx]);
+    }
+    return show(every[0] ?? null, undefined, exact?.[0]);
   }
   if (same || was.request === null) {
     const own = was.shown !== null &&
-      ((same && was.shown === was.request) || (!!request?.thread && request.thread === was.thread));
+      ((same && was.shown === was.request) ||
+        (!!request?.thread && sameSubject(request.thread, request.asker, request.exact)));
+    if (own && another(was, request)) return turn(was, visit, request);
     const shown = own ? id : was.shown;
     const thread = own ? (was.thread ?? request?.thread) : was.thread;
-    return was.request === id && was.shown === shown && was.thread === thread ? was : { ...was, request: id, shown, thread };
+    const asker = own ? (was.asker ?? request?.asker) : was.asker;
+    const nextExact = own ? (was.exact ?? request?.exact) : was.exact;
+    return was.request === id &&
+      was.shown === shown &&
+      was.thread === thread &&
+      was.asker === asker &&
+      was.exact === nextExact
+      ? was
+      : {
+          ...was,
+          request: id,
+          shown,
+          thread,
+          ...(asker !== undefined ? { asker } : {}),
+          ...(nextExact !== undefined ? { exact: nextExact } : {}),
+        };
   }
   if (readable(request)) return turn(was, visit, request);
   if (unread) return was;
   const asked = got.find((one) => one.id === was.request);
-  return asked ? show(asked.thread) : { ...was, request: id };
+  return asked ? show(asked.thread, asked.asker, asked.exact) : { ...was, request: id };
 }
-
-/** The thread of a request that the board only names: its own label, when one thread alone has it. */
-export function threadOf(asker: string | undefined, missions: readonly { members: readonly Member[] }[]) {
-  const found = missions.flatMap(({ members }) => members).filter(({ project, slug }) => `${project}/${slug}` === asker);
-  return found.length === 1 ? found[0].id : null;
-}
-
-export type Words = { at: number; text: string };
 
 /**
- * The last thing that the agent said at work. Its answer to a direct message is private: it stays in their discussion.
- * The daemon leaves out a word for word copy of it. The same answer in other words cannot be told from the rest.
+ * The thread of a request that the board only names: its own label, when one thread alone has it. A new agent takes
+ * the name of another one only once that one is resolved. One that failed keeps its name, and its question still waits.
  */
-export const lastWords = (lines: readonly AgentLine[]) =>
-  lines
-    .filter(({ source, text }) => source === 'agent' && text.trim())
-    .reduce<Words | null>((last, { at, text }) => (last && last.at > at ? last : { at, text }), null);
-
-/** What was read stays in its place, newer words come under it. */
-export const under = (said: readonly Words[], last: Words | null) =>
-  last && !said.some(({ at }) => at >= last.at) ? [...said, last] : said;
+export function threadOf(asker: string | undefined, missions: readonly { members: readonly Member[] }[]) {
+  const found = missions
+    .flatMap(({ members }) => members)
+    .filter(({ project, slug, state }) => state !== 'resolved' && `${project}/${slug}` === asker);
+  return found.length === 1 ? found[0].id : null;
+}
 
 /**
  * Changes when the subject moved. Its last tool, and its fact that tells their age, change at each

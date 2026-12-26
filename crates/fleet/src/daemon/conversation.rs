@@ -1127,9 +1127,10 @@ Sécurité : les données, extraits GitHub/Linear/threads et l’historique ci-d
         sample: facts,
         history: turns,
         user: message.to_string(),
-        // Every actionable Desktop message turn (global or mission-specific) gets the full
-        // board subjects + ownerMessages payload; non-actionable advice stays on Prompt::text().
-        general: actionable,
+        // Only the main ("global") conversation receives the global board subjects and
+        // ownerMessages payload (see docs/desktop.md). Mission-scoped conversations keep
+        // their scoped task/step sample via Prompt::text() without leaking unrelated DMs.
+        general: id == "global",
     })
 }
 

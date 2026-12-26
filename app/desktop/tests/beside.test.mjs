@@ -286,4 +286,30 @@ test('colliding thread ids keep their asker and turn the page when the asker cha
   const next = then(first, { request: { ...ask('q2', 'ci'), decision: 'group', asker: 'portail/b' } });
   assert.equal(next.page, first.page + 1);
   assert.equal(next.asker, 'portail/b');
+  const fallback = follow(null, 1, {
+    request: null,
+    answered: [],
+    moved: [],
+    every: ['shared', 'shared'],
+    exact: ['["m1","shared","g1"]', '["m2","shared","g2"]'],
+  });
+  assert.equal(fallback.thread, 'shared');
+  assert.equal(fallback.exact, '["m1","shared","g1"]');
+  const movedSecond = follow(null, 1, {
+    request: null,
+    answered: [],
+    moved: ['["m2","shared","g2"]'],
+    every: ['shared', 'shared'],
+    exact: ['["m1","shared","g1"]', '["m2","shared","g2"]'],
+  });
+  assert.equal(movedSecond.exact, '["m2","shared","g2"]');
+  const answerOther = follow(fallback, 2, {
+    request: null,
+    answered: [{ id: 'q2', thread: 'shared', asker: 'portail/b', exact: '["m2","shared","g2"]' }],
+    moved: [],
+    every: ['shared', 'shared'],
+    exact: ['["m1","shared","g1"]', '["m2","shared","g2"]'],
+  });
+  assert.equal(answerOther.page, fallback.page + 1);
+  assert.equal(answerOther.exact, '["m2","shared","g2"]');
 });

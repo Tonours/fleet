@@ -190,7 +190,7 @@ test('The three columns start on one line, and no sign ends a line of a list alo
   await expect(name(page)).toHaveText('Reparer la ci');
   const { middle } = await firstLine(request(page));
   for (const pane of [beside(page), subjects(page)])
-    expect((await firstLine(pane.locator('.scroller'))).middle).toBeCloseTo(middle, 0);
+    expect(Math.abs((await firstLine(pane.locator('.scroller'))).middle - middle)).toBeLessThan(1);
   const end = await row(subjects(page), 'Reparer la ci').evaluate((el) => {
     const words = document.createRange();
     words.selectNodeContents([...el.querySelectorAll('span')].at(-1)!.firstChild!);

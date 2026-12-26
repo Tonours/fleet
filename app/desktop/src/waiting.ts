@@ -64,14 +64,17 @@ export function waitingList(
   // Only a reading without ids needs the words of a check, and the rank of those that read the same.
   // The short name of a blocked agent is its title too, and can change with its PR.
   const words = ({ kind, title, agent }: VerificationItem) => JSON.stringify([kind, kind === 'blocked' ? '' : title, agent]);
+  const missions = board.desktop?.missions ?? [];
+  const knownThread = (id?: string) => (id && missions.some(({ members }) => members.some((m) => m.id === id)) ? id : undefined);
   const list: Waiting[] = [
     ...questionEntries.map(({ key, question }) => {
       const { text } = question;
+      const report = watchdog(text);
       return {
         key,
         agent: agentOf(question),
-        thread: threadOf(question.asker, board.desktop?.missions ?? []) ?? undefined,
-        line: watchdog(text)?.title ?? questionAlone(text)?.question ?? text.trim().split('\n', 1)[0],
+        thread: knownThread(report?.thread) ?? threadOf(question.asker, missions) ?? undefined,
+        line: report?.title ?? questionAlone(text)?.question ?? text.trim().split('\n', 1)[0],
         question,
       };
     }),

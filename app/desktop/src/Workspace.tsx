@@ -422,16 +422,29 @@ export const Workspace = memo(function Workspace(props: Props) {
   /** What the first column asks. It changes with the question, never with the news. Null when nothing waits. */
   const fullAsker = (label?: string | null, project?: string | null) =>
     !label ? undefined : label.includes('/') ? label : project ? `${project}/${label}` : label;
+  const reportThread = watchdog(question ? question.text : (told?.text ?? ''))?.thread;
+  const knownReportThread =
+    reportThread && d.missions.some(({ members }) => members.some((m) => m.id === reportThread))
+      ? reportThread
+      : undefined;
   const request: Asking | null = requestId === undefined ? null : {
     id: requestId,
     decision: told?.id,
-    thread: read === undefined && deciding && !props.disabled ? undefined : (read?.thread ?? threadOf(told?.asker, d.missions)),
+    thread:
+      read === undefined && deciding && !props.disabled
+        ? undefined
+        : (read?.thread ??
+            knownReportThread ??
+            threadOf(
+              question ? (question.asker ?? (question.id === told?.id ? told?.asker : undefined)) : told?.asker,
+              d.missions,
+            )),
     asker:
-      fullAsker(told?.asker, told?.project) ??
-      fullAsker(question?.asker, question?.project) ??
-      fullAsker(agent, question?.project ?? told?.project) ??
-      (lost ? picked : first)?.agent ??
-      null,
+      (question
+        ? fullAsker(question.asker, question.project) ??
+          (question.id === told?.id ? fullAsker(told?.asker, told?.project) : undefined) ??
+          fullAsker(agent, question.project ?? (question.id === told?.id ? told?.project : undefined))
+        : fullAsker(told?.asker, told?.project) ?? (lost ? picked : first)?.agent) ?? null,
     name: question ? asking?.name : (lost ? picked : first)?.name,
     whole: question ? agent && wholeName(agent, board) : (lost ? picked : first)?.whole,
     text: words === undefined || watchdog(words) ? undefined : words,
@@ -681,7 +694,17 @@ export const Workspace = memo(function Workspace(props: Props) {
         : { open: () => go('personal') };
     if (opens.to === 'decided') return { open: () => openList({ kind: 'decided', decided: opens.decided, board: origin ?? board }) };
     const { title, subjects } = opens;
-    const rows = subjects.map(({ thread: id, name, fact }) => ({ id, name, does: fact }));
+    const rows = subjects.map(({ id: missionId, thread: id, name, fact }) => {
+      const exact = roster.items.filter(
+        (one) => one.exactRef?.missionId === missionId && one.exactRef.memberId === id,
+      );
+      return {
+        id,
+        key: exact.length === 1 && exact[0].exactRef ? exactSubjectKey(exact[0].exactRef) : undefined,
+        name,
+        does: fact,
+      };
+    });
     return { open: () => openList({ kind: 'counted', title, rows }) };
   }
 

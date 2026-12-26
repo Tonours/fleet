@@ -671,7 +671,7 @@ test('T1 · the list exposes terminal gaps, blocks and failed ticks without coun
   const list = await every(page);
   await expect(list.getByRole('listitem')).toHaveCount(7);
   for (const label of labels) await expect(list).toContainText(label);
-  for (const width of [1280, 2200, 2560]) {
+  for (const width of [2560, 2200, 1280]) {
     await page.setViewportSize({ width, height: 1300 });
     await expect(list.getByRole('listitem')).toHaveCount(7);
     for (const label of labels) await expect(list).toContainText(label);

@@ -60,7 +60,7 @@ export interface ObservedAgent {
   route: 'detail' | 'section';
   exactRef: AgentExactRef | null;
   /** Mission thread behind a member activity, so a reply naming it can open it. */
-  thread: { mission: string; member: string } | null;
+  thread: { mission: string; member: string; generation: string | null } | null;
   /** The short name, and the whole one with its ticket when the short one leaves something out. */
   name: string;
   fullName: string | null;
@@ -476,7 +476,7 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
       sourceLabel: 'Mission',
       route: exactRef ? 'detail' : 'section',
       exactRef,
-      thread: { mission: mission.id, member: member.id },
+      thread: { mission: mission.id, member: member.id, generation: member.generation ?? null },
       name,
       fullName,
       project,

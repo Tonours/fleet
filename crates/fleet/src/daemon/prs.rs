@@ -1081,6 +1081,8 @@ pub struct Prs {
     unknown_since: RefCell<HashMap<String, i64>>,
     /// How many times the closed-PR search of a slot failed.
     closed_failures: RefCell<HashMap<String, u32>>,
+    /// The checkouts with an open order whose branch cannot be read, and that order.
+    blind: RefCell<HashMap<String, String>>,
 }
 
 struct Watched {
@@ -1107,6 +1109,7 @@ pub fn prs_with_projects(deps: PrsDeps, project_catalog: Option<ProjectCatalog>)
         recapped: RefCell::new(HashSet::new()),
         unknown_since: RefCell::new(HashMap::new()),
         closed_failures: RefCell::new(HashMap::new()),
+        blind: RefCell::default(),
     })
 }
 
@@ -1248,22 +1251,40 @@ impl Prs {
         let pairs = watched
             .iter()
             .map(|known| (known.slug.as_str(), known.dir.as_str()));
-        branch_order(self.storage(), pairs, repo, branch)
+        if let Some(order) = branch_order(self.storage(), pairs, repo, branch)? {
+            return Ok(Some(order));
+        }
+        // Any branch may be the one of an order whose checkout cannot be read.
+        let blind = self.blind.borrow();
+        let repo = repo.to_lowercase();
+        let mut here = watched.iter().filter(|known| known.slug == repo);
+        Ok(here.find_map(|known| blind.get(&known.dir).cloned()))
     }
 
     /// Records the branch each open order's checkout is on now: its agent can
     /// have switched since Fleet last looked.
     async fn note_order_branches(&self) -> Result<(), StorageError> {
+        let mut blind = HashMap::new();
         for order in self.storage().open_orders()? {
             let Some(thread) = self.storage().thread(&order.thread)? else {
                 continue;
             };
-            let args = ["-C", &thread.dir, "symbolic-ref", "--short", "HEAD"].map(String::from);
-            // A detached or missing checkout is on no branch.
-            if let Ok(head) = read_command(&self.deps.git, &args, COMMAND_TIMEOUT_MS, None).await {
-                self.storage().add_order_branch(&order.id, js_trim(&head))?;
+            let args = ["-C", &thread.dir, "branch", "--show-current"].map(String::from);
+            match read_command(&self.deps.git, &args, COMMAND_TIMEOUT_MS, None).await {
+                // A detached checkout is on no branch.
+                Ok(head) if js_trim(&head).is_empty() => {}
+                Ok(head) => self.storage().add_order_branch(&order.id, js_trim(&head))?,
+                Err(_) if !std::path::Path::new(&thread.dir).exists() => {}
+                Err(error) => {
+                    self.once(
+                        &format!("order-branch:{}", order.id),
+                        &format!("prs: cannot read the branch of order {}: {error}", order.id),
+                    );
+                    blind.insert(order.repo, order.id);
+                }
             }
         }
+        self.blind.replace(blind);
         Ok(())
     }
 
@@ -1434,7 +1455,7 @@ impl Prs {
                     .collect::<Vec<_>>()
                     .join(" ")
             );
-            let closed = match self
+            let mut closed = match self
                 .gh(&[
                     "api",
                     "graphql",
@@ -1465,8 +1486,17 @@ impl Prs {
                     None
                 }
             };
-            if closed.is_some() {
+            if let Some(closed) = &mut closed {
                 self.forget("recap-closed");
+                let mut kept = Vec::new();
+                for pr in std::mem::take(&mut closed.prs) {
+                    if self.order_on(&pr.repo, &pr.branch, watched)?.is_none() {
+                        kept.push(pr);
+                    } else {
+                        closed.total -= 1;
+                    }
+                }
+                closed.prs = kept;
             }
             point = recap::point(closed.as_ref(), since, &prs);
         }

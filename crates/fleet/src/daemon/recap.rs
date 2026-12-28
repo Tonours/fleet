@@ -209,6 +209,7 @@ fn item(section: &str, url: Option<&str>, label: &str, note: &str) -> Value {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Closed {
     pub repo: String,
+    pub branch: String,
     pub number: i64,
     pub url: String,
     pub title: String,
@@ -223,7 +224,7 @@ pub struct ClosedSearch {
     pub prs: Vec<Closed>,
 }
 
-pub const CLOSED_QUERY: &str = "query($q: String!) { search(query: $q, type: ISSUE, first: 30) { issueCount nodes { ... on PullRequest { number url title closedAt merged repository { nameWithOwner } } } } }";
+pub const CLOSED_QUERY: &str = "query($q: String!) { search(query: $q, type: ISSUE, first: 30) { issueCount nodes { ... on PullRequest { number url title headRefName closedAt merged repository { nameWithOwner } } } } }";
 
 pub fn parse_closed(text: &str) -> Result<ClosedSearch, String> {
     let value: Value = serde_json::from_str(text).map_err(|error| error.to_string())?;
@@ -249,6 +250,7 @@ pub fn parse_closed(text: &str) -> Result<ClosedSearch, String> {
                     .pointer("/repository/nameWithOwner")?
                     .as_str()?
                     .to_string(),
+                branch: text_at(node, "headRefName").unwrap_or_default(),
                 number: node.get("number")?.as_i64()?,
                 url: text_at(node, "url")?,
                 title: clean_text(&text_at(node, "title").unwrap_or_default(), 200),

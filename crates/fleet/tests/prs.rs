@@ -835,6 +835,16 @@ fn a_pass_sees_the_branch_the_agent_of_an_order_just_switched_to() {
         rig.pass(&[&pr(7, 'a').ready()]).await;
         rig.pass(&[&pr(7, 'b').ready()]).await;
         assert!(rig.open().is_empty(), "{:?}", rig.kinds());
+
+        // A checkout that cannot be read may be on any branch.
+        let head = std::path::Path::new(&rig.repos[0]).join(".git/HEAD");
+        let kept = std::fs::read(&head).expect("head");
+        common::orders::close(&database, "o1");
+        common::orders::carry(&database, "o2", "t1", &rig.repos[0], "feat/second");
+        std::fs::remove_file(&head).expect("break it");
+        rig.pass(&[&pr(7, 'c').ready()]).await;
+        assert!(rig.open().is_empty(), "{:?}", rig.kinds());
+        std::fs::write(&head, kept).expect("repair it");
     });
 }
 

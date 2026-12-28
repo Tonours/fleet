@@ -638,7 +638,11 @@ fn a_recap_leaves_out_the_pr_of_an_order() {
         common::orders::carry(&o.path, "o1", "t1", &repo, "feat/y");
         let mut red = on(9, "feat/y");
         red["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["state"] = json!("FAILURE");
-        o.pass(&[on(7, "feat/y"), on(8, "feat/z"), red], None).await;
+        let mut closed = closed_node(10, "2026-11-17T17:30:00Z", true);
+        closed["headRefName"] = json!("feat/y");
+        let prs = [on(7, "feat/y"), on(8, "feat/z"), red];
+        o.pass_with(&prs, None, Some(closed_route(&[closed], 1)))
+            .await;
         let items = o.reports()[0].body["items"].clone();
         let urls: Vec<&str> = items
             .as_array()
@@ -1321,6 +1325,7 @@ fn the_point_is_one_rich_text_block_whatever_the_count() {
     let closed: Vec<recap::Closed> = (1..=15)
         .map(|n| recap::Closed {
             repo: "Org/Repo".into(),
+            branch: String::new(),
             number: n,
             url: format!("https://github.com/Org/Repo/pull/{}", 100 + n),
             title: "<!channel> `y` éééé".into(),

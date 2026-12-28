@@ -263,6 +263,11 @@ impl FakeHerdr {
         serde_json::from_str(&fs::read_to_string(self.dir.join("state.json")).expect("state"))
             .expect("state json")
     }
+
+    /// Whole at once: a command of the daemon can read it meanwhile.
+    pub fn set_state(&self, state: &Value) {
+        herdr::write_json(&self.dir.join("state.json"), state);
+    }
 }
 
 impl Drop for FakeHerdr {

@@ -253,6 +253,16 @@ async fn focuses_an_agent_and_reports_pane_metadata() {
         "pane_not_found"
     );
     assert_eq!(fake.metadata().len(), 1);
+    fake.clear("metadata-fails");
+    let nameless = MetadataReport {
+        display_agent: "-",
+        ..report(9)
+    };
+    herdr
+        .pane_report_metadata(&pane, nameless)
+        .await
+        .expect("a dash is a value");
+    assert_eq!(fake.metadata()[1]["displayAgent"], "-");
 }
 
 // it: creates and closes a workspace with its flags, and kills the pane tree

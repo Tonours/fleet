@@ -30,7 +30,9 @@ my $cwd = readlink('/proc/self/cwd') // do {
     $folder =~ s/\0.*//s;
     $folder;
 };
-my $input = grep({ $_ eq '-' } @ARGV) ? do { local $/; <STDIN> } : '';
+# After --display-agent, a dash is a name.
+my $reads = grep { $ARGV[$_] eq '-' && !($_ && $ARGV[$_ - 1] eq '--display-agent') } 0 .. $#ARGV;
+my $input = $reads ? do { local $/; <STDIN> } : '';
 my $call = join("\0", $$, scalar @ARGV, @ARGV, $cwd, $input, map { "$_=$ENV{$_}" } keys %ENV);
 print $test length($call), "\n", $call;
 while (defined(my $order = <$test>)) {
@@ -89,7 +91,7 @@ pub struct Call {
     pub pid: i32,
     pub argv: Vec<String>,
     pub cwd: String,
-    /// What the program read, when an argument is `-`.
+    /// What the program read, when an argument is `-` and stands for it.
     pub input: String,
     pub env: BTreeMap<String, String>,
     caller: BufReader<UnixStream>,

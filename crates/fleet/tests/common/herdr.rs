@@ -12,6 +12,7 @@ use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::fmt::Display;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -83,7 +84,7 @@ fn read_json(path: PathBuf) -> Value {
 }
 
 /// Readers never see half a file, and two writers never share a draft.
-fn write_json(path: &Path, value: &Value) {
+pub fn write_json(path: &Path, value: &Value) {
     let folder = path.parent().expect("the folder of a state file");
     let draft = tempfile::NamedTempFile::new_in(folder).expect("create a state file");
     fs::write(&draft, value.to_string()).expect("write a state file");
@@ -169,7 +170,8 @@ fn parse(command: &str, (count, values, switches): Shape, given: &[String]) -> R
 }
 
 /// The options of the commands that herdr parses by hand.
-fn options(given: &[String], names: &[&str]) -> Result<Args, Reply> {
+/// Only `pane report-metadata` takes a value that starts with a dash.
+fn options(given: &[String], names: &[&str], dashes: bool) -> Result<Args, Reply> {
     let unknown = |arg: &str| {
         Err(Reply {
             stdout: format!("unknown option: {arg}\n"),
@@ -184,7 +186,7 @@ fn options(given: &[String], names: &[&str]) -> Result<Args, Reply> {
         }
         match pair.get(1) {
             None => return usage(format!("a value is required for '{}'", pair[0])),
-            Some(value) if value.starts_with('-') => return unknown(value),
+            Some(value) if !dashes && value.starts_with('-') => return unknown(value),
             Some(value) => args
                 .flags
                 .entry(pair[0].clone())
@@ -447,9 +449,12 @@ impl Folder {
     }
 
     fn state(&self) -> Value {
-        match read_json(self.0.join("state.json")) {
-            Value::Null => json!({ "next": 1, "workspaces": {} }),
-            state => state,
+        match fs::read(self.0.join("state.json")) {
+            Ok(text) => serde_json::from_slice(&text).expect("the whole state of the workspaces"),
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                json!({ "next": 1, "workspaces": {} })
+            }
+            Err(error) => panic!("read the state of the workspaces: {error}"),
         }
     }
 
@@ -908,7 +913,7 @@ impl Folder {
         let Some((title, rest)) = given.split_first() else {
             return usage("a title is required");
         };
-        let flags = options(rest, &["--body", "--sound", "--position"])?;
+        let flags = options(rest, &["--body", "--sound", "--position"], false)?;
         let sound = flags.flag("--sound");
         if let Some(sound) = sound.filter(|sound| !["none", "done", "request"].contains(sound)) {
             return usage(format!("invalid value '{sound}' for '--sound'"));
@@ -959,6 +964,7 @@ impl Folder {
         let flags = options(
             &rest,
             &["--plugin", "--entrypoint", "--placement", "--workspace"],
+            false,
         )?;
         let (Some(plugin), Some(entrypoint)) = (flags.flag("--plugin"), flags.flag("--entrypoint"))
         else {
@@ -995,6 +1001,7 @@ impl Folder {
                 "--display-agent",
                 "--token",
             ],
+            true,
         )?;
         let mut report = json!({ "pane": pane, "tokens": {} });
         for token in flags.flags.get("--token").into_iter().flatten() {

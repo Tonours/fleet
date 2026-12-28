@@ -108,7 +108,7 @@ impl Rig {
     }
 
     fn set_state(&self, state: &Value) {
-        std::fs::write(self.fake.dir.join("state.json"), state.to_string()).expect("write state");
+        self.fake.set_state(state);
     }
 
     fn shell_of(&self, workspace: &str) -> i32 {

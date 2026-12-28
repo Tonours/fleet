@@ -75,6 +75,32 @@ test('Fleet resolves lists in their repository, previews current facts and never
   expect(requests).toEqual([]);
 });
 
+test('A link is a card when it has a whole line, and a word in the cell of a table or in a sentence', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1512, height: 944 });
+  const rig = await open(page, (b) => { b.needsYou.questions.items = []; }, true, true);
+  await observeLinks(page);
+  seedMessages(rig.chat, 1);
+  const pull = (n: number) => `https://github.com/atelier/portail/pull/${n}`;
+  const reason = 'Elle attend une release en production, et je ne peux pas confirmer ce déploiement depuis ici. '.repeat(2);
+  rig.chat.turns[0].reply = [
+    `| PR | Raison |\n| --- | --- |\n| [#42](${pull(42)}) | ${reason} |\n| **[#43](${pull(43)})** | ${reason} |\n| ${pull(44)} | ${reason} |`,
+    `La suite est dans **[#45](${pull(45)})**, puis on verra.`,
+    `[Ma PR](${pull(46)})`,
+    `- **[La tienne](${pull(47)})**`,
+  ].join('\n\n');
+  await rig.refresh();
+  const turn = page.locator('[data-part=message]');
+  const cells = turn.getByRole('cell').getByRole('link');
+  await expect(cells).toHaveText(['#42', '#43', 'atelier/portail#44']);
+  for (const link of [...await cells.all(), turn.getByRole('link', { name: '#45', exact: true })])
+    expect(await link.evaluate((el) => el.getClientRects().length), 'on one line').toBe(1);
+  await expect(turn.getByRole('link', { name: 'GitHub · ' })).toHaveText([/Ma PR/, /La tienne/]);
+  await cells.first().hover();
+  await expect(page.getByRole('tooltip')).toContainText('atelier/portail#42');
+  await cells.first().click();
+  expect(await opened(page)).toEqual([pull(42)]);
+});
+
 test('GitHub task lists keep nested checked and unchecked states in PRs, comments and reviews', { tag: '@flow' }, async ({ page }) => {
   const tasks = '- [x] Livré **hier**\n- [ ] À faire\n  - [X] Tester #57\n- Normal';
   const rig = await open(page, b => {

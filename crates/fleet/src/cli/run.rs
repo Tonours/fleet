@@ -101,6 +101,7 @@ pub const USAGE: &str = "usage: fleet <command>
   queue max <name> <n>
   queue hold <name> on|off
   order start <project> --slug <slug> (--task <text> | --task-file <path>) [--repo <path>]
+  order plan
   order show [<order-id>]
   order abandon <order-id> --reason <text>
   automation list

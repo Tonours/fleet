@@ -262,9 +262,8 @@ impl Orders {
             .storage
             .open_order_of(&thread.id)?
             .ok_or_else(|| refused(format!("thread {} carries no open order", thread.id)))?;
-        let text = plan_text(&thread.dir).ok_or_else(|| {
-            refused("there is no readable PLAN.md at the root of this folder".into())
-        })?;
+        let text = plan_text(&thread.dir)
+            .map_err(|why| refused(format!("PLAN.md at the root of this folder: {why}")))?;
         match only_plan_status(&text) {
             Ok(PlanStatus::Ready) => {}
             Ok(PlanStatus::Draft) => {

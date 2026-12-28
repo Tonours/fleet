@@ -407,7 +407,7 @@ fn only_one_ready_plan_starts_the_build() {
         let file = Path::new(&env.thread(&thread).dir).join("PLAN.md");
         let missing = |orders: &Orders| show(orders, &id)["missing"].to_string();
         for (text, why) in [
-            (None, "no readable PLAN.md"),
+            (None, "No such file"),
             (Some("# Plan\n"), "no `- Status:` line"),
             (Some("- Status: DRAFT\n"), "is a DRAFT"),
             (Some("- Status: CHALLENGED\n"), "is CHALLENGED"),
@@ -418,6 +418,12 @@ fn only_one_ready_plan_starts_the_build() {
             ),
             (Some("**Status:** READY\n"), "is not `- Status: READY`"),
             (Some("- Status: READY\n- Status: READY\n"), "2 status lines"),
+            (Some("- Status: READY\n+ Status: DRAFT\n"), "2 status lines"),
+            (
+                Some("- Status: READY\n> 1. **STATUS** : draft\n"),
+                "2 status lines",
+            ),
+            (Some("    - Status:READY\n"), "is not `- Status: READY`"),
             (
                 Some("- Status: READY\n  * status: DRAFT\n"),
                 "2 status lines",

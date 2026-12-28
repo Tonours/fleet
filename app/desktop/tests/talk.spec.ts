@@ -364,6 +364,21 @@ test('a message refused for its length leaves the reader where they are', { tag:
   expect(await page.getByRole('main').evaluate((el) => el.scrollTop)).toBeLessThan(2);
 });
 
+test('an owner who goes up while their file is kept stays there', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const rig = await open(page, clock(), true, true, { prepare: (chat) => seedMessages(chat, 12) });
+  await expect(page.locator('[data-part=message]')).toHaveCount(12);
+  await page.locator('input[type=file]').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('x') });
+  await composer(page).fill('Lis ces notes.');
+  const saving = rig.holdRequest('save_attachments');
+  await composer(page).press('Enter');
+  await expect.poll(saving.waiting).toBe(true);
+  await view(page, 300);
+  saving.release([{ name: 'notes.txt', mime: 'text/plain', size: 1, path: '/tmp/notes.txt' }]);
+  await expect(composer(page)).toHaveValue('');
+  expect(await view(page)).toBeCloseTo(300, 0);
+});
+
 test('an owner who goes up as they send is led to what they sent', { tag: '@flow' }, async ({ page }) => {
   const rig = await onePage(page, { width: 900, height: 720 });
   /** The browser tells of the scroll a frame after the key. */

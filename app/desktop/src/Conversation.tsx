@@ -1537,6 +1537,7 @@ export function Conversation({
       return;
     // The send button is about to be disabled: keep the focus in the form.
     if (document.activeElement instanceof HTMLButtonElement) composerInput.current?.focus({ preventScroll: true });
+    place.sends();
     setFeedback('');
     setMissingPending(undefined);
     const op = operationId();
@@ -1601,7 +1602,7 @@ export function Conversation({
       }
       pendingAttachmentIds.current = { operation: op, ids: pendingFiles.map((item) => item.id) };
       sent.current.add(op);
-      place.sends();
+      place.leaves();
       arrived(pendingRecord);
       onSent?.();
       composerInput.current?.focus({ preventScroll: true });
@@ -1619,7 +1620,7 @@ export function Conversation({
     if (about) write(sending(latest.current, pendingRecord, newest(pendingRecord).writing));
     pendingAttachmentIds.current = { operation: op, ids: pendingFiles.map((item) => item.id) };
     sent.current.add(op);
-    place.sends();
+    place.leaves();
     sequence.current++;
     setBusy(true);
     try {

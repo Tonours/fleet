@@ -280,12 +280,17 @@ export function createPlace() {
       if (!pinned) away = Infinity;
       request();
     },
-    /**
-     * The owner sends something, from wherever they read: the view goes down to the end, and follows it. On one page
-     * what waits is the end until something is said after it: it shows from its first line.
-     */
+    /** The owner sends something, from where they read now. */
     sends() {
-      if (hidden()) return;
+      away = -untold();
+    },
+    /**
+     * What they send leaves, from wherever they read: the view goes down to the end, and follows it. On one page
+     * what waits is the end until something is said after it: it shows from its first line. Files take a moment to
+     * be kept: who has gone up to read meanwhile stays there.
+     */
+    leaves() {
+      if (hidden() || away + untold() >= 48) return;
       follows = pinned || news() ? 'end' : 'request';
       reach();
       settle();

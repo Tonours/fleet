@@ -1326,6 +1326,7 @@ fn the_point_is_one_rich_text_block_whatever_the_count() {
         .map(|n| recap::Closed {
             repo: "Org/Repo".into(),
             branch: String::new(),
+            fork: false,
             number: n,
             url: format!("https://github.com/Org/Repo/pull/{}", 100 + n),
             title: "<!channel> `y` éééé".into(),

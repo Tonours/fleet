@@ -1490,7 +1490,7 @@ impl Prs {
                 self.forget("recap-closed");
                 let mut kept = Vec::new();
                 for pr in std::mem::take(&mut closed.prs) {
-                    if self.order_on(&pr.repo, &pr.branch, watched)?.is_none() {
+                    if pr.fork || self.order_on(&pr.repo, &pr.branch, watched)?.is_none() {
                         kept.push(pr);
                     } else {
                         closed.total -= 1;
@@ -1671,7 +1671,6 @@ impl Prs {
                         }),
                         watched: watched
                             .iter()
-                            .filter(|known| super::gh::in_orgs(&self.deps.orgs, &known.slug))
                             .map(|known| (known.slug.clone(), known.dir.clone()))
                             .collect(),
                     }));
@@ -1725,6 +1724,7 @@ impl Prs {
                 && self
                     .owner_of(&pr.repo, &pr.branch, &watched, None)?
                     .is_some();
+            let ordered = !pr.fork && self.order_on(&pr.repo, &pr.branch, &watched)?.is_some();
             let found = Found {
                 other_pr_worker,
                 prev,
@@ -1732,8 +1732,8 @@ impl Prs {
                 baseline,
                 observed_at,
                 owner: owner.as_ref(),
-                ready: pr_ready(pr)
-                    && (pr.fork || self.order_on(&pr.repo, &pr.branch, &watched)?.is_none()),
+                ready: pr_ready(pr) && !ordered,
+                ordered,
             };
             self.diff(&found, &open, &mut changes)?;
         }
@@ -2342,7 +2342,8 @@ impl Prs {
         if found.owner.is_some_and(|owner| {
             owner.kind == crate::storage::db::ThreadKind::Thread
                 && tracks_pr(owner, pr.number, &pr.url)
-        }) {
+        }) && !found.ordered
+        {
             for approved in approvals {
                 changes.events.push(event(
                     EventKind::Approved,
@@ -3159,13 +3160,15 @@ impl Prs {
             .view(
                 &repo,
                 number,
-                "state,isDraft,statusCheckRollup,isCrossRepository",
+                "state,isDraft,statusCheckRollup,isCrossRepository,headRefName",
             )
             .await?;
         let (watched, _, _) = self.watched().await;
+        // The branch can have been renamed since the event.
+        let branch = text_at(&value, "/headRefName").unwrap_or(event.text("branch"));
         if value["isCrossRepository"].as_bool() != Some(true)
             && let Some(order) = self
-                .order_holding(&repo, event.text("branch"), &watched)
+                .order_holding(&repo, branch, &watched)
                 .await
                 .map_err(storage_message)?
         {
@@ -3254,6 +3257,8 @@ struct Found<'a> {
     observed_at: i64,
     /// Green and mergeable, and no order says when it may ship.
     ready: bool,
+    /// An open order says when it may ship.
+    ordered: bool,
 }
 
 /// One notice per human reviewer of each feedback event its fix thread just closed by

@@ -488,6 +488,19 @@ fn another_pr_on_the_tracked_branch_cannot_wake_or_notify_for_its_worker() {
                 .count(),
             1
         );
+
+        // An approval says nothing to the owner of a PR an order still carries.
+        let database = rig._dirs[0].path().join("fleet.sqlite");
+        let branch = wrong.node()["headRefName"].clone();
+        let branch = branch.as_str().expect("branch");
+        common::orders::carry(&database, "o1", "T-OWN", &rig.repos[0], branch);
+        wrong.reviews[0]["id"] = json!("APP-order");
+        wrong.opinions[0]["id"] = json!("APP-order");
+        rig.answer(&[&wrong], None, json!([]));
+        service.pass().await.unwrap();
+        let shown = rig.storage.events_to_show(&iso_string(T0 - 1)).unwrap();
+        let approved = shown.iter().filter(|e| e.kind == EventKind::Approved);
+        assert_eq!(approved.count(), 1);
     });
 }
 
@@ -1260,7 +1273,7 @@ fn starts_a_pr_thread_on_the_projects_follow_up_profile() {
     });
 }
 
-const FIELDS: &str = "state,isDraft,statusCheckRollup,isCrossRepository";
+const FIELDS: &str = "state,isDraft,statusCheckRollup,isCrossRepository,headRefName";
 
 fn green_checks() -> Value {
     json!([{ "__typename": "CheckRun", "name": "lint", "conclusion": "SUCCESS" }])

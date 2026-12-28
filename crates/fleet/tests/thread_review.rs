@@ -291,7 +291,7 @@ fn fails_the_discussion_and_leaves_no_repo_folder_when_the_fetch_fails() {
 fn a_failed_start_keeps_a_folder_something_is_mounted_in() {
     const TEST: &str = "a_failed_start_keeps_a_folder_something_is_mounted_in";
     const MOUNT: &str = "mount -t tmpfs none \"$at\" && : > \"$at/kept\"";
-    if !common::support::in_mount_namespace(TEST, &[]) {
+    if !common::support::in_mount_namespace(module_path!(), TEST, &[]) {
         return;
     }
     let script = |path: &Path, body: &str| {

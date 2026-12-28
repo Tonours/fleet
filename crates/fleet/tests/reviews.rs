@@ -484,7 +484,11 @@ fn mount(at: &Path) {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_checkout_something_is_mounted_in_is_kept() {
-    if common::support::in_mount_namespace("a_checkout_something_is_mounted_in_is_kept", &[]) {
+    if common::support::in_mount_namespace(
+        module_path!(),
+        "a_checkout_something_is_mounted_in_is_kept",
+        &[],
+    ) {
         let o = origin();
         keeps_a_mounted_checkout(&o, &setup(&[&o.repo]));
     }
@@ -495,7 +499,7 @@ fn a_checkout_something_is_mounted_in_is_kept() {
 #[test]
 fn a_mounted_checkout_is_kept_in_a_relative_data_folder_too() {
     const TEST: &str = "a_mounted_checkout_is_kept_in_a_relative_data_folder_too";
-    if common::support::in_mount_namespace(TEST, &[]) {
+    if common::support::in_mount_namespace(module_path!(), TEST, &[]) {
         let o = origin();
         let dir = temp_dir();
         fs::create_dir(dir.path().join("state")).unwrap();

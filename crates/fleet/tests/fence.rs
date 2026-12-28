@@ -207,6 +207,7 @@ fn serve_names(server: std::net::UdpSocket) {
 #[test]
 fn a_fenced_process_resolves_a_name_only_the_network_knows() {
     if !common::support::in_mount_namespace(
+        module_path!(),
         "a_fenced_process_resolves_a_name_only_the_network_knows",
         &["--net"],
     ) {

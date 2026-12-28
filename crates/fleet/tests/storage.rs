@@ -31,6 +31,7 @@ use std::path::{Path, PathBuf};
 macro_rules! undo_desktop {
     ($rest:literal) => {
         concat!(
+            "DROP TABLE factory_facts; DROP TABLE factory_orders; ",
             "DROP TABLE slack_review_retries; ",
             "DROP TABLE linear_fix_grants; ",
             "DROP TABLE slack_origins; ",
@@ -5007,6 +5008,29 @@ fn schema_parity() {
     let prepared = dir.path().join("prepared.sqlite");
     open(&prepared).close().expect("close");
     assert_eq!(schema_dump(&raw(&prepared)), expected, "the copied one");
+}
+
+/// A migration added anywhere but at the end renumbers the ones that databases already ran.
+#[test]
+fn a_released_v99_database_upgrades_to_the_current_schema() {
+    let dir = temp_dir();
+    let path = db_path(&dir);
+    let old = raw(&path);
+    old.execute_batch("PRAGMA foreign_keys = OFF")
+        .expect("pragma");
+    for migration in &MIGRATIONS[..99] {
+        old.execute_batch(migration).expect("migration");
+    }
+    old.execute_batch("PRAGMA user_version = 99")
+        .expect("version");
+    let released = fs::read_to_string(fixture("schema-v99.txt")).expect("released schema");
+    // An open adds the read indexes, so the tables and triggers alone are compared.
+    let tables = |dump: &str| dump.split_once("\ntable|").expect("tables").1.to_string();
+    assert_eq!(tables(&schema_dump(&old)), tables(&released));
+    drop(old);
+    open(&path).close().expect("upgrade");
+    let current = fs::read_to_string(fixture("schema-v100.txt")).expect("current schema");
+    assert_eq!(schema_dump(&raw(&path)), current);
 }
 
 #[test]

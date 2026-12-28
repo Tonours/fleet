@@ -1187,7 +1187,6 @@ CREATE INDEX ticks_ended ON ticks (ended_at);"##,
     include_str!("mission_activity.sql"),
     include_str!("mission_advice.sql"),
     include_str!("agent_dialogue.sql"),
-    include_str!("orders.sql"),
     r##"CREATE TABLE decider_incidents (
         kind TEXT NOT NULL,
         item_key TEXT NOT NULL,
@@ -1259,6 +1258,7 @@ CREATE INDEX ticks_ended ON ticks (ended_at);"##,
         stale_report INTEGER NOT NULL DEFAULT 0,
         earlier TEXT NOT NULL DEFAULT '[]'
     );"##,
+    include_str!("orders.sql"),
 ];
 
 /// `SCHEMA_VERSION`.

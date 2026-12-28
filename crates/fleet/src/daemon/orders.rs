@@ -142,17 +142,21 @@ impl Orders {
         // An order asks for its plan itself: neither the project's relay nor
         // its plan adversary runs on it.
         fields.insert("plan".into(), Value::Bool(true));
-        let failed = self.threads.start_order(fields, order).await.err();
-        match (self.storage.open_order_for(&request)?, failed) {
+        let launched = self.threads.start_order(fields, order).await;
+        match (self.storage.open_order_for(&request)?, launched) {
             // Another call admitted the same request while this one prepared.
             (Some(order), _) if order.id != id => self.started(&order, false),
-            (Some(order), None) => self.started(&order, true),
-            (Some(_), Some(error)) => Err(CallError::other(format!(
+            (Some(order), Ok(outcome)) => {
+                let mut shown = self.started(&order, true)?;
+                shown["outcome"] = json!(outcome.as_str());
+                Ok(shown)
+            }
+            (Some(_), Err(error)) => Err(CallError::other(format!(
                 "order {id} is recorded, but its thread did not start: {}; see `fleet order show {id}`",
                 error.message()
             ))),
-            (None, Some(error)) => Err(error),
-            (None, None) => Err(CallError::other("the order closed while it started")),
+            (None, Err(error)) => Err(error),
+            (None, Ok(_)) => Err(CallError::other("the order closed while it started")),
         }
     }
 
@@ -268,7 +272,16 @@ fn next(order: &Order, thread: Option<ThreadState>) -> (&'static str, String) {
             "its thread failed: `fleet thread resolve {}`, {abandon}",
             order.thread
         ),
-        Some(_) => return ("agent", "write the plan, then ask for your go".into()),
+        Some(ThreadState::Blocked) => {
+            "its agent waits on you: `fleet context` shows the question".into()
+        }
+        Some(ThreadState::Starting) => format!(
+            "its agent is starting; if this lasts, look for a dialog in the pane of {}",
+            order.thread
+        ),
+        Some(ThreadState::Working | ThreadState::Sleeping) => {
+            return ("agent", "write the plan, then ask for your go".into());
+        }
     };
     ("owner", action)
 }

@@ -524,7 +524,7 @@ impl Threads {
         self: &Rc<Self>,
         fields: super::super::asks::Params,
         order: crate::storage::db::NewOrder,
-    ) -> CallResult<()> {
+    ) -> CallResult<StartOutcome> {
         self.start_as(
             "owner".into(),
             None,
@@ -534,8 +534,9 @@ impl Threads {
             None,
             None,
         )
-        .await?;
-        Ok(())
+        .await?
+        .map(|started| started.outcome)
+        .ok_or_else(|| CallError::other("the order's thread was not recorded"))
     }
 
     pub async fn start_pr(

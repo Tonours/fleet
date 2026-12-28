@@ -139,6 +139,11 @@ fn an_order_starts_only_on_a_project_that_takes_them_and_a_recipe_fleet_reads() 
         refused(start(&orders(&env, two)).await, "pass --repo");
         let on = orders(&env, spec(&made.clone));
         refused(start(&on).await, "cannot be used");
+        recipe(&env, RECIPE);
+        refused(
+            on.start(Some(&params(&[("repo", json!("/r/b"))]))).await,
+            "is not a repo of project p1",
+        );
         for (text, why) in [
             ("{", "EOF"),
             (
@@ -271,6 +276,36 @@ fn a_thread_that_cannot_start_leaves_an_order_the_owner_can_close_and_ask_again(
             .expect("a closed order does not hold its request");
         assert_ne!(second["id"], json!(id));
         assert_eq!(second["created"], true);
+    });
+}
+
+#[test]
+fn an_order_names_the_owner_when_its_agent_waits() {
+    run(async {
+        let made = repos();
+        let env = setup(vec![spec(&made.clone)]);
+        recipe(&env, RECIPE);
+        let orders = orders(&env, spec(&made.clone));
+        env.panes.start_with.set("blocked");
+        let started = start(&orders).await.expect("a dialog in the pane");
+        assert_eq!(started["outcome"], "blocked");
+        assert_eq!(started["next"]["who"], "owner", "{started}");
+        let id = id_of(&started);
+        let thread = started["thread"]["id"].as_str().expect("thread");
+        for (state, who) in [
+            (ThreadState::Working, "agent"),
+            (ThreadState::Blocked, "owner"),
+            (ThreadState::Sleeping, "agent"),
+        ] {
+            let fields = ThreadFields {
+                session_id: None,
+                error: None,
+            };
+            env.storage
+                .set_thread_state(thread, state, &fields)
+                .expect("state");
+            assert_eq!(show(&orders, &id)["next"]["who"], who, "{state}");
+        }
     });
 }
 

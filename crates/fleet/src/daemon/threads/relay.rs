@@ -1105,12 +1105,12 @@ pub(in crate::daemon) fn only_plan_status(text: &str) -> Result<PlanStatus, Stri
             let (word, rest) = bare.split_at_checked(6).unwrap_or_default();
             word.eq_ignore_ascii_case("status")
                 && rest
-                    .trim_start_matches(['*', '_', '`', ' ', '\t'])
+                    .trim_start_matches(|mark: char| mark.is_whitespace() || "*_`".contains(mark))
                     .starts_with(':')
         })
         .collect();
     match lines.as_slice() {
-        [line] => match line.trim_end() {
+        [line] => match *line {
             "- Status: DRAFT" => Ok(PlanStatus::Draft),
             "- Status: CHALLENGED" => Ok(PlanStatus::Challenged),
             "- Status: READY" => Ok(PlanStatus::Ready),

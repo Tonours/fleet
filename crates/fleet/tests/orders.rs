@@ -423,6 +423,11 @@ fn only_one_ready_plan_starts_the_build() {
                 Some("- Status: READY\n> 1. **STATUS** : draft\n"),
                 "2 status lines",
             ),
+            (
+                Some("- Status: READY\n- Status\u{a0}: DRAFT\n"),
+                "2 status lines",
+            ),
+            (Some("- Status: READY \n"), "is not `- Status: READY`"),
             (Some("    - Status:READY\n"), "is not `- Status: READY`"),
             (
                 Some("- Status: READY\n  * status: DRAFT\n"),

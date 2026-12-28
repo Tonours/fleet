@@ -79,6 +79,7 @@ const span = (age: string) =>
 /** The facts that carry a value. */
 const patterns: [RegExp, (...values: string[]) => string][] = [
   [/^Draft PR #\d+$/, () => 'PR en brouillon'],
+  [/^Order (.+) says when it may ship$/, (order) => `Pas encore à fusionner, l’ordre ${order} suit son cours`],
   [/^Failed: (.+)$/s, (why) => `En échec · ${why}`],
   [/^Cleanup failed: (.+)$/s, (why) => `Nettoyage en échec · ${why}`],
   [/^Saved work: (.+)$/s, (why) => `Travail gardé · ${why}`],

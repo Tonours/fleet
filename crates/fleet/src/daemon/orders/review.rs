@@ -211,14 +211,11 @@ fn listing(facts: &[OrderFact]) -> Option<(Ended<'_>, u64)> {
 /// Where the attack tests the Threat review listed stand on the change of `pull`.
 pub fn attack_tests(facts: &[OrderFact], pull: &Pull) -> Turn {
     if complete(facts, Axis::Threat).is_empty() {
-        let waived = last(facts, "submit").and_then(|fact| fact.body["noThreat"].as_str());
-        return waived.map_or(
-            Turn::Due {
-                round: 1,
-                failed: 0,
-            },
-            |_| Turn::Read,
-        );
+        // Nothing lists any yet: they wait for what the review waits for.
+        return match turn(Axis::Threat, facts, pull) {
+            Turn::Declared(_) => Turn::Read,
+            other => other,
+        };
     }
     let Some((end, listed)) = listing(facts) else {
         return Turn::Read;

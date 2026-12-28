@@ -15,6 +15,17 @@ pub fn carry(database: &Path, id: &str, thread: &str, repo: &str, branch: &str) 
         .expect("order");
 }
 
+/// Moves order `id` to `phase`.
+pub fn reach(database: &Path, id: &str, phase: &str) {
+    Connection::open(database)
+        .expect("database")
+        .execute(
+            "UPDATE factory_orders SET phase = ? WHERE id = ?",
+            [phase, id],
+        )
+        .expect("phase");
+}
+
 /// Closes order `id` as given up.
 pub fn close(database: &Path, id: &str) {
     Connection::open(database)

@@ -24,6 +24,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 pub(crate) mod drive;
+mod finish;
 mod judge;
 mod look;
 mod review;
@@ -128,6 +129,8 @@ pub struct Orders {
     stopping: Rc<dyn Fn() -> bool>,
     /// How the last look at each order's PR ended, since this daemon started.
     looks: RefCell<HashMap<String, Result<(), String>>>,
+    /// The commit of each order Fleet last finished, and whether it could.
+    finished: RefCell<HashMap<String, (String, bool)>>,
 }
 
 impl Orders {
@@ -148,6 +151,7 @@ impl Orders {
             data: std::path::absolute(&tools.data).unwrap_or(tools.data),
             running: RefCell::default(),
             looks: RefCell::default(),
+            finished: RefCell::default(),
             storage,
             threads,
             projects,
@@ -258,6 +262,7 @@ impl Orders {
         let facts = self.storage.order_facts(&order.id)?;
         let pull = seen(order);
         let mut judgement = judge(&asked.evidence, &facts, pull.as_ref());
+        judgement.hold = judgement.hold.map(|why| why.replace("<id>", &order.id));
         if self.stale(order) {
             judgement.doubt();
         }
@@ -281,14 +286,16 @@ impl Orders {
                     self.looked(&order.id, held);
                     if held {
                         self.review_due(&order.id).await?;
-                        self.drive(&order.id).await?;
+                        if !self.finish(&order.id).await? {
+                            self.drive(&order.id).await?;
+                        }
                     }
                 }
                 Err(Look::Storage(error)) => return Err(error),
                 Err(Look::Unread(why)) => self.unread(&order.id, &why),
             }
         }
-        Ok(())
+        self.tell()
     }
 
     /// Notes why an order could not be read, and says it once.
@@ -405,7 +412,8 @@ impl Orders {
             "slug": order.slug,
             "phase": order.phase,
             "thread": { "id": order.thread, "state": state },
-            "pr": pull.map(|pull| pull.url),
+            "weakened": pull.as_ref().map(|pull| &pull.weakened),
+            "pr": pull.as_ref().map(|pull| &pull.url),
             "hold": judgement.hold,
             "stale": self.stale(order),
             "next": { "who": who, "action": action },
@@ -776,7 +784,12 @@ fn next(
         return Ok(("owner", hold.clone()));
     }
     if let (OrderPhase::Ready, Some(pull), None) = (order.phase, pull, judgement.first_missing()) {
-        return Ok(("owner", format!("merge {} on GitHub", pull.url)));
+        let look = if pull.weakened.is_empty() {
+            String::new()
+        } else {
+            format!("; look first at {}", pull.weakened.join(", "))
+        };
+        return Ok(("owner", format!("merge {} on GitHub{look}", pull.url)));
     }
     let work = match judgement.first_missing() {
         Some(piece) if piece.state == judge::Standing::Waiting => {

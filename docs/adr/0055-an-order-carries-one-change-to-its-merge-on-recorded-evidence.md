@@ -19,11 +19,11 @@ Fleet can start an agent, relay a plan, watch a PR and wake a thread, but nothin
 
 **A `READY` plan starts the build with nobody's go.** This is the owner's choice for the pilot. The daemon refuses a missing, repeated or other status and records the digest it hands over. An order uses neither the plan adversary nor `go: auto` of [ADR 0027](0027-the-daemon-relays-a-ready-plan-to-an-implement-profile.md): Etabli keeps that adversary for high-risk work, and `go: auto` builds a plan contested twice.
 
-**An order has one way out.** On its branch, from before the PR exists, Fleet refuses `fleet merge` to the owner and to `generalist`, sends no "ready" event and does not tell the agent to leave draft. The owner merges on GitHub. A merge that happens before the evidence is complete closes the order as merged outside the line, with what was missing. `generalist` keeps merging other PRs ([ADR 0024](0024-specialists-own-domains-and-dispatch-threads.md)).
+**An order has one way out.** On its branch, from before the PR exists, Fleet refuses `fleet merge` to the owner and to `generalist` and does not tell the agent to leave draft. Its "ready" event follows the order, not the PR: when the order is ready, Fleet takes the PR out of draft and tells the owner. The owner merges on GitHub. A merge that happens before the evidence is complete closes the order as merged outside the line, with what was missing. `generalist` keeps merging other PRs ([ADR 0024](0024-specialists-own-domains-and-dispatch-threads.md)).
 
 **Two tables hold it.** `factory_orders` has the current state; `factory_facts` is append-only and has every transition, piece of evidence and outcome. One transaction checks the order's sequence number, adds the fact and moves the order. The prune touches neither table, so the plan digest, effective model, verdict and token counts are copied from the relay and the thread before those go. A third table needs a decision that reads it.
 
-An external action is recorded before it runs and looked up on GitHub after a crash, never repeated blind ([ADR 0005](0005-effects-run-at-most-once.md)).
+An external action is recorded before it runs and looked up on GitHub after a crash, never repeated blind. Updating the branch and leaving draft need no such record: GitHub is read just before, the update names the commit it expects, and doing either twice changes nothing ([ADR 0005](0005-effects-run-at-most-once.md)).
 
 ## What it does not protect against
 

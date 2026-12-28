@@ -14,7 +14,7 @@ const SPEC: &str = "review.spec";
 const TESTS: &str = "review.attack_tests";
 const ARCHIVE: &str = "plan.archived";
 pub const CHECKS: &str = "checks.required";
-const BASE: &str = "base.current";
+pub const BASE: &str = "base.current";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]

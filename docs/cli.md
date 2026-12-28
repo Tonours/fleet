@@ -398,6 +398,10 @@ About once a minute, the daemon reads the PRs of the order's branches on GitHub 
 
 When the agent rests while the next piece is its own, Fleet wakes it with the list of what is missing: after 3 minutes, then 9, then 27, or at once when its thread sleeps. Work left in the background of its pane makes it wait the 27 minutes. Nothing wakes it while a check or a review runs, one of its jobs runs, or its question waits for you. After three wakes for the same thing that brought nothing new, the order is held for you. `fleet order retry <id>` starts over.
 
+Fleet does the last steps itself. When only the base moved, it updates the branch on GitHub, once per commit; if that conflicts, the agent is woken to merge it. Once the order is `ready`, it takes the PR out of draft and tells you, as for any PR that is ready for review. An order held for you is told the same way, with the reason, until it goes on.
+
+`weakened` lists where the change deletes a test file or adds a mark that keeps a test from running, such as `#[ignore]` or `it.skip`. It holds nothing back. The reviewer is asked whether the request calls for it, and `next` names it beside the merge.
+
 ### fleet order plan
 
 The agent of an order hands its plan over to the build. Only the open session of the order's thread may run it. Fleet reads `PLAN.md` at the root of the thread's folder and answers `go` when it holds exactly one status line, `- Status: READY`. A missing file, a link, no status, a second one, `DRAFT` or `CHALLENGED` is refused, with the reason. The digest of the file read is recorded on the order, which moves to `building`. Nobody else approves the plan, and `fleet question --plan` is refused to that agent. Run again after the plan changed, the command records the new digest.

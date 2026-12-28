@@ -11,9 +11,9 @@ use super::threads::cost::{DaySpend, day_spend};
 use crate::harness::transcripts::{Budget, Homes};
 use crate::runtime::{AgentStatus, PaneRuntime, Sound};
 use crate::storage::db::{
-    EventChanges, EventKind, NewEvent, OwnerEvent, QuestionFrom, QuestionRecord, ROUTINE_SUBJECT,
-    SessionKind, SessionRecord, Storage, StorageError, ThreadKind, ThreadRecord, ThreadState,
-    TicketRecord,
+    EventChanges, EventKind, NewEvent, ORDER_SUBJECT, OwnerEvent, QuestionFrom, QuestionRecord,
+    ROUTINE_SUBJECT, SessionKind, SessionRecord, Storage, StorageError, ThreadKind, ThreadRecord,
+    ThreadState, TicketRecord,
 };
 use crate::time::{iso_string, now_ms};
 use regex::Regex;
@@ -311,6 +311,11 @@ fn event_item(event: &OwnerEvent, subject: String) -> Option<Item> {
             format!("Blocked for over {} min", PANE_MS / 60_000),
             Sound::Request,
         ),
+        EventKind::Thread if event.text("why") == "order" => (
+            format!("fleet: order waits for you · {}", event.text("slug")),
+            event.text("error").to_string(),
+            Sound::Request,
+        ),
         EventKind::Thread => (
             format!("fleet: thread failed · {}", event.text("slug")),
             event.text("error").to_string(),
@@ -372,6 +377,10 @@ fn event_item(event: &OwnerEvent, subject: String) -> Option<Item> {
             }
             .to_string(),
             event.text("name").to_string(),
+        ),
+        EventKind::Thread if event.text("why") == "order" => (
+            "✋ Order waits for you".to_string(),
+            event.text("slug").to_string(),
         ),
         EventKind::Thread => (
             "❌ Thread failed".to_string(),
@@ -546,9 +555,11 @@ impl Interruptions {
         let Some(thread) = thread else {
             return Ok(false);
         };
-        Ok(self.storage.thread(thread)?.is_some_and(|thread| {
+        let working = self.storage.thread(thread)?.is_some_and(|thread| {
             thread.state == ThreadState::Working && thread.kind != ThreadKind::Discussion
-        }))
+        });
+        // Fleet itself wakes the agent of an order, or holds the order.
+        Ok(working && self.storage.open_order_of(thread)?.is_none())
     }
 
     /// The local day of `now`: its midnight in milliseconds and its date.
@@ -709,6 +720,7 @@ impl Interruptions {
                     }
                     Some(_) => None,
                 },
+                EventKind::Thread if event.subject.starts_with(ORDER_SUBJECT) => None,
                 EventKind::Thread => match self.storage.thread(&event.subject)? {
                     None => Some("Thread gone".to_string()),
                     Some(thread) if thread.state != ThreadState::Failed => {

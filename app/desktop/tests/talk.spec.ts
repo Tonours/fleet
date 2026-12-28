@@ -351,6 +351,19 @@ for (const [what, pending, width] of [
     await expect.poll(() => fromEnd(page)).toBeLessThan(2);
   });
 
+test('a message refused for its length leaves the reader where they are', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await open(page, clock(), true, true, { prepare: (chat) => seedMessages(chat, 12) });
+  await expect(page.locator('[data-part=message]')).toHaveCount(12);
+  const long = 'x'.repeat(9 * 1024);
+  await composer(page).fill(long);
+  await view(page, 0);
+  await composer(page).press('Enter');
+  await expect(page.getByText('Message trop long. Limite de 8 Kio.')).toBeVisible();
+  await expect(composer(page)).toHaveValue(long);
+  expect(await page.getByRole('main').evaluate((el) => el.scrollTop)).toBeLessThan(2);
+});
+
 test('an owner who goes up as they send is led to what they sent', { tag: '@flow' }, async ({ page }) => {
   const rig = await onePage(page, { width: 900, height: 720 });
   /** The browser tells of the scroll a frame after the key. */

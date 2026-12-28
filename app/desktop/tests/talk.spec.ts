@@ -90,11 +90,8 @@ for (const [width, height] of [
       await expect(composer(page)).toHaveValue('Première ligne\nDeuxième ligne');
       await composer(page).press('Enter');
       await expect(turns.last()).toContainText('Première ligne\nDeuxième ligne');
-      /** The view follows by what does not fit: the message stands 24 px clear of the field. */
-      const clear = () => page.locator('[data-part=composer]').evaluate((field) =>
-        field.getBoundingClientRect().top -
-        [...document.querySelectorAll('[data-part=message]')].at(-1)!.getBoundingClientRect().bottom);
-      await expect.poll(clear).toBeCloseTo(24, 0);
+      /** The view is at the end, from where the reader had scrolled up. */
+      await expect.poll(() => fromEnd(page)).toBeLessThan(2);
       await expect(turns.last()).toBeInViewport({ ratio: 1 });
     },
   );
@@ -243,7 +240,7 @@ test('a reader who jumps from the caret to a message, and back, stays there when
 });
 
 for (const size of [low, { width: 900, height: 720 }])
-  test(`a long reply shows from the first line of what was sent, on one page of ${size.height} px`, { tag: '@flow' }, async ({ page }) => {
+  test(`what was sent leads to the end, and a long reply is followed there, on one page of ${size.height} px`, { tag: '@flow' }, async ({ page }) => {
     const { chat, turns } = await onePage(page, size);
     const { handle } = chat;
     const reply = { text: 'Je regarde.', steps: [] };
@@ -256,12 +253,10 @@ for (const size of [low, { width: 900, height: 720 }])
     await composer(page).fill('Classe le dossier.\nPréviens-moi.');
     await composer(page).press('Enter');
     await expect(last).toContainText('Je regarde.');
-    const above = () => last.evaluate((el) =>
-      el.getBoundingClientRect().top - el.closest('main')!.getBoundingClientRect().top);
-    expect(await above()).toBeGreaterThan(24);
+    await expect.poll(() => fromEnd(page)).toBeLessThan(2);
     reply.text += '\n\nUn passage de plus.'.repeat(40);
     await expect(last).toContainText('Un passage de plus.');
-    await expect.poll(above).toBeCloseTo(0, 0);
+    await expect.poll(() => fromEnd(page)).toBeLessThan(2);
   });
 
 /** Where the view is once the page is drawn, after a scroll if there is one. */
@@ -295,11 +290,9 @@ for (const [way, leads] of [
     const rig = await onePage(page, { width: 900, height: 720 });
     if (way.includes('before'))
       await page.evaluate(() => addEventListener('scroll', (told) => told.stopImmediatePropagation(), { capture: true }));
-    /** Who is back at the end follows it as always. Who is back above it is led there by what they sent. */
-    const from = await view(page, leads ? 900 : undefined);
     const place = await sent(page, rig, async () => {
       const up = await view(page, 200);
-      return leads ? view(page, from) : up;
+      return leads ? view(page, 1e6) : up;
     });
     if (leads) await expect(rig.turns.last()).toBeInViewport({ ratio: 1 });
     else expect(await view(page)).toBe(place);
@@ -325,6 +318,66 @@ for (const [where, size, leads] of [
     if (leads) await expect(turns.last()).toBeInViewport({ ratio: 1 });
     else expect(await view(page)).toBe(place);
   });
+
+for (const [what, pending, width] of [
+  ['leaves at once', false, 1280],
+  ['waits for the Chief', true, 1280],
+  ['leaves at once', false, 900],
+  ['waits for the Chief', true, 900],
+] as const)
+  test(`a message that ${what} leads down to the end, from far above it, ${width} px`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width, height: 720 });
+    const rig = await open(page, clock(), true, true, { prepare: (chat) => seedMessages(chat, 12) });
+    const turns = page.locator('[data-part=message]');
+    await expect(turns).toHaveCount(12);
+    const last = rig.chat.turns.at(-1)!;
+    if (pending) {
+      Object.assign(last, { state: 'pending', reply: null, finished: null });
+      await rig.refresh();
+      await expect(page.getByRole('button', { name: 'Mettre en file' })).toBeVisible();
+    }
+    await view(page, 0);
+    expect(await fromEnd(page)).toBeGreaterThan(200);
+    await composer(page).fill('Classe le dossier.');
+    await composer(page).press('Enter');
+    await expect(composer(page)).toHaveValue('');
+    /** On one page what waits is the end, until the message is there. */
+    if (width < 1200) await expect(headline(page)).toBeInViewport({ ratio: 1 });
+    else await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+    if (pending) Object.assign(last, { state: 'answered', reply: 'Terminé', finished: Date.now() });
+    await rig.refresh();
+    await expect(turns.last()).toContainText('Classe le dossier.');
+    await expect(turns.last()).toBeInViewport();
+    await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+  });
+
+test('a message refused for its length leaves the reader where they are', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await open(page, clock(), true, true, { prepare: (chat) => seedMessages(chat, 12) });
+  await expect(page.locator('[data-part=message]')).toHaveCount(12);
+  const long = 'x'.repeat(9 * 1024);
+  await composer(page).fill(long);
+  await view(page, 0);
+  await composer(page).press('Enter');
+  await expect(page.getByText('Message trop long. Limite de 8 Kio.')).toBeVisible();
+  await expect(composer(page)).toHaveValue(long);
+  expect(await page.getByRole('main').evaluate((el) => el.scrollTop)).toBeLessThan(2);
+});
+
+test('an owner who goes up while their file is kept stays there', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const rig = await open(page, clock(), true, true, { prepare: (chat) => seedMessages(chat, 12) });
+  await expect(page.locator('[data-part=message]')).toHaveCount(12);
+  await page.locator('input[type=file]').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('x') });
+  await composer(page).fill('Lis ces notes.');
+  const saving = rig.holdRequest('save_attachments');
+  await composer(page).press('Enter');
+  await expect.poll(saving.waiting).toBe(true);
+  await view(page, 300);
+  saving.release([{ name: 'notes.txt', mime: 'text/plain', size: 1, path: '/tmp/notes.txt' }]);
+  await expect(composer(page)).toHaveValue('');
+  expect(await view(page)).toBeCloseTo(300, 0);
+});
 
 test('an owner who goes up as they send is led to what they sent', { tag: '@flow' }, async ({ page }) => {
   const rig = await onePage(page, { width: 900, height: 720 });

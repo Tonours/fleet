@@ -288,14 +288,28 @@ export function createPlace() {
       away = -untold();
     },
     /**
-     * What the owner has `sent` shows, or they want the last message: the view follows by what does not fit. Past the
-     * first line of a long one, its end is what is left to see. Who has gone up to read since they sent it stays there.
+     * What they send leaves, from wherever they read: the view goes down to the end, and follows it. On one page
+     * what waits is the end until something is said after it: it shows from its first line. Files take a moment to
+     * be kept: who has gone up to read meanwhile stays there.
+     */
+    leaves() {
+      if (hidden() || away + untold() >= 48) return;
+      follows = pinned || news() ? 'end' : 'request';
+      reach();
+      settle();
+      ended = end();
+      away = 0;
+    },
+    /**
+     * What the owner has `sent` shows: the view follows its end, and the reply that grows under it. Who has gone up to
+     * read since they sent it stays there. Who asks for the last message has it by what does not fit: past the first
+     * line of a long one, its end is what is left to see.
      */
     follow(sent = false) {
       if (hidden() || (sent && away + untold() >= 48)) return;
       const last = news();
       const begun = last && last.getBoundingClientRect().top < clearing(main).top - 1;
-      follows = begun ? 'end' : pinned || last ? 'last' : 'request';
+      follows = sent || begun ? 'end' : pinned || last ? 'last' : 'request';
       reach();
       settle();
     },

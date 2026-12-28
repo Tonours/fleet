@@ -1,6 +1,7 @@
 //! How far an order is, from what is recorded and what was last read. Nothing
 //! here asks anyone: the same record always gives the same answer.
 
+use super::drive::stalled;
 use super::look::{CheckState, Pull};
 use super::review::{Axis, Turn, attack_tests, turn};
 use super::{Evidence, last, plan_digest};
@@ -275,7 +276,9 @@ pub fn judge(asked: &[Evidence], facts: &[OrderFact], pull: Option<&Pull>) -> Ju
             _ => None,
         })
     };
-    let hold = outside.or_else(|| pull.and_then(stuck));
+    let hold = outside
+        .or_else(|| pull.and_then(stuck))
+        .or_else(|| stalled(facts));
     let phase = match pull.map(|pull| pull.state.as_str()) {
         None if plan_digest(facts).is_some() => OrderPhase::Building,
         None => OrderPhase::Planning,

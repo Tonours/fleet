@@ -96,6 +96,31 @@ impl Threads {
         self.once(&self.awake, id, line, line);
     }
 
+    /// For how long the agent has rested, in milliseconds, with nothing on its
+    /// way to it: no question, answer, wake or job. Without end once it sleeps.
+    pub(crate) fn rests(&self, id: &str) -> CallResult<Option<i64>> {
+        let Some(thread) = self.storage.thread(id)? else {
+            return Ok(None);
+        };
+        let rested = match thread.state {
+            ThreadState::Sleeping => Some(i64::MAX),
+            ThreadState::Working => {
+                let since = self.idle.borrow().get(id).copied();
+                since.map(|since| now_ms() - since)
+            }
+            _ => None,
+        };
+        let jobs = self.jobs.borrow();
+        let awaited = self.inflight.borrow().contains(id)
+            || jobs
+                .as_ref()
+                .is_some_and(|jobs| !jobs.listed(id).is_empty())
+            || self.storage.open_thread_question(id)?.is_some()
+            || self.storage.waiting_answer(id)?
+            || !self.storage.pending_wakes(id)?.is_empty();
+        Ok(rested.filter(|_| !awaited))
+    }
+
     /// Since when the agent rests, once that is long enough to end its session.
     pub(super) fn idle_enough(&self, thread: &ThreadRecord) -> Option<i64> {
         let since = self.idle.borrow().get(&thread.id).copied()?;

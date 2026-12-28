@@ -23,6 +23,7 @@ use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
+mod drive;
 mod judge;
 mod look;
 mod review;
@@ -280,6 +281,7 @@ impl Orders {
                     self.looked(&order.id, held);
                     if held {
                         self.review_due(&order.id).await?;
+                        self.drive(&order.id)?;
                     }
                 }
                 Err(Look::Storage(error)) => return Err(error),
@@ -815,10 +817,12 @@ fn next(
             Some(question) => format!("answer its question: `fleet context --question {question}`"),
             None => format!("its agent is blocked: look at the pane of {}", order.thread),
         },
-        Some(ThreadState::Sleeping) => format!(
-            "its agent sleeps; `fleet thread steer {}` wakes it for {work}",
-            order.thread
-        ),
+        Some(ThreadState::Sleeping) if storage.paused()? => {
+            format!("Fleet is paused: `fleet resume` wakes its agent for {work}")
+        }
+        Some(ThreadState::Sleeping) => {
+            return Ok(("agent", format!("sleeps until Fleet wakes it for {work}")));
+        }
         Some(ThreadState::Working) => return Ok(("agent", work)),
     };
     Ok(("owner", action))

@@ -7,13 +7,14 @@ use crate::daemon::threads::env_with_gh;
 use crate::harness::run::{ReadCommandOptions, read_command};
 use crate::json::sha256_hex;
 use crate::storage::db::Order;
+use crate::time::parse_ms;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 const TIMEOUT_MS: u64 = 30_000;
 const PAGE: u64 = 100;
 
-const READ: &str = "query($owner:String!,$name:String!,$branch:String!){repository(owner:$owner,name:$name){pullRequests(headRefName:$branch,first:100,orderBy:{field:CREATED_AT,direction:DESC}){totalCount nodes{number url state isDraft isCrossRepository headRefOid baseRefName closedAt mergeCommit{oid} baseRef{target{oid} rules(first:100){totalCount nodes{type parameters{... on RequiredStatusChecksParameters{requiredStatusChecks{context integrationId}}}}} branchProtectionRule{requiredStatusChecks{context app{databaseId}}}} commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){totalCount nodes{... on CheckRun{name status conclusion checkSuite{app{databaseId}}} ... on StatusContext{context state}}}}}}}}}}}";
+const READ: &str = "query($owner:String!,$name:String!,$branch:String!){repository(owner:$owner,name:$name){pullRequests(headRefName:$branch,first:100,orderBy:{field:CREATED_AT,direction:DESC}){totalCount nodes{number url state isDraft isCrossRepository createdAt headRefOid baseRefName mergeCommit{oid} baseRef{target{oid} rules(first:100){totalCount nodes{type parameters{... on RequiredStatusChecksParameters{requiredStatusChecks{context integrationId}}}}} branchProtectionRule{requiredStatusChecks{context app{databaseId}}}} commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){totalCount nodes{... on CheckRun{name status conclusion checkSuite{app{databaseId}}} ... on StatusContext{context state}}}}}}}}}}}";
 
 /// Where a required check stands on the head commit. Only `Passed` is a pass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -149,29 +150,35 @@ fn checks(base: &Value, commit: &Value) -> Result<Vec<Check>, String> {
         .collect())
 }
 
-/// The PRs of one branch, the newest first. A fork can have a branch of the same
-/// name, and an earlier job can have used it: their PRs are none of this order's.
+/// The PRs of one branch opened since the order began, the newest first. A fork
+/// can have a branch of the same name, and earlier work can have used it: their
+/// PRs are none of this order's.
 fn own(answer: &Value, since: &str) -> Result<Vec<Value>, String> {
-    let found = whole(&answer["data"]["repository"]["pullRequests"])
+    let list = &answer["data"]["repository"]["pullRequests"];
+    let since = parse_ms(since);
+    let recent = |pr: &&Value| pr["createdAt"].as_str().and_then(parse_ms) >= since;
+    let nodes = list["nodes"].as_array();
+    // A page that reaches back past the order holds all of its PRs.
+    let found = nodes
+        .filter(|nodes| nodes.iter().any(|pr| !recent(&pr)))
+        .or_else(|| whole(list))
         .ok_or("GitHub's answer holds no complete list of PRs")?;
-    let ours = |pr: &&Value| {
-        let ended = pr["closedAt"].as_str();
-        pr["isCrossRepository"] == false && ended.is_none_or(|ended| ended >= since)
-    };
-    Ok(found.iter().filter(ours).cloned().collect())
+    let ours = found
+        .iter()
+        .filter(|pr| pr["isCrossRepository"] == false)
+        .filter(recent);
+    Ok(ours.cloned().collect())
 }
 
-/// The PR that speaks for the order, from those of each of its branches, the one
-/// it works on now first: a merged one, else an open one, else the last one
-/// closed on the branch of now.
-fn read(branches: &[Vec<Value>]) -> Result<Option<Read>, String> {
+/// The PR that speaks for the order: one merged from any of its branches, else
+/// the open one, else the newest, of the branch it works on now.
+fn read(now: &[Value], earlier: &[Value]) -> Result<Option<Read>, String> {
     let is = |state: &'static str| move |pr: &&Value| pr["state"] == state;
-    let all = || branches.iter().flatten();
-    let now = branches.first().and_then(|prs| prs.first());
+    let all = || now.iter().chain(earlier);
     let Some(pr) = all()
         .find(is("MERGED"))
-        .or_else(|| all().find(is("OPEN")))
-        .or(now)
+        .or_else(|| now.iter().find(is("OPEN")))
+        .or(now.first())
     else {
         return Ok(None);
     };
@@ -220,10 +227,11 @@ fn paths(raw: &str) -> impl Iterator<Item = &str> {
 
 /// The first of `raw`'s paths with a part that `floors` names, whatever its case.
 fn raised(raw: &str, floors: &[String]) -> Option<String> {
+    let floors: Vec<String> = floors.iter().map(|floor| floor.to_lowercase()).collect();
     paths(raw)
         .find(|path| {
             path.split('/')
-                .any(|part| floors.iter().any(|floor| floor.eq_ignore_ascii_case(part)))
+                .any(|part| floors.contains(&part.to_lowercase()))
         })
         .map(str::to_string)
 }
@@ -301,14 +309,25 @@ impl Orders {
             .ok_or_else(|| format!("{repo} has no GitHub origin"))?[1]
             .to_string();
         let (owner, name) = slug.split_once('/').unwrap_or_default();
-        let earlier = order.branches.iter();
-        let earlier = earlier.filter(|known| Some(*known) != order.branch.as_ref());
-        let mut found = Vec::new();
-        for branch in order.branch.iter().chain(earlier) {
-            let answer = self.ask(gh, owner, name, branch).await?;
-            found.push(own(&answer, &order.created_at)?);
+        let (mut now, mut earlier, mut unread) = (Vec::new(), Vec::new(), None);
+        for branch in &order.branches {
+            let answer = self.ask(gh, owner, name, branch).await;
+            match answer.and_then(|answer| own(&answer, &order.created_at)) {
+                Ok(prs) if order.branch.as_ref() == Some(branch) => now = prs,
+                Ok(prs) => earlier.extend(prs),
+                Err(why) => unread = Some(why),
+            }
         }
-        let Some(Read { mut pull, onto }) = read(&found)? else {
+        let found = read(&now, &earlier)?;
+        // A merge is final, whatever another branch would have said.
+        if let Some(why) = unread
+            && found
+                .as_ref()
+                .is_none_or(|found| found.pull.state != "MERGED")
+        {
+            return Err(why);
+        }
+        let Some(Read { mut pull, onto }) = found else {
             return Ok(None);
         };
         let (Onto::Tip(landed) | Onto::Merge(landed)) = &onto;

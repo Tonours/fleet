@@ -551,7 +551,7 @@ fn a_step_applies_once_and_the_record_of_steps_never_changes() {
 const PROVEN: &str = r#"{"schema_version":1,"tiers":{"standard":{"evidence":[
     {"name":"plan.ready","from":"repository"},
     {"name":"checks.required","from":"github"}]}},
-    "tier_floors":{"match":"whole-path-part-any-depth-ignore-case","high-risk":["scripts"]}}"#;
+    "tier_floors":{"match":"whole-path-part-any-depth-ignore-case","high-risk":["scripts","sécurité"]}}"#;
 
 /// An order whose branch holds one commit, on an origin that reads as `acme/web`.
 struct Line {
@@ -654,7 +654,7 @@ impl Line {
         let mut pull = json!({
             "number": 7, "url": "https://github.com/acme/web/pull/7", "state": "OPEN",
             "isDraft": true, "isCrossRepository": false, "headRefOid": head, "baseRefName": "main",
-            "mergeCommit": null,
+            "mergeCommit": null, "createdAt": "2999-01-01T00:00:00Z",
             "baseRef": {
                 "target": {"oid": git(&self.made.seed, &["rev-parse", "HEAD"])},
                 "rules": {"totalCount": 1, "nodes": [{"type": "REQUIRED_STATUS_CHECKS", "parameters":
@@ -818,11 +818,15 @@ fn an_order_is_held_for_its_owner_when_no_more_work_can_help() {
         let fork = line.pull(|pull| pull["isCrossRepository"] = json!(true));
         assert_eq!(line.look(&[fork]).await["phase"], "building");
 
-        line.commit("tools/Scripts/run.sh");
-        let raised = line.look(&[line.pull(|_| {})]).await;
-        let hold = raised["hold"].as_str().expect("hold");
-        assert!(hold.contains("tools/Scripts/run.sh"), "{hold}");
-        assert_eq!(raised["phase"], "reviewing");
+        let clean = line.head();
+        for path in ["tools/Scripts/run.sh", "SÉCURITÉ/run.sh"] {
+            line.commit(path);
+            let raised = line.look(&[line.pull(|_| {})]).await;
+            let hold = raised["hold"].as_str().expect("hold");
+            assert!(hold.contains(path), "{hold}");
+            assert_eq!(raised["phase"], "reviewing");
+            git(&line.dir, &["reset", "--quiet", "--hard", &clean]);
+        }
     });
 }
 
@@ -905,22 +909,32 @@ fn the_pr_of_a_branch_left_behind_still_speaks_for_the_order() {
             json!({"argv": ["api", "graphql", "-f", format!("branch={branch}")], "stdout": answer.to_string()})
         };
         let merge = line.squash();
-        let merged = |ended: &str| {
+        let merged = |opened: &str| {
             line.pull(|pull| {
                 pull["state"] = json!("MERGED");
-                pull["closedAt"] = json!(ended);
+                pull["createdAt"] = json!(opened);
                 pull["mergeCommit"] = json!({"oid": merge});
             })
         };
+        let open = line.pull(|_| {});
+        let full = json!({"argv": ["api", "graphql", "-f", format!("branch={first}")],
+            "stdout": json!({"data": {"repository": {"pullRequests":
+                {"totalCount": 101, "nodes": [open.clone()]}}}}).to_string()});
         let orders = line.orders();
-        // One that ended before the order began is another job's.
-        for (ended, phase) in [
-            ("2020-01-01T00:00:00Z", "building"),
-            ("2999-01-01T00:00:00Z", "delivered"),
+        for (now, other, phase) in [
+            // One opened before the order began is earlier work's.
+            (
+                on(first, json!([])),
+                json!([merged("2020-01-01T00:00:00Z")]),
+                "building",
+            ),
+            // An open one is not what the order works on now.
+            (on(first, json!([])), json!([open]), "building"),
+            // A branch that cannot be read hides no merge.
+            (full, json!([merged("2999-01-01T00:00:00Z")]), "delivered"),
         ] {
-            line.gh.set(&json!({"routes": [
-                on(first, json!([])), on("feat/other", json!([merged(ended)]))
-            ]}));
+            line.gh
+                .set(&json!({"routes": [now, on("feat/other", other)]}));
             orders.sweep().await.expect("sweep");
             assert_eq!(show(&orders, &line.id)["phase"], phase);
         }

@@ -248,8 +248,12 @@ impl Orders {
                 break;
             }
             match self.look_at(&order).await {
-                Ok(()) => {
+                Ok(true) => {
                     self.looks.borrow_mut().insert(order.id.clone(), Ok(()));
+                }
+                // The order moved during the read, which tells nothing of it now.
+                Ok(false) => {
+                    self.looks.borrow_mut().remove(&order.id);
                 }
                 Err(Look::Storage(error)) => return Err(error),
                 Err(Look::Unread(why)) => {
@@ -267,7 +271,8 @@ impl Orders {
         Ok(())
     }
 
-    async fn look_at(&self, order: &Order) -> Result<(), Look> {
+    /// Whether what was read still held for the order when it was recorded.
+    async fn look_at(&self, order: &Order) -> Result<bool, Look> {
         let asked = asked(&order.recipe).map_err(Look::Unread)?;
         let pull = self
             .look(order, &asked.floors)
@@ -277,17 +282,17 @@ impl Orders {
         let facts = self.storage.order_facts(&order.id)?;
         let judgement = judge(&asked.evidence, &facts, pull.as_ref());
         if seen == order.seen && judgement.phase == order.phase {
-            return Ok(());
+            return Ok(self.storage.order(&order.id)?.as_ref() == Some(order));
         }
         let mut body = json!({ "pull": pull });
         if judgement.phase == OrderPhase::Delivered {
             body["missing"] = json!(judgement.missing());
             body["hold"] = json!(judgement.hold);
         }
-        // A step taken meanwhile is judged at the next look.
-        self.storage
-            .observe_order(order, judgement.phase, seen.as_deref(), &body)?;
-        Ok(())
+        let judged = judgement.phase;
+        Ok(self
+            .storage
+            .observe_order(order, judged, seen.as_deref(), &body)?)
     }
 
     /// Looks at the PRs of open orders until the daemon stops.
@@ -309,7 +314,8 @@ impl Orders {
             .map(|thread| thread.state);
         let (judgement, pull) = self.judged(order)?;
         let (who, action) = match self.looks.borrow().get(&order.id) {
-            Some(Err(why)) if order.closed_at.is_none() => (
+            // With no PR to read, what its agent has to do does not change.
+            Some(Err(why)) if order.closed_at.is_none() && pull.is_some() => (
                 "fleet",
                 format!("reads the PR again; the last try failed: {why}"),
             ),

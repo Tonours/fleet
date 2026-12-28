@@ -1738,6 +1738,13 @@ fn escalates_a_plan_question_at_creation_and_refuses_it_from_a_thread_without_pl
             plan_ask(&t, "s2").unwrap_err(),
             "question refused: --plan is for a thread started with --plan"
         );
+        let database = std::path::Path::new(&t.env.dir).join("fleet.sqlite");
+        common::orders::carry(&database, "o1", "t1", "/r/a", "feat/y");
+        assert_eq!(
+            plan_ask(&t, "s1").unwrap_err(),
+            "question refused: nobody approves the plan of order o1; write PLAN.md, then run `fleet order plan`"
+        );
+        common::orders::close(&database, "o1");
         let id = id_of(&plan_ask(&t, "s1").expect("plan question"));
         let question = t.env.storage.question(&id).expect("read").expect("row");
         assert!(question.escalated_at.is_some());

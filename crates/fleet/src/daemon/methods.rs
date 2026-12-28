@@ -607,6 +607,7 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
             board_deps.fleet.projects.clone(),
             &core.homes.claude,
         ),
+        &asks,
     );
     for name in ["desktop-feed", "desktop-reviews"] {
         let orgs = config.github.orgs.clone();
@@ -1541,7 +1542,7 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
     methods
 }
 
-fn session_of(caller: &Caller) -> CallResult<String> {
+pub(super) fn session_of(caller: &Caller) -> CallResult<String> {
     match caller {
         Caller::Session { session_id } => Ok(session_id.clone()),
         _ => Err(CallError::other(

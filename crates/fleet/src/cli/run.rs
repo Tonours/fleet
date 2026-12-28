@@ -663,6 +663,7 @@ fn order_call(positionals: &[String], values: &Values) -> Result<Call, Refusal> 
             insert_text(&mut params, values, "repo");
             Ok(Call::new("order-start", Some(Value::Object(params))).within(THREAD_TIMEOUT_MS))
         }
+        ("plan", None) if takes(&[]) => Ok(Call::new("order-plan", None)),
         ("show", None) if takes(&[]) => Ok(Call::new("order-show", None)),
         ("show", Some(id)) if takes(&[]) => Ok(Call::new("order-show", Some(json!({ "id": id })))),
         ("abandon", Some(id)) if takes(&["reason"]) => Ok(Call::new(
@@ -670,7 +671,7 @@ fn order_call(positionals: &[String], values: &Values) -> Result<Call, Refusal> 
             Some(json!({ "id": id, "reason": values.required("reason")? })),
         )),
         _ => usage_error(
-            "order expects start <project> with --slug and a task, show [<order-id>] or abandon <order-id> --reason <text>",
+            "order expects start <project> with --slug and a task, plan, show [<order-id>] or abandon <order-id> --reason <text>",
         ),
     }
 }

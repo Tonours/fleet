@@ -395,6 +395,82 @@ fn an_order_outlives_a_restart_and_the_prune_of_its_thread() {
 }
 
 #[test]
+fn only_one_ready_plan_starts_the_build() {
+    run(async {
+        let made = repos();
+        let env = setup(vec![spec(&made.clone)]);
+        recipe(&env, RECIPE);
+        let orders = orders(&env, spec(&made.clone));
+        let id = id_of(&start(&orders).await.expect("start"));
+        let thread = env.storage.order(&id).expect("read").expect("order").thread;
+        let plan = || orders.plan(&env.thread(&thread));
+        let file = Path::new(&env.thread(&thread).dir).join("PLAN.md");
+        let missing = |orders: &Orders| show(orders, &id)["missing"].to_string();
+        for (text, why) in [
+            (None, "no readable PLAN.md"),
+            (Some("# Plan\n"), "no `- Status:` line"),
+            (Some("- Status: DRAFT\n"), "is a DRAFT"),
+            (Some("- Status: CHALLENGED\n"), "is CHALLENGED"),
+            (Some("- Status: ready\n"), "is not `- Status: READY`"),
+            (
+                Some("- Status: READY (nearly)\n"),
+                "is not `- Status: READY`",
+            ),
+            (Some("**Status:** READY\n"), "is not `- Status: READY`"),
+            (Some("- Status: READY\n- Status: READY\n"), "2 status lines"),
+            (
+                Some("- Status: READY\n  * status: DRAFT\n"),
+                "2 status lines",
+            ),
+        ] {
+            if let Some(text) = text {
+                std::fs::write(&file, text).expect("plan");
+            }
+            let error = plan().expect_err(why);
+            assert!(error.message().contains(why), "{}", error.message());
+        }
+        let elsewhere = Path::new(&env.dir).join("elsewhere.md");
+        std::fs::write(&elsewhere, "- Status: READY\n").expect("file");
+        std::fs::remove_file(&file).expect("remove");
+        std::os::unix::fs::symlink(&elsewhere, &file).expect("link");
+        plan().expect_err("a link is not the plan");
+        std::fs::remove_file(&file).expect("remove");
+        assert_eq!(show(&orders, &id)["phase"], "planning");
+        assert!(missing(&orders).contains("plan.ready"));
+
+        let text = "# Plan\n- Status: READY\n";
+        std::fs::write(&file, text).expect("plan");
+        let gone = plan().expect("go");
+        let digest = fleet::json::sha256_hex(text);
+        assert_eq!(gone, json!({"order": id, "plan": digest, "answer": "go"}));
+        let shown = show(&orders, &id);
+        assert_eq!(shown["phase"], "building");
+        assert!(!missing(&orders).contains("plan.ready"));
+        assert_eq!(
+            shown["facts"][2]["body"],
+            json!({"digest": digest, "phase": "building", "from": "planning"})
+        );
+        plan().expect("the same plan again");
+        assert_eq!(show(&orders, &id)["facts"].as_array().unwrap().len(), 3);
+
+        let changed = "# Another plan\n- Status: READY\n";
+        std::fs::write(&file, changed).expect("plan");
+        plan().expect("a changed plan");
+        let shown = show(&orders, &id);
+        assert_eq!(shown["phase"], "building");
+        assert_eq!(
+            shown["facts"][3]["body"],
+            json!({"digest": fleet::json::sha256_hex(changed)})
+        );
+        orders
+            .abandon(Some(&json!({"id": id, "reason": "enough"})))
+            .expect("abandon");
+        let error = plan().expect_err("closed");
+        assert!(error.message().contains("carries no open order"));
+    });
+}
+
+#[test]
 fn a_step_applies_once_and_the_record_of_steps_never_changes() {
     run(async {
         let made = repos();

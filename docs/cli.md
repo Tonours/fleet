@@ -45,7 +45,7 @@ The daemon identifies the caller from its process, never from an argument. Anyth
 | Owner, the chief acting on your own request (below), and the specialist or coordinator that controls the thread | `thread steer` |
 | Owner or any open session | `react`, `topo`, `control`, `logs`, `metrics`, `day`, `schedule list <after-routine-name>`; the `board`, `series` and `timeline` methods behind them. An ended session or an unverified caller is refused. Sessions get the board view; opening an item (a question, a proposal or an unknown effect) goes through `item` and stays with the owner and the interlocutor. |
 | OS owner outside Fleet panes | `order start`, `order show`, `order abandon`, `run`, `mode <name>`, `schedule edit`, `automation acknowledge`, `ahead list`, `ahead show`, `ahead cancel`, `ahead retry`, `ahead settle`, `ahead publish`; the independent `watchdog` process uses owner-only observation methods |
-| Sessions | `proof`, `ask`, `answer`, `question`, `withdraw-question`, `note`, `activity`, `inbox`, `answer-worker`, `propose`, `remember`, `ask thread`, `thread done`; `hook` is for the harness |
+| Sessions | `proof`, `ask`, `answer`, `question`, `withdraw-question`, `note`, `activity`, `inbox`, `answer-worker`, `propose`, `remember`, `ask thread`, `thread done`, `order plan`; `hook` is for the harness |
 
 Details:
 
@@ -380,7 +380,11 @@ The order keeps the text and digest of `workflow/runtime/factory-recipe.json`, r
 
 On every branch its agent worked on, before and after its PR exists, an open order closes Fleet's other ways out: `fleet merge` is refused to you as to `generalist`, no "ready for review" notice is sent, and neither the board's *To merge* nor the PR recap lists the PR before the order closes. The agent opens the PR as a draft and leaves it one. It is woken by failed checks, by name, never by a review or a comment. You merge on GitHub.
 
-No evidence is recorded yet, and an order stays in `planning` until you abandon it. Leave `orders` off until those parts ship.
+The plan is the only evidence recorded yet, and an order stays in `building` until you abandon it. Leave `orders` off until those parts ship.
+
+### fleet order plan
+
+The agent of an order hands its plan over to the build. Only the open session of the order's thread may run it. Fleet reads `PLAN.md` at the root of the thread's folder and answers `go` when it holds exactly one status line, `- Status: READY`. A missing file, a link, no status, a second one, `DRAFT` or `CHALLENGED` is refused, with the reason. The digest of the file read is recorded on the order, which moves to `building`. Nobody else approves the plan, and `fleet question --plan` is refused to that agent. Run again after the plan changed, the command records the new digest.
 
 ### fleet merge \<pr-url\>
 

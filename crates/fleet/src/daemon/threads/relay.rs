@@ -1077,7 +1077,7 @@ fn capitalized(key: &str) -> String {
 
 /// A plan's status line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum PlanStatus {
+pub(in crate::daemon) enum PlanStatus {
     Draft,
     Challenged,
     Ready,
@@ -1095,9 +1095,28 @@ pub(super) fn plan_status(text: &str) -> Option<PlanStatus> {
     }
 }
 
+/// The status of a plan an order may build on: `text` holds one status line,
+/// in any spelling, so a second one is never overlooked.
+pub(in crate::daemon) fn only_plan_status(text: &str) -> Result<PlanStatus, String> {
+    let lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| {
+            let bare = line.trim_start_matches(['-', '*', ' ', '\t']);
+            bare.get(..7)
+                .is_some_and(|start| start.eq_ignore_ascii_case("status:"))
+        })
+        .collect();
+    match lines.as_slice() {
+        [line] => plan_status(line).ok_or_else(|| format!("`{line}` is not `- Status: READY`")),
+        [] => Err("it has no `- Status:` line".into()),
+        many => Err(format!("it has {} status lines", many.len())),
+    }
+}
+
 /// The root `PLAN.md` of `dir`, read without following a symlink: none
 /// when missing, not a regular file, over `PLAN_TEXT_BYTES` or not UTF-8.
-pub(super) fn plan_text(dir: &str) -> Option<String> {
+pub(in crate::daemon) fn plan_text(dir: &str) -> Option<String> {
     let path = Path::new(dir).join("PLAN.md");
     let bytes = read_plan(open_nofollow(path.to_str()?).ok()?).ok()?;
     if bytes.len() > PLAN_TEXT_BYTES {

@@ -634,7 +634,8 @@ pub const MERGE_FIELDS: &str =
 /// Every path a PR's files endpoint names, one per line, a rename's old path too.
 pub const MERGE_PATHS: &str = ".[] | .filename, (.previous_filename // empty)";
 
-/// The folders and files that hold decisions, run in CI or steer an agent.
+/// The folders and files that hold decisions, define CI, script the repository
+/// or steer an agent. Code that CI builds or tests is not among them.
 const OWNER_PATHS: [&str; 10] = [
     ".claude",
     ".github",

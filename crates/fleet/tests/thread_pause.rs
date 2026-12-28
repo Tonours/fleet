@@ -201,6 +201,7 @@ fn setup() -> T {
                 setup: None,
                 worktree: Default::default(),
                 queue: None,
+                orders: false,
             }]
             .into(),
         },

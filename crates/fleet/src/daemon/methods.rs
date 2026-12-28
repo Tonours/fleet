@@ -599,6 +599,15 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
         Path::new(&config.homes.claude.clone().unwrap_or_else(homedir)).join(".claude.json"),
     );
     blockage_methods(&mut methods, &storage, &panes);
+    super::orders::order_methods(
+        &mut methods,
+        super::orders::Orders::new(
+            Rc::clone(&storage),
+            Rc::clone(&threads),
+            board_deps.fleet.projects.clone(),
+            &core.homes.claude,
+        ),
+    );
     for name in ["desktop-feed", "desktop-reviews"] {
         let orgs = config.github.orgs.clone();
         let storage = Rc::clone(&storage);

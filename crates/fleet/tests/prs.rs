@@ -1148,6 +1148,7 @@ fn starts_a_pr_thread_on_the_projects_follow_up_profile() {
                 setup: None,
                 worktree: Default::default(),
                 queue: None,
+                orders: false,
             };
             let pairs: Vec<(&str, &str)> =
                 rig.repos.iter().map(|repo| ("p1", repo.as_str())).collect();

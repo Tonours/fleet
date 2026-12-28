@@ -3345,6 +3345,7 @@ printf '%s\n' https://github.com/example/app
                     setup: None,
                     worktree: Default::default(),
                     queue: None,
+                    orders: false,
                 };
                 let intake = ProjectSpec {
                     slug: "intake".into(),

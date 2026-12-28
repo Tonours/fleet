@@ -5002,7 +5002,7 @@ fn schema_parity() {
     let dir = temp_dir();
     let path = db_path(&dir);
     migrate(&path).close().expect("close");
-    let expected = fs::read_to_string(fixture("schema-v99.txt")).expect("schema fixture");
+    let expected = fs::read_to_string(fixture("schema-v100.txt")).expect("schema fixture");
     assert_eq!(schema_dump(&raw(&path)), expected);
     let prepared = dir.path().join("prepared.sqlite");
     open(&prepared).close().expect("close");

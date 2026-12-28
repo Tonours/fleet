@@ -403,6 +403,7 @@ fn project(slug: &str, team: Option<&str>) -> ProjectSpec {
         setup: None,
         worktree: Default::default(),
         queue: None,
+        orders: false,
     }
 }
 

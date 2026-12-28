@@ -59,6 +59,7 @@ fn project(slug: &str, can_ask: &[&str]) -> ProjectSpec {
         setup: None,
         worktree: Default::default(),
         queue: None,
+        orders: false,
     }
 }
 

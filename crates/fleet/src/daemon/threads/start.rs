@@ -508,6 +508,36 @@ impl Threads {
         self.start_with_slack(caller, params, None).await
     }
 
+    /// A new order's id.
+    pub(crate) fn order_id(&self) -> TResult<String> {
+        loop {
+            let id = format!("o{}", &thread_id()[1..]);
+            if self.storage.order(&id)?.is_none() {
+                return Ok(id);
+            }
+        }
+    }
+
+    /// Starts the thread of `order`, for the owner, and admits the order with its row.
+    /// It takes no place in a project's queue.
+    pub(crate) async fn start_order(
+        self: &Rc<Self>,
+        fields: super::super::asks::Params,
+        order: crate::storage::db::NewOrder,
+    ) -> CallResult<()> {
+        self.start_as(
+            "owner".into(),
+            None,
+            fields,
+            None,
+            StartMode::Order(Box::new(order)),
+            None,
+            None,
+        )
+        .await?;
+        Ok(())
+    }
+
     pub async fn start_pr(
         self: &Rc<Self>,
         params: &Value,
@@ -900,7 +930,7 @@ impl Threads {
                 self.ticket_free(&tickets, &created_by, &mode)?;
                 None
             }
-            StartMode::Check | StartMode::Now => parent,
+            StartMode::Check | StartMode::Now | StartMode::Order(_) => parent,
             StartMode::PrEvent(guard) => {
                 let dir = repo
                     .as_deref()
@@ -1072,6 +1102,12 @@ impl Threads {
         if mode == StartMode::Check {
             return Ok(None);
         }
+        if binding.is_some() && matches!(mode, StartMode::Order(_)) {
+            return Err(CallError::refused(
+                "order start refused: a mission already holds this ticket",
+            )
+            .into());
+        }
         let request = if let StartMode::FollowReview(key) = &mode {
             let stale = || CallError::refused(SUPERSEDED);
             let r = self.storage.current_review(key)?.ok_or_else(stale)?;
@@ -1156,11 +1192,15 @@ impl Threads {
                 guard,
                 target.as_ref().map(|(n, url)| (*n, url.as_str())),
                 Some((&binding, request)),
+                None,
             )?
         } else {
             match (&mode, pr, pr_target.as_deref()) {
                 (StartMode::Item(item), _, _) => {
                     self.storage.record_queued_thread(&new_thread, item)?
+                }
+                (StartMode::Order(order), _, _) => {
+                    self.storage.record_order_thread(&new_thread, order)?
                 }
                 (StartMode::PrEvent(guard), _, _) => self
                     .storage
@@ -1193,6 +1233,7 @@ impl Threads {
                 .map_or(String::new(), |parent| format!(" by thread {}", parent.id)),
             match &mode {
                 StartMode::Item(item) => format!(" from queued start {item}"),
+                StartMode::Order(order) => format!(" for order {}", order.id),
                 _ => String::new(),
             }
         ));

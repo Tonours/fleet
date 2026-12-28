@@ -1,0 +1,229 @@
+//! Orders (migration 100): one request, one change. `factory_orders` holds the
+//! current state, `factory_facts` every step that led to it. Neither has a
+//! foreign key to a thread, so an order outlives the thread that worked on it.
+use super::*;
+use serde_json::json;
+
+string_enum!(OrderPhase {
+    Admitted => "admitted",
+    Planning => "planning",
+    Building => "building",
+    Checking => "checking",
+    Reviewing => "reviewing",
+    Ready => "ready",
+    Delivered => "delivered",
+    Abandoned => "abandoned",
+});
+
+impl OrderPhase {
+    fn closes(self) -> bool {
+        matches!(self, Self::Delivered | Self::Abandoned)
+    }
+}
+
+/// What an order start adds to its thread's row, in the same transaction.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewOrder {
+    pub id: String,
+    /// The digest of the request: an open order answers the same one.
+    pub request: String,
+    pub tier: String,
+    /// The recipe's text as installed at the start, which judges the order to its end.
+    pub recipe: String,
+    pub recipe_digest: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Order {
+    pub id: String,
+    pub project: String,
+    pub slug: String,
+    pub repo: String,
+    pub thread: String,
+    pub tier: String,
+    pub recipe: String,
+    pub recipe_digest: String,
+    pub phase: OrderPhase,
+    /// Rises by one at each step; a step names the one it read.
+    pub seq: i64,
+    pub created_at: String,
+    pub closed_at: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct OrderFact {
+    pub kind: String,
+    pub producer: String,
+    pub body: Value,
+    pub observed_at: String,
+}
+
+fn order_row(row: &Row<'_>) -> rusqlite::Result<Order> {
+    Ok(Order {
+        id: row.get("id")?,
+        project: row.get("project")?,
+        slug: row.get("slug")?,
+        repo: row.get("repo")?,
+        thread: row.get("thread")?,
+        tier: row.get("tier")?,
+        recipe: row.get("recipe")?,
+        recipe_digest: row.get("recipe_digest")?,
+        phase: row.get("phase")?,
+        seq: row.get("seq")?,
+        created_at: row.get("created_at")?,
+        closed_at: row.get("closed_at")?,
+    })
+}
+
+fn phase_fact(
+    conn: &Connection,
+    order: &str,
+    seq: i64,
+    producer: &str,
+    body: &Value,
+    at: &str,
+) -> Res<()> {
+    execute(
+        conn,
+        "INSERT INTO factory_facts (order_id, source_key, kind, producer, body, observed_at) VALUES (?, ?, 'phase', ?, ?, ?)",
+        params![
+            order,
+            format!("{order}:{seq}"),
+            producer,
+            js_stringify(body),
+            at
+        ],
+    )?;
+    Ok(())
+}
+
+/// Admits `order` with its thread's row and moves it to planning. The caller's
+/// transaction holds both, so no crash leaves an order without its thread.
+pub(super) fn admit_order_on(
+    conn: &Connection,
+    order: &NewOrder,
+    thread: &NewThread,
+    at: &str,
+) -> Res<()> {
+    execute(
+        conn,
+        "INSERT INTO factory_orders (id, request, project, slug, repo, thread, tier, recipe, recipe_digest, phase, seq, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 2, ?)",
+        params![
+            order.id,
+            order.request,
+            thread.project,
+            thread.slug,
+            thread.repo,
+            thread.id,
+            order.tier,
+            order.recipe,
+            order.recipe_digest,
+            OrderPhase::Planning,
+            at
+        ],
+    )?;
+    phase_fact(
+        conn,
+        &order.id,
+        1,
+        "owner",
+        &json!({"phase": OrderPhase::Admitted, "tier": order.tier, "recipe": order.recipe_digest}),
+        at,
+    )?;
+    phase_fact(
+        conn,
+        &order.id,
+        2,
+        "daemon",
+        &json!({"phase": OrderPhase::Planning, "thread": thread.id}),
+        at,
+    )
+}
+
+impl Storage {
+    pub fn order(&self, id: &str) -> Result<Option<Order>, StorageError> {
+        self.with("read order", |conn| {
+            query_one(
+                conn,
+                "SELECT * FROM factory_orders WHERE id = ?",
+                [id],
+                order_row,
+            )
+        })
+    }
+
+    /// The open order of a request, by the request's digest.
+    pub fn open_order_for(&self, request: &str) -> Result<Option<Order>, StorageError> {
+        self.with("read order by request", |conn| {
+            query_one(
+                conn,
+                "SELECT * FROM factory_orders WHERE request = ? AND closed_at IS NULL",
+                [request],
+                order_row,
+            )
+        })
+    }
+
+    /// Every open order, oldest first.
+    pub fn open_orders(&self) -> Result<Vec<Order>, StorageError> {
+        self.with("read open orders", |conn| {
+            query_all(
+                conn,
+                "SELECT * FROM factory_orders WHERE closed_at IS NULL ORDER BY created_at, rowid",
+                [],
+                order_row,
+            )
+        })
+    }
+
+    pub fn order_facts(&self, id: &str) -> Result<Vec<OrderFact>, StorageError> {
+        self.with("read order facts", |conn| {
+            query_all(
+                conn,
+                "SELECT * FROM factory_facts WHERE order_id = ? ORDER BY seq",
+                [id],
+                |row| {
+                    Ok(OrderFact {
+                        kind: row.get("kind")?,
+                        producer: row.get("producer")?,
+                        body: json_column(row, "body")?,
+                        observed_at: row.get("observed_at")?,
+                    })
+                },
+            )
+        })
+    }
+
+    /// Moves `order` to `phase` and records why, in one transaction. Answers
+    /// false, and writes nothing, when the order moved or closed since it was read.
+    pub fn move_order(
+        &self,
+        order: &Order,
+        phase: OrderPhase,
+        producer: &str,
+        reason: &str,
+    ) -> Result<bool, StorageError> {
+        self.with("move order", |conn| {
+            transaction(conn, true, || {
+                let at = now();
+                let moved = execute(
+                    conn,
+                    "UPDATE factory_orders SET phase = ?, seq = seq + 1, closed_at = ? WHERE id = ? AND seq = ? AND closed_at IS NULL",
+                    params![phase, phase.closes().then_some(&at), order.id, order.seq],
+                )?;
+                if moved != 1 {
+                    return Ok(false);
+                }
+                phase_fact(
+                    conn,
+                    &order.id,
+                    order.seq + 1,
+                    producer,
+                    &json!({"phase": phase, "from": order.phase, "reason": reason}),
+                    &at,
+                )?;
+                Ok(true)
+            })
+        })
+    }
+}

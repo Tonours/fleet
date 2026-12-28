@@ -1149,6 +1149,17 @@ fn a_usage_error_prints_the_usage_of_its_own_command_only() {
             assert_eq!(ran.status, 2, "{args:?}");
             assert_eq!(ran.stderr, stderr, "{args:?}");
         }
+        for args in [
+            &["order", "start"][..],
+            &["order", "show", "o1", "--reason", "x"],
+            &["order", "abandon", "o1"],
+            &[
+                "order", "start", "p1", "--slug", "s", "--task", "t", "--reason", "x",
+            ],
+            &["order", "close", "o1"],
+        ] {
+            assert_eq!(fleet(args, &counting.env()).await.status, 2, "{args:?}");
+        }
         let bare = fleet(&[], &counting.env()).await;
         assert_eq!(bare.status, 2);
         assert_eq!(
@@ -2335,6 +2346,24 @@ fn parses_queued_starts_and_the_queue_commands_and_lists_one_line_per_item() {
             (
                 vec!["queue", "hold", "boxes", "off"],
                 json!({"method":"queue-hold","params":{"queue":"boxes","hold":false}}),
+            ),
+            (
+                vec![
+                    "order", "start", "p1", "--slug", "s", "--task", "t", "--repo", "/r/a",
+                ],
+                json!({"method":"order-start","params":{"project":"p1","slug":"s","task":"t","repo":"/r/a"}}),
+            ),
+            (
+                vec!["order", "show"],
+                json!({"method":"order-show","params":null}),
+            ),
+            (
+                vec!["order", "show", "o1"],
+                json!({"method":"order-show","params":{"id":"o1"}}),
+            ),
+            (
+                vec!["order", "abandon", "o1", "--reason", "wrong plan"],
+                json!({"method":"order-abandon","params":{"id":"o1","reason":"wrong plan"}}),
             ),
         ];
         for (args, _) in &cases {

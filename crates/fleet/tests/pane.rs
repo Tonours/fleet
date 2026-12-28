@@ -3739,6 +3739,7 @@ fn done_discussion_with_live_foreign_session_does_not_abort_thread_sweep() {
             worktree: Default::default(),
             linear: None,
             queue: None,
+            orders: false,
         };
         let threads = create_threads(ThreadDeps {
             fleet: FleetSpec {

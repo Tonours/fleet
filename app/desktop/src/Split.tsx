@@ -51,6 +51,27 @@ export function Split({ columns, children }: { columns: boolean; children: React
       line.ariaValueNow = String(Math.round((at[Number(line.dataset.line)] / at.at(-1)!) * 100));
   }
   useLayoutEffect(tell);
+  /**
+   * When the first column and its insets change together, WebKit keeps the old width of what stands in its pinned parts:
+   * a question of 30 px in a column of 850. Insets that move alone are laid out well, so they move once more, unseen.
+   */
+  useLayoutEffect(() => {
+    const first = root.current!.firstElementChild as HTMLElement;
+    const page = first.querySelector('main');
+    if (!page) return;
+    const read = () => getComputedStyle(page).paddingLeft;
+    let inset = read();
+    const sizes = new ResizeObserver(() => {
+      const now = read();
+      if (now === inset) return;
+      inset = now;
+      first.style.setProperty('--inset', `calc(${now} + 1px)`);
+      void first.offsetHeight;
+      first.style.removeProperty('--inset');
+    });
+    sizes.observe(first);
+    return () => sizes.disconnect();
+  }, []);
   function moved(from: readonly number[], line: number, to: number): Ends {
     const width = from.at(-1)!;
     const room = 24 * parseFloat(getComputedStyle(document.documentElement).fontSize);

@@ -111,12 +111,13 @@ If you dictate or press keys by accident, clear **Raccourcis à une touche** at 
 
 ## Fleet
 
-**Fleet** is the home space. It opens on what waits for you: a headline that counts it, then one request at a time, decisions before checks. The conversation with the Chief of Staff goes on under them, and tells [what moved](#what-moved). See [Decisions](#decisions) for what a request holds.
+**Fleet** is the home space. It opens on what waits for you: a headline that counts it, then one decision at a time. Checks stay on the line of the headline. The conversation with the Chief of Staff goes on under them, and tells [what moved](#what-moved). See [Decisions](#decisions) for what a request holds.
 
+- **Checks**, such as an access or a blocked agent, never take the place by themselves. While nothing else waits, **Voir lesquelles** beside the headline lists them, and **Voir laquelle** opens the only one. The one that you choose shows as a request, until **Fermer**.
 - **With columns**, the headline and the request stay at the top of the first one, and the conversation scrolls under them. A request longer than its room scrolls in its own.
 - **On one page**, they come after the older exchanges, and before what moved. What is said from then on comes under them, your answers too. The page starts on them when the window opens, when you come back after 30 minutes without a draft, and when you choose the line above the field. They never move by themselves.
 - **Ensuite** names who waits next. Choose a name to put its request first. The rest opens **Ce qui t’attend**, one row per request. A row puts its request first. What comes while you are there waits there too, even a decision behind a check. When you come back after 30 minutes without a draft, what comes first has the place. Requests left out of the reading are counted in a sentence that leads to them.
-- **Above the field**, one line at most, the first that applies: what stops you from sending and the messages it holds back, what waits once its question has left the view, the messages in the queue, or the agents at work when nothing waits. With three columns it leaves these agents out: the third one tells [what moved](#what-moved), and **Tous les sujets** lists them.
+- **Above the field**, one line at most, the first that applies: what stops you from sending and the messages it holds back, what waits once its question has left the view, the messages in the queue, or the agents at work when no request shows. With three columns it leaves these agents out: the third one tells [what moved](#what-moved), and **Tous les sujets** lists them.
 
 ### Talk to the Chief
 
@@ -207,7 +208,7 @@ A request says who asks, then shows the question with its answers.
 - Another request, another space or another page sends nothing. Your draft stays on this device, with the question it answers.
 - A request that cannot be answered here, such as a check, a watchdog or a group of failed threads, has a button for its window when there is one, and **M’en parler**.
 
-The button reads **Envoi…** until the daemon has your answer. The next request then takes the place, and the answered one stays in the conversation: on one page, right under the next request. It says which agents have your answer, which ones will get it when they wake up and which ones cannot be reached. A send that is refused or uncertain keeps the place until you settle it.
+The button reads **Envoi…** until the daemon has your answer. The next decision then takes the place, and the answered one stays in the conversation: on one page, right under the next request. It says which agents have your answer, which ones will get it when they wake up and which ones cannot be reached. A send that is refused or uncertain keeps the place until you settle it.
 
 If the question changed meanwhile, Fleet refuses the answer. The request marks each question as added, removed, changed with both versions, answered elsewhere or unchanged, and waits for your review. Compatible drafts carry over.
 

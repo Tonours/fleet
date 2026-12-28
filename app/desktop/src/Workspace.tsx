@@ -75,7 +75,7 @@ import { useAnswers } from './useAnswers';
 import { useMoved } from './useMoved';
 import { named, useWalk } from './useWalk';
 import { useNews, useVisit } from './visits';
-import { about, agentOf, countOf, handed, reminder, waitingList, type Waiting } from './waiting';
+import { about, agentOf, countOf, firstAsked, handed, reminder, waitingList, type Waiting } from './waiting';
 import { isRecent, Personal } from './Work';
 import type { ChatReference } from './writing';
 
@@ -351,7 +351,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   const landed = useRef<{ focus: Element | null; top: number }>(null);
   // A space not redrawn yet still holds the actions of an earlier drawing.
   const shown = useRef(space);
-  const [picked, pick] = useState<Waiting | undefined>(() => (pending ? undefined : waitingList(present(board), board)[0]));
+  const [picked, pick] = useState<Waiting | undefined>(() => (pending ? undefined : firstAsked(waitingList(present(board), board))));
   const loaded = useRef<Loaded[]>([]);
   // What had the focus when the palette opened: the palette owns it from then on.
   const before = useRef<Element>(null);
@@ -405,7 +405,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   const lost = picked?.question?.id && d.decisions && picked.question.actionable &&
     !known?.question?.actionable && !kept && !committed.includes(picked.question.id)
     ? picked.question : undefined;
-  const first = lost ? undefined : kept ? waits.find((one) => one.question?.id === kept) : (known ?? waits[0]);
+  const first = lost ? undefined : kept ? waits.find((one) => one.question?.id === kept) : (known ?? firstAsked(waits));
   const next = waits.filter((one) => one !== (lost ? known : first));
   const asks = first?.question;
   /** One that keeps the place stays an answer to give or to verify, even if its thread has ended meanwhile. */
@@ -1004,6 +1004,17 @@ export const Workspace = memo(function Workspace(props: Props) {
     { label: 'Voir les accès', left: counts.trust, open: openAccess },
   ].filter(({ left }) => left > 0);
   const ways = { next, reach, openAll: () => openList({ kind: 'waits' }) };
+  /** Without a request on screen, what waits is a line: its button leads to the checks. */
+  const seeChecks = !request && waits.length > 0 && (
+    <Button
+      variant="link"
+      data-part="see-checks"
+      className="shrink-0 border-0 p-0 text-muted-foreground phone:min-h-11"
+      onClick={waits.length > 1 ? ways.openAll : reach(waits[0])}
+    >
+      {waits.length > 1 ? 'Voir lesquelles' : 'Voir laquelle'}
+    </Button>
+  );
   const talk = d.dialogue && first ? () => talkAbout(about(first)) : undefined;
   const advice = asks?.options?.find((o) => o.key === asks.recommended)?.label || asks?.recommendedText;
   const live = roster.items.filter((agent) => agent.livePositive);
@@ -1033,11 +1044,16 @@ export const Workspace = memo(function Workspace(props: Props) {
       beside={pages.beside}
       brief={moved.brief}
       write={d.dialogue ? writeToChief : undefined}
-      end={pages.gone && (
-        <Button variant="ghost" data-part="show-column" className="-mr-3 ml-auto shrink-0" onClick={showColumn}>
-          Afficher la colonne
-        </Button>
-      )}
+      end={
+        <>
+          {seeChecks}
+          {pages.gone && (
+            <Button variant="ghost" data-part="show-column" className="-mr-3 ml-auto shrink-0" onClick={showColumn}>
+              Afficher la colonne
+            </Button>
+          )}
+        </>
+      }
     >
       {request && (
         <div
@@ -1101,6 +1117,10 @@ export const Workspace = memo(function Workspace(props: Props) {
               openBlockages={openBlockages}
               talk={talk}
               written={conversationDraft}
+              close={() => {
+                flushSync(() => pick(undefined));
+                title.current?.focus({ preventScroll: true });
+              }}
               {...ways}
             />
           ) : asks ? (

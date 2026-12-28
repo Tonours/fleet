@@ -1,5 +1,18 @@
 import { expect, test, type Page } from '@playwright/test';
-import { appWindow, choose, dot, headline, open, readingLine, recall, request, reviewChoices, seedMessages, stopped } from './rig';
+import {
+  appWindow,
+  choose,
+  dot,
+  headline,
+  open,
+  openCheck,
+  readingLine,
+  recall,
+  request,
+  reviewChoices,
+  seedMessages,
+  stopped,
+} from './rig';
 import { personal } from './personal';
 
 // Show the scrollbars, which the runner hides: their width is what used to shift the column.
@@ -219,7 +232,7 @@ test('a hint names a key only where that key works', { tag: '@flow' }, async ({ 
   await expect(proceed).toBeVisible();
 });
 
-test('an answer gives its place to the verification that waits, and stays in the conversation', { tag: '@flow' }, async ({ page }) => {
+test('an answer leaves its place free for the conversation when only a verification waits', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize(appWindow);
   let answered = false;
   const rig = await open(
@@ -238,6 +251,8 @@ test('an answer gives its place to the verification that waits, and stays in the
   await expect(headline(page)).toBeFocused();
   await rig.refresh();
   await expect(headline(page)).toHaveText(/^Une vérification t’attend/);
+  await expect(request(page)).toHaveCount(0);
+  await openCheck(page);
   await expect(request(page)).toContainText('Slack, à vérifier\u00a0:');
   await expect(request(page).locator('h2')).toHaveText('Envoi Slack incertain');
   await page.getByRole('main').focus();

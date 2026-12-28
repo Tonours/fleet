@@ -56,3 +56,4 @@ Decisions live in this directory. Run `/adr` to record one.
 - [0052](0052-a-keyless-slack-fix-has-fleet-create-the-ticket.md) — A keyless Slack fix has fleet create the ticket [accepted]
 - [0053](0053-on-linux-the-owner-is-told-by-ancestry-and-environment.md) — On Linux the owner is told by ancestry and environment [accepted]
 - [0054](0054-on-linux-bubblewrap-and-a-kernel-filter-replace-sandbox-exec.md) — On Linux bubblewrap and a kernel filter replace sandbox-exec [accepted]
+- [0055](0055-an-order-carries-one-change-to-its-merge-on-recorded-evidence.md) — An order carries one change to its merge on recorded evidence [accepted]

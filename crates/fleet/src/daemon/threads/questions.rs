@@ -1,4 +1,5 @@
 use super::*;
+use crate::daemon::conversation::agent;
 
 impl Threads {
     pub(super) fn settle(&self, id: &str, cause: Option<&str>) -> CallResult<()> {
@@ -225,7 +226,7 @@ impl Threads {
         let key = format!("{id}:asked:{}", ask.id);
         // Only the inbox command can answer these wakes. Never append the
         // normal reply instructions or put the reply on the shared ask.
-        let private = self.storage.private_operation(&ask.id)?.is_some();
+        let private = self.storage.private_message(&ask.id)?;
         let Some(session) = session.filter(|_| thread.state != ThreadState::Sleeping) else {
             self.storage.record_wakes(
                 id,
@@ -233,7 +234,7 @@ impl Threads {
                     head: None,
                     key,
                     rule: WakeRuleName::Asked,
-                    event: if private {
+                    event: if private.is_some() {
                         ask.request.clone()
                     } else {
                         ask_wake(&ask.id, &self.asker_label(&ask.from)?)
@@ -254,6 +255,15 @@ impl Threads {
         if self.asked.borrow().contains_key(id) || !self.storage.pending_wakes(id)?.is_empty() {
             return Ok(false);
         }
+        let whole = match &private {
+            Some(turn)
+                if turn.message.chars().count() <= ASK_INLINE_CHARS
+                    && !self.storage.message_tried(&ask.id)? =>
+            {
+                Some(turn)
+            }
+            _ => None,
+        };
         let typed: CallResult<Option<Result<PanePromptResult, String>>> = async {
             let state = self.panes.state(session.id.clone()).await?;
             let steer = session.harness == "claude"
@@ -281,23 +291,44 @@ impl Threads {
                     .storage
                     .session(&session.id)?
                     .is_none_or(|current| current.ended_at.is_some())
+                // Another call can type a message, or its agent read it, after
+                // the pass listed it. An older message goes first.
+                || (private.is_some()
+                    && self
+                        .storage
+                        .waiting_message(id, &iso_string(now_ms()))?
+                        .is_none_or(|next| next.id != ask.id))
             {
                 return Ok(None);
             }
+            let text = match whole {
+                Some(turn) => {
+                    // Only the owner's own answer opens a plan.
+                    let question = match self.storage.open_thread_question(id)? {
+                        Some(question) if !self.storage.is_plan_question(&question)? => {
+                            Some(question)
+                        }
+                        _ => None,
+                    };
+                    agent::typed(&turn.operation, &turn.message, question.as_deref())
+                }
+                None if private.is_some() => ask.request.clone(),
+                None => ask_prompt(&ask.id, &self.asker_label(&ask.from)?, &ask.request),
+            };
+            if whole.is_some() {
+                self.storage
+                    .mark_message_tried(&ask.id, Some(&session.id))?;
+            }
             let typed = self
                 .panes
-                .prompt(
-                    session.id.clone(),
-                    if private {
-                        ask.request.clone()
-                    } else {
-                        ask_prompt(&ask.id, &self.asker_label(&ask.from)?, &ask.request)
-                    },
-                    HANDOFF_TIMEOUT_MS,
-                    Some(false),
-                )
-                .await?;
-            Ok(Some(Ok(typed)))
+                .prompt(session.id.clone(), text, HANDOFF_TIMEOUT_MS, Some(false))
+                .await;
+            // A runtime can report a failure after the write. A pause and an
+            // error come before it.
+            if whole.is_some() && matches!(typed, Err(_) | Ok(PanePromptResult::Paused)) {
+                self.storage.mark_message_tried(&ask.id, None)?;
+            }
+            Ok(Some(Ok(typed?)))
         }
         .await;
         let typed = match typed {
@@ -316,13 +347,24 @@ impl Threads {
         match typed {
             PanePromptResult::Paused => return Ok(false),
             PanePromptResult::RuntimeError { code, message } => {
-                self.not_yet(ask, id, &format!("{code}: {message}"));
+                // A runtime can quote the text it refuses.
+                let reason = if private.is_some() {
+                    code
+                } else {
+                    format!("{code}: {message}")
+                };
+                self.not_yet(ask, id, &reason);
                 return Ok(false);
             }
             PanePromptResult::Settled { .. } => {}
         }
-        self.storage
-            .mark_ask_typed(&ask.id, &iso_string(now_ms()))?;
+        let at = now_ms();
+        self.storage.snapshot(true, || -> CallResult<()> {
+            if let Some(turn) = whole {
+                self.storage.receive_agent_message(&turn.operation, at)?;
+            }
+            Ok(self.storage.mark_ask_typed(&ask.id, &iso_string(at))?)
+        })?;
         self.not_typed.borrow_mut().remove(&ask.id);
         self.idle.borrow_mut().remove(id);
         self.log(&format!("thread {id}: ask {} typed", ask.id));

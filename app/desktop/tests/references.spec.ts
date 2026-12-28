@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { referenceIndex, textReferences } from '../src/references';
-import { open, seedMessages } from './rig';
+import { every } from './beside';
+import { afterWorkspaceResize, headline, open, request, seedMessages } from './rig';
 import { personal, personalPage } from './personal';
 
 type LinkWindow = Window & {
@@ -74,6 +75,32 @@ test('Fleet resolves lists in their repository, previews current facts and never
   expect(requests).toEqual([]);
 });
 
+test('A link is a card when it has a whole line, and a word in the cell of a table or in a sentence', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1512, height: 944 });
+  const rig = await open(page, (b) => { b.needsYou.questions.items = []; }, true, true);
+  await observeLinks(page);
+  seedMessages(rig.chat, 1);
+  const pull = (n: number) => `https://github.com/atelier/portail/pull/${n}`;
+  const reason = 'Elle attend une release en production, et je ne peux pas confirmer ce déploiement depuis ici. '.repeat(2);
+  rig.chat.turns[0].reply = [
+    `| PR | Raison |\n| --- | --- |\n| [#42](${pull(42)}) | ${reason} |\n| **[#43](${pull(43)})** | ${reason} |\n| ${pull(44)} | ${reason} |`,
+    `La suite est dans **[#45](${pull(45)})**, puis on verra.`,
+    `[Ma PR](${pull(46)})`,
+    `- **[La tienne](${pull(47)})**`,
+  ].join('\n\n');
+  await rig.refresh();
+  const turn = page.locator('[data-part=message]');
+  const cells = turn.getByRole('cell').getByRole('link');
+  await expect(cells).toHaveText(['#42', '#43', 'atelier/portail#44']);
+  for (const link of [...await cells.all(), turn.getByRole('link', { name: '#45', exact: true })])
+    expect(await link.evaluate((el) => el.getClientRects().length), 'on one line').toBe(1);
+  await expect(turn.getByRole('link', { name: 'GitHub · ' })).toHaveText([/Ma PR/, /La tienne/]);
+  await cells.first().hover();
+  await expect(page.getByRole('tooltip')).toContainText('atelier/portail#42');
+  await cells.first().click();
+  expect(await opened(page)).toEqual([pull(42)]);
+});
+
 test('GitHub task lists keep nested checked and unchecked states in PRs, comments and reviews', { tag: '@flow' }, async ({ page }) => {
   const tasks = '- [x] Livré **hier**\n- [ ] À faire\n  - [X] Tester #57\n- Normal';
   const rig = await open(page, b => {
@@ -101,7 +128,7 @@ test('GitHub task lists keep nested checked and unchecked states in PRs, comment
     await expect(section).not.toContainText('[x]');
     await section.getByRole('link', {name: '#57'}).click();
     if (step === 0) await panel.getByRole('button', { name: /Commentaires/ }).click();
-    else if (step === 1) await page.keyboard.press('2');
+    else if (step === 1) await page.keyboard.press('3');
   }
   expect(await opened(page)).toEqual(['portail','portail','docs'].map(repo => 'https://github.com/atelier/' + repo + '/pull/57'));
 });
@@ -116,7 +143,7 @@ test('A running step can grow in place, and the reader can resume following', { 
     if (q.conversation && response && typeof response === 'object' && 'turns' in response) {
       const data = structuredClone(response) as { turns: Record<string, unknown>[] };
       Object.assign(data.turns.at(-1)!, { state: 'pending', live: { text: 'Analyse', steps: [
-        { id: 'tool', kind: 'tool', status: 'running', title: 'Vérification', detail },
+        { id: 'thought', kind: 'thinking', status: 'running', title: 'Réflexion', detail },
       ] } });
       return data as unknown as typeof response;
     }
@@ -139,11 +166,33 @@ test('A running step can grow in place, and the reader can resume following', { 
   await expect.poll(gap).toBeLessThan(2);
 });
 
+test('From the middle of a long last message, « Dernier message » shows its end', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 700 });
+  const rig = await open(page, b => { b.needsYou.questions.items = []; }, true, true, { prepare: chat => seedMessages(chat, 3) });
+  const handle = rig.chat.handle;
+  rig.chat.handle = q => {
+    const response = handle(q);
+    if (q.message) rig.chat.turns.at(-1)!.reply = Array.from({ length: 40 }, (_, i) => `Ligne ${i + 1}`).join('\n\n');
+    return response;
+  };
+  await page.getByRole('textbox', { name: 'Message à Fleet' }).fill('Tout le détail ?');
+  await page.keyboard.press('Enter');
+  const last = page.locator('[data-part=message]').last();
+  await expect(last).toContainText('Ligne 40');
+  await last.getByText('Ligne 15', { exact: true }).evaluate(el => el.scrollIntoView({ block: 'center' }));
+  await expect(last.getByText('Ligne 40', { exact: true })).not.toBeInViewport();
+  const resume = page.getByRole('button', { name: 'Dernier message' });
+  await resume.click();
+  await expect(last.getByText('Ligne 40', { exact: true })).toBeInViewport({ ratio: 1 });
+  await expect(resume).toHaveCount(0);
+});
+
 test('Revealing the resume control never moves the reader', { tag: '@flow' }, async ({ page }) => {
   await open(page, b => { b.needsYou.questions.items = []; }, true, true, { prepare: chat => seedMessages(chat, 10) });
   const main = page.getByRole('main');
   // An empty transcript cannot scroll, and the messages then open at the end: nobody has left it yet.
   await expect(page.locator('[data-part=message]').last()).toContainText('Tour 9');
+  await expect(page.locator('[data-part=return]')).toBeAttached();
   const composer = page.getByRole('textbox', { name: 'Message à Fleet' });
   const resume = page.getByRole('button', { name: 'Dernier message' });
   const long = 'Ligne\n'.repeat(12);
@@ -155,7 +204,10 @@ test('Revealing the resume control never moves the reader', { tag: '@flow' }, as
       await expect(page.locator('[data-part=composer]')).toContainText(file);
     }
     await composer.blur();
-    const held = await main.evaluate(el => el.scrollTop = el.scrollHeight - el.clientHeight - 120);
+    /** The app learns the new sizes with the next frame. Before it, the place aimed at is the end that it still knows. */
+    await afterWorkspaceResize(page);
+    /** The return comes after the last message: past both. */
+    const held = await main.evaluate(el => el.scrollTop = el.scrollHeight - el.clientHeight - 240);
     await expect(resume).toBeVisible();
     await resume.scrollIntoViewIfNeeded();
     expect(await main.evaluate(el => el.scrollTop)).toBeCloseTo(held, 0);
@@ -164,46 +216,70 @@ test('Revealing the resume control never moves the reader', { tag: '@flow' }, as
     expect(await main.evaluate(el => el.scrollTop)).toBeCloseTo(held, 0);
     await expect(resume).toBeInViewport({ ratio: 1 });
   }
-  // One pixel shorter, the composer scrolls away with the text: revealing the control must not reach the end.
+  /**
+   * One pixel shorter, the field scrolls away with the text: nothing hangs over it, and the reader stays. The opening
+   * goes from over the messages to under them, before this scroll or just after it: the place of a message tells
+   * whether the reader has moved, the scroll alone does not.
+   */
   await page.setViewportSize({ width: 1280, height: 479 });
-  await resume.blur();
-  await main.evaluate(el => el.scrollTop = el.scrollHeight - el.clientHeight - 400);
-  await expect(resume).toBeAttached();
-  await resume.evaluate(el => el.scrollIntoView({ block: 'nearest' }));
-  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  await expect(resume).toBeInViewport({ ratio: 0.9 });
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+  const read = page.locator('[data-part=message]').nth(2);
+  const held = await read.evaluate(el => {
+    el.closest('main')!.scrollTop = 200;
+    return el.getBoundingClientRect().top;
+  });
+  await expect(page.locator('[data-part=message]').last()).not.toBeInViewport();
+  await expect(resume).toHaveCount(0);
+  await expect(read).toBeInViewport();
+  expect(await read.evaluate(el => el.getBoundingClientRect().top)).toBeCloseTo(held, 0);
 });
 
-test('Revealing the resume control leaves the reader in place while a decision is on screen', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
+test('Revealing a control of the foot or of the head leaves the reader in place while a decision is on screen', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1240 });
   const rig = await open(page, undefined, true, true);
   seedMessages(rig.chat, 3);
   await rig.refresh();
   const main = page.getByRole('main');
-  const resume = page.getByRole('button', { name: 'Dernier message' });
+  const composer = page.locator('[data-part=composer]');
   await page.getByRole('textbox', { name: 'Message à Fleet' }).fill('Ligne\n'.repeat(12));
   await page.locator('input[type=file]').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('x') });
-  const composer = page.locator('[data-part=composer]');
   await expect(composer).toContainText('notes.txt');
   await composer.getByRole('textbox').blur();
-  // The decision keeps the composer in the flow: leave it just below the edge, so only its control shows.
-  let held = 0;
-  await expect(async () => {
-    held = await main.evaluate(el => {
-      const top = el.querySelector('[data-part=composer]')!.getBoundingClientRect().top;
-      return el.scrollTop += Math.round(top - el.getBoundingClientRect().bottom) - 4;
-    });
-    await expect(composer).toHaveCSS('position', 'relative', { timeout: 500 });
-    await expect(resume).toBeInViewport({ ratio: 1, timeout: 500 });
-  }).toPass();
-  await resume.evaluate(el => el.scrollIntoView({ block: 'nearest' }));
-  expect(await main.evaluate(el => el.scrollTop)).toBeCloseTo(held, 0);
-  await expect(resume).toBeInViewport({ ratio: 1 });
+  const held = await main.evaluate((el) => (el.scrollTop = 60));
+  expect(held).toBe(60);
+  for (const control of [
+    page.getByRole('button', { name: 'Dernier message' }),
+    composer.getByRole('button', { name: 'Envoyer', exact: true }),
+    composer.getByRole('textbox'),
+    headline(page),
+    request(page).getByRole('button', { name: 'Interface', exact: true }),
+  ]) {
+    await expect(control).toBeInViewport({ ratio: 1 });
+    await control.scrollIntoViewIfNeeded();
+    expect(await main.evaluate((el) => el.scrollTop)).toBe(held);
+    await control.evaluate((el) => el.scrollIntoView({ block: 'nearest' }));
+    expect(await main.evaluate((el) => el.scrollTop)).toBe(held);
+  }
+  /** By keyboard, even when the field is higher than what shows of the conversation. */
+  await page.setViewportSize({ width: 1440, height: 1080 });
+  await page.getByRole('button', { name: 'Dernier message' }).focus();
+  for (let i = 0; i < 5; i++) {
+    await page.keyboard.press('Tab');
+    expect(await main.evaluate((el) => el.scrollTop)).toBe(held);
+  }
+  await expect(composer.getByRole('button', { name: 'Envoyer', exact: true })).toBeFocused();
+  await headline(page).focus();
+  await page.keyboard.press('/');
+  await expect(composer.getByRole('textbox')).toBeFocused();
+  expect(await main.evaluate((el) => el.scrollTop)).toBe(held);
+  /** Under 40 px of conversation the return would be cut in two: it waits for its room. */
+  await page.setViewportSize({ width: 1440, height: 860 });
+  await expect(page.getByRole('button', { name: 'Dernier message' })).toHaveCount(0);
 });
 
-test('The wide Fleet overview tracks actual agents without moving the conversation', { tag: '@flow' }, async ({ page }) => {
+test('« Tous les sujets » follows the agents without moving the conversation', { tag: '@flow' }, async ({ page }) => {
   let running = true;
-  await page.setViewportSize({width: 1680,height:850});
+  await page.setViewportSize({width: 2560,height:1440});
   const rig = await open(page, b => {
     b.desktop.agents = [
       {name:'Iris',project:'Portail',state:running ? 'running' : 'ok',fact:'Analyse CI'},
@@ -211,27 +287,31 @@ test('The wide Fleet overview tracks actual agents without moving the conversati
     ];
     b.desktop.missions = [];
   }, true, true);
-  const card = page.getByRole('complementary', {name:'Agents'});
-  await expect(card).toContainText('Iris');
-  await expect(card).not.toContainText('Oscar');
+  const agents = await every(page);
+  await expect(agents).toContainText('Iris');
+  await expect(agents).not.toContainText('Oscar');
+  await expect(page.getByRole('radio').first()).toBeAttached();
+  await expect(page.locator('[data-part=return]')).toBeAttached();
   const chat = page.locator('[data-part=transcript]');
   const before = (await chat.boundingBox())!;
-  const frame = (await card.boundingBox())!;
+  const frame = (await agents.boundingBox())!;
   expect(frame.x).toBeGreaterThan(before.x + before.width);
-  expect(1680 - frame.x - frame.width).toBeLessThanOrEqual(36);
-  expect(1680 - frame.x - frame.width).toBeGreaterThanOrEqual(16);
-  await card.getByRole('button', { name: /Activités observées/ }).click();
-  await expect(card.getByText('Iris')).toBeHidden();
-  expect(await chat.boundingBox()).toEqual(before);
-  await card.getByRole('button', { name: /Activités observées/ }).click();
+  expect(frame.x + frame.width).toBe(2560);
   running = false;
   await rig.refresh();
-  await expect(card).toContainText('Aucun agent en cours');
+  await expect(agents).not.toContainText('Iris');
+  expect([await chat.boundingBox(), await agents.boundingBox()]).toEqual([before, frame]);
   await page.keyboard.press('p');
-  await expect(card).toBeHidden();
+  await expect(agents).toBeHidden();
   await page.keyboard.press('1');
-  await page.setViewportSize({width:1280,height:850});
-  await expect(card).toBeHidden();
+  await expect(agents).toBeVisible();
+  await page.setViewportSize({width:2199,height:1300});
+  await expect(agents).toBeVisible();
+  // The column hears of the new size after the window does.
+  await expect.poll(async () => { const { x, width } = (await agents.boundingBox())!; return x + width; }).toBe(2199);
+  const { x } = (await agents.boundingBox())!;
+  const split = page.locator('[data-part=split]');
+  expect((await split.locator(':scope > :first-child').boundingBox())!.width).toBeLessThanOrEqual(x);
 });
 
 test('Inline and inherited GitHub references outside the work scope stay plain text', { tag: '@component' }, () => {
@@ -282,7 +362,9 @@ test('Readable transcript and motion preferences on a wide window', { tag: '@com
     b.needsYou.questions.items = [];
     b.desktop.agents = [];
     b.desktop.missions = b.desktop.missions.slice(0, 1);
+    b.desktop.agentDialogue = true;
     const worker = b.desktop.missions[0].members[0];
+    Object.assign(worker, {generation: 'a'.repeat(64), privateRoot: 'parent'});
     worker.pane = {agent: 'Iris', state: 'working', harness: 'Codex'};
     worker.stage = 'code';
     worker.state = 'working';
@@ -290,13 +372,14 @@ test('Readable transcript and motion preferences on a wide window', { tag: '@com
   seedMessages(rig.chat, 1);
   rig.chat.turns[0].reply = 'Une réponse.\n\nUn autre paragraphe avec PRD-101.';
   await rig.refresh();
-  const card = page.getByRole('complementary', { name: 'Agents' });
-  await expect(card).toContainText('Iris');
   const text = page.locator('[data-part=message] .reading-copy p').last();
   await expect(text).toHaveCSS('font-size', '16px');
   await expect(text).toHaveCSS('line-height', '24px');
   await expect(text.getByRole('link')).toHaveCSS('transition-duration', '0s');
-  await expect(card.locator('button').first()).toHaveCSS('transition-duration', '0s');
+  await page.setViewportSize({ width: 2560, height: 1440 });
+  const list = await every(page);
+  await expect(list).toHaveCSS('animation-name', 'none');
+  await expect(list.getByRole('button', { name: /^Iris/ })).toHaveCSS('transition-duration', '0s');
 });
 
 test('Linear previews use the matching workspace ticket and refuse ambiguous keys', { tag: '@flow' }, async ({page}) => {

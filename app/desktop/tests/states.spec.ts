@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
-import { open } from './rig';
+import { open, pressTool, source, stopped } from './rig';
 import { personal } from './personal';
 
 // Exercise the real controls and IPC fixtures. The optional gallery never ships with Fleet.
@@ -10,10 +10,10 @@ const states = {
   pressed: 'Bouton de souris enfoncé',
   selected: 'Choix sélectionné',
   focus: 'Navigation au clavier',
-  menu: 'Sélecteur de décisions',
+  list: 'Tout ce qui attend',
   disabled: 'Brouillon modifiable, envoi désactivé',
   busy: 'Actualisation en cours',
-  error: 'Connexion interrompue',
+  error: 'Hors connexion',
   empty: 'Recherche sans résultat',
   detail: 'Dépôt au nom long et détail de PR',
 };
@@ -57,13 +57,14 @@ async function visit(page: Page, save: (state: State) => Promise<void>) {
   await save('focus');
   expect(await next.boundingBox()).toEqual(box);
 
-  const picker = page.getByRole('combobox', { name: /décisions en attente/ });
-  await picker.press('Enter');
-  await expect(page.getByRole('listbox')).toBeVisible();
-  await save('menu');
+  const others = card.getByRole('button', { name: 'cinq autres' });
+  const list = page.getByRole('complementary', { name: 'Ce qui t’attend' });
+  await others.press('Enter');
+  await expect(list).toBeVisible();
+  await save('list');
   await page.keyboard.press('Escape');
-  await page.clock.runFor(100);
-  await expect(picker).toBeFocused();
+  await expect(list).toHaveCount(0);
+  await expect(others).toBeFocused();
 
   await page.keyboard.press('/');
   const input = page.getByRole('textbox', { name: 'Message à Fleet' });
@@ -71,20 +72,20 @@ async function visit(page: Page, save: (state: State) => Promise<void>) {
   const draft = 'Vérifie les droits d’export.\nPréviens-moi quand le correctif est prêt.';
   await input.fill(draft);
   await expect(page.getByRole('button', { name: 'Envoyer', exact: true })).toBeDisabled();
-  await expect(page.locator('[data-part=message-unavailable]')).toBeInViewport();
+  await expect(stopped(page)).toBeInViewport();
   await save('disabled');
-  const refresh = page.getByRole('button', { name: 'Actualiser', exact: true });
-  const refreshBox = await refresh.boundingBox();
+  const sourceBox = await source(page).boundingBox();
   const held = rig.holdRequest('snapshot');
-  await refresh.click();
+  await pressTool(page, /^Actualiser/);
   await expect.poll(held.waiting).toBe(true);
-  await expect(refresh).toBeDisabled();
-  expect(await refresh.boundingBox()).toEqual(refreshBox);
+  await expect(page.getByRole('main')).toHaveAttribute('aria-busy', 'true');
+  expect(await source(page).boundingBox()).toEqual(sourceBox);
   await save('busy');
   held.release('offline');
-  await expect(page.getByText('Connexion interrompue', { exact: true })).toBeVisible();
+  await expect(stopped(page)).toContainText('Hors connexion depuis');
   await save('error');
-  await rig.refresh();
+  await pressTool(page, /^Actualiser/);
+  await expect(stopped(page)).not.toContainText('Hors connexion');
   await expect(input).toHaveValue(draft);
   await page.keyboard.press('Control+k');
   await page.getByRole('searchbox').fill('dossier introuvable');

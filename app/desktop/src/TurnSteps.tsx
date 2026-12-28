@@ -1,57 +1,62 @@
-import { Brain, Check, CircleAlert, Loader2, Terminal } from 'lucide-react';
+import { Brain, Check, CircleAlert, Loader2 } from 'lucide-react';
 import { Disclosure } from '#components/disclosure';
 import { cn } from '#lib/utils';
 import type { LiveStep } from './dialogue';
 
-/** T3 Code–style live thinking & tool execution steps timeline. */
+function Sign({ kind, status }: Pick<LiveStep, 'kind' | 'status'>) {
+  if (status === 'running') return <Loader2 aria-hidden className="size-3.5 text-foreground motion-safe:animate-spin" />;
+  if (status === 'error') return <CircleAlert aria-hidden className="size-3.5 text-destructive" />;
+  return kind === 'thinking' ? <Brain aria-hidden className="size-3.5" /> : <Check aria-hidden className="size-3.5" />;
+}
+
+/** One line per step, its sign under the mark of the Chief. The whole command unfolds from its line. */
+function Step({ step }: { step: LiveStep }) {
+  const { kind, status, detail } = step;
+  const thinks = kind === 'thinking';
+  const line = (
+    <>
+      <span className="flex h-5 w-5 shrink-0 items-center justify-center">
+        <Sign kind={kind} status={status} />
+      </span>
+      <span
+        className={cn(
+          'min-w-0 truncate',
+          !thinks && 'font-mono',
+          (status === 'running' || status === 'error') && 'text-foreground',
+        )}
+      >
+        {thinks && status === 'running' ? 'Réflexion en cours…' : step.title}
+      </span>
+    </>
+  );
+  const row = 'flex items-center gap-2 py-1 text-sm/5 text-muted-foreground';
+  const said = 'm-0 mb-1 ml-7 max-h-40 overflow-y-auto text-sm/5 whitespace-pre-wrap wrap-anywhere text-muted-foreground';
+  const data = { 'data-step-kind': kind, 'data-step-status': status };
+  if (thinks || !detail)
+    return (
+      <div {...data}>
+        <div className={row}>{line}</div>
+        {detail && <p className={said}>{detail}</p>}
+      </div>
+    );
+  return (
+    <details {...data}>
+      <summary className={cn(row, 'cursor-pointer list-none rounded-sm hover:text-foreground [&::-webkit-details-marker]:hidden')}>
+        {line}
+      </summary>
+      <p className={cn(said, 'font-mono')}>{detail}</p>
+    </details>
+  );
+}
+
+/** What the Chief thinks and runs: a quiet list while it works, one line once it has answered. */
 export function TurnSteps({ steps, active }: { steps: LiveStep[]; active: boolean }) {
   if (!steps.length) return null;
   const rows = (
-    <div data-part="turn-steps" className="space-y-1.5 py-1">
-      {steps.map((step) => {
-        const isThinking = step.kind === 'thinking';
-        const isRunning = step.status === 'running';
-        const isError = step.status === 'error';
-        return (
-          <div
-            key={step.id}
-            data-step-kind={step.kind}
-            data-step-status={step.status}
-            className="rounded-lg border border-border/80 bg-surface-subtle/60 px-3 py-2 text-xs"
-          >
-            <div className="flex items-center gap-2 text-muted-foreground">
-              {isRunning ? (
-                <Loader2 aria-hidden className="size-3.5 shrink-0 motion-safe:animate-spin text-foreground" />
-              ) : isError ? (
-                <CircleAlert aria-hidden className="size-3.5 shrink-0 text-destructive" />
-              ) : isThinking ? (
-                <Brain aria-hidden className="size-3.5 shrink-0" />
-              ) : (
-                <Check aria-hidden className="size-3.5 shrink-0 text-success" />
-              )}
-              {!isThinking && !isRunning && <Terminal aria-hidden className="size-3 shrink-0 opacity-70" />}
-              <span
-                className={cn(
-                  'min-w-0 truncate',
-                  isThinking ? 'font-medium text-foreground' : 'font-mono text-sm text-foreground',
-                )}
-              >
-                {isThinking && isRunning ? 'Réflexion en cours…' : step.title}
-              </span>
-            </div>
-            {step.detail && (
-              <p
-                className={cn(
-                  'mt-1.5 mb-0 max-h-40 overflow-y-auto whitespace-pre-wrap wrap-anywhere text-sm text-muted-foreground',
-                  !isThinking && 'font-mono text-sm',
-                )}
-              >
-                {step.detail}
-              </p>
-            )}
-          </div>
-        );
-      })}
+    <div data-part="turn-steps">
+      {steps.map((step) => (
+        <Step key={step.id} step={step} />
+      ))}
     </div>
   );
   if (active) return <div className="mb-3">{rows}</div>;
@@ -62,10 +67,10 @@ export function TurnSteps({ steps, active }: { steps: LiveStep[]; active: boolea
     tools > 0 && `${tools} action${tools > 1 ? 's' : ''}`,
   ].filter(Boolean);
   return (
-    <div className="mb-2.5">
+    <div className="mb-1">
       <Disclosure
         className="border-0 py-0 text-xs text-muted-foreground"
-        summary={`Étapes · ${parts.join(' · ') || `${steps.length}`}`}
+        summary={<span className="text-muted-foreground">{`Étapes · ${parts.join(' · ') || `${steps.length}`}`}</span>}
       >
         {rows}
       </Disclosure>

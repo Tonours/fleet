@@ -59,6 +59,7 @@ const server = createServer((client) => {
           'desktop-snapshot': 'any',
           'desktop-feed': 'any',
           'desktop-reviews': 'any',
+          jump: 'owner',
         },
       },
       status: { pid, paused: false },
@@ -66,8 +67,8 @@ const server = createServer((client) => {
       'desktop-feed': method === 'desktop-feed' ? page(params) : null,
       'desktop-reviews': reviews(),
     };
-    const name = method.slice('desktop-'.length);
-    if (methods.includes(name)) {
+    const name = method.replace('desktop-', '');
+    if (method === 'jump' || methods.includes(name)) {
       const result = chat.handle({ [name]: params });
       client.write(
         JSON.stringify(

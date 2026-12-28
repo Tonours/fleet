@@ -9,6 +9,7 @@ use super::render::{
 };
 use super::topic::{Decision, Member, Stage, Topic, stalled_minutes, topics};
 use crate::config::schema::js_trim;
+use crate::storage::db::QuestionFrom;
 use regex::Regex;
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -44,6 +45,16 @@ pub(crate) fn shows_advice(text: &str) -> bool {
     !SUSPECT.is_match(text) && !look(text).is_empty()
 }
 
+/// A text as the owner reads it: its lines, with their blanks and controls folded.
+pub(crate) fn clean_lines(text: &str) -> String {
+    let lines: Vec<String> = text
+        .trim()
+        .lines()
+        .map(|line| js_trim(&TEXT_BLANKS.replace_all(line, " ")).to_string())
+        .collect();
+    lines.join("\n")
+}
+
 fn look(label: &str) -> String {
     let shown: String = label
         .chars()
@@ -53,7 +64,7 @@ fn look(label: &str) -> String {
     clean(&shown)
 }
 
-fn stage_key(stage: Stage) -> &'static str {
+pub(crate) fn stage_key(stage: Stage) -> &'static str {
     match stage {
         Stage::Needs => "needs",
         Stage::Triage => "triage",
@@ -93,13 +104,7 @@ fn decision(snapshot: &Snapshot, decision: &Decision) -> Value {
             .iter()
             .find(|question| question.id == decision.id)
     {
-        let text: Vec<String> = question
-            .text
-            .trim()
-            .lines()
-            .map(|line| js_trim(&TEXT_BLANKS.replace_all(line, " ")).to_string())
-            .collect();
-        out["text"] = json!(text.join("\n"));
+        out["text"] = json!(clean_lines(&question.text));
         let mut labels = HashSet::new();
         let faithful = !SUSPECT.is_match(&question.text)
             && question.options.iter().all(|option| {
@@ -174,6 +179,10 @@ fn member(snapshot: &Snapshot, member: &Member) -> Value {
         .session
         .as_deref()
         .and_then(|session| snapshot.panes.iter().find(|pane| pane.session == session));
+    // The page of questions stops at 100. Who a thread waits for is read for each thread.
+    let asks = (thread.next_actor.as_ref()).is_some_and(|next| next.actor == "owner")
+        || (snapshot.needs_you.questions.items.iter())
+            .any(|question| matches!(&question.from, QuestionFrom::Thread(id) if *id == thread.id));
     json!({
         "id": thread.id,
         "project": clean(&thread.project),
@@ -181,6 +190,9 @@ fn member(snapshot: &Snapshot, member: &Member) -> Value {
         "state": thread.state,
         "stage": stage_key(member.stage),
         "fact": member.fact,
+        // The fact without its signals, for a client that writes its own sentence.
+        // The fact of a blocked thread names the chief, even when it asks the owner.
+        "base": if asks { "Answer question" } else { member.base.as_str() },
         "branch": thread.branch.as_deref().map(clean),
         "limitedUntil": thread.limited_until,
         "activity": thread.activity.as_ref().map(|activity| json!({
@@ -206,6 +218,7 @@ fn member(snapshot: &Snapshot, member: &Member) -> Value {
         })),
         "pr": thread.pr.as_ref().map(|pr| json!({
             "number": pr.number,
+            "title": pr.title.as_deref().map(clean),
             "state": pr.state,
             "waiting": pr.waiting,
             "url": pr.url,

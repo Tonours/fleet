@@ -1,10 +1,11 @@
 import { StatusLabel, type Tone } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { Dialog } from '#components/ui/dialog';
-import { dateLabel, verificationRecourse } from './board';
-import type { Scope } from './desktop';
+import { dated, dateLabel, verificationRecourse } from './board';
+import type { Reading, Scope } from './desktop';
 import type { Detail } from './decisions';
 import { exchange } from './dialogue';
+import { shortName, wholeName } from './names';
 import { continuesQueue, type QueueKind, type QueuePage, type QueueRow, type QueueSelection } from './queue';
 import { ended, useTraversal } from './traversal';
 
@@ -27,31 +28,31 @@ const changed = {
 
 /** Why the row holds its place, with the date it rests on. Nothing is inferred beyond it. */
 function reasonOf(row: QueueRow, at: number) {
-  const moment = (value: number) => dateLabel(value, new Date(at).toISOString());
+  const now = new Date(at).toISOString();
   switch (row.reason) {
     case 'effectUnknown':
       return 'Aucune confirmation reçue';
     case 'deadline':
       if (row.deadline == null) return 'Échéance proche';
-      return `${row.deadline <= at ? 'Échéance dépassée' : 'Échéance'} · ${moment(row.deadline)}`;
+      return `${row.deadline <= at ? 'Échéance dépassée' : 'Échéance'} · ${dateLabel(row.deadline, now)}`;
     case 'blocked':
       return 'Un travail attend la réponse';
     case 'escalated':
       return 'Transmise pour décision';
     case 'approval':
-      return row.expires == null ? 'Attend ton accord' : `Attend ton accord · expire ${moment(row.expires)}`;
+      return row.expires == null ? 'Attend ton accord' : `Attend ton accord · expire ${dated('à', row.expires, now)}`;
   }
 }
 
-const source = (row: QueueRow) =>
-  [row.project ?? 'Projet non précisé', row.subject].filter(Boolean).join(' · ');
+const source = (row: QueueRow, subject: string | null) =>
+  [row.project ?? 'Projet non précisé', subject].filter(Boolean).join(' · ');
 /** The only part that tells two rows with the same labels apart. */
 const mark = (row: QueueRow) => 'Réf. ' + row.reference.slice(0, 8);
 
 const since = (row: QueueRow, at: number) =>
-  row.since == null ? 'Date inconnue' : `Depuis ${dateLabel(row.since, new Date(at).toISOString())}`;
+  row.since == null ? 'Date inconnue' : dated('Depuis', row.since, new Date(at).toISOString());
 
-function Entry({ row, at, busy, open }: { row: QueueRow; at: number; busy: boolean; open: () => void }) {
+function Entry({ board, row, at, busy, open }: { board: Reading; row: QueueRow; at: number; busy: boolean; open: () => void }) {
   const { tone, title } = kinds[row.kind];
   return (
     <li className="border-t border-border first:border-t-0">
@@ -65,8 +66,8 @@ function Entry({ row, at, busy, open }: { row: QueueRow; at: number; busy: boole
               {since(row, at)} · {mark(row)}
             </span>
           </span>
-          <span className="text-sm/5 font-medium">
-            {source(row)}
+          <span className="text-sm/5 font-medium" title={row.subject ? wholeName(row.subject, board) : undefined}>
+            {source(row, row.subject && shortName(row.subject, board))}
             {row.members > 1 && ` · ${row.members} questions`}
           </span>
           <span className="flex flex-wrap items-baseline justify-between gap-x-3 text-muted-foreground">
@@ -87,7 +88,7 @@ function Exact({ scope, selection }: { scope: Scope; selection: QueueSelection }
   const host = scope.target === 'local' ? 'ce poste' : scope.target;
   const when = (value: number) => dateLabel(value, new Date(at).toISOString());
   const facts = [
-    ['Source', source(row)],
+    ['Source', source(row, row.subject && wholeName(row.subject, scope.board))],
     ['Référence', mark(row)],
     ['Qui décide', 'Toi'],
     ['Raison', reasonOf(row, at)],
@@ -291,6 +292,7 @@ export function Queue({ scope, connection, sending, blocked, trust, decide, open
               {list.rows.map((row) => (
                 <Entry
                   key={row.reference}
+                  board={scope.board}
                   row={row}
                   at={list.at}
                   busy={busy}

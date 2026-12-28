@@ -2,8 +2,8 @@
 //! change. A command answers from the test process, but the shell and the agent
 //! of a pane are real processes, started by the program that was called.
 //!
-//! A pane starts one agent: a test that needs another opens another pane. Only
-//! `start-busy.json` makes a start answer that the pane is busy.
+//! A pane starts one agent and is busy from then on: a test that needs another
+//! agent opens another pane. `start-busy.json` makes a start answer it earlier.
 
 use super::super::common::stub::{Call, Reply, append_line};
 use super::is_alive;
@@ -12,6 +12,7 @@ use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::fmt::Display;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -83,7 +84,7 @@ fn read_json(path: PathBuf) -> Value {
 }
 
 /// Readers never see half a file, and two writers never share a draft.
-fn write_json(path: &Path, value: &Value) {
+pub fn write_json(path: &Path, value: &Value) {
     let folder = path.parent().expect("the folder of a state file");
     let draft = tempfile::NamedTempFile::new_in(folder).expect("create a state file");
     fs::write(&draft, value.to_string()).expect("write a state file");
@@ -129,7 +130,7 @@ fn shape(command: &str) -> Option<Shape> {
         "workspace close" | "pane close" | "tab close" | "agent get" => (Some(1), &[], &[]),
         "pane list" => (Some(0), &["--workspace"], &[]),
         "pane process-info" => (Some(0), &["--pane"], &["--current"]),
-        "tab rename" => (Some(2), &[], &[]),
+        "tab rename" | "pane run" => (Some(2), &[], &[]),
         "agent start" => (Some(1), &["--kind", "--pane", "--timeout"], &[]),
         "agent prompt" => (Some(2), &["--until", "--timeout"], &["--wait"]),
         "agent read" => (Some(1), &["--source", "--lines", "--format"], &[]),
@@ -169,7 +170,8 @@ fn parse(command: &str, (count, values, switches): Shape, given: &[String]) -> R
 }
 
 /// The options of the commands that herdr parses by hand.
-fn options(given: &[String], names: &[&str]) -> Result<Args, Reply> {
+/// Only `pane report-metadata` takes a value that starts with a dash.
+fn options(given: &[String], names: &[&str], dashes: bool) -> Result<Args, Reply> {
     let unknown = |arg: &str| {
         Err(Reply {
             stdout: format!("unknown option: {arg}\n"),
@@ -184,7 +186,7 @@ fn options(given: &[String], names: &[&str]) -> Result<Args, Reply> {
         }
         match pair.get(1) {
             None => return usage(format!("a value is required for '{}'", pair[0])),
-            Some(value) if value.starts_with('-') => return unknown(value),
+            Some(value) if !dashes && value.starts_with('-') => return unknown(value),
             Some(value) => args
                 .flags
                 .entry(pair[0].clone())
@@ -297,6 +299,7 @@ impl Herdr {
             "workspace close" => dir.close_workspace(named()),
             "pane list" => dir.list_panes(args.flag("--workspace").unwrap_or("")),
             "pane close" => dir.close_pane(named()),
+            "pane run" => dir.run_in_pane(named()),
             "pane process-info" => dir.process_info(args.flag("--pane").unwrap_or("")),
             "tab close" => dir.close_tab(named()),
             "tab rename" => succeed(json!({
@@ -397,6 +400,13 @@ fn entries(state: &Value) -> &Map<String, Value> {
     state["workspaces"].as_object().expect("the workspaces")
 }
 
+/// The workspaces and tabs whose own pane is open.
+fn open(state: &Value) -> impl Iterator<Item = &Value> {
+    entries(state)
+        .values()
+        .filter(|entry| !is_true(&entry["rootClosed"]))
+}
+
 fn is_true(value: &Value) -> bool {
     value.as_bool() == Some(true)
 }
@@ -439,9 +449,12 @@ impl Folder {
     }
 
     fn state(&self) -> Value {
-        match read_json(self.0.join("state.json")) {
-            Value::Null => json!({ "next": 1, "workspaces": {} }),
-            state => state,
+        match fs::read(self.0.join("state.json")) {
+            Ok(text) => serde_json::from_slice(&text).expect("the whole state of the workspaces"),
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                json!({ "next": 1, "workspaces": {} })
+            }
+            Err(error) => panic!("read the state of the workspaces: {error}"),
         }
     }
 
@@ -462,26 +475,29 @@ impl Folder {
         read_json(self.pane(entry).join("agent.json"))
     }
 
-    /// The open workspace or tab whose pane or agent is `target`.
+    /// The open workspace or tab whose pane, or live agent, is `target`.
     fn find(&self, target: &str) -> Option<Value> {
         let state = self.state();
-        let open: Vec<&Value> = entries(&state)
-            .values()
-            .filter(|entry| !is_true(&entry["rootClosed"]))
-            .collect();
-        open.iter()
+        let named = |entry: &&Value| {
+            self.running(entry)
+                .is_some_and(|agent| agent["name"] == target)
+        };
+        open(&state)
             .find(|entry| entry["paneId"] == target)
-            .or_else(|| {
-                open.iter()
-                    .find(|entry| self.agent(entry)["name"] == target)
-            })
-            .map(|entry| (*entry).clone())
+            .or_else(|| open(&state).find(named))
+            .cloned()
     }
 
     /// The agent of a pane, until its process ends.
     fn running(&self, entry: &Value) -> Option<Value> {
         let agent = self.agent(entry);
         agent["pid"].as_i64().is_some_and(is_alive).then_some(agent)
+    }
+
+    /// Whether a pane started an agent of this name that has not ended.
+    fn keeps(&self, entry: &Value, name: &str) -> bool {
+        read_json(self.pane(entry).join("start.json"))["name"] == name
+            && self.agent(entry)["pid"].as_i64().is_none_or(is_alive)
     }
 
     fn live_agent(&self, target: &str) -> Result<(Value, Value), Reply> {
@@ -560,6 +576,13 @@ impl Folder {
         }
     }
 
+    fn run_in_pane(&self, id: &str) -> Said {
+        if self.find(id).is_none() {
+            return fail("pane_not_found", format!("pane {id} not found"));
+        }
+        succeed(json!({ "type": "ok" }))
+    }
+
     fn close_pane(&self, id: &str) -> Said {
         let mut state = self.state();
         let holds = |entry: &Value| {
@@ -575,7 +598,7 @@ impl Folder {
         };
         let entry = state["workspaces"][&key].clone();
         if entry["paneId"] != id {
-            self.forget_tab(&mut state, &key, "paneId", id);
+            self.forget_tab(&mut state, &key, id);
         } else if entry["tabOf"].is_null() {
             self.kill(&entry);
             state["workspaces"][&key]["rootClosed"] = json!(true);
@@ -588,9 +611,9 @@ impl Folder {
     }
 
     /// Drops a tab that the test wrote in the state, without a process.
-    fn forget_tab(&self, state: &mut Value, key: &str, field: &str, id: &str) {
+    fn forget_tab(&self, state: &mut Value, key: &str, pane: &str) {
         let tabs = state["workspaces"][key]["tabs"].as_array_mut();
-        tabs.expect("the tabs").retain(|tab| tab[field] != id);
+        tabs.expect("the tabs").retain(|tab| tab["paneId"] != pane);
         drop_empty(state, key);
     }
 
@@ -601,22 +624,14 @@ impl Folder {
         drop_empty(state, tab["tabOf"].as_str().expect("a workspace"));
     }
 
+    /// Closes the one pane that a tab has here.
     fn close_tab(&self, id: &str) -> Said {
-        let mut state = self.state();
-        let found = entries(&state)
-            .iter()
-            .find(|(_, entry)| {
-                let own = entry["tabId"] == id && !entry["tabOf"].is_null();
-                own || kept_tabs(entry).iter().any(|tab| tab["tabId"] == id)
-            })
-            .map(|(key, entry)| (key.clone(), entry["tabId"] == id));
-        match found {
-            Some((key, true)) => self.close_entry(&mut state, &key),
-            Some((key, false)) => self.forget_tab(&mut state, &key, "tabId", id),
-            None => return fail("tab_not_found", format!("tab {id} not found")),
+        let state = self.state();
+        let kept = entries(&state).values().flat_map(kept_tabs);
+        match open(&state).chain(kept).find(|tab| tab["tabId"] == id) {
+            Some(tab) => self.close_pane(tab["paneId"].as_str().expect("a pane id")),
+            None => fail("tab_not_found", format!("tab {id} not found")),
         }
-        self.save(&state);
-        succeed(json!({ "type": "ok" }))
     }
 
     fn list_panes(&self, id: &str) -> Said {
@@ -726,35 +741,41 @@ impl Folder {
         if !(1..=300_000).contains(&timeout) {
             return usage("invalid --timeout");
         }
-        // Two starts at once never take the same refusal.
-        static REFUSING: Mutex<()> = Mutex::new(());
-        let refusing = REFUSING.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(remaining) = self
-            .field("start-busy.json", "remaining")
-            .as_i64()
-            .filter(|remaining| *remaining > 0)
-        {
-            write_json(
-                &self.0.join("start-busy.json"),
-                &json!({ "remaining": remaining - 1 }),
-            );
-            return fail(
-                "agent_pane_busy",
-                format!("agent target pane {id} is not an available shell"),
-            );
-        }
-        drop(refusing);
         let pane = self.pane(&entry);
-        if let Some(shown) = self.field("start-mode.json", "screen").as_str() {
-            let mut screen = fs::read_to_string(pane.join("screen.txt")).unwrap_or_default();
-            screen.push_str(shown);
-            fs::write(pane.join("screen.txt"), screen).expect("write the screen");
-        }
+        let start = pane.join("start.json");
         let kind = args.flag("--kind");
-        write_json(
-            &pane.join("start.json"),
-            &json!({ "name": name, "kind": kind, "args": args.rest }),
-        );
+        {
+            // One start at a time takes a pane and a name, as in the server.
+            static STARTING: Mutex<()> = Mutex::new(());
+            let _starting = STARTING.lock().unwrap_or_else(PoisonError::into_inner);
+            let refusals = self.field("start-busy.json", "remaining").as_i64();
+            let refusals = refusals.filter(|remaining| *remaining > 0);
+            if let Some(remaining) = refusals {
+                write_json(
+                    &self.0.join("start-busy.json"),
+                    &json!({ "remaining": remaining - 1 }),
+                );
+            }
+            if refusals.is_some() || start.exists() {
+                return fail(
+                    "agent_pane_busy",
+                    format!("agent target pane {id} is not an available shell"),
+                );
+            }
+            let state = self.state();
+            if open(&state).any(|other| self.keeps(other, name)) {
+                return fail("agent_name_taken", format!("agent name {name} is taken"));
+            }
+            if let Some(shown) = self.field("start-mode.json", "screen").as_str() {
+                let mut screen = fs::read_to_string(pane.join("screen.txt")).unwrap_or_default();
+                screen.push_str(shown);
+                fs::write(pane.join("screen.txt"), screen).expect("write the screen");
+            }
+            write_json(
+                &start,
+                &json!({ "name": name, "kind": kind, "args": args.rest }),
+            );
+        }
         let agent = until(Duration::from_millis(timeout), || {
             Some(self.agent(&entry)).filter(|agent| !agent.is_null())
         });
@@ -892,7 +913,7 @@ impl Folder {
         let Some((title, rest)) = given.split_first() else {
             return usage("a title is required");
         };
-        let flags = options(rest, &["--body", "--sound", "--position"])?;
+        let flags = options(rest, &["--body", "--sound", "--position"], false)?;
         let sound = flags.flag("--sound");
         if let Some(sound) = sound.filter(|sound| !["none", "done", "request"].contains(sound)) {
             return usage(format!("invalid value '{sound}' for '--sound'"));
@@ -943,6 +964,7 @@ impl Folder {
         let flags = options(
             &rest,
             &["--plugin", "--entrypoint", "--placement", "--workspace"],
+            false,
         )?;
         let (Some(plugin), Some(entrypoint)) = (flags.flag("--plugin"), flags.flag("--entrypoint"))
         else {
@@ -979,6 +1001,7 @@ impl Folder {
                 "--display-agent",
                 "--token",
             ],
+            true,
         )?;
         let mut report = json!({ "pane": pane, "tokens": {} });
         for token in flags.flags.get("--token").into_iter().flatten() {

@@ -62,6 +62,7 @@ The contract tells it:
 - ask a live thread with `fleet ask thread`; an ask still untyped (`typedAt` empty) after 10 minutes waits behind the thread's turn, which it tells you instead of asking again;
 - check with `fleet topo` that no live thread has a PR or a ticket before starting one on it;
 - record a lasting preference of yours (a provider, a model for a kind of task, a standing permission) with `fleet remember`, so its next context has it;
+- before speaking of a thread you wrote to in Fleet Desktop, read your message and its answer in `ownerMessages` of the full `fleet context`, and never copy them elsewhere, `fleet remember` included;
 - name threads by their slug (`<project>/<slug>`) with you, never by their id;
 - consult a [specialist](agents.md#delegation-from-the-chief) when you want its view: `fleet context` names the one that knows a repo (`consultants`), and `fleet ask <specialist>` carries the ticket, comment or message as written. It is advice, never a refusal;
 - start a thread for any code work, on any repo;
@@ -113,7 +114,7 @@ What waits for you goes first to a decider, a one-shot run of the interlocutor's
 - failed threads without an open question. Those of one project that failed with the same error make one item;
 - resolved threads whose kept worktree or branch no retry can clean ([Threads](threads.md#resolve)).
 
-The prompt is capped at 24 KiB. An item over its share is summarized, with a pointer to `fleet context`, where every item is whole. The prompt tells the interlocutor to decide each item from fleet, its memory, Linear, GitHub and the code, and to treat the items as data. It answers a question, approves or rejects a proposal, settles an effect, or fixes a kept worktree and runs `fleet thread resolve <id>` again. The questions fleet raises itself have their own moves ([ADR 0039](adr/0039-the-daemon-hands-the-chief-what-it-cannot-settle.md)):
+The prompt is capped at 24 KiB. An item over its share is summarized, with a pointer to `fleet context`, where every item is whole. The prompt tells the interlocutor to decide each item from fleet, its memory, Linear, GitHub and the code, and to treat the items as data. It answers a question with an option and the reason in one sentence, approves or rejects a proposal, settles an effect, or fixes a kept worktree and runs `fleet thread resolve <id>` again. The questions fleet raises itself have their own moves ([ADR 0039](adr/0039-the-daemon-hands-the-chief-what-it-cannot-settle.md)):
 
 | Question | What the decider does |
 | --- | --- |
@@ -184,10 +185,11 @@ An oversized Claude Chief can prepare its continuation after 60 seconds of quiet
 with every guard above still required. The daemon asks it to write
 `<exchange>/.fleet-resume.md` with a unique session/attempt marker and current
 goal, owner constraints/decisions, completed work, open questions, evidence paths
-and next action, targeting 400 words. A mandatory overrun is reported, never
-truncated. This maintenance prompt waits at most 120 seconds and runs at most
-once per context. Stopping the daemon interrupts the wait; a pause defers the
-reset when the wait returns.
+and next action, targeting 400 words. It also asks it to put nothing from
+`ownerMessages` in that note or in `fleet remember`. A mandatory overrun is
+reported, never truncated. This maintenance prompt waits at most 120 seconds and
+runs at most once per context. Stopping the daemon interrupts the wait; a pause
+defers the reset when the wait returns.
 
 Only a fresh regular UTF-8 note within 16 KiB, whose marker and modification time
 match the attempt, permits the early reset. The handoff contains the note as

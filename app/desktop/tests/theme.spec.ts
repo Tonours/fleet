@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { personal } from './personal';
-import { faint, filled, open, seedMessages, shapes, tinted, tour, unmarked } from './rig';
+import { choose, faint, filled, open, seedMessages, shapes, tinted, tour, unmarked } from './rig';
+import { syntheticProfileOption } from './scenario';
 
 /** The colours the system and the top layer really use. */
 const paint = (page: Page) =>
@@ -10,7 +11,7 @@ const paint = (page: Page) =>
       probe.style.color = color;
       return getComputedStyle(probe).color;
     };
-    const [canvas, background] = [read('Canvas'), read('var(--background)')];
+    const [canvas, background, raised] = [read('Canvas'), read('var(--background)'), read('var(--popover)')];
     probe.remove();
     const layers = document.querySelectorAll('[role=dialog], [role=alertdialog]');
     const layer = layers[layers.length - 1];
@@ -19,10 +20,10 @@ const paint = (page: Page) =>
       scheme: getComputedStyle(document.documentElement).colorScheme,
       system: canvas,
       page: getComputedStyle(document.documentElement).backgroundColor === background,
-      // A layer covers the page with the same surface and says its text in the same ink.
+      // A layer has the surface of what floats and says its text in the same ink.
       layer:
         !style ||
-        (style.backgroundColor === background && style.color === getComputedStyle(document.body).color),
+        (style.backgroundColor === raised && style.color === getComputedStyle(document.body).color),
     };
   });
 
@@ -83,7 +84,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       expect(await filled(page)).toEqual([]);
 
       state.offline = true;
-      await page.getByLabel('Source Fleet').selectOption('macbook-work');
+      await choose(page, 'macbook-work');
       await expect(page.locator('[data-part=empty]')).toBeVisible();
       await look('État vide');
       expect(await filled(page)).toEqual(['Réessayer']);
@@ -92,21 +93,22 @@ for (const colorScheme of ['light', 'dark'] as const) {
 
   test(`G2 · a menu shows the line that Enter would choose, ${colorScheme}`, { tag: '@flow' }, async ({ page }) => {
     await page.emulateMedia({ colorScheme });
-    await open(page, undefined, true);
+    await open(page, undefined, true, false, {
+      prepare: (chat) => {
+        chat.state.profiles!.push(
+          syntheticProfileOption({ id: 'plan', provider: 'claude', model: 'claude-opus-5-5', available: true }),
+        );
+      },
+    });
     const tint = colorScheme === 'dark' ? 'rgb(50, 50, 50)' : 'rgb(233, 233, 233)';
-    for (const [opener, menu] of [
-      [/décisions en attente/, 'Décisions en attente'],
-      ['Choisir le profil et le modèle', 'Profils Fleet'],
-    ] as const) {
-      await page.getByRole('combobox', { name: opener }).click();
-      const lines = page.getByRole('listbox', { name: menu }).getByRole('option');
-      await lines.last().hover();
-      await expect(lines.last(), menu).toHaveCSS('background-color', tint);
-      const grounds = await lines.evaluateAll((all) => all.map((el) => getComputedStyle(el).backgroundColor));
-      expect(grounds.slice(0, -1).every((ground) => ground === 'rgba(0, 0, 0, 0)'), menu).toBe(true);
-      expect(await faint(page, 'texts'), menu).toEqual([]);
-      await page.keyboard.press('Escape');
-    }
+    await page.getByRole('combobox', { name: 'Choisir le profil et le modèle' }).click();
+    const lines = page.getByRole('listbox', { name: 'Profils Fleet' }).getByRole('option');
+    await lines.last().hover();
+    await expect(lines.last()).toHaveCSS('background-color', tint);
+    const grounds = await lines.evaluateAll((all) => all.map((el) => getComputedStyle(el).backgroundColor));
+    expect(grounds.length).toBeGreaterThan(1);
+    expect(grounds.slice(0, -1).every((ground) => ground === 'rgba(0, 0, 0, 0)')).toBe(true);
+    expect(await faint(page, 'texts')).toEqual([]);
   });
 }
 
@@ -147,7 +149,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await page.getByRole('main').focus();
     for (const [key, list] of [
       ['p', 'Liste des PR'],
-      ['2', 'Liste des reviews'],
+      ['3', 'Liste des reviews'],
     ]) {
       await page.keyboard.press(key);
       const current = page.getByRole('complementary', { name: list }).locator('[aria-current=true]');
@@ -183,19 +185,24 @@ for (const colorScheme of ['light', 'dark'] as const) {
 }
 
 test(
-  'G1 · the measures see a faint hint and a faint control of the header',
+  'G1 · the measures see a faint hint and a faint control',
   { tag: '@flow' },
   async ({ page }) => {
-    await open(page, undefined, true);
-    await expect(page.getByPlaceholder('Parler au Chief of Staff…')).toBeEditable();
-    const source = page.getByLabel('Source Fleet');
+    // The filter comes with a list longer than six.
+    await open(page, (board) => {
+      board.prs!.requests = Array.from({ length: 8 }, (_, i) => ({ repo: 'atelier/app', number: 100 + i, title: `Avis ${i}` }));
+    }, true);
+    await expect(page.getByPlaceholder('Écrire au Chief…')).toBeEditable();
     expect(await faint(page, 'texts')).toEqual([]);
-    expect(await faint(page)).toEqual([]);
     // The opacity counts, not only the colour.
     await page.addStyleTag({ content: 'textarea::placeholder {opacity: 0.6 !important}' });
-    expect(await faint(page, 'texts')).toEqual([expect.stringContaining('Parler au Chief of Staff…')]);
-    await source.evaluate((el) => (el.style.borderColor = 'var(--border)'));
-    expect(await faint(page)).toEqual([expect.stringContaining('Source Fleet')]);
+    expect(await faint(page, 'texts')).toEqual([expect.stringContaining('Écrire au Chief…')]);
+    await page.keyboard.press('3');
+    const filter = page.getByPlaceholder('Filtrer les reviews…');
+    await expect(filter).toBeVisible();
+    expect(await faint(page)).toEqual([]);
+    await filter.evaluate((el) => (el.style.borderColor = 'var(--border)'));
+    expect(await faint(page)).toEqual([expect.stringContaining('Filtrer les reviews')]);
   },
 );
 
@@ -204,7 +211,7 @@ test(
   { tag: '@flow' },
   async ({ page }) => {
     await open(page, undefined, true);
-    await expect(page.getByPlaceholder('Parler au Chief of Staff…')).toBeEditable();
+    await expect(page.getByPlaceholder('Écrire au Chief…')).toBeEditable();
     const clean = async () => {
       expect(await tinted(page)).toEqual([]);
       expect(await shapes(page)).toEqual([]);
@@ -242,3 +249,29 @@ test(
     await clean();
   },
 );
+
+for (const [reducedMotion, times] of [
+  ['no-preference', { button: '0.1s', dialog: 'arrive 0.16s', focused: '0s' }],
+  ['reduce', { button: '0s', dialog: 'none 0s', focused: '0s' }],
+] as const) {
+  test(`A gesture takes 100 ms, what arrives takes 160 ms, the keyboard never waits, ${reducedMotion}`, { tag: '@flow' }, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion });
+    await open(page, undefined, true, true);
+    const search = page.getByRole('button', { name: 'Rechercher' });
+    const lasts = (el: Element) => getComputedStyle(el).transitionDuration.split(', ')[0];
+    expect(await search.evaluate(lasts)).toBe(times.button);
+    await page.keyboard.press('Control+k');
+    const dialog = page.getByRole('dialog', { name: 'Rechercher' });
+    await expect(dialog).toBeVisible();
+    expect(
+      await dialog.evaluate((el) => {
+        const { animationName, animationDuration } = getComputedStyle(el);
+        return `${animationName} ${animationDuration}`;
+      }),
+    ).toBe(times.dialog);
+    const close = dialog.getByRole('button', { name: 'Fermer' });
+    await page.keyboard.press('Tab');
+    await expect(close).toBeFocused();
+    expect(await close.evaluate(lasts)).toBe(times.focused);
+  });
+}

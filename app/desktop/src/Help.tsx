@@ -1,21 +1,33 @@
+import { Fragment } from 'react';
 import { Dialog } from '#components/ui/dialog';
 import { Kbd } from '#components/ui/kbd';
 import { setSingleKeys, useSingleKeys } from './singleKeys';
 
-const groups: [string, [string[], string][]][] = [
+/** `or` stands between two keys that do the same. */
+type Group = [string, [keys: string[], action: string, or?: boolean][]];
+
+const groups: Group[] = [
   [
     'Espaces',
     [
-      [['1'], 'Fleet, puis ce qui t’attend'],
-      [['P'], 'Mes PR'],
-      [['2'], 'Reviews'],
-      [['J', 'K'], 'Élément suivant, précédent'],
+      [['1', 'F'], 'Fleet, puis ce qui t’attend', true],
+      [['2', 'P'], 'Mes PR', true],
+      [['3', 'R'], 'Reviews', true],
+      [['J', 'K'], 'Nom ou élément suivant, précédent'],
+    ],
+  ],
+  [
+    'Sujets',
+    [
+      [['←', '→'], 'Colonne précédente, suivante'],
+      [['↑', '↓'], 'Sujet précédent, suivant'],
+      [['Échap'], 'Fermer la dernière page ouverte'],
     ],
   ],
   [
     'Questions & décisions',
     [
-      [['1–9'], 'Choisir une option ou Autre…'],
+      [['1–9'], 'Choisir une option ou Autre réponse'],
       [['↑', '↓'], 'Naviguer entre les options'],
       [['Entrée'], 'Continuer ou envoyer'],
       [['Échap'], 'Fermer un dialogue'],
@@ -51,17 +63,20 @@ export function Help({ close }: { close: () => void }) {
       close={close}
       className="w-[min(94vw,40rem)]"
     >
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,15rem),1fr))] gap-6">
+      <div className="columns-[15rem] gap-6">
         {groups.map(([title, rows]) => (
-          <section key={title}>
+          <section key={title} className="mb-6 break-inside-avoid last:mb-0">
             <h2 className="m-0 mb-1 text-xs/5">{title}</h2>
             <dl className="text-sm">
-              {rows.map(([keys, action]) => (
+              {rows.map(([keys, action, or]) => (
                 <div key={action} className="flex items-start justify-between gap-3 py-1">
                   {/* Read before the action they trigger, shown after it. */}
                   <dt className="order-last flex shrink-0 gap-1">
-                    {keys.map((key) => (
-                      <Kbd key={key}>{key}</Kbd>
+                    {keys.map((key, i) => (
+                      <Fragment key={key}>
+                        {or && i > 0 && <span className="text-xs/5 text-muted-foreground">ou</span>}
+                        <Kbd>{key}</Kbd>
+                      </Fragment>
                     ))}
                   </dt>
                   <dd className="min-w-0">{action}</dd>

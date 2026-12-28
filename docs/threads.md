@@ -77,7 +77,8 @@ The handoff tells the thread:
 - one task only: commit and push its own branch without asking, open its PR when ready, never merge the PR. To bring an open PR up to date it merges the base branch in, never rebases, since a force-push drops the PR's approvals. It asks with `fleet question` before a push to another branch or a force-push, saying it drops the approvals; a force-push you asked for in its pane needs no question and uses `--force-with-lease`;
 - read the state with `fleet context <project>`, and work only in its folder;
 - decide itself what is reversible and inside its task (a name, an approach, a test, a refactor the task needs), and write each choice and its reason in its handoff note and PR;
-- ask with `fleet question` only what is irreversible, outside its task, or leaves the machine beyond its branch and PR, with the decision in the question's first 300 characters, then stop and wait;
+- ask with `fleet question` only what is irreversible, outside its task, or leaves the machine beyond its branch and PR, then stop and wait;
+- write the question alone on its first line, one sentence of at most 120 characters that ends with `?`. What it changes comes next, within the first 300 characters. An option is a short title, and what it costs goes on a second line. The daemon refuses nothing here: it is how a question reads at a glance;
 - run commands through its harness so that harness's sandbox and permission policy remain in force; `fleet run` is owner-terminal only ([Run a long command](#run-a-long-command));
 - never watch its PR or its checks (`gh pr checks --watch`, `gh run watch`, a `sleep` or `until` loop around `gh pr checks` or `gh pr view`, Monitor or a schedule on them): end its turn after a push, since fleet wakes it. A Claude thread also has a hook that denies these, and a Pi thread the `fleet-guard` extension that asks the same hook (`fleet hook`, [CLI](cli.md#fleet-hook));
 - these rules win over a workflow or skill that runs an effect without asking, such as an Etabli contract that merges or deploys directly ([ADR 0004](adr/0004-effects-gated-by-proposals-credentials-in-daemon.md));
@@ -283,6 +284,8 @@ When the relay does not converge, it asks you:
 - **6 adversary runs with a verdict and no go**: `pass`, `change` or `stop` on the READY plan, with the adversary's last findings (chain `relay:runs:`). `change` with your text amends the plan and gives the adversary 6 new runs. A hand-back to the planner resets the count too.
 - **3 failed runs in a row**: `retry`, `pass` or `stop`, with the last error (chain `relay:failed:`). A crash, a timeout, a spawn error or a contest with no findings gives no verdict and spends no run: the plan is judged again. This count lives in the daemon and restarts with it.
 
+While the adversary runs, a tab `relay:<profile>` in the thread's workspace follows it: its messages and the commands it starts, without their output. The tab only shows the run. Closing it does not stop the adversary, and a tab that cannot open is logged as `relay: no tab for …`. A sleeping thread has no workspace, so no tab. Once the run ends, the [cleanup pass](operations.md#herdr-workspaces) closes the tab within about two minutes. The same text stays in `<thread folder>.adversary.log`, which the next run starts over and which goes with the worktree.
+
 What else touches a relay:
 
 - A question withdrawn because the plan changed restarts the contest count.
@@ -460,7 +463,7 @@ Set `worktree.yarnClassicCache` to the absolute path returned by `yarn cache dir
 
 ## Activity and failed turns
 
-`fleet context` gives each thread with an open session `activity`: `{ tool, running, at, stalled }`, read from its transcript (Claude and Pi). `tool` is the newest main-chain tool call as `<name>: <summary>` (the input's `command`, `description`, `file_path`, `pattern`, `prompt` or `url`, cut to 120 characters), `running` is true while no tool result follows it, and `at` is the transcript's last write. `stalled` is true when the thread's `pane` is `working` and `at` is more than 10 minutes old: the chief reads the pane and tells you which tool or subagent hangs. `activity` is `null` without an open session or a readable transcript. Each thread also lists its `jobs`: a running one as `{ job, command, startedAt, log }`, with `resource` when it has one, and a waiting one as `{ job, command, resource, queuedAt, log }` ([Run a long command](#run-a-long-command)).
+`fleet context` gives each thread with an open session `activity`: `{ tool, running, at, stalled }`, read from its transcript (Claude and Pi). `tool` is the newest main-chain tool call as `<name>: <summary>` (the input's `command`, `description`, `file_path`, `pattern`, `prompt` or `url`, cut to 120 characters), `running` is true while no tool result follows it, and `at` is the transcript's last write. `tool` is `<name>` alone while the thread has a [private message](cli.md#fleet-inbox-operation---file-reply-file) to answer. `stalled` is true when the thread's `pane` is `working` and `at` is more than 10 minutes old: the chief reads the pane and tells you which tool or subagent hangs. `activity` is `null` without an open session or a readable transcript. Each thread also lists its `jobs`: a running one as `{ job, command, startedAt, log }`, with `resource` when it has one, and a waiting one as `{ job, command, resource, queuedAt, log }` ([Run a long command](#run-a-long-command)).
 
 ### A turn that failed
 

@@ -138,6 +138,8 @@ pub struct BoardAgent {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct ThreadPr {
     pub number: i64,
+    #[serde(default)]
+    pub title: Option<String>,
     pub state: String,
     pub waiting: Option<String>,
     #[serde(default)]

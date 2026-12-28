@@ -163,9 +163,8 @@ impl Rig {
 
     fn refuse_next_start_as_busy(&self) {
         match &self.backend {
-            Backend::Herdr(fake) => fake.set("start-busy.json", &json!({"remaining": 1})),
             Backend::Fake(fake) => fake.refuse_next_start_as_busy(),
-            Backend::Hc { .. } => {}
+            Backend::Herdr(_) | Backend::Hc { .. } => {}
         }
     }
 
@@ -470,6 +469,10 @@ async fn forgets_an_agent_that_exits(rig: Rig) {
     assert_eq!(panes.len(), 1);
     assert_eq!(panes[0].agent, None);
     assert_eq!(code(rig.prompt("reply gone").await), "agent_not_found");
+
+    let (again, _) = rig.started(&[]).await;
+    let found = rig.runtime.agent_get(AGENT).await.expect("get");
+    assert_eq!(found.expect("a namesake").pane_id, again.pane_id);
 }
 
 async fn closes_panes_and_workspaces(rig: Rig) {

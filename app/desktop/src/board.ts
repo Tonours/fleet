@@ -1,4 +1,6 @@
 import type { Desktop, Personal } from './desktop';
+import { point, shortName } from './names.ts';
+
 export type Target = 'local' | 'macbook-work';
 export type Failure = 'refused' | 'incompatible' | 'invalid' | 'offline' | 'timeout' | 'unavailable' | 'tooLarge';
 
@@ -8,6 +10,7 @@ interface Page<T> {
 }
 
 interface Proposal {
+  id?: string;
   agent: string;
   summary: string;
 }
@@ -40,8 +43,8 @@ export interface Snapshot {
     questions: Page<Question>;
     proposals: Page<Proposal>;
     unknown: Page<Proposal>;
-    blocked: Page<{ name: string }>;
-    trust: Page<{ project: string }>;
+    blocked: Page<{ name: string; session?: string }>;
+    trust: Page<{ project: string; id?: string }>;
   };
   threads: Page<{
     id: string;
@@ -63,14 +66,17 @@ export interface Snapshot {
 }
 
 export const failures: Record<Failure, string> = {
-  offline: 'Connexion interrompue',
+  offline: 'Hors connexion',
   unavailable: 'Relevé indisponible',
   tooLarge: 'Relevé trop volumineux',
-  timeout: 'Délai de connexion dépassé',
+  timeout: 'Fleet ne répond pas',
   incompatible: 'Version de Fleet incompatible',
   invalid: 'Réponse de Fleet illisible',
   refused: 'Accès refusé par Fleet',
 };
+
+/** After a comma: « Ce poste, hors connexion ». */
+export const inSentence = (text: string) => (text.startsWith('Fleet') ? text : text[0].toLowerCase() + text.slice(1));
 
 export function failureOf(error: unknown): Failure {
   return typeof error === 'string' && Object.hasOwn(failures, error)
@@ -89,7 +95,7 @@ const states: Record<string, string> = {
 export type NeedKind = 'question' | 'unknown' | 'proposal' | 'blocked' | 'trust';
 export type VerificationKind = Exclude<NeedKind, 'question'>;
 
-export interface QuestionEntry {
+interface QuestionEntry {
   /** Stable by reliable ID when present; local occurrence key for anonymous homonyms. */
   key: string;
   question: Question;
@@ -98,9 +104,13 @@ export interface QuestionEntry {
 export interface VerificationItem {
   /** Local list key for rendering/search only; never a protocol identity or deep link. */
   key: string;
+  /** What the daemon calls it: the id of an action, the session of an agent, the digest of a repository. */
+  id?: string;
   kind: VerificationKind;
   kindLabel: string;
   title: string;
+  /** The agent it speaks of, as the daemon writes it. */
+  agent?: string;
   detail?: string;
   note: string;
 }
@@ -114,7 +124,7 @@ export interface OmittedCounts {
   total: number;
 }
 
-export interface OmittedSummary {
+interface OmittedSummary {
   total: number;
   counts: OmittedCounts;
   breakdown: string[];
@@ -128,9 +138,14 @@ export function questionKey(q: Question) {
   return q.id ? `id:${q.id}` : JSON.stringify([q.project, q.asker, q.createdAt, q.text]);
 }
 
+const host = (target: Target) => (target === 'local' ? 'ce poste' : target);
+
+/** Where the detail of one check is, when no window here has it. */
+export const checkRecourse = (target: Target) => `Le détail est dans fleet control, sur ${host(target)}.`;
+
+/** The same for a list that was cut. */
 export function verificationRecourse(target: Target): string {
-  const host = target === 'local' ? 'ce poste' : target;
-  return `Consulte le détail sur ${host} avec fleet control ou fleet topo (limite de 100 par liste, sans pagination).`;
+  return `Consulte le détail sur ${host(target)} avec fleet control ou fleet topo (limite de 100 par liste, sans pagination).`;
 }
 
 function nonNegativeInt(value: number | undefined): number {
@@ -160,39 +175,46 @@ export function present(board: Snapshot, options: PresentOptions = {}) {
   }
   const projectedQuestions = questionEntries.map((entry) => entry.question);
 
-  // Non-question rows carry no reliable identity on protocol 1: never deduplicate homonyms.
+  // Two of them can read the same: never deduplicate homonyms.
   const verifications: VerificationItem[] = [];
   const pushVerification = (item: Omit<VerificationItem, 'key'>) => {
     verifications.push({ key: `v:${verifications.length}`, ...item });
   };
   for (const item of unknown.items) {
     pushVerification({
+      id: item.id,
       kind: 'unknown',
       kindLabel: 'Résultat à vérifier',
       title: item.summary,
-      detail: item.agent || undefined,
+      agent: item.agent || undefined,
+      detail: item.agent ? shortName(item.agent, board) : undefined,
       note: 'Résumé seul · statut de livraison incertain.',
     });
   }
   for (const item of proposals.items) {
     pushVerification({
+      id: item.id,
       kind: 'proposal',
       kindLabel: 'Proposition à vérifier',
       title: item.summary,
-      detail: item.agent || undefined,
+      agent: item.agent || undefined,
+      detail: item.agent ? shortName(item.agent, board) : undefined,
       note: 'Résumé seul · aucune approbation depuis cet écran.',
     });
   }
   for (const item of blocked.items) {
     pushVerification({
+      id: item.session,
       kind: 'blocked',
       kindLabel: 'Agent bloqué',
-      title: item.name,
+      title: shortName(item.name, board),
+      agent: item.name,
       note: 'Résumé seul · inspection requise.',
     });
   }
   for (const item of trust.items) {
     pushVerification({
+      id: item.id,
       kind: 'trust',
       kindLabel: 'Accès à vérifier',
       title: item.project,
@@ -231,7 +253,7 @@ export function present(board: Snapshot, options: PresentOptions = {}) {
 
   function priority() {
     const question = projectedQuestions[0];
-    if (question) return { label: question.asker, text: question.text };
+    if (question) return { label: shortName(question.asker, board), text: question.text };
     const first = verifications[0];
     if (first) {
       if (first.kind === 'proposal') return { label: first.detail ?? 'Proposition', text: first.title };
@@ -262,8 +284,12 @@ export type PresentedBoard = ReturnType<typeof present>;
 
 export interface SourceFreshness {
   kind: 'stale' | 'partial' | 'paused' | 'disconnected' | 'idle' | 'fresh';
+  /** A dot beside the name of the source. */
   tone?: 'warning';
+  /** Read after the name of the source: « Ce poste, tout est à jour ». */
   label: string;
+  /** Beside « Actualiser », in the menu. */
+  detail: string;
   staleSources: Snapshot['sources'];
   partialReasons: string[];
   confirmedIdle: boolean;
@@ -274,9 +300,58 @@ export function observed(source: Snapshot['sources'][number]) {
   return !!source.readAt && Number.isFinite(Date.parse(source.readAt));
 }
 
+/** How the owner calls a source, in a sentence then in the menu, and what it makes doubtful once late. */
+const known: Record<string, [name: string, short: string, doubt: string]> = {
+  github: ['GitHub', 'GitHub', 'L’état des PR peut dater.'],
+  linear: ['Linear', 'Linear', 'Les tickets peuvent dater.'],
+  watcher: ['Le suivi des reviews', 'Reviews', 'Les reviews peuvent dater.'],
+};
+
+/** The short name of a source, in the menu and in Diagnostic. */
+export const sourceName = ({ name }: Snapshot['sources'][number]) => known[name.toLowerCase()]?.[1] ?? name;
+
+function late(source: Snapshot['sources'][number], reference: string) {
+  const [name, short, doubt] = known[source.name.toLowerCase()] ?? [source.name, source.name];
+  if (!observed(source)) return { text: `${name} n’a pas encore répondu`, short: `${short} : aucune lecture` };
+  return {
+    text: `${name} ne répond plus ${dated('depuis', source.readAt!, reference)}`,
+    short: `${short} : ${dateLabel(source.readAt!, reference)}`,
+    doubt,
+  };
+}
+
+/** The line under the bar: each late source, since when, and what it makes doubtful. */
+export function lateLine(board: Snapshot): string {
+  return board.sources
+    .filter((source) => source.stale)
+    .map((source) => late(source, board.at))
+    .map(({ text, doubt }) => [text + point(text), doubt].filter(Boolean).join(' '))
+    .join(' ');
+}
+
+/** The hour of what GitHub last said, for a state that depends on it. Only when GitHub is late. */
+export function lateHour(board: Snapshot): string {
+  const github = board.sources.find((source) => source.stale && source.name.toLowerCase() === 'github');
+  return github && observed(github) ? ' ' + dated('à', github.readAt!, board.at, true) : '';
+}
+
+/** What stops the owner from sending, whoever answers: the cause, and since when. */
+export function obstacle(board: Snapshot, target: Target, error: Failure | null, at: string): string {
+  if (error) {
+    const since = dated('depuis', at, new Date().toISOString());
+    return `${failures[error]} ${since}${point(since)}`;
+  }
+  if (board.paused) return 'Fleet est en pause, rien ne part.';
+  if (!board.desktop) return 'Aperçu limité. Mets Fleet à jour pour répondre et lui écrire d’ici.';
+  if (board.desktop.dialogue) return '';
+  return board.desktop.decisions
+    ? `La conversation n’est pas activée sur ${host(target)}.`
+    : `Lecture seule sur ${host(target)}.`;
+}
+
 export function sourceFreshness(
   board: Snapshot,
-  options: { error?: Failure | null; committed?: readonly string[]; pending?: boolean } = {},
+  options: { error?: Failure | null; at?: string; committed?: readonly string[]; pending?: boolean } = {},
 ): SourceFreshness {
   const view = present(board, { committed: options.committed });
   const { staleSources, omitted, partial, attention } = view;
@@ -284,11 +359,11 @@ export function sourceFreshness(
   if (!board.sources.length) partialReasons.push('Aucune source déclarée.');
   const unread = board.sources.filter((s) => !s.stale && !observed(s));
   if (unread.length) {
-    partialReasons.push(`Première lecture non confirmée · ${unread.map((s) => s.name).join(', ')}.`);
+    partialReasons.push(`Première lecture non confirmée · ${unread.map(sourceName).join(', ')}.`);
   }
   if (staleSources.length > 0) {
     partialReasons.push(
-      `Source${staleSources.length > 1 ? 's' : ''} à actualiser : ${staleSources.map((s) => s.name).join(', ')}.`,
+      `Source${staleSources.length > 1 ? 's' : ''} à actualiser : ${staleSources.map(sourceName).join(', ')}.`,
     );
   }
   if (omitted.total > 0) {
@@ -314,105 +389,110 @@ export function sourceFreshness(
   if (board.desktop && (board.desktop.watchMore > 0 || board.desktop.requestsMore > 0)) {
     partialReasons.push('Liste des reviews partielle.');
   }
-  const hasAttention = attention > 0 || !!options.pending;
-  if (staleSources.length > 0) {
-    const label =
-      staleSources.length <= 2
-        ? `Sources à actualiser · ${staleSources.map((s) => s.name).join(', ')}`
-        : `${staleSources.length} sources à actualiser`;
-    return { kind: 'stale', tone: 'warning', label, staleSources, partialReasons, confirmedIdle: false };
-  }
-  if (partial || partialReasons.length > 0) {
-    return { kind: 'partial', tone: 'warning', label: 'Relevé partiel', staleSources, partialReasons, confirmedIdle: false };
-  }
+  const told = { staleSources, partialReasons, confirmedIdle: false };
+  // What the reading itself lacks. It is still said after a failure or a pause.
+  const lines = staleSources.map((source) => late(source, board.at));
+  const lack = lines.length > 0
+    ? {
+        label: lines.map((line) => line.text).join(', '),
+        detail: lines.length === 1 ? lines[0].short : `${lines.length} sources en retard`,
+      }
+    : partial || partialReasons.length > 0
+      ? { label: 'relevé partiel', detail: 'relevé partiel' }
+      : undefined;
+  const then = (first: string, more?: string) => (more ? `${first}, ${more}` : first);
   if (options.error) {
-    return { kind: 'disconnected', label: 'Dernier relevé', staleSources, partialReasons, confirmedIdle: false };
+    const at = options.at ?? board.at;
+    const now = new Date().toISOString();
+    return {
+      ...told,
+      kind: 'disconnected',
+      tone: 'warning',
+      label: then(`${inSentence(failures[options.error])} ${dated('depuis', at, now)}`, lack?.label),
+      detail: then(`relevé ${dated('de', at, now)}`, lack?.detail),
+    };
   }
   if (board.paused) {
-    return { kind: 'paused', label: 'Lecture en pause', staleSources, partialReasons, confirmedIdle: false };
+    return {
+      ...told,
+      kind: 'paused',
+      tone: lack && 'warning',
+      label: then('en pause', lack?.label),
+      detail: then('en pause', lack?.detail),
+    };
   }
+  if (lack) return { ...told, kind: lines.length > 0 ? 'stale' : 'partial', tone: 'warning', ...lack };
+  const hasAttention = attention > 0 || !!options.pending;
   const busy = board.threads.items.some((t) => t.state !== 'resolved') ||
     board.desktop?.agents?.length || board.desktop?.others?.length ||
     board.desktop?.missions?.some((mission) => mission.members.some((m) => m.stage !== 'done')) ||
     board.desktop?.watch?.some((w) => w.state === 'running') || board.prs?.requests?.length;
-  if (!hasAttention && !busy) {
-    return {
-      kind: 'idle',
-      label: 'Repos confirmé · sources à jour',
-      staleSources,
-      partialReasons,
-      confirmedIdle: true,
-    };
-  }
-  return { kind: 'fresh', label: 'Sources à jour', staleSources, partialReasons, confirmedIdle: false };
-}
-
-export interface QueueCue {
-  tone: 'attention' | 'warning';
-  label: string;
-  ariaLabel: string;
-  decisions: number;
-  verifications: number;
-  uncertain: number;
-  omitted: number;
-}
-
-export function queueCueSummary(view: PresentedBoard, pendingExtra = false): QueueCue | null {
-  const decisions = view.questions.length + (pendingExtra ? 1 : 0);
-  const verifications = view.verifications.length;
-  const uncertain = view.verifications.filter((item) => item.kind === 'unknown').length;
-  const omitted = view.omitted.total;
-  if (decisions === 0 && verifications === 0 && omitted === 0) return null;
-
-  const tone: QueueCue['tone'] = decisions > 0 ? 'attention' : 'warning';
-  const parts: string[] = [];
-  if (decisions > 0) {
-    parts.push(decisions === 1 ? '1 décision' : `${decisions} décisions`);
-  }
-  if (verifications > 0) {
-    if (uncertain === verifications) {
-      parts.push(uncertain === 1 ? '1 effet incertain' : `${uncertain} effets incertains`);
-    } else if (uncertain > 0) {
-      parts.push(`${verifications} à vérifier dont ${uncertain} incertain${uncertain > 1 ? 's' : ''}`);
-    } else {
-      parts.push(verifications === 1 ? '1 vérification' : `${verifications} vérifications`);
-    }
-  }
-  if (omitted > 0) {
-    parts.push(`+${omitted} hors relevé`);
-  }
-
-  let label: string;
-  if (parts.length === 1) {
-    if (decisions > 0) label = `${parts[0]} en attente`;
-    else if (verifications > 0 && uncertain === verifications) label = `${parts[0]} à vérifier`;
-    else if (verifications > 0) label = `${parts[0]} en attente`;
-    else label = `${omitted} besoin${omitted > 1 ? 's' : ''} hors relevé`;
-  } else {
-    label = parts.join(' · ');
-  }
-
+  const idle = !hasAttention && !busy;
   return {
-    tone,
-    label,
-    ariaLabel: `Aller aux priorités · ${label}`,
-    decisions,
-    verifications,
-    uncertain,
-    omitted,
+    ...told,
+    kind: idle ? 'idle' : 'fresh',
+    label: 'tout est à jour',
+    detail: 'à jour',
+    confirmedIdle: idle,
   };
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');
+const clock = (date: Date) => `${pad(date.getHours())}:${pad(date.getMinutes())}`;
 
-/** Every date of the app: the time on the day of the snapshot, else `dd/mm/yyyy HH:mm`. Local timezone. */
-export function dateLabel(value: string | number, reference?: string): string {
+// Index by the live local weekday, even if the system timezone changes.
+const weekday = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', timeZone: 'UTC' });
+const weekdays = Array.from({ length: 7 }, (_, day) => weekday.format(Date.UTC(2023, 0, 1 + day)));
+export const months = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
+
+/** `12 déc.`, with its year when the reading is from another one. */
+function dayOf(date: Date, reference?: Date): string {
+  const day = `${date.getDate() === 1 ? '1er' : date.getDate()} ${months[date.getMonth()]}`;
+  return date.getFullYear() === reference?.getFullYear() ? day : `${day} ${date.getFullYear()}`;
+}
+
+/** Midnights from one day to the other. Rounded, because a clock change makes a day of 23 or 25 hours. */
+const daysBetween = (date: Date, reference: Date) =>
+  Math.round((new Date(reference).setHours(0, 0, 0, 0) - new Date(date).setHours(0, 0, 0, 0)) / 86_400_000);
+
+/**
+ * Every date of the app, as a person says it on the day of the snapshot, in local time.
+ * Without a snapshot it is the whole date, with its seconds: only Diagnostic shows it.
+ * The snapshot of another day than `now` is an old one: its « hier » is not the reader's, so the date is written.
+ * From the seventh day a date stands alone, unless what it dates needs its hour: `timed`.
+ */
+export function dateLabel(value: string | number, reference?: string, now = new Date(), timed = false): string {
   const date = new Date(value);
   if (!Number.isFinite(date.getTime())) return 'Date inconnue';
-  const time = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
-  if (reference && date.toDateString() === new Date(reference).toDateString()) return time;
-  const day = `${pad(date.getDate())}/${pad(date.getMonth() + 1)}/${date.getFullYear()}`;
-  return `${day} ${time}${reference ? '' : ':' + pad(date.getSeconds())}`;
+  if (!reference)
+    return `${pad(date.getDate())}/${pad(date.getMonth() + 1)}/${date.getFullYear()} ${clock(date)}:${pad(date.getSeconds())}`;
+  const today = new Date(reference);
+  if (daysBetween(today, now) !== 0) return `${dayOf(date, now)}, ${clock(date)}`;
+  const days = daysBetween(date, today);
+  if (days === 0) return clock(date);
+  if (days === 1) return `hier, ${clock(date)}`;
+  if (days > 1 && days < 7) return `${weekdays[date.getDay()]}, ${clock(date)}`;
+  // What is to come keeps its hour, and its date: « mardi » names a past day.
+  return days < 0 || timed ? `${dayOf(date, today)}, ${clock(date)}` : dayOf(date, today);
+}
+
+const articles = { 'à': 'le', de: 'du', avant: 'avant le', depuis: 'depuis le', Depuis: 'Depuis le', 'jusqu’à': 'jusqu’au' };
+
+/** A date after the word that introduces it: « à 08:20 », « d’hier, 19:12 », « jusqu’au 12 déc. ». */
+export function dated(word: keyof typeof articles, value: string | number, reference: string, timed = false): string {
+  const label = dateLabel(value, reference, undefined, timed);
+  if (/^\d\d:/.test(label)) return `${word} ${label}`;
+  if (/^\d/.test(label)) return `${articles[word]} ${label}`;
+  if (word === 'de' && label.startsWith('hier')) return `d’${label}`;
+  return word === 'à' ? label : `${word} ${label}`;
+}
+
+/** What a reading took, after « relevé »: « de 10:00 à 10:05 ». Its end gives its day only when it is another one. */
+export function lasted(since: number, until: number, reference: string): string {
+  const [first, last] = [since, until].map((at) => new Date(at));
+  const start = dated('de', since, reference, true);
+  if (daysBetween(first, last) !== 0) return `${start} ${dated('jusqu’à', until, reference, true)}`;
+  return clock(first) === clock(last) ? start : `${start} à ${clock(last)}`;
 }
 
 /** A chosen moment read back with its timezone, so a clock change shows before it matters. */
@@ -422,20 +502,16 @@ export function momentLabel(value: string): string {
   const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
   const offset = -date.getTimezoneOffset();
   const gap = `UTC${offset < 0 ? '-' : '+'}${pad(Math.trunc(Math.abs(offset) / 60))}:${pad(Math.abs(offset) % 60)}`;
-  return `${dateLabel(value).slice(0, 16)} · ${timeZone} (${gap})`;
+  return `${dayOf(date)}, ${clock(date)} · ${timeZone} (${gap})`;
 }
-
-// Index by the live local weekday, even if the system timezone changes.
-const weekday = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', timeZone: 'UTC' });
-const weekdays = Array.from({ length: 7 }, (_, day) => weekday.format(Date.UTC(2023, 0, 1 + day)));
 
 /** The heading of one day in a list. */
 export function dayLabel(value: string, reference: string): string {
   const date = new Date(value);
   if (!Number.isFinite(date.getTime())) return 'Date inconnue';
   const today = new Date(reference);
-  const before = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
-  if (date.toDateString() === today.toDateString()) return 'Aujourd’hui';
-  if (date.toDateString() === before.toDateString()) return 'Hier';
-  return `${weekdays[date.getDay()]} ${dateLabel(value, reference).slice(0, 10)}`;
+  const days = daysBetween(date, today);
+  if (days === 0) return 'Aujourd’hui';
+  if (days === 1) return 'Hier';
+  return `${weekdays[date.getDay()]} ${dayOf(date, today)}`;
 }

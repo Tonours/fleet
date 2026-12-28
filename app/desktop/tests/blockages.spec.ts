@@ -1,8 +1,24 @@
 import { expect, test, type Page } from '@playwright/test';
 import { repositories } from './access';
+import { every } from './beside';
 import { sessions, type Session } from './blockages';
 import { entries } from './queue';
-import { faint, filled, journal, open, unmarked } from './rig';
+import {
+  choose,
+  faint,
+  filled,
+  find,
+  headline,
+  journal,
+  menu,
+  open,
+  openCheck,
+  request,
+  source,
+  stopped,
+  tool,
+  unmarked,
+} from './rig';
 import type { BlockageGap } from '../src/blockages';
 import type { Reading } from '../src/desktop';
 
@@ -10,11 +26,8 @@ const now = Date.parse('2026-12-15T10:00:00Z');
 const secret = '/Users/owner/clients/secret-path';
 const name = 'Agents bloqués';
 const main = (page: Page) => page.getByRole('main');
-/** The direct entry, for a daemon that offers one observation only. */
-const opener = (page: Page) => main(page).getByRole('button', { name: 'Vérifier les blocages', exact: true });
-/** The shared entry, for a daemon that offers both. */
-const menu = (page: Page) => main(page).getByRole('button', { name: 'Vérifications', exact: true });
-const summary = (page: Page) => page.locator('[data-part=verifications]');
+/** What waits, and what the reading leaves out. */
+const opening = (page: Page) => page.locator('[data-part=opening]');
 const view = (page: Page) => page.getByRole('dialog', { name });
 const access = (page: Page) => page.getByRole('dialog', { name: 'Accès par dépôt' });
 const queue = (page: Page) => page.getByRole('dialog', { name: 'Toutes les demandes' });
@@ -62,8 +75,17 @@ async function start(
   return { ...rig, blockages: rig.chat.blockages };
 }
 
+/** The observations that the menu of the bar offers, in its order. */
+async function offered(page: Page) {
+  const items = (await menu(page)).getByRole('menuitem').filter({ hasText: /^(Agents bloqués|Accès par dépôt)$/ });
+  const names = await items.allTextContents();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  return names;
+}
+
 async function consult(page: Page, count: number) {
-  await opener(page).click();
+  await tool(page, name);
   await expect(rows(page)).toHaveCount(count);
 }
 
@@ -73,9 +95,9 @@ test('G5c · homonyms read apart, dated, and no row leads anywhere', { tag: '@fl
   await consult(page, 3);
   await expect(view(page).getByText('3 sessions bloquées · 1 non bloquée · 0 sans état établi')).toBeInViewport();
   await expect(view(page).getByText('Relevé de 11:00 · 4 sessions ouvertes sur ce poste')).toBeInViewport();
-  await expect(rows(page).nth(0)).toContainText('iris · session 1 sur 3');
-  await expect(rows(page).nth(1)).toContainText('iris · session 3 sur 3');
-  await expect(rows(page).nth(2)).toContainText('nils');
+  await expect(rows(page).nth(0)).toContainText('Iris · session 1 sur 3');
+  await expect(rows(page).nth(1)).toContainText('Iris · session 3 sur 3');
+  await expect(rows(page).nth(2)).toContainText('Nils');
   await expect(rows(page).nth(2)).not.toContainText('session 1 sur 1');
   for (const [at, item, hour] of [[0, 0, '10:00'], [1, 2, '10:02'], [2, 3, '10:00']] as const) {
     await expect(rows(page).nth(at)).toContainText('Réf. ' + blockages.reference(blockages.sessions[item]).slice(0, 8));
@@ -92,9 +114,10 @@ test('G5c · homonyms read apart, dated, and no row leads anywhere', { tag: '@fl
   await expect(view(page).getByRole('link')).toHaveCount(0);
   await rows(page).nth(1).click();
   await expect(rows(page)).toHaveCount(3);
-  expect(calls).toEqual([{ blockages: { epoch: 'demo' } }]);
+  // Each reading of the board brings its decision and its conversation with it.
+  expect(calls.filter((q) => !('decision' in q || 'conversation' in q))).toEqual([{ blockages: { epoch: 'demo' } }]);
   await page.keyboard.press('Escape');
-  await expect(opener(page)).toBeFocused();
+  await expect(source(page)).toBeFocused();
 });
 
 test('G5c · a host with one word for both says blocked or in error', { tag: '@flow' }, async ({ page }) => {
@@ -135,6 +158,24 @@ test('G5c · the 101st session is reached, and each page keeps its own date', { 
   ]);
 });
 
+test('G5c · a reading that lasts gives its end the day only when it is another one', { tag: '@flow' }, async ({ page }) => {
+  const { blockages } = await start(page, { items: crowd() });
+  await consult(page, 100);
+  for (const [first, last, said] of [
+    ['2026-12-14T20:00:00Z', '2026-12-14T20:01:00Z', 'd’hier, 21:00 à 21:01'],
+    ['2026-12-12T20:00:00Z', '2026-12-12T20:01:00Z', 'de samedi, 21:00 à 21:01'],
+    ['2026-12-14T22:59:30Z', '2026-12-14T23:00:30Z', 'd’hier, 23:59 jusqu’à 00:00'],
+    ['2026-12-13T22:59:30Z', '2026-12-13T23:00:30Z', 'de dimanche, 23:59 jusqu’à hier, 00:00'],
+  ]) {
+    blockages.now = Date.parse(first);
+    await reload(page).click();
+    await expect(rows(page)).toHaveCount(100);
+    blockages.now = Date.parse(last);
+    await more(page).click();
+    await expect(view(page).getByText(`Relevé ${said} · 130 sessions ouvertes`)).toBeVisible();
+  }
+});
+
 // Only a whole population without any block may say that nobody is blocked.
 const free = /Aucun agent bloqué/;
 for (const [title, items, says, never] of [
@@ -145,7 +186,7 @@ for (const [title, items, says, never] of [
 ] as [string, Session[], RegExp, RegExp][])
   test(`G5c · ${title} reads as exactly that`, { tag: '@flow' }, async ({ page }) => {
     await start(page, { items });
-    await opener(page).click();
+    await tool(page, name);
     await expect(view(page).getByText(says)).toBeVisible();
     await expect(view(page)).not.toContainText(never);
     await expect(rows(page)).toHaveCount(0);
@@ -186,7 +227,7 @@ test('G5c · a cut observation says what it leaves out and offers no next page',
 test('G5c · busy on the first page shows no list and waits', { tag: '@flow' }, async ({ page }) => {
   const { blockages } = await start(page);
   blockages.absent = 'busy';
-  await opener(page).click();
+  await tool(page, name);
   await expect(view(page).getByText(/Un autre relevé est en cours/)).toBeVisible();
   await expect(rows(page)).toHaveCount(0);
   await expect(view(page)).not.toContainText(/Aucun agent|Aucune session/);
@@ -230,12 +271,14 @@ test('G5c · without the capability nothing new is offered or asked', { tag: '@f
       },
     },
   );
-  await expect(opener(page)).toHaveCount(0);
-  await expect(menu(page)).toHaveCount(0);
-  await expect(main(page).getByRole('button', { name: 'Accès par dépôt', exact: true })).toBeVisible();
+  expect(await offered(page)).toEqual(['Accès par dépôt']);
   // Older peers keep their terminal guidance, on the board and in the queue.
-  await expect(summary(page)).toContainText('fleet control');
-  await page.getByRole('button', { name: 'Toutes les demandes' }).click();
+  await openCheck(page);
+  await expect(request(page)).toContainText('Iris, à vérifier\u00a0:');
+  await expect(request(page)).toContainText('fleet control');
+  await expect(request(page).getByRole('button', { name: /agents bloqués/ })).toHaveCount(0);
+  await expect(opening(page)).toContainText('Une demande n’est pas dans ce relevé. Consulte le détail sur ce poste avec fleet control');
+  await find(page, 'Toutes les demandes');
   await expect(queue(page).getByRole('note')).toContainText(/Agents bloqués · Consulte le détail sur ce poste avec fleet control/);
   await expect(queue(page).getByRole('button', { name: /agents bloqués/ })).toHaveCount(0);
   expect(rig.chat.blockages.calls).toEqual([]);
@@ -244,8 +287,9 @@ test('G5c · without the capability nothing new is offered or asked', { tag: '@f
 test('G5c · alone, it is reached with an empty board and reads nothing else', { tag: '@flow' }, async ({ page }) => {
   const { chat } = await start(page, { adjust: empty });
   await expect(page.getByRole('button', { name: 'Toutes les demandes' })).toHaveCount(0);
-  await expect(menu(page)).toHaveCount(0);
-  await expect(summary(page)).toHaveCount(0);
+  expect(await offered(page)).toEqual([name]);
+  await expect(request(page)).toHaveCount(0);
+  await expect(headline(page)).toContainText('Rien ne t’attend.');
   await consult(page, 3);
   await expect(view(page).getByRole('button', { name: 'Retour aux demandes' })).toHaveCount(0);
   expect(chat.queue.calls).toEqual([]);
@@ -261,11 +305,13 @@ test('G5c · a blocked-only summary leads straight to the agents', { tag: '@flow
       b.needsYou.blocked = { items: [{ name: 'iris' }, { name: 'iris' }], more: 1 };
     },
   });
-  await expect(summary(page)).not.toContainText(/attend ton aide|attend ta réponse/i);
-  await expect(summary(page)).toContainText('Résumé seul');
-  await expect(summary(page)).not.toContainText('fleet control');
-  await expect(summary(page).getByRole('button')).toHaveText(['Voir les agents bloqués']);
-  const link = summary(page).getByRole('button', { name: 'Voir les agents bloqués' });
+  await expect(opening(page)).not.toContainText(/attend ton aide|attend ta réponse/i);
+  await expect(headline(page)).toContainText('Deux vérifications t’attendent.');
+  await openCheck(page);
+  await expect(request(page).locator('h2')).toHaveText('Cet agent est bloqué.');
+  await expect(opening(page)).not.toContainText('fleet control');
+  await expect(opening(page).getByRole('button', { name: /^(Voir|Consulter|Toutes)/ })).toHaveText(['Voir les agents bloqués', 'Voir les agents bloqués']);
+  const link = request(page).getByRole('button', { name: 'Voir les agents bloqués' });
   expect(blockages.calls).toHaveLength(0);
   await link.press('Enter');
   await expect(rows(page)).toHaveCount(3);
@@ -290,18 +336,19 @@ test('G5c · the summary offers each route its needs call for', { tag: '@flow' }
       b.needsYou.unknown.more = 1;
     },
   });
-  const routes = summary(page).getByRole('button');
-  await expect(routes).toHaveText(['Consulter les demandes', 'Voir les agents bloqués', 'Voir les accès par dépôt']);
-  await expect(summary(page)).not.toContainText('fleet control');
+  const routes = opening(page).getByRole('button');
+  await expect(opening(page)).toContainText('Quatre demandes ne sont pas dans ce relevé.');
+  await expect(routes).toHaveText(['Toutes les demandes', 'Voir les agents bloqués', 'Voir les accès']);
+  await expect(opening(page)).not.toContainText('fleet control');
   blocked = 0;
   await rig.refresh();
-  await expect(routes).toHaveText(['Consulter les demandes', 'Voir les accès par dépôt']);
+  await expect(routes).toHaveText(['Toutes les demandes', 'Voir les accès']);
   [blocked, trust] = [1, 1];
   rig.chat.access.enabled = false;
   await rig.refresh();
   // What no route reaches keeps its own guidance.
-  await expect(routes).toHaveText(['Consulter les demandes', 'Voir les agents bloqués']);
-  await expect(summary(page)).toContainText(/Accès à vérifier · Consulte le détail sur ce poste avec fleet control/);
+  await expect(routes).toHaveText(['Toutes les demandes', 'Voir les agents bloqués']);
+  await expect(opening(page)).toContainText(/Consulte le détail sur ce poste avec fleet control/);
 });
 
 test('G5c · the queue leads to the agents and back, one private list at a time', { tag: '@flow' }, async ({ page }) => {
@@ -311,6 +358,7 @@ test('G5c · the queue leads to the agents and back, one private list at a time'
     adjust: (b) => {
       empty(b);
       b.needsYou.blocked.more = 3;
+      b.needsYou.unknown.more = 2;
     },
   });
   chat.queue.items = entries('unknown', 2, now, 'u');
@@ -335,69 +383,91 @@ test('G5c · the queue leads to the agents and back, one private list at a time'
   await expect(all).toBeFocused();
 });
 
-test('G5c · the shared entry reads the chosen observation only, by keyboard', { tag: '@flow' }, async ({ page }) => {
+test('G5c · the menu reads the chosen observation only, by keyboard', { tag: '@flow' }, async ({ page }) => {
   const { blockages, chat } = await start(page, { checks: true, adjust: empty });
-  await expect(opener(page)).toHaveCount(0);
-  await expect(main(page).getByRole('button', { name: 'Accès par dépôt', exact: true })).toHaveCount(0);
+  // The menu of the bar is the only way to them.
+  await expect(main(page).getByRole('button', { name: /Agents bloqués|Accès par dépôt|Vérif/ })).toHaveCount(0);
   const items = page.getByRole('menuitem');
-  await menu(page).focus();
+  const blocked = items.filter({ hasText: name });
+  await source(page).focus();
   await page.keyboard.press('Enter');
-  await expect(items).toHaveText(['Agents bloqués', 'Accès par dépôt']);
+  await expect(items).toHaveText([
+    'Tous les sujets',
+    /^Actualiser/,
+    'Diagnostic',
+    'Agents bloqués',
+    'Accès par dépôt',
+    /^Raccourcis/,
+  ]);
   await expect(items.nth(0)).toBeFocused();
   // Opening it or leaving it reads nothing, and no letter leaves the space.
   await page.keyboard.press('p');
   await page.keyboard.press('Escape');
   await expect(items).toHaveCount(0);
-  await expect(menu(page)).toBeFocused();
+  await expect(source(page)).toBeFocused();
   expect([blockages.calls, chat.access.calls]).toEqual([[], []]);
 
   await page.keyboard.press('Enter');
   await expect(items.nth(0)).toBeFocused();
+  // Past the two sources, « Actualiser » and « Diagnostic ».
+  for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowDown');
+  await expect(blocked).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(rows(page)).toHaveCount(3);
   await expect(view(page).getByRole('button', { name: 'Fermer' })).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(view(page)).toHaveCount(0);
-  await expect(menu(page)).toBeFocused();
+  await expect(source(page)).toBeFocused();
   expect([blockages.calls.length, chat.access.calls.length]).toEqual([1, 0]);
 
   await page.keyboard.press('Enter');
   await expect(items.nth(0)).toBeFocused();
-  await page.keyboard.press('ArrowDown');
+  for (let i = 0; i < 6; i++) await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Enter');
   await expect(access(page).locator('[data-reference]')).toHaveCount(1);
   await page.keyboard.press('Escape');
-  await expect(menu(page)).toBeFocused();
+  await expect(source(page)).toBeFocused();
   expect([blockages.calls.length, chat.access.calls.length]).toEqual([1, 1]);
 
   // The pointer takes the same way and gets the same focus back.
-  await menu(page).click();
-  await items.nth(0).click();
+  await source(page).click();
+  await blocked.click();
   await expect(rows(page)).toHaveCount(3);
   await page.keyboard.press('Escape');
-  await expect(menu(page)).toBeFocused();
+  await expect(source(page)).toBeFocused();
 });
 
-test('G5c · losing a menu option restores neutral focus without opening its neighbour', { tag: '@flow' }, async ({ page }) => {
+test('G5c · a tool that leaves an open menu keeps its line, does nothing and opens no neighbour', { tag: '@flow' }, async ({ page }) => {
   await page.clock.install({ time: now });
   const rig = await start(page, { checks: true, adjust: empty });
-  await menu(page).press('Enter');
-  await expect(page.getByRole('menuitem').first()).toBeFocused();
+  const item = (await menu(page)).getByRole('menuitem', { name });
+  await item.focus();
+  const place = await item.boundingBox();
   rig.blockages.enabled = false;
   await page.clock.runFor(6_000);
-  await expect(page.getByRole('menuitem')).toHaveCount(0);
-  await expect(main(page).getByRole('heading', { name: 'Fleet', exact: true })).toBeFocused();
+  await expect(item).toBeDisabled();
+  await expect(item).toBeFocused();
+  expect(await item.boundingBox()).toEqual(place);
   await page.keyboard.press('Enter');
+  await page.clock.runFor(1_000);
   expect([rig.blockages.calls, rig.chat.access.calls]).toEqual([[], []]);
   await expect(access(page)).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await page.clock.runFor(1_000);
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await expect(source(page)).toBeFocused();
+  // Opened again, the menu holds what Fleet offers now.
+  await menu(page);
+  await expect(item).toHaveCount(0);
+  await expect(page.getByRole('menuitem', { name: 'Accès par dépôt' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.clock.runFor(1_000);
   const draft = page.getByRole('textbox', { name: 'Message à Fleet' });
   await draft.fill('Toujours ici');
   rig.blockages.enabled = true;
   await page.clock.runFor(6_000);
-  await expect(menu(page)).toBeVisible();
   rig.chat.access.enabled = false;
   await page.clock.runFor(6_000);
-  await expect(opener(page)).toBeVisible();
   await expect(draft).toBeFocused();
   await expect(draft).toHaveValue('Toujours ici');
 });
@@ -405,22 +475,20 @@ test('G5c · losing a menu option restores neutral focus without opening its nei
 test('G5c · a choice made after the link dropped reads nothing', { tag: '@flow' }, async ({ page }) => {
   await page.clock.install({ time: now });
   const rig = await start(page, { checks: true, adjust: empty });
-  await menu(page).click();
-  const item = page.getByRole('menuitem', { name: 'Agents bloqués' });
-  await expect(item).toBeVisible();
+  const item = (await menu(page)).getByRole('menuitem', { name });
+  await expect(item).toBeEnabled();
   const held = rig.holdRequest('snapshot');
   await page.clock.runFor(6_000);
   await expect.poll(held.waiting).toBe(true);
   held.release('unavailable');
-  await expect(menu(page)).toBeDisabled();
-  await item.click();
+  await expect(item).toBeDisabled();
+  await item.click({ force: true });
   await page.clock.runFor(1_000);
-  await expect(item).toHaveCount(0);
   await expect(view(page)).toHaveCount(0);
   expect([rig.blockages.calls, rig.chat.access.calls]).toEqual([[], []]);
 });
 
-test('G5c · access needs alone come first in the shared entry', { tag: '@flow' }, async ({ page }) => {
+test('G5c · access needs alone come first in the queue, the menu keeps its order', { tag: '@flow' }, async ({ page }) => {
   await start(page, {
     checks: true,
     attention: true,
@@ -429,10 +497,8 @@ test('G5c · access needs alone come first in the shared entry', { tag: '@flow' 
       b.needsYou.trust.more = 1;
     },
   });
-  await menu(page).click();
-  await expect(page.getByRole('menuitem')).toHaveText(['Accès par dépôt', 'Agents bloqués']);
-  await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: 'Toutes les demandes' }).click();
+  expect(await offered(page)).toEqual(['Agents bloqués', 'Accès par dépôt']);
+  await find(page, 'Toutes les demandes');
   await expect(queue(page).getByRole('note').getByRole('button')).toHaveText([
     'Voir les accès par dépôt',
     'Voir les agents bloqués',
@@ -442,10 +508,10 @@ test('G5c · access needs alone come first in the shared entry', { tag: '@flow' 
 test('G5c · an error says nothing of the host and reads nothing by itself', { tag: '@flow' }, async ({ page }) => {
   const rig = await start(page);
   const held = rig.holdRequest('blockages');
-  await opener(page).click();
+  await tool(page, name);
   await expect.poll(held.waiting).toBe(true);
   held.release(secret);
-  await expect(view(page).getByText(/Connexion interrompue/)).toBeVisible();
+  await expect(view(page).getByText(/Hors connexion/)).toBeVisible();
   await expect(reload(page)).toBeFocused();
   await page.waitForTimeout(150);
   expect(rig.blockages.calls).toHaveLength(0);
@@ -518,7 +584,7 @@ for (const cause of ['a restart', 'another journal', 'a failed board read', 'a l
     } else await page.clock.runFor(6_000);
     if (cause === 'a lost capability' || cause === 'another journal') {
       await expect(view(page)).toHaveCount(0);
-      await expect(opener(page)).toHaveCount(cause === 'another journal' ? 1 : 0);
+      expect(await offered(page)).toEqual(cause === 'another journal' ? [name] : []);
     } else {
       await expect(view(page).getByText(/Fleet a redémarré ou la connexion a changé/)).toBeVisible();
       await expect(view(page)).not.toContainText(/iris|sessions ouvertes/);
@@ -531,13 +597,13 @@ test('G5c · a page read before closing or a restart never lands after it', { ta
   const rig = await start(page);
   const old = rig.blockages.handle({ epoch: 'demo' });
   const held = rig.holdRequest('blockages');
-  await opener(page).click();
+  await tool(page, name);
   await expect.poll(held.waiting).toBe(true);
   await page.keyboard.press('Escape');
   await expect(view(page)).toHaveCount(0);
-  await expect(opener(page)).toBeFocused();
+  await expect(source(page)).toBeFocused();
   const next = rig.holdRequest('blockages');
-  await opener(page).click();
+  await tool(page, name);
   await expect.poll(next.waiting).toBe(true);
   held.release(old);
   await page.clock.runFor(150);
@@ -556,12 +622,13 @@ test('G5c · a refusal removes the list and every entry to it', { tag: '@flow' }
     checks: true,
     adjust: (b) => void (b.needsYou.blocked.more = 2),
   });
-  await summary(page).getByRole('button', { name: 'Voir les agents bloqués' }).click();
+  await opening(page).getByRole('button', { name: 'Voir les agents bloqués' }).click();
   await expect(rows(page)).toHaveCount(100);
   rig.options.refuse = true;
   await more(page).click();
   await expect(view(page)).toHaveCount(0);
-  await expect(page.getByRole('button', { name: /agents bloqués|Vérifications/i })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /agents bloqués/i })).toHaveCount(0);
+  expect(await offered(page)).toEqual([]);
   await expect(page.getByRole('navigation', { name: 'Espaces' })).toBeVisible();
 });
 
@@ -569,7 +636,8 @@ test('G5c · another source starts empty and names its own host', { tag: '@flow'
   const rig = await start(page);
   await consult(page, 3);
   await page.keyboard.press('Escape');
-  await page.getByRole('combobox', { name: 'Source' }).selectOption('macbook-work');
+  await choose(page, 'macbook-work');
+  await expect(source(page)).toHaveAccessibleName(/macbook-work, tout est à jour/);
   await expect(view(page)).toHaveCount(0);
   rig.blockages.calls.length = 0;
   await consult(page, 3);
@@ -631,12 +699,11 @@ test('G5c · the view leaves drafts alone, stores nothing and shows no path', { 
   const stored = () => page.evaluate(() => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }));
   const before = await stored();
   const top = await main(page).evaluate((el) => el.scrollTop);
-  await menu(page).click();
-  await page.getByRole('menuitem', { name }).click();
+  await tool(page, name);
   await expect(rows(page)).toHaveCount(3);
   expect(await view(page).innerHTML()).not.toMatch(/\/(Users|home|tmp)\//);
   await page.keyboard.press('Escape');
-  await expect(menu(page)).toBeFocused();
+  await expect(source(page)).toBeFocused();
   expect(await main(page).evaluate((el) => el.scrollTop)).toBe(top);
   await expect(editor(page).getByRole('textbox')).toHaveValue('Même présentation');
   expect(await stored()).toBe(before);
@@ -646,7 +713,7 @@ test('G5c · the view leaves drafts alone, stores nothing and shows no path', { 
 
 // The compact decision must not pay for the second observation.
 for (const eligible of [false, true])
-  test(`G5c · both observations cost the decision no height, ${eligible ? 'long' : 'short'} header`, { tag: '@component' }, async ({ page }) => {
+  test(`G5c · both observations cost the decision no height, ${eligible ? 'with' : 'without'} a line above the field`, { tag: '@component' }, async ({ page }) => {
     await page.setViewportSize({ width: 900, height: 650 });
     const eight = (b: Reading) => {
       const [first] = b.needsYou.questions.items;
@@ -654,12 +721,12 @@ for (const eligible of [false, true])
     };
     const rig = await start(page, { attention: true, checks: true, eligible, adjust: eight });
     const top = async () => Math.round((await editor(page).boundingBox())!.y);
-    await expect(menu(page)).toBeInViewport();
-    await expect(main(page).locator('[data-part=decision-picker]')).toHaveText(/8 décisions/);
+    await expect(source(page)).toBeInViewport();
+    await expect(headline(page)).toHaveText(/Huit décisions t’attendent\./);
     const both = await top();
     rig.blockages.enabled = false;
     await rig.refresh();
-    await expect(main(page).getByRole('button', { name: 'Accès par dépôt', exact: true })).toBeVisible();
+    expect(await offered(page)).toEqual(['Accès par dépôt']);
     expect(both).toBeLessThanOrEqual(await top());
   });
 
@@ -674,7 +741,7 @@ for (const [width, height] of [[900, 650], [1280, 800], [1680, 910]] as const)
         checks: true,
       });
       blockages.state = 'blockedOrError';
-      await menu(page).press('Enter');
+      await source(page).press('Enter');
       await expect(page.getByRole('menu')).toBeInViewport({ ratio: 1 });
       await page.getByRole('menuitem', { name }).press('Enter');
       await expect(rows(page)).toHaveCount(100);
@@ -696,24 +763,29 @@ for (const [width, height] of [[900, 650], [1280, 800], [1680, 910]] as const)
     });
 
 test('I2 review · empty roster reaches a dated check only by gesture, returning to the field', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize({ width: 1680, height: 910 });
+  await page.setViewportSize({ width: 2560, height: 1440 });
   const { chat } = await start(page, { checks: true, adjust(b) {
     empty(b);
     b.desktop.agents = [];
     b.desktop.missions = [];
     b.desktop.others = [];
   } });
-  const rail = page.getByRole('complementary', { name: 'Agents' });
-  await expect(rail.getByRole('button', { name: 'Voir les agents bloqués' })).toBeVisible();
+  const check = (await every(page)).getByRole('button', { name: 'Voir les agents bloqués' });
+  await expect(check).toBeVisible();
+  await page.keyboard.press('Escape');
   await page.setViewportSize({ width: 900, height: 650 });
   const input = page.getByRole('textbox', { name: 'Message à Fleet' });
   await input.fill('Mon brouillon');
   await page.keyboard.press('Control+k');
-  await page.getByRole('button', { name: /Activités observées/ }).click();
+  await page.getByRole('searchbox').fill('Tous les sujets');
+  await page.keyboard.press('Enter');
+  await expect(check).toBeVisible();
   expect(chat.blockages.calls).toEqual([]);
-  await page.getByRole('dialog').getByRole('button', { name: 'Voir les agents bloqués' }).click();
+  await check.click();
   await expect(rows(page)).toHaveCount(3);
   expect(chat.blockages.calls).toHaveLength(1);
+  await page.keyboard.press('Escape');
+  await expect(check).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(input).toBeFocused();
   await expect(input).toHaveValue('Mon brouillon');
@@ -753,9 +825,49 @@ test('I2 review · dropping the link while searching for duplicate repositories 
   await page.clock.runFor(6_000);
   await expect.poll(held.waiting).toBe(true);
   held.release('unavailable');
-  await expect(page.locator('[data-part=status]')).toContainText('Dernier relevé');
+  await expect(stopped(page)).toContainText('Relevé indisponible depuis');
   await item.click();
   await expect(access(page)).toHaveCount(0);
   await expect(page.getByText('Absent du dernier relevé')).toBeVisible();
   expect(rig.chat.access.calls).toEqual([]);
 });
+
+for (const [change, drop] of [
+  ['the link fell', false],
+  ['Fleet stopped offering it', true],
+] as const)
+  test(`A tool found before ${change} opens nothing and says so`, { tag: '@flow' }, async ({ page }) => {
+    await page.clock.install({ time: now });
+    let gone = false;
+    const rig = await start(page, {
+      checks: true,
+      adjust: (board) => {
+        empty(board);
+        board.sources[0].stale = gone;
+      },
+    });
+    await page.keyboard.press('p');
+    await page.keyboard.press('Control+k');
+    await page.getByRole('searchbox').fill('bloqués');
+    const item = page.getByRole('group', { name: 'Menu' }).getByRole('option');
+    await expect(item).toHaveText(name);
+    if (drop) {
+      gone = true;
+      rig.blockages.enabled = false;
+      await page.clock.runFor(6_000);
+      // The reading without the tool also has a late source. Once its line shows, the page has that reading.
+      await expect(page.locator('[data-part=late]')).toContainText('GitHub ne répond plus');
+    } else {
+      const held = rig.holdRequest('snapshot');
+      await page.clock.runFor(6_000);
+      await expect.poll(held.waiting).toBe(true);
+      held.release('unavailable');
+      await expect(stopped(page)).toContainText('Relevé indisponible depuis');
+    }
+    await item.click();
+    await expect(page.locator('#notices')).toHaveText(name + ' · Absent du dernier relevé');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    // A tool opens over the page and moves nothing. One that is gone does not either.
+    await expect(page.locator('nav [aria-current]')).toHaveAccessibleName('Mes PR');
+    expect([rig.blockages.calls, rig.chat.access.calls]).toEqual([[], []]);
+  });

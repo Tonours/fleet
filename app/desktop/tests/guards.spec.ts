@@ -2,6 +2,7 @@ import { test, expect, type Locator, type Page } from '@playwright/test';
 import {
   confirm,
   attention,
+  choose,
   faint,
   filled,
   invitation,
@@ -22,22 +23,24 @@ const sizes = [
   [1440, 900],
 ];
 
-async function centred(page: Page) {
+/** The search hangs from one place: its results change its height, and its field stays still. */
+async function centred(page: Page, hangs = false) {
   for (const [width, height] of sizes) {
     await page.setViewportSize({ width, height });
     const box = (await page.getByRole('dialog').boundingBox())!;
     expect(Math.abs(box.x + box.width / 2 - width / 2), width + ' px').toBeLessThan(1.5);
-    expect(Math.abs(box.y + box.height / 2 - height / 2), width + ' px').toBeLessThan(1.5);
+    if (hangs) expect(Math.abs(box.y - Math.min(0.14 * height, 128)), width + ' px').toBeLessThan(1.5);
+    else expect(Math.abs(box.y + box.height / 2 - height / 2), width + ' px').toBeLessThan(1.5);
   }
   await page.setViewportSize({ width: 900, height: 720 });
 }
 
-test('T1 · every dialog stays centred', { tag: '@flow' }, async ({ page }) => {
+test('T1 · every dialog stays centred, and the search hangs from one place', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true);
   for (const key of ['?', 'Control+k']) {
     await page.getByRole('main').focus();
     await page.keyboard.press(key);
-    await centred(page);
+    await centred(page, key === 'Control+k');
     await page.keyboard.press('Escape');
   }
   await page.keyboard.press('p');
@@ -62,7 +65,7 @@ async function misfits(page: Page) {
   for (const [width, height, root] of enlarged) {
     await page.setViewportSize({ width, height });
     await page.evaluate((px) => (document.documentElement.style.fontSize = px + 'px'), root);
-    const faults = await page.evaluate(async () => {
+    const read = () => page.evaluate(async () => {
       // Text zoom can switch the scroll owner once the header and footer have reflowed.
       await new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
       const layers = document.querySelectorAll('[role=dialog], [role=alertdialog]');
@@ -72,14 +75,16 @@ async function misfits(page: Page) {
       const box = layer.getBoundingClientRect();
       const inside = (r: DOMRect) =>
         r.left >= 0 && r.top >= 0 && r.right <= innerWidth + 0.5 && r.bottom <= innerHeight + 0.5;
-      if (
-        Math.abs(box.x + box.width / 2 - innerWidth / 2) > 1.5 ||
-        Math.abs(box.y + box.height / 2 - innerHeight / 2) > 1.5
-      )
-        faults.push('décentré');
+      if (Math.abs(box.x + box.width / 2 - innerWidth / 2) > 1.5) faults.push('décentré');
+      // The search hangs from one place, whatever its results make of its height.
+      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+      const off = layer.querySelector('[type=search]')
+        ? box.y - Math.min(0.14 * innerHeight, 8 * rem)
+        : box.y + box.height / 2 - innerHeight / 2;
+      if (Math.abs(off) > 1.5) faults.push('mal placé en hauteur');
       if (!inside(box)) faults.push('hors de la fenêtre');
       // Under 14rem of width the fixed parts may leave no room: the whole dialog then scrolls to its footer.
-      const narrow = innerWidth / parseFloat(getComputedStyle(document.documentElement).fontSize) < 14;
+      const narrow = innerWidth / rem < 14;
       if (layer.scrollHeight > layer.clientHeight + 1 && !narrow) faults.push('pied hors de vue');
       for (const el of [document.documentElement, layer, ...layer.querySelectorAll('*')])
         // The text of a one-line field scrolls inside it, a hidden label has no size.
@@ -108,6 +113,12 @@ async function misfits(page: Page) {
       layer.scrollTop = 0;
       return faults;
     });
+    let faults = await read();
+    // A busy machine draws the new scroll owner some frames later: only a fault that lasts counts.
+    for (let tries = 0; faults.length && tries < 10; tries++) {
+      await page.waitForTimeout(100);
+      faults = await read();
+    }
     found.push(...faults.map((fault) => `${width} x ${height} · ${root} px · ${fault}`));
   }
   await page.evaluate(() => document.documentElement.removeAttribute('style'));
@@ -135,7 +146,7 @@ test('AC-3 · each step of every dialog fits at 150 % and 200 %', { tag: '@flow'
 });
 
 const asking: Record<string, (page: Page) => Promise<void>> = {
-  'Arrêter le suivi de « Navigation » ?': async (page) => {
+  'Arrêter le suivi de « Simplifier les menus » ?': async (page) => {
     let tick = 0;
     const { chat, refresh } = await open(
       page,
@@ -214,12 +225,15 @@ test('T3 · one filled action at most, always the expected one', { tag: '@flow' 
 
 test('T3 · talking or retrying leads when there is nothing to answer', { tag: '@flow' }, async ({ page }) => {
   const { state, refresh } = await open(page, undefined, true);
-  await expect(page.getByRole('textbox', { name: 'Message à Fleet' })).toBeVisible();
+  const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+  await expect(page.getByRole('button', { name: 'Envoyer', exact: true })).toBeVisible();
+  expect(await filled(page)).toEqual(['M’en parler']);
+  await input.fill('Point rapide');
   expect(await filled(page)).toEqual(['Envoyer']);
   state.offline = true;
   await refresh();
   expect(await filled(page)).toEqual(['Envoyer']);
-  await page.getByLabel('Source Fleet').selectOption('macbook-work');
+  await choose(page, 'macbook-work');
   await expect(page.getByRole('button', { name: 'Réessayer' })).toBeVisible();
   expect(await filled(page)).toEqual(['Réessayer']);
 });
@@ -321,6 +335,8 @@ test('T7 · drafts keep their storage keys', { tag: '@flow' }, async ({ page }) 
   const head = prefix + 'proof:atelier/portail#42:1eea25e893388db5b4cb999009c2860dbabca7f9:';
   expect(await keys()).toEqual([
     prefix + 'decision:group:draft',
+    // What the window proposes to send, beside the text of the owner.
+    prefix + 'global:about:draft',
     prefix + 'global:draft',
     head + 'correct:draft',
     head + 'scenario:mobile:draft',

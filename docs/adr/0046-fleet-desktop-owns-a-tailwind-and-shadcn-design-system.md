@@ -38,3 +38,27 @@ Greys with some blue, five sizes of corner, ten sizes of text, shadows under wha
 - Red is the word of a button that destroys, not its ground. The filled button is the one that goes on.
 
 `tests/rig.ts` measures these rules on every surface, light and dark, except the distances, with the contrasts it already held: 4.5:1 for a text, 3:1 for the outline of a control.
+
+## Amendment: two durations and one curve (2026-12-28)
+
+Durations of 90, 100, 120 and 160 ms stood side by side with two curves, and most controls changed without any transition.
+
+- What answers a gesture takes 100 ms (`--quick`): the tint of a line or a button, the outline of a field, the arrow of a fold.
+- What arrives takes 160 ms (`--settle`): a column fades in, a menu or a dialog also comes from 4 px under its place.
+- Both use one curve, `--out`. Tailwind's own default duration and curve point to the first pair.
+- A button has a pressed state. The mark of a keyboard focus shows at once.
+- Nothing moves on a refresh, on live output or on a scroll position, and nothing moves under `prefers-reduced-motion`.
+
+## Amendment: a dialog stands out in the dark (2026-12-28)
+
+In the dark a dialog had the grey of the page and a veil of 16 %, so nothing told it from what it covered.
+
+- A dialog has the ground of a menu, `--popover`, and what stands in it is one grey lighter too (`.layer`). The veil is 48 % in the dark, 16 % in the light.
+- A line of 1 px divides its title and its actions from what scrolls.
+- The search hangs at 14 % of the window, 128 px at most, and takes the height of its results. Its field stays still.
+
+## Amendment: one ground for every list (2026-12-28)
+
+- The list of **Mes PR** and **Reviews** has the ground of the lists of Fleet, `--surface-subtle`.
+- On that ground the row in use is `--rail` and the one that has the keyboard `--rail-strong`: the usual tint was 1.04:1 there.
+- Tabs have the line of the spaces, and their words start where the title starts.

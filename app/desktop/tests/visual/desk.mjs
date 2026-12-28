@@ -2,6 +2,12 @@ import { expect } from '@playwright/test';
 import { join } from 'node:path';
 import { open, faint, filled } from '../rig.ts';
 
+/** The reading is over. The window before the menu of the bar said it on its « Actualiser » button. */
+export async function read(page) {
+  const button = page.getByRole('button', { name: 'Actualiser', exact: true, disabled: false });
+  await expect(page.locator('main[aria-busy=false]').or(button)).toBeVisible();
+}
+
 export async function dialogues(page, save, settle) {
   for (const [key, name] of [
     ['?', 'help'],
@@ -116,8 +122,11 @@ export async function compareDesk(page, expected, save, record) {
   expect(b.height).toBe(a.height);
 }
 
+/** The two images of the question, where the build draws them: over its answers, or on the page beside them. */
+const pictures = ':is([data-part=ask-decision], [data-part=subject]) button[aria-label^="Agrandir"]';
+
 export async function measureChiefDecision(page) {
-  return page.evaluate(() => {
+  return page.evaluate((pictures) => {
     const rect = (selector) => document.querySelector(selector).getBoundingClientRect().toJSON();
     const heading = '[data-part=priority] h2';
     return {
@@ -125,27 +134,36 @@ export async function measureChiefDecision(page) {
       card: rect('[data-part=ask-decision]'),
       title: rect(heading),
       font: getComputedStyle(document.querySelector(heading)).fontSize,
-      previews: [...document.querySelectorAll('[data-part=ask-decision] img')].map((el) =>
-        el.closest('button').getBoundingClientRect().toJSON(),
-      ),
+      previews: [...document.querySelectorAll(pictures)].map((el) => el.getBoundingClientRect().toJSON()),
+      scales: [...document.querySelectorAll(pictures + ' img')].map((img) => {
+        const { width, height } = img.getBoundingClientRect();
+        return Math.min(width / img.naturalWidth, height / img.naturalHeight);
+      }),
       gutter: innerWidth - document.querySelector('main').clientWidth,
     };
-  });
+  }, pictures);
 }
 
 export async function compareChiefDecision(page, save, record, settle) {
   const button = page.getByRole('button', { name: /Agrandir.*Griser/ });
   await expect(button).toBeVisible();
   await page
-    .locator('[data-part=ask-decision] img')
+    .locator(pictures + ' img')
     .evaluateAll((imgs) => Promise.all(imgs.map((img) => img.decode())));
   const actual = await measureChiefDecision(page);
   record('compare', actual);
   expect(actual.previews).toHaveLength(2);
+  for (const image of await page.locator(pictures).all()) await expect(image).toBeInViewport({ ratio: 1 });
+  expect(actual.scales[0]).toBeCloseTo(actual.scales[1], 3);
   const [a, b] = actual.previews;
-  expect(a.y).toBe(b.y);
-  expect(a.height).toBe(b.height);
-  expect(b.x).toBeGreaterThan(a.right);
+  if (a.y === b.y) {
+    expect(a.height).toBe(b.height);
+    expect(b.x).toBeGreaterThan(a.right);
+  } else {
+    expect(a.width).toBe(b.width);
+    expect(b.x).toBe(a.x);
+    expect(b.y).toBeGreaterThan(a.bottom);
+  }
   if (settle) await settle(page);
   await save('compare');
 
@@ -176,10 +194,7 @@ export async function conversationScene(page, dist, now, file, settle, isDark) {
     true,
     { dist, now },
   );
-  await expect(page.getByRole('button', { name: 'Actualiser', exact: true })).toHaveAttribute(
-    'aria-disabled',
-    'false',
-  );
+  await read(page);
   await expect(page.locator('[data-part=return]')).toBeVisible();
   await expect(page.locator('[data-part=priority]')).toHaveCount(0);
   await expect(page.getByRole('textbox', { name: 'Message à Fleet' })).toBeEditable();

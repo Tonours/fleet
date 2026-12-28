@@ -1,7 +1,8 @@
 import { test, expect } from '@playwright/test';
-import { open } from './rig';
+import { about, open, poll, stopped } from './rig';
 import type { Reading } from '../src/desktop';
 import { personal, personalPage } from './personal';
+import { readAt } from './scenario';
 
 test(
   'Read GitHub details without linked proofs and show the limits of each section',
@@ -63,7 +64,7 @@ test(
     await expect.poll(held.calls).toBe(1);
     held.release('timeout');
     await expect(page.getByText(/Lecture GitHub incomplète/)).toBeVisible();
-    await expect(page.getByText(/GitHub lu le/)).toBeVisible();
+    await expect(page.getByText(/GitHub lu à \d\d:\d\d/)).toBeVisible();
     await expect(page.getByRole('button', { name: 'Lire les fichiers' })).toBeDisabled();
     await page.getByRole('button', { name: 'Actualiser le détail' }).click();
     await expect(page.getByRole('button', { name: 'Lire les fichiers' })).toBeEnabled();
@@ -210,7 +211,7 @@ test('An unavailable list keeps the dated detail and pauses reads', { tag: '@flo
   await page.getByRole('button', { name: 'Fichiers', exact: true }).click();
   available = false;
   await rig.refresh();
-  await expect(page.getByText(/GitHub lu le/)).toBeVisible();
+  await expect(page.getByText(/GitHub lu à \d\d:\d\d/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Lire les fichiers' })).toBeDisabled();
   available = true;
   await rig.refresh();
@@ -236,9 +237,7 @@ test(
     await comments.click();
     const held = rig.holdRequest('personal');
     head = 'b'.repeat(40);
-    await page
-      .getByRole('button', { name: 'Actualiser', exact: true })
-      .evaluate((button) => (button as HTMLElement).click());
+    await poll(page);
     await expect.poll(held.calls).toBe(1);
     await expect(page.getByText('Faut-il aussi masquer le raccourci ?')).toHaveCount(0);
     await expect(comments).toBeFocused();
@@ -308,9 +307,7 @@ test(
     await expect(page.getByRole('button', { name: 'Fichiers', exact: true })).toBeFocused();
     await page.getByText('icon.png · Modifié').click();
     head = 'b'.repeat(40);
-    await page
-      .getByRole('button', { name: 'Actualiser', exact: true })
-      .evaluate((button) => (button as HTMLElement).click());
+    await poll(page);
     await expect(page.getByRole('button', { name: 'Copier la révision ' + head })).toBeVisible();
     await expect(files).toBeFocused();
   },
@@ -332,12 +329,10 @@ test('A partial list cannot replace the chosen PR permanently', { tag: '@flow' }
   await page.getByRole('button', { name: /Ma sélection/ }).click();
   const files = page.getByRole('button', { name: 'Fichiers', exact: true });
   await files.click();
-  await expect(page.getByText(/GitHub lu le/)).toBeVisible();
+  await expect(page.getByText(/GitHub lu à \d\d:\d\d/)).toBeVisible();
   await page.getByRole('button', { name: 'Lire les fichiers' }).focus();
   partial = true;
-  await page
-    .getByRole('button', { name: 'Actualiser', exact: true })
-    .evaluate((button) => (button as HTMLElement).click());
+  await poll(page);
   await expect(page.getByRole('button', { name: /Ma sélection/ })).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Ma sélection' })).toBeVisible();
   await expect(files).toBeFocused();
@@ -356,8 +351,42 @@ test('A base-only change rereads the detail once', { tag: '@flow' }, async ({ pa
   await page.getByRole('button', { name: 'Lire les fichiers' }).click();
   await expect.poll(hold.calls).toBe(1);
   hold.release({ version: 1, state: 'changed' });
+  const reread = rig.holdRequest('personal');
+  await expect.poll(reread.calls).toBe(1);
+  await expect(page.getByText(/GitHub lu/)).toHaveCount(0);
+  reread.release(personalPage({ head: 'a'.repeat(40) }, readAt));
+  const again = rig.holdRequest('personal');
   await expect(page.getByRole('button', { name: 'Lire les fichiers' })).toBeEnabled();
-  await expect(page.getByText(/GitHub lu le/)).toBeVisible();
+  await expect(page.getByText(/GitHub lu à \d\d:\d\d/)).toBeVisible();
+  expect(again.calls()).toBe(0);
+});
+
+test('Files of the commit before never join the next one', { tag: '@flow' }, async ({ page }) => {
+  let head = 'a'.repeat(40);
+  const rig = await open(
+    page,
+    (b) => {
+      personal(b);
+      b.prs!.groups![0].items[0].head = head;
+    },
+    true,
+  );
+  await page.keyboard.press('p');
+  await page.getByRole('button', { name: 'Fichiers', exact: true }).click();
+  const before = rig.holdRequest('personal');
+  await page.getByRole('button', { name: 'Lire les fichiers' }).click();
+  await expect.poll(before.calls).toBe(1);
+  const late = personalPage({ head, files: 1 }, Date.now());
+  const after = rig.holdRequest('personal');
+  head = 'b'.repeat(40);
+  await rig.refresh();
+  await expect.poll(after.calls).toBe(1);
+  after.release(personalPage({ head }, Date.now()));
+  await expect(page.getByText('Fichiers · 0 sur 1')).toBeVisible();
+  before.release(late);
+  await rig.refresh();
+  await expect(page.getByText('Fichiers · 0 sur 1')).toBeVisible();
+  await expect(page.getByText(/icon\.png/)).toHaveCount(0);
 });
 
 test('Restoring proofs clears an old GitHub error', { tag: '@flow' }, async ({ page }) => {
@@ -420,11 +449,11 @@ test(
 test('A disconnected daemon keeps the dated PR without fresh reads', { tag: '@flow' }, async ({ page }) => {
   const rig = await open(page, personal, true);
   await page.keyboard.press('p');
-  await expect(page.getByText(/GitHub lu le/)).toBeVisible();
+  await expect(page.getByText(/GitHub lu à \d\d:\d\d/)).toBeVisible();
   rig.state.offline = true;
   await rig.refresh();
   await expect(page.getByText(/Dernière lecture disponible/)).toBeVisible();
-  await expect(page.getByText(/GitHub lu le/)).toBeVisible();
+  await expect(page.getByText(/GitHub lu à \d\d:\d\d/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Actualiser le détail' })).toBeDisabled();
 });
 
@@ -480,7 +509,7 @@ for (const [tab, name, extra] of [
   test('Focus after a slow read · ' + name, { tag: '@flow' }, async ({ page }) => {
     const rig = await open(page, personal, true);
     await page.keyboard.press('p');
-    await expect(page.getByText(/GitHub lu le/)).toBeVisible();
+    await expect(page.getByText(/GitHub lu à \d\d:\d\d/)).toBeVisible();
     const section = page.getByRole('button', { name: tab, exact: true });
     await section.click();
     const button = page.getByRole('button', { name, exact: true });
@@ -573,7 +602,7 @@ test('G4 · a late decision keeps a requested empty conversation and its send st
   await expect(input).toBeFocused();
   held.release(rig.chat.decisions.handle({ decision: { epoch: rig.state.epoch, id: 'group' } }));
   await expect(page.getByRole('radio').first()).toBeVisible();
-  await expect(page.locator('[data-part=message-unavailable]')).toBeInViewport({ ratio: 1 });
+  await expect(stopped(page)).toBeInViewport({ ratio: 1 });
   await expect(input).toBeFocused();
 });
 
@@ -595,7 +624,7 @@ test('G4 · a late decision keeps why nothing can be sent in view under a draft 
   await page.keyboard.type('quand le correctif est prêt.');
   held.release(rig.chat.decisions.handle({ decision: { epoch: rig.state.epoch, id: 'group' } }));
   await expect(page.getByRole('radio').first()).toBeAttached();
-  await expect(page.locator('[data-part=message-unavailable]')).toBeInViewport({ ratio: 1 });
+  await expect(stopped(page)).toBeInViewport({ ratio: 1 });
   await expect(input).toBeFocused();
 });
 
@@ -618,11 +647,12 @@ test('G4 · a late decision does not move a reader who scrolled after the jump, 
   await expect.poll(top).toBeLessThan(jumped);
   await expect(input).toBeInViewport();
   await page.keyboard.type('Vérifie');
-  const place = await top();
+  /** The decision grows above the field: the field keeps its place in the window. */
+  const place = (await input.boundingBox())!.y;
   held.release(rig.chat.decisions.handle({ decision: { epoch: rig.state.epoch, id: 'group' } }));
   await expect(page.getByRole('radio').first()).toBeAttached();
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
-  expect(await top()).toBe(place);
+  expect((await input.boundingBox())!.y).toBeCloseTo(place, 0);
   await expect(input).toBeFocused();
 });
 
@@ -643,8 +673,8 @@ test('G4 · a deliberate jump reveals the draft and returns to the comment after
   await expect(input).toBeFocused();
   await expect(input).toBeEditable();
   await expect(input).toBeInViewport({ ratio: 1 });
-  await expect(page.locator('[data-part=reference-chip]')).toBeInViewport({ ratio: 1 });
-  await expect(page.locator('[data-part=message-unavailable]')).toBeInViewport({ ratio: 1 });
+  await expect(about(page)).toBeInViewport({ ratio: 1 });
+  await expect(stopped(page)).toBeInViewport({ ratio: 1 });
   await expect(page.getByRole('button', { name: 'Envoyer', exact: true })).toBeDisabled();
   await input.fill('À vérifier');
   const main = page.getByRole('main');
@@ -691,7 +721,7 @@ test('G4 · a removed origin never silently opens its neighbour', { tag: '@flow'
   await expect(page.getByRole('heading', { name: 'Navigation mobile' })).toBeVisible();
   await page.getByRole('navigation', { name: 'Espaces' }).getByRole('button', { name: /^Fleet/ }).click();
   await expect(input).toHaveValue('Conserver cette note');
-  await expect(page.locator('[data-part=reference-chip]')).toContainText('PR #42');
+  await expect(about(page)).toContainText('PR #42');
 });
 
 test('G4 · reflow keeps the same comment when the inspector no longer fits beside it', { tag: '@flow' }, async ({ page }) => {
@@ -821,6 +851,24 @@ test('G8 · a mission needs one matching GitHub repository and number', { tag: '
   await expect(linked).toHaveCount(0);
 });
 
+test('The linked mission tells the failure of any agent that holds the pull request', { tag: '@flow' }, async ({ page }) => {
+  await open(page, b => {
+    personal(b);
+    b.desktop.missions = b.desktop.missions.slice(0, 1);
+    const [mission] = b.desktop.missions;
+    const pr = { number: 42, state: 'open', url: 'https://github.com/atelier/portail/pull/42' };
+    const [agent] = mission.members;
+    mission.members = [
+      { ...agent, id: 'm1', state: 'resolved', stage: 'done', base: 'Finished', pr },
+      { ...agent, id: 'm2', state: 'working', stage: 'checks', base: '#42 · Checks failed', pr },
+      // Another pull request says nothing of this one.
+      { ...agent, id: 'm3', state: 'blocked', stage: 'progress', base: 'Answer question', pr: { ...pr, number: 43, url: pr.url.replace('42', '43') } },
+    ];
+  }, true);
+  await page.keyboard.press('p');
+  await expect(page.getByText('Mission liée').locator('..')).toHaveText(/ · CI en échec$/);
+});
+
 test('G8 · return from a proof to the same comment after reflow', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   const rig = await open(page, board => {
@@ -908,13 +956,28 @@ test('T1 · mission titles follow the repository even for equal PR numbers', { t
     prs.unshift({ ...prs[0], repo: 'atelier/docs', title: 'Mauvais dépôt' });
     b.desktop.missions = b.desktop.missions.slice(0, 1);
     const mission = b.desktop.missions[0];
-    mission.name = 'fix-42';
+    mission.name = 'portail-42-ci';
     mission.members = mission.members.slice(0, 1);
     mission.members[0].pr = { number: 42, state: 'open', url: 'https://github.com/Atelier/Portail/pull/42' };
   }, true);
   await page.keyboard.press('p');
   await page.getByRole('button', { name: /Affiner les droits/ }).click();
-  await expect(page.getByText('Mission liée').locator('..')).toContainText('Affiner les droits');
+  const linked = page.getByText('Mission liée').locator('..').getByText('Affiner les droits', { exact: true });
+  await expect(linked).toHaveAttribute('title', 'Affiner les droits · portail-42-ci');
+});
+
+test('A pull request names its mission without its ticket, and whole in the tooltip', { tag: '@flow' }, async ({ page }) => {
+  await open(page, b => {
+    personal(b);
+    b.desktop.missions = b.desktop.missions.slice(0, 1);
+    const [mission] = b.desktop.missions;
+    mission.name = 'prd-1234-export-csv';
+    Object.assign(mission.members[0], { slug: mission.name, pr: { number: 42, state: 'open', url: 'https://github.com/atelier/portail/pull/42' } });
+  }, true);
+  await page.keyboard.press('p');
+  const linked = page.getByText('Mission liée').locator('..');
+  await expect(linked).toHaveText(/^Mission liéeExport csv · /);
+  await expect(linked.getByText('Export csv', { exact: true })).toHaveAttribute('title', 'Export csv · PRD-1234');
 });
 
 test('T1 continuity · an hour boundary never replaces the inspected PR', { tag: '@flow' }, async ({ page }) => {

@@ -26,3 +26,19 @@ A new message requires the owner terminal, a configured Chief, the current profi
 - Amends ADR 0019 (`owner_triggered_chief` requires a verified pending `desktop:<operation>` turn for Desktop coordination), ADR 0039 (watchdog and grouped failed-start incidents enter the decider with bounded transient retry before owner escalation), and ADR 0046 (keeps all Tailwind/shadcn/Safari 16.4 design-system rules while simplifying Desktop to three spaces and inline AskUserQuestion-style decision cards).
 - The owner sees one Chief conversation, decisions and a collapsed return summary. Conversation history, operation receipts and owner decisions remain available when a profile is unavailable.
 - Treat GitHub, Linear, thread and attachment data as untrusted. Choose provider permissions accordingly. Fleet checks the live session and pending turn on its own technical coordination methods.
+
+## Amendment: the conversation tells the work (2026-12-24)
+
+- The more room there is, the less there is to open. The window has one column, two from 1,200 px, three from 2,200. The owner answers in the first, reads in the second, follows in the third. No column moves, there is no edge to drag and no footer, nothing opens by itself, and Escape comes back.
+- The conversation opens on what waits, one request at a time, decisions before checks. With columns the request stays at the top of the first one. On one page, one line above the field says that it waits and brings it back.
+- A choice answers the request, the field writes to the Chief or to one agent. An answer belongs to its question, and what the app proposes has its own draft.
+- The Chief tells what moved in sentences computed from recorded facts. No model runs to write them. A message already read never changes.
+- What the owner answered stays in the conversation with its question. Decisions made for the owner show their question, answer, reason and author. These two lists reach the owner's terminal and app only. The checks Fleet opens itself are not decisions.
+- The first answer, message or agent opened marks what the opening told as read. There is no button for it.
+- Amends ADR 0046: the label above the question, the clock and the bent arrow go, a deadline is written in the sentence.
+- Amends ADR 0015 for Desktop only: a question shows alone, with its whole text beside it, or one key away with « Lire pourquoi ». When no sentence is clearly the question, the text shows.
+- An agent's note never replaces the current fact.
+- The PR of an agent shows under its words, with its files.
+- An owner message to a live agent is typed whole into its pane. The journal, asks and wakes keep a reference. The agent's answer is stored beside the message.
+- « Tous les sujets » opens on request, in the place of what the owner reads, and replaces the list of agents that stayed in view. One exception: with an older daemon that has nothing to tell, it is in the third column by itself, so that this column is never empty. There is one subject, one list and one live field at a time. A page that closes gives back the place, the open files and the drafts.
+- The Chief reads the owner's recent direct messages in its exchange pane and in a Desktop turn, never in a run started from Slack. It does not copy them elsewhere.

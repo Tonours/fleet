@@ -9,7 +9,7 @@ use common::support::{Setup, call, run};
 use common::{FleetFixture, agent_file_default, files, write_fleet};
 use fleet::config::load::load_config_dir;
 use fleet::config::superagent::WatchdogConfig;
-use fleet::daemon::daemon::start_daemon;
+use fleet::daemon::daemon::{Daemon, start_daemon};
 use fleet::daemon::watchdog::owner_only;
 use fleet::peer::caller::Caller;
 use fleet::service::manager::WatchedJob;
@@ -19,6 +19,14 @@ use fleet::watchdog::{Verdict, WatchdogState, judgment, plist, progress_prompt, 
 use serde_json::json;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+
+/// A daemon answers once its loops have begun. In its first round the decider
+/// gives every thread that has already failed to the model, a fake one here.
+async fn started(setup: &Setup) -> Daemon {
+    let daemon = start_daemon(setup.options()).await.expect("start");
+    call(&daemon.socket_path, json!({"method":"status"})).await;
+    daemon
+}
 
 fn observations(snapshot: &serde_json::Value) -> serde_json::Value {
     json!({"thread":snapshot["id"],"session":snapshot["session"],"firstAt":now_ms()-120_000,"lastAt":now_ms(),"count":2})
@@ -218,7 +226,7 @@ fn fake_model_and_isolated_daemon_queue_once_for_the_chief_without_observer_writ
         });
         let setup = Setup::with_fleet(fixture);
         let config = load_config_dir(&setup.config_dir()).expect("config");
-        let daemon = start_daemon(setup.options()).await.expect("start");
+        let daemon = started(&setup).await;
         let db = Storage::open(setup.data_dir().join("fleet.sqlite")).expect("fixture writer");
         db.record_thread(&NewThread {
             id: "t1".into(),
@@ -486,7 +494,7 @@ fn stopping_the_observer_cancels_a_running_model_and_its_process_tree() {
         });
         let setup = Setup::with_fleet(fixture);
         let config = load_config_dir(&setup.config_dir()).expect("config");
-        let daemon = start_daemon(setup.options()).await.expect("daemon");
+        let daemon = started(&setup).await;
         let db = Storage::open(setup.data_dir().join("fleet.sqlite")).expect("fixture writer");
         db.record_thread(&NewThread {
             id: "t1".into(),

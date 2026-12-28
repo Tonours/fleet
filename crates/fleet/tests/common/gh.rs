@@ -1,7 +1,9 @@
 //! A `gh` steered by the test: its PRs, or routes that say what a command
-//! answers, once or always, after a delay or a file. Its PRs are those of one
-//! repository, whatever the folder of the call: a test with two repositories
-//! that have the same branch or number says the answers in routes.
+//! answers, once or always, after a delay or a file. Any other command fails.
+//! `stdout`, `stderr` and `exit` beside them answer all that no route takes.
+//! Its PRs are those of one repository, whatever the folder of the call: a test
+//! with two repositories that have the same branch or number says the answers
+//! in routes.
 
 use super::stub::{Call, Reply, Stub, append_line};
 use serde_json::{Value, json};
@@ -89,13 +91,17 @@ fn answer(state: &Mutex<Value>, call: &Call) -> Result<Reply, Reply> {
     drop(guard);
     let empty = Vec::new();
     let prs = state["prs"].as_array().unwrap_or(&empty);
-    if route.is_none() && at(0) == Some("api") && at(1) == Some("graphql") {
+    let steered = route.as_ref().unwrap_or(&state);
+    let silent = ["stdout", "stderr", "exit"]
+        .iter()
+        .all(|part| steered[part].is_null());
+    if route.is_none() && silent && at(0) == Some("api") && at(1) == Some("graphql") {
         return graphql(&state, prs, argv);
     }
     let fields: Vec<&str> = call.after("--json").unwrap_or("").split(',').collect();
-    let all = call.after("--state") == Some("all");
-    let found = match (at(0), at(1), call.after("--head")) {
-        (Some("pr"), Some("view"), _) => prs
+    let limit = call.after("--limit").map_or(Ok(30), str::parse);
+    let found = match (at(0), at(1)) {
+        (Some("pr"), Some("view")) => prs
             .iter()
             .find(|pr| {
                 at(2).is_some_and(|pull| {
@@ -104,19 +110,30 @@ fn answer(state: &Mutex<Value>, call: &Call) -> Result<Reply, Reply> {
                 })
             })
             .map(|pr| told(pr, &fields)),
-        (Some("pr"), Some("list"), Some(head)) => prs
+        (Some("pr"), Some("list")) => prs
             .iter()
-            .filter(|pr| pr["headRefName"] == head && (all || pr["state"] == "OPEN"))
+            .filter(|pr| match call.after("--state").unwrap_or("open") {
+                "all" => true,
+                // `gh` lists the merged ones too.
+                "closed" => pr["state"] != "OPEN",
+                state => pr["state"] == state.to_uppercase(),
+            })
+            .filter(|pr| {
+                call.after("--head")
+                    .is_none_or(|head| pr["headRefName"] == head)
+            })
+            .take(limit.expect("a number after --limit"))
             .map(|pr| Some(told(pr, &fields)))
             .collect(),
         _ => None,
     };
-    let steered = route.as_ref().unwrap_or(&state);
-    let silent = ["stdout", "stderr", "exit"]
-        .iter()
-        .all(|part| steered[part].is_null());
-    if at(0) == Some("pr") && at(1) == Some("view") && found.is_none() && silent {
-        return Err(refused("GraphQL: Could not resolve to a PullRequest\n"));
+    if found.is_none() && silent {
+        if at(0) == Some("pr") && at(1) == Some("view") {
+            return Err(refused("GraphQL: Could not resolve to a PullRequest\n"));
+        }
+        if route.is_none() {
+            return Err(refused(format!("no answer to {argv:?} in this test\n")));
+        }
     }
     if let Some(file) = steered["awaits"].as_str() {
         let asked = Instant::now();
@@ -130,7 +147,7 @@ fn answer(state: &Mutex<Value>, call: &Call) -> Result<Reply, Reply> {
     pause(steered["delayMs"].as_u64().or(state["delayMs"].as_u64()));
     Ok(Reply {
         stdout: steered["stdout"].as_str().map_or_else(
-            || found.unwrap_or_else(|| json!(prs)).to_string(),
+            || found.map_or_else(String::new, |found| found.to_string()),
             str::to_string,
         ),
         stderr: steered["stderr"].as_str().unwrap_or("").into(),
@@ -188,11 +205,14 @@ fn graphql(state: &Value, prs: &[Value], argv: &[String]) -> Result<Reply, Reply
         return Err(refused(stderr));
     }
     let number = given("number=").and_then(|number| number.parse::<i64>().ok());
-    let pr = prs.iter().find(|pr| pr["number"].as_i64() == number);
-    let nodes: Vec<Value> = pr
-        .and_then(|pr| pr["reviews"].as_array())
-        .into_iter()
-        .flatten()
+    let Some(pr) = prs.iter().find(|pr| pr["number"].as_i64() == number) else {
+        let data = json!({ "repository": { "pullRequest": null } });
+        return Ok(unresolved(&data, &[json!(["repository", "pullRequest"])]));
+    };
+    let reviews = pr["reviews"].as_array().map_or(&[][..], Vec::as_slice);
+    // Fleet asks for the last 30.
+    let nodes: Vec<Value> = reviews[reviews.len().saturating_sub(30)..]
+        .iter()
         .map(|review| {
             json!({
                 "id": review["id"],
@@ -237,11 +257,23 @@ fn page(nodes: Vec<Value>) -> Value {
     json!({ "totalCount": nodes.len(), "nodes": nodes[..nodes.len().min(100)] })
 }
 
-/// GitHub's answer about several PRs. One that is missing fails the command,
-/// which still prints the others.
+/// GitHub's answer when PRs are missing: the command fails, and still prints
+/// what was found.
+fn unresolved(data: &Value, paths: &[Value]) -> Reply {
+    let errors: Vec<Value> = paths
+        .iter()
+        .map(|path| json!({ "type": "NOT_FOUND", "path": path }))
+        .collect();
+    Reply {
+        stdout: json!({ "data": data, "errors": errors }).to_string(),
+        ..refused("gh: Could not resolve to a PullRequest")
+    }
+}
+
+/// GitHub's answer about several PRs.
 fn together(prs: &[Value], asked: &[&str]) -> Reply {
     let mut data = json!({});
-    let mut errors = Vec::new();
+    let mut missing = Vec::new();
     for text in asked {
         let alias = text.split(':').next().expect("an alias");
         let number = text
@@ -263,18 +295,15 @@ fn together(prs: &[Value], asked: &[&str]) -> Reply {
         };
         match prs.iter().find(same) {
             Some(pr) => data[alias]["pullRequest"] = as_the_api_tells(pr, text),
-            None => errors.push(json!({ "type": "NOT_FOUND", "path": [alias, "pullRequest"] })),
+            None => missing.push(json!([alias, "pullRequest"])),
         }
     }
-    if errors.is_empty() {
-        return Reply {
-            stdout: json!({ "data": data }).to_string(),
-            ..Reply::default()
-        };
+    if !missing.is_empty() {
+        return unresolved(&data, &missing);
     }
     Reply {
-        stdout: json!({ "data": data, "errors": errors }).to_string(),
-        ..refused("gh: Could not resolve to a PullRequest")
+        stdout: json!({ "data": data }).to_string(),
+        ..Reply::default()
     }
 }
 

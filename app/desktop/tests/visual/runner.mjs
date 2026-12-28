@@ -8,6 +8,7 @@ import { open, faint, filled } from '../rig.ts';
 import fixture from '../board.json' with { type: 'json' };
 import {
   dialogues,
+  read,
   referenceDesk,
   compareDesk,
   compareChiefDecision,
@@ -269,10 +270,7 @@ export async function runComparison({
             true,
             { dist, now, compare: true, due: now + 45 * 60_000 },
           );
-          await expect(page.getByRole('button', { name: 'Actualiser', exact: true })).toHaveAttribute(
-            'aria-disabled',
-            'false',
-          );
+          await read(page);
           await expect(page.locator('[data-part=priority]')).toBeVisible();
 
           const detected = detectManifest(await readNavigation(page));

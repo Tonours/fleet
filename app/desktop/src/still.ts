@@ -1,0 +1,94 @@
+import { useLayoutEffect, useRef, type RefObject } from 'react';
+
+/** Where a row is in what scrolls. */
+const offset = (box: HTMLElement, row: Element) =>
+  row.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
+
+/**
+ * What is read stays in its place when something comes, leaves or changes height above it: Safari does not see to
+ * that. A box that shows again has its place back. What holds the view is the first row in it, by its `data-target`:
+ * a reading can draw the same one somewhere else. At the top nothing is held: what comes there shows. All that
+ * scrolls is in one element.
+ */
+export function useStill(box: RefObject<HTMLElement | null>, reorder = false) {
+  const place = useRef<{ top: number; rows: Array<{ row: string; at: number }> }>({ top: 0, rows: [] });
+  const away = useRef(false);
+
+  const shows = () => !!box.current?.getClientRects().length;
+  const read = () => {
+    const el = box.current!;
+    if (!shows()) return;
+    const { top: edge, bottom } = el.getBoundingClientRect();
+    const candidates = [...el.querySelectorAll<HTMLElement>('[data-target]')];
+    if (!reorder) {
+      const first = candidates.find((row) => row.getBoundingClientRect().bottom > edge);
+      place.current = {
+        top: el.scrollTop,
+        rows: first?.dataset.target !== undefined ? [{ row: first.dataset.target, at: offset(el, first) }] : [],
+      };
+      return;
+    }
+    const rows = candidates
+      .filter((row) => {
+        const rect = row.getBoundingClientRect();
+        return rect.bottom > edge && rect.top < bottom && row.dataset.target !== undefined;
+      })
+      .map((row) => ({ row: row.dataset.target!, at: offset(el, row) }));
+    place.current = { top: el.scrollTop, rows };
+  };
+  const hold = () => {
+    const el = box.current!;
+    if (!shows()) {
+      away.current = true;
+      return;
+    }
+    const { top, rows } = place.current;
+    if (away.current) el.scrollTop = top;
+    away.current = false;
+    if (top > 0 && rows.length) {
+      const deltas = rows.flatMap(({ row, at }) => {
+        const node = el.querySelector(`[data-target="${CSS.escape(row)}"]`);
+        return node ? [offset(el, node) - at] : [];
+      });
+      if (deltas.length) {
+        // Anchor to the shift shared by the most visible rows so a single row relocating
+        // to another section never drags the scroll position along with it.
+        let best = deltas[0];
+        let bestCount = 0;
+        for (const d of deltas) {
+          const count = deltas.filter((other) => Math.abs(other - d) < 1).length;
+          if (count > bestCount || (count === bestCount && Math.abs(d) < Math.abs(best))) {
+            best = d;
+            bestCount = count;
+          }
+        }
+        if (best) el.scrollTop += best;
+      }
+    }
+    read();
+  };
+
+  useLayoutEffect(hold);
+  useLayoutEffect(() => {
+    const el = box.current!;
+    /** An image that loads, a file that unfolds, a column that shows again. */
+    const sizes = new ResizeObserver(hold);
+    for (const one of [el, el.firstElementChild!]) sizes.observe(one);
+    el.addEventListener('scroll', read, { passive: true });
+    return () => {
+      sizes.disconnect();
+      el.removeEventListener('scroll', read);
+    };
+  }, []);
+  return {
+    /** Re-anchors scroll synchronously after a child subtree commits DOM changes. */
+    hold,
+    /** It starts again from its first line, or will when it shows again. */
+    toTop: () => {
+      place.current = { top: 0, rows: [] };
+      if (shows()) box.current!.scrollTop = 0;
+    },
+    /** Nothing was read further down. One that comes back into view has its place first. */
+    atTop: () => shows() && !(away.current ? place.current.top : box.current!.scrollTop),
+  };
+}

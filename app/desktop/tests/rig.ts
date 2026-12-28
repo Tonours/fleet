@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import {
   dialogue,
+  readAt,
   scenario,
   syntheticEligibleCapability,
   unverifiedMessageCapability,
@@ -13,6 +14,92 @@ import type { Reading } from '../src/desktop';
 type Rpc = (name: string, query: Query) => unknown;
 
 export const talk = (page: Page) => page.getByRole('region', { name: 'Fleet' });
+
+/** The button at the end of the bar: the source, and in its name how fresh it is. */
+export const source = (page: Page) => page.getByRole('button', { name: /^Source Fleet : / });
+
+/** The menu of the bar, open: every subject, the sources and the tools. */
+export async function menu(page: Page) {
+  await source(page).click();
+  const open = page.getByRole('menu');
+  // It opens on the next frame.
+  await open.waitFor();
+  return open;
+}
+
+/** A tool of the bar. */
+export const tool = async (page: Page, name: string | RegExp) =>
+  (await menu(page)).getByRole('menuitem', { name }).click();
+
+/** The same from the keyboard: a pointer opens the menu on the next frame, which a stopped clock never gives. */
+export async function pressTool(page: Page, name: string | RegExp) {
+  await source(page).press('Enter');
+  await page.getByRole('menuitem', { name }).press('Enter');
+}
+
+/** Read Fleet somewhere else. */
+export const choose = async (page: Page, name: string) =>
+  (await menu(page)).getByRole('menuitemradio', { name }).click();
+
+/** The « + » of the field, open: a file, and the ways to start again. */
+export async function plus(page: Page) {
+  await page.getByRole('button', { name: 'Joindre un fichier, nouvelle conversation' }).click();
+  return page.getByRole('menu');
+}
+
+/** A reading that nobody asked for, as when the window comes back. The focus stays where it is. */
+export const poll = (page: Page) =>
+  page.evaluate(() => void document.dispatchEvent(new Event('visibilitychange')));
+
+/** Another window covers the app, then leaves it in view. A hidden app reads nothing. */
+export const hide = (page: Page, hidden: boolean) =>
+  page.evaluate((hidden) => {
+    Object.defineProperties(document, {
+      hidden: { value: hidden, configurable: true },
+      visibilityState: { value: hidden ? 'hidden' : 'visible', configurable: true },
+    });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, hidden);
+
+/** What stops the owner, where it shows: above the field, or over a list. The cause, what is kept and the way out. */
+export const stopped = (page: Page) => page.locator('[data-part=stopped]:visible');
+
+/** What waits for the owner, counted, at the head of the first column. */
+export const headline = (page: Page) => page.locator('[data-part=opening] h1');
+
+/** What the first column asks, one request at a time. */
+export const request = (page: Page) => page.locator('[data-part=priority]');
+
+/** The button beside the headline while only checks wait. */
+export const seeChecks = (page: Page) => page.locator('[data-part=see-checks]');
+
+/** A check never takes the place by itself: opens the one that waits, or the first one of the list with `words`. */
+export async function openCheck(page: Page, words: string | RegExp = '') {
+  const alone = (await seeChecks(page).textContent()) === 'Voir laquelle';
+  await seeChecks(page).click();
+  if (!alone)
+    await page
+      .getByRole('complementary', { name: 'Ce qui t’attend' })
+      .getByRole('listitem')
+      .getByRole('button')
+      .filter({ hasText: words })
+      .first()
+      .click();
+  await expect(request(page)).toHaveAccessibleName('À vérifier');
+}
+
+/** The line above the field that says what waits, once its question has left the view. */
+export const recall = (page: Page) => page.locator('[data-part=recall]');
+
+/** What the text in the field is about, when the app proposed it. */
+export const about = (page: Page) => page.locator('[data-part=composer] [data-part=about]');
+
+/** The dot of one space, in the bar. */
+export const dot = (page: Page, space: 'Fleet' | 'Mes PR' | 'Reviews') =>
+  page
+    .getByRole('navigation', { name: 'Espaces' })
+    .getByRole('button', { name: space, exact: true })
+    .locator('[data-part=dot]');
 
 // Playwright's clock advances the polls, but not Chromium's layout cycle.
 // Wait for one real delivery after the app's existing resize observers.
@@ -25,6 +112,17 @@ export async function afterWorkspaceResize(page: Page) {
     observer.observe(el);
   }));
 }
+
+/** The owner reads further down. The app keeps the place that the browser has told it: a key pressed sooner loses it. */
+export const scrolls = (box: Locator, to: number) =>
+  box.evaluate(
+    (el, to) =>
+      new Promise<void>((told) => {
+        el.addEventListener('scroll', () => told(), { once: true });
+        el.scrollTop = to;
+      }),
+    to,
+  );
 
 export function seedMessages(chat: ReturnType<typeof dialogue>, count: number) {
   for (let i = 0; i < count; i++)
@@ -67,7 +165,7 @@ export async function open(
     drawn?: boolean;
   } = {},
 ) {
-  const chat = dialogue(now, { eligible });
+  const chat = dialogue(now ?? readAt, { eligible });
   prepare?.(chat);
   if (due != null) {
     chat.decisions.flags.context = {
@@ -84,7 +182,7 @@ export async function open(
     }));
   }
   const demo = scenario(now);
-  const options = { failPage: false, legacy: false, refuse: false };
+  const options = { failPage: false, legacy: false, refuse: false, failure: '' };
   const attachmentsSaved: Array<{ operation: string; files: { name: string; mime: string; data: string }[] }> = [];
   const delayed = new Map<string, () => Promise<unknown>>();
   function holdRequest(method: string) {
@@ -135,6 +233,7 @@ export async function open(
       return 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
     }
     if (method !== 'snapshot') throw new Error(method);
+    if (options.failure) return options.failure;
     const board = demo.snapshot(query);
     board.desktop.dialogue = privateApi;
     board.desktop.chiefActions = privateApi && eligible;
@@ -172,12 +271,22 @@ export async function open(
       },
     };
   });
+  // The reader has the day of the board: on another day, the app writes every date whole.
+  // Playwright's clock would also take the timers and the frames, which some tests hold.
+  await page.addInitScript((at) => {
+    const ahead = at - Date.now();
+    window.Date = new Proxy(Date, {
+      construct: (date, args) => (args.length ? Reflect.construct(date, args) : new date(date.now() + ahead)),
+      get: (date, key) => (key === 'now' ? () => date.now() + ahead : Reflect.get(date, key)),
+    });
+  }, now ?? readAt);
   await page.goto('https://fleet.test');
   if (drawn) await expect(page.getByRole('navigation')).toBeVisible();
+  /** Over once the menu has gone too: as it leaves, the focus goes back to its button. */
   const refresh = async () => {
-    const button = page.getByRole('button', { name: 'Actualiser', exact: true });
-    await button.click();
-    await expect(button).toHaveAttribute('aria-disabled', 'false');
+    await tool(page, /^Actualiser/);
+    await expect(page.getByRole('menu')).toHaveCount(0);
+    await expect(page.locator('main')).toHaveAttribute('aria-busy', 'false');
   };
   return { ...demo, refresh, options, chat, holdRequest, attachmentsSaved };
 }
@@ -197,6 +306,9 @@ export async function draftChoices(page: Page) {
   await card.getByRole('button', { name: 'Continuer' }).click();
   return card;
 }
+
+/** The window that the app opens in: three answers that are read again show whole there, so one press sends them. */
+export const appWindow = { width: 1280, height: 820 };
 
 export async function reviewChoices(page: Page) {
   const d = await draftChoices(page);
@@ -229,6 +341,14 @@ export async function invitation(page: Page) {
   await panel.getByText('Relire la demande').click();
   await expect(panel.getByText('Message privé à Léa Martin')).toBeVisible();
   return { ...rig, panel, send: panel.getByText('Confirmer l’envoi dans Slack') };
+}
+
+/** Runs an entry of the search, by its name. */
+export async function find(page: Page, name: string) {
+  await page.keyboard.press('Control+k');
+  const search = page.getByRole('dialog', { name: 'Rechercher' });
+  await search.getByRole('searchbox').fill(name);
+  await search.getByRole('option', { name }).click();
 }
 
 /** Answer yes to the open question. `name` is the label of its button. */
@@ -270,7 +390,7 @@ export async function tour(page: Page, visit: Visit) {
   const card = page.locator('[data-part=ask-decision]');
   await expect(page.locator('[data-part=return]')).toBeVisible();
   await expect(card.getByRole('radio').first()).toBeVisible();
-  await visit('Fleet · décision', 'Continuer');
+  await visit('Fleet · décision', null);
 
   await card.getByRole('radio').first().check();
   await visit('Décision · option choisie', 'Continuer');
@@ -281,9 +401,15 @@ export async function tour(page: Page, visit: Visit) {
   await visit('Décision · dernière étape', 'Relire');
   await card.getByRole('button', { name: 'Relire', exact: true }).click();
   await visit('Décision · relecture', 'Envoyer les 3 réponses');
-  rig.chat.decisions.flags.change = 'replace';
+  // The question changes as the answer leaves: a reading that saw it before would take the button away.
+  const { handle } = rig.chat;
+  rig.chat.handle = (q) => {
+    if (q.answer) rig.chat.decisions.flags.change = 'replace';
+    return handle(q);
+  };
   await card.getByRole('button', { name: 'Envoyer les 3 réponses' }).click();
   await expect(card.getByText('Ouvrir la version actuelle')).toBeVisible();
+  rig.chat.handle = handle;
   await visit('Décision · conflit', 'Ouvrir la version actuelle');
   await card.getByRole('button', { name: 'Ouvrir la version actuelle' }).click();
   await expect(card.getByRole('button', { name: 'Vérifier et continuer' })).toBeVisible();
@@ -294,15 +420,14 @@ export async function tour(page: Page, visit: Visit) {
   await card.getByRole('button', { name: 'Relire', exact: true }).click();
   await expect(card.getByRole('button', { name: 'Envoyer les 3 réponses' })).toBeVisible();
   await card.getByRole('button', { name: 'Envoyer les 3 réponses' }).click();
-  await expect(card.getByText('Réponses enregistrées')).toBeVisible();
-  await visit('Décision · reçu', 'Décision suivante');
+  await expect(page.locator('[data-part=answered]')).toHaveCount(3);
+  await visit('Décision · envoyée', null);
   rig.chat.decisions.flags.change = 'none';
-  await card.getByRole('button', { name: 'Fermer' }).click();
 
   await page.getByRole('main').focus();
   for (const [key, name] of [
     ['p', 'Mes PR'],
-    ['2', 'Reviews'],
+    ['3', 'Reviews'],
   ]) {
     await page.keyboard.press(key);
     await visit(name, null);
@@ -359,22 +484,22 @@ export async function tour(page: Page, visit: Visit) {
   return rig;
 }
 
-/** Labels of the filled buttons in the top dialog, or else in the visible space. */
+/** Labels of the filled buttons in the top dialog, or else in the columns of the visible space. */
 export async function filled(page: Page) {
   await page.mouse.move(0, 0);
   return page.evaluate(() => {
     const dialogs = document.querySelectorAll('[role=dialog], [role=alertdialog]');
     const ink = getComputedStyle(document.body).color;
-    return [...(dialogs[dialogs.length - 1] ?? document.querySelector('main')!).querySelectorAll('button')]
-      .filter((b) => b.getClientRects().length && getComputedStyle(b).backgroundColor === ink)
-      .map((b) => b.textContent);
+    return [...(dialogs[dialogs.length - 1] ?? document.querySelector('[data-part=split]')!).querySelectorAll('button')]
+      .filter((b) => b.checkVisibility({ visibilityProperty: true }) && getComputedStyle(b).backgroundColor === ink)
+      .map((b) => b.getAttribute('aria-label') ?? b.textContent);
   });
 }
 
 /**
  * What falls short of the contrast it needs in the top surface: 3:1 for the outline
  * of a control, 4.5:1 for a text or the hint of an empty field, against what is drawn
- * behind it. Without a dialog, the controls of the header count too.
+ * behind it. Without a dialog, the controls of the bar and of the other columns count too.
  */
 export function faint(page: Page, what: 'outlines' | 'texts' = 'outlines') {
   return page.evaluate((what) => {
@@ -430,7 +555,7 @@ export function faint(page: Page, what: 'outlines' | 'texts' = 'outlines') {
         });
       return [...hints, ...texts];
     }
-    const surfaces = top ? [top] : [...document.querySelectorAll('header, main')];
+    const surfaces = top ? [top] : [...document.querySelectorAll('header:has(nav), main, #side-pane, #list-pane')];
     const fields =
       'input:not([type=checkbox], [type=radio], [type=file]), textarea, select, button[data-variant=outline]';
     return surfaces.flatMap((surface) =>
@@ -480,7 +605,8 @@ export async function unmarked(page: Page) {
 export async function focusMark(page: Page, control: Locator) {
   const read = () =>
     control.evaluate((el) => {
-      const probe = document.body.appendChild(document.createElement('i'));
+      // The ground of a list has its own tint.
+      const probe = el.parentElement!.appendChild(document.createElement('i'));
       probe.style.color = 'var(--surface-strong)';
       const tint = getComputedStyle(probe).color;
       probe.remove();
@@ -577,7 +703,7 @@ function marks(page: Page, ringed: boolean) {
       a.length !== b.length || a.some((v, i) => Math.abs(v - b[i]) >= 8);
     const bare = [...surface.querySelectorAll<HTMLElement>('button, a[href], input, textarea, select, summary, [tabindex]')]
       // What keeps its place while hidden cannot take the focus.
-      .filter((el) => el.checkVisibility({ visibilityProperty: true }) && !el.matches(':disabled'))
+      .filter((el) => el.checkVisibility({ visibilityProperty: true }) && !el.matches(':disabled') && !el.closest('[inert]'))
       // Base UI hides its guards and the form proxy of a Select. What floats passes the focus on to a control,
       // and `outline-none` is said by a title that needs no mark.
       .filter((el) => !el.matches('[aria-hidden=true], [role=dialog], [role=menu], [role=listbox], [cmdk-root], [tabindex="-1"].outline-none'))
@@ -606,7 +732,8 @@ function marks(page: Page, ringed: boolean) {
 
 /**
  * What breaks the shapes of the app: texts of 14, 16 and 24 px, corners of 6 px, 4 px for a small
- * control and 2 px for a mark, and a shadow under what floats over the page, nowhere else.
+ * control and 2 px for a mark, and a shadow under what floats over the page, nowhere else. A large
+ * screen has them all one eighth larger.
  */
 export function shapes(page: Page) {
   return page.evaluate(() => {
@@ -624,8 +751,8 @@ export function shapes(page: Page) {
         const style = getComputedStyle(el);
         const { width, height } = el.getBoundingClientRect();
         const name = el.tagName.toLowerCase() + ' · ' + (el.getAttribute('aria-label') || el.textContent!.slice(0, 40));
-        const mark = width <= 12 && height <= 12 && !el.textContent!.trim();
-        const allowed = mark ? ['0px', '2px'] : ['0px', '4px', '6px'];
+        const mark = width <= 12 * root && height <= 12 * root && !el.textContent!.trim();
+        const allowed = (mark ? [0, 2] : [0, 4, 6]).map((radius) => radius * root + 'px');
         const corner = [
           style.borderTopLeftRadius,
           style.borderTopRightRadius,
@@ -677,6 +804,40 @@ export function attention(page: Page) {
 }
 
 /**
+ * What the screen still says as the daemon writes it: a slug, a ticket in a name, a fact or a state in English, the
+ * date of a machine. A tooltip gives the whole name, so a ticket is at home there. Where a page gives one `whole` name
+ * too, that name alone is left out, not what stands beside it.
+ */
+export function raw(page: Page, whole = '') {
+  return page.evaluate((whole) => {
+    const slug = /\b(?:prd|eng)-\d+-[a-z]/i;
+    const rawTicket = /\b(?:prd|eng)-\d+\b/;
+    const machine = [
+      /\b(?:Working|Idle|Sleeping|Starting|Pane blocked|Answer question|Merged|Finishing after|Failed|Queued|Stopped)\b/,
+      /\b(?:Checks (?:running|failed)|Awaiting review|Changes requested|Ready to merge|Conflicts with base|Draft PR)\b/,
+      /\b(?:working|sleeping|blocked|resolved|failed|starting|stopped|needs|progress|idle|waiting|pending|running|gone)\b/,
+      /\b(?:last tool|note:|le chief décide)/,
+      /\b\d\d\/\d\d\/\d{4}\b|\b\d{4}-\d\d-\d\d/,
+      // « à hier », « le 08:20 »: the word before a date is not the one of a sentence.
+      /(?:^|\s)(?:à|le|au|avant|de) (?:hier|lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche),|\ble \d\d:\d\d/,
+      /(?:^|\s)(?:à|de) \d{1,2}(?:er)? (?:janv|févr|mars|avr|mai|juin|juil|août|sept|oct|nov|déc)/,
+    ];
+    const left = (text: string) => (whole ? text.replaceAll(whole, ' ') : text);
+    return [...document.querySelectorAll<HTMLElement>('body *')]
+      .filter((el) => el.checkVisibility({ visibilityProperty: true }))
+      .flatMap((el) => {
+        const own = [...el.childNodes].filter(({ nodeType }) => nodeType === 3).map((text) => text.textContent).join('');
+        const typed = el.matches('input, textarea') ? (el as HTMLInputElement).value : '';
+        const texts = [own, typed, ...['aria-label', 'placeholder', 'alt'].map((name) => el.getAttribute(name) ?? '')];
+        return [
+          ...texts.filter((text) => [slug, /\b(?:PRD|ENG)-\d+\b/i, ...machine].some((rule) => rule.test(left(text)))),
+          ...(el.title && [slug, rawTicket, ...machine].some((rule) => rule.test(left(el.title))) ? ['title · ' + el.title] : []),
+        ];
+      });
+  }, whole);
+}
+
+/**
  * Visible elements whose ground has a hue. A colour is a sign, a word or a line of code, never
  * what stands behind them: only a mark without a word, 12 px at most, is painted with one.
  */
@@ -704,5 +865,59 @@ export function tinted(page: Page) {
         });
       })
       .map((el) => el.tagName.toLowerCase() + ' · ' + el.textContent!.slice(0, 40));
+  });
+}
+
+/**
+ * What the window really shows, as a calm window counts it. The words are those of each column, without the past of
+ * the conversation, the field and its line, nor the sign of Fleet, a drawing made of two letters.
+ * The sizes and the height of the bar are in pixels before enlargement.
+ */
+export function inSight(page: Page) {
+  return page.evaluate(() => {
+    const root = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16;
+    /** Nothing covers its middle. A control stretched over its row has no ground, and covers nothing. */
+    const shows = (el: Element, { left, top, width, height }: DOMRect) => {
+      const at = document
+        .elementsFromPoint(left + width / 2, top + height / 2)
+        .find((one) => el.contains(one) || getComputedStyle(one).backgroundColor !== 'rgba(0, 0, 0, 0)');
+      return !!at && el.contains(at);
+    };
+    const seen = (el: Element) => shows(el, el.getBoundingClientRect());
+    const name = (el: Element) =>
+      el.getAttribute('aria-label') ?? (el as HTMLInputElement).labels?.[0]?.textContent ?? el.textContent!;
+    const sizes = new Set<number>();
+    const words = (column: Element) => {
+      const texts = document.createTreeWalker(column, NodeFilter.SHOW_TEXT);
+      const range = document.createRange();
+      const read: string[] = [];
+      for (let text = texts.nextNode(); text; text = texts.nextNode()) {
+        const around = text.parentElement!;
+        if (!around.checkVisibility({ visibilityProperty: true }) || around.closest('.sr-only, svg')) continue;
+        for (const { index, 0: word } of text.textContent!.matchAll(/\S*[\p{L}\p{N}]\S*/gu)) {
+          if (word === 'f_') continue;
+          range.setStart(text, index);
+          range.setEnd(text, index + word.length);
+          if (!shows(around, range.getBoundingClientRect())) continue;
+          sizes.add(parseFloat(getComputedStyle(around).fontSize) / root);
+          if (!around.closest('[data-part=message], [data-part=composer]')) read.push(word);
+        }
+      }
+      return read;
+    };
+    const all = (what: string, within: ParentNode = document) => [...within.querySelectorAll(what)].filter(seen).map(name);
+    const controls = 'button, a[href], summary, textarea, input';
+    const foot = document.querySelector('[data-part=composer]')!.getBoundingClientRect();
+    const columns = [...document.querySelectorAll('[data-part=split] > :not([data-part=edge])')];
+    return {
+      columns: columns.map((column) => words(column).join(' ')),
+      sizes: [...sizes],
+      clicks: all(controls),
+      /** Those of each column. The others are in the bar. */
+      inside: columns.map((column) => all(controls, column)),
+      fields: all('textarea, input:not([type=radio], [type=checkbox], [type=file])'),
+      bar: document.querySelector('header')!.getBoundingClientRect().height / root,
+      under: Math.round(innerHeight - foot.bottom),
+    };
   });
 }

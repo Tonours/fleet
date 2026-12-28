@@ -286,13 +286,15 @@ impl Threads {
                 if let Some(jobs) = self.jobs.borrow().as_ref() {
                     jobs.clear_cache_purge(&thread.id);
                 }
-                let settings = format!("{dir}.settings.json");
-                if let Err(error) = fs::remove_file(&settings)
-                    && error.kind() != std::io::ErrorKind::NotFound
-                {
-                    self.log(&format!(
-                        "worktree {dir}: cannot delete {settings}: {error}"
-                    ));
+                for file in [
+                    format!("{dir}.settings.json"),
+                    crate::daemon::adversary_tab::log_path(dir),
+                ] {
+                    if let Err(error) = fs::remove_file(&file)
+                        && error.kind() != std::io::ErrorKind::NotFound
+                    {
+                        self.log(&format!("worktree {dir}: cannot delete {file}: {error}"));
+                    }
                 }
                 None
             }

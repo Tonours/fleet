@@ -47,7 +47,7 @@ export function doubt({ kind, title }: VerificationItem): { asked: string; why: 
     case 'trust':
       return {
         asked: 'Claude Code ne fait pas encore confiance à ce dépôt.',
-        why: 'La confiance se donne dans Claude Code.',
+        why: 'Lance claude une fois dans ce dépôt et accepte. S’il ne sert plus, retire-le de son projet Fleet.',
         message: 'Explique-moi ce que je dois vérifier avant de faire confiance à ce dépôt.',
       };
   }
@@ -88,6 +88,9 @@ export function waitingList(
   const named = distinctNames(list.flatMap(({ agent }) => agent || []), board);
   return list.map((one) => (one.agent ? { ...one, name: named(one.agent), whole: wholeName(one.agent, board) } : one));
 }
+
+/** What takes the place by itself: a decision. A check has it only once the owner chooses it. */
+export const firstAsked = (waiting: Waiting[]) => waiting.find(({ question }) => question);
 
 /** A short mark of a key, without a space. */
 const markOf = (key: string) =>

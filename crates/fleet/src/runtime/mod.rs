@@ -337,6 +337,13 @@ pub trait PaneRuntime {
         tab_id: &'a str,
         label: &'a str,
     ) -> LocalFuture<'a, Result<(), RuntimeError>>;
+    /// Types `line` in the shell of a pane and runs it, without waiting for it
+    /// to end. `agent_pane_busy` while the shell is not ready.
+    fn pane_run<'a>(
+        &'a self,
+        pane_id: &'a str,
+        line: &'a str,
+    ) -> LocalFuture<'a, Result<(), RuntimeError>>;
     fn agent_start<'a>(
         &'a self,
         start: AgentStart<'a>,

@@ -62,6 +62,7 @@ test('Each column keeps 24 rem, whatever the line or the window does', { tag: '@
   await settled(page, [816, 1200]);
 
   await page.setViewportSize({ width: 2200, height: 944 });
+  await settled(page, [733, 1613, 2200]);
   await drag(page, 'première', 2190);
   await settled(page, [1181, 1613, 2200], 'it does not push the next line');
   await drag(page, 'troisième', 30);

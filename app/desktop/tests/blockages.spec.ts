@@ -3,7 +3,22 @@ import { repositories } from './access';
 import { every } from './beside';
 import { sessions, type Session } from './blockages';
 import { entries } from './queue';
-import { choose, faint, filled, find, headline, journal, menu, open, request, source, stopped, tool, unmarked } from './rig';
+import {
+  choose,
+  faint,
+  filled,
+  find,
+  headline,
+  journal,
+  menu,
+  open,
+  openCheck,
+  request,
+  source,
+  stopped,
+  tool,
+  unmarked,
+} from './rig';
 import type { BlockageGap } from '../src/blockages';
 import type { Reading } from '../src/desktop';
 
@@ -258,6 +273,7 @@ test('G5c · without the capability nothing new is offered or asked', { tag: '@f
   );
   expect(await offered(page)).toEqual(['Accès par dépôt']);
   // Older peers keep their terminal guidance, on the board and in the queue.
+  await openCheck(page);
   await expect(request(page)).toContainText('Iris, à vérifier\u00a0:');
   await expect(request(page)).toContainText('fleet control');
   await expect(request(page).getByRole('button', { name: /agents bloqués/ })).toHaveCount(0);
@@ -291,6 +307,7 @@ test('G5c · a blocked-only summary leads straight to the agents', { tag: '@flow
   });
   await expect(opening(page)).not.toContainText(/attend ton aide|attend ta réponse/i);
   await expect(headline(page)).toContainText('Deux vérifications t’attendent.');
+  await openCheck(page);
   await expect(request(page).locator('h2')).toHaveText('Cet agent est bloqué.');
   await expect(opening(page)).not.toContainText('fleet control');
   await expect(opening(page).getByRole('button', { name: /^(Voir|Consulter|Toutes)/ })).toHaveText(['Voir les agents bloqués', 'Voir les agents bloqués']);

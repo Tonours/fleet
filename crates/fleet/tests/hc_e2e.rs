@@ -10,6 +10,7 @@ use common::support::{Setup, call, run};
 use common::{FleetFixture, temp_dir, text, write_fleet};
 use fixtures::raw_rows;
 use fleet::config::schema::{HarnessKind, HarnessProfile};
+use fleet::daemon::adversary_tab::{self, AdversaryLog};
 use fleet::daemon::daemon::{Daemon, DaemonOptions, start_daemon};
 use fleet::daemon::panes::{PanePromptResult, PaneRequest, PaneStartResult, PaneStatus};
 use fleet::runtime::hc::{HcOptions, create_hc, terminal_name};
@@ -19,6 +20,7 @@ use platform::{node_path, wait_for};
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Duration;
 use tempfile::TempDir;
 
 struct Rig {
@@ -278,6 +280,64 @@ fn closes_an_idle_shell_tab_in_a_fleet_workspace_on_hc() {
             "pane sessions: closed idle shell tab {} in {workspace}",
             tab.tab_id
         );
+        wait_for(|| rig.any_line(&closed), 15_000).await;
+        assert_eq!(
+            daemon.pane_session_state(&id).await.expect("state"),
+            PaneStatus::Agent(AgentStatus::Idle)
+        );
+        daemon.end_pane_session(&id).await.expect("end");
+        daemon.stop().await.expect("stop");
+    });
+}
+
+// it: shows a plan adversary's log in a tab of the workspace, and closes it once the run ended
+#[test]
+fn shows_a_plan_adversary_in_a_tab_until_its_run_ends_on_hc() {
+    run(async {
+        let Some(rig) = Rig::start() else {
+            return;
+        };
+        let mut options = rig.options();
+        options.reap_ms = Some(3_000);
+        let daemon = start_daemon(options).await.expect("daemon");
+        let id = started(&daemon, &rig, "judged").await;
+        let workspace = rig.row(&id)["workspace_id"]
+            .as_str()
+            .expect("workspace id")
+            .to_string();
+        let herdr: Rc<dyn PaneRuntime> = Rc::new(create_hc(HcOptions {
+            health: None,
+            binary: text(&rig.core.binary),
+            env: rig.core.env(),
+            notifier: "/usr/bin/true".to_string(),
+            app: None,
+        }));
+        let cwd = text(rig.cwd.path());
+        let path = adversary_tab::log_path(&format!("{cwd}/it's a plan"));
+        let mut log = AdversaryLog::create(&path, HarnessKind::Codex, "judge").expect("log");
+        let tab = adversary_tab::open_tab(
+            herdr.as_ref(),
+            &workspace,
+            &cwd,
+            "relay:judge",
+            &path,
+            std::process::id(),
+        )
+        .await
+        .expect("tab");
+        log.line(r#"{"type":"item.completed","item":{"type":"agent_message","text":"Reading the plan."}}"#)
+            .expect("line");
+        let screen = || {
+            rig.core
+                .cli(&["read", "--json", &tab])
+                .map(|value| value.to_string())
+                .unwrap_or_default()
+        };
+        wait_for(|| screen().contains("Reading the plan."), 15_000).await;
+        let closed = format!("pane sessions: closed idle shell tab {tab} in {workspace}");
+        tokio::time::sleep(Duration::from_millis(4_000)).await;
+        assert!(!rig.any_line(&closed), "closed while the adversary runs");
+        log.end("ok").expect("end");
         wait_for(|| rig.any_line(&closed), 15_000).await;
         assert_eq!(
             daemon.pane_session_state(&id).await.expect("state"),

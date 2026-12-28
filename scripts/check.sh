@@ -44,10 +44,11 @@ step . 'node --test scripts/*.test.mjs scripts/daily-improvement/*.test.mjs'
 step . 'cargo check --locked -p fleet --lib'
 step . 'cargo clippy --locked --all-targets -- -D warnings'
 step ./app/desktop 'npm ci --no-fund --no-audit'
-step ./app/desktop 'npm run check'
 step ./app/desktop 'npx playwright install --only-shell chromium'
-step ./app/desktop 'npm run test:components'
-step ./app/desktop 'npm run test:flows'
+step ./app/desktop 'npm run build'
+step ./app/desktop 'npm run check'
+[ "$mac" = false ] || step ./app/desktop 'swift tests/layout.swift'
+step ./app/desktop 'npm run test:built'
 
 window=true
 [ "$mac" = true ] || pkg-config --exists webkit2gtk-4.1 ayatana-appindicator3-0.1 librsvg-2.0 2>/dev/null || window=false
@@ -55,15 +56,14 @@ debian=true
 [ "$mac" = false ] || debian=false
 command -v dpkg-deb >/dev/null 2>&1 || debian=false
 if [ "$window" = true ]; then
-	[ "$mac" = false ] || step ./app/desktop 'swift tests/layout.swift'
 	step ./app/desktop/src-tauri 'cargo clippy --locked --all-targets -- -D warnings'
 	step ./app/desktop/src-tauri 'cargo test --locked'
+	step ./app/desktop 'cargo build --manifest-path ../../Cargo.toml --locked --bin fleet-daemon --bin fleet'
+	step ./app/desktop 'node package.mjs'
+	[ "$debian" = false ] || step ./app/desktop 'sh tests/deb.sh'
 	step ./app/desktop/src-tauri 'cargo build --locked --bins'
 	step ./app/desktop 'node tests/demo.mjs --check'
-	step ./app/desktop 'cargo build --manifest-path ../../Cargo.toml --locked --bin fleet-daemon --bin fleet'
 	step ./app/desktop 'node tests/restart.mjs'
-	step ./app/desktop 'npm run package'
-	[ "$debian" = false ] || step ./app/desktop 'sh tests/deb.sh'
 fi
 step . 'cargo build --config .github/cargo.toml --locked --examples'
 step . 'cargo test --config .github/cargo.toml --locked --no-fail-fast --doc'

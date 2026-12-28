@@ -143,6 +143,7 @@ See [The board](board.md).
 | Thread worktree | `<project dir>/threads/<id>`, or `~/.local/share/fleet/threads/<project>/<id>` when the project dir holds whitespace ([Threads](threads.md#what-happens)) |
 | Discussion folder | `<project dir>/discussions/<id>` |
 | Handoff note | `<thread folder>.handoff.md` |
+| Plan adversary's last run | `<thread folder>.adversary.log` |
 | Discussion report | `<project dir>/reports/<id>-<slug>.md` |
 | Linear API key | Keychain item `fleet-linear` (or `linear.keychain`); on Linux, the keyring item with that `service` |
 | Slack tokens | Keychain items `fleet-slack-bot` and `fleet-slack-app` (or `slack.bot_keychain`, `slack.app_keychain`), stored the same way |

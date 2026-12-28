@@ -90,7 +90,7 @@ async function openReviews(
   }, desktop);
   const calls = journal(rig.chat);
   if (desktop) await page.getByRole('button', { name: 'Reviews', exact: true }).click();
-  else await page.keyboard.press('4');
+  else await page.keyboard.press('3');
   return { ...rig, calls };
 }
 
@@ -155,7 +155,7 @@ test(
       ];
     });
     await page.getByRole('main').focus();
-    await page.keyboard.press('4');
+    await page.keyboard.press('3');
     expect(await outline(page, 'Reviews')).toEqual([
       'Reviews',
       'PR de tes collègues',
@@ -182,7 +182,7 @@ for (const known of [true, false])
         b.sources[0].readAt = known ? b.sources[0].readAt : null;
       });
       for (const [key, space] of [
-        ['4', reviews(page)],
+        ['3', reviews(page)],
         ['p', own(page)],
       ] as const) {
         await page.keyboard.press(key);
@@ -198,7 +198,7 @@ test('a full page of requests says it is limited', { tag: '@flow' }, async ({ pa
   await open(page, (b) => {
     b.prs!.requests = Array.from({ length: 50 }, (_, i) => ({ repo: 'atelier/lot', number: i + 1 }));
   });
-  await page.keyboard.press('4');
+  await page.keyboard.press('3');
   await expect(reviews(page).getByText('50+ demandes · liste limitée aux 50 plus anciennes')).toBeVisible();
   await expect(reviews(page).locator('summary').filter({ hasText: 'atelier/lot' })).toHaveCount(50);
 });
@@ -662,7 +662,7 @@ test('I1 · leaving after another review was opened gives its row the focus back
   await page.keyboard.press('j');
   await expect(rows.nth(10)).toBeFocused();
   await page.keyboard.press('1');
-  await page.keyboard.press('2');
+  await page.keyboard.press('3');
   await expect(rows.nth(10)).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(rows.nth(10)).toHaveAttribute('aria-current', 'true');
@@ -735,7 +735,7 @@ for (const width of [900, 1280]) {
     }, true, true);
     const verification = page.locator('[data-part=readonly-decision]').getByText('Décision en lecture seule.');
     await expect.soft(verification).toHaveAttribute('data-tone', 'warning', { timeout: 1000 });
-    await page.keyboard.press('2');
+    await page.keyboard.press('3');
     for (const text of [/^Demandes GitHub indisponibles/, /^Relevé incomplet · Historique/]) {
       await expect(page.getByText(text)).toHaveCSS('font-size', '14px');
     }

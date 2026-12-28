@@ -205,8 +205,10 @@ test('In the page of the one that asks, a digit on a name or in the menu picks n
   const link = beside(page).getByRole('link', { name: 'Ouvrir le fil filtres-de-recherche' });
   await link.focus();
   await page.keyboard.press('3');
+  await expect(page.locator('nav [aria-current]'), '3 goes to its space').toHaveAccessibleName(/^Reviews/);
+  await page.keyboard.press('1');
   await expect(free, '« Autre réponse »').toHaveCount(0);
-  await expect(link).toBeFocused();
+  await link.focus();
   await page.keyboard.press('1');
   await expect(headline(page), '1 goes to the question').toBeFocused();
   await expect(picked(page)).toHaveCount(0);
@@ -241,7 +243,7 @@ for (const [where, width, height] of [
     if (width < 1200) await expect(name(page), 'the page over the question is closed').toBeHidden();
     await opens(page, 'Iris', 'Reparer la ci');
     expect(await name(page).getAttribute('data-first'), 'it is the same page').toBe('');
-    await page.keyboard.press('2');
+    await page.keyboard.press('3');
     await expect(page.locator('nav [aria-current]')).toHaveAccessibleName(/^Reviews/);
     await expect(request(page).getByRole('radio', { includeHidden: true }).nth(1)).not.toBeChecked();
   });
@@ -637,7 +639,10 @@ test('A page where the owner writes to the label of a group keeps its agent, and
   await expect(beside(page)).not.toContainText('Deux agents ont besoin de la même règle');
   await name(page).focus();
   await page.keyboard.press('3');
+  await expect(page.locator('nav [aria-current]'), '3 goes to its space').toHaveAccessibleName(/^Reviews/);
+  await page.keyboard.press('1');
   await expect(request(page).getByRole('textbox'), '« Autre réponse »').toHaveCount(0);
+  await expect(live(page)).toHaveValue('Corrige la cause.');
 
   await choice(page, 1).check();
   await request(page).getByRole('button', { name: 'Continuer' }).click();

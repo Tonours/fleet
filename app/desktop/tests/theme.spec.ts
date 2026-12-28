@@ -149,7 +149,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await page.getByRole('main').focus();
     for (const [key, list] of [
       ['p', 'Liste des PR'],
-      ['2', 'Liste des reviews'],
+      ['3', 'Liste des reviews'],
     ]) {
       await page.keyboard.press(key);
       const current = page.getByRole('complementary', { name: list }).locator('[aria-current=true]');
@@ -197,7 +197,7 @@ test(
     // The opacity counts, not only the colour.
     await page.addStyleTag({ content: 'textarea::placeholder {opacity: 0.6 !important}' });
     expect(await faint(page, 'texts')).toEqual([expect.stringContaining('Écrire au Chief…')]);
-    await page.keyboard.press('2');
+    await page.keyboard.press('3');
     const filter = page.getByPlaceholder('Filtrer les reviews…');
     await expect(filter).toBeVisible();
     expect(await faint(page)).toEqual([]);

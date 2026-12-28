@@ -35,7 +35,7 @@ for (const [name, show] of dialogs)
 
     const close = dialog.getByRole('button', { name: /Fermer|Plus tard/ });
     await close.focus();
-    for (const key of ['1', '2', 'p', 'j', 'k', 'PageDown', '/']) await page.keyboard.press(key);
+    for (const key of ['1', '2', '3', 'p', 'j', 'k', 'PageDown', '/']) await page.keyboard.press(key);
     await dialog.click({ position: { x: 4, y: 4 } });
     const box = (await dialog.boundingBox())!;
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);

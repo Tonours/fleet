@@ -9,8 +9,8 @@ The window has three spaces ([ADR 0047](adr/0047-fleet-desktop-centers-on-an-act
 | Space | Key | What it answers |
 | --- | --- | --- |
 | **Fleet** | `1` | What needs a decision from me, what changed since I left, and what does the Chief say? |
-| **Mes PR** | `P` | Which of my pull requests can move, and what blocks the others? |
-| **Reviews** | `2` | Which pull requests of colleagues wait for me, and what did Fleet do about them? |
+| **Mes PR** | `2` | Which of my pull requests can move, and what blocks the others? |
+| **Reviews** | `3` | Which pull requests of colleagues wait for me, and what did Fleet do about them? |
 
 On this page: [run it](#run), [the window](#the-window), [keyboard](#keyboard-shortcuts), [Fleet](#fleet), [decisions](#decisions), [agents](#observed-agents), [Mes PR](#mes-pr), [Reviews](#reviews), [PR results](#pr-results), [review requests](#first-review-request), [security](#security-and-privacy), [recovery](#recovery), [internals](#internals), [checks for contributors](#verify-r01-through-r16).
 
@@ -83,8 +83,8 @@ The button at the end of the bar names the source. Its menu holds **Tous les suj
 | Keys | Where | Action |
 | --- | --- | --- |
 | `1` or `F` | Anywhere | Go to **Fleet**, where you left it. On **Fleet**, go to the request that waits |
-| `P` | Anywhere | Go to **Mes PR** |
-| `2`, `4` or `R` | Anywhere | Go to **Reviews** |
+| `2` or `P` | Anywhere | Go to **Mes PR** |
+| `3` or `R` | Anywhere | Go to **Reviews** |
 | `J`, `K` | **Fleet** | Next, previous name, then the rows of the third column. The agent of that name shows beside. The conversation and the field where you write do not move |
 | `J`, `K` | **Mes PR**, **Reviews** | Next, previous item |
 | Left, Right | **Fleet** | Previous, next column. From a name, Right goes in its agent |
@@ -106,7 +106,7 @@ The button at the end of the bar names the source. Its menu holds **Tous les suj
 
 Single-key shortcuts stay off in text fields, inside the answers and while a dialog is open. The headline and the question are the exception, and so is the page that shows its text beside the answers: a digit picks an answer from there and a letter keeps its meaning. The answer it picks comes back into view, and it leaves with Enter or the button only. From any other control, and from the name of anything else, a digit never answers. The arrows go on from an empty field, never from one that has words. What scrolls and has the focus keeps the arrows that scroll it: the text of an agent takes Up and Down, the changes of a file take all four. No letter and no arrow closes a page. The window opens on the headline, and **Continuer** leads to the question. Enter or Space on a control scrolled out of view only shows that control again.
 
-If you dictate or press keys by accident, clear **Raccourcis à une touche** at the bottom of help. It turns off `1`, `F`, `P`, `2`, `4`, `R`, `J`, `K`, `/`, `H` and `?` on this machine. A digit then picks nothing from the headline, the question or the page that shows its text. The keys of the answers, the arrows, Escape and Ctrl or Command K stay active, and **Raccourcis** in the menu of the source still opens help.
+If you dictate or press keys by accident, clear **Raccourcis à une touche** at the bottom of help. It turns off `1`, `F`, `2`, `P`, `3`, `R`, `J`, `K`, `/`, `H` and `?` on this machine. A digit then picks nothing from the headline, the question or the page that shows its text. The keys of the answers, the arrows, Escape and Ctrl or Command K stay active, and **Raccourcis** in the menu of the source still opens help.
 
 ## Fleet
 

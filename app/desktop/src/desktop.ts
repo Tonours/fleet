@@ -187,10 +187,10 @@ export const spaces = {
 export type Space = keyof typeof spaces;
 export const shortcuts: Record<string, Space> = {
   '1': 'chief',
-  p: 'personal',
-  '2': 'reviews',
-  '4': 'reviews',
+  '2': 'personal',
+  '3': 'reviews',
   f: 'chief',
+  p: 'personal',
   r: 'reviews',
 };
 /** The key that opens a space, as printed on the keyboard. */

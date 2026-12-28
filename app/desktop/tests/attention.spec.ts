@@ -257,7 +257,7 @@ test(
     // The line stays under the bar while what is under it scrolls, in every space.
     const late = page.locator('[data-part=late]');
     const says = 'GitHub ne répond plus depuis 10:12. L’état des PR peut dater.';
-    for (const key of ['1', 'p', '2'] as const) {
+    for (const key of ['1', 'p', '3'] as const) {
       await main.focus();
       await page.keyboard.press(key);
       await main.evaluate((el) => {

@@ -525,7 +525,7 @@ test('A digit on the name of a subject answers nothing, and 1 goes to the questi
     await expect(card(page).locator('input:checked'), who).toHaveCount(0);
   }
   await name(page, 'Navigation').focus();
-  await page.keyboard.press('2');
+  await page.keyboard.press('3');
   await expect(page.locator('nav [aria-current=page]')).toContainText('Reviews');
   await expect(card(page).locator('input:checked')).toHaveCount(0);
 });

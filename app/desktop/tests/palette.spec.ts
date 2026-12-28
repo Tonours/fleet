@@ -287,7 +287,7 @@ test(
     await page.keyboard.press('Control+k');
     const groups = palette(page).locator('[cmdk-group-heading]');
     await expect(groups).toHaveText(['Espaces', 'Décisions']);
-    await expect(palette(page).getByRole('option', { name: 'Mes PR' }).locator('kbd')).toHaveText('P');
+    await expect(palette(page).getByRole('option', { name: 'Mes PR' }).locator('kbd')).toHaveText('2');
     await expect(palette(page).getByRole('option').locator('kbd'), 'a space has a key, what waits has none').toHaveCount(3);
     await expect(palette(page).getByText(/Écris un mot/)).toBeVisible();
     await box(page).fill('REVIEWS  introuvable');
@@ -514,7 +514,7 @@ test('T1 · a palette jump selects the review in both the detail and the discuss
     board.prs!.requests!.unshift({ repo: 'atelier/portail', number: 42, title: 'Portail', author: 'alice' });
   }, true, true);
   await page.getByRole('main').focus();
-  await page.keyboard.press('2');
+  await page.keyboard.press('3');
   const info = page.getByRole('complementary', { name: 'PR d’un collègue' });
   await expect(info).toContainText('Portail');
   await find(page, 'atelier/docs#42 relu');
@@ -544,7 +544,7 @@ test('T2 · explain the pending decision instead of reporting another as missing
   held.release('timeout');
 });
 
-for (const key of ['p', '2']) {
+for (const key of ['p', '3']) {
   test(`T2 · slash from ${key} focuses the message after navigation`, { tag: '@flow' }, async ({ page }) => {
     await open(page, undefined, true, true);
     await page.getByRole('main').focus();

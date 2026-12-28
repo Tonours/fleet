@@ -339,6 +339,7 @@ test('Clearing the view hides the exchanges with the messages, also once the app
   const last = Math.max(...chat.state.answers!.map((one) => Date.parse(one.at)));
   chat.state.answers!.push(given('même', last));
   await poll(page);
+  await expect(told(page)).toHaveCount(1);
   expect(await past(page)).toEqual(['Question même ?']);
   await clear(page);
   await expect(told(page)).toHaveCount(0);

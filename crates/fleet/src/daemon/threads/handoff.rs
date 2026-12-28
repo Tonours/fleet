@@ -126,6 +126,8 @@ pub(super) fn render(
     }
     if let Some(order) = thread.order.as_ref().filter(|_| thread.plan) {
         lines.push(format!("Plan gate: before you edit any other file, write `PLAN.md` at the root of this folder with Etabli's plan loop, at the `standard` tier, until it holds one status line: `- Status: READY`. Leave it out of your commits. Then run `fleet order plan`: Fleet reads the file, records it on order {order} and answers `go`. Fix what it refuses and run it again. The owner does not approve the plan: ask with `fleet question` only a decision that is theirs. Build nothing before that `go`. If the plan changes later, run `fleet order plan` again."));
+    } else if let Some(order) = &thread.order {
+        lines.push(format!("Fleet has recorded the plan of order {order}. If `PLAN.md` changes, run `fleet order plan` again before you build on it."));
     } else if thread.plan {
         lines.push("Plan gate: before you edit any file, write your plan in your handoff note, then ask the owner with `fleet question --plan --text \"<the plan in short>\" --option go=Go --option change=Change` and stop until the answer is typed here. Edit nothing before a go.".into());
     }

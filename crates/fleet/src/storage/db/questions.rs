@@ -200,11 +200,14 @@ impl Storage {
         })
     }
 
+    /// Whether the plan of a thread is settled: its owner answered it, or an order
+    /// it carried, closed since, had it handed over.
     pub fn plan_answered(&self, thread: &str) -> Result<bool, StorageError> {
         self.with("read plan answered", |conn| {
             exists(
                 conn,
-                "SELECT 1 FROM questions WHERE from_thread = ? AND plan = 1 AND status = 'answered' AND answered_by = 'owner'",
+                "SELECT 1 FROM questions WHERE from_thread = ?1 AND plan = 1 AND status = 'answered' AND answered_by = 'owner'
+                 UNION ALL SELECT 1 FROM factory_orders o JOIN factory_facts f ON f.order_id = o.id WHERE o.thread = ?1 AND f.kind = 'plan'",
                 params![thread],
             )
         })

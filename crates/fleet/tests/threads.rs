@@ -125,6 +125,7 @@ fn the_agent_of_an_order_opens_a_draft_and_leaves_it() {
         "no rule on feedback it never reads"
     );
     assert!(!carried.contains("Plan gate"), "its plan was handed over");
+    assert!(carried.contains("If `PLAN.md` changes, run `fleet order plan` again"));
     let planning = thread_handoff(
         &Placed {
             plan: true,

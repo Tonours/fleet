@@ -478,6 +478,9 @@ fn only_one_ready_plan_starts_the_build() {
             .expect("abandon");
         let error = plan().expect_err("closed");
         assert!(error.message().contains("carries no open order"));
+        // Its thread goes on with the plan it handed over.
+        let thread = shown["thread"]["id"].as_str().expect("thread");
+        assert!(env.storage.plan_answered(thread).expect("gate"));
     });
 }
 

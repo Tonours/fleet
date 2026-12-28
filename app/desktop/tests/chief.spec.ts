@@ -1399,7 +1399,7 @@ test(
     await expect(from).toHaveText('api, à vérifier :');
     await expect(check.getByRole('heading')).toHaveText('Claude Code ne fait pas encore confiance à ce dépôt.');
     await expect(check.locator('p').nth(1)).toHaveText(
-      'La confiance se donne dans Claude Code. Le détail est dans fleet control, sur ce poste.',
+      'Lance claude une fois dans ce dépôt et accepte. S’il ne sert plus, retire-le de son projet Fleet. Le détail est dans fleet control, sur ce poste.',
     );
     // Summary-only: no invented link, approval button, or interpolated command.
     await expect(check.locator('a')).toHaveCount(0);

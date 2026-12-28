@@ -47,7 +47,7 @@ export function doubt({ kind, title }: VerificationItem): { asked: string; why: 
     case 'trust':
       return {
         asked: 'Claude Code ne fait pas encore confiance à ce dépôt.',
-        why: 'La confiance se donne dans Claude Code.',
+        why: 'Lance claude une fois dans ce dépôt et accepte. S’il ne sert plus, retire-le de son projet Fleet.',
         message: 'Explique-moi ce que je dois vérifier avant de faire confiance à ce dépôt.',
       };
   }

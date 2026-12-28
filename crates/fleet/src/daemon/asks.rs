@@ -1270,6 +1270,15 @@ impl Asks {
                 "question refused: --plan is for a thread started with --plan",
             ));
         }
+        if plan
+            && let Some(thread) = &asking
+            && let Some(order) = self.storage.open_order_of(&thread.id)?
+        {
+            return Err(CallError::refused(format!(
+                "question refused: nobody approves the plan of order {}; write PLAN.md, then run `fleet order plan`",
+                order.id
+            )));
+        }
         let managed = asking
             .as_ref()
             .map(|t| self.storage.mission_binding(&t.id))

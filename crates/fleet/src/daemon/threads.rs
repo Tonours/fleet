@@ -11,7 +11,7 @@ mod prune;
 mod pulls;
 mod questions;
 mod queue;
-mod relay;
+pub(super) mod relay;
 mod resolve;
 mod rotation;
 mod sleep;
@@ -2939,11 +2939,10 @@ impl Threads {
 
     fn gated(&self, thread: &Placed) -> CallResult<Placed> {
         let mut placed = thread.clone();
-        placed.order = self
-            .storage
-            .open_order_of(&placed.id)?
-            .map(|order| order.id);
-        if placed.plan && self.storage.plan_answered(&placed.id)? {
+        if let Some(order) = self.storage.open_order_of(&placed.id)? {
+            placed.plan = order.phase == crate::storage::db::OrderPhase::Planning;
+            placed.order = Some(order.id);
+        } else if placed.plan && self.storage.plan_answered(&placed.id)? {
             placed.plan = false;
         }
         placed.relay = self

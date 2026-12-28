@@ -78,20 +78,22 @@ fn order_row(row: &Row<'_>) -> rusqlite::Result<Order> {
     })
 }
 
-fn phase_fact(
+fn add_fact(
     conn: &Connection,
     order: &str,
     seq: i64,
+    kind: &str,
     producer: &str,
     body: &Value,
     at: &str,
 ) -> Res<()> {
     execute(
         conn,
-        "INSERT INTO factory_facts (order_id, source_key, kind, producer, body, observed_at) VALUES (?, ?, 'phase', ?, ?, ?)",
+        "INSERT INTO factory_facts (order_id, source_key, kind, producer, body, observed_at) VALUES (?, ?, ?, ?, ?, ?)",
         params![
             order,
             format!("{order}:{seq}"),
+            kind,
             producer,
             js_stringify(body),
             at
@@ -125,18 +127,20 @@ pub(super) fn admit_order_on(
             at
         ],
     )?;
-    phase_fact(
+    add_fact(
         conn,
         &order.id,
         1,
+        "phase",
         "owner",
         &json!({"phase": OrderPhase::Admitted, "tier": order.tier, "recipe": order.recipe_digest}),
         at,
     )?;
-    phase_fact(
+    add_fact(
         conn,
         &order.id,
         2,
+        "phase",
         "daemon",
         &json!({"phase": OrderPhase::Planning, "thread": thread.id}),
         at,
@@ -243,6 +247,24 @@ impl Storage {
         producer: &str,
         reason: &str,
     ) -> Result<bool, StorageError> {
+        self.step_order(order, phase, "phase", producer, &json!({"reason": reason}))
+    }
+
+    /// Records a fact of `order` and the phase it leads to, in one transaction,
+    /// as [`Storage::move_order`] does. The fact names a phase that changes.
+    pub fn step_order(
+        &self,
+        order: &Order,
+        phase: OrderPhase,
+        kind: &str,
+        producer: &str,
+        body: &Value,
+    ) -> Result<bool, StorageError> {
+        let mut body = body.clone();
+        if phase != order.phase {
+            body["phase"] = json!(phase);
+            body["from"] = json!(order.phase);
+        }
         self.with("move order", |conn| {
             transaction(conn, true, || {
                 let at = now();
@@ -254,14 +276,7 @@ impl Storage {
                 if moved != 1 {
                     return Ok(false);
                 }
-                phase_fact(
-                    conn,
-                    &order.id,
-                    order.seq + 1,
-                    producer,
-                    &json!({"phase": phase, "from": order.phase, "reason": reason}),
-                    &at,
-                )?;
+                add_fact(conn, &order.id, order.seq + 1, kind, producer, &body, &at)?;
                 Ok(true)
             })
         })

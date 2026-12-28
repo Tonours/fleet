@@ -612,7 +612,7 @@ impl Threads {
                 text.push_str(prefix_bytes(last, MAX_SUMMARY_BYTES));
             }
         }
-        if let Some(goal) = plan_text(&thread.dir).as_deref().and_then(goal_of) {
+        if let Some(goal) = plan_text(&thread.dir).ok().as_deref().and_then(goal_of) {
             text.push_str("\n\nThe plan's goal:\n\n");
             text.push_str(prefix_bytes(goal, MAX_GOAL_BYTES));
         }
@@ -1037,7 +1037,7 @@ fn independent(relay: &RelayRecord, authors: &[String]) -> bool {
 
 /// Whether the plan of `dir` says CHALLENGED.
 fn challenged(dir: &str) -> bool {
-    plan_text(dir).is_some_and(|text| plan_status(&text) == Some(PlanStatus::Challenged))
+    plan_text(dir).is_ok_and(|text| plan_status(&text) == Some(PlanStatus::Challenged))
 }
 
 /// The plan's `## Goal` section, heading included.
@@ -1077,7 +1077,7 @@ fn capitalized(key: &str) -> String {
 
 /// A plan's status line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum PlanStatus {
+pub(in crate::daemon) enum PlanStatus {
     Draft,
     Challenged,
     Ready,
@@ -1095,20 +1095,46 @@ pub(super) fn plan_status(text: &str) -> Option<PlanStatus> {
     }
 }
 
-/// The root `PLAN.md` of `dir`, read without following a symlink: none
-/// when missing, not a regular file, over `PLAN_TEXT_BYTES` or not UTF-8.
-pub(super) fn plan_text(dir: &str) -> Option<String> {
-    let path = Path::new(dir).join("PLAN.md");
-    let bytes = read_plan(open_nofollow(path.to_str()?).ok()?).ok()?;
-    if bytes.len() > PLAN_TEXT_BYTES {
-        return None;
+/// The status of a plan an order may build on: `text` holds one status line,
+/// written as asked. A second one counts whatever its markup.
+pub(in crate::daemon) fn only_plan_status(text: &str) -> Result<PlanStatus, String> {
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|line| {
+            let bare = line.trim_start_matches(|mark: char| !mark.is_alphabetic());
+            let (word, rest) = bare.split_at_checked(6).unwrap_or_default();
+            word.eq_ignore_ascii_case("status")
+                && rest
+                    .trim_start_matches(|mark: char| mark.is_whitespace() || "*_`".contains(mark))
+                    .starts_with(':')
+        })
+        .collect();
+    match lines.as_slice() {
+        [line] => match *line {
+            "- Status: DRAFT" => Ok(PlanStatus::Draft),
+            "- Status: CHALLENGED" => Ok(PlanStatus::Challenged),
+            "- Status: READY" => Ok(PlanStatus::Ready),
+            line => Err(format!("`{line}` is not `- Status: READY`")),
+        },
+        [] => Err("it has no `- Status:` line".into()),
+        many => Err(format!("it has {} status lines", many.len())),
     }
-    String::from_utf8(bytes).ok()
+}
+
+/// The root `PLAN.md` of `dir`, read without following a symlink; else why
+/// it cannot be read.
+pub(in crate::daemon) fn plan_text(dir: &str) -> Result<String, String> {
+    let file = open_nofollow(&format!("{dir}/PLAN.md")).map_err(|error| plan_error(&error))?;
+    let bytes = read_plan(file)?;
+    if bytes.len() > PLAN_TEXT_BYTES {
+        return Err(format!("is over {PLAN_TEXT_BYTES} bytes"));
+    }
+    String::from_utf8(bytes).map_err(|_| "is not UTF-8".into())
 }
 
 /// The plan's text and print, when it says READY.
 pub(super) fn ready_plan(dir: &str) -> Option<(String, String)> {
-    let text = plan_text(dir)?;
+    let text = plan_text(dir).ok()?;
     (plan_status(&text) == Some(PlanStatus::Ready)).then(|| {
         let print = sha256_hex(&text);
         (text, print)

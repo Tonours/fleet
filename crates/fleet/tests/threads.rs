@@ -124,6 +124,20 @@ fn the_agent_of_an_order_opens_a_draft_and_leaves_it() {
         !carried.contains("write-direct"),
         "no rule on feedback it never reads"
     );
+    assert!(!carried.contains("Plan gate"), "its plan was handed over");
+    assert!(carried.contains("If `PLAN.md` changes, run `fleet order plan` again"));
+    let planning = thread_handoff(
+        &Placed {
+            plan: true,
+            ..placed(Some("o1"))
+        },
+        "",
+        &json!({}),
+        &json!([]),
+        "",
+    );
+    assert!(planning.contains("Then run `fleet order plan`: Fleet reads the file, records it on order o1 and answers `go`."));
+    assert!(!planning.contains("fleet question --plan"));
     let plain = text(None);
     assert!(plain.contains("Open its PR when the work is ready for review. Never merge the PR."));
     assert!(!plain.contains("carries order"));

@@ -1153,6 +1153,7 @@ fn a_usage_error_prints_the_usage_of_its_own_command_only() {
             &["order", "start"][..],
             &["order", "show", "o1", "--reason", "x"],
             &["order", "abandon", "o1"],
+            &["order", "plan", "o1"],
             &[
                 "order", "start", "p1", "--slug", "s", "--task", "t", "--reason", "x",
             ],
@@ -2352,6 +2353,10 @@ fn parses_queued_starts_and_the_queue_commands_and_lists_one_line_per_item() {
                     "order", "start", "p1", "--slug", "s", "--task", "t", "--repo", "/r/a",
                 ],
                 json!({"method":"order-start","params":{"project":"p1","slug":"s","task":"t","repo":"/r/a"}}),
+            ),
+            (
+                vec!["order", "plan"],
+                json!({"method":"order-plan","params":null}),
             ),
             (
                 vec!["order", "show"],

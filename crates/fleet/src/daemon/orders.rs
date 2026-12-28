@@ -1,14 +1,18 @@
 //! `fleet order`: one request carried as one change. The daemon records the
 //! order with the thread that works on it, against the recipe Etabli installed.
 
-use super::asks::{bytes_between, optional_text, record, text};
-use super::daemon::{async_method, sync_method};
+use super::asks::{Asks, bytes_between, optional_text, record, text};
+use super::daemon::{async_method, no_params, sync_method};
+use super::methods::session_of;
 use super::projects::only;
 use super::socket::{Access, CallError, CallResult, Methods};
 use super::threads::Threads;
+use super::threads::relay::{PlanStatus, only_plan_status, plan_text};
 use crate::config::schema::ProjectCatalog;
 use crate::json::sha256_hex;
-use crate::storage::db::{NewOrder, Order, OrderPhase, Storage, ThreadState};
+use crate::storage::db::{
+    NewOrder, Order, OrderFact, OrderPhase, Storage, ThreadRecord, ThreadState,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -17,6 +21,8 @@ use std::rc::Rc;
 
 /// The only tier an order runs at (ADR 0055).
 const TIER: &str = "standard";
+/// The evidence a plan handed over gives.
+const PLAN: &str = "plan.ready";
 const SCHEMA: i64 = 1;
 const MAX_RECIPE_BYTES: usize = 65_536;
 const MAX_REASON_BYTES: usize = 500;
@@ -197,14 +203,13 @@ impl Orders {
         let asked = evidence(&order.recipe).map_err(|why| {
             CallError::other(format!("order {id}: its recipe is unusable: {why}"))
         })?;
-        // No evidence is recorded yet, so an open order still misses all of it.
+        let recorded = self.storage.order_facts(&id)?;
         let missing: Vec<Value> = asked
             .iter()
+            .filter(|e| e.name != PLAN || plan_digest(&recorded).is_none())
             .map(|e| json!({ "name": e.name, "from": e.from, "when": e.when }))
             .collect();
-        let facts: Vec<Value> = self
-            .storage
-            .order_facts(&id)?
+        let facts: Vec<Value> = recorded
             .into_iter()
             .map(|fact| {
                 json!({
@@ -249,6 +254,50 @@ impl Orders {
         self.summary(&self.known(&id)?)
     }
 
+    /// Hands the plan of `thread`'s order over to its build, once Fleet has read
+    /// that it is ready. Nobody else says go (ADR 0055).
+    pub fn plan(&self, thread: &ThreadRecord) -> CallResult<Value> {
+        let refused = |why: String| CallError::refused(format!("order plan refused: {why}"));
+        let order = self
+            .storage
+            .open_order_of(&thread.id)?
+            .ok_or_else(|| refused(format!("thread {} carries no open order", thread.id)))?;
+        let text = plan_text(&thread.dir)
+            .map_err(|why| refused(format!("PLAN.md at the root of this folder: {why}")))?;
+        match only_plan_status(&text) {
+            Ok(PlanStatus::Ready) => {}
+            Ok(PlanStatus::Draft) => {
+                return Err(refused("PLAN.md is a DRAFT: finish it first".into()));
+            }
+            Ok(PlanStatus::Challenged) => {
+                return Err(refused(
+                    "PLAN.md is CHALLENGED: ask the owner with `fleet question` what blocks it"
+                        .into(),
+                ));
+            }
+            Err(why) => return Err(refused(format!("PLAN.md cannot be used: {why}"))),
+        }
+        let digest = sha256_hex(&text);
+        let facts = self.storage.order_facts(&order.id)?;
+        if plan_digest(&facts) != Some(&digest) {
+            let phase = match order.phase {
+                OrderPhase::Admitted | OrderPhase::Planning => OrderPhase::Building,
+                later => later,
+            };
+            let body = json!({ "digest": digest });
+            if !self
+                .storage
+                .step_order(&order, phase, "plan", "daemon", &body)?
+            {
+                return Err(refused(format!(
+                    "order {} moved meanwhile: run it again",
+                    order.id
+                )));
+            }
+        }
+        Ok(json!({ "order": order.id, "plan": digest, "answer": "go" }))
+    }
+
     fn known(&self, id: &str) -> CallResult<Order> {
         self.storage
             .order(id)?
@@ -256,8 +305,16 @@ impl Orders {
     }
 }
 
+/// The digest of the plan last handed over.
+fn plan_digest(facts: &[OrderFact]) -> Option<&str> {
+    facts
+        .iter()
+        .rfind(|fact| fact.kind == "plan")
+        .and_then(|fact| fact.body["digest"].as_str())
+}
+
 /// Who acts next on an order, and on what. A thread's state says nothing of
-/// how far its plan is, so a working agent is only said to work.
+/// how far its work is: only the phase tells planning from building.
 fn next(
     storage: &Storage,
     order: &Order,
@@ -292,13 +349,29 @@ fn next(
             "its agent sleeps until an event wakes it, or `fleet thread steer {}`",
             order.thread
         ),
-        Some(ThreadState::Working) => return Ok(("agent", "its agent is at work".into())),
+        Some(ThreadState::Working) => {
+            let work = match order.phase {
+                OrderPhase::Admitted | OrderPhase::Planning => "its agent writes the plan",
+                _ => "its agent is at work",
+            };
+            return Ok(("agent", work.into()));
+        }
     };
     Ok(("owner", action))
 }
 
-pub(super) fn order_methods(methods: &mut Methods, orders: Orders) {
+pub(super) fn order_methods(methods: &mut Methods, orders: Orders, asks: &Rc<Asks>) {
     let orders = Rc::new(orders);
+    let (plan, asks) = (Rc::clone(&orders), Rc::clone(asks));
+    methods.insert(
+        "order-plan".into(),
+        sync_method(Access::Session, move |params, ctx| {
+            no_params(&params, "order-plan")?;
+            let states = [ThreadState::Working, ThreadState::Blocked];
+            let (_, thread) = asks.thread_caller(&session_of(&(ctx.caller)())?, &states)?;
+            plan.plan(&thread)
+        }),
+    );
     let start = Rc::clone(&orders);
     methods.insert(
         "order-start".into(),

@@ -35,7 +35,7 @@ fn clean() -> Value {
         "additions": 300,
         "deletions": 99,
         "statusCheckRollup": [
-            { "__typename": "CheckRun", "name": "macos", "status": "COMPLETED", "conclusion": "SUCCESS" },
+            { "__typename": "CheckRun", "workflowName": "ci", "name": "macos", "status": "COMPLETED", "conclusion": "SUCCESS" },
             { "__typename": "CheckRun", "name": "lint", "status": "COMPLETED", "conclusion": "SKIPPED" },
             { "__typename": "CheckRun", "name": "docs", "status": "COMPLETED", "conclusion": "NEUTRAL" },
             { "__typename": "StatusContext", "context": "ci/e2e", "state": "SUCCESS" },
@@ -133,7 +133,7 @@ fn merges_only_an_open_ready_unheld_small_pr_with_green_ci_and_a_go_on_its_head(
         refusal(&with("/statusCheckRollup", json!([]))),
         "its CI is not green"
     );
-    let full = vec![json!({ "conclusion": "SUCCESS" }); 100];
+    let full = vec![json!({ "workflowName": "ci", "conclusion": "SUCCESS" }); 100];
     assert_eq!(
         refusal(&with("/statusCheckRollup", json!(full))),
         "its CI is not green"
@@ -336,15 +336,18 @@ fn files(lines: &str) -> Value {
 
 #[test]
 fn refuses_a_pr_whose_ci_ran_nothing() {
-    let skipped = json!({ "name": "macos", "conclusion": "SKIPPED" });
-    let neutral = json!({ "name": "docs", "conclusion": "NEUTRAL" });
-    let reviewer = json!({ "name": "tonours-reviewer", "conclusion": "SUCCESS" });
-    let reviewer_status = json!({ "context": "tonours-reviewer", "state": "SUCCESS" });
+    let skipped = json!({ "workflowName": "ci", "name": "macos", "conclusion": "SKIPPED" });
+    let neutral = json!({ "workflowName": "ci", "name": "docs", "conclusion": "NEUTRAL" });
+    let reviewer =
+        json!({ "workflowName": "", "name": "tonours-reviewer", "conclusion": "SUCCESS" });
+    let app = json!({ "workflowName": "", "name": "Macroscope", "conclusion": "SUCCESS" });
+    let status = json!({ "context": "load", "state": "SUCCESS" });
     for checks in [
         vec![&skipped],
         vec![&skipped, &neutral],
         vec![&skipped, &reviewer],
-        vec![&reviewer_status],
+        vec![&skipped, &app],
+        vec![&skipped, &status],
     ] {
         assert_eq!(
             refusal(&with("/statusCheckRollup", json!(checks))),
@@ -352,15 +355,11 @@ fn refuses_a_pr_whose_ci_ran_nothing() {
             "{checks:?}"
         );
     }
-    for ran in [
-        json!({ "name": "linux", "conclusion": "SUCCESS" }),
-        json!({ "context": "ci/e2e", "state": "SUCCESS" }),
-    ] {
-        assert!(passes(&with(
-            "/statusCheckRollup",
-            json!([skipped, reviewer, ran])
-        )));
-    }
+    let ran = json!({ "workflowName": "ci", "name": "linux", "conclusion": "SUCCESS" });
+    assert!(passes(&with(
+        "/statusCheckRollup",
+        json!([skipped, reviewer, ran])
+    )));
 }
 
 #[test]

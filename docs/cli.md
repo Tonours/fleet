@@ -367,7 +367,7 @@ The daemon reads the PR once and refuses it, naming why, unless all of this hold
 
 - it is open, not a draft, and has no `hold` label;
 - it changes fewer than 400 lines, and no path has `hook` or `guard` in it, or a part named `.claude`, `.github`, `.mcp.json`, `.pi`, `adr`, `AGENTS.md`, `CLAUDE.md`, `scripts`, `skills` or `workflow`, in any case (a rename's old path counts);
-- every check passed (SUCCESS, NEUTRAL or SKIPPED), and at least one besides `tonours-reviewer`'s is a SUCCESS;
+- every check passed (SUCCESS, NEUTRAL or SKIPPED), and at least one GitHub Actions job is a SUCCESS (an app's check or a commit status does not count);
 - `tonours-reviewer`'s latest review on its head commit, not dismissed, carries its `pr-reviewer:review:<head>` marker and a `## ✅ GO` verdict (GO with notes counts).
 
 A list of 100 checks or reviews, which `gh` may have cut, is refused. It then runs `gh pr merge <n> --squash --delete-branch --match-head-commit <head> --subject "<title> (#<n>)" --body ""` and prints `{ repo, number, head }`. See [Generalist](agents.md#generalist).

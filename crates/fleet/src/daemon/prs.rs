@@ -609,14 +609,13 @@ fn checks_pass(rollup: &Value) -> bool {
     })
 }
 
-/// Whether a CI check ran and passed: skipped and neutral ones prove nothing,
-/// and the reviewer's own check is its verdict.
+/// Whether a GitHub Actions job ran and passed. Skipped and neutral ones prove
+/// nothing, and an app's check or a status, the reviewer's too, is not a CI run.
 fn ci_ran(rollup: &Value) -> bool {
     rollup.as_array().is_some_and(|checks| {
         checks.iter().any(|check| {
-            text_at(check, "/name").or_else(|| text_at(check, "/context")) != Some(REVIEWER)
-                && text_at(check, "/conclusion").or_else(|| text_at(check, "/state"))
-                    == Some("SUCCESS")
+            text_at(check, "/workflowName").is_some_and(|workflow| !workflow.is_empty())
+                && text_at(check, "/conclusion") == Some("SUCCESS")
         })
     })
 }

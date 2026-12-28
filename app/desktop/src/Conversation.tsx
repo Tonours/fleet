@@ -1010,12 +1010,11 @@ export function Conversation({
   const disabled = scope.disabled || paused || busy;
   /** Of the conversation: an older page does not hold it. */
   const last = page?.loadedBefore ? undefined : page?.turns.at(-1);
-  /** What the owner has just sent. The view follows it once it shows. */
-  const sent = useRef<string>(undefined);
+  /** What the owner has sent, at once or through the queue. The view follows each one once it shows. */
+  const sent = useRef(new Set<string>());
   useLayoutEffect(() => {
-    if (!sent.current || !page?.turns.some((turn) => turn.operation === sent.current)) return;
-    sent.current = undefined;
-    place.follow(true);
+    const shown = page?.turns.filter((turn) => sent.current.delete(turn.operation));
+    if (shown?.length) place.follow(true);
   }, [page, place]);
   useEffect(
     () => () => {
@@ -1602,6 +1601,7 @@ export function Conversation({
         return;
       }
       pendingAttachmentIds.current = { operation: op, ids: pendingFiles.map((item) => item.id) };
+      sent.current.add(op);
       arrived(pendingRecord);
       onSent?.();
       composerInput.current?.focus({ preventScroll: true });
@@ -1618,7 +1618,7 @@ export function Conversation({
     }
     if (about) write(sending(latest.current, pendingRecord, newest(pendingRecord).writing));
     pendingAttachmentIds.current = { operation: op, ids: pendingFiles.map((item) => item.id) };
-    sent.current = op;
+    sent.current.add(op);
     sequence.current++;
     setBusy(true);
     try {

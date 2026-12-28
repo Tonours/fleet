@@ -996,17 +996,47 @@ impl Hc {
         self.label(tab_id, json!({ TAB_LABEL: label })).await
     }
 
+    async fn require_shell(&self, pane_id: &str) -> Result<(), RuntimeError> {
+        if self.sampled_pane(pane_id).await?.shell_in_front() {
+            return Ok(());
+        }
+        Err(failure(
+            runtime_code::PANE_BUSY,
+            format!("agent target pane {pane_id} is not an available shell"),
+        ))
+    }
+
+    async fn type_line(&self, pane_id: &str, line: &str) -> Result<(), RuntimeError> {
+        self.call(
+            "terminal.send",
+            json!({"terminal": pane_id, "text": line, "force": true}),
+            DEFAULT_DEADLINE_MS,
+        )
+        .await
+        .map(|_| ())
+        .map_err(|error| {
+            if error.code == "hc_unavailable" {
+                failure(
+                    runtime_code::PANE_BUSY,
+                    format!(
+                        "agent target pane {pane_id} is still printing: {}",
+                        error.message
+                    ),
+                )
+            } else {
+                error
+            }
+        })
+    }
+
+    pub async fn pane_run(&self, pane_id: &str, line: &str) -> Result<(), RuntimeError> {
+        self.require_shell(pane_id).await?;
+        self.type_line(pane_id, line).await
+    }
+
     pub async fn agent_start(&self, start: AgentStart<'_>) -> Result<AgentInfo, RuntimeError> {
         let timeout = start.timeout_ms.unwrap_or(DEFAULT_START_TIMEOUT_MS);
-        if !self.sampled_pane(start.pane_id).await?.shell_in_front() {
-            return Err(failure(
-                runtime_code::PANE_BUSY,
-                format!(
-                    "agent target pane {} is not an available shell",
-                    start.pane_id
-                ),
-            ));
-        }
+        self.require_shell(start.pane_id).await?;
         self.label(
             start.pane_id,
             json!({ AGENT_LABEL: start.name, KIND_LABEL: start.kind, PID_LABEL: "" }),
@@ -1018,25 +1048,7 @@ impl Hc {
             .collect::<Vec<_>>()
             .join(" ");
         let typed_at = now_ms();
-        self.call(
-            "terminal.send",
-            json!({"terminal": start.pane_id, "text": command_line, "force": true}),
-            DEFAULT_DEADLINE_MS,
-        )
-        .await
-        .map_err(|error| {
-            if error.code == "hc_unavailable" {
-                failure(
-                    runtime_code::PANE_BUSY,
-                    format!(
-                        "agent target pane {} is still printing: {}",
-                        start.pane_id, error.message
-                    ),
-                )
-            } else {
-                error
-            }
-        })?;
+        self.type_line(start.pane_id, &command_line).await?;
         let deadline = now_ms() + timeout as i64;
         let mut left_shell = false;
         let mut back_since: Option<i64> = None;
@@ -1427,6 +1439,14 @@ impl PaneRuntime for Hc {
         label: &'a str,
     ) -> LocalFuture<'a, Result<(), RuntimeError>> {
         Box::pin(Hc::tab_rename(self, tab_id, label))
+    }
+
+    fn pane_run<'a>(
+        &'a self,
+        pane_id: &'a str,
+        line: &'a str,
+    ) -> LocalFuture<'a, Result<(), RuntimeError>> {
+        Box::pin(Hc::pane_run(self, pane_id, line))
     }
 
     fn agent_start<'a>(

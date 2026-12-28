@@ -25,8 +25,12 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: desktop-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  desktop:
+  interface:
     strategy:
       matrix:
         os: [ubuntu-24.04, macos-15]
@@ -39,12 +43,67 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
+      # This can take 8 s, so no step waits for it. If it fails, the job still fails at its end.
+      - name: Keep Spotlight from indexing what the job writes
+        if: runner.os == 'macOS'
+        background: true
+        run: sudo mdutil -a -i off
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
+      - run: npm ci --no-fund --no-audit
+      - run: npx playwright install --only-shell chromium
+      - run: npm run build
+      - run: npm run check
+      - name: Check wide layouts in the system WKWebView
+        if: runner.os == 'macOS'
+        run: swift tests/layout.swift
+      - run: npm run test:built -- --shard=1/2
+
+  native:
+    strategy:
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    # These builds are checked, then thrown away: compile them fast. The release keeps the profiles of the manifests.
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: 0
+      CARGO_PROFILE_RELEASE_LTO: 'off'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+    defaults:
+      run:
+        working-directory: app/desktop
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Keep Spotlight from indexing what the job writes
+        if: runner.os == 'macOS'
+        background: true
+        run: sudo mdutil -a -i off
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - run: npm ci --no-fund --no-audit
+      - run: npx playwright install --only-shell chromium
+      - run: npm run build
+      # The compiler works on one core most of the time: this half of the interface tests takes the others.
+      - name: Test the other half of the interface
+        id: other-half
+        background: true
+        run: npm run test:built -- --shard=2/2 --workers=3
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            app/desktop/src-tauri
+            .
+          # The cache of main serves every pull request. One per pull request would push it out.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - if: runner.os == 'Linux'
         run: |
           # All native dependencies come from Ubuntu. Avoid unrelated vendor feeds on the runner.
@@ -54,28 +113,30 @@ jobs:
           sources=(-o "Dir::Etc::sourcelist=$ubuntu" -o Dir::Etc::sourceparts=-)
           sudo apt-get "${sources[@]}" update
           sudo apt-get "${sources[@]}" install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
-      - run: npm ci --no-fund --no-audit
-      - run: npm run check
-      - run: npx playwright install --only-shell chromium
-      - run: npm run test:components
-      - run: npm run test:flows
-      - name: Check wide layouts in the system WKWebView
-        if: runner.os == 'macOS'
-        run: swift tests/layout.swift
-      - name: Check and build the native shell
+      - name: Lint the native shell
         working-directory: app/desktop/src-tauri
         run: |
           cargo fmt --check
           cargo clippy --locked --all-targets -- -D warnings
-          cargo test --locked
-          cargo build --locked --bins
-      - run: node tests/demo.mjs --check
-      - name: Read through a real daemon restart
-        run: |
-          cargo build --manifest-path ../../Cargo.toml --locked --bin fleet-daemon --bin fleet
-          node tests/restart.mjs
+      # One of these tests waits 25 s for a silent daemon: the next steps go on meanwhile.
+      - name: Test the native shell
+        id: shell
+        background: true
+        working-directory: app/desktop/src-tauri
+        run: cargo test --locked
+      - name: Build the daemon
+        run: cargo build --manifest-path ../../Cargo.toml --locked --bin fleet-daemon --bin fleet
+      # Without npm run package, which empties the folder the tests are being built from.
       - name: Build a local desktop package
-        run: npm run package
+        run: node package.mjs
       - name: Check the Debian package contains only the desktop command
         if: runner.os == 'Linux'
         run: sh tests/deb.sh
+      - wait: shell
+      - name: Build the native shell alone
+        working-directory: app/desktop/src-tauri
+        run: cargo build --locked --bins
+      - run: node tests/demo.mjs --check
+      - name: Read through a real daemon restart
+        run: node tests/restart.mjs
+      - wait: other-half

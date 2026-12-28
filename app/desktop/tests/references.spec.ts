@@ -143,7 +143,7 @@ test('A running step can grow in place, and the reader can resume following', { 
     if (q.conversation && response && typeof response === 'object' && 'turns' in response) {
       const data = structuredClone(response) as { turns: Record<string, unknown>[] };
       Object.assign(data.turns.at(-1)!, { state: 'pending', live: { text: 'Analyse', steps: [
-        { id: 'tool', kind: 'tool', status: 'running', title: 'Vérification', detail },
+        { id: 'thought', kind: 'thinking', status: 'running', title: 'Réflexion', detail },
       ] } });
       return data as unknown as typeof response;
     }
@@ -307,8 +307,9 @@ test('« Tous les sujets » follows the agents without moving the conversation',
   await expect(agents).toBeVisible();
   await page.setViewportSize({width:2199,height:1300});
   await expect(agents).toBeVisible();
-  const { x, width } = (await agents.boundingBox())!;
-  expect(x + width).toBe(2199);
+  // The column hears of the new size after the window does.
+  await expect.poll(async () => { const { x, width } = (await agents.boundingBox())!; return x + width; }).toBe(2199);
+  const { x } = (await agents.boundingBox())!;
   const split = page.locator('[data-part=split]');
   expect((await split.locator(':scope > :first-child').boundingBox())!.width).toBeLessThanOrEqual(x);
 });

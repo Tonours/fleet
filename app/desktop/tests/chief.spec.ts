@@ -11,8 +11,10 @@ import {
   headline,
   journal,
   open,
+  openCheck,
   request,
   scrolls,
+  seeChecks,
   seedMessages,
   stopped,
   tinted,
@@ -294,6 +296,12 @@ test('Live streaming displays thinking and tool steps while pending and collapse
   await expect(steps).toContainText('Je vérifie la topologie.');
   await expect(steps).toContainText('$ fleet topo');
   await expect(page.locator('[data-part=message]')).toContainText('Analyse en cours : 3 threads');
+  // A tool takes one line. Its whole command unfolds from there, by keyboard too.
+  const tool = steps.locator('details');
+  expect((await tool.boundingBox())!.height).toBe(28);
+  await expect(tool.getByText('3 threads actifs')).toBeHidden();
+  await tool.locator('summary').press('Enter');
+  await expect(tool.getByText('3 threads actifs')).toBeVisible();
 
   // Once answered: steps collapse into a disclosure above the final Markdown reply.
   stepPhase = 'answered';
@@ -1368,7 +1376,7 @@ test('keyboard navigation keeps long v2 profile lists inside a short 900x420 win
 });
 
 test(
-  'S2.1 · four trust checks alone mark Fleet outside home, and are asked one at a time without false all-clear',
+  'S2.1 · four trust checks alone mark Fleet outside home, and stay on one line without false all-clear',
   { tag: '@flow' },
   async ({ page }) => {
     const rig = await open(
@@ -1391,6 +1399,9 @@ test(
 
     await expect(waiting).toHaveCount(0);
     await expect(headline(page)).toHaveText(/Quatre vérifications t’attendent\.$/);
+    await expect(request(page)).toHaveCount(0);
+    await expect(seeChecks(page)).toHaveText('Voir lesquelles');
+    await openCheck(page, 'api');
     expect(await attention(page)).toEqual(['pastille']);
     expect(await tinted(page)).toEqual([]);
 
@@ -1399,18 +1410,18 @@ test(
     await expect(from).toHaveText('api, à vérifier :');
     await expect(check.getByRole('heading')).toHaveText('Claude Code ne fait pas encore confiance à ce dépôt.');
     await expect(check.locator('p').nth(1)).toHaveText(
-      'La confiance se donne dans Claude Code. Le détail est dans fleet control, sur ce poste.',
+      'Lance claude une fois dans ce dépôt et accepte. S’il ne sert plus, retire-le de son projet Fleet. Le détail est dans fleet control, sur ce poste.',
     );
     // Summary-only: no invented link, approval button, or interpolated command.
     await expect(check.locator('a')).toHaveCount(0);
-    await expect(check.getByRole('button')).toHaveText(['M’en parler', 'web', 'billing', 'docs']);
+    await expect(check.getByRole('button')).toHaveText(['Fermer', 'M’en parler', 'web', 'billing', 'docs']);
     await expect(check).not.toContainText('fleet control api');
     await expect(check).not.toContainText('fleet topo api');
 
     await check.getByRole('button', { name: 'docs' }).click();
     await expect(from).toHaveText('docs, à vérifier :');
     await expect(headline(page)).toBeFocused();
-    await expect(check.getByRole('button')).toHaveText(['M’en parler', 'api', 'web', 'billing']);
+    await expect(check.getByRole('button')).toHaveText(['Fermer', 'M’en parler', 'api', 'web', 'billing']);
 
     // From Mes PR and Reviews, Fleet tab shows the orange dot and accessible description.
     for (const key of ['p', '3'] as const) {
@@ -1481,6 +1492,7 @@ for (const [name, setup, heading, words] of [
 
     const opening = page.locator('[data-part=opening]');
     await expect(headline(page)).toHaveText(heading ? /Une vérification t’attend\.$/ : /Rien ne t’attend dans ce relevé\.$/);
+    if (heading) await openCheck(page);
     await expect(opening).toContainText(words);
     if (heading) await expect(request(page).getByRole('heading')).toHaveText(heading);
     else await expect(request(page)).toHaveCount(0);
@@ -1673,7 +1685,9 @@ for (const colorScheme of ['light', 'dark'] as const) {
       );
 
       const check = request(page);
-      await expect(check).toBeVisible();
+      await expect(seeChecks(page)).toBeVisible();
+      expect(await faint(page, 'texts')).toEqual([]);
+      await openCheck(page);
       expect(await faint(page, 'texts')).toEqual([]);
       expect(await faint(page, 'outlines')).toEqual([]);
 
@@ -1703,6 +1717,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
 
       // Switching source to macbook-work names the remote host in the verified CLI recourse.
       await choose(page, 'macbook-work');
+      await openCheck(page);
       await expect(check).toContainText('Le détail est dans fleet control, sur macbook-work.');
     },
   );

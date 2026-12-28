@@ -3,7 +3,22 @@ import { beside, every, name, subjects } from './beside';
 import { sessions } from './blockages';
 import { personal } from './personal';
 import { entries } from './queue';
-import { about, faint, filled, find, menu, open, raw, request, reviewChoices, shapes, stopped, tinted, unmarked } from './rig';
+import {
+  about,
+  faint,
+  filled,
+  find,
+  menu,
+  open,
+  openCheck,
+  raw,
+  request,
+  reviewChoices,
+  shapes,
+  stopped,
+  tinted,
+  unmarked,
+} from './rig';
 import type { Member, Reading, WorkActivity } from '../src/desktop';
 import type { ReturnPage } from '../src/dialogue';
 
@@ -410,6 +425,7 @@ test('A blocked agent has its name where the daemon only knows the id of its thr
       chat.blockages.sessions = sessions('t0', now - 26 * 3_600_000, 'blocked');
     },
   );
+  await openCheck(page);
   await expect(request(page)).toContainText('Export csv, à vérifier\u00a0:');
   await expect(request(page).getByText('Export csv', { exact: true })).toHaveAttribute('title', 'Export csv · PRD-1234');
   await request(page).getByRole('button', { name: 'Voir les agents bloqués' }).click();

@@ -49,9 +49,9 @@ A specialist does not mark a PR ready without its domain's proof:
 Fleet now merges in one place: PRs on fleet, etabli and the bench repos, through `generalist`, when all of these hold:
 
 - the council is clean;
-- CI is green;
+- CI is green, and at least one GitHub Actions job ran (amended 2026-12-28: skipped checks alone prove nothing);
 - the diff is under 400 lines;
-- no ADR, hook or guard file is touched;
+- no ADR, hook or guard file is touched, nor (amended 2026-12-28) a file that defines CI, scripts the repository or steers an agent: `.github`, `scripts`, `workflow`, `skills`, `AGENTS.md`, `CLAUDE.md`, `.claude`, `.pi`, `.mcp.json`;
 - there is no `hold` label.
 
 Product repos are still never merged by fleet.

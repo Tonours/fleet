@@ -609,6 +609,17 @@ fn checks_pass(rollup: &Value) -> bool {
     })
 }
 
+/// Whether a GitHub Actions job ran and passed. Skipped and neutral ones prove
+/// nothing, and an app's check or a status, the reviewer's too, is not a CI run.
+fn ci_ran(rollup: &Value) -> bool {
+    rollup.as_array().is_some_and(|checks| {
+        checks.iter().any(|check| {
+            text_at(check, "/workflowName").is_some_and(|workflow| !workflow.is_empty())
+                && text_at(check, "/conclusion") == Some("SUCCESS")
+        })
+    })
+}
+
 /// The specialist through which fleet merges (ADR 0024 Merging).
 pub const GENERALIST: &str = "generalist";
 /// The reviewer whose GO on the head commit is a clean council.
@@ -622,10 +633,27 @@ pub const MERGE_FIELDS: &str =
 /// Every path a PR's files endpoint names, one per line, a rename's old path too.
 pub const MERGE_PATHS: &str = ".[] | .filename, (.previous_filename // empty)";
 
-/// An ADR, hook or guard file, which only the owner merges.
+/// The folders and files that hold decisions, define CI, script the repository
+/// or steer an agent. Code that CI builds or tests is not among them.
+const OWNER_PATHS: [&str; 10] = [
+    ".claude",
+    ".github",
+    ".mcp.json",
+    ".pi",
+    "adr",
+    "agents.md",
+    "claude.md",
+    "scripts",
+    "skills",
+    "workflow",
+];
+
+/// A path whose change only the owner merges, on GitHub.
 fn guarded(path: &str) -> bool {
     let path = path.to_lowercase();
-    path.split('/').any(|part| part == "adr") || path.contains("hook") || path.contains("guard")
+    path.split('/').any(|part| OWNER_PATHS.contains(&part))
+        || path.contains("hook")
+        || path.contains("guard")
 }
 
 /// The most entries `gh pr view` lists; a full list may hide the newest.
@@ -673,11 +701,14 @@ pub fn merge_refusal(pr: &Value, paths: &[String]) -> Option<String> {
         return Some(format!("it changes {lines} lines, {MERGE_LINES} or more"));
     }
     if let Some(path) = paths.iter().find(|path| guarded(path)) {
-        return Some(format!("it touches {path}, an ADR, hook or guard file"));
+        return Some(format!("it touches {path}, which fleet never merges"));
     }
     let checks = &pr["statusCheckRollup"];
     if !checks_pass(checks) || checks.as_array().is_some_and(|all| all.len() >= VIEW_CAP) {
         return Some("its CI is not green".to_string());
+    }
+    if !ci_ran(checks) {
+        return Some("none of its CI checks ran".to_string());
     }
     let head = text_at(pr, "/headRefOid").unwrap_or_default();
     let reviews = nodes(pr, "/reviews");

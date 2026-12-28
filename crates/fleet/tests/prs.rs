@@ -488,6 +488,19 @@ fn another_pr_on_the_tracked_branch_cannot_wake_or_notify_for_its_worker() {
                 .count(),
             1
         );
+
+        // An approval says nothing to the owner of a PR an order still carries.
+        let database = rig._dirs[0].path().join("fleet.sqlite");
+        let branch = wrong.node()["headRefName"].clone();
+        let branch = branch.as_str().expect("branch");
+        common::orders::carry(&database, "o1", "T-OWN", &rig.repos[0], branch);
+        wrong.reviews[0]["id"] = json!("APP-order");
+        wrong.opinions[0]["id"] = json!("APP-order");
+        rig.answer(&[&wrong], None, json!([]));
+        service.pass().await.unwrap();
+        let shown = rig.storage.events_to_show(&iso_string(T0 - 1)).unwrap();
+        let approved = shown.iter().filter(|e| e.kind == EventKind::Approved);
+        assert_eq!(approved.count(), 1);
     });
 }
 
@@ -760,6 +773,91 @@ fn notifies_a_pr_turning_ready_once_and_again_after_it_was_not() {
         kinds.sort_by_key(|(kind, _)| kind.as_str().to_string());
         assert_eq!(kinds, [(EventKind::Ready, "o/r#7".to_string())]);
         assert_ne!(rig.open()[0].id, first);
+    });
+}
+
+#[test]
+fn the_pr_of_an_order_is_never_called_ready() {
+    run(async {
+        let rig = rig(&["o/r", "o/other"]);
+        let database = rig._dirs[0].path().join("fleet.sqlite");
+        let branch = pr(7, 'a').node()["headRefName"]
+            .as_str()
+            .expect("branch")
+            .to_string();
+        rig.pass(&[]).await;
+        // The same branch name in another repository holds nothing here.
+        common::orders::carry(&database, "o2", "t2", &rig.repos[1], &branch);
+        rig.pass(&[&pr(7, 'a').ready()]).await;
+        assert_eq!(rig.kinds(), [(EventKind::Ready, "o/r#7".to_string())]);
+        let event = rig.open()[0].id.clone();
+
+        let live = json!({ "state": "OPEN", "isDraft": true, "statusCheckRollup": green_checks() });
+        rig.answer(&[], None, json!([view(7, FIELDS, live)]));
+        common::orders::carry(&database, "o1", "t1", &rig.repos[0], &branch);
+        assert_eq!(
+            rig.prs.mark_ready(&event).await,
+            Err("PR #7 carries order o1.".to_string())
+        );
+        rig.pass(&[&pr(7, 'a').ready()]).await;
+        rig.pass(&[&pr(7, 'b').ready()]).await;
+        assert!(rig.open().is_empty(), "{:?}", rig.kinds());
+        let mut red = pr(7, 'c');
+        red.rollup = Some("FAILURE");
+        rig.pass(&[&red]).await;
+        assert_eq!(rig.kinds(), [(EventKind::Red, "o/r#7".to_string())]);
+
+        common::orders::close(&database, "o1");
+        rig.pass(&[&pr(7, 'd').ready()]).await;
+        assert_eq!(rig.kinds(), [(EventKind::Ready, "o/r#7".to_string())]);
+    });
+}
+
+#[test]
+fn a_pass_sees_the_branch_the_agent_of_an_order_just_switched_to() {
+    run(async {
+        let rig = rig(&["o/r"]);
+        let database = rig._dirs[0].path().join("fleet.sqlite");
+        let branch = pr(7, 'a').node()["headRefName"]
+            .as_str()
+            .expect("branch")
+            .to_string();
+        rig.storage
+            .record_thread(&fleet::storage::db::NewThread {
+                id: "t1".into(),
+                project: "p1".into(),
+                slug: "y".into(),
+                repo: Some(rig.repos[0].clone()),
+                dir: rig.repos[0].clone(),
+                task: "t".into(),
+                created_by: "owner".into(),
+                kind: None,
+                parent: None,
+                model: None,
+                effort: None,
+                harness: None,
+                profile: None,
+                done_when: None,
+            })
+            .expect("thread");
+        common::orders::carry(&database, "o1", "t1", &rig.repos[0], "feat/first");
+        git(
+            std::path::Path::new(&rig.repos[0]),
+            &["symbolic-ref", "HEAD", &format!("refs/heads/{branch}")],
+        );
+        rig.pass(&[&pr(7, 'a').ready()]).await;
+        rig.pass(&[&pr(7, 'b').ready()]).await;
+        assert!(rig.open().is_empty(), "{:?}", rig.kinds());
+
+        // A checkout that cannot be read may be on any branch.
+        let head = std::path::Path::new(&rig.repos[0]).join(".git/HEAD");
+        let kept = std::fs::read(&head).expect("head");
+        common::orders::close(&database, "o1");
+        common::orders::carry(&database, "o2", "t1", &rig.repos[0], "feat/second");
+        std::fs::remove_file(&head).expect("break it");
+        rig.pass(&[&pr(7, 'c').ready()]).await;
+        assert!(rig.open().is_empty(), "{:?}", rig.kinds());
+        std::fs::write(&head, kept).expect("repair it");
     });
 }
 
@@ -1175,7 +1273,7 @@ fn starts_a_pr_thread_on_the_projects_follow_up_profile() {
     });
 }
 
-const FIELDS: &str = "state,isDraft,statusCheckRollup";
+const FIELDS: &str = "state,isDraft,statusCheckRollup,isCrossRepository,headRefName";
 
 fn green_checks() -> Value {
     json!([{ "__typename": "CheckRun", "name": "lint", "conclusion": "SUCCESS" }])

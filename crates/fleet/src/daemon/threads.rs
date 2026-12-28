@@ -654,10 +654,12 @@ pub struct Placed {
     pub harness: Option<HarnessKind>,
     pub step: Option<String>,
     pub plan: bool,
-    /// The planner rule of a relay that still plans.
     /// The condition that ends the thread.
     pub done_when: Option<String>,
+    /// The planner rule of a relay that still plans.
     pub relay: Option<String>,
+    /// The open order the thread works on.
+    pub order: Option<String>,
 }
 
 impl From<&ThreadRecord> for Placed {
@@ -676,6 +678,7 @@ impl From<&ThreadRecord> for Placed {
             step: thread.step.clone(),
             plan: thread.plan,
             relay: None,
+            order: None,
             done_when: thread.done_when.clone(),
         }
     }
@@ -2921,8 +2924,25 @@ impl Threads {
         })
     }
 
+    /// The thread's project, with the wake rules its order allows: the agent of an
+    /// order is not told to leave draft and reads no review, which others write.
+    pub(super) fn project_of(&self, thread: &ThreadRecord) -> CallResult<Option<ProjectSpec>> {
+        let Some(mut project) = self.projects.get(&thread.project) else {
+            return Ok(None);
+        };
+        if self.storage.open_order_of(&thread.id)?.is_some() {
+            project.rules.checks_passed = Some(false);
+            project.rules.review_commented = Some(false);
+        }
+        Ok(Some(project))
+    }
+
     fn gated(&self, thread: &Placed) -> CallResult<Placed> {
         let mut placed = thread.clone();
+        placed.order = self
+            .storage
+            .open_order_of(&placed.id)?
+            .map(|order| order.id);
         if placed.plan && self.storage.plan_answered(&placed.id)? {
             placed.plan = false;
         }

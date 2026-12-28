@@ -73,6 +73,7 @@ test('a fact keeps its values, its number and the reason of a failure', () => {
     ['Checks failed: build +2', 'CI en échec · build +2'],
     ['Failed: harness exited 1', 'En échec · harness exited 1'],
     ['Cleanup failed: disk full', 'Nettoyage en échec · disk full'],
+    ['Order factory-3 says when it may ship', 'Pas encore à fusionner, l’ordre factory-3 suit son cours'],
     ['Saved work: uncommitted changes', 'Travail gardé · uncommitted changes'],
     ['Limited until 15:00', 'Quota atteint jusqu’à 15:00'],
     ['Limited until 12 Sept, 08:30', 'Quota atteint jusqu’au 12 sept., 08:30'],

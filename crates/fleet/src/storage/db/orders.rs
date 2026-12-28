@@ -48,6 +48,8 @@ pub struct Order {
     pub seq: i64,
     pub created_at: String,
     pub closed_at: Option<String>,
+    /// The branch its thread works on now, kept after the thread's row goes.
+    pub branch: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -72,6 +74,7 @@ fn order_row(row: &Row<'_>) -> rusqlite::Result<Order> {
         seq: row.get("seq")?,
         created_at: row.get("created_at")?,
         closed_at: row.get("closed_at")?,
+        branch: row.get("branch")?,
     })
 }
 
@@ -159,6 +162,43 @@ impl Storage {
                 conn,
                 "SELECT * FROM factory_orders WHERE request = ? AND closed_at IS NULL",
                 [request],
+                order_row,
+            )
+        })
+    }
+
+    /// The open orders that work or worked on `branch`, in any repository.
+    pub fn open_orders_on(&self, branch: &str) -> Result<Vec<Order>, StorageError> {
+        self.with("read orders by branch", |conn| {
+            query_all(
+                conn,
+                "SELECT * FROM factory_orders WHERE closed_at IS NULL AND EXISTS (SELECT 1 FROM json_each(branches) WHERE value = ?) ORDER BY created_at, rowid",
+                [branch],
+                order_row,
+            )
+        })
+    }
+
+    /// Adds `branch` to those `order` works or worked on.
+    pub fn add_order_branch(&self, order: &str, branch: &str) -> Result<(), StorageError> {
+        self.with("add order branch", |conn| {
+            execute(
+                conn,
+                "UPDATE factory_orders SET branches = json_insert(branches, '$[#]', ?2)
+                 WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM json_each(branches) WHERE value = ?2)",
+                params![order, branch],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// The open order a thread works on.
+    pub fn open_order_of(&self, thread: &str) -> Result<Option<Order>, StorageError> {
+        self.with("read order by thread", |conn| {
+            query_one(
+                conn,
+                "SELECT * FROM factory_orders WHERE thread = ? AND closed_at IS NULL",
+                [thread],
                 order_row,
             )
         })

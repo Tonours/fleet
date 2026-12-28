@@ -98,8 +98,35 @@ fn base_placed() -> Placed {
         step: None,
         plan: false,
         relay: None,
+        order: None,
         done_when: None,
     }
+}
+
+#[test]
+fn the_agent_of_an_order_opens_a_draft_and_leaves_it() {
+    let placed = |order: Option<&str>| Placed {
+        branch: Some("fleet/x".into()),
+        base: Some("origin/main".into()),
+        order: order.map(str::to_string),
+        ..base_placed()
+    };
+    let text = |order| thread_handoff(&placed(order), "", &json!({}), &json!([]), "");
+    let carried = text(Some("o1"));
+    assert!(
+        carried
+            .contains("Open the PR as a draft once your local checks pass, and leave it a draft.")
+    );
+    assert!(carried.contains("on failed checks, by name. Read no review or comment on the PR"));
+    assert!(!carried.contains("on green checks of a draft PR and on reviews"));
+    assert!(!carried.contains("Open its PR when the work is ready for review."));
+    assert!(
+        !carried.contains("write-direct"),
+        "no rule on feedback it never reads"
+    );
+    let plain = text(None);
+    assert!(plain.contains("Open its PR when the work is ready for review. Never merge the PR."));
+    assert!(!plain.contains("carries order"));
 }
 
 // it: puts the fixed block first, then the instructions, the state, the memory and the task

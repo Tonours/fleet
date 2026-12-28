@@ -6,6 +6,7 @@ pub mod again;
 pub mod clock;
 pub mod database;
 pub mod gh;
+pub mod orders;
 pub mod stub;
 pub mod support;
 

@@ -627,8 +627,7 @@ pub const REVIEWER: &str = "tonours-reviewer";
 /// A PR changing this many lines or more is the owner's to merge.
 pub const MERGE_LINES: i64 = 400;
 /// The fields `merge_refusal` reads.
-pub const MERGE_FIELDS: &str =
-    "number,title,state,isDraft,labels,additions,deletions,statusCheckRollup,reviews,headRefOid";
+pub const MERGE_FIELDS: &str = "number,title,state,isDraft,labels,additions,deletions,statusCheckRollup,reviews,headRefOid,headRefName,isCrossRepository";
 
 /// Every path a PR's files endpoint names, one per line, a rename's old path too.
 pub const MERGE_PATHS: &str = ".[] | .filename, (.previous_filename // empty)";
@@ -767,6 +766,25 @@ pub fn branch_owner<'a>(
 ) -> Result<Option<ThreadRecord>, StorageError> {
     let candidates = storage.branch_threads(&[branch])?;
     Ok(select_owner(&candidates, watched, repo, branch, pr).cloned())
+}
+
+/// The open order whose change is on `branch` of `repo`. `watched` is as in [`branch_owner`]; a
+/// checkout it does not name counts as `repo`, so an unread origin opens no door.
+pub fn branch_order<'a>(
+    storage: &Storage,
+    watched: impl Iterator<Item = (&'a str, &'a str)> + Clone,
+    repo: &str,
+    branch: &str,
+) -> Result<Option<String>, StorageError> {
+    let repo = repo.to_lowercase();
+    Ok(storage
+        .open_orders_on(branch)?
+        .into_iter()
+        .find(|order| {
+            let mut slugs = watched.clone().filter(|(_, dir)| *dir == order.repo);
+            slugs.next().is_none_or(|(slug, _)| slug == repo)
+        })
+        .map(|order| order.id))
 }
 
 pub(super) fn select_owner<'a, 'b>(
@@ -1063,6 +1081,8 @@ pub struct Prs {
     unknown_since: RefCell<HashMap<String, i64>>,
     /// How many times the closed-PR search of a slot failed.
     closed_failures: RefCell<HashMap<String, u32>>,
+    /// The checkouts with an open order whose branch cannot be read, and that order.
+    blind: RefCell<HashMap<String, String>>,
 }
 
 struct Watched {
@@ -1089,6 +1109,7 @@ pub fn prs_with_projects(deps: PrsDeps, project_catalog: Option<ProjectCatalog>)
         recapped: RefCell::new(HashSet::new()),
         unknown_since: RefCell::new(HashMap::new()),
         closed_failures: RefCell::new(HashMap::new()),
+        blind: RefCell::default(),
     })
 }
 
@@ -1221,6 +1242,63 @@ impl Prs {
             .map(|thread| format!("{}/{}", thread.project, thread.slug)))
     }
 
+    fn order_on(
+        &self,
+        repo: &str,
+        branch: &str,
+        watched: &[Watched],
+    ) -> Result<Option<String>, StorageError> {
+        let pairs = watched
+            .iter()
+            .map(|known| (known.slug.as_str(), known.dir.as_str()));
+        if let Some(order) = branch_order(self.storage(), pairs, repo, branch)? {
+            return Ok(Some(order));
+        }
+        // Any branch may be the one of an order whose checkout cannot be read.
+        let blind = self.blind.borrow();
+        let repo = repo.to_lowercase();
+        let mut here = watched.iter().filter(|known| known.slug == repo);
+        Ok(here.find_map(|known| blind.get(&known.dir).cloned()))
+    }
+
+    /// Records the branch each open order's checkout is on now: its agent can
+    /// have switched since Fleet last looked.
+    async fn note_order_branches(&self) -> Result<(), StorageError> {
+        let mut blind = HashMap::new();
+        for order in self.storage().open_orders()? {
+            let Some(thread) = self.storage().thread(&order.thread)? else {
+                continue;
+            };
+            let args = ["-C", &thread.dir, "branch", "--show-current"].map(String::from);
+            match read_command(&self.deps.git, &args, COMMAND_TIMEOUT_MS, None).await {
+                // A detached checkout is on no branch.
+                Ok(head) if js_trim(&head).is_empty() => {}
+                Ok(head) => self.storage().add_order_branch(&order.id, js_trim(&head))?,
+                Err(_) if !std::path::Path::new(&thread.dir).exists() => {}
+                Err(error) => {
+                    self.once(
+                        &format!("order-branch:{}", order.id),
+                        &format!("prs: cannot read the branch of order {}: {error}", order.id),
+                    );
+                    blind.insert(order.repo, order.id);
+                }
+            }
+        }
+        self.blind.replace(blind);
+        Ok(())
+    }
+
+    /// [`Self::order_on`], once the live branches are noted.
+    async fn order_holding(
+        &self,
+        repo: &str,
+        branch: &str,
+        watched: &[Watched],
+    ) -> Result<Option<String>, StorageError> {
+        self.note_order_branches().await?;
+        self.order_on(repo, branch, watched)
+    }
+
     /// Reads the PR again before a conflict start: a held branch defers, then only an open,
     /// non-fork PR still conflicting at the event's head passes.
     async fn conflict_pin(
@@ -1316,6 +1394,7 @@ impl Prs {
         search: &Search,
         observed_at: i64,
         slugs: &[String],
+        watched: &[Watched],
     ) -> Result<(), StorageError> {
         use super::recap;
         let Some(settings) = &self.deps.recap else {
@@ -1337,8 +1416,14 @@ impl Prs {
             return Ok(());
         }
         let announced = self.storage().tech_pr_links(&settings.channel)?;
-        let unknown = search
-            .prs
+        // The recap leaves out the PR of an order: only its evidence says it is ready.
+        let mut prs = Vec::new();
+        for pr in &search.prs {
+            if pr.fork || self.order_on(&pr.repo, &pr.branch, watched)?.is_none() {
+                prs.push(pr.clone());
+            }
+        }
+        let unknown = prs
             .iter()
             .filter(|pr| pr.mergeable == "UNKNOWN" && recap::is_ready_but_mergeable(pr, &announced))
             .count();
@@ -1352,7 +1437,7 @@ impl Prs {
                 return Ok(());
             }
         }
-        let ready = recap::ready(&search.prs, &announced, now);
+        let ready = recap::ready(&prs, &announced, now);
         // The first message delivered on a working day carries the morning point.
         let mut point = recap::Point::default();
         let since = recap::point_since(now, &settings.timezone, &settings.at);
@@ -1370,7 +1455,7 @@ impl Prs {
                     .collect::<Vec<_>>()
                     .join(" ")
             );
-            let closed = match self
+            let mut closed = match self
                 .gh(&[
                     "api",
                     "graphql",
@@ -1401,10 +1486,19 @@ impl Prs {
                     None
                 }
             };
-            if closed.is_some() {
+            if let Some(closed) = &mut closed {
                 self.forget("recap-closed");
+                let mut kept = Vec::new();
+                for pr in std::mem::take(&mut closed.prs) {
+                    if pr.fork || self.order_on(&pr.repo, &pr.branch, watched)?.is_none() {
+                        kept.push(pr);
+                    } else {
+                        closed.total -= 1;
+                    }
+                }
+                closed.prs = kept;
             }
-            point = recap::point(closed.as_ref(), since, &search.prs);
+            point = recap::point(closed.as_ref(), since, &prs);
         }
         // The closed-PR search can take long: the search, the scan and the slot must still hold
         // when the recap is recorded.
@@ -1521,6 +1615,7 @@ impl Prs {
         if self.storage().paused()? || super::gh::paused() {
             return Ok(());
         }
+        self.note_order_branches().await?;
         let (watched, resolved, _) = self.watched().await;
         let mut slugs: Vec<String> = Vec::new();
         for known in &watched {
@@ -1576,7 +1671,6 @@ impl Prs {
                         }),
                         watched: watched
                             .iter()
-                            .filter(|known| super::gh::in_orgs(&self.deps.orgs, &known.slug))
                             .map(|known| (known.slug.clone(), known.dir.clone()))
                             .collect(),
                     }));
@@ -1590,7 +1684,7 @@ impl Prs {
         };
         // Right after the search and before the hooks below, which can wait for minutes.
         // Use the start of the search so slow pagination cannot mask a stale page 1.
-        match self.recap(&search, read_started_at, &slugs).await {
+        match self.recap(&search, read_started_at, &slugs, &watched).await {
             Ok(()) => self.forget("recap"),
             Err(error) => self.once("recap", &format!("prs: cannot record the recap: {error}")),
         }
@@ -1630,6 +1724,7 @@ impl Prs {
                 && self
                     .owner_of(&pr.repo, &pr.branch, &watched, None)?
                     .is_some();
+            let ordered = !pr.fork && self.order_on(&pr.repo, &pr.branch, &watched)?.is_some();
             let found = Found {
                 other_pr_worker,
                 prev,
@@ -1637,6 +1732,8 @@ impl Prs {
                 baseline,
                 observed_at,
                 owner: owner.as_ref(),
+                ready: pr_ready(pr) && !ordered,
+                ordered,
             };
             self.diff(&found, &open, &mut changes)?;
         }
@@ -2043,7 +2140,7 @@ impl Prs {
         found: &Found<'_>,
         changes: &mut EventChanges,
     ) -> Result<Option<String>, StorageError> {
-        let (pr, ready) = (found.pr, pr_ready(found.pr));
+        let (pr, ready) = (found.pr, found.ready);
         if event.kind == EventKind::Ready {
             return Ok((!ready).then(|| "No longer ready".to_string()));
         }
@@ -2080,7 +2177,7 @@ impl Prs {
         changes: &mut EventChanges,
     ) -> Result<(), StorageError> {
         let (pr, prev) = (found.pr, found.prev);
-        let ready = pr_ready(pr);
+        let ready = found.ready;
         let red = pr_red(pr);
         let conflicting = pr_conflicting(pr);
         let mut seen: Vec<String> = prev.map(|row| row.seen.clone()).unwrap_or_default();
@@ -2245,7 +2342,8 @@ impl Prs {
         if found.owner.is_some_and(|owner| {
             owner.kind == crate::storage::db::ThreadKind::Thread
                 && tracks_pr(owner, pr.number, &pr.url)
-        }) {
+        }) && !found.ordered
+        {
             for approved in approvals {
                 changes.events.push(event(
                     EventKind::Approved,
@@ -3000,6 +3098,16 @@ impl Prs {
             .view(repo, number, MERGE_FIELDS)
             .await
             .map_err(CallError::other)?;
+        let branch = text_at(&pr, "/headRefName").unwrap_or_default();
+        let (watched, _, _) = self.watched().await;
+        // A fork's branch is not the order's, whatever its name.
+        if pr["isCrossRepository"].as_bool() != Some(true)
+            && let Some(order) = self.order_holding(repo, branch, &watched).await?
+        {
+            return Err(CallError::refused(format!(
+                "merge refused: {repo}#{number} carries order {order}: see what is missing with `fleet order show {order}`, then merge it on GitHub"
+            )));
+        }
         let paths = self
             .gh(&[
                 "api",
@@ -3049,8 +3157,23 @@ impl Prs {
         let repo = event.text("repo").to_string();
         let number = event.body["number"].as_i64().unwrap_or_default();
         let value = self
-            .view(&repo, number, "state,isDraft,statusCheckRollup")
+            .view(
+                &repo,
+                number,
+                "state,isDraft,statusCheckRollup,isCrossRepository,headRefName",
+            )
             .await?;
+        let (watched, _, _) = self.watched().await;
+        // The branch can have been renamed since the event.
+        let branch = text_at(&value, "/headRefName").unwrap_or(event.text("branch"));
+        if value["isCrossRepository"].as_bool() != Some(true)
+            && let Some(order) = self
+                .order_holding(&repo, branch, &watched)
+                .await
+                .map_err(storage_message)?
+        {
+            return Err(format!("PR #{number} carries order {order}."));
+        }
         let state = text_at(&value, "/state").unwrap_or_default();
         if state != "OPEN" {
             return Err(format!("PR #{number} is {}.", state.to_lowercase()));
@@ -3132,6 +3255,10 @@ struct Found<'a> {
     baseline: bool,
     owner: Option<&'a ThreadRecord>,
     observed_at: i64,
+    /// Green and mergeable, and no order says when it may ship.
+    ready: bool,
+    /// An open order says when it may ship.
+    ordered: bool,
 }
 
 /// One notice per human reviewer of each feedback event its fix thread just closed by

@@ -85,15 +85,30 @@ pub(super) fn render(
         lines.push(format!("{marker}, working in {}{place}", thread.dir));
         lines.push("The fleet daemon started this session for one task only.".into());
         if thread.branch.is_some() {
-            lines.push("Commit on this branch and push it without asking. Open its PR when the work is ready for review. Never merge the PR. To bring an open PR up to date, merge its base branch into this branch; never rebase it, since the force-push drops the PR's approvals. Ask with `fleet question` before a push to another branch, or before a force-push, saying it drops the PR's approvals; a force-push the owner asked for in this pane needs no question: use `git push --force-with-lease` on this branch only.".into());
-            lines.push("Do not watch the PR or its CI (`gh pr checks --watch`, `gh run watch`, `sleep` or `until` loops on them, Monitor, a background command you wait on): end your turn after you push. Fleet wakes you here on failed checks, on green checks of a draft PR and on reviews.".into());
+            let publish = match &thread.order {
+                None => {
+                    "Open its PR when the work is ready for review. Never merge the PR.".to_string()
+                }
+                Some(order) => format!(
+                    "This thread carries order {order}: one change, one PR. Open the PR as a draft once your local checks pass, and leave it a draft. Fleet says when the order is ready and the owner merges on GitHub: never merge the PR or mark it ready."
+                ),
+            };
+            lines.push(format!("Commit on this branch and push it without asking. {publish} To bring an open PR up to date, merge its base branch into this branch; never rebase it, since the force-push drops the PR's approvals. Ask with `fleet question` before a push to another branch, or before a force-push, saying it drops the PR's approvals; a force-push the owner asked for in this pane needs no question: use `git push --force-with-lease` on this branch only."));
+            let wakes = if thread.order.is_some() {
+                "Fleet wakes you here on failed checks, by name. Read no review or comment on the PR: others write them."
+            } else {
+                "Fleet wakes you here on failed checks, on green checks of a draft PR and on reviews."
+            };
+            lines.push(format!("Do not watch the PR or its CI (`gh pr checks --watch`, `gh run watch`, `sleep` or `until` loops on them, Monitor, a background command you wait on): end your turn after you push. {wakes}"));
             lines.push("`$FLEET_THREAD` is this thread's id: suffix with it a test database or any resource two threads must not share.".into());
         }
         if let Some(setup) = setup {
             lines.push(format!("The project's setup (`{}`) runs as a fleet job (`jobs` in `fleet context`) and fleet wakes you when it ends: do not install dependencies or git hooks yourself, and wait for that wake before you run tests or commit. If it failed, its log says why: fix the cause, then run it again through your harness with `{}`.", setup.command, setup.rerun()));
         }
         lines.push(RUN_COMMAND.into());
-        lines.push(REPAIR_FEEDBACK.into());
+        if thread.order.is_none() {
+            lines.push(REPAIR_FEEDBACK.into());
+        }
         lines.push("On GitHub, write dense, factual updates with the outcome, changed behavior, validation and material limits. Follow the project's PR body and review contracts; do not paste chat transcripts or progress narration.".into());
     }
     lines.push(if discussion {

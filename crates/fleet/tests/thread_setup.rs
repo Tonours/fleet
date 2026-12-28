@@ -398,6 +398,7 @@ fn placed(branch: Option<&str>, kind: ThreadKind) -> Placed {
         step: None,
         plan: false,
         relay: None,
+        order: None,
         done_when: None,
     }
 }

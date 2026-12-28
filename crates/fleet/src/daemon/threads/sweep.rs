@@ -233,7 +233,7 @@ impl Threads {
             return Ok(self.idle_enough(thread).is_some());
         }
         let slept_at = thread.slept_at.as_deref();
-        let wakes = self.projects.get(&thread.project).is_some_and(|project| {
+        let wakes = self.project_of(thread)?.is_some_and(|project| {
             !review_wake_candidates(pr, slept_at, &project).is_empty()
                 || !pr_wakes(&thread.id, slept_at, pr, &project, &HashSet::new()).is_empty()
         });

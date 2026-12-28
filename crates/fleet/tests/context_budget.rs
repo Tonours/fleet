@@ -1112,6 +1112,7 @@ fn handoff_prompt_is_concise_and_git_truncation_stays_within_4kib_utf8() {
         step: None,
         plan: false,
         relay: None,
+        order: None,
         done_when: None,
     };
     let text = thread_handoff(&placed, "INST", &json!({}), &json!([]), "");
@@ -1599,6 +1600,7 @@ fn context_budget_quantitative_benchmark() {
         step: None,
         plan: false,
         relay: None,
+        order: None,
         done_when: None,
     };
     let handoff_prompt = thread_handoff(&placed, "INST", &json!({}), &json!([]), "");

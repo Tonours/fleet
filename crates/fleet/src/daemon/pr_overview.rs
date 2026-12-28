@@ -1,7 +1,9 @@
 //! The owner's open PRs grouped by their next action, one list for every board client
 //! (`docs/board.md` § Pull requests). The PR pass stores what it read; each snapshot
 //! classifies it again with the threads and the announcement channel as they are then.
-use super::prs::{POLL_MS, RequestedPr, SeenPr, pr_conflicting, pr_red, select_owner};
+use super::prs::{
+    POLL_MS, RequestedPr, SeenPr, branch_order, pr_conflicting, pr_red, select_owner,
+};
 use super::slack::TECH_PR_WINDOW_MS as WINDOW_MS;
 use crate::storage::db::{Checkout, Followup, Storage, StorageError, TechPrScan};
 use crate::time::iso_string;
@@ -283,6 +285,13 @@ pub fn overview_json(
         .into_iter();
     for pr in &read.prs {
         let mut classed = classify(pr, announced, now);
+        if matches!(classed.group, Group::Merge | Group::Announce)
+            && !pr.fork
+            && let Some(order) = branch_order(storage, watched(), &pr.repo, &pr.branch)?
+        {
+            classed.group = Group::Progress;
+            classed.fact = format!("Order {order} says when it may ship");
+        }
         let thread = if classed.group.handled() && !pr.fork {
             select_owner(
                 &owners,

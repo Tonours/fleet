@@ -629,6 +629,32 @@ fn one_recap_per_slot_even_after_a_reopen() {
 }
 
 #[test]
+fn a_recap_leaves_out_the_pr_of_an_order() {
+    run(async {
+        let o = observer(&SLOTS);
+        o.scanned(o.clock.get() - MIN);
+        let on = |number, branch: &str| node(number, |pr| pr["headRefName"] = json!(branch));
+        let repo = o.repo.path().to_string_lossy().into_owned();
+        common::orders::carry(&o.path, "o1", "t1", &repo, "feat/y");
+        let mut red = on(9, "feat/y");
+        red["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["state"] = json!("FAILURE");
+        let mut closed = closed_node(10, "2026-11-17T17:30:00Z", true);
+        closed["headRefName"] = json!("feat/y");
+        let prs = [on(7, "feat/y"), on(8, "feat/z"), red];
+        o.pass_with(&prs, None, Some(closed_route(&[closed], 1)))
+            .await;
+        let items = o.reports()[0].body["items"].clone();
+        let urls: Vec<&str> = items
+            .as_array()
+            .expect("items")
+            .iter()
+            .filter_map(|item| item["url"].as_str())
+            .collect();
+        assert_eq!(urls, ["https://github.com/Org/Repo/pull/8"]);
+    });
+}
+
+#[test]
 fn nothing_is_recorded_outside_a_window_or_a_working_day() {
     run(async {
         let o = observer(&SLOTS);
@@ -1299,6 +1325,8 @@ fn the_point_is_one_rich_text_block_whatever_the_count() {
     let closed: Vec<recap::Closed> = (1..=15)
         .map(|n| recap::Closed {
             repo: "Org/Repo".into(),
+            branch: String::new(),
+            fork: false,
             number: n,
             url: format!("https://github.com/Org/Repo/pull/{}", 100 + n),
             title: "<!channel> `y` éééé".into(),

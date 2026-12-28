@@ -1153,7 +1153,7 @@ test('A thread opens in the second column, which has one width, and covers Fleet
   await expect(title(page)).toHaveText('Iris · App');
   expect(await box(pane(page))).toEqual(rest);
   expect(await box(page.getByRole('main'))).toEqual(reading);
-  await expect(page.getByRole('separator')).toHaveCount(0);
+  await expect(page.getByRole('separator', { name: /^Largeur/ })).toHaveCount(2);
   expect(await unmarked(page)).toEqual([]);
   await page.keyboard.press('Escape');
   await expect(title(page)).toHaveText('Iris · Docs');

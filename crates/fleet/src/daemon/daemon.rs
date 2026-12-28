@@ -9,6 +9,7 @@
 //!
 //! Steps 5 to 7 (exchange, threads, reviews) are marked `// step N: ...`.
 
+use super::adversary_tab::{self, AdversaryLog};
 use super::asks::{AsksOptions, create_asks, optional_text, record, to_json};
 use super::board::{BoardDeps, BoardWorker, board_snapshot, read_pane_state};
 use super::brief::{BriefDeps, HidIdle, create_briefs};
@@ -63,9 +64,9 @@ use crate::runtime::{PaneRuntime, RuntimeOptions};
 use crate::sources::review_watch::{ReviewWatch, read_watchers_in_orgs};
 use crate::sources::routines::Routines;
 use crate::storage::db::{
-    EventKind, JournalFilter, OwnerEvent, ProposalRecord, REVIEW_STATES, ReviewRecord, RunEnd,
-    RunRecord, SessionEnd, SessionKind, SessionLabel, SessionOutcome, SessionTokens, Storage,
-    StorageError,
+    ADVERSARY_CHAIN, EventKind, JournalFilter, OwnerEvent, ProposalRecord, REVIEW_STATES,
+    ReviewRecord, RunEnd, RunRecord, SessionEnd, SessionKind, SessionLabel, SessionOutcome,
+    SessionStage, SessionTokens, Storage, StorageError,
 };
 use crate::time::{iso_string, now_ms, parse_ms};
 use crate::tools::registry::{ToolRegistry, builtin_tools};
@@ -516,6 +517,96 @@ pub(super) async fn run_configured_streaming(
         Some(on_stdout_line),
     )
     .await
+}
+
+/// Runs a relay's plan adversary with its output in a tab of its thread's
+/// workspace. The tab waits for the first line, so a refused run opens none.
+async fn run_adversary(
+    core: Rc<Core>,
+    herdr: Rc<dyn PaneRuntime>,
+    log_line: Rc<dyn Fn(&str)>,
+    request: OneShotRequest,
+) -> CallResult<DaemonOneShotResult> {
+    let dir = request.cwd.clone();
+    let path = adversary_tab::log_path(&dir);
+    let name = request.label.profile.clone().unwrap_or_default();
+    let title = format!("plan adversary {name} on {dir}");
+    let log = match AdversaryLog::create(&path, request.harness.kind, &title) {
+        Ok(log) => Rc::new(RefCell::new(log)),
+        Err(error) => {
+            log_line(&format!("relay: cannot write {path}: {error}"));
+            return run_one_shot(core, request, OneShotAccess::Configured).await;
+        }
+    };
+    let thread = request
+        .chain
+        .as_deref()
+        .and_then(|chain| chain.strip_prefix(ADVERSARY_CHAIN))
+        .map(str::to_string);
+    let first_line = Rc::new(tokio::sync::Notify::new());
+    let on_line: Box<dyn Fn(&str)> = {
+        let log = Rc::clone(&log);
+        let first_line = Rc::clone(&first_line);
+        Box::new(move |line| {
+            let _ = log.borrow_mut().line(line);
+            first_line.notify_one();
+        })
+    };
+    let run = run_configured_streaming(Rc::clone(&core), request, on_line);
+    let tab = async {
+        first_line.notified().await;
+        let label = format!("relay:{name}");
+        if let Err(why) = show_adversary(
+            &core.storage,
+            herdr.as_ref(),
+            thread.as_deref(),
+            &dir,
+            &label,
+            &path,
+        )
+        .await
+        {
+            log_line(&format!("relay: no tab for {title}: {why}; read {path}"));
+        }
+    };
+    tokio::pin!(run, tab);
+    let result = tokio::select! {
+        result = &mut run => result,
+        () = &mut tab => run.await,
+    };
+    let outcome = match &result {
+        Ok(DaemonOneShotResult::Paused) => "paused".to_string(),
+        Ok(DaemonOneShotResult::Done { result, .. }) => match &result.error {
+            Some(error) => format!("{}: {error}", outcome_name(result.outcome)),
+            None => outcome_name(result.outcome).to_string(),
+        },
+        Err(error) => error.message().to_string(),
+    };
+    let _ = log.borrow_mut().end(&outcome);
+    result
+}
+
+async fn show_adversary(
+    storage: &Storage,
+    herdr: &dyn PaneRuntime,
+    thread: Option<&str>,
+    dir: &str,
+    label: &str,
+    path: &str,
+) -> Result<(), String> {
+    let workspace = storage
+        .open_sessions()
+        .map_err(|error| error.to_string())?
+        .into_iter()
+        .filter(|session| {
+            session.thread.as_deref() == thread && session.runtime.as_deref() == Some(herdr.name())
+        })
+        .find_map(|session| session.workspace_id)
+        .ok_or("its thread has no open pane")?;
+    adversary_tab::open_tab(herdr, &workspace, dir, label, path, std::process::id())
+        .await
+        .map(|_| ())
+        .map_err(|error| error.to_string())
 }
 
 async fn run_one_shot(
@@ -2065,8 +2156,18 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         moves: Some(Rc::clone(&moves)),
         one_shot: Some({
             let core = Rc::clone(&core);
+            let herdr = Rc::clone(&herdr);
+            let log = Rc::clone(&log);
             Rc::new(
                 move |request: OneShotRequest| -> LocalFuture<'static, CallResult<DaemonOneShotResult>> {
+                    if request.label.stage == Some(SessionStage::Adversary) {
+                        return Box::pin(run_adversary(
+                            Rc::clone(&core),
+                            Rc::clone(&herdr),
+                            Rc::clone(&log),
+                            request,
+                        ));
+                    }
                     Box::pin(run_one_shot(Rc::clone(&core), request, OneShotAccess::Configured))
                 },
             )
@@ -4222,6 +4323,13 @@ mod tests {
                 self.renamed
                     .borrow_mut()
                     .push((tab_id.to_string(), label.to_string()));
+                Box::pin(async { Ok(()) })
+            }
+            fn pane_run<'a>(
+                &'a self,
+                _pane_id: &'a str,
+                _line: &'a str,
+            ) -> LocalFuture<'a, Result<(), RuntimeError>> {
                 Box::pin(async { Ok(()) })
             }
             fn agent_start<'a>(

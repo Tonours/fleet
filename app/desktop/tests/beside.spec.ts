@@ -23,7 +23,7 @@ import {
   subjects,
   texts,
 } from './beside';
-import { afterWorkspaceResize, faint, filled, headline, inSight, poll, request, seedMessages, shapes, tinted, unmarked } from './rig';
+import { afterWorkspaceResize, faint, filled, headline, inSight, poll, request, scrolls, seedMessages, shapes, tinted, unmarked } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris', viewport: { width: 1512, height: 944 } });
 test.beforeEach(({ page }) => page.clock.install({ time: now }));
@@ -1339,6 +1339,28 @@ for (const [what, from, to] of [
     await page.setViewportSize({ width: to, height: 944 });
     await expect(headline(page), 'the browser took it from the hidden column first').toBeFocused();
   });
+
+test('What was read keeps its place when the focus comes as its column takes another width', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 944 });
+  await day(page, { ...morning(), asks: [], prepare: (chat) => seedMessages(chat, 40) });
+  const main = page.getByRole('main');
+  const read = page.locator('[data-part=message]').filter({ hasText: 'Tour 26' });
+  await expect(read).toBeAttached();
+  // The other column is still there for a frame: the conversation is narrow, then as wide as the window.
+  await main.evaluate((el) => (el.style.maxWidth = '446px'));
+  await afterWorkspaceResize(page);
+  // Its first line is the first one that shows: that one holds the view.
+  await scrolls(main, await read.evaluate((el) => el.closest('main')!.scrollTop + el.getBoundingClientRect().top - el.closest('main')!.getBoundingClientRect().top));
+  const top = () => read.evaluate((el) => el.getBoundingClientRect().top);
+  const before = await top();
+  await main.evaluate((el) => {
+    (document.activeElement as HTMLElement).blur();
+    el.style.maxWidth = '';
+    document.querySelector<HTMLElement>('[data-part=opening] h1')!.focus({ preventScroll: true });
+  });
+  await afterWorkspaceResize(page);
+  expect(Math.abs((await top()) - before), 'less than a line').toBeLessThan(24);
+});
 
 test('The session at rest is read once, then when it moved, and the one that is opened every 2 s', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 2560, height: 1440 });

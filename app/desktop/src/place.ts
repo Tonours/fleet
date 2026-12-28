@@ -239,6 +239,7 @@ export function createPlace() {
 
   function read() {
     if (hidden() || main.scrollTop === put || cut()) return;
+    if (size !== measure()) return hold();
     moved();
     settle();
   }
@@ -246,7 +247,9 @@ export function createPlace() {
   /** What the owner does in the request keeps it in place, whatever comes under it. */
   function touch({ target }: Event) {
     if (hidden()) return;
-    if (unread()) moved();
+    /** The column has just taken another width, and its lines are not back in their place yet. */
+    if (size !== measure()) hold();
+    else if (unread()) moved();
     if (target instanceof Node && !pinned && follows !== 'request' && opening().contains(target)) follows = 'lines';
     settle();
   }

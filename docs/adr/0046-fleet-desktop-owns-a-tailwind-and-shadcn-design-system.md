@@ -56,3 +56,9 @@ In the dark a dialog had the grey of the page and a veil of 16 %, so nothing tol
 - A dialog has the ground of a menu, `--popover`, and what stands in it is one grey lighter too (`.layer`). The veil is 48 % in the dark, 16 % in the light.
 - A line of 1 px divides its title and its actions from what scrolls.
 - The search hangs at 14 % of the window, 128 px at most, and takes the height of its results. Its field stays still.
+
+## Amendment: one ground for every list (2026-12-28)
+
+- The list of **Mes PR** and **Reviews** has the ground of the lists of Fleet, `--surface-subtle`.
+- On that ground the row in use is `--rail` and the one that has the keyboard `--rail-strong`: the usual tint was 1.04:1 there.
+- Tabs have the line of the spaces, and their words start where the title starts.

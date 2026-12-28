@@ -72,7 +72,7 @@ function orderedOptions(q: Prompt, images: ReturnType<typeof useOptionImages>) {
 
 /** One line of the answers: its mark at the left, its words, its key at the right. */
 const row =
-  'choice-row grid w-full grid-cols-[1rem_minmax(0,1fr)_auto] items-start gap-x-3 px-3 py-2.75 text-left text-base text-foreground short:py-1.75';
+  'choice-row grid w-full grid-cols-[1rem_minmax(0,1fr)_auto] items-start gap-x-3 px-3 py-2 text-left phone:py-2.75 text-base text-foreground short:py-1.75';
 
 /** The key of a choice, shown while it acts. */
 function ChoiceKey({ children }: { children: ReactNode }) {

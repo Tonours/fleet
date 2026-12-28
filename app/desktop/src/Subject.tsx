@@ -364,12 +364,12 @@ function Exchange({
               onClick={() => unfold(!open)}
               className="flex w-fit max-w-full cursor-pointer items-center gap-1 rounded-sm text-left text-sm/6 text-muted-foreground hover:text-foreground"
             >
+              <ChevronRight aria-hidden className={cn('size-4 shrink-0 transition-transform motion-reduce:transition-none', open && 'rotate-90')} />
               {working
                 ? [worked(times, dialogue.more), until].filter(Boolean).join(', ')
                 : older
                   ? 'Échanges précédents'
                   : `Travail ${dated('depuis', top?.at ?? since[0].time, now)}`}
-              <ChevronRight aria-hidden className={cn('size-4 shrink-0 transition-transform motion-reduce:transition-none', open && 'rotate-90')} />
             </button>
           ) : (
             top?.at !== undefined && <time className="text-sm/6">{dateLabel(top.at, now)}</time>

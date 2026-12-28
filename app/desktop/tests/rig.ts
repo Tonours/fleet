@@ -587,7 +587,8 @@ export async function unmarked(page: Page) {
 export async function focusMark(page: Page, control: Locator) {
   const read = () =>
     control.evaluate((el) => {
-      const probe = document.body.appendChild(document.createElement('i'));
+      // The ground of a list has its own tint.
+      const probe = el.parentElement!.appendChild(document.createElement('i'));
       probe.style.color = 'var(--surface-strong)';
       const tint = getComputedStyle(probe).color;
       probe.remove();

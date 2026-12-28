@@ -30,6 +30,7 @@ import type { Loaded } from './Palette';
 import type { DiscussionAction } from './Conversation';
 import { githubDate, heading, sentence } from './Work';
 import { ReviewTracking } from './ReviewTracking';
+import { pullHeading } from './names';
 
 const plain = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 
@@ -725,12 +726,8 @@ export function Reviews({
             <div data-part="head" className="-mx-(--inset) mb-6">
               <h2>PR d’un collègue</h2>
             </div>
-            <h3 className="m-0 text-base font-semibold tracking-tight text-foreground">{group.pull}</h3>
-            {group.requested?.title && (
-              <div className="mt-1 text-sm text-muted-foreground">
-                <PullTitle text={group.requested.title} />
-              </div>
-            )}
+            <h3 className="m-0 text-base font-semibold text-foreground">{group.pull}</h3>
+            {group.requested?.title && <p className="mt-1 mb-0">{pullHeading(group.requested.title).subject}</p>}
             <div className="mt-6">
               <h3 className="text-sm font-semibold text-foreground">Révision observée</h3>
               <p className="mt-1 font-mono text-xs text-muted-foreground">{shortSha ?? (selected.candidates.length ? unknownOrder : 'Inconnue')}</p>

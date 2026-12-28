@@ -2,7 +2,7 @@ import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { Dialog } from '#components/ui/dialog';
 import { continuesAccess, type AccessPage, type AccessRow, type AccessSelection } from './access';
-import { dateLabel } from './board';
+import { dated, dateLabel } from './board';
 import type { Scope } from './desktop';
 import { exchange } from './dialogue';
 import { ended, useTraversal } from './traversal';
@@ -157,7 +157,7 @@ export function Access({ scope, connection, openQueue, close }: Props) {
   const shown = list?.rows.length ?? 0;
   const says = list && outcome(list, host);
   const unresolved = list?.counts.unresolved ?? 0;
-  const read = list ? whenIn(scope)(list.at) : '';
+  const read = list ? dated('de', list.at, scope.board.at) : '';
 
   return (
     <Dialog
@@ -176,7 +176,7 @@ export function Access({ scope, connection, openQueue, close }: Props) {
                 {plural(unresolved, 'non vérifié', 'non vérifiés')}
               </span>
               <br />
-              <span>Relevé de {read} · Claude Code sur {host}</span>
+              <span>Relevé {read} · Claude Code sur {host}</span>
             </p>
           )}
         </>

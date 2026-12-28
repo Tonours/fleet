@@ -557,7 +557,6 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
         "desktop-read",
         "desktop-watch",
     ] {
-        let storage = Rc::clone(&storage);
         let core = Rc::clone(&core);
         let on_fatal = Rc::clone(&options.on_fatal);
         let exchange_dir = options
@@ -566,18 +565,26 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
             .to_string_lossy()
             .into_owned();
         let catalog = Rc::clone(&catalog);
+        let threads = Rc::clone(&threads);
+        let board = Rc::clone(&board_deps);
         methods.insert(
             name.into(),
             sync_method(Access::OwnerTerminal, move |params, _| {
-                super::conversation::call(
-                    Rc::clone(&storage),
+                let value = super::conversation::call(
+                    Rc::clone(&board),
                     Rc::clone(&core),
                     &catalog,
                     &exchange_dir,
                     Rc::clone(&on_fatal),
                     name,
                     params,
-                )
+                )?;
+                if name == "desktop-agent-message"
+                    && let Some(thread) = value["message"]["thread"].as_str()
+                {
+                    threads.messaged(thread);
+                }
+                Ok(value)
             }),
         );
     }
@@ -669,6 +676,7 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
         let core = Rc::clone(&core);
         let jobs = Rc::clone(&jobs);
         let starts = Rc::clone(&threads);
+        let board = Rc::clone(&board_deps);
         let context_turns = Arc::new(Mutex::new(TurnCache::default()));
         methods.insert(
             "context".into(),
@@ -679,6 +687,7 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
                 let core = Rc::clone(&core);
                 let jobs = Rc::clone(&jobs);
                 let starts = Rc::clone(&starts);
+                let board = Rc::clone(&board);
                 let context_turns = Arc::clone(&context_turns);
                 async move {
                     // A late scan may hide a session: refuse (retryable)
@@ -761,8 +770,17 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
                             _ => {}
                         }
                     }
-                    let context = Value::Object(context);
-                    if index { super::coordination_context::index(&context) } else { Ok(context) }
+                    if index {
+                        return super::coordination_context::index(&Value::Object(context));
+                    }
+                    if super::exchange::reads_owner_messages(&storage, &(ctx.caller)())?
+                        && let Some(messages) = super::conversation::owner_messages(&storage, &board.fleet.timezone)?
+                    {
+                        // First: a harness shows the start of a long output, and the
+                        // next pane gets the end of this screen.
+                        context.shift_insert(0, "ownerMessages".into(), messages);
+                    }
+                    Ok(Value::Object(context))
                 }
             }),
         );
@@ -1380,6 +1398,7 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
         let config_dir = options.config_dir.clone();
         let data_dir = options.data_dir.clone();
         let registry = Rc::clone(&registry);
+        let storage = Rc::clone(&storage);
         let log = Rc::clone(&log);
         methods.insert(
             "mode-set".into(),
@@ -1423,7 +1442,13 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
                     super::modes::write_mode(&data_dir, &name).map_err(CallError::other)?;
                     return Ok(json!({ "mode": name, "status": "unchanged" }));
                 }
-                let one_shots = core.running.borrow().len();
+                // A message to the Chief has no run yet while it waits for the board.
+                let waits = |operation: &&String| {
+                    let turn = storage.desktop_operation_session(operation);
+                    !matches!(turn, Ok(Some((_, Some(_)))))
+                };
+                let waiting = core.live_turns.borrow().keys().filter(waits).count();
+                let one_shots = core.running.borrow().len() + waiting;
                 if one_shots > 0 && !force {
                     return Err(CallError::refused(format!(
                         "mode-set refused: {one_shots} one-shot session(s) running would be stopped; wait for them or pass force"
@@ -1488,9 +1513,7 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
         sync_method(Access::Any, move |params, ctx| {
             let fields = record(params.as_ref())?;
             let text = |name: &str| fields.get(name).and_then(Value::as_str).unwrap_or_default();
-            if text("source") != "hook"
-                || ![super::shows::RULE_ANTI_POLL, super::shows::RULE_ALLOW].contains(&text("rule"))
-            {
+            if text("source") != "hook" || !super::shows::RULES.contains(&text("rule")) {
                 return Err(CallError::range("friction takes a hook source and rule"));
             }
             if fields.get("tool").and_then(Value::as_str).is_none() {

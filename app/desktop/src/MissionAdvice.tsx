@@ -1,6 +1,6 @@
 import { localStore } from './localKeys';
 import { Reply } from './Markdown';
-import { missionTitle } from './activity';
+import { missionTitle } from './names';
 import { useEffect, useRef, useState } from 'react';
 import { MessageCircle } from 'lucide-react';
 import { Button, firstClick } from '#components/ui/button';

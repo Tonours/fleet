@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ChevronRight, ListOrdered, X } from 'lucide-react';
+import { ChevronRight, X } from 'lucide-react';
 import type { Scope } from './desktop';
 import { cachePrefix, exchange, type Message, type Turn } from './dialogue';
 import {
@@ -10,6 +10,7 @@ import {
 } from './dialogueState';
 import { localStore } from './localKeys';
 import { Button } from '#components/ui/button';
+import { cn } from '#lib/utils';
 
 type Item = Message & { profileIdentity: ProfileIdentity; useDefault: boolean };
 type Queue = { after: string; items: Item[]; checking: boolean };
@@ -227,65 +228,80 @@ export function useChiefQueue(scope: Scope) {
     };
   }, [first?.operation, blocked, stop, epoch, prefix, confirmed]);
 
-  return { ...queue, add, remove, latest, blocked, stop, resume, review };
+  return { ...queue, add, remove, latest, stop, resume, review };
 }
 
 export type ChiefQueue = ReturnType<typeof useChiefQueue>;
 
-export function QueuedMessages({ queue, last }: { queue: ChiefQueue; last?: Turn }) {
-  const { items, checking, blocked, stop } = queue;
+const numbers = ['Un', 'Deux', 'Trois', 'Quatre', 'Cinq', 'Six', 'Sept', 'Huit', 'Neuf', 'Dix'];
+
+/** On the line above the field, what leaves after the answer. The messages themselves unfold under the whole line. */
+export function QueuedMessages({ queue, last, held }: {
+  queue: ChiefQueue;
+  last?: Turn;
+  /** Nothing can be sent, and the line says why just before. */
+  held: boolean;
+}) {
+  const { items, checking, stop } = queue;
+  const [open, setOpen] = useState(false);
   if (!items.length) return null;
+  const many = items.length > 1;
+  const count = `${numbers[items.length - 1] ?? items.length} ${many ? 'messages' : 'message'}`;
+  const waits = `${count} ${many ? 'attendent' : 'attend'}.`;
   return (
-    <section
-      aria-label="Messages en file"
-      className="mb-2 rounded-xl border border-border bg-background px-3 py-1.5 text-sm/5"
-    >
-      <div className="flex items-center gap-2 text-muted-foreground" role="status">
-        <ListOrdered aria-hidden className="size-4 shrink-0" />
-        <span>
-          {items.length} {items.length === 1 ? 'message' : 'messages'} en file ·{' '}
-          {blocked
-            ? 'En pause'
-            : stop || (checking ? 'Vérification de l’envoi…' : 'Après la réponse en cours')}
+    <section aria-label="Messages en file" className="contents">
+      <div className={cn('flex min-w-0 flex-wrap items-baseline gap-x-2 text-muted-foreground', held ? 'flex-auto' : 'flex-[1_1_16rem]')}>
+        <span role="status">
+          {held
+            ? waits
+            : stop
+              ? `${waits} ${stop}`
+              : checking
+                ? 'Vérification de l’envoi…'
+                : `${count} ${many ? 'partiront' : 'partira'} ensuite.`}
         </span>
-        {stop && (
+        {stop && !held && (
           <Button
             variant="link"
-            className="ml-auto"
-            disabled={blocked || (queue.review && (!last || last.state === 'pending'))}
+            className="border-0 p-0 text-foreground"
+            disabled={queue.review && (!last || last.state === 'pending')}
             onClick={() => queue.resume(last)}
           >
             {checking ? 'Vérifier l’envoi' : queue.review ? 'Reprendre après ce tour' : 'Reprendre'}
           </Button>
         )}
+        <Button variant="link" className="border-0 p-0 text-foreground" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {open ? 'Replier' : 'Voir'}
+        </Button>
       </div>
-      <ol className="m-0 max-h-[20vh] list-none overflow-y-auto p-0">
-        {items.map((item, index) => (
-          <li key={item.operation} className="flex items-center gap-2">
-            <details className="group min-w-0 flex-1">
-              <summary className="flex cursor-pointer list-none items-start gap-1 py-1 hover:bg-secondary rounded-sm">
-                <ChevronRight aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground motion-safe:transition-transform group-open:rotate-90" />
-                <span className="min-w-0 truncate group-open:whitespace-pre-wrap group-open:wrap-anywhere">{item.message}</span>
-              </summary>
-            </details>
-            <span className="max-w-32 truncate text-xs text-muted-foreground">
-              {item.profileIdentity.model}
-            </span>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-7 shrink-0"
-              disabled={index === 0 && checking && stop !== missing}
-              aria-label={
-                index === 0 && checking ? 'Quitter la vérification' : `Retirer le message ${index + 1}`
-              }
-              onClick={() => queue.remove(item.operation)}
-            >
-              <X aria-hidden className="size-3.5" />
-            </Button>
-          </li>
-        ))}
-      </ol>
+      {open && (
+        <ol className="order-last m-0 max-h-[20vh] basis-full list-none overflow-y-auto p-0">
+          {items.map((item, index) => (
+            <li key={item.operation} className="flex items-center gap-2">
+              <details className="group min-w-0 flex-1">
+                <summary className="flex cursor-pointer list-none items-start gap-1 py-1.5 hover:bg-secondary rounded-sm">
+                  <ChevronRight aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground motion-safe:transition-transform group-open:rotate-90" />
+                  <span className="min-w-0 truncate group-open:whitespace-pre-wrap group-open:wrap-anywhere">{item.message}</span>
+                </summary>
+              </details>
+              <span className="max-w-32 truncate text-xs text-muted-foreground">
+                {item.profileIdentity.model}
+              </span>
+              <Button
+                variant="ghost"
+                size="icon"
+                disabled={index === 0 && checking && stop !== missing}
+                aria-label={
+                  index === 0 && checking ? 'Quitter la vérification' : `Retirer le message ${index + 1}`
+                }
+                onClick={() => queue.remove(item.operation)}
+              >
+                <X aria-hidden className="size-4" />
+              </Button>
+            </li>
+          ))}
+        </ol>
+      )}
     </section>
   );
 }

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { journal, open, seedMessages } from './rig';
+import { journal, open, plus, seedMessages } from './rig';
 import type { Reading } from '../src/desktop';
 
 const composer = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
@@ -9,6 +9,9 @@ const marker = (page: Page) =>
     const key = Object.keys(localStorage).find((name) => name.endsWith(':global:cleared'));
     return key ? localStorage.getItem(key) : null;
   });
+
+/** The two ways to start again are in the « + » of the field. */
+const choose = async (page: Page, name: string) => (await plus(page)).getByRole('menuitem', { name }).click();
 
 /** Snapshots that move forward, so an open conversation is read again. */
 function clock(fresh = false) {
@@ -26,9 +29,10 @@ test('clearing hides the chief chat on this device and the history comes back', 
   seedMessages(rig.chat, 3);
   await rig.refresh();
   await expect(turns(page)).toHaveCount(3);
-  await expect(page.getByRole('button', { name: 'Nouvelle conversation…' })).toHaveCount(0);
-
-  await page.getByRole('button', { name: 'Effacer l’affichage' }).click();
+  // This daemon cannot start a new conversation: the menu does not promise one.
+  const tools = await plus(page);
+  await expect(tools.getByRole('menuitem')).toHaveText(['Joindre un fichier', 'Effacer l’affichage']);
+  await tools.getByRole('menuitem', { name: 'Effacer l’affichage' }).click();
   await expect(turns(page)).toHaveCount(0);
   await expect(page.getByText('Historique masqué sur ce poste.')).toBeVisible();
   expect(await marker(page)).toBe('3');
@@ -56,7 +60,7 @@ test('after a clear, turns newer than the marker stay reachable through the page
   const rig = await open(page, clock(), true, true);
   seedMessages(rig.chat, 3);
   await rig.refresh();
-  await page.getByRole('button', { name: 'Effacer l’affichage' }).click();
+  await choose(page, 'Effacer l’affichage');
   await expect(turns(page)).toHaveCount(0);
 
   seedMessages(rig.chat, 30);
@@ -78,7 +82,7 @@ test('clearing still hides the chat when local storage refuses writes', { tag: '
       throw new DOMException('full', 'QuotaExceededError');
     };
   });
-  await page.getByRole('button', { name: 'Effacer l’affichage' }).click();
+  await choose(page, 'Effacer l’affichage');
   await expect(turns(page)).toHaveCount(0);
   await expect(page.getByText('Stockage local indisponible.', { exact: false })).toBeVisible();
   await page.getByRole('button', { name: 'Afficher l’historique' }).click();
@@ -92,14 +96,14 @@ test('a new conversation starts the chief without context after a confirmation',
   await rig.refresh();
   await expect(turns(page)).toHaveCount(2);
 
-  await page.getByRole('button', { name: 'Nouvelle conversation…' }).click();
+  await choose(page, 'Nouvelle conversation…');
   const dialog = page.getByRole('alertdialog', { name: 'Nouvelle conversation ?' });
   await expect(dialog).toContainText('fleet fresh');
   await dialog.getByRole('button', { name: 'Annuler' }).click();
   expect(calls.filter((q) => q.fresh)).toEqual([]);
   await expect(turns(page)).toHaveCount(2);
 
-  await page.getByRole('button', { name: 'Nouvelle conversation…' }).click();
+  await choose(page, 'Nouvelle conversation…');
   await dialog.getByRole('button', { name: 'Nouvelle conversation', exact: true }).click();
   await expect(turns(page)).toHaveCount(0);
   expect(calls.filter((q) => q.fresh)).toEqual([{ fresh: { epoch: 'demo', conversation: 'global' } }]);

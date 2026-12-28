@@ -1,6 +1,7 @@
 pub mod allow;
 pub mod command;
 pub mod kinds;
+pub mod reply;
 pub mod run;
 pub mod skills;
 pub mod transcripts;

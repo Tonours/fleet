@@ -446,6 +446,17 @@ fn summarizes_an_item_larger_than_its_share_and_keeps_the_rest_whole() {
 }
 
 #[test]
+fn asks_the_chief_for_the_option_and_its_reason_in_one_sentence() {
+    let prompt = decider_prompt("chief-of-staff", &[], &[]);
+    assert!(
+        prompt.contains("`fleet answer-question <id> --key <key> --text <reason>`"),
+        "{prompt}"
+    );
+    assert!(prompt.contains("the reason in one sentence"), "{prompt}");
+    assert!(prompt.contains("`--text <answer>` alone"), "{prompt}");
+}
+
+#[test]
 fn hands_the_chief_once_a_worktree_no_retry_can_clean_and_leaves_what_it_could_not_to_the_owner() {
     run(async {
         let rig = rig();

@@ -100,12 +100,15 @@ export interface Member {
   state: string;
   stage: string;
   fact: string;
+  /** The fact without its signals or the agent's note. An older daemon does not send it. */
+  base?: string | null;
   note: string | null;
   session: string | null;
   wake: string | null;
   pane: { agent: string | null; harness: string; state: string } | null;
   activity: { tool: string | null; at: string | null; stalled: boolean } | null;
-  pr: { number: number; state: string; url: string | null } | null;
+  /** The title stays once the PR has left the list. An older daemon does not send it. */
+  pr: { number: number; title?: string | null; state: string; url: string | null } | null;
 }
 export interface Mission {
   ticket?: { identifier: string; title: string; url: string | null } | null;
@@ -150,6 +153,8 @@ export interface Desktop {
   access?: boolean;
   /** The blocked pane agents, negotiated apart from the two others. */
   blockages?: boolean;
+  /** Showing the terminal of an agent in herdr, negotiated apart too. */
+  jump?: boolean;
   version: 1;
   feed: FeedPage;
   history: HistoryPage;
@@ -182,9 +187,11 @@ export const spaces = {
 export type Space = keyof typeof spaces;
 export const shortcuts: Record<string, Space> = {
   '1': 'chief',
+  '2': 'personal',
+  '3': 'reviews',
+  f: 'chief',
   p: 'personal',
-  '2': 'reviews',
-  '4': 'reviews',
+  r: 'reviews',
 };
 /** The key that opens a space, as printed on the keyboard. */
 export const keyOf = (space: Space) =>
@@ -198,9 +205,56 @@ export const missionOf = (missions: Mission[], agent: { name: string; project: s
     m.members.some((x) => x.pane?.agent === agent.name && (!agent.project || x.project === agent.project)),
   );
 
+/** Nothing more will come from it. */
+export const isFinished = ({ state, stage }: Member) => ['resolved', 'failed'].includes(state) || stage === 'done';
+
+/** The daemon takes a message for it: not while it starts, nor once it is over. */
+export const hears = ({ state }: Member) => ['working', 'blocked', 'sleeping'].includes(state);
+
+/** The lists show this agent: it is not over, and something says that it exists. */
+export function isIncludedMember(member: Member): boolean {
+  if (isFinished(member)) return false;
+  return (
+    member.pane != null ||
+    member.session != null ||
+    member.work != null ||
+    ['working', 'blocked', 'sleeping', 'starting'].includes(member.state)
+  );
+}
+
+/** Whether the lists show this agent of the catalogue: not before its first run, nor once the last one went well. */
+export const isListedAgent = ({ state }: Desktop['agents'][number]) => state !== 'none' && state !== 'ok';
+
 /** One pull request in one space. GitHub ignores the case of a repository. */
 export const pullKey = (space: 'personal' | 'reviews', pr: { repo: string; number: number }) =>
   space + ':' + pr.repo.toLowerCase() + '#' + pr.number;
+
+export interface AgentPull {
+  repo: string;
+  number: number;
+  url: string;
+}
+
+const pullUrlPattern = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/([1-9]\d*)\/?$/i;
+
+/** The pull request that a thread holds, when its link names the same one. */
+export function memberPull(member: Member): AgentPull | null {
+  const pr = member.pr;
+  if (!pr?.url) return null;
+  const match = pullUrlPattern.exec(pr.url);
+  if (!match || Number(match[2]) !== pr.number) return null;
+  return { repo: match[1], number: pr.number, url: pr.url };
+}
+
+/** The row of « Mes PR » that shows a pull request, and the key of its group. */
+export function listedPull(pull: { repo: string; number: number } | null, board: Snapshot) {
+  if (!pull) return null;
+  for (const { key, items } of board.prs?.groups ?? []) {
+    const row = items.find((item) => item.number === pull.number && pullKey('personal', item) === pullKey('personal', pull));
+    if (row) return { group: key, row };
+  }
+  return null;
+}
 
 export const labels: Record<string, string> = {
   working: 'En cours',

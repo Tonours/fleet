@@ -6,16 +6,24 @@ const groups: [string, [string[], string][]][] = [
   [
     'Espaces',
     [
-      [['1'], 'Fleet, puis ce qui t’attend'],
-      [['P'], 'Mes PR'],
-      [['2'], 'Reviews'],
-      [['J', 'K'], 'Élément suivant, précédent'],
+      [['1', 'F'], 'Fleet, puis ce qui t’attend'],
+      [['2', 'P'], 'Mes PR'],
+      [['3', 'R'], 'Reviews'],
+      [['J', 'K'], 'Nom ou élément suivant, précédent'],
+    ],
+  ],
+  [
+    'Sujets',
+    [
+      [['←', '→'], 'Colonne précédente, suivante'],
+      [['↑', '↓'], 'Sujet précédent, suivant'],
+      [['Échap'], 'Fermer la dernière page ouverte'],
     ],
   ],
   [
     'Questions & décisions',
     [
-      [['1–9'], 'Choisir une option ou Autre…'],
+      [['1–9'], 'Choisir une option ou Autre réponse'],
       [['↑', '↓'], 'Naviguer entre les options'],
       [['Entrée'], 'Continuer ou envoyer'],
       [['Échap'], 'Fermer un dialogue'],

@@ -1,7 +1,6 @@
-import { memberPull } from './agents';
 import { Revision } from './Revision';
 import { PullLink } from './WebLink';
-import { missionDisplay, PullTitle, statusText } from './Titles';
+import { PullTitle } from './Titles';
 import { Markdown, Reply } from './Markdown';
 import {
   ArrowUpRight,
@@ -11,7 +10,6 @@ import {
   CircleX,
   Clock3,
   GitBranch,
-  GitPullRequest,
   RefreshCw,
 } from 'lucide-react';
 import { useState, useEffect, useLayoutEffect, useRef } from 'react';
@@ -19,62 +17,16 @@ import { Button } from '#components/ui/button';
 import { CopyButton } from '#components/copy-button';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
-import { dateLabel } from './board';
-import type { Discuss, Personal, Scope } from './desktop';
+import { dated, dateLabel } from './board';
+import { foremost, pullState } from './facts';
+import { memberPull, type Discuss, type Member, type Personal, type Scope } from './desktop';
+import { shortName, wholeName } from './names';
 import type { DiscussionAction } from './Conversation';
 import type { ReviewResult } from './proofs';
+import { checkRank } from './pull';
+import { NextFiles } from './PullFiles';
 import { identity } from './requests';
-import { exchange } from './dialogue';
-
-type Discussion = {
-  partial: boolean;
-  items: { text: string; author: string | null; at: string | null; url: string | null }[];
-};
-type Detail = {
-  body: string;
-  author: string;
-  branch: string;
-  baseBranch: string;
-  changed: number;
-  comments: Discussion;
-  threads: {
-    path: string;
-    line: number | null;
-    originalLine?: number | null;
-    resolved: boolean | null;
-    outdated: boolean | null;
-    discussion: Discussion;
-  }[];
-  partial: boolean;
-  checks: {
-    partial: boolean;
-    summary: string | null;
-    items: { name: string; status: string; url: string | null }[];
-  };
-};
-type ChangedFile = { path: string; status: string; patch: string | null; partial: boolean };
-type Page = {
-  state: string;
-  head?: string;
-  base?: string;
-  at?: string;
-  detail?: Detail;
-  files?: ChangedFile[];
-  demo?: string | null;
-  availability?: 'pending' | 'failed' | 'inactive' | null;
-};
-export type PersonalRead = [
-  {
-    repo: string;
-    number: number;
-    head: string;
-    epoch: string;
-    base?: string;
-    files?: number;
-    demo?: boolean;
-  },
-  Page,
-];
+import { usePull, type Discussion } from './usePull';
 
 function Comments({ data, now, repo }: { data: Discussion; now: string; repo: string }) {
   return (
@@ -106,6 +58,10 @@ const fileLabels: Record<string, string> = {
   renamed: 'Renommé',
   copied: 'Copié',
 };
+const problems = {
+  changed: 'La révision a changé. Actualise Mes PR.',
+  failed: 'Lecture GitHub incomplète. Actualise le détail avant de poursuivre.',
+};
 const checks: Record<string, string> = {
   SUCCESS: 'Réussi',
   FAILURE: 'Échec',
@@ -122,33 +78,6 @@ const checks: Record<string, string> = {
   ACTION_REQUIRED: 'Action requise',
   NEUTRAL: 'Neutre',
   ERROR: 'Erreur',
-};
-
-const checkRank = (status: string) => {
-  switch (status) {
-    case 'FAILURE':
-    case 'ERROR':
-    case 'TIMED_OUT':
-    case 'STARTUP_FAILURE':
-    case 'ACTION_REQUIRED':
-      return 0;
-    case 'IN_PROGRESS':
-    case 'QUEUED':
-    case 'PENDING':
-    case 'WAITING':
-    case 'REQUESTED':
-    case 'EXPECTED':
-      return 1;
-    case 'SUCCESS':
-      return 2;
-    case 'CANCELLED':
-    case 'NEUTRAL':
-      return 3;
-    case 'SKIPPED':
-      return 4;
-    default:
-      return 3;
-  }
 };
 
 function CheckIcon({ status }: { status: string }) {
@@ -212,15 +141,9 @@ export function PersonalDetail({
   const [section, select] = useState<(typeof sections)[number]>('Description');
   const [commentHead, setCommentHead] = useState<string>();
 
-  const [page, setPage] = useState<Page>();
-  const [files, list] = useState<ChangedFile[]>([]);
-  const [fileTime, stamp] = useState('');
-  const [demo, preview] = useState<Page>();
-  const [busy, wait] = useState(false);
-  const [problem, warn] = useState('');
   const now = scope.board.at;
-  const stale =
-    omitted || scope.disabled || scope.board.sources.some((s) => s.name.toLowerCase() === 'github' && s.stale);
+  const { page, detail, files, fileTime, demo, busy, stale, valid, unread, ...pull } = usePull(scope, pr, omitted);
+  const problem = pull.problem && problems[pull.problem];
   const trigger = useRef<HTMLElement | null>(null);
   const focused = useRef<HTMLElement | null>(null);
   const tabs = useRef<HTMLDivElement>(null);
@@ -237,19 +160,6 @@ export function PersonalDetail({
     if (bounds.top < viewport.top || bounds.bottom > viewport.top + viewport.height / 2)
       bar.scrollIntoView({ block: 'start' });
   }
-  const generation = useRef(0);
-  const revision = useRef(pr.head);
-  useLayoutEffect(() => {
-    if (revision.current === pr.head) return;
-    revision.current = pr.head;
-    generation.current++;
-    setPage(undefined);
-    list([]);
-    stamp('');
-    preview(undefined);
-    warn('');
-    wait(false);
-  }, [pr.head]);
   useLayoutEffect(() => {
     if (busy) return;
     const origin = trigger.current;
@@ -266,67 +176,11 @@ export function PersonalDetail({
       tabs.current?.querySelector<HTMLElement>('[aria-pressed=true]')?.focus({ preventScroll: true });
     }
   });
-  const detail = page?.head === pr.head ? page?.detail : undefined;
   const blocked = busy || stale || !!problem;
-  async function load(section: 'detail' | 'files' | 'demo') {
-    if (busy || !pr.head || stale) return;
-    const started = generation.current;
+  function load(part: 'detail' | 'files' | 'demo') {
     trigger.current = document.activeElement === focused.current ? focused.current : null;
-    wait(true);
-    try {
-      const result = await exchange(scope, 'personal', {
-        repo: pr.repo,
-        number: pr.number,
-        head: pr.head,
-        epoch: scope.board.desktop.feed.cursor.epoch,
-        ...(section === 'detail' ? {} : { base: page?.base }),
-        ...(section === 'files'
-          ? { files: files.length / 20 + 1 }
-          : section === 'demo'
-            ? { demo: true }
-            : {}),
-      });
-      if (started !== generation.current) return;
-      if (result.state === 'changed') {
-        setPage(undefined);
-        list([]);
-        preview(undefined);
-        stamp('');
-        // A retargeted base needs fresh detail even when the listed head stays the same.
-        warn(section === 'detail' ? 'La révision a changé. Actualise Mes PR.' : '');
-        return;
-      }
-      if (
-        result.state !== 'ok' ||
-        result.head !== pr.head ||
-        !result.base ||
-        !result.at ||
-        (section !== 'detail' && page?.base !== result.base)
-      )
-        throw new Error();
-      if (section === 'detail') {
-        if (!result.detail) throw new Error();
-        setPage(result);
-        list([]);
-        stamp('');
-        preview(undefined);
-      } else if (section === 'files') {
-        if (!result.files || !detail || result.files.length !== Math.min(20, detail.changed - files.length))
-          throw new Error();
-        list([...files, ...result.files]);
-        stamp(result.at);
-      } else preview(result);
-      warn('');
-    } catch {
-      if (started !== generation.current) return;
-      warn('Lecture GitHub incomplète. Actualise le détail avant de poursuivre.');
-    } finally {
-      if (started === generation.current) wait(false);
-    }
+    return pull.load(part);
   }
-  const valid = !!pr.head && /^[0-9a-f]{40}$/i.test(pr.head);
-  // Said from the first frame, before the space reads: the line would move what is below it.
-  const unread = valid && !stale && !problem && !busy && !page;
   useEffect(() => {
     if (active && unread) void load('detail');
   }, [active, unread]);
@@ -349,13 +203,13 @@ export function PersonalDetail({
   ]
     .filter(Boolean)
     .join(' · ');
-  const matches = scope.board.desktop.missions.filter((mission) =>
-    mission.members.some((member) => {
-      const pull = memberPull(member);
-      return pull && identity(pull) === identity(pr);
-    }),
-  );
+  const holds = (member: Member) => {
+    const pull = memberPull(member);
+    return pull && identity(pull) === identity(pr);
+  };
+  const matches = scope.board.desktop.missions.filter((mission) => mission.members.some(holds));
   const linkedMission = matches.length === 1 ? matches[0] : undefined;
+  const linked = linkedMission && foremost(linkedMission.members.filter(holds), scope.board);
   const general = detail?.comments.items.length ?? 0;
   const threads = detail?.threads ?? [];
   const resolved = threads.filter(t => t.resolved === true).length;
@@ -366,7 +220,7 @@ export function PersonalDetail({
   const sample = received ? received + (received === 1 ? ' contrôle reçu' : ' contrôles reçus') : 'Aucun contrôle reçu';
   return (
     <div
-      className="min-w-0 min-[64rem]:grid min-[64rem]:grid-cols-[minmax(0,1fr)_clamp(270px,21.5cqw,390px)]"
+      className="min-w-0 min-[64rem]:grid min-[64rem]:grid-cols-[minmax(0,1fr)_var(--state)]"
       onFocusCapture={(event) => {
         focused.current = event.target;
         trigger.current = null;
@@ -375,18 +229,18 @@ export function PersonalDetail({
     >
       <section
         aria-label="Détail GitHub"
-        className="min-w-0 space-y-4 wrap-anywhere px-pane pb-6"
+        className="min-w-0 space-y-4 wrap-anywhere px-(--inset) pb-6"
       >
-        <div className="flex min-h-14 flex-wrap items-center justify-between gap-2 py-2 text-xs text-muted-foreground">
-          <span className="flex items-center gap-1">
-            <span>{pr.repo}</span>
-            <ChevronRight aria-hidden className="size-3.5" />
+        <div data-part="head" className="-mx-(--inset) mb-6 text-sm/5 text-muted-foreground max-[64rem]:flex-wrap max-[64rem]:gap-y-1">
+          <span className="mr-auto flex min-w-0 items-center gap-1">
+            <span className="min-[64rem]:truncate">{pr.repo}</span>
+            <ChevronRight aria-hidden className="size-3.5 shrink-0" />
             <span className="font-medium text-foreground"><PullLink repo={pr.repo} number={pr.number} /></span>
           </span>
           {(detail || problem) && (
             <Button
               variant="ghost"
-              className="-mr-3"
+              className="-mr-3 shrink-0"
               disabled={busy || stale}
               onClick={() => {
                 setCommentHead(undefined);
@@ -412,7 +266,7 @@ export function PersonalDetail({
               <code className="rounded bg-secondary px-1 text-sm text-foreground">
                 {detail.branch} → {detail.baseBranch}
               </code>
-              <span>· GitHub lu le {dateLabel(page.at, now)}</span>
+              <span>· GitHub lu {dated('à', page.at, now)}</span>
             </p>
           ) : busy || unread ? (
             <p role="status" className="m-0 text-xs text-muted-foreground">
@@ -445,7 +299,7 @@ export function PersonalDetail({
             ref={tabs}
             role="group"
             aria-label="Sections GitHub"
-            className="flex scroll-mt-20 flex-wrap gap-1"
+            className="flex scroll-mt-16 flex-wrap gap-1"
           >
             {sections.map((name) => {
               const count = name === 'Fichiers' && detail?.changed ? String(detail.changed) : '';
@@ -616,7 +470,7 @@ export function PersonalDetail({
                 <h3>
                   Fichiers · {files.length} sur {detail.changed}
                 </h3>
-                {fileTime && <p>Dernière page lue le {dateLabel(fileTime, now)}</p>}
+                {fileTime && <p>Dernière page lue {dated('à', fileTime, now)}</p>}
                 {files.map((file) => (
                   <Disclosure
                     key={file.path}
@@ -632,14 +486,9 @@ export function PersonalDetail({
                     {file.patch && file.partial && <p>Extrait tronqué · 4 000 caractères maximum</p>}
                   </Disclosure>
                 ))}
-                {files.length < detail.changed &&
-                  (files.length >= 3000 ? (
-                    <p>Limite de 3 000 fichiers atteinte.</p>
-                  ) : (
-                    <Button variant="outline" disabled={blocked} onClick={() => void load('files')}>
-                      {files.length ? 'Fichiers suivants' : 'Lire les fichiers'}
-                    </Button>
-                  ))}
+                {files.length < detail.changed && (
+                  <NextFiles read={files.length} disabled={blocked} onClick={() => void load('files')} />
+                )}
               </>
             )}
           </>
@@ -647,13 +496,12 @@ export function PersonalDetail({
       </section>
       <aside
         aria-label="État de la PR"
-        className="flex flex-col gap-6 px-6 pb-6 min-[64rem]:sticky min-[64rem]:top-0 min-[64rem]:h-[calc(100dvh-6.625rem)] min-[64rem]:max-h-[calc(100dvh-6.625rem)] min-[64rem]:overflow-y-auto min-[64rem]:border-l min-[64rem]:bg-surface-subtle overscroll-contain wrap-anywhere"
+        className="flex flex-col gap-6 px-(--inset) pb-6 min-[64rem]:sticky min-[64rem]:top-0 min-[64rem]:h-[100cqh] min-[64rem]:scroller min-[64rem]:border-l min-[64rem]:[--inset:1.5rem] overscroll-contain wrap-anywhere"
       >
-        <div className="flex h-14 shrink-0 items-center gap-2 text-xs text-muted-foreground">
-          <GitPullRequest aria-hidden className="size-4" />
-          <h2 className="m-0 text-xs font-medium text-muted-foreground">État de la PR</h2>
+        <div data-part="head" className="-mx-(--inset)">
+          <h2>État de la PR</h2>
         </div>
-        <p className="m-0 text-base font-semibold tracking-tight text-foreground">{statusText(pr.fact)}</p>
+        <p className="m-0 text-base font-semibold tracking-tight text-foreground">{pullState(pr.fact, scope.board)}</p>
         <div className={section === 'CI' ? 'max-[64rem]:hidden' : undefined}>
           <div className="flex items-baseline justify-between gap-2">
             <h3 className="text-sm font-semibold text-foreground">CI GitHub</h3>
@@ -689,11 +537,12 @@ export function PersonalDetail({
             </Button>
           )}
         </div>
-        {linkedMission && (
+        {linkedMission && linked && (
           <div>
             <h3 className="text-sm font-semibold text-foreground">Mission liée</h3>
             <p className="mt-1 text-xs text-muted-foreground">
-              {missionDisplay(linkedMission, scope.board).title} · {statusText(linkedMission.fact)}
+              <span title={wholeName(linkedMission.name, scope.board)}>{shortName(linkedMission.name, scope.board)}</span> ·{' '}
+              {linked.text}
             </p>
           </div>
         )}
@@ -709,7 +558,7 @@ export function PersonalDetail({
                 event.currentTarget.focus({ preventScroll: true });
                 talkAbout
                   ? talkAbout.open({
-                      label: `PR #${pr.number} · ${pr.repo}`,
+                      label: `la PR #${pr.number} · ${pr.repo}`,
                       canonical: `pr:${pr.repo}#${pr.number}`,
                     })
                   : linkedMission && discuss?.(linkedMission.id, linkedMission.name);

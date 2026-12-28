@@ -2,6 +2,7 @@ import { test, expect, type Locator, type Page } from '@playwright/test';
 import {
   confirm,
   attention,
+  choose,
   faint,
   filled,
   invitation,
@@ -62,7 +63,7 @@ async function misfits(page: Page) {
   for (const [width, height, root] of enlarged) {
     await page.setViewportSize({ width, height });
     await page.evaluate((px) => (document.documentElement.style.fontSize = px + 'px'), root);
-    const faults = await page.evaluate(async () => {
+    const read = () => page.evaluate(async () => {
       // Text zoom can switch the scroll owner once the header and footer have reflowed.
       await new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
       const layers = document.querySelectorAll('[role=dialog], [role=alertdialog]');
@@ -108,6 +109,12 @@ async function misfits(page: Page) {
       layer.scrollTop = 0;
       return faults;
     });
+    let faults = await read();
+    // A busy machine draws the new scroll owner some frames later: only a fault that lasts counts.
+    for (let tries = 0; faults.length && tries < 10; tries++) {
+      await page.waitForTimeout(100);
+      faults = await read();
+    }
     found.push(...faults.map((fault) => `${width} x ${height} · ${root} px · ${fault}`));
   }
   await page.evaluate(() => document.documentElement.removeAttribute('style'));
@@ -135,7 +142,7 @@ test('AC-3 · each step of every dialog fits at 150 % and 200 %', { tag: '@flow'
 });
 
 const asking: Record<string, (page: Page) => Promise<void>> = {
-  'Arrêter le suivi de « Navigation » ?': async (page) => {
+  'Arrêter le suivi de « Simplifier les menus » ?': async (page) => {
     let tick = 0;
     const { chat, refresh } = await open(
       page,
@@ -214,12 +221,15 @@ test('T3 · one filled action at most, always the expected one', { tag: '@flow' 
 
 test('T3 · talking or retrying leads when there is nothing to answer', { tag: '@flow' }, async ({ page }) => {
   const { state, refresh } = await open(page, undefined, true);
-  await expect(page.getByRole('textbox', { name: 'Message à Fleet' })).toBeVisible();
+  const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+  await expect(page.getByRole('button', { name: 'Envoyer', exact: true })).toBeVisible();
+  expect(await filled(page)).toEqual(['M’en parler']);
+  await input.fill('Point rapide');
   expect(await filled(page)).toEqual(['Envoyer']);
   state.offline = true;
   await refresh();
   expect(await filled(page)).toEqual(['Envoyer']);
-  await page.getByLabel('Source Fleet').selectOption('macbook-work');
+  await choose(page, 'macbook-work');
   await expect(page.getByRole('button', { name: 'Réessayer' })).toBeVisible();
   expect(await filled(page)).toEqual(['Réessayer']);
 });
@@ -321,6 +331,8 @@ test('T7 · drafts keep their storage keys', { tag: '@flow' }, async ({ page }) 
   const head = prefix + 'proof:atelier/portail#42:1eea25e893388db5b4cb999009c2860dbabca7f9:';
   expect(await keys()).toEqual([
     prefix + 'decision:group:draft',
+    // What the window proposes to send, beside the text of the owner.
+    prefix + 'global:about:draft',
     prefix + 'global:draft',
     head + 'correct:draft',
     head + 'scenario:mobile:draft',

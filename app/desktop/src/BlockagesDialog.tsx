@@ -8,9 +8,10 @@ import {
   type BlockagePage,
   type SeenBlockage,
 } from './blockages';
-import { dateLabel } from './board';
-import type { Scope } from './desktop';
+import { dated, lasted } from './board';
+import type { Reading, Scope } from './desktop';
 import { exchange } from './dialogue';
+import { shortName, wholeName } from './names';
 import { ended, useTraversal } from './traversal';
 
 const plural = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : one}`;
@@ -35,8 +36,8 @@ const gaps: [BlockageGap, (n: number) => string][] = [
   ['skipped', (n) => plural(n, 'non lue, faute de temps', 'non lues, faute de temps')],
 ];
 
-const nameOf = ({ agent, rank: { ordinal, total } }: SeenBlockage) =>
-  (agent ?? 'Agent sans nom lisible') + (total > 1 ? ` · session ${ordinal} sur ${total}` : '');
+const nameOf = ({ agent, rank: { ordinal, total } }: SeenBlockage, board: Reading) =>
+  (agent ? shortName(agent, board) : 'Agent sans nom lisible') + (total > 1 ? ` · session ${ordinal} sur ${total}` : '');
 /** One host gives the same word to both: Fleet does not choose between them. */
 const states = {
   blocked: { row: 'Bloqué', one: 'session bloquée', many: 'sessions bloquées' },
@@ -44,7 +45,7 @@ const states = {
 };
 
 /** Text only: nothing here opens, selects or answers an agent. */
-function Entry({ row, when }: { row: SeenBlockage; when: (at: number) => string }) {
+function Entry({ row, board }: { row: SeenBlockage; board: Reading }) {
   return (
     <li
       tabIndex={-1}
@@ -52,9 +53,11 @@ function Entry({ row, when }: { row: SeenBlockage; when: (at: number) => string 
       className="grid scroll-my-1 gap-1 border-t border-border px-2 py-2 first:border-t-0 focus:bg-secondary focus-visible:-outline-offset-2"
     >
       <span className="flex flex-wrap items-baseline justify-between gap-x-3">
-        <span className="text-sm/5 font-medium">{nameOf(row)}</span>
+        <span className="text-sm/5 font-medium" title={row.agent ? wholeName(row.agent, board) : undefined}>
+          {nameOf(row, board)}
+        </span>
         <span className="text-xs/5 text-muted-foreground tabular-nums">
-          Vu à {when(row.seenAt)} · Réf. {row.reference.slice(0, 8)}
+          Vu {dated('à', row.seenAt, board.at)} · Réf. {row.reference.slice(0, 8)}
         </span>
       </span>
       <span className="flex flex-wrap items-baseline justify-between gap-x-3">
@@ -62,7 +65,7 @@ function Entry({ row, when }: { row: SeenBlockage; when: (at: number) => string 
           {states[row.state].row}
         </StatusLabel>
         <span className="text-xs/5 text-muted-foreground tabular-nums">
-          {row.openedAt == null ? 'Ouverture de la session inconnue' : `Session ouverte à ${when(row.openedAt)}`}
+          {row.openedAt == null ? 'Ouverture de la session inconnue' : `Session ouverte ${dated('à', row.openedAt, board.at)}`}
         </span>
       </span>
     </li>
@@ -111,12 +114,10 @@ export function Blockages({ scope, connection, openQueue, close }: Props) {
   }
 
   const host = scope.target === 'local' ? 'ce poste' : scope.target;
-  /** The day shows as soon as the board's own reading is from another one. */
-  const when = (at: number) => dateLabel(at, scope.board.at);
   const shown = list?.rows.length ?? 0;
   const words = states[list?.rows[0]?.state ?? 'blocked'];
-  const from = list && when(list.rows[0]?.seenAt ?? list.observedAt);
-  const to = list && when(list.observedAt);
+  const until = list?.observedAt ?? 0;
+  const since = list?.rows[0]?.seenAt ?? until;
 
   return (
     <Dialog
@@ -138,7 +139,7 @@ export function Blockages({ scope, connection, openQueue, close }: Props) {
               </span>
               <br />
               <span>
-                Relevé de {from === to ? from : `${from} à ${to}`} ·{' '}
+                Relevé {lasted(since, until, scope.board.at)} ·{' '}
                 {plural(list.counts.open, 'session ouverte', 'sessions ouvertes')} sur {host}
               </span>
             </p>
@@ -193,7 +194,7 @@ export function Blockages({ scope, connection, openQueue, close }: Props) {
         <div className="grid gap-4">
           {list.counts.open === 0 && <p className="m-0 text-sm/5">Aucune session ouverte.</p>}
           {list.counts.open > 0 && !list.partial && (
-            <p className="m-0 text-sm/5">Aucun agent bloqué vu au relevé de {to}.</p>
+            <p className="m-0 text-sm/5">Aucun agent bloqué vu au relevé {dated('de', until, scope.board.at)}.</p>
           )}
           {list.omitted > 0 && !list.next && (
             <StatusLabel as="p" tone="warning" className="m-0 text-sm/5">
@@ -224,7 +225,7 @@ export function Blockages({ scope, connection, openQueue, close }: Props) {
             // No row holds a control: the list itself lets the keyboard scroll it.
             <ul tabIndex={0} aria-label={words.many[0].toUpperCase() + words.many.slice(1)} aria-busy={busy} className="m-0 list-none p-0">
               {list.rows.map((row) => (
-                <Entry key={row.reference} row={row} when={when} />
+                <Entry key={row.reference} row={row} board={scope.board} />
               ))}
             </ul>
           )}

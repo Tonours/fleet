@@ -1,8 +1,9 @@
-import { missionDisplay, missionTitle, questionLabel, statusText, watchdog } from './Titles';
+import { memberState, statusText } from './facts';
+import { missionDisplay, missionTitle, watchdog } from './Titles';
 import { ChevronDown, ChevronLeft, ChevronRight, Clock3, PanelLeft, PanelRight } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Button } from '#components/ui/button';
-import { dateLabel, type Question } from './board';
+import { dated, dateLabel, type Question } from './board';
 import type { Mission, Reading } from './desktop';
 
 const project = (q: Question) => q.project || q.asker;
@@ -28,11 +29,13 @@ function useDesktop() {
 }
 
 function MissionAside({
+  board,
   mission,
   name,
   label,
   compact,
 }: {
+  board: Reading;
   mission: Mission;
   name?: string;
   label: string;
@@ -45,7 +48,7 @@ function MissionAside({
       className={
         compact
           ? 'mt-5 border-t border-border pt-4'
-          : 'sticky top-0 h-[calc(100dvh-6.625rem)] w-[clamp(260px,21cqw,370px)] shrink-0 overflow-y-auto overscroll-contain border-l border-border px-[clamp(1rem,2cqw,2.25rem)] pb-6'
+          : 'sticky top-0 h-[100cqh] w-[clamp(260px,21cqw,370px)] shrink-0 overflow-y-auto overscroll-contain border-l border-border px-[clamp(1rem,2cqw,2.25rem)] pb-6'
       }
     >
       <div className="flex min-h-14 items-center gap-2 text-sm text-muted-foreground">
@@ -68,7 +71,7 @@ function MissionAside({
               <strong className="block text-sm text-foreground">{memberTitle}</strong>
             )}
             <p className="mt-0.5 text-sm text-muted-foreground">
-              {member.note || statusText(member.fact)}
+              {memberState(member, board).text}
             </p>
           </div>
         );
@@ -113,7 +116,7 @@ function Projects({
       aria-label="Décisions par projet"
       hidden={hidden}
       data-part="projects"
-      className="shrink-0 border-border min-[64rem]:sticky min-[64rem]:top-0 min-[64rem]:flex min-[64rem]:h-[calc(100dvh-6.625rem)] min-[64rem]:w-[clamp(290px,22cqw,380px)] min-[64rem]:flex-col min-[64rem]:border-r"
+      className="shrink-0 border-border min-[64rem]:sticky min-[64rem]:top-0 min-[64rem]:flex min-[64rem]:h-[100cqh] min-[64rem]:w-[clamp(290px,22cqw,380px)] min-[64rem]:flex-col min-[64rem]:border-r"
     >
       <div className="flex min-h-14 shrink-0 items-center justify-between gap-2 px-5">
         <strong className="text-base tracking-tight">
@@ -173,7 +176,7 @@ function Projects({
                     onClick={() => select(q)}
                     title={q.text}
                   >
-                    <span className="line-clamp-2 min-w-0 flex-1 text-wrap wrap-anywhere">{questionLabel(q.text)}</span>
+                    <span className="line-clamp-2 min-w-0 flex-1 text-wrap wrap-anywhere">{watchdog(q.text)?.title ?? q.text}</span>
                     {q.deadline != null && (
                       <time className="flex items-center gap-1">
                         <Clock3 className="size-3.5" />
@@ -204,7 +207,7 @@ export function DecisionDesk({
   interactive,
   editing,
 }: {
-  board?: Reading;
+  board: Reading;
   items: Question[];
   more: number;
   selected: Question;
@@ -227,13 +230,13 @@ export function DecisionDesk({
   }, [hidden]);
   const index = items.indexOf(selected);
   const label = project(selected);
-  const resolvedName = mission && board ? missionDisplay(mission, board).title : mission?.name;
+  const resolvedName = mission && missionDisplay(mission, board).title;
   const name = mission?.name === label ? mission.members[0]?.slug : resolvedName;
   const showPager = items.length > 1 || more > 0;
   return (
     <div
       data-anchor
-      className="decision-desk min-[64rem]:flex min-[64rem]:min-h-[calc(100dvh-6.625rem)]"
+      className="decision-desk min-[64rem]:flex min-[64rem]:min-h-[100cqh]"
     >
       <Projects
         items={items}
@@ -246,7 +249,7 @@ export function DecisionDesk({
         hide={() => hide(true)}
       />
       <div className="min-w-0 flex-1 min-[64rem]:px-[clamp(1.25rem,3.1cqw,4rem)] pb-10">
-        <div data-part="feed-column" className="mx-auto w-full max-w-[54rem]">
+        <div data-part="feed-column" className="mx-auto w-full max-w-(--measure)">
           {summary && <div className="pt-4">{summary}</div>}
           <section
             data-anchor
@@ -313,16 +316,16 @@ export function DecisionDesk({
               {selected.createdAt && (
                 <div className="flex items-center gap-2 text-xs text-muted-foreground">
                   <Clock3 className="size-3.5" />
-                  <time dateTime={selected.createdAt}>Demandé le {dateLabel(selected.createdAt)}</time>
+                  <time dateTime={selected.createdAt}>Demandé {dated('à', selected.createdAt, at)}</time>
                 </div>
               )}
             </div>
-            {!desktop && mission && <MissionAside mission={mission} name={name} label={label} compact />}
+            {!desktop && mission && <MissionAside board={board} mission={mission} name={name} label={label} compact />}
           </section>
           {below}
         </div>
       </div>
-      {desktop && mission && <MissionAside mission={mission} name={name} label={label} />}
+      {desktop && mission && <MissionAside board={board} mission={mission} name={name} label={label} />}
     </div>
   );
 }

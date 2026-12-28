@@ -1,6 +1,7 @@
 //! The owner's return recap. Journal rows become typed, dated facts by closed
-//! kind and transition. No journal text, raw subject or thread id crosses:
-//! a subject is a validated slug or a pseudonym local to the journal epoch.
+//! kind and transition. The page carries no journal text, raw subject or thread
+//! id: a subject is a validated slug or a pseudonym local to the journal epoch.
+//! The rows of `moved`, beside it, name their agents by id.
 //! No current transition proves an outcome, so none is called verified.
 use crate::json::sha256_hex;
 use crate::storage::db::{JournalEvent, ReadPoint, ReturnCounts, Storage, StorageError};
@@ -91,7 +92,7 @@ fn rule(text: &str) -> &str {
     text.split([' ', ':']).next().unwrap_or_default()
 }
 
-fn category(event: &JournalEvent) -> Category {
+pub(super) fn category(event: &JournalEvent) -> Category {
     match event.kind.as_str() {
         "autonomous" => {
             if let Some(transition) = thread_transition(event) {
@@ -231,6 +232,20 @@ fn summarize(gap: bool, c: &ReturnCounts, failures: i64) -> Option<String> {
     (!parts.is_empty()).then(|| format!("Depuis ta dernière lecture, {}.", parts.join(" · ")))
 }
 
+/// The counted recap of the journal interval `(from, through]`, and whether its
+/// history is incomplete.
+pub(super) fn recap(
+    db: &Storage,
+    from: i64,
+    through: i64,
+    reset: bool,
+    failures: i64,
+) -> Result<(bool, Option<String>), StorageError> {
+    let counts = db.changes_since(from, through)?;
+    let gap = reset || counts.total < through - from;
+    Ok((gap, summarize(gap, &counts, failures)))
+}
+
 /// Archived recaps from older daemons claimed repairs. Read them as unverified.
 pub(super) fn archive(rows: Vec<Value>) -> Vec<Value> {
     rows.into_iter()
@@ -298,7 +313,11 @@ pub(super) fn page(
     reset: bool,
     full: &ReturnCounts,
 ) -> Result<Page, StorageError> {
-    let mut events = db.return_facts(from, cursor.seq, PAGE_FACTS as i64 + 1)?;
+    let mut events = Vec::new();
+    db.return_facts(from, cursor.seq, |event| {
+        events.push(event);
+        events.len() <= PAGE_FACTS
+    })?;
     let more = events.len() > PAGE_FACTS;
     events.truncate(PAGE_FACTS);
     let through = match events.last() {
@@ -309,8 +328,6 @@ pub(super) fn page(
         },
         _ => cursor.clone(),
     };
-    let counts = db.changes_since(from, through.seq)?;
-    let gap = reset || counts.total < through.seq - from;
     let mut failures = 0;
     let mut groups: Vec<Group> = Vec::new();
     for event in &events {
@@ -335,7 +352,7 @@ pub(super) fn page(
             }),
         }
     }
-    let summary = summarize(gap, &counts, failures);
+    let (gap, summary) = recap(db, from, through.seq, reset, failures)?;
     let value = json!({
         "version": 1,
         "from": from,
@@ -474,12 +491,17 @@ mod tests {
             "Depuis ta dernière lecture, 1 échec enregistré · 3 relances acceptées, résultat non vérifié · 4 autres faits."
         );
         assert_eq!(read["autonomous"], 7);
+        let mut without_the_rows = read.clone();
+        without_the_rows["moved"]["threads"].take();
+        assert!(
+            !without_the_rows.to_string().contains("team:t1"),
+            "{without_the_rows}"
+        );
         let text = read.to_string();
         for leaked in [
             "réglé",
             "verified",
             "Relance autonome",
-            "team:t1",
             "p:1",
             "free outcome",
             "lint",
@@ -567,7 +589,6 @@ mod tests {
         assert!(!read.to_string().contains("secret prose"));
 
         for bad in [
-            cursor.clone(),
             ReadPoint {
                 witness: Some("x".into()),
                 ..prefix.clone()

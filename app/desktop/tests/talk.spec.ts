@@ -1,5 +1,6 @@
-import { expect, test, type Page } from '@playwright/test';
-import { afterWorkspaceResize, journal, open, seedMessages } from './rig';
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { writeFile } from 'node:fs/promises';
+import { afterWorkspaceResize, headline, journal, open, poll, seedMessages } from './rig';
 
 const composer = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
 const fromEnd = (page: Page) =>
@@ -36,15 +37,17 @@ for (const [width, height] of [
     { tag: '@flow' },
     async ({ page }) => {
       await page.setViewportSize({ width, height });
-      const rig = await open(page, clock(), true, true);
-      seedMessages(rig.chat, 20);
-      await rig.refresh();
+      const rig = await open(page, clock(), true, true, { prepare: (chat) => seedMessages(chat, 20) });
       const turns = page.locator('[data-part=message]');
       await expect(turns).toHaveCount(20);
 
-      // The last answer shows first, right above the composer.
+      /** What waits is the last message, from its first line. The exchanges before it are above. */
+      const above = () => page.getByRole('main').evaluate((main) =>
+        main.querySelector('[data-part=opening]')!.getBoundingClientRect().top - main.getBoundingClientRect().top);
+      await expect.poll(above).toBeCloseTo(0, 0);
+      await expect(headline(page)).toBeInViewport({ ratio: 1 });
+      await expect(turns.last()).not.toBeInViewport();
       await expect.poll(() => fromEnd(page)).toBeLessThan(2);
-      await expect(turns.last()).toBeInViewport();
       await expect(composer(page)).toBeInViewport({ ratio: 1 });
       const inner = await page.getByRole('main').evaluate((main) =>
         [...main.querySelectorAll('*')]
@@ -77,13 +80,8 @@ for (const [width, height] of [
       const bottom = await page.locator('[data-part=composer]').evaluate((el) => el.getBoundingClientRect().bottom);
       const mainBottom = await page.getByRole('main').evaluate((el) => el.getBoundingClientRect().bottom);
       expect(Math.abs(bottom - mainBottom)).toBeLessThan(1.5);
-      if (width === 900) {
-        const status = await page.locator('[data-part=status]').boundingBox();
-        expect(Math.abs(bottom - status!.y)).toBeLessThan(1.5);
-        expect(Math.abs(status!.y + status!.height - height)).toBeLessThan(1.5);
-      } else {
-        expect(Math.abs(bottom - height)).toBeLessThan(1.5);
-      }
+      // Nothing is under the field, at any width.
+      expect(Math.abs(bottom - height)).toBeLessThan(1.5);
 
       // Enter sends directly; Shift+Enter adds a newline.
       await composer(page).fill('Première ligne');
@@ -92,9 +90,33 @@ for (const [width, height] of [
       await expect(composer(page)).toHaveValue('Première ligne\nDeuxième ligne');
       await composer(page).press('Enter');
       await expect(turns.last()).toContainText('Première ligne\nDeuxième ligne');
-      await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+      /** The view follows by what does not fit: the message stands 24 px clear of the field. */
+      const clear = () => page.locator('[data-part=composer]').evaluate((field) =>
+        field.getBoundingClientRect().top -
+        [...document.querySelectorAll('[data-part=message]')].at(-1)!.getBoundingClientRect().bottom);
+      await expect.poll(clear).toBeCloseTo(24, 0);
+      await expect(turns.last()).toBeInViewport({ ratio: 1 });
     },
   );
+
+test('an older page reads down to the way back, above the opening on one page', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, clock(), true, true);
+  // All of it is said after the opening.
+  seedMessages(rig.chat, 25);
+  await rig.refresh();
+  const turns = page.locator('[data-part=message]');
+  await expect(turns).toHaveCount(20);
+  await page.getByRole('button', { name: 'Messages précédents' }).press('Enter');
+  await expect(turns).toHaveCount(5);
+  const back = page.getByRole('button', { name: 'Messages suivants' });
+  /** How far the second one starts under the first one. */
+  const under = (first: Locator, second: Locator) =>
+    expect.poll(async () => (await second.boundingBox())!.y - (await first.boundingBox())!.y);
+  await under(turns.last(), back).toBeGreaterThan(0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await under(back, headline(page)).toBeGreaterThan(0);
+  await under(turns.last(), back).toBeGreaterThan(0);
+});
 
 test('a reader at the end follows a new answer', { tag: '@flow' }, async ({ page }) => {
   const rig = await open(page, clock(), true, true);
@@ -109,9 +131,404 @@ test('a reader at the end follows a new answer', { tag: '@flow' }, async ({ page
   await expect.poll(() => fromEnd(page)).toBeLessThan(2);
 });
 
+test('a reader at the end keeps the last answer above a field that grows', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, clock(), true, true);
+  seedMessages(rig.chat, 12);
+  await rig.refresh();
+  await expect(page.locator('[data-part=message]')).toHaveCount(12);
+  await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+  const height = async () => (await page.locator('[data-part=composer]').boundingBox())!.height;
+  const before = await height();
+  await composer(page).fill('Première ligne\nDeuxième ligne\nTroisième ligne');
+  await expect.poll(height).toBeGreaterThan(before);
+  await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+});
+
+for (const what of ['a field', 'an answer'])
+  test(`a reader at the end follows ${what} that grows before the browser tells of the scroll`, { tag: '@flow' }, async ({ page }) => {
+    const rig = await open(page, clock(), true, true);
+    seedMessages(rig.chat, 12);
+    await rig.refresh();
+    await expect(page.locator('[data-part=message]')).toHaveCount(12);
+    await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+    await composer(page).focus();
+    /** All in one task, as when a frame comes late: the scroll to the end is told once the page has grown under it. */
+    const grown = await page.getByRole('main').evaluate((main, field) => {
+      main.scrollTop = 0;
+      main.scrollTop = main.scrollHeight;
+      const before = main.scrollHeight;
+      if (field) document.execCommand('insertText', false, 'Première ligne\nDeuxième ligne\nTroisième ligne');
+      else [...main.querySelectorAll<HTMLElement>('[data-part=message]')].at(-1)!.style.paddingBottom = '60px';
+      return main.scrollHeight - before;
+    }, what === 'a field');
+    expect(grown).toBeGreaterThanOrEqual(48);
+    await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+  });
+
+for (const way of ['down', 'up'])
+  test(`a reader who jumps ${way} stays there when a message grows before the browser tells of the scroll`, { tag: '@flow' }, async ({ page }) => {
+    const rig = await open(page, clock(), true, true);
+    seedMessages(rig.chat, 12);
+    await rig.refresh();
+    await expect(page.locator('[data-part=message]')).toHaveCount(12);
+    await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+    const moved = await page.getByRole('main').evaluate(async (main, down) => {
+      const frames = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      const rows = [...main.querySelectorAll('[data-part=message]')];
+      main.scrollTop = down ? 0 : main.scrollHeight;
+      await frames();
+      /** The jump, then what an update does: all in one task, as when a frame comes late. */
+      rows[6].scrollIntoView({ block: 'start' });
+      const { top } = rows[6].getBoundingClientRect();
+      const more = document.createElement('p');
+      more.style.height = '150px';
+      rows[0].append(more);
+      await frames();
+      return rows[6].getBoundingClientRect().top - top;
+    }, way === 'down');
+    expect(Math.abs(moved)).toBeLessThan(1);
+  });
+
+/** Too low to pin the field: it scrolls with the page, and leaves the view with the caret in it. */
+const low = { width: 1280, height: 420 };
+
+async function onePage(page: Page, size = low) {
+  await page.setViewportSize(size);
+  const rig = await open(page, clock(), true, true, { prepare: (chat) => seedMessages(chat, 12) });
+  const turns = page.locator('[data-part=message]');
+  await expect(turns).toHaveCount(12);
+  await expect(page.locator('[data-part=return]')).toBeAttached();
+  return { ...rig, turns };
+}
+
+test('a reader who left the field, but for its edge, stays there when a message comes', { tag: '@flow' }, async ({ page }) => {
+  const { chat, turns } = await onePage(page);
+  await composer(page).click();
+  await composer(page).evaluate((field) => {
+    const main = field.closest('main')!;
+    main.scrollTop += field.getBoundingClientRect().top + 10 - main.getBoundingClientRect().bottom;
+  });
+  await expect(composer(page)).toBeInViewport();
+  await expect(composer(page)).not.toBeInViewport({ ratio: 0.5 });
+  const read = turns.nth(11);
+  const y = (await read.boundingBox())!.y;
+  seedMessages(chat, 13);
+  await poll(page);
+  await expect(turns).toHaveCount(13);
+  await expect(composer(page)).toBeFocused();
+  expect((await read.boundingBox())!.y).toBeCloseTo(y, 0);
+});
+
+test('a reader who jumps from the caret to a message, and back, stays there when another grows before the browser tells of the scroll', { tag: '@flow' }, async ({ page }) => {
+  await onePage(page);
+  await composer(page).click();
+  const [message, caret] = await page.getByRole('main').evaluate(async (main) => {
+    const frames = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    const rows = [...main.querySelectorAll('[data-part=message]')];
+    /** The jump, then what an update does: all in one task, as when a frame comes late. */
+    const moved = async (to: Element) => {
+      to.scrollIntoView({ block: 'nearest' });
+      const { top } = to.getBoundingClientRect();
+      const more = document.createElement('p');
+      more.style.height = '150px';
+      rows.at(-1)!.append(more);
+      await frames();
+      return to.getBoundingClientRect().top - top;
+    };
+    await frames();
+    return [await moved(rows[6]), await moved(document.activeElement!)];
+  });
+  expect(message).toBeCloseTo(0, 0);
+  expect(caret).toBeCloseTo(0, 0);
+});
+
+for (const size of [low, { width: 900, height: 720 }])
+  test(`a long reply shows from the first line of what was sent, on one page of ${size.height} px`, { tag: '@flow' }, async ({ page }) => {
+    const { chat, turns } = await onePage(page, size);
+    const { handle } = chat;
+    const reply = { text: 'Je regarde.', steps: [] };
+    chat.handle = (q) => {
+      const answer = handle(q);
+      if (q.message) Object.assign(chat.turns.at(-1)!, { state: 'pending', live: reply });
+      return answer;
+    };
+    const last = turns.last();
+    await composer(page).fill('Classe le dossier.\nPréviens-moi.');
+    await composer(page).press('Enter');
+    await expect(last).toContainText('Je regarde.');
+    const above = () => last.evaluate((el) =>
+      el.getBoundingClientRect().top - el.closest('main')!.getBoundingClientRect().top);
+    expect(await above()).toBeGreaterThan(24);
+    reply.text += '\n\nUn passage de plus.'.repeat(40);
+    await expect(last).toContainText('Un passage de plus.');
+    await expect.poll(above).toBeCloseTo(0, 0);
+  });
+
+/** Where the view is once the page is drawn, after a scroll if there is one. */
+const view = (page: Page, to?: number) =>
+  page.getByRole('main').evaluate(async (el, to) => {
+    if (to !== undefined) el.scrollTop = to;
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    return el.scrollTop;
+  }, to);
+
+/** What is sent shows with the next reading of the conversation. It waits for what the owner does `meanwhile`. */
+async function sent<T>(page: Page, { chat, holdRequest }: Awaited<ReturnType<typeof open>>, meanwhile: () => Promise<T>) {
+  const turns = page.locator('[data-part=message]');
+  const before = await turns.count();
+  const reading = holdRequest('conversation');
+  await composer(page).fill('Classe le dossier.');
+  await composer(page).press('Enter');
+  await expect(composer(page)).toHaveValue('');
+  const done = await meanwhile();
+  reading.release(chat.handle({ conversation: { epoch: 'test', conversation: 'global' } }));
+  await expect(turns).toHaveCount(before + 1);
+  return done;
+}
+
+for (const [way, leads] of [
+  ['up', false],
+  ['up, before the browser tells of the scroll,', false],
+  ['up and back', true],
+] as const)
+  test(`an owner who goes ${way} before what they sent shows ${leads ? 'is led to it' : 'stays there'}`, { tag: '@flow' }, async ({ page }) => {
+    const rig = await onePage(page, { width: 900, height: 720 });
+    if (way.includes('before'))
+      await page.evaluate(() => addEventListener('scroll', (told) => told.stopImmediatePropagation(), { capture: true }));
+    /** Who is back at the end follows it as always. Who is back above it is led there by what they sent. */
+    const from = await view(page, leads ? 900 : undefined);
+    const place = await sent(page, rig, async () => {
+      const up = await view(page, 200);
+      return leads ? view(page, from) : up;
+    });
+    if (leads) await expect(rig.turns.last()).toBeInViewport({ ratio: 1 });
+    else expect(await view(page)).toBe(place);
+  });
+
+for (const [where, size, leads] of [
+  ['on one page', { width: 900, height: 720 }, false],
+  ['beside the conversation', { width: 1280, height: 900 }, true],
+] as const)
+  test(`an owner who goes to what waits ${where} before what they sent shows ${leads ? 'is led to it' : 'stays there'}`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize(size);
+    const rig = await open(page, undefined, true, true, { prepare: (chat) => seedMessages(chat, 12) });
+    const main = page.getByRole('main');
+    const turns = page.locator('[data-part=message]');
+    await expect(turns).toHaveCount(12);
+    await expect(page.locator('[data-part=return]')).toBeAttached();
+    await view(page, 0);
+    const place = await sent(page, rig, async () => {
+      await main.focus();
+      await main.press('1');
+      return view(page);
+    });
+    if (leads) await expect(turns.last()).toBeInViewport({ ratio: 1 });
+    else expect(await view(page)).toBe(place);
+  });
+
+test('an owner who goes up as they send is led to what they sent', { tag: '@flow' }, async ({ page }) => {
+  const rig = await onePage(page, { width: 900, height: 720 });
+  /** The browser tells of the scroll a frame after the key. */
+  await page.evaluate(() =>
+    addEventListener('keydown', () => { document.querySelector('main')!.scrollTop = 200; }, { capture: true, once: true }));
+  await sent(page, rig, () => view(page));
+  await expect(rig.turns.last()).toBeInViewport({ ratio: 1 });
+});
+
+for (const [what, from, to] of [['come', 479, 480], ['leave', 480, 479]] as const)
+  test(`a reader who jumps as the columns ${what} stays there`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: from });
+    await open(page, clock(), true, true, { prepare: (chat) => seedMessages(chat, 12) });
+    await expect(page.locator('[data-part=message]')).toHaveCount(12);
+    await expect(page.locator('[data-part=return]')).toBeAttached();
+    const jump = await page.getByRole('main').evaluateHandle(async (main) => {
+      const frames = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      const row = main.querySelectorAll('[data-part=message]')[2];
+      /** What has the keyboard in the opening would show on in the new room. */
+      (document.activeElement as HTMLElement).blur();
+      main.scrollTop = main.scrollHeight - main.clientHeight - 240;
+      await frames();
+      return {
+        moved: new Promise<number>((done) => {
+          addEventListener('resize', async () => {
+            /** The jump, then what an update does: the page is told of it before the scroll. */
+            row.scrollIntoView({ block: 'start' });
+            const { top } = row.getBoundingClientRect();
+            main.querySelector('[data-part=workspace]')!.append('');
+            await frames();
+            done(row.getBoundingClientRect().top - top);
+          }, { once: true });
+        }),
+      };
+    });
+    await page.setViewportSize({ width: 1280, height: to });
+    expect(Math.abs(await jump.evaluate(({ moved }) => moved))).toBeLessThan(1);
+  });
+
+for (const height of [420, 900])
+  test(`a reader back at the end follows what comes in the same frame, and a text without room moves nobody, in a window of ${height} px`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height });
+    const rig = await open(page, clock(), true, true);
+    seedMessages(rig.chat, 12);
+    await rig.refresh();
+    await expect(page.locator('[data-part=message]')).toHaveCount(12);
+    for (const [what, up] of [['a message', 0], ['an image', 0], ['an image that goes', 0], ['a text without room', 40]] as const) {
+      /**
+       * Two tasks, the scroll then what comes. It says whether both came in one frame, which is what this test needs,
+       * and starts again when one falls between them. That is no result: where the reader is then is asserted below.
+       */
+      const together = () => page.getByRole('main').evaluate(async (main, [what, up]) => {
+        const settled = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+        const task = () => new Promise((done) => {
+          const { port1, port2 } = new MessageChannel();
+          port1.onmessage = done;
+          port2.postMessage(null);
+        });
+        const box = (height: number) => {
+          const el = document.createElement('div');
+          el.style.height = `${height}px`;
+          return el;
+        };
+        const last = [...main.querySelectorAll('[data-part=message]')].at(-1)!;
+        const image = box(what === 'an image that goes' ? 60 : 0);
+        last.append(image);
+        /** The app hears of a message or a text at once. Of an image it hears the size, after the scroll. */
+        const comes = {
+          'a message': () => last.append(box(60)),
+          'an image': () => (image.style.height = '60px'),
+          'an image that goes': () => (image.style.height = '0'),
+          'a text without room': () => last.append(''),
+        };
+        main.scrollTop = up ? main.scrollHeight : 0;
+        await settled();
+        await task();
+        let told = false;
+        main.addEventListener('scroll', () => (told = true), { once: true });
+        main.scrollTop = main.scrollHeight - main.clientHeight - up;
+        await task();
+        comes[what]();
+        const same = !told;
+        await settled();
+        // An end that came nearer is still the end: what comes next is followed.
+        if (what === 'an image that goes') last.append(box(60));
+        await settled();
+        return same;
+      }, [what, up] as const);
+      await expect.poll(together).toBe(true);
+      await expect.poll(() => fromEnd(page), what).toBeCloseTo(up, 0);
+    }
+  });
+
+for (const width of [900, 1280])
+  for (const when of ['before the view leaves', 'on its way', 'as it gets there'])
+    test(`the view goes to the end, and on to what comes ${when}, ${width} px`, { tag: '@flow' }, async ({ page }) => {
+      await page.setViewportSize({ width, height: 720 });
+      const rig = await open(page, clock(), true, true);
+      seedMessages(rig.chat, 14);
+      await rig.refresh();
+      await expect(page.locator('[data-part=message]')).toHaveCount(14);
+      const main = page.getByRole('main');
+      await main.focus();
+      await main.evaluate(async (el, when) => {
+        const task = () => new Promise((done) => {
+          const { port1, port2 } = new MessageChannel();
+          port1.onmessage = done;
+          port2.postMessage(null);
+        });
+        const comes = () => {
+          const more = document.createElement('p');
+          more.style.height = '120px';
+          [...el.querySelectorAll('[data-part=message]')].at(-1)!.append(more);
+        };
+        el.scrollTop = 0;
+        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+        await task();
+        /** The browser takes some frames for one key, and goes where the page ended when it was pressed. */
+        if (when === 'before the view leaves') el.addEventListener('keydown', () => void task().then(comes), { once: true });
+        else if (when === 'on its way') el.addEventListener('scroll', comes, { once: true });
+        else {
+          /** What a flick does as a frame comes late: it goes to the end that shows, and the page has just grown. */
+          const drawn = el.scrollHeight - el.clientHeight;
+          el.dispatchEvent(new WheelEvent('wheel', { deltaY: 120 }));
+          comes();
+          await null;
+          el.scrollTop = drawn;
+        }
+      }, when);
+      if (when !== 'as it gets there') await page.keyboard.press('End');
+      await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+    });
+
+test('a reader back where the End key led stays there when more comes', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, clock(), true, true);
+  seedMessages(rig.chat, 14);
+  await rig.refresh();
+  await expect(page.locator('[data-part=message]')).toHaveCount(14);
+  const main = page.getByRole('main');
+  await main.evaluate((el) => (el.scrollTop = 0));
+  await main.press('End');
+  await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+  const [followed, stayed] = await main.evaluate(async (el) => {
+    const drawn = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    const comes = async () => {
+      const more = document.createElement('p');
+      more.style.height = '120px';
+      [...el.querySelectorAll('[data-part=message]')].at(-1)!.append(more);
+      await drawn();
+    };
+    const ended = el.scrollTop;
+    await comes();
+    const followed = el.scrollTop - ended;
+    /** The scroll bar tells no key and no wheel. */
+    el.scrollTop = ended;
+    await drawn();
+    await comes();
+    return [followed, el.scrollTop - ended];
+  });
+  expect(followed).toBeGreaterThan(119);
+  expect(stayed).toBeCloseTo(0, 0);
+});
+
+test('a reader back where the page ended stays there, after a key in the field, a wheel up or a click', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, clock(), true, true);
+  seedMessages(rig.chat, 14);
+  await rig.refresh();
+  await expect(page.locator('[data-part=message]')).toHaveCount(14);
+  const main = page.getByRole('main');
+  const last = page.locator('[data-part=message]').last();
+  for (const [what, act] of [
+    ['a key in the field', () => composer(page).press('Delete')],
+    ['a wheel up', async () => {
+      await last.hover();
+      await page.mouse.wheel(0, -40);
+      await expect.poll(() => fromEnd(page)).toBeCloseTo(40, 0);
+    }],
+    ['a click, once at the end', async () => {
+      await main.press('End');
+      await last.click();
+    }],
+  ] as const) {
+    await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+    await act();
+    const moved = await main.evaluate(async (el) => {
+      const drawn = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      const ended = el.scrollHeight - el.clientHeight;
+      const more = document.createElement('p');
+      more.style.height = '120px';
+      [...el.querySelectorAll('[data-part=message]')].at(-1)!.append(more);
+      await drawn();
+      el.scrollTop = ended;
+      await drawn();
+      return el.scrollTop - ended;
+    });
+    expect(moved, what).toBeCloseTo(0, 0);
+    await page.getByRole('button', { name: 'Dernier message' }).click();
+  }
+});
+
 test('each space has one title', { tag: '@component' }, async ({ page }) => {
   await open(page, undefined, true, true);
-  for (const key of ['1', 'p', '2', '4']) {
+  for (const key of ['1', '2', '3']) {
     await page.getByRole('main').focus();
     await page.keyboard.press(key);
     await expect(page.locator('h1:visible'), key).toHaveCount(1);
@@ -126,7 +543,7 @@ test('T24 · stopping a watch asks first', { tag: '@flow' }, async ({ page }) =>
   await rig.refresh();
   await page.getByText('Ce que je suis pour toi').click();
   const trigger = page.getByRole('button', { name: 'Arrêter le suivi' });
-  const dialog = page.getByRole('alertdialog', { name: 'Arrêter le suivi de « Navigation » ?' });
+  const dialog = page.getByRole('alertdialog', { name: 'Arrêter le suivi de « Simplifier les menus » ?' });
   for (const leave of ['Annuler', 'Escape']) {
     await trigger.click();
     await expect(dialog).toContainText('Fleet ne vérifiera plus la fin de cette mission');
@@ -163,8 +580,55 @@ test('a lost mission and a failed one are told apart', { tag: '@component' }, as
   await expect(silence).toHaveCSS('border-top-width', '1px');
 });
 
-for (const change of ['pause', 'offline', 'clock', 'decision'] as const) {
-  test(`Reading history stays anchored when a ${change} update grows the header`, { tag: '@flow' }, async ({ page }) => {
+test('A file can be dropped on the blank of the column, and the way there says so all along', { tag: '@flow' }, async ({ page }, info) => {
+  await page.setViewportSize({ width: 1280, height: 820 });
+  const rig = await open(page, (board) => {
+    board.needsYou.questions.items = [];
+  }, true, true);
+  const file = info.outputPath('notes.txt');
+  await writeFile(file, 'À lire');
+  const session = await page.context().newCDPSession(page);
+  // The browser itself finds what is under the pointer, and tells it what comes and what leaves.
+  const drag = async (type: 'dragEnter' | 'dragOver' | 'drop', at: { x: number; y: number }) => {
+    await session.send('Input.dispatchDragEvent', { type, ...at, data: { items: [], files: [file], dragOperationsMask: 1 } });
+  };
+  const over = (at: { x: number; y: number }) =>
+    page.evaluate(({ x, y }) => !!document.elementFromPoint(x, y)!.closest('[data-part=message], [data-part=composer], [data-part=head]'), at);
+  const overlay = page.locator('[data-part=drop-overlay]');
+  const files = page.locator('[data-part=attachment-chip]');
+  await expect(page.getByRole('textbox', { name: 'Message à Fleet' })).toBeEditable();
+
+  // An empty conversation, in the middle.
+  const middle = { x: 290, y: 430 };
+  expect(await over(middle)).toBe(false);
+  await drag('dragEnter', middle);
+  await drag('dragOver', middle);
+  await expect(overlay).toBeVisible();
+  await drag('drop', middle);
+  await expect(files).toHaveCount(1);
+  await expect(overlay).toHaveCount(0);
+
+  // From a message to the blank over it, then to the field.
+  seedMessages(rig.chat, 1);
+  await rig.refresh();
+  const box = (await page.locator('[data-part=message]').boundingBox())!;
+  const message = { x: 290, y: box.y + box.height / 2 };
+  const blank = { x: 290, y: box.y - 24 };
+  expect([await over(message), await over(blank)]).toEqual([true, false]);
+  await drag('dragEnter', message);
+  await expect(overlay).toBeVisible();
+  await overlay.evaluate((el) => el.setAttribute('data-first', ''));
+  for (const at of [message, blank, { x: 290, y: 760 }, blank]) {
+    await drag('dragOver', at);
+    // The same one: it never left.
+    await expect(page.locator('[data-part=drop-overlay][data-first]')).toBeVisible();
+  }
+  await drag('drop', blank);
+  await expect(files).toHaveCount(2);
+});
+
+for (const change of ['pause', 'offline', 'late', 'decision'] as const) {
+  test(`Reading history stays anchored when ${change === 'offline' ? 'an' : 'a'} ${change} update grows what is above it`, { tag: '@flow' }, async ({ page }) => {
     await page.clock.install();
     await page.setViewportSize({ width: 900, height: 640 });
     const now = Date.parse('2026-03-10T12:00:00Z');
@@ -172,6 +636,7 @@ for (const change of ['pause', 'offline', 'clock', 'decision'] as const) {
     const rig = await open(page, (board) => {
       board.at = new Date(now + (changed ? 10000 : 0)).toISOString();
       board.paused = change === 'pause' && changed;
+      board.sources[0].stale = change === 'late' && changed;
       if (change === 'decision' && !changed) board.needsYou.questions.items = [];
     }, true, true, { now });
     seedMessages(rig.chat, 20);
@@ -180,9 +645,10 @@ for (const change of ['pause', 'offline', 'clock', 'decision'] as const) {
     const row = page.locator('[data-part=message]').nth(7);
     await expect(row).toBeAttached();
     if (change !== 'decision') await expect(page.getByRole('radio').first()).toBeVisible();
-    const trigger = change === 'clock' ? 'time[datetime="2026-03-10T12:00:10.000Z"]' : '[data-tone=warning]';
+    // The line above the field, or the one under the bar.
+    const line = change === 'late' ? '[data-part=late] > *' : '[data-part=stopped]';
     await page.addStyleTag({ content:
-      `body:has([data-part=status] ${trigger}) [data-part=priority]::after { content: ""; display: block; height: 150px }`,
+      `body:has(${line}) [data-part=priority]::after { content: ""; display: block; height: 150px }`,
     });
     const height = change === 'decision' ? 0 : (await priority.boundingBox())!.height;
     await afterWorkspaceResize(page);
@@ -212,26 +678,32 @@ test('A timezone change updates conversation dates on an otherwise identical pol
   rig.chat.turns[0].sent = Date.parse('2026-03-10T23:30:00Z');
   await rig.refresh();
   const row = page.locator('[data-part=message]').first();
-  await expect(row).toContainText('11/03/2026 00:30');
+  await expect(row).toContainText('11 mars');
   await session.send('Emulation.setTimezoneOverride', { timezoneId: 'America/New_York' });
   await page.clock.fastForward(5000);
-  await expect(row).toContainText('10/03/2026 19:30');
+  await expect(row).toContainText('10 mars');
 });
 
 test('Growing live text follows the bottom until the reader scrolls up', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 640 });
-  const rig = await open(page, clock(), true, true);
+  const rig = await open(page, clock(), true, true, { prepare: (chat) => seedMessages(chat, 14) });
+  const rows = page.locator('[data-part=message]');
+  await expect(rows).toHaveCount(14);
   seedMessages(rig.chat, 15);
   const last = rig.chat.turns.at(-1)!;
   last.state = 'pending';
   last.live = { text: 'Début', steps: [] };
   await rig.refresh();
-  const rows = page.locator('[data-part=message]');
   await expect(rows.last()).toContainText('Début');
-  await expect.poll(() => fromEnd(page)).toBeLessThan(2);
   last.live.text += '\n\nSuite de la réponse.'.repeat(35);
   await rig.refresh();
   await expect(rows.last()).toContainText('Suite de la réponse.');
+  await expect(headline(page)).toBeInViewport({ ratio: 1 });
+  await page.getByRole('main').evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+  last.live.text += '\n\nUn passage de plus.'.repeat(5);
+  await rig.refresh();
+  await expect(rows.last()).toContainText('Un passage de plus.');
   await expect.poll(() => fromEnd(page)).toBeLessThan(2);
   const read = rows.nth(5);
   await read.evaluate((el) => el.scrollIntoView({ block: 'start' }));

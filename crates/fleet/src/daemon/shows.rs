@@ -3,6 +3,7 @@ use super::socket::{CallError, CallResult};
 use crate::board::detail::HIDDEN;
 use crate::exec::shell_quote;
 use crate::harness::allow::{allowed, not_allowed, outside_allow};
+use crate::harness::reply::{Reply, reply};
 use crate::json::{js_stringify, sha256_hex};
 use crate::storage::db::{ProposalRecord, QuestionOption, QuestionRecord};
 use regex::Regex;
@@ -76,6 +77,12 @@ static WATCH_POLL: LazyLock<Regex> = LazyLock::new(|| {
 });
 static SCHEDULED_PR: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\bgh\s+pr\b|(?i:\bprs?\b)|\bCI\b|(?i:pull requests?)").expect("valid pattern")
+});
+/// The command that answers a private message, exactly as Fleet types it. The
+/// shell runs no line of that reply. It could run what any other shape holds.
+static TYPED_REPLY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"^[ \t\n]*fleet inbox [A-Za-z0-9-]+ --file /dev/stdin <<[ \t]*(?:'[A-Za-z0-9_-]+'|"[A-Za-z0-9_-]+")[ \t]*\n"#)
+        .expect("valid pattern")
 });
 
 pub fn shown(line: String) -> Option<String> {
@@ -423,6 +430,10 @@ pub struct HookRefusal {
 pub const RULE_ANTI_POLL: &str = "anti-poll";
 /// The friction rule of an `allow` deny.
 pub const RULE_ALLOW: &str = "allow";
+/// The friction rule of a private reply that the shell cuts, or could cut.
+pub const RULE_REPLY: &str = "reply";
+/// The rules a hook may report.
+pub const RULES: [&str; 3] = [RULE_ANTI_POLL, RULE_ALLOW, RULE_REPLY];
 
 /// The tool names a friction line may carry. Any other name, which could
 /// be a caller's own text, is counted as `other`.
@@ -471,6 +482,7 @@ pub fn hook_refusal(input: &str, allow: Option<&[String]>) -> Option<HookRefusal
             .unwrap_or_default(),
         _ => Vec::new(),
     };
+    let reply = reply(command);
     let polls = match tool {
         "CronCreate" => {
             let text = input["tool_input"].to_string();
@@ -481,6 +493,12 @@ pub fn hook_refusal(input: &str, allow: Option<&[String]>) -> Option<HookRefusal
             SCHEDULED_PR.is_match(&text)
         }
         "Monitor" => PR_POLL.is_match(command) || WATCH.is_match(command),
+        "Bash"
+            if matches!(reply, Some(Reply::Whole | Reply::Cut(_)))
+                && TYPED_REPLY.is_match(command) =>
+        {
+            false
+        }
         "Bash" => {
             WATCH.is_match(command)
                 || WATCH_POLL.is_match(command)
@@ -491,6 +509,15 @@ pub fn hook_refusal(input: &str, allow: Option<&[String]>) -> Option<HookRefusal
     };
     let (rule, reason) = if polls {
         (RULE_ANTI_POLL, "fleet: do not poll CI or the PR; end your turn: fleet wakes this session when checks finish, a review lands or the PR changes. Waits on anything else (a deploy, a service) are not refused".to_string())
+    } else if let Some(Reply::Cut(end)) = reply {
+        (
+            RULE_REPLY,
+            format!(
+                "fleet: the shell would run a part of your reply. Put its closing word in quotes, `<<'{end}'`, let no line of the reply be `{end}`, and run this command alone"
+            ),
+        )
+    } else if reply == Some(Reply::Unclear) {
+        (RULE_REPLY, "fleet: the shell could run a part of a reply given this way. Run the command that came with the message as it stands and alone, or write the reply to a file and give its path to `--file`".to_string())
     } else {
         match allow {
             Some(allow) if !allowed(allow, tool, command, &paths) => (

@@ -1078,6 +1078,25 @@ fn the_agent_of_an_order_is_woken_by_failed_checks_alone() {
         t.pr_sweep().await;
         assert!(t.woken().is_empty(), "{:?}", t.woken());
         assert_eq!(t.pending_count(), 0);
+        // Queued before the thread carried an order.
+        t.env
+            .storage
+            .record_wakes(
+                "t1",
+                &[NewWake {
+                    head: None,
+                    key: "t1:checks-passed:old".into(),
+                    rule: WakeRuleName::ChecksPassed,
+                    event: "checks passed".into(),
+                    cause: None,
+                    question_id: None,
+                    session_id: None,
+                }],
+            )
+            .expect("wake");
+        t.sweep().await;
+        assert!(t.woken().is_empty(), "{:?}", t.woken());
+        assert_eq!(t.pending_count(), 0);
         t.gh.set(&with("FAILURE"));
         t.pr_sweep().await;
         assert_eq!(t.woken(), vec!["thread t1 woken: checks-failed"]);

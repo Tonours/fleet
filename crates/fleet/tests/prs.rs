@@ -801,6 +801,44 @@ fn the_pr_of_an_order_is_never_called_ready() {
 }
 
 #[test]
+fn a_pass_sees_the_branch_the_agent_of_an_order_just_switched_to() {
+    run(async {
+        let rig = rig(&["o/r"]);
+        let database = rig._dirs[0].path().join("fleet.sqlite");
+        let branch = pr(7, 'a').node()["headRefName"]
+            .as_str()
+            .expect("branch")
+            .to_string();
+        rig.storage
+            .record_thread(&fleet::storage::db::NewThread {
+                id: "t1".into(),
+                project: "p1".into(),
+                slug: "y".into(),
+                repo: Some(rig.repos[0].clone()),
+                dir: rig.repos[0].clone(),
+                task: "t".into(),
+                created_by: "owner".into(),
+                kind: None,
+                parent: None,
+                model: None,
+                effort: None,
+                harness: None,
+                profile: None,
+                done_when: None,
+            })
+            .expect("thread");
+        common::orders::carry(&database, "o1", "t1", &rig.repos[0], "feat/first");
+        git(
+            std::path::Path::new(&rig.repos[0]),
+            &["symbolic-ref", "HEAD", &format!("refs/heads/{branch}")],
+        );
+        rig.pass(&[&pr(7, 'a').ready()]).await;
+        rig.pass(&[&pr(7, 'b').ready()]).await;
+        assert!(rig.open().is_empty(), "{:?}", rig.kinds());
+    });
+}
+
+#[test]
 fn notifies_new_feedback_once_per_pass_with_only_the_new_items() {
     run(async {
         let rig = rig(&["o/r"]);

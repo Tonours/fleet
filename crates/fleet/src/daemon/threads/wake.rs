@@ -123,6 +123,15 @@ impl Threads {
                 }
                 continue;
             }
+            // Only failed checks wake the agent of an order.
+            if matches!(
+                wake.rule,
+                WakeRuleName::ReviewCommented | WakeRuleName::ChecksPassed
+            ) && self.storage.open_order_of(id)?.is_some()
+            {
+                self.storage.drop_wake(&wake.key)?;
+                continue;
+            }
             // Drop any pending dry-run autofix wakes left over from retired pr-review-watch.
             if wake.key.contains(":autofix:") {
                 self.storage.drop_wake(&wake.key)?;

@@ -437,8 +437,9 @@ fn refuses_a_pr_on_the_branch_the_agent_of_an_order_just_switched_to() {
         git(&["symbolic-ref", "HEAD", "refs/heads/feat/y"]);
         let error = prs.merge("tonours/fleet", 7).await.expect_err("an order");
         assert!(error.message().contains("carries order o1"));
+        // Once seen, the branch stays the order's.
         git(&["symbolic-ref", "HEAD", "refs/heads/feat/first"]);
-        prs.merge("tonours/fleet", 7).await.expect("another branch");
+        prs.merge("tonours/fleet", 7).await.expect_err("still");
     });
 }
 

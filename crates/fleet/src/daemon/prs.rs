@@ -1251,33 +1251,31 @@ impl Prs {
         branch_order(self.storage(), pairs, repo, branch)
     }
 
-    /// [`Self::order_on`], also for a branch the order's agent switched to since
-    /// Fleet last looked: the checkout says it.
+    /// Records the branch each open order's checkout is on now: its agent can
+    /// have switched since Fleet last looked.
+    async fn note_order_branches(&self) -> Result<(), StorageError> {
+        for order in self.storage().open_orders()? {
+            let Some(thread) = self.storage().thread(&order.thread)? else {
+                continue;
+            };
+            let args = ["-C", &thread.dir, "symbolic-ref", "--short", "HEAD"].map(String::from);
+            // A detached or missing checkout is on no branch.
+            if let Ok(head) = read_command(&self.deps.git, &args, COMMAND_TIMEOUT_MS, None).await {
+                self.storage().add_order_branch(&order.id, js_trim(&head))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// [`Self::order_on`], once the live branches are noted.
     async fn order_holding(
         &self,
         repo: &str,
         branch: &str,
         watched: &[Watched],
     ) -> Result<Option<String>, StorageError> {
-        if let Some(order) = self.order_on(repo, branch, watched)? {
-            return Ok(Some(order));
-        }
-        let repo = repo.to_lowercase();
-        for order in self.storage().open_orders()? {
-            let mut slugs = watched.iter().filter(|known| known.dir == order.repo);
-            if !slugs.next().is_none_or(|known| known.slug == repo) {
-                continue;
-            }
-            let Some(thread) = self.storage().thread(&order.thread)? else {
-                continue;
-            };
-            let args = ["-C", &thread.dir, "symbolic-ref", "--short", "HEAD"].map(String::from);
-            let head = read_command(&self.deps.git, &args, COMMAND_TIMEOUT_MS, None).await;
-            if head.is_ok_and(|head| js_trim(&head) == branch) {
-                return Ok(Some(order.id));
-            }
-        }
-        Ok(None)
+        self.note_order_branches().await?;
+        self.order_on(repo, branch, watched)
     }
 
     /// Reads the PR again before a conflict start: a held branch defers, then only an open,
@@ -1587,6 +1585,7 @@ impl Prs {
         if self.storage().paused()? || super::gh::paused() {
             return Ok(());
         }
+        self.note_order_branches().await?;
         let (watched, resolved, _) = self.watched().await;
         let mut slugs: Vec<String> = Vec::new();
         for known in &watched {

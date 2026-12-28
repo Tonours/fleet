@@ -179,6 +179,19 @@ impl Storage {
         })
     }
 
+    /// Adds `branch` to those `order` works or worked on.
+    pub fn add_order_branch(&self, order: &str, branch: &str) -> Result<(), StorageError> {
+        self.with("add order branch", |conn| {
+            execute(
+                conn,
+                "UPDATE factory_orders SET branches = json_insert(branches, '$[#]', ?2)
+                 WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM json_each(branches) WHERE value = ?2)",
+                params![order, branch],
+            )?;
+            Ok(())
+        })
+    }
+
     /// The open order a thread works on.
     pub fn open_order_of(&self, thread: &str) -> Result<Option<Order>, StorageError> {
         self.with("read order by thread", |conn| {

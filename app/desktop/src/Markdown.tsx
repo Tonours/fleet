@@ -29,9 +29,13 @@ function InlineCode({ text }: { text: string }) {
   );
 }
 
-// Render React children only. HTML and remote images stay inert.
-function content(tokens: Token[] = [], context?: string): ReactNode {
+/**
+ * Render React children only. HTML and remote images stay inert.
+ * `line` says that these tokens have a whole line for them: a link alone there becomes a card.
+ */
+function content(tokens: Token[] = [], context?: string, line = false): ReactNode {
   let repo = context;
+  const alone = line && tokens.length === 1;
   return tokens.map((token, i) => {
     if (token.type === 'heading' || token.type === 'paragraph') {
       const section = sectionRepo(token.raw);
@@ -44,7 +48,7 @@ function content(tokens: Token[] = [], context?: string): ReactNode {
       case 'heading':
         return (
           <h4 key={i} className="mt-6 text-base font-semibold">
-            {content(token.tokens, repo)}
+            {content(token.tokens, repo, true)}
           </h4>
         );
       case 'blockquote':
@@ -63,7 +67,7 @@ function content(tokens: Token[] = [], context?: string): ReactNode {
       case 'escape':
         return token.text;
       case 'del':
-        return <del key={i}>{content(token.tokens, repo)}</del>;
+        return <del key={i}>{content(token.tokens, repo, alone)}</del>;
       case 'hr':
         return <hr key={i} className="my-3" />;
       case 'br':
@@ -71,11 +75,11 @@ function content(tokens: Token[] = [], context?: string): ReactNode {
       case 'paragraph':
         return (
           <p key={i} className="whitespace-pre-wrap">
-            {content(token.tokens, repo)}
+            {content(token.tokens, repo, true)}
           </p>
         );
       case 'link':
-        return <WebLink key={i} explicit href={token.href} text={token.text} standalone={tokens.length === 1} />;
+        return <WebLink key={i} explicit href={token.href} text={token.text} standalone={alone} />;
       case 'checkbox':
         return (
           <span key={i} className="relative -ml-6 mr-2 inline-flex size-4 align-[-0.15em]">
@@ -90,7 +94,7 @@ function content(tokens: Token[] = [], context?: string): ReactNode {
           </span>
         );
       case 'text':
-        return token.tokens ? content(token.tokens, repo) : <References key={i} text={token.text} repo={repo} />;
+        return token.tokens ? content(token.tokens, repo, true) : <References key={i} text={token.text} repo={repo} />;
       case 'codespan':
         return <InlineCode key={i} text={token.text} />;
       case 'code':
@@ -100,9 +104,9 @@ function content(tokens: Token[] = [], context?: string): ReactNode {
           </pre>
         );
       case 'strong':
-        return <strong key={i}>{content(token.tokens, repo)}</strong>;
+        return <strong key={i}>{content(token.tokens, repo, alone)}</strong>;
       case 'em':
-        return <em key={i}>{content(token.tokens, repo)}</em>;
+        return <em key={i}>{content(token.tokens, repo, alone)}</em>;
       case 'list': {
         const List = token.ordered ? 'ol' : 'ul';
         return (

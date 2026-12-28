@@ -70,6 +70,24 @@ export const headline = (page: Page) => page.locator('[data-part=opening] h1');
 /** What the first column asks, one request at a time. */
 export const request = (page: Page) => page.locator('[data-part=priority]');
 
+/** The button beside the headline while only checks wait. */
+export const seeChecks = (page: Page) => page.locator('[data-part=see-checks]');
+
+/** A check never takes the place by itself: opens the one that waits, or the first one of the list with `words`. */
+export async function openCheck(page: Page, words: string | RegExp = '') {
+  const alone = (await seeChecks(page).textContent()) === 'Voir laquelle';
+  await seeChecks(page).click();
+  if (!alone)
+    await page
+      .getByRole('complementary', { name: 'Ce qui t’attend' })
+      .getByRole('listitem')
+      .getByRole('button')
+      .filter({ hasText: words })
+      .first()
+      .click();
+  await expect(request(page)).toHaveAccessibleName('À vérifier');
+}
+
 /** The line above the field that says what waits, once its question has left the view. */
 export const recall = (page: Page) => page.locator('[data-part=recall]');
 

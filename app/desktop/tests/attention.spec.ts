@@ -8,6 +8,7 @@ import {
   focusMark,
   headline,
   open,
+  openCheck,
   recall,
   request,
   seedMessages,
@@ -164,7 +165,7 @@ test(
 );
 
 test(
-  'G2 · checks alone are asked in the same place, one at a time, with the dot of what waits',
+  'G2 · checks alone are counted on one line, and asked once chosen, with the dot of what waits',
   { tag: '@flow' },
   async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
@@ -204,14 +205,24 @@ test(
 
     await expect(headline(page)).toContainText('Deux vérifications t’attendent.');
     await expect(page.locator('[data-part=opening]')).toContainText('Deux demandes ne sont pas dans ce relevé.');
+    await expect(request(page)).toHaveCount(0);
+    expect(await attention(page)).toEqual([]);
+    await openCheck(page, 'Slack');
     await expect(request(page)).toBeInViewport({ ratio: 1 });
     await expect(request(page).getByRole('heading')).toHaveText('Envoi Slack incertain');
+    await expect(headline(page)).toBeFocused();
+    expect(Math.abs((await anchor.boundingBox())!.y - yBefore)).toBeLessThanOrEqual(1);
     await expect(request(page).getByRole('button', { name: 'M’en parler' })).toBeVisible();
     expect(await attention(page)).toEqual(['pastille']);
     expect(await tinted(page)).toEqual([]);
 
     await request(page).getByRole('button', { name: 'api', exact: true }).click();
     await expect(request(page).getByRole('heading')).toHaveText('Claude Code ne fait pas encore confiance à ce dépôt.');
+    await expect(headline(page)).toBeFocused();
+    expect(Math.abs((await anchor.boundingBox())!.y - yBefore)).toBeLessThanOrEqual(1);
+
+    await request(page).getByRole('button', { name: 'Fermer' }).click();
+    await expect(request(page)).toHaveCount(0);
     await expect(headline(page)).toBeFocused();
     expect(Math.abs((await anchor.boundingBox())!.y - yBefore)).toBeLessThanOrEqual(1);
 

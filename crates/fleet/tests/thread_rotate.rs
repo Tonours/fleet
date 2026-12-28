@@ -563,6 +563,8 @@ fn asks_a_thread_past_its_limit_for_its_note_then_resets_its_pane_and_types_the_
             .expect("rotated")
             .expect("fence");
         let fence_ms = parse_ms(&fence).expect("date");
+        // The rotation can land in the note's millisecond, which reads as a fresh note.
+        t.write_note_at(fence_ms - 1);
         t.tokens.borrow_mut().1 = iso_string(fence_ms - 1);
         t.sweep().await;
         assert_eq!(t.panes.prompt_count(), 3);

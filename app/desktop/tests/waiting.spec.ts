@@ -12,6 +12,7 @@ import {
   inSight,
   journal,
   open,
+  openCheck,
   plus,
   poll,
   recall,
@@ -596,6 +597,7 @@ test('What the app proposes has its own draft, and the two never leave together'
     board.needsYou.questions = { items: [], more: 0 };
     board.needsYou.unknown = { items: [{ agent: 'slack', summary: 'Envoi Slack incertain' }], more: 0 };
   }, true, true);
+  await openCheck(page);
   const calls = journal(rig.chat);
   const sent = () => calls.flatMap(({ message }) => (message ? [message.message] : []));
   const proposed = 'Vérifie si cette action est allée au bout, et dis-moi quoi faire.';
@@ -626,6 +628,7 @@ for (const [end, reply] of [['refused', 'rejected'], ['without a receipt', 'time
         more: 0,
       };
     }, true, true);
+    await openCheck(page, 'Slack');
     const handle = rig.chat.handle;
     let answer = () => {};
     const answered = new Promise<void>((done) => (answer = done));
@@ -658,6 +661,7 @@ for (const kind of ['of the owner', 'about a check'])
       board.needsYou.questions = { items: [], more: 0 };
       board.needsYou.unknown = { items: [{ agent: 'slack', summary: 'Envoi Slack incertain' }], more: 0 };
     }, true, true);
+    await openCheck(page);
     if (kind === 'about a check') await request(page).getByRole('button', { name: 'M’en parler' }).click();
     else await composer(page).fill('Où en est la démo ?');
     const handle = rig.chat.handle;
@@ -704,6 +708,7 @@ test('A message that left just before the app closed is not offered again', { ta
     board.needsYou.questions = { items: [], more: 0 };
     board.needsYou.unknown = { items: [{ agent: 'slack', summary: 'Envoi Slack incertain' }], more: 0 };
   }, true, true);
+  await openCheck(page);
   const { handle } = rig.chat;
   // It arrives, and the app closes before it reads the receipt.
   rig.chat.handle = ((q) => (q.message ? (handle(q), new Promise(() => {})) : handle(q))) as typeof handle;
@@ -788,6 +793,7 @@ test('A proposal that another window has sent leaves this one too, unless the ow
     board.needsYou.questions = { items: [], more: 0 };
     board.needsYou.unknown = { items: [{ id: 'envoi', agent: 'slack', summary: 'Envoi Slack incertain' }], more: 0 };
   }, true, true);
+  await openCheck(page);
   const talk = request(page).getByRole('button', { name: 'M’en parler' });
   const base = `fleet:dialogue:local:${rig.state.epoch}:global`;
   const field = () => page.evaluate((key) => JSON.parse(localStorage.getItem(key)!)[0] as { canonical: string; text: string }, base + ':about:draft');
@@ -887,6 +893,7 @@ test('A message that arrives after its proposal was put away leaves the same wor
     board.needsYou.questions = { items: [], more: 0 };
     board.needsYou.unknown = { items: [{ agent: 'slack', summary: 'Envoi Slack incertain' }], more: 0 };
   }, true, true);
+  await openCheck(page);
   // Nothing tells that it arrived before the proposal is put away.
   const { handle } = rig.chat;
   let silent = true;
@@ -958,6 +965,7 @@ test('A file that is still being read leaves with the proposal it was for', { ta
     board.needsYou.questions = { items: [], more: 0 };
     board.needsYou.unknown = { items: [{ agent: 'slack', summary: 'Envoi Slack incertain' }], more: 0 };
   }, true, true);
+  await openCheck(page);
   const talk = request(page).getByRole('button', { name: 'M’en parler' });
   const files = page.locator('[data-part=attachment-chip]');
   await addFile(page, 'à moi.txt');
@@ -980,6 +988,7 @@ test('A file that is still being read keeps the proposal that another window sen
     board.needsYou.questions = { items: [], more: 0 };
     board.needsYou.unknown = { items: [{ agent: 'slack', summary: 'Envoi Slack incertain' }], more: 0 };
   }, true, true, { prepare: (chat) => seedMessages(chat, 1) });
+  await openCheck(page);
   await request(page).getByRole('button', { name: 'M’en parler' }).click();
   await addFile(page, 'à lire.txt');
   const [turn] = rig.chat.turns;
@@ -1003,6 +1012,7 @@ test('What another window wrote stays when this one sends something else', { tag
     board.needsYou.questions = { items: [], more: 0 };
     board.needsYou.unknown = { items: [{ agent: 'slack', summary: 'Envoi Slack incertain' }], more: 0 };
   }, true, true);
+  await openCheck(page);
   await composer(page).fill('Avant');
   await request(page).getByRole('button', { name: 'M’en parler' }).click();
   await page.evaluate((epoch) => localStorage.setItem(`fleet:dialogue:local:${epoch}:global:draft`, 'Écrit ailleurs'), rig.state.epoch);
@@ -1021,6 +1031,7 @@ for (const when of ['once it arrived', 'while it is on its way'])
       board.needsYou.questions = { items: [], more: 0 };
       board.needsYou.unknown = { items: [{ agent: 'slack', summary: 'Envoi Slack incertain' }], more: 0 };
     }, true, true);
+    await openCheck(page);
     const { handle } = rig.chat;
     let answer = () => {};
     const answered = new Promise<void>((done) => (answer = done));
@@ -1054,6 +1065,7 @@ test('A file read while its message goes to the queue stays in the field, to sen
     },
   });
   const files = page.locator('[data-part=attachment-chip]');
+  await openCheck(page);
   await request(page).getByRole('button', { name: 'M’en parler' }).click();
   await addFile(page, 'premier.txt');
   await readFiles(page);
@@ -1076,6 +1088,7 @@ test('A message that another window sent leaves the file of this one with what i
     board.needsYou.questions = { items: [], more: 0 };
     board.needsYou.unknown = { items: [{ id: 'envoi', agent: 'slack', summary: 'Envoi Slack incertain' }], more: 0 };
   }, true, true);
+  await openCheck(page);
   const messages = page.locator('[data-part=message]');
   const files = page.locator('[data-part=attachment-chip]');
   await composer(page).fill('Bonjour');
@@ -1159,6 +1172,7 @@ test('A proposal with a file that is still being read waits under the next one, 
       more: 0,
     };
   }, true, true);
+  await openCheck(page, 'Slack');
   const talk = request(page).getByRole('button', { name: 'M’en parler' });
   const files = page.locator('[data-part=attachment-chip]');
   await talk.click();
@@ -1182,6 +1196,7 @@ test('A file read once its message is sent, under another proposal, waits in the
       more: 0,
     };
   }, true, true);
+  await openCheck(page, 'Slack');
   const { handle } = rig.chat;
   let silent = true;
   rig.chat.handle = (q) => {
@@ -1216,6 +1231,7 @@ test('The cross of a proposal promises the draft of the owner only when it comes
       more: 0,
     };
   }, true, true);
+  await openCheck(page, 'Slack');
   const talk = request(page).getByRole('button', { name: 'M’en parler' });
   const cross = about(page).getByRole('button');
   await composer(page).fill('Où en est la démo ?');
@@ -1368,7 +1384,7 @@ test('On one page an answer given before the visit goes above what waits, from a
 });
 
 for (const space of ['Fleet', 'Mes PR'])
-  test(`A check keeps its place under a decision that comes, until the owner is back on ${space} after 30 minutes`, { tag: '@flow' }, async ({ page }) => {
+  test(`A check that was chosen keeps its place under a decision that comes, until the owner is back on ${space} after 30 minutes`, { tag: '@flow' }, async ({ page }) => {
     const now = Date.parse('2026-12-15T10:00:00Z');
     await page.clock.install({ time: now });
     let decided = false;
@@ -1380,7 +1396,7 @@ for (const space of ['Fleet', 'Mes PR'])
       await expect(request(page)).toHaveAccessibleName('À vérifier');
       await expect(request(page)).toContainText('Ensuite : MCP.');
     };
-    await expect(request(page)).toHaveAccessibleName('À vérifier');
+    await openCheck(page);
     decided = true;
     await poll(page);
     await stays();

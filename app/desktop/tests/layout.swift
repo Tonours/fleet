@@ -36,7 +36,7 @@ let html = """
             <div data-part="room"></div>
             <section data-part="opening">
               <div data-part="head"><h1>Chief</h1></div>
-              <section data-part="priority"><button class="min-h-11">Envoyer</button></section>
+              <section data-part="priority" class="px-(--inset) py-6"><h2>La confiance se donne dans Claude Code.</h2></section>
             </section>
             <p>Fleet</p>
           </div>
@@ -151,6 +151,28 @@ class LayoutCheck: NSObject, WKNavigationDelegate {
               fits('second column', side.querySelector('.scroller'));
               near('second text left', box(side.querySelector('p')).left, 5 * part + 1 + inset);
               near('second field bottom', box(side.querySelector('.foot')).bottom, box(main).bottom);
+            }
+            // The second column hides, then comes back: the insets change with the width. `Split` moves them once more.
+            if (two) {
+              const first = main.parentElement;
+              const parts = [main.querySelector('[data-part=priority]'), main.querySelector('.foot')];
+              const settled = (inset) => {
+                first.style.setProperty('--inset', 'calc(' + inset + 'px + 1px)');
+                void first.offsetHeight;
+                first.style.removeProperty('--inset');
+                for (const part of parts) near('width in a pinned part', box(part.firstElementChild).width, part.clientWidth - 2 * inset);
+              };
+              const gone = (on) => {
+                main.querySelector('[data-part=workspace]').toggleAttribute('data-gone', side.hidden = on);
+                void first.offsetHeight;
+              };
+              const alone = three ? 11 * part : wide;
+              gone(true);
+              near('first column alone', box(first).width, alone);
+              settled(Math.max(inset, (alone - 60 * root) / 2));
+              gone(false);
+              settled(inset);
+              read();
             }
             const long = sections[0].insertBefore(document.createElement('div'), main.querySelector('.foot'));
             long.style.height = '4000px';

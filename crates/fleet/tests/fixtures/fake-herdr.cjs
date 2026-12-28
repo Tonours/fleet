@@ -400,6 +400,7 @@ const COMMANDS = {
 	},
 	"notification show": { raw: true, run: notificationShow },
 	"agent focus": { raw: true, run: agentFocus },
+	"pane run": { positional: 2, flags: {}, run: paneRun },
 	"pane report-metadata": { raw: true, run: paneReportMetadata },
 	"plugin pane": { raw: true, run: pluginPane },
 };
@@ -648,6 +649,11 @@ function paneClose({ positional: [paneId] }) {
 		return succeed({ type: "ok" });
 	}
 	fail("pane_not_found", `pane ${paneId} not found`);
+}
+
+function paneRun({ positional: [paneId] }) {
+	if (!findPane(paneId)) fail("pane_not_found", `pane ${paneId} not found`);
+	return succeed({ type: "ok" });
 }
 
 function dropEmpty(state, workspaceId) {

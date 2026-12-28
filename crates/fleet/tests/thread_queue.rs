@@ -1030,6 +1030,7 @@ fn tells_a_coordinator_how_to_queue_a_worker() {
             step: None,
             plan: false,
             relay: None,
+            order: None,
             done_when: None,
         },
         "Be careful.",

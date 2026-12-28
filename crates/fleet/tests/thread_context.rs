@@ -21,6 +21,7 @@ fn placed(parent: Option<&str>, kind: ThreadKind) -> Placed {
         step: Some("STEP".into()),
         plan: false,
         relay: None,
+        order: None,
         done_when: None,
     }
 }

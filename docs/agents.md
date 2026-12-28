@@ -281,4 +281,4 @@ It merges with `fleet merge <pr-url>` (`Bash(fleet merge:*)` in its `allow` list
 - changes fewer than 400 lines and touches no ADR, hook, guard, script, skill, workflow or agent configuration file ([the exact paths](cli.md#fleet-merge-pr-url));
 - has green CI where at least one GitHub Actions job ran, and a GO (or GO with notes) from `tonours-reviewer` on its head commit.
 
-Otherwise the PR stays yours. Put a `hold` label on a PR to keep it from any `fleet merge` ([CLI](cli.md#fleet-merge-pr-url)).
+Otherwise the PR stays yours, and so does the PR of an open order, which you merge on GitHub. Put a `hold` label on a PR to keep it from any `fleet merge` ([CLI](cli.md#fleet-merge-pr-url)).

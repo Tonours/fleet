@@ -425,6 +425,23 @@ fn scan(channel: &str, oldest_ms: i64, latest_ms: i64) -> TechPrScan {
 }
 
 #[test]
+fn the_pr_of_an_order_is_not_to_merge() {
+    let rig = rig();
+    let mut node = node(7);
+    node["headRefName"] = json!("feat/y");
+    let shown = || rig.view(&read(std::slice::from_ref(&node), 1), None);
+    assert_eq!(items(&shown(), "merge").len(), 1);
+    let database = rig._dir.path().join("fleet.sqlite");
+    common::orders::carry(&database, "o1", "t1", REPO_DIR, "feat/y");
+    let held = shown();
+    assert!(items(&held, "merge").is_empty());
+    assert_eq!(
+        items(&held, "progress")[0]["fact"],
+        "Order o1 says when it may ship"
+    );
+}
+
+#[test]
 fn trusts_only_a_finished_scan_started_within_two_polls() {
     assert!(!coverage(None, NOW));
     assert!(coverage(Some(&scan("C1", NOW - 60_000, NOW - 60_000)), NOW));

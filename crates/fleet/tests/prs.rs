@@ -764,6 +764,41 @@ fn notifies_a_pr_turning_ready_once_and_again_after_it_was_not() {
 }
 
 #[test]
+fn the_pr_of_an_order_is_never_called_ready() {
+    run(async {
+        let rig = rig(&["o/r", "o/other"]);
+        let database = rig._dirs[0].path().join("fleet.sqlite");
+        let branch = pr(7, 'a').node()["headRefName"]
+            .as_str()
+            .expect("branch")
+            .to_string();
+        rig.pass(&[]).await;
+        // The same branch name in another repository holds nothing here.
+        common::orders::carry(&database, "o2", "t2", &rig.repos[1], &branch);
+        rig.pass(&[&pr(7, 'a').ready()]).await;
+        assert_eq!(rig.kinds(), [(EventKind::Ready, "o/r#7".to_string())]);
+        let event = rig.open()[0].id.clone();
+
+        common::orders::carry(&database, "o1", "t1", &rig.repos[0], &branch);
+        assert_eq!(
+            rig.prs.mark_ready(&event).await,
+            Err("PR #7 carries order o1.".to_string())
+        );
+        rig.pass(&[&pr(7, 'a').ready()]).await;
+        rig.pass(&[&pr(7, 'b').ready()]).await;
+        assert!(rig.open().is_empty(), "{:?}", rig.kinds());
+        let mut red = pr(7, 'c');
+        red.rollup = Some("FAILURE");
+        rig.pass(&[&red]).await;
+        assert_eq!(rig.kinds(), [(EventKind::Red, "o/r#7".to_string())]);
+
+        common::orders::close(&database, "o1");
+        rig.pass(&[&pr(7, 'd').ready()]).await;
+        assert_eq!(rig.kinds(), [(EventKind::Ready, "o/r#7".to_string())]);
+    });
+}
+
+#[test]
 fn notifies_new_feedback_once_per_pass_with_only_the_new_items() {
     run(async {
         let rig = rig(&["o/r"]);

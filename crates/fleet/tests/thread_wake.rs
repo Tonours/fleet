@@ -1044,6 +1044,47 @@ fn wakes_a_sleeping_thread_once_when_its_draft_prs_checks_pass() {
     });
 }
 
+#[test]
+fn the_agent_of_an_order_is_woken_by_failed_checks_alone() {
+    run(async {
+        let t = setup();
+        t.sleeping();
+        common::orders::carry(
+            &std::path::Path::new(&t.env.dir).join("fleet.sqlite"),
+            "o1",
+            "t1",
+            &t.dir,
+            BRANCH,
+        );
+        follow_review_pr(&t);
+        assert!(
+            t.env
+                .threads
+                .admit_pr_feedback(&feedback_event())
+                .expect("dropped")
+        );
+        assert_eq!(t.pending_count(), 0);
+        let with = |conclusion: &str| {
+            json!({ "prs": [pr(&[
+                ("headRefOid", json!(t.head)),
+                ("isDraft", json!(true)),
+                ("reviews", json!([review_json("r1", &[("state", json!("CHANGES_REQUESTED"))])])),
+                ("statusCheckRollup", json!([
+                    { "status": "COMPLETED", "conclusion": conclusion, "name": "build" }
+                ])),
+            ])] })
+        };
+        t.gh.set(&with("SUCCESS"));
+        t.pr_sweep().await;
+        assert!(t.woken().is_empty(), "{:?}", t.woken());
+        assert_eq!(t.pending_count(), 0);
+        t.gh.set(&with("FAILURE"));
+        t.pr_sweep().await;
+        assert_eq!(t.woken(), vec!["thread t1 woken: checks-failed"]);
+        assert!(t.text(0).contains(": build"), "{}", t.text(0));
+    });
+}
+
 // it: gives no event for a closed or merged PR, an unknown PR author, or a rule turned off
 #[test]
 fn gives_no_event_for_a_closed_or_merged_pr_an_unknown_pr_author_or_a_rule_turned_off() {

@@ -627,8 +627,7 @@ pub const REVIEWER: &str = "tonours-reviewer";
 /// A PR changing this many lines or more is the owner's to merge.
 pub const MERGE_LINES: i64 = 400;
 /// The fields `merge_refusal` reads.
-pub const MERGE_FIELDS: &str =
-    "number,title,state,isDraft,labels,additions,deletions,statusCheckRollup,reviews,headRefOid";
+pub const MERGE_FIELDS: &str = "number,title,state,isDraft,labels,additions,deletions,statusCheckRollup,reviews,headRefOid,headRefName";
 
 /// Every path a PR's files endpoint names, one per line, a rename's old path too.
 pub const MERGE_PATHS: &str = ".[] | .filename, (.previous_filename // empty)";
@@ -767,6 +766,25 @@ pub fn branch_owner<'a>(
 ) -> Result<Option<ThreadRecord>, StorageError> {
     let candidates = storage.branch_threads(&[branch])?;
     Ok(select_owner(&candidates, watched, repo, branch, pr).cloned())
+}
+
+/// The open order whose change is on `branch` of `repo`. `watched` is as in [`branch_owner`]; a
+/// checkout it does not name counts as `repo`, so an unread origin opens no door.
+pub fn branch_order<'a>(
+    storage: &Storage,
+    watched: impl Iterator<Item = (&'a str, &'a str)> + Clone,
+    repo: &str,
+    branch: &str,
+) -> Result<Option<String>, StorageError> {
+    let repo = repo.to_lowercase();
+    Ok(storage
+        .open_orders_on(branch)?
+        .into_iter()
+        .find(|order| {
+            let mut slugs = watched.clone().filter(|(_, dir)| *dir == order.repo);
+            slugs.next().is_none_or(|(slug, _)| slug == repo)
+        })
+        .map(|order| order.id))
 }
 
 pub(super) fn select_owner<'a, 'b>(
@@ -1221,6 +1239,18 @@ impl Prs {
             .map(|thread| format!("{}/{}", thread.project, thread.slug)))
     }
 
+    fn order_on(
+        &self,
+        repo: &str,
+        branch: &str,
+        watched: &[Watched],
+    ) -> Result<Option<String>, StorageError> {
+        let pairs = watched
+            .iter()
+            .map(|known| (known.slug.as_str(), known.dir.as_str()));
+        branch_order(self.storage(), pairs, repo, branch)
+    }
+
     /// Reads the PR again before a conflict start: a held branch defers, then only an open,
     /// non-fork PR still conflicting at the event's head passes.
     async fn conflict_pin(
@@ -1637,6 +1667,7 @@ impl Prs {
                 baseline,
                 observed_at,
                 owner: owner.as_ref(),
+                ready: pr_ready(pr) && self.order_on(&pr.repo, &pr.branch, &watched)?.is_none(),
             };
             self.diff(&found, &open, &mut changes)?;
         }
@@ -2043,7 +2074,7 @@ impl Prs {
         found: &Found<'_>,
         changes: &mut EventChanges,
     ) -> Result<Option<String>, StorageError> {
-        let (pr, ready) = (found.pr, pr_ready(found.pr));
+        let (pr, ready) = (found.pr, found.ready);
         if event.kind == EventKind::Ready {
             return Ok((!ready).then(|| "No longer ready".to_string()));
         }
@@ -2080,7 +2111,7 @@ impl Prs {
         changes: &mut EventChanges,
     ) -> Result<(), StorageError> {
         let (pr, prev) = (found.pr, found.prev);
-        let ready = pr_ready(pr);
+        let ready = found.ready;
         let red = pr_red(pr);
         let conflicting = pr_conflicting(pr);
         let mut seen: Vec<String> = prev.map(|row| row.seen.clone()).unwrap_or_default();
@@ -3000,6 +3031,13 @@ impl Prs {
             .view(repo, number, MERGE_FIELDS)
             .await
             .map_err(CallError::other)?;
+        let branch = text_at(&pr, "/headRefName").unwrap_or_default();
+        let (watched, _, _) = self.watched().await;
+        if let Some(order) = self.order_on(repo, branch, &watched)? {
+            return Err(CallError::refused(format!(
+                "merge refused: {repo}#{number} carries order {order}: see what is missing with `fleet order show {order}`, then merge it on GitHub"
+            )));
+        }
         let paths = self
             .gh(&[
                 "api",
@@ -3048,6 +3086,13 @@ impl Prs {
             .ok_or("This PR is no longer ready.")?;
         let repo = event.text("repo").to_string();
         let number = event.body["number"].as_i64().unwrap_or_default();
+        let (watched, _, _) = self.watched().await;
+        if let Some(order) = self
+            .order_on(&repo, event.text("branch"), &watched)
+            .map_err(storage_message)?
+        {
+            return Err(format!("PR #{number} carries order {order}."));
+        }
         let value = self
             .view(&repo, number, "state,isDraft,statusCheckRollup")
             .await?;
@@ -3132,6 +3177,8 @@ struct Found<'a> {
     baseline: bool,
     owner: Option<&'a ThreadRecord>,
     observed_at: i64,
+    /// Green and mergeable, and no order says when it may ship.
+    ready: bool,
 }
 
 /// One notice per human reviewer of each feedback event its fix thread just closed by

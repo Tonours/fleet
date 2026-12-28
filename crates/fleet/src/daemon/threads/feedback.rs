@@ -486,7 +486,7 @@ impl Threads {
             }
             Ok(())
         })?;
-        if let Some(project) = self.projects.get(&current.project) {
+        if let Some(project) = self.project_of(&current)? {
             let mut trusted_reviews = HashSet::new();
             if !review_wake_candidates(&found, current.slept_at.as_deref(), &project).is_empty() {
                 trusted_reviews = self.review_trust(gh, &cwd, &found, &thread.id).await;
@@ -555,7 +555,7 @@ impl Threads {
         {
             return Ok(true);
         }
-        let Some(project) = self.projects.get(&thread.project) else {
+        let Some(project) = self.project_of(&thread)? else {
             return Ok(true);
         };
         if !wake_rule_enabled(&project, WakeRule::ReviewCommented) {

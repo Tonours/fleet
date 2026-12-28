@@ -364,6 +364,17 @@ fn an_order_outlives_a_restart_and_the_prune_of_its_thread() {
             )
             .expect("resolve");
         let snapshot = env.thread(&thread);
+        let branch = snapshot.branch.clone().expect("branch");
+        let holds = |branch: &str| {
+            let held = env.storage.open_orders_on(branch).expect("orders");
+            held.into_iter().map(|order| order.id).collect::<Vec<_>>()
+        };
+        assert_eq!(holds(&branch).concat(), id);
+        env.storage
+            .set_thread_branch(&thread, "feat/renamed")
+            .expect("rename");
+        assert!(holds(&branch).is_empty());
+        let snapshot = env.thread(&snapshot.id);
         let pruned = env
             .storage
             .prune_threads(
@@ -379,6 +390,7 @@ fn an_order_outlives_a_restart_and_the_prune_of_its_thread() {
         assert_eq!(after["phase"], "planning");
         assert_eq!(after["thread"]["state"], Value::Null);
         assert_eq!(after["next"]["who"], "owner");
+        assert_eq!(holds("feat/renamed"), [id]);
     });
 }
 

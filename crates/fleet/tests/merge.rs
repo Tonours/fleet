@@ -31,6 +31,7 @@ fn clean() -> Value {
         "title": "feat(x): do y",
         "state": "OPEN",
         "isDraft": false,
+        "headRefName": "feat/y",
         "labels": [{ "name": "enhancement" }],
         "additions": 300,
         "deletions": 99,
@@ -360,6 +361,32 @@ fn refuses_a_pr_whose_ci_ran_nothing() {
         "/statusCheckRollup",
         json!([skipped, reviewer, ran])
     )));
+}
+
+#[test]
+fn refuses_the_pr_of_an_open_order_to_the_owner_and_to_the_generalist() {
+    run(async {
+        let gh = fake_gh();
+        let (storage, dir) = storage();
+        let lines = Rc::new(RefCell::new(Vec::new()));
+        let prs = prs(&gh, &storage, &lines);
+        let database = dir.path().join("fleet.sqlite");
+        common::orders::carry(&database, "o1", "t1", "/r/fleet", "feat/y");
+        gh.set(&json!({ "routes": [view(&clean()), files("src/a.rs\n"), { "argv": ["pr", "merge"], "stdout": "" }] }));
+        for caller in [Caller::Owner, session("g1")] {
+            let (repo, number) = target(&storage, &caller, json!(URL)).expect("a merger");
+            let error = prs.merge(&repo, number).await.expect_err("an order");
+            assert_eq!(
+                error.message(),
+                "merge refused: tonours/fleet#7 carries order o1: see what is missing with `fleet order show o1`, then merge it on GitHub"
+            );
+        }
+        assert!(gh.calls().iter().all(|call| call["argv"][1] != "merge"));
+        common::orders::close(&database, "o1");
+        prs.merge("tonours/fleet", 7)
+            .await
+            .expect("no order holds it");
+    });
 }
 
 #[test]

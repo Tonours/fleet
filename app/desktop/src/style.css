@@ -335,6 +335,7 @@
     .appear { animation: appear var(--settle) var(--out) }
     .arrive { animation: arrive var(--settle) var(--out) }
   }
+  .decision-desk > aside { background: var(--background) }
   /* Nothing is pinned in a window too low to read between them. */
   @media (min-height: 30rem) {
     main { --foot: calc(var(--composer, 10.75rem) + 0.25rem) }

@@ -62,7 +62,7 @@ node tests/demo.mjs --app "$D/usr/bin/fleet-desktop"
 
 ## The window
 
-One bar holds the three spaces, the search and the source. Under it, **Fleet** has two columns from 1,200 px: you answer in the first one and read in the second one. From 2,200 px a third one tells what moved, or holds the list that you open. **Mes PR** and **Reviews** keep their own list and detail. A narrower window shows one page, and what you open covers it. The columns of **Fleet** move only when you hide the second one or drag the line between two of them. Each column scrolls alone.
+One bar holds the three spaces, the search and the source. Under it, **Fleet** has two columns from 1,200 px: you answer in the first one and read in the second one. From 2,200 px a third one tells what moved, or holds the list that you open. **Mes PR** and **Reviews** keep their own list and detail. A narrower window shows one page, and what you open covers it. The columns of **Fleet** move only when you hide the second one or move the line between two of them. Each column scrolls alone.
 
 The button at the end of the bar names the source. Its menu holds **Tous les sujets**, the sources, then **Actualiser** with the state of the last reading, **Diagnostic**, which dates each reading and says what it covers, **Agents bloqués** and **Accès par dépôt** when the daemon offers them, and **Raccourcis**.
 

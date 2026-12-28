@@ -400,11 +400,13 @@
   }
   @media (min-width: 137.5rem) {
     [data-part=split][data-columns] {
-      --one: clamp(var(--room), 100vw * var(--first, 5 / 15), 100vw - 2 * var(--room));
-      --both: clamp(var(--room), 100vw * var(--second, 11 / 15), 100vw - var(--room));
-      grid-template-columns: var(--one) max(var(--room), var(--both) - var(--one)) minmax(0, 1fr);
+      /* The second line goes first: the owner can have moved it while the first one was hidden. */
+      --both: clamp(2 * var(--room), 100vw * var(--second, 11 / 15), 100vw - var(--room));
+      --one: clamp(var(--room), 100vw * var(--first, 5 / 15), var(--both) - var(--room));
+      grid-template-columns: var(--one) calc(var(--both) - var(--one)) minmax(0, 1fr);
     }
     [data-part=split][data-columns]:has([data-part=workspace][data-gone]) {
+      --both: clamp(var(--room), 100vw * var(--second, 11 / 15), 100vw - var(--room));
       grid-template-columns: var(--both) 0 minmax(0, 1fr);
       > :first-child { --inset: max(var(--column), calc((var(--both) - var(--alone)) / 2)) }
     }

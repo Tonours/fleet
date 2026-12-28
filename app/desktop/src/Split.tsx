@@ -54,13 +54,12 @@ export function Split({ columns, children }: { columns: boolean; children: React
   function moved(from: readonly number[], line: number, to: number): Ends {
     const width = from.at(-1)!;
     const room = 24 * parseFloat(getComputedStyle(document.documentElement).fontSize);
-    /** A hidden second column is not in the way, and gets its own line back with it. */
-    const over = line > 0 && from[line - 1] === from[line];
-    const before = line && !over ? from[line - 1] : 0;
+    /** A hidden second column is not in the way. */
+    const before = line && from[line - 1] < from[line] ? from[line - 1] : 0;
     const at = Math.max(before + room, Math.min(to, from[line + 1] - room));
-    // Against a limit nothing moves: what is kept waits for a larger window.
+    // Against a limit nothing moves, and the other line keeps the place it had: both wait for a larger window.
     if (Math.abs(at - from[line]) < 0.5) return chosen;
-    return store.usual.map((usual, i) => (i === line ? at / width : over ? (chosen?.[i] ?? usual) : from[i] / width));
+    return store.usual.map((usual, i) => (i === line ? at / width : (chosen?.[i] ?? usual)));
   }
 
   const edge = (line: number, label: string) => (

@@ -378,7 +378,7 @@ test('Readable transcript and motion preferences on a wide window', { tag: '@com
   await expect(text.getByRole('link')).toHaveCSS('transition-duration', '0s');
   await page.setViewportSize({ width: 2560, height: 1440 });
   const list = await every(page);
-  await expect(list).toHaveCSS('transition-property', 'none');
+  await expect(list).toHaveCSS('animation-name', 'none');
   await expect(list.getByRole('button', { name: /^Iris/ })).toHaveCSS('transition-duration', '0s');
 });
 

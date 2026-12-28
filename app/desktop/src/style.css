@@ -37,6 +37,10 @@
   --destructive: #b4322f;
   --success: #1e774b;
   --overlay: 0 0 0 1px rgb(0 0 0 / 0.08), 0 12px 32px -8px rgb(0 0 0 / 0.2); /* under what floats, nowhere else */
+  /* What answers a gesture takes `quick`, what arrives over the page or in it takes `settle`. Nothing else moves. */
+  --quick: 100ms;
+  --settle: 160ms;
+  --out: cubic-bezier(0.2, 0, 0, 1);
   --measure: 37.5rem; /* a line of about eighty characters */
   --alone: 60rem; /* the conversation once the second column is hidden: its tables need more than a line */
   --line: min(36rem, 62ch); /* about eighty characters too, in the font of the Mac and in a wider one */
@@ -79,6 +83,8 @@
 }
 
 @theme inline {
+  --default-transition-duration: var(--quick);
+  --default-transition-timing-function: var(--out);
   --font-sans: system-ui, sans-serif;
   /* Three sizes of text: 24 on 32 for a title, 16 on 24 for what is read, 14 on 20 for what helps.
      No other name gives one. */
@@ -307,7 +313,8 @@
   [data-part=split]:has([data-part=priority] [data-variant=default]) :is([data-part=composer], #side-pane > :not([data-settled])) [data-variant=default]:focus-visible { background: var(--surface-strong) }
   /* What is new in a column appears in its place. */
   @media (prefers-reduced-motion: no-preference) {
-    .appear { animation: appear 160ms ease-out }
+    .appear { animation: appear var(--settle) var(--out) }
+    .arrive { animation: arrive var(--settle) var(--out) }
   }
   /* Nothing is pinned in a window too low to read between them. */
   @media (min-height: 30rem) {
@@ -540,14 +547,19 @@
 
   /* Feedback only on direct interaction. Polling, scroll position and live output never animate. */
   @media (prefers-reduced-motion: no-preference) {
-    .desk-row,
-    [data-part=web-link], [data-part=follow-latest] {
-      transition: background-color 100ms ease-out,
-        text-decoration-color 100ms ease-out, box-shadow 120ms ease-out, scale 90ms ease-out;
+    [data-variant],
+    .desk-row, .choice-row, .composer-box, summary,
+    [data-part=web-link], [data-part=door], [data-part=follow-latest] {
+      transition: color var(--quick) var(--out), background-color var(--quick) var(--out),
+        border-color var(--quick) var(--out), text-decoration-color var(--quick) var(--out),
+        box-shadow var(--quick) var(--out), scale var(--quick) var(--out);
     }
+    /* The keyboard moves faster than the pointer: its mark is there at once. */
+    :is([data-variant], .desk-row, summary, [data-part=web-link], [data-part=door]):focus-visible { transition-duration: 0s }
+    summary svg { transition: rotate var(--quick) var(--out) }
     [data-part=follow-latest]:active, [data-part=web-link].inline-block:active { scale: 0.98 }
     .reference-preview {
-      transition: opacity 100ms ease-out, translate 100ms ease-out;
+      transition: opacity var(--quick) var(--out), translate var(--quick) var(--out);
     }
     .reference-preview:is([data-starting-style], [data-ending-style]) {
       opacity: 0;
@@ -596,4 +608,8 @@
 
 @keyframes appear {
   from { opacity: 0 }
+}
+/* What floats comes from 4 px under its place. */
+@keyframes arrive {
+  from { opacity: 0; translate: 0 0.25rem }
 }

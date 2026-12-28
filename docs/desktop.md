@@ -508,6 +508,7 @@ The window uses React, TypeScript and Vite, with a design system on Tailwind CSS
 | Disabled controls | Say why beside the control and keep the draft editable |
 | Request | The question stays above its answers. Picking one does not move the button under them |
 | Focus | A grey tint on a control or a part of the page, a stronger outline on a field, a line in the text colour at the top of a list or a reading area. **Increase contrast** in macOS adds a ring in the text colour. Closing a dialog returns the focus to the opener |
+| Motion | What answers a gesture takes 100 ms, what arrives on the page takes 160 ms, both on one curve. A keyboard focus shows at once. Refreshes and live output never move, and nothing moves when the system asks for less motion |
 | Dialogs | Title and actions stay in place while the body scrolls. In a short window, the whole dialog scrolls. The second click of a double click never sends what just appeared |
 | Reading place | Refreshes, new replies and older pages never move the reader |
 | Text fields | Spell checking and automatic correction are off |

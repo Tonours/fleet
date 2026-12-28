@@ -77,7 +77,7 @@ export function ToolMenu({
       <Menu.Trigger ref={button} render={trigger} />
       <Menu.Portal>
         <Menu.Positioner side={side} align={align} sideOffset={4} className="z-30">
-          <Menu.Popup ref={popup} finalFocus={() => !chosen.current && !elsewhere()} className="picker-list w-60">
+          <Menu.Popup ref={popup} finalFocus={() => !chosen.current && !elsewhere()} className="picker-list arrive w-60">
             <Choose value={(tool) => (chosen.current = tool)}>{children}</Choose>
           </Menu.Popup>
         </Menu.Positioner>

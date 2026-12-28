@@ -8,6 +8,8 @@ export default defineConfig({
   workers: process.env.CI ? '150%' : undefined,
   use: {
     browserName: 'chromium',
+    // A test measures where things stand, not the 160 ms they take to get there. The tests of the motion ask for it.
+    contextOptions: { reducedMotion: 'reduce' },
     launchOptions: { executablePath: process.env.CHROMIUM_PATH },
   },
 });

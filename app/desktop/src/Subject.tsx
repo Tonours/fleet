@@ -369,7 +369,7 @@ function Exchange({
                 : older
                   ? 'Échanges précédents'
                   : `Travail ${dated('depuis', top?.at ?? since[0].time, now)}`}
-              <ChevronRight aria-hidden className={cn('size-4 shrink-0 transition-transform duration-150 motion-reduce:transition-none', open && 'rotate-90')} />
+              <ChevronRight aria-hidden className={cn('size-4 shrink-0 transition-transform motion-reduce:transition-none', open && 'rotate-90')} />
             </button>
           ) : (
             top?.at !== undefined && <time className="text-sm/6">{dateLabel(top.at, now)}</time>

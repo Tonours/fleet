@@ -54,6 +54,8 @@ pub struct Pull {
     pub checks: Vec<Check>,
     /// Whether the base has commits the head lacks.
     pub behind: bool,
+    /// The commit of the base the change starts from.
+    pub fork: String,
     /// The digest of each file before and after: equal only for the same change
     /// on the same files.
     pub change: String,
@@ -213,6 +215,7 @@ fn read(now: &[Value], earlier: &[Value]) -> Result<Option<Read>, String> {
             },
             head,
             behind: true,
+            fork: String::new(),
             change: String::new(),
             raised: None,
         },
@@ -367,6 +370,7 @@ impl Orders {
         let args = ["diff-tree", "-r", "-z", "--raw", "--no-renames"];
         let raw = self.git(repo, &[&args[..], &from].concat()).await?;
         pull.change = print(&raw);
+        pull.fork = fork.to_string();
         pull.raised = raised(&raw, floors);
         Ok(Some(pull))
     }

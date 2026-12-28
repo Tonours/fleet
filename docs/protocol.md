@@ -448,8 +448,9 @@ version. Parameters below are required unless marked optional. Use the
 | `order-archive` | `session` | `path` of the archive, inside the thread's folder | As `order-status` | `internal` |
 | `order-plan` | `session` | None | `order`, digest of the `plan` and `answer: go` | `internal` |
 | `order-show` | `owner-terminal` | Optional `id` | Open orders, or one order with its `evidence`, `pull`, `hold` and steps | `internal` |
-| `order-status` | `session` | None | The caller's order: `phase`, `next` and `evidence` | `internal` |
-| `order-submit` | `session` | `checks` and `spec`, what the agent says it did | As `order-status` | `internal` |
+| `order-retry` | `owner-terminal` | `id` | The order | `internal` |
+| `order-status` | `session` | None | The caller's order: `phase`, `next`, `evidence` and the last `reviews` | `internal` |
+| `order-submit` | `session` | `checks` and `spec`, optional `findings`, `tests` and `noThreat`: what the agent says it did | As `order-status` | `internal` |
 | `order-start` | `owner-terminal` | `project`, `slug`, `task`, optional `repo` | Order and whether this call created it | `internal` |
 | `note` | `session` | `text` or `clear: true` | `thread`, `note`, and `at` for a saved note | `internal` |
 | `pause` | `owner` | None | `paused: true` | `internal` |

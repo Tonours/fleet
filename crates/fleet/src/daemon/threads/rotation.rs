@@ -376,6 +376,18 @@ impl Threads {
         Ok(taken)
     }
 
+    /// Every family that worked on a thread, the one it runs now first.
+    pub(crate) fn families(&self, thread: &ThreadRecord) -> CallResult<Vec<String>> {
+        let mut all: Vec<String> = self.thread_family(thread).into_iter().collect();
+        for (harness, args) in self.storage.thread_argv(&thread.id)? {
+            let family = session_family(&harness, args.as_deref());
+            if !all.contains(&family) {
+                all.push(family);
+            }
+        }
+        Ok(all)
+    }
+
     /// The family a thread runs now: its profile's, else its project's
     /// harness, with the model it was given.
     pub(super) fn thread_family(&self, thread: &ThreadRecord) -> Option<String> {

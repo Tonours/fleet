@@ -614,6 +614,7 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
                     let core = Rc::clone(&core);
                     Rc::new(move || core.stopping.get())
                 },
+                data: options.data_dir.join("orders"),
             },
         ),
         &asks,

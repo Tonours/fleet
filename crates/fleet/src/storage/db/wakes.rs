@@ -1,6 +1,12 @@
 //! Wakes, their deliveries and the sessions around them.
 use super::*;
 
+fn argv_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SessionArgv> {
+    let args: Option<String> = row.get(1)?;
+    let args = args.and_then(|text| serde_json::from_str(&text).ok());
+    Ok((row.get(0)?, args))
+}
+
 impl Storage {
     /// `recordWakes`: the wakes that were new, in input order.
     pub fn record_wakes(
@@ -206,13 +212,19 @@ impl Storage {
                 conn,
                 "SELECT s.harness, s.args FROM sessions s JOIN threads t ON s.thread = t.id WHERE t.parent = (SELECT parent FROM threads WHERE id = ?1) AND t.id <> ?1 ORDER BY s.started_at, s.rowid",
                 params![id],
-                |row| {
-                    let args: Option<String> = row.get(1)?;
-                    Ok((
-                        row.get(0)?,
-                        args.and_then(|text| serde_json::from_str(&text).ok()),
-                    ))
-                },
+                argv_row,
+            )
+        })
+    }
+
+    /// The harness and argv of every session of a thread.
+    pub fn thread_argv(&self, id: &str) -> Result<Vec<SessionArgv>, StorageError> {
+        self.with("read thread argv", |conn| {
+            query_all(
+                conn,
+                "SELECT harness, args FROM sessions WHERE thread = ? ORDER BY started_at, rowid",
+                params![id],
+                argv_row,
             )
         })
     }

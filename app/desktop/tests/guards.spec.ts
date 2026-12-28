@@ -23,22 +23,24 @@ const sizes = [
   [1440, 900],
 ];
 
-async function centred(page: Page) {
+/** The search hangs from one place: its results change its height, and its field stays still. */
+async function centred(page: Page, hangs = false) {
   for (const [width, height] of sizes) {
     await page.setViewportSize({ width, height });
     const box = (await page.getByRole('dialog').boundingBox())!;
     expect(Math.abs(box.x + box.width / 2 - width / 2), width + ' px').toBeLessThan(1.5);
-    expect(Math.abs(box.y + box.height / 2 - height / 2), width + ' px').toBeLessThan(1.5);
+    if (hangs) expect(Math.abs(box.y - Math.min(0.14 * height, 128)), width + ' px').toBeLessThan(1.5);
+    else expect(Math.abs(box.y + box.height / 2 - height / 2), width + ' px').toBeLessThan(1.5);
   }
   await page.setViewportSize({ width: 900, height: 720 });
 }
 
-test('T1 · every dialog stays centred', { tag: '@flow' }, async ({ page }) => {
+test('T1 · every dialog stays centred, and the search hangs from one place', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true);
   for (const key of ['?', 'Control+k']) {
     await page.getByRole('main').focus();
     await page.keyboard.press(key);
-    await centred(page);
+    await centred(page, key === 'Control+k');
     await page.keyboard.press('Escape');
   }
   await page.keyboard.press('p');
@@ -73,14 +75,16 @@ async function misfits(page: Page) {
       const box = layer.getBoundingClientRect();
       const inside = (r: DOMRect) =>
         r.left >= 0 && r.top >= 0 && r.right <= innerWidth + 0.5 && r.bottom <= innerHeight + 0.5;
-      if (
-        Math.abs(box.x + box.width / 2 - innerWidth / 2) > 1.5 ||
-        Math.abs(box.y + box.height / 2 - innerHeight / 2) > 1.5
-      )
-        faults.push('décentré');
+      if (Math.abs(box.x + box.width / 2 - innerWidth / 2) > 1.5) faults.push('décentré');
+      // The search hangs from one place, whatever its results make of its height.
+      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+      const off = layer.querySelector('[type=search]')
+        ? box.y - Math.min(0.14 * innerHeight, 8 * rem)
+        : box.y + box.height / 2 - innerHeight / 2;
+      if (Math.abs(off) > 1.5) faults.push('mal placé en hauteur');
       if (!inside(box)) faults.push('hors de la fenêtre');
       // Under 14rem of width the fixed parts may leave no room: the whole dialog then scrolls to its footer.
-      const narrow = innerWidth / parseFloat(getComputedStyle(document.documentElement).fontSize) < 14;
+      const narrow = innerWidth / rem < 14;
       if (layer.scrollHeight > layer.clientHeight + 1 && !narrow) faults.push('pied hors de vue');
       for (const el of [document.documentElement, layer, ...layer.querySelectorAll('*')])
         // The text of a one-line field scrolls inside it, a hidden label has no size.

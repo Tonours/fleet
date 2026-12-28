@@ -324,8 +324,8 @@ for (const colorScheme of ['light', 'dark'] as const)
       await open(page, adjust, true, true);
       await page.keyboard.press('Control+k');
       await expect(box(page)).toBeFocused();
-      const [tint, darker] = await page.evaluate(() => {
-        const probe = document.body.appendChild(document.createElement('i'));
+      const [tint, darker] = await palette(page).evaluate((dialog) => {
+        const probe = dialog.appendChild(document.createElement('i'));
         const colors = ['--surface-strong', '--muted-foreground'].map((token) => {
           probe.style.color = `var(${token})`;
           return getComputedStyle(probe).color;

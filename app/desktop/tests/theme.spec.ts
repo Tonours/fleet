@@ -11,7 +11,7 @@ const paint = (page: Page) =>
       probe.style.color = color;
       return getComputedStyle(probe).color;
     };
-    const [canvas, background] = [read('Canvas'), read('var(--background)')];
+    const [canvas, background, raised] = [read('Canvas'), read('var(--background)'), read('var(--popover)')];
     probe.remove();
     const layers = document.querySelectorAll('[role=dialog], [role=alertdialog]');
     const layer = layers[layers.length - 1];
@@ -20,10 +20,10 @@ const paint = (page: Page) =>
       scheme: getComputedStyle(document.documentElement).colorScheme,
       system: canvas,
       page: getComputedStyle(document.documentElement).backgroundColor === background,
-      // A layer covers the page with the same surface and says its text in the same ink.
+      // A layer has the surface of what floats and says its text in the same ink.
       layer:
         !style ||
-        (style.backgroundColor === background && style.color === getComputedStyle(document.body).color),
+        (style.backgroundColor === raised && style.color === getComputedStyle(document.body).color),
     };
   });
 

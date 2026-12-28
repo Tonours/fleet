@@ -48,3 +48,11 @@ Durations of 90, 100, 120 and 160 ms stood side by side with two curves, and mos
 - Both use one curve, `--out`. Tailwind's own default duration and curve point to the first pair.
 - A button has a pressed state. The mark of a keyboard focus shows at once.
 - Nothing moves on a refresh, on live output or on a scroll position, and nothing moves under `prefers-reduced-motion`.
+
+## Amendment: a dialog stands out in the dark (2026-12-28)
+
+In the dark a dialog had the grey of the page and a veil of 16 %, so nothing told it from what it covered.
+
+- A dialog has the ground of a menu, `--popover`, and what stands in it is one grey lighter too (`.layer`). The veil is 48 % in the dark, 16 % in the light.
+- A line of 1 px divides its title and its actions from what scrolls.
+- The search hangs at 14 % of the window, 128 px at most, and takes the height of its results. Its field stays still.

@@ -36,6 +36,7 @@
   --warning: #8f5f00;
   --destructive: #b4322f;
   --success: #1e774b;
+  --scrim: rgb(0 0 0 / 0.16); /* over the page behind a dialog */
   --overlay: 0 0 0 1px rgb(0 0 0 / 0.08), 0 12px 32px -8px rgb(0 0 0 / 0.2); /* under what floats, nowhere else */
   /* What answers a gesture takes `quick`, what arrives over the page or in it takes `settle`. Nothing else moves. */
   --quick: 100ms;
@@ -78,6 +79,7 @@
     --warning: #e5b454;
     --destructive: #f28b82;
     --success: #6fd19c;
+    --scrim: rgb(0 0 0 / 0.48);
     --overlay: 0 0 0 1px rgb(255 255 255 / 0.1), 0 16px 40px -8px rgb(0 0 0 / 0.7);
   }
 }
@@ -186,6 +188,19 @@
 }
 
 @layer components {
+  /* A dialog floats: in the dark it is one grey lighter than the page, and so is what stands in it. */
+  .layer {
+    --background: var(--popover);
+    background: var(--background);
+    @media (prefers-color-scheme: dark) {
+      --surface-subtle: #1c1c1c;
+      --secondary: #2a2a2a;
+      --muted-foreground: #9a9a9a;
+      --accent: var(--secondary);
+      --border: #333333;
+      --input: #7a7a7a;
+    }
+  }
   .picker-list {
     max-height: min(28rem, var(--available-height));
     max-width: var(--available-width);

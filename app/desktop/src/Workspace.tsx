@@ -666,6 +666,15 @@ export const Workspace = memo(function Workspace(props: Props) {
     const from = pages.close(kind);
     if (from) go(from);
   }
+  /** The button that brings the column back takes the place of the one that hid it. */
+  function hideColumn() {
+    flushSync(pages.hide);
+    main.current?.querySelector<HTMLElement>('[data-part=show-column]')?.focus({ preventScroll: true });
+  }
+  function showColumn() {
+    flushSync(pages.show);
+    document.querySelector<HTMLElement>('#side-pane > aside:not([hidden], [data-list]) h2')?.focus({ preventScroll: true });
+  }
   /** Goes to the field for the Chief. The one of an agent goes at rest. */
   function writeToChief() {
     pages.listen();
@@ -1024,6 +1033,11 @@ export const Workspace = memo(function Workspace(props: Props) {
       beside={pages.beside}
       brief={moved.brief}
       write={d.dialogue ? writeToChief : undefined}
+      end={pages.gone && (
+        <Button variant="ghost" data-part="show-column" className="-mr-3 ml-auto shrink-0" onClick={showColumn}>
+          Afficher la colonne
+        </Button>
+      )}
     >
       {request && (
         <div
@@ -1142,6 +1156,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     <ThreadLinks.Provider value={threadLink}>
     <div
       data-part="workspace"
+      data-gone={pages.gone || undefined}
       onFocus={({ target }) => {
         aside.current = target.closest('#side-pane > aside, #list-pane');
         steps.met(target);
@@ -1260,6 +1275,7 @@ export const Workspace = memo(function Workspace(props: Props) {
             keys={keys}
             shown={space === 'chief'}
             close={closePage}
+            hide={hideColumn}
             reach={reach}
             talk={d.dialogue ? talkAbout : undefined}
             takeBack={d.dialogue ? correct : undefined}

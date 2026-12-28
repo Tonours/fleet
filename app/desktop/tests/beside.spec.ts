@@ -576,7 +576,7 @@ test('A request shows its words at once, and its agent once its decision is read
   await expect(name(page)).toHaveText('Droits des invites');
   const text = beside(page).getByText('On corrige la cause de la panne');
   await expect(text).toBeVisible();
-  await expect(beside(page).getByRole('button')).toHaveCount(0);
+  await expect(beside(page).getByRole('button')).toHaveAccessibleName('Masquer la colonne');
   await text.hover({ position: { x: 40, y: 40 } });
   await page.mouse.wheel(0, 300);
   await expect.poll(async () => (await scroll(beside(page).locator('.scroller'))).top).toBe(300);
@@ -1955,7 +1955,7 @@ test('The second column says why it is empty, and the first subject that comes t
   const rig = await day(page, { subjects: [] });
   await expect(name(page)).toHaveText('Discussion');
   await expect(beside(page)).toContainText('Aucun agent en cours dans ce relevé.');
-  await expect(beside(page).getByRole('button')).toHaveCount(0);
+  await expect(beside(page).getByRole('button')).toHaveAccessibleName('Masquer la colonne');
   rig.subjects.push({ ...search });
   await poll(page);
   await expect(name(page)).toHaveText('Nora');
@@ -1971,7 +1971,7 @@ test('A request of a thread that this reading does not hold shows its words, wit
   });
   await expect(name(page)).toHaveText('Reparer la ci');
   await expect(beside(page)).toContainText('J’ai vérifié que rien d’autre ne casse.');
-  await expect(beside(page).getByRole('button')).toHaveCount(0);
+  await expect(beside(page).getByRole('button')).toHaveAccessibleName('Masquer la colonne');
   await answers(page);
   await expect(request(page)).toHaveCount(0);
 });

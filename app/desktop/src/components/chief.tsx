@@ -46,6 +46,7 @@ export function Opening({
   beside,
   brief,
   write,
+  end,
   children,
 }: {
   headline: string;
@@ -65,6 +66,8 @@ export function Opening({
   brief?: boolean;
   /** Goes to the field under it, which comes alive. */
   write?: () => void;
+  /** At the end of the headline. */
+  end?: ReactNode;
   /** The request. */
   children?: ReactNode;
 }) {
@@ -86,6 +89,7 @@ export function Opening({
         >
           {headline}
         </h1>
+        {end}
       </div>
       {leftOut && <p className="m-0 border-b border-border px-(--inset) py-3">{leftOut}</p>}
       {told && <p className="m-0 border-b border-border px-(--inset) py-3">{told}</p>}

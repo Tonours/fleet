@@ -62,7 +62,7 @@ node tests/demo.mjs --app "$D/usr/bin/fleet-desktop"
 
 ## The window
 
-One bar holds the three spaces, the search and the source. Under it, **Fleet** has two columns from 1,200 px: you answer in the first one and read in the second one. From 2,200 px a third one tells what moved, or holds the list that you open. **Mes PR** and **Reviews** keep their own list and detail. A narrower window shows one page, and what you open covers it. No column moves and no edge can be dragged. Each column scrolls alone.
+One bar holds the three spaces, the search and the source. Under it, **Fleet** has two columns from 1,200 px: you answer in the first one and read in the second one. From 2,200 px a third one tells what moved, or holds the list that you open. **Mes PR** and **Reviews** keep their own list and detail. A narrower window shows one page, and what you open covers it. Only hiding the second column moves the others, and no edge can be dragged. Each column scrolls alone.
 
 The button at the end of the bar names the source. Its menu holds **Tous les sujets**, the sources, then **Actualiser** with the state of the last reading, **Diagnostic**, which dates each reading and says what it covers, **Agents bloqués** and **Accès par dépôt** when the daemon offers them, and **Raccourcis**.
 
@@ -85,7 +85,7 @@ The button at the end of the bar names the source. Its menu holds **Tous les suj
 | `1` or `F` | Anywhere | Go to **Fleet**, where you left it. On **Fleet**, go to the request that waits |
 | `2` or `P` | Anywhere | Go to **Mes PR** |
 | `3` or `R` | Anywhere | Go to **Reviews** |
-| `J`, `K` | **Fleet** | Next, previous name, then the rows of the third column. The agent of that name shows beside. The conversation and the field where you write do not move |
+| `J`, `K` | **Fleet** | Next, previous name, then the rows of the third column. The agent of that name shows beside, unless the second column is hidden. The conversation and the field where you write do not move |
 | `J`, `K` | **Mes PR**, **Reviews** | Next, previous item |
 | Left, Right | **Fleet** | Previous, next column. From a name, Right goes in its agent |
 | Up, Down | The page of an agent, or its empty field | Previous, next agent, in the order of **Tous les sujets** |
@@ -254,8 +254,9 @@ The first one opens at the end of **Ce qui t’attend**, and from the search. Th
 
 ### Read and write to a thread
 
-From 1,200 px the second column of **Fleet** always shows one thread. You open another one from its name, and Escape or **Fermer** closes it. If you opened it from another space, that space and your place come back. In a narrower window it covers the page.
+From 1,200 px the second column of **Fleet** shows one thread. You open another one from its name, and Escape or **Fermer** closes it. If you opened it from another space, that space and your place come back. In a narrower window it covers the page.
 
+- **To hide the column,** use **×** (**Masquer la colonne**) on the thread that the app chose. The conversation takes its room, and **Lire pourquoi** unfolds the text in place. A thread or a list that you open still shows there until you close it. **Afficher la colonne**, beside the headline, brings the column back. This machine keeps the choice, and Escape never hides the column.
 - **While you opened none,** the app shows the thread that asks, even when it sleeps, else the last one you answered, else the first that moved, failures first, else the first of the list. When you answered several at once, the one that already shows stays. It chooses when it opens, when the question changes, and when you come back after 30 minutes without a draft, for the Chief or for the agent that shows. A question or news that arrive never turn the page: what you read stays, and **Lire pourquoi** brings the question.
 - **Its page** has its name and its state, then one line that folds its work: **18 min de travail, jusqu’à 08:35**. Under it is the whole text of its question with its images, or the last thing it said, then what it says since and what you wrote to each other. A question stays there once it is answered, until its agent asks again. The last thing it said stays when it asks. An agent without a pull request shows its work unfolded on three columns. When the agent also says in its terminal the answer it gave you, word for word, the page shows it once. The same answer in other words shows like anything it says.
 - **The fold** holds its mission, what it said before, what was typed in its terminal and what other agents told it. What came after the text of the page opens under that text, and the line says **Travail depuis 08:35** when nothing is older. **Messages précédents** loads older ones. It skips tool contents and internal reasoning, and says when history is missing.

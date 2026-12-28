@@ -1,3 +1,4 @@
+import { X } from 'lucide-react';
 import { useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { Dot } from '#components/dot';
@@ -12,6 +13,7 @@ import { DecidedPage } from './Decided';
 import type { AnswerKeys } from './Decision';
 import type { Reading, Scope, Space } from './desktop';
 import type { Decided, DecidedItem } from './dialogue';
+import { kept } from './kept';
 import { useMedia } from './media';
 import { holdFocus, modalOpen } from './modal';
 import { Subject } from './Subject';
@@ -91,6 +93,8 @@ const goesOn = (a?: AgentExactRef, b?: AgentExactRef) =>
 /** What has the focus as the owner acts. A dialog that closes gives it back later: the page reads it then. */
 const opener = () => (modalOpen() ? undefined : holdFocus());
 let count = 0;
+/** The second column shows a subject even when the owner opened none. */
+const second = kept('fleet:second-column');
 
 /**
  * The pages of Fleet beside the conversation: one subject and one list at a time, over the subject that the app
@@ -121,6 +125,8 @@ export function usePages(
 ) {
   const columns = useMedia('(min-width: 75rem)');
   const three = useMedia('(min-width: 137.5rem)');
+  /** The owner hid the second column: only what they open shows there. */
+  const away = !second.use() && columns;
   const { board, target } = scope;
   const groups = everySubject(board, waits, all.items);
   const every = order(groups);
@@ -216,6 +222,7 @@ export function usePages(
     : find(now?.thread, now?.asker ?? (request?.thread === now?.thread ? request?.asker : undefined));
   if (
     columns &&
+    !away &&
     read?.ref &&
     got.some((ref) => same(ref, read.ref)) &&
     !got.some((ref) => same(ref, nextAgent)) &&
@@ -258,7 +265,7 @@ export function usePages(
   /** What the owner opened that takes the second column, or the only page. */
   const over: Kind | undefined =
     subject && (!list || aside || last === 'subject') ? 'subject' : list && !aside ? 'list' : undefined;
-  const shows = over ? (over === 'subject' ? subject?.key : undefined) : columns ? rest : undefined;
+  const shows = over ? (over === 'subject' ? subject?.key : undefined) : columns && !away ? rest : undefined;
 
   const wanted = pages.flatMap((page): Drawn | [] => {
     const { key, ref } = page;
@@ -284,7 +291,7 @@ export function usePages(
   if (recent.join() !== used.join()) use(recent);
 
   /** Without what the owner opened, the second column shows the subject at rest. */
-  const bare = columns && (!list || aside);
+  const bare = columns && !away && (!list || aside);
   /** The app shows this subject by itself, and nothing else is open under it: there is nothing to close. */
   const settled = bare && !!subject && subject.key === rest && !subject.from;
   /** Questions that are answered at once go from one agent to the other, and back, before their answer. */
@@ -309,7 +316,8 @@ export function usePages(
   function listen() {
     set((open) => ({ ...open, subject: settled ? undefined : open.subject && { ...open.subject, writing: false } }));
   }
-  const beside: Beside = columns ? (shown && asks(shown)) || ask : undefined;
+  /** Without the second column, the words of what the first one asks unfold in place. */
+  const beside: Beside = columns ? (shown && asks(shown)) || (away ? undefined : ask) : undefined;
 
   /** Nothing covers what the first column asks. With three columns « Tous les sujets », or a part of it, stays. */
   const clear = () =>
@@ -387,6 +395,7 @@ export function usePages(
         arrival: arrived && (arrived.key === page.key || (arrived.key === atRest && page.key === rest)) ? arrived.arrival : undefined,
         opened: open,
         closes: open && !settled,
+        hides: bare && page.key === rest && (!open || settled),
         walked: !!walked,
         writing: open && !!subject.writing,
         reference: open ? subject.reference : undefined,
@@ -405,7 +414,9 @@ export function usePages(
     subject: shown?.ref ? exactSubjectKey(shown.ref) : null,
     mission: shown?.ref?.missionId,
     /** The second column holds nothing. */
-    empty: columns && !shown && over !== 'list',
+    empty: columns && !away && !shown && over !== 'list',
+    /** The owner hid the second column, and opened nothing there since. */
+    gone: away && !over,
     /** The page that shows beside the conversation, or in its place. */
     page: over === 'list' ? list?.key : shown?.key,
     /** Escape has something to close. */
@@ -425,7 +436,8 @@ export function usePages(
     /** Its page shows, and the focus stays on its name. The field where the owner writes does not leave. */
     walk(id: string) {
       const ref = find(id);
-      if (!ref || writes) return;
+      /** A hidden column stays so, and the conversation keeps its place: only a gesture that opens brings one there. */
+      if (!ref || writes || (away && !over)) return;
       /** What shows already goes on being read. */
       const comes = walked || !same(ref, shown?.ref);
       if (showsBy(ref)) leave('subject', comes);
@@ -460,6 +472,13 @@ export function usePages(
         return { ...open, subject: subject && { ...subject, from: undefined }, list: list && { ...list, from: undefined } };
       });
     },
+    /** Hides the second column. What the owner was writing there keeps its draft. */
+    hide() {
+      second.set(false);
+      leave('subject');
+    },
+    /** The second column comes back, on the subject that the app chooses. */
+    show: () => second.set(true),
     /** Closes this one, or what was opened last, and gives the focus back. Returns the space it was opened from. */
     close(kind = top) {
       const leaves = kind && open[kind];
@@ -491,6 +510,7 @@ export function Pages({
   keys,
   shown,
   close,
+  hide,
   reach,
   talk,
   takeBack,
@@ -505,6 +525,8 @@ export function Pages({
   /** Fleet shows. */
   shown: boolean;
   close: (kind: Kind) => void;
+  /** Hides the second column. */
+  hide: () => void;
   /** Puts a request first in the conversation, and leads there. */
   reach: (item?: Waiting) => () => void;
   /** Writes to the Chief. None when it cannot be written to. */
@@ -520,7 +542,7 @@ export function Pages({
   const { board } = scope;
   return (
     <>
-      {subjects.map(({ key, ref, item, closes, asks, waits, invalid, shown: words, ...page }) => (
+      {subjects.map(({ key, ref, item, closes, hides, asks, waits, invalid, shown: words, ...page }) => (
         <Subject
           key={key}
           {...page}
@@ -538,6 +560,7 @@ export function Pages({
           three={three}
           shown={shown}
           close={closes ? () => close('subject') : undefined}
+          hide={hides ? hide : undefined}
           write={write}
           onSent={onSent}
         />
@@ -548,6 +571,16 @@ export function Pages({
             <h2 tabIndex={-1} className="outline-none">
               Discussion
             </h2>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="-mr-2 ml-auto"
+              aria-label="Masquer la colonne"
+              title="Masquer la colonne"
+              onClick={hide}
+            >
+              <X aria-hidden className="size-4" />
+            </Button>
           </div>
           <p className="mx-(--inset) my-6 text-base">
             {reading ? 'Chargement…' : all.items.length ? 'Aucun fil de mission dans ce relevé.' : all.emptyNotice}

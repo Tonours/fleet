@@ -50,6 +50,8 @@ pub struct Order {
     pub closed_at: Option<String>,
     /// The branch its thread works on now, kept after the thread's row goes.
     pub branch: Option<String>,
+    /// The PR as last read, in the daemon's own JSON.
+    pub seen: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -75,6 +77,7 @@ fn order_row(row: &Row<'_>) -> rusqlite::Result<Order> {
         created_at: row.get("created_at")?,
         closed_at: row.get("closed_at")?,
         branch: row.get("branch")?,
+        seen: row.get("seen")?,
     })
 }
 
@@ -126,6 +129,12 @@ pub(super) fn admit_order_on(
             OrderPhase::Planning,
             at
         ],
+    )?;
+    // An order asks for its plan: a crash after this row must not lose that.
+    execute(
+        conn,
+        "UPDATE threads SET plan = 1 WHERE id = ?",
+        [&thread.id],
     )?;
     add_fact(
         conn,
@@ -260,6 +269,30 @@ impl Storage {
         producer: &str,
         body: &Value,
     ) -> Result<bool, StorageError> {
+        self.step(order, phase, order.seen.as_deref(), kind, producer, body)
+    }
+
+    /// Records what was read of `order`'s PR and the phase it leads to, as
+    /// [`Storage::step_order`] does.
+    pub fn observe_order(
+        &self,
+        order: &Order,
+        phase: OrderPhase,
+        seen: Option<&str>,
+        body: &Value,
+    ) -> Result<bool, StorageError> {
+        self.step(order, phase, seen, "pull", "daemon", body)
+    }
+
+    fn step(
+        &self,
+        order: &Order,
+        phase: OrderPhase,
+        seen: Option<&str>,
+        kind: &str,
+        producer: &str,
+        body: &Value,
+    ) -> Result<bool, StorageError> {
         let mut body = body.clone();
         if phase != order.phase {
             body["phase"] = json!(phase);
@@ -270,8 +303,8 @@ impl Storage {
                 let at = now();
                 let moved = execute(
                     conn,
-                    "UPDATE factory_orders SET phase = ?, seq = seq + 1, closed_at = ? WHERE id = ? AND seq = ? AND closed_at IS NULL",
-                    params![phase, phase.closes().then_some(&at), order.id, order.seq],
+                    "UPDATE factory_orders SET phase = ?, seen = ?, seq = seq + 1, closed_at = ? WHERE id = ? AND seq = ? AND closed_at IS NULL",
+                    params![phase, seen, phase.closes().then_some(&at), order.id, order.seq],
                 )?;
                 if moved != 1 {
                     return Ok(false);

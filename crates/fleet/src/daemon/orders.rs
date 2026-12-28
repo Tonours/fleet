@@ -13,17 +13,25 @@ use crate::json::sha256_hex;
 use crate::storage::db::{
     NewOrder, Order, OrderFact, OrderPhase, Storage, ThreadRecord, ThreadState,
 };
+use judge::{Judgement, judge};
+use look::Pull;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::Duration;
+
+mod judge;
+mod look;
 
 /// The only tier an order runs at (ADR 0055).
 const TIER: &str = "standard";
-/// The evidence a plan handed over gives.
-const PLAN: &str = "plan.ready";
 const SCHEMA: i64 = 1;
+/// How a recipe matches the paths that ask for a higher tier, the only way read here.
+const FLOOR_MATCH: &str = "whole-path-part-any-depth-ignore-case";
+const LOOK_MS: u64 = 60_000;
 const MAX_RECIPE_BYTES: usize = 65_536;
 const MAX_REASON_BYTES: usize = 500;
 
@@ -31,6 +39,23 @@ const MAX_REASON_BYTES: usize = 500;
 #[derive(Debug, Deserialize)]
 struct Recipe {
     tiers: BTreeMap<String, Tier>,
+    #[serde(default)]
+    tier_floors: Floors,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct Floors {
+    #[serde(rename = "match")]
+    how: Option<String>,
+    #[serde(rename = "high-risk", default)]
+    high_risk: Vec<String>,
+}
+
+/// What the order's recipe asks of it.
+struct Asked {
+    evidence: Vec<Evidence>,
+    /// The names of files and folders that ask for a higher tier.
+    floors: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -45,7 +70,7 @@ struct Evidence {
     when: Option<String>,
 }
 
-fn evidence(recipe: &str) -> Result<Vec<Evidence>, String> {
+fn asked(recipe: &str) -> Result<Asked, String> {
     let value: Value = serde_json::from_str(recipe).map_err(|error| error.to_string())?;
     if value["schema_version"] != SCHEMA {
         return Err(format!("its schema_version is not {SCHEMA}"));
@@ -58,7 +83,23 @@ fn evidence(recipe: &str) -> Result<Vec<Evidence>, String> {
     if tier.evidence.is_empty() {
         return Err(format!("its {TIER} tier asks for no evidence"));
     }
-    Ok(tier.evidence)
+    let floors = parsed.tier_floors;
+    if !floors.high_risk.is_empty() && floors.how.as_deref() != Some(FLOOR_MATCH) {
+        return Err(format!("its tier_floors do not match by {FLOOR_MATCH}"));
+    }
+    Ok(Asked {
+        evidence: tier.evidence,
+        floors: floors.high_risk,
+    })
+}
+
+/// The commands an order's change is read with, and where failures are said.
+pub struct OrderTools {
+    pub gh: Option<String>,
+    pub git: String,
+    pub log: Rc<dyn Fn(&str)>,
+    /// Whether the daemon stops: no look starts then.
+    pub stopping: Rc<dyn Fn() -> bool>,
 }
 
 pub struct Orders {
@@ -66,6 +107,12 @@ pub struct Orders {
     threads: Rc<Threads>,
     projects: ProjectCatalog,
     recipe: PathBuf,
+    gh: Option<String>,
+    git: String,
+    log: Rc<dyn Fn(&str)>,
+    stopping: Rc<dyn Fn() -> bool>,
+    /// Why the last look at an order's PR failed, by order.
+    unread: RefCell<HashMap<String, String>>,
 }
 
 impl Orders {
@@ -75,8 +122,14 @@ impl Orders {
         threads: Rc<Threads>,
         projects: ProjectCatalog,
         claude_home: &str,
+        tools: OrderTools,
     ) -> Self {
         Self {
+            gh: tools.gh,
+            git: tools.git,
+            log: tools.log,
+            stopping: tools.stopping,
+            unread: RefCell::default(),
             storage,
             threads,
             projects,
@@ -95,7 +148,7 @@ impl Orders {
         if text.len() > MAX_RECIPE_BYTES {
             return Err(refused(format!("it is over {MAX_RECIPE_BYTES} bytes")));
         }
-        evidence(&text).map_err(refused)?;
+        asked(&text).map_err(refused)?;
         Ok(text)
     }
 
@@ -172,18 +225,103 @@ impl Orders {
         Ok(shown)
     }
 
+    /// The judgement of an order on its record, and the PR last read.
+    fn judged(&self, order: &Order) -> CallResult<(Judgement, Option<Pull>)> {
+        let asked = asked(&order.recipe).map_err(|why| {
+            CallError::other(format!("order {}: its recipe is unusable: {why}", order.id))
+        })?;
+        let facts = self.storage.order_facts(&order.id)?;
+        let pull: Option<Pull> = order
+            .seen
+            .as_deref()
+            .and_then(|seen| serde_json::from_str(seen).ok());
+        Ok((judge(&asked.evidence, &facts, pull.as_ref()), pull))
+    }
+
+    /// Looks at the PR of every open order, once.
+    pub async fn sweep(&self) -> CallResult<()> {
+        if self.storage.paused()? {
+            return Ok(());
+        }
+        for order in self.storage.open_orders()? {
+            if super::gh::paused() {
+                break;
+            }
+            match self.look_at(&order).await {
+                Ok(()) => {
+                    self.unread.borrow_mut().remove(&order.id);
+                }
+                Err(Look::Storage(error)) => return Err(error),
+                Err(Look::Unread(why)) => {
+                    let known = self
+                        .unread
+                        .borrow_mut()
+                        .insert(order.id.clone(), why.clone());
+                    if known.as_ref() != Some(&why) {
+                        (self.log)(&format!("orders: {} is not read: {why}", order.id));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    async fn look_at(&self, order: &Order) -> Result<(), Look> {
+        let asked = asked(&order.recipe).map_err(Look::Unread)?;
+        let pull = self
+            .look(order, &asked.floors)
+            .await
+            .map_err(Look::Unread)?;
+        let seen = pull.as_ref().map(|pull| json!(pull).to_string());
+        let facts = self.storage.order_facts(&order.id)?;
+        let judgement = judge(&asked.evidence, &facts, pull.as_ref());
+        if seen == order.seen && judgement.phase == order.phase {
+            return Ok(());
+        }
+        let mut body = json!({ "pull": pull });
+        if judgement.phase == OrderPhase::Delivered {
+            body["missing"] = json!(judgement.missing());
+            body["hold"] = json!(judgement.hold);
+        }
+        // A step taken meanwhile is judged at the next look.
+        self.storage
+            .observe_order(order, judgement.phase, seen.as_deref(), &body)?;
+        Ok(())
+    }
+
+    /// Looks at the PRs of open orders until the daemon stops.
+    fn watch(self: Rc<Self>) {
+        tokio::task::spawn_local(super::call_guard::named_loop("orders", async move {
+            while !(self.stopping)() {
+                if let Err(error) = self.sweep().await {
+                    (self.log)(&format!("orders: {}", error.message()));
+                }
+                tokio::time::sleep(Duration::from_millis(LOOK_MS)).await;
+            }
+        }));
+    }
+
     fn summary(&self, order: &Order) -> CallResult<Value> {
         let state = self
             .storage
             .thread(&order.thread)?
             .map(|thread| thread.state);
-        let (who, action) = next(&self.storage, order, state)?;
+        let (judgement, pull) = self.judged(order)?;
+        let (who, action) = match self.unread.borrow().get(&order.id) {
+            Some(why) if order.closed_at.is_none() => (
+                "fleet",
+                format!("reads the PR again; the last try failed: {why}"),
+            ),
+            _ => next(&self.storage, order, state, &judgement, pull.as_ref())?,
+        };
         Ok(json!({
             "id": order.id,
             "project": order.project,
             "slug": order.slug,
             "phase": order.phase,
             "thread": { "id": order.thread, "state": state },
+            "pr": pull.map(|pull| pull.url),
+            "hold": judgement.hold,
             "next": { "who": who, "action": action },
         }))
     }
@@ -200,15 +338,8 @@ impl Orders {
         };
         let order = self.known(&id)?;
         let mut shown = self.summary(&order)?;
-        let asked = evidence(&order.recipe).map_err(|why| {
-            CallError::other(format!("order {id}: its recipe is unusable: {why}"))
-        })?;
         let recorded = self.storage.order_facts(&id)?;
-        let missing: Vec<Value> = asked
-            .iter()
-            .filter(|e| e.name != PLAN || plan_digest(&recorded).is_none())
-            .map(|e| json!({ "name": e.name, "from": e.from, "when": e.when }))
-            .collect();
+        let (judgement, pull) = self.judged(&order)?;
         let facts: Vec<Value> = recorded
             .into_iter()
             .map(|fact| {
@@ -224,7 +355,9 @@ impl Orders {
             ("repo", json!(order.repo)),
             ("tier", json!(order.tier)),
             ("recipe", json!(order.recipe_digest)),
-            ("missing", json!(missing)),
+            ("evidence", json!(judgement.evidence)),
+            ("missing", json!(judgement.missing())),
+            ("pull", json!(pull)),
             ("facts", json!(facts)),
             ("createdAt", json!(order.created_at)),
             ("closedAt", json!(order.closed_at)),
@@ -313,16 +446,50 @@ fn plan_digest(facts: &[OrderFact]) -> Option<&str> {
         .and_then(|fact| fact.body["digest"].as_str())
 }
 
-/// Who acts next on an order, and on what. A thread's state says nothing of
-/// how far its work is: only the phase tells planning from building.
+/// Why a look at a PR gave nothing.
+enum Look {
+    Storage(CallError),
+    Unread(String),
+}
+
+impl From<crate::storage::db::StorageError> for Look {
+    fn from(error: crate::storage::db::StorageError) -> Self {
+        Self::Storage(error.into())
+    }
+}
+
+/// Who acts next on an order, and on what. The evidence says it first; a thread
+/// matters only while the next piece is its agent's to give.
 fn next(
     storage: &Storage,
     order: &Order,
     thread: Option<ThreadState>,
+    judgement: &Judgement,
+    pull: Option<&Pull>,
 ) -> CallResult<(&'static str, String)> {
     if order.closed_at.is_some() {
         return Ok(("nobody", format!("the order is {}", order.phase)));
     }
+    if let Some(hold) = &judgement.hold {
+        return Ok(("owner", hold.clone()));
+    }
+    if let (OrderPhase::Ready, Some(pull)) = (order.phase, pull) {
+        return Ok(("owner", format!("merge {} on GitHub", pull.url)));
+    }
+    let work = match judgement.first_missing() {
+        Some(piece) if piece.state == judge::Standing::Waiting => {
+            return Ok(("github", piece.why.clone().unwrap_or_default()));
+        }
+        Some(piece) if pull.is_some() => {
+            format!(
+                "{}: {}",
+                piece.name,
+                piece.why.as_deref().unwrap_or("missing")
+            )
+        }
+        _ if order.phase == OrderPhase::Building => "its agent builds the plan".into(),
+        _ => "its agent writes the plan".into(),
+    };
     let abandon = format!(
         "`fleet order abandon {} --reason <text>`, then start it again",
         order.id
@@ -346,22 +513,17 @@ fn next(
             None => format!("its agent is blocked: look at the pane of {}", order.thread),
         },
         Some(ThreadState::Sleeping) => format!(
-            "its agent sleeps until an event wakes it, or `fleet thread steer {}`",
+            "its agent sleeps; `fleet thread steer {}` wakes it for {work}",
             order.thread
         ),
-        Some(ThreadState::Working) => {
-            let work = match order.phase {
-                OrderPhase::Admitted | OrderPhase::Planning => "its agent writes the plan",
-                _ => "its agent is at work",
-            };
-            return Ok(("agent", work.into()));
-        }
+        Some(ThreadState::Working) => return Ok(("agent", work)),
     };
     Ok(("owner", action))
 }
 
 pub(super) fn order_methods(methods: &mut Methods, orders: Orders, asks: &Rc<Asks>) {
     let orders = Rc::new(orders);
+    Rc::clone(&orders).watch();
     let (plan, asks) = (Rc::clone(&orders), Rc::clone(asks));
     methods.insert(
         "order-plan".into(),

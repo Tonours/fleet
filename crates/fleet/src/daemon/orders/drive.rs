@@ -2,7 +2,7 @@
 //! left for it to give. No model decides it, and it ends by itself.
 
 use super::Orders;
-use super::judge::{Judgement, PLAN, Standing};
+use super::judge::{CHECKS, PLAN, Piece, Standing};
 use super::look::{CheckState, Pull};
 use crate::daemon::socket::CallResult;
 use crate::storage::db::OrderFact;
@@ -25,42 +25,63 @@ fn given(facts: &[OrderFact]) -> impl Iterator<Item = &OrderFact> {
     facts.iter().rev().filter(|fact| fact.kind != "pull")
 }
 
-fn change(pull: Option<&Pull>) -> Value {
-    json!(pull.map(|pull| &pull.change))
+/// What a wake or a stall is about: the same pieces missing of the same change.
+fn about(owed: &[(String, String)], pull: Option<&Pull>) -> Value {
+    let names: Vec<&str> = owed.iter().map(|(name, _)| name.as_str()).collect();
+    json!({ "lacks": names, "change": pull.map(|pull| &pull.change) })
+}
+
+fn is_about(fact: &OrderFact, kind: &str, about: &Value) -> bool {
+    let same = |key: &str| fact.body[key] == about[key];
+    fact.kind == kind && same("lacks") && same("change")
 }
 
 /// Why the order waits for its owner, when its agent brought nothing new.
-pub fn stalled(facts: &[OrderFact], pull: Option<&Pull>) -> Option<String> {
+pub fn stalled(evidence: &[Piece], facts: &[OrderFact], pull: Option<&Pull>) -> Option<String> {
     let last = given(facts).next()?;
-    (last.kind == STALLED && last.body["change"] == change(pull)).then(|| {
+    is_about(last, STALLED, &about(&owed(evidence, pull), pull)).then(|| {
         format!(
             "its agent was woken {WAKES} times and brought nothing new: look at its thread, then `fleet order retry <id>`"
         )
     })
 }
 
+/// Whether a wake asked for when the record held `at` facts still says what is
+/// left.
+pub fn still_due(facts: &[OrderFact], at: usize) -> bool {
+    let mut later = facts.iter().skip(at);
+    later.all(|fact| ["pull", WAKE].contains(&fact.kind.as_str()))
+}
+
 /// What the agent has to give now, none while anything else runs or is unknown.
-fn owed(judgement: &Judgement, pull: Option<&Pull>) -> Vec<(String, String)> {
+fn owed(evidence: &[Piece], pull: Option<&Pull>) -> Vec<(String, String)> {
     let unsettled = |pull: &Pull| {
         let mut states = pull.checks.iter().map(|check| check.state);
         states.any(|state| matches!(state, CheckState::Running | CheckState::Unread))
     };
-    let missing: Vec<_> = judgement
-        .evidence
-        .iter()
-        .filter(|piece| !piece.state.is_given())
-        .collect();
-    let others = missing.iter().any(|piece| piece.state != Standing::Missing);
-    if judgement.hold.is_some() || others || pull.is_some_and(unsettled) {
+    let is = |name: &str, state: Standing| {
+        let mut all = evidence.iter();
+        all.any(|piece| piece.name == name && piece.state == state)
+    };
+    // A review that waits for red checks waits for the agent.
+    let red = is(CHECKS, Standing::Missing);
+    let others = evidence.iter().any(|piece| match piece.state {
+        Standing::Unread => true,
+        Standing::Waiting => !red,
+        _ => false,
+    });
+    if others || pull.is_some_and(unsettled) {
         return Vec::new();
     }
-    if pull.is_none() && missing.iter().all(|piece| piece.name != PLAN) {
+    if pull.is_none() && !is(PLAN, Standing::Missing) {
         let build = "build the plan, then open its draft PR and hand it over";
         return vec![("the change".into(), build.into())];
     }
-    missing
-        .into_iter()
-        .take(if pull.is_some() { usize::MAX } else { 1 })
+    evidence
+        .iter()
+        .filter(|piece| piece.state == Standing::Missing)
+        // Before the PR, each other piece only says that there is none.
+        .filter(|piece| pull.is_some() || piece.name == PLAN)
         .map(|piece| {
             let why = piece.why.clone().unwrap_or_else(|| "missing".into());
             (piece.name.clone(), why)
@@ -81,18 +102,14 @@ impl Orders {
             return Ok(());
         }
         let (judgement, pull) = self.judged(&order)?;
-        let owed = owed(&judgement, pull.as_ref());
-        if owed.is_empty() {
+        let owed = owed(&judgement.evidence, pull.as_ref());
+        if owed.is_empty() || judgement.hold.is_some() {
             return Ok(());
         }
-        let names: Vec<&str> = owed.iter().map(|(name, _)| name.as_str()).collect();
-        let body = json!({ "lacks": names, "change": change(pull.as_ref()) });
+        let body = about(&owed, pull.as_ref());
         let facts = self.storage.order_facts(id)?;
-        let same = |fact: &&OrderFact| {
-            let same = |key: &str| fact.body[key] == body[key];
-            fact.kind == WAKE && same("lacks") && same("change")
-        };
-        let woken = given(&facts).take_while(same).count();
+        let woken = given(&facts).take_while(|fact| is_about(fact, WAKE, &body));
+        let woken = woken.count();
         let patience = REST_MS * [1, 3, 9][woken.min(2)];
         if rested < patience
             || (rested < LONGEST_MS && self.threads.works_aside(&order.thread).await?)
@@ -103,7 +120,9 @@ impl Orders {
         let Some(thread) = self.storage.thread(&order.thread)? else {
             return Ok(());
         };
-        let moved = self.storage.order(id)?.as_ref() != Some(&order);
+        let rests = self.threads.rests(&order.thread)?;
+        let moved = rests.is_none_or(|rested| rested < patience)
+            || self.storage.order(id)?.as_ref() != Some(&order);
         if moved || (self.stopping)() || self.storage.paused()? {
             return Ok(());
         }

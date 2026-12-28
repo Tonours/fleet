@@ -117,11 +117,13 @@ impl Threads {
                 .is_some_and(|jobs| !jobs.listed(id).is_empty())
             || self.storage.open_thread_question(id)?.is_some()
             || self.storage.waiting_answer(id)?
+            || self.storage.workers_question(id)?
             || !self.storage.pending_wakes(id)?.is_empty();
         Ok(rested.filter(|_| !awaited))
     }
 
-    /// Whether the pane of a resting agent still runs something in its background.
+    /// Whether the pane of a resting agent still runs something in its background,
+    /// for all its screen says.
     pub(crate) async fn works_aside(&self, id: &str) -> CallResult<bool> {
         let session = match self.storage.thread(id)? {
             Some(thread) if thread.state == ThreadState::Working => self.open_session(&thread)?,
@@ -131,7 +133,10 @@ impl Threads {
             return Ok(false);
         };
         let block = reset_block(&*self.panes, &session.harness, &session.id, "thread").await?;
-        Ok(matches!(block, Some(ScreenBlock::Background(_))))
+        Ok(matches!(
+            block,
+            Some(ScreenBlock::Background(_) | ScreenBlock::Unreadable(_))
+        ))
     }
 
     /// Since when the agent rests, once that is long enough to end its session.

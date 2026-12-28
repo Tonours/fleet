@@ -1805,6 +1805,27 @@ fn an_agent_at_rest_is_woken_with_what_is_left_until_its_owner_has_to_look() {
 }
 
 #[test]
+fn a_change_handed_over_whose_check_fails_still_wakes_its_agent() {
+    run(async {
+        let made = Reviewed::new().await;
+        let red = made
+            .line
+            .pull(|pull| set_runs(pull, runs(&[("test", 15, "FAILURE")])));
+        made.line.answer(&[red]);
+        let said = json!({"checks": "c", "spec": "s"});
+        let thread = made.line.thread();
+        made.orders
+            .submit(&thread, Some(&said))
+            .await
+            .expect("submit");
+        made.asleep(|_| wakes(&made.line.env).len() == 1).await;
+        let told = &wakes(&made.line.env)[0];
+        assert!(told.contains("checks.required: test failed"), "{told}");
+        assert!(!told.contains("review.logic"), "{told}");
+    });
+}
+
+#[test]
 fn an_order_that_waits_for_others_wakes_nobody() {
     run(async {
         let made = Reviewed::new().await;

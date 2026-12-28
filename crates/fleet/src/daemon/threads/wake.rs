@@ -1,4 +1,5 @@
 use super::*;
+use crate::daemon::orders::drive;
 
 impl Threads {
     pub(super) fn wake_log(&self, id: &str, line: &str) {
@@ -123,10 +124,15 @@ impl Threads {
                 }
                 continue;
             }
-            // What an order lacked is no matter once it closed.
-            if let Some((_, order)) = wake.key.split_once(":order:") {
+            // What an order lacked is no matter once it closed or its agent gave it.
+            if let Some((_, order)) = wake.key.split_once(":order:")
+                && let Some((order, at)) = order.rsplit_once(':')
+            {
                 let open = self.storage.open_order_of(id)?;
-                if open.is_none_or(|open| !order.starts_with(&format!("{}:", open.id))) {
+                let facts = self.storage.order_facts(order)?;
+                if open.is_none_or(|open| open.id != order)
+                    || !drive::still_due(&facts, at.parse().unwrap_or(0))
+                {
                     self.storage.drop_wake(&wake.key)?;
                     continue;
                 }

@@ -2480,6 +2480,8 @@ enum StartMode {
     Now,
     Check,
     Item(String),
+    /// An order's thread, admitted with its order.
+    Order(Box<crate::storage::db::NewOrder>),
     PrEvent(Box<crate::storage::db::SpecialistStart>),
 }
 

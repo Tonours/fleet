@@ -274,6 +274,8 @@ mod fix_grants;
 mod reuse;
 pub use fix_grants::FixGrant;
 mod migrations;
+mod orders;
+pub use orders::{NewOrder, Order, OrderFact, OrderPhase};
 pub(crate) mod proposals;
 mod questions;
 mod queue;

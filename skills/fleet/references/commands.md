@@ -127,6 +127,7 @@ Accepted from the owner's shell, any open session of `chief-of-staff` (exchange 
 
 Owner's terminal only, outside every Fleet pane; every model session is refused:
 
+- `fleet order start <project> --slug <slug> --task <text>`, `fleet order show [<order-id>]`, `fleet order abandon <order-id> --reason <text>`: one request carried as one change, on a project whose file has `orders: true`.
 - `fleet run --thread <thread> [--resource <name>] -- <command> [args...]`: run a long command as a daemon child of a working, blocked or sleeping thread; prints `{ job, log }` and wakes the thread with the exit code and the last 10 log lines. The cwd stays inside the thread's folder; a three-hour job is killed. `--resource` serializes jobs that share a bench or a device across threads (`queued` counts the jobs ahead).
 - `fleet schedule edit <id> --revision=<sha256> --changes=<json>`: only the fields the owner asked for; reopen after a conflict or an uncertain save. The daemon refuses any caller but the OS owner (`owner action refused: ...` from the socket, `only the owner can edit schedules` from the handler).
 - `fleet automation acknowledge <event>`: release a `verify-needed` hold once the owner checked the outcome; any other caller gets `only the OS owner can acknowledge an automation`.

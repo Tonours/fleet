@@ -83,6 +83,7 @@ fn project(slug: &str) -> ProjectSpec {
         setup: None,
         worktree: Default::default(),
         queue: None,
+        orders: false,
     }
 }
 

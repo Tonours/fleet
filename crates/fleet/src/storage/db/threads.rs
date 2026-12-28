@@ -26,7 +26,7 @@ impl Storage {
         thread: &NewThread,
         slack: Option<&SlackStart>,
     ) -> Result<ThreadRecord, StorageError> {
-        self.record_thread_for(thread, slack, None, None, None, None)
+        self.record_thread_for(thread, slack, None, None, None, None, None)
     }
 
     /// Records the thread queued start `item` becomes and sets the item
@@ -37,7 +37,16 @@ impl Storage {
         thread: &NewThread,
         item: &str,
     ) -> Result<ThreadRecord, StorageError> {
-        self.record_thread_for(thread, None, Some(item), None, None, None)
+        self.record_thread_for(thread, None, Some(item), None, None, None, None)
+    }
+
+    /// Records the thread of `order` and admits the order with it, in one transaction.
+    pub fn record_order_thread(
+        &self,
+        thread: &NewThread,
+        order: &NewOrder,
+    ) -> Result<ThreadRecord, StorageError> {
+        self.record_thread_for(thread, None, None, None, None, None, Some(order))
     }
 
     /// Recheck the original specialist event and bind its worker in the admission transaction.
@@ -57,7 +66,7 @@ impl Storage {
         guard: Option<&SpecialistStart>,
     ) -> Result<ThreadRecord, StorageError> {
         let url = format!("https://github.com/{repo}/pull/{number}");
-        self.record_thread_for(thread, None, None, guard, Some((number, &url)), None)
+        self.record_thread_for(thread, None, None, guard, Some((number, &url)), None, None)
     }
 
     pub fn thread_pr_target(&self, thread: &str) -> Result<Option<String>, StorageError> {
@@ -70,6 +79,7 @@ impl Storage {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn record_thread_for(
         &self,
         thread: &NewThread,
@@ -78,8 +88,9 @@ impl Storage {
         guard: Option<&SpecialistStart>,
         target: Option<(i64, &str)>,
         mission: Option<(&MissionBinding, Option<&str>)>,
+        order: Option<&NewOrder>,
     ) -> Result<ThreadRecord, StorageError> {
-        self.with("record thread", |conn| transaction(conn, guard.is_some() || mission.is_some(), || {
+        self.with("record thread", |conn| transaction(conn, guard.is_some() || mission.is_some() || order.is_some(), || {
             if let Some(guard) = guard {
                 let status = guard.status_on(conn, true)?;
                 if status == Followup::Busy {
@@ -133,6 +144,9 @@ impl Storage {
             }
             if let Some(guard) = guard {
                 guard.bind(conn, &thread.id)?;
+            }
+            if let Some(order) = order {
+                orders::admit_order_on(conn, order, thread, &at)?;
             }
             if let Some((number,url))=target {
                 execute(conn,"INSERT INTO thread_pr_targets(thread,url) VALUES(?,?)",params![thread.id,url])?;

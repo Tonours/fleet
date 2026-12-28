@@ -131,6 +131,7 @@ pub fn project() -> ProjectSpec {
         setup: None,
         worktree: Default::default(),
         queue: None,
+        orders: false,
     }
 }
 

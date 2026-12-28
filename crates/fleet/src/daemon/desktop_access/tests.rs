@@ -71,6 +71,7 @@ fn spec(slug: &str, kind: HarnessKind, repos: &[&Path]) -> ProjectSpec {
         setup: None,
         worktree: Default::default(),
         queue: None,
+        orders: false,
     }
 }
 

@@ -509,6 +509,8 @@ pub struct ProjectSpec {
     pub setup: Option<String>,
     pub worktree: WorktreePolicy,
     pub queue: Option<String>,
+    /// Whether the owner may start orders in this project.
+    pub orders: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1459,6 +1461,7 @@ pub struct ProjectFrontmatter {
     pub setup: Option<String>,
     pub worktree: WorktreePolicy,
     pub queue: Option<String>,
+    pub orders: bool,
 }
 
 pub fn parse_project_frontmatter(value: &Value) -> Result<ProjectFrontmatter, Vec<Issue>> {
@@ -1557,6 +1560,7 @@ fn project_frontmatter(ctx: &mut Ctx, value: &Value) -> Option<ProjectFrontmatte
     let linear = optional(ctx, map, "linear", project_linear);
     let setup = optional(ctx, map, "setup", non_empty);
     let queue = optional(ctx, map, "queue", queue_name);
+    let orders = optional(ctx, map, "orders", boolean);
     let worktree = match map.get("worktree") {
         Some(value) => ctx.at("worktree", |ctx| worktree_policy(ctx, Some(value)))?,
         None => WorktreePolicy::default(),
@@ -1588,6 +1592,7 @@ fn project_frontmatter(ctx: &mut Ctx, value: &Value) -> Option<ProjectFrontmatte
             "setup",
             "worktree",
             "queue",
+            "orders",
         ],
     );
     Some(ProjectFrontmatter {
@@ -1628,6 +1633,7 @@ fn project_frontmatter(ctx: &mut Ctx, value: &Value) -> Option<ProjectFrontmatte
         } else {
             None
         },
+        orders: orders.unwrap_or(false),
     })
 }
 

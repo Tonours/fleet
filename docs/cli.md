@@ -23,7 +23,7 @@ An error says the cause first, then the next step when one holds for the caller:
 
 When the daemon answers `unavailable` (its process scan was late, so it could not identify the caller and decided nothing), the CLI asks once more after one second. If the second answer is also `unavailable`, it prints the refusal and exits 1. The board feed (`topo --json`) does not retry. A call that meets a late scan twice can therefore take about 18 s (7 s, the pause, then a second full wait); a script around `fleet` should allow for it.
 
-The CLI waits 10 s for an answer. `topo --json` waits 2 s. Some commands wait longer: 75 s for `--wait`, `thread prune`, `schedule show` and `schedule edit`, 120 s for `fresh`, and 300 s for `thread start`, `thread sleep`, `thread cost`, `thread resolve`, `thread handover`, `review`, `react`, `merge`, `proof`, `job stop` and `ahead`. Past that it prints `daemon is busy: no answer within <n> ms; the command may still run: if it changes something, check that before you repeat it` and exits 1. A daemon that is down gives `cannot reach the fleet daemon at <socket>: <reason>`.
+The CLI waits 10 s for an answer. `topo --json` waits 2 s. Some commands wait longer: 75 s for `--wait`, `thread prune`, `schedule show` and `schedule edit`, 120 s for `fresh`, and 300 s for `thread start`, `thread sleep`, `thread cost`, `thread resolve`, `thread handover`, `review`, `react`, `merge`, `order start`, `proof`, `job stop` and `ahead`. Past that it prints `daemon is busy: no answer within <n> ms; the command may still run: if it changes something, check that before you repeat it` and exits 1. A daemon that is down gives `cannot reach the fleet daemon at <socket>: <reason>`.
 
 ## Who may call what
 
@@ -44,7 +44,7 @@ The daemon identifies the caller from its process, never from an argument. Anyth
 | Owner or the interlocutor's exchange pane | `review`, `thread prune` |
 | Owner, the chief acting on your own request (below), and the specialist or coordinator that controls the thread | `thread steer` |
 | Owner or any open session | `react`, `topo`, `control`, `logs`, `metrics`, `day`, `schedule list <after-routine-name>`; the `board`, `series` and `timeline` methods behind them. An ended session or an unverified caller is refused. Sessions get the board view; opening an item (a question, a proposal or an unknown effect) goes through `item` and stays with the owner and the interlocutor. |
-| OS owner outside Fleet panes | `run`, `mode <name>`, `schedule edit`, `automation acknowledge`, `ahead list`, `ahead show`, `ahead cancel`, `ahead retry`, `ahead settle`, `ahead publish`; the independent `watchdog` process uses owner-only observation methods |
+| OS owner outside Fleet panes | `order start`, `order show`, `order abandon`, `run`, `mode <name>`, `schedule edit`, `automation acknowledge`, `ahead list`, `ahead show`, `ahead cancel`, `ahead retry`, `ahead settle`, `ahead publish`; the independent `watchdog` process uses owner-only observation methods |
 | Sessions | `proof`, `ask`, `answer`, `question`, `withdraw-question`, `note`, `activity`, `inbox`, `answer-worker`, `propose`, `remember`, `ask thread`, `thread done`; `hook` is for the harness |
 
 Details:
@@ -358,6 +358,27 @@ Rejects a proposal with a reason.
 ### fleet settle \<proposal-id\> \<done|failed\>
 
 Settles an effect left `unknown`, once the source is checked.
+
+### fleet order start, fleet order show and fleet order abandon
+
+An order is one request carried as one change ([ADR 0055](adr/0055-an-order-carries-one-change-to-its-merge-on-recorded-evidence.md)). It keeps its state when the daemon restarts and after its thread is pruned.
+
+```sh
+fleet order start api --slug fix-login --task "Fix the login redirect."
+fleet order show
+fleet order show o4k2m9x7qa
+fleet order abandon o4k2m9x7qa --reason "The plan solves another problem."
+```
+
+`fleet order start` records the order and starts its thread, which writes a plan. The project's file needs `orders: true` ([Configuration](configuration.md#project-files)). The same project, slug, repository and task answer the order already open, with `"created": false`, and start nothing. The start takes no place in the project's `queue` and does not use its `relay`.
+
+The order keeps the text and digest of `workflow/runtime/factory-recipe.json`, read in the Claude home where Etabli installs it. A later recipe does not change an open order. A missing recipe, or one with another `schema_version`, refuses the start.
+
+`fleet order show` lists the open orders: phase, thread, and who acts next. With an id it adds the evidence still missing, which party gives it, and every recorded step.
+
+`fleet order abandon` closes an order and records why. Its thread and branch stay: end the thread with `fleet thread resolve`.
+
+This is the first part of the line. No evidence is recorded yet, an order stays in `planning` until you abandon it, and `fleet merge` and the thread's messages still treat its PR as any other. Leave `orders` off until those parts ship.
 
 ### fleet merge \<pr-url\>
 

@@ -100,6 +100,9 @@ pub const USAGE: &str = "usage: fleet <command>
   followup cancel <id>
   queue max <name> <n>
   queue hold <name> on|off
+  order start <project> --slug <slug> (--task <text> | --task-file <path>) [--repo <path>]
+  order show [<order-id>]
+  order abandon <order-id> --reason <text>
   automation list
   automation acknowledge <event>
   schedule list <after-routine-name>
@@ -351,6 +354,16 @@ fn command(name: &str) -> Option<Command> {
         ),
         "job" => ((2, 2), NO_OPTIONS),
         "queue" => ((0, 3), NO_OPTIONS),
+        "order" => (
+            (1, 2),
+            &[
+                ("slug", Kind::Text),
+                ("task", Kind::Text),
+                ("task-file", Kind::Text),
+                ("repo", Kind::Text),
+                ("reason", Kind::Text),
+            ],
+        ),
         "followup" => (
             (1, 2),
             &[
@@ -636,6 +649,30 @@ fn ask_call(positionals: &[String], values: &Values) -> Result<Call, Refusal> {
         ),
     };
     Ok(call.within(if wait { WAIT_TIMEOUT_MS } else { TIMEOUT_MS }))
+}
+
+fn order_call(positionals: &[String], values: &Values) -> Result<Call, Refusal> {
+    let takes = |keys: &[&str]| values.0.keys().all(|key| keys.contains(&key.as_str()));
+    match (positionals[0].as_str(), positionals.get(1)) {
+        ("start", Some(project)) if takes(&["slug", "task", "task-file", "repo"]) => {
+            let mut params = Map::new();
+            params.insert("project".to_string(), json!(project));
+            params.insert("slug".to_string(), json!(values.required("slug")?));
+            let task = bounded(values.text_of("task", "task-file")?, "task", MAX_ASK_BYTES)?;
+            params.insert("task".to_string(), json!(task));
+            insert_text(&mut params, values, "repo");
+            Ok(Call::new("order-start", Some(Value::Object(params))).within(THREAD_TIMEOUT_MS))
+        }
+        ("show", None) if takes(&[]) => Ok(Call::new("order-show", None)),
+        ("show", Some(id)) if takes(&[]) => Ok(Call::new("order-show", Some(json!({ "id": id })))),
+        ("abandon", Some(id)) if takes(&["reason"]) => Ok(Call::new(
+            "order-abandon",
+            Some(json!({ "id": id, "reason": values.required("reason")? })),
+        )),
+        _ => usage_error(
+            "order expects start <project> with --slug and a task, show [<order-id>] or abandon <order-id> --reason <text>",
+        ),
+    }
 }
 
 fn thread_call(positionals: &[String], values: &Values) -> Result<Call, Refusal> {
@@ -1117,6 +1154,7 @@ fn build(name: &str, positionals: &[String], values: &Values) -> Result<Call, Re
                 "queue expects no argument, remove <item-id>, max <name> <n> or hold <name> on|off",
             ),
         },
+        "order" => order_call(positionals, values),
         "followup" => followup_call(positionals, values),
         "schedule" => {
             if positionals[0] == "list" && !values.has("revision") && !values.has("changes") {

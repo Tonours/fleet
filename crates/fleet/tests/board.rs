@@ -265,6 +265,7 @@ fn project(slug: &str, kind: HarnessKind, repos: &[&str]) -> ProjectSpec {
         setup: None,
         worktree: Default::default(),
         queue: None,
+        orders: false,
     }
 }
 

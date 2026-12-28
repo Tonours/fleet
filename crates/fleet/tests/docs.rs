@@ -160,6 +160,9 @@ fn protocol_document_has_a_method_table() {
         "desktop-attention",
         "desktop-blockages",
         "desktop-decision",
+        "order-start",
+        "order-show",
+        "order-abandon",
     ] {
         assert_eq!(
             methods.get(private).map(String::as_str),

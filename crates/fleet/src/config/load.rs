@@ -402,6 +402,7 @@ fn load_project(
         setup: parsed.setup,
         worktree: parsed.worktree,
         queue: parsed.queue,
+        orders: parsed.orders,
     })
 }
 

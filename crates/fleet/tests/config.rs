@@ -197,6 +197,7 @@ fn loads_every_field_of_the_spec_types_with_defaults_applied() {
             setup: None,
             worktree: Default::default(),
             queue: None,
+            orders: false,
         }]
     );
     assert_eq!(autonomy_of(agent, "github.comment"), AutonomyLevel::Prepare);
@@ -1001,6 +1002,27 @@ fn loads_a_project_queue_from_its_file() {
     });
     let config = loaded(load_config_dir(&fixture.config_dir()));
     assert_eq!(config.projects[0].queue.as_deref(), Some("boxes"));
+    assert!(!config.projects[0].orders);
+}
+
+#[test]
+fn a_project_takes_orders_only_when_its_file_says_so() {
+    let file = |orders: &str| {
+        write_fleet(FleetFixture {
+            projects: files(&[(
+                "ops.md",
+                &project_file_default(&format!(
+                    "goal: Ops\ndir: /w\nthreadHarness:\n  kind: claude\norders: {orders}\n"
+                )),
+            )]),
+            ..FleetFixture::default()
+        })
+    };
+    for (text, on) in [("true", true), ("false", false)] {
+        let config = loaded(load_config_dir(&file(text).config_dir()));
+        assert_eq!(config.projects[0].orders, on);
+    }
+    expect_refused(&file("1").config_dir(), &["projects/ops.md: orders"]);
 }
 
 // it: refuses the resume and rotation wakes as project rules

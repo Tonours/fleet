@@ -444,6 +444,9 @@ version. Parameters below are required unless marked optional. Use the
 | `mode-set` | `owner-terminal` | `name`, optional boolean `force`, optional `from` (the mode the caller saw running, `null` for the base config; refused when another runs) | `mode`, `status`: `restarting`, `restart-pending` or `unchanged` | `internal` |
 | `agent-inbox` | `session` | Operation and optional reply | Recipient's message or reply acknowledgement | `internal` |
 | `work-report` | `session` | [Current phase, next step, dependencies and optional result](cli.md#fleet-activity---json-report) | Calling thread and observation time in milliseconds | `internal` |
+| `order-abandon` | `owner-terminal` | `id`, `reason` | Closed order | `internal` |
+| `order-show` | `owner-terminal` | Optional `id` | Open orders, or one order with its missing evidence and steps | `internal` |
+| `order-start` | `owner-terminal` | `project`, `slug`, `task`, optional `repo` | Order and whether this call created it | `internal` |
 | `note` | `session` | `text` or `clear: true` | `thread`, `note`, and `at` for a saved note | `internal` |
 | `pause` | `owner` | None | `paused: true` | `internal` |
 | `project-add` | `any` | `slug`, `goal`, `threadHarness`, `instructions`, optional `dir` and `repos` | Added project and configuration status or a proposal | `internal` |

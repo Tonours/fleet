@@ -254,6 +254,11 @@ impl BoardWorker {
         Ok(tx)
     }
 
+    /// Another read runs, or waits for its turn.
+    pub(super) fn busy(&self) -> bool {
+        self.gate.available_permits() == 0
+    }
+
     async fn acquire(&self) -> CallResult<OwnedSemaphorePermit> {
         tokio::time::timeout(
             Duration::from_secs(2),
@@ -387,6 +392,9 @@ fn board_thread_view(rows: &BoardRows, thread: &ThreadRecord) -> Value {
     );
     if let Some(incidents) = rows.incidents.get(&thread.id) {
         view["ciHistory"] = to_json(incidents);
+    }
+    if let (Some(pr), Some(title)) = (view["pr"].as_object_mut(), rows.titles.get(&thread.id)) {
+        pr.insert("title".into(), json!(title));
     }
     view
 }
@@ -1201,6 +1209,7 @@ fn add_signals(rows: &BoardRows, thread: &ThreadRecord, view: &mut Value) {
         Some(wake) => json!(wake_label(wake.rule, wake.cause.as_deref())),
         None => Value::Null,
     };
+    // One word for the PR: it gives the checks or the review, never both. Desktop reads the end of a fact by it.
     let waiting = thread.pr.as_ref().and_then(|pr| pr.waiting.as_deref());
     // Only a state GitHub reported: a PR without checks has none to pass.
     view["checks"] = match waiting {

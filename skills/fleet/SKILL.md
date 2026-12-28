@@ -37,7 +37,7 @@ Your call there is the owner's call, and the owner's writes apply at once with n
 
 ## How to run a command
 
-- One plain `fleet` command per shell call: never chained (`&&`, `;`), piped, in a subshell or a heredoc. A permission such as `Bash(fleet:*)` allows only that shape.
+- One plain `fleet` command per shell call: never chained (`&&`, `;`), piped, in a subshell or a heredoc. A permission such as `Bash(fleet:*)` allows only that shape. The one exception is the answer to a private message of the owner: run the command that message shows, heredoc included.
 - A long text goes in a file written with your file tools, passed as `--<option>-file <path>` (`--from <path>` for `config put`, `--args-file` for `propose`). A text starting with `-` goes as `--<option>=<text>`.
 - Exit 0 is success. Exit 1 is a refusal, an unreachable daemon or an unreadable input file (reason on stderr). Exit 2 is a usage error, followed by the usage.
 - Read `fleet context` before acting, and quote it rather than guess. With the owner, name a thread by its slug (`<project>/<slug>`), never by its id, and a PR by its full URL.
@@ -51,7 +51,8 @@ Your call there is the owner's call, and the owner's writes apply at once with n
 - Push your own branch without asking; never merge your PR. Merge the base into an open PR, never rebase it. Ask with `fleet question` before a push to another branch or a force-push (it drops the approvals), unless the owner asked for it in the pane: then `--force-with-lease` on your own branch.
 - Never poll the PR or its checks (`gh pr checks --watch`, `gh run watch`, `sleep` or `until` loops around `gh pr checks`, `gh pr view` or `gh pr status`, Monitor on them, CronCreate on a PR or CI): `fleet hook` and Pi's `fleet-guard` deny it. Waiting on anything fleet does not wake you for (a deploy, a service) is allowed. End your turn; fleet wakes you on failed checks, green checks of a draft PR and reviews.
 - Never run `herdr agent start`, `hc run`, `hc label` or `hc connect`: agents you start would not be fleet sessions. A coordinator starts a worker with `fleet thread start`. In-session subagents and one-shot runs (`pi -p`, `codex exec`) stay yours, review passes included.
-- Decide yourself what is reversible and inside your task, and record the choice. Ask with `fleet question` only what is irreversible, outside your task or leaves the machine, the decision in its first 300 characters; then stop and wait. A thread never answers its own question.
+- Decide yourself what is reversible and inside your task, and record the choice. Ask with `fleet question` only what is irreversible, outside your task or leaves the machine, then stop and wait. A thread never answers its own question.
+- Write the question alone on its first line, one sentence of at most 120 characters that ends with `?`. What it changes comes next, within the first 300 characters. An option is a short title, and what it costs goes on a second line.
 - A coordinator (a top-level thread or discussion) never watches worker panes: it ends its turn and waits for `fleet: worker update`, answers its workers with `fleet answer-worker` and escalates with `fleet escalate` only what no source answers.
 
 ## Command map

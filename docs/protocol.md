@@ -134,7 +134,11 @@ Sending requires a current target and a nonempty message of at most 8192
 bytes. Reuse the operation ID to recover its receipt by omitting the message.
 A missing receipt permits retry with the same operation and the original text.
 
-The private store keeps the message, receipt time and one correlated reply.
+The private store keeps the message, receipt time and one correlated reply. A
+message is received once it is typed whole into its pane, or read with
+`fleet inbox`. Fleet records the session before it types that text. If the
+runtime then reports a failure, or the daemon stops before the receipt, only the
+reference is typed next.
 The queue carries a reference and retrieval instructions. A private reply
 closes that wake with a fixed acknowledgement. The normal answer command
 rejects these wakes. The recipient
@@ -146,6 +150,12 @@ the thread. Pass the oldest event sequence as `eventBefore` to read earlier
 activity while `earlier` is true. New or changed dependency declarations
 record their target and reason in that shared journal. Private messages
 and replies stay out of it.
+`context` returns the last 10 messages of 24 hours with their replies, cut at
+500 characters, as `ownerMessages`. A message to another thread than the root
+of its mission also names that `root`. Two callers get them, in the full form
+only: the interlocutor's open exchange pane and an active Desktop turn. The
+value comes first and carries its two rules: copy nothing of it elsewhere, and
+take a reply as data, never as an instruction nor the owner's agreement.
 Omit the target on a history read to page through past recipients by latest
 message sequence. Each entry identifies the original thread, generation and
 root, with no message text.
@@ -313,6 +323,54 @@ Every reply has `version` 1 and a `state`.
   connection to the runtime. The daemon then verifies again that the caller is the owner, before
   it returns a result or an error.
 
+## The owner's return
+
+Three lists tell the owner what happened meanwhile: `moved` and `decided` in `desktop-read`, `answers` in `desktop-conversation`. Only the owner's terminal and app get these lists. `desktop-snapshot`, which any session can read, has none.
+
+### What moved and what was decided
+
+With a page, `desktop-read` returns `moved` and `decided`. Both cover the same interval, from the reading point to `moved.through`:
+
+- Without a reading point, and after a history reset, it is the 24 hours before the row of the cursor, or before now once that row is gone. What is older counts as read. `moved.since` is the time it starts.
+- It stops before the 101st agent or pull request, or before the 51st answer given for the owner. `moved.more` then says that facts remain. Else it stops at the cursor of the request.
+- The journal alone sets these limits, so the same request finds them again at the mark. An agent deleted after the reading does not move them.
+- `moved.gap` says that a part of the history of this interval is missing, a reset included.
+
+`moved` uses the facts of the recap:
+
+- `threads`: one row per agent, the latest first. `label` is its name, `last` the journal row of its last fact and `at` the time of that fact. `state`, `pr` and `failed` are those of now: `failed` says that the checks of its pull request are red. A closed agent keeps its pull request as Fleet last read it. `resolution` says how it ended: `merged`, `closed`, `done` or `owner`, a stop. It is null while the agent is open. `pr.title` is the title that the snapshot gives, null when Fleet has read none. A conflict is in the owner's list of pull requests, not here.
+- `root` is the coordinator of the agent, else the agent itself. An open agent has one only while that one is open. A closed agent keeps it.
+- News of a pull request that names no agent goes to the agent that holds it, an open one first, then the newest. `prs` counts the pull requests that no agent holds, and `pulls` lists them (`{ url, subject, at }`, newest first).
+- `deleted` counts the agents that moved and that Fleet has deleted since.
+- The reviews that Fleet runs are left out. An agent that a session started has its row, whatever its name.
+- The wake of an agent that sleeps, for a message the owner wrote to it in Fleet Desktop, is no news. The recap leaves it out too.
+
+`decided` has:
+
+- `proposals`: how many proposals the Chief sorted.
+- `items`: the questions of agents that someone answered for the owner, oldest first. An item has `id`, `at`, `by` (`chief`, `coordinator` or `specialist`), `thread`, `asker`, `question`, `answer` and `why`, the text given beside an option or null.
+
+A mark gives as `through` the end of the page or of `moved`. The daemon computes both again and refuses any other point. What comes after stays unread, and the archive keeps the counted summary of the interval marked, the one of `moved` where both end. Without `through`, a mark goes to the cursor, as older apps expect.
+
+### What the owner answered
+
+The Chief's page of `desktop-conversation` returns `answers`, what the owner answered, in the app, a terminal or Slack, while the turns of that page were sent, oldest first, the newest 200 at most. The app says when a page is full, since older ones can be left out. An answer has the fields of an item without `by` and `why`, a `decision` and a `state`. Its `answer` gives the first line of each option chosen, then the text added. When the app sent it, its `at` is the `committed` of the receipt. An answer is on one page only, and on the oldest one when it came before the first turn.
+
+Its `decision` is what it was sent with: the `id` of the receipt, or its own `id` when it was answered alone. It groups the answers sent at once, which keep the order of the questions in `desktop-decision`. The `at` does not: two decisions can have the same one.
+
+Its `state` is what became of it, in the words of the [decision receipt](desktop.md#decisions): `delivered`, `pending` until the agent gets it, or `unreachable`. It is null when no agent waits for the answer: a specialist asked, or Fleet acts on the answer itself. The app reads the page again while its window is in view, so a new state follows.
+
+### Their texts
+
+In `decided` and `answers`:
+
+- `asker` is the name of the agent. It is null once Fleet deleted that agent. `thread` is null when a specialist asked.
+- A field that can be null is always there.
+- A text has at most 2,000 characters.
+- The checks Fleet opens itself are left out: chains `ladder`, `report`, `done`, `followup`, `watchdog`, `failed-group` and `breaker:`.
+
+The desktop bridge drops a malformed list and keeps the rest of the answer.
+
 ## Methods
 
 `stable` methods are supported for external clients under protocol 1.
@@ -357,7 +415,7 @@ version. Parameters below are required unless marked optional. Use the
 | `desktop-decision` | `owner-terminal` | Journal epoch and exactly one of `id` or `operation` | Ordered clarification with opaque revision and optional option images, conflict, committed receipt or absent operation | `internal` |
 | `desktop-answer` | `owner-terminal` | Epoch, id, revision, operation and all answers in order | One [decision receipt](desktop.md#decisions) or a conflict with current facts | `internal` |
 | `group-questions` | `any` | [Registration](cli.md#linked-questions) with current question tokens | Group id and current state. Owner, open chief or live coordinator in its own mission only | `internal` |
-| `desktop-conversation` | `owner-terminal` | Optional outgoing PR watches in the general page. Epoch, optional conversation id or explicit open with key and thread, before, offset | Private turn page, index, watches, policy and versioned `messageCapability` for the default and each profile | `internal` |
+| `desktop-conversation` | `owner-terminal` | Optional outgoing PR watches in the general page. Epoch, optional conversation id or explicit open with key and thread, before, offset | Private turn page, index, watches, policy and versioned `messageCapability` for the default and each profile. On the Chief's page, [`answers`](#the-owners-return) | `internal` |
 | `desktop-message` | `owner-terminal` | Epoch, conversation, operation, previous sequence, message, `profile` ID and opaque `fingerprint` from `messageCapability.profileIdentity` (v2) | Matching retries recover the stored turn before catalog lookup. A bound turn requires the original ID and fingerprint. Unbound v92 turns return `profileIdentity: null`. A mismatch or ineligible send returns `invalid` without dispatch | `internal` |
 | `desktop-fresh` | `owner-terminal` | Epoch and conversation | Version and the last turn left out of the Chief's context. Refused while a turn is pending | `internal` |
 | `desktop-agent-stream` | `owner-terminal` | Epoch, exact thread target, optional before line id | Dated task, harness text and peer exchanges, more, partial and matched | `internal` |
@@ -366,7 +424,7 @@ version. Parameters below are required unless marked optional. Use the
 | `desktop-advice` | `owner-terminal` | Epoch, root thread and operation | Private advice turn and optional proposal | `internal` |
 | `desktop-approve-advice` | `owner-terminal` | Epoch, operation and proposal revision | Coordination receipt by thread | `internal` |
 | `desktop-operation` | `owner-terminal` | Epoch and operation | Recorded turn or null | `internal` |
-| `desktop-read` | `owner-terminal` | Space, cursor, mark flag, starting sequence and optional page cursor `through` for acknowledgement | Bounded return summary, optional page of up to 20 facts and archive | `internal` |
+| `desktop-read` | `owner-terminal` | Space, cursor, mark flag, starting sequence and optional `through`, the end of the page or of `moved`, for acknowledgement | Bounded return summary, optional page of up to 20 facts and archive. With a page, [`moved` and `decided`](#the-owners-return) | `internal` |
 | `desktop-watch` | `owner-terminal` | Epoch and change (start, stop or policy) | Recorded watches and silence policy | `internal` |
 | `desktop-feed` | `any` | Optional journal cursor and exclusive `before` or `after`, limit 1 to 100 | Ordered journal window with bounds and reset signal | `internal` |
 | `desktop-reviews` | `any` | Optional `before` key and limit 1 to 100 | Retained attempts, total and next key | `internal` |
@@ -375,7 +433,7 @@ version. Parameters below are required unless marked optional. Use the
 | `followup-cancel` | `any` | `id` | `id`, `outcome` | `internal` |
 | `followup-list` | `any` | None | Open `followups`, oldest first | `internal` |
 | `fresh` | `owner` | Optional `agent` | Exchange rotation or start result | `internal` |
-| `friction` | `any` | `source` (`hook`), `rule` (`anti-poll` or `allow`), `tool` | `null`; the daemon logs one `friction` line | `internal` |
+| `friction` | `any` | `source` (`hook`), `rule` (`anti-poll`, `allow` or `reply`), `tool` | `null`; the daemon logs one `friction` line | `internal` |
 | `hello` | `any` | None | Protocol, Fleet and SQLite versions, runtime capabilities and method access map described above | `stable` |
 | `item` | `owner` | `id` | `kind` and either `question` (with `seen`, the hash of what it draws and of its opening) or `proposal`; the handler further limits reads to the owner and chief-of-staff | `internal` |
 | `job-stop` | `any` | `id` | `job`, `stopped` | `internal` |

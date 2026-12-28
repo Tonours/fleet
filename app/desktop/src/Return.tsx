@@ -4,11 +4,23 @@ import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { cn } from '#lib/utils';
-import { dateLabel } from './board';
+import { dated, dateLabel } from './board';
+import { DecidedLine } from './Decided';
 import type { Cursor, Desktop, Scope, Space } from './desktop';
-import { exchange, type Return, type ReturnCategory, type ReturnPage, type WireSpace } from './dialogue';
+import {
+  decidedOf,
+  exchange,
+  movedOf,
+  type Decided,
+  type Return,
+  type ReturnCategory,
+  type ReturnPage,
+  type WireSpace,
+} from './dialogue';
+import { point, shortName, wholeName } from './names';
+import type { Asked, Listed } from './opening';
 
-type Saved = Return & { cursor: Cursor; read?: boolean };
+type Saved = Return & { cursor: Cursor; read?: boolean; lists?: Listed };
 
 const wireSpace = (space: Space): WireSpace => (space === 'chief' ? 'feed' : space);
 
@@ -59,12 +71,17 @@ function fits(page: ReturnPage, from: number, cursor: Cursor) {
 }
 
 /**
- * Collapsed return recap for the Fleet home view (ADR-0047):
- * - Wire-compatible with older daemons (`space: 'feed'`),
- * - Explicit-click-only `Lu` acknowledgement (typing or scrolling in the Chief
- *   chat never silently dismisses an unread recap).
+ * What happened since the last mark (ADR-0047). A daemon that sends what moved and what was decided gives
+ * `lists`: undefined while they are read for the first time, null when they cannot be. Then `summary` is the
+ * card of an older daemon, which only its « Lu » marks: typing or scrolling never dismisses it. When a later
+ * reading fails the last lists stay, `late` says where they end, and `summary` that they could not be read.
  */
-export function useReturn(scope: Scope & { retry: () => void }, space: Space) {
+export function useReturn(
+  scope: Scope & { retry: () => void },
+  space: Space,
+  asked: Asked,
+  openDecided: (decided: Decided) => void,
+) {
   const poll = usePoll(space === 'chief');
   const [visit, setVisit] = useState(0);
   const [retries, again] = useState(0);
@@ -72,12 +89,15 @@ export function useReturn(scope: Scope & { retry: () => void }, space: Space) {
   const [preview, setPreview] = useState<Saved>();
   const [problem, setProblem] = useState(false);
   const [opened, setOpened] = useState<number>();
+  // It changes column with the width of the window, and stays as it was.
+  const [unfolded, unfold] = useState(false);
   const recapRoot = useRef<HTMLDivElement>(null);
   const readButton = useRef<HTMLButtonElement>(null);
   const restoreFocus = useRef(false);
   const details = useRef<HTMLDetailsElement>(null);
   const positions = useRef(new Map<WireSpace, Saved>());
   const pending = useRef(new Set<WireSpace>());
+  const reading = useRef(false);
   const alive = useRef(true);
   const here = useRef<WireSpace>(wireSpace(space));
   const current = useRef(scope);
@@ -106,7 +126,8 @@ export function useReturn(scope: Scope & { retry: () => void }, space: Space) {
 
   useLayoutEffect(() => {
     here.current = mapped;
-    if (mapped !== 'feed') setPreview((p) => (p?.read ? { ...p, summary: null, read: false } : p));
+    if (mapped !== 'feed')
+      setPreview((p) => (p?.read ? { ...p, summary: null, decided: undefined, read: false } : p));
   }, [mapped]);
 
   useEffect(() => {
@@ -118,35 +139,65 @@ export function useReturn(scope: Scope & { retry: () => void }, space: Space) {
       return;
     }
     if (waiting) return;
-    const { cursor } = current.current.board.desktop.feed;
+    const { board } = current.current;
+    const { cursor } = board.desktop.feed;
     const saved = positions.current.get(mapped);
-    if (mapped === 'feed' && saved?.summary) return;
+    if (mapped === 'feed' && saved?.summary && !saved.lists) return;
     let active = true;
+    reading.current = true;
     exchange(current.current, 'read', { cursor, space: mapped, mark: false })
       .then((result) => {
         if (!active || pending.current.has(mapped)) return;
         if (result.page && !fits(result.page, result.from, cursor)) throw 'invalid';
-        const reading = { ...result, cursor };
-        positions.current.set(mapped, reading);
+        const { from } = result;
+        const decided = decidedOf(result.decided);
+        const moved = movedOf(result.moved, from, cursor);
+        const lists = moved && decided && { board, moved, decided, from, cursor, ...asked };
+        const read = { ...result, decided, cursor, lists };
+        positions.current.set(mapped, read);
         if (mapped === 'feed') {
           setProblem(false);
           setPreview((p) =>
-            p?.read && !reading.summary ? { ...reading, summary: p.summary, read: true } : reading,
+            p?.read && !read.summary ? { ...read, summary: p.summary, decided: p.decided, read: true } : read,
           );
         }
       })
       .catch((error) => {
         if (active && error !== 'refused' && mapped === 'feed') setProblem(true);
+      })
+      .finally(() => {
+        if (active) reading.current = false;
       });
     return () => {
       active = false;
+      reading.current = false;
     };
-  }, [enabled, mapped, visit, waiting, retries]);
+  }, [enabled, mapped, visit, waiting, retries, asked.raised, asked.visit]);
+
+  const lists = preview?.lists ?? (enabled && !preview && !problem ? undefined : null);
+  const { epoch, seq, witness } = scope.board.desktop.feed.cursor;
+  const behind =
+    !!lists && (lists.cursor.epoch !== epoch || lists.cursor.seq !== seq || lists.cursor.witness !== witness);
+  /** The lists follow the journal. A slow reading ends before the next one starts. */
+  useEffect(() => {
+    if (!lists || reading.current) return;
+    if (behind || problem || lists.raised !== asked.raised || lists.visit !== asked.visit) again((n) => n + 1);
+  }, [poll]);
 
   function reread() {
     // An explicit read can use the current cursor even during a window refresh.
     setReturning(undefined);
     again((n) => n + 1);
+  }
+
+  /** Marks what a reading showed. If it fails, the next opening covers the same interval. */
+  function mark({ cursor, from, moved: { through } }: Listed) {
+    pending.current.add('feed');
+    exchange(scope, 'read', { cursor, space: 'feed', mark: true, from, through })
+      .then(reread, () => {})
+      .finally(() => {
+        pending.current.delete('feed');
+      });
   }
 
   function acknowledge() {
@@ -188,9 +239,11 @@ export function useReturn(scope: Scope & { retry: () => void }, space: Space) {
       });
   }
 
-  const read = !!preview?.read;
-  const archive = preview?.archive ?? [];
-  const page = read ? undefined : preview?.page;
+  /** The lists take the place of the card. */
+  const card = lists ? undefined : preview;
+  const read = !!card?.read;
+  const archive = card?.archive ?? [];
+  const page = read ? undefined : card?.page;
   // Prioritize affected subjects without changing the order or boundary of their facts.
   const groups = [...(page?.groups ?? [])];
   const failed = (group: (typeof groups)[number]) => group.facts.some((fact) => fact.category === 'failure');
@@ -202,9 +255,10 @@ export function useReturn(scope: Scope & { retry: () => void }, space: Space) {
       (details.current?.querySelector('summary') ?? recapRoot.current)?.focus({ preventScroll: true });
     }
   }, [read]);
-  const headline = page ? page.summary : (preview?.summary ?? null);
+  const headline = page ? page.summary : (card?.summary ?? null);
   const partial = page?.hasMore ? page : undefined;
   const last = partial && groups.flatMap((g) => g.facts).find((f) => f.seq === partial.through.seq);
+  const until = last ? dated('jusqu’à', last.at, poll.at) : '';
   const blocked = !!partial && opened !== partial.through.seq;
   const detailed = problem || groups.length > 0 || archive.length > 0;
   const bound = partial?.through.seq;
@@ -217,6 +271,7 @@ export function useReturn(scope: Scope & { retry: () => void }, space: Space) {
     : headline
       ? `Depuis ton retour · ${prudent(headline).replace(/^Depuis ta dernière lecture,\s*/i, '')}`
       : `Reprises précédentes (${archive.length})`;
+  const decided = card?.decided;
   const recap = hasContent ? (
     <div
       ref={recapRoot}
@@ -232,7 +287,9 @@ export function useReturn(scope: Scope & { retry: () => void }, space: Space) {
               item
               className="border-0 py-0"
               summary={title}
+              open={unfolded}
               onToggle={(event) => {
+                unfold(event.currentTarget.open);
                 if (event.currentTarget.open && partial) setOpened(partial.through.seq);
               }}
             >
@@ -247,16 +304,18 @@ export function useReturn(scope: Scope & { retry: () => void }, space: Space) {
                     {partial.shown} premiers faits sur {partial.total}
                     {last && (
                       <>
-                        {' '}· jusqu’au <time dateTime={last.at}>{dateLabel(last.at, poll.at)}</time>
+                        {' '}· <time dateTime={last.at}>{until}</time>
                       </>
                     )}
-                    . Lu ne couvre que ces faits.
+                    {point(until)} Lu ne couvre que ces faits.
                   </p>
                 )}
                 {page?.gap && <p className="m-0 text-sm/5">Une partie de l’historique manque à ce relevé.</p>}
                 {groups.map((group) => (
                   <div key={group.key} data-part="return-subject" className="space-y-0.5">
-                    <p className="m-0 font-medium text-foreground">{group.label}</p>
+                    <p className="m-0 font-medium text-foreground" title={wholeName(group.label, scope.board)}>
+                      {shortName(group.label, scope.board)}
+                    </p>
                     <ul className="m-0 list-none space-y-0.5 p-0">
                       {group.facts.map((fact) => (
                         <li key={fact.seq} data-category={fact.category} className="text-sm">
@@ -321,8 +380,12 @@ export function useReturn(scope: Scope & { retry: () => void }, space: Space) {
           </>
         ) : null}
       </div>
+      {decided && <DecidedLine decided={decided} open={() => openDecided(decided)} />}
     </div>
   ) : null;
 
-  return { summary: recap, archive: null };
+  // Only mark the shown lists as late once the journal cursor advances past them (`behind`):
+  // while the cursor matches, the shown lists are still the present (covered by moved.spec.ts),
+  // and `problem` still triggers automatic retries on subsequent polls above.
+  return { summary: recap, lists, late: problem && behind ? lists?.board.at : undefined, mark };
 }

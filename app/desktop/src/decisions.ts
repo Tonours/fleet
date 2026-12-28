@@ -21,7 +21,8 @@ export interface Prompt {
   status: string;
   canReview?: boolean;
   text: string;
-  asker: string;
+  /** Null when the daemon does not say who asks. */
+  asker: string | null;
   project?: string;
   thread: string;
   options: { key: string; label: string }[];
@@ -48,12 +49,15 @@ export interface Detail {
   successor?: string;
   questions: Prompt[];
 }
+/** An agent has its answer, gets it when it wakes up, or cannot be reached. */
+export type Delivery = 'delivered' | 'pending' | 'unreachable';
 export interface Receipt {
   state: 'committed';
   operation: string;
   id: string;
   committed: string;
-  recipients: { thread: string; label?: string; state: 'pending' | 'delivered' | 'unreachable' }[];
+  /** A thread that Fleet deleted since has no label left. */
+  recipients: { thread: string; label?: string | null; state: Delivery }[];
 }
 
 export type DecisionAPI = {
@@ -99,6 +103,11 @@ export function ready(q: Prompt, a: Answer) {
 }
 export function display(q: Prompt, a: Answer) {
   return [...a.keys.map((k) => q.options.find((o) => o.key === k)?.label), a.text].filter(Boolean).join('\n');
+}
+/** The owner's words once sent: the title of each choice, then what was written. */
+export function spoken(q: Prompt, a: Answer) {
+  const titles = a.keys.map((k) => q.options.find((o) => o.key === k)?.label.split('\n', 1)[0]);
+  return [...titles, a.text?.trim()].filter(Boolean).join('\n');
 }
 /** What the free text of an answer is, named the same way while writing and while reviewing. */
 export function nature(q: Prompt, a: Answer) {

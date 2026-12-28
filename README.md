@@ -117,8 +117,8 @@ Fleet Desktop is an optional window on the same daemon. Its interface is in Fren
 | Space | Key | What you do there |
 | --- | --- | --- |
 | **Fleet** | `1` | Answer what waits for you, see what changed, talk to the chief. |
-| **Mes PR** | `P` | See which of your PRs can move and what blocks the others. |
-| **Reviews** | `2` | Handle the PRs that colleagues sent you. |
+| **Mes PR** | `2` | See which of your PRs can move and what blocks the others. |
+| **Reviews** | `3` | Handle the PRs that colleagues sent you. |
 
 [Install it](#install-fleet-desktop) from the latest release. [Fleet Desktop](docs/desktop.md) is its guide, with a demo on synthetic data that runs without fleet installed.
 

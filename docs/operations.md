@@ -40,7 +40,7 @@ The line is `friction <source> rule=<rule> [method=<m> | tool=<t>] caller=<kind>
 | Field | Values |
 | --- | --- |
 | `source` | `socket` (a method was refused) or `hook` (`fleet hook` denied a tool). |
-| `rule` | From the socket: `owner`, `owner-terminal`, `session`, `claim`, `bad-claim` or `handler`. From the hook: `anti-poll` or `allow`. |
+| `rule` | From the socket: `owner`, `owner-terminal`, `session`, `claim`, `bad-claim` or `handler`. From the hook: `anti-poll`, `allow` or `reply`. |
 | `tool` | A built-in Claude tool name, else `other`. |
 | `caller` | `session`, `owner`, `unknown`, or `unclassified` when the refusal came before the caller was classified. |
 

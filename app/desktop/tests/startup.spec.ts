@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { journal, open } from './rig';
+import { hide, journal, open } from './rig';
 
 const decision = (page: Page) => page.locator('[data-part=ask-decision]');
 
@@ -29,12 +29,6 @@ const readsOf = (page: Page, name: string) =>
     (name) => (window as unknown as { reads: { name: string; shown: string }[] }).reads.filter((r) => r.name === name),
     name,
   );
-
-const hide = (page: Page, hidden: boolean) =>
-  page.evaluate((hidden) => {
-    Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
-    document.dispatchEvent(new Event('visibilitychange'));
-  }, hidden);
 
 test('the first read is asked once, before the interface is drawn', { tag: '@flow' }, async ({ page }) => {
   await watchReads(page);

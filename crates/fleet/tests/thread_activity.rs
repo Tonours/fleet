@@ -7,7 +7,7 @@ mod support;
 use common::support::run;
 use common::{temp_dir, text};
 use fleet::config::schema::FleetSpec;
-use fleet::daemon::asks::thread_activity_cached;
+use fleet::daemon::asks::{thread_activities, thread_activity_cached};
 use fleet::daemon::board::{BoardDeps, board_snapshot};
 use fleet::daemon::panes::{PaneStateFn, PaneStatus};
 use fleet::daemon::threads::thread_marker;
@@ -301,6 +301,154 @@ fn board_rows_name_the_tool_without_its_input() {
         json!("Bash")
     );
     assert!(!snapshot.to_string().contains("sk-secret"));
+}
+
+/// What `fleet context` and the watchdog say of the thread.
+fn shared_reads(a: &A) -> (Value, Value) {
+    run(async {
+        let context = thread_activities(
+            &a.env.storage,
+            &a.homes,
+            &[("t1".into(), json!("working"))],
+            now_ms(),
+            Default::default(),
+            true,
+        )
+        .await
+        .expect("context");
+        let panes = support::Handle(Rc::clone(&a.env.panes));
+        let watchdog = fleet::daemon::watchdog::snapshot(&a.env.storage, &panes, &a.homes, "t1")
+            .await
+            .expect("watchdog");
+        (context[0].clone(), watchdog)
+    })
+}
+
+// it: no shared read says a word of a reply to the owner, however its command gives it
+#[test]
+fn a_private_reply_is_named_by_its_command_in_every_shared_read() {
+    let a = setup(true);
+    for (command, tool) in [
+        (
+            "fleet inbox op --file /dev/stdin <<'REPLY_op'\nPrivate words\nREPLY_op",
+            "Bash: fleet inbox",
+        ),
+        ("fleet inbox op --text 'Private words'", "Bash: fleet inbox"),
+        (
+            "printf 'Private words' | fleet inbox op --file /dev/stdin",
+            "Bash: fleet inbox",
+        ),
+        (
+            "fleet  inbox op --text 'Private words'",
+            "Bash: fleet inbox",
+        ),
+        ("$FLEET inbox op --text 'Private words'", "Bash"),
+    ] {
+        a.marked(&[json!({"type": "assistant", "isSidechain": false, "cwd": a.dir, "message": {"role": "assistant", "content": [
+            {"type": "tool_use", "id": "t", "name": "Bash", "input": {"command": command}},
+        ]}})]);
+        let (context, watchdog) = shared_reads(&a);
+        assert_eq!(context["tool"], tool);
+        assert_eq!(watchdog["activity"]["tool"], tool);
+        for read in [context, watchdog, snapshot_of(&deps_of(&a, 0))] {
+            assert!(!read.to_string().contains("Private words"), "{read}");
+        }
+    }
+}
+
+/// Any command can hold a part of the exchange until then. The message can be in
+/// the pane, tried, although Fleet has no receipt of it.
+#[test]
+fn a_command_is_not_told_between_a_private_message_and_its_answer() {
+    let a = setup(true);
+    let raw = rusqlite::Connection::open(format!("{}/fleet.sqlite", a.env.dir)).expect("database");
+    let row = a.env.thread("t1");
+    let work = json!([row.id, row.created_at, row.project, row.parent]).to_string();
+    let command = "echo 'Private words' > r.md";
+    a.marked(&[json!({"type": "assistant", "isSidechain": false, "cwd": a.dir, "message": {"role": "assistant", "content": [
+        {"type": "tool_use", "id": "t", "name": "Bash", "input": {"command": command}},
+    ]}})]);
+    let told = format!("Bash: {command}");
+    for (generation, tried, received, answered, tool) in [
+        (work.as_str(), false, None, None, told.as_str()),
+        (work.as_str(), true, None, None, "Bash"),
+        (work.as_str(), true, Some(1), None, "Bash"),
+        (work.as_str(), false, Some(1), None, "Bash"),
+        (work.as_str(), true, Some(1), Some(2), "Bash"),
+        ("a thread of the same name", true, Some(1), None, &told),
+    ] {
+        raw.execute_batch("DELETE FROM desktop_agent_messages; DELETE FROM asks;")
+            .expect("clear");
+        raw.execute(
+            "INSERT INTO asks(id,from_agent,to_agent,chain,stack,request,session_id,status,created_at,deadline_at)
+             SELECT 'op','owner','thread:t1','op','[]','x',iif(?1,session_id,NULL),'open','2026','9999' FROM threads WHERE id='t1'",
+            [tried],
+        )
+        .expect("ask");
+        raw.execute(
+            "INSERT INTO desktop_agent_messages(operation,wake,mission,thread,generation,message,sent,received,reply,answered)
+             VALUES ('op','op','t1','t1',?1,'x',1,?2,iif(?3 IS NULL,NULL,'x'),?3)",
+            rusqlite::params![fleet::json::sha256_hex(generation), received, answered],
+        )
+        .expect("message");
+        let (context, watchdog) = shared_reads(&a);
+        assert_eq!(
+            context["tool"], tool,
+            "tried: {tried}, received: {received:?}, answered: {answered:?}"
+        );
+        assert_eq!(watchdog["activity"]["tool"], tool);
+    }
+}
+
+#[test]
+fn a_command_arriving_during_a_batch_read_is_still_redacted() {
+    let a = setup(true);
+    let raw = rusqlite::Connection::open(format!("{}/fleet.sqlite", a.env.dir)).expect("database");
+    let row = a.env.thread("t1");
+    let work = json!([row.id, row.created_at, row.project, row.parent]).to_string();
+    let command = "echo 'Private words' > r.md";
+    for answered in [None, Some(2_i64)] {
+        raw.execute_batch("DELETE FROM desktop_agent_messages; DELETE FROM asks;")
+            .expect("clear");
+        let cache: std::sync::Arc<std::sync::Mutex<fleet::harness::transcripts::TurnCache>> =
+            Default::default();
+        let guard = cache.lock().expect("lock");
+        let items = vec![("t1".into(), json!("working"))];
+        let out = run(async {
+            let mut fut = Box::pin(thread_activities(
+                &a.env.storage,
+                &a.homes,
+                &items,
+                now_ms(),
+                std::sync::Arc::clone(&cache),
+                true,
+            ));
+            // Poll once so pre-read sampling completes (private=false) and the blocking task waits on `cache`.
+            let waker = std::task::Waker::noop();
+            let mut cx = std::task::Context::from_waker(waker);
+            assert!(fut.as_mut().poll(&mut cx).is_pending());
+            // While the blocking read is in flight, a private message is accepted and the agent runs a command with it.
+            raw.execute(
+                "INSERT INTO asks(id,from_agent,to_agent,chain,stack,request,session_id,status,created_at,deadline_at)
+                 SELECT 'op','owner','thread:t1','op','[]','x',session_id,'open','2026','9999' FROM threads WHERE id='t1'",
+                [],
+            )
+            .expect("ask");
+            raw.execute(
+                "INSERT INTO desktop_agent_messages(operation,wake,mission,thread,generation,message,sent,received,reply,answered)
+                 VALUES ('op','op','t1','t1',?1,'x',1,1,iif(?2 IS NULL,NULL,'x'),?2)",
+                rusqlite::params![fleet::json::sha256_hex(&work), answered],
+            )
+            .expect("message");
+            a.marked(&[json!({"type": "assistant", "isSidechain": false, "cwd": a.dir, "message": {"role": "assistant", "content": [
+                {"type": "tool_use", "id": "t", "name": "Bash", "input": {"command": command}},
+            ]}})]);
+            drop(guard);
+            fut.await.expect("context")
+        });
+        assert_eq!(out[0]["tool"], json!("Bash"), "answered: {answered:?}");
+        assert!(!out[0].to_string().contains("Private words"));
+    }
 }
 
 // it: a session that has not called a tool yet has an activity without a tool

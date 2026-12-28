@@ -4,7 +4,7 @@ import { accessPeer } from './access.ts';
 import { blockagePeer } from './blockages.ts';
 import { queuePeer } from './queue.ts';
 import fixture from './board.json' with { type: 'json' };
-import type { Attempt, Entry, FeedPage, MessageCapability, Reading } from '../src/desktop';
+import type { Attempt, Cursor, Entry, FeedPage, MessageCapability, Reading } from '../src/desktop';
 import type { ProfileOption } from '../src/dialogue';
 import type { Question } from '../src/board';
 
@@ -123,7 +123,10 @@ const questions = [
   'Autoriser une synchronisation manuelle ?',
 ];
 
-export function scenario(now = Date.parse(fixture.at)) {
+/** When the board of the fixtures was read. */
+export const readAt = Date.parse(fixture.at);
+
+export function scenario(now = readAt) {
   const date = (minutes: number) => new Date(now - minutes * 60000).toISOString();
   const state = { epoch: 'demo', latest: 1200, floor: 1, done: 0, offline: false, settled: false, batch: 0 };
   function page(query: Query = {}): FeedPage {
@@ -196,7 +199,8 @@ export function scenario(now = Date.parse(fixture.at)) {
       slug: names[i],
       state: i ? 'working' : 'blocked',
       stage: i ? 'progress' : 'needs',
-      fact: changes[i],
+      fact: i ? 'Working' : 'le chief décide',
+      base: i ? 'Working' : 'Answer question',
       session: 's' + i,
       pane: { agent: 'Agent ' + (i + 1), state: 'working', harness: 'Codex' },
       note: changes[i],
@@ -322,7 +326,31 @@ export function scenario(now = Date.parse(fixture.at)) {
   return { state, page, snapshot, reviews };
 }
 
-import type { AgentMessage, API, ReturnCategory, ReturnFact, ReturnGroup, Turn, Watch as Commitment } from '../src/dialogue';
+import type {
+  AgentMessage,
+  Answered,
+  API,
+  Moved,
+  ReturnCategory,
+  ReturnFact,
+  ReturnGroup,
+  Turn,
+  Watch as Commitment,
+} from '../src/dialogue';
+
+/** What the journal holds of `moved`. Each reading takes the rows after the last mark. */
+export interface News extends Pick<Moved, 'since' | 'threads'>, Partial<Pick<Moved, 'gap' | 'deleted' | 'prs'>> {
+  /** This reading ends there: facts remain after it. */
+  until?: number;
+}
+
+function movedAfter({ until, threads, ...news }: News, from: number, cursor: Cursor): Moved {
+  const through = until ? { ...cursor, seq: until, witness: 'demo' + until } : cursor;
+  return {
+    ...{ gap: false, deleted: 0, prs: 0, ...news, through, more: !!until },
+    threads: threads.filter(({ last }) => last > from && last <= through.seq),
+  };
+}
 
 const subjects = [
   { key: '5a1c0e9b7d42', kind: 'thread', label: 'portail-ci' },
@@ -377,9 +405,12 @@ type PrivateRequest = { [K in keyof API]?: API[K][0] };
 
 // Shared by the browser and the native test peer. Nothing leaves this process.
 export function dialogue(now = Date.now(), { eligible = false }: { eligible?: boolean } = {}) {
-  const decisions = decisionPeer();
-  const planning = missionPeer();
-  const proofs = proofPeer();
+  const started = Date.now();
+  /** The time of the dialogue goes on from the day of the window, not from the one of the machine. */
+  const clock = () => now + Date.now() - started;
+  const decisions = decisionPeer(clock);
+  const planning = missionPeer(clock);
+  const proofs = proofPeer(clock);
   const queue = queuePeer(now);
   const access = accessPeer(now, queue);
   const blockages = blockagePeer(now, queue);
@@ -406,6 +437,14 @@ export function dialogue(now = Date.now(), { eligible = false }: { eligible?: bo
     fresh: 0,
     /** Apply the next mark, then lose its acknowledgement. */
     loseAck: false,
+    /** What was decided for the owner. An older daemon says nothing. */
+    decided: undefined as API['read'][1]['decided'],
+    /** What moved since the last mark. An older daemon says nothing. */
+    moved: undefined as News | undefined,
+    /** Why the terminal of an agent cannot be shown. */
+    jump: undefined as 'rejected' | 'internal' | undefined,
+    /** What the owner answered to agents, in the app or in a terminal. An older daemon says nothing. */
+    answers: [] as Answered[] | undefined,
     available: eligible,
     messageCapability: defaultCapability,
     profiles: [
@@ -419,6 +458,21 @@ export function dialogue(now = Date.now(), { eligible = false }: { eligible?: bo
     ] as ProfileOption[] | undefined,
   };
   const index = new Map<string, string>();
+  /** An answer stays with its question: the title of each choice, then the text added. */
+  function keep({ epoch, id, operation, answers }: API['answer'][0], reply: unknown) {
+    const receipt = decisions.receipts.get(operation) ?? (reply as Partial<Receipt>);
+    const detail = decisions.handle({ decision: { epoch, id } }) as Partial<Detail>;
+    if (!receipt.committed) return;
+    for (const [i, { id, thread, asker, text, options }] of (detail.questions ?? []).entries()) {
+      if (!state.answers || state.answers.some((told) => told.id === id)) continue;
+      const titles = answers[i].keys.map((key) => options.find((one) => one.key === key)!.label.split('\n')[0]);
+      const answer = [...titles, answers[i].text?.trim()].filter(Boolean).join('\n');
+      if (!answer) continue;
+      const delivery = receipt.recipients?.find((one) => one.thread === thread)?.state ?? null;
+      const told = { id, at: receipt.committed, thread, asker: asker?.split('/').at(-1) ?? null, question: text, answer };
+      state.answers.push({ ...told, decision: receipt.id!, state: delivery });
+    }
+  }
   function handle(q: PrivateRequest) {
     if (state.refuse) return 'refused';
     if (q['agent-stream']) {
@@ -452,10 +506,15 @@ export function dialogue(now = Date.now(), { eligible = false }: { eligible?: bo
     if (q.review) return proofs.review(q.review);
     if (q.proof || q['proof-file']) return proofs.handle(q);
     if (q.ticket || q.plan) return planning.handle(q.ticket ?? q.plan!);
-    if (q.decision || q.answer) return decisions.handle(q);
+    if (q.decision || q.answer) {
+      const reply = decisions.handle(q);
+      if (q.answer) keep(q.answer, reply);
+      return reply;
+    }
     if (q.attention) return queue.handle(q.attention);
     if (q.access) return access.handle(q.access);
     if (q.blockages) return blockages.handle(q.blockages);
+    if (q.jump) return state.jump ?? { ...q.jump, name: 'agent' };
     if (q.read) {
       const { cursor, mark, space, through } = q.read;
       const from = reads.get(space) ?? 0;
@@ -494,19 +553,36 @@ export function dialogue(now = Date.now(), { eligible = false }: { eligible?: bo
               groups: returnGroups(shown),
             }
           : undefined;
-      if (through && JSON.stringify(through) !== JSON.stringify(end)) return 'invalid';
+      const moved = page && state.moved && movedAfter(state.moved, from, cursor);
+      if (through && ![end, moved?.through].some((one) => JSON.stringify(one) === JSON.stringify(through))) return 'invalid';
       const point = through ?? cursor;
       if (mark && point.seq !== from) {
         if (from !== q.read.from) return 'invalid';
         reads.set(space, point.seq);
-        const text = through ? page?.summary : summary;
+        if (state.moved) {
+          state.moved = { since: new Date(now).toISOString(), threads: state.moved.threads };
+          state.decided &&= { proposals: 0, items: [] };
+        }
+        const text = through
+          ? JSON.stringify(through) === JSON.stringify(end)
+            ? page?.summary
+            : returnSummary(returnFacts(from, point.seq, now), true)
+          : summary;
         if (text) archive.unshift({ text, at: now });
         if (state.loseAck) {
           state.loseAck = false;
           return 'timeout';
         }
       }
-      return { version: 1, from, summary, archive, ...(page ? { page } : {}) };
+      return {
+        version: 1,
+        from,
+        summary,
+        archive,
+        ...(page ? { page } : {}),
+        ...(page && state.decided ? { decided: state.decided } : {}),
+        ...(moved ? { moved } : {}),
+      };
     }
     if (q.fresh) {
       const own = turns.filter((t) => t.conversation === q.fresh!.conversation);
@@ -521,6 +597,12 @@ export function dialogue(now = Date.now(), { eligible = false }: { eligible?: bo
       const label = root ? (projects[Number(root.substring(1))] ?? id) : 'Avec Fleet';
       if (open) index.set(id, label);
       const history = turns.filter((t) => t.conversation === id && (!before || t.seq < before));
+      const from = history.length > 20 ? history.at(-20)!.sent : -Infinity;
+      const until = turns.find((t) => t.conversation === id && before && t.seq >= before)?.sent ?? Infinity;
+      const answers = state.answers
+        ?.filter(({ at }) => Date.parse(at) >= from && Date.parse(at) < until)
+        .sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
+        .slice(-200);
       return {
         version: 1,
         id,
@@ -532,6 +614,7 @@ export function dialogue(now = Date.now(), { eligible = false }: { eligible?: bo
         ...(state.profiles !== undefined ? { profiles: state.profiles } : {}),
         turns: history.slice(-20),
         more: history.length > 20,
+        ...(id === 'global' && answers ? { answers } : {}),
         moreIndex: false,
         index: [...index].map(([id, label]) => ({ id, label })),
         quiet: state.quiet,
@@ -644,7 +727,7 @@ import type { Detail, Receipt, Prompt } from '../src/decisions';
 
 // Synthetic MCP decision. A replacement has a new question id, as on withdrawal
 // and re-ask. An external single answer leaves independent surviving questions.
-function decisionPeer() {
+function decisionPeer(clock: () => number) {
   const receipts = new Map<string, Receipt>();
   const calls: API['answer'][0][] = [];
   const flags = {
@@ -653,6 +736,8 @@ function decisionPeer() {
     skipped: false,
     deadline: undefined as number | undefined,
     context: undefined as Pick<Detail, 'waiting' | 'deadline' | 'cost'> | undefined,
+    /** When the daemon gets an answer, by its own clock. */
+    committed: undefined as number | undefined,
   };
   const item: Prompt = {
     id: 'q0',
@@ -718,7 +803,7 @@ function decisionPeer() {
       const changed = structuredClone(entries);
       if (flags.change === 'outside') {
         changed[0].status = 'answered';
-        changed[0].answer = { key: 'hide', at: new Date().toISOString() };
+        changed[0].answer = { key: 'hide', at: new Date(clock()).toISOString() };
       } else changed[0].status = 'withdrawn';
       return {
         ...base,
@@ -806,7 +891,7 @@ function decisionPeer() {
           id,
           operation,
           state: 'committed',
-          committed: new Date().toISOString(),
+          committed: new Date(flags.committed ?? clock()).toISOString(),
           recipients: [
             ...new Map(
               detail.questions.map((q) => [
@@ -825,7 +910,7 @@ function decisionPeer() {
 
 import type { View, Plan, Mission, PlanningAPI } from '../src/planning';
 
-function missionPeer() {
+function missionPeer(clock: () => number) {
   const flags = { drop: false, changed: false, creates: 0, starts: 0 };
   const receipts = new Set<string>();
   const mission: Mission = {
@@ -837,7 +922,7 @@ function missionPeer() {
     revision: 0,
     creation: null,
     delivery: 'observed',
-    observed: new Date().toISOString(),
+    observed: new Date(clock()).toISOString(),
     status: 'À faire',
   };
   const ticket = {
@@ -847,7 +932,7 @@ function missionPeer() {
     state: 'asking',
     title: 'Rendre le bouton Exporter visible',
     url: 'https://linear.app/demo/issue/ENG-42',
-    updated: new Date().toISOString(),
+    updated: new Date(clock()).toISOString(),
     revision: 1,
     starts: 0,
     stale: false,
@@ -919,7 +1004,7 @@ function missionPeer() {
       }
       if (q.action === 'check') {
         mission.delivery = 'observed';
-        mission.observed = new Date().toISOString();
+        mission.observed = new Date(clock()).toISOString();
         mission.status = 'À faire';
         mission.identifier = ticket.identifier;
       }
@@ -930,7 +1015,7 @@ function missionPeer() {
         ticket.state = 'started';
         ticket.starts++;
         plan.state = 'approved';
-        plan.approved = new Date().toISOString();
+        plan.approved = new Date(clock()).toISOString();
         plan.author = 'owner';
       }
       if (q.action === 'pause') mission.paused = true;
@@ -988,11 +1073,11 @@ function missionPeer() {
 // This peer deliberately has no GitHub connection.
 import { readFileSync } from 'node:fs';
 import type { Proof } from '../src/proofs';
-function proofPeer() {
+function proofPeer(clock: () => number) {
   const file = (name: string) => readFileSync(new URL('./results/' + name, import.meta.url));
   const [before, after] = JSON.parse(file('captures.json').toString());
   let head: string = after.head;
-  const stamp = () => new Date().toISOString();
+  const stamp = () => new Date(clock()).toISOString();
   const flags = {
     rejectedPatch: false,
     verified: false,
@@ -1079,7 +1164,7 @@ function proofPeer() {
   function follow(phase: string) {
     const row = invitations[0];
     if (!row || row.state !== 'delivered') return;
-    const now = Date.now();
+    const now = clock();
     row.earlierChoice =
       phase === 'obsolete'
         ? {
@@ -1141,7 +1226,7 @@ function proofPeer() {
       id: invitations.length + 1,
       operation: 'earlier-' + (invitations.length + 1),
       state,
-      confirmed: Date.now() - 3600000,
+      confirmed: clock() - 3600000,
       channel: 'DTEST',
       ts: state === 'delivered' ? '123.456789' : undefined,
       proposal: {
@@ -1196,7 +1281,7 @@ function proofPeer() {
           id: old.activity[0].id + 1,
           kind: 'retired',
           head,
-          at: Date.now(),
+          at: clock(),
           outcome: 'recorded',
           reference,
         });
@@ -1212,7 +1297,7 @@ function proofPeer() {
       if (q.action === 'activity')
         return { ...base, activity: old.activity?.filter((a) => a.id < q.before!).slice(0, 11) };
       if (q.action === 'revoke') {
-        old.revoked = Date.now();
+        old.revoked = clock();
         if (old.watch) follow('withdrawn');
       }
       if (q.action === 'check' && old.state === 'unknown' && !sending.unknown) {
@@ -1262,7 +1347,7 @@ function proofPeer() {
       operation: q.operation!,
       proposal,
       state: sending.refused ? 'refused' : sending.unknown ? 'unknown' : 'delivered',
-      confirmed: Date.now(),
+      confirmed: clock(),
       channel: dm ? 'DTEST' : 'CTEAM',
       ts: sending.refused || sending.unknown ? undefined : '123.456789',
     };

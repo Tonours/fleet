@@ -273,6 +273,61 @@ pub(super) fn thread_fields(
     Value::Object(view)
 }
 
+fn redact_activity_tool(activity: &mut Value) {
+    if let Some(tool) = activity["tool"].as_str() {
+        let name = tool.split(':').next().unwrap_or_default().to_string();
+        activity["tool"] = Value::String(name);
+    }
+}
+
+struct PrivacyCheck {
+    thread: String,
+    generation: String,
+    private_before: bool,
+    watermark_before: (i64, i64, i64, i64),
+}
+
+fn privacy_check(
+    storage: &Storage,
+    id: &str,
+    target: Option<&ActivityTarget>,
+) -> CallResult<Option<PrivacyCheck>> {
+    let Some(target) = target else {
+        return Ok(None);
+    };
+    let Some(thread) = storage.thread(id)? else {
+        return Ok(None);
+    };
+    let generation = super::conversation::agent::generation(&thread);
+    let watermark_before = storage.agent_privacy_watermark(id, &generation)?;
+    Ok(Some(PrivacyCheck {
+        thread: id.to_string(),
+        generation,
+        private_before: target.private,
+        watermark_before,
+    }))
+}
+
+fn recheck_activity_privacy(
+    storage: &Storage,
+    check: Option<&PrivacyCheck>,
+    activity: &mut Value,
+) -> CallResult<()> {
+    let Some(check) = check else {
+        return Ok(());
+    };
+    if check.private_before || activity.is_null() {
+        return Ok(());
+    }
+    let owes = storage.owes_agent_reply(&check.thread, &check.generation)?;
+    let changed = storage.agent_privacy_watermark(&check.thread, &check.generation)?
+        != check.watermark_before;
+    if owes || changed {
+        redact_activity_tool(activity);
+    }
+    Ok(())
+}
+
 pub async fn thread_activity(
     storage: &Storage,
     homes: &Homes,
@@ -283,10 +338,14 @@ pub async fn thread_activity(
     let Some(target) = activity_target(storage, id)? else {
         return Ok(Value::Null);
     };
+    let check = privacy_check(storage, id, Some(&target))?;
     let homes = homes.clone();
     let working = pane == "working";
-    super::tasks::read_harness_files(move || activity_json(&homes, target, working, now, None))
-        .await
+    let mut out =
+        super::tasks::read_harness_files(move || activity_json(&homes, target, working, now, None))
+            .await?;
+    recheck_activity_privacy(storage, check.as_ref(), &mut out)?;
+    Ok(out)
 }
 
 /// Batch-read thread activities in a single blocking task using a shared
@@ -302,8 +361,11 @@ pub async fn thread_activities(
 ) -> CallResult<Vec<Value>> {
     const MAX_UNPRUNED_ENTRIES: usize = 512;
     let mut targets = Vec::with_capacity(items.len());
+    let mut checks = Vec::with_capacity(items.len());
     for (id, pane) in items {
-        targets.push((activity_target(storage, id)?, pane == "working"));
+        let target = activity_target(storage, id)?;
+        checks.push(privacy_check(storage, id, target.as_ref())?);
+        targets.push((target, pane == "working"));
     }
     if targets.iter().all(|(target, _)| target.is_none()) {
         if prune && let Ok(mut turns) = cache.try_lock() {
@@ -313,7 +375,7 @@ pub async fn thread_activities(
         return Ok(vec![Value::Null; targets.len()]);
     }
     let homes = homes.clone();
-    super::tasks::read_harness_files(move || {
+    let mut out: Vec<Value> = super::tasks::read_harness_files(move || {
         let mut turns = cache
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -336,7 +398,11 @@ pub async fn thread_activities(
         }
         out
     })
-    .await
+    .await?;
+    for (check, activity) in checks.iter().zip(&mut out) {
+        recheck_activity_privacy(storage, check.as_ref(), activity)?;
+    }
+    Ok(out)
 }
 
 /// Read a transcript only when the cache has not seen it in its present state.
@@ -358,6 +424,9 @@ pub(super) struct ActivityTarget {
     dir: String,
     since: f64,
     marker: String,
+    /// It has a private message to answer: any of its commands can hold a part
+    /// of that exchange, so its tool is named alone.
+    private: bool,
 }
 
 pub(super) fn activity_target(storage: &Storage, id: &str) -> CallResult<Option<ActivityTarget>> {
@@ -374,7 +443,11 @@ pub(super) fn activity_target(storage: &Storage, id: &str) -> CallResult<Option<
     else {
         return Ok(None);
     };
-    Ok(Some(target_for(&thread, &session)))
+    let generation = super::conversation::agent::generation(&thread);
+    Ok(Some(ActivityTarget {
+        private: storage.owes_agent_reply(id, &generation)?,
+        ..target_for(&thread, &session)
+    }))
 }
 
 pub(super) fn target_for(thread: &ThreadRecord, session: &SessionRecord) -> ActivityTarget {
@@ -383,6 +456,7 @@ pub(super) fn target_for(thread: &ThreadRecord, session: &SessionRecord) -> Acti
         dir: thread.dir.clone(),
         since: parse_ms(&session.started_at).map_or(f64::NAN, |ms| ms as f64),
         marker: thread_marker(&thread.id, &thread.project, &thread.slug, thread.kind),
+        private: false,
     }
 }
 
@@ -404,8 +478,12 @@ pub(super) fn activity_json(
         return Value::Null;
     };
     let stalled = working && parse_ms(&turn.at).is_some_and(|at| now - at > ACTIVITY_STALLED_MS);
+    let tool = turn.tool.as_deref().map(|tool| {
+        let name = tool.split(':').next().unwrap_or_default();
+        if target.private { name } else { tool }
+    });
     json!({
-        "tool": turn.tool,
+        "tool": tool,
         "running": turn.running,
         "at": turn.at,
         "toolAt": turn.tool_at,
@@ -1148,9 +1226,10 @@ impl Asks {
         if ask.to.starts_with(THREAD_ASK) {
             self.thread_caller(session_id, &[ThreadState::Working, ThreadState::Blocked])?;
         }
-        if let Some(operation) = self.storage.private_operation(&id)? {
+        if let Some(turn) = self.storage.private_message(&id)? {
             return Err(CallError::refused(format!(
-                "Reply through fleet inbox {operation} --file <path>"
+                "Reply through fleet inbox {} --file <path>",
+                turn.operation
             )));
         }
         bytes_between(&answer, MAX_ASK_BYTES, "answer")?;
@@ -1382,8 +1461,14 @@ impl Asks {
                 return Err(refused());
             }
             if let Some(reply) = input.reply {
-                if turn.received.is_none()
-                    || reply.trim().is_empty()
+                // The text can reach the pane while the runtime reports a failure.
+                if turn.received.is_none() {
+                    return Err(CallError::refused(format!(
+                        "Read this message first with `fleet inbox {}`, then send the reply again",
+                        turn.operation
+                    )));
+                }
+                if reply.trim().is_empty()
                     || reply.len() > 8192
                     || turn
                         .reply

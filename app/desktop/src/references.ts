@@ -1,5 +1,6 @@
-import type { Reading } from './desktop';
-import { statusText } from './Titles';
+import { label, memberPull, type Reading } from './desktop';
+import { pullState } from './facts';
+import { shortName } from './names';
 
 type Facts = { title?: string; status?: string };
 export type Reference = Facts & {
@@ -74,14 +75,17 @@ export function referenceIndex(board?: Reading) {
         : { url: url.href, team: issue.team, title: ticket.title });
     }
     for (const member of mission.members) {
-      const match = member.pr?.url?.match(/^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)\/?$/i);
-      if (member.pr && match && Number(match[2]) === member.pr.number)
-        add({ repo: match[1], number: member.pr.number }, { title: mission.name, status: member.pr.state });
+      const pull = memberPull(member);
+      if (!member.pr || !pull) continue;
+      const state = label(member.pr.state);
+      // Merged or closed, a PR no longer moves.
+      const status = member.pr.state === 'OPEN' ? pullState(state, board!) : state;
+      add(pull, { title: shortName(mission.name, board!), status });
     }
   }
   for (const row of board?.prs?.requests ?? []) add(row, { title: row.title, status: 'Review demandée' });
   for (const group of board?.prs?.groups ?? [])
-    for (const row of group.items) add(row, { title: row.title, status: statusText(row.fact) });
+    for (const row of group.items) add(row, { title: row.title, status: pullState(row.fact, board!) });
   return { facts, numbers, names, owners, tickets, ticketPrefixes };
 }
 export type Index = ReturnType<typeof referenceIndex>;

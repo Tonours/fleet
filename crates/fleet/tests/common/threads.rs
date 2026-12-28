@@ -196,6 +196,8 @@ pub struct Stub {
     pub state_map: RefCell<HashMap<String, Result<PaneStatus, String>>>,
     pub screen_map: RefCell<HashMap<String, String>>,
     pub hold: RefCell<Option<Done>>,
+    /// Whether every session belongs to another pane runtime.
+    pub foreign: Cell<bool>,
 }
 
 pub struct Handle(pub Rc<Stub>);
@@ -357,6 +359,10 @@ impl ExchangePanes for Handle {
             let state = stub.states.borrow_mut().pop_front();
             state.unwrap_or(Ok(IDLE))
         })
+    }
+
+    fn owns_runtime(&self, _runtime: Option<&str>) -> bool {
+        !self.0.foreign.get()
     }
 
     fn has_survivors(&self, id: &str) -> bool {
@@ -595,6 +601,7 @@ fn build(dir: String, projects: Vec<ProjectSpec>, extra: impl FnOnce(&mut Thread
         state_map: RefCell::default(),
         screen_map: RefCell::default(),
         hold: RefCell::default(),
+        foreign: Cell::new(false),
     });
     let log: Rc<RefCell<Vec<String>>> = Rc::default();
     let fatal: Rc<RefCell<Vec<String>>> = Rc::default();

@@ -1,6 +1,11 @@
-import { missionTitle, waitingFor } from './activity.ts';
-import { dateLabel, type Target } from './board.ts';
-import type { Member, Mission, Reading, WorkResult } from './desktop';
+import { waitingFor } from './activity.ts';
+import { dated, dateLabel, type Target } from './board.ts';
+import {
+  hears, isFinished, isIncludedMember, isListedAgent, memberPull,
+  type AgentPull, type Member, type Mission, type Reading, type WorkResult,
+} from './desktop.ts';
+import { memberState, silence } from './facts.ts';
+import { shortName, wholeName } from './names.ts';
 
 export type AgentSource = 'member' | 'other' | 'catalogue';
 export type AgentTone = 'success' | 'warning' | 'destructive' | 'muted';
@@ -14,6 +19,8 @@ export interface AgentExactRef {
   memberId: string;
   generation: string;
   session: string | null;
+  sleeping: boolean;
+  finished: boolean;
   privateRoot: string | null;
   agentName: string;
 }
@@ -38,12 +45,6 @@ export interface DeclaredDependency {
   failed: boolean;
 }
 
-export interface AgentPull {
-  repo: string;
-  number: number;
-  url: string;
-}
-
 export interface AgentTicket {
   identifier: string;
   title: string;
@@ -59,33 +60,44 @@ export interface ObservedAgent {
   route: 'detail' | 'section';
   exactRef: AgentExactRef | null;
   /** Mission thread behind a member activity, so a reply naming it can open it. */
-  thread: { mission: string; member: string } | null;
+  thread: { mission: string; member: string; generation: string | null } | null;
+  /** The short name, and the whole one with its ticket when the short one leaves something out. */
   name: string;
+  fullName: string | null;
   project: string | null;
   /** Safe disambiguator when homonyms share the same name and project/source. */
   discriminator: string | null;
+  /** What it is at now: its present fact, else its terminal. Never its note. */
+  present: string;
+  /** What the terminal, a long silence and the announced phase add to the present fact. */
+  beside: string[];
+  /** What Fleet sees of its terminal, never what the agent announced. */
   statusLabel: string;
   terminalStateLabel: string | null;
   threadStateLabel: string | null;
-  phaseKey: 'code' | 'tests' | 'review' | 'waiting' | null;
+  /** How long it has given no sign, once the daemon calls it stalled. */
+  silence: string | null;
+  /** « Phase annoncée · Tests »: these are its own words. */
   phaseLabel: string | null;
   workObservedAt: number | null;
   workObservedInvalid: boolean;
   nextStep: string | null;
   correction: string | null;
   dependencies: DeclaredDependency[];
-  waitingSummary: string | null;
   verifiedResult: VerifiedResult | null;
   pull: AgentPull | null;
   ticket: AgentTicket | null;
   missionTitle: string | null;
   slugTitle: string | null;
   harness: string | null;
-  stalled: boolean;
   tool: string | null;
   toolAt: number | null;
   /** True ONLY for an observed live working activity on a fresh, unpaused, connected reading. */
   livePositive: boolean;
+  /** It works no more: its page is there to read, and nothing can be written to it. */
+  finished: boolean;
+  /** Its state lets it get a message. One that starts gets none yet. */
+  hears: boolean;
   tone: AgentTone;
   searchText: string;
   sortRank: number;
@@ -97,12 +109,16 @@ export interface ObservedContext {
   connection: string | null;
   /** Keep sleeping threads, which the lists hide; an open discussion must still find its own. */
   sleeping?: boolean;
+  /** Keep the threads that have finished too: « Tous les sujets » has them, and their page stays open. */
+  finished?: boolean;
 }
 
 export interface ObservedRoster {
   items: ObservedAgent[];
   at: string;
   timeLabel: string;
+  /** The same after « relevé »: « de 22:00 », « du 22 déc., 22:00 ». */
+  ofTime: string;
   stale: boolean;
   offline: boolean;
   paused: boolean;
@@ -137,8 +153,6 @@ const paneStateLabels: Record<string, string> = {
   unreadable: 'Terminal illisible',
   unknown: 'État inconnu',
 };
-
-const pullUrlPattern = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/([1-9]\d*)\/?$/i;
 
 /** Reject raw filesystem paths, control characters, or process/session tokens from display names. */
 export function safeAgentName(raw: string | null | undefined): string | null {
@@ -186,14 +200,6 @@ export function validateWorkResult(result: WorkResult | null | undefined, nowMs:
   };
 }
 
-export function memberPull(member: Member): AgentPull | null {
-  const pr = member.pr;
-  if (!pr?.url) return null;
-  const match = pullUrlPattern.exec(pr.url);
-  if (!match || Number(match[2]) !== pr.number) return null;
-  return { repo: match[1], number: pr.number, url: pr.url };
-}
-
 function missionTicket(mission: Mission): AgentTicket | null {
   const ticket = mission.ticket;
   if (!ticket?.url || !/^https:\/\/[^/\s]+/i.test(ticket.url)) return null;
@@ -207,14 +213,13 @@ function parseIsoPast(raw: string | null | undefined, nowMs: number): number | n
   return ms;
 }
 
-export const blockedThreadLabel = 'Fil bloqué';
+const blockedThreadLabel = 'Fil bloqué';
 
-// Waiting on an expected dependency alone does not require the owner's attention.
-export function needsActivityCheck(item: ObservedAgent) {
-  return item.tone === 'destructive' || (item.tone === 'warning' && item.statusLabel !== waitingLabel);
+function named(recorded: string, board: Reading) {
+  const name = shortName(recorded, board);
+  const whole = wholeName(recorded, board);
+  return { name, fullName: whole.toLowerCase() === name.toLowerCase() ? null : whole };
 }
-
-const waitingLabel = 'En attente';
 
 function threadOnlyBlock(member: Member) {
   return member.state === 'blocked' && member.stage !== 'done' && member.pane?.state !== 'blocked';
@@ -222,14 +227,18 @@ function threadOnlyBlock(member: Member) {
 
 function describeMemberStatus(
   member: Member,
+  at: string,
   stale: boolean,
-  reportedPhase: ObservedAgent['phaseKey'],
 ): { statusLabel: string; terminalStateLabel: string; livePositive: boolean; tone: AgentTone; sortRank: number } {
   const paneState = member.pane?.state ?? null;
   const terminalStateLabel = paneState
     ? (paneStateLabels[paneState] ?? 'État inconnu')
     : 'Terminal non observé';
 
+  if (isFinished(member)) {
+    const statusLabel = threadStateLabels[member.state] ?? 'Fil terminé';
+    return { statusLabel, terminalStateLabel, livePositive: false, tone: 'muted', sortRank: 4 };
+  }
   if (threadOnlyBlock(member)) {
     return { statusLabel: blockedThreadLabel, terminalStateLabel, livePositive: false, tone: 'warning', sortRank: 0 };
   }
@@ -263,31 +272,14 @@ function describeMemberStatus(
   if (member.state !== 'working') {
     return { statusLabel: 'État du fil inconnu', terminalStateLabel, livePositive: false, tone: 'warning', sortRank: 0 };
   }
-  if (reportedPhase === 'waiting') {
-    return { statusLabel: waitingLabel, terminalStateLabel, livePositive: false, tone: 'warning', sortRank: 1 };
-  }
   if (member.activity?.stalled) {
-    return { statusLabel: 'Sans activité récente', terminalStateLabel, livePositive: false, tone: 'warning', sortRank: 1 };
+    return { statusLabel: silence(member.activity, at), terminalStateLabel, livePositive: false, tone: 'warning', sortRank: 1 };
   }
   // paneState === 'working' && member.state === 'working'
   if (stale) {
-    const phase = reportedPhase ? phaseLabels[reportedPhase] : null;
-    return {
-      statusLabel: phase ? `${phase} · dernier relevé` : 'Actif au relevé',
-      terminalStateLabel,
-      livePositive: false,
-      tone: 'muted',
-      sortRank: 2,
-    };
+    return { statusLabel: 'Actif au relevé', terminalStateLabel, livePositive: false, tone: 'muted', sortRank: 2 };
   }
-  const phase = reportedPhase ? phaseLabels[reportedPhase] : null;
-  return {
-    statusLabel: phase ?? 'En cours',
-    terminalStateLabel,
-    livePositive: true,
-    tone: 'success',
-    sortRank: 2,
-  };
+  return { statusLabel: 'En cours', terminalStateLabel, livePositive: true, tone: 'success', sortRank: 2 };
 }
 
 function describeOtherStatus(
@@ -322,8 +314,7 @@ function describeOtherStatus(
 function describeCatalogueStatus(
   state: string,
   stale: boolean,
-): { statusLabel: string; livePositive: boolean; tone: AgentTone; sortRank: number } | null {
-  if (state === 'none' || state === 'ok') return null;
+): { statusLabel: string; livePositive: boolean; tone: AgentTone; sortRank: number } {
   if (state === 'error') {
     return { statusLabel: 'Dernier passage en échec', livePositive: false, tone: 'destructive', sortRank: 6 };
   }
@@ -331,7 +322,7 @@ function describeCatalogueStatus(
     return { statusLabel: 'Bloqué', livePositive: false, tone: 'warning', sortRank: 6 };
   }
   if (state === 'waiting') {
-    return { statusLabel: waitingLabel, livePositive: false, tone: 'warning', sortRank: 6 };
+    return { statusLabel: 'En attente', livePositive: false, tone: 'warning', sortRank: 6 };
   }
   if (state === 'running' || state === 'working') {
     if (stale) {
@@ -342,14 +333,13 @@ function describeCatalogueStatus(
   return { statusLabel: 'État inconnu', livePositive: false, tone: 'warning', sortRank: 6 };
 }
 
-function isIncludedMember(member: Member): boolean {
-  if (['resolved', 'failed'].includes(member.state) || member.stage === 'done') return false;
-  return (
-    member.pane != null ||
-    member.session != null ||
-    member.work != null ||
-    ['working', 'blocked', 'sleeping', 'starting'].includes(member.state)
-  );
+/** What this window has read that has no id to show, each with a number: a key that names none of them by its raw identity. */
+const numbers = new Map<string, number>();
+function numberOf(...identity: (string | null | undefined)[]) {
+  const raw = JSON.stringify(identity);
+  const number = numbers.get(raw) ?? numbers.size + 1;
+  numbers.set(raw, number);
+  return String(number);
 }
 
 /**
@@ -360,21 +350,20 @@ function isIncludedMember(member: Member): boolean {
 export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRoster {
   const nowMs = Date.parse(board.at);
   const timeLabel = dateLabel(board.at, board.at);
+  const ofTime = dated('de', board.at, board.at);
   const stale = ctx.offline || board.paused;
-  const partial =
-    board.desktop.moreLive > 0 ||
-    board.desktop.moreWork > 0 ||
-    board.sources.some((s) => s.stale);
+  // No source reads a terminal: a late one says nothing against an agent at work.
+  const cut = board.desktop.moreLive > 0 || board.desktop.moreWork > 0;
+  const partial = cut || board.sources.some((s) => s.stale);
   const epoch = board.desktop.feed.cursor.epoch;
 
   // The same worker in multiple missions is ambiguous, even if each mission ID is unique.
   const exactCounts = new Map<string, number>();
-  const activeMembers: { mission: Mission; member: Member; index: number }[] = [];
-  let memberSeq = 0;
+  const activeMembers: { mission: Mission; member: Member }[] = [];
   for (const mission of board.desktop.missions) {
     for (const member of mission.members) {
-      if (!isIncludedMember(member)) continue;
-      activeMembers.push({ mission, member, index: memberSeq++ });
+      if (!(isFinished(member) ? ctx.finished : isIncludedMember(member))) continue;
+      activeMembers.push({ mission, member });
       if (mission.id && member.id && member.generation) {
         const sig = JSON.stringify([member.id, member.generation]);
         exactCounts.set(sig, (exactCounts.get(sig) ?? 0) + 1);
@@ -383,44 +372,56 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
   }
 
   const items: ObservedAgent[] = [];
+  /** A row keeps its key when another one leaves, and two alike have two keys. */
+  const alike = new Map<string, number>();
+  const keyOf = (...words: (string | null)[]) => {
+    const same = JSON.stringify(words);
+    const n = alike.get(same) ?? 0;
+    alike.set(same, n + 1);
+    return `${same}#${n}`;
+  };
 
   // 1. Mission members (each retains ONLY its own pane, work, dependencies, PR, and verified thread result).
-  for (const { mission, member, index } of activeMembers) {
+  for (const { mission, member } of activeMembers) {
     if (member.state === 'sleeping' && !ctx.sleeping) continue;
-    const name =
+    const recorded =
       safeAgentName(member.pane?.agent === member.session ? null : member.pane?.agent) ??
-      safeAgentName(missionTitle(member.slug)) ??
+      safeAgentName(member.slug) ??
       'Agent sans nom';
+    // Two projects can use one slug: the id finds the PR of this thread.
+    const { name, fullName } = named(recorded === member.slug ? member.id : recorded, board);
     const project = safeAgentName(member.project);
     const work = member.work ?? null;
     const workObservedAt = work ? validateWorkTimestamp(work.observed, nowMs) : null;
     const workObservedInvalid = !!work && workObservedAt === null;
-    const { statusLabel, terminalStateLabel, livePositive, tone, sortRank } =
-      describeMemberStatus(member, stale || partial, work && !workObservedInvalid ? work.phase : null);
+    const phase = work && phaseLabels[work.phase];
+    const phaseLabel = phase ? `Phase annoncée · ${phase}` : null;
+    const { statusLabel, terminalStateLabel, livePositive, tone, sortRank } = describeMemberStatus(member, board.at, stale || cut);
+    const { kind, text: present } = memberState(member, board, statusLabel);
+    // Neither its fact nor its thread hides that the agent gives no sign.
+    const silent = member.activity?.stalled ? silence(member.activity, board.at) : null;
+    // A thread is blocked by the question that it asks: once is enough.
+    const said = [present, kind === 'waiting' && blockedThreadLabel];
+    const beside = [...new Set([statusLabel, silent, !workObservedInvalid && phaseLabel])]
+      .flatMap((label) => (!label || said.includes(label) ? [] : label));
     const dependencies: DeclaredDependency[] = (work?.dependencies ?? []).map((dep) => {
       const since = validateWorkTimestamp(dep.since, nowMs);
       return {
         kind: dep.kind,
-        label: waitingFor(mission, dep),
+        label: waitingFor(mission, dep, board),
         reason: dep.reason,
         since,
         sinceInvalid: dep.since != null && since === null,
         failed: !!dep.failed,
       };
     });
-    const waitingSummary =
-      dependencies.length > 0
-        ? dependencies.map((d) => (d.reason ? `${d.label} (${d.reason})` : d.label)).join(' · ')
-        : work?.phase === 'waiting'
-          ? work.nextStep || 'Attente déclarée sans détail'
-          : null;
 
     // Strictly member.success — NEVER mission.success (family result)!
     const verifiedResult = validateWorkResult(member.success ?? null, nowMs);
     const pull = memberPull(member);
     const ticket = missionTicket(mission);
-    const mTitle = missionTitle(mission.name);
-    const sTitle = missionTitle(member.slug);
+    const mTitle = wholeName(mission.name, board);
+    const sTitle = wholeName(member.id, board);
 
     const hasExactIdentity = !!(
       ctx.connection &&
@@ -440,20 +441,27 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
           memberId: member.id,
           generation: member.generation!,
           session: member.session,
+          sleeping: member.state === 'sleeping',
+          finished: isFinished(member),
           privateRoot: member.privateRoot ?? null,
-          agentName: name,
+          agentName: recorded,
         }
       : null;
 
     const searchParts = [
       name,
+      fullName,
+      recorded,
+      member.slug,
       project,
+      present,
       statusLabel,
+      ...beside,
       terminalStateLabel,
-      work?.phase ? phaseLabels[work.phase] : null,
+      phaseLabel,
       work?.nextStep,
       work?.correction,
-      waitingSummary,
+      ...dependencies.flatMap(({ label, reason }) => [label, reason]),
       mTitle,
       sTitle,
       pull ? `#${pull.number} ${pull.repo}#${pull.number}` : null,
@@ -463,36 +471,39 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
     ];
 
     items.push({
-      key: `member:${mission.id}:${member.id}:${index}`,
+      key: keyOf('member', mission.id, member.id),
       source: 'member',
       sourceLabel: 'Mission',
       route: exactRef ? 'detail' : 'section',
       exactRef,
-      thread: { mission: mission.id, member: member.id },
+      thread: { mission: mission.id, member: member.id, generation: member.generation ?? null },
       name,
+      fullName,
       project,
       discriminator: null,
+      present,
+      beside,
       statusLabel,
       terminalStateLabel,
       threadStateLabel: threadStateLabels[member.state] ?? 'État du fil inconnu',
-      phaseKey: work?.phase ?? null,
-      phaseLabel: work?.phase ? phaseLabels[work.phase] : null,
+      silence: silent,
+      phaseLabel,
       workObservedAt,
       workObservedInvalid,
       nextStep: work?.nextStep || null,
       correction: work?.correction || null,
       dependencies,
-      waitingSummary,
       verifiedResult,
       pull,
       ticket,
       missionTitle: mTitle,
       slugTitle: sTitle,
       harness: safeAgentName(member.pane?.harness),
-      stalled: !!member.activity?.stalled,
       tool: member.activity?.tool || null,
       toolAt: parseIsoPast(member.activity?.at, nowMs),
       livePositive,
+      finished: isFinished(member),
+      hears: hears(member),
       tone,
       searchText: searchParts.filter(Boolean).join(' '),
       sortRank,
@@ -500,71 +511,81 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
   }
 
   const outsideMission = {
+    finished: false,
+    hears: false,
+    beside: [],
     thread: null,
     threadStateLabel: null,
-    phaseKey: null,
+    silence: null,
     phaseLabel: null,
     workObservedAt: null,
     workObservedInvalid: false,
     nextStep: null,
     correction: null,
     dependencies: [],
-    waitingSummary: null,
     verifiedResult: null,
     pull: null,
     ticket: null,
     missionTitle: null,
     slugTitle: null,
     harness: null,
-    stalled: false,
     tool: null,
     toolAt: null,
   };
 
   // 2. Unattached open panes (`desktop.others`): never invent project or expose raw session/process IDs.
-  board.desktop.others.forEach((other, index) => {
-    const name = (other.name !== other.session && safeAgentName(other.name)) || 'Session hors mission';
-    const { statusLabel, terminalStateLabel, livePositive, tone, sortRank } = describeOtherStatus(other.state, stale || partial);
+  board.desktop.others.forEach((other) => {
+    const recorded = (other.name !== other.session && safeAgentName(other.name)) || 'Session hors mission';
+    const { name, fullName } = named(recorded, board);
+    const { statusLabel, terminalStateLabel, livePositive, tone, sortRank } = describeOtherStatus(other.state, stale || cut);
     items.push({
       ...outsideMission,
-      key: `other:${index}:${name}`,
+      key: keyOf('other', numberOf('pane', other.session)),
       source: 'other',
       sourceLabel: 'Panneau hors mission',
       route: 'section',
       exactRef: null,
       name,
+      fullName,
       project: null,
       discriminator: null,
+      present: statusLabel,
       statusLabel,
       terminalStateLabel,
       livePositive,
       tone,
-      searchText: [name, statusLabel, terminalStateLabel, 'panneau hors mission agent agents'].join(' '),
+      searchText: [name, fullName, recorded, statusLabel, terminalStateLabel, 'panneau hors mission agent agents']
+        .filter(Boolean)
+        .join(' '),
       sortRank,
     });
   });
 
   // 3. Catalogue entries (`desktop.agents`): last tick or one-shot, strictly separate from panes.
-  board.desktop.agents.forEach((agent, index) => {
-    const status = describeCatalogueStatus(agent.state, stale || partial);
-    if (!status) return;
-    const name = safeAgentName(agent.name) ?? 'Agent catalogue';
+  board.desktop.agents.filter(isListedAgent).forEach((agent) => {
+    const status = describeCatalogueStatus(agent.state, stale || cut);
+    const recorded = safeAgentName(agent.name) ?? 'Agent catalogue';
+    const { name, fullName } = named(recorded, board);
     const project = safeAgentName(agent.project);
     items.push({
       ...outsideMission,
-      key: `catalogue:${index}:${name}:${project ?? ''}`,
+      // Each one is a file of the configuration, `agents/<name>.md`: no two have the same raw name. Two can read the
+      // same once cleaned, so the raw one is the key.
+      key: keyOf('catalogue', numberOf('catalogue', agent.name, agent.project)),
       source: 'catalogue',
       sourceLabel: 'Catalogue',
       route: 'section',
       exactRef: null,
       name,
+      fullName,
       project,
       discriminator: null,
+      present: status.statusLabel,
       statusLabel: status.statusLabel,
       terminalStateLabel: null,
       livePositive: status.livePositive,
       tone: status.tone,
-      searchText: [name, project, status.statusLabel, 'catalogue tick one-shot agent agents']
+      searchText: [name, fullName, recorded, project, status.statusLabel, 'catalogue tick one-shot agent agents']
         .filter(Boolean)
         .join(' '),
       sortRank: status.sortRank,
@@ -598,12 +619,12 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
   }
 
   const staleNotice = ctx.offline
-    ? `Connexion interrompue · dernier relevé de ${timeLabel}. Ces informations ne sont pas en direct.`
+    ? `Connexion interrompue · dernier relevé ${ofTime}. Ces informations ne sont pas en direct.`
     : board.paused
-      ? `Fleet en pause · relevé de ${timeLabel}.`
+      ? `Fleet en pause · relevé ${ofTime}.`
       : null;
   const partialNotice = partial
-    ? `Relevé partiel de ${timeLabel} : d’autres activités peuvent être absentes.`
+    ? `Relevé partiel ${ofTime} : d’autres activités peuvent être absentes.`
     : null;
   const emptyNotice =
     stale || partial
@@ -614,6 +635,7 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
     items,
     at: board.at,
     timeLabel,
+    ofTime,
     stale,
     offline: ctx.offline,
     paused: board.paused,
@@ -624,58 +646,99 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
   };
 }
 
+/** Unambiguous key for an exact observed agent across missions and generations. */
+export const exactSubjectKey = (ref: AgentExactRef) => JSON.stringify([ref.missionId, ref.memberId, ref.generation]);
+
+/** Its whole name and its project. */
+export const inFull = ({ fullName, name, project }: ObservedAgent) => [fullName ?? name, project].filter(Boolean).join(' · ');
+
+/** What it is at now, and that it gives no sign when something else comes first. */
+export const standing = ({ present, silence }: ObservedAgent) => [...new Set([present, silence ?? present])].join(' · ');
+
+/** Its short name. With what tells it apart when another one of the list has the same. */
+export function toldApart(item: ObservedAgent, items: readonly ObservedAgent[]): string {
+  const namesakes = items.filter(({ key, name }) => key !== item.key && name === item.name);
+  if (!namesakes.length) return item.name;
+  const whole = inFull(item);
+  const same = namesakes.filter((one) => inFull(one) === whole);
+  if (!same.length) return whole;
+  /** Each list numbers its own: one of another list can have the same number, or none either. */
+  const list = same.some(({ discriminator }) => discriminator === item.discriminator) && item.sourceLabel;
+  return [whole, list, item.discriminator].filter(Boolean).join(' · ');
+}
+
 /**
  * Revalidate an exact local agent reference against the current board, target, connection and epoch.
- * Returns the matching ObservedAgent ONLY when target, connection, epoch, mission, member, generation,
- * session and recorded agent name all match unambiguously. Never falls back to a neighbor.
+ * Returns the matching ObservedAgent ONLY when target, connection, epoch, mission, member, generation and
+ * private root all match unambiguously, and its session and recorded agent name too while both readings
+ * have a session. One that sleeps has none, and wakes with a new one. One that has finished stays itself.
+ * Never falls back to a neighbor.
  */
 export function revalidateAgentRef(
   board: Reading,
   ref: AgentExactRef,
   ctx: ObservedContext,
 ): ObservedAgent | null {
-  if (ref.target !== ctx.target) return null;
-  if (ref.connection !== ctx.connection) return null;
+  return exactAgent(ref, observedAgents(board, { ...ctx, sleeping: true, finished: true }).items, board, ctx);
+}
+
+/** The same, in the agents of this board that are already read: sleeping and finished ones are among them. */
+export function exactAgent(
+  ref: AgentExactRef,
+  agents: readonly ObservedAgent[],
+  board: Reading,
+  { target, connection }: Pick<ObservedContext, 'target' | 'connection'>,
+): ObservedAgent | null {
+  if (ref.target !== target) return null;
+  if (ref.connection !== connection) return null;
   if (ref.epoch !== board.desktop.feed.cursor.epoch) return null;
-  const roster = observedAgents(board, { ...ctx, sleeping: true });
-  const matches = roster.items.filter(
-    (item) =>
-      item.exactRef !== null &&
-      item.exactRef.missionId === ref.missionId &&
-      item.exactRef.memberId === ref.memberId &&
-      item.exactRef.generation === ref.generation &&
-      item.exactRef.session === ref.session &&
-      item.exactRef.privateRoot === ref.privateRoot &&
-      item.exactRef.agentName === ref.agentName,
-  );
+  const matches = agents.filter((item) => {
+    const next = item.exactRef;
+    if (!next) return false;
+    // Only a verified sleeping or finished state may drop or reacquire a session;
+    // a session-less working reading never bridges session s1 to a replacement session s2.
+    const sameSession =
+      (next.session === ref.session &&
+        next.agentName === ref.agentName &&
+        (!!next.session || (next.sleeping === ref.sleeping && next.finished === ref.finished))) ||
+      (!next.session && (next.sleeping || next.finished)) ||
+      (!ref.session && (ref.sleeping || ref.finished) && !!next.session);
+    return (
+      next.missionId === ref.missionId &&
+      next.memberId === ref.memberId &&
+      next.generation === ref.generation &&
+      next.privateRoot === ref.privateRoot &&
+      sameSession
+    );
+  });
   return matches.length === 1 ? matches[0] : null;
 }
 
 /**
- * Resolve a thread slug or id named in a reply to its observed activity, sleeping threads included.
+ * Resolve a thread slug or id named in a reply to its observed activity, sleeping and finished threads included.
  * A name shared by two mission members, or absent from the observed activities, stays unresolved.
  */
 export function threadLinks(board: Reading, ctx: ObservedContext): (token: string) => ObservedAgent | null {
   const owners = new Map<string, string[]>();
-  const asleep = new Set<string>();
+  /** These work no more: only an exact detail opens one. */
+  const still = new Set<string>();
   for (const mission of board.desktop.missions) {
     for (const member of mission.members) {
       const owner = JSON.stringify([mission.id, member.id]);
-      if (member.state === 'sleeping') asleep.add(owner);
+      if (member.state === 'sleeping' || isFinished(member)) still.add(owner);
       for (const token of new Set([member.slug, member.id])) {
         if (token) owners.set(token, [...(owners.get(token) ?? []), owner]);
       }
     }
   }
   const items = new Map<string, ObservedAgent>();
-  for (const item of observedAgents(board, { ...ctx, sleeping: true }).items) {
+  for (const item of observedAgents(board, { ...ctx, sleeping: true, finished: true }).items) {
     if (item.thread) items.set(JSON.stringify([item.thread.mission, item.thread.member]), item);
   }
   return (token) => {
     const found = owners.get(token);
     if (found?.length !== 1) return null;
     const item = items.get(found[0]) ?? null;
-    // The lists hide sleeping threads, so only an exact detail can open one.
-    return item && asleep.has(found[0]) && !item.exactRef ? null : item;
+    return item && still.has(found[0]) && !item.exactRef ? null : item;
   };
 }

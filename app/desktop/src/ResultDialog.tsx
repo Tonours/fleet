@@ -15,6 +15,7 @@ import { read, useProofReceipts } from './useProofReceipts';
 import { dateLabel } from './board';
 import { cachePrefix, exchange, operationId } from './dialogue';
 import type { Scope } from './desktop';
+import { pullState } from './facts';
 import {
   asPng,
   picture,
@@ -1020,7 +1021,7 @@ export function ResultDialog({
             <Disclosure summary="Tests et diff" className="border-0">
               {local && (
                 <p>
-                  Dernier relevé de Mes PR · {local.fact} {local.head && '· ' + local.head}
+                  Dernier relevé de Mes PR · {pullState(local.fact, scope.board)} {local.head && '· ' + local.head}
                 </p>
               )}
               <div className={actions}>

@@ -1,6 +1,7 @@
 // Run after npm run build on macOS with swift tests/layout.swift.
 // The system WKWebView can retain a descendant's padding after :has() stops
 // matching, even when Playwright's bundled WebKit recomputes it correctly.
+// Its scroll bars can also take room, and older ones cannot keep that room free.
 import AppKit
 import WebKit
 
@@ -17,17 +18,51 @@ let viewports: [(String, CGFloat, CGFloat)] = [
     ("wide-2560", 2560, 1382),
 ]
 
+// The frame that App and Workspace draw, with their classes.
 let html = """
 <!doctype html><style>\(styles)</style>
 <div id="app" class="flex h-screen flex-col">
-  <div class="column" data-part="status">OK</div>
-  <div data-part="split" class="relative flex min-h-0 flex-1"><div class="@container flex min-w-0 flex-1 flex-col">
-  <main class="column min-h-0 min-w-0 flex-1 overflow-y-auto"><div data-part="workspace">
-    <section aria-label="Fleet"><div>Fleet</div></section>
-    <section aria-label="Mes PR" hidden><div class="decision-desk" data-interactive="true">Mes PR</div></section>
-    <section aria-label="Reviews" hidden><div class="decision-desk" data-interactive="true">Reviews</div></section>
-  </div></main>
-  </div><div id="side-pane" class="contents"></div></div>
+  <header class="relative flex min-h-12 shrink-0 border-b">
+    <div class="flex min-w-0 flex-1 flex-wrap justify-end gap-x-2 px-(--inset)">
+      <nav class="mr-auto flex min-w-0 flex-wrap"><button class="min-h-11">Fleet</button></nav><b>Ce poste</b>
+    </div>
+    <span class="scroller invisible"></span>
+  </header>
+  <div data-part="split" data-columns class="relative grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)]">
+    <div class="relative flex min-h-0 min-w-0 flex-col [container-type:size]">
+      <main class="column scroller min-h-0 min-w-0 flex-1 wrap-anywhere"><div data-part="workspace">
+        <section aria-label="Fleet" class="flex min-h-[calc(100cqh-var(--over,0px))] flex-col">
+          <div data-part="transcript">
+            <div data-part="room"></div>
+            <section data-part="opening">
+              <div data-part="head"><h1>Chief</h1></div>
+              <section data-part="priority" class="px-(--inset) py-6"><h2>La confiance se donne dans Claude Code.</h2></section>
+            </section>
+            <p>Fleet</p>
+          </div>
+          <div data-part="composer" class="foot"><form class="composer-box"><textarea></textarea></form></div>
+        </section>
+        <section aria-label="Mes PR" hidden><div class="decision-desk" data-interactive="true">Mes PR</div></section>
+        <section aria-label="Reviews" hidden><div class="decision-desk" data-interactive="true">Reviews</div></section>
+      </div></main>
+    </div>
+    <div id="side-pane">
+      <aside class="absolute inset-0 z-30 flex min-h-0 min-w-0 flex-col wrap-anywhere min-[75rem]:static min-[75rem]:z-auto min-[75rem]:[container-type:size]">
+        <div data-part="head" class="gutter"><h2>Agent</h2></div>
+        <div data-part="subject" class="column scroller min-h-0 flex-1">
+          <div class="flex min-h-full flex-col">
+            <p>Agent</p>
+            <div class="foot"><button class="composer-box"></button></div>
+          </div>
+        </div>
+      </aside>
+    </div>
+    <div id="list-pane">
+      <aside data-part="moved" class="flex h-full min-w-0 flex-col wrap-anywhere">
+        <div data-part="head" class="gutter"><h2>Ce qui a bougé</h2></div>
+      </aside>
+    </div>
+  </div>
 </div>
 """
 
@@ -49,33 +84,106 @@ class LayoutCheck: NSObject, WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         let (label, w, _) = viewports[currentIndex]
-        let isWide = w >= 1024
         webView.evaluateJavaScript("""
         (() => {
           const main = document.querySelector('main');
-          const status = document.querySelector('[data-part=status]');
-          const sections = [...main.querySelectorAll('section')];
+          const split = document.querySelector('[data-part=split]');
+          const [side, list] = document.querySelectorAll('aside');
+          const sections = [...main.querySelectorAll('section[aria-label]')];
           if (sections.length !== 3) throw Error('expected 3 spaces, got ' + sections.length);
-          const isWide = \(isWide ? "true" : "false");
+          const wide = \(Int(w));
+          const root = wide >= 2200 ? 18 : 16;
+          const inset = wide >= 1200 ? Math.min(3 * root, Math.max(1.5 * root, wide * 0.032)) : Math.max(1.5 * root, (wide - 37.5 * root) / 2);
+          const near = (name, value, expected) => {
+            if (Math.abs(value - expected) > 1) throw Error('\(label) ' + name + ' ' + value + ', expected ' + expected);
+          };
+          const box = (el) => el.getBoundingClientRect();
+          const fits = (name, el) => {
+            if (el.scrollWidth > el.clientWidth) throw Error('\(label) ' + name + ' scroll ' + el.scrollWidth + '/' + el.clientWidth);
+            near(name + ' horizontal bar', el.offsetHeight - el.clientHeight, 0);
+          };
+          // On one page only what the owner opened shows.
+          side.hidden = wide < 1200;
+          near('root', parseFloat(getComputedStyle(document.documentElement).fontSize), root);
+          if (wide >= 1200) main.querySelector('[data-part=room]').remove();
           for (const active of [0, 1, 0, 2, 0, 1, 2]) {
             sections.forEach((s, i) => s.hidden = i !== active);
-            const section = sections[active];
-            const width = section.clientWidth;
-            const max = active === 0 ? (isWide ? 810 : \(Int(w))) : (isWide ? 710 : \(Int(w)));
-            const min = isWide ? (active === 0 ? 700 : 650) : 650;
-            if (width < min || width > max || main.scrollWidth > main.clientWidth) {
-              throw Error('\(label) ' + section.ariaLabel + ' width ' + width + ' (min ' + min + ', max ' + max + '), scroll ' + main.scrollWidth + '/' + main.clientWidth);
+            split.toggleAttribute('data-columns', active === 0);
+            const name = sections[active].ariaLabel;
+            const column = box(main.parentElement).width;
+            // What a scroll bar takes. The text gives it the same room with a short page and with a long one.
+            const bar = column - main.clientWidth;
+            const two = active === 0 && wide >= 1200;
+            const three = two && wide >= 2200;
+            const part = wide / (three ? 15 : 11);
+            const shown = (el) => el.getClientRects().length ? box(el).width : 0;
+            near(name + ' column', column, two ? 5 * part : wide);
+            near(name + ' second column', shown(side), two ? 6 * part : 0);
+            near(name + ' third column', shown(list), three ? 4 * part - 1 : 0);
+            // The bar ends where the text under it ends, its scroll bar left out. Its tabs stand on its line.
+            const header = document.querySelector('header');
+            near('bar right', box(header.querySelector('b')).right, wide - bar - inset);
+            near('bar height', box(header).height, 3 * root);
+            near('tab bottom', box(header.querySelector('button')).bottom, 3 * root - 1);
+            fits(name, main);
+            if (active) {
+              const desk = box(sections[active].firstElementChild);
+              near(name + ' desk left', desk.left, 0);
+              near(name + ' desk width', desk.width, wide - bar);
+              continue;
             }
-            const desk = section.querySelector('.decision-desk');
-            if (desk && isWide) {
-              const deskWidth = desk.clientWidth;
-              if (deskWidth < \(Int(w)) - 32 || deskWidth > \(Int(w))) {
-                throw Error('\(label) ' + section.ariaLabel + ' desk width ' + deskWidth + ' (expected ' + \(Int(w)) + ')');
-              }
+            const read = () => {
+              const text = box(sections[0].querySelector('p'));
+              const [head, foot, area] = [box(main.querySelector('[data-part=head]')), box(main.querySelector('.foot')), box(main)];
+              near('text left', text.left, inset);
+              near('text width', text.width, column - bar - 2 * inset);
+              near('head left', head.left, 0);
+              near('head width', head.width, two ? column : column - bar);
+              near('head top', head.top, box(main.parentElement).top);
+              near('head height', head.height, 3.5 * root);
+              near('request top', box(main.querySelector('[data-part=priority]')).top, head.bottom);
+              near('field bottom', foot.bottom, area.bottom);
+            };
+            read();
+            if (two) {
+              const heads = [side, list].map((pane) => pane.querySelector('[data-part=head]')).filter(shown);
+              for (const head of heads) near('other heads', box(head).bottom, box(main.querySelector('[data-part=head]')).bottom);
+              fits('second column', side.querySelector('.scroller'));
+              near('second text left', box(side.querySelector('p')).left, 5 * part + 1 + inset);
+              near('second field bottom', box(side.querySelector('.foot')).bottom, box(main).bottom);
             }
-            if (isWide && getComputedStyle(status).order !== '1') {
-              throw Error('\(label) status order ' + getComputedStyle(status).order);
+            // The second column hides, then comes back: the insets change with the width. `Split` moves them once more.
+            if (two) {
+              const first = main.parentElement;
+              const parts = [main.querySelector('[data-part=priority]'), main.querySelector('.foot')];
+              const settled = (inset) => {
+                first.style.setProperty('--inset', 'calc(' + inset + 'px + 1px)');
+                void first.offsetHeight;
+                first.style.removeProperty('--inset');
+                for (const part of parts) near('width in a pinned part', box(part.firstElementChild).width, part.clientWidth - 2 * inset);
+              };
+              const gone = (on) => {
+                main.querySelector('[data-part=workspace]').toggleAttribute('data-gone', side.hidden = on);
+                void first.offsetHeight;
+              };
+              const alone = three ? 11 * part : wide;
+              gone(true);
+              near('first column alone', box(first).width, alone);
+              settled(Math.max(inset, (alone - 60 * root) / 2));
+              gone(false);
+              settled(inset);
+              read();
             }
+            const long = sections[0].insertBefore(document.createElement('div'), main.querySelector('.foot'));
+            long.style.height = '4000px';
+            long.style.flexShrink = 0;
+            read();
+            if (two) {
+              main.scrollTop = 500;
+              read();
+              main.scrollTop = 0;
+            }
+            long.remove();
           }
           return true;
         })()

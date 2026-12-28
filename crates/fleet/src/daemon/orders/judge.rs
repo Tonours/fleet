@@ -188,7 +188,7 @@ fn piece(asked: &Evidence, facts: &[OrderFact], pull: Option<&Pull>) -> Piece {
             )
         }
         SPEC => pull.map_or_else(no_pr, |pull| submitted(facts, pull, "spec")),
-        TESTS => standing(attack_tests(facts)),
+        TESTS => pull.map_or_else(no_pr, |pull| standing(attack_tests(facts, pull))),
         name if axis_of(name).is_some() => match (axis_of(name), pull) {
             (Some(axis), Some(pull)) => standing(turn(axis, facts, pull)),
             _ => no_pr(),

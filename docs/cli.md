@@ -416,7 +416,7 @@ Once the change is handed over and its required checks pass, Fleet runs Etabli's
 
 - Fleet records each review before it starts and reads its report itself. A report that is incomplete, or about another commit, base or family, is no review.
 - A `high` finding or open question blocks, and so does a `BLOCK` verdict. The agent fixes or refutes it and submits again, and a second round reads the change. After the second round, the agent's `--findings` stands as `declared`.
-- A clean Logic review counts for its change alone. A clean Threat review counts for the order: Logic reads what changes later.
+- A clean Logic review counts for its change alone: what changes later is read again, in rounds of its own. After five Logic reviews the order is held. A clean Threat review counts for the order: Logic reads what changes later.
 - After two failed reviewers the order is held, with the reason. `fleet order retry <id>` lets Fleet ask again.
 - A review cut by a restart counts if its report was written, and else runs again. That costs no attempt. One whose process outlived Fleet is waited for.
 - No review starts while Fleet is paused.

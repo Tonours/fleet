@@ -1452,6 +1452,20 @@ fn a_clean_change_that_moves_is_read_again_by_logic_alone() {
                 .count(),
             2
         );
+
+        // Each version is read, until the owner is told it never settles.
+        for reads in 3..=5 {
+            made.line.commit(&format!("more{reads}.txt"));
+            made.submit(&answer).await.expect("handed over");
+            assert_eq!(made.settled().await["phase"], "ready");
+            assert_eq!(made.calls().len(), reads + 1);
+        }
+        made.line.commit("more6.txt");
+        made.submit(&answer).await.expect("handed over");
+        let shown = made.settled().await;
+        assert_eq!(made.calls().len(), 6);
+        let hold = shown["hold"].as_str().expect("hold");
+        assert!(hold.contains("still moves after 5 logic reviews"), "{hold}");
     });
 }
 

@@ -11,8 +11,10 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-/// Etabli settles a change in two rounds, never a third.
+/// Etabli settles what a review found in two rounds, never a third.
 const ROUNDS: usize = 2;
+/// Versions of a change one axis reads before the owner is told it keeps moving.
+const READS: usize = 5;
 /// Reviewers tried for one round before the owner is told.
 const ATTEMPTS: usize = 2;
 const DEADLINE_S: u64 = 1_800;
@@ -139,13 +141,15 @@ pub fn turn(axis: Axis, facts: &[OrderFact], pull: &Pull) -> Turn {
     {
         return Turn::Declared(why.to_string());
     }
+    // A clean review settles its version. What moves later starts over.
+    let clean = done.iter().rposition(|end| end.blocking() == 0);
+    let round = done.len() - clean.map_or(0, |at| at + 1);
     if let Some(end) = done.last() {
         let blocking = end.blocking();
         // What changes after a clean Threat round is Logic's to read.
         if blocking == 0 && (axis == Axis::Threat || end.body["change"] == pull.change.as_str()) {
             return Turn::Read;
         }
-        let round = done.len();
         let Some(answer) = handed.as_ref().filter(|handed| handed.at > end.at) else {
             let owes = if blocking > 0 {
                 format!(
@@ -154,7 +158,7 @@ pub fn turn(axis: Axis, facts: &[OrderFact], pull: &Pull) -> Turn {
                 )
             } else {
                 format!(
-                    "the change moved since round {round} of the {} review: `fleet order submit` with `--findings`",
+                    "the change moved since the last {} review: `fleet order submit` with `--findings`",
                     axis.as_str()
                 )
             };
@@ -174,7 +178,12 @@ pub fn turn(axis: Axis, facts: &[OrderFact], pull: &Pull) -> Turn {
     let failures: Vec<Ended> = on(facts, "review_end", axis)
         .filter(|end| end.body["status"] == "void" && Some(end.at) > since.max(retried))
         .collect();
+    let reads = done.iter().filter(|end| Some(end.at) > retried).count();
     match failures.last() {
+        _ if reads >= READS => Turn::Stuck(format!(
+            "the change still moves after {reads} {} reviews",
+            axis.as_str()
+        )),
         Some(last) if failures.len() >= ATTEMPTS => Turn::Stuck(format!(
             "the {} review failed {} times: {}",
             axis.as_str(),
@@ -182,16 +191,26 @@ pub fn turn(axis: Axis, facts: &[OrderFact], pull: &Pull) -> Turn {
             last.body["reason"].as_str().unwrap_or("no reason given")
         )),
         _ => Turn::Due {
-            round: done.len() + 1,
+            round: round + 1,
             failed: failures.len(),
         },
     }
 }
 
-/// Where the attack tests the Threat review listed stand.
-pub fn attack_tests(facts: &[OrderFact]) -> Turn {
-    let ends = complete(facts, Axis::Threat);
-    if ends.is_empty() {
+/// The last Threat review that lists attack tests. A later one that lists none
+/// takes nothing back.
+fn listing(facts: &[OrderFact]) -> Option<(Ended<'_>, u64)> {
+    let ends = complete(facts, Axis::Threat).into_iter().rev();
+    ends.map(|end| {
+        let listed = end.body["tests"].as_u64().unwrap_or(0);
+        (end, listed)
+    })
+    .find(|(_, listed)| *listed > 0)
+}
+
+/// Where the attack tests the Threat review listed stand on the change of `pull`.
+pub fn attack_tests(facts: &[OrderFact], pull: &Pull) -> Turn {
+    if complete(facts, Axis::Threat).is_empty() {
         let waived = last(facts, "submit").and_then(|fact| fact.body["noThreat"].as_str());
         return waived.map_or(
             Turn::Due {
@@ -201,19 +220,15 @@ pub fn attack_tests(facts: &[OrderFact]) -> Turn {
             |_| Turn::Read,
         );
     }
-    let count = |end: &Ended| end.body["tests"].as_u64().unwrap_or(0);
-    // A later round that lists none takes nothing back.
-    let Some(end) = ends.iter().rfind(|end| count(end) > 0) else {
+    let Some((end, listed)) = listing(facts) else {
         return Turn::Read;
     };
-    // Said of the version handed over last, as its checks are.
-    let mut told = facts.iter().skip(end.at);
-    let told = told.rfind(|fact| fact.kind == "submit");
-    match told.and_then(|fact| fact.body["tests"].as_str()) {
+    // Said of this very version, as its checks are.
+    let told = handed(facts, pull).filter(|told| told.at > end.at);
+    match told.and_then(|told| told.body["tests"].as_str()) {
         Some(said) => Turn::Declared(said.to_string()),
         None => Turn::Agent(format!(
-            "the threat review lists {} attack tests: keep them in the suite, and say so with `--tests` at each `fleet order submit`",
-            count(end)
+            "the threat review lists {listed} attack tests: keep them in the suite, and say so with `--tests` at each `fleet order submit`"
         )),
     }
 }
@@ -235,6 +250,11 @@ pub fn findings(facts: &[OrderFact]) -> Vec<Value> {
                 "notReviewed",
             ] {
                 shown[key] = end.body[key].clone();
+            }
+            if let (Some((listed, _)), "threat") =
+                (listing(facts), shown["axis"].as_str().unwrap_or(""))
+            {
+                shown["attackTests"] = listed.body["attackTests"].clone();
             }
             shown
         })
@@ -443,10 +463,12 @@ impl Orders {
                 continue;
             };
             let tree = self.report_path(&order.id, started);
-            let report = tree.with_extension("json");
+            // Its checkout names the folder, and its reviewer the report.
+            let place = tree.to_string_lossy();
+            let named = [format!("{place} "), format!("{place}.json")];
             let all = ["-axww", "-o", "command="].map(String::from);
             match read_command("ps", &all, 10_000, None).await {
-                Ok(all) if !all.contains(&*report.to_string_lossy()) => {}
+                Ok(all) if !named.iter().any(|name| all.contains(name)) => {}
                 Ok(_) => continue,
                 Err(error) => {
                     (self.log)(&format!("orders: {}: processes: {error}", order.id));

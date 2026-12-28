@@ -394,7 +394,7 @@ About once a minute, the daemon reads the PRs of the order's branches on GitHub 
 - The required checks are those of the base branch's rules or protection, matched by name and by the app the rule names. A skipped or neutral check is no pass, and neither is one Fleet could not read.
 - The branch must hold the last commit of its base before the order is `ready`. A new base takes `ready` back, and so does a new push until its own evidence is in.
 - An order is held for you, with the reason in `hold`, when its PR is closed, when its branch has several open PRs, when the base branch requires no check, or when the change touches a path that the recipe keeps for a higher tier.
-- When GitHub or git cannot be read, the order stays as it was and `next` says why.
+- When GitHub or git cannot be read, the order stays as it was, `stale` is true and `next` says why.
 
 The reviews are not recorded yet, so an order whose recipe asks for them stops at `reviewing`. Leave `orders` off until those parts ship.
 
@@ -404,9 +404,9 @@ The agent of an order hands its plan over to the build. Only the open session of
 
 ### fleet order submit --checks \<text\> --spec \<text\>
 
-The agent of an order hands over the change it pushed: `--checks` says which checks it ran and how they ended, `--spec` how the change answers the plan. Fleet refuses it when the folder has uncommitted changes, when the branch has no open PR, or when GitHub does not have the folder's commit yet.
+The agent of an order hands over the change it pushed: `--checks` says which checks it ran and how they ended, `--spec` how the change answers the plan. Fleet refuses it when the folder holds anything neither committed nor ignored but `PLAN.md`, when the branch has no open PR, or when GitHub does not have the folder's commit yet.
 
-Fleet reads the change itself and records it with the two texts. They stand for `checks.local` and `review.spec`, shown as `declared`: Fleet did not check them. They count for that change alone, so another push that changes a file asks for them again. A merge of the base that changes none of the same files does not, and neither does the archive under `docs/plan/`.
+Fleet reads the change itself and records it with the two texts. They stand for `checks.local` and `review.spec`, shown as `declared`: Fleet did not check them. They count for that change alone, so another push that changes a file asks for them again. A merge of the base that changes none of the same files does not, and neither does a Markdown file added under `docs/plan/`, where the plan's archive goes.
 
 ### fleet order archive \<path\>
 

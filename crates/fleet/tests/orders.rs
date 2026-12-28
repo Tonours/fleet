@@ -830,7 +830,11 @@ fn an_order_is_held_for_its_owner_when_no_more_work_can_help() {
         assert_eq!(line.look(&[fork]).await["phase"], "building");
 
         let clean = line.head();
-        for path in ["tools/Scripts/run.sh", "SÉCURITÉ/run.sh"] {
+        for path in [
+            "tools/Scripts/run.sh",
+            "SÉCURITÉ/run.sh",
+            "docs/plan/scripts/x.md",
+        ] {
             line.commit(path);
             let raised = line.look(&[line.pull(|_| {})]).await;
             let hold = raised["hold"].as_str().expect("hold");
@@ -1031,9 +1035,14 @@ fn a_change_is_handed_over_as_github_has_it_and_counts_for_itself_alone() {
         refused(submit(&[]).await, "open the draft PR");
         let closed = line.pull(|pull| pull["state"] = json!("CLOSED"));
         refused(submit(&[closed]).await, "open the draft PR");
-        std::fs::write(Path::new(&line.dir).join("change.txt"), "later").expect("write");
-        refused(submit(&[line.pull(|_| {})]).await, "not committed");
+        let write = |name: &str| std::fs::write(Path::new(&line.dir).join(name), "later");
+        write("change.txt").expect("write");
+        let uncommitted = "neither committed nor ignored";
+        refused(submit(&[line.pull(|_| {})]).await, uncommitted);
         git(&line.dir, &["checkout", "--quiet", "change.txt"]);
+        write("forgotten.txt").expect("write");
+        refused(submit(&[line.pull(|_| {})]).await, uncommitted);
+        std::fs::remove_file(Path::new(&line.dir).join("forgotten.txt")).expect("remove");
         let before = line.pull(|_| {});
         line.commit("more.txt");
         refused(submit(&[before]).await, "push, then run it again");
@@ -1054,6 +1063,13 @@ fn a_change_is_handed_over_as_github_has_it_and_counts_for_itself_alone() {
         line.commit("docs/plan/20260101-x.md");
         let merged = line.look(&[line.pull(|_| {})]).await;
         assert_eq!(state_of(&merged, "checks.local"), "declared");
+        assert_eq!(merged["stale"], false);
+        // An old read is told as such.
+        line.gh.set(&json!({"stderr": "gh: HTTP 502", "exit": 1}));
+        let orders = line.orders();
+        orders.sweep().await.expect("sweep");
+        let status = orders.status(&line.thread()).expect("status");
+        assert_eq!(status["stale"], true);
         line.commit("again.txt");
         let changed = line.look(&[line.pull(|_| {})]).await;
         assert_eq!(state_of(&changed, "checks.local"), "missing");
@@ -1077,6 +1093,11 @@ fn only_the_archive_of_the_plan_handed_over_is_kept() {
         write("other.md", &good.replace(&digest, &"0".repeat(64)));
         write("draft.md", &good.replace("IMPLEMENTED", "DISCARDED"));
         write("none.md", "# Implemented\n");
+        let elsewhere = Path::new(&line.env.dir).join("elsewhere");
+        std::fs::create_dir(&elsewhere).expect("folder");
+        std::fs::write(elsewhere.join("good.md"), &good).expect("write");
+        let link = Path::new(&line.dir).join("linked");
+        std::os::unix::fs::symlink(&elsewhere, link).expect("link");
         let outside = format!("{}/good.md", line.dir);
         for (path, why) in [
             ("absent.md", "No such file"),
@@ -1084,6 +1105,7 @@ fn only_the_archive_of_the_plan_handed_over_is_kept() {
             ("draft.md", "no `- Status: IMPLEMENTED` line"),
             ("none.md", "no `- Source plan SHA-256:` line"),
             ("../good.md", "inside this folder"),
+            ("linked/good.md", "inside this folder"),
             (&outside, "inside this folder"),
         ] {
             let error = archive(path).expect_err(why);

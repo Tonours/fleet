@@ -284,6 +284,20 @@ impl Orders {
         self.settle(order, &asked, pull)
     }
 
+    /// Judges an order again after a step of its own, on the PR last read. An old
+    /// read judges nothing: the next one will.
+    fn settled(&self, id: &str) -> CallResult<()> {
+        if !matches!(self.looks.borrow().get(id), Some(Ok(()))) {
+            return Ok(());
+        }
+        let order = self.known(id)?;
+        let judged = asked(&order.recipe).map_err(Look::Unread);
+        match judged.and_then(|asked| self.settle(&order, &asked, seen(&order))) {
+            Err(Look::Storage(error)) => Err(error),
+            _ => Ok(()),
+        }
+    }
+
     /// Records what was read of an order, and how far that brings it.
     fn settle(&self, order: &Order, asked: &Asked, pull: Option<Pull>) -> Result<bool, Look> {
         let seen = pull.as_ref().map(|pull| json!(pull).to_string());
@@ -321,7 +335,10 @@ impl Orders {
             .thread(&order.thread)?
             .map(|thread| thread.state);
         let (judgement, pull) = self.judged(order)?;
-        let (who, action) = match self.looks.borrow().get(&order.id) {
+        let looks = self.looks.borrow();
+        let look = looks.get(&order.id);
+        let stale = order.closed_at.is_none() && pull.is_some() && !matches!(look, Some(Ok(())));
+        let (who, action) = match look {
             Some(Err(why)) if order.closed_at.is_none() && pull.is_some() => (
                 "fleet",
                 format!("reads the PR again; the last try failed: {why}"),
@@ -350,6 +367,7 @@ impl Orders {
             "thread": { "id": order.thread, "state": state },
             "pr": pull.map(|pull| pull.url),
             "hold": judgement.hold,
+            "stale": stale,
             "next": { "who": who, "action": action },
         }))
     }
@@ -452,6 +470,7 @@ impl Orders {
                     order.id
                 )));
             }
+            self.settled(&order.id)?;
         }
         Ok(json!({ "order": order.id, "plan": digest, "answer": "go" }))
     }
@@ -486,48 +505,54 @@ impl Orders {
             ));
         }
         let asked = asked(&order.recipe).map_err(refused)?;
-        let args = ["status", "--porcelain", "--untracked-files=no"];
-        if !self
-            .git(&thread.dir, &args)
-            .await
-            .map_err(refused)?
-            .is_empty()
+        let args = ["status", "--porcelain", "-z", "--untracked-files=all"];
+        let changed = self.git(&thread.dir, &args).await.map_err(refused)?;
+        if let Some(file) = changed
+            .split('\0')
+            .find(|c| !["", "?? PLAN.md"].contains(c))
         {
-            return Err(refused(
-                "this folder has changes that are not committed".into(),
-            ));
+            return Err(refused(format!(
+                "this folder has a change that is neither committed nor ignored: {file}"
+            )));
         }
         let args = ["rev-parse", "--verify", "HEAD"];
         let here = self.git(&thread.dir, &args).await.map_err(refused)?;
-        let pull = self
-            .look(&order, &asked.floors)
-            .await
-            .map_err(|why| refused(format!("the PR is not read, run it again: {why}")))?;
-        let Some(pull) = pull.filter(|pull| pull.state == "OPEN") else {
-            return Err(refused("open the draft PR of this branch first".into()));
-        };
-        if pull.head != here.trim() {
-            return Err(refused(format!(
-                "GitHub has {} and this folder {}: push, then run it again",
-                pull.head,
-                here.trim()
-            )));
-        }
-        body["head"] = json!(pull.head);
-        body["change"] = json!(pull.change);
-        // Reading took a while: the step is taken from where the order is now.
-        let order = self.carried(thread, "order submit")?;
-        self.storage
-            .step_order(&order, order.phase, "submit", "agent", &body)?;
-        let order = self.known(&order.id)?;
-        match self.settle(&order, &asked, Some(pull)) {
-            Ok(held) => {
-                self.looked(&order.id, held);
-                self.status(thread)
+        for _ in 0..3 {
+            // The order as it was before the read: a step taken meanwhile voids it.
+            let order = self.carried(thread, "order submit")?;
+            let pull = self
+                .look(&order, &asked.floors)
+                .await
+                .map_err(|why| refused(format!("the PR is not read, run it again: {why}")))?;
+            let Some(pull) = pull.filter(|pull| pull.state == "OPEN") else {
+                return Err(refused("open the draft PR of this branch first".into()));
+            };
+            if pull.head != here.trim() {
+                return Err(refused(format!(
+                    "GitHub has {} and this folder {}: push, then run it again",
+                    pull.head,
+                    here.trim()
+                )));
             }
-            Err(Look::Storage(error)) => Err(error),
-            Err(Look::Unread(why)) => Err(refused(why)),
+            body["head"] = json!(pull.head);
+            body["change"] = json!(pull.change);
+            let step = self
+                .storage
+                .step_order(&order, order.phase, "submit", "agent", &body)?;
+            if !step {
+                continue;
+            }
+            let order = self.known(&order.id)?;
+            return match self.settle(&order, &asked, Some(pull)) {
+                Ok(held) => {
+                    self.looked(&order.id, held);
+                    self.status(thread)
+                }
+                Err(Look::Storage(error)) => Err(error),
+                Err(Look::Unread(why)) => Err(refused(why)),
+            };
         }
+        Err(refused("the order kept moving: run it again".into()))
     }
 
     /// Keeps the archive of the built plan with the order.
@@ -552,18 +577,22 @@ impl Orders {
                 "PLAN.md changed since it was handed over: run `fleet order plan` first".into(),
             ));
         }
+        // A linked folder on the way can lead anywhere.
+        let place = Path::new(&thread.dir).canonicalize();
+        let folder = Path::new(&thread.dir).join(&path);
+        let folder = folder.parent().map(Path::canonicalize);
+        if let (Ok(place), Some(Ok(folder))) = (place, folder)
+            && !folder.starts_with(&place)
+        {
+            return Err(refused("give a path inside this folder".into()));
+        }
         let text = text_in(&thread.dir, &path).map_err(|why| refused(format!("{path}: {why}")))?;
         archives(&text, &digest).map_err(|why| refused(format!("{path}: {why}")))?;
         let body = json!({ "plan": digest, "path": path, "text": text });
         self.storage
             .step_order(&order, order.phase, "archive", "agent", &body)?;
-        let asked = asked(&order.recipe).map_err(refused)?;
-        let order = self.known(&order.id)?;
-        let pull = seen(&order);
-        match self.settle(&order, &asked, pull) {
-            Err(Look::Storage(error)) => Err(error),
-            _ => self.status(thread),
-        }
+        self.settled(&order.id)?;
+        self.status(thread)
     }
 
     /// What the agent of an order may know of it: how far it is and what it lacks.
@@ -639,7 +668,7 @@ fn next(
     if let Some(hold) = &judgement.hold {
         return Ok(("owner", hold.clone()));
     }
-    if let (OrderPhase::Ready, Some(pull)) = (order.phase, pull) {
+    if let (OrderPhase::Ready, Some(pull), None) = (order.phase, pull, judgement.first_missing()) {
         return Ok(("owner", format!("merge {} on GitHub", pull.url)));
     }
     let work = match judgement.first_missing() {

@@ -171,7 +171,7 @@ impl Orders {
             .storage
             .thread(&order.thread)?
             .map(|thread| thread.state);
-        let (who, action) = next(order, state);
+        let (who, action) = next(&self.storage, order, state)?;
         Ok(json!({
             "id": order.id,
             "project": order.project,
@@ -256,10 +256,15 @@ impl Orders {
     }
 }
 
-/// Who acts next on an order, and on what.
-fn next(order: &Order, thread: Option<ThreadState>) -> (&'static str, String) {
+/// Who acts next on an order, and on what. A thread's state says nothing of
+/// how far its plan is, so a working agent is only said to work.
+fn next(
+    storage: &Storage,
+    order: &Order,
+    thread: Option<ThreadState>,
+) -> CallResult<(&'static str, String)> {
     if order.closed_at.is_some() {
-        return ("nobody", format!("the order is {}", order.phase));
+        return Ok(("nobody", format!("the order is {}", order.phase)));
     }
     let abandon = format!(
         "`fleet order abandon {} --reason <text>`, then start it again",
@@ -272,18 +277,24 @@ fn next(order: &Order, thread: Option<ThreadState>) -> (&'static str, String) {
             "its thread failed: `fleet thread resolve {}`, {abandon}",
             order.thread
         ),
-        Some(ThreadState::Blocked) => {
-            "its agent waits on you: `fleet context` shows the question".into()
+        Some(ThreadState::Starting) if storage.paused()? => {
+            "Fleet is paused: `fleet resume` starts its agent".into()
         }
         Some(ThreadState::Starting) => format!(
             "its agent is starting; if this lasts, look for a dialog in the pane of {}",
             order.thread
         ),
-        Some(ThreadState::Working | ThreadState::Sleeping) => {
-            return ("agent", "write the plan, then ask for your go".into());
-        }
+        Some(ThreadState::Blocked) => match storage.open_thread_question(&order.thread)? {
+            Some(question) => format!("answer its question: `fleet context --question {question}`"),
+            None => format!("its agent is blocked: look at the pane of {}", order.thread),
+        },
+        Some(ThreadState::Sleeping) => format!(
+            "its agent sleeps until an event wakes it, or `fleet thread steer {}`",
+            order.thread
+        ),
+        Some(ThreadState::Working) => return Ok(("agent", "its agent is at work".into())),
     };
-    ("owner", action)
+    Ok(("owner", action))
 }
 
 pub(super) fn order_methods(methods: &mut Methods, orders: Orders) {

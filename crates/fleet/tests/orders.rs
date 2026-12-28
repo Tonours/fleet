@@ -295,7 +295,7 @@ fn an_order_names_the_owner_when_its_agent_waits() {
         for (state, who) in [
             (ThreadState::Working, "agent"),
             (ThreadState::Blocked, "owner"),
-            (ThreadState::Sleeping, "agent"),
+            (ThreadState::Sleeping, "owner"),
         ] {
             let fields = ThreadFields {
                 session_id: None,
@@ -306,6 +306,25 @@ fn an_order_names_the_owner_when_its_agent_waits() {
                 .expect("state");
             assert_eq!(show(&orders, &id)["next"]["who"], who, "{state}");
         }
+        let action = |thread_state| {
+            let fields = ThreadFields {
+                session_id: None,
+                error: None,
+            };
+            env.storage
+                .set_thread_state(thread, thread_state, &fields)
+                .expect("state");
+            show(&orders, &id)["next"]["action"].to_string()
+        };
+        db(&env)
+            .execute(
+                "INSERT INTO questions (id, chain, digest, text, options, status, created_at, from_thread) VALUES ('q7', ?, 'd', 'Go?', '[]', 'open', '2026-01-01', ?)",
+                [format!("thread:{thread}").as_str(), thread],
+            )
+            .expect("question");
+        assert!(action(ThreadState::Blocked).contains("--question q7"));
+        env.storage.set_paused(true).expect("pause");
+        assert!(action(ThreadState::Starting).contains("fleet resume"));
     });
 }
 

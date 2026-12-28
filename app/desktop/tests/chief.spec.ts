@@ -294,6 +294,12 @@ test('Live streaming displays thinking and tool steps while pending and collapse
   await expect(steps).toContainText('Je vérifie la topologie.');
   await expect(steps).toContainText('$ fleet topo');
   await expect(page.locator('[data-part=message]')).toContainText('Analyse en cours : 3 threads');
+  // A tool takes one line. Its whole command unfolds from there, by keyboard too.
+  const tool = steps.locator('details');
+  expect((await tool.boundingBox())!.height).toBe(28);
+  await expect(tool.getByText('3 threads actifs')).toBeHidden();
+  await tool.locator('summary').press('Enter');
+  await expect(tool.getByText('3 threads actifs')).toBeVisible();
 
   // Once answered: steps collapse into a disclosure above the final Markdown reply.
   stepPhase = 'answered';

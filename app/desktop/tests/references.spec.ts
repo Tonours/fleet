@@ -143,7 +143,7 @@ test('A running step can grow in place, and the reader can resume following', { 
     if (q.conversation && response && typeof response === 'object' && 'turns' in response) {
       const data = structuredClone(response) as { turns: Record<string, unknown>[] };
       Object.assign(data.turns.at(-1)!, { state: 'pending', live: { text: 'Analyse', steps: [
-        { id: 'tool', kind: 'tool', status: 'running', title: 'Vérification', detail },
+        { id: 'thought', kind: 'thinking', status: 'running', title: 'Réflexion', detail },
       ] } });
       return data as unknown as typeof response;
     }

@@ -627,7 +627,7 @@ pub const REVIEWER: &str = "tonours-reviewer";
 /// A PR changing this many lines or more is the owner's to merge.
 pub const MERGE_LINES: i64 = 400;
 /// The fields `merge_refusal` reads.
-pub const MERGE_FIELDS: &str = "number,title,state,isDraft,labels,additions,deletions,statusCheckRollup,reviews,headRefOid,headRefName";
+pub const MERGE_FIELDS: &str = "number,title,state,isDraft,labels,additions,deletions,statusCheckRollup,reviews,headRefOid,headRefName,isCrossRepository";
 
 /// Every path a PR's files endpoint names, one per line, a rename's old path too.
 pub const MERGE_PATHS: &str = ".[] | .filename, (.previous_filename // empty)";
@@ -1346,6 +1346,7 @@ impl Prs {
         search: &Search,
         observed_at: i64,
         slugs: &[String],
+        watched: &[Watched],
     ) -> Result<(), StorageError> {
         use super::recap;
         let Some(settings) = &self.deps.recap else {
@@ -1366,7 +1367,13 @@ impl Prs {
         if !recap::scan_fresh(scan.as_ref(), slot.start, now) {
             return Ok(());
         }
-        let announced = self.storage().tech_pr_links(&settings.channel)?;
+        let mut announced = self.storage().tech_pr_links(&settings.channel)?;
+        // The PR of an order is never to announce: only its evidence says it is ready.
+        for pr in search.prs.iter().filter(|pr| !pr.fork) {
+            if self.order_on(&pr.repo, &pr.branch, watched)?.is_some() {
+                announced.insert((pr.repo.to_lowercase(), pr.number));
+            }
+        }
         let unknown = search
             .prs
             .iter()
@@ -1620,7 +1627,7 @@ impl Prs {
         };
         // Right after the search and before the hooks below, which can wait for minutes.
         // Use the start of the search so slow pagination cannot mask a stale page 1.
-        match self.recap(&search, read_started_at, &slugs).await {
+        match self.recap(&search, read_started_at, &slugs, &watched).await {
             Ok(()) => self.forget("recap"),
             Err(error) => self.once("recap", &format!("prs: cannot record the recap: {error}")),
         }
@@ -1667,7 +1674,8 @@ impl Prs {
                 baseline,
                 observed_at,
                 owner: owner.as_ref(),
-                ready: pr_ready(pr) && self.order_on(&pr.repo, &pr.branch, &watched)?.is_none(),
+                ready: pr_ready(pr)
+                    && (pr.fork || self.order_on(&pr.repo, &pr.branch, &watched)?.is_none()),
             };
             self.diff(&found, &open, &mut changes)?;
         }
@@ -3033,7 +3041,10 @@ impl Prs {
             .map_err(CallError::other)?;
         let branch = text_at(&pr, "/headRefName").unwrap_or_default();
         let (watched, _, _) = self.watched().await;
-        if let Some(order) = self.order_on(repo, branch, &watched)? {
+        // A fork's branch is not the order's, whatever its name.
+        if pr["isCrossRepository"].as_bool() != Some(true)
+            && let Some(order) = self.order_on(repo, branch, &watched)?
+        {
             return Err(CallError::refused(format!(
                 "merge refused: {repo}#{number} carries order {order}: see what is missing with `fleet order show {order}`, then merge it on GitHub"
             )));

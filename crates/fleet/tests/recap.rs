@@ -629,6 +629,26 @@ fn one_recap_per_slot_even_after_a_reopen() {
 }
 
 #[test]
+fn a_recap_leaves_out_the_pr_of_an_order() {
+    run(async {
+        let o = observer(&SLOTS);
+        o.scanned(o.clock.get() - MIN);
+        let on = |number, branch: &str| node(number, |pr| pr["headRefName"] = json!(branch));
+        let repo = o.repo.path().to_string_lossy().into_owned();
+        common::orders::carry(&o.path, "o1", "t1", &repo, "feat/y");
+        o.pass(&[on(7, "feat/y"), on(8, "feat/z")], None).await;
+        let items = o.reports()[0].body["items"].clone();
+        let urls: Vec<&str> = items
+            .as_array()
+            .expect("items")
+            .iter()
+            .filter_map(|item| item["url"].as_str())
+            .collect();
+        assert_eq!(urls, ["https://github.com/Org/Repo/pull/8"]);
+    });
+}
+
+#[test]
 fn nothing_is_recorded_outside_a_window_or_a_working_day() {
     run(async {
         let o = observer(&SLOTS);

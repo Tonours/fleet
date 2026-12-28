@@ -32,6 +32,7 @@ fn clean() -> Value {
         "state": "OPEN",
         "isDraft": false,
         "headRefName": "feat/y",
+        "isCrossRepository": false,
         "labels": [{ "name": "enhancement" }],
         "additions": 300,
         "deletions": 99,
@@ -382,6 +383,11 @@ fn refuses_the_pr_of_an_open_order_to_the_owner_and_to_the_generalist() {
             );
         }
         assert!(gh.calls().iter().all(|call| call["argv"][1] != "merge"));
+        gh.set(&json!({ "routes": [view(&with("/isCrossRepository", json!(true))), files("src/a.rs\n"), { "argv": ["pr", "merge"], "stdout": "" }] }));
+        prs.merge("tonours/fleet", 7)
+            .await
+            .expect("a fork's branch");
+        gh.set(&json!({ "routes": [view(&clean()), files("src/a.rs\n"), { "argv": ["pr", "merge"], "stdout": "" }] }));
         common::orders::close(&database, "o1");
         prs.merge("tonours/fleet", 7)
             .await

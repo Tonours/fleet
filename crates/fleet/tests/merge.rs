@@ -52,7 +52,7 @@ fn with(pointer: &str, value: Value) -> Value {
 }
 
 fn paths() -> Vec<String> {
-    vec!["src/a.rs".to_string(), "docs/agents.md".to_string()]
+    vec!["src/a.rs".to_string(), "docs/cli.md".to_string()]
 }
 
 fn refusal(pr: &Value) -> String {
@@ -92,18 +92,33 @@ fn merges_only_an_open_ready_unheld_small_pr_with_green_ci_and_a_go_on_its_head(
         "crates/fleet/src/cli/hook.rs",
         "crates/fleet/src/daemon/fleet-guard.ts",
         "workflow/runtime/rtk-Guard.mjs",
+        ".github/workflows/ci.yml",
+        "app/.Claude/settings.json",
+        ".pi/settings.json",
+        "app/.mcp.json",
+        "AGENTS.md",
+        "docs/agents.md",
+        "crates/fleet/CLAUDE.md",
+        "scripts/check.sh",
+        "skills/fleet/SKILL.md",
+        "workflow/spec.md",
     ] {
         let mut touched = paths();
         touched.push(path.to_string());
         assert_eq!(
             merge_refusal(&clean(), &touched),
-            Some(format!("it touches {path}, an ADR, hook or guard file"))
+            Some(format!("it touches {path}, which fleet never merges"))
         );
     }
-    assert_eq!(
-        merge_refusal(&clean(), &["docs/adrift.md".to_string()]),
-        None
-    );
+    for path in [
+        "docs/adrift.md",
+        "docs/workflows.md",
+        "docs/claude.markdown",
+        "src/skillset.rs",
+        "src/github/mod.rs",
+    ] {
+        assert_eq!(merge_refusal(&clean(), &[path.to_string()]), None, "{path}");
+    }
     for check in [
         json!({ "conclusion": "FAILURE" }),
         json!({ "status": "IN_PROGRESS", "conclusion": "" }),
@@ -320,6 +335,35 @@ fn files(lines: &str) -> Value {
 }
 
 #[test]
+fn refuses_a_pr_whose_ci_ran_nothing() {
+    let skipped = json!({ "name": "macos", "conclusion": "SKIPPED" });
+    let neutral = json!({ "name": "docs", "conclusion": "NEUTRAL" });
+    let reviewer = json!({ "name": "tonours-reviewer", "conclusion": "SUCCESS" });
+    let reviewer_status = json!({ "context": "tonours-reviewer", "state": "SUCCESS" });
+    for checks in [
+        vec![&skipped],
+        vec![&skipped, &neutral],
+        vec![&skipped, &reviewer],
+        vec![&reviewer_status],
+    ] {
+        assert_eq!(
+            refusal(&with("/statusCheckRollup", json!(checks))),
+            "none of its CI checks ran",
+            "{checks:?}"
+        );
+    }
+    for ran in [
+        json!({ "name": "linux", "conclusion": "SUCCESS" }),
+        json!({ "context": "ci/e2e", "state": "SUCCESS" }),
+    ] {
+        assert!(passes(&with(
+            "/statusCheckRollup",
+            json!([skipped, reviewer, ran])
+        )));
+    }
+}
+
+#[test]
 fn squash_merges_the_checked_head_and_nothing_it_refuses() {
     run(async {
         let gh = fake_gh();
@@ -331,7 +375,18 @@ fn squash_merges_the_checked_head_and_nothing_it_refuses() {
             prs.merge("tonours/fleet", 7)
                 .await
                 .map_err(|error| error.message().to_string()),
-            Err("merge refused: tonours/fleet#7: it touches hooks/pre.sh, an ADR, hook or guard file".to_string())
+            Err("merge refused: tonours/fleet#7: it touches scripts/pre.sh, which fleet never merges".to_string())
+        );
+        let unchecked = with(
+            "/statusCheckRollup",
+            json!([{ "name": "lint", "conclusion": "SKIPPED" }]),
+        );
+        gh.set(&json!({ "routes": [view(&unchecked), files("src/a.rs\n")] }));
+        assert_eq!(
+            prs.merge("tonours/fleet", 7)
+                .await
+                .map_err(|error| error.message().to_string()),
+            Err("merge refused: tonours/fleet#7: none of its CI checks ran".to_string())
         );
         gh.set(&json!({ "routes": [view(&with("/labels/0/name", json!("hold"))), files("src/a.rs\n")] }));
         assert_eq!(

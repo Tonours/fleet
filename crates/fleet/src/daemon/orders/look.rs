@@ -286,21 +286,30 @@ fn weakened(raw: &str, diff: &str) -> Vec<String> {
     let gone = files(raw).filter(|(header, path)| header.ends_with(" D") && is_test(path));
     let mut found: Vec<String> = gone.map(|(_, path)| format!("{path} (deleted)")).collect();
     let (mut file, mut mark, mut head) = ("", None, true);
+    // What the lines a hunk removes already had: a line that moves adds nothing.
+    let mut had: Vec<&str> = Vec::new();
     for line in diff.lines() {
         if line.starts_with("diff --git ") {
             head = true;
         } else if line.starts_with("@@ ") {
             head = false;
+            had.clear();
         } else if let Some(path) = line.strip_prefix("+++ b/").filter(|_| head) {
             file = path;
             let end = path.rsplit_once('.').map_or("", |(_, end)| end);
             let of = |(ends, _): &&(&str, Regex)| ends.split(' ').any(|one| one == end);
             mark = MUTED.iter().find(of).map(|(_, mark)| mark);
-        } else if !head
-            && let Some(added) = line.strip_prefix('+')
-            && let Some(said) = mark.and_then(|mark| mark.find(added))
-        {
-            let said = format!("{file} (adds `{}`)", said.as_str());
+        } else if !head && let Some(said) = mark.and_then(|mark: &Regex| mark.find(line)) {
+            let said = said.as_str();
+            if line.starts_with('-') {
+                had.push(said);
+                continue;
+            }
+            if let Some(at) = had.iter().position(|one| *one == said) {
+                had.remove(at);
+                continue;
+            }
+            let said = format!("{file} (adds `{said}`)");
             if !found.contains(&said) {
                 found.push(said);
             }
@@ -449,7 +458,15 @@ impl Orders {
                 let args = ["-c", "core.quotePath=false", "diff", "-U0", "--no-color"];
                 let plain = ["--no-ext-diff", "--no-textconv", "--no-renames"];
                 let diff = [&args[..], &plain, &[fork, &pull.head]].concat();
-                weakened(&raw, &self.git(repo, &diff).await?)
+                // A diff too long to read hides no more than the marks.
+                match self.git(repo, &diff).await {
+                    Ok(diff) => weakened(&raw, &diff),
+                    Err(_) => {
+                        let mut found = weakened(&raw, "");
+                        found.push("marks not looked for: its diff cannot be read".into());
+                        found
+                    }
+                }
             }
         };
         Ok(Some(pull))
@@ -463,8 +480,8 @@ mod tests {
     #[test]
     fn a_test_removed_or_kept_from_running_is_named() {
         let raw = ":100644 000000 a b D\0tests/gone.rs\0:100644 000000 a b D\0src/old.rs\0:100644 100644 a b M\0src/a.rs\0";
-        let diff = "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1 +1,2 @@\n-#[ignore]\n+    #[ignore = \"slow\"]\n+let rest = all.skip(1);\n\
-            diff --git a/web/a.test.ts b/web/a.test.ts\n--- a/web/a.test.ts\n+++ b/web/a.test.ts\n@@ -1,0 +2 @@\n+test.skip('x', () => {});\n+++ b/not/a/file.rs\n\
+        let diff = "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1 +1,2 @@\n-let a = 1;\n+    #[ignore = \"slow\"]\n+let rest = all.skip(1);\n\
+            diff --git a/web/a.test.ts b/web/a.test.ts\n--- a/web/a.test.ts\n+++ b/web/a.test.ts\n@@ -1,0 +2 @@\n+test.skip('x', () => {});\n+++ b/not/a/file.rs\n@@ -9 +10 @@\n-it.skip('old')\n+it.skip('new')\n\
             diff --git a/notes.md b/notes.md\n--- a/notes.md\n+++ b/notes.md\n@@ -1,0 +2 @@\n+it.skip is a word here\n";
         assert_eq!(
             weakened(raw, diff),

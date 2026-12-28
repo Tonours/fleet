@@ -15,13 +15,14 @@ pub fn carry(database: &Path, id: &str, thread: &str, repo: &str, branch: &str) 
         .expect("order");
 }
 
-/// Moves order `id` to `phase`.
-pub fn reach(database: &Path, id: &str, phase: &str) {
+/// Moves order `id` to `phase`, judged on commit `head` of PR `number`.
+pub fn reach(database: &Path, id: &str, phase: &str, number: i64, head: &str) {
+    let seen = serde_json::json!({ "number": number, "head": head }).to_string();
     Connection::open(database)
         .expect("database")
         .execute(
-            "UPDATE factory_orders SET phase = ? WHERE id = ?",
-            [phase, id],
+            "UPDATE factory_orders SET phase = ?, seen = ? WHERE id = ?",
+            [phase, &seen, id],
         )
         .expect("phase");
 }

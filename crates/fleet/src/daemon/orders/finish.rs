@@ -54,11 +54,10 @@ impl Orders {
         };
         // Once per commit: a base that conflicts is its agent's to merge, and a
         // PR put back in draft is its owner's choice.
-        let known = self.finished.borrow().get(id).cloned();
-        if let Some((_, done)) =
-            known.filter(|(head, done)| *head == pull.head && (*done || !ready))
-        {
-            return Ok(done && !ready);
+        let step = (id.to_string(), ready);
+        let known = self.finished.borrow().get(&step).cloned();
+        if known.is_some_and(|(head, done)| head == pull.head && (done || !ready)) {
+            return Ok(false);
         }
         let Some(gh) = self.gh.as_deref() else {
             return Ok(false);
@@ -72,7 +71,7 @@ impl Orders {
         let last = self
             .finished
             .borrow_mut()
-            .insert(id.into(), (pull.head.clone(), done));
+            .insert(step, (pull.head.clone(), done));
         match ran {
             Ok(_) => {
                 let what = if ready { "opened" } else { "update" };

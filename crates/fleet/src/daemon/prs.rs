@@ -17,9 +17,9 @@ use crate::harness::run::{ReadCommandOptions, read_command};
 use crate::harness::skills::{COUNCIL, invoke};
 use crate::peer::caller::Caller;
 use crate::storage::db::{
-    Checkout, EventChanges, EventKind, Followup, NewEvent, OrderPhase, OwnerEvent, OwnerPr,
-    OwnerPrReview, OwnerReviewState, SlackReview, SlackReviewExecutor, SpecialistStart, Storage,
-    StorageError, ThreadRecord, ThreadState,
+    Checkout, EventChanges, EventKind, Followup, NewEvent, OwnerEvent, OwnerPr, OwnerPrReview,
+    OwnerReviewState, SlackReview, SlackReviewExecutor, SpecialistStart, Storage, StorageError,
+    ThreadRecord, ThreadState,
 };
 use crate::time::{iso_string, now_ms, parse_ms};
 use crate::tools::registry::LocalFuture;
@@ -1735,7 +1735,7 @@ impl Prs {
                 Some(order) => self
                     .storage()
                     .order(&order)?
-                    .is_some_and(|order| order.phase == OrderPhase::Ready),
+                    .is_some_and(|order| order.ships(pr.number, &pr.head) && !pr.draft),
                 None => pr_ready(pr),
             };
             let found = Found {

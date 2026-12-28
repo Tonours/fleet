@@ -129,8 +129,9 @@ pub struct Orders {
     stopping: Rc<dyn Fn() -> bool>,
     /// How the last look at each order's PR ended, since this daemon started.
     looks: RefCell<HashMap<String, Result<(), String>>>,
-    /// The commit of each order Fleet last finished, and whether it could.
-    finished: RefCell<HashMap<String, (String, bool)>>,
+    /// The commit each order last had its branch updated at, or its PR taken out
+    /// of draft, and whether GitHub took it.
+    finished: RefCell<HashMap<(String, bool), (String, bool)>>,
 }
 
 impl Orders {

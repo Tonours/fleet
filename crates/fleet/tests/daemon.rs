@@ -4,7 +4,9 @@ mod common;
 #[path = "common/platform.rs"]
 mod platform;
 
-use common::support::{Setup, call, fake_gh, raw_exchange, run, sqlite_read, try_call};
+use common::database::open_storage;
+use common::gh::fake_gh;
+use common::support::{Setup, call, raw_exchange, run, sqlite_read, try_call};
 use common::{
     Fleet, FleetFixture, agent_file_default, fake_binary, files, project_file_default, temp_dir,
     write_fleet,
@@ -18,7 +20,7 @@ use fleet::daemon::socket::{
 };
 use fleet::peer::caller::Caller;
 use fleet::peer::native::{self, Native, NativeError, PeerAlive, ProcessInfo, ProcessTable};
-use fleet::storage::db::{Storage, StorageError};
+use fleet::storage::db::StorageError;
 use platform::{install_fake_harness, read_fake_log};
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -190,7 +192,7 @@ fn hello_reports_the_completed_method_table_and_runtime_configuration() {
 #[test]
 fn serves_status_on_a_0600_socket_inside_a_0700_data_directory() {
     run(async {
-        let setup = Setup::new();
+        let setup = Setup::first_start(write_fleet(FleetFixture::default()));
         let daemon = start_daemon(setup.options()).await.expect("start");
         assert_eq!(mode(&setup.data_dir()), 0o700);
         assert_eq!(mode(&daemon.socket_path), 0o600);
@@ -217,7 +219,7 @@ fn daemon_recovers_interrupted_automations_before_serving_and_acknowledges_by_so
         let setup = Setup::new();
         fs::create_dir_all(setup.data_dir()).unwrap();
         let path = setup.data_dir().join("fleet.sqlite");
-        Storage::open(&path).unwrap().close().unwrap();
+        open_storage(&path).unwrap().close().unwrap();
         let raw = rusqlite::Connection::open(&path).unwrap();
         raw.execute_batch("INSERT INTO owner_events(id,kind,subject,body,created_at,acted_at) VALUES ('e1','red','o/r#1','{}','old','old');
             INSERT INTO automation_runs(automation,event,subject,outcome,action,created_at) VALUES ('removed','e1','o/r#1','reserved','start','old');").unwrap();
@@ -279,7 +281,7 @@ fn a_failed_prune_is_logged_and_the_next_period_prunes() {
         let setup = Setup::new();
         fs::create_dir_all(setup.data_dir()).unwrap();
         let path = setup.data_dir().join("fleet.sqlite");
-        Storage::open(&path).unwrap().close().unwrap();
+        open_storage(&path).unwrap().close().unwrap();
         let raw = rusqlite::Connection::open(&path).unwrap();
         raw.execute_batch(
             "INSERT INTO journal(at,kind,subject,text) VALUES ('2000-01-01T00:00:00.000Z','k','s','t');
@@ -545,7 +547,7 @@ fn closes_a_connection_whose_line_exceeds_1_mib_and_tolerates_empty_connections(
 #[test]
 fn refuses_an_invalid_configuration_before_touching_the_data_directory() {
     run(async {
-        let setup = Setup::with_fleet(write_fleet(FleetFixture {
+        let setup = Setup::first_start(write_fleet(FleetFixture {
             agents: files(&[("a.md", &agent_file_default("harness:\n  kind: emacs"))]),
             ..FleetFixture::default()
         }));
@@ -559,7 +561,7 @@ fn refuses_an_invalid_configuration_before_touching_the_data_directory() {
 #[test]
 fn refuses_a_failed_startup_check_before_touching_the_data_directory() {
     run(async {
-        let setup = Setup::with_fleet(write_fleet(FleetFixture {
+        let setup = Setup::first_start(write_fleet(FleetFixture {
             agents: files(&[(
                 "a.md",
                 &agent_file_default("harness:\n  kind: claude\ncanAsk: [a]"),
@@ -686,7 +688,7 @@ fn records_a_startup_failure_when_listen_loses_a_race_past_the_probe() {
 fn hands_a_storage_error_raised_while_serving_to_on_fatal() {
     run(async {
         let root = temp_dir();
-        let storage = Rc::new(Storage::open(root.path().join("fleet.sqlite")).expect("open"));
+        let storage = Rc::new(open_storage(root.path().join("fleet.sqlite")).expect("open"));
         let (record, _) = storage.begin_run(1).expect("begin run");
         storage.close().expect("close");
         let fatal: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
@@ -1271,7 +1273,7 @@ fn domain_asks_use_the_daemons_configured_git_through_the_socket() {
         let mut options = setup.options();
         options.cli = Some(env!("CARGO_BIN_EXE_fleet").into());
         let daemon = start_daemon(options).await.expect("daemon");
-        let storage = Storage::open(setup.data_dir().join("fleet.sqlite")).expect("storage");
+        let storage = open_storage(setup.data_dir().join("fleet.sqlite")).expect("storage");
         storage
             .record_thread(&fleet::storage::db::NewThread {
                 id: "legacy-worker".into(),
@@ -1467,7 +1469,7 @@ fn timeline_serves_the_journal_pages_and_refuses_bad_params() {
         let setup = Setup::new();
         fs::create_dir_all(setup.data_dir()).unwrap();
         let path = setup.data_dir().join("fleet.sqlite");
-        Storage::open(&path).unwrap().close().unwrap();
+        open_storage(&path).unwrap().close().unwrap();
         let raw = rusqlite::Connection::open(&path).unwrap();
         for n in 1..=3 {
             raw.execute(

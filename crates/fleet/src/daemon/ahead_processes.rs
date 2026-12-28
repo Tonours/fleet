@@ -295,7 +295,7 @@ impl ShadowProcesses {
 fn persistence_skips_unchanged_identities_and_updates_changed_groups() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("fleet.sqlite");
-    let storage = Rc::new(Storage::open(&path).unwrap());
+    let storage = Rc::new(crate::database::open_storage(&path).unwrap());
     let table: Rc<dyn ProcessTable> = Rc::new(native::load_native());
     let registry = ShadowProcesses::new(storage.clone(), table.clone(), Rc::new(|_| panic!()));
     let pid = std::process::id() as i32;

@@ -1,6 +1,8 @@
 mod common;
 
-use common::support::{FakeGh, fake_gh, run};
+use common::database::open_storage;
+use common::gh::{FakeGh, fake_gh};
+use common::support::run;
 use common::temp_dir;
 use fleet::daemon::prs::{
     MERGE_FIELDS, MERGE_PATHS, Prs, PrsDeps, create_prs, merge_refusal, merge_target,
@@ -182,7 +184,7 @@ fn merges_only_an_open_ready_unheld_small_pr_with_green_ci_and_a_go_on_its_head(
 
 fn storage() -> (Rc<Storage>, tempfile::TempDir) {
     let dir = temp_dir();
-    let storage = Rc::new(Storage::open(dir.path().join("fleet.sqlite")).expect("open"));
+    let storage = Rc::new(open_storage(dir.path().join("fleet.sqlite")).expect("open"));
     storage.set_specialists([
         ("generalist".to_string(), vec!["tonours/fleet".to_string()]),
         (

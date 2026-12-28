@@ -1,23 +1,63 @@
 use crate::common::temp_dir;
+use fleet::daemon::slack::Slack;
 use fleet::daemon::slack::api::SlackApi;
+use fleet::health::Recorder;
 use serde_json::{Value, json};
+use std::cell::Cell;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::Duration;
 use tempfile::TempDir;
 
-const CURL: &str = r#"#!/bin/sh
-dir="$(dirname "$0")"
-printf '%s\n' "$@" > "$dir/curl.args"
-cat > "$dir/curl.stdin"
-echo call >> "$dir/calls"
-cat "$dir/reply"
+/// The start of every fake `curl`. It is Perl, one process, where a shell starts
+/// ten programs for a call and a test makes dozens of calls. `$dir` is the folder
+/// of its files, `$call` its standard input and `$method` the API method.
+const CURL_START: &str = r#"#!/usr/bin/perl
+use strict;
+my ($dir) = $0 =~ m{^(.*)/};
+my $call = do { local $/; <STDIN> } // '';
+my ($method) = ($call =~ m{^url = ".*/api/(.*)"$}m, '');
+
+sub text { open my $file, '<', "$dir/$_[0]" or return ''; local $/; <$file> // '' }
+sub add { open my $file, '>>', "$dir/$_[0]" or die "$_[0]: $!"; print $file $_[1] }
+# A reader sees the whole text or none of it.
+sub keep {
+    my ($name, $text) = @_;
+    open my $file, '>', "$dir/$name.$$" or die "$name: $!";
+    print $file $text;
+    close $file or die "$name: $!";
+    rename "$dir/$name.$$", "$dir/$name" or die "$name: $!";
+}
+# One at a time among the calls in progress.
+sub alone { open my $lock, '>', "$dir/lock" or die "lock: $!"; flock $lock, 2 or die "lock: $!"; $_[0]->() }
+sub count { my ($name) = @_; alone(sub { my $n = 1 + (text($name) || 0); keep($name, "$n\n"); $n }) }
+# Keeps the call under its number, then says there is one more.
+sub numbered { alone(sub { my $n = 1 + (text('n') || 0); keep("call.$n", $call); keep('n', "$n\n"); $n }) }
+# Takes the first line queued for the method: its body, a tab and its status.
+sub queued {
+    alone(sub {
+        my ($line, $rest) = split /\n/, text("reply.$method"), 2;
+        return unless defined $line;
+        keep("reply.$method", $rest);
+        join "\n", split /\t/, $line, 2;
+    })
+}
+"#;
+
+const CURL: &str = r#"
+keep('curl.args', join '', map { "$_\n" } @ARGV);
+keep('curl.stdin', $call);
+add('calls', "call\n");
+-f "$dir/reply" or exit 1;
+print text('reply');
 "#;
 
 const SECURITY: &str = r#"#!/bin/sh
-dir="$(dirname "$0")"
+dir="${0%/*}"
 printf '%s\n' "$@" > "$dir/security.args"
-if [ -f "$dir/key" ]; then cat "$dir/key"; else echo "not found" >&2; exit 44; fi
+if [ -f "$dir/key" ]; then exec cat "$dir/key"; else echo "not found" >&2; exit 44; fi
 "#;
 
 pub(crate) struct Fake {
@@ -52,9 +92,47 @@ pub(crate) fn write_script(path: &Path, text: &str) {
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("chmod");
 }
 
+/// Writes a fake `curl` that gives these answers.
+pub(crate) fn write_curl(path: &Path, answers: &str) {
+    write_script(path, &format!("{CURL_START}{answers}"));
+}
+
+/// The sweep that a Slack service does by itself when it starts. Until the service has read the
+/// keychain, that sweep has seen nothing yet.
+#[derive(Default)]
+pub(crate) struct FirstSweep(Rc<Cell<bool>>);
+
+impl FirstSweep {
+    /// The health recorder asks for the time when a program ends, and the keychain is the first one.
+    pub(crate) fn watch(&self, api: SlackApi) -> SlackApi {
+        let read = Rc::clone(&self.0);
+        let ended = move || {
+            read.set(true);
+            0
+        };
+        api.with_health(Recorder::new(Rc::new(|_| {}), Rc::new(ended)))
+    }
+
+    /// Exactly one sweep: the first one while it is still to come, since another beside it would
+    /// send what the first makes ready.
+    pub(crate) async fn or_sweep(&self, slack: &Slack) {
+        if self.0.get() {
+            return slack.sweep().await;
+        }
+        let read = async {
+            while !self.0.get() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(10), read)
+            .await
+            .expect("the service reads the keychain when it starts");
+    }
+}
+
 pub(crate) fn fake() -> Fake {
     let dir = temp_dir();
-    write_script(&dir.path().join("curl"), CURL);
+    write_curl(&dir.path().join("curl"), CURL);
     write_script(&dir.path().join("security"), SECURITY);
     let api = SlackApi::new(
         dir.path().join("curl").to_str().expect("path"),

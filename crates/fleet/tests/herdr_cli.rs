@@ -4,6 +4,7 @@ mod common;
 #[path = "common/platform.rs"]
 mod platform;
 
+use common::clock::skip_to_deadline;
 use common::{temp_dir, text};
 use fleet::runtime::herdr::{HerdrOptions, create_herdr};
 use fleet::runtime::{
@@ -13,7 +14,7 @@ use fleet::runtime::{
 use platform::{FakeHerdr, fake_herdr, is_alive, wait_for};
 use serde_json::{Value, json};
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 fn setup() -> (FakeHerdr, Rc<dyn PaneRuntime>) {
     let fake = fake_herdr();
@@ -252,6 +253,16 @@ async fn focuses_an_agent_and_reports_pane_metadata() {
         "pane_not_found"
     );
     assert_eq!(fake.metadata().len(), 1);
+    fake.clear("metadata-fails");
+    let nameless = MetadataReport {
+        display_agent: "-",
+        ..report(9)
+    };
+    herdr
+        .pane_report_metadata(&pane, nameless)
+        .await
+        .expect("a dash is a value");
+    assert_eq!(fake.metadata()[1]["displayAgent"], "-");
 }
 
 // it: creates and closes a workspace with its flags, and kills the pane tree
@@ -595,9 +606,10 @@ async fn reports_herdr_killed_by_an_outside_signal_as_herdr_failed() {
 async fn kills_a_call_that_outlives_its_deadline() {
     let (fake, herdr) = setup();
     fake.set("output-mode.json", &json!({"mode": "hang"}));
-    let started = Instant::now();
+    let started = tokio::time::Instant::now();
+    let asked = herdr.agent_prompt("a", "x", prompt(1));
     assert_eq!(
-        code(herdr.agent_prompt("a", "x", prompt(1)).await),
+        code(skip_to_deadline(asked, || !fake.calls().is_empty()).await),
         "timeout"
     );
     assert!(started.elapsed() < Duration::from_millis(9000));

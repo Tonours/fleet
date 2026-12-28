@@ -77,7 +77,7 @@ async fn setup() -> (Fake, Rc<Linear>, Env, Rc<Proofs>) {
             "body":"Human intro\r\n"
         }),
     );
-    write_script(&f.bin.join("gh"), include_str!("../fixtures/proof-gh.py"));
+    f.stub("gh", proof_gh::answer);
     let api = service(&f, &e);
     (f, l, e, api)
 }

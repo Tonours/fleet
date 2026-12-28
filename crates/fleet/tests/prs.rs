@@ -1,6 +1,8 @@
 mod common;
 
-use common::support::{FakeGh, fake_gh, run};
+use common::database::open_storage;
+use common::gh::{FakeGh, fake_gh};
+use common::support::run;
 use common::temp_dir;
 use fleet::config::schema::{
     CouncilSkills, HarnessKind, HarnessProfile, ProjectCatalog, ProjectSpec, Rules,
@@ -204,7 +206,7 @@ fn rig(slugs: &[&str]) -> Rig {
 /// A rig over the database already in `db`.
 fn rig_in(slugs: &[&str], db: TempDir) -> Rig {
     let gh = fake_gh();
-    let storage = Rc::new(Storage::open(db.path().join("fleet.sqlite")).expect("open"));
+    let storage = Rc::new(open_storage(db.path().join("fleet.sqlite")).expect("open"));
     let mut dirs = vec![db];
     let mut repos = Vec::new();
     for slug in slugs {
@@ -2942,7 +2944,7 @@ fn same_poll_comment_and_approval_follow_github_timestamps_in_both_orders() {
                     "unchanged observation"
                 );
                 let reopened =
-                    Rc::new(Storage::open(rig._dirs[0].path().join("fleet.sqlite")).unwrap());
+                    Rc::new(open_storage(rig._dirs[0].path().join("fleet.sqlite")).unwrap());
                 let pairs: Vec<_> = rig.repos.iter().map(|repo| ("p1", repo.as_str())).collect();
                 let resumed = watching(&rig.gh, &reopened, &rig.started, &rig.lines, &pairs);
                 rig.answer(&[&p], None, json!([]));
@@ -3715,10 +3717,17 @@ fn an_accepted_post_whose_answer_was_never_read_is_not_sent_twice_after_a_restar
             ..cfg()
         };
         watcher_gh(&rig, &cfg);
-        let first = ask(&rig, watcher.path());
-        let waited = tokio::time::timeout(std::time::Duration::from_millis(1500), first).await;
-        assert!(waited.is_err(), "the answer was not read");
-        assert_eq!(posts(&rig), 1);
+        let posted = async {
+            while posts(&rig) == 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        };
+        tokio::select! {
+            read = ask(&rig, watcher.path()) => panic!("the answer was read: {read:?}"),
+            sent = tokio::time::timeout(std::time::Duration::from_secs(20), posted) => {
+                sent.expect("a POST within 20 s");
+            }
+        }
         // A new Prs holds none of the first one's memory.
         let again = watching(&rig.gh, &rig.storage, &rig.started, &rig.lines, &[]);
         let target = again.review_target("o/r", 7).await.unwrap();

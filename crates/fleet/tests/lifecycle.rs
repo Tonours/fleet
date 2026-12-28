@@ -14,7 +14,7 @@ use std::fs;
 
 fn clean_stop(signal: i32) {
     run(async move {
-        let setup = Setup::new();
+        let setup = Setup::first_start(write_fleet(FleetFixture::default()));
         let mut daemon = spawn_daemon(&setup.config_dir(), &setup.data_dir(), &[]);
         daemon.ready().await.expect("ready");
         daemon.signal(signal);
@@ -99,7 +99,7 @@ fn exits_non_zero_on_an_invalid_configuration_creating_neither_socket_nor_storag
             agents: files(&[("a.md", &agent_file_default("harness:\n  kind: emacs"))]),
             ..FleetFixture::default()
         });
-        let setup = Setup::with_fleet(fleet);
+        let setup = Setup::first_start(fleet);
         let mut daemon = spawn_daemon(&setup.config_dir(), &setup.data_dir(), &[]);
         assert_eq!(daemon.exit().await, Some(1));
         assert!(daemon.stderr().contains("agents/a.md: harness.kind"));

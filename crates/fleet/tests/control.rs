@@ -2784,7 +2784,7 @@ mod journal_panel {
                 let clock = Rc::clone(&clock);
                 move || clock.get()
             })),
-            repaint_ms: Some(100),
+            repaint_ms: None,
             fetch_every_ms: Some(2_000),
             timeline: Some(timeline(db)),
             timeline_every_ms: None,
@@ -2834,41 +2834,50 @@ mod journal_panel {
             .count()
     }
 
+    /// `backlog` events arrive at once while each read takes `answer_ms`.
+    fn draws_a_backlog(answer_ms: u64, backlog: i64, skipped: i64) {
+        run(async move {
+            tokio::time::pause();
+            let db = db(answer_ms);
+            db.borrow_mut().count = 1;
+            let s = open(&db, 1600, None);
+            assert!(until_drawn(&s, "a1x", 2_000).await.is_some());
+            // Just after a read, the worst moment.
+            pass(1_010).await;
+            db.borrow_mut().count = 1 + backlog;
+            let newest = format!("a{}x", 1 + backlog);
+            let waited = until_drawn(&s, &newest, 3_000).await.expect("drawn");
+            assert!(waited < 2_000 - 10, "{backlog}: drawn after {waited} ms");
+            if answer_ms == 100 {
+                assert!(waited <= 1_100);
+            }
+            pass(3_000).await;
+            let screen = drawn(&s);
+            let line = format!("... {skipped} earlier events not shown");
+            assert_eq!(screen.contains(&line), skipped > 0, "{backlog}\n{screen}");
+            assert!(!screen.contains("... 0 earlier"));
+            // The newest 500, none twice, the older event counted once it leaves.
+            assert_eq!(events_drawn(&s) as i64, 500.min(1 + backlog), "{backlog}");
+            assert_eq!(screen.contains("a1x"), backlog < 500, "{backlog}");
+            s.running.stop(0);
+        });
+    }
+
     #[test]
     fn a_backlog_draws_its_newest_event_within_2_s_and_the_skip_line_only_past_the_limit() {
-        for (answer_ms, backlog, skipped) in [
-            (100, 499, 0),
-            (100, 500, 1),
-            (390, 500, 1),
-            (390, 501, 2),
-            (390, 15_000, 14_501),
-        ] {
-            run(async move {
-                tokio::time::pause();
-                let db = db(answer_ms);
-                db.borrow_mut().count = 1;
-                let s = open(&db, 1600, None);
-                assert!(until_drawn(&s, "a1x", 2_000).await.is_some());
-                // Just after a read, the worst moment.
-                pass(1_010).await;
-                db.borrow_mut().count = 1 + backlog;
-                let newest = format!("a{}x", 1 + backlog);
-                let waited = until_drawn(&s, &newest, 3_000).await.expect("drawn");
-                assert!(waited < 2_000 - 10, "{backlog}: drawn after {waited} ms");
-                if answer_ms == 100 {
-                    assert!(waited <= 1_100);
-                }
-                pass(3_000).await;
-                let screen = drawn(&s);
-                let line = format!("... {skipped} earlier events not shown");
-                assert_eq!(screen.contains(&line), skipped > 0, "{backlog}\n{screen}");
-                assert!(!screen.contains("... 0 earlier"));
-                // The newest 500, none twice, the older event counted once it leaves.
-                assert_eq!(events_drawn(&s) as i64, 500.min(1 + backlog), "{backlog}");
-                assert_eq!(screen.contains("a1x"), backlog < 500, "{backlog}");
-                s.running.stop(0);
-            });
-        }
+        draws_a_backlog(100, 499, 0);
+        draws_a_backlog(100, 500, 1);
+    }
+
+    #[test]
+    fn a_backlog_read_slowly_draws_its_newest_event_within_2_s() {
+        draws_a_backlog(390, 500, 1);
+        draws_a_backlog(390, 501, 2);
+    }
+
+    #[test]
+    fn a_long_backlog_read_slowly_draws_its_newest_event_within_2_s() {
+        draws_a_backlog(390, 15_000, 14_501);
     }
 
     #[test]
@@ -3096,17 +3105,17 @@ mod journal_panel {
             let rotated = dir.path().join("daemon.log.new");
             std::fs::write(&rotated, "rotated\n").unwrap();
             std::fs::rename(&rotated, &path).unwrap();
-            pass(200).await;
+            pass(1_100).await;
             let screen = drawn(&s);
             assert!(
                 screen.contains("rotated") && !screen.contains("three"),
                 "{screen}"
             );
             std::fs::write(&path, "x\n").unwrap();
-            pass(200).await;
+            pass(1_100).await;
             assert!(!drawn(&s).contains("rotated"));
             std::fs::remove_file(&path).unwrap();
-            pass(200).await;
+            pass(1_100).await;
             assert!(drawn(&s).contains(&format!("no daemon log at {}", path.display())));
             s.keys.emit("l");
             pass(200).await;
@@ -3869,6 +3878,7 @@ fn unknown_method_after_a_good_reply_still_says_so_then_recovers() {
 #[test]
 fn a_series_fetch_that_never_answers_ends_at_its_deadline_and_the_next_one_draws() {
     run(async {
+        tokio::time::pause();
         let asked = Rc::new(Cell::new(0));
         let series: SeriesFn = {
             let asked = Rc::clone(&asked);

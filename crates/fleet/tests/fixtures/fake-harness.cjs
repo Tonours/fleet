@@ -58,6 +58,9 @@ if (argv[0] === "__hang") {
 			hang();
 		});
 	}, 20);
+} else if (argv[0] === "--version" || argv[0] === "notification") {
+	// A daemon given this program as its herdr leaves the input open: refuse at once.
+	process.exitCode = 1;
 } else {
 	harness();
 }

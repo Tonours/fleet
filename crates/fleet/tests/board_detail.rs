@@ -12,7 +12,7 @@ use fleet::json::js_stringify;
 use regex::Regex;
 use serde_json::{Map, Value, json};
 use std::sync::LazyLock;
-use std::time::Instant;
+use std::time::Duration;
 use unicode_width::UnicodeWidthStr;
 
 const AT: &str = "2026-10-17T10:00:00.000Z";
@@ -30,6 +30,17 @@ static JSON_ESCAPE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\\\\|\\u\{([0-9a-f]+)\}").expect("valid pattern"));
 static CONTROLS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[\p{Cc}\p{Cf}]").expect("valid pattern"));
+
+/// The CPU time of this thread, which a busy machine does not stretch.
+fn cpu_time() -> Duration {
+    let mut time = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    let read = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut time) };
+    assert_eq!(read, 0, "read the CPU clock");
+    Duration::new(time.tv_sec as u64, time.tv_nsec as u32)
+}
 
 fn merged(mut base: Value, over: Value) -> Value {
     if let (Some(base), Some(over)) = (base.as_object_mut(), over.as_object()) {
@@ -1042,9 +1053,9 @@ fn limits_inline_styles_and_stays_fast() {
             vec![tone(Tone::Bold, "**after**"), plain_part("\r")],
         ]
     );
-    let started = Instant::now();
+    let started = cpu_time();
     highlight(&[" **a".repeat(32_760), "`a``".repeat(32_760)]);
-    assert!(started.elapsed().as_millis() < 500);
+    assert!(cpu_time() - started < Duration::from_millis(500));
 }
 
 // it: reveals a mark that starts a part and a cluster the widths disagree on, so the rows hold the text whole
@@ -1103,8 +1114,8 @@ fn ascii_fast_path_and_stack_units_preserve_escapes_and_wrapping() {
     assert_eq!(tail("abc\\u{1b}", 12), "c\\u{5c}u{1b}");
     // Large ASCII wrap stays fast and respects width bounds.
     let big = "word ".repeat(4000);
-    let started = Instant::now();
+    let started = cpu_time();
     let wrapped = wrap(&big, 80);
-    assert!(started.elapsed().as_millis() < 500);
+    assert!(cpu_time() - started < Duration::from_millis(500));
     assert!(wrapped.iter().all(|row| width(row) <= 80));
 }

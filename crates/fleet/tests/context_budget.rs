@@ -1,5 +1,9 @@
 //! Cross-slice tests and quantitative context-budget measurements for Slices 1–6.
 
+#[path = "common/database.rs"]
+mod database;
+
+use database::open_storage;
 use fleet::cli::run::{Output, run as fleet_run};
 use fleet::config::schema::{FleetSpec, HarnessKind, HarnessProfile, parse_fleet_toml};
 use fleet::daemon::asks::{AsksOptions, create_asks};
@@ -39,7 +43,7 @@ fn pi(model: Option<&str>, args: Option<Vec<&str>>, context_limit: Option<u64>) 
 }
 
 fn storage_in(dir: &TempDir) -> Storage {
-    Storage::open(dir.path().join("fleet.db")).expect("open storage")
+    open_storage(dir.path().join("fleet.db")).expect("open storage")
 }
 
 // ============================================================================
@@ -1512,7 +1516,7 @@ fn context_budget_quantitative_benchmark() {
 
     // Track 4 ask/answer echo: real `Asks::answer` response for a 2,000 B request
     // and 1,500 B answer vs the uncompacted pretty-printed full record.
-    let ask_db = Rc::new(Storage::open(dir.path().join("ask-bench.db")).unwrap());
+    let ask_db = Rc::new(open_storage(dir.path().join("ask-bench.db")).unwrap());
     let (ask_run, _) = ask_db.begin_run(2).unwrap();
     ask_db
         .begin_session(

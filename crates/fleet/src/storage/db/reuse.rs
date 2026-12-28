@@ -120,12 +120,13 @@ impl Storage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::database::open_storage;
     use std::cell::Cell;
 
     fn shared() -> (tempfile::TempDir, Storage, Storage) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("fleet.sqlite");
-        let writer = Storage::open(&path).unwrap();
+        let writer = open_storage(&path).unwrap();
         let reader = Storage::open_read_only(&path).unwrap();
         (dir, writer, reader)
     }

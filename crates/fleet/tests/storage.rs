@@ -3,6 +3,7 @@
 
 mod common;
 
+use common::database::open_storage;
 use common::temp_dir;
 use fleet::storage::db::{
     AskRecord, AskStatus, BriefRecord, BriefStatus, BriefSynthesis, EffectEnd, EffectFields,
@@ -89,6 +90,11 @@ fn db_path(dir: &tempfile::TempDir) -> PathBuf {
 }
 
 fn open(path: &Path) -> Storage {
+    open_storage(path).expect("open storage")
+}
+
+/// Replays every migration when `path` is missing.
+fn migrate(path: &Path) -> Storage {
     Storage::open(path).expect("open storage")
 }
 
@@ -235,7 +241,7 @@ const UNDO_V22: &str = "ALTER TABLE sessions DROP COLUMN args; DROP TABLE review
 fn opens_in_wal_mode_with_synchronous_full_and_foreign_keys_on() {
     let dir = temp_dir();
     let path = db_path(&dir);
-    open(&path).close().expect("close");
+    migrate(&path).close().expect("close");
     let db = raw(&path);
     let mode: String = db
         .pragma_query_value(None, "journal_mode", |row| row.get(0))
@@ -249,7 +255,7 @@ fn opens_in_wal_mode_with_synchronous_full_and_foreign_keys_on() {
 fn applies_migrations_once_reopening_is_a_no_op_that_keeps_the_data() {
     let dir = temp_dir();
     let path = db_path(&dir);
-    let first = open(&path);
+    let first = migrate(&path);
     let (run, _) = first.begin_run(1).expect("begin run");
     first.end_run(run.id, RunEnd::Clean).expect("end run");
     first.close().expect("close");
@@ -265,7 +271,7 @@ fn applies_migrations_once_reopening_is_a_no_op_that_keeps_the_data() {
 #[test]
 fn reports_the_settings_of_its_own_connection() {
     let dir = temp_dir();
-    let storage = open(&db_path(&dir));
+    let storage = migrate(&db_path(&dir));
     assert_eq!(
         storage.settings().expect("settings"),
         StorageSettings {
@@ -4995,9 +5001,12 @@ fn schema_dump(db: &Connection) -> String {
 fn schema_parity() {
     let dir = temp_dir();
     let path = db_path(&dir);
-    open(&path).close().expect("close");
+    migrate(&path).close().expect("close");
     let expected = fs::read_to_string(fixture("schema-v99.txt")).expect("schema fixture");
     assert_eq!(schema_dump(&raw(&path)), expected);
+    let prepared = dir.path().join("prepared.sqlite");
+    open(&prepared).close().expect("close");
+    assert_eq!(schema_dump(&raw(&prepared)), expected, "the copied one");
 }
 
 #[test]
@@ -11404,7 +11413,7 @@ fn seed_at(path: &Path, version: usize) -> Connection {
 fn backs_up_before_an_upgrade_and_skips_fresh_and_current_databases() {
     let dir = temp_dir();
     let path = db_path(&dir);
-    open(&path).close().expect("close");
+    migrate(&path).close().expect("close");
     open(&path).close().expect("reopen");
     assert!(pre_migration_backups(&dir).is_empty());
     drop(seed_at(&dir.path().join("old.sqlite"), 70));

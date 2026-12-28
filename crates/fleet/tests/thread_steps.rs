@@ -3,6 +3,7 @@
 
 mod common;
 
+use common::database::open_storage;
 use common::support::run;
 use common::temp_dir;
 use fleet::board::model::{BoardThread, Snapshot};
@@ -78,7 +79,7 @@ struct Fixture {
 fn fixture() -> Fixture {
     let dir = temp_dir();
     let path = db_path(&dir);
-    let storage = Storage::open(&path).expect("open");
+    let storage = open_storage(&path).expect("open");
     storage.record_thread(&thread("t1")).expect("thread");
     Fixture {
         _dir: dir,
@@ -479,7 +480,7 @@ fn pruning_a_thread_removes_its_rows_and_a_thread_from_before_the_migration_gain
     )
     .expect("old thread");
     drop(old);
-    let s = Storage::open(&path).expect("open");
+    let s = open_storage(&path).expect("open");
     s.set_thread_pr("old", Some(&pr(Some("checks running"))))
         .expect("pr");
     s.resolve_thread("old", &resolved(ThreadResolution::Owner, None))
@@ -913,7 +914,7 @@ fn snapshot(storage: &Rc<Storage>) -> Value {
 #[test]
 fn the_snapshot_carries_progress_and_a_resolved_thread_ends_at_done_without_an_estimate() {
     let dir = temp_dir();
-    let storage = Rc::new(Storage::open(db_path(&dir)).expect("open"));
+    let storage = Rc::new(open_storage(db_path(&dir)).expect("open"));
     for index in 0..5 {
         let id = format!("h{index}");
         storage.record_thread(&thread(&id)).expect("thread");
@@ -994,7 +995,7 @@ fn the_snapshot_carries_progress_and_a_resolved_thread_ends_at_done_without_an_e
 #[test]
 fn a_kept_thread_outside_the_lists_keeps_its_trail() {
     let dir = temp_dir();
-    let storage = Rc::new(Storage::open(db_path(&dir)).expect("open"));
+    let storage = Rc::new(open_storage(db_path(&dir)).expect("open"));
     storage.record_thread(&thread("kept")).expect("thread");
     working(&storage, "kept");
     storage
@@ -1076,7 +1077,7 @@ fn a_closed_pr_leaves_only_the_current_step_in_the_estimate() {
 fn finishing_leaves_only_the_current_step(state: PrState) {
     let dir = temp_dir();
     let path = db_path(&dir);
-    let storage = Rc::new(Storage::open(&path).expect("open"));
+    let storage = Rc::new(open_storage(&path).expect("open"));
     let base = now_ms() - 60 * 60_000;
     for index in 0..5 {
         let id = format!("h{index}");

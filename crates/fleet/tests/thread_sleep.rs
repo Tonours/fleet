@@ -8,7 +8,8 @@ mod scripted;
 #[path = "common/threads.rs"]
 mod support;
 
-use common::support::{FakeGh, Setup, fake_gh, run};
+use common::gh::{FakeGh, fake_gh};
+use common::support::{Setup, run};
 use common::{FleetFixture, files, project_file_default, temp_dir, write_fleet};
 use fleet::board::model::Snapshot;
 use fleet::board::render::render_board;
@@ -29,7 +30,7 @@ use std::fs;
 use std::process::Command;
 use std::rc::Rc;
 use std::time::Duration;
-use support::{Env, GIT, git, project_with};
+use support::{Env, git, project_with};
 
 const BRANCH: &str = "fleet/t1-login";
 
@@ -38,6 +39,7 @@ fn pr(extra: &[(&str, Value)]) -> Value {
         "number": 7,
         "url": "https://example.test/pull/7",
         "state": "OPEN",
+        "headRefName": BRANCH,
         "headRefOid": "0".repeat(40),
         "isCrossRepository": false,
         "reviewDecision": null,
@@ -107,7 +109,7 @@ fn setup_with(options: Options) -> T {
         .display()
         .to_string();
     assert!(
-        Command::new(GIT)
+        Command::new(common::git_path())
             .args(["init", "--quiet", "-b", BRANCH, &dir])
             .status()
             .expect("git init")
@@ -1014,9 +1016,10 @@ fn reads_its_pr_alone_before_it_sleeps() {
             }],
         }));
         t.cycle().await;
-        let first = |call: &Value| format!("{} {}", call["argv"][0], call["argv"][1]);
-        let calls: Vec<_> = t.gh.calls().iter().map(first).collect();
-        assert_eq!(calls, [r#""pr" "list""#; 2]);
+        let asked = |call: &Value| [0, 1, 2, 3].map(|index| call["argv"][index].clone());
+        let calls: Vec<_> = t.gh.calls().iter().map(asked).collect();
+        let list = |branch| ["pr", "list", "--head", branch];
+        assert_eq!(calls, [list(BRANCH), list("feat/2")]);
         assert_eq!(t.state(), ThreadState::Working);
     });
 }
@@ -1026,8 +1029,10 @@ fn reads_its_pr_alone_before_it_sleeps() {
 fn stays_awake_when_its_branch_head_cannot_be_read_logged_once_per_error() {
     run(async {
         let t = setup();
-        t.thread("t1", Some("fleet/t1-gone"), true);
-        t.at_head();
+        let gone = "fleet/t1-gone";
+        t.thread("t1", Some(gone), true);
+        let found = pr(&[("headRefName", json!(gone)), ("headRefOid", json!(t.head))]);
+        t.gh.set(&json!({ "prs": [found] }));
         t.cycle().await;
         t.cycle().await;
         assert_eq!(t.state(), ThreadState::Working);
@@ -1303,10 +1308,6 @@ fn sleeps_a_started_thread_once_idle_with_its_open_pr_at_its_branch_head_closes_
         let repos = support::repos();
         let head = git(&repos.seed, &["rev-parse", "HEAD"]);
         let gh = fake_gh();
-        gh.set(&json!({ "prs": [pr(&[
-            ("headRefOid", json!(head)),
-            ("statusCheckRollup", json!([{ "state": "PENDING" }])),
-        ])] }));
         let project_dir = support::keep_dir();
         let fake = fake_herdr();
         let harness_dir = temp_dir();
@@ -1314,11 +1315,12 @@ fn sleeps_a_started_thread_once_idle_with_its_open_pr_at_its_branch_head_closes_
         let herdr = fixtures::bound_herdr(&fake.binary, &fake.dir);
         let fleet = write_fleet(FleetFixture {
             toml: Some(format!(
-                "timezone = \"Europe/Paris\"\n[binaries]\nnode = \"{}\"\nherdr = \"{}\"\ngit = \"{GIT}\"\ngh = \"{}\"\nclaude = \"{}\"\n",
+                "timezone = \"Europe/Paris\"\n[binaries]\nnode = \"{}\"\nherdr = \"{}\"\ngit = \"{git}\"\ngh = \"{}\"\nclaude = \"{}\"\n",
                 node_path().display(),
                 herdr.display(),
                 gh.binary.display(),
-                harness.display()
+                harness.display(),
+                git = common::git_path()
             )),
             agents: None,
             projects: files(&[(
@@ -1361,6 +1363,11 @@ fn sleeps_a_started_thread_once_idle_with_its_open_pr_at_its_branch_head_closes_
             .as_str()
             .expect("id")
             .to_string();
+        gh.set(&json!({ "prs": [pr(&[
+            ("headRefName", json!(format!("fleet/{id}-login"))),
+            ("headRefOid", json!(head)),
+            ("statusCheckRollup", json!([{ "state": "PENDING" }])),
+        ])] }));
         let sleeping = format!("thread {id} sleeping: PR #7 checks running");
         wait_for(|| lines.borrow().contains(&sleeping), 20_000).await;
         let board = owner(json!({ "method": "board" })).await["result"].clone();
@@ -1390,10 +1397,8 @@ fn sleeps_a_started_thread_once_idle_with_its_open_pr_at_its_branch_head_closes_
         let rendered = render_board(&snapshot, 200, None).expect("render");
         let want = "  ○ login  #7 · Checks running".to_string();
         assert!(rendered.contains(&want), "{rendered:#?}");
-        assert!(fake.calls().iter().any(|call| {
-            call.first().map(String::as_str) == Some("workspace")
-                && call.get(1).map(String::as_str) == Some("close")
-        }));
+        let closes = |call: &Vec<String>| call.join(" ").starts_with("workspace close");
+        wait_for(|| fake.calls().iter().any(closes), 20_000).await;
         let cwd = fs::canonicalize(format!("{project_dir}/threads/{id}")).expect("realpath");
         assert_eq!(gh.calls()[0]["cwd"], json!(cwd.display().to_string()));
         daemon.stop().await.expect("stop");

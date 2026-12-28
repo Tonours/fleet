@@ -266,7 +266,7 @@ fn a_command_that_fails_shows_no_word_of_the_message_it_types() {
 fn replay_queues_one_reference_and_keeps_history_when_the_work_ends() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
-    let db = Storage::open(&path).unwrap();
+    let db = crate::database::open_storage(&path).unwrap();
     let raw = rusqlite::Connection::open(&path).unwrap();
     raw.execute("INSERT INTO threads (id,project,slug,dir,task,state,created_by,created_at,updated_at) VALUES ('t','api','t','/tmp','read','sleeping','owner','2026','2026')", []).unwrap();
     let generation = generation(&db.thread("t").unwrap().unwrap());

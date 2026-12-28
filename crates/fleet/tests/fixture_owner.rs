@@ -220,7 +220,7 @@ fn missing_or_invalid_owner_channel_does_not_leave_a_hanging_role() {
             fs::write(&path, "not a socket").expect("invalid owner channel");
         }
         let mut child = TrackedChild(
-            Command::new(&fake.binary)
+            Command::new(&fake.pane)
                 .arg("__hang")
                 .env("FAKE_HERDR_DIR", &fake.dir)
                 .spawn()

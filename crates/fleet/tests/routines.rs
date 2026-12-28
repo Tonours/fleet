@@ -1,6 +1,9 @@
 //! `[sources] routines`: the reader of the run records (etabli
 //! `docs/routines.md`), with the birth lookup and the clock given by the test.
 
+#[path = "common/database.rs"]
+mod database;
+
 use fleet::sources::routines::{
     Reading, RoutineRow, RoutineState, Routines, parse_born, read_routines,
 };
@@ -776,6 +779,7 @@ fn a_folder_without_manifest_is_no_routine_and_a_missing_root_is_an_error() {
 /// The incident rule (`daemon/routines.rs`): successive record sets over a real database,
 /// with the clock given by the test.
 mod incidents {
+    use crate::database::open_storage;
     use fleet::daemon::routines::{RoutineWatch, RoutineWatchOptions, create_routine_watch};
     use fleet::sources::routines::{RoutineRow, RoutineState, Routines};
     use fleet::storage::db::{NewSlackPost, SlackKind, Storage};
@@ -860,7 +864,7 @@ mod incidents {
         }
 
         pub fn over(dir: TempDir) -> Self {
-            let storage = Rc::new(Storage::open(dir.path().join("fleet.sqlite")).expect("open"));
+            let storage = Rc::new(open_storage(dir.path().join("fleet.sqlite")).expect("open"));
             let rows = Rc::new(RefCell::new(Vec::new()));
             let clock = Rc::new(Cell::new(t0()));
             let watch = create_routine_watch(RoutineWatchOptions {

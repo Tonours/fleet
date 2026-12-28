@@ -19,3 +19,18 @@ panic = "unwind"
 lto = "off"
 codegen-units = 16
 incremental = true
+
+# The tests spend most of their time in SQLite, in patterns and in drawn screens.
+# At this level the libraries run two to three times faster. Compiling SQLite takes
+# ten seconds more, once per target directory.
+[profile.dev.package]
+libsqlite3-sys = { opt-level = 1 }
+regex-automata = { opt-level = 1 }
+regex-syntax = { opt-level = 1 }
+aho-corasick = { opt-level = 1 }
+memchr = { opt-level = 1 }
+ratatui-core = { opt-level = 1 }
+ratatui-widgets = { opt-level = 1 }
+unicode-segmentation = { opt-level = 1 }
+unicode-width = { opt-level = 1 }
+compact_str = { opt-level = 1 }

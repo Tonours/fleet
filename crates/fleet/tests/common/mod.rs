@@ -2,13 +2,16 @@
 //! extend this file; names mirror the TS helpers in snake_case.
 #![allow(dead_code)]
 
+pub mod clock;
+pub mod database;
+pub mod gh;
+pub mod stub;
 pub mod support;
 
 use std::fs;
-use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use tempfile::TempDir;
 
 /// `tempDir()`: a `/tmp/fleet-*` directory removed when dropped (the TS
@@ -22,21 +25,19 @@ pub fn temp_dir() -> TempDir {
         .expect("create temp dir")
 }
 
-/// Writes a program from another process. Linux refuses to start a file that any
-/// process holds open for writing, and a child that another test starts during
-/// the write would hold it open until its own exec.
+/// Writes a program that another process copies into place. Linux refuses to
+/// start a file that any process holds open for writing, and a child that another
+/// test starts during the write would hold it open until its own exec.
 pub fn write_program(path: &Path, text: &str) {
-    let mut writer = Command::new("/bin/sh")
-        .args(["-c", "cat >\"$0\" && chmod 755 \"$0\""])
-        .arg(path)
-        .stdin(Stdio::piped())
-        .spawn()
-        .expect("start the writer");
-    let mut input = writer.stdin.take().expect("the writer's input");
-    let sent = input.write_all(text.as_bytes());
-    drop(input);
-    let status = writer.wait().expect("the writer");
-    assert!(sent.is_ok() && status.success(), "{sent:?}, {status}");
+    let folder = temp_dir();
+    let draft = folder.path().join("program");
+    fs::write(&draft, text).expect("write the program");
+    fs::set_permissions(&draft, fs::Permissions::from_mode(0o755)).expect("chmod the program");
+    let copied = Command::new("/bin/cp")
+        .args([&draft, path])
+        .status()
+        .expect("copy the program");
+    assert!(copied.success(), "{copied}");
 }
 
 /// `fakeBinary(dir, name)`: an executable `#!/bin/sh` stub.
@@ -45,6 +46,17 @@ pub fn fake_binary(dir: &Path, name: &str) -> PathBuf {
     fs::write(&path, "#!/bin/sh\n").expect("write fake binary");
     fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("chmod fake binary");
     path
+}
+
+/// The git that the tests start. On macOS `/usr/bin/git` is a launcher that takes longer to start than
+/// the git behind it.
+pub fn git_path() -> &'static str {
+    let tools = "/Library/Developer/CommandLineTools/usr/bin/git";
+    if Path::new(tools).exists() {
+        tools
+    } else {
+        "/usr/bin/git"
+    }
 }
 
 pub fn text(path: &Path) -> String {

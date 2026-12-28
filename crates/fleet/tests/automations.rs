@@ -1,5 +1,6 @@
 mod common;
 
+use common::database::open_storage;
 use common::support::run;
 use fleet::config::schema::{AutomationMode, AutomationOn, AutomationSpec};
 use fleet::daemon::automations::{
@@ -27,7 +28,7 @@ struct Rig {
 impl Rig {
     fn new() -> Rig {
         let dir = common::temp_dir();
-        let storage = Rc::new(Storage::open(dir.path().join("fleet.sqlite")).expect("open"));
+        let storage = Rc::new(open_storage(dir.path().join("fleet.sqlite")).expect("open"));
         Rig {
             _dir: dir,
             storage,
@@ -646,7 +647,7 @@ fn an_old_open_reservation_holds_its_cap_and_event_until_the_owner_acknowledges_
     );
     drop(engine);
     rig.storage.close().unwrap();
-    rig.storage = Rc::new(Storage::open(rig._dir.path().join("fleet.sqlite")).unwrap());
+    rig.storage = Rc::new(open_storage(rig._dir.path().join("fleet.sqlite")).unwrap());
     rig.later(8 * 24 * 60);
     let at = iso_string(rig.clock.get());
     rig.storage.recover_automation_runs(&at).unwrap();
@@ -821,7 +822,7 @@ fn each_returned_retry_success_and_its_closure_survive_reopening_together() {
         rig.later(1);
         let id = rig.event(kind, "subject");
         pass(&engine);
-        let db = Storage::open(rig._dir.path().join("fleet.sqlite")).unwrap();
+        let db = open_storage(rig._dir.path().join("fleet.sqlite")).unwrap();
         db.recover_automation_runs(&iso_string(rig.clock.get()))
             .unwrap();
         assert_eq!(
@@ -851,7 +852,7 @@ fn migration_preserves_populated_v61_and_v62_automation_history() {
             raw.execute("INSERT INTO automation_runs VALUES ('retired',?1,'same-subject',?1,'historical','old')", [prior]).unwrap();
         }
         drop(raw);
-        let db = Storage::open(&path).unwrap();
+        let db = open_storage(&path).unwrap();
         db.recover_automation_runs("today").unwrap();
         let rows = db.automation_runs_since("").unwrap();
         assert_eq!(rows.len(), 3);

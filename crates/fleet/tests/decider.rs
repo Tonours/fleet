@@ -1,5 +1,6 @@
 mod common;
 
+use common::database::open_storage;
 use common::support::run;
 use common::temp_dir;
 use fleet::config::schema::{AgentSpec, HarnessKind, HarnessProfile};
@@ -72,7 +73,7 @@ fn ended(outcome: OneShotOutcome) -> CallResult<DaemonOneShotResult> {
 fn rig() -> Rig {
     let dir = temp_dir();
     let path = dir.path().join("fleet.sqlite");
-    let storage = Rc::new(Storage::open(&path).expect("open"));
+    let storage = Rc::new(open_storage(&path).expect("open"));
     let (run, _) = storage.begin_run(1).expect("run");
     storage
         .begin_session("shot", run.id, "claude", None, Some("alpha"), None, None)

@@ -2,6 +2,7 @@ mod common;
 #[path = "common/fixtures.rs"]
 mod fixtures;
 
+use common::database::open_storage;
 use common::support::run;
 use common::{FleetFixture, agent_file, files, temp_dir, write_fleet};
 use fixtures::spec_of;
@@ -24,7 +25,7 @@ const FRONTEND: &str = "acmeco-frontend";
 const T0: i64 = 1_800_000_000_000;
 
 fn storage_in(dir: &tempfile::TempDir) -> Rc<Storage> {
-    let storage = Rc::new(Storage::open(dir.path().join("fleet.sqlite")).expect("open"));
+    let storage = Rc::new(open_storage(dir.path().join("fleet.sqlite")).expect("open"));
     storage.set_specialists([
         (BACKEND.to_string(), vec!["acme/server".to_string()]),
         (FRONTEND.to_string(), vec!["acme/web".to_string()]),

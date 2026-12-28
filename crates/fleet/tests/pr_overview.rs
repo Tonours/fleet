@@ -1,5 +1,6 @@
 mod common;
 
+use common::database::open_storage;
 use common::temp_dir;
 use fleet::daemon::pr_overview::{Announced, Group, PrRead, classify, coverage, overview_json};
 use fleet::daemon::prs::{SeenPr, parse_search};
@@ -445,7 +446,7 @@ struct Rig {
 
 fn rig() -> Rig {
     let dir = temp_dir();
-    let storage = Storage::open(dir.path().join("fleet.sqlite")).expect("open");
+    let storage = open_storage(dir.path().join("fleet.sqlite")).expect("open");
     Rig { storage, _dir: dir }
 }
 
@@ -1072,7 +1073,7 @@ fn interrupted_ticks_keep_their_uncertain_outcome_across_reopen() {
     let mut pr = node(1);
     changes_requested(&mut pr);
     let read = read(&[pr], 1);
-    let opened = Storage::open(rig._dir.path().join("fleet.sqlite")).unwrap();
+    let opened = open_storage(rig._dir.path().join("fleet.sqlite")).unwrap();
     let board =
         overview_json(&opened, &read, &[("p1".into(), REPO_DIR.into())], None, NOW).unwrap();
     let fact = items(&board, "feedback")[0]["fact"].as_str().unwrap();

@@ -9,6 +9,7 @@ mod fixtures;
 #[path = "common/platform.rs"]
 mod platform;
 
+use common::database::open_storage;
 use common::support::{Setup, call, run};
 use common::{FleetFixture, agent_file, files, temp_dir, write_fleet};
 use fixtures::{bound_herdr, storage_error, subset};
@@ -84,7 +85,7 @@ fn fresh() -> Db {
     let dir = temp_dir();
     let path = dir.path().join("fleet.sqlite");
     Db {
-        storage: Rc::new(Storage::open(&path).expect("open")),
+        storage: Rc::new(open_storage(&path).expect("open")),
         path,
         _dir: Rc::new(dir),
     }
@@ -1295,7 +1296,7 @@ fn shows_the_changelog_and_chief_of_staffs_synthesis_on_the_board_after_a_return
         )
         .await;
         first.stop().await.expect("stop");
-        let storage = Storage::open(setup.data_dir().join("fleet.sqlite")).expect("open");
+        let storage = open_storage(setup.data_dir().join("fleet.sqlite")).expect("open");
         assert!(storage.owner_seen_at().expect("seen").is_some());
         let current = fleet::time::now_ms();
         let away = iso(current - 2 * HOUR);

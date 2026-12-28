@@ -1,5 +1,7 @@
 mod common;
 
+use common::database::open_storage;
+use common::stub::{Call, Reply, Stub};
 use common::support::run;
 use common::temp_dir;
 use fleet::config::schema::{
@@ -43,59 +45,47 @@ const REPO: &str = "/work/app";
 const RECORDED: &str = "recorded: ";
 const WEB: &str = "/work/web";
 
-const CURL: &str = r#"#!/bin/sh
-dir="$(dirname "$0")"
-n=$(cat "$dir/count" 2>/dev/null || echo 0)
-n=$((n + 1))
-echo "$n" > "$dir/count"
-printf '%s\n' "$@" > "$dir/curl.$n.args"
-env > "$dir/curl.$n.env"
-cat > "$dir/curl.$n.stdin"
-body=""
-prev=""
-for arg in "$@"; do
-  if [ "$prev" = "--data-binary" ]; then body="$arg"; fi
-  prev="$arg"
-done
-case "$body" in
-  *FixRead*) name=fixread ;;
-  *FixTeam*) name=fixteam ;;
-  *FixCreate*) printf '%s\n' "$body" >> "$dir/fixcreates"; name=fixcreate ;;
-  *FixLookup*) name=fixlookup ;;
-  *DesktopTeams*) name=teams ;;
-  *DesktopObserve*) name=observe ;;
-  *DesktopCreate*) printf '%s\n' "$body" >> "$dir/creates"; name=create ;;
-  *DesktopLookup*) name=lookup ;;
-  *issueUpdate*) name=update ;;
-  *assignedIssues*)
-    after=$(printf '%s' "$body" | sed -n 's/.*"after":"\([^"]*\)".*/\1/p')
-    name="assigned${after:+-$after}" ;;
-  *"team(id"*) name=states ;;
-  *"issues(first"*) name=light ;;
-  *"issue(id"*)
-    id=$(printf '%s' "$body" | sed -n 's/.*"variables":{"id":"\([^"]*\)"}.*/\1/p')
-    name="issue-$id" ;;
-  *) name=unknown ;;
-esac
-echo "$name" >> "$dir/calls"
-if [ "$name" = create ] && [ -f "$dir/confirm" ]; then
-  issue=$(printf '%s' "$body" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
-  printf '{"data":{"issueCreate":{"success":true,"issue":{"id":"%s"}}}}\n' "$issue"
-  exit 0
-fi
-if [ -f "$dir/$name.hold" ]; then
-  touch "$dir/$name.held"
-  while [ ! -f "$dir/$name.go" ]; do sleep 0.01; done
-fi
-if [ -f "$dir/$name.fail" ]; then cat "$dir/$name.fail" >&2; exit 22; fi
-cat "$dir/$name.json"
+/// The answers of a fake `curl`, by the operation in the request.
+const CURL: &str = r#"
+my $n = count('count');
+keep("curl.$n.args", join '', map { "$_\n" } @ARGV);
+keep("curl.$n.env", join '', map { "$_=$ENV{$_}\n" } keys %ENV);
+keep("curl.$n.stdin", $call);
+my ($body) = ((map { $ARGV[$_ + 1] } grep { $ARGV[$_] eq '--data-binary' } 0 .. $#ARGV), '');
+my @names = (
+    [qr/FixRead/, 'fixread'], [qr/FixTeam/, 'fixteam'], [qr/FixCreate/, 'fixcreate'],
+    [qr/FixLookup/, 'fixlookup'], [qr/DesktopTeams/, 'teams'], [qr/DesktopObserve/, 'observe'],
+    [qr/DesktopCreate/, 'create'], [qr/DesktopLookup/, 'lookup'], [qr/issueUpdate/, 'update'],
+    [qr/assignedIssues/, 'assigned'], [qr/team\(id/, 'states'], [qr/issues\(first/, 'light'],
+    [qr/issue\(id/, 'issue'],
+);
+my ($name) = ((map { $_->[1] } grep { $body =~ $_->[0] } @names), 'unknown');
+add("${name}s", "$body\n") if $name eq 'create' || $name eq 'fixcreate';
+$name .= "-$1" if $name eq 'assigned' && $body =~ /.*"after":"([^"]+)"/;
+$name .= '-' . ($body =~ /.*"variables":\{"id":"([^"]*)"\}/ ? $1 : '') if $name eq 'issue';
+add('calls', "$name\n");
+if ($name eq 'create' && -f "$dir/confirm") {
+    my ($issue) = $body =~ /.*"id":"([^"]*)"/;
+    print qq({"data":{"issueCreate":{"success":true,"issue":{"id":"$issue"}}}}\n);
+    exit;
+}
+if (-f "$dir/$name.hold") {
+    keep("$name.held", '');
+    select undef, undef, undef, 0.01 until -f "$dir/$name.go";
+}
+if (-f "$dir/$name.fail") {
+    print STDERR text("$name.fail");
+    exit 22;
+}
+-f "$dir/$name.json" or exit 1;
+print text("$name.json");
 "#;
 
 const SECURITY: &str = r#"#!/bin/sh
-dir="$(dirname "$0")"
+dir="${0%/*}"
 printf '%s\n' "$@" > "$dir/security.args"
 env > "$dir/security.env"
-if [ -f "$dir/key" ]; then cat "$dir/key"; else echo "not found" >&2; exit 44; fi
+if [ -f "$dir/key" ]; then exec cat "$dir/key"; else echo "not found" >&2; exit 44; fi
 "#;
 
 struct Issue {
@@ -173,6 +163,7 @@ fn full(issue: &Issue) -> Value {
 }
 
 struct Fake {
+    stubs: RefCell<Vec<Stub>>,
     _dir: TempDir,
     bin: PathBuf,
     intake: PathBuf,
@@ -244,7 +235,7 @@ impl Deref for ApprovedLinear {
 
 /// Answers `git config remote.origin.url` with the `origin` file, if any.
 const GIT: &str = r#"#!/bin/sh
-cat "$(dirname "$0")/origin"
+exec cat "${0%/*}/origin"
 "#;
 
 fn write_script(path: &Path, text: &str) {
@@ -258,12 +249,13 @@ fn fake() -> Fake {
     let intake = dir.path().join("intake");
     fs::create_dir_all(&bin).expect("mkdir bin");
     fs::create_dir_all(&intake).expect("mkdir intake");
-    write_script(&bin.join("curl"), CURL);
+    slack_support::write_curl(&bin.join("curl"), CURL);
     write_script(&bin.join("security"), SECURITY);
     write_script(&bin.join("git"), GIT);
     fs::write(bin.join("key"), format!("{KEY}\n")).expect("key");
-    let storage = Rc::new(Storage::open(dir.path().join("fleet.sqlite")).expect("storage"));
+    let storage = Rc::new(open_storage(dir.path().join("fleet.sqlite")).expect("storage"));
     let fake = Fake {
+        stubs: RefCell::default(),
         _dir: dir,
         bin,
         intake,
@@ -369,6 +361,13 @@ fn ok(text: &str) -> CallResult<DaemonOneShotResult> {
 }
 
 impl Fake {
+    /// Installs a program that this test answers for.
+    fn stub(&self, name: &str, answer: fn(&Path, &Call) -> Reply) {
+        let root = self.bin.clone();
+        let stub = Stub::install(&self.bin.join(name), move |call| answer(&root, call));
+        self.stubs.borrow_mut().push(stub);
+    }
+
     fn respond(&self, name: &str, value: &Value) {
         fs::write(self.bin.join(format!("{name}.json")), value.to_string()).expect("respond");
     }
@@ -3770,7 +3769,7 @@ async fn managed_with_counter(
     write_script(
         &git,
         r#"#!/bin/sh
-if test -f "$(dirname "$0")/follow"; then
+if test -f "${0%/*}/follow"; then
  case "$*" in *"remote get-url"*|*"config --default  --get remote.origin.url"*) echo git@github.com:Acme/App.git; exit 0;; esac
 fi
 exec /usr/bin/git "$@"
@@ -4837,6 +4836,10 @@ fn desktop_reopened_ticket_uses_a_fresh_verification_branch_and_grant() {
 #[path = "common/proofs.rs"]
 mod proofs;
 
+#[path = "common/proof_gh.rs"]
+mod proof_gh;
+#[path = "common/review_slack.rs"]
+mod review_slack;
 #[allow(dead_code)]
 #[path = "slack/support.rs"]
 mod slack_support;

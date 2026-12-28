@@ -8,6 +8,7 @@ mod sessions;
 #[path = "common/threads.rs"]
 mod support;
 
+use common::database::open_storage;
 use common::support::{Setup, run};
 use common::{
     FleetFixture, agent_file_default, files, project_file_default, temp_dir, write_fleet,
@@ -2089,8 +2090,7 @@ fn r07_outbox_restarts_only_unconfirmed_recipients() {
         let data = prepare_decision(&t);
         let db = &t.env.storage;
         submit(db, Some(data.clone()), |_, _| Ok(())).unwrap();
-        let reopened =
-            fleet::storage::db::Storage::open(format!("{}/fleet.sqlite", t.env.dir)).unwrap();
+        let reopened = open_storage(format!("{}/fleet.sqlite", t.env.dir)).unwrap();
         assert_eq!(reopened.undelivered_answers().unwrap().len(), 2);
         let q = &data["answers"];
         reopened.mark_delivered(&id_of(&q[2])).unwrap();

@@ -1389,6 +1389,7 @@ mod resource_tests {
 #[cfg(test)]
 mod health_tests {
     use super::*;
+    use crate::database::open_storage;
     use crate::health::Recorder;
     use crate::storage::db::Storage;
 
@@ -1410,7 +1411,7 @@ mod health_tests {
     #[tokio::test(flavor = "current_thread")]
     async fn private_decisions_refuse_a_session_even_with_owner_delegation() {
         let dir = tempfile::tempdir().unwrap();
-        let db = Rc::new(Storage::open(dir.path().join("fleet.sqlite")).unwrap());
+        let db = Rc::new(open_storage(dir.path().join("fleet.sqlite")).unwrap());
         let mut methods = Methods::new();
         super::super::methods::decision_methods(&mut methods, &db, |_, _| {
             panic!("unexpected send")
@@ -1548,7 +1549,7 @@ mod health_tests {
                 for half_close in [false, true] {
                     let dir = tempfile::tempdir().unwrap();
                     let db = dir.path().join("health.sqlite");
-                    let storage = Storage::open(&db).unwrap();
+                    let storage = open_storage(&db).unwrap();
                     let recorder = Recorder::new(Rc::new(|_| {}), Rc::new(|| 0));
                     storage.set_health_recorder(recorder.clone()).unwrap();
                     let mut options = SocketServerOptions::new(
@@ -1607,7 +1608,7 @@ mod health_tests {
             .run_until(async {
                 use tokio::io::{AsyncBufReadExt, BufReader};
                 let dir = tempfile::tempdir().unwrap();
-                let storage = Storage::open(dir.path().join("health.sqlite")).unwrap();
+                let storage = open_storage(dir.path().join("health.sqlite")).unwrap();
                 let recorder = Recorder::new(Rc::new(|_| {}), Rc::new(|| 0));
                 storage.set_health_recorder(recorder.clone()).unwrap();
                 let mut options = SocketServerOptions::new(
@@ -2063,7 +2064,7 @@ mod health_tests {
             .run_until(async {
                 use crate::harness::run::Tracker;
                 let dir = tempfile::tempdir().unwrap();
-                let storage = Storage::open(dir.path().join("health.sqlite")).unwrap();
+                let storage = open_storage(dir.path().join("health.sqlite")).unwrap();
                 let recorder = Recorder::new(Rc::new(|_| {}), Rc::new(|| 0));
                 storage.set_health_recorder(recorder.clone()).unwrap();
                 let reader = Rc::new(BrokenTable(Cell::new(true)));
@@ -2112,7 +2113,7 @@ mod health_tests {
     #[tokio::test(flavor = "current_thread")]
     async fn dispatch_counts_success_refusal_unknown_and_dropped_handler() {
         let dir = tempfile::tempdir().unwrap();
-        let storage = Storage::open(dir.path().join("health.sqlite")).unwrap();
+        let storage = open_storage(dir.path().join("health.sqlite")).unwrap();
         let recorder = Recorder::new(Rc::new(|_| {}), Rc::new(|| 0));
         storage.set_health_recorder(recorder.clone()).unwrap();
         let mut options = SocketServerOptions::new(

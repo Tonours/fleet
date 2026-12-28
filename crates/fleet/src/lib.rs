@@ -46,3 +46,9 @@ pub mod time;
 pub mod tools;
 
 pub mod watchdog;
+
+#[cfg(test)]
+extern crate self as fleet;
+#[cfg(test)]
+#[path = "../tests/common/database.rs"]
+mod database;

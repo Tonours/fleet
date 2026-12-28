@@ -679,7 +679,16 @@ fn prune_rechecks_worktree_evidence_before_commit() {
         let index_before = fs::read(&index).unwrap();
         let wrapper = format!("{root}/git");
         let dirty = serde_json::to_string(&format!("{dir}/late")).unwrap();
-        fs::write(&wrapper,format!("#!/usr/bin/python3\nimport subprocess,sys,pathlib\nr=subprocess.run(['/usr/bin/git',*sys.argv[1:]],capture_output=True)\nif 'for-each-ref' in sys.argv:\n pathlib.Path({dirty}).write_text('late change')\nsys.stdout.buffer.write(r.stdout)\nsys.stderr.buffer.write(r.stderr)\nsys.exit(r.returncode)\n")).unwrap();
+        let program = format!(
+            r#"#!/bin/sh
+{} "$@"
+status=$?
+case " $* " in *" for-each-ref "*) printf 'late change' > {dirty} ;; esac
+exit $status
+"#,
+            common::git_path()
+        );
+        fs::write(&wrapper, program).unwrap();
         fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700)).unwrap();
         let env = support::setup_with(vec![project()], |deps| deps.git = wrapper);
         resolved(&env, "t000000001");
@@ -765,13 +774,15 @@ fn prune_bounds_slow_git_assessment() {
                 )
                 .unwrap();
         }
-        let start = Instant::now();
+        tokio::time::pause();
+        let (budget, wall) = (tokio::time::Instant::now(), Instant::now());
         let result = env
             .threads
             .prune(Some(&json!({"dryRun":true,"force":true})))
             .await
             .unwrap();
-        assert!(start.elapsed().as_secs() < 36, "{result}");
+        assert!(budget.elapsed().as_secs() < 36, "{result}");
+        assert!(wall.elapsed().as_secs() < 36, "{result}");
         assert_eq!(result["wouldRemove"], 0, "{result}");
         assert!(
             result["threads"]

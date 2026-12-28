@@ -9,6 +9,7 @@ mod platform;
 #[path = "common/sessions.rs"]
 mod sessions;
 
+use common::database::open_storage;
 use common::support::{Setup, call, run};
 use common::{
     FleetFixture, agent_file_default, files, inert_effect, project_file_default, temp_dir,
@@ -210,7 +211,7 @@ impl Unit {
 fn unit(ttl_ms: Option<i64>) -> Unit {
     let dir = temp_dir();
     let path = dir.path().join("fleet.sqlite");
-    let storage = Rc::new(Storage::open(&path).expect("open"));
+    let storage = Rc::new(open_storage(&path).expect("open"));
     let (run, _) = storage.begin_run(1).expect("run");
     for name in ["alpha", "beta", "gamma", "ops"] {
         storage

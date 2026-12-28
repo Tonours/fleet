@@ -6,6 +6,7 @@ mod common;
 #[path = "common/fixtures.rs"]
 mod fixtures;
 
+use common::database::open_storage;
 use common::support::{Setup, call, run};
 use common::{
     FleetFixture, agent_file_default, files, project_file_default, temp_dir, write_fleet,
@@ -84,7 +85,7 @@ fn unit() -> Unit {
     let config_dir = temp_dir();
     let data_dir = temp_dir();
     let db = temp_dir();
-    let storage = Rc::new(Storage::open(db.path().join("fleet.sqlite")).expect("open"));
+    let storage = Rc::new(open_storage(db.path().join("fleet.sqlite")).expect("open"));
     let (run, _) = storage.begin_run(1).expect("run");
     storage
         .begin_session(
@@ -852,7 +853,7 @@ fn approves_the_interlocutors_project_through_the_socket_replying_with_the_reloa
         options.restart = Some(counting(&restarted));
         let daemon = start_daemon(options).await.expect("start");
         let socket = daemon.socket_path.clone();
-        let side = Rc::new(Storage::open(setup.data_dir().join("fleet.sqlite")).expect("open"));
+        let side = Rc::new(open_storage(setup.data_dir().join("fleet.sqlite")).expect("open"));
         side.begin_session(
             "exchange",
             daemon.run.id,

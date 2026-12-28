@@ -3,6 +3,7 @@
 //! herdr state directory, and a shell stub that records its arguments.
 #![allow(dead_code)]
 
+use super::common::database::open_storage;
 use serde_json::Value;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -86,7 +87,7 @@ impl ArgvStub {
 /// (the constructor is private to the storage module).
 pub fn storage_error() -> fleet::daemon::socket::CallError {
     let dir = super::temp_dir();
-    let storage = fleet::storage::db::Storage::open(dir.path().join("fleet.sqlite")).expect("open");
+    let storage = open_storage(dir.path().join("fleet.sqlite")).expect("open");
     storage.close().expect("close");
     match storage.session("x") {
         Err(error) => fleet::daemon::socket::CallError::Storage(error),
@@ -248,50 +249,4 @@ pub fn raw_rows(
 
 pub fn rows(rows: Vec<serde_json::Map<String, Value>>) -> Vec<Value> {
     rows.into_iter().map(Value::Object).collect()
-}
-
-/// The `effect-daemon` example (`test/effect-daemon.ts`), built on demand:
-/// `cargo test --test <name>` builds no examples.
-pub fn effect_daemon() -> PathBuf {
-    static BUILT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-    BUILT
-        .get_or_init(|| {
-            let profile = Path::new(env!("CARGO_BIN_EXE_fleet"))
-                .parent()
-                .expect("binary output directory");
-            let mut build = std::process::Command::new(
-                std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string()),
-            );
-            build
-                .args([
-                    "build",
-                    "--example",
-                    "effect-daemon",
-                    "--message-format=json",
-                    "--manifest-path",
-                ])
-                .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"));
-            if profile.ends_with("release") {
-                build.arg("--release");
-            }
-            let output = build
-                .stderr(std::process::Stdio::inherit())
-                .output()
-                .expect("run cargo build");
-            assert!(
-                output.status.success(),
-                "cargo build --example effect-daemon"
-            );
-            std::str::from_utf8(&output.stdout)
-                .expect("cargo JSON output")
-                .lines()
-                .map(|line| serde_json::from_str::<Value>(line).expect("cargo JSON message"))
-                .filter(|message| {
-                    message["reason"] == "compiler-artifact"
-                        && message["target"]["name"] == "effect-daemon"
-                })
-                .find_map(|message| message["executable"].as_str().map(PathBuf::from))
-                .expect("effect-daemon executable artifact")
-        })
-        .clone()
 }

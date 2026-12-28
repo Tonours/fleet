@@ -9,6 +9,7 @@ mod fixtures;
 #[path = "common/platform.rs"]
 mod platform;
 
+use common::database::open_storage;
 use common::support::{Setup, run};
 use common::{FleetFixture, agent_file, files, project_file, temp_dir, write_fleet};
 use fake_runtime::FakeRuntime;
@@ -44,7 +45,7 @@ fn pane_fields(name: &str, cwd: &str, thread: Option<&str>) -> PaneFields {
 
 fn seeded(runtime: &str) -> (Rc<Storage>, TempDir) {
     let dir = temp_dir();
-    let storage = Rc::new(Storage::open(dir.path().join("fleet.sqlite")).expect("open"));
+    let storage = Rc::new(open_storage(dir.path().join("fleet.sqlite")).expect("open"));
     let (run, _) = storage.begin_run(1).expect("run");
     storage
         .begin_session("shot", run.id, "claude", None, Some("alpha"), None, None)
@@ -265,7 +266,7 @@ fn reports_project_thread_and_state_on_every_open_pane_session_with_a_pane_shown
 fn reports_a_thread_pane_under_its_threads_project_shown_under_the_threads_slug_for_its_harness() {
     run(async {
         let dir = temp_dir();
-        let storage = Rc::new(Storage::open(dir.path().join("fleet.sqlite")).expect("open"));
+        let storage = Rc::new(open_storage(dir.path().join("fleet.sqlite")).expect("open"));
         let (run, _) = storage.begin_run(1).expect("run");
         storage
             .record_thread(&NewThread {

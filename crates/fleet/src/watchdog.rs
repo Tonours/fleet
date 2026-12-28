@@ -1204,6 +1204,7 @@ pub fn main_entry(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::database::open_storage;
     use std::os::unix::fs::PermissionsExt;
     use tokio::net::UnixListener;
 
@@ -1358,7 +1359,7 @@ mod tests {
         let dir = tempfile::tempdir_in("/tmp").unwrap();
         let data = dir.path();
         let socket = data.join("fleet.sock");
-        let owner = Storage::open(data.join("fleet.sqlite")).unwrap();
+        let owner = open_storage(data.join("fleet.sqlite")).unwrap();
         let pid = std::process::id() as i32;
         let (run, _) = owner.begin_run(i64::from(pid)).unwrap();
         let listener = UnixListener::bind(&socket).unwrap();

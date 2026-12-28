@@ -5,6 +5,7 @@ mod fixtures;
 #[path = "common/platform.rs"]
 mod platform;
 
+use common::database::open_storage;
 use common::temp_dir;
 use fleet::daemon::desktop::{feed, reviews};
 use fleet::storage::db::Storage;
@@ -16,7 +17,7 @@ use std::path::Path;
 fn fixture() -> (tempfile::TempDir, Storage, Connection) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("fleet.sqlite");
-    let store = Storage::open(&path).unwrap();
+    let store = open_storage(&path).unwrap();
     let raw = Connection::open(path).unwrap();
     (dir, store, raw)
 }
@@ -173,7 +174,7 @@ fn r03_the_socket_and_herdr_read_the_same_decisions_and_work() {
         let setup = Setup::new();
         std::fs::create_dir_all(setup.data_dir()).unwrap();
         let path = setup.data_dir().join("fleet.sqlite");
-        let store = Storage::open(&path).unwrap();
+        let store = open_storage(&path).unwrap();
         let raw = Connection::open(&path).unwrap();
         for i in 0..30 {
             let id = format!("t{i}");

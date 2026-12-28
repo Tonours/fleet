@@ -493,13 +493,8 @@ fn sleep_requires_quiescence_and_rebuilds_only_the_purged_worktree_on_wake() {
                 "node_modules/\n/target/\n/.cache\n!/packages/exception/node_modules/\n/packages/exception/node_modules/*\n!/packages/exception/node_modules/keep.txt\n",
             )
             .unwrap();
-            let gh = common::support::fake_gh();
+            let gh = common::gh::fake_gh();
             let head = git(&repo.clone, &["rev-parse", "HEAD"]);
-            gh.set(&json!({"prs":[{
-                "number":7, "url":"https://example.test/pull/7",
-                "state":"OPEN", "headRefOid":head, "isCrossRepository":false,
-                "reviewDecision":null, "statusCheckRollup":null,
-            }]}));
             let env = setup_with(
                 vec![project_with(|spec| {
                     spec.repos = vec![repo.clone.clone()];
@@ -518,6 +513,11 @@ fn sleep_requires_quiescence_and_rebuilds_only_the_purged_worktree_on_wake() {
             );
             let (jobs, data) = attach(&env);
             let began = started(&env, &params(&[])).await;
+            gh.set(&json!({"prs":[{
+                "number":7, "url":"https://example.test/pull/7", "headRefName":began.branch,
+                "state":"OPEN", "headRefOid":head, "isCrossRepository":false,
+                "reviewDecision":null, "statusCheckRollup":null,
+            }]}));
             let id = &began.thread;
             let root = Path::new(&began.dir);
             prompts(&env, 2).await;

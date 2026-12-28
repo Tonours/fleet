@@ -2,7 +2,8 @@ mod common;
 #[path = "common/threads.rs"]
 mod support;
 
-use common::support::{FakeGh, fake_gh, run};
+use common::gh::{FakeGh, fake_gh};
+use common::support::run;
 use fleet::storage::db::{PrState, ThreadPr, ThreadState};
 use serde_json::{Value, json};
 use std::process::Command;

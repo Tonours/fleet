@@ -1,3 +1,4 @@
+use super::common::database::open_storage;
 use fleet::daemon::slack::blocks::{
     BUTTON_MAX, EventCard, FALLBACK_MAX, QUESTION_NOTE_MAX, QUESTION_TEXT_MAX, ReadyCard,
     SECTION_MAX, closed_proposal_message, closed_question_message, event_message, gone_message,
@@ -776,7 +777,7 @@ fn card(event: &OwnerEvent, draft: bool) -> Value {
 fn offers_each_owner_event_its_typed_actions() {
     use fleet::daemon::slack::blocks::event_actions;
     let dir = crate::common::temp_dir();
-    let storage = fleet::storage::db::Storage::open(dir.path().join("fleet.sqlite")).expect("open");
+    let storage = open_storage(dir.path().join("fleet.sqlite")).expect("open");
     let thread = storage
         .record_thread(&fleet::storage::db::NewThread {
             id: "th-1".into(),

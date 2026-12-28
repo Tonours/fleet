@@ -8,7 +8,9 @@ mod scripted;
 #[path = "common/threads.rs"]
 mod support;
 
-use common::support::{FakeGh, Setup, fake_gh, run};
+use common::database::open_storage;
+use common::gh::{FakeGh, fake_gh};
+use common::support::{Setup, run};
 use common::{FleetFixture, files, project_file_default, temp_dir, write_fleet};
 use fleet::config::schema::{HarnessKind, HarnessProfile, ProjectSpec, Rules};
 use fleet::daemon::daemon::start_daemon;
@@ -36,7 +38,7 @@ use std::os::unix::fs::symlink;
 use std::process::Command;
 use std::rc::Rc;
 use std::time::Duration;
-use support::{Env, GIT, git, project_with};
+use support::{Env, git, project_with};
 
 const BRANCH: &str = "fleet/t1-login";
 const PR_FIELDS: &str =
@@ -56,6 +58,7 @@ fn pr(extra: &[(&str, Value)]) -> Value {
         "number": 7,
         "url": "https://example.test/pull/7",
         "state": "OPEN",
+        "headRefName": BRANCH,
         "headRefOid": "a".repeat(40),
         "isCrossRepository": false,
         "reviewDecision": null,
@@ -372,7 +375,7 @@ fn setup_on(
     let dir = format!("{root}/threads/t1");
     fs::create_dir_all(&dir).expect("mkdir");
     assert!(
-        Command::new(GIT)
+        Command::new(common::git_path())
             .args(["init", "--quiet", "-b", BRANCH, &dir])
             .status()
             .expect("git init")
@@ -2642,7 +2645,6 @@ fn wakes_a_sleeping_thread_whose_pr_check_fails_in_a_fresh_pane_with_the_event_i
         let repos = support::repos();
         let head = git(&repos.seed, &["rev-parse", "HEAD"]);
         let gh = fake_gh();
-        gh.set(&json!({ "prs": [pr(&[("headRefOid", json!(head))])] }));
         let project_dir = support::keep_dir();
         let fake = fake_herdr();
         let harness_dir = temp_dir();
@@ -2650,11 +2652,12 @@ fn wakes_a_sleeping_thread_whose_pr_check_fails_in_a_fresh_pane_with_the_event_i
         let herdr = fixtures::bound_herdr(&fake.binary, &fake.dir);
         let fleet = write_fleet(FleetFixture {
             toml: Some(format!(
-                "timezone = \"Europe/Paris\"\n[binaries]\nnode = \"{}\"\nherdr = \"{}\"\ngit = \"{GIT}\"\ngh = \"{}\"\nclaude = \"{}\"\n",
+                "timezone = \"Europe/Paris\"\n[binaries]\nnode = \"{}\"\nherdr = \"{}\"\ngit = \"{git}\"\ngh = \"{}\"\nclaude = \"{}\"\n",
                 node_path().display(),
                 herdr.display(),
                 gh.binary.display(),
-                harness.display()
+                harness.display(),
+                git = common::git_path()
             )),
             agents: None,
             projects: files(&[(
@@ -2699,6 +2702,11 @@ fn wakes_a_sleeping_thread_whose_pr_check_fails_in_a_fresh_pane_with_the_event_i
             .as_str()
             .expect("id")
             .to_string();
+        let branch = format!("fleet/{id}-login");
+        gh.set(&json!({ "prs": [pr(&[
+            ("headRefName", json!(branch)),
+            ("headRefOid", json!(head)),
+        ])] }));
         let sleeping = format!("thread {id} sleeping:");
         wait_for(
             || {
@@ -2716,6 +2724,7 @@ fn wakes_a_sleeping_thread_whose_pr_check_fails_in_a_fresh_pane_with_the_event_i
         )
         .expect("note");
         gh.set(&json!({ "prs": [pr(&[
+            ("headRefName", json!(branch)),
             ("headRefOid", json!(head)),
             ("statusCheckRollup", json!([lint_json()])),
         ])] }));
@@ -2829,8 +2838,7 @@ fn ci_recovery_survives_reopening_and_only_counts_new_observations() {
         let url = json!("https://github.com/acme/app/pull/7");
         t.gh.set(&json!({"prs":[pr(&[("url",url.clone()),("headRefOid",json!(t.head)),("statusCheckRollup",json!([lint_json()]))])]}));
         t.pr_sweep().await;
-        let reopened =
-            fleet::storage::db::Storage::open(format!("{}/fleet.sqlite", t.env.dir)).unwrap();
+        let reopened = open_storage(format!("{}/fleet.sqlite", t.env.dir)).unwrap();
         let incident_lines = || {
             fleet::daemon::brief::changelog(&reopened, "2000", "9999")
                 .unwrap()
@@ -3182,7 +3190,7 @@ fn prs_search_feedback_admits_worker_wake_via_admit_pr_feedback() {
             start_pinned: None,
             storage: Rc::clone(&t.env.storage),
             gh: t.gh.binary.to_string_lossy().into_owned(),
-            git: GIT.to_string(),
+            git: common::git_path().to_string(),
             repos: vec![("p1".to_string(), t.dir.clone())],
             start_thread: Rc::new(|_, _| {
                 Box::pin(async {

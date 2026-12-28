@@ -129,7 +129,7 @@ fn shape(command: &str) -> Option<Shape> {
         "workspace close" | "pane close" | "tab close" | "agent get" => (Some(1), &[], &[]),
         "pane list" => (Some(0), &["--workspace"], &[]),
         "pane process-info" => (Some(0), &["--pane"], &["--current"]),
-        "tab rename" => (Some(2), &[], &[]),
+        "tab rename" | "pane run" => (Some(2), &[], &[]),
         "agent start" => (Some(1), &["--kind", "--pane", "--timeout"], &[]),
         "agent prompt" => (Some(2), &["--until", "--timeout"], &["--wait"]),
         "agent read" => (Some(1), &["--source", "--lines", "--format"], &[]),
@@ -297,6 +297,7 @@ impl Herdr {
             "workspace close" => dir.close_workspace(named()),
             "pane list" => dir.list_panes(args.flag("--workspace").unwrap_or("")),
             "pane close" => dir.close_pane(named()),
+            "pane run" => dir.run_in_pane(named()),
             "pane process-info" => dir.process_info(args.flag("--pane").unwrap_or("")),
             "tab close" => dir.close_tab(named()),
             "tab rename" => succeed(json!({
@@ -568,6 +569,13 @@ impl Folder {
             let target = if group { -pid } else { pid };
             let _ = native::kill(target as i32, libc::SIGKILL);
         }
+    }
+
+    fn run_in_pane(&self, id: &str) -> Said {
+        if self.find(id).is_none() {
+            return fail("pane_not_found", format!("pane {id} not found"));
+        }
+        succeed(json!({ "type": "ok" }))
     }
 
     fn close_pane(&self, id: &str) -> Said {

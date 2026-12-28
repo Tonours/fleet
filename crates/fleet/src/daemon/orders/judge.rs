@@ -271,7 +271,7 @@ pub fn judge(asked: &[Evidence], facts: &[OrderFact], pull: Option<&Pull>) -> Ju
         let asked = evidence.iter().filter_map(|piece| axis_of(&piece.name));
         let mut turns = asked.map(|axis| turn(axis, facts, pull));
         turns.find_map(|turn| match turn {
-            Turn::Stuck(why) => Some(format!("{why}. Mend it, then `fleet order retry`")),
+            Turn::Stuck(why) => Some(format!("{why}. Mend it, then `fleet order retry <id>`")),
             _ => None,
         })
     };

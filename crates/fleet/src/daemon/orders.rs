@@ -259,9 +259,12 @@ impl Orders {
             return Ok(());
         }
         for order in self.storage.open_orders()? {
+            // Before the read, which may close the order and its record.
+            self.recover(&order).await?;
             if super::gh::paused() {
                 break;
             }
+            let order = self.known(&order.id)?;
             match self.look_at(&order).await {
                 Ok(held) => {
                     self.looked(&order.id, held);
@@ -558,16 +561,17 @@ impl Orders {
                 "hand the plan over first: `fleet order plan`".into(),
             ));
         }
-        if review::any(&facts) && body["findings"].is_null() {
-            return Err(refused(
-                "a review ended: say with `--findings` what became of each finding, or that there was none".into(),
-            ));
-        }
         body["by"] = json!(self.threads.families(thread)?);
         let asked = asked(&order.recipe).map_err(refused)?;
         for _ in 0..3 {
             // The order as it was before the read: a step taken meanwhile voids it.
             let order = self.carried(thread, "order submit")?;
+            let facts = self.storage.order_facts(&order.id)?;
+            if review::any(&facts) && body["findings"].is_null() {
+                return Err(refused(
+                    "a review ended: say with `--findings` what became of each finding, or that there was none".into(),
+                ));
+            }
             let pull = self.look(&order, &asked.floors).await.map_err(|why| {
                 self.unread(&order.id, &why);
                 refused(format!("the PR is not read, run it again: {why}"))

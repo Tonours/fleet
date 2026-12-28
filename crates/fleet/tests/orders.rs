@@ -1356,6 +1356,39 @@ fn another_family_reads_the_change_once_it_is_handed_over_and_green() {
         assert_eq!(state_of(&shown, "review.attack_tests"), "declared");
         assert_eq!(shown["phase"], "ready", "{shown}");
         assert_eq!(made.calls().len(), 2);
+
+        // The next version keeps them, or says nothing of them.
+        made.line.commit("more.txt");
+        let answer = json!({"findings": "left the low one"});
+        made.submit(&answer).await.expect("handed over");
+        let shown = made.settled().await;
+        assert_eq!(state_of(&shown, "review.attack_tests"), "missing");
+    });
+}
+
+#[test]
+fn no_review_starts_while_fleet_is_paused_or_when_a_family_is_unknown() {
+    run(async {
+        let made = Reviewed::new().await;
+        made.reports("logic", Some(&report(&[], "")));
+        made.reports("threat", Some(&report(&[], "")));
+        made.line.env.storage.set_paused(true).expect("paused");
+        made.submit(&json!({})).await.expect("handed over");
+        made.settled().await;
+        assert!(made.calls().is_empty(), "Fleet is paused");
+        made.line.env.storage.set_paused(false).expect("resumed");
+        db(&made.line.env)
+            .execute(
+                "UPDATE threads SET harness = 'pi', model = 'elsewhere/some-model' WHERE id = ?1",
+                [&made.line.thread().id],
+            )
+            .expect("another model");
+        made.submit(&json!({})).await.expect("handed over");
+        made.settled().await;
+        let shown = made.sweep().await;
+        assert!(made.calls().is_empty());
+        let hold = shown["hold"].as_str().expect("hold");
+        assert!(hold.contains("Etabli names no such family"), "{hold}");
     });
 }
 
@@ -1365,7 +1398,8 @@ fn a_blocking_finding_takes_a_second_round_and_never_a_third() {
         let made = Reviewed::new().await;
         made.reports("logic", Some(&report(&["high", "low"], "")));
         let mut threat = report(&[], "");
-        threat["open_questions"] = json!([{"severity": "high", "text": "who checks this?"}]);
+        threat["open_questions"] = json!([{"severity": "medium", "text": "who checks this?"}]);
+        threat["verdict"] = json!("BLOCK");
         made.reports("threat", Some(&threat));
         made.submit(&json!({})).await.expect("handed over");
         let shown = made.settled().await;
@@ -1517,11 +1551,30 @@ fn a_review_cut_by_a_restart_counts_if_its_report_was_written_and_else_runs_agai
             }
             let calls = made.calls().len();
             let orders = made.line.orders();
+            // Its process outlived the daemon: it is waited for.
+            let path = format!("{}/orders/{}/logic-2.json", made.line.env.dir, made.line.id);
+            let mut alive = std::process::Command::new("sh")
+                .args(["-c", "read -r _", "run-reviewer", &path])
+                .stdin(std::process::Stdio::piped())
+                .spawn()
+                .expect("a reviewer");
+            orders.sweep().await.expect("sweep");
+            assert_eq!(made.calls().len(), calls);
+            assert!(!facts(&orders).to_string().contains("interrupted"));
+            assert_ne!(show(&orders, &made.line.id)["phase"], "ready");
+            alive.kill().expect("killed");
+            alive.wait().expect("ended");
             orders.sweep().await.expect("sweep");
             let shown = show(&orders, &made.line.id);
             assert_eq!(shown["phase"] == "ready", written, "{shown}");
             assert_eq!(facts(&orders).to_string().contains("interrupted"), !written);
-            assert_eq!(made.calls().len(), calls);
+            for _ in 0..500 {
+                if !show(&orders, &made.line.id).to_string().contains(" runs\"") {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            assert_eq!(made.calls().len(), calls + usize::from(!written));
             assert!(shown["hold"].is_null());
         }
     });

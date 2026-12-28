@@ -408,17 +408,19 @@ The agent of an order hands over the change it pushed: `--checks` says which che
 
 Fleet reads the change itself and records it with the two texts. They stand for `checks.local` and `review.spec`, shown as `declared`: Fleet did not check them. They count for that change alone, and `--spec` for the plan last handed over, so another push that changes a file asks for them again. A merge of the base that changes none of the same files does not, and neither does a Markdown file added under `docs/plan/`, where the plan's archive goes.
 
-`--findings` says what became of each finding, and is asked for once a review has ended. `--tests` says which of the attack tests listed by the Threat review were added. `--no-threat` says why the change has nothing for a Threat review to read; it only counts before the first one.
+`--findings` says what became of each finding, and is asked for once a review has ended. `--tests` says which of the attack tests listed by the Threat review are in the suite, at each version handed over. `--no-threat` says why the change has nothing for a Threat review to read; it only counts before the first one.
 
 ### Reviews of an order
 
-Once the change is handed over and its required checks pass, Fleet runs Etabli's `scripts/run-reviewer` on it: one Logic review and, unless `--no-threat` was given, one Threat review, side by side. Each reads a clean checkout of the pushed commit, removed afterwards. The reviewer is the first of Etabli's pool (`workflow/runtime/adversary-model-policy.json`) whose family wrote none of the change. The script comes from the checkout that the installed workflow links to, never from the branch under review.
+Once the change is handed over and its required checks pass, Fleet runs Etabli's `scripts/run-reviewer` on it: one Logic review and, unless `--no-threat` was given, one Threat review, side by side. Each reads a clean checkout of the pushed commit, removed afterwards. The reviewer is the first of Etabli's pool (`workflow/runtime/adversary-model-policy.json`) whose family wrote none of the change. When a model of a family Etabli does not name wrote part of it, no reviewer is asked. The script comes from the checkout that the installed workflow links to, never from the branch under review.
 
 - Fleet records each review before it starts and reads its report itself. A report that is incomplete, or about another commit, base or family, is no review.
-- A `high` finding or open question blocks. The agent fixes or refutes it and submits again, and a second round reads the change. After the second round, the agent's `--findings` stands as `declared`.
+- A `high` finding or open question blocks, and so does a `BLOCK` verdict. The agent fixes or refutes it and submits again, and a second round reads the change. After the second round, the agent's `--findings` stands as `declared`.
 - A clean Logic review counts for its change alone. A clean Threat review counts for the order: Logic reads what changes later.
 - After two failed reviewers the order is held, with the reason. `fleet order retry <id>` lets Fleet ask again.
-- A review cut by a restart counts if its report was written, and else runs again. That costs no attempt.
+- A review cut by a restart counts if its report was written, and else runs again. That costs no attempt. One whose process outlived Fleet is waited for.
+- No review starts while Fleet is paused.
+- Files Etabli leaves out of a review, such as a lockfile, are listed as `notReviewed`.
 
 Reports stay in `orders/<id>/` of the data directory, and the findings are kept with the order.
 

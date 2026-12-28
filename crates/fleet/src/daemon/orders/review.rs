@@ -68,13 +68,15 @@ struct Ended<'a> {
 }
 
 impl Ended<'_> {
+    /// What stands in the way: at least one thing when the reviewer says `BLOCK`.
     fn blocking(&self) -> usize {
-        ["findings", "questions"]
+        let high = ["findings", "questions"]
             .iter()
             .filter_map(|list| self.body[list].as_array())
             .flatten()
             .filter(|found| found["severity"] == "high")
-            .count()
+            .count();
+        high.max(usize::from(self.body["verdict"] == "BLOCK"))
     }
 }
 
@@ -189,7 +191,7 @@ pub fn turn(axis: Axis, facts: &[OrderFact], pull: &Pull) -> Turn {
 /// Where the attack tests the Threat review listed stand.
 pub fn attack_tests(facts: &[OrderFact]) -> Turn {
     let ends = complete(facts, Axis::Threat);
-    let Some(end) = ends.last() else {
+    if ends.is_empty() {
         let waived = last(facts, "submit").and_then(|fact| fact.body["noThreat"].as_str());
         return waived.map_or(
             Turn::Due {
@@ -198,17 +200,20 @@ pub fn attack_tests(facts: &[OrderFact]) -> Turn {
             },
             |_| Turn::Read,
         );
-    };
-    let listed = end.body["tests"].as_u64().unwrap_or(0);
-    if listed == 0 {
-        return Turn::Read;
     }
-    let told = facts.iter().skip(end.at);
-    let told = told.filter(|fact| fact.kind == "submit");
-    match told.filter_map(|fact| fact.body["tests"].as_str()).next_back() {
+    let count = |end: &Ended| end.body["tests"].as_u64().unwrap_or(0);
+    // A later round that lists none takes nothing back.
+    let Some(end) = ends.iter().rfind(|end| count(end) > 0) else {
+        return Turn::Read;
+    };
+    // Said of the version handed over last, as its checks are.
+    let mut told = facts.iter().skip(end.at);
+    let told = told.rfind(|fact| fact.kind == "submit");
+    match told.and_then(|fact| fact.body["tests"].as_str()) {
         Some(said) => Turn::Declared(said.to_string()),
         None => Turn::Agent(format!(
-            "the threat review lists {listed} attack tests: add them to the suite, then `fleet order submit` with `--tests`"
+            "the threat review lists {} attack tests: keep them in the suite, and say so with `--tests` at each `fleet order submit`",
+            count(end)
         )),
     }
 }
@@ -227,6 +232,7 @@ pub fn findings(facts: &[OrderFact]) -> Vec<Value> {
                 "findings",
                 "questions",
                 "attackTests",
+                "notReviewed",
             ] {
                 shown[key] = end.body[key].clone();
             }
@@ -364,6 +370,7 @@ impl Orders {
     fn authors(&self, facts: &[OrderFact]) -> Result<Vec<String>, String> {
         let by = last(facts, "submit").and_then(|fact| fact.body["by"].as_array().cloned());
         let routing = self.installed("model-routing.json")?;
+        let pool = self.installed("adversary-model-policy.json")?["frontier_pool"].take();
         let known: Vec<Value> = routing["models"]
             .as_object()
             .map(|models| models.values().cloned().collect())
@@ -378,7 +385,18 @@ impl Orders {
         if by.is_empty() {
             return Err("nobody knows which model wrote the change".into());
         }
-        Ok(by)
+        // A family Etabli has no name for may be the reviewer's own.
+        let families: Vec<&str> = known
+            .iter()
+            .chain(pool.as_array().into_iter().flatten())
+            .filter_map(|entry| entry["family"].as_str())
+            .collect();
+        match by.iter().find(|by| !families.contains(&by.as_str())) {
+            Some(by) => Err(format!(
+                "`{by}` wrote part of the change, and Etabli names no such family"
+            )),
+            None => Ok(by),
+        }
     }
 
     /// The reviewer to ask after `failed` of them: the pool's order, without the
@@ -412,13 +430,48 @@ impl Orders {
             .step_order(&order, order.phase, kind, "daemon", body)?)
     }
 
-    /// Starts the reviews that are due on the change last read, and ends those an
-    /// earlier daemon left.
+    /// Ends the reviews an earlier daemon left. One whose process outlived that
+    /// daemon still writes its report: it is waited for.
+    pub(super) async fn recover(&self, order: &Order) -> CallResult<()> {
+        for axis in Axis::ALL {
+            let key = (order.id.clone(), axis.as_str());
+            if self.running.borrow().contains(&key) {
+                continue;
+            }
+            let facts = self.storage.order_facts(&order.id)?;
+            let Some(started) = unended(&facts, axis) else {
+                continue;
+            };
+            let tree = self.report_path(&order.id, started);
+            let report = tree.with_extension("json");
+            let all = ["-axww", "-o", "command="].map(String::from);
+            match read_command("ps", &all, 10_000, None).await {
+                Ok(all) if !all.contains(&*report.to_string_lossy()) => {}
+                Ok(_) => continue,
+                Err(error) => {
+                    (self.log)(&format!("orders: {}: processes: {error}", order.id));
+                    continue;
+                }
+            }
+            let cut = Err("Fleet stopped while it ran".into());
+            self.end(&order.id, started, cut, true)?;
+            if tree.exists() {
+                self.drop_tree(&order.repo, &tree.to_string_lossy()).await;
+            }
+        }
+        Ok(())
+    }
+
+    /// Starts the reviews that are due on the change last read.
     pub(super) async fn review_due(self: &Rc<Self>, id: &str) -> CallResult<()> {
         let Some(order) = self.storage.order(id)? else {
             return Ok(());
         };
-        if order.closed_at.is_some() || self.stale(&order) || (self.stopping)() {
+        if order.closed_at.is_some()
+            || self.stale(&order)
+            || (self.stopping)()
+            || self.storage.paused()?
+        {
             return Ok(());
         }
         for axis in Axis::ALL {
@@ -427,14 +480,6 @@ impl Orders {
                 continue;
             }
             let facts = self.storage.order_facts(id)?;
-            if let Some(started) = unended(&facts, axis) {
-                self.end(id, started, Err("Fleet stopped while it ran".into()), true)?;
-                let tree = self.report_path(id, started);
-                if tree.exists() {
-                    self.drop_tree(&order.repo, &tree.to_string_lossy()).await;
-                }
-                continue;
-            }
             let (judgement, pull) = self.judged(&order)?;
             let Some(pull) = pull.filter(|_| judgement.reviewable) else {
                 return Ok(());

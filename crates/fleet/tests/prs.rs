@@ -825,6 +825,25 @@ fn the_pr_of_an_order_is_ready_when_the_order_says_so() {
 }
 
 #[test]
+fn an_order_ready_before_the_first_look_at_its_repository_is_still_told() {
+    run(async {
+        let rig = rig(&["o/r"]);
+        let database = rig._dirs[0].path().join("fleet.sqlite");
+        let read = pr(7, 'a');
+        let branch = read.node()["headRefName"]
+            .as_str()
+            .expect("branch")
+            .to_string();
+        common::orders::carry(&database, "o1", "t1", &rig.repos[0], &branch);
+        common::orders::reach(&database, "o1", "ready", 7, &read.head);
+        for _ in 0..3 {
+            rig.pass(&[&read]).await;
+        }
+        assert_eq!(rig.kinds(), [(EventKind::Ready, "o/r#7".to_string())]);
+    });
+}
+
+#[test]
 fn a_pass_sees_the_branch_the_agent_of_an_order_just_switched_to() {
     run(async {
         let rig = rig(&["o/r"]);

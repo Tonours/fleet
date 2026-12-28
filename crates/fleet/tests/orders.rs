@@ -1930,6 +1930,12 @@ fn fleet_brings_the_base_in_and_opens_the_pr_without_its_agent() {
         git(&line.made.seed, &["push", "--quiet", "origin", "HEAD:main"]);
         let update = |exit: u8| json!({"argv": ["api", "-X", "PUT"], "stdout": "{}", "exit": exit});
         github(&line, line.pull(|_| {}), &[update(0)]);
+        let id = line.thread().id;
+        line.env
+            .storage
+            .set_thread_state(&id, ThreadState::Sleeping, &ThreadFields::default())
+            .expect("asleep");
+        // GitHub still shows the old commit the second time.
         for _ in 0..2 {
             orders.sweep().await.expect("sweep");
         }
@@ -1937,7 +1943,7 @@ fn fleet_brings_the_base_in_and_opens_the_pr_without_its_agent() {
         assert_eq!(
             writes(&line),
             [format!(
-                "api -X PUT repos/acme/web/pulls/7/update-branch -f expected_head_sha={head}"
+                "api -X PUT --hostname github.com repos/acme/web/pulls/7/update-branch -f expected_head_sha={head}"
             )]
         );
         assert!(wakes(&line.env).is_empty(), "its agent has nothing to do");
@@ -1945,18 +1951,29 @@ fn fleet_brings_the_base_in_and_opens_the_pr_without_its_agent() {
         // As GitHub leaves the branch, then the PR.
         git(&line.dir, &["fetch", "--quiet", "origin", "main"]);
         git(&line.dir, &["merge", "--quiet", "--no-edit", "FETCH_HEAD"]);
-        let open = json!({"argv": ["pr", "ready"], "stdout": ""});
-        github(&line, line.pull(|_| {}), &[open]);
+        let ready = |exit: u8| json!({"argv": ["pr", "ready"], "stdout": "", "exit": exit});
+        github(&line, line.pull(|_| {}), &[ready(1)]);
+        orders.sweep().await.expect("sweep");
+        let next = show(&orders, &line.id)["next"].clone();
+        assert_eq!(next["who"], "fleet", "nobody merges a draft: {next}");
+        github(&line, line.pull(|_| {}), &[ready(0)]);
         line.gh.forget_calls();
         for _ in 0..2 {
             orders.sweep().await.expect("sweep");
         }
-        assert_eq!(writes(&line), ["pr ready 7 --repo acme/web"]);
+        assert_eq!(writes(&line), ["pr ready 7 --repo github.com/acme/web"]);
         let shown = show(&orders, &line.id);
         assert_eq!(
             (&shown["phase"], &shown["next"]["who"]),
             (&json!("ready"), &json!("owner"))
         );
+
+        // Another PR takes its place on the same commit.
+        let other = line.pull(|pull| pull["number"] = json!(8));
+        github(&line, other, &[ready(0)]);
+        line.gh.forget_calls();
+        orders.sweep().await.expect("sweep");
+        assert_eq!(writes(&line), ["pr ready 8 --repo github.com/acme/web"]);
     });
 }
 
@@ -1999,6 +2016,10 @@ fn an_order_that_waits_for_its_owner_tells_them_until_it_goes_on() {
             assert_eq!(told.len(), 1);
             assert!(told[0].contains("PR #7 is closed"), "{told:?}");
         }
+        // One that is not read says nothing new, and takes nothing back.
+        line.gh.set(&json!({"stderr": "down", "exit": 1}));
+        orders.sweep().await.expect("sweep");
+        assert_eq!(told(&line.env).len(), 1);
         line.answer(&[line.pull(|_| {})]);
         orders.sweep().await.expect("sweep");
         assert!(told(&line.env).is_empty());

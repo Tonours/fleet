@@ -129,9 +129,8 @@ pub struct Orders {
     stopping: Rc<dyn Fn() -> bool>,
     /// How the last look at each order's PR ended, since this daemon started.
     looks: RefCell<HashMap<String, Result<(), String>>>,
-    /// The commit each order last had its branch updated at, or its PR taken out
-    /// of draft, and whether GitHub took it.
-    finished: RefCell<HashMap<(String, bool), (String, bool)>>,
+    /// The last branch update and the last way out of draft of each order.
+    finished: RefCell<HashMap<(String, bool), finish::Asked>>,
 }
 
 impl Orders {
@@ -785,6 +784,11 @@ fn next(
         return Ok(("owner", hold.clone()));
     }
     if let (OrderPhase::Ready, Some(pull), None) = (order.phase, pull, judgement.first_missing()) {
+        let facts = storage.order_facts(&order.id)?;
+        let opened = last(&facts, "opened").is_some_and(|fact| fact.body["head"] == pull.head);
+        if pull.draft && !opened {
+            return Ok(("fleet", format!("takes {} out of draft", pull.url)));
+        }
         let look = if pull.weakened.is_empty() {
             String::new()
         } else {

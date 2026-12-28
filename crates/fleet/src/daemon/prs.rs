@@ -2299,7 +2299,8 @@ impl Prs {
             url: pr.url.clone(),
             title: pr.title.clone(),
             draft: pr.draft,
-            ready,
+            // An order's first word on its PR is news, even in a first look.
+            ready: ready && !(found.baseline && found.ordered),
             red: if red {
                 Some(pr.head.clone())
             } else {

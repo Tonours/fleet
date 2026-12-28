@@ -9,9 +9,20 @@ use crate::harness::run::{ReadCommandOptions, read_command};
 use crate::storage::db::{EventChanges, EventKind, NewEvent, ORDER_SUBJECT, OrderPhase};
 use crate::time::{iso_string, now_ms};
 use serde_json::json;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, Instant};
 
 const TIMEOUT_MS: u64 = 60_000;
+/// How long GitHub may take to show the commit an update made.
+const SHOWN_IN: Duration = Duration::from_secs(600);
+
+/// What Fleet last asked GitHub to do for an order.
+pub(super) struct Asked {
+    number: i64,
+    head: String,
+    done: bool,
+    at: Instant,
+}
 
 impl Orders {
     /// Does what is left once the agent gave its part. Whether the order now
@@ -41,23 +52,38 @@ impl Orders {
                 "api".into(),
                 "-X".into(),
                 "PUT".into(),
+                "--hostname".into(),
+                "github.com".into(),
                 place,
                 "-f".into(),
                 head,
             ]
         } else if ready && judgement.missing().is_empty() {
-            ["pr", "ready", &number, "--repo", &slug]
-                .map(String::from)
-                .to_vec()
+            [
+                "pr",
+                "ready",
+                &number,
+                "--repo",
+                &format!("github.com/{slug}"),
+            ]
+            .map(String::from)
+            .to_vec()
         } else {
             return Ok(false);
         };
         // Once per commit: a base that conflicts is its agent's to merge, and a
         // PR put back in draft is its owner's choice.
         let step = (id.to_string(), ready);
-        let known = self.finished.borrow().get(&step).cloned();
-        if known.is_some_and(|(head, done)| head == pull.head && (done || !ready)) {
-            return Ok(false);
+        if let Some(known) = self.finished.borrow().get(&step)
+            && (known.number, &known.head) == (pull.number, &pull.head)
+            && (known.done || !ready)
+        {
+            // GitHub shows the updated branch a moment after it took the call.
+            return Ok(known.done && !ready && known.at.elapsed() < SHOWN_IN);
+        }
+        // The owner can have paused Fleet since the sweep began.
+        if self.storage.paused()? || (self.stopping)() {
+            return Ok(true);
         }
         let Some(gh) = self.gh.as_deref() else {
             return Ok(false);
@@ -68,16 +94,21 @@ impl Orders {
         };
         let ran = read_command(gh, &args, TIMEOUT_MS, Some(&options)).await;
         let done = ran.is_ok();
-        let last = self
-            .finished
-            .borrow_mut()
-            .insert(step, (pull.head.clone(), done));
+        let last = self.finished.borrow_mut().insert(
+            step,
+            Asked {
+                number: pull.number,
+                head: pull.head.clone(),
+                done,
+                at: Instant::now(),
+            },
+        );
         match ran {
             Ok(_) => {
                 let what = if ready { "opened" } else { "update" };
                 self.note(id, what, &json!({ "head": pull.head }))?;
             }
-            Err(why) if last != Some((pull.head, false)) => {
+            Err(why) if last.is_none_or(|last| last.done || last.head != pull.head) => {
                 (self.log)(&format!(
                     "orders: {id}: `gh {}` failed: {why}",
                     args.join(" ")
@@ -92,7 +123,13 @@ impl Orders {
     /// once the order goes on.
     pub(super) fn tell(&self) -> CallResult<()> {
         let mut held = BTreeMap::new();
+        let mut unread = BTreeSet::new();
         for order in self.storage.open_orders()? {
+            // What was told of a PR stands until the PR is read again.
+            if self.stale(&order) {
+                unread.insert(format!("{ORDER_SUBJECT}{}", order.id));
+                continue;
+            }
             // An order whose recipe cannot be read says so in `fleet order show`.
             if let Ok((judgement, _)) = self.judged(&order)
                 && let Some(why) = judgement.hold
@@ -102,7 +139,10 @@ impl Orders {
         }
         let mut changes = EventChanges::default();
         for event in self.storage.open_events()? {
-            if event.kind != EventKind::Thread || !event.subject.starts_with(ORDER_SUBJECT) {
+            if event.kind != EventKind::Thread
+                || !event.subject.starts_with(ORDER_SUBJECT)
+                || unread.contains(&event.subject)
+            {
                 continue;
             }
             let same = |(_, why): &(_, String)| event.text("error") == why.as_str();

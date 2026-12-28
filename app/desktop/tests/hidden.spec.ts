@@ -34,6 +34,10 @@ for (const [width, alone] of [[1200, 1200], [1512, 1512], [2560, (2560 * 11) / 1
     await expect(show(page)).toBeFocused();
     expect(Math.abs((await room(page)) - alone)).toBeLessThanOrEqual(1);
     if (last) expect(await third.boundingBox()).toEqual(last);
+    const field = (await page.locator('.composer-box').first().boundingBox())!;
+    // Its scroll bar takes some of the room on the right.
+    expect(Math.abs(field.width - 60 * (width < 2200 ? 16 : 18)), 'room for a table').toBeLessThanOrEqual(16);
+    expect(Math.abs(field.x + field.width / 2 - alone / 2), 'in the middle').toBeLessThanOrEqual(8);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
 
     await page.reload();

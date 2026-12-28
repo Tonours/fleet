@@ -226,7 +226,7 @@ test('AC-4 · Mes PR and Reviews say what the message is about, in a line that l
 
   // From Reviews → En parler à Fleet → send with canonical header.
   await page.getByRole('main').focus();
-  await page.keyboard.press('2');
+  await page.keyboard.press('3');
   await page.getByRole('button', { name: 'En parler à Fleet' }).first().click();
   await expect(about(page)).toContainText(/À propos de la PR \S+ #\d+/);
 
@@ -1413,7 +1413,7 @@ test(
     await expect(check.getByRole('button')).toHaveText(['M’en parler', 'api', 'web', 'billing']);
 
     // From Mes PR and Reviews, Fleet tab shows the orange dot and accessible description.
-    for (const key of ['p', '2'] as const) {
+    for (const key of ['p', '3'] as const) {
       await page.getByRole('main').focus();
       await page.keyboard.press(key);
       await expect(waiting).toBeVisible();

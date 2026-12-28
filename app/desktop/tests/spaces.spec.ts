@@ -35,15 +35,15 @@ test('a space changed while hidden shows its new content', { tag: '@flow' }, asy
 
 test('several moves at once end in the last space asked', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true);
-  await together(page, 'p', '2', '1');
+  await together(page, 'p', '3', '1');
   await expect(here(page)).toContainText('Fleet');
   await expect(page.locator('section[aria-label="Fleet"]')).toBeVisible();
-  await together(page, 'p', '2', '1', 'p');
+  await together(page, 'p', '3', '1', 'p');
   await expect(here(page)).toContainText('Mes PR');
   await expect(page.locator('section[aria-label="Mes PR"]')).toBeVisible();
   await expect(page.locator('section[aria-label="Fleet"]')).toBeHidden();
   await expect(page.locator('section[aria-label="Reviews"]')).toBeHidden();
-  await together(page, '2', '1');
+  await together(page, '3', '1');
   await expect(here(page)).toContainText('Fleet');
   await expect(page.locator('section[aria-label="Fleet"]')).toBeVisible();
   await expect(field(page)).toBeVisible();
@@ -203,7 +203,7 @@ test('several moves at once keep the place left in each space', { tag: '@flow' }
   expect(left).toBeTruthy();
   await page.keyboard.press('1');
   await expect(here(page)).toContainText('Fleet');
-  await together(page, 'p', '2', 'p');
+  await together(page, 'p', '3', 'p');
   await expect(here(page)).toContainText('Mes PR');
   await expect.poll(focused).toBe(left);
 });
@@ -329,13 +329,13 @@ test('a scroll right after a move is kept', { tag: '@flow' }, async ({ page }) =
 test('an action drawn while its space was hidden still changes space', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true);
   await page.getByRole('main').focus();
-  await page.keyboard.press('2');
+  await page.keyboard.press('3');
   await expect(page.getByRole('button', { name: 'En parler à Fleet' }).first()).toBeVisible();
   await page.keyboard.press('1');
   await expect(here(page)).toContainText('Fleet');
   await page.waitForTimeout(200);
   await page.evaluate(() => {
-    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: '2', bubbles: true, cancelable: true }));
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: '3', bubbles: true, cancelable: true }));
     const reviews = document.querySelector('section[aria-label="Reviews"]')!;
     [...reviews.querySelectorAll('button')].find((button) => button.textContent!.includes('En parler à Fleet'))!.click();
   });
@@ -462,7 +462,7 @@ test('the focus is not lost with a row that leaves the list on the way back', { 
   await page.keyboard.press('h');
   const old = page.locator('section[aria-label="Mes PR"] summary', { hasText: 'Bientôt ancienne' });
   await old.focus();
-  await page.keyboard.press('2');
+  await page.keyboard.press('3');
   await expect(here(page)).toContainText('Reviews');
   await page.waitForTimeout(200);
   const read = async () => {
@@ -492,7 +492,7 @@ test('a review chosen while its space settles leaves its filter', { tag: '@flow'
     }));
   }, true, true);
   await page.getByRole('main').focus();
-  await page.keyboard.press('2');
+  await page.keyboard.press('3');
   const filter = page.getByRole('searchbox', { name: 'Filtrer les reviews' });
   await filter.fill('Avis 3');
   const chosen = page.locator('section[aria-label="Reviews"] [data-item]', { hasText: 'Avis 5' });
@@ -504,7 +504,7 @@ test('a review chosen while its space settles leaves its filter', { tag: '@flow'
   await page.evaluate(async () => {
     const press = (key: string, ctrlKey = false) =>
       document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, ctrlKey, bubbles: true, cancelable: true }));
-    press('2');
+    press('3');
     press('k', true);
     // Only microtasks: Reviews must not have settled yet.
     const drawn = async <T,>(find: () => T | null | undefined) => {
@@ -554,7 +554,7 @@ test('a row stays in view when those above it left the list on the way back', { 
   const row = page.locator('section[aria-label="Mes PR"] summary', { hasText: 'Récente 42' });
   await row.focus();
   await page.waitForTimeout(200);
-  await page.keyboard.press('2');
+  await page.keyboard.press('3');
   await expect(here(page)).toContainText('Reviews');
   await page.waitForTimeout(200);
   for (elapsed of [0, 65_000]) {
@@ -596,7 +596,7 @@ test('a key right after a move acts on the list as it is now', { tag: '@flow' },
   await page.keyboard.press('h');
   await expect(rows.filter({ hasText: 'Bientôt ancienne' })).toHaveCount(60);
   await page.waitForTimeout(200);
-  await page.keyboard.press('2');
+  await page.keyboard.press('3');
   await expect(here(page)).toContainText('Reviews');
   await page.waitForTimeout(200);
   for (elapsed of [0, 65_000]) {
@@ -640,7 +640,7 @@ test('the last hour has moved on from the first frame of a list', { tag: '@flow'
   await page.keyboard.press('p');
   await page.keyboard.press('h');
   await expect(rows).toHaveCount(2);
-  await page.keyboard.press('2');
+  await page.keyboard.press('3');
   await expect(here(page)).toContainText('Reviews');
   await page.waitForTimeout(200);
   for (elapsed of [0, 65_000]) {
@@ -684,7 +684,7 @@ for (const width of [900, 1440]) {
     await expect(field(page)).toBeVisible();
     // GitHub does not answer: what the detail says of its reading is there from the first frame.
     const { release } = rig.holdRequest('personal');
-    for (const key of ['p', '2', 'p', '1']) {
+    for (const key of ['p', '3', 'p', '1']) {
       const [first, then] = await page.evaluate(async (key) => {
         const places = () =>
           [...document.querySelectorAll<HTMLElement>('main :is(button, a, input, textarea, summary, [data-item])')]

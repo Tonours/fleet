@@ -16,7 +16,7 @@ test('2.1.4 · single-key shortcuts turn off, and stay off', { tag: '@flow' }, a
 
   const silent = async () => {
     await page.getByRole('main').focus();
-    for (const key of ['p', '2', '4', 'j', 'k', '/', 'h', '?']) {
+    for (const key of ['p', '2', '3', 'j', 'k', '/', 'h', '?']) {
       await page.keyboard.press(key);
       await expect(here(page)).toContainText('Fleet');
       await expect(page.getByRole('main')).toBeFocused();
@@ -26,7 +26,7 @@ test('2.1.4 · single-key shortcuts turn off, and stay off', { tag: '@flow' }, a
   await silent();
   // A hint for a key that does nothing would lie.
   await expect(page.locator('[data-part=shortcut-hint]')).toHaveCount(0);
-  await expect(page.locator('[aria-keyshortcuts="P"], [aria-keyshortcuts="1"]')).toHaveCount(0);
+  await expect(page.locator('[aria-keyshortcuts="2"], [aria-keyshortcuts="1"]')).toHaveCount(0);
   await expect((await menu(page)).locator('kbd, [aria-keyshortcuts]')).toHaveCount(0);
   await page.keyboard.press('Escape');
   /** As it leaves, a frame later, the menu gives the focus back to its button, wherever the focus is by then. */
@@ -82,7 +82,7 @@ test('2.1.4 · without storage the shortcuts and the read-only view still work',
   await page.keyboard.press('Escape');
   await expect(help(page)).toHaveCount(0);
   await page.getByRole('main').focus();
-  await page.keyboard.press('2');
+  await page.keyboard.press('3');
   await expect(here(page)).toContainText('Mes PR');
 });
 
@@ -266,7 +266,7 @@ test('4.1.3 · what starts to wait on the owner is said without a focus move', {
 test('2.4.7 · the ring of a review row is not cut', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true);
   await page.getByRole('main').focus();
-  await page.keyboard.press('2');
+  await page.keyboard.press('3');
   await page.keyboard.press('j');
   const row = page.locator('.desk-row:focus-visible');
   await expect(row).toBeVisible();

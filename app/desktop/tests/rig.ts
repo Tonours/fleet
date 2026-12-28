@@ -409,7 +409,7 @@ export async function tour(page: Page, visit: Visit) {
   await page.getByRole('main').focus();
   for (const [key, name] of [
     ['p', 'Mes PR'],
-    ['2', 'Reviews'],
+    ['3', 'Reviews'],
   ]) {
     await page.keyboard.press(key);
     await visit(name, null);

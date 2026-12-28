@@ -149,7 +149,7 @@ async function change(page: Page, key: string, label: keyof typeof CONTENT, prob
 test('P6 · opening and changing space', { tag: '@speed' }, async ({ browser }) => {
   test.setTimeout(900_000);
   const opened = builds.map((): number[] => []);
-  const spaces = [['p', 'Mes PR'], ['2', 'Reviews'], ['1', 'Fleet']] as const;
+  const spaces = [['p', 'Mes PR'], ['3', 'Reviews'], ['1', 'Fleet']] as const;
   const changed = builds.map(() => spaces.map((): number[] => []));
   // The first round warms the browser and the file cache, and proves that each space answers.
   for (let trial = 0; trial <= TRIALS; trial++)

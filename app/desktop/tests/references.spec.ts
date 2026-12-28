@@ -102,7 +102,7 @@ test('GitHub task lists keep nested checked and unchecked states in PRs, comment
     await expect(section).not.toContainText('[x]');
     await section.getByRole('link', {name: '#57'}).click();
     if (step === 0) await panel.getByRole('button', { name: /Commentaires/ }).click();
-    else if (step === 1) await page.keyboard.press('2');
+    else if (step === 1) await page.keyboard.press('3');
   }
   expect(await opened(page)).toEqual(['portail','portail','docs'].map(repo => 'https://github.com/atelier/' + repo + '/pull/57'));
 });

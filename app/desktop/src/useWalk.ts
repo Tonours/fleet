@@ -27,8 +27,8 @@ export function useWalk(pages: ReturnType<typeof usePages>, main: RefObject<HTML
     const aside = [...document.querySelectorAll<HTMLElement>('#side-pane > aside:not([hidden])')];
     const third = pages.three ? (aside.find((page) => page.matches('[data-list]')) ?? document.getElementById('list-pane')) : null;
     const second = aside.find((page) => page !== third);
-    const all = pages.columns ? [main.current, second, third] : [second ?? main.current];
-    return all.filter((column) => !!column);
+    /** The second one keeps its place in the count while the owner hides it. */
+    return pages.columns ? (third ? [main.current, second, third] : [main.current, second]) : [second ?? main.current];
   }
 
   return {
@@ -40,22 +40,21 @@ export function useWalk(pages: ReturnType<typeof usePages>, main: RefObject<HTML
     key({ key, target: at }: KeyboardEvent) {
       if (!(at instanceof HTMLElement)) return false;
       const every = columns();
-      const column = every.findIndex((one) => one.contains(at));
+      const column = every.findIndex((one) => one?.contains(at));
       const arrow = key.startsWith('Arrow');
       /** What scrolls keeps the keys that scroll it. The changes of a file also go left and right. */
       if (arrow && (column < 0 || at.matches('pre') || (at.matches('.scroller') && /Up|Down/.test(key)))) return false;
-      const talks = (one: HTMLElement) => one === main.current;
       const names = every.flatMap((one, column) =>
-        [...one.querySelectorAll<HTMLElement>(talks(one) ? named : '[data-item]')]
-          .filter((name) => !name.matches(idle) && (talks(one) ? shows(name) : name.getClientRects().length))
+        [...(one ? one.querySelectorAll<HTMLElement>(one === main.current ? named : '[data-item]') : [])]
+          .filter((name) => !name.matches(idle) && (one === main.current ? shows(name) : name.getClientRects().length))
           .map((name) => ({
           name,
           column,
           subject: name.dataset.subject ? pages.subjectId(name.dataset.subject) : undefined,
-          row: !talks(one),
+          row: one !== main.current,
         })),
       );
-      const from = every.findIndex((one) => !!last.current && one.contains(last.current));
+      const from = every.findIndex((one) => !!last.current && one?.contains(last.current));
       const opener = last.current ? names.findIndex(({ name }) => name === last.current) : -1;
       const place: Place = {
         columns: every.length as Place['columns'],
@@ -83,7 +82,10 @@ export function useWalk(pages: ReturnType<typeof usePages>, main: RefObject<HTML
         pages.turn(move.subject);
       }
       else {
-        const title = talks(every[move.column]) ? headline.current : every[move.column].querySelector<HTMLElement>('h2');
+        /** Over the second column while it is hidden. */
+        const to = every[move.column] ?? every[2 * move.column - column];
+        if (!to) return false;
+        const title = to === main.current ? headline.current : to.querySelector<HTMLElement>('h2');
         if (title) title.tabIndex = -1;
         title?.focus({ preventScroll: true });
       }

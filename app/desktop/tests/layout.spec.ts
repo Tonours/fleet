@@ -5,7 +5,7 @@ import { personal, personalPage } from './personal';
 test('Wide windows keep a readable column after switching desks', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 2560, height: 1382 });
   await open(page, personal, true, true);
-  for (const key of ['1', 'p', '1', '2']) {
+  for (const key of ['1', '2', '1', '3']) {
     await page.locator(`nav [aria-keyshortcuts="${key}" i]`).click();
     const section = page.locator('[data-part=workspace] > section:not([hidden])');
     expect(await section.evaluate((e) => e.clientWidth)).toBeGreaterThan(650);
@@ -119,7 +119,7 @@ test('PR headings distinguish the change from its scope', { tag: '@flow' }, asyn
   await page.keyboard.press('p');
   await expect(page.getByRole('heading', { name: 'Refresh expired sessions', exact: true })).toBeVisible();
   await expect(page.getByText('Correction · auth').first()).toBeVisible();
-  await page.keyboard.press('2');
+  await page.keyboard.press('3');
   await expect(page.getByText('Add filters').first()).toBeVisible();
   await page.keyboard.press('Control+k');
   await page.getByRole('searchbox', { name: 'Rechercher une destination' }).fill('fix(auth):');
@@ -283,7 +283,7 @@ test(
   async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await open(page, personal, true, true);
-    for (const key of ['1', 'p', '2']) {
+    for (const key of ['1', '2', '3']) {
       await page.locator(`nav [aria-keyshortcuts="${key}" i]`).click();
       const state = await page.evaluate(() => {
         const bar = document.querySelector('header')!.getBoundingClientRect();
@@ -435,7 +435,7 @@ test(
       true,
       true,
     );
-    await page.locator('nav [aria-keyshortcuts="2"]').click();
+    await page.locator('nav [aria-keyshortcuts="3"]').click();
     const reviewsSection = page.getByRole('region', { name: 'Reviews' });
     await expect(reviewsSection.locator('[data-part=reviews-desk]')).toBeVisible();
     await reviewsSection.getByRole('button', { name: /À vérifier/ }).click();
@@ -445,7 +445,7 @@ test(
     await expect(reviewsSection.locator('[data-item]')).toHaveCount(1);
 
     // Partial read + PR filter never triggers false "PR absente du relevé partiel".
-    await page.locator('nav [aria-keyshortcuts="P"]').click();
+    await page.locator('nav [aria-keyshortcuts="2"]').click();
     const prSearch = page.getByRole('searchbox', { name: 'Filtrer mes PR' });
     await prSearch.fill('PR sujet 5');
     await expect(page.getByText(/PR absente du relevé partiel/)).toHaveCount(0);
@@ -836,7 +836,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
   test(`Keyboard focus stays visible in the PR and review lists, ${colorScheme}`, { tag: '@flow' }, async ({ page }) => {
     await page.emulateMedia({ colorScheme });
     await open(page, personal, true, true);
-    for (const key of ['p', '2']) {
+    for (const key of ['2', '3']) {
       await page.locator('nav [aria-keyshortcuts="' + key + '" i]').click();
       await page.keyboard.press('j');
       const row = page.locator('aside [data-item]:focus-visible');

@@ -26,6 +26,8 @@ export interface Place {
   arrival?: Arrival;
   /** Only for what the owner opened. */
   close?: () => void;
+  /** Hides the second column. Only for what the app put there by itself. */
+  hide?: () => void;
 }
 
 /** From a title, the keys that read on move the page under it. */
@@ -55,6 +57,7 @@ export function Page({
   hidden,
   arrival,
   close,
+  hide,
   label,
   title,
   whole,
@@ -124,7 +127,7 @@ export function Page({
       });
   }, [covers, heading]);
 
-  const crosses = !!close && !one;
+  const crosses = !!(close ?? hide) && !one;
   return (
     <aside
       ref={pane}
@@ -174,7 +177,13 @@ export function Page({
           <div className={cn('flex shrink-0 items-center', crosses ? '-mr-2' : '-mr-3')}>
             {tools}
             {crosses && (
-              <Button variant="ghost" size="icon" aria-label={'Fermer ' + title} title="Fermer (Échap)" onClick={close}>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label={close ? 'Fermer ' + title : 'Masquer la colonne'}
+                title={close ? 'Fermer (Échap)' : 'Masquer la colonne'}
+                onClick={close ?? hide}
+              >
                 <X aria-hidden className="size-4" />
               </Button>
             )}

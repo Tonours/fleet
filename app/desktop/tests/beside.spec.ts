@@ -205,8 +205,10 @@ test('In the page of the one that asks, a digit on a name or in the menu picks n
   const link = beside(page).getByRole('link', { name: 'Ouvrir le fil filtres-de-recherche' });
   await link.focus();
   await page.keyboard.press('3');
+  await expect(page.locator('nav [aria-current]'), '3 goes to its space').toHaveAccessibleName(/^Reviews/);
+  await page.keyboard.press('1');
   await expect(free, '« Autre réponse »').toHaveCount(0);
-  await expect(link).toBeFocused();
+  await link.focus();
   await page.keyboard.press('1');
   await expect(headline(page), '1 goes to the question').toBeFocused();
   await expect(picked(page)).toHaveCount(0);
@@ -241,7 +243,7 @@ for (const [where, width, height] of [
     if (width < 1200) await expect(name(page), 'the page over the question is closed').toBeHidden();
     await opens(page, 'Iris', 'Reparer la ci');
     expect(await name(page).getAttribute('data-first'), 'it is the same page').toBe('');
-    await page.keyboard.press('2');
+    await page.keyboard.press('3');
     await expect(page.locator('nav [aria-current]')).toHaveAccessibleName(/^Reviews/);
     await expect(request(page).getByRole('radio', { includeHidden: true }).nth(1)).not.toBeChecked();
   });
@@ -574,7 +576,7 @@ test('A request shows its words at once, and its agent once its decision is read
   await expect(name(page)).toHaveText('Droits des invites');
   const text = beside(page).getByText('On corrige la cause de la panne');
   await expect(text).toBeVisible();
-  await expect(beside(page).getByRole('button')).toHaveCount(0);
+  await expect(beside(page).getByRole('button')).toHaveAccessibleName('Masquer la colonne');
   await text.hover({ position: { x: 40, y: 40 } });
   await page.mouse.wheel(0, 300);
   await expect.poll(async () => (await scroll(beside(page).locator('.scroller'))).top).toBe(300);
@@ -637,7 +639,10 @@ test('A page where the owner writes to the label of a group keeps its agent, and
   await expect(beside(page)).not.toContainText('Deux agents ont besoin de la même règle');
   await name(page).focus();
   await page.keyboard.press('3');
+  await expect(page.locator('nav [aria-current]'), '3 goes to its space').toHaveAccessibleName(/^Reviews/);
+  await page.keyboard.press('1');
   await expect(request(page).getByRole('textbox'), '« Autre réponse »').toHaveCount(0);
+  await expect(live(page)).toHaveValue('Corrige la cause.');
 
   await choice(page, 1).check();
   await request(page).getByRole('button', { name: 'Continuer' }).click();
@@ -1950,7 +1955,7 @@ test('The second column says why it is empty, and the first subject that comes t
   const rig = await day(page, { subjects: [] });
   await expect(name(page)).toHaveText('Discussion');
   await expect(beside(page)).toContainText('Aucun agent en cours dans ce relevé.');
-  await expect(beside(page).getByRole('button')).toHaveCount(0);
+  await expect(beside(page).getByRole('button')).toHaveAccessibleName('Masquer la colonne');
   rig.subjects.push({ ...search });
   await poll(page);
   await expect(name(page)).toHaveText('Nora');
@@ -1966,7 +1971,7 @@ test('A request of a thread that this reading does not hold shows its words, wit
   });
   await expect(name(page)).toHaveText('Reparer la ci');
   await expect(beside(page)).toContainText('J’ai vérifié que rien d’autre ne casse.');
-  await expect(beside(page).getByRole('button')).toHaveCount(0);
+  await expect(beside(page).getByRole('button')).toHaveAccessibleName('Masquer la colonne');
   await answers(page);
   await expect(request(page)).toHaveCount(0);
 });

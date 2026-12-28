@@ -528,7 +528,7 @@ test('a reader back where the page ended stays there, after a key in the field, 
 
 test('each space has one title', { tag: '@component' }, async ({ page }) => {
   await open(page, undefined, true, true);
-  for (const key of ['1', 'p', '2', '4']) {
+  for (const key of ['1', '2', '3']) {
     await page.getByRole('main').focus();
     await page.keyboard.press(key);
     await expect(page.locator('h1:visible'), key).toHaveCount(1);

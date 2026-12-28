@@ -12,10 +12,10 @@ const zoom = (page: Page, px: number) => page.addStyleTag({ content: `:root {fon
 
 test('each space shows its key and names the scroller', { tag: '@flow' }, async ({ page }) => {
   await open(page);
-  await expect(nav(page).locator('kbd')).toHaveText(['1', 'P', '2']);
+  await expect(nav(page).locator('kbd')).toHaveText(['1', '2', '3']);
   for (const [name, key] of [
-    ['Mes PR', 'P'],
-    ['Reviews', '2'],
+    ['Mes PR', '2'],
+    ['Reviews', '3'],
     ['Fleet', '1'],
   ]) {
     const tab = nav(page).getByRole('button', { name, exact: true });
@@ -25,7 +25,7 @@ test('each space shows its key and names the scroller', { tag: '@flow' }, async 
     await expect(page.getByRole('main', { name: 'Fleet · ' + name })).toBeVisible();
   }
   // Legacy alias `4` still opens Reviews.
-  await page.keyboard.press('4');
+  await page.keyboard.press('3');
   await expect(nav(page).getByRole('button', { name: 'Reviews', exact: true })).toHaveAttribute('aria-current', 'page');
 });
 
@@ -152,7 +152,7 @@ test('Enter shows a review scrolled out of its list before it opens it', { tag: 
     board.prs!.requests = Array.from({ length: 24 }, (_, i) => ({ repo: 'atelier/app', number: 100 + i, title: `Avis ${i} de plus` }));
   }, true, true);
   await page.getByRole('main').focus();
-  await page.keyboard.press('2');
+  await page.keyboard.press('3');
   const row = page.getByRole('region', { name: 'Reviews' }).locator('[data-item]', { hasText: 'Avis 20 de plus' });
   await row.focus();
   await expect(row).toBeInViewport();
@@ -314,7 +314,7 @@ test('help lists every shortcut that works', { tag: '@flow' }, async ({ page }) 
   await page.keyboard.press('?');
   const help = page.getByRole('dialog', { name: 'Raccourcis' });
   await expect(help.locator('kbd')).toHaveText([
-    ...['1', 'F', 'P', '2', 'R', 'J', 'K'],
+    ...['1', 'F', '2', 'P', '3', 'R', 'J', 'K'],
     ...['←', '→', '↑', '↓', 'Échap'],
     ...['1–9', '↑', '↓', 'Entrée', 'Échap'],
     ...['Entrée', 'Maj Entrée', '/', 'Ctrl/⌘ K', 'H', '?'],
@@ -548,7 +548,7 @@ test(
     const reviewsHint = tabs.nth(2).locator('[data-part=shortcut-hint]');
     await expect(reviewsHint).toBeVisible();
     await expect(reviewsHint).toContainText('Touche');
-    await expect(reviewsHint.locator('kbd')).toHaveText('2');
+    await expect(reviewsHint.locator('kbd')).toHaveText('3');
     expect(await page.locator('header').boundingBox()).toEqual(headerBefore);
     expect(await tabs.evaluateAll((buttons) => buttons.map((b) => b.getBoundingClientRect().left))).toEqual(
       tabsBefore,

@@ -199,7 +199,7 @@ for (const width of [600, 1280, 1512, 2560])
     );
     await whole(page, 'Fleet');
     expect(await cut(page), 'Fleet').toEqual([]);
-    for (const [key, space] of [['p', 'Mes PR'], ['2', 'Reviews']]) {
+    for (const [key, space] of [['p', 'Mes PR'], ['3', 'Reviews']]) {
       await page.keyboard.press(key);
       await expect(tab(page, space)).toHaveAttribute('aria-current', 'page');
       await whole(page, space);

@@ -7,8 +7,8 @@ const groups: [string, [string[], string][]][] = [
     'Espaces',
     [
       [['1', 'F'], 'Fleet, puis ce qui t’attend'],
-      [['P'], 'Mes PR'],
-      [['2', 'R'], 'Reviews'],
+      [['2', 'P'], 'Mes PR'],
+      [['3', 'R'], 'Reviews'],
       [['J', 'K'], 'Nom ou élément suivant, précédent'],
     ],
   ],

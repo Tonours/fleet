@@ -137,7 +137,7 @@ export function Page({
       data-asks={asks || undefined}
       aria-label={label}
       onKeyDown={(e) => !behindModal(e.nativeEvent) && onKeyDown?.(e)}
-      className="group/page absolute inset-0 z-30 flex min-h-0 min-w-0 flex-col bg-background wrap-anywhere text-foreground transition-opacity duration-160 starting:opacity-0 motion-reduce:transition-none min-[75rem]:static min-[75rem]:z-auto min-[75rem]:[container-type:size]"
+      className="appear group/page absolute inset-0 z-30 flex min-h-0 min-w-0 flex-col bg-background wrap-anywhere text-foreground min-[75rem]:static min-[75rem]:z-auto min-[75rem]:[container-type:size]"
     >
       <div data-part="head" className="gutter">
         {one && (

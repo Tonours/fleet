@@ -396,7 +396,7 @@ function ProfilePicker({
           <Select.Popup
             data-part="profile-list"
             aria-label="Profils Fleet"
-            className="picker-list w-[23rem]"
+            className="picker-list arrive w-[23rem]"
           >
             {staleProfileId && (
               <Select.Item value="" className="cursor-pointer rounded-sm px-2.5 py-2 text-xs font-medium">

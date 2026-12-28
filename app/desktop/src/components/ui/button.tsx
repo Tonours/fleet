@@ -12,10 +12,10 @@ const styles = cva(
   {
     variants: {
       variant: {
-        default: 'bg-primary text-primary-foreground hover:bg-primary/85',
-        outline: 'border-input bg-background text-foreground hover:bg-accent',
+        default: 'bg-primary text-primary-foreground hover:bg-primary/85 active:bg-primary/75',
+        outline: 'border-input bg-background text-foreground hover:bg-accent active:bg-surface-strong',
         soft: 'bg-secondary text-foreground hover:bg-surface-strong',
-        ghost: 'bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground',
+        ghost: 'bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground active:bg-surface-strong',
         link: 'bg-transparent text-muted-foreground underline underline-offset-3 hover:bg-transparent hover:text-foreground',
         // Red is a word here, not a ground: the button of a surface that is filled is the one that sends.
         destructive: 'border-input bg-background text-destructive hover:bg-accent',

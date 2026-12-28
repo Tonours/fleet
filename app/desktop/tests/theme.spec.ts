@@ -249,3 +249,29 @@ test(
     await clean();
   },
 );
+
+for (const [reducedMotion, times] of [
+  ['no-preference', { button: '0.1s', dialog: 'arrive 0.16s', focused: '0s' }],
+  ['reduce', { button: '0s', dialog: 'none 0s', focused: '0s' }],
+] as const) {
+  test(`A gesture takes 100 ms, what arrives takes 160 ms, the keyboard never waits, ${reducedMotion}`, { tag: '@flow' }, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion });
+    await open(page, undefined, true, true);
+    const search = page.getByRole('button', { name: 'Rechercher' });
+    const lasts = (el: Element) => getComputedStyle(el).transitionDuration.split(', ')[0];
+    expect(await search.evaluate(lasts)).toBe(times.button);
+    await page.keyboard.press('Control+k');
+    const dialog = page.getByRole('dialog', { name: 'Rechercher' });
+    await expect(dialog).toBeVisible();
+    expect(
+      await dialog.evaluate((el) => {
+        const { animationName, animationDuration } = getComputedStyle(el);
+        return `${animationName} ${animationDuration}`;
+      }),
+    ).toBe(times.dialog);
+    const close = dialog.getByRole('button', { name: 'Fermer' });
+    await page.keyboard.press('Tab');
+    await expect(close).toBeFocused();
+    expect(await close.evaluate(lasts)).toBe(times.focused);
+  });
+}

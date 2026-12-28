@@ -66,7 +66,7 @@ export function Dialog({
   return (
     <Base.Root open onOpenChange={(open) => !open && close()} disablePointerDismissal={!dismissible}>
       <Base.Portal>
-        <Base.Backdrop className="fixed inset-0 z-40 bg-black/16" />
+        <Base.Backdrop className="appear fixed inset-0 z-40 bg-black/16" />
         <Base.Popup
           ref={setPopup}
           aria-label={label}
@@ -75,7 +75,7 @@ export function Dialog({
           className={cn(
             // Its parts follow its width in rem. A media query would ignore the size of the text.
             // The clear border shows in forced colours, where nothing draws the shadow.
-            '@container fixed inset-0 z-40 m-auto flex h-fit max-h-[min(94vh,48rem)] w-[min(94vw,30rem)] flex-col rounded-md border border-transparent bg-background wrap-anywhere shadow-overlay text-foreground',
+            'arrive @container fixed inset-0 z-40 m-auto flex h-fit max-h-[min(94vh,48rem)] w-[min(94vw,30rem)] flex-col rounded-md border border-transparent bg-background wrap-anywhere shadow-overlay text-foreground',
             whole ? 'overflow-y-auto overscroll-contain' : 'overflow-hidden',
             className,
           )}

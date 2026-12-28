@@ -13,6 +13,8 @@ use serde_json::Value;
 
 const TIMEOUT_MS: u64 = 30_000;
 const PAGE: u64 = 100;
+/// The archive of the plan is written once the change is read: it is none of it.
+const ARCHIVES: &str = ":(exclude)docs/plan/*.md";
 
 const READ: &str = "query($owner:String!,$name:String!,$branch:String!){repository(owner:$owner,name:$name){pullRequests(headRefName:$branch,first:100,orderBy:{field:CREATED_AT,direction:DESC}){totalCount nodes{number url state isDraft isCrossRepository createdAt headRefOid baseRefName mergeCommit{oid} baseRef{target{oid} rules(first:100){totalCount nodes{type parameters{... on RequiredStatusChecksParameters{requiredStatusChecks{context integrationId}}}}} branchProtectionRule{requiredStatusChecks{context app{databaseId}}}} commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){totalCount nodes{... on CheckRun{name status conclusion checkSuite{app{databaseId}}} ... on StatusContext{context state}}}}}}}}}}}";
 
@@ -237,7 +239,7 @@ fn raised(raw: &str, floors: &[String]) -> Option<String> {
 }
 
 impl Orders {
-    async fn git(&self, repo: &str, args: &[&str]) -> Result<String, String> {
+    pub(super) async fn git(&self, repo: &str, args: &[&str]) -> Result<String, String> {
         let args: Vec<String> = ["-C", repo]
             .iter()
             .chain(args)
@@ -264,7 +266,8 @@ impl Orders {
         from: &str,
         to: &str,
     ) -> Result<(String, String), String> {
-        let args = ["diff-tree", "-r", "-z", "--raw", "--no-renames", from, to];
+        let raw = ["diff-tree", "-r", "-z", "--raw", "--no-renames", from, to];
+        let args = [raw.as_slice(), &["--", ".", ARCHIVES]].concat();
         let raw = self.git(repo, &args).await?;
         Ok((sha256_hex(&raw), raw))
     }

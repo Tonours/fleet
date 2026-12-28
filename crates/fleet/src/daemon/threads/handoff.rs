@@ -131,6 +131,9 @@ pub(super) fn render(
     } else if thread.plan {
         lines.push("Plan gate: before you edit any file, write your plan in your handoff note, then ask the owner with `fleet question --plan --text \"<the plan in short>\" --option go=Go --option change=Change` and stop until the answer is typed here. Edit nothing before a go.".into());
     }
+    if thread.order.is_some() {
+        lines.push("The change goes out in one draft PR that you never mark ready and never merge: the owner does. Once it is complete, checked and pushed, hand it over with `fleet order submit --checks <what you ran and how it ended> --spec <how the change answers each criterion of the plan>`. It counts for that change alone: run it again after each push that changes something. Never weaken, skip or delete a test to get a check green; if a test had to change, say which one and why in `--spec`. `fleet order status` says what the order still lacks and who gives it. When only `plan.archived` is missing, write Etabli's archive of the plan in `docs/plan/`, run `fleet order archive <path>`, then delete `PLAN.md`.".into());
+    }
     if discussion {
         lines.push("In this discussion, ask a decision you need where the owner is: in a turn the owner started by typing in this pane, ask it here (with `AskUserQuestion` in Claude Code) and wait; in a turn fleet started (a `fleet:` message, a wake, a rotation), ask it with `fleet question`, which the board shows, since the owner may not be watching this pane.".into());
         lines.push("Read what you need with your tools (`gh`, Linear, logs, the web); write to Linear or GitHub only when the owner asks, in this pane or in your task. Name each ticket, PR and log query by its full URL.".into());

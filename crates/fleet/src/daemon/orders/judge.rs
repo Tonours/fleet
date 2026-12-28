@@ -2,11 +2,14 @@
 //! here asks anyone: the same record always gives the same answer.
 
 use super::look::{CheckState, Pull};
-use super::{Evidence, plan_digest};
+use super::{Evidence, last, plan_digest};
 use crate::storage::db::{OrderFact, OrderPhase};
 use serde::Serialize;
 
 const PLAN: &str = "plan.ready";
+const LOCAL: &str = "checks.local";
+const SPEC: &str = "review.spec";
+const ARCHIVE: &str = "plan.archived";
 const CHECKS: &str = "checks.required";
 const BASE: &str = "base.current";
 
@@ -14,9 +17,17 @@ const BASE: &str = "base.current";
 #[serde(rename_all = "lowercase")]
 pub enum Standing {
     Given,
+    /// Its agent says so, of this very change. Fleet did not check it.
+    Declared,
     /// Something outside runs.
     Waiting,
     Missing,
+}
+
+impl Standing {
+    pub fn is_given(self) -> bool {
+        matches!(self, Self::Given | Self::Declared)
+    }
 }
 
 /// One piece of evidence: whether the order has it, else what it lacks.
@@ -49,10 +60,7 @@ impl Judgement {
             CHECKS if piece.state == Standing::Missing => 1,
             _ => 2,
         };
-        let missing = self
-            .evidence
-            .iter()
-            .filter(|piece| piece.state != Standing::Given);
+        let missing = self.evidence.iter().filter(|piece| !piece.state.is_given());
         missing.min_by_key(rank)
     }
 
@@ -60,7 +68,7 @@ impl Judgement {
     pub fn missing(&self) -> Vec<&str> {
         self.evidence
             .iter()
-            .filter(|piece| piece.state != Standing::Given)
+            .filter(|piece| !piece.state.is_given())
             .map(|piece| piece.name.as_str())
             .collect()
     }
@@ -97,6 +105,23 @@ fn checks(pull: &Pull) -> (Standing, Option<String>) {
     (Standing::Given, None)
 }
 
+/// Whether the agent handed over the very change of `pull`.
+fn submitted(facts: &[OrderFact], pull: &Pull) -> (Standing, Option<String>) {
+    if last(facts, "submit").is_some_and(|fact| fact.body["change"] == pull.change.as_str()) {
+        return (Standing::Declared, None);
+    }
+    (
+        Standing::Missing,
+        Some("this version was not handed over with `fleet order submit`".into()),
+    )
+}
+
+/// Whether the plan last handed over is the one archived.
+fn archived(facts: &[OrderFact]) -> bool {
+    let kept = last(facts, "archive").and_then(|fact| fact.body["plan"].as_str());
+    kept.is_some() && kept == plan_digest(facts)
+}
+
 fn piece(asked: &Evidence, facts: &[OrderFact], pull: Option<&Pull>) -> Piece {
     let no_pr = || (Standing::Missing, Some("the branch has no PR".to_string()));
     let (state, why) = match asked.name.as_str() {
@@ -106,6 +131,12 @@ fn piece(asked: &Evidence, facts: &[OrderFact], pull: Option<&Pull>) -> Piece {
             Some("no READY plan was handed over with `fleet order plan`".into()),
         ),
         CHECKS => pull.map_or_else(no_pr, checks),
+        LOCAL | SPEC => pull.map_or_else(no_pr, |pull| submitted(facts, pull)),
+        ARCHIVE if archived(facts) => (Standing::Given, None),
+        ARCHIVE => (
+            Standing::Missing,
+            Some("the plan is not archived with `fleet order archive <path>`".into()),
+        ),
         BASE => match pull {
             None => no_pr(),
             Some(pull) if pull.behind => (
@@ -168,7 +199,7 @@ pub fn judge(asked: &[Evidence], facts: &[OrderFact], pull: Option<&Pull>) -> Ju
     let given = |name: &str| {
         evidence
             .iter()
-            .all(|piece| piece.name != name || piece.state == Standing::Given)
+            .all(|piece| piece.name != name || piece.state.is_given())
     };
     let hold = pull.and_then(hold);
     let phase = match pull.map(|pull| pull.state.as_str()) {
@@ -176,7 +207,7 @@ pub fn judge(asked: &[Evidence], facts: &[OrderFact], pull: Option<&Pull>) -> Ju
         None => OrderPhase::Planning,
         Some("MERGED") => OrderPhase::Delivered,
         Some(_) if !given(CHECKS) => OrderPhase::Checking,
-        Some(_) if hold.is_none() && evidence.iter().all(|p| p.state == Standing::Given) => {
+        Some(_) if hold.is_none() && evidence.iter().all(|p| p.state.is_given()) => {
             OrderPhase::Ready
         }
         Some(_) => OrderPhase::Reviewing,

@@ -102,6 +102,9 @@ pub const USAGE: &str = "usage: fleet <command>
   queue hold <name> on|off
   order start <project> --slug <slug> (--task <text> | --task-file <path>) [--repo <path>]
   order plan
+  order submit --checks <text> --spec <text>
+  order archive <path>
+  order status
   order show [<order-id>]
   order abandon <order-id> --reason <text>
   automation list
@@ -363,6 +366,8 @@ fn command(name: &str) -> Option<Command> {
                 ("task-file", Kind::Text),
                 ("repo", Kind::Text),
                 ("reason", Kind::Text),
+                ("checks", Kind::Text),
+                ("spec", Kind::Text),
             ],
         ),
         "followup" => (
@@ -665,6 +670,17 @@ fn order_call(positionals: &[String], values: &Values) -> Result<Call, Refusal> 
             Ok(Call::new("order-start", Some(Value::Object(params))).within(THREAD_TIMEOUT_MS))
         }
         ("plan", None) if takes(&[]) => Ok(Call::new("order-plan", None)),
+        ("submit", None) if takes(&["checks", "spec"]) => {
+            let mut params = Map::new();
+            for name in ["checks", "spec"] {
+                params.insert(name.to_string(), json!(values.required(name)?));
+            }
+            Ok(Call::new("order-submit", Some(Value::Object(params))).within(THREAD_TIMEOUT_MS))
+        }
+        ("archive", Some(path)) if takes(&[]) => {
+            Ok(Call::new("order-archive", Some(json!({ "path": path }))))
+        }
+        ("status", None) if takes(&[]) => Ok(Call::new("order-status", None)),
         ("show", None) if takes(&[]) => Ok(Call::new("order-show", None)),
         ("show", Some(id)) if takes(&[]) => Ok(Call::new("order-show", Some(json!({ "id": id })))),
         ("abandon", Some(id)) if takes(&["reason"]) => Ok(Call::new(
@@ -672,7 +688,7 @@ fn order_call(positionals: &[String], values: &Values) -> Result<Call, Refusal> 
             Some(json!({ "id": id, "reason": values.required("reason")? })),
         )),
         _ => usage_error(
-            "order expects start <project> with --slug and a task, plan, show [<order-id>] or abandon <order-id> --reason <text>",
+            "order expects start <project> with --slug and a task, plan, submit --checks <text> --spec <text>, archive <path>, status, show [<order-id>] or abandon <order-id> --reason <text>",
         ),
     }
 }

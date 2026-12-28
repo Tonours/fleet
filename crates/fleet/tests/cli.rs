@@ -2359,6 +2359,20 @@ fn parses_queued_starts_and_the_queue_commands_and_lists_one_line_per_item() {
                 json!({"method":"order-plan","params":null}),
             ),
             (
+                vec![
+                    "order", "submit", "--checks", "all pass", "--spec", "as asked",
+                ],
+                json!({"method":"order-submit","params":{"checks":"all pass","spec":"as asked"}}),
+            ),
+            (
+                vec!["order", "archive", "docs/plan/x.md"],
+                json!({"method":"order-archive","params":{"path":"docs/plan/x.md"}}),
+            ),
+            (
+                vec!["order", "status"],
+                json!({"method":"order-status","params":null}),
+            ),
+            (
                 vec!["order", "show"],
                 json!({"method":"order-show","params":null}),
             ),

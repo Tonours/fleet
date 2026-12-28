@@ -53,6 +53,24 @@ for (const [width, alone] of [[1200, 1200], [1512, 1512], [2560, (2560 * 11) / 1
     await expect(name(page)).toHaveText(subject!);
   });
 
+/** `layout.swift` shows what the WebView of macOS does without it. */
+test('The insets that change with the first column move once more, and nothing stays of it', { tag: '@flow' }, async ({ page }) => {
+  await day(page, morning());
+  await expect(name(page)).toBeVisible();
+  const first = page.locator('[data-part=split] > :first-child');
+  await first.evaluate((el) => {
+    const moves: string[] = [];
+    Object.assign(window, { moves });
+    new MutationObserver((all) => moves.push(...all.map(({ oldValue }) => oldValue ?? ''))).observe(el, { attributeFilter: ['style'], attributeOldValue: true });
+  });
+  const moves = () => page.evaluate(() => (window as unknown as { moves: string[] }).moves.splice(0));
+  for (const button of [hide(page), show(page)]) {
+    await button.click();
+    await expect.poll(moves).toContainEqual(expect.stringMatching(/--inset: calc\([\d.]+px \+ 1px\)/));
+    expect(await first.evaluate((el: HTMLElement) => el.style.length)).toBe(0);
+  }
+});
+
 test('Under a hidden column the question unfolds in place, and its answers keep their digits', { tag: '@flow' }, async ({ page }) => {
   await day(page, morning());
   await expect(name(page)).toHaveText('Reparer la ci');

@@ -299,7 +299,7 @@ export function PersonalDetail({
             ref={tabs}
             role="group"
             aria-label="Sections GitHub"
-            className="flex scroll-mt-16 flex-wrap gap-1"
+            className="-ml-3 flex scroll-mt-16 flex-wrap"
           >
             {sections.map((name) => {
               const count = name === 'Fichiers' && detail?.changed ? String(detail.changed) : '';
@@ -309,7 +309,7 @@ export function PersonalDetail({
                   key={name}
                   ref={name === 'CI' ? checksTab : undefined}
                   aria-pressed={section === name}
-                  className="aria-pressed:bg-secondary aria-pressed:font-semibold aria-pressed:text-foreground"
+                  className="rounded-none hover:bg-transparent aria-pressed:text-foreground aria-pressed:shadow-[inset_0_-2px_currentColor]"
                   onClick={() => showSection(name)}
                 >
                   {name}

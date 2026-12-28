@@ -189,7 +189,8 @@ test('The words written for one question never go to another', { tag: '@flow' },
 });
 
 for (const [where, width, height] of [
-  ['on a phone with its keyboard open', 390, 560],
+  // High enough for the line being written to show: the browser brings back one that is cut.
+  ['on a phone with its keyboard open', 390, 600],
   ['on one page', 900, 480],
   ['with columns', 1280, 480],
 ] as const)

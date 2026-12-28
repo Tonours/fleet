@@ -48,7 +48,7 @@ export function Door({ open, subject, className, children, ...props }: Component
       data-subject={subject}
       onClick={open}
       className={cn(
-        'inline cursor-pointer rounded-sm text-left font-medium text-foreground underline decoration-input decoration-1 underline-offset-4 wrap-anywhere hover:decoration-current',
+        'inline cursor-pointer rounded-sm text-left font-medium text-foreground underline decoration-edge decoration-1 contrast-more:decoration-current underline-offset-4 wrap-anywhere hover:decoration-current',
         className,
       )}
       {...props}
@@ -305,7 +305,7 @@ export function Acts({
 }) {
   const { shown, others } = named(next);
   return (
-    <div data-part="request-acts" className="mt-4 flex flex-row-reverse flex-wrap items-center gap-x-4 gap-y-2">
+    <div data-part="request-acts" className="mt-3 flex flex-row-reverse flex-wrap items-center gap-x-4 gap-y-2">
       <div className="flex flex-row-reverse flex-wrap gap-2 phone:w-full phone:*:min-h-11 phone:*:flex-1 phone:[&>:first-child]:basis-full">
         {children}
       </div>

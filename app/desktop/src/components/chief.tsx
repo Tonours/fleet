@@ -94,7 +94,7 @@ export function Opening({
       {leftOut && <p className="m-0 border-b border-border px-(--inset) py-3">{leftOut}</p>}
       {told && <p className="m-0 border-b border-border px-(--inset) py-3">{told}</p>}
       {children && (
-        <section data-part="priority" aria-label={label} className="border-b border-border px-(--inset) py-6">
+        <section data-part="priority" aria-label={label} className="border-b border-border px-(--inset) pt-6 pb-4">
           <Beside.Provider value={beside}>{children}</Beside.Provider>
         </section>
       )}

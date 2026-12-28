@@ -1236,7 +1236,8 @@ test('The window goes from 2560 to 900 px and back, and keeps the drafts, the pl
   const main = page.getByRole('main');
   await every(page);
   const rows = subjects(page).locator('.scroller');
-  await main.evaluate((el) => (el.scrollTop = 700));
+  // Several lines of the first message show: the widths in between can move the text by one.
+  await main.evaluate((el) => (el.scrollTop = 640));
   await rows.evaluate((el) => (el.scrollTop = 200));
   await opens(page, 'Nora');
   await expect(beside(page)).toContainText('Étape 60');

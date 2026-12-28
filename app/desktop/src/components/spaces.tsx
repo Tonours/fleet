@@ -69,7 +69,7 @@ export function Spaces({
       </nav>
       <Button
         variant="ghost"
-        className="my-1 h-8 max-w-60 min-w-0 grow basis-40 justify-start self-center rounded-md border-edge bg-background px-1.5 pl-2.5 font-normal hover:bg-background phone:my-0 phone:size-11 phone:flex-none phone:justify-center phone:border-transparent phone:bg-transparent phone:p-0"
+        className="my-1 h-8 max-w-60 min-w-0 grow basis-40 justify-start self-center rounded-md border-edge bg-background px-1.5 pl-2.5 font-normal hover:border-input hover:bg-background phone:my-0 phone:size-11 phone:flex-none phone:justify-center phone:border-transparent phone:bg-transparent phone:p-0"
         aria-label="Rechercher"
         aria-keyshortcuts="Control+K Meta+K"
         onClick={search}

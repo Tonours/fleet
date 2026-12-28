@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { repositories, type AccessItem } from './access';
 import { entries } from './queue';
-import { choose, faint, filled, find, journal, menu, open, request, source, tool, unmarked } from './rig';
+import { choose, faint, filled, find, journal, menu, open, openCheck, request, source, tool, unmarked } from './rig';
 import type { Reading } from '../src/desktop';
 
 const now = Date.parse('2026-12-15T10:00:00Z');
@@ -198,6 +198,7 @@ test('G5b · without the capability nothing new is offered or asked', { tag: '@f
   );
   expect(await offered(page)).toBe(false);
   // Older peers keep their terminal guidance, on the board and in the queue.
+  await openCheck(page);
   await expect(request(page)).toContainText('api, à vérifier\u00a0:');
   await expect(request(page)).toContainText('fleet control');
   await find(page, 'Toutes les demandes');
@@ -222,6 +223,7 @@ test('G5b · the partial summary leads to the exact accesses', { tag: '@flow' },
       b.needsYou.trust = { items: [{ project: 'api' }, { project: 'api' }], more: 1 };
     },
   });
+  await openCheck(page);
   await expect(request(page).locator('h2')).toHaveText('Claude Code ne fait pas encore confiance à ce dépôt.');
   await expect(page.locator('[data-part=opening]')).not.toContainText('fleet control');
   const link = request(page).getByRole('button', { name: 'Voir les accès' });

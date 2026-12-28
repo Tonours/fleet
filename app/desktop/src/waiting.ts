@@ -89,6 +89,9 @@ export function waitingList(
   return list.map((one) => (one.agent ? { ...one, name: named(one.agent), whole: wholeName(one.agent, board) } : one));
 }
 
+/** What takes the place by itself: a decision. A check has it only once the owner chooses it. */
+export const firstAsked = (waiting: Waiting[]) => waiting.find(({ question }) => question);
+
 /** A short mark of a key, without a space. */
 const markOf = (key: string) =>
   [...key].reduce((mark, sign) => (Math.imul(mark, 31) + sign.codePointAt(0)!) >>> 0, 7).toString(36);

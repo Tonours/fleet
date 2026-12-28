@@ -75,14 +75,16 @@ async function misfits(page: Page) {
       const box = layer.getBoundingClientRect();
       const inside = (r: DOMRect) =>
         r.left >= 0 && r.top >= 0 && r.right <= innerWidth + 0.5 && r.bottom <= innerHeight + 0.5;
-      if (
-        Math.abs(box.x + box.width / 2 - innerWidth / 2) > 1.5 ||
-        Math.abs(box.y + box.height / 2 - innerHeight / 2) > 1.5
-      )
-        faults.push('décentré');
+      if (Math.abs(box.x + box.width / 2 - innerWidth / 2) > 1.5) faults.push('décentré');
+      // The search hangs from one place, whatever its results make of its height.
+      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+      const off = layer.querySelector('[type=search]')
+        ? box.y - Math.min(0.14 * innerHeight, 8 * rem)
+        : box.y + box.height / 2 - innerHeight / 2;
+      if (Math.abs(off) > 1.5) faults.push('mal placé en hauteur');
       if (!inside(box)) faults.push('hors de la fenêtre');
       // Under 14rem of width the fixed parts may leave no room: the whole dialog then scrolls to its footer.
-      const narrow = innerWidth / parseFloat(getComputedStyle(document.documentElement).fontSize) < 14;
+      const narrow = innerWidth / rem < 14;
       if (layer.scrollHeight > layer.clientHeight + 1 && !narrow) faults.push('pied hors de vue');
       for (const el of [document.documentElement, layer, ...layer.querySelectorAll('*')])
         // The text of a one-line field scrolls inside it, a hidden label has no size.

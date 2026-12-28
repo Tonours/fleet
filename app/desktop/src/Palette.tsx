@@ -267,7 +267,7 @@ export function Palette({
       header={null}
       close={close}
       focus={input}
-      className="h-[min(80vh,34rem)] max-h-none w-[min(94vw,36rem)]"
+      className="mt-[min(14vh,8rem)] mb-auto max-h-[min(72vh,34rem)] w-[min(94vw,36rem)]"
       footer={
         <p aria-hidden className="m-0 mr-auto flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
           <span>
@@ -327,7 +327,7 @@ export function Palette({
                   onSelect={() => go(entry)}
                   className="relative flex cursor-pointer scroll-mt-18 scroll-mb-12 items-baseline gap-3 rounded-sm px-2 py-2 text-sm/5 text-foreground"
                 >
-                  <span className="min-w-0 flex-1">{entry.name}</span>
+                  <span className="line-clamp-2 min-w-0 flex-1">{entry.name}</span>
                   {entry.detail && (
                     <span className="max-w-[60%] text-right text-xs/5 text-muted-foreground">
                       {[entry.detail, entry.leads].filter(Boolean).join(' · ')}

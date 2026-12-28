@@ -66,7 +66,7 @@ export function Dialog({
   return (
     <Base.Root open onOpenChange={(open) => !open && close()} disablePointerDismissal={!dismissible}>
       <Base.Portal>
-        <Base.Backdrop className="appear fixed inset-0 z-40 bg-black/16" />
+        <Base.Backdrop className="appear fixed inset-0 z-40 bg-(--scrim)" />
         <Base.Popup
           ref={setPopup}
           aria-label={label}
@@ -75,13 +75,13 @@ export function Dialog({
           className={cn(
             // Its parts follow its width in rem. A media query would ignore the size of the text.
             // The clear border shows in forced colours, where nothing draws the shadow.
-            'arrive @container fixed inset-0 z-40 m-auto flex h-fit max-h-[min(94vh,48rem)] w-[min(94vw,30rem)] flex-col rounded-md border border-transparent bg-background wrap-anywhere shadow-overlay text-foreground',
+            'arrive layer @container fixed inset-0 z-40 m-auto flex h-fit max-h-[min(94vh,48rem)] w-[min(94vw,30rem)] flex-col rounded-md border border-transparent wrap-anywhere shadow-overlay text-foreground',
             whole ? 'overflow-y-auto overscroll-contain' : 'overflow-hidden',
             className,
           )}
         >
           {header != null && (
-            <div className={cn('flex shrink-0 flex-wrap items-start justify-between gap-x-3 py-3', inset)}>
+            <div className={cn('flex shrink-0 flex-wrap items-start justify-between gap-x-3 border-b border-border py-3', inset)}>
               <div className="min-w-0 flex-[1_1_9rem] py-1">{header}</div>
               <Base.Close render={<Button variant="ghost" className="ml-auto shrink-0" />}>{dismiss}</Base.Close>
             </div>
@@ -103,7 +103,7 @@ export function Dialog({
           {footer && (
             <div
               className={cn(
-                'flex shrink-0 flex-wrap items-center justify-end gap-2 rounded-b-md bg-surface-subtle py-3',
+                'flex shrink-0 flex-wrap items-center justify-end gap-2 rounded-b-md border-t border-border bg-surface-subtle py-3',
                 inset,
               )}
             >

@@ -23,22 +23,24 @@ const sizes = [
   [1440, 900],
 ];
 
-async function centred(page: Page) {
+/** The search hangs from one place: its results change its height, and its field stays still. */
+async function centred(page: Page, hangs = false) {
   for (const [width, height] of sizes) {
     await page.setViewportSize({ width, height });
     const box = (await page.getByRole('dialog').boundingBox())!;
     expect(Math.abs(box.x + box.width / 2 - width / 2), width + ' px').toBeLessThan(1.5);
-    expect(Math.abs(box.y + box.height / 2 - height / 2), width + ' px').toBeLessThan(1.5);
+    if (hangs) expect(Math.abs(box.y - Math.min(0.14 * height, 128)), width + ' px').toBeLessThan(1.5);
+    else expect(Math.abs(box.y + box.height / 2 - height / 2), width + ' px').toBeLessThan(1.5);
   }
   await page.setViewportSize({ width: 900, height: 720 });
 }
 
-test('T1 · every dialog stays centred', { tag: '@flow' }, async ({ page }) => {
+test('T1 · every dialog stays centred, and the search hangs from one place', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true);
   for (const key of ['?', 'Control+k']) {
     await page.getByRole('main').focus();
     await page.keyboard.press(key);
-    await centred(page);
+    await centred(page, key === 'Control+k');
     await page.keyboard.press('Escape');
   }
   await page.keyboard.press('p');

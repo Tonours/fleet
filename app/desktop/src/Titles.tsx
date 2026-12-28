@@ -57,9 +57,10 @@ export function PullTitle({ text, detail = false }: { text: string; detail?: boo
   );
 }
 
+/** One line for a question: what it asks, when one sentence says it. */
 export function questionLabel(text: string, board: Reading) {
   const report = watchdog(text);
-  return report ? report.title + ' · ' + shortName(report.slug, board) : text;
+  return report ? report.title + ' · ' + shortName(report.slug, board) : (questionAlone(text)?.question ?? text);
 }
 
 export const decisionTitle =

@@ -281,7 +281,7 @@ impl Orders {
                     self.looked(&order.id, held);
                     if held {
                         self.review_due(&order.id).await?;
-                        self.drive(&order.id)?;
+                        self.drive(&order.id).await?;
                     }
                 }
                 Err(Look::Storage(error)) => return Err(error),

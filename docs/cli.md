@@ -396,7 +396,7 @@ About once a minute, the daemon reads the PRs of the order's branches on GitHub 
 - An order is held for you, with the reason in `hold`, when its PR is closed, when its branch has several open PRs, when the base branch requires no check, when the change touches a path that the recipe keeps for a higher tier, or when two reviewers failed.
 - When GitHub or git cannot be read, the order stays as it was. Once a PR was read, `stale` is then true, `next` says why, and the evidence taken from that read is `unread` until the next one.
 
-When the agent rests while the next piece is its own, Fleet wakes it with the list of what is missing: after 3 minutes, then 9, then 27, or at once when its thread sleeps. Nothing wakes it while a check or a review runs, one of its jobs runs, or its question waits for you. After three wakes that brought nothing new, the order is held for you. `fleet order retry <id>` starts over.
+When the agent rests while the next piece is its own, Fleet wakes it with the list of what is missing: after 3 minutes, then 9, then 27, or at once when its thread sleeps. Work left in the background of its pane makes it wait the 27 minutes. Nothing wakes it while a check or a review runs, one of its jobs runs, or its question waits for you. After three wakes for the same thing that brought nothing new, the order is held for you. `fleet order retry <id>` starts over.
 
 ### fleet order plan
 

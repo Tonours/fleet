@@ -121,6 +121,19 @@ impl Threads {
         Ok(rested.filter(|_| !awaited))
     }
 
+    /// Whether the pane of a resting agent still runs something in its background.
+    pub(crate) async fn works_aside(&self, id: &str) -> CallResult<bool> {
+        let session = match self.storage.thread(id)? {
+            Some(thread) if thread.state == ThreadState::Working => self.open_session(&thread)?,
+            _ => None,
+        };
+        let Some(session) = session.filter(|session| reads_input(&session.harness)) else {
+            return Ok(false);
+        };
+        let block = reset_block(&*self.panes, &session.harness, &session.id, "thread").await?;
+        Ok(matches!(block, Some(ScreenBlock::Background(_))))
+    }
+
     /// Since when the agent rests, once that is long enough to end its session.
     pub(super) fn idle_enough(&self, thread: &ThreadRecord) -> Option<i64> {
         let since = self.idle.borrow().get(&thread.id).copied()?;

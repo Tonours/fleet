@@ -123,6 +123,14 @@ impl Threads {
                 }
                 continue;
             }
+            // What an order lacked is no matter once it closed.
+            if let Some((_, order)) = wake.key.split_once(":order:") {
+                let open = self.storage.open_order_of(id)?;
+                if open.is_none_or(|open| !order.starts_with(&format!("{}:", open.id))) {
+                    self.storage.drop_wake(&wake.key)?;
+                    continue;
+                }
+            }
             // Only failed checks wake the agent of an order.
             if matches!(
                 wake.rule,

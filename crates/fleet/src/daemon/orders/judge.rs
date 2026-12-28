@@ -8,7 +8,7 @@ use super::{Evidence, last, plan_digest};
 use crate::storage::db::{OrderFact, OrderPhase};
 use serde::Serialize;
 
-const PLAN: &str = "plan.ready";
+pub const PLAN: &str = "plan.ready";
 const LOCAL: &str = "checks.local";
 const SPEC: &str = "review.spec";
 const TESTS: &str = "review.attack_tests";
@@ -278,7 +278,7 @@ pub fn judge(asked: &[Evidence], facts: &[OrderFact], pull: Option<&Pull>) -> Ju
     };
     let hold = outside
         .or_else(|| pull.and_then(stuck))
-        .or_else(|| stalled(facts));
+        .or_else(|| stalled(facts, pull));
     let phase = match pull.map(|pull| pull.state.as_str()) {
         None if plan_digest(facts).is_some() => OrderPhase::Building,
         None => OrderPhase::Planning,

@@ -10,7 +10,7 @@ use common::support::run;
 use fleet::daemon::orders::{OrderTools, Orders};
 use fleet::daemon::socket::CallError;
 use fleet::storage::db::{
-    NewOrder, NewThread, OrderPhase, ThreadFields, ThreadRecord, ThreadState,
+    NewOrder, NewThread, NewWake, OrderPhase, ThreadFields, ThreadRecord, ThreadState, WakeRuleName,
 };
 use rusqlite::Connection;
 use serde_json::{Value, json};
@@ -1792,6 +1792,10 @@ fn an_agent_at_rest_is_woken_with_what_is_left_until_its_owner_has_to_look() {
         assert!(hold.contains("woken 3 times"), "{hold}");
         made.sweep().await;
         assert_eq!(wakes(&made.line.env).len(), 3, "its owner looks first");
+        // What GitHub shows of the same change is nothing its agent gave.
+        made.line
+            .answer(&[made.line.pull(|pull| pull["isDraft"] = json!(false))]);
+        assert!(!made.sweep().await["hold"].is_null());
 
         let asked = json!({"id": made.line.id});
         made.orders.retry(Some(&asked)).await.expect("go on");
@@ -1816,7 +1820,30 @@ fn an_order_that_waits_for_others_wakes_nobody() {
         made.orders.sweep().await.expect("sweep");
         assert!(wakes(env).is_empty(), "Fleet is paused");
         env.storage.set_paused(false).expect("resumed");
-        made.orders.sweep().await.expect("sweep");
-        assert_eq!(wakes(env).len(), 1);
+        made.asleep(|_| wakes(env).len() == 1).await;
+        assert!(wakes(env)[0].contains("review.spec"), "{}", wakes(env)[0]);
+
+        // Asked for before the order closed, not sent since.
+        let id = made.line.thread().id;
+        let closed = json!({"id": made.line.id, "reason": "enough"});
+        made.orders.abandon(Some(&closed)).expect("abandoned");
+        let late = NewWake {
+            head: None,
+            key: format!("{id}:order:{}:99", made.line.id),
+            rule: WakeRuleName::JobDone,
+            event: "late".into(),
+            cause: None,
+            question_id: None,
+            session_id: None,
+        };
+        env.storage.record_wakes(&id, &[late]).expect("recorded");
+        for _ in 0..500 {
+            env.threads.woken(&id);
+            if wakes(env).len() == 1 {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("the late wake stays: {:?}", wakes(env));
     });
 }

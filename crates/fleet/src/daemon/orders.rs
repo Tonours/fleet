@@ -27,6 +27,7 @@ pub(crate) mod drive;
 mod finish;
 mod judge;
 mod look;
+mod page;
 mod review;
 
 /// A reviewer is given the whole request as one argument, which Linux holds to
@@ -908,6 +909,13 @@ pub(super) fn order_methods(methods: &mut Methods, orders: Orders, asks: &Rc<Ask
         async_method(Access::OwnerTerminal, move |params, _| {
             let orders = Rc::clone(&start);
             async move { orders.start(params.as_ref()).await }
+        }),
+    );
+    let page = Rc::clone(&orders);
+    methods.insert(
+        page::METHOD.into(),
+        sync_method(Access::OwnerTerminal, move |params, _| {
+            page.page(params.as_ref())
         }),
     );
     let show = Rc::clone(&orders);

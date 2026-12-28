@@ -198,6 +198,7 @@
       --muted-foreground: #9a9a9a;
       --accent: var(--secondary);
       --border: #333333;
+      --input: #7a7a7a;
     }
   }
   .picker-list {

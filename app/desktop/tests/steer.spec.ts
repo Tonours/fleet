@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { about, journal, open, request, seedMessages, stopped } from './rig';
+import { about, journal, open, openCheck, request, seedMessages, stopped } from './rig';
 import { syntheticEligibleCapability, syntheticFingerprint } from './scenario';
 import type { MessageCapability, Reading } from '../src/desktop';
 
@@ -398,6 +398,7 @@ test(
       board.needsYou.questions = { items: [], more: 0 };
       board.needsYou.unknown = { items: [{ agent: 'slack', summary: 'Envoi Slack incertain' }], more: 0 };
     });
+    await openCheck(page);
     await page
       .locator('input[type=file]')
       .setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('local content') });

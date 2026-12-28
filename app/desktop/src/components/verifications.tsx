@@ -26,6 +26,7 @@ export function Check({
   openBlockages,
   talk,
   written,
+  close,
   ...line
 }: Ways &
   Pick<ComponentProps<typeof Lead>, 'name' | 'whole' | 'headingId'> &
@@ -36,6 +37,8 @@ export function Check({
     talk?: () => void;
     /** A message waits in the field: its button is the one to press. */
     written?: boolean;
+    /** Puts it back in the line that counts the checks. */
+    close: () => void;
   }) {
   const { asked, why } = doubt(item);
   const [way, open] = {
@@ -52,6 +55,11 @@ export function Check({
         says={`${name ? ', à' : 'À'} vérifier\u00a0:`}
         asked={asked}
         headingId={headingId}
+        aside={
+          <Button variant="ghost" onClick={close}>
+            Fermer
+          </Button>
+        }
       />
       <p className={cn(prose, 'mt-2')}>
         {why}

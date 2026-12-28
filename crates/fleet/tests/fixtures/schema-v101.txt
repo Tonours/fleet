@@ -464,7 +464,7 @@ table|factory_orders|factory_orders|CREATE TABLE factory_orders (
     phase TEXT NOT NULL CHECK (phase IN ('admitted','planning','building','checking','reviewing','ready','delivered','abandoned')),
     seq INTEGER NOT NULL CHECK (seq > 0),
     created_at TEXT NOT NULL,
-    closed_at TEXT, branch TEXT,
+    closed_at TEXT, branch TEXT, branches TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(branches)),
     CHECK ((closed_at IS NOT NULL) = (phase IN ('delivered','abandoned')))
 )
 table|fixed_notices|fixed_notices|CREATE TABLE fixed_notices (repo TEXT NOT NULL, number INTEGER NOT NULL, reviewer TEXT NOT NULL, event TEXT NOT NULL, url TEXT NOT NULL, branch TEXT NOT NULL, thread TEXT, pushed_at INTEGER NOT NULL, state TEXT NOT NULL CHECK (state IN ('waiting','woken','due','sent','skipped')), email TEXT, detail TEXT, updated_at TEXT NOT NULL, PRIMARY KEY (repo, number, reviewer, event))
@@ -1090,7 +1090,11 @@ trigger|factory_facts_kept|factory_facts|CREATE TRIGGER factory_facts_kept BEFOR
     SELECT RAISE(ABORT, 'a factory fact is never deleted');
 END
 trigger|factory_orders_branch|threads|CREATE TRIGGER factory_orders_branch AFTER UPDATE OF branch ON threads WHEN NEW.branch IS NOT NULL BEGIN
-    UPDATE factory_orders SET branch = NEW.branch WHERE thread = NEW.id AND closed_at IS NULL;
+    UPDATE factory_orders SET branch = NEW.branch, branches = (
+        SELECT json_group_array(value) FROM (
+            SELECT value FROM json_each(factory_orders.branches) UNION SELECT NEW.branch
+        )
+    ) WHERE thread = NEW.id AND closed_at IS NULL;
 END
 trigger|mission_pr_linked|mission_threads|CREATE TRIGGER mission_pr_linked AFTER INSERT ON mission_threads
 BEGIN

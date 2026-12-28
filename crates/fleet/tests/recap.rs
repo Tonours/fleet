@@ -636,7 +636,9 @@ fn a_recap_leaves_out_the_pr_of_an_order() {
         let on = |number, branch: &str| node(number, |pr| pr["headRefName"] = json!(branch));
         let repo = o.repo.path().to_string_lossy().into_owned();
         common::orders::carry(&o.path, "o1", "t1", &repo, "feat/y");
-        o.pass(&[on(7, "feat/y"), on(8, "feat/z")], None).await;
+        let mut red = on(9, "feat/y");
+        red["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["state"] = json!("FAILURE");
+        o.pass(&[on(7, "feat/y"), on(8, "feat/z"), red], None).await;
         let items = o.reports()[0].body["items"].clone();
         let urls: Vec<&str> = items
             .as_array()

@@ -48,7 +48,7 @@ pub struct Order {
     pub seq: i64,
     pub created_at: String,
     pub closed_at: Option<String>,
-    /// The branch its thread works on, kept after the thread's row goes.
+    /// The branch its thread works on now, kept after the thread's row goes.
     pub branch: Option<String>,
 }
 
@@ -167,12 +167,12 @@ impl Storage {
         })
     }
 
-    /// The open orders whose change lives on `branch`, in any repository.
+    /// The open orders that work or worked on `branch`, in any repository.
     pub fn open_orders_on(&self, branch: &str) -> Result<Vec<Order>, StorageError> {
         self.with("read orders by branch", |conn| {
             query_all(
                 conn,
-                "SELECT * FROM factory_orders WHERE branch = ? AND closed_at IS NULL ORDER BY created_at, rowid",
+                "SELECT * FROM factory_orders WHERE closed_at IS NULL AND EXISTS (SELECT 1 FROM json_each(branches) WHERE value = ?) ORDER BY created_at, rowid",
                 [branch],
                 order_row,
             )

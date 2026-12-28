@@ -120,6 +120,10 @@ fn the_agent_of_an_order_opens_a_draft_and_leaves_it() {
     assert!(carried.contains("on failed checks, by name. Read no review or comment on the PR"));
     assert!(!carried.contains("on green checks of a draft PR and on reviews"));
     assert!(!carried.contains("Open its PR when the work is ready for review."));
+    assert!(
+        !carried.contains("write-direct"),
+        "no rule on feedback it never reads"
+    );
     let plain = text(None);
     assert!(plain.contains("Open its PR when the work is ready for review. Never merge the PR."));
     assert!(!plain.contains("carries order"));

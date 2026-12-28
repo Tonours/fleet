@@ -396,6 +396,53 @@ fn refuses_the_pr_of_an_open_order_to_the_owner_and_to_the_generalist() {
 }
 
 #[test]
+fn refuses_a_pr_on_the_branch_the_agent_of_an_order_just_switched_to() {
+    run(async {
+        let gh = fake_gh();
+        let (storage, dir) = storage();
+        let prs = prs(&gh, &storage, &Rc::new(RefCell::new(Vec::new())));
+        let tree = temp_dir();
+        let git = |args: &[&str]| {
+            let mut command = std::process::Command::new("git");
+            command.arg("-C").arg(tree.path()).args(args);
+            assert!(command.status().expect("git").success());
+        };
+        git(&["init", "--quiet", "--initial-branch", "feat/first"]);
+        storage
+            .record_thread(&fleet::storage::db::NewThread {
+                id: "t1".into(),
+                project: "p1".into(),
+                slug: "y".into(),
+                repo: Some("/r/fleet".into()),
+                dir: tree.path().to_string_lossy().into_owned(),
+                task: "t".into(),
+                created_by: "owner".into(),
+                kind: None,
+                parent: None,
+                model: None,
+                effort: None,
+                harness: None,
+                profile: None,
+                done_when: None,
+            })
+            .expect("thread");
+        common::orders::carry(
+            &dir.path().join("fleet.sqlite"),
+            "o1",
+            "t1",
+            "/r/fleet",
+            "feat/first",
+        );
+        gh.set(&json!({ "routes": [view(&clean()), files("src/a.rs\n"), { "argv": ["pr", "merge"], "stdout": "" }] }));
+        git(&["symbolic-ref", "HEAD", "refs/heads/feat/y"]);
+        let error = prs.merge("tonours/fleet", 7).await.expect_err("an order");
+        assert!(error.message().contains("carries order o1"));
+        git(&["symbolic-ref", "HEAD", "refs/heads/feat/first"]);
+        prs.merge("tonours/fleet", 7).await.expect("another branch");
+    });
+}
+
+#[test]
 fn squash_merges_the_checked_head_and_nothing_it_refuses() {
     run(async {
         let gh = fake_gh();

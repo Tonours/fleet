@@ -779,6 +779,8 @@ fn the_pr_of_an_order_is_never_called_ready() {
         assert_eq!(rig.kinds(), [(EventKind::Ready, "o/r#7".to_string())]);
         let event = rig.open()[0].id.clone();
 
+        let live = json!({ "state": "OPEN", "isDraft": true, "statusCheckRollup": green_checks() });
+        rig.answer(&[], None, json!([view(7, FIELDS, live)]));
         common::orders::carry(&database, "o1", "t1", &rig.repos[0], &branch);
         assert_eq!(
             rig.prs.mark_ready(&event).await,
@@ -1210,7 +1212,7 @@ fn starts_a_pr_thread_on_the_projects_follow_up_profile() {
     });
 }
 
-const FIELDS: &str = "state,isDraft,statusCheckRollup";
+const FIELDS: &str = "state,isDraft,statusCheckRollup,isCrossRepository";
 
 fn green_checks() -> Value {
     json!([{ "__typename": "CheckRun", "name": "lint", "conclusion": "SUCCESS" }])

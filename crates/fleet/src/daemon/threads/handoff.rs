@@ -106,7 +106,9 @@ pub(super) fn render(
             lines.push(format!("The project's setup (`{}`) runs as a fleet job (`jobs` in `fleet context`) and fleet wakes you when it ends: do not install dependencies or git hooks yourself, and wait for that wake before you run tests or commit. If it failed, its log says why: fix the cause, then run it again through your harness with `{}`.", setup.command, setup.rerun()));
         }
         lines.push(RUN_COMMAND.into());
-        lines.push(REPAIR_FEEDBACK.into());
+        if thread.order.is_none() {
+            lines.push(REPAIR_FEEDBACK.into());
+        }
         lines.push("On GitHub, write dense, factual updates with the outcome, changed behavior, validation and material limits. Follow the project's PR body and review contracts; do not paste chat transcripts or progress narration.".into());
     }
     lines.push(if discussion {

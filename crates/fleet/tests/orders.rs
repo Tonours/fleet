@@ -373,7 +373,7 @@ fn an_order_outlives_a_restart_and_the_prune_of_its_thread() {
         env.storage
             .set_thread_branch(&thread, "feat/renamed")
             .expect("rename");
-        assert!(holds(&branch).is_empty());
+        assert_eq!(holds(&branch).concat(), id, "its PR may be on the first");
         let snapshot = env.thread(&snapshot.id);
         let pruned = env
             .storage

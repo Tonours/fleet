@@ -380,7 +380,7 @@ The order keeps the text and digest of `workflow/runtime/factory-recipe.json`, r
 
 On every branch its agent worked on, before and after its PR exists, an open order closes Fleet's other ways out: `fleet merge` is refused to you as to `generalist`, no "ready for review" notice is sent, and neither the board's *To merge* nor the PR recap lists the PR before the order closes. The agent opens the PR as a draft and leaves it one. It is woken by failed checks, by name, never by a review or a comment. You merge on GitHub.
 
-Every minute, the daemon reads the order's PR on GitHub and works out how far the order is. No agent moves it.
+About once a minute, the daemon reads the PRs of the order's branches on GitHub and works out how far the order is. No agent moves it.
 
 | Phase | The daemon saw |
 | --- | --- |

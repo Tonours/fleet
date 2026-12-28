@@ -111,8 +111,8 @@ pub struct Orders {
     git: String,
     log: Rc<dyn Fn(&str)>,
     stopping: Rc<dyn Fn() -> bool>,
-    /// Why the last look at an order's PR failed, by order.
-    unread: RefCell<HashMap<String, String>>,
+    /// How the last look at each order's PR ended, since this daemon started.
+    looks: RefCell<HashMap<String, Result<(), String>>>,
 }
 
 impl Orders {
@@ -129,7 +129,7 @@ impl Orders {
             git: tools.git,
             log: tools.log,
             stopping: tools.stopping,
-            unread: RefCell::default(),
+            looks: RefCell::default(),
             storage,
             threads,
             projects,
@@ -249,16 +249,17 @@ impl Orders {
             }
             match self.look_at(&order).await {
                 Ok(()) => {
-                    self.unread.borrow_mut().remove(&order.id);
+                    self.looks.borrow_mut().insert(order.id.clone(), Ok(()));
                 }
                 Err(Look::Storage(error)) => return Err(error),
                 Err(Look::Unread(why)) => {
+                    let said = format!("orders: {} is not read: {why}", order.id);
                     let known = self
-                        .unread
+                        .looks
                         .borrow_mut()
-                        .insert(order.id.clone(), why.clone());
-                    if known.as_ref() != Some(&why) {
-                        (self.log)(&format!("orders: {} is not read: {why}", order.id));
+                        .insert(order.id.clone(), Err(why.clone()));
+                    if known != Some(Err(why)) {
+                        (self.log)(&said);
                     }
                 }
             }
@@ -307,11 +308,15 @@ impl Orders {
             .thread(&order.thread)?
             .map(|thread| thread.state);
         let (judgement, pull) = self.judged(order)?;
-        let (who, action) = match self.unread.borrow().get(&order.id) {
-            Some(why) if order.closed_at.is_none() => (
+        let (who, action) = match self.looks.borrow().get(&order.id) {
+            Some(Err(why)) if order.closed_at.is_none() => (
                 "fleet",
                 format!("reads the PR again; the last try failed: {why}"),
             ),
+            // What an earlier daemon read can be old: nobody merges on it.
+            None if order.closed_at.is_none() && pull.is_some() => {
+                ("fleet", "reads the PR again after its start".to_string())
+            }
             _ => next(&self.storage, order, state, &judgement, pull.as_ref())?,
         };
         Ok(json!({

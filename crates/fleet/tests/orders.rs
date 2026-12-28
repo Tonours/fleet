@@ -366,7 +366,12 @@ fn an_order_outlives_a_restart_and_the_prune_of_its_thread() {
         assert_eq!(show(&orders, &id), before);
         assert_eq!(
             before["missing"],
-            json!(["plan.ready", "review.threat", "base.current"])
+            json!([
+                "plan.ready",
+                "review.threat",
+                "checks.required",
+                "base.current"
+            ])
         );
         assert_eq!(start(&orders).await.expect("same request")["id"], json!(id));
 
@@ -614,6 +619,35 @@ impl Line {
             .expect("go");
     }
 
+    /// Lands the branch as GitHub does a squash, which nothing fetched here.
+    fn squash(&self) -> String {
+        self.land(&["merge", "--quiet", "--squash", "FETCH_HEAD"]);
+        let seed = &self.made.seed;
+        git(seed, &["commit", "--quiet", "-m", "squash"]);
+        self.landed()
+    }
+
+    /// Lands each commit of the branch anew, as GitHub does a rebase.
+    fn rebase(&self) -> String {
+        self.land(&["cherry-pick", "--no-ff", "HEAD..FETCH_HEAD"]);
+        self.landed()
+    }
+
+    fn land(&self, how: &[&str]) {
+        let to = format!("HEAD:{}", self.branch);
+        git(&self.dir, &["push", "--quiet", "origin", &to]);
+        git(
+            &self.made.seed,
+            &["fetch", "--quiet", "origin", &self.branch],
+        );
+        git(&self.made.seed, how);
+    }
+
+    fn landed(&self) -> String {
+        git(&self.made.seed, &["push", "--quiet", "origin", "HEAD:main"]);
+        git(&self.made.seed, &["rev-parse", "HEAD"])
+    }
+
     /// The PR as GitHub tells it: green, up to date and in draft, unless `change` says otherwise.
     fn pull(&self, change: impl FnOnce(&mut Value)) -> Value {
         let head = self.head();
@@ -711,11 +745,27 @@ fn an_order_is_ready_only_on_a_required_check_that_passed_on_its_commit() {
             ready["next"],
             json!({"who": "owner", "action": "merge https://github.com/acme/web/pull/7 on GitHub"})
         );
-        // The same record, read by a daemon that has just started.
+        // A daemon that has just started shows the record, and sends nobody to
+        // merge before it has read the PR itself.
         let facts = ready["facts"].as_array().expect("facts").len();
-        assert_eq!(show(&line.orders(), &line.id), ready);
+        let restarted = show(&line.orders(), &line.id);
+        assert_eq!(restarted["phase"], "ready");
+        assert_eq!(restarted["next"]["who"], "fleet");
         let again = line.look(&[line.pull(|_| {})]).await;
         assert_eq!(again["facts"].as_array().expect("facts").len(), facts);
+    });
+}
+
+#[test]
+fn a_recipe_cannot_drop_the_required_checks() {
+    run(async {
+        let line = Line::new(&PROVEN.replace("checks.required", "review.logic")).await;
+        line.hand_plan();
+        let red = line.pull(|pull| set_runs(pull, runs(&[("test", 15, "FAILURE")])));
+        let shown = line.look(&[red]).await;
+        assert_eq!(shown["phase"], "checking");
+        let missing = shown["missing"].as_array().expect("missing");
+        assert!(missing.contains(&json!("checks.required")), "{shown}");
     });
 }
 
@@ -779,34 +829,100 @@ fn an_order_is_held_for_its_owner_when_no_more_work_can_help() {
 #[test]
 fn a_merge_closes_the_order_and_says_what_was_missing() {
     run(async {
-        for (conclusion, missing) in [
-            ("SUCCESS", json!([])),
-            ("FAILURE", json!(["checks.required"])),
+        let green = runs(&[("test", 15, "SUCCESS")]);
+        let red = runs(&[("test", 15, "FAILURE")]);
+        for (checks, base_gone, missing) in [
+            (green.clone(), false, json!([])),
+            (red, false, json!(["checks.required"])),
+            // What a base that is gone asked for is lost, not the merge.
+            (green, true, json!(["checks.required"])),
         ] {
             let line = Line::new(PROVEN).await;
             line.hand_plan();
-            let branch = &line.branch;
-            git(
-                &line.dir,
-                &["push", "--quiet", "origin", &format!("HEAD:{branch}")],
-            );
-            // A squash on GitHub, which nothing fetched here.
-            let seed = &line.made.seed;
-            git(seed, &["fetch", "--quiet", "origin", branch]);
-            git(seed, &["merge", "--quiet", "--squash", "FETCH_HEAD"]);
-            git(seed, &["commit", "--quiet", "-m", "squash"]);
-            git(seed, &["push", "--quiet", "origin", "HEAD:main"]);
-            let merge = git(seed, &["rev-parse", "HEAD"]);
+            let merge = line.squash();
             let merged = line.pull(|pull| {
                 pull["state"] = json!("MERGED");
                 pull["mergeCommit"] = json!({"oid": merge});
-                set_runs(pull, runs(&[("test", 15, conclusion)]));
+                set_runs(pull, checks);
+                if base_gone {
+                    pull["baseRef"] = Value::Null;
+                }
             });
-            let shown = line.look(&[merged]).await;
-            assert_eq!(shown["phase"], "delivered");
+            // Another PR left open does not hide it.
+            let other = line.pull(|pull| pull["number"] = json!(8));
+            let shown = line.look(&[other, merged]).await;
+            assert_eq!(shown["phase"], "delivered", "{shown}");
             assert_eq!(shown["next"]["who"], "nobody");
             let facts = shown["facts"].as_array().expect("facts");
             assert_eq!(facts.last().expect("a fact")["body"]["missing"], missing);
+        }
+    });
+}
+
+#[test]
+fn a_merge_that_brings_more_than_what_was_checked_says_so() {
+    run(async {
+        for (moved, rebased, missing) in [
+            (true, false, json!(["base.current"])),
+            (false, true, json!([])),
+        ] {
+            let line = Line::new(PROVEN).await;
+            line.hand_plan();
+            line.commit("second.txt");
+            if moved {
+                line.made.commit("other");
+            }
+            let merge = if rebased {
+                line.rebase()
+            } else {
+                line.squash()
+            };
+            let merged = line.pull(|pull| {
+                pull["state"] = json!("MERGED");
+                pull["mergeCommit"] = json!({"oid": merge});
+            });
+            let shown = line.look(&[merged]).await;
+            let facts = shown["facts"].as_array().expect("facts");
+            assert_eq!(facts.last().expect("a fact")["body"]["missing"], missing);
+        }
+    });
+}
+
+#[test]
+fn the_pr_of_a_branch_left_behind_still_speaks_for_the_order() {
+    run(async {
+        let line = Line::new(PROVEN).await;
+        line.hand_plan();
+        let first = &line.branch;
+        line.env
+            .storage
+            .add_order_branch(&line.id, "feat/other")
+            .expect("branch");
+        let on = |branch: &str, pulls: Value| {
+            let count = pulls.as_array().expect("pulls").len();
+            let list = json!({"totalCount": count, "nodes": pulls});
+            let answer = json!({"data": {"repository": {"pullRequests": list}}});
+            json!({"argv": ["api", "graphql", "-f", format!("branch={branch}")], "stdout": answer.to_string()})
+        };
+        let merge = line.squash();
+        let merged = |ended: &str| {
+            line.pull(|pull| {
+                pull["state"] = json!("MERGED");
+                pull["closedAt"] = json!(ended);
+                pull["mergeCommit"] = json!({"oid": merge});
+            })
+        };
+        let orders = line.orders();
+        // One that ended before the order began is another job's.
+        for (ended, phase) in [
+            ("2020-01-01T00:00:00Z", "building"),
+            ("2999-01-01T00:00:00Z", "delivered"),
+        ] {
+            line.gh.set(&json!({"routes": [
+                on(first, json!([])), on("feat/other", json!([merged(ended)]))
+            ]}));
+            orders.sweep().await.expect("sweep");
+            assert_eq!(show(&orders, &line.id)["phase"], phase);
         }
     });
 }

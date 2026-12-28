@@ -50,6 +50,8 @@ pub struct Order {
     pub closed_at: Option<String>,
     /// The branch its thread works on now, kept after the thread's row goes.
     pub branch: Option<String>,
+    /// Every branch it works or worked on.
+    pub branches: Vec<String>,
     /// The PR as last read, in the daemon's own JSON.
     pub seen: Option<String>,
 }
@@ -77,6 +79,7 @@ fn order_row(row: &Row<'_>) -> rusqlite::Result<Order> {
         created_at: row.get("created_at")?,
         closed_at: row.get("closed_at")?,
         branch: row.get("branch")?,
+        branches: serde_json::from_str(&row.get::<_, String>("branches")?).unwrap_or_default(),
         seen: row.get("seen")?,
     })
 }
@@ -303,8 +306,8 @@ impl Storage {
                 let at = now();
                 let moved = execute(
                     conn,
-                    "UPDATE factory_orders SET phase = ?, seen = ?, seq = seq + 1, closed_at = ? WHERE id = ? AND seq = ? AND closed_at IS NULL",
-                    params![phase, seen, phase.closes().then_some(&at), order.id, order.seq],
+                    "UPDATE factory_orders SET phase = ?, seen = ?, seq = seq + 1, closed_at = ? WHERE id = ? AND seq = ? AND branch IS ? AND closed_at IS NULL",
+                    params![phase, seen, phase.closes().then_some(&at), order.id, order.seq, order.branch],
                 )?;
                 if moved != 1 {
                     return Ok(false);

@@ -8,7 +8,6 @@ use serde::Serialize;
 
 const PLAN: &str = "plan.ready";
 const CHECKS: &str = "checks.required";
-/// Asked of every order, whatever the recipe says (ADR 0055).
 const BASE: &str = "base.current";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -83,7 +82,7 @@ fn checks(pull: &Pull) -> (Standing, Option<String>) {
     if pull.checks.is_empty() {
         return (
             Standing::Missing,
-            Some(format!("{} requires no check", pull.base)),
+            Some(format!("no check {} requires is known", pull.base)),
         );
     }
     (Standing::Given, None)
@@ -143,14 +142,18 @@ fn hold(pull: &Pull) -> Option<String> {
 }
 
 pub fn judge(asked: &[Evidence], facts: &[OrderFact], pull: Option<&Pull>) -> Judgement {
-    let base = Evidence {
-        name: BASE.into(),
+    // Asked of every order, whatever the recipe says (ADR 0055).
+    let always = [CHECKS, BASE].map(|name| Evidence {
+        name: name.into(),
         from: "github".into(),
         when: None,
-    };
+    });
+    let unsaid = always
+        .iter()
+        .filter(|floor| asked.iter().all(|asked| asked.name != floor.name));
     let evidence: Vec<Piece> = asked
         .iter()
-        .chain([&base])
+        .chain(unsaid)
         .map(|asked| piece(asked, facts, pull))
         .collect();
     let given = |name: &str| {

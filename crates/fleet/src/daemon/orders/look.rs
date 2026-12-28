@@ -13,7 +13,7 @@ use serde_json::Value;
 const TIMEOUT_MS: u64 = 30_000;
 const PAGE: u64 = 100;
 
-const READ: &str = "query($owner:String!,$name:String!,$branch:String!){repository(owner:$owner,name:$name){pullRequests(headRefName:$branch,first:100,orderBy:{field:CREATED_AT,direction:DESC}){totalCount nodes{number url state isDraft isCrossRepository headRefOid baseRefName mergeCommit{oid} baseRef{target{oid} rules(first:100){totalCount nodes{type parameters{... on RequiredStatusChecksParameters{requiredStatusChecks{context integrationId}}}}} branchProtectionRule{requiredStatusChecks{context app{databaseId}}}} commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){totalCount nodes{... on CheckRun{name status conclusion checkSuite{app{databaseId}}} ... on StatusContext{context state}}}}}}}}}}}";
+const READ: &str = "query($owner:String!,$name:String!,$branch:String!){repository(owner:$owner,name:$name){pullRequests(headRefName:$branch,first:100,orderBy:{field:CREATED_AT,direction:DESC}){totalCount nodes{number url state isDraft isCrossRepository headRefOid baseRefName closedAt mergeCommit{oid} baseRef{target{oid} rules(first:100){totalCount nodes{type parameters{... on RequiredStatusChecksParameters{requiredStatusChecks{context integrationId}}}}} branchProtectionRule{requiredStatusChecks{context app{databaseId}}}} commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){totalCount nodes{... on CheckRun{name status conclusion checkSuite{app{databaseId}}} ... on StatusContext{context state}}}}}}}}}}}";
 
 /// Where a required check stands on the head commit. Only `Passed` is a pass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,7 +45,7 @@ pub struct Pull {
     /// As GitHub writes it: `OPEN`, `CLOSED` or `MERGED`.
     pub state: String,
     pub draft: bool,
-    /// How many open PRs the branch has.
+    /// How many open PRs the order's branches have.
     pub open: usize,
     pub base: String,
     pub head: String,
@@ -69,7 +69,7 @@ struct Read {
 
 enum Onto {
     Tip(String),
-    ParentOf(String),
+    Merge(String),
 }
 
 fn text(value: &Value) -> Result<String, String> {
@@ -149,21 +149,36 @@ fn checks(base: &Value, commit: &Value) -> Result<Vec<Check>, String> {
         .collect())
 }
 
-/// The PR of the branch: the open one, else the newest. A fork can have a branch
-/// of the same name, and its PR is none of this order's.
-fn read(answer: &Value) -> Result<Option<Read>, String> {
+/// The PRs of one branch, the newest first. A fork can have a branch of the same
+/// name, and an earlier job can have used it: their PRs are none of this order's.
+fn own(answer: &Value, since: &str) -> Result<Vec<Value>, String> {
     let found = whole(&answer["data"]["repository"]["pullRequests"])
         .ok_or("GitHub's answer holds no complete list of PRs")?;
-    let own: Vec<&Value> = found
-        .iter()
-        .filter(|pr| pr["isCrossRepository"] == false)
-        .collect();
-    let is_open = |pr: &&&Value| pr["state"] == "OPEN";
-    let Some(pr) = own.iter().find(is_open).or(own.first()) else {
+    let ours = |pr: &&Value| {
+        let ended = pr["closedAt"].as_str();
+        pr["isCrossRepository"] == false && ended.is_none_or(|ended| ended >= since)
+    };
+    Ok(found.iter().filter(ours).cloned().collect())
+}
+
+/// The PR that speaks for the order, from those of each of its branches, the one
+/// it works on now first: a merged one, else an open one, else the last one
+/// closed on the branch of now.
+fn read(branches: &[Vec<Value>]) -> Result<Option<Read>, String> {
+    let is = |state: &'static str| move |pr: &&Value| pr["state"] == state;
+    let all = || branches.iter().flatten();
+    let now = branches.first().and_then(|prs| prs.first());
+    let Some(pr) = all()
+        .find(is("MERGED"))
+        .or_else(|| all().find(is("OPEN")))
+        .or(now)
+    else {
         return Ok(None);
     };
     let base = &pr["baseRef"];
-    if base.is_null() {
+    let merged = pr["state"] == "MERGED";
+    // The base of a merged PR can go: what it asked for is then lost.
+    if base.is_null() && !merged {
         return Err(format!("its base branch {} is gone", pr["baseRefName"]));
     }
     let head = text(&pr["headRefOid"])?;
@@ -171,9 +186,8 @@ fn read(answer: &Value) -> Result<Option<Read>, String> {
     if commit["oid"] != head.as_str() {
         return Err("GitHub is still taking the last push in".into());
     }
-    let state = text(&pr["state"])?;
-    let onto = if state == "MERGED" {
-        Onto::ParentOf(text(&pr["mergeCommit"]["oid"])?)
+    let onto = if merged {
+        Onto::Merge(text(&pr["mergeCommit"]["oid"])?)
     } else {
         Onto::Tip(text(&base["target"]["oid"])?)
     };
@@ -181,11 +195,15 @@ fn read(answer: &Value) -> Result<Option<Read>, String> {
         pull: Pull {
             number: pr["number"].as_i64().ok_or("GitHub gave no PR number")?,
             url: text(&pr["url"])?,
-            state,
+            state: text(&pr["state"])?,
             draft: pr["isDraft"] == true,
-            open: own.iter().filter(is_open).count(),
+            open: all().filter(is("OPEN")).count(),
             base: text(&pr["baseRefName"])?,
-            checks: checks(base, commit)?,
+            checks: if base.is_null() {
+                Vec::new()
+            } else {
+                checks(base, commit)?
+            },
             head,
             behind: true,
             change: String::new(),
@@ -225,6 +243,12 @@ impl Orders {
         self.git(repo, &["cat-file", "-e", &commit]).await.is_ok()
     }
 
+    /// The object id of a revision.
+    async fn name(&self, repo: &str, revision: &str) -> Result<String, String> {
+        let id = self.git(repo, &["rev-parse", "--verify", revision]).await?;
+        Ok(id.trim().to_string())
+    }
+
     /// The digest and the raw list of what changes between two commits.
     pub(super) async fn change(
         &self,
@@ -237,26 +261,13 @@ impl Orders {
         Ok((sha256_hex(&raw), raw))
     }
 
-    /// The order's PR as it stands, none when its branch has none.
-    pub(super) async fn look(
-        &self,
-        order: &Order,
-        floors: &[String],
-    ) -> Result<Option<Pull>, String> {
-        let gh = self.gh.as_deref().ok_or("no [binaries] gh in fleet.toml")?;
-        let Some(branch) = &order.branch else {
-            return Ok(None);
-        };
-        let repo = &order.repo;
-        let origin = self.git(repo, &["remote", "get-url", "origin"]).await?;
-        let slug = ORIGIN
-            .captures(origin.trim())
-            .ok_or_else(|| format!("{repo} has no GitHub origin"))?[1]
-            .to_string();
-        let (owner, name) = slug.split_once('/').unwrap_or_default();
+    /// The PRs of one branch, as GitHub tells them.
+    async fn ask(&self, gh: &str, owner: &str, name: &str, branch: &str) -> Result<Value, String> {
         let args = [
             "api".to_string(),
             "graphql".into(),
+            "-f".into(),
+            format!("branch={branch}"),
             "--hostname".into(),
             "github.com".into(),
             "-f".into(),
@@ -265,8 +276,6 @@ impl Orders {
             format!("owner={owner}"),
             "-f".into(),
             format!("name={name}"),
-            "-f".into(),
-            format!("branch={branch}"),
         ];
         let options = ReadCommandOptions {
             health: self.storage.health_recorder(),
@@ -275,11 +284,34 @@ impl Orders {
         };
         let answer = read_command(gh, &args, TIMEOUT_MS, Some(&options)).await;
         let answer = crate::daemon::gh::checked(answer, |line| (self.log)(line))?;
-        let answer: Value = serde_json::from_str(&answer).map_err(|error| error.to_string())?;
-        let Some(Read { mut pull, onto }) = read(&answer)? else {
+        serde_json::from_str(&answer).map_err(|error| error.to_string())
+    }
+
+    /// The order's PR as it stands, none when its branches have none.
+    pub(super) async fn look(
+        &self,
+        order: &Order,
+        floors: &[String],
+    ) -> Result<Option<Pull>, String> {
+        let gh = self.gh.as_deref().ok_or("no [binaries] gh in fleet.toml")?;
+        let repo = &order.repo;
+        let origin = self.git(repo, &["remote", "get-url", "origin"]).await?;
+        let slug = ORIGIN
+            .captures(origin.trim())
+            .ok_or_else(|| format!("{repo} has no GitHub origin"))?[1]
+            .to_string();
+        let (owner, name) = slug.split_once('/').unwrap_or_default();
+        let earlier = order.branches.iter();
+        let earlier = earlier.filter(|known| Some(*known) != order.branch.as_ref());
+        let mut found = Vec::new();
+        for branch in order.branch.iter().chain(earlier) {
+            let answer = self.ask(gh, owner, name, branch).await?;
+            found.push(own(&answer, &order.created_at)?);
+        }
+        let Some(Read { mut pull, onto }) = read(&found)? else {
             return Ok(None);
         };
-        let (Onto::Tip(landed) | Onto::ParentOf(landed)) = &onto;
+        let (Onto::Tip(landed) | Onto::Merge(landed)) = &onto;
         if !self.holds(repo, landed).await || !self.holds(repo, &pull.head).await {
             // By commit: a merged branch may be gone.
             let args = [
@@ -292,17 +324,22 @@ impl Orders {
             ];
             self.git(repo, &args).await?;
         }
-        let onto = match &onto {
+        let before = match &onto {
             Onto::Tip(tip) => tip.clone(),
-            Onto::ParentOf(merge) => {
-                let parent = format!("{merge}^1");
-                let args = ["rev-parse", "--verify", &parent];
-                self.git(repo, &args).await?.trim().to_string()
+            Onto::Merge(merge) => self.name(repo, &format!("{merge}^1")).await?,
+        };
+        let args = ["merge-base", &before, &pull.head];
+        let fork = self.git(repo, &args).await?;
+        let fork = fork.trim();
+        pull.behind = match &onto {
+            Onto::Tip(tip) => fork != tip,
+            // However GitHub merged it: the result is the tree that was checked,
+            // or the base brought more.
+            Onto::Merge(merge) => {
+                self.name(repo, &format!("{merge}^{{tree}}")).await?
+                    != self.name(repo, &format!("{}^{{tree}}", pull.head)).await?
             }
         };
-        let fork = self.git(repo, &["merge-base", &onto, &pull.head]).await?;
-        let fork = fork.trim();
-        pull.behind = fork != onto;
         let (digest, raw) = self.change(repo, fork, &pull.head).await?;
         pull.change = digest;
         pull.raised = raised(&raw, floors);

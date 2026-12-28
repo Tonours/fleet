@@ -21,6 +21,8 @@ pub enum Standing {
     Declared,
     /// Something outside runs.
     Waiting,
+    /// It was given for the PR as last read, which can have moved since.
+    Unread,
     Missing,
 }
 
@@ -52,6 +54,16 @@ pub struct Judgement {
 }
 
 impl Judgement {
+    /// Takes back what only the PR could prove, once its last read is old.
+    pub fn doubt(&mut self) {
+        let of_pr = |piece: &&mut Piece| ![PLAN, ARCHIVE].contains(&piece.name.as_str());
+        for piece in self.evidence.iter_mut().filter(of_pr) {
+            if piece.state.is_given() {
+                piece.state = Standing::Unread;
+            }
+        }
+    }
+
     /// The piece to give first: the plan, then a check that did not pass, then
     /// the others in the recipe's order.
     pub fn first_missing(&self) -> Option<&Piece> {
@@ -131,7 +143,21 @@ fn piece(asked: &Evidence, facts: &[OrderFact], pull: Option<&Pull>) -> Piece {
             Some("no READY plan was handed over with `fleet order plan`".into()),
         ),
         CHECKS => pull.map_or_else(no_pr, checks),
-        LOCAL | SPEC => pull.map_or_else(no_pr, |pull| submitted(facts, pull)),
+        LOCAL => pull.map_or_else(no_pr, |pull| submitted(facts, pull)),
+        SPEC if last(facts, "submit").is_some_and(|fact| {
+            // It answers one plan.
+            fact.body["plan"].as_str() != plan_digest(facts)
+        }) =>
+        {
+            (
+                Standing::Missing,
+                Some(
+                    "the plan changed: say how the change answers it with `fleet order submit`"
+                        .into(),
+                ),
+            )
+        }
+        SPEC => pull.map_or_else(no_pr, |pull| submitted(facts, pull)),
         ARCHIVE if archived(facts) => (Standing::Given, None),
         ARCHIVE => (
             Standing::Missing,

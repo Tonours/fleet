@@ -1070,6 +1070,13 @@ fn a_change_is_handed_over_as_github_has_it_and_counts_for_itself_alone() {
         orders.sweep().await.expect("sweep");
         let status = orders.status(&line.thread()).expect("status");
         assert_eq!(status["stale"], true);
+        assert_eq!(state_of(&status, "checks.local"), "unread");
+        line.answer(&[line.pull(|_| {})]);
+        orders.sweep().await.expect("sweep");
+        line.gh.set(&json!({"stderr": "gh: HTTP 502", "exit": 1}));
+        let error = orders.submit(&line.thread(), Some(&said)).await;
+        assert!(error.expect_err("unread").message().contains("not read"));
+        assert_eq!(show(&orders, &line.id)["stale"], true);
         line.commit("again.txt");
         let changed = line.look(&[line.pull(|_| {})]).await;
         assert_eq!(state_of(&changed, "checks.local"), "missing");
@@ -1124,5 +1131,25 @@ fn only_the_archive_of_the_plan_handed_over_is_kept() {
         orders.plan(&line.thread()).expect("go");
         let shown = orders.status(&line.thread()).expect("status");
         assert_eq!(state_of(&shown, "plan.archived"), "missing");
+    });
+}
+
+#[test]
+fn another_plan_asks_again_how_the_change_answers_it() {
+    run(async {
+        let line = Line::new(&HANDED.replace("plan.archived", "plan.ready")).await;
+        line.hand_plan();
+        line.answer(&[line.pull(|_| {})]);
+        let orders = line.orders();
+        let said = json!({"checks": "all pass", "spec": "as asked"});
+        let shown = orders.submit(&line.thread(), Some(&said)).await;
+        assert_eq!(shown.expect("handed over")["phase"], "ready");
+        let plan = Path::new(&line.dir).join("PLAN.md");
+        std::fs::write(plan, "# More\n- Status: READY\n").expect("plan");
+        orders.plan(&line.thread()).expect("go");
+        let shown = orders.status(&line.thread()).expect("status");
+        assert_eq!(shown["phase"], "reviewing");
+        assert_eq!(state_of(&shown, "review.spec"), "missing");
+        assert_eq!(state_of(&shown, "checks.local"), "declared");
     });
 }

@@ -234,7 +234,11 @@ impl Orders {
         })?;
         let facts = self.storage.order_facts(&order.id)?;
         let pull = seen(order);
-        Ok((judge(&asked.evidence, &facts, pull.as_ref()), pull))
+        let mut judgement = judge(&asked.evidence, &facts, pull.as_ref());
+        if self.stale(order) {
+            judgement.doubt();
+        }
+        Ok((judgement, pull))
     }
 
     /// Looks at the PR of every open order, once.
@@ -249,19 +253,26 @@ impl Orders {
             match self.look_at(&order).await {
                 Ok(held) => self.looked(&order.id, held),
                 Err(Look::Storage(error)) => return Err(error),
-                Err(Look::Unread(why)) => {
-                    let said = format!("orders: {} is not read: {why}", order.id);
-                    let known = self
-                        .looks
-                        .borrow_mut()
-                        .insert(order.id.clone(), Err(why.clone()));
-                    if known != Some(Err(why)) {
-                        (self.log)(&said);
-                    }
-                }
+                Err(Look::Unread(why)) => self.unread(&order.id, &why),
             }
         }
         Ok(())
+    }
+
+    /// Notes why an order could not be read, and says it once.
+    fn unread(&self, order: &str, why: &str) {
+        let look = Err(why.to_string());
+        let known = self.looks.borrow_mut().insert(order.into(), look.clone());
+        if known != Some(look) {
+            (self.log)(&format!("orders: {order} is not read: {why}"));
+        }
+    }
+
+    /// Whether the PR last read is not the one of now, for all this daemon knows.
+    fn stale(&self, order: &Order) -> bool {
+        order.closed_at.is_none()
+            && order.seen.is_some()
+            && !matches!(self.looks.borrow().get(&order.id), Some(Ok(())))
     }
 
     /// Notes that an order was read; one that moved during the read was not.
@@ -335,10 +346,7 @@ impl Orders {
             .thread(&order.thread)?
             .map(|thread| thread.state);
         let (judgement, pull) = self.judged(order)?;
-        let looks = self.looks.borrow();
-        let look = looks.get(&order.id);
-        let stale = order.closed_at.is_none() && pull.is_some() && !matches!(look, Some(Ok(())));
-        let (who, action) = match look {
+        let (who, action) = match self.looks.borrow().get(&order.id) {
             Some(Err(why)) if order.closed_at.is_none() && pull.is_some() => (
                 "fleet",
                 format!("reads the PR again; the last try failed: {why}"),
@@ -367,7 +375,7 @@ impl Orders {
             "thread": { "id": order.thread, "state": state },
             "pr": pull.map(|pull| pull.url),
             "hold": judgement.hold,
-            "stale": stale,
+            "stale": self.stale(order),
             "next": { "who": who, "action": action },
         }))
     }
@@ -458,6 +466,8 @@ impl Orders {
         if plan_digest(&facts) != Some(&digest) {
             let phase = match order.phase {
                 OrderPhase::Admitted | OrderPhase::Planning => OrderPhase::Building,
+                // What was said of the last plan says nothing of this one.
+                OrderPhase::Ready => OrderPhase::Reviewing,
                 later => later,
             };
             let body = json!({ "digest": digest });
@@ -485,6 +495,22 @@ impl Orders {
         })
     }
 
+    /// The commit of a folder that holds nothing else to push.
+    async fn pushed(&self, dir: &str) -> Result<String, String> {
+        let args = ["status", "--porcelain", "-z", "--untracked-files=all"];
+        let changed = self.git(dir, &args).await?;
+        if let Some(file) = changed
+            .split('\0')
+            .find(|c| !["", "?? PLAN.md"].contains(c))
+        {
+            return Err(format!(
+                "this folder has a change that is neither committed nor ignored: {file}"
+            ));
+        }
+        let args = ["rev-parse", "--verify", "HEAD"];
+        Ok(self.git(dir, &args).await?.trim().to_string())
+    }
+
     /// Hands the pushed change of `thread`'s order over: its agent says it is
     /// done, checked and what was asked. Fleet binds that to the change it reads
     /// itself, so it stops counting at the next one.
@@ -505,37 +531,27 @@ impl Orders {
             ));
         }
         let asked = asked(&order.recipe).map_err(refused)?;
-        let args = ["status", "--porcelain", "-z", "--untracked-files=all"];
-        let changed = self.git(&thread.dir, &args).await.map_err(refused)?;
-        if let Some(file) = changed
-            .split('\0')
-            .find(|c| !["", "?? PLAN.md"].contains(c))
-        {
-            return Err(refused(format!(
-                "this folder has a change that is neither committed nor ignored: {file}"
-            )));
-        }
-        let args = ["rev-parse", "--verify", "HEAD"];
-        let here = self.git(&thread.dir, &args).await.map_err(refused)?;
         for _ in 0..3 {
             // The order as it was before the read: a step taken meanwhile voids it.
             let order = self.carried(thread, "order submit")?;
-            let pull = self
-                .look(&order, &asked.floors)
-                .await
-                .map_err(|why| refused(format!("the PR is not read, run it again: {why}")))?;
+            let pull = self.look(&order, &asked.floors).await.map_err(|why| {
+                self.unread(&order.id, &why);
+                refused(format!("the PR is not read, run it again: {why}"))
+            })?;
+            // After the read, which left time for an edit.
+            let here = self.pushed(&thread.dir).await.map_err(refused)?;
             let Some(pull) = pull.filter(|pull| pull.state == "OPEN") else {
                 return Err(refused("open the draft PR of this branch first".into()));
             };
-            if pull.head != here.trim() {
+            if pull.head != here {
                 return Err(refused(format!(
-                    "GitHub has {} and this folder {}: push, then run it again",
-                    pull.head,
-                    here.trim()
+                    "GitHub has {} and this folder {here}: push, then run it again",
+                    pull.head
                 )));
             }
             body["head"] = json!(pull.head);
             body["change"] = json!(pull.change);
+            body["plan"] = json!(plan_digest(&self.storage.order_facts(&order.id)?));
             let step = self
                 .storage
                 .step_order(&order, order.phase, "submit", "agent", &body)?;

@@ -889,7 +889,7 @@ export function inSight(page: Page) {
     const all = (what: string, within: ParentNode = document) => [...within.querySelectorAll(what)].filter(seen).map(name);
     const controls = 'button, a[href], summary, textarea, input';
     const foot = document.querySelector('[data-part=composer]')!.getBoundingClientRect();
-    const columns = [...document.querySelectorAll('[data-part=split] > *')];
+    const columns = [...document.querySelectorAll('[data-part=split] > :not([data-part=edge])')];
     return {
       columns: columns.map((column) => words(column).join(' ')),
       sizes: [...sizes],

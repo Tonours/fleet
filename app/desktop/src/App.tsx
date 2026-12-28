@@ -12,6 +12,7 @@ import { Dialog } from '#components/ui/dialog';
 import { pendingId, type Draft } from './decisions';
 import { spaces } from './desktop';
 import { shortName, wholeName } from './names';
+import { Split } from './Split';
 import { Workspace } from './Workspace';
 import {
   dateLabel,
@@ -378,7 +379,7 @@ export default function App() {
           close={() => setDiagnosticsOpen(false)}
         />
       )}
-      <div data-part="split" data-columns={columns ? '' : undefined} className="relative grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)]">
+      <Split columns={columns}>
         {/* Its height is the one of its columns: what is pinned in them counts from it, not from the window. */}
         <div className="relative flex min-h-0 min-w-0 flex-col [container-type:size]">
           <main
@@ -436,9 +437,7 @@ export default function App() {
             )}
           </main>
         </div>
-        <div id="side-pane" />
-        <div id="list-pane" />
-      </div>
+      </Split>
     </PollClock>
   );
 }

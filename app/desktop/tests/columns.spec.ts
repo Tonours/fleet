@@ -65,7 +65,7 @@ const edges = (page: Page, selector: string) =>
 /** The bar, the columns, their heads and what starts them, the fields and the text over the first one. */
 const frame = async (page: Page) => ({
   bar: await edges(page, 'header:has(nav)'),
-  columns: await edges(page, '[data-part=split] > *, #side-pane > aside'),
+  columns: await edges(page, '[data-part=split] > :not([data-part=edge]), #side-pane > aside'),
   heads: await edges(page, '[data-part=split] [data-part=head]'),
   starts: (await edges(page, '[data-part=split] [data-part=head] > :first-child')).map(([left]) => left),
   text: (await edges(page, 'main [data-part=transcript]')).map(([left, , right]) => [left, right]),
@@ -199,6 +199,18 @@ for (const width of [600, 1280, 1512, 2560])
     );
     await whole(page, 'Fleet');
     expect(await cut(page), 'Fleet').toEqual([]);
+    const lines = await page.getByRole('separator', { name: /^Largeur/ }).all();
+    expect(lines).toHaveLength(width < 1200 ? 0 : width < 2200 ? 1 : 2);
+    for (const line of lines) {
+      for (const to of [0, width]) {
+        await line.hover();
+        await page.mouse.down();
+        await page.mouse.move(to, 400);
+        expect(await cut(page), `Fleet, a line at ${to}`).toEqual([]);
+        await page.mouse.up();
+      }
+      await line.dblclick();
+    }
     for (const [key, space] of [['p', 'Mes PR'], ['3', 'Reviews']]) {
       await page.keyboard.press(key);
       await expect(tab(page, space)).toHaveAttribute('aria-current', 'page');

@@ -773,13 +773,13 @@ async function meets(page: Page, rig: Day, end: string) {
     return q.message || q.operation ? settled.then(() => handle(q)) : handle(q);
   }) as typeof handle;
   await sends(page);
-  await expect(chief(page)).not.toBeEditable();
+  if (end === 'has its receipt') await expect(chief(page)).not.toBeEditable();
+  else await expect(chief(page)).toHaveValue('');
   await opens(page, 'Filtres de recherche');
   await goesOn(page).click();
   await expect(chief(page)).toBeFocused();
   if (end !== 'has its receipt') {
     await expect(page.locator('[data-part=message]').last(), 'its words show in the thread').toContainText('Finalement, oui.Envoi…');
-    await expect(chief(page)).not.toBeEditable();
   }
   await expect(chief(page), 'its receipt holds its own words and no other').toHaveValue(end === 'has its receipt' ? 'Finalement, oui.' : '');
   await expect(goesOn(page), 'the text stays where it is until the field for the Chief has it').toBeVisible();

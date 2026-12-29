@@ -239,6 +239,29 @@ test('AC-4 · Mes PR and Reviews say what the message is about, in a line that l
   expect(sent.message).toMatch(/^Réf : review:[^\n]+\n\nPeux-tu vérifier ce point \?$/);
 });
 
+for (const kept of [true, false])
+  test(`a subject opened while a message leaves takes nothing of what is typed ahead, ${kept ? 'once it is received' : 'and nothing when it is refused'}`, { tag: '@flow' }, async ({ page }) => {
+    const rig = await open(page, personal, true, true);
+    const { handle } = rig.chat;
+    let answer: (() => void) | undefined;
+    rig.chat.handle = (q) =>
+      q.message ? (new Promise((done) => (answer = () => done(kept ? handle(q) : 'rejected'))) as never) : handle(q);
+    await composer(page).fill('Classe le dossier.');
+    await composer(page).press('Enter');
+    await expect(composer(page)).toHaveValue('');
+    await composer(page).pressSequentially('Puis préviens-moi.');
+    await expect.poll(() => !!answer).toBe(true);
+
+    await nav(page).getByRole('button', { name: /^Mes PR/ }).click();
+    await page.getByRole('button', { name: 'En parler à Fleet' }).click();
+    await expect(composer(page)).toHaveValue('Puis préviens-moi.');
+    answer!();
+    await expect(about(page)).toHaveText('À propos de la PR #42 · atelier/portail');
+    await expect(composer(page)).toHaveValue('');
+    await about(page).getByRole('button', { name: 'Retirer, et reprendre ton brouillon' }).click();
+    await expect(composer(page)).toHaveValue(kept ? 'Puis préviens-moi.' : 'Classe le dossier.\n\nPuis préviens-moi.');
+  });
+
 test('Live streaming displays thinking and tool steps while pending and collapses them when answered', { tag: '@flow' }, async ({ page }) => {
   let stepPhase: 'pending' | 'answered' = 'pending';
   let tick = 0;

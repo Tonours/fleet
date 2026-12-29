@@ -1013,6 +1013,12 @@ export function Conversation({
   const [unseen, setUnseen] = useState({ latest: false, request: false });
   useLayoutEffect(() => place.attach(transcript.current!, foot.current!, setUnseen), [place]);
 
+  /** What the owner has just sent. It shows at once, and its words stay in the draft until its receipt. */
+  const [leaving, leave] = useState<{ operation: string; message: string; sent: number }>();
+  /** What the owner writes while a message leaves. It joins the field once the receipt says what stays there. */
+  const [ahead, writeAhead] = useState('');
+  const leaves = !!leaving && busy && !uncertain;
+  const written = leaves ? ahead : draft;
   useLayoutEffect(() => {
     const el = composerInput.current;
     if (!el) return;
@@ -1022,7 +1028,7 @@ export function Conversation({
     typing.current = false;
     // Under 30rem of height the field is not pinned: a line typed pushes its button below the fold. Bring it back.
     if (taller) el.closest('[data-part=composer]')?.scrollIntoView({ block: 'nearest' });
-  }, [draft]);
+  }, [written]);
   useItsEnd(composerInput, about);
   const [storageIssue, setStorageIssue] = useState(false);
   const alive = useRef(true);
@@ -1034,8 +1040,6 @@ export function Conversation({
   const last = page?.loadedBefore ? undefined : page?.turns.at(-1);
   /** What the owner has sent, at once or through the queue. The view follows each one once it shows. */
   const sent = useRef(new Set<string>());
-  /** What the owner has just sent. It shows at once, and its words stay in the draft until its receipt. */
-  const [leaving, leave] = useState<{ operation: string; message: string; sent: number }>();
   useLayoutEffect(() => {
     if (leaving) place.follow(true);
   }, [leaving, place]);
@@ -1043,6 +1047,14 @@ export function Conversation({
     /** Once its draft has gone too: until then its words would come back in the field for a moment. */
     if (!busy && page?.turns.some(({ operation }) => operation === leaving?.operation)) leave(undefined);
   }, [page, busy, leaving]);
+  useLayoutEffect(() => {
+    if (!ahead || busy || uncertain) return;
+    const stays = inField(latest.current);
+    typing.current = true;
+    wrote.current.add(latest.current.proposals.at(-1)?.canonical);
+    write(typed(latest.current, stays ? `${stays}\n\n${ahead}` : ahead));
+    writeAhead('');
+  }, [ahead, busy, uncertain]);
   useLayoutEffect(() => {
     const shown = page?.turns.filter((turn) => sent.current.delete(turn.operation));
     if (shown?.length) place.follow(true);
@@ -1084,6 +1096,13 @@ export function Conversation({
       setStorageIssue(true);
       return false;
     }
+  }
+  /** The owner changes what the field shows. */
+  function type(text: string) {
+    typing.current = true;
+    if (leaves) return writeAhead(text);
+    wrote.current.add(about?.canonical);
+    write(typed(latest.current, text));
   }
   /** The files being read, by what they are for. */
   const reads = useRef(new Set<{ about?: string }>());
@@ -1128,7 +1147,8 @@ export function Conversation({
   useLayoutEffect(() => {
     if (!reference || !page) return;
     const base = over(newest().writing, latest.current, wrote.current);
-    if ((busy || uncertain) && joins(base, reference)) return;
+    /** What is typed ahead goes to the field it was typed in: the reference waits until it is there. */
+    if ((busy || uncertain) && (ahead || joins(base, reference))) return;
     const next = propose(base, reference, [...attachments, ...reads.current]);
     const top = next.proposals.at(-1)?.canonical;
     const prior = base.proposals.find((one) => !next.proposals.some((kept) => kept.canonical === one.canonical));
@@ -1138,7 +1158,7 @@ export function Conversation({
       wrote.current.add(top);
     }
     onReferenced?.();
-  }, [reference, page, busy, uncertain]);
+  }, [reference, page, busy, uncertain, ahead]);
 
   useEffect(() => {
     if (!active || scope.disabled || busy || (!id.current && paused)) return;
@@ -1857,11 +1877,7 @@ export function Conversation({
     scope,
     field: composerInput,
     text: draft,
-    write: (text) => {
-      typing.current = true;
-      wrote.current.add(about?.canonical);
-      write(typed(latest.current, text));
-    },
+    write: type,
     harness: activeProfile?.provider,
     commands: about || files.length ? [] : [
       ...(clearKey ? [{ name: 'clear', says: 'Effacer l’affichage', run: clearView }] : []),
@@ -1952,6 +1968,7 @@ export function Conversation({
                       clearDecisions();
                       clearDrafts(scope);
                       write({ own: '', proposals: [] });
+                      writeAhead('');
                     }}
                   >
                     <p>
@@ -2225,13 +2242,9 @@ export function Conversation({
                     : messageAvailable ? 'Écrire au Chief…' : 'Préparer un brouillon…'
               }
               rows={1}
-              readOnly={busy || uncertain}
-              value={leaving && busy ? '' : draft}
-              onChange={(e) => {
-                typing.current = true;
-                wrote.current.add(about?.canonical);
-                write(typed(latest.current, e.target.value));
-              }}
+              readOnly={(busy && !leaves) || uncertain}
+              value={written}
+              onChange={(e) => type(e.target.value)}
               onPaste={onPaste}
               {...completion.field}
               onKeyDown={(e) => {

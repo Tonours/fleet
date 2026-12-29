@@ -63,8 +63,6 @@ test('A whole name leaves with Enter, and Escape closes the list alone', { tag: 
   await expect(list(page)).toBeVisible();
   await page.keyboard.press('Enter');
   await expect.poll(rig.sent).toEqual(['/pr']);
-  // The field takes no letter until the daemon has the message.
-  await expect(composer(page)).toBeEditable();
   await composer(page).pressSequentially('un chemin /Users/pr');
   await expect(list(page)).toHaveCount(0);
 });

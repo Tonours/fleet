@@ -190,6 +190,21 @@ fn an_order_starts_only_on_a_project_that_takes_them_and_a_recipe_fleet_reads() 
 }
 
 #[test]
+fn a_request_too_long_for_a_reviewer_starts_no_order() {
+    run(async {
+        let made = repos();
+        let env = setup(vec![spec(&made.clone)]);
+        recipe(&env, RECIPE);
+        let task = "a".repeat(64 * 1024 + 1);
+        let asked = json!({"project": "p1", "slug": "long", "task": task});
+        let error = orders(&env, spec(&made.clone)).start(Some(&asked)).await;
+        let error = error.expect_err("too long");
+        assert!(error.message().contains("64 KiB"), "{}", error.message());
+        assert_eq!(count(&env, "factory_orders"), 0);
+    });
+}
+
+#[test]
 fn an_order_and_its_thread_are_written_together_or_not_at_all() {
     let env = setup(vec![]);
     let thread = |id: &str| NewThread {

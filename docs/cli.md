@@ -370,7 +370,7 @@ fleet order show o4k2m9x7qa
 fleet order abandon o4k2m9x7qa --reason "The plan solves another problem."
 ```
 
-`fleet order start` records the order and starts its thread, which writes a plan. The project's file needs `orders: true` ([Configuration](configuration.md#project-files)). The same project, slug, repository and task answer the order already open, with `"created": false`, and start nothing. The start takes no place in the project's `queue` and does not use its `relay`.
+`fleet order start` records the order and starts its thread, which writes a plan. The project's file needs `orders: true` ([Configuration](configuration.md#project-files)). The same project, slug, repository and task answer the order already open, with `"created": false`, and start nothing. A task takes at most 64 KiB. The start takes no place in the project's `queue` and does not use its `relay`.
 
 The order keeps the text and digest of `workflow/runtime/factory-recipe.json`, read in the Claude home where Etabli installs it. A later recipe does not change an open order. A missing recipe, or one with another `schema_version`, refuses the start.
 

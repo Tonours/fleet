@@ -27,6 +27,9 @@ mod judge;
 mod look;
 mod review;
 
+/// A reviewer is given the whole request as one argument, which Linux holds to
+/// 128 KiB.
+const MAX_REQUEST_BYTES: usize = 64 * 1024;
 /// The only tier an order runs at (ADR 0055).
 const TIER: &str = "standard";
 const SCHEMA: i64 = 1;
@@ -173,6 +176,12 @@ impl Orders {
         let project = text(&fields, "project")?;
         let slug = text(&fields, "slug")?;
         let task = text(&fields, "task")?;
+        if task.len() > MAX_REQUEST_BYTES {
+            return Err(CallError::Range(format!(
+                "the request of an order takes at most {} KiB: put the rest in a file of the repository",
+                MAX_REQUEST_BYTES / 1024
+            )));
+        }
         let Some(spec) = self.projects.get(&project) else {
             return Err(CallError::Range(format!("unknown project {project}")));
         };

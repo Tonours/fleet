@@ -138,19 +138,6 @@ impl Threads {
                     continue;
                 }
             }
-            // What would start a new turn for an order put aside waits for its owner to take
-            // it up. Somebody who speaks to its agent, and a session being replaced, do not.
-            let waits = matches!(
-                wake.rule,
-                WakeRuleName::QuestionAnswered
-                    | WakeRuleName::Resumed
-                    | WakeRuleName::TurnFailed
-                    | WakeRuleName::JobDone
-                    | WakeRuleName::Worker
-            );
-            if waits && aside {
-                continue;
-            }
             // Only failed checks wake the agent of an order, and none does while its
             // owner put it aside: what still fails is said once they take it up.
             let of_order = match wake.rule {
@@ -161,6 +148,11 @@ impl Threads {
             };
             if of_order.is_some() && (wake.rule != WakeRuleName::ChecksFailed || aside) {
                 self.storage.drop_wake(&wake.key)?;
+                continue;
+            }
+            // Whatever else would give a new turn to an order put aside waits for its
+            // owner to take it up, unless somebody speaks to its agent.
+            if aside && wake.rule != WakeRuleName::Asked {
                 continue;
             }
             // Drop any pending dry-run autofix wakes left over from retired pr-review-watch.
@@ -207,6 +199,7 @@ impl Threads {
                 .collect()
         };
         let ours = named || !wakes.is_empty();
+        let spoken = wakes.iter().any(|wake| wake.rule == WakeRuleName::Asked);
         if thread.state != ThreadState::Sleeping
             && !(matches!(thread.state, ThreadState::Working | ThreadState::Blocked) && ours)
         {
@@ -303,18 +296,20 @@ impl Threads {
                 }
                 self.record_launch(&project.slug, &thread, &mut label);
                 let harness = self.harness(&project, &session_thread);
-                let started = self
-                    .panes
-                    .start(PaneRequest {
-                        label,
-                        name: id.to_string(),
-                        timeout_ms: start_timeout_ms(&harness),
-                        harness,
-                        cwd: thread.dir.clone(),
-                        agent: None,
-                        thread: Some(id.to_string()),
-                    })
-                    .await?;
+                let request = PaneRequest {
+                    label,
+                    name: id.to_string(),
+                    timeout_ms: start_timeout_ms(&harness),
+                    harness,
+                    cwd: thread.dir.clone(),
+                    agent: None,
+                    thread: Some(id.to_string()),
+                };
+                let started = if spoken {
+                    self.panes.start_for(request).await?
+                } else {
+                    self.panes.start(request).await?
+                };
                 let (started, blocked) = match started {
                     PaneStartResult::Paused => return Ok(()),
                     PaneStartResult::Failed { error } => {
@@ -398,10 +393,15 @@ impl Threads {
         if self.mission_held(id)? || self.review_wake_held(&wakes)? {
             return Ok(());
         }
-        let typed = self
-            .panes
-            .prompt(session.clone(), text, HANDOFF_TIMEOUT_MS, Some(false))
-            .await?;
+        let typed = if spoken {
+            self.panes
+                .say(session.clone(), text, HANDOFF_TIMEOUT_MS, Some(false))
+                .await?
+        } else {
+            self.panes
+                .prompt(session.clone(), text, HANDOFF_TIMEOUT_MS, Some(false))
+                .await?
+        };
         match typed {
             PanePromptResult::Paused => return Ok(()),
             PanePromptResult::RuntimeError { code, message } => {

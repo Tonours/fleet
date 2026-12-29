@@ -855,6 +855,7 @@ impl Orders {
         let body = json!({ "reason": reason });
         self.storage
             .step_order(&order, order.phase, "suspend", "owner", &body)?;
+        self.tell()?;
         self.summary(&self.known(&order.id)?)
     }
 

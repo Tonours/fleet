@@ -145,7 +145,7 @@ impl Threads {
         project: &ProjectSpec,
         setup: Option<Setup<'_>>,
     ) -> TResult<ThreadStartResult> {
-        if self.stands(&thread.id)? {
+        if self.mission_held(&thread.id)? {
             return Ok(Self::result(thread, StartOutcome::Paused, None));
         }
         self.note_author(thread)?;

@@ -6,7 +6,7 @@ use super::look::{CheckState, Pull};
 use super::review::{Axis, unended};
 use super::{Orders, WAKES, asked};
 use crate::daemon::socket::CallResult;
-use crate::storage::db::OrderFact;
+use crate::storage::db::{OrderFact, Storage, StorageError};
 use serde_json::{Value, json};
 use std::rc::Rc;
 
@@ -31,6 +31,14 @@ pub fn suspended(facts: &[OrderFact]) -> Option<&str> {
     let mut acts = facts.iter().rev();
     let last = acts.find(|fact| ["suspend", "resume"].contains(&fact.kind.as_str()))?;
     (last.kind == "suspend").then(|| last.body["reason"].as_str().unwrap_or_default())
+}
+
+/// Whether the thread carries an order that its owner put aside.
+pub fn put_aside(storage: &Storage, thread: &str) -> Result<bool, StorageError> {
+    let Some(order) = storage.open_order_of(thread)? else {
+        return Ok(false);
+    };
+    Ok(suspended(&storage.order_facts(&order.id)?).is_some())
 }
 
 /// What a wake or a stall is about: the same pieces missing of the same change.

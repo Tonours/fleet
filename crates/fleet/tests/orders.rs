@@ -2328,6 +2328,7 @@ fn an_order_that_waits_for_its_owner_tells_them_until_it_goes_on() {
         // Put aside it waits for nobody, although its PR is still not read.
         let aside = json!({"id": line.id, "reason": "later"});
         orders.suspend(Some(&aside)).expect("suspended");
+        assert!(told(&line.env).is_empty(), "at once");
         orders.sweep().await.expect("sweep");
         assert!(told(&line.env).is_empty());
         orders

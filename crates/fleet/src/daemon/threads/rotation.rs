@@ -628,8 +628,12 @@ impl Threads {
         id: &str,
         context_size: &ContextSizeFn,
     ) -> CallResult<()> {
-        if self.stands(id)? {
+        if self.mission_held(id)? {
             return Ok(());
+        }
+        // What somebody says to the agent waits for the note of a rotation: it is asked again later.
+        if self.put_aside(id)? {
+            return self.forget_ask(id);
         }
         let thread = self.storage.thread(id)?;
         let session = match &thread {
@@ -950,7 +954,7 @@ impl Threads {
                 session_id: Some(session.to_string()),
             }],
         )?;
-        if self.mission_held(id)? {
+        if self.stands(id)? {
             self.storage.drop_wake(&key)?;
             return Ok(());
         }
@@ -986,7 +990,7 @@ impl Threads {
             );
             return Ok(());
         }
-        if matches!(reset, Ok(PanePromptResult::Paused)) && self.mission_held(id)? {
+        if matches!(reset, Ok(PanePromptResult::Paused)) && self.stands(id)? {
             self.storage.drop_wake(&key)?;
             return Ok(());
         }

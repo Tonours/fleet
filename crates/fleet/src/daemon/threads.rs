@@ -38,6 +38,7 @@ use super::exchange::{
     reset_guard, reset_of,
 };
 use super::jobs::{Jobs, valid_resource};
+use super::orders::drive;
 use super::panes::{
     MAX_PANE_PROMPT_BYTES, PanePromptResult, PaneRequest, PaneStartResult, PaneStatus,
     RUNTIME_DOWN, start_timeout_ms,
@@ -2229,8 +2230,12 @@ impl SweepCache {
     }
 }
 
+/// The one way of a thread to its panes. An order put aside gets no session and no
+/// turn through `start` and `prompt`, as if Fleet were paused: every caller tries
+/// again later. What somebody says to its agent goes by `start_for` and `say`.
 struct SweepPanes {
     inner: Rc<dyn ExchangePanes>,
+    storage: Rc<Storage>,
     cache: Rc<SweepCache>,
 }
 
@@ -2244,9 +2249,10 @@ impl Drop for SweepStateGuard {
 }
 
 impl SweepPanes {
-    fn new(inner: Rc<dyn ExchangePanes>) -> Rc<Self> {
+    fn new(inner: Rc<dyn ExchangePanes>, storage: Rc<Storage>) -> Rc<Self> {
         Rc::new(Self {
             inner,
+            storage,
             cache: Rc::new(SweepCache {
                 active: Cell::new(false),
                 generation: Cell::new(0),
@@ -2292,10 +2298,12 @@ impl SweepPanes {
             Ok(status)
         })
     }
-}
 
-impl ExchangePanes for SweepPanes {
-    fn start(&self, request: PaneRequest) -> LocalFuture<'static, CallResult<PaneStartResult>> {
+    fn aside(&self, thread: Option<&str>) -> Result<bool, StorageError> {
+        thread.map_or(Ok(false), |id| drive::put_aside(&self.storage, id))
+    }
+
+    fn start_for(&self, request: PaneRequest) -> LocalFuture<'static, CallResult<PaneStartResult>> {
         self.cache.clear();
         let cache = Rc::clone(&self.cache);
         let fut = self.inner.start(request);
@@ -2304,6 +2312,34 @@ impl ExchangePanes for SweepPanes {
             cache.clear();
             result
         })
+    }
+
+    fn say(
+        &self,
+        id: String,
+        text: String,
+        timeout_ms: i64,
+        wait: Option<bool>,
+    ) -> LocalFuture<'static, CallResult<PanePromptResult>> {
+        self.cache.invalidate(&id);
+        let cache = Rc::clone(&self.cache);
+        let key = id.clone();
+        let fut = self.inner.prompt(id, text, timeout_ms, wait);
+        Box::pin(async move {
+            let result = fut.await;
+            cache.invalidate(&key);
+            result
+        })
+    }
+}
+
+impl ExchangePanes for SweepPanes {
+    fn start(&self, request: PaneRequest) -> LocalFuture<'static, CallResult<PaneStartResult>> {
+        match self.aside(request.thread.as_deref()) {
+            Err(error) => Box::pin(async move { Err(error.into()) }),
+            Ok(true) => Box::pin(async { Ok(PaneStartResult::Paused) }),
+            Ok(false) => self.start_for(request),
+        }
     }
 
     fn start_prepared(
@@ -2328,15 +2364,15 @@ impl ExchangePanes for SweepPanes {
         timeout_ms: i64,
         wait: Option<bool>,
     ) -> LocalFuture<'static, CallResult<PanePromptResult>> {
-        self.cache.invalidate(&id);
-        let cache = Rc::clone(&self.cache);
-        let key = id.clone();
-        let fut = self.inner.prompt(id, text, timeout_ms, wait);
-        Box::pin(async move {
-            let result = fut.await;
-            cache.invalidate(&key);
-            result
-        })
+        let aside = self
+            .storage
+            .session(&id)
+            .and_then(|session| self.aside(session.and_then(|session| session.thread).as_deref()));
+        match aside {
+            Err(error) => Box::pin(async move { Err(error.into()) }),
+            Ok(true) => Box::pin(async { Ok(PanePromptResult::Paused) }),
+            Ok(false) => self.say(id, text, timeout_ms, wait),
+        }
     }
 
     fn read(
@@ -2609,8 +2645,8 @@ pub fn create_threads(deps: ThreadDeps) -> Rc<Threads> {
     };
     let projects = deps.fleet.projects;
     Rc::new(Threads {
+        panes: SweepPanes::new(deps.panes, Rc::clone(&deps.storage)),
         storage: deps.storage,
-        panes: SweepPanes::new(deps.panes),
         log: deps.log,
         on_fatal: deps.on_fatal,
         stopping: deps.stopping,

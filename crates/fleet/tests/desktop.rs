@@ -993,13 +993,17 @@ fn a_stopped_reply_keeps_its_words_and_ends_its_run() {
         let chief = agent_file_default("harness:\n  kind: claude\n  model: opus");
         let setup = desk(&herdr, &root, files(&[("chief-of-staff.md", &chief)]));
         let hold = root.join("hold");
+        let first = root.join("first");
+        let both = root.join("both");
         common::write_program(
             &root.join("fake-harness"),
             &format!(
-                "#!/bin/sh\ncat > /dev/null\nif [ -e '{}' ]; then\necho '{}'\nwhile sleep 0.05; do :; done\nfi\necho '{}'\n",
-                hold.display(),
+                "#!/bin/sh\ntrap '' TERM\ncat > /dev/null\nif [ -e '{hold}' ]; then\necho $$ > '{first}'\necho '{}'\nwhile :; do sleep 0.05; done\nfi\nkill -0 \"$(cat '{first}')\" 2> /dev/null && echo both > '{both}'\necho '{}'\n",
                 json!({"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Login attend"}}}),
-                json!({"type":"result","subtype":"success","is_error":false,"result":"Fini."})
+                json!({"type":"result","subtype":"success","is_error":false,"result":"Fini."}),
+                hold = hold.display(),
+                first = first.display(),
+                both = both.display(),
             ),
         );
         let mut options = setup.options();
@@ -1036,6 +1040,13 @@ fn a_stopped_reply_keeps_its_words_and_ends_its_run() {
         let stopped = read("desktop-stop", on("first")).await["turn"].clone();
         assert_eq!(stopped["state"], "interrupted", "{stopped}");
         assert_eq!(stopped["reply"], "Login attend", "{stopped}");
+        fs::remove_file(&hold).unwrap();
+        send("next", stopped["seq"].clone()).await;
+        until("next", &|turn| turn["reply"] == "Fini.").await;
+        assert!(
+            !both.exists(),
+            "the next run waits until the stopped one is gone"
+        );
         let raw = Connection::open(setup.data_dir().join("fleet.sqlite")).unwrap();
         let running = || {
             let count =
@@ -1049,10 +1060,6 @@ fn a_stopped_reply_keeps_its_words_and_ends_its_run() {
             kept["reply"], "Login attend",
             "the end of the run changes nothing"
         );
-
-        fs::remove_file(&hold).unwrap();
-        send("next", stopped["seq"].clone()).await;
-        until("next", &|turn| turn["reply"] == "Fini.").await;
         let late = read("desktop-stop", on("next")).await;
         assert_eq!(late["turn"]["state"], "answered", "{late}");
         for params in [on("nobody"), json!({"epoch": "old", "operation": "next"})] {

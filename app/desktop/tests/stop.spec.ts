@@ -51,6 +51,30 @@ test('A message stopped before any answer goes back to its field', { tag: '@flow
   expect(rig.chat.turns.map(({ state }) => state)).toEqual(['interrupted', 'interrupted']);
 });
 
+for (const what of ['a draft of another window', 'a file for the next message'])
+  test(`A stopped message does not come back over ${what}`, { tag: '@flow' }, async ({ page }) => {
+    const rig = await open(page, (board) => { board.desktop.chiefStop = true; }, true, true);
+    rig.chat.state.answering = true;
+    const words = 'Relance la CI de login';
+    await composer(page).fill(words);
+    const key = await page.evaluate((words) => Object.keys(localStorage).find((one) => localStorage.getItem(one) === words)!, words);
+    const kept = () => page.evaluate((key) => localStorage.getItem(key), key);
+    await composer(page).press('Enter');
+    await expect(stop(page)).toBeVisible();
+    await expect.poll(kept).toBeNull();
+    const other = what.startsWith('a draft') ? 'Écrit ailleurs' : null;
+    if (other) await page.evaluate(([key, other]) => localStorage.setItem(key, other), [key, other]);
+    else {
+      await page.locator('input[type=file]').first().setInputFiles({ name: 'note.txt', mimeType: 'text/plain', buffer: Buffer.from('note') });
+      await expect(page.getByText('note.txt')).toBeVisible();
+    }
+    await stop(page).click();
+    await expect(last(page)).toContainText('Réponse arrêtée.');
+    await expect(stop(page)).toHaveCount(0);
+    await expect(composer(page)).toHaveValue('');
+    expect(await kept()).toBe(other);
+  });
+
 test('A message in the queue leaves once the owner stops the reply before it', { tag: '@flow' }, async ({ page }) => {
   const rig = await answering(page);
   await composer(page).fill('Fais plutôt la CI');

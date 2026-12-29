@@ -1395,7 +1395,7 @@ export function Conversation({
   }
   const stoppable =
     !!scope.board.desktop.chiefStop && isPending && !disabled && !before.length && page?.loadedBefore === undefined;
-  /** What was written stays. A message stopped before anything was goes back to its empty field, to be corrected. */
+  /** What was written stays. A message stopped before anything was goes back to its field, unless the next one is there. */
   async function halt() {
     const operation = page?.turns.at(-1)?.operation;
     if (!stoppable || halting || !operation) return;
@@ -1405,9 +1405,9 @@ export function Conversation({
       const { turn } = await exchange(scope, 'stop', { epoch, operation });
       if (!alive.current) return;
       const text = wordsSent.current.get(operation);
-      const { own, proposals } = latest.current;
-      if (text && turn && stoppedByOwner(turn) && !turn.reply && !turn.steps?.length && !own && !proposals.length)
-        write(typed(latest.current, text));
+      const draft = over(newest().writing, latest.current, wrote.current);
+      const next = !!draft.own || draft.proposals.length > 0 || held.current.length > 0 || reads.current.size > 0;
+      if (text && turn && stoppedByOwner(turn) && !turn.reply && !turn.steps?.length && !next) write(typed(draft, text));
       reload((n) => n + 1);
     } catch {
       if (alive.current) setFeedback('Arrêt non confirmé. Réessaie.');

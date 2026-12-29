@@ -1440,6 +1440,7 @@ pub(super) fn call(
                     live_map
                         .borrow_mut()
                         .insert(operation.clone(), LiveProgress::default());
+                    core.stopped_runs_over().await;
                     let prompt = match prompt::complete(&board, prompt).await {
                         Ok(prompt) => prompt,
                         Err(error) => return on_fatal(&error),

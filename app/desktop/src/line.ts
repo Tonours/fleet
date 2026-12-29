@@ -65,6 +65,8 @@ export const written = (draft: Draft): Workflow => ({
 const long = (text: string, most: number) => [...text].length > most;
 const twice = (all: string[]) => all.find((one, i) => all.findIndex((other) => other.toLowerCase() === one.toLowerCase()) < i);
 
+const control = /\p{Cc}/u;
+
 /** What the daemon would refuse of a line, said before it is sent. */
 export function mistakes({ keep, steps, guidance }: Workflow): string[] {
   const found: (string | false | undefined)[] = [
@@ -76,6 +78,8 @@ export function mistakes({ keep, steps, guidance }: Workflow): string[] {
   found.push(path && `« ${path} » n’est pas le nom d’un seul fichier ou dossier`);
   const wide = guidance.find((line) => long(line, 300));
   found.push(wide && `Une consigne tient en 300 caractères : « ${wide.slice(0, 40)}… »`);
+  const odd = [...keep, ...guidance, ...steps.map(({ ask }) => ask)].find((line) => control.test(line));
+  found.push(odd && `« ${odd.replace(/\p{Cc}/gu, ' ').slice(0, 40)} » contient une tabulation ou un caractère invisible`);
   for (const { name, ask } of steps) {
     if (!/^[a-z0-9-]{1,32}$/.test(name)) found.push(`Le nom d’une étape s’écrit en minuscules, chiffres et tirets : « ${name || ask.slice(0, 40)} »`);
     else if (!ask) found.push(`L’étape « ${name} » ne demande rien`);

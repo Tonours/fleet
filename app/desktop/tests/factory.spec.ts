@@ -233,6 +233,28 @@ test('The owner starts an order here, and a refusal keeps what was typed', { tag
   expect(chat.factory.acted.at(-1)).toMatchObject({ act: 'start', project: 'web', slug: 'reparer-la-redirection-apres' });
 });
 
+test('An order that starts late leaves what was typed since', { tag: '@flow' }, async ({ page }) => {
+  const { holdRequest } = await factory(page, []);
+  const form = view(page).getByRole('form', { name: 'Nouvel ordre' });
+  const again = async () => {
+    await tool(page, 'Usine');
+    await list(page).getByRole('button', { name: 'Nouvel ordre' }).click();
+  };
+  await again();
+  await form.getByLabel('Demande').fill('Réparer la redirection');
+  const held = holdRequest('order');
+  await form.getByRole('button', { name: 'Lancer sur web' }).click();
+  await expect.poll(held.waiting).toBe(true);
+  await page.keyboard.press('Escape');
+  await again();
+  await form.getByLabel('Nom').fill('seconde-idee');
+  held.release({ version: 1, order: 'reparer-la-redirection', refused: null });
+  await page.keyboard.press('Escape');
+  await again();
+  await expect(form.getByLabel('Demande')).toHaveValue('Réparer la redirection');
+  await expect(form.getByLabel('Nom')).toHaveValue('seconde-idee');
+});
+
 test('An order that stopped is started again or given up, with its reason', { tag: '@flow' }, async ({ page }) => {
   const why = 'the logic review failed 2 times: no login. Mend it, then `fleet order retry export`';
   const { chat } = await factory(page, [order('export', 'reviewing', now, { title: 'Exporter', who: 'owner', hold: why, action: why })]);

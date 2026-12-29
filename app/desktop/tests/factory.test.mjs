@@ -72,6 +72,7 @@ test('a line is compared part by part, and its mistakes are said before it is se
   assert.equal(changes(plain, { ...plain, keep: ['(rien)'] }, 3).length, 1);
   assert.deepEqual(mistakes(plain), []);
   assert.equal(mistakes({ ...plain, keep: ['a/b', 'Db', 'db'], steps: [{ name: 'x', ask: '' }], guidance: ['y'.repeat(301)] }).length, 4);
+  assert.equal(mistakes({ ...plain, guidance: ['npm\tci'] }).length, 1);
   assert.deepEqual(written({ ...plain, keep: ' db \n\n', guidance: '', steps: [{ name: ' ', ask: '' }] }), { ...plain, keep: ['db'] });
 });
 

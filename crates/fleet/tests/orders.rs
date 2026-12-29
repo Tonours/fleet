@@ -33,6 +33,17 @@ fn recipe(env: &Env, text: &str) {
     let dir = Path::new(&env.dir).join("claude/workflow/runtime");
     std::fs::create_dir_all(&dir).expect("recipe folder");
     std::fs::write(dir.join("factory-recipe.json"), text).expect("recipe");
+    let pool = json!({"frontier_pool": [
+        {"family": "anthropic", "routes": [{"harness": "claude", "model": "opus"}]},
+        {"family": "openai", "routes": [{"harness": "codex", "model": "sol"}]},
+        {"family": "zai", "routes": [{"harness": "pi", "model": "zai/glm"}]}
+    ]});
+    for (name, text) in [
+        ("adversary-model-policy.json", pool),
+        ("model-routing.json", json!({"models": {}})),
+    ] {
+        std::fs::write(dir.join(name), text.to_string()).expect("policy");
+    }
 }
 
 fn orders(env: &Env, spec: fleet::config::schema::ProjectSpec) -> Rc<Orders> {
@@ -1259,18 +1270,6 @@ impl Reviewed {
         std::fs::write(&script, REVIEWER).expect("script");
         let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
         std::fs::set_permissions(&script, mode).expect("mode");
-        let pool = json!({"frontier_pool": [
-            {"family": "anthropic", "routes": [{"harness": "claude", "model": "opus"}]},
-            {"family": "openai", "routes": [{"harness": "codex", "model": "sol"}]},
-            {"family": "zai", "routes": [{"harness": "pi", "model": "zai/glm"}]}
-        ]});
-        for (name, text) in [
-            ("adversary-model-policy.json", pool),
-            ("model-routing.json", json!({"models": {}})),
-        ] {
-            let path = home.join("workflow/runtime").join(name);
-            std::fs::write(path, text.to_string()).expect("policy");
-        }
         let orders = line.orders();
         Self {
             line,
@@ -2228,9 +2227,19 @@ fn a_line_that_cannot_be_read_starts_no_order_and_can_be_mended() {
         assert!(shown["problem"].as_str().is_some());
         set_line(&orders, &shown["revision"], &json!({})).expect("mended");
         assert!(line_of(&orders)["problem"].is_null());
+        // A hand can name a reviewer Etabli does not have. The rest of its line stays.
+        let named = lines.join("p1.json");
+        std::fs::write(&named, r#"{"reviewers": ["nobody", "zai"], "wakes": 1}"#).expect("line");
+        let refused = start(&orders).await.expect_err("an unknown reviewer");
+        assert!(refused.message().contains("no reviewer of family nobody"));
+        let shown = line_of(&orders);
+        let problem = shown["problem"].as_str().expect("a problem");
+        assert!(problem.contains("no reviewer of family nobody"));
+        assert_eq!(shown["workflow"]["reviewers"], json!(["zai"]));
+        assert_eq!(shown["workflow"]["wakes"], 1);
+        set_line(&orders, &shown["revision"], &shown["workflow"]).expect("mended");
         start(&orders).await.expect("start");
 
-        let named = lines.join("p1.json");
         let whole = std::fs::read(&named).expect("line");
         let padded = [&whole[..], &b" ".repeat(65_536)[..]].concat();
         for bad in [&b"{\"keep\": [\"db\xff\"]}"[..], &padded] {
@@ -2284,11 +2293,12 @@ fn an_order_keeps_what_its_project_asked_when_it_started() {
         let refused = made.submit(&said).await.expect_err("a threat review");
         assert!(refused.message().contains("Threat review of every change"));
 
-        made.submit(&json!({"steps": {"changelog": "added"}}))
+        made.submit(&json!({"steps": {"changelog": " added\n"}}))
             .await
             .expect("handed over");
         let shown = made.settled().await;
         assert_eq!(state_of(&shown, "step.changelog"), "declared");
+        assert!(shown.to_string().contains(r#"{"changelog":"added"}"#));
         let calls = made.calls();
         assert!(
             calls.iter().all(|call| call.contains(" pi zai/glm ")),

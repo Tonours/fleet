@@ -170,6 +170,7 @@ pub enum Reply {
     Page {
         version: u8,
         at: String,
+        #[serde(default)]
         projects: Vec<String>,
         open: Vec<Row>,
         closed: Vec<Row>,

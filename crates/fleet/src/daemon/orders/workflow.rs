@@ -8,7 +8,7 @@ use crate::daemon::projects::{fs_error, only};
 use crate::daemon::socket::{CallError, CallResult};
 use crate::json::sha256_hex_of;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -187,6 +187,7 @@ impl Workflow {
         {
             return Err(format!("this order has no step {other}"));
         }
+        let mut kept = Map::new();
         for step in &self.steps {
             let text = said.get(&step.name).and_then(Value::as_str);
             let text = text.map(str::trim).unwrap_or_default();
@@ -203,8 +204,9 @@ impl Workflow {
                     super::MAX_SAID_BYTES
                 ));
             }
+            kept.insert(step.name.clone(), json!(text));
         }
-        Ok(json!(said))
+        Ok(Value::Object(kept))
     }
 
     /// What the agent of an order is told of it.
@@ -314,7 +316,10 @@ impl Orders {
     pub(super) fn recipe_of(&self, project: &str) -> CallResult<String> {
         let recipe = self.installed_recipe("order start")?;
         let own = self.own(project)?;
-        let pinned = own.added.and_then(|added| pinned(recipe, &added));
+        let pinned = own.added.and_then(|added| {
+            self.reviewers_exist(&added)?;
+            pinned(recipe, &added)
+        });
         pinned.map_err(|why| {
             CallError::Refused(format!(
                 "order start refused: {} cannot be used: {why}",
@@ -331,6 +336,21 @@ impl Orders {
         Ok(named.map(str::to_string).collect())
     }
 
+    /// Refuses a reviewer Etabli does not have.
+    fn reviewers_exist(&self, asked: &Workflow) -> Result<(), String> {
+        if asked.reviewers.is_empty() {
+            return Ok(());
+        }
+        let known = self.families()?;
+        match asked.reviewers.iter().find(|name| !known.contains(name)) {
+            Some(other) => Err(format!(
+                "Etabli has no reviewer of family {other}: {}",
+                known.join(", ")
+            )),
+            None => Ok(()),
+        }
+    }
+
     /// The line of a project: Etabli's part, which stays, and its own.
     pub fn workflow(&self, params: Option<&Value>) -> CallResult<Value> {
         let fields = record(params)?;
@@ -342,15 +362,22 @@ impl Orders {
         let own = self.own(project)?;
         let recipe = self.installed_recipe("order workflow")?;
         let base = asked(&recipe).map_err(CallError::other)?;
+        let families = self.families().unwrap_or_default();
+        let unknown = own.added.as_ref().ok();
+        let unknown = unknown.and_then(|added| self.reviewers_exist(added).err());
+        let problem = own.added.as_ref().err().cloned().or(unknown);
+        // Saving what is shown mends the file.
+        let mut added = own.added.unwrap_or_default();
+        added.reviewers.retain(|name| families.contains(name));
         Ok(json!({
             "version": 1,
             "project": project,
             "file": own.path.display().to_string(),
             "revision": own.revision,
-            "problem": own.added.as_ref().err(),
-            "workflow": own.added.unwrap_or_default(),
+            "problem": problem,
+            "workflow": added,
             "recipe": { "evidence": base.evidence, "keep": base.floors, "wakes": WAKES },
-            "families": self.families().unwrap_or_default(),
+            "families": families,
         }))
     }
 
@@ -406,15 +433,7 @@ impl Orders {
         let asked: Workflow =
             serde_json::from_value(asked).map_err(|error| refused(error.to_string()))?;
         asked.check().map_err(refused)?;
-        if !asked.reviewers.is_empty() {
-            let known = self.families().map_err(refused)?;
-            if let Some(other) = asked.reviewers.iter().find(|name| !known.contains(name)) {
-                return Err(refused(format!(
-                    "Etabli has no reviewer of family {other}: {}",
-                    known.join(", ")
-                )));
-            }
-        }
+        self.reviewers_exist(&asked).map_err(refused)?;
         if self.own(project)?.revision != revision {
             return Err(refused(format!(
                 "the line of {project} changed since it was read: read it again"

@@ -87,12 +87,12 @@ export function Acts({ scope, order, offline, acted }: { scope: Scope; order: Fu
 }
 
 /** What was typed here outlives the window that closes. */
-const kept = { task: '', slug: undefined as string | undefined, project: undefined as string | undefined };
+let kept: { task: string; slug?: string; project?: string } = { task: '' };
 
 /** A request to carry to a PR. */
 export function NewOrder({ scope, projects, offline, started }: { scope: Scope; projects: string[]; offline: boolean; started: (order: string) => void }) {
-  const [form, setForm] = useState({ ...kept });
-  const change = (part: Partial<typeof kept>) => setForm(Object.assign(kept, part) && { ...kept });
+  const [form, setForm] = useState(kept);
+  const change = (part: Partial<typeof kept>) => setForm((kept = { ...kept, ...part }));
   const here = useRef(true);
   useEffect(() => {
     here.current = true;
@@ -101,8 +101,8 @@ export function NewOrder({ scope, projects, offline, started }: { scope: Scope; 
     };
   }, []);
   const { busy, problem, send } = useAct(scope, (order) => {
-    // The form can have been left, and another request typed since.
-    if (kept.task === form.task) change({ task: '', slug: undefined });
+    // The form can have been left, and what it held changed since.
+    if (kept === form) change({ task: '', slug: undefined });
     if (here.current) started(order);
   });
   const project = form.project && projects.includes(form.project) ? form.project : projects[0];

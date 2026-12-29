@@ -123,6 +123,8 @@ pub struct Orders {
     data: PathBuf,
     /// The reviews this daemon runs, by order and axis.
     running: RefCell<HashSet<(String, &'static str)>>,
+    /// Held while a checkout for a review is made.
+    checkouts: tokio::sync::Mutex<()>,
     gh: Option<String>,
     git: String,
     log: Rc<dyn Fn(&str)>,
@@ -150,6 +152,7 @@ impl Orders {
             // The reviewer and git run in other folders.
             data: std::path::absolute(&tools.data).unwrap_or(tools.data),
             running: RefCell::default(),
+            checkouts: tokio::sync::Mutex::default(),
             looks: RefCell::default(),
             finished: RefCell::default(),
             storage,

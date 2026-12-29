@@ -18,7 +18,7 @@ use look::Pull;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
@@ -27,6 +27,7 @@ use workflow::Workflow;
 pub(crate) mod drive;
 mod finish;
 mod judge;
+mod lessons;
 mod look;
 mod page;
 mod review;
@@ -154,6 +155,8 @@ pub struct Orders {
     git: String,
     log: Rc<dyn Fn(&str)>,
     stopping: Rc<dyn Fn() -> bool>,
+    /// What went wrong in each closed order that was read.
+    troubles: RefCell<HashMap<String, Rc<BTreeSet<lessons::Trouble>>>>,
     /// How the last look at each order's PR ended, since this daemon started.
     looks: RefCell<HashMap<String, Result<(), String>>>,
     /// The last branch update and the last way out of draft of each order.
@@ -179,6 +182,7 @@ impl Orders {
             lines: tools.lines,
             running: RefCell::default(),
             checkouts: tokio::sync::Mutex::default(),
+            troubles: RefCell::default(),
             looks: RefCell::default(),
             finished: RefCell::default(),
             storage,

@@ -220,10 +220,18 @@ impl Orders {
         let projects = self.projects.snapshot();
         let taking = projects.iter().filter(|project| project.orders);
         let projects: Vec<&str> = taking.map(|project| project.slug.as_str()).collect();
+        let mut lessons = Map::new();
+        for project in &projects {
+            let found = self.proposed(project)?;
+            if found > 0 {
+                lessons.insert((*project).into(), json!(found));
+            }
+        }
         Ok(json!({
             "version": 1,
             "at": now,
             "projects": projects,
+            "lessons": lessons,
             "open": rows(&open)?,
             "closed": rows(&closed)?,
             "next": closed.last().filter(|_| more).map(|order| &order.id),

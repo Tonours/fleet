@@ -24,6 +24,7 @@ const MAX_KEEP: usize = 20;
 const MAX_REVIEWERS: usize = 10;
 const MAX_STEPS: usize = 5;
 const MAX_GUIDANCE: usize = 10;
+const MAX_DISMISSED: usize = 100;
 const MAX_NAME_CHARS: usize = 64;
 const MAX_LINE_CHARS: usize = 300;
 
@@ -49,6 +50,8 @@ pub struct Workflow {
     pub steps: Vec<Step>,
     /// Lines the agent reads with its task.
     pub guidance: Vec<String>,
+    /// What Fleet proposed and the owner does not want. No order keeps it.
+    pub dismissed: Vec<String>,
 }
 
 /// What a project adds, and the file that says it.
@@ -84,13 +87,17 @@ fn at_most(what: &str, all: &[&str], most: usize) -> Result<(), String> {
 }
 
 impl Workflow {
-    fn check(&self) -> Result<(), String> {
+    pub(super) fn check(&self) -> Result<(), String> {
         fn all(list: &[String]) -> Vec<&str> {
             list.iter().map(String::as_str).collect()
         }
         at_most("keep", &all(&self.keep), MAX_KEEP)?;
         at_most("reviewers", &all(&self.reviewers), MAX_REVIEWERS)?;
         at_most("guidance", &all(&self.guidance), MAX_GUIDANCE)?;
+        at_most("dismissed", &all(&self.dismissed), MAX_DISMISSED)?;
+        if !self.dismissed.iter().all(|id| is_line(id, MAX_LINE_CHARS)) {
+            return Err("dismissed takes the names of proposals".into());
+        }
         let steps: Vec<&str> = self.steps.iter().map(|step| step.name.as_str()).collect();
         at_most("steps", &steps, MAX_STEPS)?;
         let is_part = |part: &&String| {
@@ -259,7 +266,11 @@ pub fn added(recipe: &mut Value) -> Result<Workflow, String> {
 
 /// The recipe an order keeps: Etabli's, with what its project adds.
 fn pinned(recipe: String, workflow: &Workflow) -> Result<String, String> {
-    if *workflow == Workflow::default() {
+    let workflow = Workflow {
+        dismissed: Vec::new(),
+        ..workflow.clone()
+    };
+    if workflow == Workflow::default() {
         return Ok(recipe);
     }
     let mut all: Value = serde_json::from_str(&recipe).map_err(|error| error.to_string())?;
@@ -334,6 +345,15 @@ impl Orders {
         })
     }
 
+    /// How many changes of its line Fleet proposes to the owner of a project.
+    pub(super) fn proposed(&self, project: &str) -> CallResult<usize> {
+        let Ok(line) = self.own(project)?.added else {
+            return Ok(0);
+        };
+        let (lessons, _) = self.lessons(project, &line)?;
+        Ok(lessons.as_array().map_or(0, Vec::len))
+    }
+
     /// The families that can review.
     fn families(&self) -> Result<Vec<String>, String> {
         let policy = self.installed("adversary-model-policy.json")?;
@@ -368,6 +388,10 @@ impl Orders {
         let own = self.own(project)?;
         let recipe = self.installed_recipe("order workflow")?;
         let base = asked(&recipe).map_err(CallError::other)?;
+        let (lessons, effects) = match &own.added {
+            Ok(line) => self.lessons(project, line)?,
+            Err(_) => (json!([]), json!([])),
+        };
         let families = self.families();
         let unknown = own.added.as_ref().ok();
         let unknown = unknown.and_then(|added| self.reviewers_exist(added).err());
@@ -380,6 +404,8 @@ impl Orders {
         Ok(json!({
             "version": 1,
             "project": project,
+            "lessons": lessons,
+            "effects": effects,
             "file": own.path.display().to_string(),
             "revision": own.revision,
             "problem": problem,

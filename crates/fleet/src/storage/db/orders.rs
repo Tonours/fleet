@@ -262,6 +262,23 @@ impl Storage {
         })
     }
 
+    /// The last orders of a project that closed, the last one first.
+    pub fn closed_orders_of(
+        &self,
+        project: &str,
+        limit: usize,
+    ) -> Result<Vec<Order>, StorageError> {
+        self.with("read closed orders of a project", |conn| {
+            query_all(
+                conn,
+                "SELECT * FROM factory_orders o WHERE closed_at IS NOT NULL AND project = ?1
+                    ORDER BY closed_at DESC, rowid DESC LIMIT ?2",
+                params![project, i64::try_from(limit).unwrap_or(i64::MAX)],
+                order_row,
+            )
+        })
+    }
+
     pub fn order_facts(&self, id: &str) -> Result<Vec<OrderFact>, StorageError> {
         self.with("read order facts", |conn| {
             query_all(

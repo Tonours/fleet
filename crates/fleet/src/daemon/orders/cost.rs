@@ -1,6 +1,7 @@
 //! What an order cost, in fresh tokens: the calls of its agent in each step, read
 //! from the transcripts, and those of its reviewers, from their reports.
 
+use super::review::{Axis, DEADLINE_S, unended};
 use super::{Orders, last, page::steps};
 use crate::daemon::socket::{CallError, CallResult};
 use crate::daemon::threads::cost::spent_in;
@@ -12,21 +13,28 @@ use serde_json::{Map, Value, json};
 /// How long the count of an open order holds.
 const HOLDS_MS: i64 = 5 * 60 * 1000;
 
+/// How long after its order closed a review can still end.
+const LATE_MS: i64 = (DEADLINE_S as i64 + 120) * 1000;
+
 /// The tokens of a review that no cache gave, when its report says them.
-fn reviewed(end: &OrderFact) -> Option<u64> {
-    let usage = end.body["usage"].as_object()?;
-    let of = |name: &str| usage.get(name).and_then(Value::as_u64).unwrap_or(0);
+fn reviewed(end: &Value) -> Option<u64> {
+    let usage = &end["usage"];
+    let of = |name: &str| usage[name].as_u64().unwrap_or(0);
+    let (fresh, output) = (
+        usage["input_tokens"].as_u64()?,
+        usage["output_tokens"].as_u64()?,
+    );
     // Codex counts what it read from the cache in its input, the others beside it.
-    let codex = match end.body["runner"].as_str() {
+    let codex = match end["runner"].as_str() {
         Some(runner) => runner == "codex",
-        None => end.body["family"] == "openai",
+        None => end["family"] == "openai",
     };
     let input = if codex {
-        of("input_tokens").saturating_sub(of("cached_input_tokens"))
+        fresh.saturating_sub(of("cached_input_tokens"))
     } else {
-        of("input_tokens") + of("cache_creation_tokens")
+        fresh + of("cache_creation_tokens")
     };
-    Some(input + of("output_tokens"))
+    Some(input + output)
 }
 
 /// The step that a window shows a phase in.
@@ -69,12 +77,39 @@ impl Orders {
                 .borrow_mut()
                 .insert(order.id.clone(), (now, cost));
         }
-        if let Some(order) = self.storage.uncounted_order()? {
+        for order in self.storage.uncounted_orders()? {
+            let now = now_ms();
             let closed = order.closed_at.as_deref().and_then(parse_ms);
-            let cost = self.counted(&order, closed.unwrap_or_else(now_ms)).await?;
+            let closed = closed.unwrap_or(now);
+            let facts = self.storage.order_facts(&order.id)?;
+            // A review that ran at the close still says what it used, for a while.
+            if now - closed < LATE_MS
+                && self
+                    .unfinished(&order, &facts)
+                    .any(|end| reviewed(&end).is_none())
+            {
+                continue;
+            }
+            let cost = self.counted(&order, closed).await?;
             self.storage.count_order(&order, &cost)?;
+            break;
         }
         Ok(())
+    }
+
+    /// The reviews of `order` with no end on record, with what their reports say
+    /// they used by now.
+    fn unfinished<'a>(
+        &'a self,
+        order: &'a Order,
+        facts: &'a [OrderFact],
+    ) -> impl Iterator<Item = Value> + 'a {
+        let started = Axis::ALL.iter().filter_map(|axis| unended(facts, *axis));
+        started.map(|started| {
+            let mut end = started.clone();
+            end["usage"] = self.used(&order.id, started);
+            end
+        })
     }
 
     async fn counted(&self, order: &Order, as_of: i64) -> CallResult<Value> {
@@ -103,8 +138,10 @@ impl Orders {
             add(*phase, *tokens);
         }
         let mut total: u64 = spent.iter().sum();
-        for end in facts.iter().filter(|fact| fact.kind == "review_end") {
-            match reviewed(end) {
+        let ended = facts.iter().filter(|fact| fact.kind == "review_end");
+        let ended = ended.map(|fact| fact.body.clone());
+        for end in ended.chain(self.unfinished(order, &facts)) {
+            match reviewed(&end) {
                 Some(tokens) => {
                     add(OrderPhase::Reviewing, tokens);
                     total += tokens;

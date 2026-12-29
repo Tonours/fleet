@@ -1487,7 +1487,9 @@ fn an_order_counts_what_its_agent_and_its_reviewers_cost() {
         read["usage"] = json!({"input_tokens": 100, "cached_input_tokens": 900,
             "cache_creation_tokens": 30, "output_tokens": 7});
         made.reports("logic", Some(&read));
-        made.reports("threat", Some(&report(&[], "")));
+        let mut silent = report(&[], "");
+        silent["usage"] = json!({});
+        made.reports("threat", Some(&silent));
         made.submit(&json!({})).await.expect("handed over");
         made.settled().await;
 
@@ -1546,6 +1548,51 @@ fn an_order_counts_what_its_agent_and_its_reviewers_cost() {
         assert_eq!(page["closed"][0]["cost"], cost);
         let closed = fleet::time::parse_ms(&facts[facts.len() - 2].observed_at);
         assert_eq!(page["closed"][0]["movedAt"], json!(closed));
+    });
+}
+
+#[test]
+fn a_closed_order_waits_for_what_the_review_that_ran_used() {
+    run(async {
+        for says in [true, false] {
+            let made = Reviewed::new().await;
+            let env = &made.line.env;
+            let order = env.storage.order(&made.line.id).expect("read");
+            let order = order.expect("an order");
+            let started = json!({"axis": "logic", "round": 1, "run": 1, "runner": "claude"});
+            let noted = env
+                .storage
+                .step_order(&order, order.phase, "review", "daemon", &started);
+            assert!(noted.expect("noted"));
+            let order = env.storage.order(&order.id).expect("read").expect("order");
+            env.storage
+                .move_order(&order, OrderPhase::Abandoned, "owner", "enough")
+                .expect("closed");
+            let cost = || {
+                let facts = env.storage.order_facts(&order.id).expect("facts");
+                facts.into_iter().rfind(|fact| fact.kind == "cost")
+            };
+            made.orders.sweep().await.expect("sweep");
+            assert!(cost().is_none(), "the review can still write its report");
+            let used = if says {
+                let folder = Path::new(&env.dir).join("orders").join(&order.id);
+                std::fs::create_dir_all(&folder).expect("folder");
+                let report = json!({"usage": {"input_tokens": 100, "output_tokens": 7}});
+                std::fs::write(folder.join("logic-1.json"), report.to_string()).expect("report");
+                json!({"reviewing": 107})
+            } else {
+                let old = "2020-01-01T00:00:00.000Z";
+                db(env)
+                    .execute("UPDATE factory_orders SET closed_at = ?", [old])
+                    .expect("closed long ago");
+                json!({})
+            };
+            made.orders.sweep().await.expect("sweep");
+            let counted = cost().expect("counted").body;
+            assert_eq!(counted["steps"], used);
+            // Its agent left no session to read.
+            assert_eq!(counted["whole"], false);
+        }
     });
 }
 

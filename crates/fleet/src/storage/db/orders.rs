@@ -328,14 +328,14 @@ impl Storage {
         })
     }
 
-    /// The last order that closed and whose cost is not on record.
-    pub fn uncounted_order(&self) -> Result<Option<Order>, StorageError> {
-        self.with("read an uncounted order", |conn| {
-            query_one(
+    /// The last orders that closed and whose cost is not on record.
+    pub fn uncounted_orders(&self) -> Result<Vec<Order>, StorageError> {
+        self.with("read the uncounted orders", |conn| {
+            query_all(
                 conn,
                 "SELECT * FROM factory_orders o WHERE closed_at IS NOT NULL
                     AND NOT EXISTS (SELECT 1 FROM factory_facts WHERE order_id = o.id AND kind = 'cost')
-                    ORDER BY closed_at DESC, rowid DESC LIMIT 1",
+                    ORDER BY closed_at DESC, rowid DESC LIMIT 20",
                 [],
                 order_row,
             )

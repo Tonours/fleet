@@ -17,7 +17,7 @@ const ROUNDS: usize = 2;
 const READS: usize = 5;
 /// Reviewers tried for one round before the owner is told.
 const ATTEMPTS: usize = 2;
-const DEADLINE_S: u64 = 1_800;
+pub(super) const DEADLINE_S: u64 = 1_800;
 /// How much of one finding, and of the request, is kept or passed on.
 const MAX_TEXT_CHARS: usize = 4_000;
 /// Files a report says it did not read, and attack tests, kept of one review.
@@ -600,7 +600,7 @@ impl Orders {
     }
 
     /// The tokens of a review that its report names, whatever else it lacks.
-    fn used(&self, id: &str, asked: &Value) -> Value {
+    pub(super) fn used(&self, id: &str, asked: &Value) -> Value {
         let report = self.report_path(id, asked).with_extension("json");
         let text = std::fs::read_to_string(report).unwrap_or_default();
         let report: Value = serde_json::from_str(&text).unwrap_or_default();

@@ -187,7 +187,7 @@ fn pane_costs(
 }
 
 /// The fresh tokens that `panes` spent in each of `windows`, which do not
-/// overlap, and whether every transcript showed them all.
+/// overlap, and whether every transcript showed them all: no pane shows none.
 pub fn spent_in(
     panes: &[SessionRecord],
     as_of: i64,
@@ -203,7 +203,7 @@ pub fn spent_in(
             spent[at] += (entry.input + entry.output).saturating_sub(entry.cached);
         }
     });
-    let whole = read.iter().all(|status| *status == CostStatus::Complete);
+    let whole = !read.is_empty() && read.iter().all(|status| *status == CostStatus::Complete);
     (spent, whole)
 }
 

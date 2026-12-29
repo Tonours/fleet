@@ -55,8 +55,8 @@ export function Spaces({
               go(id, e.detail > 0);
             }}
           >
-            {space === id && <span ref={line} aria-hidden data-part="here" className="absolute inset-x-0 bottom-0 h-0.5 bg-current" />}
             <span>{spaces[id]}</span>
+            {space === id && <span ref={line} aria-hidden data-part="here" className="absolute inset-x-0 bottom-0 h-0.5 bg-current" />}
             {news[id] && (
               <span
                 aria-hidden

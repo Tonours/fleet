@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef, type RefObject } from 'react';
+import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { momentum } from './momentum';
 
 /** Where a row is in what scrolls. */
 const offset = (box: HTMLElement, row: Element) =>
@@ -16,6 +17,7 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false) {
   const away = useRef(false);
   /** Its end, once it was asked for. */
   const follows = useRef<boolean>(undefined);
+  const [rolls] = useState(momentum);
 
   const shows = () => !!box.current?.getClientRects().length;
   const left = () => box.current!.scrollHeight - box.current!.clientHeight - box.current!.scrollTop;
@@ -50,7 +52,7 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false) {
     if (away.current) el.scrollTop = top;
     away.current = false;
     /** The owner went up a moment ago, and its event is still to come. */
-    if (follows.current && top - el.scrollTop >= 48 && left() >= 48) follows.current = false;
+    if (follows.current && !rolls.carried && top - el.scrollTop >= 48 && left() >= 48) follows.current = false;
     if (follows.current) el.scrollTop = el.scrollHeight;
     else if (top > 0 && rows.length) {
       const deltas = rows.flatMap(({ row, at }) => {
@@ -82,6 +84,7 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false) {
     const sizes = new ResizeObserver(hold);
     for (const one of [el, el.firstElementChild!]) sizes.observe(one);
     const scrolled = () => {
+      if (rolls.carried && follows.current && shows()) return hold();
       const by = el.scrollTop - place.current.top;
       if (follows.current !== undefined && by && shows()) follows.current = left() < 48 && (by > 0 || follows.current);
       read();
@@ -91,9 +94,13 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false) {
     };
     el.addEventListener('scroll', scrolled, { passive: true });
     el.addEventListener('click', press);
+    el.addEventListener('wheel', rolls.wheel, { passive: true });
+    for (const act of ['keydown', 'pointerdown']) el.addEventListener(act, rolls.ends);
     return () => {
       sizes.disconnect();
       el.removeEventListener('click', press);
+      el.removeEventListener('wheel', rolls.wheel);
+      for (const act of ['keydown', 'pointerdown']) el.removeEventListener(act, rolls.ends);
       el.removeEventListener('scroll', scrolled);
     };
   }, []);
@@ -108,6 +115,7 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false) {
     },
     /** It goes to its last line, and to each one that comes after it. */
     toEnd: () => {
+      rolls.sends();
       follows.current = true;
       hold();
     },

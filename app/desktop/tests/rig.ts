@@ -124,6 +124,17 @@ export const scrolls = (box: Locator, to: number) =>
     to,
   );
 
+/** A trackpad that goes on by itself: each step of the page has its event, and is smaller than the one before. */
+export const roll = (box: Locator, from: number, steps: number) =>
+  box.evaluate(async (el, [from, steps]) => {
+    for (let i = 0; i < steps; i++) {
+      const deltaY = from * 0.9 ** i;
+      el.dispatchEvent(new WheelEvent('wheel', { deltaY, bubbles: true }));
+      el.scrollTop += deltaY;
+      await new Promise(requestAnimationFrame);
+    }
+  }, [from, steps]);
+
 export function seedMessages(chat: ReturnType<typeof dialogue>, count: number) {
   for (let i = 0; i < count; i++)
     chat.handle({

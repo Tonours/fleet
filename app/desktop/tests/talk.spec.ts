@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
-import { afterWorkspaceResize, headline, journal, open, poll, seedMessages } from './rig';
+import { afterWorkspaceResize, headline, journal, open, poll, roll, seedMessages } from './rig';
 
 const composer = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
 const fromEnd = (page: Page) =>
@@ -373,6 +373,32 @@ for (const [what, pending, width] of [
     await expect(turns.last()).toContainText('Classe le dossier.');
     await expect(turns.last()).toBeInViewport();
     await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+  });
+
+for (const again of [false, true])
+  test(`a scroll that ends by itself after a message is sent ${again ? 'gives way to a new one' : 'does not leave its answer'}`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    const rig = await open(page, clock(), true, true, { prepare: (chat) => seedMessages(chat, 12) });
+    const main = page.getByRole('main');
+    const turns = page.locator('[data-part=message]');
+    await expect(turns).toHaveCount(12);
+    await composer(page).fill('Classe le dossier.');
+    const rolls = roll(main, -60, 40);
+    await expect.poll(() => fromEnd(page)).toBeGreaterThan(100);
+    await composer(page).press('Enter');
+    await rolls;
+    await expect(turns).toHaveCount(13);
+    await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+    if (again) {
+      /** The fingers come back to the trackpad. */
+      await page.waitForTimeout(200);
+      await roll(main, -80, 4);
+    }
+    Object.assign(rig.chat.turns.at(-1)!, { state: 'answered', reply: 'Un passage de plus.\n\n'.repeat(40), finished: Date.now() });
+    await rig.refresh();
+    await expect(turns.last()).toContainText('Un passage de plus.');
+    if (again) expect(await fromEnd(page)).toBeGreaterThan(200);
+    else await expect.poll(() => fromEnd(page)).toBeLessThan(2);
   });
 
 test('a message refused for its length leaves the reader where they are', { tag: '@flow' }, async ({ page }) => {

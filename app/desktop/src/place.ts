@@ -1,4 +1,5 @@
 import { asks, clearing, inView, isPinned, rowOf } from './inView';
+import { momentum } from './momentum';
 
 /** What the page does not show, that a line or a button above the field leads to. */
 export interface Unseen {
@@ -60,6 +61,7 @@ export function createPlace() {
   let goal = 0;
   /** How far up the owner has gone since they sent something. */
   let away = 0;
+  const rolls = momentum();
   /** What had the keyboard in the request, if it showed, and the room it showed in. */
   let held: HTMLElement | null = null;
   let size = '';
@@ -175,6 +177,10 @@ export function createPlace() {
   const unread = () => Math.abs(main.scrollTop - put) > 1 && !cut();
   /** How far up that was: `away` does not count it yet. */
   const untold = () => (unread() ? put - main.scrollTop : 0);
+  /** They went up to read since they sent something. */
+  const gone = () => !rolls.carried && away + untold() >= 48;
+  /** A scroll begun before they sent something still goes on. */
+  const drifts = () => rolls.carried && follows === 'end' && unread();
 
   /** The owner scrolled, or something was brought into view: from there the view follows the end, or only what shows. */
   function moved() {
@@ -201,7 +207,10 @@ export function createPlace() {
 
   function hold() {
     if (hidden()) return;
-    if (unread()) {
+    if (drifts()) {
+      reach();
+      put = main.scrollTop;
+    } else if (unread()) {
       moved();
       const by = main.scrollTop - put;
       /** The owner went there before anything changed: what stood there then holds the view. */
@@ -239,7 +248,7 @@ export function createPlace() {
 
   function read() {
     if (hidden() || main.scrollTop === put || cut()) return;
-    if (size !== measure()) return hold();
+    if (size !== measure() || drifts()) return hold();
     moved();
     settle();
   }
@@ -285,6 +294,7 @@ export function createPlace() {
     },
     /** The owner sends something, from where they read now. */
     sends() {
+      rolls.sends();
       away = -untold();
     },
     /**
@@ -293,7 +303,7 @@ export function createPlace() {
      * be kept: who has gone up to read meanwhile stays there.
      */
     leaves() {
-      if (hidden() || away + untold() >= 48) return;
+      if (hidden() || gone()) return;
       follows = pinned || news() ? 'end' : 'request';
       reach();
       settle();
@@ -306,7 +316,7 @@ export function createPlace() {
      * line of a long one, its end is what is left to see.
      */
     follow(sent = false) {
-      if (hidden() || (sent && away + untold() >= 48)) return;
+      if (hidden() || (sent && gone())) return;
       const last = news();
       const begun = last && last.getBoundingClientRect().top < clearing(main).top - 1;
       follows = sent || begun ? 'end' : pinned || last ? 'last' : 'request';
@@ -351,6 +361,8 @@ export function createPlace() {
       for (const act of ['pointerdown', 'focusin']) main.addEventListener(act, touch);
       const aim = (act: Event) => {
         goal = sendsOn(act) ? drawn : 0;
+        if (act instanceof WheelEvent) rolls.wheel(act);
+        else rolls.ends();
       };
       for (const act of ['keydown', 'wheel', 'pointerdown']) main.addEventListener(act, aim, { passive: true });
       return () => {

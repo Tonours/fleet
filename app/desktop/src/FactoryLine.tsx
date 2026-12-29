@@ -114,38 +114,41 @@ export function NewOrder({ scope, projects, offline, started }: { scope: Scope; 
           Une demande, un changement, une PR. Un agent la porte jusqu’à ce qu’elle soit prête, et tu fusionnes.
         </p>
       </header>
-      {projects.length > 1 && (
+      {/* What is typed while it starts would go with it. */}
+      <fieldset disabled={busy} className="m-0 grid gap-5 border-0 p-0">
+        {projects.length > 1 && (
+          <label className={label}>
+            Projet
+            <NativeSelect value={project} onChange={(e) => change({ project: e.currentTarget.value })}>
+              {projects.map((one) => (
+                <option key={one}>{one}</option>
+              ))}
+            </NativeSelect>
+          </label>
+        )}
         <label className={label}>
-          Projet
-          <NativeSelect value={project} onChange={(e) => change({ project: e.currentTarget.value })}>
-            {projects.map((one) => (
-              <option key={one}>{one}</option>
-            ))}
-          </NativeSelect>
+          Demande
+          <Textarea
+            rows={9}
+            required
+            value={form.task}
+            placeholder="Ce qui doit changer, pourquoi, et comment on saura que c’est bon."
+            onChange={(e) => change({ task: e.currentTarget.value })}
+          />
         </label>
-      )}
-      <label className={label}>
-        Demande
-        <Textarea
-          rows={9}
-          required
-          value={form.task}
-          placeholder="Ce qui doit changer, pourquoi, et comment on saura que c’est bon."
-          onChange={(e) => change({ task: e.currentTarget.value })}
-        />
-      </label>
-      <label className={label}>
-        Nom
-        <Input
-          required
-          pattern="[a-z0-9][a-z0-9\-]*"
-          title="Minuscules, chiffres et tirets"
-          maxLength={30}
-          value={slug}
-          onChange={(e) => change({ slug: e.currentTarget.value || undefined })}
-        />
-        <span className={hint}>Il nomme la branche et l’espace de travail.</span>
-      </label>
+        <label className={label}>
+          Nom
+          <Input
+            required
+            pattern="[a-z0-9][a-z0-9\-]*"
+            title="Minuscules, chiffres et tirets"
+            maxLength={30}
+            value={slug}
+            onChange={(e) => change({ slug: e.currentTarget.value || undefined })}
+          />
+          <span className={hint}>Il nomme la branche et l’espace de travail.</span>
+        </label>
+      </fieldset>
       <Problem>{problem}</Problem>
       <Button type="submit" variant="default" className="justify-self-start" disabled={offline || busy || !form.task.trim()}>
         {busy ? 'Lancement…' : `Lancer sur ${project}`}

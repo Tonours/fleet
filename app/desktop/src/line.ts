@@ -61,6 +61,8 @@ export const written = (draft: Draft): Workflow => ({
   guidance: lines(draft.guidance),
 });
 
+/** As the daemon counts them. */
+const long = (text: string, most: number) => [...text].length > most;
 const twice = (all: string[]) => all.find((one, i) => all.findIndex((other) => other.toLowerCase() === one.toLowerCase()) < i);
 
 /** What the daemon would refuse of a line, said before it is sent. */
@@ -70,14 +72,14 @@ export function mistakes({ keep, steps, guidance }: Workflow): string[] {
     guidance.length > 10 && 'Dix consignes au plus',
     steps.length > 5 && 'Cinq étapes au plus',
   ];
-  const path = keep.find((name) => name.includes('/') || name.length > 64 || name === '.' || name === '..');
+  const path = keep.find((name) => name.includes('/') || long(name, 64) || name === '.' || name === '..');
   found.push(path && `« ${path} » n’est pas le nom d’un seul fichier ou dossier`);
-  const long = guidance.find((line) => line.length > 300);
-  found.push(long && `Une consigne tient en 300 caractères : « ${long.slice(0, 40)}… »`);
+  const wide = guidance.find((line) => long(line, 300));
+  found.push(wide && `Une consigne tient en 300 caractères : « ${wide.slice(0, 40)}… »`);
   for (const { name, ask } of steps) {
     if (!/^[a-z0-9-]{1,32}$/.test(name)) found.push(`Le nom d’une étape s’écrit en minuscules, chiffres et tirets : « ${name || ask.slice(0, 40)} »`);
     else if (!ask) found.push(`L’étape « ${name} » ne demande rien`);
-    else if (ask.length > 300) found.push(`L’étape « ${name} » tient en 300 caractères`);
+    else if (long(ask, 300)) found.push(`L’étape « ${name} » tient en 300 caractères`);
   }
   for (const all of [keep, guidance, steps.map(({ name }) => name)]) {
     const again = twice(all);

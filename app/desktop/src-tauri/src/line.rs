@@ -21,6 +21,8 @@ struct Workflow {
     threat_always: bool,
     keep: Vec<String>,
     reviewers: Vec<String>,
+    /// Said even when it is null: left out, it would erase the one that is set.
+    #[serde(deserialize_with = "Option::deserialize")]
     wakes: Option<u8>,
     steps: Vec<Step>,
     guidance: Vec<String>,
@@ -165,13 +167,17 @@ mod tests {
             serde_json::to_value(&read).unwrap(),
             json!({"project":"web"})
         );
-        let mut part = own(json!(null));
-        part.as_object_mut().unwrap().remove("keep");
+        let part = |without: &str| {
+            let mut part = own(json!(null));
+            part.as_object_mut().unwrap().remove(without);
+            part
+        };
         for bad in [
+            json!({"project":"web","revision":"r1","workflow":part("wakes")}),
             json!({"project":"../web"}),
             json!({"project":""}),
             json!({"project":"web","revision":"r1"}),
-            json!({"project":"web","revision":"r1","workflow":part}),
+            json!({"project":"web","revision":"r1","workflow":part("keep")}),
             json!({"project":"web","workflow":null,"revision":"r1"}),
         ] {
             let read = serde_json::from_value::<Request>(bad.clone());

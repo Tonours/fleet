@@ -446,7 +446,7 @@ export function Factory({ scope, connection, close }: Props) {
                 key={shown.order.id}
                 order={shown.order}
                 now={now}
-                acts={own && shown.order.closedAt === null && <Acts scope={scope} order={shown.order} offline={!connection} acted={() => setActed((n) => n + 1)} />}
+                acts={own && shown.order.closedAt === null && <Acts scope={scope} order={shown.order} offline={!connection || !!lost} acted={() => setActed((n) => n + 1)} />}
               />
             )}
             {lineOf && <LineEditor key={lineOf} scope={scope} project={lineOf} offline={!connection} />}

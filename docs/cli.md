@@ -424,7 +424,7 @@ Shows the line of a project: the evidence and the floors of Etabli's recipe, and
 |---|---|---|
 | `steps` | One thing the agent does and reports at each version, as `{"name", "ask"}`. It becomes the evidence `step.<name>`, shown as `declared` | 5 |
 | `keep` | Names of files and folders, at any depth, that no order may change. They add to the recipe's | 20 |
-| `threatAlways` | A Threat review of each version handed over, whatever its agent says | |
+| `threatAlways` | A Threat review of each version handed over, whatever its agent says. The limit of two rounds stays: after a second blocking one, its written answer stands in, shown as `declared` | |
 | `reviewers` | The families to ask first, among those that did not write the change | 10 |
 | `wakes` | Wakes that bring nothing before you are told | 1 to 3 |
 | `guidance` | Lines the agent reads with its task | 10 |

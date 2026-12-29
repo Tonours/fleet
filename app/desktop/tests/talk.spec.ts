@@ -379,6 +379,7 @@ for (const [what, again, busy] of [
   ['does not leave its answer', false, false],
   ['does not leave its answer in a busy window', false, true],
   ['gives way to a new one', true, false],
+  ['gives way to a new one that comes at once', true, false],
 ] as const)
   test(`a scroll that ends by itself after a message is sent ${what}`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 720 });
@@ -395,7 +396,7 @@ for (const [what, again, busy] of [
     await expect.poll(() => fromEnd(page)).toBeLessThan(2);
     if (again) {
       /** The fingers come back to the trackpad. */
-      await page.waitForTimeout(200);
+      if (!what.endsWith('at once')) await page.waitForTimeout(200);
       await roll(main, -80, 4);
     }
     Object.assign(rig.chat.turns.at(-1)!, { state: 'answered', reply: 'Un passage de plus.\n\n'.repeat(40), finished: Date.now() });

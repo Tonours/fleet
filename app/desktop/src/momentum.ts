@@ -14,7 +14,7 @@ export function momentum() {
   /** When the last event was made: a busy window gets it later. */
   let made = -Infinity;
   let sent = -Infinity;
-  /** The longest step of the scroll. Several of them can come as one. */
+  /** The longest step of late: it gets shorter with the scroll. Several of them can come as one. */
   let peak = 0;
   /** A step longer than this is not one of the same scroll. */
   const most = () => 3 * peak;
@@ -34,7 +34,7 @@ export function momentum() {
       const anew = timeStamp - made > pause || way * deltaY < 0;
       if (anew || step > most()) carried = false;
       way = deltaY || way;
-      peak = anew ? step : Math.max(peak, step);
+      peak = anew ? step : Math.max(0.9 * peak, step);
       owed = (anew ? 0 : owed) + Math.max(0, -deltaY);
       made = timeStamp;
       last = performance.now();

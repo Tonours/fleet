@@ -33,6 +33,16 @@ test('a scroll that slows down goes on by itself after a message', (t) => {
   }
 });
 
+test('a new scroll before the last one ends is the owner’s', (t) => {
+  const { rolls, step, send } = scroll(t);
+  step(-60);
+  send();
+  for (let by = -54; by < -6; by *= 0.9) step(by);
+  assert.equal(rolls.carries(5), true);
+  step(-50, false);
+  assert.equal(rolls.carries(50), false);
+});
+
 test('a scroll that turns back is the owner’s', (t) => {
   const { rolls, step, send } = scroll(t);
   step(60);

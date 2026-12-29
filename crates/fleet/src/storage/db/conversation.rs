@@ -297,6 +297,20 @@ impl Storage {
         })
     }
 
+    /// The owner stopped this turn. Its reply is what was written until then, and may be empty: an
+    /// interrupted turn without a reply was cut by a restart or a pause.
+    pub(crate) fn stop_turn(&self, op: &str, written: &str) -> Result<(), StorageError> {
+        self.with("stop desktop turn", |c| {
+            execute(
+                c,
+                "UPDATE desktop_turns SET state='interrupted',reply=?,finished=?
+                 WHERE operation=? AND state='pending'",
+                params![written, now_ms(), op],
+            )?;
+            Ok(())
+        })
+    }
+
     pub(crate) fn recover_turns(&self) -> Result<(), StorageError> {
         self.with("recover desktop operations", |c| {
             execute(

@@ -6,6 +6,7 @@ mod decided;
 mod moved;
 mod prompt;
 mod resumption;
+pub(super) mod stop;
 pub(super) mod stream;
 use super::board::BoardDeps;
 use super::daemon::{Core, DaemonOneShotResult, OneShotRequest};
@@ -1439,6 +1440,7 @@ pub(super) fn call(
                     live_map
                         .borrow_mut()
                         .insert(operation.clone(), LiveProgress::default());
+                    core.stopped_runs_over().await;
                     let prompt = match prompt::complete(&board, prompt).await {
                         Ok(prompt) => prompt,
                         Err(error) => return on_fatal(&error),

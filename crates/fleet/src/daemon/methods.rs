@@ -547,6 +547,16 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
             }),
         );
     }
+    {
+        let core = Rc::clone(&core);
+        let db = Rc::clone(&storage);
+        methods.insert(
+            super::conversation::stop::METHOD.into(),
+            sync_method(Access::OwnerTerminal, move |params, _| {
+                super::conversation::stop::call(&db, &core, params)
+            }),
+        );
+    }
     for name in [
         "desktop-conversation",
         "desktop-message",

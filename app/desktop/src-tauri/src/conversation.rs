@@ -116,6 +116,9 @@ pub const ADVICE: [&str; 2] = ["desktop-advice", "desktop-approve-advice"];
 /// Starts the Chief's context after the latest turn, negotiated apart from the dialogue.
 pub const FRESH: &str = "desktop-fresh";
 
+/// Stops the answer of one message, negotiated apart from the dialogue.
+pub const STOP: &str = "desktop-stop";
+
 pub const METHODS: [&str; 5] = [
     "desktop-conversation",
     "desktop-message",
@@ -195,6 +198,10 @@ pub enum Request {
     Fresh {
         epoch: String,
         conversation: String,
+    },
+    Stop {
+        epoch: String,
+        operation: String,
     },
     Advice {
         epoch: String,
@@ -928,6 +935,7 @@ pub async fn exchange(target: Target, request: Request) -> Result<Reply, Failure
         Request::Advice { .. }
         | Request::ApproveAdvice { .. }
         | Request::Message { .. }
+        | Request::Stop { .. }
         | Request::Operation { .. } => serde_json::from_value(result).map(Reply::Outcome),
         Request::Read { .. } => return reading(result).map(Reply::Reading),
         Request::Watch { .. } => serde_json::from_value(result).map(Reply::Attention),

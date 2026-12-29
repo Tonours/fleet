@@ -142,6 +142,8 @@ export interface Desktop {
   approveAdvice?: boolean;
   /** Start the Chief's context after the latest turn, like `fleet fresh`. */
   chiefFresh?: boolean;
+  /** The daemon can stop the answer of one message. */
+  chiefStop?: boolean;
   decisions?: boolean;
   planning?: boolean;
   proofs?: boolean;

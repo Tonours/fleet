@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronRight, X } from 'lucide-react';
 import type { Scope } from './desktop';
-import { cachePrefix, exchange, type Message, type Turn } from './dialogue';
+import { cachePrefix, exchange, stoppedByOwner, type Message, type Turn } from './dialogue';
 import {
   parsePendingMessage,
   resolveConversationCapability,
@@ -162,7 +162,7 @@ export function useChiefQueue(scope: Scope) {
           timer = window.setTimeout(run, 1000);
           return;
         }
-        if (last.state !== 'answered' && last.operation !== confirmed) {
+        if (last.state !== 'answered' && !stoppedByOwner(last) && last.operation !== confirmed) {
           pause(interrupted);
           return;
         }

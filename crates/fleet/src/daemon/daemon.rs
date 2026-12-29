@@ -353,6 +353,9 @@ enum OneShotAccess {
     },
 }
 
+/// The reason of a run that the owner stopped from the window.
+const OWNER_STOPPED: &str = "owner-stopped";
+
 pub(super) struct Running {
     access: OneShotAccess,
     tracker: RefCell<Option<Rc<Tracker>>>,
@@ -393,6 +396,33 @@ pub(super) struct Core {
 }
 
 impl Core {
+    /// Ends the run of this session, if it still runs.
+    pub(super) fn stop_run(&self, session: &str) {
+        for (id, entry) in self.running.borrow().iter() {
+            if id == session {
+                if entry.reason.get().is_none() {
+                    entry.reason.set(Some(OWNER_STOPPED));
+                }
+                entry.signal.abort();
+            }
+        }
+    }
+
+    /// Waits for the runs that the owner stopped to be over: one that ignores the signal still acts
+    /// until it is killed.
+    pub(super) async fn stopped_runs_over(&self) {
+        let stopped: Vec<Done> = self
+            .running
+            .borrow()
+            .iter()
+            .filter(|(_, entry)| entry.reason.get() == Some(OWNER_STOPPED))
+            .map(|(_, entry)| entry.done.clone())
+            .collect();
+        for done in stopped {
+            done.wait().await;
+        }
+    }
+
     fn path_env(&self) -> String {
         let path = self
             .base_env

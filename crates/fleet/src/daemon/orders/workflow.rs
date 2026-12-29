@@ -219,12 +219,6 @@ impl Workflow {
     /// What the agent of an order is told of it.
     pub fn told(&self) -> Vec<String> {
         let mut told = Vec::new();
-        if !self.keep.is_empty() {
-            told.push(format!(
-                "This project keeps some files and folders out of orders. Change nothing at or under one of these names, at any depth: {}.",
-                self.keep.join(", ")
-            ));
-        }
         if self.threat_always {
             told.push(
                 "Every change of this project gets a Threat review: `--no-threat` is refused."

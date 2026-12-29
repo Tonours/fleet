@@ -121,9 +121,19 @@ fn asked(recipe: &str) -> Result<Asked, String> {
     })
 }
 
-/// What the project of an order adds, as its agent reads it.
+/// What an order may not touch and what its project adds, as its agent reads it.
 pub(super) fn told(recipe: &str) -> Vec<String> {
-    asked(recipe).map_or_else(|_| Vec::new(), |asked| asked.added.told())
+    let Ok(asked) = asked(recipe) else {
+        return Vec::new();
+    };
+    let mut told = asked.added.told();
+    if !asked.floors.is_empty() {
+        told.insert(0, format!(
+            "Some files and folders are out of reach of an order. Change nothing at or under one of these names, at any depth and in any case: {}. When the request cannot do without one, ask the owner before you build.",
+            asked.floors.join(", ")
+        ));
+    }
+    told
 }
 
 /// The commands an order's change is read with, and where failures are said.

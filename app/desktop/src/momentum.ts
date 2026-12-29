@@ -16,7 +16,13 @@ export function momentum() {
   let sent = -Infinity;
   /** The longest step of the scroll. Several of them can come as one. */
   let peak = 0;
-  /** How far up the wheel sends the page, that it has not gone yet. A scroll bar goes further than that. */
+  /** A step longer than this is not one of the same scroll. */
+  const most = () => 3 * peak;
+  /**
+   * How far up the wheel sends the page, that it has not gone yet: a frame of it, or a few where the engine smooths
+   * the wheel. Up to there the page does what the wheel asked, and no event tells the scroll bar from it. Past that,
+   * the next event of the wheel tells.
+   */
   let owed = 0;
   let way = 0;
   let carried = false;
@@ -26,7 +32,7 @@ export function momentum() {
     wheel({ deltaY, timeStamp }: WheelEvent) {
       const step = Math.abs(deltaY);
       const anew = timeStamp - made > pause || way * deltaY < 0;
-      if (anew || step > 3 * peak) carried = false;
+      if (anew || step > most()) carried = false;
       way = deltaY || way;
       peak = anew ? step : Math.max(peak, step);
       owed = (anew ? 0 : owed) + Math.max(0, -deltaY);
@@ -37,7 +43,7 @@ export function momentum() {
     scrolled(up: number) {
       if (up > 0) went = performance.now();
       owed -= Math.max(0, up);
-      if (owed < -peak) carried = false;
+      if (owed < -most()) carried = false;
     },
     /** The owner does something else to the page. */
     ends() {
@@ -56,7 +62,7 @@ export function momentum() {
     /** The page went `up` by itself, since they sent something. Once the wheel is quiet, only what it still owes does. */
     carries(up: number) {
       const now = performance.now();
-      return carried && now - Math.max(last, went) < pause && now - sent < longest && up <= owed + (now - last < pause ? peak : 1);
+      return carried && now - Math.max(last, went) < pause && now - sent < longest && up <= owed + (now - last < pause ? most() : 1);
     },
     /** What `carries` takes for a step whose event is still to come. If none does, the owner went there by the scroll bar. */
     early(up: number) {

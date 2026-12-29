@@ -64,9 +64,14 @@ test('a step that comes before its event waits for it', (t) => {
   const { rolls, step, send } = scroll(t);
   step(-60);
   send();
-  assert.equal(rolls.carries(40), true);
-  assert.equal(rolls.early(40), true);
-  step(-40, false);
-  assert.equal(rolls.carries(40), true);
-  assert.equal(rolls.early(40), false);
+  // A step can be longer than the last one, as its event can.
+  for (const up of [40, 70]) {
+    assert.equal(rolls.carries(up), true);
+    assert.equal(rolls.early(up), true);
+    step(-up, false);
+    assert.equal(rolls.carries(up), true);
+    assert.equal(rolls.early(up), false);
+    rolls.scrolled(up);
+  }
+  assert.equal(rolls.carries(220), false, 'no step of that scroll');
 });

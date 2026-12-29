@@ -133,6 +133,7 @@ const refusals: [RegExp, (...values: string[]) => string][] = [
   [/ takes no order; /, () => 'Ce projet ne prend pas d’ordre'],
   [/ has \d+ repos: pass --repo$/, () => 'Ce projet a plusieurs dépôts. Lance l’ordre avec `fleet order start` et `--repo`'],
   [/ has no repo: an order changes one$/, () => 'Ce projet n’a pas de dépôt'],
+  [/^the request of an order takes at most (\d+) KiB/, (most) => `Cette demande est trop longue : ${most} Ko au plus. Mets le reste dans un fichier du dépôt`],
   [/^slug must match /, () => 'Ce nom ne convient pas : minuscules, chiffres et tirets'],
   [/^order retry refused: order \S+ is \w+$/, () => 'Cet ordre est déjà terminé'],
   [/^order abandon refused: order \S+ is already \w+$/, () => 'Cet ordre est déjà terminé'],

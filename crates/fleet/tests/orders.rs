@@ -9,7 +9,9 @@ use common::git_path;
 use common::support::run;
 use fleet::daemon::orders::{OrderTools, Orders};
 use fleet::daemon::socket::CallError;
-use fleet::storage::db::{NewOrder, NewThread, OrderPhase, ThreadFields, ThreadState};
+use fleet::storage::db::{
+    NewOrder, NewThread, OrderPhase, ThreadFields, ThreadRecord, ThreadState,
+};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -669,10 +671,19 @@ impl Line {
         pull
     }
 
-    async fn look(&self, pulls: &[Value]) -> Value {
+    fn answer(&self, pulls: &[Value]) {
         let list = json!({"totalCount": pulls.len(), "nodes": pulls});
         let answer = json!({"data": {"repository": {"pullRequests": list}}});
         self.gh.set(&json!({"stdout": answer.to_string()}));
+    }
+
+    fn thread(&self) -> ThreadRecord {
+        let order = self.env.storage.order(&self.id).expect("read");
+        self.env.thread(&order.expect("order").thread)
+    }
+
+    async fn look(&self, pulls: &[Value]) -> Value {
+        self.answer(pulls);
         let orders = self.orders();
         orders.sweep().await.expect("sweep");
         show(&orders, &self.id)
@@ -819,7 +830,11 @@ fn an_order_is_held_for_its_owner_when_no_more_work_can_help() {
         assert_eq!(line.look(&[fork]).await["phase"], "building");
 
         let clean = line.head();
-        for path in ["tools/Scripts/run.sh", "SÉCURITÉ/run.sh"] {
+        for path in [
+            "tools/Scripts/run.sh",
+            "SÉCURITÉ/run.sh",
+            "docs/plan/scripts/x.md",
+        ] {
             line.commit(path);
             let raised = line.look(&[line.pull(|_| {})]).await;
             let hold = raised["hold"].as_str().expect("hold");
@@ -985,5 +1000,179 @@ fn a_pr_that_cannot_be_read_leaves_the_order_as_it_was() {
         let mixed = line.pull(|pull| pull["headRefOid"] = json!("0".repeat(40)));
         let shown = line.look(&[mixed]).await;
         assert_eq!(shown["facts"], ready["facts"]);
+    });
+}
+
+const HANDED: &str = r#"{"schema_version":1,"tiers":{"standard":{"evidence":[
+    {"name":"plan.ready","from":"repository"},{"name":"checks.local","from":"author"},
+    {"name":"checks.required","from":"github"},{"name":"review.spec","from":"author"},
+    {"name":"plan.archived","from":"repository"}]}}}"#;
+
+fn state_of(shown: &Value, name: &str) -> String {
+    let pieces = shown["evidence"].as_array().expect("evidence");
+    let piece = pieces.iter().find(|piece| piece["name"] == name);
+    piece.expect(name)["state"]
+        .as_str()
+        .expect("state")
+        .to_string()
+}
+
+#[test]
+fn a_change_is_handed_over_as_github_has_it_and_counts_for_itself_alone() {
+    run(async {
+        let line = Line::new(HANDED).await;
+        let said = json!({"checks": "npm test: 12 pass", "spec": "as asked"});
+        let submit = async |pulls: &[Value]| {
+            line.answer(pulls);
+            line.orders().submit(&line.thread(), Some(&said)).await
+        };
+        let refused = |result: Result<Value, CallError>, why: &str| {
+            let error = result.expect_err(why);
+            assert!(error.message().contains(why), "{}", error.message());
+        };
+        refused(submit(&[line.pull(|_| {})]).await, "hand the plan over");
+        line.hand_plan();
+        refused(submit(&[]).await, "open the draft PR");
+        let closed = line.pull(|pull| pull["state"] = json!("CLOSED"));
+        refused(submit(&[closed]).await, "open the draft PR");
+        let write = |name: &str| std::fs::write(Path::new(&line.dir).join(name), "later");
+        write("change.txt").expect("write");
+        let uncommitted = "neither committed nor ignored";
+        refused(submit(&[line.pull(|_| {})]).await, uncommitted);
+        git(&line.dir, &["checkout", "--quiet", "change.txt"]);
+        write("forgotten.txt").expect("write");
+        refused(submit(&[line.pull(|_| {})]).await, uncommitted);
+        std::fs::remove_file(Path::new(&line.dir).join("forgotten.txt")).expect("remove");
+        let before = line.pull(|_| {});
+        line.commit("more.txt");
+        refused(submit(&[before]).await, "push, then run it again");
+        let facts = show(&line.orders(), &line.id)["facts"].clone();
+        assert!(!facts.to_string().contains("submit"), "{facts}");
+
+        let shown = submit(&[line.pull(|_| {})]).await.expect("handed over");
+        assert_eq!(shown["phase"], "reviewing");
+        for name in ["checks.local", "review.spec"] {
+            assert_eq!(state_of(&shown, name), "declared");
+        }
+        assert_eq!(state_of(&shown, "plan.archived"), "missing");
+
+        // A merge of the base and the plan's archive change nothing of it.
+        let moved = line.made.commit("other");
+        git(&line.dir, &["fetch", "--quiet", "origin"]);
+        git(&line.dir, &["merge", "--quiet", "--no-edit", &moved]);
+        line.commit("docs/plan/20260101-x.md");
+        let merged = line.look(&[line.pull(|_| {})]).await;
+        assert_eq!(state_of(&merged, "checks.local"), "declared");
+        assert_eq!(merged["stale"], false);
+        // An old read is told as such.
+        line.gh.set(&json!({"stderr": "gh: HTTP 502", "exit": 1}));
+        let orders = line.orders();
+        orders.sweep().await.expect("sweep");
+        let status = orders.status(&line.thread()).expect("status");
+        assert_eq!(status["stale"], true);
+        assert_eq!(state_of(&status, "checks.local"), "unread");
+        line.answer(&[line.pull(|_| {})]);
+        orders.sweep().await.expect("sweep");
+        line.gh.set(&json!({"stderr": "gh: HTTP 502", "exit": 1}));
+        let error = orders.submit(&line.thread(), Some(&said)).await;
+        assert!(error.expect_err("unread").message().contains("not read"));
+        assert_eq!(show(&orders, &line.id)["stale"], true);
+        line.commit("again.txt");
+        // A refusal does not keep the read of before it.
+        line.look(&[line.pull(|_| {})]).await;
+        let changed = submit(&[line.pull(|_| {})]).await.expect("handed over");
+        assert_eq!(state_of(&changed, "checks.local"), "declared");
+        line.commit("pushed.txt");
+        write("dirty.txt").expect("write");
+        line.answer(&[line.pull(|_| {})]);
+        let orders = line.orders();
+        refused(
+            orders.submit(&line.thread(), Some(&said)).await,
+            uncommitted,
+        );
+        let changed = show(&orders, &line.id);
+        assert_eq!(changed["stale"], false);
+        assert_eq!(state_of(&changed, "checks.local"), "missing");
+        assert_eq!(changed["next"]["who"], "agent");
+        std::fs::remove_file(Path::new(&line.dir).join("dirty.txt")).expect("remove");
+        submit(&[line.pull(|_| {})]).await.expect("handed over");
+        // A link is no archive, whatever its name.
+        let link = "docs/plan/later.md";
+        std::os::unix::fs::symlink("../../again.txt", Path::new(&line.dir).join(link))
+            .expect("link");
+        git(&line.dir, &["add", link]);
+        git(&line.dir, &["commit", "--quiet", "-m", "link"]);
+        let changed = line.look(&[line.pull(|_| {})]).await;
+        assert_eq!(state_of(&changed, "checks.local"), "missing");
+    });
+}
+
+#[test]
+fn only_the_archive_of_the_plan_handed_over_is_kept() {
+    run(async {
+        let line = Line::new(HANDED).await;
+        line.hand_plan();
+        let orders = line.orders();
+        let archive = |path: &str| orders.archive(&line.thread(), Some(&json!({"path": path})));
+        let write = |path: &str, text: &str| {
+            std::fs::write(Path::new(&line.dir).join(path), text).expect("write");
+        };
+        let digest = fleet::json::sha256_hex("- Status: READY\n");
+        let good = format!("- Source plan SHA-256: `{digest}`\n- Status: IMPLEMENTED\n");
+        write("good.md", &good);
+        write("other.md", &good.replace(&digest, &"0".repeat(64)));
+        write("draft.md", &good.replace("IMPLEMENTED", "DISCARDED"));
+        write("none.md", "# Implemented\n");
+        let elsewhere = Path::new(&line.env.dir).join("elsewhere");
+        std::fs::create_dir(&elsewhere).expect("folder");
+        std::fs::write(elsewhere.join("good.md"), &good).expect("write");
+        let link = Path::new(&line.dir).join("linked");
+        std::os::unix::fs::symlink(&elsewhere, link).expect("link");
+        let outside = format!("{}/good.md", line.dir);
+        for (path, why) in [
+            ("absent.md", "No such file"),
+            ("other.md", "not the one of PLAN.md"),
+            ("draft.md", "no `- Status: IMPLEMENTED` line"),
+            ("none.md", "no `- Source plan SHA-256:` line"),
+            ("../good.md", "inside this folder"),
+            ("linked/good.md", "inside this folder"),
+            (&outside, "inside this folder"),
+        ] {
+            let error = archive(path).expect_err(why);
+            assert!(error.message().contains(why), "{}", error.message());
+        }
+        let shown = archive("good.md").expect("kept");
+        assert_eq!(state_of(&shown, "plan.archived"), "given");
+        let facts = show(&orders, &line.id)["facts"].clone();
+        let kept = facts.as_array().expect("facts").last().expect("a fact");
+        assert_eq!(kept["body"]["text"], good);
+
+        // Another plan needs its own archive.
+        write("PLAN.md", "# More\n- Status: READY\n");
+        let error = archive("good.md").expect_err("changed");
+        assert!(error.message().contains("run `fleet order plan` first"));
+        orders.plan(&line.thread()).expect("go");
+        let shown = orders.status(&line.thread()).expect("status");
+        assert_eq!(state_of(&shown, "plan.archived"), "missing");
+    });
+}
+
+#[test]
+fn another_plan_asks_again_how_the_change_answers_it() {
+    run(async {
+        let line = Line::new(&HANDED.replace("plan.archived", "plan.ready")).await;
+        line.hand_plan();
+        line.answer(&[line.pull(|_| {})]);
+        let orders = line.orders();
+        let said = json!({"checks": "all pass", "spec": "as asked"});
+        let shown = orders.submit(&line.thread(), Some(&said)).await;
+        assert_eq!(shown.expect("handed over")["phase"], "ready");
+        let plan = Path::new(&line.dir).join("PLAN.md");
+        std::fs::write(plan, "# More\n- Status: READY\n").expect("plan");
+        orders.plan(&line.thread()).expect("go");
+        let shown = orders.status(&line.thread()).expect("status");
+        assert_eq!(shown["phase"], "reviewing");
+        assert_eq!(state_of(&shown, "review.spec"), "missing");
+        assert_eq!(state_of(&shown, "checks.local"), "declared");
     });
 }

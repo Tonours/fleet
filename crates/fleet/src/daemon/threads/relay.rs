@@ -1124,7 +1124,12 @@ pub(in crate::daemon) fn only_plan_status(text: &str) -> Result<PlanStatus, Stri
 /// The root `PLAN.md` of `dir`, read without following a symlink; else why
 /// it cannot be read.
 pub(in crate::daemon) fn plan_text(dir: &str) -> Result<String, String> {
-    let file = open_nofollow(&format!("{dir}/PLAN.md")).map_err(|error| plan_error(&error))?;
+    text_in(dir, "PLAN.md")
+}
+
+/// The file at `path` in `dir`, as [`plan_text`] reads the plan.
+pub(in crate::daemon) fn text_in(dir: &str, path: &str) -> Result<String, String> {
+    let file = open_nofollow(&format!("{dir}/{path}")).map_err(|error| plan_error(&error))?;
     let bytes = read_plan(file)?;
     if bytes.len() > PLAN_TEXT_BYTES {
         return Err(format!("is over {PLAN_TEXT_BYTES} bytes"));

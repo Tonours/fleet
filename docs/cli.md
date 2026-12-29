@@ -45,7 +45,7 @@ The daemon identifies the caller from its process, never from an argument. Anyth
 | Owner, the chief acting on your own request (below), and the specialist or coordinator that controls the thread | `thread steer` |
 | Owner or any open session | `react`, `topo`, `control`, `logs`, `metrics`, `day`, `schedule list <after-routine-name>`; the `board`, `series` and `timeline` methods behind them. An ended session or an unverified caller is refused. Sessions get the board view; opening an item (a question, a proposal or an unknown effect) goes through `item` and stays with the owner and the interlocutor. |
 | OS owner outside Fleet panes | `order start`, `order show`, `order abandon`, `run`, `mode <name>`, `schedule edit`, `automation acknowledge`, `ahead list`, `ahead show`, `ahead cancel`, `ahead retry`, `ahead settle`, `ahead publish`; the independent `watchdog` process uses owner-only observation methods |
-| Sessions | `proof`, `ask`, `answer`, `question`, `withdraw-question`, `note`, `activity`, `inbox`, `answer-worker`, `propose`, `remember`, `ask thread`, `thread done`, `order plan`; `hook` is for the harness |
+| Sessions | `proof`, `ask`, `answer`, `question`, `withdraw-question`, `note`, `activity`, `inbox`, `answer-worker`, `propose`, `remember`, `ask thread`, `thread done`, `order plan`, `order submit`, `order archive`, `order status`; `hook` is for the harness |
 
 Details:
 
@@ -394,13 +394,27 @@ About once a minute, the daemon reads the PRs of the order's branches on GitHub 
 - The required checks are those of the base branch's rules or protection, matched by name and by the app the rule names. A skipped or neutral check is no pass, and neither is one Fleet could not read.
 - The branch must hold the last commit of its base before the order is `ready`. A new base takes `ready` back, and so does a new push until its own evidence is in.
 - An order is held for you, with the reason in `hold`, when its PR is closed, when its branch has several open PRs, when the base branch requires no check, or when the change touches a path that the recipe keeps for a higher tier.
-- When GitHub or git cannot be read, the order stays as it was and `next` says why.
+- When GitHub or git cannot be read, the order stays as it was. Once a PR was read, `stale` is then true, `next` says why, and the evidence taken from that read is `unread` until the next one.
 
-The reviews and the plan's archive are not recorded yet, so an order whose recipe asks for them stops at `reviewing`. Leave `orders` off until those parts ship.
+The reviews are not recorded yet, so an order whose recipe asks for them stops at `reviewing`. Leave `orders` off until those parts ship.
 
 ### fleet order plan
 
 The agent of an order hands its plan over to the build. Only the open session of the order's thread may run it. Fleet reads `PLAN.md` at the root of the thread's folder and answers `go` when it holds exactly one status line, `- Status: READY`. A missing file, a link, no status, a second one, `DRAFT` or `CHALLENGED` is refused, with the reason. The digest of the file read is recorded on the order, which moves to `building`. Nobody else approves the plan, and `fleet question --plan` is refused to that agent. Run again after the plan changed, the command records the new digest.
+
+### fleet order submit --checks \<text\> --spec \<text\>
+
+The agent of an order hands over the change it pushed: `--checks` says which checks it ran and how they ended, `--spec` how the change answers the plan. Fleet refuses it when the folder holds anything neither committed nor ignored but `PLAN.md`, when the branch has no open PR, or when GitHub does not have the folder's commit yet.
+
+Fleet reads the change itself and records it with the two texts. They stand for `checks.local` and `review.spec`, shown as `declared`: Fleet did not check them. They count for that change alone, and `--spec` for the plan last handed over, so another push that changes a file asks for them again. A merge of the base that changes none of the same files does not, and neither does a Markdown file added under `docs/plan/`, where the plan's archive goes.
+
+### fleet order archive \<path\>
+
+The agent of an order hands over the archive of the built plan, a path inside its folder. Fleet refuses it unless the file has the line `- Status: IMPLEMENTED` and a `- Source plan SHA-256:` line with the digest of the `PLAN.md` last handed over, which must still be there. Its text is kept with the order, so it outlives the folder.
+
+### fleet order status
+
+The agent of an order reads how far it is: its phase, who acts next, and each piece of evidence with its state (`given`, `declared`, `waiting`, `unread` or `missing`) and what it lacks.
 
 ### fleet merge \<pr-url\>
 

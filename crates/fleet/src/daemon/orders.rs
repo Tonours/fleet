@@ -5,9 +5,9 @@ use super::asks::{Asks, bytes_between, optional_text, record, text};
 use super::daemon::{async_method, no_params, sync_method};
 use super::methods::session_of;
 use super::projects::only;
-use super::socket::{Access, CallError, CallResult, Methods};
+use super::socket::{Access, CallContext, CallError, CallResult, Methods};
 use super::threads::Threads;
-use super::threads::relay::{PlanStatus, only_plan_status, plan_text};
+use super::threads::relay::{PlanStatus, only_plan_status, plan_text, text_in};
 use crate::config::schema::ProjectCatalog;
 use crate::json::sha256_hex;
 use crate::storage::db::{
@@ -19,7 +19,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -34,6 +34,8 @@ const FLOOR_MATCH: &str = "whole-path-part-any-depth-ignore-case";
 const LOOK_MS: u64 = 60_000;
 const MAX_RECIPE_BYTES: usize = 65_536;
 const MAX_REASON_BYTES: usize = 500;
+/// How much an agent may say of one thing it did.
+const MAX_SAID_BYTES: usize = 8_000;
 
 /// The part of Etabli's `factory-recipe.json` read here. The order keeps the whole text.
 #[derive(Debug, Deserialize)]
@@ -231,11 +233,12 @@ impl Orders {
             CallError::other(format!("order {}: its recipe is unusable: {why}", order.id))
         })?;
         let facts = self.storage.order_facts(&order.id)?;
-        let pull: Option<Pull> = order
-            .seen
-            .as_deref()
-            .and_then(|seen| serde_json::from_str(seen).ok());
-        Ok((judge(&asked.evidence, &facts, pull.as_ref()), pull))
+        let pull = seen(order);
+        let mut judgement = judge(&asked.evidence, &facts, pull.as_ref());
+        if self.stale(order) {
+            judgement.doubt();
+        }
+        Ok((judgement, pull))
     }
 
     /// Looks at the PR of every open order, once.
@@ -248,27 +251,38 @@ impl Orders {
                 break;
             }
             match self.look_at(&order).await {
-                Ok(true) => {
-                    self.looks.borrow_mut().insert(order.id.clone(), Ok(()));
-                }
-                // The order moved during the read, which tells nothing of it now.
-                Ok(false) => {
-                    self.looks.borrow_mut().remove(&order.id);
-                }
+                Ok(held) => self.looked(&order.id, held),
                 Err(Look::Storage(error)) => return Err(error),
-                Err(Look::Unread(why)) => {
-                    let said = format!("orders: {} is not read: {why}", order.id);
-                    let known = self
-                        .looks
-                        .borrow_mut()
-                        .insert(order.id.clone(), Err(why.clone()));
-                    if known != Some(Err(why)) {
-                        (self.log)(&said);
-                    }
-                }
+                Err(Look::Unread(why)) => self.unread(&order.id, &why),
             }
         }
         Ok(())
+    }
+
+    /// Notes why an order could not be read, and says it once.
+    fn unread(&self, order: &str, why: &str) {
+        let look = Err(why.to_string());
+        let known = self.looks.borrow_mut().insert(order.into(), look.clone());
+        if known != Some(look) {
+            (self.log)(&format!("orders: {order} is not read: {why}"));
+        }
+    }
+
+    /// Whether the PR last read is not the one of now, for all this daemon knows.
+    fn stale(&self, order: &Order) -> bool {
+        order.closed_at.is_none()
+            && order.seen.is_some()
+            && !matches!(self.looks.borrow().get(&order.id), Some(Ok(())))
+    }
+
+    /// Notes that an order was read; one that moved during the read was not.
+    fn looked(&self, order: &str, held: bool) {
+        let mut looks = self.looks.borrow_mut();
+        if held {
+            looks.insert(order.to_string(), Ok(()));
+        } else {
+            looks.remove(order);
+        }
     }
 
     /// Whether what was read still held for the order when it was recorded.
@@ -278,6 +292,25 @@ impl Orders {
             .look(order, &asked.floors)
             .await
             .map_err(Look::Unread)?;
+        self.settle(order, &asked, pull)
+    }
+
+    /// Judges an order again after a step of its own, on the PR last read. An old
+    /// read judges nothing: the next one will.
+    fn settled(&self, id: &str) -> CallResult<()> {
+        if !matches!(self.looks.borrow().get(id), Some(Ok(()))) {
+            return Ok(());
+        }
+        let order = self.known(id)?;
+        let judged = asked(&order.recipe).map_err(Look::Unread);
+        match judged.and_then(|asked| self.settle(&order, &asked, seen(&order))) {
+            Err(Look::Storage(error)) => Err(error),
+            _ => Ok(()),
+        }
+    }
+
+    /// Records what was read of an order, and how far that brings it.
+    fn settle(&self, order: &Order, asked: &Asked, pull: Option<Pull>) -> Result<bool, Look> {
         let seen = pull.as_ref().map(|pull| json!(pull).to_string());
         let facts = self.storage.order_facts(&order.id)?;
         let judgement = judge(&asked.evidence, &facts, pull.as_ref());
@@ -342,6 +375,7 @@ impl Orders {
             "thread": { "id": order.thread, "state": state },
             "pr": pull.map(|pull| pull.url),
             "hold": judgement.hold,
+            "stale": self.stale(order),
             "next": { "who": who, "action": action },
         }))
     }
@@ -411,10 +445,7 @@ impl Orders {
     /// that it is ready. Nobody else says go (ADR 0055).
     pub fn plan(&self, thread: &ThreadRecord) -> CallResult<Value> {
         let refused = |why: String| CallError::refused(format!("order plan refused: {why}"));
-        let order = self
-            .storage
-            .open_order_of(&thread.id)?
-            .ok_or_else(|| refused(format!("thread {} carries no open order", thread.id)))?;
+        let order = self.carried(thread, "order plan")?;
         let text = plan_text(&thread.dir)
             .map_err(|why| refused(format!("PLAN.md at the root of this folder: {why}")))?;
         match only_plan_status(&text) {
@@ -435,6 +466,8 @@ impl Orders {
         if plan_digest(&facts) != Some(&digest) {
             let phase = match order.phase {
                 OrderPhase::Admitted | OrderPhase::Planning => OrderPhase::Building,
+                // What was said of the last plan says nothing of this one.
+                OrderPhase::Ready => OrderPhase::Reviewing,
                 later => later,
             };
             let body = json!({ "digest": digest });
@@ -447,8 +480,161 @@ impl Orders {
                     order.id
                 )));
             }
+            self.settled(&order.id)?;
         }
         Ok(json!({ "order": order.id, "plan": digest, "answer": "go" }))
+    }
+
+    /// The open order `thread` works on.
+    fn carried(&self, thread: &ThreadRecord, what: &str) -> CallResult<Order> {
+        self.storage.open_order_of(&thread.id)?.ok_or_else(|| {
+            CallError::refused(format!(
+                "{what} refused: thread {} carries no open order",
+                thread.id
+            ))
+        })
+    }
+
+    /// The commit of a folder that holds nothing else to push.
+    async fn pushed(&self, dir: &str) -> Result<String, String> {
+        let args = ["status", "--porcelain", "-z", "--untracked-files=all"];
+        let changed = self.git(dir, &args).await?;
+        if let Some(file) = changed
+            .split('\0')
+            .find(|c| !["", "?? PLAN.md"].contains(c))
+        {
+            return Err(format!(
+                "this folder has a change that is neither committed nor ignored: {file}"
+            ));
+        }
+        let args = ["rev-parse", "--verify", "HEAD"];
+        Ok(self.git(dir, &args).await?.trim().to_string())
+    }
+
+    /// Hands the pushed change of `thread`'s order over: its agent says it is
+    /// done, checked and what was asked. Fleet binds that to the change it reads
+    /// itself, so it stops counting at the next one.
+    pub async fn submit(&self, thread: &ThreadRecord, params: Option<&Value>) -> CallResult<Value> {
+        let refused = |why: String| CallError::refused(format!("order submit refused: {why}"));
+        let fields = record(params)?;
+        only(&fields, &["checks", "spec"], "order-submit")?;
+        let mut body = json!({});
+        for name in ["checks", "spec"] {
+            let said = text(&fields, name)?;
+            bytes_between(&said, MAX_SAID_BYTES, name)?;
+            body[name] = json!(said);
+        }
+        let order = self.carried(thread, "order submit")?;
+        if plan_digest(&self.storage.order_facts(&order.id)?).is_none() {
+            return Err(refused(
+                "hand the plan over first: `fleet order plan`".into(),
+            ));
+        }
+        let asked = asked(&order.recipe).map_err(refused)?;
+        for _ in 0..3 {
+            // The order as it was before the read: a step taken meanwhile voids it.
+            let order = self.carried(thread, "order submit")?;
+            let pull = self.look(&order, &asked.floors).await.map_err(|why| {
+                self.unread(&order.id, &why);
+                refused(format!("the PR is not read, run it again: {why}"))
+            })?;
+            // After the read, which left time for an edit.
+            let here = self.pushed(&thread.dir).await;
+            let ready = match (&pull, here) {
+                (_, Err(why)) => Err(why),
+                (Some(pull), Ok(here)) if pull.state == "OPEN" => {
+                    if pull.head == here {
+                        Ok(pull.clone())
+                    } else {
+                        Err(format!(
+                            "GitHub has {} and this folder {here}: push, then run it again",
+                            pull.head
+                        ))
+                    }
+                }
+                _ => Err("open the draft PR of this branch first".into()),
+            };
+            let pull = match ready {
+                Ok(pull) => pull,
+                Err(why) => {
+                    // What was read counts all the same: the PR can have moved.
+                    match self.settle(&order, &asked, pull) {
+                        Ok(held) => self.looked(&order.id, held),
+                        Err(Look::Storage(error)) => return Err(error),
+                        Err(Look::Unread(_)) => {}
+                    }
+                    return Err(refused(why));
+                }
+            };
+            body["head"] = json!(pull.head);
+            body["change"] = json!(pull.change);
+            body["plan"] = json!(plan_digest(&self.storage.order_facts(&order.id)?));
+            let step = self
+                .storage
+                .step_order(&order, order.phase, "submit", "agent", &body)?;
+            if !step {
+                continue;
+            }
+            let order = self.known(&order.id)?;
+            return match self.settle(&order, &asked, Some(pull)) {
+                Ok(held) => {
+                    self.looked(&order.id, held);
+                    self.status(thread)
+                }
+                Err(Look::Storage(error)) => Err(error),
+                Err(Look::Unread(why)) => Err(refused(why)),
+            };
+        }
+        Err(refused("the order kept moving: run it again".into()))
+    }
+
+    /// Keeps the archive of the built plan with the order.
+    pub fn archive(&self, thread: &ThreadRecord, params: Option<&Value>) -> CallResult<Value> {
+        let refused = |why: String| CallError::refused(format!("order archive refused: {why}"));
+        let fields = record(params)?;
+        only(&fields, &["path"], "order-archive")?;
+        let path = text(&fields, "path")?;
+        let order = self.carried(thread, "order archive")?;
+        let inside = Path::new(&path)
+            .components()
+            .all(|part| matches!(part, Component::Normal(_) | Component::CurDir));
+        if !inside {
+            return Err(refused("give a path inside this folder".into()));
+        }
+        let plan = plan_text(&thread.dir)
+            .map_err(|why| refused(format!("PLAN.md at the root of this folder: {why}")))?;
+        let digest = sha256_hex(&plan);
+        let facts = self.storage.order_facts(&order.id)?;
+        if plan_digest(&facts) != Some(&digest) {
+            return Err(refused(
+                "PLAN.md changed since it was handed over: run `fleet order plan` first".into(),
+            ));
+        }
+        // A linked folder on the way can lead anywhere.
+        let place = Path::new(&thread.dir).canonicalize();
+        let folder = Path::new(&thread.dir).join(&path);
+        let folder = folder.parent().map(Path::canonicalize);
+        if let (Ok(place), Some(Ok(folder))) = (place, folder)
+            && !folder.starts_with(&place)
+        {
+            return Err(refused("give a path inside this folder".into()));
+        }
+        let text = text_in(&thread.dir, &path).map_err(|why| refused(format!("{path}: {why}")))?;
+        archives(&text, &digest).map_err(|why| refused(format!("{path}: {why}")))?;
+        let body = json!({ "plan": digest, "path": path, "text": text });
+        self.storage
+            .step_order(&order, order.phase, "archive", "agent", &body)?;
+        self.settled(&order.id)?;
+        self.status(thread)
+    }
+
+    /// What the agent of an order may know of it: how far it is and what it lacks.
+    pub fn status(&self, thread: &ThreadRecord) -> CallResult<Value> {
+        let order = self.carried(thread, "order status")?;
+        let (judgement, _) = self.judged(&order)?;
+        let mut shown = self.summary(&order)?;
+        shown["evidence"] = json!(judgement.evidence);
+        Ok(shown)
     }
 
     fn known(&self, id: &str) -> CallResult<Order> {
@@ -458,12 +644,34 @@ impl Orders {
     }
 }
 
+/// The PR of an order as last read.
+fn seen(order: &Order) -> Option<Pull> {
+    serde_json::from_str(order.seen.as_deref()?).ok()
+}
+
+/// The last fact of a kind.
+fn last<'a>(facts: &'a [OrderFact], kind: &str) -> Option<&'a OrderFact> {
+    facts.iter().rfind(|fact| fact.kind == kind)
+}
+
 /// The digest of the plan last handed over.
 fn plan_digest(facts: &[OrderFact]) -> Option<&str> {
-    facts
-        .iter()
-        .rfind(|fact| fact.kind == "plan")
-        .and_then(|fact| fact.body["digest"].as_str())
+    last(facts, "plan").and_then(|fact| fact.body["digest"].as_str())
+}
+
+/// The text of the archive says it is that of the plan `digest`, built.
+fn archives(text: &str, digest: &str) -> Result<(), String> {
+    let print = "- Source plan SHA-256:";
+    let named = text.lines().find_map(|line| line.strip_prefix(print));
+    let named = named.ok_or_else(|| format!("it has no `{print}` line"))?;
+    if named.trim().trim_matches('`') != digest {
+        return Err(format!("its `{print}` is not the one of PLAN.md, {digest}"));
+    }
+    let done = "- Status: IMPLEMENTED";
+    if !text.lines().any(|line| line.trim_end() == done) {
+        return Err(format!("it has no `{done}` line"));
+    }
+    Ok(())
 }
 
 /// Why a look at a PR gave nothing.
@@ -493,7 +701,7 @@ fn next(
     if let Some(hold) = &judgement.hold {
         return Ok(("owner", hold.clone()));
     }
-    if let (OrderPhase::Ready, Some(pull)) = (order.phase, pull) {
+    if let (OrderPhase::Ready, Some(pull), None) = (order.phase, pull, judgement.first_missing()) {
         return Ok(("owner", format!("merge {} on GitHub", pull.url)));
     }
     let work = match judgement.first_missing() {
@@ -544,14 +752,41 @@ fn next(
 pub(super) fn order_methods(methods: &mut Methods, orders: Orders, asks: &Rc<Asks>) {
     let orders = Rc::new(orders);
     Rc::clone(&orders).watch();
-    let (plan, asks) = (Rc::clone(&orders), Rc::clone(asks));
+    let asks = Rc::clone(asks);
+    let caller: Rc<dyn Fn(&CallContext) -> CallResult<ThreadRecord>> = Rc::new(move |ctx| {
+        let states = [ThreadState::Working, ThreadState::Blocked];
+        let (_, thread) = asks.thread_caller(&session_of(&(ctx.caller)())?, &states)?;
+        Ok(thread)
+    });
+    let (plan, of) = (Rc::clone(&orders), Rc::clone(&caller));
     methods.insert(
         "order-plan".into(),
         sync_method(Access::Session, move |params, ctx| {
             no_params(&params, "order-plan")?;
-            let states = [ThreadState::Working, ThreadState::Blocked];
-            let (_, thread) = asks.thread_caller(&session_of(&(ctx.caller)())?, &states)?;
-            plan.plan(&thread)
+            plan.plan(&of(&ctx)?)
+        }),
+    );
+    let (submit, of) = (Rc::clone(&orders), Rc::clone(&caller));
+    methods.insert(
+        "order-submit".into(),
+        async_method(Access::Session, move |params, ctx| {
+            let (orders, thread) = (Rc::clone(&submit), of(&ctx));
+            async move { orders.submit(&thread?, params.as_ref()).await }
+        }),
+    );
+    let (archive, of) = (Rc::clone(&orders), Rc::clone(&caller));
+    methods.insert(
+        "order-archive".into(),
+        sync_method(Access::Session, move |params, ctx| {
+            archive.archive(&of(&ctx)?, params.as_ref())
+        }),
+    );
+    let status = Rc::clone(&orders);
+    methods.insert(
+        "order-status".into(),
+        sync_method(Access::Session, move |params, ctx| {
+            no_params(&params, "order-status")?;
+            status.status(&caller(&ctx)?)
         }),
     );
     let start = Rc::clone(&orders);

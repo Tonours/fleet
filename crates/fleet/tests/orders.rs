@@ -2073,6 +2073,9 @@ fn a_window_shows_the_orders_that_go_on_and_what_the_closed_ones_cost() {
         // What the agent said stays in the record.
         assert_eq!(state_of(&order, "review.spec"), "declared");
         assert!(!order["evidence"].to_string().contains("as asked"));
+        let later = made.line.orders().page(Some(&asked)).expect("order");
+        assert_eq!(state_of(&later["order"], "review.spec"), "unread");
+        assert!(!later["order"]["evidence"].to_string().contains("as asked"));
         let phases: Vec<&str> = order["steps"]
             .as_array()
             .expect("steps")

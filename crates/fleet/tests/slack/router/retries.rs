@@ -1288,6 +1288,50 @@ fn a_request_made_outside_slack_follows_its_pr_too() {
     });
 }
 
+// it: two Slack threads that follow a PR share one review per push, even when the owner asked from
+// the second one just before the first was due
+#[test]
+fn two_slack_threads_on_a_pr_share_the_review_of_each_push() {
+    run(async {
+        let rig = rig();
+        JOIN_REVIEWS.with(|join| join.set(true));
+        requested(&rig).await;
+        finish_thread_report(&rig, "th-2", &review_report("changes-requested"), true);
+        sweep_at(&rig, 1).await;
+        push(SECOND_HEAD);
+        sweep_at(&rig, 2).await;
+        rig.send(mention(
+            "U0OWNER",
+            "9.1",
+            "C9",
+            "<@U0BOT> review https://github.com/o/r/pull/7",
+            json!({"thread_ts":"9.0"}),
+        ))
+        .await;
+        sweep_at(&rig, 7).await;
+        assert_eq!(starts().len(), 2, "the first thread joins the review asked");
+        finish_thread_report(&rig, "th-2-2", &review_report("changes-requested"), true);
+        sweep_at(&rig, 8).await;
+        for (minute, head, runs) in [(10, "c", 3), (20, "d", 4)] {
+            push(&head.repeat(40));
+            for later in [0, 5, 6] {
+                sweep_at(&rig, minute + later).await;
+            }
+            assert_eq!(starts().len(), runs, "{head}");
+            let open = rig.storage.open_review_followups().unwrap();
+            assert_eq!(open.len(), 2);
+            assert_eq!(open[0].thread, open[1].thread, "{head}");
+            let thread = format!("th-2-{runs}");
+            finish_thread_report(&rig, &thread, &review_report("changes-requested"), true);
+            for later in [7, 8, 9] {
+                sweep_at(&rig, minute + later).await;
+            }
+            assert_eq!(starts().len(), runs, "{head}");
+        }
+        rig.slack.stop().await;
+    });
+}
+
 // it: a stopped review asked again after a push starts nothing for that push
 #[test]
 fn a_stop_after_a_push_starts_no_other_review() {

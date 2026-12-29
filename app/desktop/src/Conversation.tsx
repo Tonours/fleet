@@ -1025,7 +1025,10 @@ export function Conversation({
     if (leaving) place.follow(true);
   }, [leaving, place]);
   useLayoutEffect(() => {
-    if (page?.turns.some(({ operation }) => operation === leaving?.operation)) leave(undefined);
+    /** Once its draft has gone too: until then its words would come back in the field for a moment. */
+    if (!busy && page?.turns.some(({ operation }) => operation === leaving?.operation)) leave(undefined);
+  }, [page, busy, leaving]);
+  useLayoutEffect(() => {
     const shown = page?.turns.filter((turn) => sent.current.delete(turn.operation));
     if (shown?.length) place.follow(true);
   }, [page, place]);

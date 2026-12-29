@@ -239,6 +239,30 @@ test('a reader who jumps from the caret to a message, and back, stays there when
   expect(caret).toBeCloseTo(0, 0);
 });
 
+test('what was sent leads to the end when the browser tells late that the field got shorter', { tag: '@flow' }, async ({ page }) => {
+  await page.addInitScript(() => {
+    const { ResizeObserver: Told } = window;
+    window.ResizeObserver = class extends Told {
+      constructor(tell: ResizeObserverCallback) {
+        super((sizes, one) => void setTimeout(() => tell(sizes, one), 400));
+      }
+    };
+  });
+  const { chat, turns } = await onePage(page, { width: 900, height: 720 });
+  const { handle } = chat;
+  chat.handle = (q) => {
+    const answer = handle(q);
+    if (q.message) Object.assign(chat.turns.at(-1)!, { state: 'pending', live: { text: 'Je regarde.', steps: [] } });
+    return answer;
+  };
+  await composer(page).fill('Classe le dossier.\nPréviens-moi.');
+  await page.waitForTimeout(900);
+  await composer(page).press('Enter');
+  await expect(turns.last()).toContainText('Je regarde.');
+  await page.waitForTimeout(900);
+  expect(await fromEnd(page)).toBeLessThan(2);
+});
+
 for (const size of [low, { width: 900, height: 720 }])
   test(`what was sent leads to the end, and a long reply is followed there, on one page of ${size.height} px`, { tag: '@flow' }, async ({ page }) => {
     const { chat, turns } = await onePage(page, size);

@@ -156,6 +156,73 @@ fn natural_phrasings_start_a_review_or_an_investigation() {
     }
 }
 
+#[test]
+fn a_thread_can_be_asked_for_an_investigation_or_a_review() {
+    for text in [
+        "peux tu lancer un thread d’analyse afin de comprendre en détail le bug détaillé dans ce thread ainsi que les trois tickets linear lié, lance le thread sur opus 5.6 high, merci !",
+        "lance un thread d'analyse stp",
+        "tu peux démarrer un nouveau thread d'investigation ?",
+        "ouvre une discussion d'analyse sur ce bug",
+        "crée-moi un thread d'analyse",
+        "fais une session de debug stp",
+        "lance un thread pour comprendre ce bug",
+        "peux tu lancer un thread afin de mieux comprendre le bug",
+        "lance une nouvelle session d'analyse",
+        "ouvre une nouvelle discussion pour comprendre ce bug",
+        "can you open a thread to understand this crash?",
+        "start a new thread for root cause analysis",
+        "ne corrige rien, lance un thread d'analyse",
+        "démarre une analyse stp",
+    ] {
+        assert_eq!(intent(text, true), Some(Intent::Investigate), "{text}");
+        assert_eq!(intent(text, false), None, "{text}");
+    }
+    for text in [
+        &format!("lance un thread de review stp {PR}"),
+        &format!("peux tu ouvrir un nouveau thread de review sur {PR}"),
+        &format!("démarre une review {PR}"),
+    ] {
+        assert_eq!(intent(text, true), Some(Intent::Review), "{text}");
+        assert_eq!(intent(text, false), Some(Intent::Review), "{text}");
+    }
+    for text in [
+        "crée un ticket pour lancer un thread de review",
+        "crée un ticket, lance un thread de review",
+    ] {
+        assert_eq!(intent(text, true), Some(Intent::Ticket), "{text}");
+    }
+    for text in [
+        "le thread d'analyse est fini ?",
+        "passe le thread d'analyse en pause",
+        "ferme le thread d'analyse",
+        "fais un résumé du thread d'analyse",
+        "j'ai lancé un thread d'analyse hier",
+        "je vais lancer un thread d'analyse",
+        "qui peut lancer un thread d'analyse ?",
+        "comment lancer un thread d'analyse ?",
+        "ne lance pas de thread d'analyse",
+        "ne lance pas un thread d'analyse",
+        "lance pas un thread d'analyse",
+        "explique \"lance un thread d'analyse\"",
+        "<@UALICE> lance un thread d'analyse",
+        "lance un thread pour corriger l'analyse",
+        "pas besoin de lancer un thread d'analyse",
+        "inutile de lancer un thread d'analyse",
+        "impossible de démarrer une session de debug",
+        "did you open a thread to understand the crash?",
+        "tu as pu lancer un thread d'analyse ?",
+        &format!("pas besoin de lancer un thread de review {PR}"),
+        "lance un thread pour ajouter un bouton",
+        "lance un thread",
+        "je voudrais comprendre ce thread",
+        "aide-moi à comprendre ce bug",
+        &format!("ne lance pas de thread de review {PR}"),
+        &format!("le thread de review est fini ? {PR}"),
+    ] {
+        assert_eq!(intent(text, true), None, "{text}");
+    }
+}
+
 // it: a ticket is asked in a thread by keyword or a create phrase, unless the owner also asks a fix
 #[test]
 fn a_ticket_is_asked_in_a_thread() {

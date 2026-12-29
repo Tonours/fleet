@@ -886,7 +886,7 @@ You rarely need this: write a short, direct request. It explains why a message s
 
 **A review** needs a word starting with `review` (`review`, `reviewer`, `re-review`), or `council`, asked for: `@fleet tu peux review stp`, `@fleet can you review this PR?`, `@fleet passe le council sur cette PR`.
 
-- After an article, a possessive or `été`/`est`/`is` (`la review`, `a été review`), the word is a noun. It asks only when a verb (`lance`, `fais`, `faire`, `refais`, `relance`, `passe`, `run`, `start`, `launch`, `trigger`, `kick`, `do`) comes in the 3 words before it (`fais-moi une review`), or when the message holds only it, polite words and a PR link (`une review stp <link>`). So `tu peux regarder la review ?` and `qui a fait la review ?` stay chief text.
+- After an article, a possessive or `été`/`est`/`is` (`la review`, `a été review`), the word is a noun. It asks only when a verb (`lance`, `démarre`, `fais`, `faire`, `refais`, `relance`, `passe`, `run`, `start`, `launch`, `trigger`, `kick`, `do`) comes in the 3 words before it (`fais-moi une review`), or when the message holds only it, polite words and a PR link (`une review stp <link>`). So `tu peux regarder la review ?` and `qui a fait la review ?` stay chief text.
 - A past participle (`reviewé`, `reviewed`) never asks. `review` alone, or with only polite words, needs a PR link.
 - A negation (`ne`, `n'`, `not`, `don't`, `no`) in the 2 words before the word or its verb, or `pas`/`not` right after it, cancels that word: `ne lance pas de review` stays chief text, but `ça ne passe pas, peux tu investiguer` is an investigation.
 
@@ -913,6 +913,8 @@ A fix asked in the same message (`fix`, `corrige`, `répare`, `résous`, `patch`
 - it is the ticket's purpose, right after `pour`, `to` or `afin de`, in the same clause as the ticket, with no `et`/`and` nor a subject (`I`, `je`, `you`, `tu`…) between: `crée un ticket pour corriger le login` and `create a ticket with enough detail to fix the crash` are tickets. `create a ticket and remember to fix the crash`, `create a ticket I need you to fix the crash`, `use the ticket as a checklist to fix the crash` and `open the ticket to fix the crash` are not.
 
 **An investigation** needs a word starting with `investig`, `enquêt`, `creus`, `debug`, `débog`, `analy` or `diagnos` (`investigue`, `enquêter`, `creusez`, `analyze`), `dig`, `look into` or `root cause`, asked for as a review is: `@fleet une analyse stp`. `regarde`, `check`, `vérifie` or `trouve` ask for one only with `pourquoi`, `why`, `cause`, `origine`, `raison` or `d'où` in the 4 words after (`@fleet regarde d'où ça vient stp`). Alone they stay chief text (`tu peux regarder ?`), and so do `l'analyse est finie ?`, `analytics` and `j'ai analysé le bug`.
+
+One new thread, discussion or session asked for an investigation counts too, when the verb opens its clause or follows only polite words or `tu peux`, as for a ticket (`@fleet peux tu lancer un thread d'analyse`), and there `comprendre` or `understand` is enough (`@fleet ouvre une discussion pour comprendre ce bug`). `un thread de review` asks for a review the same way. `le thread d'analyse` names one that already runs: it stays chief text.
 
 ## Safe to restart
 

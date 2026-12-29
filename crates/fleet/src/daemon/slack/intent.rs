@@ -4,9 +4,33 @@ use std::sync::LazyLock;
 
 pub const SLUG_MAX: usize = 30;
 const POLITE: [&str; 4] = ["stp", "svp", "please", "pls"];
-const VERBS: [&str; 18] = [
-    "lance", "lancer", "lances", "lancez", "fais", "faire", "refais", "refaire", "relance",
-    "relancer", "passe", "passer", "run", "start", "launch", "trigger", "kick", "do",
+const VERBS: [&str; 26] = [
+    "lance",
+    "lancer",
+    "lances",
+    "lancez",
+    "fais",
+    "faire",
+    "refais",
+    "refaire",
+    "relance",
+    "relancer",
+    "passe",
+    "passer",
+    "démarre",
+    "démarrer",
+    "démarres",
+    "démarrez",
+    "demarre",
+    "demarrer",
+    "demarres",
+    "demarrez",
+    "run",
+    "start",
+    "launch",
+    "trigger",
+    "kick",
+    "do",
 ];
 const NEGATIONS: [&str; 6] = ["ne", "n", "not", "don", "dont", "no"];
 const NOUNISH: [&str; 36] = [
@@ -35,6 +59,11 @@ const LOOK: [&str; 14] = [
     "figure",
 ];
 const WHY: [&str; 5] = ["pourquoi", "why", "cause", "origine", "raison"];
+const SESSIONS: [&str; 4] = ["thread", "discussion", "session", "fil"];
+const TOWARDS: [&str; 14] = [
+    "d", "de", "pour", "afin", "mieux", "bien", "une", "la", "l", "of", "for", "to", "a", "the",
+];
+const UNDERSTAND: [&str; 2] = ["comprendre", "understand"];
 // A ticket or a fix is asked only in a clause the owner commands: these words,
 // earlier in the clause, make it a negation, someone else's act or a question.
 const REFUSALS: [&str; 4] = ["sans", "without", "never", "jamais"];
@@ -55,9 +84,9 @@ const CREATE: [&str; 28] = [
 ];
 // What may stand between a create verb and `ticket`: an indefinite article
 // and a few modifiers. `open the ticket` reads an existing one.
-const BETWEEN: [&str; 19] = [
-    "a", "an", "un", "une", "des", "moi", "me", "nouveau", "new", "linear", "autre", "another",
-    "juste", "just", "petit", "also", "aussi", "quick", "rapide",
+const BETWEEN: [&str; 21] = [
+    "a", "an", "un", "une", "des", "moi", "me", "nouveau", "nouvelle", "petite", "new", "linear",
+    "autre", "another", "juste", "just", "petit", "also", "aussi", "quick", "rapide",
 ];
 const FIX: [&str; 28] = [
     "fix",
@@ -363,6 +392,35 @@ fn verb_before(clause: &[String], at: usize) -> bool {
         .any(|word| VERBS.contains(&word.as_str()) || CREATE.contains(&word.as_str()))
 }
 
+fn opens_clause(clause: &[String], verb: usize) -> bool {
+    let lead = &clause[..verb];
+    let has = |set: &[&str]| lead.iter().any(|word| set.contains(&word.as_str()));
+    commanded(clause, verb)
+        && lead
+            .iter()
+            .all(|word| polite(word) || LEAD.contains(&word.as_str()))
+        // `you open a ticket?` asks how fleet works: `you` needs a modal, as
+        // in `can you`, `tu peux`.
+        && (!has(&["you", "tu", "vous"]) || has(&MODALS))
+}
+
+fn session_for(clause: &[String], wanted: &dyn Fn(&[String], usize) -> bool) -> bool {
+    let commands = |verb: usize| {
+        let word = clause[verb].as_str();
+        (VERBS.contains(&word) || CREATE.contains(&word)) && opens_clause(clause, verb)
+    };
+    (0..clause.len()).any(|session| {
+        let verb = clause[..session]
+            .iter()
+            .rposition(|word| !BETWEEN.contains(&word.as_str()));
+        let subject = (session + 1..clause.len())
+            .find(|&at| wanted(clause, at) || !TOWARDS.contains(&clause[at].as_str()));
+        SESSIONS.contains(&clause[session].as_str())
+            && verb.is_some_and(commands)
+            && subject.is_some_and(|at| wanted(clause, at))
+    })
+}
+
 fn tickets_in(clause: &[String]) -> bool {
     let ticket = |at: usize| {
         (clause[at] == "ticket" || clause[at] == "tickets")
@@ -375,16 +433,7 @@ fn tickets_in(clause: &[String]) -> bool {
     let created = |at: usize| {
         (at.saturating_sub(4)..at).any(|verb| {
             CREATE.contains(&clause[verb].as_str())
-                && commanded(clause, verb)
-                && clause[..verb]
-                    .iter()
-                    .all(|word| polite(word) || LEAD.contains(&word.as_str()))
-                // `you open a ticket?` asks how fleet works: `you` needs a
-                // modal, as in `can you`, `tu peux`.
-                && (!clause[..verb]
-                    .iter()
-                    .any(|word| ["you", "tu", "vous"].contains(&word.as_str()))
-                    || clause[..verb].iter().any(|word| MODALS.contains(&word.as_str())))
+                && opens_clause(clause, verb)
                 && clause[verb + 1..at].iter().all(|word| {
                     BETWEEN.contains(&word.as_str())
                         || (DEFINITE.contains(&word.as_str())
@@ -578,20 +627,29 @@ pub fn intent(text: &str, delegates: bool) -> Option<Intent> {
     let review = |at: usize| reviews(&words[at]);
     let investigate = |at: usize| investigates(&words, at);
     let lone = words.iter().all(|word| reviews(word) || polite(word));
+    let clauses = clauses(&marked);
+    let session = |wanted: &dyn Fn(&[String], usize) -> bool| {
+        clauses.iter().any(|clause| session_for(clause, wanted))
+    };
     if (linked || !lone)
         && (0..words.len()).any(|at| review(at) && asked(&words, at, linked && only(&review)))
     {
         return Some(Intent::Review);
     }
+    if delegates && ticket(&marked) {
+        return Some(Intent::Ticket);
+    }
+    if session(&|clause, at| reviews(&clause[at])) {
+        return Some(Intent::Review);
+    }
     if !delegates {
         return None;
     }
-    if ticket(&marked) {
-        return Some(Intent::Ticket);
-    }
-    (0..words.len())
-        .any(|at| investigate(at) && asked(&words, at, only(&investigate)))
-        .then_some(Intent::Investigate)
+    ((0..words.len()).any(|at| investigate(at) && asked(&words, at, only(&investigate)))
+        || session(&|clause, at| {
+            investigates(clause, at) || UNDERSTAND.contains(&clause[at].as_str())
+        }))
+    .then_some(Intent::Investigate)
 }
 
 pub fn pr_links(text: &str) -> Vec<(String, i64)> {

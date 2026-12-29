@@ -8,7 +8,7 @@ use super::daemon::{
 };
 use super::desktop_access::DesktopAccess;
 use super::desktop_blockages::DesktopBlockages;
-use super::exchange::{INTERLOCUTOR, actor, owner_or_exchange};
+use super::exchange::{INTERLOCUTOR, actor, owner_or_direct_chief, owner_or_exchange};
 use super::jobs::Jobs;
 use super::panes::{PaneStateFn, Panes};
 use super::socket::{Access, CallError, CallResult, Methods};
@@ -238,9 +238,11 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
             async_method(Access::Owner, move |params, ctx| {
                 let route = slot.borrow().clone();
                 // The route runs as the owner, so only the owner and the chief
-                // may use it: a specialist or a coordinator keeps its own limits.
-                let allowed =
-                    owner_or_exchange(&storage, &(ctx.caller)(), "review", "asks for a review");
+                // they write to may use it: a specialist, a coordinator or a
+                // run for a Slack message keeps its own limits.
+                let caller = (ctx.caller)();
+                let does = "asks for a review";
+                let allowed = owner_or_direct_chief(&storage, &caller, "review", does);
                 async move {
                     allowed?;
                     let params = record(params.as_ref())?;
@@ -794,7 +796,7 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
                     if index {
                         return super::coordination_context::index(&Value::Object(context));
                     }
-                    if super::exchange::reads_owner_messages(&storage, &(ctx.caller)())?
+                    if super::exchange::direct_chief(&storage, &(ctx.caller)())?
                         && let Some(messages) = super::conversation::owner_messages(&storage, &board.fleet.timezone)?
                     {
                         // First: a harness shows the start of a long output, and the

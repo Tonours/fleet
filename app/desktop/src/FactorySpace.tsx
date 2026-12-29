@@ -6,7 +6,8 @@ import { cn } from '#lib/utils';
 import { dateLabel, dated } from './board';
 import type { Member, Scope } from './desktop';
 import { providerLabel, type DiscussionAction } from './Conversation';
-import { ordersOf, ranked, type OrderRow } from './factory';
+import { improvementsOf, improvingOf, ordersOf, ranked, waitingIn, type OrderRow } from './factory';
+import { Improvements } from './FactoryImproving';
 import { Acts, LineEditor, NewOrder } from './FactoryLine';
 import { Studied } from './FactoryStudy';
 import { asks, detailed, doing, flowOf, markSays, tell, type StepPhase } from './flow';
@@ -89,7 +90,9 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
   const there = { open: true, closed: past.rows.length > 0, study: !!studied, lines: own, new: own };
   const view = !page || there[chosen] ? chosen : 'open';
   const open = page?.open ?? [];
-  const waiting = open.filter(({ who }) => who === 'owner').length;
+  const members = scope.board.desktop.missions.flatMap((mission) => mission.members);
+  const improving = improvingOf(page, scope.board);
+  const waiting = waitingIn(page, scope.board);
   /** The one being read stays when it closes, until the owner goes elsewhere. */
   const had = view === 'closed' ? past.rows : [...ranked(open), ...past.rows.filter(({ id }) => id === picked)];
   const listed = view === 'open' || view === 'closed';
@@ -102,7 +105,6 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
   const listing = listed && !awaited ? (rows.find(({ id }) => id === picked) ?? first) : undefined;
   const row = listing && detailed(listing, read?.order);
   const list = useSlide(view + rows.map(({ id }) => id).join());
-  const members = scope.board.desktop.missions.flatMap((mission) => mission.members);
   const memberOf = ({ threadId }: OrderRow): Member | undefined => (threadId ? members.find(({ id }) => id === threadId) : undefined);
   const byOf = (order: OrderRow) => {
     const harness = memberOf(order)?.pane?.harness;
@@ -149,9 +151,19 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
       )}
     </div>
   );
+  const improvements = view === 'open' && improving.length > 0 && (
+    <Improvements all={improving} board={scope.board} skew={skew} offline={offline} answer={answer} work={work} />
+  );
 
   let body: ReactNode = null;
   if (awaited) body = <p className="my-6 text-muted-foreground">{offline ? `L’ordre ${older} sera lu au retour de la connexion.` : 'Lecture de l’ordre…'}</p>;
+  else if (page && listed && !row && improvements)
+    body = (
+      <>
+        {unread}
+        {improvements}
+      </>
+    );
   else if (page && listed && !row)
     body = (
       <>
@@ -252,6 +264,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
             Plus anciens
           </Button>
         )}
+        {improvements}
         {unread}
         <p role="status" className="sr-only">
           {row.title ?? row.slug} : {tell(row, flowOf(row), byOf(row))[0]}
@@ -293,6 +306,8 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
         now={now}
         offline={offline}
         acted={orders.act}
+        going={improving.map(({ one }) => one.id)}
+        agent={work}
         opens={(id) => {
           const to = open.some((one) => one.id === id) ? 'open' : past.rows.some((one) => one.id === id) ? 'closed' : undefined;
           return to && (() => {
@@ -347,7 +362,9 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
             toRow();
           }}
         >
-          {!page ? 'Usine' : open.length ? ordersOf(open.length) : 'Rien en cours'}
+          {!page
+            ? 'Usine'
+            : [open.length && ordersOf(open.length), improving.length && improvementsOf(improving.length)].filter(Boolean).join(' et ') || 'Rien en cours'}
           {waiting > 0 && `, ${waiting} pour toi`}
         </h1>
         {views.length > 1 && (

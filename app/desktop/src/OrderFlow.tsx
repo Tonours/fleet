@@ -43,7 +43,7 @@ export function Since({ at, skew, ago }: { at: number | null; skew: number; ago?
 }
 
 /** Opens the PR on GitHub. The merge itself stays there. */
-export function PullButton({ pr, merge, variant = 'outline', short }: { pr: NonNullable<OrderRow['pr']>; merge: boolean; variant?: Variant; short?: boolean }) {
+export function PullButton({ pr, merge, variant = 'outline', short }: { pr: Pick<NonNullable<OrderRow['pr']>, 'number' | 'url'>; merge: boolean; variant?: Variant; short?: boolean }) {
   const { activate, failure } = useWebLink(pr.url);
   return (
     <>
@@ -90,7 +90,7 @@ const names: Record<string, string> = { 'review.logic': 'Logique', 'review.threa
 const shortPiece = (name: string) => names[name] ?? pieceName(name);
 
 /** What its agent does now, as far as Fleet sees. */
-function Live({ member, skew }: { member?: Member; skew: number }) {
+export function Live({ member, skew }: { member?: Member; skew: number }) {
   if (!member?.activity?.tool) return null;
   const { tool, at, stalled } = member.activity;
   return (

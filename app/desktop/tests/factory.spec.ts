@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { evidence, order, plain, type factoryPeer } from './factory';
 import { open } from './rig';
 import type { FullOrder, Improvement } from '../src/factory';
+import type { Member, Reading } from '../src/desktop';
 
 type Factory = ReturnType<typeof factoryPeer>;
 const now = Date.parse('2026-12-15T10:00:00Z');
@@ -487,6 +488,53 @@ test('What the traces show is proposed with its proof, and starts only when the 
   await study.getByText('Dire comment lancer les tests · lancée sur web').click();
   await study.getByRole('button', { name: 'Voir l’ordre' }).click();
   await expect(rows(page).filter({ hasText: 'Ordre fait-i1-1' })).toHaveAttribute('aria-current', 'true');
+});
+
+test('A started improvement of the rules stays in progress until its PR is merged', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  const one = (id: string, title: string, work: string): Improvement => ({
+    id, target: 'etabli', title, cause: 'Une cause.', request: 'Une demande.', proof: 'Une preuve.', evidence: [], state: 'started', work,
+  });
+  const agent = (id: string, slug: string, own: Partial<Member>): Member => ({
+    id, slug, generation: `gen-${id}`, project: 'etabli', state: 'working', stage: 'code', fact: 'Working', base: 'Working', note: null,
+    session: `session-${id}`, wake: null, pane: { agent: slug, harness: 'claude', state: 'working' },
+    activity: { tool: 'Bash', at: new Date(now - 12_000).toISOString(), stalled: false }, pr: null, ...own,
+  });
+  const members = [
+    agent('tproof', 'cli-boundary-proof', {}),
+    agent('tarchive', 'archive-metadata', {
+      fact: '#31 · Ready to merge', base: '#31 · Ready to merge', pane: { agent: 'archive', harness: 'claude', state: 'idle' },
+      pr: { number: 31, state: 'OPEN', url: 'https://github.com/acme/etabli/pull/31' },
+    }),
+  ];
+  await open(page, (board: Reading) => { board.desktop.missions = [{ ...board.desktop.missions[0], ticket: null, members, decisions: [] }]; }, true, true, {
+    now,
+    prepare: (chat) => {
+      Object.assign(chat.factory, { enabled: true, acts: true, study: {
+        every: 10, unread: 0, last: { status: 'complete', orders: 3, startedAt: now, endedAt: now, reason: null, model: 'gpt-x', partial: null },
+        improvements: [one('i1-1', 'Prévoir les tests aux frontières', 'tproof'), one('i1-2', 'Utiliser le commit seul', 'tarchive')],
+      } });
+    },
+  });
+  await expect(tab(page, 'Usine 1 pour toi')).toBeVisible();
+  await enter(page);
+  await expect(view(page).getByRole('heading', { level: 1 })).toHaveText('2 améliorations, 1 pour toi');
+  const going = view(page).getByRole('list', { name: 'Améliorations' }).getByRole('listitem');
+  await expect(going).toHaveCount(2);
+  await expect(going.first()).toContainText(/Prévoir les tests aux frontières.*etabli.*Bash.*12 s/);
+  await expect(going.last().getByRole('link', { name: 'Fusionner #31' })).toBeVisible();
+  await expect(view(page)).not.toContainText('Aucun ordre en cours');
+
+  await show(page, 'Améliorer');
+  await view(page).getByText('Prévoir les tests aux frontières · en cours sur etabli').click();
+  await expect(view(page).getByRole('button', { name: 'Voir son agent' })).toBeVisible();
+  await show(page, 'En cours');
+
+  members[0].state = 'resolved';
+  members[1].pr!.state = 'MERGED';
+  await page.clock.runFor(21_000);
+  await expect(view(page).getByRole('heading', { level: 1 })).toHaveText('Rien en cours');
+  await expect(view(page).getByRole('list', { name: 'Améliorations' })).toHaveCount(0);
 });
 
 test('A view that is no longer there gives way to the orders', { tag: '@flow' }, async ({ page }) => {

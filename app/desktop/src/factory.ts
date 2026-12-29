@@ -1,3 +1,6 @@
+import { isFinished, type Member, type Reading } from './desktop.ts';
+import { memberState } from './facts.ts';
+
 /**
  * The orders of the host, as `desktop-orders` of `docs/protocol.md` gives them, already checked by
  * the bridge. The daemon writes for a terminal: the words of this window are here.
@@ -143,6 +146,7 @@ export type OrderAPI = {
 };
 
 export const ordersOf = (n: number) => `${n} ${n > 1 ? 'ordres' : 'ordre'}`;
+export const improvementsOf = (n: number) => `${n} ${n > 1 ? 'améliorations' : 'amélioration'}`;
 
 /** Where the study of the traces is, in one sentence. */
 export function studyState({ last, improvements }: Study, at: (ms: number) => string): string {
@@ -354,6 +358,32 @@ export function took({ plans, versions, logic, threat, failed, high, wakes, stal
 
 /** What waits for the owner comes first. */
 export const ranked = (orders: OrderRow[]) => [...orders].sort((a, b) => Number(b.who === 'owner') - Number(a.who === 'owner'));
+
+/** An improvement whose agent is still at it, outside of any order. */
+export interface Improving {
+  one: Improvement;
+  member: Member;
+}
+
+/** The rules of the orders change through one agent and not through an order, which could not touch them. */
+export function improvingOf(page: OrderPage | undefined, { desktop }: Reading): Improving[] {
+  const members = desktop.missions.flatMap((mission) => mission.members);
+  return (page?.study?.improvements ?? []).flatMap((one) => {
+    const member = one.state === 'started' ? members.find(({ id }) => id === one.work) : undefined;
+    return member && !isFinished(member) && member.pr?.state !== 'MERGED' ? [{ one, member }] : [];
+  });
+}
+
+/** What its agent is at, and whether the owner has the next move. */
+export function standing({ member }: Improving, board: Reading) {
+  const { kind, text } = memberState(member, board);
+  // Its work goes on, so the only thing done is a PR that is ready.
+  return { text, ready: kind === 'done', mine: kind === 'done' || kind === 'waiting' };
+}
+
+/** How many things of the factory wait for the owner. */
+export const waitingIn = (page: OrderPage | undefined, board: Reading) =>
+  (page?.open ?? []).filter(({ who }) => who === 'owner').length + improvingOf(page, board).filter((one) => standing(one, board).mine).length;
 
 /** An order that the Chief wrote, for the owner to start. */
 export interface OrderDraft {

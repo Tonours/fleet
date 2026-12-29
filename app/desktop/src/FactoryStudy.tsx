@@ -14,6 +14,10 @@ interface Props {
   acted: () => void;
   /** Opens the order that an improvement became, when the list has it. */
   opens: (work: string) => (() => void) | undefined;
+  /** The improvements whose agent is still at it. */
+  going: string[];
+  /** Opens the agent that carries one outside of any order. */
+  agent: (work: string) => (() => void) | undefined;
 }
 
 function Reason({ one }: { one: Improvement }) {
@@ -38,7 +42,7 @@ function Reason({ one }: { one: Improvement }) {
 }
 
 /** What a model found in the traces of the last orders. It proposes, and only the owner starts one. */
-export function Studied({ scope, study, now, offline, acted, opens }: Props) {
+export function Studied({ scope, study, now, offline, acted, opens, going, agent }: Props) {
   const { busy, problem, send } = useAct(scope, acted);
   const { last, unread, every } = study;
   const running = last?.status === 'running';
@@ -102,15 +106,17 @@ export function Studied({ scope, study, now, offline, acted, opens }: Props) {
           <div>
             {decided.map((one) => {
               const go = one.work ? opens(one.work) : undefined;
+              const see = one.work && !go ? agent(one.work) : undefined;
+              const became = one.state !== 'started' ? 'écartée' : `${going.includes(one.id) ? 'en cours' : 'lancée'} sur ${one.target}`;
               return (
-                <Disclosure key={one.id} summary={`${one.title} · ${one.state === 'started' ? `lancée sur ${one.target}` : 'écartée'}`}>
+                <Disclosure key={one.id} summary={`${one.title} · ${became}`}>
                   <p className="text-sm/5 whitespace-pre-line">{one.cause}</p>
-                  {go && (
-                    <Button variant="outline" onClick={go}>
-                      Voir l’ordre
+                  {(go ?? see) && (
+                    <Button variant="outline" onClick={go ?? see}>
+                      {go ? 'Voir l’ordre' : 'Voir son agent'}
                     </Button>
                   )}
-                  {one.work && !go && <p className="text-sm/5 text-muted-foreground">Agent {one.work}.</p>}
+                  {one.work && !go && !see && <p className="text-sm/5 text-muted-foreground">Agent {one.work}.</p>}
                   <Reason one={one} />
                 </Disclosure>
               );

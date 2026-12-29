@@ -426,6 +426,11 @@ export function Factory({ scope, connection, close }: Props) {
                     <li key={project}>
                       <button type="button" aria-current={project === lineOf || undefined} onClick={() => go({ line: project })} className={entry}>
                         <span className="text-sm/5 font-medium">{project}</span>
+                        {!!page.lessons[project] && (
+                          <span className="text-xs/5 text-muted-foreground">
+                            {page.lessons[project]} {page.lessons[project] > 1 ? 'propositions' : 'proposition'}
+                          </span>
+                        )}
                       </button>
                     </li>
                   ))}

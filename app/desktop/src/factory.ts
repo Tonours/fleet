@@ -81,6 +81,8 @@ export interface OrderPage {
   at: string;
   /** The projects that take orders. */
   projects: string[];
+  /** How many changes of its line are proposed for a project, when some are. */
+  lessons: Record<string, number>;
   open: OrderRow[];
   closed: OrderRow[];
   next: string | null;

@@ -26,6 +26,7 @@ struct Workflow {
     wakes: Option<u8>,
     steps: Vec<Step>,
     guidance: Vec<String>,
+    dismissed: Vec<String>,
 }
 
 /// A window that changes the line sends all of it, over the revision it read,
@@ -53,6 +54,43 @@ struct Recipe {
     wakes: u8,
 }
 
+/// The one thing that a proposal adds to the line.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Answer {
+    threat_always: bool,
+    wakes: Option<u8>,
+    step: Option<Step>,
+    guidance: Option<String>,
+}
+
+/// What came back in the last orders, and what would answer it.
+#[derive(Debug, Serialize, Deserialize)]
+struct Lesson {
+    id: String,
+    kind: String,
+    value: Option<String>,
+    orders: Vec<String>,
+    of: u64,
+    add: Answer,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Count {
+    seen: u64,
+    of: u64,
+}
+
+/// What came of an answer that the line has.
+#[derive(Debug, Serialize, Deserialize)]
+struct Effect {
+    id: String,
+    kind: String,
+    value: Option<String>,
+    before: Count,
+    after: Count,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Reply {
     version: u8,
@@ -63,6 +101,8 @@ pub struct Reply {
     refused: Option<String>,
     workflow: Workflow,
     recipe: Recipe,
+    lessons: Vec<Lesson>,
+    effects: Vec<Effect>,
     families: Vec<String>,
 }
 
@@ -146,11 +186,15 @@ mod tests {
 
     fn own(wakes: Value) -> Value {
         json!({"threatAlways":true, "keep":["migrations"], "reviewers":["zai"], "wakes":wakes,
-            "steps":[{"name":"changelog","ask":"add a line"}], "guidance":["Use npm."]})
+            "steps":[{"name":"changelog","ask":"add a line"}], "guidance":["Use npm."], "dismissed":["stall"]})
     }
 
     fn reply(workflow: Value) -> Value {
         json!({"version":1, "project":"web", "file":"/c/workflows/web.json", "revision":"r2",
+            "lessons":[{"id":"check:lint","kind":"check","value":"lint","orders":["a","b"],"of":5,
+                "add":{"threatAlways":false,"wakes":null,"step":null,"guidance":"Run lint."}}],
+            "effects":[{"id":"threat","kind":"threat","value":null,"before":{"seen":2,"of":5},
+                "after":{"seen":0,"of":1}}],
             "problem":null, "refused":null, "workflow":workflow, "families":["zai"], "x":1,
             "recipe":{"evidence":[{"name":"plan.ready","from":"repository","when":null,"ask":null}],
                 "keep":["scripts"], "wakes":3}})

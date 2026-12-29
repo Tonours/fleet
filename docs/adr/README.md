@@ -58,3 +58,4 @@ Decisions live in this directory. Run `/adr` to record one.
 - [0054](0054-on-linux-bubblewrap-and-a-kernel-filter-replace-sandbox-exec.md) — On Linux bubblewrap and a kernel filter replace sandbox-exec [accepted]
 - [0055](0055-an-order-carries-one-change-to-its-merge-on-recorded-evidence.md) — An order carries one change to its merge on recorded evidence [accepted]
 - [0056](0056-a-project-may-only-strengthen-its-line.md) — A project may only strengthen its line [accepted]
+- [0057](0057-a-line-learns-only-by-its-owner.md) — A line learns only by its owner [accepted]

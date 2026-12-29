@@ -189,7 +189,7 @@ test('A project asks for more, reviewed part by part before it is saved', { tag:
   await expect(editor(page).getByRole('status')).toContainText('Les prochains ordres suivront cette ligne');
   expect(chat.factory.lines.web.workflow).toEqual({
     threatAlways: true, keep: [], reviewers: [], wakes: null,
-    steps: [{ name: 'journal', ask: 'ajoute une ligne à CHANGELOG.md' }], guidance: ['Utilise npm.', 'Écris en anglais.'],
+    steps: [{ name: 'journal', ask: 'ajoute une ligne à CHANGELOG.md' }], guidance: ['Utilise npm.', 'Écris en anglais.'], dismissed: [],
   });
   await expect(editor(page).getByRole('button', { name: /Revoir/ })).toHaveCount(0);
 });
@@ -276,4 +276,37 @@ test('An order that stopped is started again or given up, with its reason', { ta
   await ask.getByRole('button', { name: 'Abandonner' }).click();
   await expect(view(page).getByRole('button', { name: 'Abandonner…' })).toHaveCount(0);
   expect(chat.factory.acted).toEqual([{ act: 'retry', id: 'export' }, { act: 'abandon', id: 'export', reason: 'Plus utile' }]);
+});
+
+test('What came back in the last orders is proposed, and only the owner adds it', { tag: '@flow' }, async ({ page }) => {
+  const nothing = { threatAlways: false, wakes: null, step: null, guidance: null };
+  const guidance = 'Before you hand a version over, run what the check `lint` runs.';
+  const { chat } = await factory(page, [], (peer) => {
+    peer.lessons = [
+      { id: 'check:lint', kind: 'check', value: 'lint', orders: ['export', 'menu'], of: 6, add: { ...nothing, guidance } },
+      { id: 'stall', kind: 'stall', value: null, orders: ['menu', 'panier', 'taxe'], of: 6, add: { ...nothing, wakes: 2 } },
+    ];
+    peer.effects = [{ id: 'threat', kind: 'threat', value: null, before: { seen: 3, of: 10 }, after: { seen: 1, of: 4 } }];
+  });
+  await tool(page, 'Usine');
+  await expect(list(page).getByRole('button', { name: /web/ })).toContainText('2 propositions');
+  await list(page).getByRole('button', { name: /web/ }).click();
+  const proposed = editor(page).getByRole('region', { name: 'Propositions' }).getByRole('listitem');
+  await expect(proposed).toHaveCount(2);
+  await expect(proposed.first()).toContainText('2 des 6 derniers ordres : export, menu');
+  await proposed.first().getByRole('button', { name: 'Ajouter à la ligne' }).click();
+  await expect(proposed).toHaveCount(1);
+  await expect(editor(page).getByLabel('Consignes pour l’agent')).toHaveValue(guidance);
+  expect(chat.factory.lines.web.revision).toBe(null);
+  // Putting one aside sends no part of the draft, and keeps it.
+  await proposed.getByRole('button', { name: 'Écarter' }).click();
+  await expect(proposed).toHaveCount(0);
+  await expect(editor(page).getByRole('status')).toContainText('Proposition écartée');
+  expect(chat.factory.lines.web.workflow).toEqual({ ...plain, dismissed: ['stall'] });
+  await editor(page).getByRole('button', { name: 'Revoir le changement' }).click();
+  await editor(page).getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(editor(page).getByRole('status')).toContainText('Enregistré');
+  expect(chat.factory.lines.web.workflow).toEqual({ ...plain, guidance: [guidance], dismissed: ['stall'] });
+  await editor(page).getByText('Ce que tes ajouts ont changé').click();
+  await expect(editor(page)).toContainText('avant, 3 sur 10 ordres ; depuis, 1 sur 4 ordres');
 });

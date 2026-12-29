@@ -428,8 +428,19 @@ Shows the line of a project: the evidence and the floors of Etabli's recipe, and
 | `reviewers` | The families to ask first, among those that did not write the change | 10 |
 | `wakes` | Wakes that bring nothing before you are told | 1 to 3 |
 | `guidance` | Lines the agent reads with its task | 10 |
+| `dismissed` | The proposals you set aside | 100 |
 
 None of them removes anything the recipe asks ([ADR 0056](adr/0056-a-project-may-only-strengthen-its-line.md)).
+
+`lessons` proposes one addition for each trouble that came back in the last ten closed orders and that the line does not answer yet. `effects` gives, for each one it answers, in how many orders it came before and after. Fleet never adds one itself ([ADR 0057](adr/0057-a-line-learns-only-by-its-owner.md)).
+
+| Trouble | Comes back in | Proposal |
+|---|---|---|
+| A required check failed on a version handed over | 2 orders | A line of `guidance` that names the check |
+| Reviews found a fault in the same file, above `low` | 3 orders | A line of `guidance` that names the file |
+| The change took a test away | 2 orders | A step that accounts for each one |
+| The Threat review found something `high` | 2 orders | `threatAlways` |
+| The agent was woken until the order was held | 2 orders | One wake less |
 
 ### Reviews of an order
 

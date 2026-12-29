@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { changes, mistakes, refusal, slugOf, written } from '../src/line.ts';
+import { changes, mistakes, refusal, slugOf, troubleOf, written } from '../src/line.ts';
 import { factText, fails, say, span, stations } from '../src/factory.ts';
 
 const daemon = (file) => readFileSync(new URL('../../../crates/fleet/src/daemon/' + file, import.meta.url), 'utf8');
@@ -63,7 +63,7 @@ test('a refusal of what the window asks has its French words', () => {
   assert.equal(refusal('order workflow refused: the line of web changed since it was read: read it again'), 'Cette ligne a changé entre-temps');
 });
 
-const plain = { threatAlways: false, keep: [], reviewers: [], wakes: null, steps: [], guidance: [] };
+const plain = { threatAlways: false, keep: [], reviewers: [], wakes: null, steps: [], guidance: [], dismissed: [] };
 
 test('a line is compared part by part, and its mistakes are said before it is sent', () => {
   assert.deepEqual(changes(plain, plain, 3), []);
@@ -76,6 +76,12 @@ test('a line is compared part by part, and its mistakes are said before it is se
   assert.equal(mistakes({ ...plain, keep: ['a/b', 'Db', 'db'], steps: [{ name: 'x', ask: '' }], guidance: ['y'.repeat(301)] }).length, 4);
   assert.equal(mistakes({ ...plain, guidance: ['npm\tci'] }).length, 1);
   assert.deepEqual(written({ ...plain, keep: ' db \n\n', guidance: '', steps: [{ name: ' ', ask: '' }] }), { ...plain, keep: ['db'] });
+});
+
+test('every trouble that the daemon counts has its French words', () => {
+  const kinds = [...part('orders/lessons.rs', '    fn kind(&self)', '    fn value(').matchAll(/=> "(\w+)"/g)].map(([, kind]) => kind);
+  assert.ok(kinds.length >= 5);
+  for (const kind of kinds) assert.notEqual(troubleOf({ id: 'x', kind, value: 'y' }), 'x', kind);
 });
 
 test('the name of an order comes from its request, within what Fleet takes', () => {

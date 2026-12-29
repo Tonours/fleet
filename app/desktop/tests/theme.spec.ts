@@ -270,6 +270,8 @@ for (const [reducedMotion, times] of [
       }),
     ).toBe(times.dialog);
     const close = dialog.getByRole('button', { name: 'Fermer' });
+    // The dialog takes the focus a moment after it shows.
+    await expect(dialog.locator('input')).toBeFocused();
     await page.keyboard.press('Tab');
     await expect(close).toBeFocused();
     expect(await close.evaluate(lasts)).toBe(times.focused);

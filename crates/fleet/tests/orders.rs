@@ -2012,7 +2012,7 @@ fn an_order_put_aside_costs_nothing_until_its_owner_takes_it_up() {
 }
 
 #[test]
-fn an_answer_waits_until_the_order_put_aside_is_taken_up() {
+fn an_answer_and_the_end_of_a_job_wait_until_the_order_put_aside_is_taken_up() {
     run(async {
         let line = Line::new(PROVEN).await;
         let orders = line.orders();
@@ -2052,7 +2052,16 @@ fn an_answer_waits_until_the_order_put_aside_is_taken_up() {
             question_id: Some("q1".into()),
             session_id: None,
         };
-        storage.record_wakes(&thread, &[wake]).expect("recorded");
+        let job = NewWake {
+            key: format!("{thread}:job:j1"),
+            rule: WakeRuleName::JobDone,
+            event: "job j1 ended".into(),
+            question_id: None,
+            ..wake.clone()
+        };
+        storage
+            .record_wakes(&thread, &[wake, job])
+            .expect("recorded");
         let aside = json!({"id": line.id, "reason": "later"});
         orders.suspend(Some(&aside)).expect("suspended");
         answered("q2");
@@ -2062,18 +2071,19 @@ fn an_answer_waits_until_the_order_put_aside_is_taken_up() {
         let both = || ["q1", "q2"].map(|id| storage.delivered(id).expect("read"));
         assert_eq!(both(), [false, false]);
         assert_eq!(line.thread().state, ThreadState::Sleeping);
-        assert_eq!(storage.pending_wakes(&thread).expect("wakes").len(), 1);
+        let waiting = || storage.pending_wakes(&thread).expect("wakes").len();
+        assert_eq!(waiting(), 2);
 
         let asked = json!({"id": line.id});
         orders.resume(Some(&asked)).await.expect("taken up");
         for _ in 0..500 {
             line.env.threads.sweep().await.expect("sweep");
-            if both() == [true, true] {
+            if both() == [true, true] && waiting() == 0 {
                 break;
             }
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
-        assert_eq!(both(), [true, true]);
+        assert_eq!((both(), waiting()), ([true, true], 0));
     });
 }
 

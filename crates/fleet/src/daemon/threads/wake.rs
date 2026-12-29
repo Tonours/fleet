@@ -92,6 +92,7 @@ impl Threads {
         }
         self.finish_handover(id).await?;
         let thread = self.storage.thread(id)?;
+        let aside = self.put_aside(id)?;
         let mut wakes = Vec::new();
         for wake in self.storage.pending_wakes(id)? {
             if let Some(q) = &wake.question_id {
@@ -137,8 +138,17 @@ impl Threads {
                     continue;
                 }
             }
-            // An answer to the agent of an order put aside waits for its owner to take it up.
-            if wake.rule == WakeRuleName::QuestionAnswered && self.put_aside(id)? {
+            // What would start a new turn for an order put aside waits for its owner to take
+            // it up. Somebody who speaks to its agent, and a session being replaced, do not.
+            let waits = matches!(
+                wake.rule,
+                WakeRuleName::QuestionAnswered
+                    | WakeRuleName::Resumed
+                    | WakeRuleName::TurnFailed
+                    | WakeRuleName::JobDone
+                    | WakeRuleName::Worker
+            );
+            if waits && aside {
                 continue;
             }
             // Only failed checks wake the agent of an order, and none does while its
@@ -149,9 +159,7 @@ impl Threads {
                 | WakeRuleName::ChecksFailed => self.storage.open_order_of(id)?,
                 _ => None,
             };
-            if of_order.is_some()
-                && (wake.rule != WakeRuleName::ChecksFailed || self.put_aside(id)?)
-            {
+            if of_order.is_some() && (wake.rule != WakeRuleName::ChecksFailed || aside) {
                 self.storage.drop_wake(&wake.key)?;
                 continue;
             }

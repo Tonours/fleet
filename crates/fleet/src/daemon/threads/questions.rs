@@ -79,6 +79,11 @@ impl Threads {
         Ok(drive::suspended(&self.storage.order_facts(&order.id)?).is_some())
     }
 
+    /// Whether Fleet starts nothing for the thread by itself: neither its session, nor a new turn.
+    pub(super) fn stands(&self, id: &str) -> CallResult<bool> {
+        Ok(self.mission_held(id)? || self.put_aside(id)?)
+    }
+
     fn not_type(&self, question: &QuestionRecord, thread: &str, reason: &str) {
         self.once(
             &self.not_typed,

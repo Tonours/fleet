@@ -121,6 +121,9 @@ impl Threads {
     }
 
     async fn tell(self: &Rc<Self>, id: &str, list: &[Change]) -> CallResult<()> {
+        if self.put_aside(id)? {
+            return Ok(());
+        }
         let Some(parent) = self.storage.thread(id)? else {
             return Ok(());
         };

@@ -124,7 +124,7 @@ impl Threads {
     }
 
     async fn failed_step(self: &Rc<Self>, id: &str, turn: &TurnFn) -> CallResult<()> {
-        if self.mission_held(id)? {
+        if self.stands(id)? {
             return Ok(());
         }
         let Some(thread) = self.storage.thread(id)? else {
@@ -437,7 +437,7 @@ impl Threads {
     /// a `resumed` wake when it fell asleep on a fallback's limit. A refused
     /// handover (a busy pane) waits for the next sweep.
     async fn return_primary(self: &Rc<Self>, id: &str) -> CallResult<()> {
-        if self.mission_held(id)? {
+        if self.stands(id)? {
             return Ok(());
         }
         let Some(thread) = self.storage.thread(id)? else {
@@ -628,7 +628,7 @@ impl Threads {
         id: &str,
         context_size: &ContextSizeFn,
     ) -> CallResult<()> {
-        if self.mission_held(id)? {
+        if self.stands(id)? {
             return Ok(());
         }
         let thread = self.storage.thread(id)?;

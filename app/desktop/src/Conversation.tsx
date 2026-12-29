@@ -1,6 +1,7 @@
 import { Select } from '@base-ui/react/select';
 import { localStore } from './localKeys';
 import { behindModal } from './modal';
+import { useCompletion } from './Completion';
 import { usePoll } from './pollClock';
 import { grow } from './growth';
 import { References } from './WebLink';
@@ -1852,6 +1853,23 @@ export function Conversation({
   const subjectId = useId();
   const refresh = clearKey && scope.board.desktop.chiefFresh;
   const locked = disabled || uncertain || isPending;
+  const completion = useCompletion({
+    scope,
+    field: composerInput,
+    text: draft,
+    write: (text) => {
+      typing.current = true;
+      wrote.current.add(about?.canonical);
+      write(typed(latest.current, text));
+    },
+    harness: activeProfile?.provider,
+    commands: about || files.length ? [] : [
+      ...(clearKey ? [{ name: 'clear', says: 'Effacer l’affichage', run: clearView }] : []),
+      ...(refresh && !locked ? [{ name: 'new', says: 'Nouvelle conversation, sans le contexte des messages précédents', run: () => ask(true) }] : []),
+      ...(stoppable ? [{ name: 'stop', says: 'Arrêter la réponse', run: () => void halt() }] : []),
+    ],
+    disabled: busy || uncertain,
+  });
   const words = toSend(writing);
   const sendable = !!words.trim() || files.length > 0;
   const halted =
@@ -2188,6 +2206,7 @@ export function Conversation({
                 )}
               </div>
             )}
+            {completion.list}
             <textarea
               inert={!!wake}
               spellCheck={false}
@@ -2214,7 +2233,9 @@ export function Conversation({
                 write(typed(latest.current, e.target.value));
               }}
               onPaste={onPaste}
+              {...completion.field}
               onKeyDown={(e) => {
+                if (completion.key(e)) return;
                 if (submitsMessage(e.nativeEvent)) {
                   e.preventDefault();
                   // Held on the title of its column, the key leads here and goes on.

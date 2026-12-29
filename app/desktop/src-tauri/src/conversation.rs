@@ -119,6 +119,9 @@ pub const FRESH: &str = "desktop-fresh";
 /// Stops the answer of one message, negotiated apart from the dialogue.
 pub const STOP: &str = "desktop-stop";
 
+/// The skills to name in a message, negotiated on their own: a peer without them still talks.
+pub const SKILLS: &str = "desktop-skills";
+
 pub const METHODS: [&str; 5] = [
     "desktop-conversation",
     "desktop-message",
@@ -203,6 +206,7 @@ pub enum Request {
         epoch: String,
         operation: String,
     },
+    Skills {},
     Advice {
         epoch: String,
         thread: String,
@@ -862,6 +866,18 @@ pub enum Reply {
     Reading(Reading),
     Attention(Attention),
     Fresh(Fresh),
+    Skills(Skills),
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Skill {
+    name: String,
+    description: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Skills {
+    skills: std::collections::BTreeMap<String, Vec<Skill>>,
 }
 
 /// A read reply, refused whole when its page is malformed.
@@ -932,6 +948,7 @@ pub async fn exchange(target: Target, request: Request) -> Result<Reply, Failure
         }
         Request::Conversation { .. } => serde_json::from_value(result).map(Reply::Page),
         Request::Fresh { .. } => serde_json::from_value(result).map(Reply::Fresh),
+        Request::Skills {} => serde_json::from_value(result).map(Reply::Skills),
         Request::Advice { .. }
         | Request::ApproveAdvice { .. }
         | Request::Message { .. }

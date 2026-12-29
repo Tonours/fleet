@@ -132,6 +132,24 @@ test('A message says where it is, once, from its sending to its answer, and noth
   await expect(talk(page).locator('strong').filter({ hasText: 'formulaire' })).toBeVisible();
 });
 
+test('A slash offers the skills of its own harness, and writes one as that harness reads it', { tag: '@flow' }, async ({ page }) => {
+  await day(page, {
+    ...morning(),
+    adjust: ({ desktop }) => {
+      desktop.skills = true;
+      Object.assign(desktop.missions[2].members[0].pane!, { harness: 'codex' });
+    },
+  });
+  await writes(page);
+  await field(page).pressSequentially('Lance /p');
+  const list = page.getByRole('listbox', { name: 'Commandes et skills' });
+  await expect(list.getByRole('option')).toHaveCount(1);
+  await expect(list).not.toContainText('Commandes');
+  await page.keyboard.press('Tab');
+  await expect(field(page)).toHaveValue('Lance $plan-implement ');
+  await expect(field(page)).toBeFocused();
+});
+
 for (const width of [1512, 900])
   test(`A message sent leads down to the end, and its answer shows there unless the owner goes up, ${width} px`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width, height: 720 });

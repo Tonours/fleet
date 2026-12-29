@@ -597,6 +597,12 @@ export function dialogue(now = Date.now(), { eligible = false }: { eligible?: bo
       state.fresh = Math.max(0, ...own.map((t) => t.seq));
       return { version: 1, fresh: state.fresh };
     }
+    if (q.skills) {
+      const plan = { name: 'plan-implement', description: 'Plans and builds end to end.' };
+      const pr = { name: 'pr', description: 'Opens a PR or rewrites its body.' };
+      const council = { name: 'pr-council-review', description: 'Reviews a GitHub PR.' };
+      return { version: 1, skills: { claude: [plan, pr, council], codex: [plan], pi: [pr] } };
+    }
     if (q.stop) {
       const turn = turns.find((t) => t.operation === q.stop!.operation);
       if (!turn) return 'rejected';

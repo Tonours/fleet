@@ -346,6 +346,7 @@ export type API = import('./ReviewRequest').ReviewAPI &
     operation: [{ epoch: string; operation: string }, Advice];
     fresh: [{ epoch: string; conversation: string }, { fresh: number }];
     stop: [{ epoch: string; operation: string }, { turn: Turn | null }];
+    skills: [Record<string, never>, { skills: import('./completion').Skills }];
     read: [{ cursor: Cursor; space: WireSpace; mark: boolean; from?: number; through?: Cursor }, Return];
     watch: [{ epoch: string; change: Change }, Attention];
     /** herdr shows the terminal of this session. */

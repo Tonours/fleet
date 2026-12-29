@@ -6,7 +6,7 @@ use super::look::{CheckState, Pull};
 use super::review::{Axis, unended};
 use super::{Orders, WAKES, asked};
 use crate::daemon::socket::CallResult;
-use crate::storage::db::OrderFact;
+use crate::storage::db::{OrderFact, Storage, StorageError};
 use serde_json::{Value, json};
 use std::rc::Rc;
 
@@ -18,10 +18,29 @@ const LONGEST_MS: i64 = 9 * REST_MS;
 const WAKE: &str = "wake";
 const STALLED: &str = "stalled";
 
-/// The facts from the last one back, without the reads of the PR: they say what
-/// GitHub did, not what the agent gave.
+/// What says that the owner put the order aside, or took it up again.
+const ASIDE: [&str; 2] = ["suspend", "resume"];
+
+/// The facts from the last one back, without the reads of the PR and the time
+/// aside: they say what GitHub or the owner did, not what the agent gave.
 fn given(facts: &[OrderFact]) -> impl Iterator<Item = &OrderFact> {
-    facts.iter().rev().filter(|fact| fact.kind != "pull")
+    let others = |kind: &str| kind == "pull" || ASIDE.contains(&kind);
+    facts.iter().rev().filter(move |fact| !others(&fact.kind))
+}
+
+/// Why its owner put the order aside, until they take it up again.
+pub fn suspended(facts: &[OrderFact]) -> Option<&str> {
+    let mut acts = facts.iter().rev();
+    let last = acts.find(|fact| ASIDE.contains(&fact.kind.as_str()))?;
+    (last.kind == "suspend").then(|| last.body["reason"].as_str().unwrap_or_default())
+}
+
+/// Whether the thread carries an order that its owner put aside.
+pub fn put_aside(storage: &Storage, thread: &str) -> Result<bool, StorageError> {
+    let Some(order) = storage.open_order_of(thread)? else {
+        return Ok(false);
+    };
+    Ok(suspended(&storage.order_facts(&order.id)?).is_some())
 }
 
 /// What a wake or a stall is about: the same pieces missing of the same change.
@@ -52,9 +71,10 @@ pub fn stalled(evidence: &[Piece], facts: &[OrderFact], pull: Option<&Pull>) -> 
 }
 
 /// Whether a wake asked for when the record held `at` facts still says what is
-/// left. A PR that moved since is judged again first.
+/// left. A PR that moved since is judged again first. The time aside changes nothing.
 pub fn still_due(facts: &[OrderFact], at: usize) -> bool {
-    facts.iter().skip(at).all(|fact| fact.kind == WAKE)
+    let mut since = facts.iter().skip(at).map(|fact| fact.kind.as_str());
+    since.all(|kind| kind == WAKE || ASIDE.contains(&kind))
 }
 
 /// What the agent has to give now, none while anything else runs or is unknown.
@@ -107,7 +127,7 @@ impl Orders {
         }
         let (judgement, pull) = self.judged(&order)?;
         let owed = owed(&judgement.evidence, pull.as_ref());
-        if owed.is_empty() || judgement.hold.is_some() {
+        if owed.is_empty() || judgement.hold.is_some() || judgement.suspended.is_some() {
             return Ok(());
         }
         let mut body = about(&owed, pull.as_ref());

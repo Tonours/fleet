@@ -28,6 +28,8 @@ const places: Partial<Record<OrderPhase, number>> = { admitted: 0, planning: 0, 
 /** Its agent holds the change: it works on it, asks something or cannot go on. */
 const held = ({ who, action }: OrderRow) => who === 'agent' || (who === 'owner' && /^(?:answer its question|its (?:agent|thread)|Fleet is paused)/.test(action));
 const sleeps = ({ action }: OrderRow) => /^sleeps until/.test(action);
+/** Its owner put it aside: nothing goes on. */
+const aside = ({ suspended, closedAt }: OrderRow) => closedAt === null && typeof suspended === 'string';
 export const asks = ({ who, action }: OrderRow) => who === 'owner' && /^answer its question/.test(action);
 
 /**
@@ -59,12 +61,14 @@ export function flowOf(order: OrderRow): Flow {
   }));
   const open = order.closedAt === null;
   const reached = places[order.phase] ?? Math.max(0, ...steps.map(({ ms }, i) => (ms === undefined ? 0 : i)));
-  const back = open && (reached === 2 || reached === 3) && held(order);
-  const from = !back ? undefined : steps[2].pieces.some(fails) ? 'checking' : steps[3].pieces.some(fails) ? 'reviewing' : undefined;
+  const failed = steps[2].pieces.some(fails) ? 'checking' : steps[3].pieces.some(fails) ? 'reviewing' : undefined;
+  /** Put aside, nobody holds it: what is to mend says that it was back at the code. */
+  const back = open && (reached === 2 || reached === 3) && (held(order) || (aside(order) && !!failed));
+  const from = back ? failed : undefined;
   const at = back ? 1 : reached;
   const mark = ({ phase, pieces }: (typeof steps)[number], i: number): Mark => {
     if (i < at) return 'done';
-    if (i === at) return open ? (order.who === 'owner' ? 'mine' : 'now') : 'stopped';
+    if (i === at) return !open || aside(order) ? 'stopped' : order.who === 'owner' ? 'mine' : 'now';
     if (phase === from) return 'bad';
     if (from === 'reviewing' && phase === 'checking') return 'again';
     return back && !from && pieces.length > 0 && pieces.every(isGiven) ? 'done' : 'next';
@@ -98,6 +102,7 @@ const points = (n: number) => `${n} ${n > 1 ? 'points bloquants' : 'point bloqua
 /** What goes on, in two or three words, for the line of an order. */
 export function doing(order: OrderRow, { at, from }: Flow): string {
   if (order.closedAt !== null) return phases[order.phase];
+  if (aside(order)) return 'Suspendu';
   if (order.who === 'owner') return at === 4 ? 'Prêt à fusionner' : asks(order) ? 'Pose une question' : 'À débloquer';
   if (order.who === 'github') return 'Contrôles en cours';
   if (order.who === 'fleet') return at === 3 ? 'Relecture en cours' : 'Fleet s’en occupe';
@@ -120,6 +125,7 @@ export function tell(order: OrderRow, flow: Flow, by: string): [now: string, the
   const { at, from } = flow;
   if (order.phase === 'delivered') return ['Cet ordre est livré.', 'Sa PR est fusionnée, il n’y a plus rien à faire.'];
   if (order.closedAt !== null) return ['Cet ordre est abandonné.', 'Fleet ne le suit plus. Sa branche et sa PR sont restées comme elles étaient.'];
+  if (aside(order)) return ['Cet ordre est suspendu.', `Pourquoi : ${order.suspended!.replace(/[.\s]+$/, '')}. Fleet ne réveille plus son agent et ne lance plus de relecture.`];
   const next = `${ahead[at]} ${calm}`.trim();
   if (asks(order)) return [`${by} attend ta réponse.`, 'Le travail reprend dès que tu as répondu.'];
   if (order.who === 'owner' && at === 4) {

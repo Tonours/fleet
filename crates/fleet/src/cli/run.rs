@@ -107,6 +107,8 @@ pub const USAGE: &str = "usage: fleet <command>
   order status
   order show [<order-id>]
   order retry <order-id>
+  order suspend <order-id> --reason <text>
+  order resume <order-id>
   order abandon <order-id> --reason <text>
   order workflow <project>
   order study [--run | --start <improvement-id> | --dismiss <improvement-id>]
@@ -732,12 +734,19 @@ fn order_call(positionals: &[String], values: &Values) -> Result<Call, Refusal> 
         ("retry", Some(id)) if takes(&[]) => {
             Ok(Call::new("order-retry", Some(json!({ "id": id }))).within(THREAD_TIMEOUT_MS))
         }
+        ("suspend", Some(id)) if takes(&["reason"]) => Ok(Call::new(
+            "order-suspend",
+            Some(json!({ "id": id, "reason": values.required("reason")? })),
+        )),
+        ("resume", Some(id)) if takes(&[]) => {
+            Ok(Call::new("order-resume", Some(json!({ "id": id }))).within(THREAD_TIMEOUT_MS))
+        }
         ("abandon", Some(id)) if takes(&["reason"]) => Ok(Call::new(
             "order-abandon",
             Some(json!({ "id": id, "reason": values.required("reason")? })),
         )),
         _ => usage_error(
-            "order expects start <project> with --slug and a task, plan, submit --checks <text> --spec <text>, archive <path>, status, show [<order-id>], retry <order-id>, abandon <order-id> --reason <text>, workflow <project> or study [--run | --start <id> | --dismiss <id>]",
+            "order expects start <project> with --slug and a task, plan, submit --checks <text> --spec <text>, archive <path>, status, show [<order-id>], retry <order-id>, suspend <order-id> --reason <text>, resume <order-id>, abandon <order-id> --reason <text>, workflow <project> or study [--run | --start <id> | --dismiss <id>]",
         ),
     }
 }

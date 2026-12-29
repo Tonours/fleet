@@ -62,3 +62,4 @@ Decisions live in this directory. Run `/adr` to record one.
 - [0058](0058-a-model-reads-the-traces-of-orders-and-its-owner-picks.md) — A model reads the traces of orders and its owner picks [accepted]
 - [0059](0059-the-factory-is-a-space-of-the-desktop.md) — The factory is a space of the desktop [accepted]
 - [0060](0060-the-chief-writes-an-order-and-the-owner-starts-it.md) — The Chief writes an order and the owner starts it [accepted]
+- [0061](0061-an-order-can-be-put-aside.md) — An order can be put aside [accepted]

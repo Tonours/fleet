@@ -124,7 +124,7 @@ impl Threads {
     }
 
     async fn failed_step(self: &Rc<Self>, id: &str, turn: &TurnFn) -> CallResult<()> {
-        if self.mission_held(id)? {
+        if self.stands(id)? {
             return Ok(());
         }
         let Some(thread) = self.storage.thread(id)? else {
@@ -475,6 +475,8 @@ impl Threads {
                     )?;
                 }
             }
+            // It moves to its primary once its owner takes its order up.
+            ThreadState::Working | ThreadState::Blocked if self.put_aside(id)? => return Ok(()),
             ThreadState::Working | ThreadState::Blocked => {
                 let Some(project) = self.projects.get(&thread.project) else {
                     return Ok(());
@@ -630,6 +632,10 @@ impl Threads {
     ) -> CallResult<()> {
         if self.mission_held(id)? {
             return Ok(());
+        }
+        // What somebody says to the agent waits for the note of a rotation: it is asked again later.
+        if self.put_aside(id)? {
+            return self.forget_ask(id);
         }
         let thread = self.storage.thread(id)?;
         let session = match &thread {
@@ -950,7 +956,7 @@ impl Threads {
                 session_id: Some(session.to_string()),
             }],
         )?;
-        if self.mission_held(id)? {
+        if self.stands(id)? {
             self.storage.drop_wake(&key)?;
             return Ok(());
         }
@@ -986,7 +992,7 @@ impl Threads {
             );
             return Ok(());
         }
-        if matches!(reset, Ok(PanePromptResult::Paused)) && self.mission_held(id)? {
+        if matches!(reset, Ok(PanePromptResult::Paused)) && self.stands(id)? {
             self.storage.drop_wake(&key)?;
             return Ok(());
         }

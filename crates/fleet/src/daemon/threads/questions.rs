@@ -1,5 +1,6 @@
 use super::*;
 use crate::daemon::conversation::agent;
+use crate::daemon::orders::drive;
 
 impl Threads {
     pub(super) fn settle(&self, id: &str, cause: Option<&str>) -> CallResult<()> {
@@ -66,10 +67,20 @@ impl Threads {
         ) && self.storage.thread(thread)?.is_some_and(|t| {
             t.session_id.as_ref() == Some(&s.id) && t.state == ThreadState::Working
         }) {
-            let _=self.panes.prompt(s.id,format!("Delegated assignment {ask} has ended. Stop its work. Do not push or send replies for it."),HANDOFF_TIMEOUT_MS,Some(false)).await;
+            let _=self.panes.say(s.id,format!("Delegated assignment {ask} has ended. Stop its work. Do not push or send replies for it."),HANDOFF_TIMEOUT_MS,Some(false)).await;
         }
         Ok(())
     }
+    /// Whether the thread carries an order that its owner put aside.
+    pub(super) fn put_aside(&self, id: &str) -> CallResult<bool> {
+        Ok(drive::put_aside(&self.storage, id)?)
+    }
+
+    /// Whether Fleet starts nothing for the thread by itself: neither its session, nor a new turn.
+    pub(super) fn stands(&self, id: &str) -> CallResult<bool> {
+        Ok(self.mission_held(id)? || self.put_aside(id)?)
+    }
+
     fn not_type(&self, question: &QuestionRecord, thread: &str, reason: &str) {
         self.once(
             &self.not_typed,
@@ -95,6 +106,10 @@ impl Threads {
         }
         if self.storage.paused()? {
             self.not_type(question, id, "the fleet is paused");
+            return Ok(());
+        }
+        if self.put_aside(id)? {
+            self.not_type(question, id, "its order is put aside");
             return Ok(());
         }
         let thread = self.storage.thread(id)?;
@@ -252,7 +267,11 @@ impl Threads {
         if self.is_foreign_session(&session) {
             return Ok(false);
         }
-        if self.asked.borrow().contains_key(id) || !self.storage.pending_wakes(id)?.is_empty() {
+        // The wakes kept for an order put aside do not hold what somebody says to its agent.
+        let aside = self.put_aside(id)?;
+        let waits = |wake: &WakeRecord| !aside || wake.rule == WakeRuleName::Asked;
+        if self.asked.borrow().contains_key(id) || self.storage.pending_wakes(id)?.iter().any(waits)
+        {
             return Ok(false);
         }
         let whole = match &private {
@@ -321,7 +340,7 @@ impl Threads {
             }
             let typed = self
                 .panes
-                .prompt(session.id.clone(), text, HANDOFF_TIMEOUT_MS, Some(false))
+                .say(session.id.clone(), text, HANDOFF_TIMEOUT_MS, Some(false))
                 .await;
             // A runtime can report a failure after the write. A pause and an
             // error come before it.

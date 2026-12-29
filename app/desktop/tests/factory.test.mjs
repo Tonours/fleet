@@ -55,6 +55,7 @@ test('a refusal of what the window asks has its French words', () => {
     ...sentences(part('orders.rs', '    pub async fn start(', '    fn started(')),
     ...sentences(part('orders.rs', '    pub async fn retry(', '\n    }\n')),
     ...sentences(part('orders.rs', '    pub fn abandon(', '\n    }\n')),
+    ...sentences(part('orders.rs', '    pub fn suspend(', '    /// What the agent of an order may know')),
     ...sentences(part('orders/study.rs', '    fn study(', '    /// What the script is told')).filter((text) => /refused/.test(text)),
     ...sentences(part('orders/study.rs', '    pub(super) fn study_now(', '    async fn carry(')).filter((text) => /refused/.test(text)),
   ].filter((text) => !/^the order closed while/.test(text));

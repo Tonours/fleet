@@ -35,17 +35,38 @@ fn steps(facts: &[OrderFact]) -> Vec<(OrderPhase, i64)> {
     entered.collect()
 }
 
-/// How long the order stayed in each phase, in milliseconds. An open one still
-/// stays in its last.
+/// When the order was put aside, and until when.
+fn asides(facts: &[OrderFact], now: i64) -> Vec<(i64, i64)> {
+    let mut asides: Vec<(i64, i64)> = Vec::new();
+    let mut since = None;
+    for fact in facts {
+        let Some(at) = parse_ms(&fact.observed_at) else {
+            continue;
+        };
+        match fact.kind.as_str() {
+            "suspend" => since = Some(at),
+            "resume" => asides.extend(since.take().map(|from| (from, at))),
+            _ => {}
+        }
+    }
+    asides.extend(since.map(|from| (from, now)));
+    asides
+}
+
+/// How long the order stayed in each phase, in milliseconds, without the time it
+/// was put aside. An open one still stays in its last.
 fn spent(facts: &[OrderFact], now: i64) -> Map<String, Value> {
     let steps = steps(facts);
+    let asides = asides(facts, now);
     let mut spent = Map::new();
     for (at, (phase, since)) in steps.iter().enumerate() {
         let closes = matches!(phase, OrderPhase::Delivered | OrderPhase::Abandoned);
         let until = steps.get(at + 1).map_or(now, |(_, until)| *until);
         if !closes {
             let known = spent.get(phase.as_str()).and_then(Value::as_i64);
-            let all = known.unwrap_or(0) + (until - since).max(0);
+            let aside = asides.iter();
+            let aside = aside.map(|(from, to)| (until.min(*to) - since.max(from)).max(0));
+            let all = known.unwrap_or(0) + (until - since - aside.sum::<i64>()).max(0);
             spent.insert(phase.as_str().into(), json!(all));
         }
     }
@@ -129,6 +150,12 @@ impl Orders {
         let facts = self.storage.order_facts(&order.id)?;
         let closed = order.closed_at.is_some();
         let asked = self.storage.order_slug_asked(&order.id)?;
+        // A window offers what this daemon can do, and no more.
+        let acts = match (closed, &judgement.suspended) {
+            (true, _) => vec![],
+            (false, Some(_)) => vec!["resume"],
+            (false, None) => vec!["suspend"],
+        };
         let state =
             |piece: &super::judge::Piece| json!({ "name": piece.name, "state": piece.state });
         Ok(json!({
@@ -142,6 +169,8 @@ impl Orders {
             "who": shown["next"]["who"],
             "action": shown["next"]["action"],
             "hold": if closed { Value::Null } else { shown["hold"].clone() },
+            "suspended": if closed { Value::Null } else { shown["suspended"].clone() },
+            "acts": acts,
             "stale": shown["stale"],
             "thread": shown["thread"]["state"],
             "threadId": order.thread,
@@ -170,6 +199,8 @@ impl Orders {
             "start" => self.admit(Some(&fields), true).await,
             "retry" => self.retry(Some(&fields)).await,
             "abandon" => self.abandon(Some(&fields)),
+            "suspend" => self.suspend(Some(&fields)),
+            "resume" => self.resume(Some(&fields)).await,
             "study" => self.study_now(),
             "improve" => self.improve(&text(&record(Some(&fields))?, "id")?).await,
             "dismiss" => self.set_aside(&text(&record(Some(&fields))?, "id")?),

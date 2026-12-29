@@ -10,13 +10,13 @@ use fleet::daemon::panes::{PaneStartResult, PaneStatus};
 use fleet::daemon::socket::CallError;
 use fleet::harness::transcripts::{ContextSize, Failed, Turn};
 use fleet::storage::db::{
-    Handover, NewThread, NewWake, PaneFields, SessionEnd, SessionOutcome, SlackReview,
+    Handover, NewAsk, NewThread, NewWake, PaneFields, SessionEnd, SessionOutcome, SlackReview,
     SlackReviewExecutor, ThreadFields, ThreadState, WakeRecord, WakeRuleName,
 };
 use fleet::time::{iso_string, now_ms};
 use scripted::{IDLE, Scripted, WORKING, scripted};
 use serde_json::json;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fs;
 use std::rc::Rc;
 use support::{Env, owner, project_with};
@@ -603,6 +603,137 @@ impl T {
                 .expect("end");
         }
     }
+}
+
+// it: starts nothing for a thread whose order is put aside, whatever stopped it, and goes on once it is taken up
+#[test]
+fn a_thread_whose_order_is_put_aside_is_started_again_only_once_it_is_taken_up() {
+    run(async {
+        type Stop = fn(&T);
+        let stops: [(&str, Stop); 6] = [
+            ("a lost session", |t| t.end(SessionOutcome::Crashed)),
+            ("a session to start", |t| {
+                t.end(SessionOutcome::Interrupted);
+                t.sql("UPDATE threads SET state = 'starting', session_id = NULL WHERE id = 't1'");
+            }),
+            ("a session that waits for its handoff", |t| {
+                t.sql("UPDATE threads SET state = 'starting' WHERE id = 't1'");
+            }),
+            ("a failed turn", |t| t.fail(6)),
+            ("a full context", |_| {}),
+            ("a usage limit", |t| {
+                t.limit(20, -5);
+            }),
+        ];
+        for (what, stop) in stops {
+            let t = setup("pi", (what == "a full context").then_some(160_000));
+            t.env.order("t1", "suspend");
+            stop(&t);
+            let state = t.state();
+            for _ in 0..4 {
+                t.sweep().await;
+            }
+            assert_eq!(t.state(), state, "{what}: {:?}", t.env.thread("t1").error);
+            assert_eq!(
+                (t.panes.start_count(), t.panes.prompt_count()),
+                (0, 0),
+                "{what}"
+            );
+            assert!(t.pending().is_empty(), "{what}");
+            t.env.order("t1", "resume");
+            for _ in 0..4 {
+                t.sweep().await;
+            }
+            assert!(t.panes.prompt_count() > 0, "{what}");
+        }
+    });
+}
+
+impl T {
+    fn wake(&self, rule: WakeRuleName) {
+        let wake = NewWake {
+            head: None,
+            key: format!("t1:kept:{}", rule.as_str()),
+            rule,
+            event: "kept news".into(),
+            cause: None,
+            question_id: None,
+            session_id: Some("s1".into()),
+        };
+        self.env
+            .storage
+            .record_wakes("t1", &[wake])
+            .expect("recorded");
+    }
+}
+
+// it: keeps every wake of a thread whose order is put aside, types what somebody says to it, and gives the wake once it is taken up
+#[test]
+fn a_wake_of_an_order_put_aside_is_kept_and_holds_back_no_message() {
+    run(async {
+        for rule in [
+            WakeRuleName::QuestionAnswered,
+            WakeRuleName::Resumed,
+            WakeRuleName::Rotated,
+            WakeRuleName::Handover,
+            WakeRuleName::Worker,
+            WakeRuleName::JobDone,
+            WakeRuleName::TurnFailed,
+        ] {
+            let t = setup("pi", None);
+            t.wake(rule);
+            t.env.order("t1", "suspend");
+            t.sweep().await;
+            assert_eq!(t.panes.prompt_count(), 0, "{rule:?}");
+            t.env
+                .storage
+                .record_ask(&NewAsk {
+                    id: "a1".into(),
+                    from: "chief-of-staff".into(),
+                    to: "thread:t1".into(),
+                    chain: "c1".into(),
+                    stack: Vec::new(),
+                    request: "How far are you?".into(),
+                    session_id: "s1".into(),
+                    created_at: iso_string(now_ms()),
+                    deadline_at: iso_string(now_ms() + 3_600_000),
+                })
+                .expect("ask");
+            t.sweep().await;
+            t.sweep().await;
+            let texts = t.panes.texts();
+            assert_eq!(texts.len(), 1, "{rule:?}");
+            assert!(texts[0].contains("How far are you?"), "{}", texts[0]);
+            assert_eq!(t.pending().len(), 1, "{rule:?}");
+            t.env.order("t1", "resume");
+            t.sweep().await;
+            assert!(t.pending().is_empty(), "{rule:?}");
+            assert!(t.panes.texts()[1].contains("kept news"), "{rule:?}");
+        }
+    });
+}
+
+// it: types nothing for an order put aside while the wake was on its way
+#[test]
+fn a_wake_on_its_way_stops_when_the_order_is_put_aside() {
+    run(async {
+        let t = Rc::new(setup("pi", None));
+        t.wake(WakeRuleName::JobDone);
+        let (looked, aside) = (Rc::clone(&t), Cell::new(false));
+        *t.panes.state_fn.borrow_mut() = Some(Rc::new(move || {
+            if !aside.replace(true) {
+                looked.env.order("t1", "suspend");
+            }
+            Box::pin(async { Ok(IDLE) })
+        }));
+        t.sweep().await;
+        t.sweep().await;
+        assert_eq!((t.panes.prompt_count(), t.pending().len()), (0, 1));
+        t.env.order("t1", "resume");
+        t.sweep().await;
+        assert_eq!((t.panes.prompt_count(), t.pending().len()), (1, 0));
+        *t.panes.state_fn.borrow_mut() = None;
+    });
 }
 
 // it: relaunches a working thread twice a day when its session ended or crashed, then fails it with "session lost"

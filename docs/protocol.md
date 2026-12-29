@@ -292,9 +292,10 @@ GitHub nothing and moves nothing.
 - `lessons` in a page gives, for each project that has some, how many proposals its line waits on.
 - `study` in a page without `before` is what the last study of the traces found: `unread` closed orders out of `every`,
   the `last` one or null, and its `improvements`, each `open`, `started` with its `work`, or `dismissed`. Older daemons leave it out.
-- A row says `who` acts next (`agent`, `owner`, `fleet` or `github`) and on what in `action`.
-  `hold` says why an order waits for its owner.
-- `tally` counts what the order took: `ms` in each phase, `plans`, `versions` handed over,
+- A row says `who` acts next (`agent`, `owner`, `fleet`, `github`, or `nobody` when it is closed or suspended) and on what in
+  `action`. `hold` says why an order waits for its owner, `suspended` why its owner put it aside. `acts` has what this
+  daemon can do of the order now, `suspend` or `resume`. Older daemons leave both out: offer neither.
+- `tally` counts what the order took: `ms` in each phase without the time it was suspended, `plans`, `versions` handed over,
   complete `logic` and `threat` reviews, `failed` ones, `high` findings, `wakes`, `stalls` and
   `retries`. These are counts, not a score. Do not show a rate over so few orders.
 
@@ -302,7 +303,7 @@ GitHub nothing and moves nothing.
 recipe. To replace it, pass the whole `workflow`, each key present, and the `revision` that was read, absent when it
 was null. Its reply has the `lessons` that the last orders propose, each with what to `add` and the `orders` it
 comes from, and the `effects` of what the line already answers. `desktop-order` acts on one order: `act` is `start` with `project`, `slug`, `task`
-and, when the project has several, `repo`, `retry` with `id`, `abandon` with `id` and `reason`, `study` alone, or `improve` or `dismiss` with the `id` of an improvement. `improve` answers the order or the thread it started. A second `start` with the same request
+and, when the project has several, `repo`, `retry` with `id`, `abandon` or `suspend` with `id` and `reason`, `resume` with `id`, `study` alone, or `improve` or `dismiss` with the `id` of an improvement. `improve` answers the order or the thread it started. A second `start` with the same request
 answers the order that goes on or that was delivered, even when a later one was abandoned: its change is in.
 To have it done once more, use `fleet order start`. A request with only abandoned orders starts again,
 under its name and the first free of `-r2`, `-r3` and so on, since its first thread stays. The row of that order has the
@@ -496,6 +497,8 @@ version. Parameters below are required unless marked optional. Use the
 | `order-plan` | `session` | None | `order`, digest of the `plan` and `answer: go` | `internal` |
 | `order-show` | `owner` | Optional `id` | `orders` that go on with the `projects` that take some and the `repos` of those that have several, or one order with its `evidence`, `pull`, `hold` and steps | `internal` |
 | `order-retry` | `owner-terminal` | `id` | The order | `internal` |
+| `order-suspend` | `owner-terminal` | `id`, `reason` | The order | `internal` |
+| `order-resume` | `owner-terminal` | `id` | The order | `internal` |
 | `order-workflow` | `owner-terminal` | `project` | The [line of the project](cli.md#fleet-order-workflow-project) | `internal` |
 | `order-study` | `owner-terminal` | Nothing, or `act`: `run`, or `start` or `dismiss` with `id` | What the [last study](cli.md#fleet-order-study---run----start-improvement-id----dismiss-improvement-id) found, or the `id` acted on | `internal` |
 | `order-status` | `session` | None | The caller's order: `phase`, `next`, `evidence` and the last `reviews` | `internal` |

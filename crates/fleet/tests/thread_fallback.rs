@@ -640,7 +640,17 @@ fn a_sleeping_thread_gets_its_primary_back_for_its_next_wake_and_a_gone_primary_
             .set_limited_until(&sleeper, Some(&iso_string(now_ms() + 30 * 60_000)))
             .expect("limited");
         let started = t.env.panes.starts.borrow().len();
+        // Put aside, it gets its primary back all the same, and starts nothing.
+        t.env.order(&sleeper, "suspend");
         t.sweep().await;
+        let kinds = || -> Vec<String> {
+            let starts = t.env.panes.starts.borrow();
+            starts[started..]
+                .iter()
+                .map(|one| one.kind.clone())
+                .collect()
+        };
+        assert_eq!(kinds(), vec!["pi"]);
         let resumed = t
             .env
             .storage
@@ -678,11 +688,9 @@ fn a_sleeping_thread_gets_its_primary_back_for_its_next_wake_and_a_gone_primary_
             )),
             1
         );
-        let kinds: Vec<String> = t.env.panes.starts.borrow()[started..]
-            .iter()
-            .map(|start| start.kind.clone())
-            .collect();
-        assert_eq!(kinds, vec!["claude", "pi"]);
+        t.env.order(&sleeper, "resume");
+        t.sweep().await;
+        assert_eq!(kinds(), vec!["pi", "claude"]);
     });
 }
 

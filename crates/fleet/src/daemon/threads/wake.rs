@@ -92,6 +92,7 @@ impl Threads {
         }
         self.finish_handover(id).await?;
         let thread = self.storage.thread(id)?;
+        let aside = self.put_aside(id)?;
         let mut wakes = Vec::new();
         for wake in self.storage.pending_wakes(id)? {
             if let Some(q) = &wake.question_id {
@@ -137,13 +138,21 @@ impl Threads {
                     continue;
                 }
             }
-            // Only failed checks wake the agent of an order.
-            if matches!(
-                wake.rule,
-                WakeRuleName::ReviewCommented | WakeRuleName::ChecksPassed
-            ) && self.storage.open_order_of(id)?.is_some()
-            {
+            // Only failed checks wake the agent of an order, and none does while its
+            // owner put it aside: what still fails is said once they take it up.
+            let of_order = match wake.rule {
+                WakeRuleName::ReviewCommented
+                | WakeRuleName::ChecksPassed
+                | WakeRuleName::ChecksFailed => self.storage.open_order_of(id)?,
+                _ => None,
+            };
+            if of_order.is_some() && (wake.rule != WakeRuleName::ChecksFailed || aside) {
                 self.storage.drop_wake(&wake.key)?;
+                continue;
+            }
+            // Whatever else would give a new turn to an order put aside waits for its
+            // owner to take it up, unless somebody speaks to its agent.
+            if aside && wake.rule != WakeRuleName::Asked {
                 continue;
             }
             // Drop any pending dry-run autofix wakes left over from retired pr-review-watch.
@@ -190,6 +199,7 @@ impl Threads {
                 .collect()
         };
         let ours = named || !wakes.is_empty();
+        let spoken = wakes.iter().any(|wake| wake.rule == WakeRuleName::Asked);
         if thread.state != ThreadState::Sleeping
             && !(matches!(thread.state, ThreadState::Working | ThreadState::Blocked) && ours)
         {
@@ -286,18 +296,20 @@ impl Threads {
                 }
                 self.record_launch(&project.slug, &thread, &mut label);
                 let harness = self.harness(&project, &session_thread);
-                let started = self
-                    .panes
-                    .start(PaneRequest {
-                        label,
-                        name: id.to_string(),
-                        timeout_ms: start_timeout_ms(&harness),
-                        harness,
-                        cwd: thread.dir.clone(),
-                        agent: None,
-                        thread: Some(id.to_string()),
-                    })
-                    .await?;
+                let request = PaneRequest {
+                    label,
+                    name: id.to_string(),
+                    timeout_ms: start_timeout_ms(&harness),
+                    harness,
+                    cwd: thread.dir.clone(),
+                    agent: None,
+                    thread: Some(id.to_string()),
+                };
+                let started = if spoken {
+                    self.panes.start_for(request).await?
+                } else {
+                    self.panes.start(request).await?
+                };
                 let (started, blocked) = match started {
                     PaneStartResult::Paused => return Ok(()),
                     PaneStartResult::Failed { error } => {
@@ -381,10 +393,16 @@ impl Threads {
         if self.mission_held(id)? || self.review_wake_held(&wakes)? {
             return Ok(());
         }
-        let typed = self
-            .panes
-            .prompt(session.clone(), text, HANDOFF_TIMEOUT_MS, Some(false))
-            .await?;
+        // `prompt` looks again whether the order was put aside, `say` does not.
+        let typed = if spoken {
+            self.panes
+                .say(session.clone(), text, HANDOFF_TIMEOUT_MS, Some(false))
+                .await?
+        } else {
+            self.panes
+                .prompt(session.clone(), text, HANDOFF_TIMEOUT_MS, Some(false))
+                .await?
+        };
         match typed {
             PanePromptResult::Paused => return Ok(()),
             PanePromptResult::RuntimeError { code, message } => {

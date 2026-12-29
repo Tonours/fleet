@@ -77,6 +77,13 @@ const refused = order('tva', 'reviewing', now, {
   evidence: evidence({ 'review.logic': { state: 'missing', why: 'round 1 of the logic review has 2 blocking: mend or refute them' } }),
 });
 
+test('An order put aside while its agent mends stays at the code', { tag: '@flow' }, async ({ page }) => {
+  await start(page, [{ ...refused, who: 'nobody', suspended: 'Plus tard.' }]);
+  await enter(page);
+  for (const name of ['Correction, arrêté ici', 'Contrôles, à refaire', 'Relecture, renvoyé'])
+    await expect(view(page).getByRole('tab', { name, exact: true })).toBeVisible();
+});
+
 test('A review that refuses a change sends it back to the code', { tag: '@flow' }, async ({ page }) => {
   await start(page, [refused]);
   await enter(page);
@@ -393,6 +400,33 @@ test('An order that stopped is started again or given up, with its reason', { ta
   await ask.getByRole('button', { name: 'Abandonner' }).click();
   await expect(view(page).getByRole('button', { name: 'Abandonner…' })).toHaveCount(0);
   expect(chat.factory.acted).toEqual([{ act: 'retry', id: 'export' }, { act: 'abandon', id: 'export', reason: 'Plus utile' }]);
+});
+
+test('An order is put aside with its reason and taken up again, where the daemon can', { tag: '@flow' }, async ({ page }) => {
+  const mine = order('export', 'building', now, { title: 'Exporter', acts: ['suspend'], who: 'owner', action: 'answer its question: `fleet context --question q1`' });
+  const { chat } = await factory(page, [mine, order('ancien', 'building', now, { title: 'Ancien' })]);
+  await enter(page);
+  await rows(page).filter({ hasText: 'Ancien' }).click();
+  await expect(view(page).getByRole('button', { name: 'Abandonner…' })).toBeVisible();
+  await expect(view(page).getByRole('button', { name: 'Suspendre…' })).toHaveCount(0);
+
+  await rows(page).filter({ hasText: 'Exporter' }).click();
+  await expect(view(page).getByRole('heading', { level: 1 })).toContainText('1 pour toi');
+  await view(page).getByRole('button', { name: 'Suspendre…' }).click();
+  const ask = page.getByRole('alertdialog');
+  await expect(ask.getByRole('button', { name: 'Suspendre' })).toBeDisabled();
+  await ask.getByLabel('Pourquoi').fill('Après la livraison.');
+  await ask.getByRole('button', { name: 'Suspendre' }).click();
+  await expect(view(page).getByRole('heading', { level: 2, name: 'Cet ordre est suspendu.' })).toBeVisible();
+  await expect(view(page)).toContainText('Pourquoi : Après la livraison. Fleet ne réveille plus son agent');
+  await expect(rows(page).filter({ hasText: 'Exporter' })).toHaveAccessibleName(/Code arrêté ici/);
+  await expect(view(page)).toContainText('Suspendu');
+  await expect(view(page).getByRole('heading', { level: 1 })).not.toContainText('pour toi');
+
+  await view(page).getByRole('button', { name: 'Reprendre' }).click();
+  await expect(view(page).getByRole('button', { name: 'Suspendre…' })).toBeVisible();
+  await expect(view(page).getByRole('button', { name: 'Reprendre' })).toHaveCount(0);
+  expect(chat.factory.acted).toEqual([{ act: 'suspend', id: 'export', reason: 'Après la livraison.' }, { act: 'resume', id: 'export' }]);
 });
 
 test('What came back in the last orders is proposed, and only the owner adds it', { tag: '@flow' }, async ({ page }) => {

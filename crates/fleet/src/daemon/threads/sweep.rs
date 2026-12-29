@@ -547,7 +547,7 @@ impl Threads {
                 return Ok(());
             }
             seen.insert(thread.id.clone());
-            if self.mission_held(&thread.id)?
+            if self.stands(&thread.id)?
                 || self.inflight.borrow().contains(&thread.id)
                 || thread.done_at.is_some()
                 || thread.handover_from.is_some()

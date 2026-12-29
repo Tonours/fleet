@@ -165,7 +165,7 @@ impl Threads {
                 return Ok(());
             }
             let id = relay.thread;
-            if self.inflight.borrow().contains(&id) {
+            if self.inflight.borrow().contains(&id) || self.put_aside(&id)? {
                 continue;
             }
             match self.held(&id, self.relay_step(&id)).await {

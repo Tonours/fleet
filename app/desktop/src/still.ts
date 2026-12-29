@@ -52,7 +52,10 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false) {
     if (away.current) el.scrollTop = top;
     away.current = false;
     /** The owner went up a moment ago, and its event is still to come. */
-    if (follows.current && !rolls.carried && top - el.scrollTop >= 48 && left() >= 48) follows.current = false;
+    const up = top - el.scrollTop;
+    if (follows.current && !rolls.carries(up) && up >= 48 && left() >= 48) follows.current = false;
+    /** What got shorter was not scrolled. */
+    if (left() > 1) rolls.scrolled(up);
     if (follows.current) el.scrollTop = el.scrollHeight;
     else if (top > 0 && rows.length) {
       const deltas = rows.flatMap(({ row, at }) => {
@@ -84,8 +87,9 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false) {
     const sizes = new ResizeObserver(hold);
     for (const one of [el, el.firstElementChild!]) sizes.observe(one);
     const scrolled = () => {
-      if (rolls.carried && follows.current && shows()) return hold();
       const by = el.scrollTop - place.current.top;
+      if (follows.current && shows() && rolls.carries(-by)) return hold();
+      if (shows()) rolls.scrolled(-by);
       if (follows.current !== undefined && by && shows()) follows.current = left() < 48 && (by > 0 || follows.current);
       read();
     };
@@ -116,6 +120,7 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false) {
     /** It goes to its last line, and to each one that comes after it. */
     toEnd: () => {
       rolls.sends();
+      rolls.leaves();
       follows.current = true;
       hold();
     },

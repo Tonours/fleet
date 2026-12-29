@@ -135,6 +135,15 @@ export const roll = (box: Locator, from: number, steps: number) =>
     }
   }, [from, steps]);
 
+/** The scroll bar: the page moves, and nothing says why. */
+export const drag = (box: Locator, by: number, steps: number) =>
+  box.evaluate(async (el, [by, steps]) => {
+    for (let i = 0; i < steps; i++) {
+      el.scrollTop += by;
+      await new Promise(requestAnimationFrame);
+    }
+  }, [by, steps]);
+
 export function seedMessages(chat: ReturnType<typeof dialogue>, count: number) {
   for (let i = 0; i < count; i++)
     chat.handle({

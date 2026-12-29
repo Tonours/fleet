@@ -16,7 +16,10 @@ export function momentum() {
   let sent = -Infinity;
   /** The longest step of the scroll. Several of them can come as one. */
   let peak = 0;
+  /** How far up the wheel sends the page, that it has not gone yet. A scroll bar goes further than that. */
+  let owed = 0;
   let carried = false;
+  let left = false;
   return {
     /** What goes on by itself only slows down: a much longer step, or one after a pause, is a new scroll. */
     wheel({ deltaY, timeStamp }: WheelEvent) {
@@ -24,8 +27,14 @@ export function momentum() {
       const paused = timeStamp - made > pause;
       if (paused || step > 3 * peak) carried = false;
       peak = paused ? step : Math.max(peak, step);
+      owed = (paused ? 0 : owed) + Math.max(0, -deltaY);
       made = timeStamp;
       last = performance.now();
+    },
+    /** The page went `up` by as much. Its scroll can come one step before the event of the wheel. */
+    scrolled(up: number) {
+      owed -= Math.max(0, up);
+      if (owed < -peak) carried = false;
     },
     /** The owner does something else to the page. */
     ends() {
@@ -35,10 +44,19 @@ export function momentum() {
     sends() {
       sent = performance.now();
       carried = sent - last < pause;
+      left = false;
     },
-    get carried() {
+    /** It left: the view follows it. What is refused leaves the page to its scroll. */
+    leaves() {
+      left = true;
+    },
+    /** The page went `up` by itself, since they sent something. */
+    carries(up: number) {
       const now = performance.now();
-      return carried && now - last < tail && now - sent < longest;
+      return carried && now - last < tail && now - sent < longest && up <= owed + peak;
+    },
+    get left() {
+      return left;
     },
   };
 }

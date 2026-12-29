@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
-import { afterWorkspaceResize, headline, journal, open, poll, roll, seedMessages } from './rig';
+import { afterWorkspaceResize, drag, headline, journal, open, poll, roll, seedMessages } from './rig';
 
 const composer = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
 const fromEnd = (page: Page) =>
@@ -400,6 +400,35 @@ for (const again of [false, true])
     if (again) expect(await fromEnd(page)).toBeGreaterThan(200);
     else await expect.poll(() => fromEnd(page)).toBeLessThan(2);
   });
+
+test('the scroll bar moves the page while a scroll still ends', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await open(page, clock(), true, true, { prepare: (chat) => seedMessages(chat, 12) });
+  const main = page.getByRole('main');
+  await expect(page.locator('[data-part=message]')).toHaveCount(12);
+  await composer(page).fill('Classe le dossier.');
+  const rolls = roll(main, -60, 20);
+  await expect.poll(() => fromEnd(page)).toBeGreaterThan(100);
+  await composer(page).press('Enter');
+  await rolls;
+  await drag(main, -40, 15);
+  expect(await fromEnd(page)).toBeGreaterThan(300);
+});
+
+test('a message refused while the page scrolls does not hold it back', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await open(page, clock(), true, true, { prepare: (chat) => seedMessages(chat, 12) });
+  const main = page.getByRole('main');
+  await expect(page.locator('[data-part=message]')).toHaveCount(12);
+  await composer(page).fill('x'.repeat(9 * 1024));
+  await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+  /** The key comes with the first step: the view still follows the end. */
+  await main.evaluate((el) =>
+    el.addEventListener('wheel', () => document.querySelector('form')!.requestSubmit(), { once: true }));
+  await roll(main, -30, 30);
+  await expect(page.getByText('Message trop long. Limite de 8 Kio.')).toBeVisible();
+  expect(await fromEnd(page)).toBeGreaterThan(150);
+});
 
 test('a message refused for its length leaves the reader where they are', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });

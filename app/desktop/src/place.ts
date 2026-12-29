@@ -178,12 +178,13 @@ export function createPlace() {
   /** How far up that was: `away` does not count it yet. */
   const untold = () => (unread() ? put - main.scrollTop : 0);
   /** They went up to read since they sent something. */
-  const gone = () => !rolls.carried && away + untold() >= 48;
-  /** A scroll begun before they sent something still goes on. */
-  const drifts = () => rolls.carried && follows === 'end' && unread();
+  const gone = () => !rolls.carries(untold()) && away + untold() >= 48;
+  /** A scroll begun before what they sent left still goes on. */
+  const drifts = () => rolls.left && rolls.carries(untold()) && follows === 'end' && unread();
 
   /** The owner scrolled, or something was brought into view: from there the view follows the end, or only what shows. */
   function moved() {
+    rolls.scrolled(put - main.scrollTop);
     away += put - main.scrollTop;
     const answers = opening().querySelector('[data-part=priority]')?.contains(document.activeElement);
     const able = pinned || (!!news() && !answers);
@@ -208,6 +209,7 @@ export function createPlace() {
   function hold() {
     if (hidden()) return;
     if (drifts()) {
+      rolls.scrolled(untold());
       reach();
       put = main.scrollTop;
     } else if (unread()) {
@@ -304,6 +306,7 @@ export function createPlace() {
      */
     leaves() {
       if (hidden() || gone()) return;
+      rolls.leaves();
       follows = pinned || news() ? 'end' : 'request';
       reach();
       settle();

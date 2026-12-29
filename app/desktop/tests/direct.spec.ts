@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import type { AgentMessage } from '../src/dialogue';
 import { beside, day, morning, name, now, put } from './beside';
-import { faint, filled, poll, raw, roll, shapes, tinted, unmarked } from './rig';
+import { drag, faint, filled, poll, raw, roll, shapes, tinted, unmarked } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris' });
 test.beforeEach(({ page }) => page.clock.install({ time: now }));
@@ -194,6 +194,16 @@ for (const width of [1512, 900])
     await field(page).press('Enter');
     await rolls;
     expect((await more('Je reprends.')).left).toBeLessThan(2);
+
+    /** The scroll bar moves it at once. */
+    await field(page).fill('Et un dernier.');
+    const ends = roll(talk(page), -60, 20);
+    await expect.poll(async () => (await view()).left).toBeGreaterThan(100);
+    await field(page).press('Enter');
+    await ends;
+    await drag(talk(page), -40, 15);
+    expect((await view()).left).toBeGreaterThan(300);
+    await view(1e6);
 
     const { top } = await view();
     await view(top - 300);

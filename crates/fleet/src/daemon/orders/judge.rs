@@ -1,0 +1,189 @@
+//! How far an order is, from what is recorded and what was last read. Nothing
+//! here asks anyone: the same record always gives the same answer.
+
+use super::look::{CheckState, Pull};
+use super::{Evidence, plan_digest};
+use crate::storage::db::{OrderFact, OrderPhase};
+use serde::Serialize;
+
+const PLAN: &str = "plan.ready";
+const CHECKS: &str = "checks.required";
+const BASE: &str = "base.current";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Standing {
+    Given,
+    /// Something outside runs.
+    Waiting,
+    Missing,
+}
+
+/// One piece of evidence: whether the order has it, else what it lacks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Piece {
+    pub name: String,
+    pub from: String,
+    /// The recipe's condition for asking it, when it has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub when: Option<String>,
+    pub state: Standing,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Judgement {
+    pub phase: OrderPhase,
+    /// What stops the order until the owner acts.
+    pub hold: Option<String>,
+    pub evidence: Vec<Piece>,
+}
+
+impl Judgement {
+    /// The piece to give first: the plan, then a check that did not pass, then
+    /// the others in the recipe's order.
+    pub fn first_missing(&self) -> Option<&Piece> {
+        let rank = |piece: &&Piece| match piece.name.as_str() {
+            PLAN => 0,
+            CHECKS if piece.state == Standing::Missing => 1,
+            _ => 2,
+        };
+        let missing = self
+            .evidence
+            .iter()
+            .filter(|piece| piece.state != Standing::Given);
+        missing.min_by_key(rank)
+    }
+
+    /// The names of what is not given yet.
+    pub fn missing(&self) -> Vec<&str> {
+        self.evidence
+            .iter()
+            .filter(|piece| piece.state != Standing::Given)
+            .map(|piece| piece.name.as_str())
+            .collect()
+    }
+}
+
+fn checks(pull: &Pull) -> (Standing, Option<String>) {
+    let named = |state: CheckState| -> Vec<&str> {
+        let same = pull.checks.iter().filter(|check| check.state == state);
+        same.map(|check| check.name.as_str()).collect()
+    };
+    for (state, says) in [
+        (CheckState::Failed, "failed"),
+        (CheckState::Skipped, "was skipped, which is no pass"),
+        (CheckState::Unread, "is among too many checks to read"),
+        (CheckState::Missing, "has not run on this commit"),
+        (CheckState::Running, "runs"),
+    ] {
+        let names = named(state);
+        if !names.is_empty() {
+            let standing = if state == CheckState::Running {
+                Standing::Waiting
+            } else {
+                Standing::Missing
+            };
+            return (standing, Some(format!("{} {says}", names.join(", "))));
+        }
+    }
+    if pull.checks.is_empty() {
+        return (
+            Standing::Missing,
+            Some(format!("no check {} requires is known", pull.base)),
+        );
+    }
+    (Standing::Given, None)
+}
+
+fn piece(asked: &Evidence, facts: &[OrderFact], pull: Option<&Pull>) -> Piece {
+    let no_pr = || (Standing::Missing, Some("the branch has no PR".to_string()));
+    let (state, why) = match asked.name.as_str() {
+        PLAN if plan_digest(facts).is_some() => (Standing::Given, None),
+        PLAN => (
+            Standing::Missing,
+            Some("no READY plan was handed over with `fleet order plan`".into()),
+        ),
+        CHECKS => pull.map_or_else(no_pr, checks),
+        BASE => match pull {
+            None => no_pr(),
+            Some(pull) if pull.behind => (
+                Standing::Missing,
+                Some(format!("{} moved: merge it into the branch", pull.base)),
+            ),
+            Some(_) => (Standing::Given, None),
+        },
+        _ => (
+            Standing::Missing,
+            Some("this version of Fleet does not record it yet".into()),
+        ),
+    };
+    Piece {
+        name: asked.name.clone(),
+        from: asked.from.clone(),
+        when: asked.when.clone(),
+        state,
+        why,
+    }
+}
+
+fn hold(pull: &Pull) -> Option<String> {
+    let Pull { number, base, .. } = pull;
+    if pull.state == "CLOSED" {
+        return Some(format!(
+            "PR #{number} is closed: reopen it or abandon the order"
+        ));
+    }
+    if pull.open > 1 {
+        return Some(format!("its branch has {} open PRs: keep one", pull.open));
+    }
+    if let Some(path) = &pull.raised {
+        return Some(format!(
+            "it changes {path}, which this tier may not: abandon the order and take the usual route"
+        ));
+    }
+    pull.checks.is_empty().then(|| {
+        format!(
+            "{base} requires no status check, so nothing proves the change: add a rule on GitHub"
+        )
+    })
+}
+
+pub fn judge(asked: &[Evidence], facts: &[OrderFact], pull: Option<&Pull>) -> Judgement {
+    // Asked of every order, whatever the recipe says (ADR 0055).
+    let always = [CHECKS, BASE].map(|name| Evidence {
+        name: name.into(),
+        from: "github".into(),
+        when: None,
+    });
+    let unsaid = always
+        .iter()
+        .filter(|floor| asked.iter().all(|asked| asked.name != floor.name));
+    let evidence: Vec<Piece> = asked
+        .iter()
+        .chain(unsaid)
+        .map(|asked| piece(asked, facts, pull))
+        .collect();
+    let given = |name: &str| {
+        evidence
+            .iter()
+            .all(|piece| piece.name != name || piece.state == Standing::Given)
+    };
+    let hold = pull.and_then(hold);
+    let phase = match pull.map(|pull| pull.state.as_str()) {
+        None if plan_digest(facts).is_some() => OrderPhase::Building,
+        None => OrderPhase::Planning,
+        Some("MERGED") => OrderPhase::Delivered,
+        Some(_) if !given(CHECKS) => OrderPhase::Checking,
+        Some(_) if hold.is_none() && evidence.iter().all(|p| p.state == Standing::Given) => {
+            OrderPhase::Ready
+        }
+        Some(_) => OrderPhase::Reviewing,
+    };
+    Judgement {
+        phase,
+        hold,
+        evidence,
+    }
+}

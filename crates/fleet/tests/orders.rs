@@ -4,15 +4,17 @@ mod common;
 #[path = "common/threads.rs"]
 mod support;
 
+use common::gh::{FakeGh, fake_gh};
+use common::git_path;
 use common::support::run;
-use fleet::daemon::orders::Orders;
+use fleet::daemon::orders::{OrderTools, Orders};
 use fleet::daemon::socket::CallError;
 use fleet::storage::db::{NewOrder, NewThread, OrderPhase, ThreadFields, ThreadState};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use std::path::Path;
 use std::rc::Rc;
-use support::{Env, params, project_with, reopened, repos, setup};
+use support::{Env, Repos, git, params, project_with, reopened, repos, setup};
 
 const RECIPE: &str = r#"{"schema_version":1,"tiers":{"standard":{"evidence":[
     {"name":"plan.ready","from":"repository"},
@@ -32,11 +34,25 @@ fn recipe(env: &Env, text: &str) {
 }
 
 fn orders(env: &Env, spec: fleet::config::schema::ProjectSpec) -> Orders {
+    orders_reading(env, spec, None)
+}
+
+fn orders_reading(
+    env: &Env,
+    spec: fleet::config::schema::ProjectSpec,
+    gh: Option<&FakeGh>,
+) -> Orders {
     Orders::new(
         Rc::clone(&env.storage),
         Rc::clone(&env.threads),
         vec![spec].into(),
         &format!("{}/claude", env.dir),
+        OrderTools {
+            gh: gh.map(|gh| gh.binary.display().to_string()),
+            git: git_path().into(),
+            log: Rc::new(|_| {}),
+            stopping: Rc::new(|| false),
+        },
     )
 }
 
@@ -199,6 +215,8 @@ fn an_order_and_its_thread_are_written_together_or_not_at_all() {
     env.storage
         .record_order_thread(&thread("t000000001"), &order("o1"))
         .expect("first");
+    // A crash right after the admission still leaves a thread that owes its plan.
+    assert!(env.thread("t000000001").plan);
     // The order's row fails after the thread's row was written.
     env.storage
         .record_order_thread(&thread("t000000002"), &order("o2"))
@@ -349,8 +367,10 @@ fn an_order_outlives_a_restart_and_the_prune_of_its_thread() {
         assert_eq!(
             before["missing"],
             json!([
-                {"name":"plan.ready","from":"repository","when":null},
-                {"name":"review.threat","from":"reviewer","when":"threat-trigger"},
+                "plan.ready",
+                "review.threat",
+                "checks.required",
+                "base.current"
             ])
         );
         assert_eq!(start(&orders).await.expect("same request")["id"], json!(id));
@@ -524,5 +544,446 @@ fn a_step_applies_once_and_the_record_of_steps_never_changes() {
         ] {
             assert!(db(&env).execute(sql, []).is_err(), "{sql}");
         }
+    });
+}
+
+/// A recipe whose every piece this version reads from the record or from GitHub.
+const PROVEN: &str = r#"{"schema_version":1,"tiers":{"standard":{"evidence":[
+    {"name":"plan.ready","from":"repository"},
+    {"name":"checks.required","from":"github"}]}},
+    "tier_floors":{"match":"whole-path-part-any-depth-ignore-case","high-risk":["scripts","sécurité"]}}"#;
+
+/// An order whose branch holds one commit, on an origin that reads as `acme/web`.
+struct Line {
+    made: Repos,
+    env: Env,
+    gh: FakeGh,
+    id: String,
+    dir: String,
+    branch: String,
+}
+
+impl Line {
+    async fn new(recipe_text: &str) -> Self {
+        let made = repos();
+        let named = format!("{}.d/github.com/acme", made.origin);
+        std::fs::create_dir_all(&named).expect("folder");
+        let named = format!("{named}/web.git");
+        std::os::unix::fs::symlink(&made.origin, &named).expect("link");
+        git(&made.clone, &["remote", "set-url", "origin", &named]);
+        let env = setup(vec![spec(&made.clone)]);
+        recipe(&env, recipe_text);
+        let started = start(&orders(&env, spec(&made.clone)))
+            .await
+            .expect("start");
+        let thread = env.thread(started["thread"]["id"].as_str().expect("thread"));
+        let line = Self {
+            id: id_of(&started),
+            dir: thread.dir.clone(),
+            branch: thread.branch.expect("a branch"),
+            gh: fake_gh(),
+            made,
+            env,
+        };
+        line.commit("change.txt");
+        line
+    }
+
+    fn orders(&self) -> Orders {
+        orders_reading(&self.env, spec(&self.made.clone), Some(&self.gh))
+    }
+
+    fn commit(&self, file: &str) -> String {
+        let path = Path::new(&self.dir).join(file);
+        std::fs::create_dir_all(path.parent().expect("a folder")).expect("folder");
+        std::fs::write(path, file).expect("write");
+        git(&self.dir, &["add", file]);
+        git(&self.dir, &["commit", "--quiet", "-m", file]);
+        self.head()
+    }
+
+    fn head(&self) -> String {
+        git(&self.dir, &["rev-parse", "HEAD"])
+    }
+
+    fn hand_plan(&self) {
+        std::fs::write(Path::new(&self.dir).join("PLAN.md"), "- Status: READY\n").expect("plan");
+        let order = self
+            .env
+            .storage
+            .order(&self.id)
+            .expect("read")
+            .expect("order");
+        self.orders()
+            .plan(&self.env.thread(&order.thread))
+            .expect("go");
+    }
+
+    /// Lands the branch as GitHub does a squash, which nothing fetched here.
+    fn squash(&self) -> String {
+        self.land(&["merge", "--quiet", "--squash", "FETCH_HEAD"]);
+        let seed = &self.made.seed;
+        git(seed, &["commit", "--quiet", "-m", "squash"]);
+        self.landed()
+    }
+
+    /// Lands each commit of the branch anew, as GitHub does a rebase.
+    fn rebase(&self) -> String {
+        self.land(&["cherry-pick", "--no-ff", "HEAD..FETCH_HEAD"]);
+        self.landed()
+    }
+
+    fn land(&self, how: &[&str]) {
+        let to = format!("HEAD:{}", self.branch);
+        git(&self.dir, &["push", "--quiet", "origin", &to]);
+        git(
+            &self.made.seed,
+            &["fetch", "--quiet", "origin", &self.branch],
+        );
+        git(&self.made.seed, how);
+    }
+
+    fn landed(&self) -> String {
+        git(&self.made.seed, &["push", "--quiet", "origin", "HEAD:main"]);
+        git(&self.made.seed, &["rev-parse", "HEAD"])
+    }
+
+    /// The PR as GitHub tells it: green, up to date and in draft, unless `change` says otherwise.
+    fn pull(&self, change: impl FnOnce(&mut Value)) -> Value {
+        let head = self.head();
+        let mut pull = json!({
+            "number": 7, "url": "https://github.com/acme/web/pull/7", "state": "OPEN",
+            "isDraft": true, "isCrossRepository": false, "headRefOid": head, "baseRefName": "main",
+            "mergeCommit": null, "createdAt": "2999-01-01T00:00:00Z",
+            "baseRef": {
+                "target": {"oid": git(&self.made.seed, &["rev-parse", "HEAD"])},
+                "rules": {"totalCount": 1, "nodes": [{"type": "REQUIRED_STATUS_CHECKS", "parameters":
+                    {"requiredStatusChecks": [{"context": "test", "integrationId": 15}]}}]},
+                "branchProtectionRule": null
+            },
+            "commits": {"nodes": [{"commit": {"oid": head, "statusCheckRollup": {"contexts": runs(&[
+                ("test", 15, "SUCCESS")
+            ])}}}]}
+        });
+        change(&mut pull);
+        pull
+    }
+
+    async fn look(&self, pulls: &[Value]) -> Value {
+        let list = json!({"totalCount": pulls.len(), "nodes": pulls});
+        let answer = json!({"data": {"repository": {"pullRequests": list}}});
+        self.gh.set(&json!({"stdout": answer.to_string()}));
+        let orders = self.orders();
+        orders.sweep().await.expect("sweep");
+        show(&orders, &self.id)
+    }
+}
+
+/// Check runs: a name, the app they come from and how they ended; "" still runs.
+fn runs(all: &[(&str, i64, &str)]) -> Value {
+    let nodes: Vec<Value> = all
+        .iter()
+        .map(|(name, app, conclusion)| {
+            let ended = (!conclusion.is_empty()).then_some(conclusion);
+            json!({"name": name, "status": "x", "conclusion": ended,
+                "checkSuite": {"app": {"databaseId": app}}})
+        })
+        .collect();
+    json!({"totalCount": nodes.len(), "nodes": nodes})
+}
+
+fn set_runs(pull: &mut Value, all: Value) {
+    pull["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"] = all;
+}
+
+#[test]
+fn an_order_is_ready_only_on_a_required_check_that_passed_on_its_commit() {
+    run(async {
+        let line = Line::new(PROVEN).await;
+        let none = line.look(&[]).await;
+        assert_eq!(none["phase"], "planning");
+        line.hand_plan();
+        assert_eq!(line.look(&[]).await["phase"], "building");
+
+        for (all, who, why) in [
+            (runs(&[]), "agent", "test has not run on this commit"),
+            (runs(&[("test", 15, "")]), "github", "test runs"),
+            (runs(&[("test", 15, "FAILURE")]), "agent", "test failed"),
+            (
+                runs(&[("test", 15, "SKIPPED")]),
+                "agent",
+                "test was skipped",
+            ),
+            (
+                runs(&[("test", 15, "NEUTRAL")]),
+                "agent",
+                "test was skipped",
+            ),
+            // Another app's check of the same name, then two jobs of that name.
+            (runs(&[("test", 99, "SUCCESS")]), "agent", "has not run"),
+            (
+                runs(&[("test", 15, "SUCCESS"), ("test", 15, "FAILURE")]),
+                "agent",
+                "test failed",
+            ),
+            (
+                json!({"totalCount": 101, "nodes": runs(&[("test", 15, "SUCCESS")])["nodes"]}),
+                "agent",
+                "too many checks",
+            ),
+        ] {
+            let shown = line.look(&[line.pull(|pull| set_runs(pull, all))]).await;
+            assert_eq!(shown["phase"], "checking", "{why}");
+            assert_eq!(shown["next"]["who"], who, "{shown}");
+            let action = shown["next"]["action"].as_str().expect("action");
+            assert!(action.contains(why), "{action}");
+        }
+
+        let ready = line.look(&[line.pull(|_| {})]).await;
+        assert_eq!(ready["phase"], "ready", "{ready}");
+        assert_eq!(
+            ready["next"],
+            json!({"who": "owner", "action": "merge https://github.com/acme/web/pull/7 on GitHub"})
+        );
+        // A daemon that has just started shows the record, and sends nobody to
+        // merge before it has read the PR itself.
+        let facts = ready["facts"].as_array().expect("facts").len();
+        let restarted = show(&line.orders(), &line.id);
+        assert_eq!(restarted["phase"], "ready");
+        assert_eq!(restarted["next"]["who"], "fleet");
+        let again = line.look(&[line.pull(|_| {})]).await;
+        assert_eq!(again["facts"].as_array().expect("facts").len(), facts);
+    });
+}
+
+#[test]
+fn a_recipe_cannot_drop_the_required_checks() {
+    run(async {
+        let line = Line::new(&PROVEN.replace("checks.required", "review.logic")).await;
+        line.hand_plan();
+        let red = line.pull(|pull| set_runs(pull, runs(&[("test", 15, "FAILURE")])));
+        let shown = line.look(&[red]).await;
+        assert_eq!(shown["phase"], "checking");
+        let missing = shown["missing"].as_array().expect("missing");
+        assert!(missing.contains(&json!("checks.required")), "{shown}");
+    });
+}
+
+#[test]
+fn a_new_commit_or_a_new_base_takes_ready_back() {
+    run(async {
+        let line = Line::new(PROVEN).await;
+        line.hand_plan();
+        assert_eq!(line.look(&[line.pull(|_| {})]).await["phase"], "ready");
+        line.commit("more.txt");
+        let pushed = line.pull(|pull| set_runs(pull, runs(&[("test", 15, "")])));
+        assert_eq!(line.look(&[pushed]).await["phase"], "checking");
+        assert_eq!(line.look(&[line.pull(|_| {})]).await["phase"], "ready");
+
+        // The base moves on GitHub alone: Fleet fetches it.
+        let moved = line.made.commit("other");
+        let behind = line.look(&[line.pull(|_| {})]).await;
+        assert_eq!(behind["phase"], "reviewing");
+        let action = behind["next"]["action"].as_str().expect("action");
+        assert!(action.contains("main moved"), "{action}");
+        git(&line.dir, &["merge", "--quiet", "--no-edit", &moved]);
+        assert_eq!(line.look(&[line.pull(|_| {})]).await["phase"], "ready");
+    });
+}
+
+#[test]
+fn an_order_is_held_for_its_owner_when_no_more_work_can_help() {
+    run(async {
+        let line = Line::new(PROVEN).await;
+        line.hand_plan();
+        let unasked =
+            |pull: &mut Value| pull["baseRef"]["rules"] = json!({"totalCount": 0, "nodes": []});
+        let closed = |pull: &mut Value| pull["state"] = json!("CLOSED");
+        let second = line.pull(|pull| pull["number"] = json!(8));
+        for (pulls, why) in [
+            (vec![line.pull(unasked)], "requires no status check"),
+            (vec![line.pull(closed)], "PR #7 is closed"),
+            (vec![line.pull(|_| {}), second], "2 open PRs"),
+        ] {
+            let shown = line.look(&pulls).await;
+            assert!(
+                shown["hold"].as_str().expect("hold").contains(why),
+                "{shown}"
+            );
+            assert_eq!(shown["next"]["who"], "owner");
+            assert_ne!(shown["phase"], "ready");
+            assert!(shown["closedAt"].is_null());
+        }
+        // A fork's PR from a branch of the same name is not this order's.
+        let fork = line.pull(|pull| pull["isCrossRepository"] = json!(true));
+        assert_eq!(line.look(&[fork]).await["phase"], "building");
+
+        let clean = line.head();
+        for path in ["tools/Scripts/run.sh", "SÉCURITÉ/run.sh"] {
+            line.commit(path);
+            let raised = line.look(&[line.pull(|_| {})]).await;
+            let hold = raised["hold"].as_str().expect("hold");
+            assert!(hold.contains(path), "{hold}");
+            assert_eq!(raised["phase"], "reviewing");
+            git(&line.dir, &["reset", "--quiet", "--hard", &clean]);
+        }
+    });
+}
+
+#[test]
+fn a_merge_closes_the_order_and_says_what_was_missing() {
+    run(async {
+        let green = runs(&[("test", 15, "SUCCESS")]);
+        let red = runs(&[("test", 15, "FAILURE")]);
+        for (checks, base_gone, missing) in [
+            (green.clone(), false, json!([])),
+            (red, false, json!(["checks.required"])),
+            // What a base that is gone asked for is lost, not the merge.
+            (green, true, json!(["checks.required"])),
+        ] {
+            let line = Line::new(PROVEN).await;
+            line.hand_plan();
+            let merge = line.squash();
+            let merged = line.pull(|pull| {
+                pull["state"] = json!("MERGED");
+                pull["mergeCommit"] = json!({"oid": merge});
+                set_runs(pull, checks);
+                if base_gone {
+                    pull["baseRef"] = Value::Null;
+                }
+            });
+            // Another PR left open does not hide it.
+            let other = line.pull(|pull| pull["number"] = json!(8));
+            let shown = line.look(&[other, merged]).await;
+            assert_eq!(shown["phase"], "delivered", "{shown}");
+            assert_eq!(shown["next"]["who"], "nobody");
+            let facts = shown["facts"].as_array().expect("facts");
+            assert_eq!(facts.last().expect("a fact")["body"]["missing"], missing);
+        }
+    });
+}
+
+#[test]
+fn a_merge_that_brings_more_than_what_was_checked_says_so() {
+    run(async {
+        for (moved, rebased, missing) in [
+            (true, false, json!(["base.current"])),
+            (false, true, json!([])),
+        ] {
+            let line = Line::new(PROVEN).await;
+            line.hand_plan();
+            line.commit("second.txt");
+            if moved {
+                line.made.commit("other");
+            }
+            let merge = if rebased {
+                line.rebase()
+            } else {
+                line.squash()
+            };
+            let merged = line.pull(|pull| {
+                pull["state"] = json!("MERGED");
+                pull["mergeCommit"] = json!({"oid": merge});
+            });
+            let shown = line.look(&[merged]).await;
+            let facts = shown["facts"].as_array().expect("facts");
+            assert_eq!(facts.last().expect("a fact")["body"]["missing"], missing);
+        }
+    });
+}
+
+#[test]
+fn the_pr_of_a_branch_left_behind_still_speaks_for_the_order() {
+    run(async {
+        let line = Line::new(PROVEN).await;
+        line.hand_plan();
+        let first = &line.branch;
+        line.env
+            .storage
+            .add_order_branch(&line.id, "feat/other")
+            .expect("branch");
+        let on = |branch: &str, pulls: Value| {
+            let count = pulls.as_array().expect("pulls").len();
+            let list = json!({"totalCount": count, "nodes": pulls});
+            let answer = json!({"data": {"repository": {"pullRequests": list}}});
+            json!({"argv": ["api", "graphql", "-f", format!("branch={branch}")], "stdout": answer.to_string()})
+        };
+        let merge = line.squash();
+        let merged = |opened: &str| {
+            line.pull(|pull| {
+                pull["state"] = json!("MERGED");
+                pull["createdAt"] = json!(opened);
+                pull["mergeCommit"] = json!({"oid": merge});
+            })
+        };
+        let open = line.pull(|_| {});
+        let full = json!({"argv": ["api", "graphql", "-f", format!("branch={first}")],
+            "stdout": json!({"data": {"repository": {"pullRequests":
+                {"totalCount": 101, "nodes": [open.clone()]}}}}).to_string()});
+        let orders = line.orders();
+        for (now, other, phase) in [
+            // One opened before the order began is earlier work's.
+            (
+                on(first, json!([])),
+                json!([merged("2020-01-01T00:00:00Z")]),
+                "building",
+            ),
+            // An open one is not what the order works on now.
+            (on(first, json!([])), json!([open]), "building"),
+            // A branch that cannot be read hides no merge.
+            (full, json!([merged("2999-01-01T00:00:00Z")]), "delivered"),
+        ] {
+            line.gh
+                .set(&json!({"routes": [now, on("feat/other", other)]}));
+            orders.sweep().await.expect("sweep");
+            assert_eq!(show(&orders, &line.id)["phase"], phase);
+        }
+    });
+}
+
+#[test]
+fn a_failed_check_is_named_before_a_later_piece() {
+    run(async {
+        let line = Line::new(RECIPE).await;
+        line.hand_plan();
+        let red = line.pull(|pull| set_runs(pull, runs(&[("test", 15, "FAILURE")])));
+        let action = line.look(&[red]).await["next"]["action"].clone();
+        assert_eq!(action, "checks.required: test failed");
+        let action = line.look(&[line.pull(|_| {})]).await["next"]["action"].clone();
+        assert!(
+            action
+                .as_str()
+                .expect("action")
+                .starts_with("review.threat: ")
+        );
+    });
+}
+
+#[test]
+fn a_pr_that_cannot_be_read_leaves_the_order_as_it_was() {
+    run(async {
+        let line = Line::new(PROVEN).await;
+        line.hand_plan();
+        line.gh.set(&json!({"stderr": "gh: HTTP 502", "exit": 1}));
+        let orders = line.orders();
+        orders.sweep().await.expect("sweep");
+        let next = show(&orders, &line.id)["next"].clone();
+        let action = next["action"].as_str().expect("action");
+        assert!(action.starts_with("its agent builds the change; its PR was not read: "));
+        assert!(action.contains("HTTP 502"), "{action}");
+        let ready = line.look(&[line.pull(|_| {})]).await;
+        line.gh.set(&json!({"stderr": "gh: HTTP 502", "exit": 1}));
+        let orders = line.orders();
+        orders.sweep().await.expect("sweep");
+        let shown = show(&orders, &line.id);
+        assert_eq!(
+            (&shown["phase"], &shown["facts"]),
+            (&ready["phase"], &ready["facts"])
+        );
+        assert_eq!(shown["next"]["who"], "fleet");
+        // GitHub has the push before its head commit's checks.
+        let mixed = line.pull(|pull| pull["headRefOid"] = json!("0".repeat(40)));
+        let shown = line.look(&[mixed]).await;
+        assert_eq!(shown["facts"], ready["facts"]);
     });
 }

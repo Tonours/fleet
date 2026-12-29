@@ -606,6 +606,15 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
             Rc::clone(&threads),
             board_deps.fleet.projects.clone(),
             &core.homes.claude,
+            super::orders::OrderTools {
+                gh: config.binaries.gh.clone(),
+                git: config.binaries.git.clone(),
+                log: Rc::clone(&log),
+                stopping: {
+                    let core = Rc::clone(&core);
+                    Rc::new(move || core.stopping.get())
+                },
+            },
         ),
         &asks,
     );

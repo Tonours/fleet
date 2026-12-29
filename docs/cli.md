@@ -374,13 +374,29 @@ fleet order abandon o4k2m9x7qa --reason "The plan solves another problem."
 
 The order keeps the text and digest of `workflow/runtime/factory-recipe.json`, read in the Claude home where Etabli installs it. A later recipe does not change an open order. A missing recipe, or one with another `schema_version`, refuses the start.
 
-`fleet order show` lists the open orders: phase, thread, and who acts next. With an id it adds the evidence still missing, which party gives it, and every recorded step.
+`fleet order show` lists the open orders: phase, thread, and who acts next. With an id it adds each piece of evidence with what it lacks, the PR as last read, and every recorded step.
 
 `fleet order abandon` closes an order and records why. Its thread and branch stay: end the thread with `fleet thread resolve`.
 
 On every branch its agent worked on, before and after its PR exists, an open order closes Fleet's other ways out: `fleet merge` is refused to you as to `generalist`, no "ready for review" notice is sent, and neither the board's *To merge* nor the PR recap lists the PR before the order closes. The agent opens the PR as a draft and leaves it one. It is woken by failed checks, by name, never by a review or a comment. You merge on GitHub.
 
-The plan is the only evidence recorded yet, and an order stays in `building` until you abandon it. Leave `orders` off until those parts ship.
+About once a minute, the daemon reads the PRs of the order's branches on GitHub and works out how far the order is. No agent moves it.
+
+| Phase | The daemon saw |
+| --- | --- |
+| `planning` | no plan handed over, and no PR |
+| `building` | a plan, and no PR on the order's branch |
+| `checking` | an open PR, and a required check that has not passed on its last commit |
+| `reviewing` | the checks passed, and other evidence is missing |
+| `ready` | everything. You merge |
+| `delivered` | the PR is merged. The last step names what was missing then, if anything |
+
+- The required checks are those of the base branch's rules or protection, matched by name and by the app the rule names. A skipped or neutral check is no pass, and neither is one Fleet could not read.
+- The branch must hold the last commit of its base before the order is `ready`. A new base takes `ready` back, and so does a new push until its own evidence is in.
+- An order is held for you, with the reason in `hold`, when its PR is closed, when its branch has several open PRs, when the base branch requires no check, or when the change touches a path that the recipe keeps for a higher tier.
+- When GitHub or git cannot be read, the order stays as it was and `next` says why.
+
+The reviews and the plan's archive are not recorded yet, so an order whose recipe asks for them stops at `reviewing`. Leave `orders` off until those parts ship.
 
 ### fleet order plan
 

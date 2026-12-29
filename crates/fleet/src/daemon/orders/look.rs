@@ -1,0 +1,367 @@
+//! What GitHub and git say of an order's change, read in one pass. The change
+//! itself is read from the local repository by commit, so no page is cut short.
+
+use super::Orders;
+use crate::daemon::reviews::ORIGIN;
+use crate::daemon::threads::env_with_gh;
+use crate::harness::run::{ReadCommandOptions, read_command};
+use crate::json::sha256_hex;
+use crate::storage::db::Order;
+use crate::time::parse_ms;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+const TIMEOUT_MS: u64 = 30_000;
+const PAGE: u64 = 100;
+
+const READ: &str = "query($owner:String!,$name:String!,$branch:String!){repository(owner:$owner,name:$name){pullRequests(headRefName:$branch,first:100,orderBy:{field:CREATED_AT,direction:DESC}){totalCount nodes{number url state isDraft isCrossRepository createdAt headRefOid baseRefName mergeCommit{oid} baseRef{target{oid} rules(first:100){totalCount nodes{type parameters{... on RequiredStatusChecksParameters{requiredStatusChecks{context integrationId}}}}} branchProtectionRule{requiredStatusChecks{context app{databaseId}}}} commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){totalCount nodes{... on CheckRun{name status conclusion checkSuite{app{databaseId}}} ... on StatusContext{context state}}}}}}}}}}}";
+
+/// Where a required check stands on the head commit. Only `Passed` is a pass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CheckState {
+    Passed,
+    Running,
+    Failed,
+    /// Skipped or neutral: GitHub lets it through, and it proves nothing.
+    Skipped,
+    Missing,
+    /// The commit has more checks than one read holds.
+    Unread,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Check {
+    pub name: String,
+    /// The GitHub App it must come from, when the rule names one.
+    pub app: Option<i64>,
+    pub state: CheckState,
+}
+
+/// The PR of an order, bound to the commits it was read at.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pull {
+    pub number: i64,
+    pub url: String,
+    /// As GitHub writes it: `OPEN`, `CLOSED` or `MERGED`.
+    pub state: String,
+    pub draft: bool,
+    /// How many open PRs the order's branches have.
+    pub open: usize,
+    pub base: String,
+    pub head: String,
+    /// What the base branch asks for. Empty when it asks for nothing.
+    pub checks: Vec<Check>,
+    /// Whether the base has commits the head lacks.
+    pub behind: bool,
+    /// The digest of each file before and after: equal only for the same change
+    /// on the same files.
+    pub change: String,
+    /// The first path that asks for more than the order's tier.
+    pub raised: Option<String>,
+}
+
+/// One entry of the answer, before git is asked.
+struct Read {
+    pull: Pull,
+    /// The tip of the base, or the commit a merge landed on.
+    onto: Onto,
+}
+
+enum Onto {
+    Tip(String),
+    Merge(String),
+}
+
+fn text(value: &Value) -> Result<String, String> {
+    let text = value.as_str().map(str::to_string);
+    text.ok_or_else(|| "GitHub's answer lacks a field".to_string())
+}
+
+/// Every node of a connection of one page, else none.
+fn whole(connection: &Value) -> Option<&Vec<Value>> {
+    let nodes = connection["nodes"].as_array()?;
+    (connection["totalCount"].as_u64()? == nodes.len() as u64).then_some(nodes)
+}
+
+/// The checks the base's rules and its classic protection ask for.
+fn required(base: &Value) -> Result<Vec<(String, Option<i64>)>, String> {
+    let rules =
+        whole(&base["rules"]).ok_or_else(|| format!("its base has more than {PAGE} rules"))?;
+    let of_rules = rules
+        .iter()
+        .filter_map(|rule| rule["parameters"]["requiredStatusChecks"].as_array())
+        .flatten()
+        .map(|check| (&check["context"], check["integrationId"].as_i64()));
+    let of_protection = base["branchProtectionRule"]["requiredStatusChecks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|check| (&check["context"], check["app"]["databaseId"].as_i64()));
+    let mut asked = Vec::new();
+    for (name, app) in of_rules.chain(of_protection) {
+        let check = (text(name)?, app);
+        if !asked.contains(&check) {
+            asked.push(check);
+        }
+    }
+    Ok(asked)
+}
+
+/// Two jobs can share a name: the worst one speaks for it.
+fn state_of(name: &str, app: Option<i64>, runs: &[Value]) -> CheckState {
+    let same = |run: &&Value| {
+        let from = run["checkSuite"]["app"]["databaseId"].as_i64();
+        (run["name"] == name || run["context"] == name) && (app.is_none() || from == app)
+    };
+    let worst = |run: &Value| match run["conclusion"].as_str().or(run["state"].as_str()) {
+        Some("SUCCESS") => CheckState::Passed,
+        Some("SKIPPED" | "NEUTRAL") => CheckState::Skipped,
+        None | Some("PENDING" | "EXPECTED") => CheckState::Running,
+        Some(_) => CheckState::Failed,
+    };
+    let found: Vec<CheckState> = runs.iter().filter(same).map(worst).collect();
+    [
+        CheckState::Failed,
+        CheckState::Running,
+        CheckState::Skipped,
+        CheckState::Passed,
+    ]
+    .into_iter()
+    .find(|state| found.contains(state))
+    .unwrap_or(CheckState::Missing)
+}
+
+fn checks(base: &Value, commit: &Value) -> Result<Vec<Check>, String> {
+    let rollup = &commit["statusCheckRollup"];
+    let none = Vec::new();
+    let runs = if rollup.is_null() {
+        Some(&none)
+    } else {
+        whole(&rollup["contexts"])
+    };
+    Ok(required(base)?
+        .into_iter()
+        .map(|(name, app)| Check {
+            state: runs.map_or(CheckState::Unread, |runs| state_of(&name, app, runs)),
+            name,
+            app,
+        })
+        .collect())
+}
+
+/// The PRs of one branch opened since the order began, the newest first. A fork
+/// can have a branch of the same name, and earlier work can have used it: their
+/// PRs are none of this order's.
+fn own(answer: &Value, since: &str) -> Result<Vec<Value>, String> {
+    let list = &answer["data"]["repository"]["pullRequests"];
+    let since = parse_ms(since);
+    let recent = |pr: &&Value| pr["createdAt"].as_str().and_then(parse_ms) >= since;
+    let nodes = list["nodes"].as_array();
+    // A page that reaches back past the order holds all of its PRs.
+    let found = nodes
+        .filter(|nodes| nodes.iter().any(|pr| !recent(&pr)))
+        .or_else(|| whole(list))
+        .ok_or("GitHub's answer holds no complete list of PRs")?;
+    let ours = found
+        .iter()
+        .filter(|pr| pr["isCrossRepository"] == false)
+        .filter(recent);
+    Ok(ours.cloned().collect())
+}
+
+/// The PR that speaks for the order: one merged from any of its branches, else
+/// the open one, else the newest, of the branch it works on now.
+fn read(now: &[Value], earlier: &[Value]) -> Result<Option<Read>, String> {
+    let is = |state: &'static str| move |pr: &&Value| pr["state"] == state;
+    let all = || now.iter().chain(earlier);
+    let Some(pr) = all()
+        .find(is("MERGED"))
+        .or_else(|| now.iter().find(is("OPEN")))
+        .or(now.first())
+    else {
+        return Ok(None);
+    };
+    let base = &pr["baseRef"];
+    let merged = pr["state"] == "MERGED";
+    // The base of a merged PR can go: what it asked for is then lost.
+    if base.is_null() && !merged {
+        return Err(format!("its base branch {} is gone", pr["baseRefName"]));
+    }
+    let head = text(&pr["headRefOid"])?;
+    let commit = &pr["commits"]["nodes"][0]["commit"];
+    if commit["oid"] != head.as_str() {
+        return Err("GitHub is still taking the last push in".into());
+    }
+    let onto = if merged {
+        Onto::Merge(text(&pr["mergeCommit"]["oid"])?)
+    } else {
+        Onto::Tip(text(&base["target"]["oid"])?)
+    };
+    Ok(Some(Read {
+        pull: Pull {
+            number: pr["number"].as_i64().ok_or("GitHub gave no PR number")?,
+            url: text(&pr["url"])?,
+            state: text(&pr["state"])?,
+            draft: pr["isDraft"] == true,
+            open: all().filter(is("OPEN")).count(),
+            base: text(&pr["baseRefName"])?,
+            checks: if base.is_null() {
+                Vec::new()
+            } else {
+                checks(base, commit)?
+            },
+            head,
+            behind: true,
+            change: String::new(),
+            raised: None,
+        },
+        onto,
+    }))
+}
+
+/// The paths of `git diff-tree --raw -z`: a header, then its path.
+fn paths(raw: &str) -> impl Iterator<Item = &str> {
+    raw.split('\0').skip(1).step_by(2)
+}
+
+/// The first of `raw`'s paths with a part that `floors` names, whatever its case.
+fn raised(raw: &str, floors: &[String]) -> Option<String> {
+    let floors: Vec<String> = floors.iter().map(|floor| floor.to_lowercase()).collect();
+    paths(raw)
+        .find(|path| {
+            path.split('/')
+                .any(|part| floors.contains(&part.to_lowercase()))
+        })
+        .map(str::to_string)
+}
+
+impl Orders {
+    async fn git(&self, repo: &str, args: &[&str]) -> Result<String, String> {
+        let args: Vec<String> = ["-C", repo]
+            .iter()
+            .chain(args)
+            .map(ToString::to_string)
+            .collect();
+        read_command(&self.git, &args, TIMEOUT_MS, None).await
+    }
+
+    async fn holds(&self, repo: &str, commit: &str) -> bool {
+        let commit = format!("{commit}^{{commit}}");
+        self.git(repo, &["cat-file", "-e", &commit]).await.is_ok()
+    }
+
+    /// The object id of a revision.
+    async fn name(&self, repo: &str, revision: &str) -> Result<String, String> {
+        let id = self.git(repo, &["rev-parse", "--verify", revision]).await?;
+        Ok(id.trim().to_string())
+    }
+
+    /// The digest and the raw list of what changes between two commits.
+    pub(super) async fn change(
+        &self,
+        repo: &str,
+        from: &str,
+        to: &str,
+    ) -> Result<(String, String), String> {
+        let args = ["diff-tree", "-r", "-z", "--raw", "--no-renames", from, to];
+        let raw = self.git(repo, &args).await?;
+        Ok((sha256_hex(&raw), raw))
+    }
+
+    /// The PRs of one branch, as GitHub tells them.
+    async fn ask(&self, gh: &str, owner: &str, name: &str, branch: &str) -> Result<Value, String> {
+        let args = [
+            "api".to_string(),
+            "graphql".into(),
+            "-f".into(),
+            format!("branch={branch}"),
+            "--hostname".into(),
+            "github.com".into(),
+            "-f".into(),
+            format!("query={READ}"),
+            "-f".into(),
+            format!("owner={owner}"),
+            "-f".into(),
+            format!("name={name}"),
+        ];
+        let options = ReadCommandOptions {
+            health: self.storage.health_recorder(),
+            env: Some(env_with_gh()),
+            ..ReadCommandOptions::default()
+        };
+        let answer = read_command(gh, &args, TIMEOUT_MS, Some(&options)).await;
+        let answer = crate::daemon::gh::checked(answer, |line| (self.log)(line))?;
+        serde_json::from_str(&answer).map_err(|error| error.to_string())
+    }
+
+    /// The order's PR as it stands, none when its branches have none.
+    pub(super) async fn look(
+        &self,
+        order: &Order,
+        floors: &[String],
+    ) -> Result<Option<Pull>, String> {
+        let gh = self.gh.as_deref().ok_or("no [binaries] gh in fleet.toml")?;
+        let repo = &order.repo;
+        let origin = self.git(repo, &["remote", "get-url", "origin"]).await?;
+        let slug = ORIGIN
+            .captures(origin.trim())
+            .ok_or_else(|| format!("{repo} has no GitHub origin"))?[1]
+            .to_string();
+        let (owner, name) = slug.split_once('/').unwrap_or_default();
+        let (mut now, mut earlier, mut unread) = (Vec::new(), Vec::new(), None);
+        for branch in &order.branches {
+            let answer = self.ask(gh, owner, name, branch).await;
+            match answer.and_then(|answer| own(&answer, &order.created_at)) {
+                Ok(prs) if order.branch.as_ref() == Some(branch) => now = prs,
+                Ok(prs) => earlier.extend(prs),
+                Err(why) => unread = Some(why),
+            }
+        }
+        let found = read(&now, &earlier)?;
+        // A merge is final, whatever another branch would have said.
+        if let Some(why) = unread
+            && found
+                .as_ref()
+                .is_none_or(|found| found.pull.state != "MERGED")
+        {
+            return Err(why);
+        }
+        let Some(Read { mut pull, onto }) = found else {
+            return Ok(None);
+        };
+        let (Onto::Tip(landed) | Onto::Merge(landed)) = &onto;
+        if !self.holds(repo, landed).await || !self.holds(repo, &pull.head).await {
+            // By commit: a merged branch may be gone.
+            let args = [
+                "fetch",
+                "--quiet",
+                "--no-tags",
+                "origin",
+                landed,
+                &pull.head,
+            ];
+            self.git(repo, &args).await?;
+        }
+        let before = match &onto {
+            Onto::Tip(tip) => tip.clone(),
+            Onto::Merge(merge) => self.name(repo, &format!("{merge}^1")).await?,
+        };
+        let args = ["merge-base", &before, &pull.head];
+        let fork = self.git(repo, &args).await?;
+        let fork = fork.trim();
+        pull.behind = match &onto {
+            Onto::Tip(tip) => fork != tip,
+            // However GitHub merged it: the result is the tree that was checked,
+            // or the base brought more.
+            Onto::Merge(merge) => {
+                self.name(repo, &format!("{merge}^{{tree}}")).await?
+                    != self.name(repo, &format!("{}^{{tree}}", pull.head)).await?
+            }
+        };
+        let (digest, raw) = self.change(repo, fork, &pull.head).await?;
+        pull.change = digest;
+        pull.raised = raised(&raw, floors);
+        Ok(Some(pull))
+    }
+}

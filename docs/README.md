@@ -32,6 +32,7 @@ Each of these is optional.
 | Page | Read it to |
 | --- | --- |
 | [Slack](slack.md) | Decide from a Slack DM, and mention fleet in a channel to ask the chief, review a PR or fix a bug. |
+| [The factory](factory.md) | Carry one request to a reviewed PR that you only have to merge. |
 | [Linear intake](linear.md) | Let the daemon take your assigned Linear tickets to ready PRs. |
 | [Automations](automations.md) | Run a Slack DM action on its own, such as a fix thread on red checks. |
 | [Source routing, watchdog and Acting Ahead](superagent.md) | Send source events to threads, watch progress from outside the daemon, and inspect private correction candidates. |

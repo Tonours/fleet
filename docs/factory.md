@@ -1,0 +1,51 @@
+# The factory
+
+The factory takes one request and carries it to a PR you only have to merge. Fleet moves it, [Etabli](https://github.com/Tonours/etabli) says what each change owes, and GitHub runs the checks. One request is one order, and one order is one PR.
+
+| Step | Who | What it takes |
+| --- | --- | --- |
+| **Plan** | the agent | A plan that is `READY` in Etabli's format. You are not asked to approve it |
+| **Code** | the agent | A draft PR, what it ran, and how the change answers the plan |
+| **Checks** | GitHub | The checks that the base branch requires, on the last commit |
+| **Review** | another model family | One Logic review and, when the change needs it, one Threat review. Two rounds at most |
+| **Merge** | you | On GitHub. Fleet never merges the PR of an order |
+
+No model decides where an order stands. The daemon reads the plan, the PR, the checks and the reports itself, and keeps every step ([ADR 0055](adr/0055-an-order-carries-one-change-to-its-merge-on-recorded-evidence.md)).
+
+## Open it to a project
+
+1. Install Etabli's workflow in the Claude home, as `workflow/`. Orders read `workflow/runtime/factory-recipe.json` there, and reviews run `scripts/run-reviewer` beside it.
+2. Log in at least two of the reviewers of Etabli's pool, such as Claude Code and Codex. The one that reviews is never of a family that wrote the change.
+3. On GitHub, have a rule on the default branch require at least one check. Without one, Fleet holds the order: nothing would prove the change.
+4. Add `orders: true` to the project's file ([Configuration](configuration.md#project-files)), then restart the daemon.
+
+`fleet order workflow <project>` then shows the line its orders will follow.
+
+## Follow an order
+
+Start one with [`fleet order start`](cli.md#fleet-order-start-fleet-order-show-and-fleet-order-abandon), or with **Nouvel ordre** in [**Usine**](desktop.md#usine). Write the request as you would write a ticket: what must be true once it is done, and what must not change.
+
+Then leave it. Fleet wakes the agent when something is its to give, asks the reviewers, brings the base in, takes the PR out of draft and tells you. It calls you before that in two cases only: the agent has a question that is yours, or the order is held, with the reason.
+
+## What holds an order
+
+| Reason | What to do |
+| --- | --- |
+| The change touches a path kept for a higher tier, such as `.github` | Take it over yourself, or abandon the order |
+| No required check on the base branch | Add the rule on GitHub |
+| Two reviewers failed | Mend why, such as an expired login, then `fleet order retry` |
+| Three wakes brought nothing | Look at the thread, then `fleet order retry` |
+| The PR was closed, or the branch has several | Reopen or close the right one, or abandon the order |
+
+## Ask for more, and learn
+
+A project can ask for more than the recipe, never for less: its own steps, reserved paths, a Threat review every time ([line of a project](cli.md#fleet-order-workflow-project), [ADR 0056](adr/0056-a-project-may-only-strengthen-its-line.md)).
+
+When the same trouble comes back in the last orders, Fleet proposes one addition for it. You add it or set it aside, then see in how many orders the trouble came before and after ([ADR 0057](adr/0057-a-line-learns-only-by-its-owner.md)).
+
+## What it does not do
+
+- It takes one kind of change, at Etabli's `standard` tier. A change that needs a higher one stops.
+- It deploys nothing.
+- Steps marked `declared` are the agent's word. A demand that a machine can check belongs in the CI of the project.
+- The first orders are a trial. ADR 0055 says when to judge it.

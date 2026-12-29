@@ -289,6 +289,16 @@ GitHub nothing and moves nothing.
   complete `logic` and `threat` reviews, `failed` ones, `high` findings, `wakes`, `stalls` and
   `retries`. These are counts, not a score. Do not show a rate over so few orders.
 
+`desktop-line` reads the line of one `project`, or replaces what the project asks on top of the
+recipe. To replace it, pass the whole `workflow`, each key present, and the `revision` that was read, absent when it
+was null. `desktop-order` acts on one order: `act` is `start` with `project`, `slug` and `task`,
+`retry` with `id`, or `abandon` with `id` and `reason`. A second `start` with the same request
+answers the order that goes on.
+
+Both answer what Fleet refuses in `refused`, as a sentence, and not as an error: an error `refused`
+means that the caller has no right. After a refused change, the reply of `desktop-line` has the line
+as it is.
+
 ## Blocked agents
 
 `desktop-blockages` observes the open pane sessions of this host and lists the agents it shows as
@@ -432,6 +442,8 @@ version. Parameters below are required unless marked optional. Use the
 | `desktop-access` | `owner-terminal` | `epoch` alone, or with `instance` and exactly one of `cursor` or `row` (`reference`) | [Access checks](#access-checks) page, exact selection, `stale`, `busy` or `timedOut` | `internal` |
 | `desktop-blockages` | `owner-terminal` | `epoch` alone, or with `instance` and `cursor` | [Blocked agents](#blocked-agents) page, `stale` or `busy` | `internal` |
 | `desktop-orders` | `owner-terminal` | Nothing, or exactly one of `before` (a closed order) or `order` | [Orders](#orders) page or one order in full. Version 1 | `internal` |
+| `desktop-line` | `owner-terminal` | `project`; optional `workflow` with `revision` | The [line](#orders) of a project. Version 1 | `internal` |
+| `desktop-order` | `owner-terminal` | `act`, then the fields of that act | `order` or `refused`. Version 1 | `internal` |
 | `desktop-decision` | `owner-terminal` | Journal epoch and exactly one of `id` or `operation` | Ordered clarification with opaque revision and optional option images, conflict, committed receipt or absent operation | `internal` |
 | `desktop-answer` | `owner-terminal` | Epoch, id, revision, operation and all answers in order | One [decision receipt](desktop.md#decisions) or a conflict with current facts | `internal` |
 | `group-questions` | `any` | [Registration](cli.md#linked-questions) with current question tokens | Group id and current state. Owner, open chief or live coordinator in its own mission only | `internal` |
@@ -469,8 +481,9 @@ version. Parameters below are required unless marked optional. Use the
 | `order-plan` | `session` | None | `order`, digest of the `plan` and `answer: go` | `internal` |
 | `order-show` | `owner-terminal` | Optional `id` | Open orders, or one order with its `evidence`, `pull`, `hold` and steps | `internal` |
 | `order-retry` | `owner-terminal` | `id` | The order | `internal` |
+| `order-workflow` | `owner-terminal` | `project` | The [line of the project](cli.md#fleet-order-workflow-project) | `internal` |
 | `order-status` | `session` | None | The caller's order: `phase`, `next`, `evidence` and the last `reviews` | `internal` |
-| `order-submit` | `session` | `checks` and `spec`, optional `findings`, `tests` and `noThreat`: what the agent says it did | As `order-status` | `internal` |
+| `order-submit` | `session` | `checks` and `spec`, optional `findings`, `tests` and `noThreat`, and `steps`, one text by name for each step the project asks: what the agent says it did | As `order-status` | `internal` |
 | `order-start` | `owner-terminal` | `project`, `slug`, `task`, optional `repo` | Order and whether this call created it | `internal` |
 | `note` | `session` | `text` or `clear: true` | `thread`, `note`, and `at` for a saved note | `internal` |
 | `pause` | `owner` | None | `paused: true` | `internal` |

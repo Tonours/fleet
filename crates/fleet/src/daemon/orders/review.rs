@@ -2,7 +2,7 @@
 //! commits it read, and reads the report: no agent hands one in.
 
 use super::look::Pull;
-use super::{Orders, last};
+use super::{Orders, asked, last};
 use crate::daemon::socket::CallResult;
 use crate::harness::run::{ReadCommandOptions, read_command};
 use crate::storage::db::{Order, OrderFact};
@@ -126,7 +126,8 @@ fn handed<'a>(facts: &'a [OrderFact], pull: &Pull) -> Option<Ended<'a>> {
     })
 }
 
-pub fn turn(axis: Axis, facts: &[OrderFact], pull: &Pull) -> Turn {
+/// `each` asks for a clean review of this very version, whatever the axis.
+pub fn turn(axis: Axis, each: bool, facts: &[OrderFact], pull: &Pull) -> Turn {
     let done = complete(facts, axis);
     let handed = handed(facts, pull);
     if let Some(started) = unended(facts, axis) {
@@ -149,8 +150,10 @@ pub fn turn(axis: Axis, facts: &[OrderFact], pull: &Pull) -> Turn {
     let round = done.len() - clean.map_or(0, |at| at + 1);
     if let Some(end) = done.last() {
         let blocking = end.blocking();
-        // What changes after a clean Threat round is Logic's to read.
-        if blocking == 0 && (axis == Axis::Threat || end.body["change"] == pull.change.as_str()) {
+        // What changes after a clean Threat round is Logic's to read, unless the
+        // project asks for both.
+        let once = axis == Axis::Threat && !each;
+        if blocking == 0 && (once || end.body["change"] == pull.change.as_str()) {
             return Turn::Read;
         }
         // A clean review asks for no answer: this version can come before its end.
@@ -169,7 +172,16 @@ pub fn turn(axis: Axis, facts: &[OrderFact], pull: &Pull) -> Turn {
             };
             return Turn::Agent(owes);
         };
-        if round >= ROUNDS {
+        if round >= ROUNDS && each {
+            // Nobody's word stands in for a review the project always asks: its
+            // owner looks, and can ask for one more.
+            if !facts[end.at..].iter().any(|fact| fact.kind == "retry") {
+                return Turn::Stuck(format!(
+                    "the {} review still blocks after {round} rounds",
+                    axis.as_str()
+                ));
+            }
+        } else if round >= ROUNDS {
             let said = answer.body["findings"].as_str().unwrap_or_default();
             return Turn::Declared(said.to_string());
         }
@@ -217,7 +229,7 @@ fn listing(facts: &[OrderFact]) -> Option<(Ended<'_>, u64)> {
 pub fn attack_tests(facts: &[OrderFact], pull: &Pull) -> Turn {
     if complete(facts, Axis::Threat).is_empty() {
         // Nothing lists any yet: they wait for what the review waits for.
-        return match turn(Axis::Threat, facts, pull) {
+        return match turn(Axis::Threat, false, facts, pull) {
             Turn::Declared(_) => Turn::Read,
             other => other,
         };
@@ -389,7 +401,7 @@ impl Orders {
         root.ok_or_else(|| "Etabli's workflow has no parent folder".into())
     }
 
-    fn installed(&self, name: &str) -> Result<Value, String> {
+    pub(super) fn installed(&self, name: &str) -> Result<Value, String> {
         let path = self.workflow.join("runtime").join(name);
         let text = std::fs::read_to_string(&path).map_err(|error| error.to_string());
         text.and_then(|text| serde_json::from_str(&text).map_err(|error| error.to_string()))
@@ -430,12 +442,17 @@ impl Orders {
     }
 
     /// The reviewer to ask after `failed` of them: the pool's order, without the
-    /// families that wrote the change.
-    fn reviewer(&self, authors: &[String], failed: usize) -> Result<(String, Route), String> {
+    /// families that wrote the change, and the ones the project asks first at the head.
+    fn reviewer(
+        &self,
+        authors: &[String],
+        first: &[String],
+        failed: usize,
+    ) -> Result<(String, Route), String> {
         let policy = self.installed("adversary-model-policy.json")?;
         let pool: Vec<Reviewer> = serde_json::from_value(policy["frontier_pool"].clone())
             .map_err(|error| format!("the pool of reviewers cannot be read: {error}"))?;
-        let others: Vec<(String, Route)> = pool
+        let mut others: Vec<(String, Route)> = pool
             .into_iter()
             .filter(|reviewer| !authors.contains(&reviewer.family))
             .filter_map(|reviewer| {
@@ -443,6 +460,8 @@ impl Orders {
                 Some((reviewer.family, route))
             })
             .collect();
+        let place = |family: &String| first.iter().position(|one| one == family);
+        others.sort_by_key(|(family, _)| place(family).unwrap_or(usize::MAX));
         if others.is_empty() {
             return Err("every family of the pool wrote part of the change".into());
         }
@@ -521,7 +540,11 @@ impl Orders {
             if !judgement.asks(axis.evidence()) {
                 continue;
             }
-            let Turn::Due { round, failed } = turn(axis, &facts, &pull) else {
+            let each = asked(&order.recipe).is_ok_and(|asked| {
+                let mut all = asked.evidence.iter();
+                all.any(|one| one.name == axis.evidence() && one.each)
+            });
+            let Turn::Due { round, failed } = turn(axis, each, &facts, &pull) else {
                 continue;
             };
             let run = on(&facts, "review", axis).count() + 1;
@@ -530,7 +553,8 @@ impl Orders {
                 "head": pull.head, "base": pull.fork, "change": pull.change,
             });
             let chosen = self.authors(&facts).and_then(|authors| {
-                let (family, route) = self.reviewer(&authors, failed)?;
+                let first = asked(&order.recipe)?.added.reviewers;
+                let (family, route) = self.reviewer(&authors, &first, failed)?;
                 Ok((authors, family, route))
             });
             let Ok((authors, family, route)) = chosen else {

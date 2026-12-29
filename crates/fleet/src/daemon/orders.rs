@@ -15,13 +15,14 @@ use crate::storage::db::{
 };
 use judge::{Judgement, judge};
 use look::Pull;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
+use workflow::Workflow;
 
 pub(crate) mod drive;
 mod finish;
@@ -29,6 +30,7 @@ mod judge;
 mod look;
 mod page;
 mod review;
+mod workflow;
 
 /// A reviewer is given the whole request as one argument, which Linux holds to
 /// 128 KiB.
@@ -38,6 +40,8 @@ const TIER: &str = "standard";
 const SCHEMA: i64 = 1;
 /// How a recipe matches the paths that ask for a higher tier, the only way read here.
 const FLOOR_MATCH: &str = "whole-path-part-any-depth-ignore-case";
+/// Wakes that brought nothing before the owner is told.
+const WAKES: usize = 3;
 const LOOK_MS: u64 = 60_000;
 const MAX_RECIPE_BYTES: usize = 65_536;
 const MAX_REASON_BYTES: usize = 500;
@@ -67,6 +71,8 @@ struct Asked {
     evidence: Vec<Evidence>,
     /// The names of files and folders that ask for a higher tier.
     floors: Vec<String>,
+    /// What its project added when it started.
+    added: Workflow,
 }
 
 #[derive(Debug, Deserialize)]
@@ -74,34 +80,49 @@ struct Tier {
     evidence: Vec<Evidence>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 struct Evidence {
     name: String,
     from: String,
     when: Option<String>,
+    /// What a step of the project's own asks.
+    #[serde(skip_deserializing)]
+    ask: Option<String>,
+    /// Whether each version of the change needs its own.
+    #[serde(skip)]
+    each: bool,
 }
 
 fn asked(recipe: &str) -> Result<Asked, String> {
-    let value: Value = serde_json::from_str(recipe).map_err(|error| error.to_string())?;
+    let mut value: Value = serde_json::from_str(recipe).map_err(|error| error.to_string())?;
     if value["schema_version"] != SCHEMA {
         return Err(format!("its schema_version is not {SCHEMA}"));
     }
+    let added = workflow::added(&mut value)?;
     let mut parsed: Recipe = serde_json::from_value(value).map_err(|error| error.to_string())?;
-    let tier = parsed
+    let mut tier = parsed
         .tiers
         .remove(TIER)
         .ok_or_else(|| format!("it has no {TIER} tier"))?;
     if tier.evidence.is_empty() {
         return Err(format!("its {TIER} tier asks for no evidence"));
     }
-    let floors = parsed.tier_floors;
+    let mut floors = parsed.tier_floors;
     if !floors.high_risk.is_empty() && floors.how.as_deref() != Some(FLOOR_MATCH) {
         return Err(format!("its tier_floors do not match by {FLOOR_MATCH}"));
     }
+    added.extend(&mut tier.evidence);
+    floors.high_risk.extend_from_slice(&added.keep);
     Ok(Asked {
         evidence: tier.evidence,
         floors: floors.high_risk,
+        added,
     })
+}
+
+/// What the project of an order adds, as its agent reads it.
+pub(super) fn told(recipe: &str) -> Vec<String> {
+    asked(recipe).map_or_else(|_| Vec::new(), |asked| asked.added.told())
 }
 
 /// The commands an order's change is read with, and where failures are said.
@@ -113,6 +134,8 @@ pub struct OrderTools {
     pub stopping: Rc<dyn Fn() -> bool>,
     /// Where the reviews of orders leave their reports.
     pub data: PathBuf,
+    /// Where the owner keeps what each project adds to its line.
+    pub lines: PathBuf,
 }
 
 pub struct Orders {
@@ -122,6 +145,7 @@ pub struct Orders {
     /// Etabli's workflow, as installed for this machine.
     workflow: PathBuf,
     data: PathBuf,
+    lines: PathBuf,
     /// The reviews this daemon runs, by order and axis.
     running: RefCell<HashSet<(String, &'static str)>>,
     /// Held while a checkout for a review is made.
@@ -152,6 +176,7 @@ impl Orders {
             stopping: tools.stopping,
             // The reviewer and git run in other folders.
             data: std::path::absolute(&tools.data).unwrap_or(tools.data),
+            lines: tools.lines,
             running: RefCell::default(),
             checkouts: tokio::sync::Mutex::default(),
             looks: RefCell::default(),
@@ -163,11 +188,11 @@ impl Orders {
         }
     }
 
-    fn installed_recipe(&self) -> CallResult<String> {
+    fn installed_recipe(&self, what: &str) -> CallResult<String> {
         let recipe = self.workflow.join("runtime/factory-recipe.json");
         let refused = |why: String| {
             CallError::Refused(format!(
-                "order start refused: {} cannot be used: {why}",
+                "{what} refused: {} cannot be used: {why}",
                 recipe.display()
             ))
         };
@@ -221,7 +246,7 @@ impl Orders {
         if let Some(order) = self.storage.open_order_for(&request)? {
             return self.started(&order, false);
         }
-        let recipe = self.installed_recipe()?;
+        let recipe = self.recipe_of(&project)?;
         let order = NewOrder {
             id: self.threads.order_id()?,
             request: request.clone(),
@@ -565,7 +590,8 @@ impl Orders {
     ) -> CallResult<Value> {
         let refused = |why: String| CallError::refused(format!("order submit refused: {why}"));
         let fields = record(params)?;
-        only(&fields, &SAID, "order-submit")?;
+        let known: Vec<&str> = SAID.into_iter().chain(["steps"]).collect();
+        only(&fields, &known, "order-submit")?;
         let mut body = json!({});
         for name in SAID {
             let said = if ["checks", "spec"].contains(&name) {
@@ -587,6 +613,14 @@ impl Orders {
         }
         body["by"] = json!(self.threads.families(thread)?);
         let asked = asked(&order.recipe).map_err(refused)?;
+        if !asked.added.steps.is_empty() || fields.contains_key("steps") {
+            body["steps"] = asked.added.answered(fields.get("steps")).map_err(refused)?;
+        }
+        if asked.added.threat_always && !body["noThreat"].is_null() {
+            return Err(refused(
+                "this project asks a Threat review of every change: leave `--no-threat` out".into(),
+            ));
+        }
         for _ in 0..3 {
             // The order as it was before the read: a step taken meanwhile voids it.
             let order = self.carried(thread, "order submit")?;
@@ -916,6 +950,28 @@ pub(super) fn order_methods(methods: &mut Methods, orders: Orders, asks: &Rc<Ask
         page::METHOD.into(),
         sync_method(Access::OwnerTerminal, move |params, _| {
             page.page(params.as_ref())
+        }),
+    );
+    let line = Rc::clone(&orders);
+    methods.insert(
+        workflow::READ.into(),
+        sync_method(Access::OwnerTerminal, move |params, _| {
+            line.workflow(params.as_ref())
+        }),
+    );
+    let line = Rc::clone(&orders);
+    methods.insert(
+        workflow::WINDOW.into(),
+        sync_method(Access::OwnerTerminal, move |params, _| {
+            line.window_line(params.as_ref())
+        }),
+    );
+    let act = Rc::clone(&orders);
+    methods.insert(
+        page::ACT.into(),
+        async_method(Access::OwnerTerminal, move |params, _| {
+            let orders = Rc::clone(&act);
+            async move { orders.act(params.as_ref()).await }
         }),
     );
     let show = Rc::clone(&orders);

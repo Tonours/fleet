@@ -1,0 +1,230 @@
+//! The line of a project, which its owner reads and changes, and what they ask
+//! of one order. The daemon answers a refusal as a reply: a refused call would
+//! mean that this device lost its right.
+use crate::Failure;
+use crate::orders::named;
+use serde::{Deserialize, Serialize};
+
+pub const METHOD: &str = "desktop-line";
+pub const ACT: &str = "desktop-order";
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Step {
+    name: String,
+    ask: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Workflow {
+    threat_always: bool,
+    keep: Vec<String>,
+    reviewers: Vec<String>,
+    /// Said even when it is null: left out, it would erase the one that is set.
+    #[serde(deserialize_with = "Option::deserialize")]
+    wakes: Option<u8>,
+    steps: Vec<Step>,
+    guidance: Vec<String>,
+}
+
+/// A window that changes the line sends all of it, over the revision it read,
+/// which a project that never had one lacks.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Request {
+    project: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    revision: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    workflow: Option<Workflow>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Piece {
+    name: String,
+    when: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Recipe {
+    evidence: Vec<Piece>,
+    keep: Vec<String>,
+    wakes: u8,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Reply {
+    version: u8,
+    project: String,
+    file: String,
+    revision: Option<String>,
+    problem: Option<String>,
+    refused: Option<String>,
+    workflow: Workflow,
+    recipe: Recipe,
+    families: Vec<String>,
+}
+
+impl Request {
+    /// Refused here, a malformed line costs no call.
+    pub(crate) fn valid(&self) -> bool {
+        named(&self.project) && (self.workflow.is_some() || self.revision.is_none())
+    }
+}
+
+/// A reply is about the project asked, and one that refused nothing has the
+/// line that was sent.
+pub(crate) fn reading(request: &Request, result: serde_json::Value) -> Result<Reply, Failure> {
+    let saved = |reply: &Reply| {
+        let sent = request.workflow.as_ref();
+        reply.refused.is_some() || sent.is_none_or(|sent| *sent == reply.workflow)
+    };
+    serde_json::from_value::<Reply>(result)
+        .ok()
+        .filter(|reply| reply.version == 1 && reply.project == request.project && saved(reply))
+        .ok_or(Failure::Invalid)
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "act", rename_all = "lowercase", deny_unknown_fields)]
+pub enum Act {
+    Start {
+        project: String,
+        slug: String,
+        task: String,
+    },
+    Retry {
+        id: String,
+    },
+    Abandon {
+        id: String,
+        reason: String,
+    },
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Done {
+    version: u8,
+    order: Option<String>,
+    refused: Option<String>,
+}
+
+impl Act {
+    pub(crate) fn valid(&self) -> bool {
+        match self {
+            Self::Start {
+                project,
+                slug,
+                task,
+            } => named(project) && named(slug) && !task.trim().is_empty(),
+            Self::Retry { id } => named(id),
+            Self::Abandon { id, reason } => named(id) && !reason.trim().is_empty(),
+        }
+    }
+}
+
+/// Either the order acted on, or why nothing was done.
+pub(crate) fn done(act: &Act, result: serde_json::Value) -> Result<Done, Failure> {
+    let same = |done: &Done| match (act, &done.order) {
+        (_, None) => done.refused.is_some(),
+        (Act::Start { .. }, Some(id)) => named(id) && done.refused.is_none(),
+        (Act::Retry { id: asked } | Act::Abandon { id: asked, .. }, Some(id)) => {
+            asked == id && done.refused.is_none()
+        }
+    };
+    serde_json::from_value::<Done>(result)
+        .ok()
+        .filter(|done| done.version == 1 && same(done))
+        .ok_or(Failure::Invalid)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    fn own(wakes: Value) -> Value {
+        json!({"threatAlways":true, "keep":["migrations"], "reviewers":["zai"], "wakes":wakes,
+            "steps":[{"name":"changelog","ask":"add a line"}], "guidance":["Use npm."]})
+    }
+
+    fn reply(workflow: Value) -> Value {
+        json!({"version":1, "project":"web", "file":"/c/workflows/web.json", "revision":"r2",
+            "problem":null, "refused":null, "workflow":workflow, "families":["zai"], "x":1,
+            "recipe":{"evidence":[{"name":"plan.ready","from":"repository","when":null,"ask":null}],
+                "keep":["scripts"], "wakes":3}})
+    }
+
+    #[test]
+    fn a_line_goes_back_whole_and_a_part_of_it_is_no_request() {
+        let whole = json!({"project":"web","revision":"r1","workflow":own(json!(null))});
+        let sent: Request = serde_json::from_value(whole.clone()).unwrap();
+        assert!(sent.valid());
+        assert_eq!(serde_json::to_value(sent).unwrap(), whole);
+        let read: Request = serde_json::from_value(json!({"project":"web"})).unwrap();
+        assert_eq!(
+            serde_json::to_value(&read).unwrap(),
+            json!({"project":"web"})
+        );
+        let part = |without: &str| {
+            let mut part = own(json!(null));
+            part.as_object_mut().unwrap().remove(without);
+            part
+        };
+        for bad in [
+            json!({"project":"web","revision":"r1","workflow":part("wakes")}),
+            json!({"project":"../web"}),
+            json!({"project":""}),
+            json!({"project":"web","revision":"r1"}),
+            json!({"project":"web","revision":"r1","workflow":part("keep")}),
+            json!({"project":"web","workflow":null,"revision":"r1"}),
+        ] {
+            let read = serde_json::from_value::<Request>(bad.clone());
+            assert!(!read.is_ok_and(|read| read.valid()), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_reply_has_the_line_that_was_sent_or_says_why_not() {
+        let sent = json!({"project":"web","revision":"r1","workflow":own(json!(2))});
+        let sent: Request = serde_json::from_value(sent).unwrap();
+        let shown = reading(&sent, reply(own(json!(2)))).unwrap();
+        assert!(serde_json::to_value(shown).unwrap().get("x").is_none());
+        assert_eq!(
+            reading(&sent, reply(own(json!(1)))).unwrap_err(),
+            Failure::Invalid
+        );
+        let mut refused = reply(own(json!(1)));
+        refused["refused"] = json!("the line of web changed");
+        assert!(reading(&sent, refused).is_ok());
+        let mut other = reply(own(json!(2)));
+        other["project"] = json!("api");
+        assert_eq!(reading(&sent, other).unwrap_err(), Failure::Invalid);
+    }
+
+    #[test]
+    fn an_act_names_its_order_and_a_reply_is_about_it() {
+        let act = |value: Value| serde_json::from_value::<Act>(value).ok().filter(Act::valid);
+        for refused in [
+            json!({"act":"merge","id":"o1"}),
+            json!({"act":"retry"}),
+            json!({"act":"retry","id":"o1","x":1}),
+            json!({"act":"abandon","id":"o1","reason":" "}),
+            json!({"act":"start","project":"web","slug":"a/b","task":"x"}),
+        ] {
+            assert!(act(refused.clone()).is_none(), "{refused}");
+        }
+        let retry = act(json!({"act":"retry","id":"o1"})).unwrap();
+        let answer =
+            |order: Value, refused: Value| json!({"version":1,"order":order,"refused":refused});
+        assert!(done(&retry, answer(json!("o1"), Value::Null)).is_ok());
+        assert!(done(&retry, answer(Value::Null, json!("it is closed"))).is_ok());
+        for bad in [
+            answer(json!("o2"), Value::Null),
+            answer(Value::Null, Value::Null),
+        ] {
+            assert_eq!(done(&retry, bad).unwrap_err(), Failure::Invalid);
+        }
+    }
+}

@@ -399,6 +399,7 @@ fn placed(branch: Option<&str>, kind: ThreadKind) -> Placed {
         plan: false,
         relay: None,
         order: None,
+        line: Vec::new(),
         done_when: None,
     }
 }

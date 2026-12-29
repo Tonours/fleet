@@ -1,7 +1,8 @@
-import { Check, Circle, CircleCheck, CircleDashed, CircleDot, Minus, TriangleAlert } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { CircleCheck, CircleDashed, TriangleAlert } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Disclosure } from '#components/disclosure';
 import { Dot } from '#components/dot';
+import { Rail } from '#components/rail';
 import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { Dialog } from '#components/ui/dialog';
@@ -30,12 +31,13 @@ import {
   type Standing,
   type Station,
 } from './factory';
+import { Acts, LineEditor, NewOrder } from './FactoryLine';
 import { WebLink } from './WebLink';
 
 /** How often an open window reads again. The daemon looks at each order about once a minute. */
 const again = 20_000;
 
-const standings: Record<Standing, { Icon: typeof Check; sign: string; says?: string }> = {
+const standings: Record<Standing, { Icon: typeof CircleCheck; sign: string; says?: string }> = {
   given: { Icon: CircleCheck, sign: 'text-success' },
   declared: { Icon: CircleCheck, sign: 'text-success', says: 'dit par l’agent' },
   waiting: { Icon: CircleDashed, sign: 'text-muted-foreground' },
@@ -55,6 +57,9 @@ const joined = (first: OrderRow[], then: OrderRow[]) => [
   ...then.filter(({ id }) => !first.some((row) => row.id === id)),
 ];
 
+const entry =
+  'grid w-full cursor-pointer gap-1 rounded-sm px-3 py-2.5 text-left hover:bg-accent focus-visible:bg-surface-strong aria-[current]:bg-secondary';
+
 function Line({ order, now, chosen, choose }: { order: OrderRow; now: string; chosen: boolean; choose: () => void }) {
   return (
     <li>
@@ -62,7 +67,7 @@ function Line({ order, now, chosen, choose }: { order: OrderRow; now: string; ch
         type="button"
         aria-current={chosen || undefined}
         onClick={choose}
-        className="grid w-full cursor-pointer gap-1 rounded-sm px-3 py-2.5 text-left hover:bg-accent focus-visible:bg-surface-strong aria-[current]:bg-secondary"
+        className={entry}
       >
         <span className="line-clamp-2 text-sm/5 font-medium">{titleOf(order)}</span>
         <span className="flex items-baseline justify-between gap-3 text-xs/5 text-muted-foreground">
@@ -92,46 +97,30 @@ function Proof({ piece, quiet }: { piece: Piece; quiet: boolean }) {
   );
 }
 
-const marks = {
-  done: { Icon: Check, says: 'Fait', className: 'border-success text-success' },
-  now: { Icon: CircleDot, says: 'Étape en cours', className: 'border-foreground bg-foreground text-background' },
-  next: { Icon: Circle, says: 'À venir', className: 'border-edge text-transparent' },
-  stopped: { Icon: Minus, says: 'Arrêté ici', className: 'border-input text-muted-foreground' },
-};
-
 function Step({ station, last }: { station: Station; last: boolean }) {
-  const { Icon, says, className } = marks[station.state];
   return (
-    <li className="grid grid-cols-[1.5rem_minmax(0,1fr)] gap-x-4" aria-current={station.state === 'now' ? 'step' : undefined}>
-      <span className="flex flex-col items-center">
-        <span className={cn('grid size-6 shrink-0 place-items-center rounded-full border', className)}>
-          <Icon aria-hidden className="size-3.5" />
-        </span>
-        {!last && <span aria-hidden className={cn('w-px flex-1', station.state === 'done' ? 'bg-input' : 'bg-edge')} />}
-      </span>
-      <div className={cn('grid gap-2', last ? 'pb-1' : 'pb-6')}>
-        <p className="m-0 flex items-baseline justify-between gap-3 text-sm/6 text-foreground">
-          <span className={station.state === 'next' ? 'text-muted-foreground' : 'font-medium'}>
-            {station.name}
-            <span className="sr-only"> · {says}</span>
-          </span>
-          {station.ms !== undefined && (
-            <span className="shrink-0 text-xs/5 text-muted-foreground tabular-nums">{span(station.ms)}</span>
-          )}
-        </p>
-        {station.pieces.length > 0 && (
-          <ul className="m-0 grid list-none gap-1.5 p-0">
-            {station.pieces.map((piece) => (
-              <Proof key={piece.name} piece={piece} quiet={station.state === 'next' && !isGiven(piece)} />
-            ))}
-          </ul>
-        )}
-      </div>
-    </li>
+    <Rail
+      mark={station.state}
+      name={station.name}
+      last={last}
+      aside={
+        station.ms !== undefined && (
+          <span className="shrink-0 text-xs/5 text-muted-foreground tabular-nums">{span(station.ms)}</span>
+        )
+      }
+    >
+      {station.pieces.length > 0 && (
+        <ul className="m-0 grid list-none gap-1.5 p-0">
+          {station.pieces.map((piece) => (
+            <Proof key={piece.name} piece={piece} quiet={station.state === 'next' && !isGiven(piece)} />
+          ))}
+        </ul>
+      )}
+    </Rail>
   );
 }
 
-function Detail({ order, now }: { order: FullOrder; now: string }) {
+function Detail({ order, now, acts }: { order: FullOrder; now: string; acts?: ReactNode }) {
   const counts = took(order.tally);
   const reviews = order.reviews.filter(({ findings, questions, notReviewed }) => findings?.length || questions?.length || notReviewed?.length);
   // A look that changed nothing is no step of the order.
@@ -170,6 +159,7 @@ function Detail({ order, now }: { order: FullOrder; now: string }) {
           )}
         </p>
       )}
+      {acts}
       {missing.length > 0 && (
         <StatusLabel as="p" tone="warning" className="m-0 text-sm/5">
           Fusionné alors qu’il manquait encore ceci : {missing.map(pieceName).join(', ').toLowerCase()}.
@@ -237,6 +227,9 @@ function Detail({ order, now }: { order: FullOrder; now: string }) {
   );
 }
 
+/** What the right side shows: an order, the line of a project, or a request to write. */
+type Pick = { order: string } | { line: string } | 'new';
+
 interface Props {
   scope: Scope;
   /** The daemon run and the link it was read through, or null while the link is down. */
@@ -252,7 +245,9 @@ export function Factory({ scope, connection, close }: Props) {
   const [page, setPage] = useState<OrderPage>();
   /** Every closed order read so far, the latest first, and where the older ones go on. */
   const [past, setPast] = useState<{ rows: OrderRow[]; next: string | null }>({ rows: [], next: null });
-  const [picked, pick] = useState<string>();
+  const [picked, pick] = useState<Pick>();
+  /** Counts what the owner did here, which is read at once. */
+  const [acted, setActed] = useState(0);
   const [read, setRead] = useState<{ order: FullOrder; at: string }>();
   /** Each reading says its own failure: one that works does not hide the other. */
   const [failure, setFailure] = useState<string>();
@@ -261,7 +256,13 @@ export function Factory({ scope, connection, close }: Props) {
   const detail = useRef<HTMLDivElement>(null);
 
   const all = page ? groups({ open: page.open, closed: past.rows }) : [];
-  const chosen = picked ?? all[0]?.rows[0].id;
+  const right = picked ?? (all[0] && { order: all[0].rows[0].id });
+  const chosen = typeof right === 'object' && 'order' in right ? right.order : undefined;
+  const lineOf = typeof right === 'object' && 'line' in right ? right.line : undefined;
+  /** What the owner may do here, and not only see. */
+  const acts = !!scope.board.desktop.lines;
+  /** A project can stop taking orders while one of its own goes on. */
+  const own = acts && !!page?.projects.length;
   /** Changes when the chosen order does: it is then read at once. */
   const moved = [...(page?.open ?? []), ...past.rows].find(({ id }) => id === chosen)?.movedAt;
   const why = (error: unknown) => failures[failureOf(error)] ?? 'Lecture impossible';
@@ -292,7 +293,7 @@ export function Factory({ scope, connection, close }: Props) {
       live = false;
       clearTimeout(timer);
     };
-  }, [connection]);
+  }, [connection, acted]);
 
   // The order goes on being read while it is chosen, whatever the list does meanwhile.
   useEffect(() => {
@@ -316,7 +317,7 @@ export function Factory({ scope, connection, close }: Props) {
       live = false;
       clearTimeout(timer);
     };
-  }, [connection, chosen, moved]);
+  }, [connection, chosen, moved, acted]);
 
   async function more() {
     const before = past.next;
@@ -331,6 +332,11 @@ export function Factory({ scope, connection, close }: Props) {
     setBusy(false);
   }
 
+  const go = (next: Pick) => {
+    pick(next);
+    // In one column the right side is under the list.
+    if (detail.current && detail.current.offsetTop > 0) detail.current.scrollIntoView({ block: 'nearest' });
+  };
   const now = scope.board.at;
   /** While the link is down nothing is read, so nothing fails either. */
   const stopped = connection ? failure : 'Connexion à Fleet interrompue';
@@ -368,7 +374,7 @@ export function Factory({ scope, connection, close }: Props) {
           </StatusLabel>
         )}
       </div>
-      {page && !all.length && (
+      {page && !all.length && !own && (
         <div className="mx-auto grid max-w-[32rem] gap-2 py-16 text-center">
           <p className="m-0 text-base font-medium">{page.projects.length ? 'Aucun ordre pour l’instant' : 'Aucun projet ne prend d’ordre'}</p>
           <p className="m-0 text-sm/5 text-muted-foreground">
@@ -379,9 +385,15 @@ export function Factory({ scope, connection, close }: Props) {
           </p>
         </div>
       )}
-      {all.length > 0 && (
-        <div className="grid gap-x-10 gap-y-6 @4xl:grid-cols-[20rem_minmax(0,1fr)]">
+      {page && (all.length > 0 || own) && (
+        // The hidden words are placed in it: outside, they would let the whole window scroll its header away.
+        <div className="relative grid gap-x-10 gap-y-6 @4xl:grid-cols-[20rem_minmax(0,1fr)]">
           <nav aria-label="Ordres" className="-mx-3 grid content-start gap-5 @4xl:mr-0">
+            {own && (
+              <Button variant="outline" className="mx-3 justify-self-start" aria-pressed={right === 'new'} onClick={() => go('new')}>
+                Nouvel ordre
+              </Button>
+            )}
             {all.map(({ name, rows }) => (
               <section key={name} aria-label={name} className="grid gap-1">
                 <h3 className="m-0 flex items-center gap-2 px-3 text-xs/5 font-medium text-muted-foreground">
@@ -395,11 +407,7 @@ export function Factory({ scope, connection, close }: Props) {
                       order={row}
                       now={now}
                       chosen={row.id === chosen}
-                      choose={() => {
-                        pick(row.id);
-                        // In one column the order is under the list.
-                        if (detail.current && detail.current.offsetTop > 0) detail.current.scrollIntoView({ block: 'nearest' });
-                      }}
+                      choose={() => go({ order: row.id })}
                     />
                   ))}
                 </ul>
@@ -410,18 +418,56 @@ export function Factory({ scope, connection, close }: Props) {
                 Plus anciens
               </Button>
             )}
+            {own && (
+              <section aria-label="Lignes" className="grid gap-1">
+                <h3 className="m-0 px-3 text-xs/5 font-medium text-muted-foreground">Lignes</h3>
+                <ul className="m-0 grid list-none gap-0.5 p-0">
+                  {page.projects.map((project) => (
+                    <li key={project}>
+                      <button type="button" aria-current={project === lineOf || undefined} onClick={() => go({ line: project })} className={entry}>
+                        <span className="text-sm/5 font-medium">{project}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
           </nav>
           <div ref={detail} className="min-w-0 max-w-[44rem]">
             <div role="status" className="text-sm/5 empty:hidden">
-              {!shown && !lost && !stopped && 'Lecture de l’ordre…'}
-              {lost && !stopped && (
+              {chosen && !shown && !lost && !stopped && 'Lecture de l’ordre…'}
+              {chosen && lost && !stopped && (
                 <StatusLabel as="p" tone="warning" className="m-0 mb-3">
                   {lost}
                   {shown && `. Cet ordre a été lu ${dated('à', shown.at, now)}.`}
                 </StatusLabel>
               )}
             </div>
-            {shown && <Detail key={shown.order.id} order={shown.order} now={now} />}
+            {shown && (
+              <Detail
+                key={shown.order.id}
+                order={shown.order}
+                now={now}
+                acts={acts && shown.order.closedAt === null && <Acts scope={scope} order={shown.order} offline={!connection || !!lost} acted={() => setActed((n) => n + 1)} />}
+              />
+            )}
+            {lineOf && <LineEditor key={lineOf} scope={scope} project={lineOf} offline={!connection} />}
+            {right === 'new' && (
+              <NewOrder
+                scope={scope}
+                projects={page.projects}
+                offline={!connection}
+                started={(order) => {
+                  setActed((n) => n + 1);
+                  go({ order });
+                }}
+              />
+            )}
+            {!right && (
+              <p className="m-0 max-w-[32rem] text-sm/5 text-muted-foreground">
+                Un ordre porte une demande jusqu’à une PR prête à fusionner : plan, code, contrôles, relecture. La fusion reste à toi.
+              </p>
+            )}
           </div>
         </div>
       )}

@@ -212,6 +212,7 @@ export function useSnapshot() {
               access: false,
               blockages: false,
               orders: false,
+              lines: false,
             },
           }
         : board, [privateDenied, board]);

@@ -24,7 +24,11 @@ pub fn js_stringify(value: &Value) -> String {
 /// Lowercase hex sha256 of the UTF-8 bytes of `text`
 /// (`createHash("sha256").update(text).digest("hex")`).
 pub fn sha256_hex(text: &str) -> String {
-    Sha256::digest(text.as_bytes())
+    sha256_hex_of(text.as_bytes())
+}
+
+pub fn sha256_hex_of(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()

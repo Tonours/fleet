@@ -33,6 +33,17 @@ fn recipe(env: &Env, text: &str) {
     let dir = Path::new(&env.dir).join("claude/workflow/runtime");
     std::fs::create_dir_all(&dir).expect("recipe folder");
     std::fs::write(dir.join("factory-recipe.json"), text).expect("recipe");
+    let pool = json!({"frontier_pool": [
+        {"family": "anthropic", "routes": [{"harness": "claude", "model": "opus"}]},
+        {"family": "openai", "routes": [{"harness": "codex", "model": "sol"}]},
+        {"family": "zai", "routes": [{"harness": "pi", "model": "zai/glm"}]}
+    ]});
+    for (name, text) in [
+        ("adversary-model-policy.json", pool),
+        ("model-routing.json", json!({"models": {}})),
+    ] {
+        std::fs::write(dir.join(name), text.to_string()).expect("policy");
+    }
 }
 
 fn orders(env: &Env, spec: fleet::config::schema::ProjectSpec) -> Rc<Orders> {
@@ -44,6 +55,7 @@ fn orders_reading(
     spec: fleet::config::schema::ProjectSpec,
     gh: Option<&FakeGh>,
 ) -> Rc<Orders> {
+    std::fs::create_dir_all(Path::new(&env.dir).join("config")).expect("config");
     Rc::new(Orders::new(
         Rc::clone(&env.storage),
         Rc::clone(&env.threads),
@@ -55,6 +67,7 @@ fn orders_reading(
             log: Rc::new(|_| {}),
             stopping: Rc::new(|| false),
             data: Path::new(&env.dir).join("orders"),
+            lines: Path::new(&env.dir).join("config/workflows"),
         },
     ))
 }
@@ -584,6 +597,11 @@ struct Line {
 
 impl Line {
     async fn new(recipe_text: &str) -> Self {
+        Self::with(recipe_text, None).await
+    }
+
+    /// With what the project adds to the recipe, when it adds something.
+    async fn with(recipe_text: &str, added: Option<&Value>) -> Self {
         let made = repos();
         let named = format!("{}.d/github.com/acme", made.origin);
         std::fs::create_dir_all(&named).expect("folder");
@@ -592,6 +610,11 @@ impl Line {
         git(&made.clone, &["remote", "set-url", "origin", &named]);
         let env = setup(vec![spec(&made.clone)]);
         recipe(&env, recipe_text);
+        if let Some(added) = added {
+            let lines = Path::new(&env.dir).join("config/workflows");
+            std::fs::create_dir_all(&lines).expect("folder");
+            std::fs::write(lines.join("p1.json"), added.to_string()).expect("line");
+        }
         let started = start(&orders(&env, spec(&made.clone)))
             .await
             .expect("start");
@@ -1235,7 +1258,11 @@ struct Reviewed {
 
 impl Reviewed {
     async fn new() -> Self {
-        let line = Line::new(REVIEWED).await;
+        Self::with(None).await
+    }
+
+    async fn with(added: Option<&Value>) -> Self {
+        let line = Line::with(REVIEWED, added).await;
         line.hand_plan();
         let home = Path::new(&line.env.dir).join("claude");
         let scripts = home.join("scripts");
@@ -1244,18 +1271,6 @@ impl Reviewed {
         std::fs::write(&script, REVIEWER).expect("script");
         let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
         std::fs::set_permissions(&script, mode).expect("mode");
-        let pool = json!({"frontier_pool": [
-            {"family": "anthropic", "routes": [{"harness": "claude", "model": "opus"}]},
-            {"family": "openai", "routes": [{"harness": "codex", "model": "sol"}]},
-            {"family": "zai", "routes": [{"harness": "pi", "model": "zai/glm"}]}
-        ]});
-        for (name, text) in [
-            ("adversary-model-policy.json", pool),
-            ("model-routing.json", json!({"models": {}})),
-        ] {
-            let path = home.join("workflow/runtime").join(name);
-            std::fs::write(path, text.to_string()).expect("policy");
-        }
         let orders = line.orders();
         Self {
             line,
@@ -2106,5 +2121,308 @@ fn a_window_shows_the_orders_that_go_on_and_what_the_closed_ones_cost() {
         assert!(made.orders.page(Some(&both)).is_err());
         let unknown = json!({"before": "o-none"});
         assert!(made.orders.page(Some(&unknown)).is_err());
+    });
+}
+
+/// Writes the line of the test's project, as its owner's window does.
+fn set_line(orders: &Orders, revision: &Value, workflow: &Value) -> Result<Value, String> {
+    let mut whole = json!({"threatAlways": false, "keep": [], "reviewers": [], "wakes": null,
+        "steps": [], "guidance": []});
+    for (key, value) in workflow.as_object().into_iter().flatten() {
+        whole[key] = value.clone();
+    }
+    let asked = json!({"project": "p1", "revision": revision, "workflow": whole});
+    let shown = orders.window_line(Some(&asked)).expect("an answer");
+    match shown["refused"].as_str() {
+        Some(why) => Err(why.into()),
+        None => Ok(shown),
+    }
+}
+
+fn line_of(orders: &Orders) -> Value {
+    orders
+        .workflow(Some(&json!({"project": "p1"})))
+        .expect("line")
+}
+
+#[test]
+fn a_project_line_is_saved_whole_and_only_over_what_was_read() {
+    run(async {
+        let made = Reviewed::new().await;
+        let orders = &made.orders;
+        let shown = line_of(orders);
+        assert!(shown["revision"].is_null());
+        assert_eq!(shown["workflow"]["steps"], json!([]));
+        assert_eq!(shown["recipe"]["evidence"][0]["name"], "plan.ready");
+        assert_eq!(shown["families"], json!(["anthropic", "openai", "zai"]));
+
+        let wanted = json!({"threatAlways": true, "keep": ["migrations"], "reviewers": ["zai"], "wakes": 1,
+            "steps": [{"name": "changelog", "ask": "add a line to CHANGELOG.md"}], "guidance": ["Use npm."]});
+        let saved = set_line(orders, &Value::Null, &wanted).expect("saved");
+        assert_eq!(saved["workflow"], wanted);
+        assert_eq!(line_of(orders)["revision"], saved["revision"]);
+        let late = set_line(orders, &Value::Null, &json!({})).expect_err("read before");
+        assert!(late.contains("changed since it was read"));
+
+        let revision = &saved["revision"];
+        for (bad, why) in [
+            (json!({"rounds": 3}), "unknown field"),
+            (json!({"wakes": 4}), "from 1 to 3"),
+            (json!({"wakes": 0}), "from 1 to 3"),
+            (json!({"keep": ["a/b"]}), "one file or folder"),
+            (json!({"keep": ["Lib", "lib"]}), "twice"),
+            (json!({"keep": [" "]}), "one file or folder"),
+            (json!({"guidance": ["a\nb"]}), "lines of up to"),
+            (json!({"guidance": ["x".repeat(301)]}), "lines of up to"),
+            (json!({"reviewers": ["nobody"]}), "no reviewer of family"),
+            (
+                json!({"steps": [{"name": "A b", "ask": "x"}]}),
+                "named with",
+            ),
+            (
+                json!({"steps": [{"name": "a", "ask": ""}]}),
+                "asks one line",
+            ),
+        ] {
+            let refused = set_line(orders, revision, &bad).expect_err(&bad.to_string());
+            assert!(refused.contains(why), "{bad}: {}", refused);
+        }
+        assert_eq!(
+            &line_of(orders)["revision"],
+            revision,
+            "nothing was written"
+        );
+        let part = json!({"project": "p1", "revision": revision, "workflow": {"wakes": 1}});
+        let part = orders.window_line(Some(&part)).expect("an answer");
+        assert!(
+            part["refused"]
+                .as_str()
+                .expect("why")
+                .contains("the whole line")
+        );
+        assert_eq!(part["workflow"], wanted);
+        // Without the recipe nothing can be shown, so nothing is written.
+        recipe(&made.line.env, "{}");
+        let asked = json!({"project": "p1", "revision": revision, "workflow": wanted});
+        let error = orders.window_line(Some(&asked)).expect_err("no recipe");
+        assert!(matches!(error, CallError::Other(_)), "{error}");
+        let other = json!({"project": "../web", "revision": null, "workflow": {}});
+        assert!(orders.window_line(Some(&other)).is_err());
+    });
+}
+
+#[test]
+fn a_line_that_cannot_be_read_starts_no_order_and_can_be_mended() {
+    run(async {
+        let made = repos();
+        let env = setup(vec![spec(&made.clone)]);
+        recipe(&env, RECIPE);
+        let lines = Path::new(&env.dir).join("config/workflows");
+        std::fs::create_dir_all(&lines).expect("folder");
+        std::fs::write(lines.join("p1.json"), "{\"keep\": 3}").expect("line");
+        let orders = orders(&env, spec(&made.clone));
+        let refused = start(&orders).await.expect_err("a bad line");
+        assert!(refused.message().contains("p1.json cannot be used"));
+        assert_eq!(count(&env, "factory_orders"), 0);
+        let shown = line_of(&orders);
+        assert!(shown["problem"].as_str().is_some());
+        set_line(&orders, &shown["revision"], &json!({})).expect("mended");
+        assert!(line_of(&orders)["problem"].is_null());
+        // A hand can name a reviewer Etabli does not have. The rest of its line stays.
+        let named = lines.join("p1.json");
+        std::fs::write(&named, r#"{"reviewers": ["nobody", "zai"], "wakes": 1}"#).expect("line");
+        let refused = start(&orders).await.expect_err("an unknown reviewer");
+        assert!(refused.message().contains("no reviewer of family nobody"));
+        let shown = line_of(&orders);
+        let problem = shown["problem"].as_str().expect("a problem");
+        assert!(problem.contains("no reviewer of family nobody"));
+        assert_eq!(shown["workflow"]["reviewers"], json!(["zai"]));
+        assert_eq!(shown["workflow"]["wakes"], 1);
+        // Without the list of Etabli, none is taken for unknown.
+        let policy =
+            Path::new(&env.dir).join("claude/workflow/runtime/adversary-model-policy.json");
+        std::fs::remove_file(&policy).expect("policy");
+        let blind = line_of(&orders);
+        assert!(blind["problem"].as_str().is_some());
+        assert_eq!(blind["workflow"]["reviewers"], json!(["nobody", "zai"]));
+        set_line(&orders, &blind["revision"], &blind["workflow"]).expect_err("no list");
+        recipe(&env, RECIPE);
+        set_line(&orders, &shown["revision"], &shown["workflow"]).expect("mended");
+        start(&orders).await.expect("start");
+
+        let whole = std::fs::read(&named).expect("line");
+        let padded = [&whole[..], &b" ".repeat(65_536)[..]].concat();
+        for bad in [&b"{\"keep\": [\"db\xff\"]}"[..], &padded] {
+            std::fs::write(&named, bad).expect("line");
+            assert!(line_of(&orders)["problem"].as_str().is_some());
+            let other = json!({"project": "p1", "slug": "other", "task": "Another"});
+            let refused = orders.start(Some(&other)).await.expect_err("a bad line");
+            assert!(refused.message().contains("cannot be used"), "{refused}");
+        }
+        std::fs::write(&named, whole).expect("line");
+        let elsewhere = Path::new(&env.dir).join("elsewhere.json");
+        std::fs::rename(lines.join("p1.json"), &elsewhere).expect("move");
+        std::os::unix::fs::symlink(&elsewhere, lines.join("p1.json")).expect("link");
+        let revision = line_of(&orders)["revision"].clone();
+        let refused = set_line(&orders, &revision, &json!({"wakes": 1})).expect_err("a link");
+        assert!(refused.contains("symbolic link"));
+        std::fs::remove_file(&elsewhere).expect("remove");
+        let other = json!({"project": "p1", "slug": "other", "task": "Another"});
+        let refused = orders.start(Some(&other)).await.expect_err("a broken link");
+        assert!(refused.message().contains("a link to nothing"), "{refused}");
+        // A configuration that went away is not one that asks nothing.
+        let config = Path::new(&env.dir).join("config");
+        std::fs::rename(&config, Path::new(&env.dir).join("away")).expect("away");
+        let refused = orders.start(Some(&other)).await.expect_err("no config");
+        assert!(refused.message().contains("folder is missing"), "{refused}");
+    });
+}
+
+#[test]
+fn an_order_keeps_what_its_project_asked_when_it_started() {
+    run(async {
+        let line = json!({"threatAlways": true, "keep": ["Migrations"], "reviewers": ["zai"], "wakes": 1,
+            "steps": [{"name": "changelog", "ask": "add a line to CHANGELOG.md"}], "guidance": ["Use npm."]});
+        let made = Reviewed::with(Some(&line)).await;
+        made.reports("logic", Some(&report(&["high"], "")));
+        made.reports("threat", Some(&report(&[], "")));
+        let handoff = made.line.env.panes.prompts.borrow()[0].text.clone();
+        for told in [
+            "Migrations",
+            "`--step changelog=<text>`: add a line",
+            "Use npm.",
+            "`--no-threat` is refused",
+        ] {
+            assert!(handoff.contains(told), "{told}: {handoff}");
+        }
+        // The owner asks for less, later: this order goes on as it started.
+        let revision = line_of(&made.orders)["revision"].clone();
+        set_line(&made.orders, &revision, &json!({})).expect("saved");
+
+        let refused = made.submit(&json!({})).await.expect_err("no step");
+        assert!(refused.message().contains("--step changelog="));
+        let other = json!({"steps": {"changelog": "added", "docs": "none"}});
+        let refused = made.submit(&other).await.expect_err("another step");
+        assert!(refused.message().contains("no step docs"));
+        let said = json!({"steps": {"changelog": "added"}, "noThreat": "a label"});
+        let refused = made.submit(&said).await.expect_err("a threat review");
+        assert!(refused.message().contains("Threat review of every change"));
+
+        made.submit(&json!({"steps": {"changelog": " added\n"}}))
+            .await
+            .expect("handed over");
+        let shown = made.settled().await;
+        assert_eq!(state_of(&shown, "step.changelog"), "declared");
+        assert!(shown.to_string().contains(r#"{"changelog":"added"}"#));
+        let calls = made.calls();
+        assert!(
+            calls.iter().all(|call| call.contains(" pi zai/glm ")),
+            "{calls:?}"
+        );
+        assert_eq!(calls.len(), 2);
+
+        let shown = made.asleep(|shown| !shown["hold"].is_null()).await;
+        let hold = shown["hold"].as_str().expect("hold");
+        assert!(hold.contains("woken once"), "{hold}");
+        assert_eq!(wakes(&made.line.env).len(), 1);
+
+        made.line.commit("db/migrations/1.sql");
+        made.line.answer(&[made.line.pull(|_| {})]);
+        let shown = made.sweep().await;
+        assert!(
+            shown["hold"]
+                .as_str()
+                .expect("hold")
+                .contains("db/migrations/1.sql")
+        );
+    });
+}
+
+#[test]
+fn a_window_starts_and_closes_an_order_and_a_refusal_is_an_answer() {
+    run(async {
+        let made = repos();
+        let env = setup(vec![spec(&made.clone)]);
+        recipe(&env, RECIPE);
+        let orders = orders(&env, spec(&made.clone));
+        let act = async |fields: Value| orders.act(Some(&fields)).await;
+        let asked =
+            json!({"act": "start", "project": "p1", "slug": "login", "task": "Fix the login"});
+        let first = act(asked.clone()).await.expect("started");
+        assert_eq!(first["version"], 1);
+        assert_eq!(act(asked).await.expect("the same")["order"], first["order"]);
+        let refused = act(json!({"act": "start", "project": "no", "slug": "a", "task": "b"}));
+        let refused = refused.await.expect("an answer");
+        assert!(refused["order"].is_null());
+        assert_eq!(refused["refused"], "unknown project no");
+        let close = json!({"act": "abandon", "id": first["order"], "reason": "not now"});
+        assert!(act(close.clone()).await.expect("closed")["refused"].is_null());
+        let again = act(close).await.expect("an answer");
+        assert!(
+            again["refused"]
+                .as_str()
+                .expect("why")
+                .contains("already abandoned")
+        );
+        assert!(
+            act(json!({"act": "merge", "id": first["order"]}))
+                .await
+                .is_err()
+        );
+    });
+}
+
+#[test]
+fn a_project_that_asks_a_threat_review_of_every_change_gets_one_for_each() {
+    run(async {
+        let always = json!({"threatAlways": true});
+        for (line, threats) in [(None, 1), (Some(&always), 2)] {
+            let made = Reviewed::with(line).await;
+            made.reports("logic", Some(&report(&[], "")));
+            made.reports("threat", Some(&report(&[], "")));
+            made.submit(&json!({})).await.expect("handed over");
+            assert_eq!(made.settled().await["phase"], "ready");
+            made.line.commit("later.txt");
+            made.submit(&json!({"findings": "none"}))
+                .await
+                .expect("handed over");
+            assert_eq!(made.settled().await["phase"], "ready");
+            let calls = made.calls();
+            let read = calls.iter().filter(|call| call.starts_with("threat"));
+            assert_eq!(read.count(), threats, "{calls:?}");
+        }
+    });
+}
+
+#[test]
+fn a_threat_review_always_asked_that_still_blocks_waits_for_the_owner() {
+    run(async {
+        let made = Reviewed::with(Some(&json!({"threatAlways": true}))).await;
+        made.reports("logic", Some(&report(&[], "")));
+        made.reports("threat", Some(&report(&["high"], "")));
+        made.submit(&json!({})).await.expect("handed over");
+        made.settled().await;
+        made.submit(&json!({"findings": "fixed"}))
+            .await
+            .expect("again");
+        made.settled().await;
+        made.submit(&json!({"findings": "fixed at last"}))
+            .await
+            .expect("a third time");
+        let shown = made.settled().await;
+        assert_ne!(shown["phase"], "ready");
+        let hold = shown["hold"].as_str().expect("hold");
+        assert!(hold.contains("still blocks after 2 rounds"), "{hold}");
+        let threats = || {
+            let calls = made.calls().into_iter();
+            calls.filter(|call| call.starts_with("threat")).count()
+        };
+        assert_eq!(threats(), 2);
+        made.reports("threat", Some(&report(&[], "")));
+        let asked = json!({"id": made.line.id});
+        made.orders.retry(Some(&asked)).await.expect("one more");
+        let shown = made.settled().await;
+        assert_eq!(threats(), 3);
+        assert_eq!(shown["phase"], "ready");
     });
 }

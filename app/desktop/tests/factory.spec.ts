@@ -1,8 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
-import { evidence, order } from './factory';
+import { evidence, order, plain, type factoryPeer } from './factory';
 import { menu, open, tool } from './rig';
 import type { FullOrder } from '../src/factory';
 
+type Factory = ReturnType<typeof factoryPeer>;
 const now = Date.parse('2026-12-15T10:00:00Z');
 const pull = { number: 7, url: 'https://github.com/acme/web/pull/7', weakened: [] as string[] };
 const view = (page: Page) => page.getByRole('dialog', { name: 'Usine' });
@@ -151,4 +152,128 @@ test('Without an order the factory says how to start one', { tag: '@flow' }, asy
 test('A daemon without orders offers no factory', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true, { now });
   await expect((await menu(page)).getByRole('menuitem', { name: 'Usine' })).toHaveCount(0);
+});
+
+const factory = (page: Page, orders: FullOrder[], more: (peer: Factory) => void = () => {}) =>
+  open(page, undefined, true, true, {
+    now,
+    prepare: (chat) => {
+      Object.assign(chat.factory, { enabled: true, acts: true, orders });
+      more(chat.factory);
+    },
+  });
+const editor = (page: Page) => view(page).getByRole('article', { name: 'Ligne de web' });
+const edit = async (page: Page) => {
+  await tool(page, 'Usine');
+  await list(page).getByRole('region', { name: 'Lignes' }).getByRole('button', { name: 'web' }).click();
+  await expect(editor(page).getByRole('list', { name: 'Étapes de la ligne' }).locator(':scope > li')).toHaveCount(5);
+};
+
+test('A project asks for more, reviewed part by part before it is saved', { tag: '@flow' }, async ({ page }) => {
+  const { chat } = await factory(page, [merge]);
+  await edit(page);
+  await expect(editor(page).getByRole('button', { name: /Revoir/ })).toHaveCount(0);
+  await expect(editor(page)).toContainText('Toujours toi, sur GitHub.');
+  expect(await view(page).evaluate((window) => window.scrollHeight - window.clientHeight)).toBeLessThanOrEqual(0);
+  await editor(page).getByLabel('Consignes pour l’agent').fill('Utilise npm.\n\nÉcris en anglais. ');
+  await editor(page).getByRole('button', { name: 'Ajouter une étape' }).click();
+  await editor(page).getByLabel('Nom de l’étape 1').fill('Journal');
+  await editor(page).getByLabel('Ce que demande l’étape 1').fill('ajoute une ligne à CHANGELOG.md');
+  await expect(editor(page).getByRole('alert')).toContainText('minuscules, chiffres et tirets : « Journal »');
+  await expect(editor(page).getByRole('button', { name: /Revoir/ })).toBeDisabled();
+  await editor(page).getByLabel('Nom de l’étape 1').fill('journal');
+  await editor(page).getByLabel('Relecture de sécurité à chaque changement').check();
+  await editor(page).getByRole('button', { name: 'Revoir les 3 changements' }).click();
+  await expect(editor(page).getByLabel('Changements')).toContainText('journal : ajoute une ligne à CHANGELOG.md');
+  await editor(page).getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(editor(page).getByRole('status')).toContainText('Les prochains ordres suivront cette ligne');
+  expect(chat.factory.lines.web.workflow).toEqual({
+    threatAlways: true, keep: [], reviewers: [], wakes: null,
+    steps: [{ name: 'journal', ask: 'ajoute une ligne à CHANGELOG.md' }], guidance: ['Utilise npm.', 'Écris en anglais.'],
+  });
+  await expect(editor(page).getByRole('button', { name: /Revoir/ })).toHaveCount(0);
+});
+
+test('A line that changed elsewhere is never written over unseen, and a draft outlives the window', { tag: '@flow' }, async ({ page }) => {
+  const { chat } = await factory(page, []);
+  await edit(page);
+  await editor(page).getByLabel('Fichiers et dossiers réservés').fill('migrations');
+  await page.keyboard.press('Escape');
+  await expect(view(page)).toHaveCount(0);
+  await edit(page);
+  await expect(editor(page).getByLabel('Fichiers et dossiers réservés')).toHaveValue('migrations');
+  chat.factory.lines.web = { revision: 'r9', workflow: { ...plain, guidance: ['Utilise pnpm.'] } };
+  await editor(page).getByRole('button', { name: 'Revoir le changement' }).click();
+  await editor(page).getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(editor(page).getByRole('alert')).toContainText('a changé depuis ton brouillon');
+  expect(chat.factory.lines.web.revision).toBe('r9');
+  // What it would undo is shown first.
+  await editor(page).getByRole('button', { name: 'Revoir les 2 changements' }).click();
+  await expect(editor(page).getByLabel('Changements')).toContainText('Utilise pnpm.');
+  await editor(page).getByRole('button', { name: 'Repartir de la version actuelle' }).click();
+  await expect(editor(page).getByLabel('Consignes pour l’agent')).toHaveValue('Utilise pnpm.');
+  await expect(editor(page).getByLabel('Fichiers et dossiers réservés')).toHaveValue('');
+});
+
+test('The owner starts an order here, and a refusal keeps what was typed', { tag: '@flow' }, async ({ page }) => {
+  const { chat } = await factory(page, []);
+  await tool(page, 'Usine');
+  await list(page).getByRole('button', { name: 'Nouvel ordre' }).click();
+  const form = view(page).getByRole('form', { name: 'Nouvel ordre' });
+  await form.getByLabel('Demande').fill('Réparer la redirection après la connexion\n\nElle va à l’accueil.');
+  await expect(form.getByLabel('Nom')).toHaveValue('reparer-la-redirection-apres');
+  chat.factory.refusal = 'project web has 2 repos: pass --repo';
+  await form.getByRole('button', { name: 'Lancer sur web' }).click();
+  await expect(form.getByRole('alert')).toContainText('Ce projet a plusieurs dépôts');
+  await expect(form.getByLabel('Demande')).toHaveValue(/^Réparer/);
+  chat.factory.refusal = undefined;
+  await form.getByRole('button', { name: 'Lancer sur web' }).click();
+  await expect(view(page).getByRole('heading', { level: 3, name: 'Réparer la redirection après la connexion' })).toBeVisible();
+  await expect(view(page)).toContainText('Son agent · Écrit le plan');
+  expect(chat.factory.acted.at(-1)).toMatchObject({ act: 'start', project: 'web', slug: 'reparer-la-redirection-apres' });
+});
+
+test('An order that starts late leaves what was typed since', { tag: '@flow' }, async ({ page }) => {
+  const { holdRequest } = await factory(page, []);
+  const form = view(page).getByRole('form', { name: 'Nouvel ordre' });
+  const again = async () => {
+    await tool(page, 'Usine');
+    await list(page).getByRole('button', { name: 'Nouvel ordre' }).click();
+  };
+  await again();
+  await form.getByLabel('Demande').fill('Réparer la redirection');
+  const held = holdRequest('order');
+  await form.getByRole('button', { name: 'Lancer sur web' }).click();
+  await expect.poll(held.waiting).toBe(true);
+  await page.keyboard.press('Escape');
+  await again();
+  await form.getByLabel('Nom').fill('seconde-idee');
+  held.release({ version: 1, order: 'reparer-la-redirection', refused: null });
+  await page.keyboard.press('Escape');
+  await again();
+  await expect(form.getByLabel('Demande')).toHaveValue('Réparer la redirection');
+  await expect(form.getByLabel('Nom')).toHaveValue('seconde-idee');
+});
+
+test('An order goes on being the owner’s to act on once its project takes no more', { tag: '@flow' }, async ({ page }) => {
+  await factory(page, [reading], (peer) => { peer.projects = []; });
+  await tool(page, 'Usine');
+  await expect(view(page).getByRole('button', { name: 'Abandonner…' })).toBeVisible();
+  await expect(view(page).getByRole('button', { name: 'Nouvel ordre' })).toHaveCount(0);
+});
+
+test('An order that stopped is started again or given up, with its reason', { tag: '@flow' }, async ({ page }) => {
+  const why = 'the logic review failed 2 times: no login. Mend it, then `fleet order retry export`';
+  const { chat } = await factory(page, [order('export', 'reviewing', now, { title: 'Exporter', who: 'owner', hold: why, action: why })]);
+  await tool(page, 'Usine');
+  await view(page).getByRole('button', { name: 'Relancer' }).click();
+  await expect(view(page)).toContainText('Fleet · Relecture de la logique');
+  await expect(view(page).getByRole('button', { name: 'Relancer' })).toHaveCount(0);
+  await view(page).getByRole('button', { name: 'Abandonner…' }).click();
+  const ask = page.getByRole('alertdialog');
+  await expect(ask.getByRole('button', { name: 'Abandonner' })).toBeDisabled();
+  await ask.getByLabel('Pourquoi').fill('Plus utile');
+  await ask.getByRole('button', { name: 'Abandonner' }).click();
+  await expect(view(page).getByRole('button', { name: 'Abandonner…' })).toHaveCount(0);
+  expect(chat.factory.acted).toEqual([{ act: 'retry', id: 'export' }, { act: 'abandon', id: 'export', reason: 'Plus utile' }]);
 });

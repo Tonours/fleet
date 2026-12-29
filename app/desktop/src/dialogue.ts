@@ -316,7 +316,8 @@ export type API = import('./ReviewRequest').ReviewAPI &
   import('./queue').QueueAPI &
   import('./access').AccessAPI &
   import('./blockages').BlockageAPI &
-  import('./factory').OrderAPI & {
+  import('./factory').OrderAPI &
+  import('./line').LineAPI & {
     personal: import('./usePull').PersonalRead;
     'agent-stream': [{ epoch: string; target: AgentTarget; before?: string }, AgentStream];
     'agent-history': [

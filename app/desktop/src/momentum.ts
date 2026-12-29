@@ -1,7 +1,5 @@
-/** Two events of one scroll are closer than this. */
+/** Two events, or two steps of the page, of one scroll are closer than this. */
 const pause = 150;
-/** An engine that smooths the wheel still moves the page this long after its last event. */
-const tail = 1000;
 /** No scroll goes on by itself for longer. */
 const longest = 3000;
 
@@ -11,6 +9,8 @@ const longest = 3000;
  */
 export function momentum() {
   let last = -Infinity;
+  /** When the page last went up. An engine that smooths the wheel moves it on, without a gap, once the events end. */
+  let went = -Infinity;
   /** When the last event was made: a busy window gets it later. */
   let made = -Infinity;
   let sent = -Infinity;
@@ -35,6 +35,7 @@ export function momentum() {
     },
     /** The page went `up` by as much. Its scroll can come one step before the event of the wheel. */
     scrolled(up: number) {
+      if (up > 0) went = performance.now();
       owed -= Math.max(0, up);
       if (owed < -peak) carried = false;
     },
@@ -55,7 +56,7 @@ export function momentum() {
     /** The page went `up` by itself, since they sent something. Once the wheel is quiet, only what it still owes does. */
     carries(up: number) {
       const now = performance.now();
-      return carried && now - last < tail && now - sent < longest && up <= owed + (now - last < pause ? peak : 1);
+      return carried && now - Math.max(last, went) < pause && now - sent < longest && up <= owed + (now - last < pause ? peak : 1);
     },
     get left() {
       return left;

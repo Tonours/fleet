@@ -46,9 +46,16 @@ test('once the wheel is quiet, the page goes only where the wheel sent it', (t) 
   step(-60);
   send();
   step(-50, false);
-  wait(200);
-  // An engine that smooths the wheel is still on its way.
-  assert.equal(rolls.carries(20), true);
-  rolls.scrolled(50);
-  assert.equal(rolls.carries(20), false);
+  // An engine that smooths the wheel goes on, step after step.
+  for (const _ of [1, 2]) {
+    wait(100);
+    assert.equal(rolls.carries(20), true);
+    rolls.scrolled(20);
+  }
+  wait(100);
+  assert.equal(rolls.carries(20), false, 'more than what is left to go');
+  assert.equal(rolls.carries(10), true);
+  // After a gap it is the scroll bar, however little it moves.
+  wait(100);
+  assert.equal(rolls.carries(10), false);
 });

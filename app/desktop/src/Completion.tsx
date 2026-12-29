@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { cn } from '#lib/utils';
-import { called, completed, naming, offered, type Offer, type Skills } from './completion';
+import { called, completed, naming, offered, type Offer, type Skills } from './naming';
 import type { Scope } from './desktop';
 import { exchange } from './dialogue';
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { called, completed, naming, offered } from '../src/completion.ts';
+import { called, completed, naming, offered } from '../src/naming.ts';
 
 test('a name is written after a slash that starts a word, up to the caret', () => {
   const at = (text) => naming(text.replace('|', ''), text.indexOf('|'));

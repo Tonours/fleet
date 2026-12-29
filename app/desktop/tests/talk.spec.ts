@@ -419,6 +419,21 @@ test('the scroll bar moves the page while a scroll still ends', { tag: '@flow' }
   expect(await fromEnd(page)).toBeGreaterThan(300);
 });
 
+test('one short move of the scroll bar right after a scroll stays', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await open(page, clock(), true, true, { prepare: (chat) => seedMessages(chat, 12) });
+  const main = page.getByRole('main');
+  await expect(page.locator('[data-part=message]')).toHaveCount(12);
+  await composer(page).fill('Classe le dossier.');
+  const rolls = roll(main, -60, 70);
+  await expect.poll(() => fromEnd(page)).toBeGreaterThan(100);
+  await composer(page).press('Enter');
+  await rolls;
+  await drag(main, -55, 1);
+  await page.waitForTimeout(200);
+  expect(await fromEnd(page)).toBeGreaterThan(50);
+});
+
 test('a message refused while the page scrolls does not hold it back', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
   await open(page, clock(), true, true, { prepare: (chat) => seedMessages(chat, 12) });

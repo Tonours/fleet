@@ -59,3 +59,14 @@ test('once the wheel is quiet, the page goes only where the wheel sent it', (t) 
   wait(100);
   assert.equal(rolls.carries(10), false);
 });
+
+test('a step that comes before its event waits for it', (t) => {
+  const { rolls, step, send } = scroll(t);
+  step(-60);
+  send();
+  assert.equal(rolls.carries(40), true);
+  assert.equal(rolls.early(40), true);
+  step(-40, false);
+  assert.equal(rolls.carries(40), true);
+  assert.equal(rolls.early(40), false);
+});

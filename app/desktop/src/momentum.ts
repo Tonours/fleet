@@ -58,6 +58,10 @@ export function momentum() {
       const now = performance.now();
       return carried && now - Math.max(last, went) < pause && now - sent < longest && up <= owed + (now - last < pause ? peak : 1);
     },
+    /** What `carries` takes for a step whose event is still to come. If none does, the owner went there by the scroll bar. */
+    early(up: number) {
+      return up > Math.max(0, owed) + 1;
+    },
     get left() {
       return left;
     },

@@ -136,7 +136,7 @@ export const roll = (box: Locator, from: number, steps: number, busy = false) =>
     for (let i = 0; i < steps; i++) {
       const deltaY = from * 0.9 ** i;
       const event = new WheelEvent('wheel', { deltaY, bubbles: true });
-      Object.defineProperty(event, 'timeStamp', { value: began + 16 * i });
+      Object.defineProperty(event, 'timeStamp', { value: Math.min(began + 16 * i, performance.now()) });
       el.dispatchEvent(event);
       el.scrollTop += deltaY;
       if (busy && count() > before) {

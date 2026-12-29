@@ -66,6 +66,8 @@ export function createPlace() {
   let held: HTMLElement | null = null;
   let size = '';
   let frame = 0;
+  /** The next look at a step whose event is still to come. */
+  let waits = 0;
   let unseen: Unseen = { latest: false, request: false };
   let tell = (_: Unseen) => {};
 
@@ -210,6 +212,12 @@ export function createPlace() {
 
   function hold() {
     if (hidden()) return;
+    /** The page stays where it is until the event of that step comes, or does not. */
+    if (drifts() && rolls.early(untold())) {
+      cancelAnimationFrame(waits);
+      waits = requestAnimationFrame(hold);
+      return;
+    }
     if (drifts()) {
       rolls.scrolled(untold());
       reach();
@@ -252,7 +260,8 @@ export function createPlace() {
 
   function read() {
     if (hidden() || main.scrollTop === put || cut()) return;
-    if (size !== measure() || drifts()) return hold();
+    if (size !== measure()) return hold();
+    if (drifts()) return hold();
     moved();
     settle();
   }
@@ -309,6 +318,7 @@ export function createPlace() {
     leaves() {
       if (hidden() || gone()) return;
       rolls.leaves();
+      rolls.scrolled(untold());
       follows = pinned || news() ? 'end' : 'request';
       reach();
       settle();
@@ -322,6 +332,7 @@ export function createPlace() {
      */
     follow(sent = false) {
       if (hidden() || (sent && gone())) return;
+      rolls.scrolled(untold());
       const last = news();
       const begun = last && last.getBoundingClientRect().top < clearing(main).top - 1;
       follows = sent || begun ? 'end' : pinned || last ? 'last' : 'request';
@@ -366,12 +377,14 @@ export function createPlace() {
       for (const act of ['pointerdown', 'focusin']) main.addEventListener(act, touch);
       const aim = (act: Event) => {
         goal = sendsOn(act) ? drawn : 0;
-        if (act instanceof WheelEvent) rolls.wheel(act);
-        else rolls.ends();
+        if (!(act instanceof WheelEvent)) return rolls.ends();
+        rolls.wheel(act);
+        if (drifts()) hold();
       };
       for (const act of ['keydown', 'wheel', 'pointerdown']) main.addEventListener(act, aim, { passive: true });
       return () => {
         cancelAnimationFrame(frame);
+        cancelAnimationFrame(waits);
         sizes.disconnect();
         changes.disconnect();
         main.removeEventListener('scroll', read);

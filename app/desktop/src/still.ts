@@ -18,6 +18,7 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false) {
   /** Its end, once it was asked for. */
   const follows = useRef<boolean>(undefined);
   const [rolls] = useState(momentum);
+  const waits = useRef(0);
 
   const shows = () => !!box.current?.getClientRects().length;
   const left = () => box.current!.scrollHeight - box.current!.clientHeight - box.current!.scrollTop;
@@ -53,6 +54,12 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false) {
     away.current = false;
     /** The owner went up a moment ago, and its event is still to come. */
     const up = top - el.scrollTop;
+    /** The page stays where it is until the event of that step comes, or does not. */
+    if (follows.current && rolls.carries(up) && rolls.early(up)) {
+      cancelAnimationFrame(waits.current);
+      waits.current = requestAnimationFrame(hold);
+      return;
+    }
     if (follows.current && !rolls.carries(up) && up >= 48 && left() >= 48) follows.current = false;
     /** What got shorter was not scrolled. */
     if (left() > 1) rolls.scrolled(up);
@@ -96,14 +103,19 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false) {
     const press = ({ target }: Event) => {
       if ((target as Element).closest('button, summary, a') && follows.current) follows.current = false;
     };
+    const wheel = (act: WheelEvent) => {
+      rolls.wheel(act);
+      if (el.scrollTop < place.current.top - 1 && follows.current) scrolled();
+    };
     el.addEventListener('scroll', scrolled, { passive: true });
     el.addEventListener('click', press);
-    el.addEventListener('wheel', rolls.wheel, { passive: true });
+    el.addEventListener('wheel', wheel, { passive: true });
     for (const act of ['keydown', 'pointerdown']) el.addEventListener(act, rolls.ends);
     return () => {
+      cancelAnimationFrame(waits.current);
       sizes.disconnect();
       el.removeEventListener('click', press);
-      el.removeEventListener('wheel', rolls.wheel);
+      el.removeEventListener('wheel', wheel);
       for (const act of ['keydown', 'pointerdown']) el.removeEventListener(act, rolls.ends);
       el.removeEventListener('scroll', scrolled);
     };

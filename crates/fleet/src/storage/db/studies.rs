@@ -29,6 +29,8 @@ pub struct Study {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Improvement {
     pub id: String,
+    /// The study that named it.
+    pub study: i64,
     pub body: Value,
     pub state: ImprovementState,
     /// The order or the thread that carries it.
@@ -49,6 +51,7 @@ fn study_row(row: &Row<'_>) -> rusqlite::Result<Study> {
 fn improvement_row(row: &Row<'_>) -> rusqlite::Result<Improvement> {
     Ok(Improvement {
         id: row.get("id")?,
+        study: row.get("study")?,
         body: json_column(row, "body")?,
         state: row.get("state")?,
         work: row.get("work")?,
@@ -77,6 +80,17 @@ impl Storage {
                 conn,
                 "SELECT * FROM factory_studies ORDER BY seq DESC LIMIT 1",
                 [],
+                study_row,
+            )
+        })
+    }
+
+    pub fn study(&self, seq: i64) -> Result<Option<Study>, StorageError> {
+        self.with("read study", |conn| {
+            query_one(
+                conn,
+                "SELECT * FROM factory_studies WHERE seq = ?",
+                [seq],
                 study_row,
             )
         })
@@ -137,13 +151,15 @@ impl Storage {
         })
     }
 
-    /// The improvements that wait for the owner, then the last ones decided.
-    pub fn improvements(&self, limit: usize) -> Result<Vec<Improvement>, StorageError> {
+    /// Every improvement that waits for the owner, then the last `decided` ones.
+    pub fn improvements(&self, decided: usize) -> Result<Vec<Improvement>, StorageError> {
         self.with("read improvements", |conn| {
             query_all(
                 conn,
-                "SELECT * FROM factory_improvements ORDER BY state <> 'open', decided_at DESC, study DESC, id LIMIT ?",
-                [i64::try_from(limit).unwrap_or(i64::MAX)],
+                "SELECT * FROM factory_improvements WHERE state = 'open' OR id IN (
+                    SELECT id FROM factory_improvements WHERE state <> 'open' ORDER BY decided_at DESC, study DESC, id LIMIT ?)
+                    ORDER BY state <> 'open', decided_at DESC, study DESC, id",
+                [i64::try_from(decided).unwrap_or(i64::MAX)],
                 improvement_row,
             )
         })

@@ -22,7 +22,7 @@ pub const METHOD: &str = "order-study";
 const EVERY: usize = 10;
 /// For each of the two reviewers the script may ask.
 const DEADLINE_S: u64 = 1_200;
-/// Improvements a reply holds, the ones that wait first.
+/// Decided improvements a reply holds, after all the ones that wait.
 const SHOWN: usize = 20;
 const MAX_REPORT_BYTES: u64 = 1_048_576;
 /// A window is in French, as its owner reads it.
@@ -298,7 +298,7 @@ impl Orders {
         }
         Ok(json!({
             "every": EVERY,
-            "unread": self.storage.unstudied_orders(EVERY)?.len(),
+            "unread": self.storage.unstudied_orders(usize::MAX)?.len(),
             "last": last.map(|last| json!({
                 "status": last.status,
                 "orders": last.orders.len(),
@@ -330,6 +330,11 @@ impl Orders {
     }
 
     fn waiting(&self, id: &str) -> CallResult<Improvement> {
+        if self.deciding.borrow().contains(id) {
+            return Err(CallError::refused(format!(
+                "order study refused: {id} is starting"
+            )));
+        }
         self.storage
             .improvement(id)?
             .filter(|one| one.state == ImprovementState::Open)
@@ -346,9 +351,14 @@ impl Orders {
         let one = self.waiting(id)?;
         let found: Found = serde_json::from_value(one.body)
             .map_err(|error| CallError::other(format!("improvement {id}: {error}")))?;
-        let closed = self.storage.closed_orders(None, EVERY)?;
-        let from = closed.into_iter().map(|order| (order.project, order.repo));
-        let places = self.places(&from.collect());
+        let mut from = BTreeSet::new();
+        let study = self.storage.study(one.study)?;
+        for read in study.into_iter().flat_map(|study| study.orders) {
+            if let Some(order) = self.storage.order(&read)? {
+                from.insert((order.project, order.repo));
+            }
+        }
+        let places = self.places(&from);
         let place = places
             .into_iter()
             .find(|place| place.project.slug == found.target);
@@ -358,11 +368,7 @@ impl Orders {
                 found.target
             )));
         };
-        if !self.deciding.borrow_mut().insert(id.to_string()) {
-            return Err(CallError::refused(format!(
-                "order study refused: {id} is starting"
-            )));
-        }
+        self.deciding.borrow_mut().insert(id.to_string());
         let started = self.carry(&place, &found).await;
         self.deciding.borrow_mut().remove(id);
         let work = started?;

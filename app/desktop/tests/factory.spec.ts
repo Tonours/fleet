@@ -331,6 +331,8 @@ test('What the traces show is proposed with its proof, and starts only when the 
     proof: 'Le prochain ordre la lance du premier coup.', evidence: [{ order: 'export', quote: 'npm test: missing script' }], state: 'open', work: null,
   });
   const { chat } = await factory(page, [over], (peer) => {
+    // No project takes orders any more: the ones that closed can still be read.
+    peer.projects = [];
     peer.study = { every: 10, unread: 3, last: null, improvements: [] };
   });
   await tool(page, 'Usine');

@@ -423,7 +423,7 @@ export function Factory({ scope, connection, close }: Props) {
                 Plus anciens
               </Button>
             )}
-            {study && (own || study.last) && (
+            {study && (own || study.last || study.unread > 0) && (
               <section aria-label="Améliorer" className="grid gap-1">
                 <h3 className="m-0 px-3 text-xs/5 font-medium text-muted-foreground">Améliorer</h3>
                 <button type="button" aria-current={right === 'study' || undefined} onClick={() => go('study')} className={entry}>
@@ -433,7 +433,9 @@ export function Factory({ scope, connection, close }: Props) {
                       ? 'en cours'
                       : proposed > 0
                         ? `${proposed} ${proposed > 1 ? 'propositions' : 'proposition'}`
-                        : `${study.unread} sur ${study.every} ordres pour la prochaine`}
+                        : study.unread < study.every
+                          ? `${study.unread} sur ${study.every} ordres pour la prochaine`
+                          : `${study.unread} ordres à lire`}
                   </span>
                 </button>
               </section>

@@ -2805,6 +2805,42 @@ fn an_owner_asks_for_a_study_and_picks_what_starts() {
 }
 
 #[test]
+fn an_improvement_waits_as_long_as_its_owner_does() {
+    run(async {
+        let found: Vec<Value> = ["one", "two", "three"]
+            .map(|slug| improvement(slug, "p1"))
+            .into();
+        let made = Studied::new(1, true, Some(&found));
+        for n in 0..8 {
+            if n > 0 {
+                closed(&made.env, &made.repo, &format!("m{n}"), None, &[]);
+            }
+            made.call(json!({"act": "run"})).await.expect("asked");
+            made.settled().await;
+        }
+        // Ten orders of another project close since.
+        for n in 0..12 {
+            closed(&made.env, "/elsewhere", &format!("x{n}"), None, &[]);
+        }
+        let shown = made.call(json!({})).await.expect("shown");
+        assert_eq!(shown["improvements"].as_array().map(Vec::len), Some(24));
+        assert_eq!(shown["unread"], 12);
+
+        let start = made.call(json!({"act": "start", "id": "i1-1"}));
+        let dismiss = async {
+            tokio::task::yield_now().await;
+            made.call(json!({"act": "dismiss", "id": "i1-1"})).await
+        };
+        let (started, dismissed) = tokio::join!(start, dismiss);
+        let refused = why(dismissed);
+        assert!(refused.contains("i1-1 is starting"), "{refused}");
+        let one = made.env.storage.improvement("i1-1").expect("read");
+        let one = one.expect("an improvement");
+        assert_eq!(json!(one.work), started.expect("started")["id"]);
+    });
+}
+
+#[test]
 fn what_no_order_may_change_goes_through_a_thread() {
     run(async {
         // A project that takes no order, then the one that holds the factory's own rules.

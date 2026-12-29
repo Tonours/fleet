@@ -43,6 +43,18 @@ test('a new scroll before the last one ends is the owner’s', (t) => {
   assert.equal(rolls.carries(50), false);
 });
 
+test('what the wheel does sideways changes nothing', (t) => {
+  const { rolls, step, send, wait } = scroll(t);
+  step(-60);
+  send();
+  for (let i = 0; i < 14; i++) {
+    wait(8);
+    rolls.wheel({ deltaY: 0, timeStamp: performance.now() });
+  }
+  step(-50, false);
+  assert.equal(rolls.carries(50), true);
+});
+
 test('a scroll that turns back is the owner’s', (t) => {
   const { rolls, step, send } = scroll(t);
   step(60);

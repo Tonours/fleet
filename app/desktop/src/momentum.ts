@@ -30,10 +30,12 @@ export function momentum() {
   return {
     /** What goes on by itself only slows down: a much longer step, one back, or one after a pause, is a new scroll. */
     wheel({ deltaY, timeStamp }: WheelEvent) {
+      /** Sideways, it says nothing of this scroll. */
+      if (!deltaY) return;
       const step = Math.abs(deltaY);
       const anew = timeStamp - made > pause || way * deltaY < 0;
       if (anew || step > most()) carried = false;
-      way = deltaY || way;
+      way = deltaY;
       peak = anew ? step : Math.max(0.9 * peak, step);
       owed = (anew ? 0 : owed) + Math.max(0, -deltaY);
       made = timeStamp;

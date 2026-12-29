@@ -1,4 +1,4 @@
-import { isFinished, type Member, type Reading } from './desktop.ts';
+import { isFinished, listedPull, memberPull, type Member, type Reading } from './desktop.ts';
 import { memberState } from './facts.ts';
 
 /**
@@ -369,11 +369,14 @@ export interface Improving {
  * The rules of the orders change through one agent and not through an order, which could not touch them. An agent that
  * left the board says nothing of its PR any more: the study still tells where the improvement was started.
  */
-export function improvingOf(page: OrderPage | undefined, { desktop }: Reading): Improving[] {
-  const members = desktop.missions.flatMap((mission) => mission.members);
+export function improvingOf(page: OrderPage | undefined, board: Reading): Improving[] {
+  const members = board.desktop.missions.flatMap((mission) => mission.members);
+  /** The daemon no longer reads the PR of an agent that is over. The list of the open ones, once read whole, tells. */
+  const whole = !!board.prs?.groups && board.prs.read >= board.prs.total;
+  const left = (member: Member) => member.pr?.state === 'OPEN' && (!whole || !!listedPull(memberPull(member), board));
   return (page?.study?.improvements ?? []).flatMap((one) => {
     const member = one.state === 'started' ? members.find(({ id }) => id === one.work) : undefined;
-    const goes = member && member.pr?.state !== 'MERGED' && (!isFinished(member) || member.pr?.state === 'OPEN');
+    const goes = member && member.pr?.state !== 'MERGED' && (!isFinished(member) || left(member));
     return goes ? [{ one, member }] : [];
   });
 }

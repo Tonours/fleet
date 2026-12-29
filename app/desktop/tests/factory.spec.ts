@@ -507,7 +507,12 @@ test('A started improvement of the rules stays in progress until its PR is merge
       pr: { number: 31, state: 'OPEN', url: 'https://github.com/acme/etabli/pull/31' },
     }),
   ];
-  await open(page, (board: Reading) => { board.desktop.missions = [{ ...board.desktop.missions[0], ticket: null, members, decisions: [] }]; }, true, true, {
+  const mine = { repo: 'acme/etabli', number: 31, title: 'Archive', fact: 'Ready to merge', head: null, updatedAt: null, forYou: false };
+  const prs: Reading['prs'] & object = { total: 1, read: 1, readAt: new Date(now).toISOString(), groups: [{ key: 'merge', items: [mine] }], requests: null };
+  await open(page, (board: Reading) => {
+    board.desktop.missions = [{ ...board.desktop.missions[0], ticket: null, members, decisions: [] }];
+    board.prs = prs;
+  }, true, true, {
     now,
     prepare: (chat) => {
       Object.assign(chat.factory, { enabled: true, acts: true, study: {
@@ -538,7 +543,12 @@ test('A started improvement of the rules stays in progress until its PR is merge
   await expect(going).toHaveCount(1);
   await expect(going.getByRole('link', { name: 'Ouvrir #31' })).toBeVisible();
 
-  members[1].pr!.state = 'MERGED';
+  /** It is merged: nobody reads the PR of an agent that is over, but it left the list of the open ones. */
+  prs.groups = [];
+  prs.total = 2;
+  await page.clock.runFor(21_000);
+  await expect(going, 'the list was not read whole').toHaveCount(1);
+  prs.total = prs.read = 0;
   await page.clock.runFor(21_000);
   await expect(view(page).getByRole('heading', { level: 1 })).toHaveText('Rien en cours');
   await expect(view(page).getByRole('list', { name: 'Améliorations' })).toHaveCount(0);

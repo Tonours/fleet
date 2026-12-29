@@ -59,6 +59,7 @@ test('a refusal of what the window asks has its French words', () => {
   const left = written.map((text) => text.replace(/\{\w*\}/g, '3')).filter((text) => refusal(text) === text);
   assert.deepEqual(left, []);
   assert.equal(refusal('thread start refused: web/export is already a live thread (web-1)'), 'Un agent porte déjà ce nom. Choisis-en un autre');
+  assert.match(refusal('thread start refused: web/export is held by resolved thread web-1 (merged): start it under another slug'), /^Un agent porte déjà ce nom/);
   assert.match(refusal('order web-1 is recorded, but its thread did not start: no worktree; see `fleet order show web-1`'), /^L’ordre est enregistré.* : no worktree\./);
   assert.equal(refusal('order workflow refused: the line of web changed since it was read: read it again'), 'Cette ligne a changé entre-temps');
 });

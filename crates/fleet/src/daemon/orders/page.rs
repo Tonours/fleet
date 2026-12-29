@@ -128,6 +128,7 @@ impl Orders {
         let (judgement, pull) = self.judged(order)?;
         let facts = self.storage.order_facts(&order.id)?;
         let closed = order.closed_at.is_some();
+        let asked = self.storage.order_slug_asked(&order.id)?;
         let state =
             |piece: &super::judge::Piece| json!({ "name": piece.name, "state": piece.state });
         Ok(json!({
@@ -135,6 +136,7 @@ impl Orders {
             "project": order.project,
             "repo": order.repo,
             "slug": order.slug,
+            "asked": asked.filter(|slug| *slug != order.slug),
             "title": shown["title"],
             "phase": order.phase,
             "who": shown["next"]["who"],

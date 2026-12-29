@@ -208,9 +208,9 @@ test('a block holds an order only when it is whole', () => {
   assert.equal(sameAs(order, draft), true);
   assert.equal(sameAs({ ...order, phase: 'abandoned' }, draft), false);
   assert.equal(sameAs({ ...order, title: 'Autre chose' }, draft), false);
-  assert.equal(sameAs({ ...order, slug: 'menu-clavier-r2' }, draft), true);
-  assert.equal(sameAs({ ...order, slug: 'menu-r2' }, draft), false);
-  assert.equal(sameAs({ ...order, slug: 'a'.repeat(27) + '-r2' }, { ...draft, slug: 'a'.repeat(30) }), true);
+  // Started again, or another order that has such a name by itself.
+  assert.equal(sameAs({ ...order, slug: 'menu-clavier-r2', asked: 'menu-clavier' }, draft), true);
+  assert.equal(sameAs({ ...order, slug: 'menu-clavier-r2' }, draft), false);
   assert.equal(sameAs({ ...order, repo: '/work/My web' }, placed), true);
   assert.equal(sameAs({ ...order, repo: '/work/api' }, placed), false);
 });

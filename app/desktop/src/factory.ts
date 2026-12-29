@@ -37,6 +37,8 @@ export interface OrderRow {
   /** An older daemon does not say it. */
   repo?: string;
   slug: string;
+  /** The name its request asked for, when it was started again under the next one: `menu` for `menu-r2`. */
+  asked?: string;
   title: string | null;
   phase: OrderPhase;
   who: 'agent' | 'owner' | 'fleet' | 'github' | 'nobody';
@@ -378,12 +380,6 @@ export function draftOf(raw: string, text: string): OrderDraft | undefined {
 /** The first line of a request names its order, as in the daemon. */
 const titleOf = (task: string) => [...(task.split('\n').map((line) => line.trim()).find(Boolean) ?? '').replace(/^[# ]+/, '')].slice(0, 200).join('');
 
-/** The name of an order, or the one that the daemon gave when it was started again: `menu-r2`. */
-const named = (slug: string, asked: string) => {
-  const [end = ''] = /-r\d+$/.exec(slug) ?? [];
-  return slug === asked || (!!end && slug === asked.slice(0, 30 - end.length) + end);
-};
-
 /** Whether a draft became this order. One that was given up can be started again. */
-export const sameAs = ({ project, repo, slug, title, phase }: OrderRow, draft: OrderDraft) =>
-  phase !== 'abandoned' && project === draft.project && (!repo || !draft.repo || repo === draft.repo) && named(slug, draft.slug) && title === titleOf(draft.task);
+export const sameAs = ({ project, repo, slug, asked, title, phase }: OrderRow, draft: OrderDraft) =>
+  phase !== 'abandoned' && project === draft.project && (!repo || !draft.repo || repo === draft.repo) && (asked ?? slug) === draft.slug && title === titleOf(draft.task);

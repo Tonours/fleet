@@ -119,6 +119,9 @@ pub struct Row {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     repo: Option<String>,
     slug: String,
+    /// The name its request asked for, when it was started again under the next one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    asked: Option<String>,
     title: Option<String>,
     phase: Phase,
     who: Who,

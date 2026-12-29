@@ -297,7 +297,12 @@ impl Orders {
         if once {
             let before = self.storage.abandoned_orders_for(&request)?;
             if before > 0 {
-                fields.insert("slug".into(), Value::from(again(&slug, before + 1)));
+                let mut turn = before + 1;
+                // Another thread can have that name.
+                while self.threads.holds(&project, &again(&slug, turn))? {
+                    turn += 1;
+                }
+                fields.insert("slug".into(), Value::from(again(&slug, turn)));
             }
         }
         let recipe = self.recipe_of(&project)?;

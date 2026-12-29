@@ -2453,7 +2453,29 @@ fn a_window_starts_and_closes_an_order_and_a_refusal_is_an_answer() {
         assert_ne!(anew["order"], first["order"]);
         let page = orders.page(None).expect("page");
         assert_eq!(page["open"][0]["slug"], "login-r2");
-        assert_eq!(act(asked).await.expect("the same")["order"], anew["order"]);
+        assert_eq!(
+            act(asked.clone()).await.expect("the same")["order"],
+            anew["order"]
+        );
+        assert_eq!(page["open"][0]["asked"], "login");
+        assert!(page["closed"][0]["asked"].is_null());
+        // Another order has the name that comes next.
+        let taken = json!({"act": "start", "project": "p1", "slug": "login-r3", "task": "Other"});
+        let taken = act(taken).await.expect("an answer");
+        assert!(taken["refused"].is_null(), "{taken}");
+        let close = json!({"act": "abandon", "id": anew["order"], "reason": "not now"});
+        assert!(act(close).await.expect("closed")["refused"].is_null());
+        let third = act(asked.clone()).await.expect("an answer");
+        assert!(third["refused"].is_null(), "{third}");
+        let page = orders.page(None).expect("page");
+        let row = |id: &Value| {
+            let open = page["open"].as_array().expect("open");
+            open.iter().find(|row| row["id"] == *id).cloned()
+        };
+        let third = row(&third["order"]).expect("the third");
+        assert_eq!(third["slug"], "login-r4");
+        assert_eq!(third["asked"], "login");
+        assert!(row(&taken["order"]).expect("the other")["asked"].is_null());
         assert!(
             act(json!({"act": "merge", "id": first["order"]}))
                 .await

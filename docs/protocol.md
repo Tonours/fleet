@@ -304,7 +304,8 @@ was null. Its reply has the `lessons` that the last orders propose, each with wh
 comes from, and the `effects` of what the line already answers. `desktop-order` acts on one order: `act` is `start` with `project`, `slug`, `task`
 and, when the project has several, `repo`, `retry` with `id`, `abandon` with `id` and `reason`, `study` alone, or `improve` or `dismiss` with the `id` of an improvement. `improve` answers the order or the thread it started. A second `start` with the same request
 answers the order that goes on or that was delivered. Only one that was abandoned starts again,
-under its name and `-r2`, `-r3` and so on, since its first thread stays.
+under its name and the first free of `-r2`, `-r3` and so on, since its first thread stays. The row of that order has the
+name that was asked in `asked`.
 
 Both answer what Fleet refuses in `refused`, as a sentence, and not as an error: an error `refused`
 means that the caller has no right. After a refused change, the reply of `desktop-line` has the line

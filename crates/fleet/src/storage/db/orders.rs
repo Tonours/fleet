@@ -219,6 +219,18 @@ impl Storage {
         })
     }
 
+    /// The name that the request of `order` asked for: its first order has it as it is.
+    pub fn order_slug_asked(&self, order: &str) -> Result<Option<String>, StorageError> {
+        self.with("read first order by request", |conn| {
+            query_one(
+                conn,
+                "SELECT slug FROM factory_orders WHERE request = (SELECT request FROM factory_orders WHERE id = ?) ORDER BY created_at, rowid LIMIT 1",
+                [order],
+                |row| row.get(0),
+            )
+        })
+    }
+
     /// The open orders that work or worked on `branch`, in any repository.
     pub fn open_orders_on(&self, branch: &str) -> Result<Vec<Order>, StorageError> {
         self.with("read orders by branch", |conn| {

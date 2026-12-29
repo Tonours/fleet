@@ -51,7 +51,7 @@ export function Spaces({
             aria-keyshortcuts={letters ? keyOf(id) : undefined}
             aria-describedby={news[id] ? 'news-' + id : undefined}
             onClick={(e) => {
-              if (e.detail > 0) left.current = e.currentTarget.parentElement?.querySelector('[data-part=here]')?.getBoundingClientRect();
+              if (e.detail > 0 && id !== space) left.current = e.currentTarget.parentElement?.querySelector('[data-part=here]')?.getBoundingClientRect();
               go(id, e.detail > 0);
             }}
           >

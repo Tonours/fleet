@@ -8,7 +8,7 @@ export const bleed =
 
 const styles = cva(
   // Labels wrap between words, never inside one.
-  'inline-flex max-w-full cursor-pointer items-center justify-center rounded-sm border border-transparent text-center text-sm font-medium wrap-normal text-balance disabled:cursor-default disabled:opacity-50 aria-disabled:cursor-default aria-disabled:not-data-waiting:opacity-50',
+  'inline-flex max-w-full cursor-pointer items-center justify-center rounded-sm border border-transparent text-center text-sm font-medium wrap-normal text-balance disabled:cursor-default disabled:opacity-50 aria-disabled:cursor-default aria-disabled:opacity-50 data-waiting:opacity-100!',
   {
     variants: {
       variant: {
@@ -83,11 +83,14 @@ export function Button({
       })}
     >
       {late ? (
-        <span className="grid *:[grid-area:1/1]">
+        <span className="relative inline-flex">
           <span aria-hidden className="invisible inline-flex items-center justify-center gap-2">
             {children}
           </span>
-          <span className="appear">{waiting}</span>
+          {/* Longer words go over the sides of the button. They never widen it. */}
+          <span className="absolute inset-0 flex items-center justify-center whitespace-nowrap">
+            <span className="appear">{waiting}</span>
+          </span>
         </span>
       ) : (
         children

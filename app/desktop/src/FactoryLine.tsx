@@ -498,7 +498,7 @@ export function LineEditor({ scope, project, offline }: { scope: Scope; project:
             <>
               <Button
                 variant="default"
-                waiting={busy && 'Enregistrement…'}
+                waiting={busy && 'Un instant…'}
                 disabled={!busy && (offline || wrong.length > 0)}
                 onClick={() => void save(read.revision)}
               >

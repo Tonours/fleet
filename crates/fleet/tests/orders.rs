@@ -942,10 +942,35 @@ fn the_pr_of_a_branch_left_behind_still_speaks_for_the_order() {
 }
 
 #[test]
+fn a_failed_check_is_named_before_a_later_piece() {
+    run(async {
+        let line = Line::new(RECIPE).await;
+        line.hand_plan();
+        let red = line.pull(|pull| set_runs(pull, runs(&[("test", 15, "FAILURE")])));
+        let action = line.look(&[red]).await["next"]["action"].clone();
+        assert_eq!(action, "checks.required: test failed");
+        let action = line.look(&[line.pull(|_| {})]).await["next"]["action"].clone();
+        assert!(
+            action
+                .as_str()
+                .expect("action")
+                .starts_with("review.threat: ")
+        );
+    });
+}
+
+#[test]
 fn a_pr_that_cannot_be_read_leaves_the_order_as_it_was() {
     run(async {
         let line = Line::new(PROVEN).await;
         line.hand_plan();
+        line.gh.set(&json!({"stderr": "gh: HTTP 502", "exit": 1}));
+        let orders = line.orders();
+        orders.sweep().await.expect("sweep");
+        let next = show(&orders, &line.id)["next"].clone();
+        let action = next["action"].as_str().expect("action");
+        assert!(action.starts_with("its agent builds the change; its PR was not read: "));
+        assert!(action.contains("HTTP 502"), "{action}");
         let ready = line.look(&[line.pull(|_| {})]).await;
         line.gh.set(&json!({"stderr": "gh: HTTP 502", "exit": 1}));
         let orders = line.orders();

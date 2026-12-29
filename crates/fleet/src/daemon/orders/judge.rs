@@ -41,10 +41,19 @@ pub struct Judgement {
 }
 
 impl Judgement {
+    /// The piece to give first: the plan, then a check that did not pass, then
+    /// the others in the recipe's order.
     pub fn first_missing(&self) -> Option<&Piece> {
-        self.evidence
+        let rank = |piece: &&Piece| match piece.name.as_str() {
+            PLAN => 0,
+            CHECKS if piece.state == Standing::Missing => 1,
+            _ => 2,
+        };
+        let missing = self
+            .evidence
             .iter()
-            .find(|piece| piece.state != Standing::Given)
+            .filter(|piece| piece.state != Standing::Given);
+        missing.min_by_key(rank)
     }
 
     /// The names of what is not given yet.

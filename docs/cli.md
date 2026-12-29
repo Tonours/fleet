@@ -384,7 +384,7 @@ About once a minute, the daemon reads the PRs of the order's branches on GitHub 
 
 | Phase | The daemon saw |
 | --- | --- |
-| `planning` | no plan handed over |
+| `planning` | no plan handed over, and no PR |
 | `building` | a plan, and no PR on the order's branch |
 | `checking` | an open PR, and a required check that has not passed on its last commit |
 | `reviewing` | the checks passed, and other evidence is missing |
@@ -392,7 +392,7 @@ About once a minute, the daemon reads the PRs of the order's branches on GitHub 
 | `delivered` | the PR is merged. The last step names what was missing then, if anything |
 
 - The required checks are those of the base branch's rules or protection, matched by name and by the app the rule names. A skipped or neutral check is no pass, and neither is one Fleet could not read.
-- The branch must hold the last commit of its base before the order is `ready`. A new push or a new base takes `ready` back.
+- The branch must hold the last commit of its base before the order is `ready`. A new base takes `ready` back, and so does a new push until its own evidence is in.
 - An order is held for you, with the reason in `hold`, when its PR is closed, when its branch has several open PRs, when the base branch requires no check, or when the change touches a path that the recipe keeps for a higher tier.
 - When GitHub or git cannot be read, the order stays as it was and `next` says why.
 

@@ -314,7 +314,6 @@ impl Orders {
             .map(|thread| thread.state);
         let (judgement, pull) = self.judged(order)?;
         let (who, action) = match self.looks.borrow().get(&order.id) {
-            // With no PR to read, what its agent has to do does not change.
             Some(Err(why)) if order.closed_at.is_none() && pull.is_some() => (
                 "fleet",
                 format!("reads the PR again; the last try failed: {why}"),
@@ -323,7 +322,17 @@ impl Orders {
             None if order.closed_at.is_none() && pull.is_some() => {
                 ("fleet", "reads the PR again after its start".to_string())
             }
-            _ => next(&self.storage, order, state, &judgement, pull.as_ref())?,
+            look => {
+                let (who, mut action) =
+                    next(&self.storage, order, state, &judgement, pull.as_ref())?;
+                // With no PR known, what its agent has to do does not change.
+                if let Some(Err(why)) = look
+                    && order.closed_at.is_none()
+                {
+                    action = format!("{action}; its PR was not read: {why}");
+                }
+                (who, action)
+            }
         };
         Ok(json!({
             "id": order.id,
@@ -498,7 +507,7 @@ fn next(
                 piece.why.as_deref().unwrap_or("missing")
             )
         }
-        _ if order.phase == OrderPhase::Building => "its agent builds the plan".into(),
+        _ if order.phase == OrderPhase::Building => "its agent builds the change".into(),
         _ => "its agent writes the plan".into(),
     };
     let abandon = format!(

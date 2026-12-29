@@ -26,8 +26,9 @@ const PUBLIC_ERROR: &str = "Une erreur est survenue pendant la review";
 const POSTED: &str = "Des retours sont postés sur la PR";
 const POSTED_APPROVAL: &str = "La PR est approuvée sur GitHub";
 const COMMENTED_DRAFT: &str = "la PR commentée est repassée en brouillon";
-const FOLLOWUP_DONE: &str = "\nToutes les corrections sont vérifiées, le suivi s'arrête.";
-const FOLLOWUP_CLEAN: &str = "\nLe suivi s'arrête, sauf si la PR a bougé depuis.";
+const FOLLOWUP_DONE: &str =
+    "\nToutes les corrections sont vérifiées. Je relis si la PR bouge avant sa fusion.";
+const FOLLOWUP_CLEAN: &str = "\nJe relis si la PR bouge avant sa fusion.";
 
 /// A review that ended without a verdict and starts again.
 pub struct RetriedReview {
@@ -79,11 +80,14 @@ pub struct ReviewOrigin {
     pub retry: Option<RetriedReview>,
 }
 
+/// The `request_ts` of a review asked outside Slack.
+pub(super) const LOCAL_PREFIX: &str = "local-";
+
 impl ReviewOrigin {
     /// A request made outside Slack: no channel, and a timestamp of its own so
     /// that the `(channel, request_ts)` key stays unique.
     pub fn local(created_at: String) -> Self {
-        let request_ts = format!("local-{}", crate::ids::uuid_v4());
+        let request_ts = format!("{LOCAL_PREFIX}{}", crate::ids::uuid_v4());
         Self {
             channel: String::new(),
             root_ts: request_ts.clone(),
@@ -177,12 +181,12 @@ fn pr_url(run: &SlackReview) -> String {
     format!("https://github.com/{}/pull/{}", run.repo, run.number)
 }
 
-/// The stored verdict of a run is a review with nothing to report.
-pub(super) fn is_clean(run: &SlackReview) -> bool {
+/// The stored verdict of a run is an approval or a review with nothing to report.
+pub(super) fn has_passed(run: &SlackReview) -> bool {
     run.result
         .as_deref()
         .and_then(|text| serde_json::from_str::<Result>(text).ok())
-        .is_some_and(|result| result.verdict == Verdict::Clean)
+        .is_some_and(|result| matches!(result.verdict, Verdict::Approved | Verdict::Clean))
 }
 
 fn review_link(link: &str, run: &SlackReview) -> bool {
@@ -1062,48 +1066,25 @@ impl Slack {
         self.orphaned.borrow_mut().remove(item);
         Ok(())
     }
-    /// A Slack review with findings opens the follow-up of its Slack thread and PR; an approval
-    /// closes it. A clean review leaves the close to the follow-up sweep, which first compares
-    /// the PR's head with the reviewed one. Follow-up runs with findings leave it running, local
-    /// and own reviews skip it.
+    /// A review that the owner asked for opens the follow-up of its PR once it has a verdict, or
+    /// starts it again. A follow-up run leaves it as it is, and own reviews skip it.
     fn settle_followup(
         &self,
         run: &SlackReview,
         result: &Result,
     ) -> std::result::Result<(), StorageError> {
-        if run.channel.is_empty() || run.own || run.executor != SlackReviewExecutor::Thread {
+        if run.own || run.executor != SlackReviewExecutor::Thread {
             return Ok(());
         }
-        let requested = followup::is_message(&run.request_ts);
+        let requested = followup::is_request(&run.request_ts);
         // Its message asked again: the follow-up belongs to the review that replaced this one.
         if !requested && !followup::is_run(&run.request_ts) {
             return Ok(());
         }
-        let opens = match result.verdict {
-            Verdict::Approved => {
-                self.storage.close_review_followup(
-                    &run.channel,
-                    &run.root_ts,
-                    &run.repo,
-                    run.number,
-                    "approved",
-                )?;
-                false
-            }
-            Verdict::ChangesRequested | Verdict::Commented => requested,
-            // A clean review asked for by hand takes over the follow-up it finds open.
-            Verdict::Clean => {
-                requested
-                    && self.storage.open_review_followups()?.iter().any(|open| {
-                        open.channel == run.channel
-                            && open.root_ts == run.root_ts
-                            && open.repo == run.repo
-                            && open.number == run.number
-                    })
-            }
-            Verdict::Inconclusive | Verdict::Failed => false,
-        };
-        if opens {
+        if matches!(result.verdict, Verdict::Inconclusive | Verdict::Failed) {
+            return Ok(());
+        }
+        if requested {
             let now = (self.now)();
             // Asking again moves the date of the request, not what the run already read.
             let started = self
@@ -1117,13 +1098,10 @@ impl Slack {
                 .unwrap_or(now);
             self.storage.open_review_followup(run, started_at, now)?;
         }
-        if matches!(
-            result.verdict,
-            Verdict::ChangesRequested | Verdict::Commented
-        ) {
-            self.storage.keep_asked_followup(&run.thread)?;
+        if matches!(result.verdict, Verdict::Approved | Verdict::Clean) {
+            self.storage.restart_followup_count(&run.thread)?;
         }
-        Ok(())
+        self.storage.keep_asked_followup(&run.thread)
     }
 }
 

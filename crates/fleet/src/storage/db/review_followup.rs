@@ -1,5 +1,5 @@
-//! Slack reviews that ended with findings and keep following their PR (migration 78): one row per
-//! Slack thread and PR, open until the PR is approved, merged or closed, or goes quiet.
+//! Reviews that gave a verdict and keep following their PR (migration 78): one row per Slack
+//! thread, or per request made elsewhere, and PR, open until the PR is merged or closed.
 use super::*;
 
 /// An open follow-up: the latest run, the last observed head and the times that decide the next run.
@@ -49,6 +49,31 @@ pub(super) fn open_followup_on(
     started_at: i64,
     now: i64,
 ) -> Res<()> {
+    // One request made outside Slack follows a PR at a time, and none while a Slack thread does. The
+    // one that waits for a push this review did not read goes on from what it saw.
+    if review.channel.is_empty()
+        && exists(
+            conn,
+            "SELECT 1 FROM review_followups
+             WHERE lower(repo) = lower(?1) AND number = ?2 AND state = 'open'
+             AND (channel <> '' OR (thread = ?3 AND root_ts <> ?4 AND verified_head = ?5))",
+            params![
+                review.repo,
+                review.number,
+                review.thread,
+                review.root_ts,
+                head
+            ],
+        )?
+    {
+        return Ok(());
+    }
+    execute(
+        conn,
+        "UPDATE review_followups SET state = 'closed', reason = 'replaced', updated_at = ?
+         WHERE channel = '' AND (? <> '' OR root_ts <> ?) AND lower(repo) = lower(?) AND number = ? AND state = 'open'",
+        params![iso_string(now_ms()), review.channel, review.root_ts, review.repo, review.number],
+    )?;
     execute(
         conn,
                 "INSERT INTO review_followups (channel, root_ts, request_ts, repo, number, thread, head, verified_head, verified_at, replied_at, last_event_at, runs, state, reason, updated_at)
@@ -91,6 +116,11 @@ pub(super) fn follow_push_on(
     if followed > 0 {
         return Ok(());
     }
+    let followed = exists(
+        conn,
+        "SELECT 1 FROM review_followups WHERE thread = ? AND state = 'open' AND reason IS NULL",
+        [&running.thread],
+    )?;
     execute(
         conn,
         "UPDATE review_followups SET state = 'closed', reason = 'replaced', updated_at = ?
@@ -111,21 +141,22 @@ pub(super) fn follow_push_on(
     } else {
         &place.root_ts
     };
-    let followed = SlackReview {
+    let asked = SlackReview {
         thread: running.thread.clone(),
         request_ts: request_ts.clone(),
         ..place.clone()
     };
-    let findings = exists(
-        conn,
-        "SELECT 1 FROM review_followups
+    let judged = followed
+        || exists(
+            conn,
+            "SELECT 1 FROM review_followups
          WHERE channel = ? AND root_ts = ? AND repo = ? AND number = ?
          AND state = 'open' AND reason IS NULL",
-        params![place.channel, place.root_ts, place.repo, place.number],
-    )?;
-    open_followup_on(conn, &followed, &running.head, now, now)?;
-    // Told apart from one that findings opened: it ends when the owner stops the review.
-    if !findings {
+            params![place.channel, place.root_ts, place.repo, place.number],
+        )?;
+    open_followup_on(conn, &asked, &running.head, now, now)?;
+    // Told apart from one that a verdict opened: it ends when the owner stops the review.
+    if !judged {
         execute(
             conn,
             "UPDATE review_followups SET reason = 'asked' WHERE thread = ? AND state = 'open'",
@@ -136,7 +167,7 @@ pub(super) fn follow_push_on(
 }
 
 impl Storage {
-    /// Opens, or reopens from scratch, the follow-up of a Slack review that ended with findings.
+    /// Opens, or reopens from scratch, the follow-up of a review that gave a verdict.
     /// `started_at` is when that review started: replies before it are already covered.
     pub fn open_review_followup(
         &self,
@@ -189,7 +220,7 @@ impl Storage {
     }
 
     /// The owner stopped the review `thread`: the push its asker found is not reviewed either. A
-    /// follow-up that findings opened goes on.
+    /// follow-up that a verdict opened goes on.
     pub fn stop_asked_followup(&self, thread: &str) -> Result<(), StorageError> {
         self.with("stop asked follow-up", |conn| {
             execute(
@@ -202,7 +233,19 @@ impl Storage {
         })
     }
 
-    /// The review `thread` had findings: its follow-up goes on like any other that findings opened.
+    /// The review `thread` passed: the runs before it no longer count, even when the head moved since.
+    pub fn restart_followup_count(&self, thread: &str) -> Result<(), StorageError> {
+        self.with("restart follow-up count", |conn| {
+            execute(
+                conn,
+                "UPDATE review_followups SET runs = 0 WHERE thread = ? AND state = 'open'",
+                [thread],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// The review `thread` gave a verdict: its follow-up goes on like any other that a verdict opened.
     pub fn keep_asked_followup(&self, thread: &str) -> Result<(), StorageError> {
         self.with("keep asked follow-up", |conn| {
             execute(
@@ -237,30 +280,6 @@ impl Storage {
                 [],
                 followup_row,
             )
-        })
-    }
-
-    /// Whether a review started after the one `followup` tracks gave a verdict on the head it
-    /// wants reviewed, whoever asked for it.
-    pub fn followup_answered(&self, followup: &ReviewFollowup) -> Result<bool, StorageError> {
-        self.with("read the review answering a follow-up", |conn| {
-            Ok(query_one(
-                conn,
-                "SELECT 1 FROM slack_reviews WHERE lower(repo) = lower(?1) AND number = ?2 AND head = ?3
-                 AND created_at > ?4 AND reaction <> 'pending' AND executor = 'thread' AND own = 0
-                 AND lower(reviewer) = (SELECT lower(reviewer) FROM slack_reviews WHERE thread = ?5)
-                 AND json_valid(result) AND json_extract(result, '$.verdict') NOT IN ('failed', 'inconclusive')
-                 LIMIT 1",
-                params![
-                    followup.repo,
-                    followup.number,
-                    followup.head,
-                    iso_string(followup.verified_at),
-                    followup.thread
-                ],
-                |_| Ok(()),
-            )?
-            .is_some())
         })
     }
 

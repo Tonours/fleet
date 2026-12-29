@@ -6633,63 +6633,6 @@ fn asking_again_gives_a_follow_up_its_runs_back() {
     assert_eq!(storage.open_review_followups().unwrap().len(), 1);
 }
 
-// it: a follow-up counts a review of the pushed commit only when it started after the one it
-// follows, for the same account, and ended with a verdict
-#[test]
-fn a_follow_up_finds_the_review_that_already_answers_it() {
-    for (head, reviewer, created, verdict, found) in [
-        ("b", "Me", "10:05", "changes-requested", true),
-        ("b", "me", "10:05", "clean", true),
-        ("b", "me", "10:05", "inconclusive", false),
-        ("b", "me", "10:05", "failed", false),
-        ("b", "me", "10:05", "", false),
-        ("a", "me", "10:05", "clean", false),
-        ("b", "other", "10:05", "clean", false),
-        ("b", "me", "10:00", "clean", false),
-    ] {
-        let dir = temp_dir();
-        let storage = open(&db_path(&dir));
-        let followed = waiting_review_row("followed", 7);
-        let later = fleet::storage::db::SlackReview {
-            head: head.repeat(40),
-            reviewer: reviewer.into(),
-            request_ts: "8.8".into(),
-            created_at: format!("2026-12-22T{created}:00.000Z"),
-            ..waiting_review_row("later", 7)
-        };
-        for row in [&followed, &later] {
-            storage
-                .record_thread_with_slack(
-                    &review_discussion(&row.thread),
-                    Some(&fleet::storage::db::SlackStart::Review(Box::new(
-                        row.clone(),
-                    ))),
-                )
-                .unwrap();
-        }
-        if !verdict.is_empty() {
-            let result = json!({"verdict": verdict, "summary": "", "review_url": null});
-            storage
-                .set_slack_review_result("later", &result.to_string())
-                .unwrap();
-            storage
-                .finish_slack_review_reaction("later", false, DUE, i64::MAX)
-                .unwrap();
-        }
-        let started = fleet::time::parse_ms("2026-12-22T10:00:00.000Z").unwrap();
-        storage
-            .open_review_followup(&followed, started, started)
-            .unwrap();
-        let mut followup = storage.open_review_followups().unwrap().remove(0);
-        followup.head = "b".repeat(40);
-        assert_eq!(
-            storage.followup_answered(&followup).unwrap(),
-            found,
-            "{head} {reviewer} {created} {verdict}"
-        );
-    }
-}
-
 // it: a review asked outside Slack that failed answers in the Slack thread that asks for it again,
 // whose message may show an earlier review; one asked in Slack keeps its own thread, and so does
 // one whose message still has to show another review

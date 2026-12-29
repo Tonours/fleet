@@ -906,6 +906,7 @@ fn a_later_clean_review_answers_the_request_that_waits() {
     run(async {
         for moved in [false, true] {
             let rig = rig();
+            JOIN_REVIEWS.with(|join| join.set(true));
             requested(&rig).await;
             finish_thread_report(&rig, "th-2", "no report line", true);
             push(SECOND_HEAD);
@@ -1117,8 +1118,7 @@ async fn asked_after_a_push(rig: &Rig, slack: bool, asker: (&str, &str)) {
 
 // it: the owner who asks again after a push gets the new commit reviewed without asking a third
 // time, wherever each request came from and whatever the running review finds; its verdict goes to
-// the Slack thread of the running review when it has one, and a terminal request is not followed
-// further
+// the Slack thread of the running review when it has one, and a terminal request is followed too
 #[test]
 fn a_push_during_a_review_asked_again_is_reviewed_too() {
     run(async {
@@ -1163,34 +1163,33 @@ fn a_push_during_a_review_asked_again_is_reviewed_too() {
             let before = review_results(&rig).len();
             finish_thread_report(&rig, "th-2-2", &review_report("changes-requested"), true);
             sweep_at(&rig, 41).await;
-            let followed = usize::from(!channel.is_empty());
+            let told = usize::from(!channel.is_empty());
             let posted = review_results(&rig);
-            assert_eq!(posted.len() - before, followed, "{case}: its verdict");
-            if followed == 1 {
+            assert_eq!(posted.len() - before, told, "{case}: its verdict");
+            if told == 1 {
                 assert_eq!(posted[before]["channel"], channel, "{case}");
             }
             push(FIRST_HEAD);
             for minute in [42, 48] {
                 sweep_at(&rig, minute).await;
             }
-            assert_eq!(starts().len(), 2 + followed, "{case}: a later push");
+            assert_eq!(starts().len(), 3, "{case}: a later push");
             rig.slack.stop().await;
         }
     });
 }
 
-// it: once the review of the push had findings, stopping a later run keeps the follow-up, as for any
-// review with findings
+// it: once the review of the push gave a verdict, stopping a later run keeps the follow-up
 #[test]
-fn findings_keep_the_follow_up_of_a_request_that_a_stop_would_end() {
+fn a_verdict_keeps_the_follow_up_of_a_request_that_a_stop_would_end() {
     run(async {
-        for (slack, first, second, open) in [
-            (false, "clean", "changes-requested", 1),
-            (false, "clean", "commented", 1),
-            (false, "clean", "clean", 0),
-            (true, "clean", "changes-requested", 1),
-            (true, "clean", "clean", 0),
-            (true, "changes-requested", "clean", 1),
+        for (slack, first, second) in [
+            (false, "clean", "changes-requested"),
+            (false, "clean", "commented"),
+            (false, "clean", "clean"),
+            (true, "clean", "changes-requested"),
+            (true, "clean", "clean"),
+            (true, "changes-requested", "clean"),
         ] {
             let case = format!("{slack} {first} {second}");
             let rig = rig();
@@ -1207,9 +1206,129 @@ fn findings_keep_the_follow_up_of_a_request_that_a_stop_would_end() {
             sweep_at(&rig, 9).await;
             rig.storage.stop_asked_followup("th-2-2").unwrap();
             let followups = rig.storage.open_review_followups().unwrap();
-            assert_eq!(followups.len(), open, "{case}");
+            assert_eq!(followups.len(), 1, "{case}");
             rig.slack.stop().await;
         }
+    });
+}
+
+// it: a running review that read the push a terminal request found leaves nothing to review again
+#[test]
+fn a_push_that_the_running_review_read_is_not_reviewed_twice() {
+    run(async {
+        for (head, runs) in [(SECOND_HEAD, 1), (FIRST_HEAD, 2)] {
+            let rig = rig();
+            asked_after_a_push(&rig, false, ("", "local-2")).await;
+            rusqlite::Connection::open(rig._db.path().join("fleet.sqlite"))
+                .unwrap()
+                .execute("UPDATE slack_reviews SET head = ?", [head])
+                .unwrap();
+            sweep_at(&rig, 1).await;
+            finish_thread_report(&rig, "th-2", &review_report("changes-requested"), true);
+            for minute in [2, 8, 14] {
+                sweep_at(&rig, minute).await;
+            }
+            assert_eq!(starts().len(), runs, "{head}");
+            rig.slack.stop().await;
+        }
+    });
+}
+
+// it: a review asked from Desktop or a terminal follows its PR past its approval, and a Slack thread
+// that follows the same PR takes over
+#[test]
+fn a_request_made_outside_slack_follows_its_pr_too() {
+    run(async {
+        let rig = rig();
+        requested(&rig).await;
+        rusqlite::Connection::open(rig._db.path().join("fleet.sqlite"))
+            .unwrap()
+            .execute(
+                "UPDATE slack_reviews SET channel = '', root_ts = 'local-1', request_ts = 'local-1'",
+                [],
+            )
+            .unwrap();
+        confirm_approval();
+        finish_thread_report(&rig, "th-2", &review_report("approved"), true);
+        sweep_at(&rig, 1).await;
+        push(SECOND_HEAD);
+        for minute in [2, 7] {
+            sweep_at(&rig, minute).await;
+        }
+        assert_eq!(starts().len(), 2, "the push after the approval");
+        let next = rig.storage.slack_review("th-2-2").unwrap().unwrap();
+        assert_eq!(
+            (next.head.as_str(), next.channel.as_str()),
+            (SECOND_HEAD, "")
+        );
+
+        let places = || -> Vec<String> {
+            let open = rig.storage.open_review_followups().unwrap();
+            open.into_iter().map(|one| one.root_ts).collect()
+        };
+        assert_eq!(places(), ["local-1"]);
+        let asked = |channel: &str, root: &str| fleet::storage::db::SlackReview {
+            channel: channel.into(),
+            root_ts: root.into(),
+            request_ts: root.into(),
+            thread: "th-2".into(),
+            ..next.clone()
+        };
+        for (channel, root, open) in [
+            ("", "local-2", "local-2"),
+            ("C7", "3.0", "3.0"),
+            ("", "local-3", "3.0"),
+        ] {
+            rig.storage
+                .open_review_followup(&asked(channel, root), T0, T0)
+                .unwrap();
+            assert_eq!(places(), [open], "{root}");
+        }
+        rig.slack.stop().await;
+    });
+}
+
+// it: two Slack threads that follow a PR share one review per push, even when the owner asked from
+// the second one just before the first was due
+#[test]
+fn two_slack_threads_on_a_pr_share_the_review_of_each_push() {
+    run(async {
+        let rig = rig();
+        JOIN_REVIEWS.with(|join| join.set(true));
+        requested(&rig).await;
+        finish_thread_report(&rig, "th-2", &review_report("changes-requested"), true);
+        sweep_at(&rig, 1).await;
+        push(SECOND_HEAD);
+        sweep_at(&rig, 2).await;
+        rig.send(mention(
+            "U0OWNER",
+            "9.1",
+            "C9",
+            "<@U0BOT> review https://github.com/o/r/pull/7",
+            json!({"thread_ts":"9.0"}),
+        ))
+        .await;
+        sweep_at(&rig, 7).await;
+        assert_eq!(starts().len(), 2, "the first thread joins the review asked");
+        finish_thread_report(&rig, "th-2-2", &review_report("changes-requested"), true);
+        sweep_at(&rig, 8).await;
+        for (minute, head, runs) in [(10, "c", 3), (20, "d", 4)] {
+            push(&head.repeat(40));
+            for later in [0, 5, 6] {
+                sweep_at(&rig, minute + later).await;
+            }
+            assert_eq!(starts().len(), runs, "{head}");
+            let open = rig.storage.open_review_followups().unwrap();
+            assert_eq!(open.len(), 2);
+            assert_eq!(open[0].thread, open[1].thread, "{head}");
+            let thread = format!("th-2-{runs}");
+            finish_thread_report(&rig, &thread, &review_report("changes-requested"), true);
+            for later in [7, 8, 9] {
+                sweep_at(&rig, minute + later).await;
+            }
+            assert_eq!(starts().len(), runs, "{head}");
+        }
+        rig.slack.stop().await;
     });
 }
 
@@ -1268,17 +1387,20 @@ fn a_terminal_request_leaves_the_status_of_a_slack_message() {
 }
 
 // it: a review of the pushed commit that ended before the quiet minutes answers a terminal request
-// too, even when the author replied since; a Slack thread still gets its own answer
+// too, even when the author replied since, unless a reply came while it ran and it did not pass; a
+// Slack thread still gets its own answer
 #[test]
 fn a_finished_review_of_the_pushed_commit_answers_a_terminal_request() {
     run(async {
         for (asker, verdict, replied, runs) in [
-            (("", "5.0"), "changes-requested", false, 2),
-            (("", "5.0"), "clean", true, 2),
-            (("C7", "3.0"), "clean", false, 3),
-            (("C7", "3.0"), "changes-requested", true, 3),
+            (("", "5.0"), "changes-requested", None, 2),
+            (("", "5.0"), "changes-requested", Some(3), 3),
+            (("", "5.0"), "clean", Some(3), 2),
+            (("", "5.0"), "clean", Some(5), 2),
+            (("C7", "3.0"), "clean", None, 3),
+            (("C7", "3.0"), "changes-requested", Some(5), 3),
         ] {
-            let case = format!("{asker:?} {verdict} {replied}");
+            let case = format!("{asker:?} {verdict} {replied:?}");
             let rig = rig();
             JOIN_REVIEWS.with(|join| join.set(true));
             asked_after_a_push(&rig, false, asker).await;
@@ -1289,9 +1411,9 @@ fn a_finished_review_of_the_pushed_commit_answers_a_terminal_request() {
             assert_eq!(starts().len(), 2, "{case}");
             finish_thread_report(&rig, "th-2-2", &review_report(verdict), true);
             sweep_at(&rig, 4).await;
-            if replied {
+            if let Some(minute) = replied {
                 PR_ACTIVITY.with(|answer| {
-                    *answer.borrow_mut() = Ok(pr_activity(SECOND_HEAD, Some(T0 + 5 * 60_000)));
+                    *answer.borrow_mut() = Ok(pr_activity(SECOND_HEAD, Some(T0 + minute * 60_000)));
                 });
             }
             for minute in [5, 7, 11, 12, 20] {

@@ -461,6 +461,8 @@ pub struct Slack {
     now: Rc<dyn Fn() -> i64>,
     mono: Rc<dyn Fn() -> i64>,
     started_mono: i64,
+    /// When each open follow-up was last read, for those that are read less often.
+    followup_reads: RefCell<HashMap<i64, i64>>,
     checks: RefCell<HashMap<(SlackKind, String, String), writer::Check>>,
     sweep_ms: u64,
     sleep: SleepFn,
@@ -520,6 +522,7 @@ pub fn create_slack(options: SlackOptions) -> Rc<Slack> {
     });
     Rc::new(Slack {
         started_mono: mono(),
+        followup_reads: RefCell::default(),
         mono,
         checks: RefCell::new(HashMap::new()),
         storage: options.storage,

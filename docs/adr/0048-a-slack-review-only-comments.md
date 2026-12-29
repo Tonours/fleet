@@ -15,6 +15,8 @@ A review with no finding gets its own `clean` verdict instead of `approved`: :ok
 
 Amended 2026-12-22: with `[council] auto-verdict = true`, off by default, the owner lets a requested review approve or request changes with their account, and accepts the misses above. On their host 19 of 44 requested reviews had ended without a clear answer. Without the option, a review still only comments. Either way the verdict in Slack is the one GitHub holds for the reviewed commit, not the one the report words: an approval the owner gives by hand during the review counts too. A run that ends without a verdict starts again by itself, four times at most, instead of asking the owner to restart it: each attempt first reads whether GitHub already holds one, so a verdict is never posted twice.
 
+Amended 2026-12-29: a verdict no longer ends the follow-up. An approval says that one commit was right, and an author who pushed after it got no second look while GitHub kept the approval. The follow-up now ends when the PR is merged or closed, or after 5 runs in a row without a commit that passes. A commit that passed starts no run by itself, whatever its author replies. Requests made in Fleet Desktop or a terminal are followed the same way, one at a time for a PR. The cost is one review for each push that is followed by 5 quiet minutes, a rebase included.
+
 ## Considered options
 
 - Keep approving when nothing is found: the reviewer's misses would become approvals.

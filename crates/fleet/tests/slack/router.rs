@@ -1904,6 +1904,14 @@ fn shortcut_reselection_after_gc_clears_old_verdict() {
                     && b["name"] == "white_check_mark")
         );
         rig.storage.prune(&iso_string(T0 + 1)).unwrap();
+        assert!(
+            rig.storage.slack_review(&old.thread).unwrap().is_some(),
+            "a review that follows its PR stays"
+        );
+        rig.storage
+            .close_review_followup(&old.channel, &old.root_ts, &old.repo, old.number, "merged")
+            .unwrap();
+        rig.storage.prune(&iso_string(T0 + 1)).unwrap();
         assert!(rig.storage.slack_review(&old.thread).unwrap().is_none());
         assert!(
             rig.storage
@@ -6664,7 +6672,7 @@ fn a_refused_verdict_is_read_again_before_it_is_sent() {
         let results = review_results(&rig);
         let text = results.last().unwrap()["text"].as_str().unwrap();
         assert!(text.starts_with("La PR est approuvée sur GitHub"), "{text}");
-        assert!(rig.storage.open_review_followups().unwrap().is_empty());
+        assert_eq!(rig.storage.open_review_followups().unwrap().len(), 1);
         assert_eq!(
             rig.reacted_in("C9"),
             review_reactions(&["eyes", "white_check_mark"])
@@ -6700,7 +6708,7 @@ fn a_lifted_request_for_changes_is_not_announced() {
         let results = review_results(&rig);
         let text = results.last().unwrap()["text"].as_str().unwrap();
         assert!(text.starts_with("rien"), "{text}");
-        assert!(rig.storage.open_review_followups().unwrap().is_empty());
+        assert_eq!(rig.storage.open_review_followups().unwrap().len(), 1);
         assert_eq!(rig.reacted_in("C9"), review_reactions(&["eyes", "ok_hand"]));
         rig.slack.stop().await;
     });
@@ -11373,9 +11381,10 @@ fn followup_runs(rig: &Rig) -> Option<i64> {
         .map(|followup| followup.runs)
 }
 
-// it: a review with findings re-runs after 5 quiet minutes on a push, in the same thread, until approved
+// it: a review re-runs after 5 quiet minutes on a push, in the same thread, and an approval holds for
+// the head it read alone
 #[test]
-fn followup_reruns_the_review_after_a_quiet_push_until_it_approves() {
+fn followup_reruns_the_review_after_each_quiet_push_even_once_approved() {
     run(async {
         let rig = self::rig();
         reviewed_with_findings(&rig).await;
@@ -11436,23 +11445,51 @@ fn followup_reruns_the_review_after_a_quiet_push_until_it_approves() {
         assert_eq!(results[2]["thread_ts"], "5.0");
         let text = results[2]["text"].as_str().unwrap();
         assert!(
-            text.contains("Toutes les corrections sont vérifiées"),
+            text.contains(
+                "Toutes les corrections sont vérifiées. Je relis si la PR bouge avant sa fusion."
+            ),
             "{text}"
         );
         assert_eq!(request_reaction(&rig), "white_check_mark");
-        assert_eq!(followup_runs(&rig), None);
+        at_minute(50);
+        sweep_review(&rig).await;
+        assert_eq!(starts().len(), 3, "the approved head starts nothing");
+        assert_eq!(
+            followup_runs(&rig),
+            Some(0),
+            "the next pushes count from there"
+        );
 
         push(SECOND_HEAD);
         at_minute(60);
         sweep_review(&rig).await;
-        assert_eq!(starts().len(), 3, "an approved PR is no longer followed");
+        at_minute(65);
+        sweep_review(&rig).await;
+        assert_eq!(starts().len(), 4, "a push after the approval is reviewed");
+        confirm_approval();
+        rusqlite::Connection::open(rig._db.path().join("fleet.sqlite"))
+            .unwrap()
+            .execute("UPDATE review_followups SET runs = 5", [])
+            .unwrap();
+        finish_thread_report(&rig, "th-2-4", &review_report("approved"), true);
+        push(THIRD_HEAD);
+        sweep_review(&rig).await;
+        assert_eq!(review_results(&rig).len(), 4);
+        assert_eq!(request_reaction(&rig), "white_check_mark");
+        at_minute(71);
+        sweep_review(&rig).await;
+        assert_eq!(
+            starts().len(),
+            5,
+            "a push right after the last run that passed"
+        );
         rig.slack.stop().await;
     });
 }
 
-// it: a clean review ends the follow-up with its own reaction and never claims an approval
+// it: a clean review has its own reaction, never claims an approval, and holds for its head alone
 #[test]
-fn followup_ends_on_a_clean_review_without_an_approval() {
+fn followup_goes_on_after_a_clean_review_without_an_approval() {
     run(async {
         let rig = self::rig();
         reviewed_with_findings(&rig).await;
@@ -11469,7 +11506,7 @@ fn followup_ends_on_a_clean_review_without_an_approval() {
         let text = results[1]["text"].as_str().unwrap();
         for part in [
             "rien à signaler, pas d'approval",
-            "Le suivi s'arrête, sauf si la PR a bougé depuis.",
+            "Je relis si la PR bouge avant sa fusion.",
         ] {
             assert!(text.contains(part), "{part}: {text}");
         }
@@ -11480,14 +11517,12 @@ fn followup_ends_on_a_clean_review_without_an_approval() {
                 .iter()
                 .any(|(_, name)| name == "white_check_mark")
         );
-        assert_eq!(followup_runs(&rig), None);
-
         push(THIRD_HEAD);
         at_minute(30);
         sweep_review(&rig).await;
         at_minute(36);
         sweep_review(&rig).await;
-        assert_eq!(starts().len(), 2, "a clean PR is no longer followed");
+        assert_eq!(starts().len(), 3, "a push after a clean review is reviewed");
         rig.slack.stop().await;
     });
 }
@@ -11510,7 +11545,7 @@ fn followup_reviews_a_head_pushed_during_a_clean_run() {
         at_minute(7);
         sweep_review(&rig).await;
         assert_eq!(request_reaction(&rig), "ok_hand");
-        assert_eq!(followup_runs(&rig), Some(1), "the new head is unreviewed");
+        assert_eq!(followup_runs(&rig), Some(0), "a pass restarts the count");
         at_minute(12);
         sweep_review(&rig).await;
         assert_eq!(starts().len(), 3);
@@ -11523,8 +11558,8 @@ fn followup_reviews_a_head_pushed_during_a_clean_run() {
         sweep_review(&rig).await;
         assert_eq!(
             followup_runs(&rig),
-            Some(2),
-            "an unread head closes nothing"
+            Some(0),
+            "the pass counts even while GitHub does not answer"
         );
         PR_ACTIVITY.with(|answer| {
             // A thank-you on the reviewed head asks for no other run.
@@ -11532,7 +11567,9 @@ fn followup_reviews_a_head_pushed_during_a_clean_run() {
         });
         at_minute(14);
         sweep_review(&rig).await;
-        assert_eq!(followup_runs(&rig), None);
+        at_minute(20);
+        sweep_review(&rig).await;
+        assert_eq!(followup_runs(&rig), Some(0));
         assert_eq!(starts().len(), 3);
         rig.slack.stop().await;
     });
@@ -11540,7 +11577,7 @@ fn followup_reviews_a_head_pushed_during_a_clean_run() {
 
 // it: a clean review asked for by hand in the same thread takes over the open follow-up
 #[test]
-fn a_clean_review_by_hand_ends_the_followup_only_at_its_head() {
+fn a_clean_review_by_hand_takes_over_the_followup() {
     run(async {
         for moved in [false, true] {
             let rig = self::rig();
@@ -11554,7 +11591,7 @@ fn a_clean_review_by_hand_ends_the_followup_only_at_its_head() {
             finish_thread_report(&rig, "th-2-2", &review_report("clean"), true);
             at_minute(1);
             sweep_review(&rig).await;
-            assert_eq!(followup_runs(&rig), moved.then_some(0));
+            assert_eq!(followup_runs(&rig), Some(0));
             at_minute(6);
             sweep_review(&rig).await;
             assert_eq!(starts().len(), if moved { 3 } else { 2 });
@@ -11563,9 +11600,9 @@ fn a_clean_review_by_hand_ends_the_followup_only_at_its_head() {
     });
 }
 
-// it: the owner's own approval of the head ends the follow-up, another account's does not
+// it: the owner's own approval of a head keeps it from a run, another account's does not
 #[test]
-fn followup_ends_when_the_owner_approves_the_head_by_hand() {
+fn followup_skips_a_head_that_the_owner_approved_by_hand() {
     run(async {
         let rig = self::rig();
         reviewed_with_findings(&rig).await;
@@ -11577,17 +11614,20 @@ fn followup_ends_when_the_owner_approves_the_head_by_hand() {
                 })
             });
         };
-        approved_by("someone");
-        at_minute(1);
-        sweep_review(&rig).await;
-        assert_eq!(followup_runs(&rig), Some(0));
         approved_by("Me");
-        at_minute(2);
-        sweep_review(&rig).await;
-        assert_eq!(followup_runs(&rig), None);
-        at_minute(10);
-        sweep_review(&rig).await;
+        for minute in [1, 10] {
+            at_minute(minute);
+            sweep_review(&rig).await;
+        }
         assert_eq!(starts().len(), 1);
+        approved_by("someone");
+        at_minute(11);
+        sweep_review(&rig).await;
+        assert_eq!(
+            starts().len(),
+            2,
+            "GitHub no longer holds the owner's approval"
+        );
         rig.slack.stop().await;
     });
 }
@@ -11690,9 +11730,9 @@ fn asking_again_keeps_an_author_reply_for_the_followup() {
     });
 }
 
-// it: a merged PR, 7 quiet days or 5 runs end the follow-up without a run
+// it: a merged PR or 5 runs without a head that passes end the follow-up. A quiet PR is read less often
 #[test]
-fn followup_ends_on_merge_expiry_and_cap() {
+fn followup_ends_on_merge_and_cap_and_slows_down_on_a_quiet_pr() {
     run(async {
         let rig = self::rig();
         reviewed_with_findings(&rig).await;
@@ -11709,12 +11749,21 @@ fn followup_ends_on_merge_expiry_and_cap() {
 
         let rig = self::rig();
         reviewed_with_findings(&rig).await;
-        at_minute(7 * 24 * 60);
-        sweep_review(&rig).await;
-        assert_eq!(followup_runs(&rig), Some(0));
-        at_minute(7 * 24 * 60 + 1);
-        sweep_review(&rig).await;
-        assert_eq!(followup_runs(&rig), None, "expired");
+        let reads = Rc::new(Cell::new(0));
+        ACTIVITY_HANDLER.with(|handler| {
+            let reads = reads.clone();
+            *handler.borrow_mut() = Some(Rc::new(move |_, _| {
+                reads.set(reads.get() + 1);
+                Box::pin(async { Ok(pr_activity(FIRST_HEAD, None)) })
+            }));
+        });
+        let week = 7 * 24 * 60;
+        for (minute, read) in [(week - 1, 1), (week, 2), (week + 1, 2), (week + 15, 3)] {
+            at_minute(minute);
+            sweep_review(&rig).await;
+            assert_eq!(reads.get(), read, "{minute}");
+        }
+        assert_eq!(followup_runs(&rig), Some(0), "still followed");
         rig.slack.stop().await;
 
         let rig = self::rig();
@@ -11735,7 +11784,7 @@ fn followup_ends_on_merge_expiry_and_cap() {
 }
 
 #[test]
-fn followup_retries_a_refused_start_without_a_run_and_expires_an_unreadable_pr() {
+fn followup_retries_a_refused_start_without_a_run_and_keeps_an_unreadable_pr() {
     run(async {
         let rig = self::rig();
         reviewed_with_findings(&rig).await;
@@ -11764,14 +11813,14 @@ fn followup_retries_a_refused_start_without_a_run_and_expires_an_unreadable_pr()
         assert!(rig.log().contains("cannot read the PR"));
         at_minute(7 * 24 * 60 + 1);
         sweep_review(&rig).await;
-        assert_eq!(followup_runs(&rig), None, "expired while unreadable");
+        assert_eq!(followup_runs(&rig), Some(0), "one failure ends nothing");
         rig.slack.stop().await;
     });
 }
 
-// it: an approved first verdict or the owner's own PR opens no follow-up
+// it: an approved first verdict opens a follow-up, the owner's own PR never does
 #[test]
-fn followup_never_opens_on_an_approved_review_or_an_own_pr() {
+fn followup_opens_on_an_approved_review_and_never_on_an_own_pr() {
     run(async {
         let rig = self::rig();
         ask_in_thread(&rig, "5.1", "review https://github.com/o/r/pull/7").await;
@@ -11779,7 +11828,7 @@ fn followup_never_opens_on_an_approved_review_or_an_own_pr() {
         finish_review_report(&rig, &review_report("approved"), true);
         sweep_review(&rig).await;
         assert_eq!(request_reaction(&rig), "white_check_mark");
-        assert_eq!(followup_runs(&rig), None);
+        assert_eq!(followup_runs(&rig), Some(0));
         rig.slack.stop().await;
 
         let rig = self::rig();

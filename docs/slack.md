@@ -333,7 +333,7 @@ It starts a discussion that reads and reports. fleet picks its project in this o
 
 Ask for a review of a colleague's PR, and fleet runs it, posts the findings on GitHub and gives you the verdict in Slack. By default it only comments: the approval stays yours.
 
-![Animated diagram: you write @fleet review with the PR link; without a verdict it tries again after 1 minute, 5 minutes, 30 minutes and 2 hours; it gives one result in the thread, approved, no findings or findings; with findings, a push followed by 5 quiet minutes starts the review again; it ends when nothing is found, you approve or the PR closes.](../assets/docs/review-cycle.gif)
+![Animated diagram: you write @fleet review with the PR link; without a verdict it tries again after 1 minute, 5 minutes, 30 minutes and 2 hours; it gives one result in the thread, approved, no findings or findings; with findings, a push followed by 5 quiet minutes starts the review again; with no findings it keeps watching, until the PR is merged or closed.](../assets/docs/review-cycle.gif)
 
 | From | Do this |
 | --- | --- |
@@ -351,7 +351,7 @@ What happens next:
 1. fleet puts :eyes: on your request and on the message that starts its thread.
 2. A worker reviews the PR's current head and posts its findings on GitHub.
 3. fleet reads what GitHub holds, answers in the thread with one short sentence, and replaces :eyes: with the [verdict's reaction](#review-verdicts-in-the-thread): :ok_hand:, :table_tennis_paddle_and_ball:, :white_check_mark:, :warning: or :x:.
-4. With findings, fleet [follows the PR](#review-follow-up) and reviews it again once a push or a reply of the author is followed by 5 quiet minutes. It does so 5 times at most, and stops after 7 days without activity.
+4. fleet [follows the PR](#review-follow-up) until it is merged or closed, and reviews it again once a push is followed by 5 quiet minutes, even after an approval. While findings remain, a reply of the author does the same.
 5. Without a verdict, it [starts again by itself](#when-a-review-ends-without-a-verdict).
 
 With `[sources] review-watch`, fleet requests your review on GitHub instead, and the [review watcher](#review-watcher-routing-and-progress) does the rest. Slack gets no verdict: follow it on the board or on the PR.
@@ -474,25 +474,22 @@ A review ends as inconclusive or failed only when it ran out of attempts or time
 
 ### Review follow-up
 
-A Slack review that ends with :table_tennis_paddle_and_ball: keeps following its PR. A new head or a new comment or review by its author starts the same review again, once 5 minutes pass with no other push or reply. A push during the wait or during a run restarts it, so a series of pushes starts one run. The run posts its verdict in the same Slack thread and moves its reaction to the original request and parent.
+A review that gave a verdict keeps following its PR until it is merged or closed. An approval or a clean review holds for the commit it read: a new push starts the same review again, which approves or reports findings on the new commit. While findings remain, a new comment or review by the PR's author starts it too. Fleet waits until 5 minutes pass with no other push or reply. A push during the wait or during a run restarts it, so a series of pushes starts one run. The run posts its verdict in the same Slack thread and moves its reaction to the original request and parent.
 
 It stops when:
 
-- a review is clean and the PR still has the head it read. A push during that run keeps the follow-up open, and the new head is reviewed after the same 5 minutes; an author reply alone does not reopen a clean head;
-- you approve the PR's current head on GitHub. An approval given between two runs leaves the reaction as it was;
 - the PR is merged or closed;
-- 7 days pass with no push or author reply;
-- 5 automatic runs were made (logged);
+- 5 automatic runs in a row ended without an approval or a clean review (logged);
 - the route sends the PR to the [review watcher](#review-watcher-routing-and-progress).
 
 Limits:
 
-- fleet reads the PR every minute. One run per PR at a time; a head or reply already verified starts nothing. While another request's review of the PR waits for its next attempt, the follow-up waits too.
-- An automatic run never starts on a head you approved.
+- fleet reads the PR every minute, then every 15 minutes once 7 days pass with no push or author reply. One run per PR at a time; a head or reply already verified starts nothing. While another request's review of the PR waits for its next attempt, the follow-up waits too.
+- An automatic run never starts on a head you approved, while GitHub holds that approval. An approval given between two runs leaves the reaction as it was.
 - A run that ends without a report [starts again](#when-a-review-ends-without-a-verdict) like any other. Once no attempt is left, it sends only your alert, plus the usual error message when the thread is a DM, keeps :table_tennis_paddle_and_ball: on the public messages, and the next push starts another run.
 - A start the review route refuses (paused fleet, GitHub unavailable) is retried at the next sweep without counting as a run.
-- Your own PRs are never followed. A `fleet review` request from the terminal is followed only when you ask for the review again after a push, while it runs: Fleet reviews that push once, unless another review already gave a verdict on it, then stops.
-- Resolving a review you asked for again before its verdict also stops the review of that push, unless earlier findings already had the PR followed.
+- Your own PRs are never followed. A request made in Fleet Desktop or with `fleet review` is followed too, with its verdicts on the board alone. One request follows a PR at a time, and none while a Slack thread follows it. A push that another review already gave a verdict on starts nothing.
+- Resolving a review you asked for again before its verdict also stops the review of that push, unless an earlier verdict already had the PR followed.
 
 ### What the review worker does
 

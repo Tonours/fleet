@@ -828,7 +828,7 @@ fn notifies_a_thread_pane_idle_30_min_while_its_thread_works_and_closes_it_when_
         let seeded = seeded();
         let storage = &seeded.storage;
         let run_id = storage.session("ex").expect("read").expect("ex").run_id;
-        for id in ["t1", "t2"] {
+        for id in ["t1", "t2", "t3"] {
             thread(storage, id, &format!("s-{id}"), None);
             storage
                 .begin_session(
@@ -846,14 +846,19 @@ fn notifies_a_thread_pane_idle_30_min_while_its_thread_works_and_closes_it_when_
                 )
                 .expect("session");
         }
-        storage
-            .set_thread_state("t1", ThreadState::Working, &ThreadFields::default())
-            .expect("state");
+        for id in ["t1", "t3"] {
+            storage
+                .set_thread_state(id, ThreadState::Working, &ThreadFields::default())
+                .expect("state");
+        }
         storage
             .set_thread_state("t2", ThreadState::Sleeping, &ThreadFields::default())
             .expect("state");
+        // Fleet itself wakes the agent of an order.
+        let database = seeded._dir.path().join("fleet.sqlite");
+        common::orders::carry(&database, "o1", "t3", "/repo", "feat/t3");
         let rig = rig(storage);
-        for id in ["ex", "p-t1", "p-t2"] {
+        for id in ["ex", "p-t1", "p-t2", "p-t3"] {
             rig.set(id, State::Status(AgentStatus::Idle));
         }
         rig.interruptions.sweep().await;
@@ -1801,6 +1806,7 @@ fn native_stuck_work_headings_keep_the_actual_subject_and_attention_sound() {
     run(async {
         for (case, title, subtitle) in [
             ("failed", "❌ Thread failed", "s-work"),
+            ("order", "✋ Order waits for you", "sum"),
             ("ticket", "⚠️ Ticket failed", "ENG-9"),
             ("blocked", "🚧 Pane blocked", "ex"),
             ("idle", "⏳ Thread idle", "work-pane"),
@@ -1810,6 +1816,20 @@ fn native_stuck_work_headings_keep_the_actual_subject_and_attention_sound() {
             let storage = &seeded.storage;
             match case {
                 "failed" => budget_thread(&seeded, "work", ThreadState::Failed),
+                "order" => {
+                    let held = NewEvent {
+                        kind: EventKind::Thread,
+                        subject: "order:o1".into(),
+                        body: json!({"why": "order", "slug": "sum", "error": "its PR is closed"}),
+                        thread: None,
+                    };
+                    let changes = EventChanges {
+                        events: vec![held],
+                        ..EventChanges::default()
+                    };
+                    let at = fleet::time::iso_string(now());
+                    storage.apply_events(&changes, &at).expect("event");
+                }
                 "ticket" => ticket(storage, "eng-9", "Restore build", TicketState::Failed, None),
                 "idle" | "budget" => {
                     budget_thread(&seeded, "work", ThreadState::Working);

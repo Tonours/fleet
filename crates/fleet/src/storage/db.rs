@@ -2195,6 +2195,8 @@ fn owner_pr_row(row: &Row<'_>) -> rusqlite::Result<OwnerPr> {
 
 /// Subject prefix of the reports the routines' incident rule records.
 pub const ROUTINE_SUBJECT: &str = "routine:";
+/// What the event of an order that waits for its owner is about.
+pub const ORDER_SUBJECT: &str = "order:";
 
 /// A routine report, as a condition on `owner_events`.
 const ROUTINE_REPORT: &str = "kind = 'report' AND substr(subject, 1, 8) = 'routine:'";

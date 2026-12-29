@@ -232,7 +232,7 @@ const events: Record<string, string> = {
 
 function eventText(entry: Entry) {
   if (entry.kind !== 'event') return entry.text || entry.subject;
-  if (entry.text === 'thread') return 'Mission en échec';
+  if (entry.text === 'thread') return entry.subject.startsWith('order:') ? 'Un ordre t’attend' : 'Mission en échec';
   const detail = events[entry.text] ?? entry.text;
   return [detail, entry.subject.slice(0, 200)].filter(Boolean).join(' · ');
 }

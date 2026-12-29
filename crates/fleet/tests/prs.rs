@@ -777,7 +777,7 @@ fn notifies_a_pr_turning_ready_once_and_again_after_it_was_not() {
 }
 
 #[test]
-fn the_pr_of_an_order_is_never_called_ready() {
+fn the_pr_of_an_order_is_ready_when_the_order_says_so() {
     run(async {
         let rig = rig(&["o/r", "o/other"]);
         let database = rig._dirs[0].path().join("fleet.sqlite");
@@ -802,6 +802,17 @@ fn the_pr_of_an_order_is_never_called_ready() {
         rig.pass(&[&pr(7, 'a').ready()]).await;
         rig.pass(&[&pr(7, 'b').ready()]).await;
         assert!(rig.open().is_empty(), "{:?}", rig.kinds());
+        // Only the order says when its PR may ship, and which commit of it.
+        let read = pr(7, 'b').head;
+        for (phase, head, says) in [
+            ("ready", "another", false),
+            ("ready", &*read, true),
+            ("checking", &*read, false),
+        ] {
+            common::orders::reach(&database, "o1", phase, 7, head);
+            rig.pass(&[&pr(7, 'b')]).await;
+            assert_eq!(rig.open().len(), usize::from(says), "{phase} {head}");
+        }
         let mut red = pr(7, 'c');
         red.rollup = Some("FAILURE");
         rig.pass(&[&red]).await;
@@ -809,6 +820,25 @@ fn the_pr_of_an_order_is_never_called_ready() {
 
         common::orders::close(&database, "o1");
         rig.pass(&[&pr(7, 'd').ready()]).await;
+        assert_eq!(rig.kinds(), [(EventKind::Ready, "o/r#7".to_string())]);
+    });
+}
+
+#[test]
+fn an_order_ready_before_the_first_look_at_its_repository_is_still_told() {
+    run(async {
+        let rig = rig(&["o/r"]);
+        let database = rig._dirs[0].path().join("fleet.sqlite");
+        let read = pr(7, 'a');
+        let branch = read.node()["headRefName"]
+            .as_str()
+            .expect("branch")
+            .to_string();
+        common::orders::carry(&database, "o1", "t1", &rig.repos[0], &branch);
+        common::orders::reach(&database, "o1", "ready", 7, &read.head);
+        for _ in 0..3 {
+            rig.pass(&[&read]).await;
+        }
         assert_eq!(rig.kinds(), [(EventKind::Ready, "o/r#7".to_string())]);
     });
 }

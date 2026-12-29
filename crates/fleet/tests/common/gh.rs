@@ -43,6 +43,11 @@ impl FakeGh {
         *self.state.lock().unwrap_or_else(PoisonError::into_inner) = state.clone();
     }
 
+    pub fn state(&self) -> Value {
+        let state = self.state.lock();
+        state.unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
     pub fn forget_calls(&self) {
         let _ = fs::remove_file(self.root.path().join("gh-calls.jsonl"));
     }

@@ -767,7 +767,8 @@ fn an_order_is_ready_only_on_a_required_check_that_passed_on_its_commit() {
             assert!(action.contains(why), "{action}");
         }
 
-        let ready = line.look(&[line.pull(|_| {})]).await;
+        let open = |pull: &mut Value| pull["isDraft"] = json!(false);
+        let ready = line.look(&[line.pull(open)]).await;
         assert_eq!(ready["phase"], "ready", "{ready}");
         assert_eq!(
             ready["next"],
@@ -779,7 +780,7 @@ fn an_order_is_ready_only_on_a_required_check_that_passed_on_its_commit() {
         let restarted = show(&line.orders(), &line.id);
         assert_eq!(restarted["phase"], "ready");
         assert_eq!(restarted["next"]["who"], "fleet");
-        let again = line.look(&[line.pull(|_| {})]).await;
+        let again = line.look(&[line.pull(open)]).await;
         assert_eq!(again["facts"].as_array().expect("facts").len(), facts);
     });
 }
@@ -1885,5 +1886,161 @@ fn an_order_that_waits_for_others_wakes_nobody() {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
         panic!("the late wake stays: {:?}", wakes(env));
+    });
+}
+
+/// What GitHub was asked to change, without the reads.
+fn writes(line: &Line) -> Vec<String> {
+    let calls = line.gh.calls();
+    let said = calls.iter().map(|call| {
+        let args = call["argv"].as_array().expect("arguments").iter();
+        args.filter_map(Value::as_str).collect::<Vec<_>>().join(" ")
+    });
+    said.filter(|call| !call.starts_with("api graphql"))
+        .collect()
+}
+
+fn github(line: &Line, pull: Value, writes: &[Value]) {
+    line.answer(&[pull]);
+    let read = line.gh.state();
+    let mut routes = vec![json!({"argv": ["api", "graphql"], "stdout": read["stdout"]})];
+    routes.extend(writes.iter().cloned());
+    line.gh.set(&json!({ "routes": routes }));
+}
+
+fn told(env: &Env) -> Vec<String> {
+    let open = env.storage.open_events().expect("events");
+    open.into_iter()
+        .filter(|event| event.subject.starts_with("order:"))
+        .map(|event| event.body["error"].as_str().expect("why").to_string())
+        .collect()
+}
+
+#[test]
+fn fleet_brings_the_base_in_and_opens_the_pr_without_its_agent() {
+    run(async {
+        let line = Line::new(PROVEN).await;
+        line.hand_plan();
+        let orders = line.orders();
+        // The base moved.
+        git(
+            &line.made.seed,
+            &["commit", "--quiet", "--allow-empty", "-m", "base"],
+        );
+        git(&line.made.seed, &["push", "--quiet", "origin", "HEAD:main"]);
+        let update = |exit: u8| json!({"argv": ["api", "-X", "PUT"], "stdout": "{}", "exit": exit});
+        github(&line, line.pull(|_| {}), &[update(0)]);
+        let id = line.thread().id;
+        line.env
+            .storage
+            .set_thread_state(&id, ThreadState::Sleeping, &ThreadFields::default())
+            .expect("asleep");
+        // GitHub still shows the old commit the second time.
+        for _ in 0..2 {
+            orders.sweep().await.expect("sweep");
+        }
+        let head = line.head();
+        assert_eq!(
+            writes(&line),
+            [format!(
+                "api -X PUT --hostname github.com repos/acme/web/pulls/7/update-branch -f expected_head_sha={head}"
+            )]
+        );
+        assert!(wakes(&line.env).is_empty(), "its agent has nothing to do");
+
+        // As GitHub leaves the branch, then the PR.
+        git(&line.dir, &["fetch", "--quiet", "origin", "main"]);
+        git(&line.dir, &["merge", "--quiet", "--no-edit", "FETCH_HEAD"]);
+        let ready = |exit: u8| json!({"argv": ["pr", "ready"], "stdout": "", "exit": exit});
+        github(&line, line.pull(|_| {}), &[ready(1)]);
+        orders.sweep().await.expect("sweep");
+        let next = show(&orders, &line.id)["next"].clone();
+        assert_eq!(next["who"], "fleet", "nobody merges a draft: {next}");
+        github(&line, line.pull(|_| {}), &[ready(0)]);
+        line.gh.forget_calls();
+        for _ in 0..2 {
+            orders.sweep().await.expect("sweep");
+        }
+        assert_eq!(writes(&line), ["pr ready 7 --repo github.com/acme/web"]);
+        let shown = show(&orders, &line.id);
+        assert_eq!(
+            (&shown["phase"], &shown["next"]["who"]),
+            (&json!("ready"), &json!("owner"))
+        );
+
+        // Another PR takes its place on the same commit.
+        let other = line.pull(|pull| pull["number"] = json!(8));
+        github(&line, other, &[ready(0)]);
+        line.gh.forget_calls();
+        orders.sweep().await.expect("sweep");
+        assert_eq!(writes(&line), ["pr ready 8 --repo github.com/acme/web"]);
+    });
+}
+
+#[test]
+fn a_base_that_conflicts_goes_back_to_the_agent() {
+    run(async {
+        let line = Line::new(PROVEN).await;
+        line.hand_plan();
+        let orders = line.orders();
+        git(
+            &line.made.seed,
+            &["commit", "--quiet", "--allow-empty", "-m", "base"],
+        );
+        git(&line.made.seed, &["push", "--quiet", "origin", "HEAD:main"]);
+        let refused = json!({"argv": ["api", "-X", "PUT"], "stderr": "merge conflict", "exit": 1});
+        github(&line, line.pull(|_| {}), &[refused]);
+        let id = line.thread().id;
+        line.env
+            .storage
+            .set_thread_state(&id, ThreadState::Sleeping, &ThreadFields::default())
+            .expect("asleep");
+        orders.sweep().await.expect("sweep");
+        assert_eq!(writes(&line).len(), 1);
+        assert!(wakes(&line.env)[0].contains("base.current: main moved"));
+        orders.sweep().await.expect("sweep");
+        assert_eq!(writes(&line).len(), 1, "once per commit");
+    });
+}
+
+#[test]
+fn an_order_that_waits_for_its_owner_tells_them_until_it_goes_on() {
+    run(async {
+        let line = Line::new(PROVEN).await;
+        line.hand_plan();
+        let orders = line.orders();
+        line.answer(&[line.pull(|pull| pull["state"] = json!("CLOSED"))]);
+        for _ in 0..2 {
+            orders.sweep().await.expect("sweep");
+            let told = told(&line.env);
+            assert_eq!(told.len(), 1);
+            assert!(told[0].contains("PR #7 is closed"), "{told:?}");
+        }
+        // One that is not read says nothing new, and takes nothing back.
+        line.gh.set(&json!({"stderr": "down", "exit": 1}));
+        orders.sweep().await.expect("sweep");
+        assert_eq!(told(&line.env).len(), 1);
+        line.answer(&[line.pull(|_| {})]);
+        orders.sweep().await.expect("sweep");
+        assert!(told(&line.env).is_empty());
+    });
+}
+
+#[test]
+fn a_test_the_change_removes_is_shown_with_the_merge() {
+    run(async {
+        let line = Line::new(PROVEN).await;
+        line.hand_plan();
+        line.commit("tests/a.test.ts");
+        std::fs::write(Path::new(&line.dir).join("tests/a.test.ts"), "it.skip('a')")
+            .expect("write");
+        git(&line.dir, &["commit", "--quiet", "-am", "skip"]);
+        let shown = line.look(&[line.pull(|_| {})]).await;
+        assert_eq!(
+            shown["weakened"],
+            json!(["tests/a.test.ts (adds `it.skip`)"])
+        );
+        let action = shown["next"]["action"].as_str().expect("action");
+        assert!(action.contains("look first at tests/a.test.ts"), "{action}");
     });
 }

@@ -1724,7 +1724,20 @@ impl Prs {
                 && self
                     .owner_of(&pr.repo, &pr.branch, &watched, None)?
                     .is_some();
-            let ordered = !pr.fork && self.order_on(&pr.repo, &pr.branch, &watched)?.is_some();
+            let order = if pr.fork {
+                None
+            } else {
+                self.order_on(&pr.repo, &pr.branch, &watched)?
+            };
+            let ordered = order.is_some();
+            // An order says itself when its PR may ship.
+            let ready = match order {
+                Some(order) => self
+                    .storage()
+                    .order(&order)?
+                    .is_some_and(|order| order.ships(pr.number, &pr.head) && !pr.draft),
+                None => pr_ready(pr),
+            };
             let found = Found {
                 other_pr_worker,
                 prev,
@@ -1732,7 +1745,7 @@ impl Prs {
                 baseline,
                 observed_at,
                 owner: owner.as_ref(),
-                ready: pr_ready(pr) && !ordered,
+                ready,
                 ordered,
             };
             self.diff(&found, &open, &mut changes)?;
@@ -2286,7 +2299,8 @@ impl Prs {
             url: pr.url.clone(),
             title: pr.title.clone(),
             draft: pr.draft,
-            ready,
+            // An order's first word on its PR is news, even in a first look.
+            ready: ready && !(found.baseline && found.ordered),
             red: if red {
                 Some(pr.head.clone())
             } else {

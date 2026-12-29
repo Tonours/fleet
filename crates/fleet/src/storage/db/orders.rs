@@ -56,6 +56,18 @@ pub struct Order {
     pub seen: Option<String>,
 }
 
+impl Order {
+    /// Whether the order is ready with this very commit of this PR.
+    pub fn ships(&self, number: i64, head: &str) -> bool {
+        let seen: Option<Value> = self
+            .seen
+            .as_deref()
+            .and_then(|seen| serde_json::from_str(seen).ok());
+        self.phase == OrderPhase::Ready
+            && seen.is_some_and(|seen| seen["number"] == number && seen["head"] == head)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct OrderFact {
     pub kind: String,

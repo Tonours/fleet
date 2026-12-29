@@ -511,6 +511,7 @@ pub fn event_actions(
         EventKind::Feedback => vec![("start", "Handle feedback", true)],
         EventKind::Red => vec![("start", "Fix CI", true)],
         EventKind::Conflict => vec![("start", "Fix conflicts", true)],
+        EventKind::Thread if event.text("why") == "order" => Vec::new(),
         EventKind::Thread => vec![("retry", "Relaunch", true), resolve],
         EventKind::Ticket => vec![("retry", "Relaunch", true)],
         EventKind::Pane if thread.is_none() => Vec::new(),
@@ -594,6 +595,7 @@ fn event_title(event: &OwnerEvent) -> String {
         EventKind::Ended => format!("PR #{number} closed"),
         EventKind::Pane if event.text("why") == "idle" => "Thread idle".to_string(),
         EventKind::Pane => "Pane blocked".to_string(),
+        EventKind::Thread if event.text("why") == "order" => "Order waits for you".to_string(),
         EventKind::Thread => "Thread failed".to_string(),
         EventKind::Ticket if body["state"].as_str() == Some("starting") => {
             "Ticket stuck starting".to_string()
@@ -646,7 +648,8 @@ fn event_body(event: &OwnerEvent) -> (Vec<Value>, String) {
                 text(&format!(" · {}", said("project"))),
             ]));
             if let Some(error) = body["error"].as_str().filter(|error| !error.is_empty()) {
-                blocks.extend(labeled("Error:", error));
+                let order = event.text("why") == "order";
+                blocks.extend(labeled(if order { "Why:" } else { "Error:" }, error));
             }
             said("slug")
         }

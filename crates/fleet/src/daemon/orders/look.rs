@@ -8,11 +8,14 @@ use crate::harness::run::{ReadCommandOptions, read_command};
 use crate::json::sha256_hex;
 use crate::storage::db::Order;
 use crate::time::parse_ms;
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::sync::LazyLock;
 
 const TIMEOUT_MS: u64 = 30_000;
 const PAGE: u64 = 100;
+const SHOWN: usize = 5;
 
 const READ: &str = "query($owner:String!,$name:String!,$branch:String!){repository(owner:$owner,name:$name){pullRequests(headRefName:$branch,first:100,orderBy:{field:CREATED_AT,direction:DESC}){totalCount nodes{number url state isDraft isCrossRepository createdAt headRefOid baseRefName mergeCommit{oid} baseRef{target{oid} rules(first:100){totalCount nodes{type parameters{... on RequiredStatusChecksParameters{requiredStatusChecks{context integrationId}}}}} branchProtectionRule{requiredStatusChecks{context app{databaseId}}}} commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){totalCount nodes{... on CheckRun{name status conclusion checkSuite{app{databaseId}}} ... on StatusContext{context state}}}}}}}}}}}";
 
@@ -63,6 +66,10 @@ pub struct Pull {
     pub change: String,
     /// The first path that asks for more than the order's tier.
     pub raised: Option<String>,
+    /// Where the change removes a test or keeps one from running. It proves
+    /// nothing wrong: it is what the reviewer and the owner look at first.
+    #[serde(default)]
+    pub weakened: Vec<String>,
 }
 
 /// One entry of the answer, before git is asked.
@@ -220,6 +227,7 @@ fn read(now: &[Value], earlier: &[Value]) -> Result<Option<Read>, String> {
             fork: String::new(),
             change: String::new(),
             raised: None,
+            weakened: Vec::new(),
         },
         onto,
     }))
@@ -243,6 +251,77 @@ fn print(raw: &str) -> String {
         .map(|(header, path)| format!("{header}\0{path}\0"))
         .collect();
     sha256_hex(&kept.concat())
+}
+
+/// What keeps a test from running, or runs it alone, by language.
+static MUTED: LazyLock<Vec<(&str, Regex)>> = LazyLock::new(|| {
+    let js = r"\b(?:it|test|describe|suite)\.(?:skip|only|fixme|todo)\b|\bx(?:it|describe|test)\(";
+    [
+        ("rs", r"#\[(?:cfg_attr\(.*)?ignore\b"),
+        ("js jsx mjs cjs ts tsx mts cts vue svelte", js),
+        (
+            "py",
+            r"\bskip(?:if|If|Unless|Test)?\(|@pytest\.mark\.(?:skip|xfail)",
+        ),
+        ("go", r"\b[tb]\.Skip"),
+        ("java kt scala", r"@(?:Disabled|Ignore)\b"),
+        ("rb", r"\bx(?:it|describe|context)\b|\bskip\b"),
+    ]
+    .into_iter()
+    .map(|(ends, mark)| (ends, Regex::new(mark).expect("a valid pattern")))
+    .collect()
+});
+
+fn is_test(path: &str) -> bool {
+    let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+    let named = [".test.", ".spec.", "_test.", "_spec."];
+    folder
+        .split('/')
+        .any(|part| ["test", "tests", "__tests__", "spec"].contains(&part))
+        || named.iter().any(|part| name.contains(part))
+        || name.starts_with("test_")
+}
+
+/// Where a change removes a test file or adds what keeps a test from running.
+fn weakened(raw: &str, diff: &str) -> Vec<String> {
+    let gone = files(raw).filter(|(header, path)| header.ends_with(" D") && is_test(path));
+    let mut found: Vec<String> = gone.map(|(_, path)| format!("{path} (deleted)")).collect();
+    let (mut file, mut mark, mut head) = ("", None, true);
+    // What the lines a hunk removes already had: a line that moves adds nothing.
+    let mut had: Vec<&str> = Vec::new();
+    for line in diff.lines() {
+        if line.starts_with("diff --git ") {
+            head = true;
+        } else if line.starts_with("@@ ") {
+            head = false;
+            had.clear();
+        } else if let Some(path) = line.strip_prefix("+++ b/").filter(|_| head) {
+            file = path;
+            let end = path.rsplit_once('.').map_or("", |(_, end)| end);
+            let of = |(ends, _): &&(&str, Regex)| ends.split(' ').any(|one| one == end);
+            mark = MUTED.iter().find(of).map(|(_, mark)| mark);
+        } else if !head && let Some(said) = mark.and_then(|mark: &Regex| mark.find(line)) {
+            let said = said.as_str();
+            if line.starts_with('-') {
+                had.push(said);
+                continue;
+            }
+            if let Some(at) = had.iter().position(|one| *one == said) {
+                had.remove(at);
+                continue;
+            }
+            let said = format!("{file} (adds `{said}`)");
+            if !found.contains(&said) {
+                found.push(said);
+            }
+        }
+    }
+    let more = found.len().saturating_sub(SHOWN);
+    found.truncate(SHOWN);
+    if more > 0 {
+        found.push(format!("{more} more"));
+    }
+    found
 }
 
 /// The first of `raw`'s paths with a part that `floors` names, whatever its case.
@@ -374,6 +453,44 @@ impl Orders {
         pull.change = print(&raw);
         pull.fork = fork.to_string();
         pull.raised = raised(&raw, floors);
+        pull.weakened = match super::seen(order) {
+            Some(seen) if (&seen.fork, &seen.head) == (&pull.fork, &pull.head) => seen.weakened,
+            _ => {
+                let args = ["-c", "core.quotePath=false", "diff", "-U0", "--no-color"];
+                let plain = ["--no-ext-diff", "--no-textconv", "--no-renames"];
+                let diff = [&args[..], &plain, &[fork, &pull.head]].concat();
+                // A diff too long to read hides no more than the marks.
+                match self.git(repo, &diff).await {
+                    Ok(diff) => weakened(&raw, &diff),
+                    Err(_) => {
+                        let mut found = weakened(&raw, "");
+                        found.push("marks not looked for: its diff cannot be read".into());
+                        found
+                    }
+                }
+            }
+        };
         Ok(Some(pull))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::weakened;
+
+    #[test]
+    fn a_test_removed_or_kept_from_running_is_named() {
+        let raw = ":100644 000000 a b D\0tests/gone.rs\0:100644 000000 a b D\0src/old.rs\0:100644 100644 a b M\0src/a.rs\0";
+        let diff = "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1 +1,2 @@\n-let a = 1;\n+    #[ignore = \"slow\"]\n+let rest = all.skip(1);\n\
+            diff --git a/web/a.test.ts b/web/a.test.ts\n--- a/web/a.test.ts\n+++ b/web/a.test.ts\n@@ -1,0 +2 @@\n+test.skip('x', () => {});\n+++ b/not/a/file.rs\n@@ -9 +10 @@\n-it.skip('old')\n+it.skip('new')\n\
+            diff --git a/notes.md b/notes.md\n--- a/notes.md\n+++ b/notes.md\n@@ -1,0 +2 @@\n+it.skip is a word here\n";
+        assert_eq!(
+            weakened(raw, diff),
+            [
+                "tests/gone.rs (deleted)",
+                "src/a.rs (adds `#[ignore`)",
+                "web/a.test.ts (adds `test.skip`)"
+            ]
+        );
     }
 }

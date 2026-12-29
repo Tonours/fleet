@@ -26,6 +26,7 @@ struct Workflow {
     wakes: Option<u8>,
     steps: Vec<Step>,
     guidance: Vec<String>,
+    #[serde(default)]
     dismissed: Vec<String>,
 }
 
@@ -101,7 +102,9 @@ pub struct Reply {
     refused: Option<String>,
     workflow: Workflow,
     recipe: Recipe,
+    #[serde(default)]
     lessons: Vec<Lesson>,
+    #[serde(default)]
     effects: Vec<Effect>,
     families: Vec<String>,
 }

@@ -256,8 +256,14 @@ export function LineEditor({ scope, project, offline }: { scope: Scope; project:
     try {
       const reply = await exchange(scope, 'line', { project, revision: revision ?? undefined, workflow: whole });
       if (reply.refused) {
-        // The draft stays, against the line as it is now.
-        setRead(reply);
+        // The draft stays, against the line as it is now, if it still asks something else.
+        const typed = drafts.get(key);
+        const left = typed && written(typed.draft, reply.workflow.dismissed);
+        if (left && changes(reply.workflow, left, reply.recipe.wakes).length) setRead(reply);
+        else {
+          drafts.delete(key);
+          show(reply);
+        }
         setSaid({ tone: 'bad', text: `${refusal(reply.refused)}.` });
       } else {
         // Another window of this line can have gone on writing.

@@ -17,7 +17,7 @@ No model decides where an order stands. The daemon reads the plan, the PR, the c
 1. Install Etabli's workflow in the Claude home, as `workflow/`. Orders read `workflow/runtime/factory-recipe.json` there, and reviews run `scripts/run-reviewer` beside it.
 2. Log in at least two of the reviewers of Etabli's pool, such as Claude Code and Codex. The one that reviews is never of a family that wrote the change.
 3. On GitHub, have a rule on the default branch require at least one check. Without one, Fleet holds the order: nothing would prove the change.
-4. Add `orders: true` to the project's file ([Configuration](configuration.md#project-files)), then restart the daemon.
+4. Add `orders: true` to the project's file ([Configuration](configuration.md#projects)), then restart the daemon.
 
 `fleet order workflow <project>` then shows the line its orders will follow.
 

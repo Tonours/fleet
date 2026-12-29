@@ -2547,22 +2547,19 @@ fn what_comes_back_in_the_orders_of_a_project_is_proposed_once_and_never_applied
         // What came only since the answer is told too.
         let one = json!({"steps": [{"name": "tests", "ask": "name them"}]});
         let lost = |what: &str| handed_over(&json!([]), &json!([what]));
-        closed(
-            &env,
-            &made.clone,
-            "h",
-            Some(&one),
-            &lost("removes a.test.ts"),
-        );
+        let gone = lost("removes a.test.ts");
+        // One of the first time the line had it.
+        closed(&env, &made.clone, "early", Some(&one), &[]);
         let unread = "marks not looked for: its diff cannot be read";
         for slug in ["i", "j"] {
             closed(&env, &made.clone, slug, None, &lost(unread));
         }
+        closed(&env, &made.clone, "h", Some(&one), &gone);
         let saved = set_line(&orders, &shown["revision"], &one).expect("saved");
         let effects = saved["effects"].as_array().expect("effects");
         let tests = effects.iter().find(|one| one["id"] == "tests");
         let tests = tests.expect("an effect");
-        assert_eq!(tests["before"]["seen"], 0);
+        assert_eq!(tests["before"], json!({"seen": 0, "of": 2}));
         assert_eq!(tests["after"], json!({"seen": 1, "of": 1}));
 
         // An order does not keep what its owner refused.

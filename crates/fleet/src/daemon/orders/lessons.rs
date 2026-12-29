@@ -253,6 +253,9 @@ impl Orders {
     /// came of the answers it has.
     pub(super) fn lessons(&self, project: &str, line: &Workflow) -> CallResult<(Value, Value)> {
         let told = self.told(project)?;
+        // An order follows the line of the day it started, whenever it closed.
+        let mut started: Vec<&Told> = told.iter().collect();
+        started.sort_by(|a, b| b.order.created_at.cmp(&a.order.created_at));
         let all: BTreeSet<&Trouble> = told.iter().flat_map(|one| one.troubles.iter()).collect();
         let (mut lessons, mut effects) = (Vec::new(), Vec::new());
         for trouble in all {
@@ -260,13 +263,17 @@ impl Orders {
             let id = trouble.id();
             let about = json!({ "id": id, "kind": trouble.kind(), "value": trouble.value() });
             if answer.held_by(line) {
-                let side = |held: bool| -> Vec<&Told> {
-                    let same = told.iter().filter(|one| answer.held_by(&one.line) == held);
-                    same.take(LAST).collect()
+                // An answer can have been there, left, and come back: only this time counts.
+                let side = |from: usize, held: bool| {
+                    let rest = started[from..].iter();
+                    rest.take_while(|one| answer.held_by(&one.line) == held)
+                        .count()
                 };
+                let after = side(0, true);
+                let before = side(after, false);
                 let mut shown = about;
-                shown["before"] = count(&side(false), trouble);
-                shown["after"] = count(&side(true), trouble);
+                shown["before"] = count(&started[after..after + before.min(LAST)], trouble);
+                shown["after"] = count(&started[..after.min(LAST)], trouble);
                 if shown["before"]["seen"] != 0 || shown["after"]["seen"] != 0 {
                     effects.push(shown);
                 }

@@ -294,19 +294,24 @@ test('What came back in the last orders is proposed, and only the owner adds it'
   const proposed = editor(page).getByRole('region', { name: 'Propositions' }).getByRole('listitem');
   await expect(proposed).toHaveCount(2);
   await expect(proposed.first()).toContainText('2 des 6 derniers ordres : export, menu');
+  // Another window changed the line: that is said, and nothing is left stuck.
+  chat.factory.lines.web = { revision: 'r7', workflow: { ...plain, keep: ['db'] } };
+  await proposed.last().getByRole('button', { name: 'Écarter' }).click();
+  await expect(editor(page).getByRole('alert')).toContainText('Cette ligne a changé entre-temps');
+  await expect(proposed.last().getByRole('button', { name: 'Écarter' })).toBeEnabled();
   await proposed.first().getByRole('button', { name: 'Ajouter à la ligne' }).click();
   await expect(proposed).toHaveCount(1);
   await expect(editor(page).getByLabel('Consignes pour l’agent')).toHaveValue(guidance);
-  expect(chat.factory.lines.web.revision).toBe(null);
+  expect(chat.factory.lines.web.revision).toBe('r7');
   // Putting one aside sends no part of the draft, and keeps it.
   await proposed.getByRole('button', { name: 'Écarter' }).click();
   await expect(proposed).toHaveCount(0);
   await expect(editor(page).getByRole('status')).toContainText('Proposition écartée');
-  expect(chat.factory.lines.web.workflow).toEqual({ ...plain, dismissed: ['stall'] });
+  expect(chat.factory.lines.web.workflow).toEqual({ ...plain, keep: ['db'], dismissed: ['stall'] });
   await editor(page).getByRole('button', { name: 'Revoir le changement' }).click();
   await editor(page).getByRole('button', { name: 'Enregistrer' }).click();
   await expect(editor(page).getByRole('status')).toContainText('Enregistré');
-  expect(chat.factory.lines.web.workflow).toEqual({ ...plain, guidance: [guidance], dismissed: ['stall'] });
+  expect(chat.factory.lines.web.workflow).toEqual({ ...plain, keep: ['db'], guidance: [guidance], dismissed: ['stall'] });
   await editor(page).getByText('Ce que tes ajouts ont changé').click();
   await expect(editor(page)).toContainText('avant, 3 sur 10 ordres ; depuis, 1 sur 4 ordres');
   // What another window put aside meanwhile stays aside.
@@ -317,5 +322,5 @@ test('What came back in the last orders is proposed, and only the owner adds it'
     await editor(page).getByRole('button', { name: 'Enregistrer' }).click();
     await expect(editor(page).getByRole('button', { name: 'Enregistrer' })).toHaveCount(0);
   }
-  expect(chat.factory.lines.web.workflow).toEqual({ ...plain, guidance: ['Utilise npm.'], dismissed: ['stall', 'tests'] });
+  expect(chat.factory.lines.web.workflow).toEqual({ ...plain, keep: ['db'], guidance: ['Utilise npm.'], dismissed: ['stall', 'tests'] });
 });

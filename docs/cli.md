@@ -432,7 +432,7 @@ Shows the line of a project: the evidence and the floors of Etabli's recipe, and
 
 None of them removes anything the recipe asks ([ADR 0056](adr/0056-a-project-may-only-strengthen-its-line.md)).
 
-`lessons` proposes one addition for each trouble that came back in the last ten closed orders and that the line does not answer yet. `effects` gives, for each one it answers, in how many orders it came before and after, ten on each side at most, among the last 40 that closed. Fleet never adds one itself ([ADR 0057](adr/0057-a-line-learns-only-by-its-owner.md)).
+`lessons` proposes one addition for each trouble that came back in the last ten closed orders and that the line does not answer yet. `effects` gives, for each one it answers, in how many orders it came before and after, ten on each side at most, among the last 40 that closed and since the last time it was added. Fleet never adds one itself ([ADR 0057](adr/0057-a-line-learns-only-by-its-owner.md)).
 
 | Trouble | Comes back in | Proposal |
 |---|---|---|

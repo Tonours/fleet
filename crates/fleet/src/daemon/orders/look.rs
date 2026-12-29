@@ -17,7 +17,11 @@ const TIMEOUT_MS: u64 = 30_000;
 const PAGE: u64 = 100;
 const SHOWN: usize = 5;
 
-const READ: &str = "query($owner:String!,$name:String!,$branch:String!){repository(owner:$owner,name:$name){pullRequests(headRefName:$branch,first:100,orderBy:{field:CREATED_AT,direction:DESC}){totalCount nodes{number url state isDraft isCrossRepository createdAt headRefOid baseRefName mergeCommit{oid} baseRef{target{oid} rules(first:100){totalCount nodes{type parameters{... on RequiredStatusChecksParameters{requiredStatusChecks{context integrationId}}}}} branchProtectionRule{requiredStatusChecks{context app{databaseId}}}} commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){totalCount nodes{... on CheckRun{name status conclusion checkSuite{app{databaseId}}} ... on StatusContext{context state}}}}}}}}}}}";
+const READ: &str = "query($owner:String!,$name:String!,$branch:String!){repository(owner:$owner,name:$name){pullRequests(headRefName:$branch,first:100,orderBy:{field:CREATED_AT,direction:DESC}){totalCount nodes{number url state isDraft isCrossRepository createdAt headRefOid baseRefName mergeCommit{oid} baseRef{target{oid} rules(first:100){totalCount nodes{type parameters{... on RequiredStatusChecksParameters{requiredStatusChecks{context integrationId}}}}} branchProtectionRule{requiredStatusChecks{context app{databaseId}}} refUpdateRule{requiredStatusCheckContexts}} commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){totalCount pageInfo{endCursor} nodes{... on CheckRun{name status conclusion checkSuite{app{databaseId}}} ... on StatusContext{context state}}}}}}}}}}}";
+/// The checks of one PR past the first page.
+const MORE: &str = "query($owner:String!,$name:String!,$number:Int!,$after:String!){repository(owner:$owner,name:$name){pullRequest(number:$number){commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100,after:$after){totalCount pageInfo{endCursor} nodes{... on CheckRun{name status conclusion checkSuite{app{databaseId}}} ... on StatusContext{context state}}}}}}}}}}";
+/// A PR with more pages of checks than this has none that is read.
+const MORE_PAGES: usize = 9;
 
 /// Where a required check stands on the head commit. Only `Passed` is a pass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -98,7 +102,9 @@ fn whole(connection: &Value) -> Option<&Vec<Value>> {
     (connection["totalCount"].as_u64()? == nodes.len() as u64).then_some(nodes)
 }
 
-/// The checks the base's rules and its classic protection ask for.
+/// The checks the base's rules and its classic protection ask for. GitHub shows
+/// that protection to an administrator alone. It tells anyone else who may write
+/// the names, without the app that each check must come from.
 fn required(base: &Value) -> Result<Vec<(String, Option<i64>)>, String> {
     let rules =
         whole(&base["rules"]).ok_or_else(|| format!("its base has more than {PAGE} rules"))?;
@@ -117,6 +123,15 @@ fn required(base: &Value) -> Result<Vec<(String, Option<i64>)>, String> {
         let check = (text(name)?, app);
         if !asked.contains(&check) {
             asked.push(check);
+        }
+    }
+    if base["branchProtectionRule"].is_null() {
+        let names = base["refUpdateRule"]["requiredStatusCheckContexts"].as_array();
+        for name in names.into_iter().flatten() {
+            let name = text(name)?;
+            if !asked.iter().any(|(known, _)| *known == name) {
+                asked.push((name, None));
+            }
         }
     }
     Ok(asked)
@@ -360,22 +375,11 @@ impl Orders {
         Ok(id.trim().to_string())
     }
 
-    /// The PRs of one branch, as GitHub tells them.
-    async fn ask(&self, gh: &str, owner: &str, name: &str, branch: &str) -> Result<Value, String> {
-        let args = [
-            "api".to_string(),
-            "graphql".into(),
-            "-f".into(),
-            format!("branch={branch}"),
-            "--hostname".into(),
-            "github.com".into(),
-            "-f".into(),
-            format!("query={READ}"),
-            "-f".into(),
-            format!("owner={owner}"),
-            "-f".into(),
-            format!("name={name}"),
-        ];
+    async fn ask(&self, gh: &str, query: &str, fields: &[&str]) -> Result<Value, String> {
+        let mut args = vec!["api".to_string(), "graphql".into()];
+        args.extend(fields.iter().map(ToString::to_string));
+        args.extend(["--hostname".into(), "github.com".into()]);
+        args.extend(["-f".into(), format!("query={query}")]);
         let options = ReadCommandOptions {
             health: self.storage.health_recorder(),
             env: Some(env_with_gh()),
@@ -384,6 +388,40 @@ impl Orders {
         let answer = read_command(gh, &args, TIMEOUT_MS, Some(&options)).await;
         let answer = crate::daemon::gh::checked(answer, |line| (self.log)(line))?;
         serde_json::from_str(&answer).map_err(|error| error.to_string())
+    }
+
+    /// Adds the checks of a PR that its first page left out. One that cannot be read
+    /// leaves the list short, and a short list proves nothing.
+    async fn complete(&self, gh: &str, owner: &str, name: &str, pr: &mut Value) {
+        let number = format!("number={}", pr["number"]);
+        for _ in 0..MORE_PAGES {
+            let commit = &mut pr["commits"]["nodes"][0]["commit"];
+            let contexts = &commit["statusCheckRollup"]["contexts"];
+            let Some(after) = contexts["pageInfo"]["endCursor"].as_str() else {
+                return;
+            };
+            if whole(contexts).is_some() {
+                return;
+            }
+            let after = format!("after={after}");
+            let fields = ["-F", &number, "-f", &after, "-f", owner, "-f", name];
+            let Ok(answer) = self.ask(gh, MORE, &fields).await else {
+                return;
+            };
+            let next =
+                &answer["data"]["repository"]["pullRequest"]["commits"]["nodes"][0]["commit"];
+            let page = &next["statusCheckRollup"]["contexts"];
+            let (true, Some(more)) = (next["oid"] == commit["oid"], page["nodes"].as_array())
+            else {
+                return;
+            };
+            let known = &mut commit["statusCheckRollup"]["contexts"];
+            known["totalCount"] = page["totalCount"].clone();
+            known["pageInfo"] = page["pageInfo"].clone();
+            if let Some(nodes) = known["nodes"].as_array_mut() {
+                nodes.extend(more.iter().cloned());
+            }
+        }
     }
 
     /// The order's PR as it stands, none when its branches have none.
@@ -400,10 +438,18 @@ impl Orders {
             .ok_or_else(|| format!("{repo} has no GitHub origin"))?[1]
             .to_string();
         let (owner, name) = slug.split_once('/').unwrap_or_default();
+        let (owner, name) = (format!("owner={owner}"), format!("name={name}"));
         let (mut now, mut earlier, mut unread) = (Vec::new(), Vec::new(), None);
         for branch in &order.branches {
-            let answer = self.ask(gh, owner, name, branch).await;
-            match answer.and_then(|answer| own(&answer, &order.created_at)) {
+            let on = format!("branch={branch}");
+            let answer = self
+                .ask(gh, READ, &["-f", &on, "-f", &owner, "-f", &name])
+                .await;
+            let mut prs = answer.and_then(|answer| own(&answer, &order.created_at));
+            for pr in prs.iter_mut().flatten() {
+                self.complete(gh, &owner, &name, pr).await;
+            }
+            match prs {
                 Ok(prs) if order.branch.as_ref() == Some(branch) => now = prs,
                 Ok(prs) => earlier.extend(prs),
                 Err(why) => unread = Some(why),

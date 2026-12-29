@@ -2736,11 +2736,17 @@ fn a_long_ticket_still_fits_the_request_of_an_order() {
         fake.linear_sees(&[&one]);
         let linear = fake.factory();
         linear.linear.poll().await;
-        linear.poll().await;
+        let said = "Redirect to /home.";
+        answer(&fake.storage, &fake.ticket("i-1"), Some("go"), Some(said));
+        linear.linear.poll().await;
+        linear.linear.poll().await;
         let orders = fake.orders.borrow();
         let task = orders[0]["task"].as_str().expect("task");
         assert!((65_000..=64 * 1024).contains(&task.len()), "{}", task.len());
         assert!(task.starts_with("ENG-1: "));
+        assert!(task.contains(&format!(
+            "\n\nThe owner's clarification:\n{said}\n\nThe Linear"
+        )));
         assert!(task.ends_with("(cut here: the rest is in Linear)"));
     });
 }

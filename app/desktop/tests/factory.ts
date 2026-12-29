@@ -46,6 +46,8 @@ export function factoryPeer(now: number) {
     /** Closed orders of one page. */
     size: 25,
     failure: undefined as string | undefined,
+    /** An order whose own reading fails. */
+    lost: undefined as string | undefined,
     calls: [] as Request[],
     handle,
   };
@@ -54,6 +56,7 @@ export function factoryPeer(now: number) {
     if (peer.failure) return peer.failure;
     const at = new Date(now).toISOString();
     if ('order' in q) {
+      if (peer.lost === q.order) return 'timeout';
       const found = peer.orders.find(({ id }) => id === q.order);
       return found ? { version: 1, at, order: found } : 'rejected';
     }

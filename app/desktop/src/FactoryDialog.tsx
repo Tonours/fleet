@@ -239,21 +239,21 @@ interface Props {
  */
 export function Factory({ scope, connection, close }: Props) {
   const [page, setPage] = useState<OrderPage>();
-  /** Every closed order read so far, the latest first. One that leaves the first page keeps its place. */
-  const [closed, setClosed] = useState<OrderRow[]>([]);
-  /** Where the older ones go on, once some were asked for. */
-  const [older, setOlder] = useState<{ next: string | null }>();
+  /** Every closed order read so far, the latest first, and where the older ones go on. */
+  const [past, setPast] = useState<{ rows: OrderRow[]; next: string | null }>({ rows: [], next: null });
   const [picked, pick] = useState<string>();
-  const [order, setOrder] = useState<FullOrder>();
+  const [read, setRead] = useState<{ order: FullOrder; at: string }>();
+  /** Each reading says its own failure: one that works does not hide the other. */
   const [failure, setFailure] = useState<string>();
+  const [lost, setLost] = useState<string>();
   const [busy, setBusy] = useState(false);
   const detail = useRef<HTMLDivElement>(null);
 
-  const all = page ? groups({ open: page.open, closed }) : [];
+  const all = page ? groups({ open: page.open, closed: past.rows }) : [];
   const chosen = picked ?? all[0]?.rows[0].id;
   /** Changes when the chosen order does: it is then read at once. */
-  const moved = [...(page?.open ?? []), ...closed].find(({ id }) => id === chosen)?.movedAt;
-  const fail = (error: unknown) => setFailure(failures[failureOf(error)] ?? 'Lecture impossible');
+  const moved = [...(page?.open ?? []), ...past.rows].find(({ id }) => id === chosen)?.movedAt;
+  const why = (error: unknown) => failures[failureOf(error)] ?? 'Lecture impossible';
 
   // One reading at a time: a late answer never covers a newer one.
   useEffect(() => {
@@ -265,10 +265,14 @@ export function Factory({ scope, connection, close }: Props) {
         const reply = (await exchange(scope, 'orders', {})) as OrderPage;
         if (!live) return;
         setPage(reply);
-        setClosed((known) => joined(reply.closed, known));
+        setPast(({ rows, next }) => {
+          // A page that meets none of the known ones left some out: start again from it.
+          const meets = !reply.next || reply.closed.some(({ id }) => rows.some((row) => row.id === id));
+          return meets && rows.length ? { rows: joined(reply.closed, rows), next } : { rows: reply.closed, next: reply.next };
+        });
         setFailure(undefined);
       } catch (error) {
-        if (live) fail(error);
+        if (live) setFailure(why(error));
       }
       if (live) timer = setTimeout(() => void read(), again);
     };
@@ -281,15 +285,18 @@ export function Factory({ scope, connection, close }: Props) {
 
   // The order goes on being read while it is chosen, whatever the list does meanwhile.
   useEffect(() => {
+    setLost(undefined);
     if (!connection || !chosen) return;
     let live = true;
     let timer: ReturnType<typeof setTimeout>;
     const read = async () => {
       try {
         const reply = await exchange(scope, 'orders', { order: chosen });
-        if (live && 'order' in reply) setOrder(reply.order);
+        if (!live || !('order' in reply)) return;
+        setRead(reply);
+        setLost(undefined);
       } catch (error) {
-        if (live) fail(error);
+        if (live) setLost(why(error));
       }
       if (live) timer = setTimeout(() => void read(), again);
     };
@@ -301,23 +308,21 @@ export function Factory({ scope, connection, close }: Props) {
   }, [connection, chosen, moved]);
 
   async function more() {
-    const before = older ? older.next : page?.next;
-    if (busy || !before) return;
+    const before = past.next;
+    if (busy || !before || !connection) return;
     setBusy(true);
     try {
       const reply = (await exchange(scope, 'orders', { before })) as OrderPage;
-      setClosed((known) => joined(known, reply.closed));
-      setOlder({ next: reply.next });
+      setPast((known) => (known.next === before ? { rows: joined(known.rows, reply.closed), next: reply.next } : known));
     } catch (error) {
-      fail(error);
+      setFailure(why(error));
     }
     setBusy(false);
   }
 
   const now = scope.board.at;
   const waiting = page?.open.filter(({ who }) => who === 'owner').length ?? 0;
-  const shown = order?.id === chosen ? order : undefined;
-  const next = older ? older.next : page?.next;
+  const shown = read?.order.id === chosen ? read : undefined;
   return (
     <Dialog
       label="Usine"
@@ -387,14 +392,23 @@ export function Factory({ scope, connection, close }: Props) {
                 </ul>
               </section>
             ))}
-            {next && (
-              <Button variant="ghost" className="mx-3 justify-self-start" aria-disabled={busy} onClick={() => void more()}>
+            {past.next && (
+              <Button variant="ghost" className="mx-3 justify-self-start" aria-disabled={busy || !connection} onClick={() => void more()}>
                 Plus anciens
               </Button>
             )}
           </nav>
           <div ref={detail} className="min-w-0 max-w-[44rem]">
-            {shown ? <Detail key={shown.id} order={shown} now={now} /> : <p className="m-0 text-sm/5 text-muted-foreground">Lecture de l’ordre…</p>}
+            <div role="status" className="text-sm/5 empty:hidden">
+              {!shown && !lost && 'Lecture de l’ordre…'}
+              {lost && !failure && (
+                <StatusLabel as="p" tone="warning" className="m-0 mb-3">
+                  {lost}
+                  {shown && `. Cet ordre a été lu ${dated('à', shown.at, now)}.`}
+                </StatusLabel>
+              )}
+            </div>
+            {shown && <Detail key={shown.order.id} order={shown.order} now={now} />}
           </div>
         </div>
       )}

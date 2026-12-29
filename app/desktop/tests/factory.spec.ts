@@ -106,6 +106,37 @@ test('An order that closes while the older ones are shown leaves no gap', { tag:
   await expect(list(page).getByRole('button', { name: /Ordre/ })).toHaveText([/new/, /Ordre a/, /Ordre b/, /Ordre c/, /Ordre d/]);
 });
 
+test('More orders than one page that close at once start the list again', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  const { chat } = await open(page, undefined, true, true, {
+    now,
+    prepare: (chat) => {
+      chat.factory.enabled = true;
+      chat.factory.size = 2;
+      chat.factory.orders = ['a', 'b', 'c', 'd'].map((id) => order(id, 'delivered', now));
+    },
+  });
+  await tool(page, 'Usine');
+  await list(page).getByRole('button', { name: 'Plus anciens' }).click();
+  await expect(list(page).getByRole('button', { name: /Ordre/ })).toHaveCount(4);
+  chat.factory.orders = [...['x', 'y', 'z'].map((id) => order(id, 'delivered', now)), ...chat.factory.orders];
+  await page.clock.runFor(21_000);
+  await expect(list(page).getByRole('button', { name: /Ordre/ })).toHaveText([/Ordre x/, /Ordre y/]);
+  await list(page).getByRole('button', { name: 'Plus anciens' }).click();
+  await expect(list(page).getByRole('button', { name: /Ordre/ })).toHaveText([/Ordre x/, /Ordre y/, /Ordre z/, /Ordre a/]);
+});
+
+test('An order that is not read again says so while the list goes on', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  const { chat } = await start(page, [merge]);
+  await tool(page, 'Usine');
+  await expect(view(page).getByRole('heading', { level: 3, name: merge.title! })).toBeVisible();
+  chat.factory.lost = merge.id;
+  await page.clock.runFor(41_000);
+  await expect(view(page)).toContainText('Cet ordre a été lu');
+  await expect(view(page).getByRole('heading', { level: 3, name: merge.title! })).toBeVisible();
+});
+
 test('Without an order the factory says how to start one', { tag: '@flow' }, async ({ page }) => {
   await start(page, []);
   await tool(page, 'Usine');

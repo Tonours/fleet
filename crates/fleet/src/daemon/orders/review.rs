@@ -618,7 +618,7 @@ impl Orders {
         let quiet = ["-c", "core.hooksPath=/dev/null", "worktree", "add"];
         let add = [&quiet[..], &["--quiet", "--detach", &place, head]].concat();
         {
-            // Two at once can read each other's half-made folder, and fail.
+            // Two changes at once can read each other's half-made folder, and fail.
             let _alone = self.checkouts.lock().await;
             self.git(&order.repo, &add).await?;
         }
@@ -662,6 +662,7 @@ impl Orders {
 
     async fn drop_tree(&self, repo: &str, place: &str) {
         let args = ["worktree", "remove", "--force", place];
+        let _alone = self.checkouts.lock().await;
         if let Err(error) = self.git(repo, &args).await {
             (self.log)(&format!("orders: worktree {place} not removed: {error}"));
         }

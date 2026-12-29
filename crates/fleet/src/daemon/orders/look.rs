@@ -68,6 +68,7 @@ pub struct Pull {
     pub raised: Option<String>,
     /// Where the change removes a test or keeps one from running. It proves
     /// nothing wrong: it is what the reviewer and the owner look at first.
+    #[serde(default)]
     pub weakened: Vec<String>,
 }
 

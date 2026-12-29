@@ -106,7 +106,11 @@ impl Orders {
         match ran {
             Ok(_) => {
                 let what = if ready { "opened" } else { "update" };
-                self.note(id, what, &json!({ "head": pull.head }))?;
+                self.note(
+                    id,
+                    what,
+                    &json!({ "number": pull.number, "head": pull.head }),
+                )?;
             }
             Err(why) if last.is_none_or(|last| last.done || last.head != pull.head) => {
                 (self.log)(&format!(

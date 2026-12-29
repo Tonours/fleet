@@ -788,7 +788,9 @@ fn next(
     }
     if let (OrderPhase::Ready, Some(pull), None) = (order.phase, pull, judgement.first_missing()) {
         let facts = storage.order_facts(&order.id)?;
-        let opened = last(&facts, "opened").is_some_and(|fact| fact.body["head"] == pull.head);
+        let opened = last(&facts, "opened").is_some_and(|fact| {
+            (&fact.body["number"], &fact.body["head"]) == (&json!(pull.number), &json!(pull.head))
+        });
         if pull.draft && !opened {
             return Ok(("fleet", format!("takes {} out of draft", pull.url)));
         }

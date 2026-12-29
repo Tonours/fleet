@@ -1,14 +1,14 @@
 //! What the last orders of a project say of its line. Fleet counts what came
 //! back and names one thing to add for it. Its owner adds it, or not (ADR 0057).
 
-use super::look::{CheckState, Pull};
+use super::look::{CheckState, Pull, UNREAD_MARKS};
 use super::workflow::{Step, Workflow, added};
 use super::{Orders, WAKES};
 use crate::daemon::socket::CallResult;
 use crate::storage::db::{Order, OrderFact};
 use regex::Regex;
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::LazyLock;
 
@@ -16,12 +16,28 @@ use std::sync::LazyLock;
 const LAST: usize = 10;
 const READ: usize = 40;
 
-/// The first path of a finding: the file it is about.
-static PATH: LazyLock<Regex> = LazyLock::new(|| {
-    // The pattern is a constant, valid by construction.
-    Regex::new(r"(?:^|[\s`(:])((?:[A-Za-z0-9_.-]{1,60}/){1,12}[A-Za-z0-9_.-]{1,60}\.[a-z]{1,5})\b")
-        .expect("valid pattern")
+/// What went wrong in the closed orders of a project that count, by order.
+pub type Known = HashMap<String, Rc<BTreeSet<Trouble>>>;
+
+/// The file a finding is about: the one its `file:` line names, else the first
+/// path in it. A name goes on to its end, so that `a.ts.backup` is not `a.ts`.
+static PATHS: LazyLock<[Regex; 2]> = LazyLock::new(|| {
+    let name = r"[A-Za-z0-9_.-]{1,60}\.[A-Za-z0-9]{1,10}";
+    let end = r"(?:[^A-Za-z0-9_./-]|\.(?:\s|$)|$)";
+    let folder = "(?:[A-Za-z0-9_.-]{1,60}/)";
+    [
+        format!(r"(?mi)^[\s*-]{{0,6}}file[\s:*`]{{1,6}}({folder}{{0,12}}{name}){end}"),
+        format!(r"(?:^|[\s`(:])({folder}{{1,12}}{name}){end}"),
+    ]
+    // The patterns are constants, valid by construction.
+    .map(|pattern| Regex::new(&pattern).expect("valid pattern"))
 });
+
+fn file_of(text: &str) -> Option<&str> {
+    let found = PATHS.iter().find_map(|pattern| pattern.captures(text));
+    let path = found?.get(1)?.as_str();
+    (!path.split('/').any(|part| part == "..")).then_some(path)
+}
 
 /// Something that went wrong in an order, and can come back in the next one.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -161,9 +177,13 @@ fn troubles(facts: &[OrderFact]) -> BTreeSet<Trouble> {
         .filter_map(|fact| serde_json::from_value::<Pull>(fact.body["pull"].clone()).ok());
     for pull in pulls.filter(|pull| handed.contains(&pull.head.as_str())) {
         let failed = pull.checks.into_iter();
-        let failed = failed.filter(|check| check.state == CheckState::Failed);
+        // A name that could end the quotes around it stays out of a proposal.
+        let failed = failed.filter(|check| {
+            let plain = |c: char| c != '`' && !c.is_control();
+            check.state == CheckState::Failed && check.name.chars().all(plain)
+        });
         found.extend(failed.map(|check| Trouble::Check(check.name)));
-        if !pull.weakened.is_empty() {
+        if pull.weakened.iter().any(|what| what != UNREAD_MARKS) {
             found.insert(Trouble::Tests);
         }
     }
@@ -177,9 +197,9 @@ fn troubles(facts: &[OrderFact]) -> BTreeSet<Trouble> {
             }
             let text = one["text"].as_str().unwrap_or_default();
             if one["severity"] != "low"
-                && let Some(path) = PATH.captures(text)
+                && let Some(path) = file_of(text)
             {
-                found.insert(Trouble::File(path[1].to_string()));
+                found.insert(Trouble::File(path.to_string()));
             }
         }
     }
@@ -203,18 +223,15 @@ impl Orders {
     fn told(&self, project: &str) -> CallResult<Vec<Told>> {
         let closed = self.storage.closed_orders_of(project, READ)?;
         let mut all = Vec::new();
+        // Nothing is added to the record of a closed order.
+        let known = self.troubles.borrow().get(project).cloned();
+        let (known, mut kept) = (known.unwrap_or_default(), Known::new());
         for order in closed {
-            // Nothing is added to the record of a closed order.
-            let known = self.troubles.borrow().get(&order.id).cloned();
-            let troubles = match known {
-                Some(known) => known,
-                None => {
-                    let read = Rc::new(troubles(&self.storage.order_facts(&order.id)?));
-                    let mut kept = self.troubles.borrow_mut();
-                    kept.insert(order.id.clone(), Rc::clone(&read));
-                    read
-                }
+            let troubles = match known.get(&order.id) {
+                Some(known) => Rc::clone(known),
+                None => Rc::new(troubles(&self.storage.order_facts(&order.id)?)),
             };
+            kept.insert(order.id.clone(), Rc::clone(&troubles));
             // An order whose recipe is unreadable followed no line known here.
             let line = serde_json::from_str(&order.recipe).ok();
             let line = line.and_then(|mut recipe: Value| added(&mut recipe).ok());
@@ -226,6 +243,7 @@ impl Orders {
                 });
             }
         }
+        self.troubles.borrow_mut().insert(project.into(), kept);
         Ok(all)
     }
 
@@ -247,7 +265,7 @@ impl Orders {
                 let mut shown = about;
                 shown["before"] = count(&side(false), trouble);
                 shown["after"] = count(&side(true), trouble);
-                if shown["before"]["seen"] != 0 {
+                if shown["before"]["seen"] != 0 || shown["after"]["seen"] != 0 {
                     effects.push(shown);
                 }
                 continue;
@@ -255,7 +273,10 @@ impl Orders {
             let last: Vec<&Told> = told.iter().take(LAST).collect();
             let seen = last.iter().filter(|one| one.troubles.contains(trouble));
             let orders: Vec<&str> = seen.map(|one| one.order.slug.as_str()).collect();
-            if orders.len() < trouble.often() || line.dismissed.contains(&id) || !answer.fits(line)
+            let same = |other: &String| other.to_lowercase() == id.to_lowercase();
+            if orders.len() < trouble.often()
+                || line.dismissed.iter().any(same)
+                || !answer.fits(line)
             {
                 continue;
             }
@@ -266,5 +287,33 @@ impl Orders {
             lessons.push(shown);
         }
         Ok((json!(lessons), json!(effects)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::file_of;
+
+    #[test]
+    fn a_finding_names_one_file_whole() {
+        for (text, file) in [
+            (
+                "severity: high\nfile: Cargo.toml\nline: 3",
+                Some("Cargo.toml"),
+            ),
+            ("- **file:** `src/a.ts`", Some("src/a.ts")),
+            ("in src/a.ts:12, the total", Some("src/a.ts")),
+            ("see src/a.ts.", Some("src/a.ts")),
+            ("file: src/settings.ts.backup-of-old", None),
+            (
+                "src/settings.ts.backup is read",
+                Some("src/settings.ts.backup"),
+            ),
+            ("file: ../../secrets.txt", None),
+            ("the file is e.g. fine", None),
+            ("/etc/passwd.txt", None),
+        ] {
+            assert_eq!(file_of(text), file, "{text}");
+        }
     }
 }

@@ -239,7 +239,7 @@ export function LineEditor({ scope, project, offline }: { scope: Scope; project:
     setDraft(next);
     setSaid(undefined);
   };
-  const now: Workflow = written(draft);
+  const now: Workflow = written(draft, read.workflow.dismissed);
   const made = changes(read.workflow, now, read.recipe.wakes);
   const wrong = mistakes(now);
   const moved = base !== read.revision;
@@ -264,7 +264,7 @@ export function LineEditor({ scope, project, offline }: { scope: Scope; project:
         const typed = drafts.get(key);
         if (whole === now && typed?.draft === draft) drafts.delete(key);
         // Only what a proposal became was saved: the rest of the draft goes on from there.
-        else if (whole !== now && typed) drafts.set(key, { revision: reply.revision, draft: { ...typed.draft, dismissed: whole.dismissed } });
+        else if (whole !== now && typed) drafts.set(key, { revision: reply.revision, draft: typed.draft });
         show(reply);
         setSaid({ tone: 'good', text: done });
       }

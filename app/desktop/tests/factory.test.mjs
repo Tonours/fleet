@@ -75,7 +75,7 @@ test('a line is compared part by part, and its mistakes are said before it is se
   assert.deepEqual(mistakes(plain), []);
   assert.equal(mistakes({ ...plain, keep: ['a/b', 'Db', 'db'], steps: [{ name: 'x', ask: '' }], guidance: ['y'.repeat(301)] }).length, 4);
   assert.equal(mistakes({ ...plain, guidance: ['npm\tci'] }).length, 1);
-  assert.deepEqual(written({ ...plain, keep: ' db \n\n', guidance: '', steps: [{ name: ' ', ask: '' }] }), { ...plain, keep: ['db'] });
+  assert.deepEqual(written({ ...plain, keep: ' db \n\n', guidance: '', steps: [{ name: ' ', ask: '' }] }, []), { ...plain, keep: ['db'] });
 });
 
 test('every trouble that the daemon counts has its French words', () => {

@@ -62,12 +62,12 @@ export type LineAPI = {
 };
 
 /** A line as it is typed: a list is a text, one line for each. */
-export interface Draft extends Omit<Workflow, 'keep' | 'guidance'> {
+export interface Draft extends Omit<Workflow, 'keep' | 'guidance' | 'dismissed'> {
   keep: string;
   guidance: string;
 }
 
-export const drafted = (workflow: Workflow): Draft => ({
+export const drafted = ({ dismissed: _, ...workflow }: Workflow): Draft => ({
   ...workflow,
   keep: workflow.keep.join('\n'),
   guidance: workflow.guidance.join('\n'),
@@ -75,14 +75,15 @@ export const drafted = (workflow: Workflow): Draft => ({
 
 const lines = (text: string) => text.split('\n').map((line) => line.trim()).filter(Boolean);
 
-export const written = (draft: Draft): Workflow => ({
+/** `dismissed` is not typed: it stays as it was last read. */
+export const written = (draft: Draft, dismissed: string[]): Workflow => ({
   threatAlways: draft.threatAlways,
   keep: lines(draft.keep),
   reviewers: draft.reviewers,
   wakes: draft.wakes,
   steps: draft.steps.map(({ name, ask }) => ({ name: name.trim(), ask: ask.trim() })).filter(({ name, ask }) => name || ask),
   guidance: lines(draft.guidance),
-  dismissed: draft.dismissed,
+  dismissed,
 });
 
 const troubles: Record<string, (value: string) => string> = {
@@ -98,7 +99,7 @@ const orders = (n: number) => `${n} ${n > 1 ? 'ordres' : 'ordre'}`;
 export const seenIn = ({ orders: names, of }: Lesson) => `${names.length} des ${of} derniers ordres : ${names.join(', ')}`;
 /** Counts, not a rate: so few orders make none. */
 export const cameOf = ({ before, after }: Effect) =>
-  `avant, ${before.seen} sur ${orders(before.of)} ; depuis, ${after.of ? `${after.seen} sur ${orders(after.of)}` : 'aucun ordre terminé'}`;
+  `avant, ${before.of ? `${before.seen} sur ${orders(before.of)}` : 'aucun ordre terminé'} ; depuis, ${after.of ? `${after.seen} sur ${orders(after.of)}` : 'aucun ordre terminé'}`;
 
 /** What a proposal adds, in the words of the line. */
 export function adds({ add }: Lesson): string {

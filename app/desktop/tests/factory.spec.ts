@@ -309,4 +309,13 @@ test('What came back in the last orders is proposed, and only the owner adds it'
   expect(chat.factory.lines.web.workflow).toEqual({ ...plain, guidance: [guidance], dismissed: ['stall'] });
   await editor(page).getByText('Ce que tes ajouts ont changé').click();
   await expect(editor(page)).toContainText('avant, 3 sur 10 ordres ; depuis, 1 sur 4 ordres');
+  // What another window put aside meanwhile stays aside.
+  await editor(page).getByLabel('Consignes pour l’agent').fill('Utilise npm.');
+  chat.factory.lines.web = { ...chat.factory.lines.web, revision: 'elsewhere', workflow: { ...plain, dismissed: ['stall', 'tests'] } };
+  for (let i = 0; i < 2; i++) {
+    await editor(page).getByRole('button', { name: /^Revoir/ }).click();
+    await editor(page).getByRole('button', { name: 'Enregistrer' }).click();
+    await expect(editor(page).getByRole('button', { name: 'Enregistrer' })).toHaveCount(0);
+  }
+  expect(chat.factory.lines.web.workflow).toEqual({ ...plain, guidance: ['Utilise npm.'], dismissed: ['stall', 'tests'] });
 });

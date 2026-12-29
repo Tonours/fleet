@@ -347,7 +347,11 @@ impl Orders {
 
     /// How many changes of its line Fleet proposes to the owner of a project.
     pub(super) fn proposed(&self, project: &str) -> CallResult<usize> {
-        let Ok(line) = self.own(project)?.added else {
+        // A file that cannot be read says so on the line of its project.
+        let Ok(Own {
+            added: Ok(line), ..
+        }) = self.own(project)
+        else {
             return Ok(0);
         };
         let (lessons, _) = self.lessons(project, &line)?;
@@ -484,6 +488,9 @@ impl Orders {
         }
         let text =
             serde_json::to_string_pretty(&asked).map_err(|error| refused(error.to_string()))?;
+        if text.len() >= MAX_FILE_BYTES {
+            return Err(refused(format!("it is over {MAX_FILE_BYTES} bytes")));
+        }
         replace_file(&path, &format!("{text}\n"))?;
         (self.log)(&format!("orders: the owner changed the line of {project}"));
         Ok(())

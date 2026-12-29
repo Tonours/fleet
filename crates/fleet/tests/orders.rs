@@ -2454,9 +2454,17 @@ fn closed(env: &Env, repo: &str, slug: &str, line: Option<&Value>, facts: &[(&st
 
 /// The PR of a version that was handed over, with a check that failed.
 fn failed(check: &str) -> Vec<(&'static str, Value)> {
+    handed_over(
+        &json!([{"name": check, "app": 15, "state": "failed"}]),
+        &json!([]),
+    )
+}
+
+/// A version handed over, with its checks and what it does to the tests.
+fn handed_over(checks: &Value, weakened: &Value) -> Vec<(&'static str, Value)> {
     let pull = json!({"number": 1, "url": "https://github.com/acme/web/pull/1", "state": "OPEN", "draft": true,
         "open": 1, "base": "main", "head": "abc", "behind": false, "fork": "f", "change": "c", "raised": null,
-        "checks": [{"name": check, "app": 15, "state": "failed"}], "weakened": []});
+        "checks": checks, "weakened": weakened});
     vec![
         ("submit", json!({"head": "abc", "change": "c"})),
         ("pull", json!({"pull": pull})),
@@ -2536,9 +2544,37 @@ fn what_comes_back_in_the_orders_of_a_project_is_proposed_once_and_never_applied
         assert_eq!(shown["effects"][0]["after"], json!({"seen": 1, "of": 2}));
         assert_eq!(shown["effects"][1]["after"], json!({"seen": 0, "of": 0}));
 
+        // What came only since the answer is told too.
+        let one = json!({"steps": [{"name": "tests", "ask": "name them"}]});
+        let lost = |what: &str| handed_over(&json!([]), &json!([what]));
+        closed(
+            &env,
+            &made.clone,
+            "h",
+            Some(&one),
+            &lost("removes a.test.ts"),
+        );
+        let unread = "marks not looked for: its diff cannot be read";
+        for slug in ["i", "j"] {
+            closed(&env, &made.clone, slug, None, &lost(unread));
+        }
+        let saved = set_line(&orders, &shown["revision"], &one).expect("saved");
+        let effects = saved["effects"].as_array().expect("effects");
+        let tests = effects.iter().find(|one| one["id"] == "tests");
+        let tests = tests.expect("an effect");
+        assert_eq!(tests["before"]["seen"], 0);
+        assert_eq!(tests["after"], json!({"seen": 1, "of": 1}));
+
         // An order does not keep what its owner refused.
-        let only = json!({"dismissed": ["stall"]});
-        set_line(&orders, &shown["revision"], &only).expect("saved");
+        let only = json!({"dismissed": ["STALL"]});
+        let shown = set_line(&orders, &saved["revision"], &only).expect("saved");
+        assert!(!kinds(&shown, "lessons").contains(&"stall".into()));
+        assert!(!kinds(&shown, "lessons").contains(&"tests".into()));
+        let much: Vec<String> = (0..100)
+            .map(|i| format!("{i}{}", "\u{20ac}".repeat(290)))
+            .collect();
+        let refused = set_line(&orders, &shown["revision"], &json!({ "dismissed": much }));
+        assert!(refused.expect_err("too long").contains("bytes"));
         let started = start(&orders).await.expect("start");
         let kept = env.storage.order(&id_of(&started)).expect("read");
         assert_eq!(kept.expect("order").recipe, REVIEWED);

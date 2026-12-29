@@ -81,7 +81,7 @@ pub fn listed(kind: HarnessKind, homes: &Homes, home: &str) -> Vec<Skill> {
             }
         }
     }
-    found.into_values().take(MOST_SKILLS).collect()
+    found.into_values().flatten().take(MOST_SKILLS).collect()
 }
 
 fn entries(dir: &Path) -> Vec<(String, PathBuf)> {
@@ -94,8 +94,8 @@ fn entries(dir: &Path) -> Vec<(String, PathBuf)> {
         .collect()
 }
 
-/// The first folder that has a name keeps it, as the harness does.
-fn read(found: &mut BTreeMap<String, Skill>, name: String, file: &Path) {
+/// The first folder that has a name keeps it, as the harness does, even when a person cannot call it.
+fn read(found: &mut BTreeMap<String, Option<Skill>>, name: String, file: &Path) {
     let plain = name
         .bytes()
         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'));
@@ -103,6 +103,7 @@ fn read(found: &mut BTreeMap<String, Skill>, name: String, file: &Path) {
     {
         return;
     }
+    found.insert(name.clone(), None);
     let mut text = String::new();
     let whole = fs::File::open(file)
         .and_then(|file| file.take(MOST_READ).read_to_string(&mut text))
@@ -131,7 +132,7 @@ fn read(found: &mut BTreeMap<String, Skill>, name: String, file: &Path) {
         description.truncate(description.floor_char_boundary(MOST_TOLD));
         description.push('…');
     }
-    found.insert(name.clone(), Skill { name, description });
+    found.insert(name.clone(), Some(Skill { name, description }));
 }
 
 /// The lines between the two marks at the top of the file, or nothing.
@@ -184,6 +185,14 @@ mod tests {
         write(
             "me/.agents/skills/plan/SKILL.md",
             "---\ndescription: Shared\n---\n",
+        );
+        write(
+            "pi/skills/kept/SKILL.md",
+            "---\nuser-invocable: false\n---\n",
+        );
+        write(
+            "me/.agents/skills/kept/SKILL.md",
+            "---\ndescription: Not the one that Pi runs\n---\n",
         );
         write(
             "me/.agents/skills/long/SKILL.md",

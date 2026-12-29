@@ -27,6 +27,12 @@ pub struct Desktop {
     #[serde(default)]
     pub approve_advice: bool,
     #[serde(default)]
+    pub chief_fresh: bool,
+    #[serde(default)]
+    pub chief_stop: bool,
+    #[serde(default)]
+    pub skills: bool,
+    #[serde(default)]
     pub decisions: bool,
     #[serde(default)]
     pub planning: bool,

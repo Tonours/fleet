@@ -18,16 +18,18 @@ export function momentum() {
   let peak = 0;
   /** How far up the wheel sends the page, that it has not gone yet. A scroll bar goes further than that. */
   let owed = 0;
+  let way = 0;
   let carried = false;
   let left = false;
   return {
-    /** What goes on by itself only slows down: a much longer step, or one after a pause, is a new scroll. */
+    /** What goes on by itself only slows down: a much longer step, one back, or one after a pause, is a new scroll. */
     wheel({ deltaY, timeStamp }: WheelEvent) {
       const step = Math.abs(deltaY);
-      const paused = timeStamp - made > pause;
-      if (paused || step > 3 * peak) carried = false;
-      peak = paused ? step : Math.max(peak, step);
-      owed = (paused ? 0 : owed) + Math.max(0, -deltaY);
+      const anew = timeStamp - made > pause || way * deltaY < 0;
+      if (anew || step > 3 * peak) carried = false;
+      way = deltaY || way;
+      peak = anew ? step : Math.max(peak, step);
+      owed = (anew ? 0 : owed) + Math.max(0, -deltaY);
       made = timeStamp;
       last = performance.now();
     },
@@ -50,10 +52,10 @@ export function momentum() {
     leaves() {
       left = true;
     },
-    /** The page went `up` by itself, since they sent something. */
+    /** The page went `up` by itself, since they sent something. Once the wheel is quiet, only what it still owes does. */
     carries(up: number) {
       const now = performance.now();
-      return carried && now - last < tail && now - sent < longest && up <= owed + peak;
+      return carried && now - last < tail && now - sent < longest && up <= owed + (now - last < pause ? peak : 1);
     },
     get left() {
       return left;

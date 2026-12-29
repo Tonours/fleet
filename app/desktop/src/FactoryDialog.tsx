@@ -101,7 +101,7 @@ function Step({ station, last }: { station: Station; last: boolean }) {
         <span className={cn('grid size-6 shrink-0 place-items-center rounded-full border', className)}>
           <Icon aria-hidden className="size-3.5" />
         </span>
-        {!last && <span aria-hidden className={cn('w-px flex-1', station.state === 'done' ? 'bg-success' : 'bg-edge')} />}
+        {!last && <span aria-hidden className={cn('w-px flex-1', station.state === 'done' ? 'bg-input' : 'bg-edge')} />}
       </span>
       <div className={cn('grid gap-2', last ? 'pb-1' : 'pb-6')}>
         <p className="m-0 flex items-baseline justify-between gap-3 text-sm/6 text-foreground">

@@ -460,6 +460,7 @@ async fn exchange(
     let approve_advice = advice && hello["methods"][approve_method] == "owner-terminal";
     let chief_fresh = dialogue && hello["methods"][conversation::FRESH] == "owner-terminal";
     let chief_stop = dialogue && hello["methods"][conversation::STOP] == "owner-terminal";
+    let skills = supported && hello["methods"][conversation::SKILLS] == "owner-terminal";
     let decisions = supported
         && decisions::METHODS
             .iter()
@@ -498,6 +499,7 @@ async fn exchange(
         || (method == approve_method && !approve_advice)
         || (method == conversation::FRESH && !chief_fresh)
         || (method == conversation::STOP && !chief_stop)
+        || (method == conversation::SKILLS && !skills)
         || (conversation::METHODS.contains(&method) && !dialogue)
         || (decisions::METHODS.contains(&method) && !decisions)
     {
@@ -524,6 +526,7 @@ async fn exchange(
             result["desktop"]["approveAdvice"] = json!(approve_advice);
             result["desktop"]["chiefFresh"] = json!(chief_fresh);
             result["desktop"]["chiefStop"] = json!(chief_stop);
+            result["desktop"]["skills"] = json!(skills);
             result["desktop"]["dialogue"] = json!(dialogue);
             result["desktop"]["decisions"] = json!(decisions);
             result["desktop"]["planning"] = json!(missions);
@@ -620,6 +623,7 @@ async fn request(
                     || conversation::ADVICE.contains(&method)
                     || method == conversation::FRESH
                     || method == conversation::STOP
+                    || method == conversation::SKILLS
                     || decisions::METHODS.contains(&method)
                     || method == personal::METHOD
                     || method == attention::METHOD
@@ -813,6 +817,94 @@ mod tests {
                 Err(Failure::Incompatible),
                 "{method} without the dialogue is never sent"
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn the_window_is_told_all_that_was_negotiated() {
+        let mut raw: Value = serde_json::from_str(include_str!("../../tests/board.json")).unwrap();
+        raw["daemon"]["pid"] = json!(1);
+        raw["desktop"] = json!({
+            "version":1,"missions":[],"agents":[],"others":[],
+            "moreLive":0,"moreWork":0,"hidden":0,"watch":[],"watchError":false,"watchMore":0,"requestsMore":0,
+            "feed":{"version":1,"cursor":{"epoch":"e","seq":0,"witness":null},"reset":false,"truncated":false,
+                "older":false,"newer":false,"first":null,"last":null,"events":[],"links":{}},
+            "history":{"version":1,"epoch":"e","reset":false,"items":[],"next":null,"total":0}
+        });
+        let mut methods = json!({"status":"public","board":"any","desktop-snapshot":"any","desktop-feed":"any","desktop-reviews":"any"});
+        for name in conversation::METHODS {
+            methods[name] = json!("owner-terminal");
+        }
+        for name in [
+            conversation::FRESH,
+            conversation::STOP,
+            conversation::SKILLS,
+            orders::METHOD,
+        ] {
+            methods[name] = json!("owner-terminal");
+        }
+        let peer = format!(
+            "{}\n{}\n{}\n",
+            json!({"id":"hello","ok":true,"result":{"protocol":1,"methods":methods}}),
+            json!({"id":"status","ok":true,"result":{"pid":1,"paused":false}}),
+            json!({"id":"desktop-snapshot","ok":true,"result":raw})
+        );
+        let negotiated = read_board(peer.as_bytes(), Vec::new(), "desktop-snapshot", json!({}))
+            .await
+            .unwrap();
+        for flag in ["chiefFresh", "chiefStop", "skills", "orders"] {
+            assert_eq!(negotiated["desktop"][flag], true, "{flag}");
+        }
+        let snapshot: Snapshot = serde_json::from_value(negotiated.clone()).unwrap();
+        let shown = serde_json::to_value(snapshot).unwrap();
+        for (flag, value) in negotiated["desktop"].as_object().unwrap() {
+            if value.is_boolean() {
+                assert_eq!(
+                    &shown["desktop"][flag], value,
+                    "{flag} never reaches the window"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn the_skills_need_their_method_alone() {
+        let answer = json!({"version":1,"skills":{"claude":[{"name":"pr","description":"Opens a PR."}],"codex":[],"pi":[]}});
+        for able in [false, true] {
+            let mut methods = json!({"status":"public","board":"any","status":"public","board":"any","desktop-snapshot":"any","desktop-feed":"any","desktop-reviews":"any"});
+            if able {
+                methods[conversation::SKILLS] = json!("owner-terminal");
+            }
+            let peer = |reply: Value| {
+                format!(
+                    "{}\n{}\n{}\n",
+                    json!({"id":"hello","ok":true,"result":{"protocol":1,"methods":methods}}),
+                    json!({"id":"status","ok":true,"result":{"pid":1,"paused":false}}),
+                    reply
+                )
+            };
+            let board = read_board(
+                peer(json!({"id":"desktop-snapshot","ok":true,"result":{"daemon":{"pid":1},"desktop":{"version":1}}})).as_bytes(),
+                Vec::new(),
+                "desktop-snapshot",
+                json!({}),
+            )
+            .await
+            .unwrap();
+            assert_eq!(board["desktop"]["skills"], able);
+            let result = read_board(
+                peer(json!({"id":conversation::SKILLS,"ok":true,"result":answer})).as_bytes(),
+                Vec::new(),
+                conversation::SKILLS,
+                json!({}),
+            )
+            .await;
+            let expected = if able {
+                Ok(answer.clone())
+            } else {
+                Err(Failure::Incompatible)
+            };
+            assert_eq!(result, expected);
         }
     }
 

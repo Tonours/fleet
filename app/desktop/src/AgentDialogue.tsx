@@ -9,6 +9,7 @@ import { Stopped } from '#components/stopped';
 import { Button, firstClick } from '#components/ui/button';
 import type { AgentExactRef } from './agents';
 import { dateLabel } from './board';
+import { useCompletion } from './Completion';
 import { agentFinished } from './correction';
 import { hears, type Member, type Mission, type Scope } from './desktop';
 import {
@@ -531,6 +532,8 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
     /** The work has ended, or nothing can be written to it. */
     closed: live === false || !worker,
     offered: !!board.desktop.agentSend,
+    scope,
+    harness: worker?.pane?.harness,
   };
 }
 export type Dialogue = ReturnType<typeof useAgentDialogue>;
@@ -595,6 +598,8 @@ export function AgentField({ dialogue, name, field, line, write }: {
   write: () => void;
 }) {
   const { ready, written, proposals, putAway, edit, send, pending, unsaved, locked, closed, offered, loading, call } = dialogue;
+  const still = !!call || !!pending || closed || !offered;
+  const completion = useCompletion({ scope: dialogue.scope, field, text: written, write: edit, harness: dialogue.harness, disabled: still });
   const about = useId();
   useLayoutEffect(() => {
     const el = field.current;
@@ -608,7 +613,7 @@ export function AgentField({ dialogue, name, field, line, write }: {
         {halts(dialogue, () => field.current?.focus({ preventScroll: true }))}
         {line}
       </FootLine>
-      <div className="composer-box flex flex-wrap items-end gap-2">
+      <div className="composer-box relative flex flex-wrap items-end gap-2">
         <About
           id={about}
           proposals={proposals}
@@ -618,7 +623,9 @@ export function AgentField({ dialogue, name, field, line, write }: {
             field.current?.focus({ preventScroll: true });
           }}
         />
+        {completion.list}
         <textarea
+          {...completion.field}
           spellCheck={false}
           autoCorrect="off"
           ref={field}
@@ -628,10 +635,11 @@ export function AgentField({ dialogue, name, field, line, write }: {
           className="min-h-8 min-w-0 flex-1 p-1 phone:min-h-11 phone:py-2.5"
           rows={1}
           value={written}
-          readOnly={!!call || !!pending || closed || !offered}
+          readOnly={still}
           aria-keyshortcuts="Enter Control+Enter Meta+Enter"
           onFocus={write}
           onKeyDown={(e) => {
+            if (completion.key(e)) return;
             if (submitsMessage(e.nativeEvent) && !pending && !unsaved) {
               e.preventDefault();
               /** Held on the title of its page, the key leads here and goes on. */

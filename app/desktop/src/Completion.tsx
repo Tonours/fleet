@@ -1,0 +1,163 @@
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
+import { cn } from '#lib/utils';
+import { called, completed, naming, offered, type Offer, type Skills } from './naming';
+import type { Scope } from './desktop';
+import { exchange } from './dialogue';
+
+/** The commands and the skills that a field offers while a name is written after a slash. */
+export function useCompletion({ scope, field, text, write, harness, commands = [], disabled }: {
+  scope: Scope;
+  field: RefObject<HTMLTextAreaElement | null>;
+  text: string;
+  write: (text: string) => void;
+  /** The one that reads the message. */
+  harness?: string;
+  /** They act on the window, so each is a whole message by itself. */
+  commands?: Offer[];
+  disabled?: boolean;
+}) {
+  const id = useId();
+  const [caret, setCaret] = useState<number>();
+  const [skills, setSkills] = useState<Skills>();
+  const [picked, pick] = useState(0);
+  const [left, leave] = useState<number>();
+  const moved = useRef(false);
+  const goes = useRef<number>(undefined);
+  const name = disabled || caret === undefined ? undefined : naming(text, caret);
+  const known = scope.board.desktop.skills;
+  const wanted = !!name && !!known;
+  const latest = useRef(scope);
+  useLayoutEffect(() => {
+    latest.current = scope;
+  });
+  useEffect(() => {
+    if (!wanted) return;
+    let alive = true;
+    exchange(latest.current, 'skills', {}).then(
+      (reply) => alive && setSkills(reply.skills),
+      () => {},
+    );
+    return () => {
+      alive = false;
+    };
+  }, [wanted]);
+  useLayoutEffect(() => {
+    if (goes.current === undefined) return;
+    field.current?.setSelectionRange(goes.current, goes.current);
+    setCaret(goes.current);
+    goes.current = undefined;
+  }, [text, field]);
+  useEffect(() => {
+    pick(0);
+    moved.current = false;
+  }, [name?.query, name?.from]);
+  useEffect(() => {
+    if (!name) leave(undefined);
+  }, [!name]);
+
+  const alone = !!name && !(text.slice(0, name.from) + text.slice(caret)).trim();
+  const query = name?.query ?? '';
+  const acts = alone ? offered(commands, query) : [];
+  const names = offered((known && skills?.[harness ?? 'claude'] || []).map((s) => ({ name: s.name, says: s.description })), query);
+  const offers = [...acts, ...names];
+  const open = !!name && left !== name.from && offers.length > 0;
+  const at = Math.min(picked, offers.length - 1);
+
+  function take(offer: Offer) {
+    if (!name || caret === undefined) return;
+    if (offer.run) {
+      write('');
+      offer.run();
+    } else {
+      const next = completed(text, name.from, caret, called(harness, offer.name));
+      goes.current = next.caret;
+      write(next.text);
+    }
+    field.current?.focus({ preventScroll: true });
+  }
+  /** Whether the list took the key. */
+  function key(e: KeyboardEvent) {
+    if (!open || e.nativeEvent.isComposing || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return false;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      moved.current = true;
+      pick((at + (e.key === 'ArrowDown' ? 1 : -1) + offers.length) % offers.length);
+    } else if (e.key === 'Escape') leave(name.from);
+    else if (e.key === 'Tab' || e.key === 'Enter') {
+      const offer = offers[at];
+      // The name is whole: Enter sends it, as it would without the list.
+      if (e.key === 'Enter' && !moved.current && !offer.run && offer.name.toLowerCase() === query) return false;
+      take(offer);
+    } else return false;
+    e.preventDefault();
+    e.stopPropagation();
+    return true;
+  }
+  const see = (el: HTMLTextAreaElement) => setCaret(el.selectionStart === el.selectionEnd ? el.selectionStart : undefined);
+  return {
+    key,
+    /** For the text field. */
+    field: {
+      // The caret moves with the words: read after them, a name would end and start again at each letter.
+      onInput: (e: { currentTarget: HTMLTextAreaElement }) => see(e.currentTarget),
+      onSelect: (e: { currentTarget: HTMLTextAreaElement }) => see(e.currentTarget),
+      onBlur: () => setCaret(undefined),
+      'aria-autocomplete': 'list' as const,
+      'aria-controls': open ? id : undefined,
+      'aria-activedescendant': open ? id + at : undefined,
+    },
+    list: open && <List id={id} acts={acts} names={names} at={at} take={take} />,
+  };
+}
+
+function List({ id, acts, names, at, take }: {
+  id: string;
+  acts: Offer[];
+  names: Offer[];
+  at: number;
+  take: (offer: Offer) => void;
+}) {
+  const groups = [
+    { title: 'Commandes', offers: acts, from: 0 },
+    { title: 'Skills', offers: names, from: acts.length },
+  ].filter(({ offers }) => offers.length);
+  const list = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    list.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' });
+  }, [at, names]);
+  return (
+    <div
+      ref={list}
+      id={id}
+      role="listbox"
+      aria-label="Commandes et skills"
+      data-part="completion"
+      // The field keeps the focus and its caret.
+      onMouseDown={(e) => e.preventDefault()}
+      className="picker-list absolute inset-x-0 bottom-full z-30 mb-2 [--available-height:min(20rem,40vh)] [--available-width:100%]"
+    >
+      {groups.map(({ title, offers, from }) => (
+        <div key={title} role="group" aria-label={title} className="not-first:mt-1 not-first:border-t not-first:pt-1">
+          <p aria-hidden className="m-0 px-2 py-1 text-xs font-semibold text-muted-foreground">
+            {title}
+          </p>
+          {offers.map((offer, n) => (
+            <div
+              key={offer.name}
+              id={id + (from + n)}
+              role="option"
+              aria-selected={from + n === at}
+              onClick={() => take(offer)}
+              className={cn(
+                'flex min-h-8 cursor-pointer items-baseline gap-3 rounded-sm px-2 py-1.5 text-sm/5 hover:bg-secondary phone:min-h-11',
+                from + n === at && 'bg-secondary',
+              )}
+            >
+              <span className="shrink-0 font-medium">/{offer.name}</span>
+              <span className="min-w-0 truncate text-muted-foreground">{offer.says}</span>
+            </div>
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}

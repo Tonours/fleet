@@ -38,7 +38,7 @@ const groups: Group[] = [
     [
       [['Entrée'], 'Envoyer le message'],
       [['Maj Entrée'], 'Sauter une ligne'],
-      [['/'], 'Écrire à Fleet'],
+      [['/'], 'Écrire à Fleet. Dans le message, proposer une commande ou un skill'],
       [['Ctrl/⌘ K'], 'Rechercher une décision, une PR ou un agent'],
       [['Ctrl/⌘ .'], 'Arrêter la réponse du Chief'],
       [['H'], 'Dans Mes PR, dernière heure seulement'],

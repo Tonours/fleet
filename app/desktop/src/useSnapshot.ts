@@ -204,6 +204,7 @@ export function useSnapshot() {
               approveAdvice: false,
               chiefFresh: false,
               chiefStop: false,
+              skills: false,
               decisions: false,
               planning: false,
               proofs: false,

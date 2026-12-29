@@ -144,6 +144,8 @@ export interface Desktop {
   chiefFresh?: boolean;
   /** The daemon can stop the answer of one message. */
   chiefStop?: boolean;
+  /** The daemon can list the skills of its host. */
+  skills?: boolean;
   decisions?: boolean;
   planning?: boolean;
   proofs?: boolean;

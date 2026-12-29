@@ -104,6 +104,8 @@ The button at the end of the bar names the source. Its menu holds **Tous les suj
 | Enter | Chief or agent message | Send. During a Chief reply, queue the message |
 | Ctrl or Command `.` | **Fleet**, during a Chief reply | Stop the reply |
 | Shift Enter | Chief or agent message | Insert a line break |
+| `/` | A Chief or agent message, at its start or after a space | Offer the commands and the skills |
+| Up, Down, then Enter or Tab | The list of commands and skills | Choose, then write the skill or run the command. Escape closes the list |
 | Ctrl or Command with `+`, `-`, `0` | Anywhere | Zoom in, zoom out, reset |
 
 Single-key shortcuts stay off in text fields, inside the answers and while a dialog is open. The headline and the question are the exception, and so is the page that shows its text beside the answers: a digit picks an answer from there and a letter keeps its meaning. The answer it picks comes back into view, and it leaves with Enter or the button only. From any other control, and from the name of anything else, a digit never answers. The arrows go on from an empty field, never from one that has words. What scrolls and has the focus keeps the arrows that scroll it: the text of an agent takes Up and Down, the changes of a file take all four. No letter and no arrow closes a page. The window opens on the headline, and **Continuer** leads to the question. Enter or Space on a control scrolled out of view only shows that control again.
@@ -136,6 +138,8 @@ Write at the bottom of the first column and press Enter. A message holds up to 8
 While the Chief replies, the send button puts your message in a queue. Queued messages stay on this device. They leave in order, one per completed reply, even while you read another space. Each keeps its profile, reference and attachments. A line above the field counts them and **Voir** lists them. Open a row to read it, or remove it with its cross before it leaves. While nothing can be sent they wait, still in reach. Once Fleet is back, they leave by themselves or the line says why they wait for **Reprendre**. After you reopen the window, the queue waits for **Reprendre** too.
 
 While the Chief replies, the square beside the send button stops the reply, like Ctrl or Command `.`. What was written stays, with **Réponse arrêtée.** under it. What the Chief already did stays done. If nothing was written yet, your words come back in the field when it is empty. The first message of the queue then leaves: remove it first if it should not. An older daemon shows no square.
+
+A `/` at the start of a word lists the commands of the window and the skills of the profile that answers. Type part of a name to shorten the list. A command acts at once. A skill is written in the message, so you can add words before you send it. The Chief runs the skill, or gives it to the agent that must run it. The field of an agent offers the skills of that agent, written as its harness reads them: `/name` for Claude, `$name` for Codex, `/skill:name` for Pi. The list holds the skills installed for your user on the machine of the daemon, not those of a project or a plugin. An older daemon offers the commands only.
 
 To clear the view, open **+** beside the field:
 

@@ -551,6 +551,19 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
         let core = Rc::clone(&core);
         let db = Rc::clone(&storage);
         methods.insert(
+            super::conversation::skills::METHOD.into(),
+            async_method(Access::OwnerTerminal, {
+                let homes = core.homes.clone();
+                move |params, _| {
+                    super::conversation::skills::call(
+                        homes.clone(),
+                        crate::harness::transcripts::homedir(),
+                        params,
+                    )
+                }
+            }),
+        );
+        methods.insert(
             super::conversation::stop::METHOD.into(),
             sync_method(Access::OwnerTerminal, move |params, _| {
                 super::conversation::stop::call(&db, &core, params)

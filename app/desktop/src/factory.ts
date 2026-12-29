@@ -1,0 +1,304 @@
+/**
+ * The orders of the host, as `desktop-orders` of `docs/protocol.md` gives them, already checked by
+ * the bridge. The daemon writes for a terminal: the words of this window are here.
+ */
+export type OrderPhase =
+  | 'admitted' | 'planning' | 'building' | 'checking' | 'reviewing' | 'ready' | 'delivered' | 'abandoned';
+export type Standing = 'given' | 'declared' | 'waiting' | 'unread' | 'missing';
+
+export interface Piece {
+  name: string;
+  state: Standing;
+  why?: string;
+}
+
+export interface Tally {
+  ms: Partial<Record<OrderPhase, number>>;
+  plans: number;
+  versions: number;
+  logic: number;
+  threat: number;
+  failed: number;
+  high: number;
+  wakes: number;
+  stalls: number;
+  retries: number;
+}
+
+export interface OrderRow {
+  id: string;
+  project: string;
+  slug: string;
+  title: string | null;
+  phase: OrderPhase;
+  who: 'agent' | 'owner' | 'fleet' | 'github' | 'nobody';
+  action: string;
+  hold: string | null;
+  /** The PR was not read again since the daemon started, or could not be. */
+  stale: boolean;
+  thread: string | null;
+  pr: { number: number; url: string; weakened: string[] } | null;
+  evidence: Piece[];
+  createdAt: number;
+  closedAt: number | null;
+  movedAt: number | null;
+  tally: Tally;
+}
+
+export interface Finding {
+  severity: string;
+  text: string;
+}
+
+export interface OrderFact {
+  kind: string;
+  by: string;
+  at: number | null;
+  phase?: OrderPhase;
+  axis?: string;
+  round?: number;
+  status?: string;
+}
+
+export interface FullOrder extends OrderRow {
+  steps: { phase: OrderPhase; at: number }[];
+  reviews: {
+    axis: string;
+    round: number | null;
+    findings: Finding[] | null;
+    questions: Finding[] | null;
+    notReviewed: string[] | null;
+  }[];
+  missingAtMerge: string[] | null;
+  facts: OrderFact[];
+  earlier: number;
+}
+
+export interface OrderPage {
+  version: 1;
+  at: string;
+  /** The projects that take orders. */
+  projects: string[];
+  open: OrderRow[];
+  closed: OrderRow[];
+  next: string | null;
+}
+
+export type OrderAPI = {
+  orders:
+    | [{ before?: string }, OrderPage]
+    | [{ order: string }, { version: 1; at: string; order: FullOrder }];
+};
+
+export const phases: Record<OrderPhase, string> = {
+  admitted: 'Reçu',
+  planning: 'Plan',
+  building: 'Code',
+  checking: 'Contrôles',
+  reviewing: 'Relecture',
+  ready: 'À fusionner',
+  delivered: 'Livré',
+  abandoned: 'Abandonné',
+};
+
+const pieces: Record<string, string> = {
+  'plan.ready': 'Plan prêt',
+  'checks.local': 'Essais de l’agent',
+  'checks.required': 'Contrôles de GitHub',
+  'review.logic': 'Relecture de la logique',
+  'review.spec': 'Réponse au plan',
+  'review.threat': 'Relecture de sécurité',
+  'review.attack_tests': 'Tests d’attaque gardés',
+  'plan.archived': 'Plan archivé',
+  'base.current': 'Branche à jour',
+};
+export const isGiven = ({ state }: Piece) => state === 'given' || state === 'declared';
+/** Something went wrong, against what is only yet to come. */
+export const fails = ({ state, why = '' }: Piece) =>
+  state === 'missing' && (/ (?:failed|was skipped, which is no pass)$/.test(why) || / has \d+ blocking: /.test(why));
+export const pieceName = (name: string) => pieces[name] ?? name;
+
+export const axes: Record<string, string> = { logic: 'Logique', threat: 'Sécurité' };
+export const severities: Record<string, string> = { high: 'Grave', medium: 'Moyen', low: 'Mineur' };
+
+/** The one line that every order follows, with what each step has to give. */
+export const line = [
+  { phase: 'planning', name: 'Plan', gives: ['plan.ready'] },
+  { phase: 'building', name: 'Code', gives: ['checks.local', 'review.spec'] },
+  { phase: 'checking', name: 'Contrôles', gives: ['checks.required', 'base.current'] },
+  { phase: 'reviewing', name: 'Relecture', gives: ['review.logic', 'review.threat', 'review.attack_tests', 'plan.archived'] },
+  { phase: 'ready', name: 'Fusion', gives: [] },
+] as const satisfies readonly { phase: OrderPhase; name: string; gives: readonly string[] }[];
+
+export interface Station {
+  phase: OrderPhase;
+  name: string;
+  state: 'done' | 'now' | 'next' | 'stopped';
+  ms?: number;
+  pieces: Piece[];
+}
+
+/** The line as this order stands on it. A piece that a newer recipe asks for is shown with the reviews. */
+export function stations(order: FullOrder): Station[] {
+  const known = new Set<string>(line.flatMap(({ gives }) => gives));
+  const reached = order.steps.filter(({ phase }) => line.some((one) => one.phase === phase)).at(-1)?.phase;
+  const at = order.phase === 'delivered' ? line.length : line.findIndex(({ phase }) => phase === (reached ?? 'planning'));
+  return line.map(({ phase, name, gives }, i) => ({
+    phase,
+    name,
+    state: i < at ? 'done' : i > at ? 'next' : order.closedAt === null ? 'now' : 'stopped',
+    ms: order.tally.ms[phase],
+    pieces: order.evidence.filter(
+      (piece) => (gives as readonly string[]).includes(piece.name) || (phase === 'reviewing' && !known.has(piece.name)),
+    ),
+  }));
+}
+
+/** A length of work, as a person says it. */
+export function span(ms: number): string {
+  const minutes = Math.floor(ms / 60_000);
+  if (minutes < 1) return 'moins d’une minute';
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return minutes % 60 ? `${hours} h ${String(minutes % 60).padStart(2, '0')}` : `${hours} h`;
+  return hours % 24 ? `${Math.floor(hours / 24)} j ${hours % 24} h` : `${hours / 24} j`;
+}
+
+const axis = (word: string) => (word === 'threat' ? 'de sécurité' : 'de la logique');
+const plural = (n: number | string, one: string, many: string) => `${n} ${Number(n) > 1 ? many : one}`;
+
+/** What the daemon says of an order: `daemon/orders.rs`, `orders/judge.rs`, `review.rs` and `drive.rs`. */
+const said: [RegExp, (...values: string[]) => string][] = [
+  // What waits for the owner. The way out comes with the reason.
+  [/^(.+)\. Mend it, then `fleet order retry .*`$/s, (why) => `${say(why)}. Corrige la cause, puis relance les relectures`],
+  [/^PR #(\d+) is closed: reopen it or abandon the order$/, (n) => `La PR #${n} est fermée. Rouvre-la ou abandonne l’ordre`],
+  [/^its branch has (\d+) open PRs: keep one$/, (n) => `Sa branche a ${n} PR ouvertes. Gardes-en une seule`],
+  [
+    /^it changes (.+), which this tier may not: abandon the order and take the usual route$/,
+    (path) => `Il touche ${path}, réservé à un travail plus encadré. Abandonne l’ordre et passe par la voie habituelle`,
+  ],
+  [
+    /^(.+) requires no status check, so nothing proves the change: add a rule on GitHub$/,
+    (base) => `${base} n’exige aucun contrôle, rien ne prouve donc le changement. Ajoute une règle sur GitHub`,
+  ],
+  [
+    /^its agent was woken (\d+) times and brought nothing new: look at its thread, then `fleet order retry .*`$/,
+    (n) => `Son agent a été réveillé ${n} fois sans rien apporter de nouveau. Regarde son travail, puis relance l’ordre`,
+  ],
+  [/^the change still moves after (\d+) (\w+) reviews$/, (n, one) => `Le changement bouge encore après ${n} relectures ${axis(one)}`],
+  [/^the (\w+) review failed (\d+) times: (.+)$/s, (one, n, why) => `La relecture ${axis(one)} a échoué ${n} fois : ${why}`],
+  // Who acts next, and on what.
+  [
+    /^merge (\S+) on GitHub(?:; look first at (.+))?$/s,
+    (_, tests) => `Fusionne la PR sur GitHub${tests ? `. Regarde d’abord ${tests}` : ''}`,
+  ],
+  [/^takes \S+ out of draft$/, () => 'Sort la PR du brouillon'],
+  [/^reads the PR again; the last try failed: (.+)$/s, (why) => `Relit la PR, le dernier essai a échoué : ${why}`],
+  [/^reads the PR again after its start$/, () => 'Relit la PR après son démarrage'],
+  [/^the order is \w+$/, () => 'Plus rien à faire'],
+  [/^its agent builds the plan$/, () => 'Construit le plan'],
+  [/^its agent writes the plan$/, () => 'Écrit le plan'],
+  [/^its thread is gone: .+$/, () => 'Son agent n’existe plus. Abandonne l’ordre, puis relance-le'],
+  [/^its thread is resolved: .+$/, () => 'Son travail a été clos. Abandonne l’ordre, puis relance-le'],
+  [/^its thread failed: .+$/, () => 'Son agent est en échec. Clos son travail, abandonne l’ordre, puis relance-le'],
+  [/^Fleet is paused: `fleet resume` .+$/s, () => 'Fleet est en pause. Reprends pour que son agent continue'],
+  [/^its agent is starting; .+$/, () => 'Son agent démarre. Si cela dure, regarde son terminal'],
+  [/^answer its question: .+$/, () => 'Réponds à la question de son agent'],
+  [/^its agent is blocked: .+$/, () => 'Son agent est bloqué. Regarde son terminal'],
+  [/^sleeps until Fleet wakes it for (.+)$/s, (work) => `En veille. Fleet le réveillera pour ceci : ${lower(say(work))}`],
+  [/^([a-z]+\.[a-z_]+): (.+)$/s, (name, why) => `${pieceName(name)} : ${lower(say(why))}`],
+  // Why a piece is missing.
+  [/^no READY plan was handed over with `.+`$/, () => 'Aucun plan prêt n’est remis'],
+  [/^the branch has no PR$/, () => 'Pas encore de PR'],
+  [/^this version was not handed over with `.+`$/, () => 'L’agent n’a pas encore remis cette version'],
+  [/^the plan changed: say how .+$/, () => 'Le plan a changé, l’agent doit dire comment la PR y répond'],
+  [/^the plan is not archived with `.+`$/, () => 'L’agent n’a pas encore archivé le plan'],
+  [/^(.+) moved: merge it into the branch$/, (base) => `${base} a avancé, la branche doit la reprendre`],
+  [/^this version of Fleet does not record it yet$/, () => 'Cette version de Fleet ne sait pas encore le vérifier'],
+  [/^no check (.+) requires is known$/, (base) => `Aucun contrôle exigé par ${base} n’est connu`],
+  [/^(.+) was skipped, which is no pass$/, (names) => `${names} a été sauté, ce qui ne prouve rien`],
+  [/^(.+) is among too many checks to read$/, (names) => `${names} se perd parmi trop de contrôles`],
+  [/^(.+) has not run on this commit$/, (names) => `${names} n’a pas tourné sur ce commit`],
+  [/^round (\d+) starts once the required checks pass$/, (n) => `Le tour ${n} commence quand les contrôles passent`],
+  [/^round (\d+) runs$/, (n) => `Tour ${n} en cours`],
+  [/^the review starts once this version .+$/, () => 'Commence quand l’agent remet cette version'],
+  [
+    /^round (\d+) of the (\w+) review has (\d+) blocking: .+$/,
+    (n, one, count) => `Le tour ${n} de la relecture ${axis(one)} a ${plural(count, 'point bloquant', 'points bloquants')} à corriger ou à réfuter`,
+  ],
+  [/^the change moved since the last (\w+) review: .+$/, (one) => `Le changement a bougé depuis la relecture ${axis(one)}`],
+  [
+    /^the threat review lists (\d+) attack tests: .+$/,
+    (n) => `La relecture de sécurité demande ${plural(n, 'test', 'tests')} à garder dans la suite`,
+  ],
+  [/^(.+) failed$/, (names) => `${names} en échec`],
+  [/^(.+) runs$/, (names) => `${names} en cours`],
+  [/^missing$/, () => 'Manque'],
+  [/^waits$/, () => 'Attend'],
+];
+
+/** The start of a sentence that follows a colon. A name that begins it keeps its letters. */
+const lower = (text: string) => (/^(?:PR|CI|[A-ZÀ-Ý]{2})/.test(text) ? text : text[0].toLowerCase() + text.slice(1));
+
+/** In French, or as the daemon wrote it when this window does not know the sentence. */
+export function say(text: string): string {
+  for (const [pattern, words] of said) {
+    const found = pattern.exec(text);
+    if (found) return words(...found.slice(1));
+  }
+  return text;
+}
+
+const movers: Record<OrderRow['who'], string> = {
+  agent: 'Son agent',
+  owner: 'À toi',
+  fleet: 'Fleet',
+  github: 'GitHub',
+  nobody: '',
+};
+export const mover = (order: OrderRow) => movers[order.who];
+
+const kinds: Record<string, string> = {
+  plan: 'Plan remis',
+  submit: 'Version remise',
+  archive: 'Plan archivé',
+  retry: 'Relancé par toi',
+  wake: 'Agent réveillé',
+  stalled: 'Agent sans résultat, à toi de voir',
+  update: 'Branche mise à jour',
+  opened: 'PR sortie du brouillon',
+  pull: 'PR relue',
+};
+
+/** One line of the journal. */
+export function factText({ kind, phase, axis: read, round, status }: OrderFact): string {
+  const review = `Relecture ${axis(read ?? '')}`;
+  if (kind === 'review') return `${review} lancée${round ? `, tour ${round}` : ''}`;
+  if (kind === 'review_end') return `${review} ${status === 'complete' ? 'rendue' : 'sans résultat'}${round ? `, tour ${round}` : ''}`;
+  if (phase) return kind === 'phase' || kind === 'pull' ? `Passe à : ${phases[phase]}` : `${kinds[kind] ?? kind} · ${phases[phase]}`;
+  return kinds[kind] ?? kind;
+}
+
+/** What the order took, in counts. A count of zero is left out. */
+export function took({ plans, versions, logic, threat, failed, high, wakes, retries }: Tally): string[] {
+  const counts: [number, string, string][] = [
+    [plans, 'plan remis', 'plans remis'],
+    [versions, 'version', 'versions'],
+    [logic, 'relecture de la logique', 'relectures de la logique'],
+    [threat, 'relecture de sécurité', 'relectures de sécurité'],
+    [high, 'point grave trouvé', 'points graves trouvés'],
+    [failed, 'relecture sans résultat', 'relectures sans résultat'],
+    [wakes, 'réveil', 'réveils'],
+    [retries, 'relance de ta part', 'relances de ta part'],
+  ];
+  return counts.filter(([n]) => n > 0).map(([n, one, many]) => plural(n, one, many));
+}
+
+/** What waits for the owner comes first, then what goes on, then what is over. */
+export function groups({ open, closed }: Pick<OrderPage, 'open' | 'closed'>) {
+  return [
+    { name: 'T’attend', rows: open.filter(({ who }) => who === 'owner') },
+    { name: 'En cours', rows: open.filter(({ who }) => who !== 'owner') },
+    { name: 'Terminés', rows: closed },
+  ].filter(({ rows }) => rows.length);
+}

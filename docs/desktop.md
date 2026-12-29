@@ -64,7 +64,7 @@ node tests/demo.mjs --app "$D/usr/bin/fleet-desktop"
 
 One bar holds the three spaces, the search and the source. Under it, **Fleet** has two columns from 1,200 px: you answer in the first one and read in the second one. From 2,200 px a third one tells what moved, or holds the list that you open. **Mes PR** and **Reviews** keep their own list and detail. A narrower window shows one page, and what you open covers it. The columns of **Fleet** move only when you hide the second one or move the line between two of them. Each column scrolls alone.
 
-The button at the end of the bar names the source. Its menu holds **Tous les sujets**, the sources, then **Actualiser** with the state of the last reading, **Diagnostic**, which dates each reading and says what it covers, **Agents bloqués** and **Accès par dépôt** when the daemon offers them, and **Raccourcis**.
+The button at the end of the bar names the source. Its menu holds **Tous les sujets**, the sources, then **Actualiser** with the state of the last reading, **Diagnostic**, which dates each reading and says what it covers, **Usine**, **Agents bloqués** and **Accès par dépôt** when the daemon offers them, and **Raccourcis**.
 
 - **What you must know is said once.** A source that stopped answering shows on a line under the bar, in every space: **GitHub ne répond plus depuis 08:10. L’état des PR peut dater.** The state of a PR then carries that hour. Any other partial reading is written in the menu only. In both cases a dot marks the name of the source, even while Fleet is paused or out of reach.
 - **What stops you from sending** shows on one line above the message field, with its cause: no connection and since when, a paused Fleet, or a daemon that only lets you read. The line says so when it keeps a draft, then counts the messages that wait. **Mes PR** and **Reviews** have no field: a failure or a pause of Fleet shows there on a line under the bar. **Aperçu limité** means an older daemon that offers only its board.
@@ -230,6 +230,16 @@ The first one opens at the end of **Ce qui t’attend**, and from the search. Th
 - Under hc a row reads **Bloqué ou en erreur**, because hc reports both the same way.
 - **Toutes les demandes** expires two minutes after its first page, or when an entry changes. Choose **Recharger la liste**.
 - These lists approve, settle and send nothing. They live in memory: a refusal, a failed board reading, a daemon restart or another source erases them. Drafts and receipts are not affected.
+
+## Usine
+
+**Usine**, in the menu of the source and in the search, shows the [orders](cli.md#fleet-order-start-fleet-order-show-and-fleet-order-abandon) ([protocol](protocol.md#orders)). It is a window over the current space, not a fourth one.
+
+- On the left, the orders that wait for you, the ones that go on, then the ones that ended. **Plus anciens** reads 25 more.
+- On the right, one order: what it needs now and from whom, then the line every order follows, **Plan**, **Code**, **Contrôles**, **Relecture** and **Fusion**. Each step has its evidence and how long the order stayed there. **dit par l’agent** marks what Fleet did not check itself.
+- Under the line: what the reviewers found, what the order took and its journal. These are counts, not a score.
+
+The window reads again every 20 seconds while it is open. When a reading fails, it keeps the last one and says when that was. It moves no order: you merge on GitHub.
 
 ## Observed agents
 

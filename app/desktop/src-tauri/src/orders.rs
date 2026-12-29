@@ -1,0 +1,330 @@
+//! The orders of the host: the ones that go on, the last ones that closed, or
+//! one in full. Negotiated alone, so its absence changes nothing else.
+//!
+//! Only the fields named here cross. What a newer daemon adds stays behind.
+use crate::Failure;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashSet};
+
+pub const METHOD: &str = "desktop-orders";
+
+/// A first page names nothing. A next one names the closed order it follows,
+/// and an order asked in full names itself.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Request {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    before: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    order: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Phase {
+    Admitted,
+    Planning,
+    Building,
+    Checking,
+    Reviewing,
+    Ready,
+    Delivered,
+    Abandoned,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Who {
+    Agent,
+    Owner,
+    Fleet,
+    Github,
+    Nobody,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Standing {
+    Given,
+    Declared,
+    Waiting,
+    Unread,
+    Missing,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Piece {
+    name: String,
+    state: Standing,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    from: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    when: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    why: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Pull {
+    number: i64,
+    url: String,
+    weakened: Vec<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Tally {
+    ms: BTreeMap<String, i64>,
+    plans: u64,
+    versions: u64,
+    logic: u64,
+    threat: u64,
+    failed: u64,
+    high: u64,
+    wakes: u64,
+    stalls: u64,
+    retries: u64,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Row {
+    id: String,
+    project: String,
+    slug: String,
+    title: Option<String>,
+    phase: Phase,
+    who: Who,
+    action: String,
+    hold: Option<String>,
+    stale: bool,
+    thread: Option<String>,
+    pr: Option<Pull>,
+    evidence: Vec<Piece>,
+    created_at: i64,
+    closed_at: Option<i64>,
+    moved_at: Option<i64>,
+    tally: Tally,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Step {
+    phase: Phase,
+    at: i64,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Finding {
+    severity: String,
+    text: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Review {
+    axis: String,
+    round: Option<u64>,
+    findings: Option<Vec<Finding>>,
+    questions: Option<Vec<Finding>>,
+    not_reviewed: Option<Vec<String>>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Fact {
+    kind: String,
+    by: String,
+    at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    phase: Option<Phase>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    axis: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    round: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    status: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Full {
+    #[serde(flatten)]
+    row: Row,
+    steps: Vec<Step>,
+    reviews: Vec<Review>,
+    missing_at_merge: Option<Vec<String>>,
+    facts: Vec<Fact>,
+    earlier: u64,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Reply {
+    One {
+        version: u8,
+        at: String,
+        order: Box<Full>,
+    },
+    Page {
+        version: u8,
+        at: String,
+        projects: Vec<String>,
+        open: Vec<Row>,
+        closed: Vec<Row>,
+        next: Option<String>,
+    },
+}
+
+fn named(id: &str) -> bool {
+    (1..=128).contains(&id.len())
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+impl Request {
+    /// Refused here, a malformed combination costs no call.
+    pub(crate) fn valid(&self) -> bool {
+        let names = [&self.before, &self.order];
+        names.iter().filter(|name| name.is_some()).count() <= 1
+            && names.into_iter().flatten().all(|id| named(id))
+    }
+}
+
+impl Row {
+    fn valid(&self) -> bool {
+        let closed = matches!(self.phase, Phase::Delivered | Phase::Abandoned);
+        let link = |pull: &Pull| pull.url.starts_with("https://github.com/");
+        named(&self.id) && closed == self.closed_at.is_some() && self.pr.as_ref().is_none_or(link)
+    }
+}
+
+impl Reply {
+    /// A reply must be well formed and must answer this very request.
+    fn answers(&self, request: &Request) -> bool {
+        match self {
+            Self::One { version, order, .. } => {
+                *version == 1 && order.row.valid() && request.order.as_ref() == Some(&order.row.id)
+            }
+            Self::Page {
+                version,
+                open,
+                closed,
+                next,
+                ..
+            } => {
+                let mut seen = HashSet::new();
+                *version == 1
+                    && request.order.is_none()
+                    && (request.before.is_none() || open.is_empty())
+                    && open.iter().all(|row| row.closed_at.is_none())
+                    && closed.iter().all(|row| row.closed_at.is_some())
+                    && open
+                        .iter()
+                        .chain(closed)
+                        .all(|row| row.valid() && seen.insert(&row.id))
+                    && next
+                        .as_ref()
+                        .is_none_or(|next| closed.last().is_some_and(|row| row.id == *next))
+            }
+        }
+    }
+}
+
+pub(crate) fn reading(request: &Request, result: serde_json::Value) -> Result<Reply, Failure> {
+    serde_json::from_value::<Reply>(result)
+        .ok()
+        .filter(|reply| reply.answers(request))
+        .ok_or(Failure::Invalid)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    fn row(id: &str, phase: &str) -> Value {
+        let closed = ["delivered", "abandoned"].contains(&phase);
+        json!({
+            "id":id, "project":"web", "slug":"login", "title":"Fix the login.", "phase":phase,
+            "who":"agent", "action":"review.logic: round 1", "hold":null, "stale":false,
+            "thread":"working", "pr":{"number":7,"url":"https://github.com/acme/web/pull/7","weakened":[]},
+            "evidence":[{"name":"plan.ready","state":"given"}], "createdAt":1,
+            "closedAt":closed.then_some(9), "movedAt":2,
+            "tally":{"ms":{"planning":4},"plans":1,"versions":1,"logic":1,"threat":0,"failed":0,
+                "high":0,"wakes":0,"stalls":0,"retries":0}
+        })
+    }
+
+    fn page() -> Value {
+        json!({"version":1, "at":"now", "projects":["web"], "open":[row("web-1","reviewing")],
+            "closed":[row("web-0","delivered")], "next":"web-0"})
+    }
+
+    fn one() -> Value {
+        let mut order = row("web-1", "reviewing");
+        order["steps"] = json!([{"phase":"admitted","at":1}]);
+        order["reviews"] = json!([{"axis":"logic","round":1,"head":"abc","findings":[{"severity":"high","text":"x"}],
+            "questions":[],"attackTests":null,"notReviewed":[]}]);
+        order["missingAtMerge"] = json!(null);
+        order["facts"] = json!([{"kind":"submit","by":"agent","at":3}]);
+        order["earlier"] = json!(0);
+        json!({"version":1, "at":"now", "order":order})
+    }
+
+    fn asked(value: Value) -> Request {
+        serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn a_reply_crosses_only_when_it_answers_the_request() {
+        let first = asked(json!({}));
+        let full = asked(json!({"order":"web-1"}));
+        assert_eq!(
+            serde_json::to_value(reading(&first, page()).unwrap()).unwrap(),
+            page()
+        );
+        let shown = serde_json::to_value(reading(&full, one()).unwrap()).unwrap();
+        assert_eq!(
+            shown["order"]["reviews"][0]["findings"][0]["severity"],
+            "high"
+        );
+        assert_eq!(shown["order"]["reviews"][0]["head"], json!(null));
+        assert!(reading(&first, one()).is_err());
+        assert!(reading(&full, page()).is_err());
+        assert!(reading(&asked(json!({"order":"web-2"})), one()).is_err());
+        // The open ones are on the first page alone.
+        assert!(reading(&asked(json!({"before":"web-2"})), page()).is_err());
+    }
+
+    #[test]
+    fn one_wrong_row_refuses_the_page() {
+        for (path, value) in [
+            ("/version", json!(2)),
+            ("/open/0/id", json!("web-0")),
+            ("/open/0/id", json!("../x")),
+            ("/open/0/phase", json!("lost")),
+            ("/open/0/who", json!("root")),
+            ("/open/0/closedAt", json!(3)),
+            ("/closed/0/closedAt", json!(null)),
+            ("/open/0/pr/url", json!("javascript:alert(1)")),
+            ("/next", json!("web-1")),
+        ] {
+            let mut wrong = page();
+            *wrong.pointer_mut(path).unwrap() = value;
+            assert!(reading(&asked(json!({})), wrong).is_err(), "{path}");
+        }
+    }
+
+    #[test]
+    fn malformed_requests_never_leave_the_window() {
+        for value in [
+            json!({"order":"web-1","before":"web-0"}),
+            json!({"order":""}),
+            json!({"order":"a b"}),
+            json!({"before":"e".repeat(129)}),
+        ] {
+            assert!(!asked(value.clone()).valid(), "{value}");
+        }
+        assert!(serde_json::from_value::<Request>(json!({"id":"web-1"})).is_err());
+        assert!(asked(json!({})).valid());
+    }
+}

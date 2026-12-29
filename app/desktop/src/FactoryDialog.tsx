@@ -1,0 +1,382 @@
+import { Check, Circle, CircleCheck, CircleDashed, CircleDot, Minus, TriangleAlert } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Disclosure } from '#components/disclosure';
+import { Dot } from '#components/dot';
+import { StatusLabel } from '#components/status-label';
+import { Button } from '#components/ui/button';
+import { Dialog } from '#components/ui/dialog';
+import { cn } from '#lib/utils';
+import { dated, dateLabel, failureOf, failures } from './board';
+import type { Scope } from './desktop';
+import { exchange } from './dialogue';
+import {
+  axes,
+  factText,
+  fails,
+  groups,
+  isGiven,
+  mover,
+  phases,
+  pieceName,
+  say,
+  severities,
+  span,
+  stations,
+  took,
+  type FullOrder,
+  type OrderPage,
+  type OrderRow,
+  type Piece,
+  type Standing,
+  type Station,
+} from './factory';
+import { WebLink } from './WebLink';
+
+/** How often an open window reads again. The daemon looks at each order about once a minute. */
+const again = 20_000;
+
+const standings: Record<Standing, { Icon: typeof Check; sign: string; says?: string }> = {
+  given: { Icon: CircleCheck, sign: 'text-success' },
+  declared: { Icon: CircleCheck, sign: 'text-success', says: 'dit par l’agent' },
+  waiting: { Icon: CircleDashed, sign: 'text-muted-foreground' },
+  unread: { Icon: CircleDashed, sign: 'text-muted-foreground', says: 'à relire' },
+  missing: { Icon: CircleDashed, sign: 'text-muted-foreground' },
+};
+
+/** What an order is about, for want of a title once its work is pruned. */
+const titleOf = (order: OrderRow) => order.title ?? order.slug;
+/** Nothing after a title says twice that it is the owner's turn: the group does. */
+const stateOf = (order: OrderRow) =>
+  order.closedAt !== null || order.who === 'owner' ? phases[order.phase] : `${phases[order.phase]} · ${mover(order)}`;
+
+function Line({ order, now, chosen, choose }: { order: OrderRow; now: string; chosen: boolean; choose: () => void }) {
+  return (
+    <li>
+      <button
+        type="button"
+        aria-current={chosen || undefined}
+        onClick={choose}
+        className="grid w-full cursor-pointer gap-1 rounded-sm px-3 py-2.5 text-left hover:bg-accent focus-visible:bg-surface-strong aria-[current]:bg-secondary"
+      >
+        <span className="line-clamp-2 text-sm/5 font-medium">{titleOf(order)}</span>
+        <span className="flex items-baseline justify-between gap-3 text-xs/5 text-muted-foreground">
+          <span className="min-w-0 truncate">{stateOf(order)}</span>
+          <span className="shrink-0 tabular-nums">{dateLabel(order.closedAt ?? order.createdAt, now)}</span>
+        </span>
+      </button>
+    </li>
+  );
+}
+
+function Proof({ piece, quiet }: { piece: Piece; quiet: boolean }) {
+  const { Icon, sign, says } = fails(piece) ? { Icon: TriangleAlert, sign: 'text-warning', says: undefined } : standings[piece.state];
+  return (
+    <li className="grid grid-cols-[1rem_minmax(0,1fr)] gap-x-2 text-sm/5">
+      <Icon aria-hidden className={cn('mt-0.5 size-4', sign)} />
+      <span className={quiet ? 'text-muted-foreground' : undefined}>
+        {pieceName(piece.name)}
+        {isGiven(piece) && <span className="sr-only"> · acquis</span>}
+        {says && !quiet && <span className="text-muted-foreground"> · {says}</span>}
+      </span>
+      {/* What the agent wrote of its own piece is long, and in its own words: the PR has it. */}
+      {!isGiven(piece) && !quiet && piece.why && (
+        <span className="col-start-2 text-muted-foreground">{say(piece.why)}</span>
+      )}
+    </li>
+  );
+}
+
+const marks = {
+  done: { Icon: Check, says: 'Fait', className: 'border-success text-success' },
+  now: { Icon: CircleDot, says: 'Étape en cours', className: 'border-foreground bg-foreground text-background' },
+  next: { Icon: Circle, says: 'À venir', className: 'border-edge text-transparent' },
+  stopped: { Icon: Minus, says: 'Arrêté ici', className: 'border-input text-muted-foreground' },
+};
+
+function Step({ station, last }: { station: Station; last: boolean }) {
+  const { Icon, says, className } = marks[station.state];
+  return (
+    <li className="grid grid-cols-[1.5rem_minmax(0,1fr)] gap-x-4" aria-current={station.state === 'now' ? 'step' : undefined}>
+      <span className="flex flex-col items-center">
+        <span className={cn('grid size-6 shrink-0 place-items-center rounded-full border', className)}>
+          <Icon aria-hidden className="size-3.5" />
+        </span>
+        {!last && <span aria-hidden className={cn('w-px flex-1', station.state === 'done' ? 'bg-success' : 'bg-edge')} />}
+      </span>
+      <div className={cn('grid gap-2', last ? 'pb-1' : 'pb-6')}>
+        <p className="m-0 flex items-baseline justify-between gap-3 text-sm/6 text-foreground">
+          <span className={station.state === 'next' ? 'text-muted-foreground' : 'font-medium'}>
+            {station.name}
+            <span className="sr-only"> · {says}</span>
+          </span>
+          {station.ms !== undefined && (
+            <span className="shrink-0 text-xs/5 text-muted-foreground tabular-nums">{span(station.ms)}</span>
+          )}
+        </p>
+        {station.pieces.length > 0 && (
+          <ul className="m-0 grid list-none gap-1.5 p-0">
+            {station.pieces.map((piece) => (
+              <Proof key={piece.name} piece={piece} quiet={station.state === 'next' && !isGiven(piece)} />
+            ))}
+          </ul>
+        )}
+      </div>
+    </li>
+  );
+}
+
+function Detail({ order, now }: { order: FullOrder; now: string }) {
+  const counts = took(order.tally);
+  const reviews = order.reviews.filter(({ findings, questions }) => findings?.length || questions?.length);
+  // A look that changed nothing is no step of the order.
+  const facts = order.facts.filter(({ kind, phase }) => kind !== 'pull' || phase).reverse();
+  const missing = order.phase === 'delivered' ? (order.missingAtMerge ?? []) : [];
+  return (
+    <article aria-label={titleOf(order)} className="grid content-start gap-6">
+      <header className="grid gap-1.5">
+        <h3 tabIndex={-1} className="m-0 text-lg/6 font-semibold text-balance outline-none">
+          {titleOf(order)}
+        </h3>
+        <p className="m-0 text-sm/5 text-muted-foreground">
+          {order.project}/{order.slug}
+          {order.pr && (
+            <>
+              {' · PR '}
+              <WebLink href={order.pr.url} text={'#' + order.pr.number} />
+            </>
+          )}
+          {' · '}
+          {order.closedAt === null
+            ? `commencé ${dated('à', order.createdAt, now)}`
+            : `${order.phase === 'delivered' ? 'livré' : 'abandonné'} ${dated('à', order.closedAt, now)}`}
+        </p>
+      </header>
+
+      {order.closedAt === null && (
+        <p className="m-0 text-base text-foreground">
+          {order.who === 'owner' ? (
+            <StatusLabel tone="attention">{say(order.action)}.</StatusLabel>
+          ) : (
+            <>
+              <span className="font-medium">{mover(order)}</span>
+              <span className="text-muted-foreground"> · {say(order.action)}</span>
+            </>
+          )}
+        </p>
+      )}
+      {missing.length > 0 && (
+        <StatusLabel as="p" tone="warning" className="m-0 text-sm/5">
+          Fusionné alors qu’il manquait encore ceci : {missing.map(pieceName).join(', ').toLowerCase()}.
+        </StatusLabel>
+      )}
+
+      <ol aria-label="Étapes" className="m-0 list-none p-0">
+        {stations(order).map((station, i, all) => (
+          <Step key={station.phase} station={station} last={i === all.length - 1} />
+        ))}
+      </ol>
+
+      <div>
+        {reviews.map(({ axis, round, findings, questions }) => {
+          const all = [...(findings ?? []), ...(questions ?? [])];
+          return (
+            <Disclosure
+              key={axis}
+              summary={`${axes[axis] ?? axis}${round ? `, tour ${round}` : ''} · ${all.length > 1 ? `${all.length} remarques` : '1 remarque'}`}
+            >
+              {all.map((one, i) => (
+                <p key={i} className="text-sm/5 whitespace-pre-line">
+                  <span className="font-medium">{severities[one.severity] ?? 'Question'}</span> · {one.text}
+                </p>
+              ))}
+            </Disclosure>
+          );
+        })}
+        {counts.length > 0 && (
+          <Disclosure summary="Ce que l’ordre a demandé">
+            <ul className="m-0 grid list-none gap-1 p-0 text-sm/5">
+              {counts.map((count) => (
+                <li key={count}>{count}</li>
+              ))}
+            </ul>
+          </Disclosure>
+        )}
+        <Disclosure summary="Journal">
+          <ol className="m-0 grid list-none gap-1 p-0 text-sm/5">
+            {facts.map((fact, i) => (
+              <li key={i} className="flex items-baseline justify-between gap-3">
+                <span>{factText(fact)}</span>
+                {fact.at !== null && (
+                  <span className="shrink-0 text-xs/5 text-muted-foreground tabular-nums">{dateLabel(fact.at, now)}</span>
+                )}
+              </li>
+            ))}
+            {order.earlier > 0 && <li className="text-muted-foreground">Le début du journal n’est pas affiché.</li>}
+          </ol>
+        </Disclosure>
+      </div>
+    </article>
+  );
+}
+
+interface Props {
+  scope: Scope;
+  /** The daemon run and the link it was read through, or null while the link is down. */
+  connection: string | null;
+  close: () => void;
+}
+
+/**
+ * The factory: the orders on the left, the line that one of them follows on the right. The daemon alone
+ * moves an order. This window reads it again by itself, and keeps what it last read when a reading fails.
+ */
+export function Factory({ scope, connection, close }: Props) {
+  const [page, setPage] = useState<OrderPage>();
+  const [older, setOlder] = useState<{ rows: OrderRow[]; next: string | null }>();
+  const [picked, pick] = useState<string>();
+  const [order, setOrder] = useState<FullOrder>();
+  const [failure, setFailure] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const detail = useRef<HTMLDivElement>(null);
+
+  const closed = page ? [...page.closed, ...(older?.rows ?? []).filter(({ id }) => !page.closed.some((row) => row.id === id))] : [];
+  const all = page ? groups({ open: page.open, closed }) : [];
+  const chosen = picked ?? all[0]?.rows[0].id;
+  // A result belongs to the link and to the order that asked for it.
+  const wanted = useRef(chosen);
+  wanted.current = chosen;
+
+  useEffect(() => {
+    if (!connection) return;
+    let live = true;
+    const read = async () => {
+      try {
+        const reply = await exchange(scope, 'orders', {});
+        if (!live) return;
+        setPage(reply as OrderPage);
+        setFailure(undefined);
+      } catch (error) {
+        if (live) setFailure(failures[failureOf(error)] ?? 'Lecture impossible');
+      }
+    };
+    void read();
+    const timer = setInterval(() => void read(), again);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  }, [connection]);
+
+  // The order is read again with the page that shows it.
+  useEffect(() => {
+    if (!connection || !chosen || !page) return;
+    let live = true;
+    exchange(scope, 'orders', { order: chosen }).then(
+      (reply) => live && 'order' in reply && setOrder(reply.order),
+      (error: unknown) => live && setFailure(failures[failureOf(error)] ?? 'Lecture impossible'),
+    );
+    return () => {
+      live = false;
+    };
+  }, [connection, chosen, page]);
+
+  async function more() {
+    const before = older ? older.next : page?.next;
+    if (busy || !before) return;
+    setBusy(true);
+    try {
+      const reply = (await exchange(scope, 'orders', { before })) as OrderPage;
+      setOlder((known) => ({ rows: [...(known?.rows ?? []), ...reply.closed], next: reply.next }));
+    } catch (error) {
+      setFailure(failures[failureOf(error)] ?? 'Lecture impossible');
+    }
+    setBusy(false);
+  }
+
+  const now = scope.board.at;
+  const waiting = page?.open.filter(({ who }) => who === 'owner').length ?? 0;
+  const shown = order?.id === chosen ? order : undefined;
+  const next = older ? older.next : page?.next;
+  return (
+    <Dialog
+      label="Usine"
+      close={close}
+      dismissible
+      className="h-[min(94vh,56rem)] max-h-none w-[min(96vw,72rem)]"
+      header={
+        <>
+          <h2 className="m-0 text-sm/5 font-semibold">Usine</h2>
+          {page && (
+            <p className="m-0 text-xs/5 text-muted-foreground">
+              {[
+                page.open.length ? `${page.open.length} en cours` : 'Rien en cours',
+                waiting > 0 && `${waiting} t’attend${waiting > 1 ? 'ent' : ''}`,
+                page.projects.length ? `sur ${page.projects.join(', ')}` : undefined,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </p>
+          )}
+        </>
+      }
+    >
+      <div role="status" className="text-sm/5 empty:hidden">
+        {!page && !failure && 'Lecture des ordres…'}
+        {failure && (
+          <StatusLabel as="p" tone="warning" className="m-0 mb-3">
+            {failure}
+            {page && `. Dernière lecture ${dated('à', page.at, now)}.`}
+          </StatusLabel>
+        )}
+      </div>
+      {page && !all.length && (
+        <div className="mx-auto grid max-w-[32rem] gap-2 py-16 text-center">
+          <p className="m-0 text-base font-medium">{page.projects.length ? 'Aucun ordre pour l’instant' : 'Aucun projet ne prend d’ordre'}</p>
+          <p className="m-0 text-sm/5 text-muted-foreground">
+            {page.projects.length
+              ? 'Un ordre porte une demande jusqu’à une PR prête à fusionner : plan, code, contrôles, relecture. Lance le premier avec '
+              : 'Pour ouvrir l’usine à un projet, ajoute dans son fichier de configuration la ligne '}
+            <code>{page.projects.length ? `fleet order start ${page.projects[0]}` : 'orders: true'}</code>.
+          </p>
+        </div>
+      )}
+      {all.length > 0 && (
+        <div className="grid gap-x-10 gap-y-6 @4xl:grid-cols-[20rem_minmax(0,1fr)]">
+          <nav aria-label="Ordres" className="-mx-3 grid content-start gap-5 @4xl:mr-0">
+            {all.map(({ name, rows }) => (
+              <section key={name} aria-label={name} className="grid gap-1">
+                <h3 className="m-0 flex items-center gap-2 px-3 text-xs/5 font-medium text-muted-foreground">
+                  {name === 'T’attend' && <Dot tone="attention" />}
+                  {name}
+                </h3>
+                <ul className="m-0 grid list-none gap-0.5 p-0">
+                  {rows.map((row) => (
+                    <Line
+                      key={row.id}
+                      order={row}
+                      now={now}
+                      chosen={row.id === chosen}
+                      choose={() => {
+                        pick(row.id);
+                        // In one column the order is under the list.
+                        if (detail.current && detail.current.offsetTop > 0) detail.current.scrollIntoView({ block: 'nearest' });
+                      }}
+                    />
+                  ))}
+                </ul>
+              </section>
+            ))}
+            {next && (
+              <Button variant="ghost" className="mx-3 justify-self-start" aria-disabled={busy} onClick={() => void more()}>
+                Plus anciens
+              </Button>
+            )}
+          </nav>
+          <div ref={detail} className="min-w-0 max-w-[44rem]">
+            {shown ? <Detail key={shown.id} order={shown} now={now} /> : <p className="m-0 text-sm/5 text-muted-foreground">Lecture de l’ordre…</p>}
+          </div>
+        </div>
+      )}
+    </Dialog>
+  );
+}

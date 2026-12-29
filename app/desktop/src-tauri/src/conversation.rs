@@ -151,6 +151,7 @@ pub enum Request {
     Attention(crate::attention::Request),
     Access(crate::access::Request),
     Blockages(crate::blockages::Request),
+    Orders(crate::orders::Request),
     Jump(crate::jump::Request),
     Review(Box<crate::review_request::Request>),
     Personal(crate::personal::Request),
@@ -837,6 +838,7 @@ pub enum Reply {
     Queue(Box<crate::attention::Reply>),
     Access(Box<crate::access::Reply>),
     Blockages(Box<crate::blockages::Reply>),
+    Orders(Box<crate::orders::Reply>),
     Jump(crate::jump::Reply),
     Review(Box<crate::review_request::View>),
     Personal(Box<crate::personal::View>),
@@ -864,6 +866,7 @@ pub async fn exchange(target: Target, request: Request) -> Result<Reply, Failure
         Request::Attention(request) => request.valid(),
         Request::Access(request) => request.valid(),
         Request::Blockages(request) => request.valid(),
+        Request::Orders(request) => request.valid(),
         Request::Jump(request) => request.valid(),
         _ => true,
     };
@@ -895,6 +898,10 @@ pub async fn exchange(target: Target, request: Request) -> Result<Reply, Failure
         Request::Blockages(request) => {
             return crate::blockages::reading(&request, result)
                 .map(|reply| Reply::Blockages(Box::new(reply)));
+        }
+        Request::Orders(request) => {
+            return crate::orders::reading(&request, result)
+                .map(|reply| Reply::Orders(Box::new(reply)));
         }
         Request::Jump(request) => return crate::jump::reading(&request, result).map(Reply::Jump),
         Request::Review(_) => serde_json::from_value(result).map(Reply::Review),

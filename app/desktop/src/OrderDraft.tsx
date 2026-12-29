@@ -25,7 +25,10 @@ function Draft({ draft, desk: { scope, orders, offline, open } }: { draft: Order
     orders.act();
   });
   const { project, slug, task } = draft;
-  const order = made ?? [...(page?.open ?? []), ...past.rows].find((one) => sameAs(one, draft))?.id;
+  const known = [...(page?.open ?? []), ...past.rows];
+  /** One that was given up leaves its draft to start again. */
+  const goes = made && !known.some(({ id, phase }) => id === made && phase === 'abandoned') ? made : undefined;
+  const order = goes ?? known.find((one) => sameAs(one, draft))?.id;
   const takes = page?.projects.includes(project);
   return (
     <section aria-label={`Ordre écrit par le Chief : ${slug}`} data-part="order-draft" className="my-3 grid gap-3 rounded-md border border-edge p-4">

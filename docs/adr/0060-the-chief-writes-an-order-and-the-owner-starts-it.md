@@ -15,7 +15,7 @@ The owner speaks mostly to the Chief, and the Chief knew nothing of the orders: 
 
 **The daemon keeps no draft.** A draft that became an order is found again by its project, its name and the first line of its request. The daemon already answers the same request with the order that is open.
 
-**A word leads to an order.** Its id between backticks, with a phase when the reply speaks of one step, becomes a link that says its title. Speaking of an order to the Chief uses the reference that a PR or a decision already has over the message field.
+**A word leads to an order.** Its id between backticks, with a phase when the reply speaks of one step, becomes a link that says its title. An older one, in no list of the window, is read once its link is used. Speaking of an order to the Chief uses the reference that a PR or a decision already has over the message field.
 
 ## Considered options
 
@@ -25,5 +25,6 @@ The owner speaks mostly to the Chief, and the Chief knew nothing of the orders: 
 
 ## Consequences
 
+- The mandate of the Desktop Chief grew, so its policy version moves: the owner confirms the profile of the Chief once more.
 - An older daemon leaves the Chief without orders, and an older window shows the block as code.
 - A request with a code block inside would end its own block. The Chief is told to write none.

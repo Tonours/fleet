@@ -738,7 +738,11 @@ export const Workspace = memo(function Workspace(props: Props) {
         return { open: () => acts.current.openOrder({ id, step: step?.phase }), name };
       }
       const item = find(token);
-      return item && { open: () => acts.current.inspectAgent(item), subject: item.exactRef ? exactSubjectKey(item.exactRef) : undefined };
+      if (item) return { open: () => acts.current.inspectAgent(item), subject: item.exactRef ? exactSubjectKey(item.exactRef) : undefined };
+      const step = line.find(({ phase }) => phase === asked);
+      // An older order is in no list here. The daemon writes its ids without i, l, o and u, so hardly a word is one.
+      if (!openOrders || !/^o[0-9a-hjkmnp-tv-z]{9}$/.test(id)) return null;
+      return { open: () => acts.current.openOrder({ id, step: step?.phase }), name: id + (step ? `, ${step.name}` : '') };
     };
   }, [board, props.disabled, props.target, daemonKey, openOrders, closedOrders]);
 

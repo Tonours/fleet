@@ -903,7 +903,7 @@ fn extract_codex_effort(args: Option<&[String]>) -> Option<String> {
 // Profile names in fleet.toml cannot start with '@'.
 const INLINE_DEFAULT_PROFILE: &str = "@default";
 // Bump when the Desktop Chief launch mandate or confinement policy changes.
-const MESSAGE_POLICY_VERSION: u8 = 2;
+const MESSAGE_POLICY_VERSION: u8 = 3;
 
 struct ResolvedProfile<'a> {
     id: &'a str,

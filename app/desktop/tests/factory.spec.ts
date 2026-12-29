@@ -502,6 +502,7 @@ test('The search leads to the orders, and the keys of the conversation stay in i
   await factory(page, [reading, merge]);
   await expect(tab(page, /^Usine/)).toBeVisible();
   await page.keyboard.press('Control+k');
+  await expect(page.getByRole('dialog', { name: 'Rechercher' }).getByRole('searchbox')).toBeFocused();
   await page.keyboard.type('usine');
   await page.keyboard.press('Enter');
   await expect(rows(page).first()).toBeFocused();
@@ -538,6 +539,20 @@ test('An order that the Chief names leads to its step', { tag: '@flow' }, async 
   await expect(steps(page).nth(3)).toHaveAttribute('aria-selected', 'true');
 });
 
+test('An older order that the Chief names is read on its own', { tag: '@flow' }, async ({ page }) => {
+  const old = order('o7k2m9x4qa', 'delivered', now, { title: 'Ranger les factures' });
+  await answered(page, 'Voir `o7k2m9x4qa:checking`, puis `o9zzzzzzzz`. Rien pour `overlay`.', [reading, over, old], (peer) => { peer.size = 1; });
+  await expect(page.getByRole('link', { name: 'Ouvrir l’ordre overlay' })).toHaveCount(0);
+  await page.getByRole('link', { name: 'Ouvrir l’ordre o7k2m9x4qa, Contrôles' }).click();
+  await expect(rows(page).filter({ hasText: 'Ranger les factures' })).toHaveAttribute('aria-current', 'true');
+  await expect(steps(page).nth(2)).toHaveAttribute('aria-selected', 'true');
+  await expect(rows(page)).toHaveCount(2);
+  // One that the daemon does not have says so, and leaves the list as it was.
+  await page.getByRole('link', { name: 'Ouvrir l’ordre o9zzzzzzzz' }).click();
+  await expect(view(page)).toContainText('L’ordre o9zzzzzzzz n’a pas pu être lu');
+  await expect(rows(page)).toHaveText([/Exporter/]);
+});
+
 test('The owner speaks of the step they read, without leaving the factory', { tag: '@flow' }, async ({ page }) => {
   const { chat } = await answered(page, 'Tout avance.', [reading, merge]);
   await enter(page);
@@ -567,6 +582,12 @@ test('The Chief writes an order and only the owner starts it, once', { tag: '@fl
   expect(chat.factory.acted.at(-1)).toEqual({ act: 'start', project: 'web', slug: 'menu-clavier', task: 'Ouvrir le menu au clavier\n\nIl ne s’ouvre qu’à la souris.' });
   await draft(page).getByRole('button', { name: 'Voir l’ordre' }).click();
   await expect(rows(page).filter({ hasText: 'Ouvrir le menu au clavier' })).toHaveAttribute('aria-current', 'true');
+  // Given up, it can start again from the same reply.
+  await view(page).getByRole('button', { name: 'Abandonner…' }).click();
+  const ask = page.getByRole('alertdialog');
+  await ask.getByLabel('Pourquoi').fill('Mauvaise demande');
+  await ask.getByRole('button', { name: 'Abandonner' }).click();
+  await expect(draft(page).getByRole('button', { name: 'Lancer sur web' })).toBeVisible();
 });
 
 test('A draft that cannot start offers nothing to press', { tag: '@flow' }, async ({ page }) => {

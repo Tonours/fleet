@@ -91,10 +91,15 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
   const open = page?.open ?? [];
   const waiting = open.filter(({ who }) => who === 'owner').length;
   /** The one being read stays when it closes, until the owner goes elsewhere. */
-  const rows = view === 'closed' ? past.rows : [...ranked(open), ...past.rows.filter(({ id }) => id === picked)];
+  const had = view === 'closed' ? past.rows : [...ranked(open), ...past.rows.filter(({ id }) => id === picked)];
   const listed = view === 'open' || view === 'closed';
-  const listing = listed ? (rows.find(({ id }) => id === picked) ?? rows[0]) : undefined;
-  const { read, lost } = useOrder(scope, shown ? connection : null, listing?.id, `${page?.mark ?? listing?.movedAt}|${orders.acted}`);
+  const first = had.find(({ id }) => id === picked) ?? had[0];
+  /** An older one, that a link leads to: its own reading gives its line. */
+  const older = page && listed && picked && first?.id !== picked ? picked : undefined;
+  const { read, lost } = useOrder(scope, shown ? connection : null, older ?? (listed ? first?.id : undefined), `${page?.mark ?? first?.movedAt}|${orders.acted}`);
+  const rows = older && read ? [...had, read.order] : had;
+  const awaited = older && !read && !lost;
+  const listing = listed && !awaited ? (rows.find(({ id }) => id === picked) ?? first) : undefined;
   const row = listing && detailed(listing, read?.order);
   const list = useSlide(view + rows.map(({ id }) => id).join());
   const members = scope.board.desktop.missions.flatMap((mission) => mission.members);
@@ -135,7 +140,8 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
   const project = line && page?.projects.includes(line) ? line : page?.projects[0];
 
   let body: ReactNode = null;
-  if (page && listed && !row)
+  if (awaited) body = <p className="my-6 text-muted-foreground">Lecture de l’ordre…</p>;
+  else if (page && listed && !row)
     body = (
       <div className="grid max-w-[34rem] justify-items-start gap-3 py-16">
         <h2 className="m-0 text-2xl font-semibold tracking-tight text-foreground">{page.projects.length ? 'Aucun ordre en cours' : 'Aucun projet ne prend d’ordre'}</h2>
@@ -235,7 +241,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
         <div role="status" className="empty:hidden">
           {lost && !offline && (
             <StatusLabel as="p" tone="warning" className="mt-3 mb-0">
-              {lost}
+              {older ? `L’ordre ${older} n’a pas pu être lu` : lost}
               {read && `. Le journal et les remarques datent ${dated('de', read.at, now)}.`}
             </StatusLabel>
           )}

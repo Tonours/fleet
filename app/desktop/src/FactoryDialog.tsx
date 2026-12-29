@@ -19,7 +19,7 @@ import {
   phases,
   pieceName,
   say,
-  severities,
+  severity,
   span,
   stations,
   took,
@@ -192,7 +192,7 @@ function Detail({ order, now }: { order: FullOrder; now: string }) {
             >
               {all.map((one, i) => (
                 <p key={i} className="text-sm/5 whitespace-pre-line">
-                  <span className="font-medium">{severities[one.severity] ?? 'Question'}</span> · {one.text}
+                  <span className="font-medium">{severity(one.severity)}</span> · {one.text}
                 </p>
               ))}
               {omitted > 0 && <p className="text-sm/5 text-muted-foreground">{omitted} de plus dans le rapport.</p>}
@@ -321,6 +321,8 @@ export function Factory({ scope, connection, close }: Props) {
   }
 
   const now = scope.board.at;
+  /** While the link is down nothing is read, so nothing fails either. */
+  const stopped = connection ? failure : 'Connexion à Fleet interrompue';
   const waiting = page?.open.filter(({ who }) => who === 'owner').length ?? 0;
   const shown = read?.order.id === chosen ? read : undefined;
   return (
@@ -347,10 +349,10 @@ export function Factory({ scope, connection, close }: Props) {
       }
     >
       <div role="status" className="text-sm/5 empty:hidden">
-        {!page && !failure && 'Lecture des ordres…'}
-        {failure && (
+        {!page && !stopped && 'Lecture des ordres…'}
+        {stopped && (
           <StatusLabel as="p" tone="warning" className="m-0 mb-3">
-            {failure}
+            {stopped}
             {page && `. Dernière lecture ${dated('à', page.at, now)}.`}
           </StatusLabel>
         )}
@@ -400,8 +402,8 @@ export function Factory({ scope, connection, close }: Props) {
           </nav>
           <div ref={detail} className="min-w-0 max-w-[44rem]">
             <div role="status" className="text-sm/5 empty:hidden">
-              {!shown && !lost && 'Lecture de l’ordre…'}
-              {lost && !failure && (
+              {!shown && !lost && !stopped && 'Lecture de l’ordre…'}
+              {lost && !stopped && (
                 <StatusLabel as="p" tone="warning" className="m-0 mb-3">
                   {lost}
                   {shown && `. Cet ordre a été lu ${dated('à', shown.at, now)}.`}

@@ -121,7 +121,9 @@ export const fails = ({ state, why = '' }: Piece) =>
 export const pieceName = (name: string) => pieces[name] ?? name;
 
 export const axes: Record<string, string> = { logic: 'Logique', threat: 'Sécurité' };
-export const severities: Record<string, string> = { high: 'Grave', medium: 'Moyen', low: 'Mineur' };
+const severities = new Map([['high', 'Grave'], ['medium', 'Moyen'], ['low', 'Mineur']]);
+/** A reviewer writes it: any text can come. */
+export const severity = (name: string) => severities.get(name) ?? 'Question';
 
 /** The one line that every order follows, with what each step has to give. */
 export const line = [

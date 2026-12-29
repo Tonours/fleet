@@ -351,6 +351,7 @@ fn verdict(text: &str, asked: &Value) -> Result<Value, String> {
             .collect()
     };
     let mut tests = tests_of(&answer);
+    let listed = tests.len();
     tests.truncate(MAX_LISTED);
     Ok(json!({
         "status": "complete",
@@ -358,7 +359,7 @@ fn verdict(text: &str, asked: &Value) -> Result<Value, String> {
         "verdict": report.verdict,
         "findings": kept(findings),
         "questions": kept(questions),
-        "tests": tests.len(),
+        "tests": listed,
         "attackTests": tests,
         "notReviewed": report.not_reviewed.iter().take(MAX_LISTED).map(|file| cut(file)).collect::<Vec<_>>(),
         "usage": report.usage,

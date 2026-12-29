@@ -150,6 +150,12 @@ impl Orders {
                 .map(|(phase, at)| json!({ "phase": phase, "at": at }))
                 .collect();
             shown["evidence"] = json!(judgement.evidence);
+            for piece in shown["evidence"].as_array_mut().into_iter().flatten() {
+                // What the agent said stays in the record: the piece is only told as its word.
+                if piece["state"] == "declared" {
+                    piece["why"] = Value::Null;
+                }
+            }
             let mut reviews = review::findings(&facts);
             for review in &mut reviews {
                 let mut omitted = 0;

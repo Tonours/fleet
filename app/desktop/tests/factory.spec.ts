@@ -59,7 +59,7 @@ test('The factory opens on what waits for the owner and shows the line of an ord
 
 test('An order that moves shows by itself, and a reading that fails keeps the last one', { tag: '@flow' }, async ({ page }) => {
   await page.clock.install({ time: now });
-  const { chat } = await start(page, [reading]);
+  const { chat, state } = await start(page, [reading]);
   await tool(page, 'Usine');
   await expect(list(page).getByRole('region', { name: 'En cours' })).toBeVisible();
   chat.factory.orders = [{ ...reading, movedAt: now, phase: 'ready', who: 'owner', action: `merge ${pull.url} on GitHub`, evidence: evidence() }];
@@ -70,6 +70,10 @@ test('An order that moves shows by itself, and a reading that fails keeps the la
   await page.clock.runFor(21_000);
   await expect(view(page)).toContainText('Fleet ne répond pas. Dernière lecture');
   await expect(list(page).getByRole('button')).toHaveCount(1);
+  chat.factory.failure = undefined;
+  state.offline = true;
+  await page.clock.runFor(61_000);
+  await expect(view(page)).toContainText('Connexion à Fleet interrompue. Dernière lecture');
 });
 
 test('The older orders come on demand', { tag: '@flow' }, async ({ page }) => {

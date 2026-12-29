@@ -2070,6 +2070,9 @@ fn a_window_shows_the_orders_that_go_on_and_what_the_closed_ones_cost() {
 
         let asked = json!({"order": made.line.id});
         let order = made.orders.page(Some(&asked)).expect("order")["order"].clone();
+        // What the agent said stays in the record.
+        assert_eq!(state_of(&order, "review.spec"), "declared");
+        assert!(!order["evidence"].to_string().contains("as asked"));
         let phases: Vec<&str> = order["steps"]
             .as_array()
             .expect("steps")

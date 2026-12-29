@@ -61,7 +61,7 @@ import { ThreadLinks, type ThreadLink } from './Markdown';
 import { Blockages } from './BlockagesDialog';
 import { Factory, type Aim } from './FactorySpace';
 import { Drafts } from './OrderDraft';
-import { line } from './factory';
+import { line, waitingIn } from './factory';
 import { useOrders } from './useOrders';
 import { Queue } from './QueueDialog';
 import { ResultDialog } from './ResultDialog';
@@ -1257,7 +1257,7 @@ export const Workspace = memo(function Workspace(props: Props) {
           <Spaces
             ids={all}
             space={space}
-            waiting={factory.page?.open.filter(({ who }) => who === 'owner').length ?? 0}
+            waiting={waitingIn(factory.page, board)}
             letters={letters}
             news={{
               chief: waiting && waitingLabel,

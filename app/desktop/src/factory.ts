@@ -34,7 +34,11 @@ export interface Check {
 export interface OrderRow {
   id: string;
   project: string;
+  /** An older daemon does not say it. */
+  repo?: string;
   slug: string;
+  /** The name its request asked for, when it was started again under the next one: `menu` for `menu-r2`. */
+  asked?: string;
   title: string | null;
   phase: OrderPhase;
   who: 'agent' | 'owner' | 'fleet' | 'github' | 'nobody';
@@ -350,3 +354,32 @@ export function took({ plans, versions, logic, threat, failed, high, wakes, stal
 
 /** What waits for the owner comes first. */
 export const ranked = (orders: OrderRow[]) => [...orders].sort((a, b) => Number(b.who === 'owner') - Number(a.who === 'owner'));
+
+/** An order that the Chief wrote, for the owner to start. */
+export interface OrderDraft {
+  project: string;
+  slug: string;
+  task: string;
+  /** The folder of the repo, as the project names it. */
+  repo?: string;
+}
+
+/**
+ * The order of a block of a reply: its project, its repo when the project has several, its name, an empty line, then
+ * the whole request. Nothing when the block is not closed: a reply that is still being written, or was cut, holds only a part of the request.
+ */
+export function draftOf(raw: string, text: string): OrderDraft | undefined {
+  const opens = /^\s*(`{3,}|~{3,})/.exec(raw)?.[1];
+  const closes = /\n[ \t]*(`{3,}|~{3,})\s*$/.exec(raw)?.[1];
+  if (!opens || !closes || closes[0] !== opens[0] || closes.length < opens.length) return;
+  const found = /^\s*projet[ \t]*:[ \t]*(\S+)[ \t]*\r?\n(?:dépôt[ \t]*:[ \t]*(\/[^\r\n]*\S)[ \t]*\r?\n)?nom[ \t]*:[ \t]*([a-z0-9][a-z0-9-]{0,29})[ \t]*\r?\n\s*\n([^]+)$/.exec(text);
+  const task = found?.[4].trim();
+  return found && task ? { project: found[1], slug: found[3], task, ...(found[2] && { repo: found[2] }) } : undefined;
+}
+
+/** The first line of a request names its order, as in the daemon. */
+const titleOf = (task: string) => [...(task.split('\n').map((line) => line.trim()).find(Boolean) ?? '').replace(/^[# ]+/, '')].slice(0, 200).join('');
+
+/** Whether a draft became this order. One that was given up can be started again. */
+export const sameAs = ({ project, repo, slug, asked, title, phase }: OrderRow, draft: OrderDraft) =>
+  phase !== 'abandoned' && project === draft.project && (!repo || !draft.repo || repo === draft.repo) && (asked ?? slug) === draft.slug && title === titleOf(draft.task);

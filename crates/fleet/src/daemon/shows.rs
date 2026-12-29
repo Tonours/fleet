@@ -15,7 +15,7 @@ use std::sync::LazyLock;
 
 pub const MAX_SHOWN: usize = 300;
 /// The fleet commands the chief-of-staff runs without a permission prompt.
-pub const CHIEF_FLEET: [&str; 24] = [
+pub const CHIEF_FLEET: [&str; 25] = [
     "status",
     "context",
     "ask",
@@ -40,6 +40,7 @@ pub const CHIEF_FLEET: [&str; 24] = [
     "remember",
     "job",
     "queue",
+    "order show",
 ];
 pub const CHIEF_GH_READS: [&str; 4] = ["pr view", "pr diff", "pr checks", "issue view"];
 pub const CHIEF_LINEAR_SERVERS: [&str; 2] = ["mcp__claude_ai_Linear", "mcp__linear"];

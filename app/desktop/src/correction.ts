@@ -76,4 +76,4 @@ export const inShort = (subject: string) =>
 
 /** The first words of a reference are for who gets the message: what the owner reads comes after them. */
 export const sentSubject = (reference: string) =>
-  inShort(reference.replace(/^(?:question|check|thread):\S+ /, '').replace(/^(?:pr|review):/, 'la PR '));
+  inShort(reference.replace(/^(?:question|check|thread|order):\S+ /, '').replace(/^(?:pr|review):/, 'la PR '));

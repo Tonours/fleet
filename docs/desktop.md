@@ -245,12 +245,13 @@ The first one opens at the end of **Ce qui t’attend**, and from the search. Th
 
 ## Usine
 
-**Usine** shows the [orders](cli.md#fleet-order-start-fleet-order-show-and-fleet-order-abandon) ([protocol](protocol.md#orders)) as they move. It is there when the daemon has orders. From 1,200 px the conversation with the Chief stays on its right, with your draft. What waits for an answer is counted there and answered in **Fleet**.
+**Usine** shows the [orders](cli.md#fleet-order-start-fleet-order-show-and-fleet-order-abandon) ([protocol](protocol.md#orders)) as they move. It is there when the daemon has orders. From 1,200 px the conversation with the Chief stays on its right, with your draft. What waits for an answer is counted there and answered in **Fleet**. An order that the Chief names opens here, on the step it speaks of.
 
 - **En cours** has one line for each open order, the ones that wait for you first: its five steps, what goes on now and since when. **Fusionner** opens the PR on GitHub, **Répondre** leads to the question in **Fleet**. An order that closes keeps its line until you choose another one.
 - Under the list, the chosen order: where it is and what comes next in two sentences, then its way in five steps, **Plan**, **Code**, **Contrôles**, **Relecture** and **Fusion**. A frame marks the step where it is, in orange when it waits for you.
 - When GitHub or a reviewer refuses a change, the change is back at the code, named **Correction** there. An arrow over the steps says which one sent it back, at which round and for how many blocking points. **À refaire** marks what passed on the version that is being replaced.
 - Under the steps, what the chosen one has to show: its evidence, the checks one by one, what the reviewers found. **dit par l’agent** marks what Fleet did not check itself. It follows the order until you choose a step, and again once you choose the step where the order is. **Voir son travail** opens its agent.
+- **En parler à Fleet** puts the order and the step you read over the message field. The Chief gets them with your words, and reads the evidence itself.
 - **Journal de l’ordre** has what happened, the latest first.
 - **Terminés** has the orders that ended. **Plus anciens** reads 25 more.
 
@@ -258,6 +259,7 @@ The orders are read from any space. A daemon that can tell of a change does it a
 
 When the daemon lets you act:
 
+- The Chief can write an order for you ([ADR 0060](adr/0060-the-chief-writes-an-order-and-the-owner-starts-it.md)). It shows whole in its reply, and nothing starts before **Lancer**. Then **Voir l’ordre** leads to it.
 - **Nouvel ordre** starts one from a request. The name comes from its first words, and you can change it. A refusal keeps what you typed, and so does going elsewhere. The same request sent twice is one order.
 - **Relancer** shows on an order that stopped for a cause you can mend. **Abandonner…** asks why, then leaves the agent, the branch and the PR as they are.
 - **Lignes** opens the [line of a project](cli.md#fleet-order-workflow-project), on the same steps as an order. What Etabli asks is shown and cannot be changed, and **Fusion** stays yours. **Revoir les changements** shows each part before and after, then **Enregistrer** writes the file. When it changed elsewhere meanwhile, nothing is written: the comparison is made again with the line of now. The next orders follow the new line, those that go on keep theirs.

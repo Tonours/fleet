@@ -5,6 +5,7 @@ import { StatusLabel } from '#components/status-label';
 import { Button, type Variant } from '#components/ui/button';
 import { cn } from '#lib/utils';
 import { dateLabel, dated } from './board';
+import type { DiscussionAction } from './Conversation';
 import type { Member } from './desktop';
 import { age, axes, factText, fails, isGiven, pieceName, say, severity, span, took, type Check as Required, type FullOrder, type OrderRow, type Piece } from './factory';
 import { asks, flowOf, main, markSays, tell, wayBack, type Flow, type Mark, type Step, type StepPhase } from './flow';
@@ -292,15 +293,23 @@ interface Props {
   acts?: ReactNode;
   /** Back to the line of the order. */
   up: () => void;
+  /** A link leads to one of its steps. */
+  aim?: { step?: StepPhase };
+  talk?: DiscussionAction;
 }
 
 /** One order: where it is, what comes next, its way in five steps, and what the chosen step has to show. */
-export function OrderFlow({ order, full, member, by, now, skew, offline, work, acts, up }: Props) {
+export function OrderFlow({ order, full, member, by, now, skew, offline, work, acts, up, aim, talk }: Props) {
   const flow = flowOf(order);
   const [head, then] = tell(order, flow, by);
   const [first] = useState(head);
   /** The step that the owner chose to read. Without one, the panel follows the order. */
   const [looked, look] = useState<StepPhase>();
+  const [followed, setFollowed] = useState<Props['aim']>();
+  if (aim !== followed) {
+    setFollowed(aim);
+    if (aim) look(aim.step === main(flow) ? undefined : aim.step);
+  }
   const read = looked ?? main(flow);
   const tabs = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLElement>(null);
@@ -310,6 +319,9 @@ export function OrderFlow({ order, full, member, by, now, skew, offline, work, a
   const who = [by, by, 'GitHub', 'Un autre agent', 'Toi, sur GitHub'];
   const missing = order.phase === 'delivered' ? (full?.missingAtMerge ?? []) : [];
   const title = order.title ?? order.slug;
+
+  /** Back at the code, the step says what it is for. */
+  const called = (i: number) => (i === 1 && at === 1 && order.closedAt === null && flow.from ? 'Correction' : steps[i].name);
 
   function key(e: KeyboardEvent) {
     if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
@@ -340,7 +352,23 @@ export function OrderFlow({ order, full, member, by, now, skew, offline, work, a
             </p>
           )}
         </div>
-        {acts}
+        <div className="flex flex-wrap items-start gap-2">
+          {talk && (
+            <Button
+              variant="outline"
+              onClick={() => {
+                const step = called(reading);
+                talk.open({
+                  label: `${title}, ${step}`,
+                  canonical: `order:${order.id} « ${title.replace(/\s+/g, ' ')} » (${order.project}), ${step}`,
+                });
+              }}
+            >
+              {talk.label}
+            </Button>
+          )}
+          {acts}
+        </div>
       </div>
       {missing.length > 0 && (
         <StatusLabel as="p" tone="warning" className="mt-3 mb-0">
@@ -360,7 +388,7 @@ export function OrderFlow({ order, full, member, by, now, skew, offline, work, a
       <div ref={tabs} role="tablist" aria-label="Étapes" className="order-flow" onKeyDown={key} style={{ '--at': Math.min(at, 4), '--read': reading } as CSSProperties}>
         {steps.map((step, i) => {
           const here = i === at && order.closedAt === null;
-          const name = i === 1 && here && flow.from ? 'Correction' : step.name;
+          const name = called(i);
           return (
             <Fragment key={step.phase}>
               <button

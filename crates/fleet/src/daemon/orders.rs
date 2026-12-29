@@ -3,6 +3,7 @@
 
 use super::asks::{Asks, bytes_between, optional_text, record, text};
 use super::daemon::{async_method, no_params, sync_method};
+use super::exchange::owner_or_direct_chief;
 use super::methods::session_of;
 use super::projects::only;
 use super::socket::{Access, CallContext, CallError, CallResult, Methods};
@@ -16,6 +17,7 @@ use crate::storage::db::{
 use crate::time::now_ms;
 use judge::{Judgement, judge};
 use look::Pull;
+use page::title_of;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
@@ -143,6 +145,9 @@ pub(super) fn told(recipe: &str) -> Vec<String> {
 }
 
 /// The commands an order's change is read with, and where failures are said.
+/// The longest name of a thread.
+const SLUG_CHARS: usize = 30;
+
 pub struct OrderTools {
     pub gh: Option<String>,
     pub git: String,
@@ -238,6 +243,12 @@ impl Orders {
 
     /// Admits a request, once: the same request answers its open order.
     pub async fn start(&self, params: Option<&Value>) -> CallResult<Value> {
+        self.admit(params, false).await
+    }
+
+    /// `once`: a request that an order already delivered answers that order. One
+    /// that was given up starts anew beside it, since its thread keeps its name.
+    pub(super) async fn admit(&self, params: Option<&Value>, once: bool) -> CallResult<Value> {
         let mut fields = record(params)?;
         only(&fields, &["project", "slug", "task", "repo"], "order-start")?;
         let project = text(&fields, "project")?;
@@ -275,8 +286,24 @@ impl Orders {
             },
         };
         let request = sha256_hex(&json!([project, slug, repo, task]).to_string());
-        if let Some(order) = self.storage.open_order_for(&request)? {
+        let known = if once {
+            self.storage.kept_order_for(&request)?
+        } else {
+            self.storage.open_order_for(&request)?
+        };
+        if let Some(order) = known {
             return self.started(&order, false);
+        }
+        if once {
+            let before = self.storage.abandoned_orders_for(&request)?;
+            if before > 0 {
+                let mut turn = before + 1;
+                // Another thread can have that name.
+                while self.threads.holds(&project, &again(&slug, turn))? {
+                    turn += 1;
+                }
+                fields.insert("slug".into(), Value::from(again(&slug, turn)));
+            }
         }
         let recipe = self.recipe_of(&project)?;
         let order = NewOrder {
@@ -472,10 +499,9 @@ impl Orders {
     }
 
     fn summary(&self, order: &Order) -> CallResult<Value> {
-        let state = self
-            .storage
-            .thread(&order.thread)?
-            .map(|thread| thread.state);
+        let thread = self.storage.thread(&order.thread)?;
+        let title = thread.as_ref().and_then(|thread| title_of(&thread.task));
+        let state = thread.map(|thread| thread.state);
         let (judgement, pull) = self.judged(order)?;
         let (who, action) = match self.looks.borrow().get(&order.id) {
             Some(Err(why)) if order.closed_at.is_none() && pull.is_some() => (
@@ -502,6 +528,7 @@ impl Orders {
             "id": order.id,
             "project": order.project,
             "slug": order.slug,
+            "title": title,
             "phase": order.phase,
             "thread": { "id": order.thread, "state": state },
             "weakened": pull.as_ref().map(|pull| &pull.weakened),
@@ -520,7 +547,11 @@ impl Orders {
             let open = self.storage.open_orders()?;
             let shown: CallResult<Vec<Value>> =
                 open.iter().map(|order| self.summary(order)).collect();
-            return Ok(json!({ "orders": shown? }));
+            return Ok(json!({
+                "projects": self.taking(),
+                "repos": self.several_repos(),
+                "orders": shown?,
+            }));
         };
         let order = self.known(&id)?;
         let mut shown = self.summary(&order)?;
@@ -952,6 +983,13 @@ fn next(
     Ok(("owner", action))
 }
 
+/// The name of the order that takes `slug` up for the `turn`th time.
+fn again(slug: &str, turn: usize) -> String {
+    let end = format!("-r{turn}");
+    let start: String = slug.chars().take(SLUG_CHARS - end.len()).collect();
+    format!("{start}{end}")
+}
+
 pub(super) fn order_methods(methods: &mut Methods, orders: Orders, asks: &Rc<Asks>) {
     let orders = Rc::new(orders);
     Rc::clone(&orders).watch();
@@ -1049,7 +1087,9 @@ pub(super) fn order_methods(methods: &mut Methods, orders: Orders, asks: &Rc<Ask
     let show = Rc::clone(&orders);
     methods.insert(
         "order-show".into(),
-        sync_method(Access::OwnerTerminal, move |params, _| {
+        sync_method(Access::Owner, move |params, ctx| {
+            let caller = (ctx.caller)();
+            owner_or_direct_chief(&show.storage, &caller, "order show", "reads orders")?;
             show.show(params.as_ref())
         }),
     );

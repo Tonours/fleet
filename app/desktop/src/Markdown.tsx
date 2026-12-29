@@ -1,12 +1,13 @@
 import { createContext, memo, useContext, type ReactNode } from 'react';
 import { Check } from 'lucide-react';
 import type { Way } from '#components/request';
+import { Block } from './OrderDraft';
 import { References, WebLink } from './WebLink';
 import { sectionRepo } from './references';
 import { marked, type Token, type Tokens } from 'marked';
 
-/** Resolve inline code naming a known thread to what opens it. */
-export type ThreadLink = (token: string) => Way | null;
+/** Resolve inline code naming a known thread or order to what opens it. An order says its `name` in the place of its id. */
+export type ThreadLink = (token: string) => (Way & { name?: string }) | null;
 export const ThreadLinks = createContext<ThreadLink | null>(null);
 
 const codeClass = 'rounded-sm bg-secondary px-1 py-0.5 font-mono text-sm text-foreground';
@@ -20,11 +21,11 @@ function InlineCode({ text }: { text: string }) {
       role="link"
       data-part="thread-link"
       data-subject={way.subject}
-      aria-label={`Ouvrir le fil ${text}`}
+      aria-label={way.name ? `Ouvrir l’ordre ${way.name}` : `Ouvrir le fil ${text}`}
       onClick={way.open}
       className="inline cursor-pointer rounded-sm text-left underline decoration-muted-foreground/60 underline-offset-[3px] hover:decoration-current"
     >
-      <code className={codeClass}>{text}</code>
+      {way.name ?? <code className={codeClass}>{text}</code>}
     </button>
   );
 }
@@ -99,9 +100,7 @@ function content(tokens: Token[] = [], context?: string, line = false): ReactNod
         return <InlineCode key={i} text={token.text} />;
       case 'code':
         return (
-          <pre key={i} className="overflow-auto rounded-xl border border-border/70 bg-surface-subtle px-4 py-3 font-mono text-sm">
-            {token.text}
-          </pre>
+          <Block key={i} raw={token.raw} text={token.text} lang={token.lang} />
         );
       case 'strong':
         return <strong key={i}>{content(token.tokens, repo, alone)}</strong>;

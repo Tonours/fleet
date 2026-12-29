@@ -161,7 +161,6 @@ fn protocol_document_has_a_method_table() {
         "desktop-blockages",
         "desktop-decision",
         "order-start",
-        "order-show",
         "order-abandon",
     ] {
         assert_eq!(

@@ -195,6 +195,43 @@ impl Storage {
         })
     }
 
+    /// The last order of a request that was not given up, open or delivered. A
+    /// delivered one stays the answer when a later one was given up: its change is in.
+    pub fn kept_order_for(&self, request: &str) -> Result<Option<Order>, StorageError> {
+        self.with("read kept order by request", |conn| {
+            query_one(
+                conn,
+                "SELECT * FROM factory_orders WHERE request = ? AND phase <> 'abandoned' ORDER BY closed_at IS NOT NULL, created_at DESC, rowid DESC LIMIT 1",
+                [request],
+                order_row,
+            )
+        })
+    }
+
+    /// How many orders of a request were given up.
+    pub fn abandoned_orders_for(&self, request: &str) -> Result<usize, StorageError> {
+        self.with("count abandoned orders by request", |conn| {
+            let count: i64 = conn.query_row(
+                "SELECT count(*) FROM factory_orders WHERE request = ? AND phase = 'abandoned'",
+                [request],
+                |row| row.get(0),
+            )?;
+            Ok(usize::try_from(count).unwrap_or_default())
+        })
+    }
+
+    /// The name that the request of `order` asked for: its first order has it as it is.
+    pub fn order_slug_asked(&self, order: &str) -> Result<Option<String>, StorageError> {
+        self.with("read first order by request", |conn| {
+            query_one(
+                conn,
+                "SELECT slug FROM factory_orders WHERE request = (SELECT request FROM factory_orders WHERE id = ?) ORDER BY created_at, rowid LIMIT 1",
+                [order],
+                |row| row.get(0),
+            )
+        })
+    }
+
     /// The open orders that work or worked on `branch`, in any repository.
     pub fn open_orders_on(&self, branch: &str) -> Result<Vec<Order>, StorageError> {
         self.with("read orders by branch", |conn| {

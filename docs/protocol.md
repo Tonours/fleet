@@ -89,6 +89,7 @@ These handlers accept fewer callers than their gate, whatever the target. A Desk
 | `board`, `series`, `metrics`, `timeline`, `day`, `schedule-list`, `react`, `desktop-feed`, `desktop-reviews`, `desktop-snapshot` | The owner or any open Fleet session |
 | `item`, `config-show` | The owner or an open session of the chief |
 | `review`, `thread-prune` | The owner or the chief's exchange pane |
+| `order-show` | The owner, the chief's exchange pane or its Desktop turn |
 | `schedule-edit`, `watchdog-snapshot`, `watchdog-report` | The owner only |
 
 The [CLI reference](cli.md#who-may-call-what) gives the callers of each command.
@@ -300,9 +301,12 @@ GitHub nothing and moves nothing.
 `desktop-line` reads the line of one `project`, or replaces what the project asks on top of the
 recipe. To replace it, pass the whole `workflow`, each key present, and the `revision` that was read, absent when it
 was null. Its reply has the `lessons` that the last orders propose, each with what to `add` and the `orders` it
-comes from, and the `effects` of what the line already answers. `desktop-order` acts on one order: `act` is `start` with `project`, `slug` and `task`,
-`retry` with `id`, `abandon` with `id` and `reason`, `study` alone, or `improve` or `dismiss` with the `id` of an improvement. `improve` answers the order or the thread it started. A second `start` with the same request
-answers the order that goes on.
+comes from, and the `effects` of what the line already answers. `desktop-order` acts on one order: `act` is `start` with `project`, `slug`, `task`
+and, when the project has several, `repo`, `retry` with `id`, `abandon` with `id` and `reason`, `study` alone, or `improve` or `dismiss` with the `id` of an improvement. `improve` answers the order or the thread it started. A second `start` with the same request
+answers the order that goes on or that was delivered, even when a later one was abandoned: its change is in.
+To have it done once more, use `fleet order start`. A request with only abandoned orders starts again,
+under its name and the first free of `-r2`, `-r3` and so on, since its first thread stays. The row of that order has the
+name that was asked in `asked`.
 
 Both answer what Fleet refuses in `refused`, as a sentence, and not as an error: an error `refused`
 means that the caller has no right. After a refused change, the reply of `desktop-line` has the line
@@ -490,7 +494,7 @@ version. Parameters below are required unless marked optional. Use the
 | `order-abandon` | `owner-terminal` | `id`, `reason` | Closed order | `internal` |
 | `order-archive` | `session` | `path` of the archive, inside the thread's folder | As `order-status` | `internal` |
 | `order-plan` | `session` | None | `order`, digest of the `plan` and `answer: go` | `internal` |
-| `order-show` | `owner-terminal` | Optional `id` | Open orders, or one order with its `evidence`, `pull`, `hold` and steps | `internal` |
+| `order-show` | `owner` | Optional `id` | `orders` that go on with the `projects` that take some and the `repos` of those that have several, or one order with its `evidence`, `pull`, `hold` and steps | `internal` |
 | `order-retry` | `owner-terminal` | `id` | The order | `internal` |
 | `order-workflow` | `owner-terminal` | `project` | The [line of the project](cli.md#fleet-order-workflow-project) | `internal` |
 | `order-study` | `owner-terminal` | Nothing, or `act`: `run`, or `start` or `dismiss` with `id` | What the [last study](cli.md#fleet-order-study---run----start-improvement-id----dismiss-improvement-id) found, or the `id` acted on | `internal` |

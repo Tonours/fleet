@@ -5,15 +5,21 @@ import { NativeSelect } from '#components/ui/native-select';
 import { cn } from '#lib/utils';
 import { dateLabel, dated } from './board';
 import type { Member, Scope } from './desktop';
-import { providerLabel } from './Conversation';
+import { providerLabel, type DiscussionAction } from './Conversation';
 import { ordersOf, ranked, type OrderRow } from './factory';
 import { Acts, LineEditor, NewOrder } from './FactoryLine';
 import { Studied } from './FactoryStudy';
-import { asks, detailed, doing, flowOf, markSays, tell } from './flow';
+import { asks, detailed, doing, flowOf, markSays, tell, type StepPhase } from './flow';
 import { Marks, OrderFlow, PullButton, Since } from './OrderFlow';
 import { useOrder, type Orders } from './useOrders';
 
 type View = 'open' | 'closed' | 'study' | 'lines' | 'new';
+
+/** An order that a link leads to, on one of its steps when it names one. Each use of the link is another one. */
+export interface Aim {
+  id: string;
+  step?: StepPhase;
+}
 
 interface Props {
   scope: Scope;
@@ -26,6 +32,9 @@ interface Props {
   answer: (thread?: string) => (() => void) | undefined;
   /** Opens the terminal of the agent of an order. */
   work: (thread?: string) => (() => void) | undefined;
+  aim?: Aim;
+  /** Speaks of an order to the Chief. */
+  talk?: DiscussionAction;
 }
 
 /** The lines slide to their new place when their order changes. Nothing moves at the first drawing. */
@@ -50,11 +59,22 @@ function useSlide(ids: string) {
  * The factory: every order on one line, then the chosen one with its way in five steps. The daemon alone moves an
  * order, and this space follows it.
  */
-export function Factory({ scope, connection, orders, shown, answer, work }: Props) {
+export function Factory({ scope, connection, orders, shown, answer, work, aim, talk }: Props) {
   const { page, past, skew } = orders;
   const [chosen, setView] = useState<View>('open');
   const [picked, pick] = useState<string>();
   const [line, setLine] = useState<string>();
+  /** The link that led here, until the owner chooses an order. */
+  const [came, setCame] = useState<Aim>();
+  const [followed, setFollowed] = useState<Aim>();
+  if (aim !== followed) {
+    setFollowed(aim);
+    setCame(aim);
+    if (aim) {
+      setView(past.rows.some(({ id }) => id === aim.id) ? 'closed' : 'open');
+      pick(aim.id);
+    }
+  }
   const now = scope.board.at;
   const offline = !connection;
   /** What the owner may do here, and not only see. */
@@ -71,10 +91,15 @@ export function Factory({ scope, connection, orders, shown, answer, work }: Prop
   const open = page?.open ?? [];
   const waiting = open.filter(({ who }) => who === 'owner').length;
   /** The one being read stays when it closes, until the owner goes elsewhere. */
-  const rows = view === 'closed' ? past.rows : [...ranked(open), ...past.rows.filter(({ id }) => id === picked)];
+  const had = view === 'closed' ? past.rows : [...ranked(open), ...past.rows.filter(({ id }) => id === picked)];
   const listed = view === 'open' || view === 'closed';
-  const listing = listed ? (rows.find(({ id }) => id === picked) ?? rows[0]) : undefined;
-  const { read, lost } = useOrder(scope, shown ? connection : null, listing?.id, `${page?.mark ?? listing?.movedAt}|${orders.acted}`);
+  const first = had.find(({ id }) => id === picked) ?? had[0];
+  /** An older one, that a link leads to: its own reading gives its line. */
+  const older = page && listed && picked && first?.id !== picked ? picked : undefined;
+  const { read, lost } = useOrder(scope, shown ? connection : null, older ?? (listed ? first?.id : undefined), `${page?.mark ?? first?.movedAt}|${orders.acted}`);
+  const rows = older && read ? [...had, read.order] : had;
+  const awaited = older && !read && !lost;
+  const listing = listed && !awaited ? (rows.find(({ id }) => id === picked) ?? first) : undefined;
   const row = listing && detailed(listing, read?.order);
   const list = useSlide(view + rows.map(({ id }) => id).join());
   const members = scope.board.desktop.missions.flatMap((mission) => mission.members);
@@ -86,9 +111,12 @@ export function Factory({ scope, connection, orders, shown, answer, work }: Prop
   const show = (next: View) => {
     setView(next);
     pick(undefined);
+    setCame(undefined);
   };
   const choose = (id: string) => {
-    if (id !== picked) pick(id);
+    if (id === picked) return;
+    pick(id);
+    setCame(undefined);
   };
   const toRow = () => list.current?.querySelector<HTMLElement>('[aria-current=true]')?.focus();
 
@@ -111,34 +139,49 @@ export function Factory({ scope, connection, orders, shown, answer, work }: Prop
   ];
   const project = line && page?.projects.includes(line) ? line : page?.projects[0];
 
+  const unread = (
+    <div role="status" className="empty:hidden">
+      {lost && !offline && (
+        <StatusLabel as="p" tone="warning" className="mt-3 mb-0">
+          {older ? `L’ordre ${older} n’a pas pu être lu` : lost}
+          {read && `. Le journal et les remarques datent ${dated('de', read.at, now)}.`}
+        </StatusLabel>
+      )}
+    </div>
+  );
+
   let body: ReactNode = null;
-  if (page && listed && !row)
+  if (awaited) body = <p className="my-6 text-muted-foreground">{offline ? `L’ordre ${older} sera lu au retour de la connexion.` : 'Lecture de l’ordre…'}</p>;
+  else if (page && listed && !row)
     body = (
-      <div className="grid max-w-[34rem] justify-items-start gap-3 py-16">
-        <h2 className="m-0 text-2xl font-semibold tracking-tight text-foreground">{page.projects.length ? 'Aucun ordre en cours' : 'Aucun projet ne prend d’ordre'}</h2>
-        <p className="m-0 text-base text-muted-foreground">
-          {page.projects.length ? (
-            <>
-              Un ordre porte une demande jusqu’à une PR prête à fusionner : plan, code, contrôles, relecture. La fusion reste à toi.
-              {!own && (
-                <>
-                  {' '}
-                  Lance le premier avec <code>{`fleet order start ${page.projects[0]} --slug <nom> --task "<demande>"`}</code>.
-                </>
-              )}
-            </>
-          ) : (
-            <>
-              Pour ouvrir l’usine à un projet, ajoute dans son fichier de configuration la ligne <code>orders: true</code>.
-            </>
+      <>
+        {unread}
+        <div className="grid max-w-[34rem] justify-items-start gap-3 py-16">
+          <h2 className="m-0 text-2xl font-semibold tracking-tight text-foreground">{page.projects.length ? 'Aucun ordre en cours' : 'Aucun projet ne prend d’ordre'}</h2>
+          <p className="m-0 text-base text-muted-foreground">
+            {page.projects.length ? (
+              <>
+                Un ordre porte une demande jusqu’à une PR prête à fusionner : plan, code, contrôles, relecture. La fusion reste à toi.
+                {!own && (
+                  <>
+                    {' '}
+                    Lance le premier avec <code>{`fleet order start ${page.projects[0]} --slug <nom> --task "<demande>"`}</code>.
+                  </>
+                )}
+              </>
+            ) : (
+              <>
+                Pour ouvrir l’usine à un projet, ajoute dans son fichier de configuration la ligne <code>orders: true</code>.
+              </>
+            )}
+          </p>
+          {own && (
+            <Button variant="outline" onClick={() => show('new')}>
+              Écrire le premier ordre
+            </Button>
           )}
-        </p>
-        {own && (
-          <Button variant="outline" onClick={() => show('new')}>
-            Écrire le premier ordre
-          </Button>
-        )}
-      </div>
+        </div>
+      </>
     );
   else if (page && row) {
     const again = answer(row.threadId);
@@ -209,14 +252,7 @@ export function Factory({ scope, connection, orders, shown, answer, work }: Prop
             Plus anciens
           </Button>
         )}
-        <div role="status" className="empty:hidden">
-          {lost && !offline && (
-            <StatusLabel as="p" tone="warning" className="mt-3 mb-0">
-              {lost}
-              {read && `. Le journal et les remarques datent ${dated('de', read.at, now)}.`}
-            </StatusLabel>
-          )}
-        </div>
+        {unread}
         <p role="status" className="sr-only">
           {row.title ?? row.slug} : {tell(row, flowOf(row), byOf(row))[0]}
         </p>
@@ -231,6 +267,8 @@ export function Factory({ scope, connection, orders, shown, answer, work }: Prop
           offline={offline}
           work={work(row.threadId)}
           up={toRow}
+          aim={came?.id === row.id ? came : undefined}
+          talk={talk}
           acts={
             acts && row.closedAt === null ? (
               <Acts scope={scope} order={row} offline={offline} acted={orders.act}>

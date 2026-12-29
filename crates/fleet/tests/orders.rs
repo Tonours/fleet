@@ -10,7 +10,8 @@ use common::support::run;
 use fleet::daemon::orders::{OrderTools, Orders};
 use fleet::daemon::socket::CallError;
 use fleet::storage::db::{
-    NewOrder, NewThread, NewWake, OrderPhase, ThreadFields, ThreadRecord, ThreadState, WakeRuleName,
+    NewOrder, NewThread, NewWake, OrderPhase, Resolved, ThreadFields, ThreadRecord,
+    ThreadResolution, ThreadState, WakeRuleName,
 };
 use rusqlite::Connection;
 use serde_json::{Value, json};
@@ -126,6 +127,11 @@ fn the_same_request_twice_is_one_order() {
         assert!(thread.plan, "an order asks for a plan");
         assert_eq!(first["phase"], "planning");
         assert_eq!(first["next"]["who"], "agent");
+
+        let all = orders.show(None).expect("show");
+        let project = spec(&made.clone).slug;
+        assert_eq!(all["projects"], json!([project]));
+        assert_eq!(all["orders"][0]["title"], "Fix the login.");
     });
 }
 
@@ -168,6 +174,10 @@ fn an_order_starts_only_on_a_project_that_takes_them_and_a_recipe_fleet_reads() 
         refused(start(&orders(&env, bare)).await, "has no repo");
         let mut two = spec(&made.clone);
         two.repos.push("/r/b".into());
+        assert_eq!(
+            orders(&env, two.clone()).show(None).expect("show")["repos"],
+            json!({"p1": two.repos.clone()})
+        );
         refused(start(&orders(&env, two)).await, "pass --repo");
         let on = orders(&env, spec(&made.clone));
         refused(start(&on).await, "cannot be used");
@@ -567,7 +577,10 @@ fn a_step_applies_once_and_the_record_of_steps_never_changes() {
         );
         let shown = show(&orders, &id);
         assert_eq!(shown["facts"][3]["body"]["reason"], "wrong plan");
-        assert_eq!(orders.show(None).expect("open"), json!({"orders": []}));
+        assert_eq!(
+            orders.show(None).expect("open"),
+            json!({"projects": ["p1"], "repos": {}, "orders": []})
+        );
         assert!(orders.show(Some(&json!({"id": "o-none"}))).is_err());
         for sql in [
             "UPDATE factory_facts SET body = '{}'",
@@ -2481,7 +2494,10 @@ fn a_window_starts_and_closes_an_order_and_a_refusal_is_an_answer() {
             json!({"act": "start", "project": "p1", "slug": "login", "task": "Fix the login"});
         let first = act(asked.clone()).await.expect("started");
         assert_eq!(first["version"], 1);
-        assert_eq!(act(asked).await.expect("the same")["order"], first["order"]);
+        assert_eq!(
+            act(asked.clone()).await.expect("the same")["order"],
+            first["order"]
+        );
         let refused = act(json!({"act": "start", "project": "no", "slug": "a", "task": "b"}));
         let refused = refused.await.expect("an answer");
         assert!(refused["order"].is_null());
@@ -2495,11 +2511,83 @@ fn a_window_starts_and_closes_an_order_and_a_refusal_is_an_answer() {
                 .expect("why")
                 .contains("already abandoned")
         );
+        let anew = act(asked.clone()).await.expect("an answer");
+        assert!(
+            anew["refused"].is_null(),
+            "given up, it starts again: {anew}"
+        );
+        assert_ne!(anew["order"], first["order"]);
+        let page = orders.page(None).expect("page");
+        assert_eq!(page["open"][0]["slug"], "login-r2");
+        assert_eq!(
+            act(asked.clone()).await.expect("the same")["order"],
+            anew["order"]
+        );
+        assert_eq!(page["open"][0]["asked"], "login");
+        assert!(page["closed"][0]["asked"].is_null());
+        // Another order has the name that comes next.
+        let taken = json!({"act": "start", "project": "p1", "slug": "login-r3", "task": "Other"});
+        let taken = act(taken).await.expect("an answer");
+        assert!(taken["refused"].is_null(), "{taken}");
+        let close = json!({"act": "abandon", "id": anew["order"], "reason": "not now"});
+        assert!(act(close).await.expect("closed")["refused"].is_null());
+        let third = act(asked.clone()).await.expect("an answer");
+        assert!(third["refused"].is_null(), "{third}");
+        let page = orders.page(None).expect("page");
+        let row = |id: &Value| {
+            let open = page["open"].as_array().expect("open");
+            open.iter().find(|row| row["id"] == *id).cloned()
+        };
+        let third = row(&third["order"]).expect("the third");
+        assert_eq!(third["slug"], "login-r4");
+        assert_eq!(third["asked"], "login");
+        assert!(row(&taken["order"]).expect("the other")["asked"].is_null());
         assert!(
             act(json!({"act": "merge", "id": first["order"]}))
                 .await
                 .is_err()
         );
+    });
+}
+
+#[test]
+fn a_window_that_starts_a_delivered_request_again_gets_its_order() {
+    run(async {
+        let made = repos();
+        let env = setup(vec![spec(&made.clone)]);
+        recipe(&env, RECIPE);
+        let orders = orders(&env, spec(&made.clone));
+        let asked =
+            json!({"act": "start", "project": "p1", "slug": "login", "task": "Fix the login"});
+        let first = orders.act(Some(&asked)).await.expect("started");
+        let id = first["order"].as_str().expect("an order");
+        let order = env.storage.order(id).expect("read").expect("an order");
+        assert!(
+            env.storage
+                .move_order(&order, OrderPhase::Delivered, "daemon", "merged")
+                .expect("delivered")
+        );
+        let again = orders.act(Some(&asked)).await.expect("the same");
+        assert_eq!(again, first);
+        assert!(env.storage.open_orders().expect("open").is_empty());
+
+        // The owner had it done once more from a terminal, then gave that up:
+        // what a draft asks stays delivered.
+        let done = Resolved {
+            resolution: ThreadResolution::Owner,
+            head: None,
+            kept: None,
+        };
+        let freed = env.storage.resolve_thread(&order.thread, &done);
+        assert!(freed.expect("resolve").is_some());
+        let mut more = asked.clone();
+        more.as_object_mut().expect("an object").remove("act");
+        let more = orders.start(Some(&more)).await.expect("started");
+        assert_eq!(more["created"], true);
+        let close = json!({"act": "abandon", "id": more["id"], "reason": "enough"});
+        let closed = orders.act(Some(&close)).await.expect("closed");
+        assert!(closed["refused"].is_null(), "{closed}");
+        assert_eq!(orders.act(Some(&asked)).await.expect("the same"), first);
     });
 }
 

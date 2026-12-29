@@ -223,6 +223,12 @@ impl Threads {
         Ok(())
     }
 
+    /// Whether a thread, live or resolved, has the name `slug` in the project.
+    pub fn holds(&self, project: &str, slug: &str) -> CallResult<bool> {
+        let holders = self.storage.thread_by_ref(&format!("{project}/{slug}"))?;
+        Ok(!holders.is_empty())
+    }
+
     /// Refuses a slug a live thread has, or a resolved thread whose worktree
     /// is kept: that refusal names the kept reason, so the caller picks
     /// another slug.

@@ -41,10 +41,10 @@ The daemon identifies the caller from its process, never from an argument. Anyth
 | A thread's controllers | `thread follow`, `thread handback`, `job stop` for that thread |
 | Owner, the interlocutor, and the coordinator or specialist that queued the item | `queue remove` |
 | Owner, and the caller that set the follow-up | `followup cancel` |
-| Owner or the interlocutor's exchange pane | `review`, `thread prune` |
+| Owner or the interlocutor's exchange pane | `review`, `thread prune`, `order show` |
 | Owner, the chief acting on your own request (below), and the specialist or coordinator that controls the thread | `thread steer` |
 | Owner or any open session | `react`, `topo`, `control`, `logs`, `metrics`, `day`, `schedule list <after-routine-name>`; the `board`, `series` and `timeline` methods behind them. An ended session or an unverified caller is refused. Sessions get the board view; opening an item (a question, a proposal or an unknown effect) goes through `item` and stays with the owner and the interlocutor. |
-| OS owner outside Fleet panes | `order start`, `order show`, `order abandon`, `run`, `mode <name>`, `schedule edit`, `automation acknowledge`, `ahead list`, `ahead show`, `ahead cancel`, `ahead retry`, `ahead settle`, `ahead publish`; the independent `watchdog` process uses owner-only observation methods |
+| OS owner outside Fleet panes | `order start`, `order abandon`, `run`, `mode <name>`, `schedule edit`, `automation acknowledge`, `ahead list`, `ahead show`, `ahead cancel`, `ahead retry`, `ahead settle`, `ahead publish`; the independent `watchdog` process uses owner-only observation methods |
 | Sessions | `proof`, `ask`, `answer`, `question`, `withdraw-question`, `note`, `activity`, `inbox`, `answer-worker`, `propose`, `remember`, `ask thread`, `thread done`, `order plan`, `order submit`, `order archive`, `order status`; `hook` is for the harness |
 
 Details:
@@ -53,7 +53,7 @@ Details:
 - A proposal made by a session that acts as the owner (`project add`, `config put`, `config remove`, `remember`) is approved at creation ([Configuration](configuration.md#from-the-interlocutor)).
 - Each decision records who made it: `answered_by`, `decided_via`, `settled_via`.
 - A coordinator thread is a top-level thread or discussion pane that no specialist started, `working` or `blocked`. It runs `thread start` to start its own workers, in any project, and `thread handover` on its own workers only ([Threads](threads.md#worker-threads)).
-- The chief acts for you from three places: its exchange pane, the one-shot of your own Slack message (in your DM, the configured channel or a reply under a fleet post, in a thread that holds a message you sent the chief), and the one-shot of your own Desktop chat turn while that turn is active. Of the chief's sessions, only these run `thread start`, `ask thread` and `thread steer`; any other one-shot (the decider, an ask to the chief, a run with no message of yours in its thread) is refused there. `thread prune` takes the pane only, and `review` the pane or your Desktop chat turn, since a Slack run reads your colleagues' text. A Desktop chat turn calls a fixed list of methods: `hello`, reads (`status`, `board`, `context`, `topo`, `queue`, `ask-result`, `thread cost`), `ask`, `ask thread`, `thread start`, `thread steer`, `thread handover`, `thread resolve`, `answer-question`, `escalate`, `approve`, `reject`, `settle`, `remember`, `followup` and `review`; anything else answers `<method> refused: not permitted for a desktop chief session`.
+- The chief acts for you from three places: its exchange pane, the one-shot of your own Slack message (in your DM, the configured channel or a reply under a fleet post, in a thread that holds a message you sent the chief), and the one-shot of your own Desktop chat turn while that turn is active. Of the chief's sessions, only these run `thread start`, `ask thread` and `thread steer`; any other one-shot (the decider, an ask to the chief, a run with no message of yours in its thread) is refused there. `thread prune` takes the pane only, and `review` and `order show` the pane or your Desktop chat turn, since a Slack run reads your colleagues' text. A Desktop chat turn calls a fixed list of methods: `hello`, reads (`status`, `board`, `context`, `topo`, `queue`, `ask-result`, `thread cost`, `order show`), `ask`, `ask thread`, `thread start`, `thread steer`, `thread handover`, `thread resolve`, `answer-question`, `escalate`, `approve`, `reject`, `settle`, `remember`, `followup` and `review`; anything else answers `<method> refused: not permitted for a desktop chief session`.
 - `thread start` also takes a specialist's session (a top-level thread, with no cap) and a coordinator's pane. `ask thread` also takes the thread's specialist or the worker's coordinator. `thread handover` takes any one-shot of the chief, and a specialist on its own threads.
 - A plan-review question is answered only by you, through the CLI or Slack. The interlocutor and coordinators cannot answer it.
 - A socket client waits for the response before exiting: a caller already gone is refused owner actions.
@@ -374,7 +374,7 @@ fleet order abandon o4k2m9x7qa --reason "The plan solves another problem."
 
 The order keeps the text and digest of `workflow/runtime/factory-recipe.json`, read in the Claude home where Etabli installs it. A later recipe does not change an open order. A missing recipe, or one with another `schema_version`, refuses the start.
 
-`fleet order show` lists the open orders: phase, thread, and who acts next. With an id it adds each piece of evidence with what it lacks, the PR as last read, and every recorded step.
+`fleet order show` lists the open orders: title, phase, thread, and who acts next, with the `projects` that take orders and the `repos` of those that have several. The chief reads it too, and no other session does. With an id it adds each piece of evidence with what it lacks, the PR as last read, and every recorded step.
 
 `fleet order abandon` closes an order and records why. Its thread and branch stay: end the thread with `fleet thread resolve`.
 

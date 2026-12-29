@@ -34,7 +34,7 @@ impl Threads {
     }
 
     pub(super) fn start_noticed_setup(self: &Rc<Self>, thread: &ThreadRecord, setup: Setup<'_>) {
-        self.record_setup_wake(
+        self.record_run_wake(
             thread,
             "setup-notice",
             format!(
@@ -74,7 +74,7 @@ impl Threads {
         };
         let text = format!("setup cannot start: {}", error.message());
         self.log(&format!("thread {}: {text}", thread.id));
-        self.record_setup_wake(
+        self.record_run_wake(
             thread,
             "setup",
             format!(
@@ -84,7 +84,13 @@ impl Threads {
         );
     }
 
-    fn record_setup_wake(self: &Rc<Self>, thread: &ThreadRecord, name: &str, event: String) {
+    /// Wakes a thread for the end of something Fleet ran for it, once per `name`.
+    pub(crate) fn record_run_wake(
+        self: &Rc<Self>,
+        thread: &ThreadRecord,
+        name: &str,
+        event: String,
+    ) {
         let session = self
             .storage
             .thread(&thread.id)

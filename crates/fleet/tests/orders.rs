@@ -10,7 +10,7 @@ use common::support::run;
 use fleet::daemon::orders::{OrderTools, Orders};
 use fleet::daemon::socket::CallError;
 use fleet::storage::db::{
-    NewOrder, NewThread, OrderPhase, ThreadFields, ThreadRecord, ThreadState,
+    NewOrder, NewThread, NewWake, OrderPhase, ThreadFields, ThreadRecord, ThreadState, WakeRuleName,
 };
 use rusqlite::Connection;
 use serde_json::{Value, json};
@@ -331,7 +331,7 @@ fn an_order_names_the_owner_when_its_agent_waits() {
         for (state, who) in [
             (ThreadState::Working, "agent"),
             (ThreadState::Blocked, "owner"),
-            (ThreadState::Sleeping, "owner"),
+            (ThreadState::Sleeping, "agent"),
         ] {
             let fields = ThreadFields {
                 session_id: None,
@@ -361,6 +361,7 @@ fn an_order_names_the_owner_when_its_agent_waits() {
         assert!(action(ThreadState::Blocked).contains("--question q7"));
         env.storage.set_paused(true).expect("pause");
         assert!(action(ThreadState::Starting).contains("fleet resume"));
+        assert!(action(ThreadState::Sleeping).contains("fleet resume"));
     });
 }
 
@@ -1299,6 +1300,27 @@ impl Reviewed {
         panic!("a review never ended");
     }
 
+    /// Fleet looks at the order while its thread sleeps, until `seen` says enough.
+    /// A thread cannot sleep while a wake is typed to it.
+    async fn asleep(&self, seen: impl Fn(&Value) -> bool) -> Value {
+        let storage = &self.line.env.storage;
+        let id = self.line.thread().id;
+        for _ in 0..500 {
+            if storage.pending_wakes(&id).expect("wakes").is_empty() {
+                storage
+                    .set_thread_state(&id, ThreadState::Sleeping, &ThreadFields::default())
+                    .expect("asleep");
+            }
+            self.orders.sweep().await.expect("sweep");
+            let shown = show(&self.orders, &self.line.id);
+            if seen(&shown) {
+                return shown;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("nothing came of it");
+    }
+
     async fn sweep(&self) -> Value {
         self.orders.sweep().await.expect("sweep");
         self.settled().await
@@ -1732,5 +1754,136 @@ fn a_review_cut_by_a_restart_counts_if_its_report_was_written_and_else_runs_agai
             assert_eq!(made.calls().len(), calls + usize::from(!written));
             assert!(shown["hold"].is_null());
         }
+    });
+}
+
+/// The wakes an order raised, sent or not.
+fn wakes(env: &Env) -> Vec<String> {
+    let db = db(env);
+    let mut read = db
+        .prepare("SELECT event FROM wakes WHERE key LIKE '%:order:%' ORDER BY id")
+        .expect("query");
+    let rows = read.query_map([], |row| row.get(0)).expect("wakes");
+    rows.collect::<Result<_, _>>().expect("events")
+}
+
+#[test]
+fn an_agent_at_rest_is_woken_with_what_is_left_until_its_owner_has_to_look() {
+    run(async {
+        let made = Reviewed::new().await;
+        made.reports("logic", Some(&report(&["high"], "")));
+        let none = json!({"noThreat": "none"});
+        made.submit(&none).await.expect("handed over");
+        made.settled().await;
+        made.sweep().await;
+        assert!(wakes(&made.line.env).is_empty(), "its agent works");
+
+        for woken in 1..=3 {
+            let shown = made.asleep(|_| wakes(&made.line.env).len() == woken).await;
+            assert_eq!(shown["next"]["who"], "agent");
+        }
+        let told = &wakes(&made.line.env)[0];
+        assert!(
+            told.contains("review.logic: round 1 of the logic review has 1 blocking"),
+            "{told}"
+        );
+        let shown = made.asleep(|shown| !shown["hold"].is_null()).await;
+        let hold = shown["hold"].as_str().expect("hold");
+        assert!(hold.contains("woken 3 times"), "{hold}");
+        made.sweep().await;
+        assert_eq!(wakes(&made.line.env).len(), 3, "its owner looks first");
+        // What GitHub shows of the same change is nothing its agent gave.
+        made.line
+            .answer(&[made.line.pull(|pull| pull["isDraft"] = json!(false))]);
+        assert!(!made.sweep().await["hold"].is_null());
+
+        let asked = json!({"id": made.line.id});
+        made.orders.retry(Some(&asked)).await.expect("go on");
+        let shown = made.asleep(|_| wakes(&made.line.env).len() == 4).await;
+        assert!(shown["hold"].is_null());
+    });
+}
+
+#[test]
+fn a_change_handed_over_whose_check_fails_still_wakes_its_agent() {
+    run(async {
+        let made = Reviewed::new().await;
+        let red = made
+            .line
+            .pull(|pull| set_runs(pull, runs(&[("test", 15, "FAILURE")])));
+        made.line.answer(&[red]);
+        let said = json!({"checks": "c", "spec": "s"});
+        let thread = made.line.thread();
+        made.orders
+            .submit(&thread, Some(&said))
+            .await
+            .expect("submit");
+        // A review of the version before still runs.
+        let order = made.line.env.storage.order(&made.line.id);
+        let order = order.expect("read").expect("order");
+        let started = json!({"axis": "logic", "round": 1, "run": 1});
+        let env = &made.line.env;
+        let step = env
+            .storage
+            .step_order(&order, order.phase, "review", "daemon", &started);
+        assert!(step.expect("step"));
+        let place = format!("{}/orders/{}/logic-1.json", made.line.env.dir, made.line.id);
+        let mut alive = std::process::Command::new("sh")
+            .args(["-c", "read -r _", "run-reviewer", &place])
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .expect("a reviewer");
+        made.asleep(|_| true).await;
+        assert!(wakes(&made.line.env).is_empty(), "a review runs");
+        alive.kill().expect("killed");
+        alive.wait().expect("ended");
+        made.asleep(|_| wakes(&made.line.env).len() == 1).await;
+        let told = &wakes(&made.line.env)[0];
+        assert!(told.contains("checks.required: test failed"), "{told}");
+        assert!(!told.contains("review.logic"), "{told}");
+    });
+}
+
+#[test]
+fn an_order_that_waits_for_others_wakes_nobody() {
+    run(async {
+        let made = Reviewed::new().await;
+        let env = &made.line.env;
+        let pending = made
+            .line
+            .pull(|pull| set_runs(pull, runs(&[("test", 15, "")])));
+        made.line.answer(&[pending]);
+        made.asleep(|_| true).await;
+        assert!(wakes(env).is_empty(), "GitHub runs a check");
+        env.storage.set_paused(true).expect("paused");
+        made.line.answer(&[made.line.pull(|_| {})]);
+        made.orders.sweep().await.expect("sweep");
+        assert!(wakes(env).is_empty(), "Fleet is paused");
+        env.storage.set_paused(false).expect("resumed");
+        made.asleep(|_| wakes(env).len() == 1).await;
+        assert!(wakes(env)[0].contains("review.spec"), "{}", wakes(env)[0]);
+
+        // Asked for before the order closed, not sent since.
+        let id = made.line.thread().id;
+        let closed = json!({"id": made.line.id, "reason": "enough"});
+        made.orders.abandon(Some(&closed)).expect("abandoned");
+        let late = NewWake {
+            head: None,
+            key: format!("{id}:order:{}:99", made.line.id),
+            rule: WakeRuleName::JobDone,
+            event: "late".into(),
+            cause: None,
+            question_id: None,
+            session_id: None,
+        };
+        env.storage.record_wakes(&id, &[late]).expect("recorded");
+        for _ in 0..500 {
+            env.threads.woken(&id);
+            if wakes(env).len() == 1 {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("the late wake stays: {:?}", wakes(env));
     });
 }

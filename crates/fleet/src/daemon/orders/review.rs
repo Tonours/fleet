@@ -447,7 +447,7 @@ impl Orders {
 
     /// Adds a fact that leaves the order in its phase. Nothing awaits between
     /// the read and the write, so no step comes between them.
-    fn note(&self, order: &str, kind: &str, body: &Value) -> CallResult<bool> {
+    pub(super) fn note(&self, order: &str, kind: &str, body: &Value) -> CallResult<bool> {
         let Some(order) = self.storage.order(order)? else {
             return Ok(false);
         };

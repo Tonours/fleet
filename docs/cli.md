@@ -396,7 +396,7 @@ About once a minute, the daemon reads the PRs of the order's branches on GitHub 
 - An order is held for you, with the reason in `hold`, when its PR is closed, when its branch has several open PRs, when the base branch requires no check, when the change touches a path that the recipe keeps for a higher tier, or when two reviewers failed.
 - When GitHub or git cannot be read, the order stays as it was. Once a PR was read, `stale` is then true, `next` says why, and the evidence taken from that read is `unread` until the next one.
 
-Nothing wakes the agent of an order for what it still lacks yet. Leave `orders` off until that ships.
+When the agent rests while the next piece is its own, Fleet wakes it with the list of what is missing: after 3 minutes, then 9, then 27, or at once when its thread sleeps. Work left in the background of its pane makes it wait the 27 minutes. Nothing wakes it while a check or a review runs, one of its jobs runs, or its question waits for you. After three wakes for the same thing that brought nothing new, the order is held for you. `fleet order retry <id>` starts over.
 
 ### fleet order plan
 
@@ -415,7 +415,7 @@ Fleet reads the change itself and records it with the two texts. They stand for 
 Once the change is handed over and its required checks pass, Fleet runs Etabli's `scripts/run-reviewer` on it: one Logic review and, unless `--no-threat` was given, one Threat review, side by side. Each reads a clean checkout of the pushed commit, removed afterwards. The reviewer is the first of Etabli's pool (`workflow/runtime/adversary-model-policy.json`) whose family wrote none of the change. When a model of a family Etabli does not name wrote part of it, no reviewer is asked. The script comes from the checkout that the installed workflow links to, never from the branch under review.
 
 - Fleet records each review before it starts and reads its report itself. A report that is incomplete, or about another commit, base or family, is no review.
-- A `high` finding or open question blocks, and so does a `BLOCK` verdict. The agent fixes or refutes it and submits again, and a second round reads the change. After the second round, the agent's `--findings` stands as `declared`.
+- A finding or an open question blocks when it is `high`, and so does a `BLOCK` verdict. The agent fixes or refutes it and submits again, and a second round reads the change. After the second round, the agent's `--findings` stands as `declared`.
 - A clean Logic review counts for its change alone: what changes later is read again, in rounds of its own. After five Logic reviews the order is held. A clean Threat review counts for the order: Logic reads what changes later.
 - After two failed reviewers the order is held, with the reason. `fleet order retry <id>` lets Fleet ask again.
 - A review cut by a restart counts if its report was written, and else runs again. That costs no attempt. One whose process outlived Fleet is waited for.
@@ -426,7 +426,7 @@ Reports stay in `orders/<id>/` of the data directory, and the findings are kept 
 
 ### fleet order retry \<order-id\>
 
-Lets Fleet ask the reviewers again once you mended why they failed, such as an expired login.
+Lets Fleet go on with an order it held after failed reviewers, too many reviews or wakes that brought nothing, once you mended why.
 
 ### fleet order archive \<path\>
 

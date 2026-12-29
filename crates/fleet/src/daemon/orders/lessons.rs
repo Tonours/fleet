@@ -115,7 +115,7 @@ impl Trouble {
             },
             Self::Tests => Answer {
                 step: Some(Step {
-                    name: "tests".into(),
+                    name: "weakened-tests".into(),
                     ask: "name each test this change removes, skips or loosens, and why it has to"
                         .into(),
                 }),

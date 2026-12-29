@@ -2545,7 +2545,7 @@ fn what_comes_back_in_the_orders_of_a_project_is_proposed_once_and_never_applied
         assert_eq!(shown["effects"][1]["after"], json!({"seen": 0, "of": 0}));
 
         // What came only since the answer is told too.
-        let one = json!({"steps": [{"name": "tests", "ask": "name them"}]});
+        let one = json!({"steps": [{"name": "weakened-tests", "ask": "name them"}]});
         let lost = |what: &str| handed_over(&json!([]), &json!([what]));
         let gone = lost("removes a.test.ts");
         // One of the first time the line had it.

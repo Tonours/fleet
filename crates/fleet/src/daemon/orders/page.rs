@@ -1,0 +1,209 @@
+//! What a window shows of the orders: the ones that go on, the last ones that
+//! closed, and one of them in full with what its steps cost.
+
+use super::{Orders, last, review};
+use crate::daemon::asks::{optional_text, record};
+use crate::daemon::projects::only;
+use crate::daemon::socket::{CallError, CallResult};
+use crate::storage::db::{Order, OrderFact, OrderPhase};
+use crate::time::{iso_string, now_ms, parse_ms};
+use serde_json::{Map, Value, json};
+
+pub const METHOD: &str = "desktop-orders";
+/// Closed orders of one page.
+const PAGE: usize = 25;
+/// How much of a request a row shows.
+const TITLE_CHARS: usize = 200;
+/// Facts of one order, the last ones: a page stays small enough to read.
+const FACTS: usize = 200;
+/// Findings and questions of one review, each up to 4,000 characters.
+const FOUND: usize = 50;
+
+/// Each phase the order entered, with when.
+fn steps(facts: &[OrderFact]) -> Vec<(OrderPhase, i64)> {
+    let entered = facts.iter().filter_map(|fact| {
+        let phase = OrderPhase::parse(fact.body["phase"].as_str()?)?;
+        Some((phase, parse_ms(&fact.observed_at)?))
+    });
+    entered.collect()
+}
+
+/// How long the order stayed in each phase, in milliseconds. An open one still
+/// stays in its last.
+fn spent(facts: &[OrderFact], now: i64) -> Map<String, Value> {
+    let steps = steps(facts);
+    let mut spent = Map::new();
+    for (at, (phase, since)) in steps.iter().enumerate() {
+        let closes = matches!(phase, OrderPhase::Delivered | OrderPhase::Abandoned);
+        let until = steps.get(at + 1).map_or(now, |(_, until)| *until);
+        if !closes {
+            let known = spent.get(phase.as_str()).and_then(Value::as_i64);
+            let all = known.unwrap_or(0) + (until - since).max(0);
+            spent.insert(phase.as_str().into(), json!(all));
+        }
+    }
+    spent
+}
+
+/// What the order cost: counts of its record, no judgement.
+fn tally(facts: &[OrderFact], now: i64) -> Value {
+    let count = |kind: &str| facts.iter().filter(|fact| fact.kind == kind).count();
+    let ends = |status: &str, axis: &str| {
+        let ends = facts.iter().filter(|fact| fact.kind == "review_end");
+        ends.filter(|fact| fact.body["status"] == status && fact.body["axis"] == axis)
+            .count()
+    };
+    let high = |fact: &&OrderFact| {
+        let found = fact.body["findings"].as_array().into_iter().flatten();
+        found.filter(|found| found["severity"] == "high").count()
+    };
+    let ended = facts.iter().filter(|fact| fact.kind == "review_end");
+    json!({
+        "ms": spent(facts, now),
+        "plans": count("plan"),
+        "versions": count("submit"),
+        "logic": ends("complete", "logic"),
+        "threat": ends("complete", "threat"),
+        "failed": ends("void", "logic") + ends("void", "threat"),
+        "high": ended.map(|fact| high(&fact)).sum::<usize>(),
+        "wakes": count("wake"),
+        "stalls": count("stalled"),
+        "retries": count("retry"),
+    })
+}
+
+/// What a window shows of a fact: no text of an agent or of a reviewer, which
+/// the order's evidence and reviews hold.
+fn fact(fact: &OrderFact) -> Value {
+    let mut shown =
+        json!({ "kind": fact.kind, "by": fact.producer, "at": parse_ms(&fact.observed_at) });
+    for key in [
+        "phase", "axis", "round", "status", "verdict", "family", "lacks",
+    ] {
+        if !fact.body[key].is_null() {
+            shown[key] = fact.body[key].clone();
+        }
+    }
+    shown
+}
+
+impl Orders {
+    fn row(&self, order: &Order) -> CallResult<Value> {
+        let shown = self.summary(order)?;
+        let (judgement, pull) = self.judged(order)?;
+        let facts = self.storage.order_facts(&order.id)?;
+        let task = self
+            .storage
+            .thread(&order.thread)?
+            .map(|thread| thread.task);
+        let title = task.as_deref().and_then(|task| {
+            let line = task.lines().map(str::trim).find(|line| !line.is_empty())?;
+            Some(
+                line.trim_start_matches(['#', ' '])
+                    .chars()
+                    .take(TITLE_CHARS)
+                    .collect::<String>(),
+            )
+        });
+        let closed = order.closed_at.is_some();
+        let state =
+            |piece: &super::judge::Piece| json!({ "name": piece.name, "state": piece.state });
+        Ok(json!({
+            "id": order.id,
+            "project": order.project,
+            "slug": order.slug,
+            "title": title,
+            "phase": order.phase,
+            "who": shown["next"]["who"],
+            "action": shown["next"]["action"],
+            "hold": if closed { Value::Null } else { shown["hold"].clone() },
+            "stale": shown["stale"],
+            "thread": shown["thread"]["state"],
+            "pr": pull.map(|pull| json!({ "number": pull.number, "url": pull.url, "weakened": pull.weakened })),
+            "evidence": judgement.evidence.iter().map(state).collect::<Vec<_>>(),
+            "createdAt": parse_ms(&order.created_at),
+            "closedAt": order.closed_at.as_deref().and_then(parse_ms),
+            "movedAt": facts.last().and_then(|fact| parse_ms(&fact.observed_at)),
+            "tally": tally(&facts, now_ms()),
+        }))
+    }
+
+    /// The orders a window shows, or one in full.
+    pub fn page(&self, params: Option<&Value>) -> CallResult<Value> {
+        let fields = record(params)?;
+        only(&fields, &["order", "before"], METHOD)?;
+        let now = iso_string(now_ms());
+        let before = optional_text(&fields, "before")?;
+        let asked = optional_text(&fields, "order")?;
+        if before.is_some() && asked.is_some() {
+            return Err(CallError::Range(format!(
+                "{METHOD} takes `order` or `before`, not both"
+            )));
+        }
+        if let Some(id) = asked {
+            let order = self.known(&id)?;
+            let facts = self.storage.order_facts(&id)?;
+            let (judgement, _) = self.judged(&order)?;
+            let mut shown = self.row(&order)?;
+            let ends = steps(&facts).into_iter();
+            shown["steps"] = ends
+                .map(|(phase, at)| json!({ "phase": phase, "at": at }))
+                .collect();
+            shown["evidence"] = json!(judgement.evidence);
+            for piece in shown["evidence"].as_array_mut().into_iter().flatten() {
+                // What the agent said stays in the record: the piece is only told as its word.
+                if piece["state"] == "declared" {
+                    piece["why"] = Value::Null;
+                }
+            }
+            let mut reviews = review::findings(&facts);
+            for review in &mut reviews {
+                let mut omitted = 0;
+                for key in ["findings", "questions"] {
+                    if let Some(all) = review[key].as_array_mut() {
+                        omitted += all.len().saturating_sub(FOUND);
+                        all.truncate(FOUND);
+                    }
+                }
+                review["omitted"] = json!(omitted);
+            }
+            shown["reviews"] = json!(reviews);
+            shown["missingAtMerge"] =
+                last(&facts, "pull").map_or(Value::Null, |fact| fact.body["missing"].clone());
+            let early = facts.len().saturating_sub(FACTS);
+            shown["facts"] = facts[early..].iter().map(fact).collect();
+            shown["earlier"] = json!(early);
+            return Ok(json!({ "version": 1, "at": now, "order": shown }));
+        }
+        if let Some(before) = &before
+            && self
+                .storage
+                .order(before)?
+                .is_none_or(|order| order.closed_at.is_none())
+        {
+            return Err(CallError::Range(format!("{before} is no closed order")));
+        }
+        let mut closed = self.storage.closed_orders(before.as_deref(), PAGE + 1)?;
+        let more = closed.len() > PAGE;
+        closed.truncate(PAGE);
+        // The open ones are on the first page alone.
+        let open = match before {
+            Some(_) => Vec::new(),
+            None => self.storage.open_orders()?,
+        };
+        let rows = |orders: &[Order]| -> CallResult<Vec<Value>> {
+            orders.iter().map(|order| self.row(order)).collect()
+        };
+        let projects = self.projects.snapshot();
+        let taking = projects.iter().filter(|project| project.orders);
+        let projects: Vec<&str> = taking.map(|project| project.slug.as_str()).collect();
+        Ok(json!({
+            "version": 1,
+            "at": now,
+            "projects": projects,
+            "open": rows(&open)?,
+            "closed": rows(&closed)?,
+            "next": closed.last().filter(|_| more).map(|order| &order.id),
+        }))
+    }
+}

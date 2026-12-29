@@ -59,6 +59,7 @@ import { Access } from './AccessDialog';
 import { exactSubjectKey, observedAgents, revalidateAgentRef, threadLinks, toldApart, type ObservedAgent } from './agents';
 import { ThreadLinks, type ThreadLink } from './Markdown';
 import { Blockages } from './BlockagesDialog';
+import { Factory } from './FactoryDialog';
 import { Queue } from './QueueDialog';
 import { ResultDialog } from './ResultDialog';
 import type { Pull } from './proofs';
@@ -99,6 +100,7 @@ type DialogState =
   | 'search'
   | { kind: 'pulls'; pulls: readonly MovedPull[] }
   | 'queue'
+  | 'factory'
   | Private
   | `${Private}FromQueue`;
 
@@ -324,6 +326,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   }, [entire]);
   const checks = !!d.access;
   const blockages = !!d.blockages;
+  const orders = !!d.orders;
   const openBlockages = blockages && !props.disabled ? () => setDialog('blockages') : undefined;
   // Another source or journal replaces this whole workspace, dialogs included.
   const connection = props.disabled ? null : JSON.stringify(board.daemon ?? null);
@@ -335,7 +338,8 @@ export const Workspace = memo(function Workspace(props: Props) {
   useLayoutEffect(() => {
     if (!checks) setDialog((open) => (typeof open === 'string' && open.startsWith('access') ? undefined : open));
     if (!blockages) setDialog((open) => (typeof open === 'string' && open.startsWith('blockages') ? undefined : open));
-  }, [checks, blockages]);
+    if (!orders) setDialog((open) => (open === 'factory' ? undefined : open));
+  }, [checks, blockages, orders]);
   const [recent, setRecent] = useState(false);
   const [personalReset, resetPersonal] = useState(0);
   const [reviewJump, setReviewJump] = useState<{ target?: string }>();
@@ -372,11 +376,12 @@ export const Workspace = memo(function Workspace(props: Props) {
   const tools = useMemo<Tool[]>(
     () => [
       { label: 'Tous les sujets', open: () => acts.current.openList({ kind: 'every' }) },
+      ...(orders ? [{ label: 'Usine', open: () => setDialog('factory'), disabled: props.disabled }] : []),
       ...(blockages ? [{ label: 'Agents bloqués', open: () => setDialog('blockages'), disabled: props.disabled }] : []),
       ...(checks ? [{ label: 'Accès par dépôt', open: () => setDialog('access'), disabled: props.disabled }] : []),
       { label: 'Raccourcis', open: () => setDialog('help'), shortcut: letters ? '?' : '' },
     ],
-    [blockages, checks, props.disabled, letters],
+    [orders, blockages, checks, props.disabled, letters],
   );
   useLayoutEffect(() => {
     offer(tools);
@@ -1238,6 +1243,7 @@ export const Workspace = memo(function Workspace(props: Props) {
         dialog === 'search' ||
         typeof dialog === 'object' ||
         (dialog === 'queue' && entire) ||
+        (dialog === 'factory' && orders) ||
         (typeof dialog === 'string' && dialog.startsWith('access') && checks) ||
         (typeof dialog === 'string' && dialog.startsWith('blockages') && blockages)) && (
         <ReturnFocus>
@@ -1264,6 +1270,8 @@ export const Workspace = memo(function Workspace(props: Props) {
               }}
               close={() => setDialog(undefined)}
             />
+          ) : dialog === 'factory' ? (
+            <Factory scope={props} connection={connection} close={() => setDialog(undefined)} />
           ) : dialog === 'queue' ? (
             <Queue
               scope={props}

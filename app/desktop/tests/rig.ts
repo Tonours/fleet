@@ -243,7 +243,8 @@ export async function open(
     if (chat.queue.enabled) board.desktop.attention = true;
     if (chat.access.enabled) board.desktop.access = true;
     if (chat.blockages.enabled) board.desktop.blockages = true;
-    if (chat.queue.enabled || chat.access.enabled || chat.blockages.enabled)
+    if (chat.factory.enabled) board.desktop.orders = true;
+    if (chat.queue.enabled || chat.access.enabled || chat.blockages.enabled || chat.factory.enabled)
       board.daemon = chat.queue.daemon;
     adjust?.(board);
     const answer = options.legacy ? { ...board, desktop: null } : board;

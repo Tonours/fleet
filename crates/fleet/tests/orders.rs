@@ -2044,3 +2044,67 @@ fn a_test_the_change_removes_is_shown_with_the_merge() {
         assert!(action.contains("look first at tests/a.test.ts"), "{action}");
     });
 }
+
+#[test]
+fn a_window_shows_the_orders_that_go_on_and_what_the_closed_ones_cost() {
+    run(async {
+        let made = Reviewed::new().await;
+        made.reports("logic", Some(&report(&["high"], "")));
+        made.reports("threat", Some(&report(&[], "")));
+        made.submit(&json!({})).await.expect("handed over");
+        made.settled().await;
+        let page = made.orders.page(None).expect("page");
+        assert_eq!((&page["version"], &page["next"]), (&json!(1), &json!(null)));
+        assert_eq!(page["closed"], json!([]));
+        let row = &page["open"][0];
+        assert_eq!(
+            (&row["phase"], &row["who"]),
+            (&json!("reviewing"), &json!("agent"))
+        );
+        assert_eq!(row["pr"]["number"], 7);
+        assert_eq!(row["title"], "Fix the login.");
+        assert_eq!(
+            (&row["tally"]["logic"], &row["tally"]["high"]),
+            (&json!(1), &json!(1))
+        );
+
+        let asked = json!({"order": made.line.id});
+        let order = made.orders.page(Some(&asked)).expect("order")["order"].clone();
+        // What the agent said stays in the record.
+        assert_eq!(state_of(&order, "review.spec"), "declared");
+        assert!(!order["evidence"].to_string().contains("as asked"));
+        let later = made.line.orders().page(Some(&asked)).expect("order");
+        assert_eq!(state_of(&later["order"], "review.spec"), "unread");
+        assert!(!later["order"]["evidence"].to_string().contains("as asked"));
+        let phases: Vec<&str> = order["steps"]
+            .as_array()
+            .expect("steps")
+            .iter()
+            .filter_map(|step| step["phase"].as_str())
+            .collect();
+        assert_eq!(phases, ["admitted", "planning", "building", "reviewing"]);
+        assert_eq!(order["reviews"][0]["findings"][0]["severity"], "high");
+        let facts = order["facts"].as_array().expect("facts");
+        assert!(
+            facts
+                .iter()
+                .all(|fact| fact["reason"].is_null() && fact["checks"].is_null())
+        );
+
+        let closed = json!({"id": made.line.id, "reason": "enough"});
+        made.orders.abandon(Some(&closed)).expect("abandoned");
+        let page = made.orders.page(None).expect("page");
+        assert_eq!(page["open"], json!([]));
+        assert_eq!(page["closed"][0]["phase"], "abandoned");
+        assert!(page["closed"][0]["hold"].is_null());
+        let after = json!({"before": made.line.id});
+        assert_eq!(
+            made.orders.page(Some(&after)).expect("page")["closed"],
+            json!([])
+        );
+        let both = json!({"before": made.line.id, "order": made.line.id});
+        assert!(made.orders.page(Some(&both)).is_err());
+        let unknown = json!({"before": "o-none"});
+        assert!(made.orders.page(Some(&unknown)).is_err());
+    });
+}

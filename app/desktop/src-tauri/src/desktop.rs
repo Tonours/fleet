@@ -43,6 +43,8 @@ pub struct Desktop {
     #[serde(default)]
     pub blockages: bool,
     #[serde(default)]
+    pub orders: bool,
+    #[serde(default)]
     pub jump: bool,
     pub version: u32,
     pub feed: Feed,

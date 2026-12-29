@@ -20,6 +20,8 @@ const ATTEMPTS: usize = 2;
 const DEADLINE_S: u64 = 1_800;
 /// How much of one finding, and of the request, is kept or passed on.
 const MAX_TEXT_CHARS: usize = 4_000;
+/// Files a report says it did not read, and attack tests, kept of one review.
+const MAX_LISTED: usize = 200;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Axis {
@@ -348,16 +350,18 @@ fn verdict(text: &str, asked: &Value) -> Result<Value, String> {
         kept.map(|found| json!({"severity": found.severity, "text": cut(&found.text)}))
             .collect()
     };
-    let tests = tests_of(&answer);
+    let mut tests = tests_of(&answer);
+    let listed = tests.len();
+    tests.truncate(MAX_LISTED);
     Ok(json!({
         "status": "complete",
         "model": report.effective_model,
         "verdict": report.verdict,
         "findings": kept(findings),
         "questions": kept(questions),
-        "tests": tests.len(),
+        "tests": listed,
         "attackTests": tests,
-        "notReviewed": report.not_reviewed,
+        "notReviewed": report.not_reviewed.iter().take(MAX_LISTED).map(|file| cut(file)).collect::<Vec<_>>(),
         "usage": report.usage,
         "ms": report.duration_ms,
     }))

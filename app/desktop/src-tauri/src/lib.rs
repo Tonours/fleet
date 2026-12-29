@@ -11,6 +11,7 @@ pub mod decisions;
 pub mod desktop;
 pub mod jump;
 pub mod missions;
+pub mod orders;
 pub mod personal;
 pub mod proofs;
 pub mod review_request;
@@ -469,11 +470,13 @@ async fn exchange(
     let queue = supported && hello["methods"][attention::METHOD] == "owner-terminal";
     let checks = supported && hello["methods"][access::METHOD] == "owner-terminal";
     let blocked = supported && hello["methods"][blockages::METHOD] == "owner-terminal";
+    let orders = supported && hello["methods"][orders::METHOD] == "owner-terminal";
     let jumps = supported && hello["methods"][jump::METHOD] == "owner";
     if (method == personal::METHOD && !personal)
         || (method == attention::METHOD && !queue)
         || (method == access::METHOD && !checks)
         || (method == blockages::METHOD && !blocked)
+        || (method == orders::METHOD && !orders)
         || (method == jump::METHOD && !jumps)
         || (method == review_request::METHOD && !review)
         || (proofs::METHODS.contains(&method) && !proofs)
@@ -518,6 +521,7 @@ async fn exchange(
             result["desktop"]["attention"] = json!(queue);
             result["desktop"]["access"] = json!(checks);
             result["desktop"]["blockages"] = json!(blocked);
+            result["desktop"]["orders"] = json!(orders);
             result["desktop"]["jump"] = json!(jumps);
         }
         result
@@ -538,6 +542,23 @@ async fn exchange(
         return Err(Failure::Invalid);
     }
     Ok(result)
+}
+
+/// The longest reply a method may give.
+fn most(method: &str) -> u64 {
+    if [
+        attention::METHOD,
+        access::METHOD,
+        blockages::METHOD,
+        jump::METHOD,
+        conversation::STREAM,
+    ]
+    .contains(&method)
+    {
+        attention::MAX_REPLY
+    } else {
+        MAX_REPLY
+    }
 }
 
 async fn request(
@@ -562,19 +583,7 @@ async fn request(
     }
     writer.write_all(line.as_bytes()).await?;
     writer.flush().await?;
-    let limit = if [
-        attention::METHOD,
-        access::METHOD,
-        blockages::METHOD,
-        jump::METHOD,
-        conversation::STREAM,
-    ]
-    .contains(&method)
-    {
-        attention::MAX_REPLY
-    } else {
-        MAX_REPLY
-    };
+    let limit = most(method);
     let mut line = Vec::new();
     reader.take(limit + 1).read_until(b'\n', &mut line).await?;
     if line.is_empty() {
@@ -602,6 +611,7 @@ async fn request(
                     || method == attention::METHOD
                     || method == access::METHOD
                     || method == blockages::METHOD
+                    || method == orders::METHOD
                     || method == jump::METHOD
                     || method == review_request::METHOD
                     || proofs::METHODS.contains(&method)
@@ -1005,6 +1015,7 @@ mod tests {
     async fn owner_checks_are_negotiated_alone_and_bounded() {
         negotiates_alone(access::METHOD, "access", blockages::METHOD, "blockages").await;
         negotiates_alone(blockages::METHOD, "blockages", access::METHOD, "access").await;
+        negotiates_alone(orders::METHOD, "orders", access::METHOD, "access").await;
     }
 
     /// Showing a terminal is the daemon's own `jump`. Its right is `owner`,
@@ -1115,7 +1126,7 @@ mod tests {
             methods
         };
         let snapshot = json!({"id":"desktop-snapshot","ok":true,"result":{"daemon":{"pid":1},
-            "desktop":{"version":1,"access":true,"blockages":true}}});
+            "desktop":{"version":1,"access":true,"blockages":true,"orders":true}}});
         let owner = Some("owner-terminal");
         for right in [None, Some("any"), Some("session"), Some("owner"), owner] {
             for others in [None, owner] {
@@ -1153,7 +1164,7 @@ mod tests {
             ),
             (
                 json!({"id":own,"ok":true,
-                    "result":{"version":1,"pad":"x".repeat(attention::MAX_REPLY as usize)}}),
+                    "result":{"version":1,"pad":"x".repeat(most(own) as usize)}}),
                 Failure::TooLarge,
             ),
         ] {

@@ -153,6 +153,8 @@ export interface Desktop {
   access?: boolean;
   /** The blocked pane agents, negotiated apart from the two others. */
   blockages?: boolean;
+  /** The factory orders, negotiated apart too. */
+  orders?: boolean;
   /** Showing the terminal of an agent in herdr, negotiated apart too. */
   jump?: boolean;
   version: 1;

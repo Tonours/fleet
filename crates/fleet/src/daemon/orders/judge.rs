@@ -65,6 +65,8 @@ impl Judgement {
         let of_pr = |piece: &&mut Piece| ![PLAN, ARCHIVE].contains(&piece.name.as_str());
         for piece in self.evidence.iter_mut().filter(of_pr) {
             if piece.state.is_given() {
+                // What was said of a version nobody can name now says nothing.
+                piece.why = None;
                 piece.state = Standing::Unread;
             }
         }

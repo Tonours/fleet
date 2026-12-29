@@ -270,6 +270,25 @@ Every reply has `version` 1 and a `state`.
   check with an `error`. `desktop-blockages` and `desktop-agent-stream` do the same. Other methods still accept a closed
   sending side.
 
+## Orders
+
+`desktop-orders` shows the [orders](cli.md#fleet-order-start-fleet-order-show-and-fleet-order-abandon) of this host. It reads the record alone: it asks
+GitHub nothing and moves nothing.
+
+- With no parameter, the reply has `projects` (the ones that take orders), every order that goes on
+  in `open`, and the last 25 that closed in `closed`. When `next` names an order, pass it as
+  `before` for the closed ones that precede it. A page with `before` has an empty `open`.
+- With `order`, the reply has that order alone: its row plus `steps` (each phase with when it
+  entered it), the `evidence` with why each piece is in its state, the `reviews`, what was
+  `missingAtMerge` and its last 200 `facts`. `earlier` counts the facts left out, and `omitted` in a
+  review its findings and questions past the first 50 of each. A fact has its
+  kind, date and producer, never the text of an agent.
+- A row says `who` acts next (`agent`, `owner`, `fleet` or `github`) and on what in `action`.
+  `hold` says why an order waits for its owner.
+- `tally` counts what the order took: `ms` in each phase, `plans`, `versions` handed over,
+  complete `logic` and `threat` reviews, `failed` ones, `high` findings, `wakes`, `stalls` and
+  `retries`. These are counts, not a score. Do not show a rate over so few orders.
+
 ## Blocked agents
 
 `desktop-blockages` observes the open pane sessions of this host and lists the agents it shows as
@@ -412,6 +431,7 @@ version. Parameters below are required unless marked optional. Use the
 | `desktop-attention` | `owner-terminal` | `epoch` alone, or with `instance` and exactly one of `cursor` or `row` (`kind`, `reference`, `revision`) | [Owner queue](#owner-queue) page, exact selection or `stale` | `internal` |
 | `desktop-access` | `owner-terminal` | `epoch` alone, or with `instance` and exactly one of `cursor` or `row` (`reference`) | [Access checks](#access-checks) page, exact selection, `stale`, `busy` or `timedOut` | `internal` |
 | `desktop-blockages` | `owner-terminal` | `epoch` alone, or with `instance` and `cursor` | [Blocked agents](#blocked-agents) page, `stale` or `busy` | `internal` |
+| `desktop-orders` | `owner-terminal` | Nothing, or exactly one of `before` (a closed order) or `order` | [Orders](#orders) page or one order in full. Version 1 | `internal` |
 | `desktop-decision` | `owner-terminal` | Journal epoch and exactly one of `id` or `operation` | Ordered clarification with opaque revision and optional option images, conflict, committed receipt or absent operation | `internal` |
 | `desktop-answer` | `owner-terminal` | Epoch, id, revision, operation and all answers in order | One [decision receipt](desktop.md#decisions) or a conflict with current facts | `internal` |
 | `group-questions` | `any` | [Registration](cli.md#linked-questions) with current question tokens | Group id and current state. Owner, open chief or live coordinator in its own mission only | `internal` |

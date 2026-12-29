@@ -124,6 +124,38 @@ export const scrolls = (box: Locator, to: number) =>
     to,
   );
 
+/**
+ * A trackpad that goes on by itself: each step of the page has its event, and is smaller than the one before. It
+ * makes one each 16 ms, however late the window gets it: when `busy`, that one stops for 300 ms once a message comes.
+ */
+export const roll = (box: Locator, from: number, steps: number, busy = false) =>
+  box.evaluate(async (el, [from, steps, busy]) => {
+    const began = performance.now();
+    const count = () => el.querySelectorAll('[data-part=message]').length;
+    const before = count();
+    for (let i = 0; i < steps; i++) {
+      const deltaY = from * 0.9 ** i;
+      const event = new WheelEvent('wheel', { deltaY, bubbles: true });
+      Object.defineProperty(event, 'timeStamp', { value: Math.min(began + 16 * i, performance.now()) });
+      el.dispatchEvent(event);
+      el.scrollTop += deltaY;
+      if (busy && count() > before) {
+        busy = false;
+        for (const until = performance.now() + 300; performance.now() < until; );
+      }
+      await new Promise(requestAnimationFrame);
+    }
+  }, [from, steps, busy] as const);
+
+/** The scroll bar: the page moves, and nothing says why. */
+export const drag = (box: Locator, by: number, steps: number) =>
+  box.evaluate(async (el, [by, steps]) => {
+    for (let i = 0; i < steps; i++) {
+      el.scrollTop += by;
+      await new Promise(requestAnimationFrame);
+    }
+  }, [by, steps]);
+
 export function seedMessages(chat: ReturnType<typeof dialogue>, count: number) {
   for (let i = 0; i < count; i++)
     chat.handle({

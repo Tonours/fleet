@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
-import { afterWorkspaceResize, headline, journal, open, poll, seedMessages } from './rig';
+import { afterWorkspaceResize, drag, headline, journal, open, poll, roll, seedMessages } from './rig';
 
 const composer = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
 const fromEnd = (page: Page) =>
@@ -375,6 +375,99 @@ for (const [what, pending, width] of [
     await expect.poll(() => fromEnd(page)).toBeLessThan(2);
   });
 
+for (const [what, again, busy] of [
+  ['does not leave its answer', false, false],
+  ['does not leave its answer in a busy window', false, true],
+  ['gives way to a new one', true, false],
+  ['gives way to a new one that comes at once', true, false],
+] as const)
+  test(`a scroll that ends by itself after a message is sent ${what}`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    const rig = await open(page, clock(), true, true, { prepare: (chat) => seedMessages(chat, 12) });
+    const main = page.getByRole('main');
+    const turns = page.locator('[data-part=message]');
+    await expect(turns).toHaveCount(12);
+    await composer(page).fill('Classe le dossier.');
+    const rolls = roll(main, -60, 40, busy);
+    await expect.poll(() => fromEnd(page)).toBeGreaterThan(100);
+    await composer(page).press('Enter');
+    await rolls;
+    await expect(turns).toHaveCount(13);
+    await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+    if (again) {
+      /** The fingers come back to the trackpad. */
+      if (!what.endsWith('at once')) await page.waitForTimeout(200);
+      await roll(main, -80, 4);
+    }
+    Object.assign(rig.chat.turns.at(-1)!, { state: 'answered', reply: 'Un passage de plus.\n\n'.repeat(40), finished: Date.now() });
+    await rig.refresh();
+    await expect(turns.last()).toContainText('Un passage de plus.');
+    if (again) expect(await fromEnd(page)).toBeGreaterThan(200);
+    else await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+  });
+
+test('the scroll bar moves the page while a scroll still ends', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await open(page, clock(), true, true, { prepare: (chat) => seedMessages(chat, 12) });
+  const main = page.getByRole('main');
+  await expect(page.locator('[data-part=message]')).toHaveCount(12);
+  await composer(page).fill('Classe le dossier.');
+  const rolls = roll(main, -60, 20);
+  await expect.poll(() => fromEnd(page)).toBeGreaterThan(100);
+  await composer(page).press('Enter');
+  await rolls;
+  await drag(main, -40, 15);
+  expect(await fromEnd(page)).toBeGreaterThan(300);
+});
+
+test('one short move of the scroll bar right after a scroll stays', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await open(page, clock(), true, true, { prepare: (chat) => seedMessages(chat, 12) });
+  const main = page.getByRole('main');
+  await expect(page.locator('[data-part=message]')).toHaveCount(12);
+  await composer(page).fill('Classe le dossier.');
+  const rolls = roll(main, -60, 70);
+  await expect.poll(() => fromEnd(page)).toBeGreaterThan(100);
+  await composer(page).press('Enter');
+  await rolls;
+  await drag(main, -55, 1);
+  await page.waitForTimeout(200);
+  expect(await fromEnd(page)).toBeGreaterThan(50);
+});
+
+test('the scroll bar moves the page before the last step of a scroll does', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await open(page, clock(), true, true, { prepare: (chat) => seedMessages(chat, 12) });
+  const main = page.getByRole('main');
+  await expect(page.locator('[data-part=message]')).toHaveCount(12);
+  await composer(page).fill('Classe le dossier.');
+  const rolls = roll(main, -60, 70);
+  await expect.poll(() => fromEnd(page)).toBeGreaterThan(100);
+  await composer(page).press('Enter');
+  await rolls;
+  /** The wheel asks for 60 px. The bar moves the page by 40 px, and only then does the page do what the wheel asked. */
+  await main.evaluate((el) => el.dispatchEvent(new WheelEvent('wheel', { deltaY: -60, bubbles: true })));
+  await drag(main, -40, 1);
+  await drag(main, -60, 1);
+  await page.waitForTimeout(200);
+  expect(await fromEnd(page)).toBeGreaterThan(50);
+});
+
+test('a message refused while the page scrolls does not hold it back', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await open(page, clock(), true, true, { prepare: (chat) => seedMessages(chat, 12) });
+  const main = page.getByRole('main');
+  await expect(page.locator('[data-part=message]')).toHaveCount(12);
+  await composer(page).fill('x'.repeat(9 * 1024));
+  await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+  /** The key comes with the first step: the view still follows the end. */
+  await main.evaluate((el) =>
+    el.addEventListener('wheel', () => document.querySelector('form')!.requestSubmit(), { once: true }));
+  await roll(main, -30, 30);
+  await expect(page.getByText('Message trop long. Limite de 8 Kio.')).toBeVisible();
+  expect(await fromEnd(page)).toBeGreaterThan(150);
+});
+
 test('a message refused for its length leaves the reader where they are', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
   await open(page, clock(), true, true, { prepare: (chat) => seedMessages(chat, 12) });
@@ -402,6 +495,30 @@ test('an owner who goes up while their file is kept stays there', { tag: '@flow'
   await expect(composer(page)).toHaveValue('');
   expect(await view(page)).toBeCloseTo(300, 0);
 });
+
+for (const ends of ['', 'keydown', 'pointerdown'])
+  test(`a scroll that ends by itself while a file is kept does not leave the message${ends && `, even with a ${ends}`}`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    const rig = await open(page, clock(), true, true, { prepare: (chat) => seedMessages(chat, 12) });
+    const main = page.getByRole('main');
+    await expect(page.locator('[data-part=message]')).toHaveCount(12);
+    await page.locator('input[type=file]').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('x') });
+    await composer(page).fill('Lis ces notes.');
+    const saving = rig.holdRequest('save_attachments');
+    const rolls = roll(main, -60, 40);
+    await expect.poll(() => fromEnd(page)).toBeGreaterThan(100);
+    await composer(page).press('Enter');
+    await rolls;
+    /** The first key of the next message, or a press: it asks for no other place. */
+    if (ends) await main.dispatchEvent(ends);
+    await expect.poll(saving.waiting).toBe(true);
+    /** Longer than a scroll lasts after its last step. */
+    await page.waitForTimeout(1100);
+    expect(await fromEnd(page)).toBeGreaterThan(200);
+    saving.release([{ name: 'notes.txt', mime: 'text/plain', size: 1, path: '/tmp/notes.txt' }]);
+    await expect(composer(page)).toHaveValue('');
+    await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+  });
 
 test('an owner who goes up as they send is led to what they sent', { tag: '@flow' }, async ({ page }) => {
   const rig = await onePage(page, { width: 900, height: 720 });

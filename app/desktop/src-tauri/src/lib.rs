@@ -10,6 +10,7 @@ pub mod conversation;
 pub mod decisions;
 pub mod desktop;
 pub mod jump;
+pub mod line;
 pub mod missions;
 pub mod orders;
 pub mod personal;
@@ -155,6 +156,8 @@ async fn call(target: Target, method: &str, params: Value) -> Result<Value, Fail
     let budget = if proofs::METHODS.contains(&method)
         || method == review_request::METHOD
         || method == personal::METHOD
+        // It makes the worktree of the order before it answers.
+        || method == line::ACT
     {
         Duration::from_secs(210)
     } else {
@@ -471,12 +474,15 @@ async fn exchange(
     let checks = supported && hello["methods"][access::METHOD] == "owner-terminal";
     let blocked = supported && hello["methods"][blockages::METHOD] == "owner-terminal";
     let orders = supported && hello["methods"][orders::METHOD] == "owner-terminal";
+    let line = |m: &str| hello["methods"][m] == "owner-terminal";
+    let lines = supported && line(line::METHOD) && line(line::ACT);
     let jumps = supported && hello["methods"][jump::METHOD] == "owner";
     if (method == personal::METHOD && !personal)
         || (method == attention::METHOD && !queue)
         || (method == access::METHOD && !checks)
         || (method == blockages::METHOD && !blocked)
         || (method == orders::METHOD && !orders)
+        || ([line::METHOD, line::ACT].contains(&method) && !line(method))
         || (method == jump::METHOD && !jumps)
         || (method == review_request::METHOD && !review)
         || (proofs::METHODS.contains(&method) && !proofs)
@@ -522,6 +528,7 @@ async fn exchange(
             result["desktop"]["access"] = json!(checks);
             result["desktop"]["blockages"] = json!(blocked);
             result["desktop"]["orders"] = json!(orders);
+            result["desktop"]["lines"] = json!(lines);
             result["desktop"]["jump"] = json!(jumps);
         }
         result
@@ -612,6 +619,7 @@ async fn request(
                     || method == access::METHOD
                     || method == blockages::METHOD
                     || method == orders::METHOD
+                    || [line::METHOD, line::ACT].contains(&method)
                     || method == jump::METHOD
                     || method == review_request::METHOD
                     || proofs::METHODS.contains(&method)
@@ -1369,6 +1377,8 @@ mod session_tests {
         never_replays(access::METHOD, "owner-terminal").await;
         never_replays(blockages::METHOD, "owner-terminal").await;
         never_replays(jump::METHOD, "owner").await;
+        never_replays(line::METHOD, "owner-terminal").await;
+        never_replays(line::ACT, "owner-terminal").await;
     }
 
     async fn never_replays(check: &str, right: &str) {

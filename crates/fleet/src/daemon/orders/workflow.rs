@@ -352,7 +352,7 @@ impl Orders {
         let refused = |why: String| CallError::refused(format!("order workflow refused: {why}"));
         let path = self.workflow_path(project)?;
         let revision = match fields.get("revision") {
-            Some(Value::Null) => None,
+            None | Some(Value::Null) => None,
             Some(Value::String(revision)) => Some(revision.clone()),
             _ => return Err(CallError::other("revision must be a string or null")),
         };

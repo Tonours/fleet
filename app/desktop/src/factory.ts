@@ -118,7 +118,8 @@ export const isGiven = ({ state }: Piece) => state === 'given' || state === 'dec
 /** Something went wrong, against what is only yet to come. */
 export const fails = ({ state, why = '' }: Piece) =>
   state === 'missing' && (/ (?:failed|was skipped, which is no pass)$/.test(why) || / has \d+ blocking: /.test(why));
-export const pieceName = (name: string) => pieces[name] ?? name;
+/** A step of the project's own goes by the name its owner gave it. */
+export const pieceName = (name: string) => pieces[name] ?? name.replace(/^step\.(.+)$/, 'Étape « $1 »');
 
 export const axes: Record<string, string> = { logic: 'Logique', threat: 'Sécurité' };
 const severities = new Map([['high', 'Grave'], ['medium', 'Moyen'], ['low', 'Mineur']]);
@@ -153,7 +154,9 @@ export function stations(order: FullOrder): Station[] {
     state: i < at ? 'done' : i > at ? 'next' : order.closedAt === null ? 'now' : 'stopped',
     ms: order.tally.ms[phase],
     pieces: order.evidence.filter(
-      (piece) => (gives as readonly string[]).includes(piece.name) || (phase === 'reviewing' && !known.has(piece.name)),
+      ({ name }) =>
+        (gives as readonly string[]).includes(name) ||
+        (!known.has(name) && phase === (name.startsWith('step.') ? 'building' : 'reviewing')),
     ),
   }));
 }
@@ -186,6 +189,10 @@ const said: [RegExp, (...values: string[]) => string][] = [
     (base) => `${base} n’exige aucun contrôle, rien ne prouve donc le changement. Ajoute une règle sur GitHub`,
   ],
   [
+    /^its agent was woken once and .+$/,
+    () => 'Son agent a été réveillé une fois sans rien apporter de nouveau. Regarde son travail, puis relance l’ordre',
+  ],
+  [
     /^its agent was woken (\d+) times and brought nothing new: look at its thread, then `fleet order retry .*`$/,
     (n) => `Son agent a été réveillé ${n} fois sans rien apporter de nouveau. Regarde son travail, puis relance l’ordre`,
   ],
@@ -211,7 +218,7 @@ const said: [RegExp, (...values: string[]) => string][] = [
   [/^answer its question: .+$/, () => 'Réponds à la question de son agent'],
   [/^its agent is blocked: .+$/, () => 'Son agent est bloqué. Regarde son terminal'],
   [/^sleeps until Fleet wakes it for (.+)$/s, (work) => `En veille. Fleet le réveillera pour ceci : ${lower(say(work))}`],
-  [/^([a-z]+\.[a-z_]+): (.+)$/s, (name, why) => `${pieceName(name)} : ${lower(say(why))}`],
+  [/^([a-z]+\.[a-z0-9_-]+): (.+)$/s, (name, why) => `${pieceName(name)} : ${lower(say(why))}`],
   // Why a piece is missing.
   [/^no READY plan was handed over with `.+`$/, () => 'Aucun plan prêt n’est remis'],
   [/^the branch has no PR$/, () => 'Pas encore de PR'],

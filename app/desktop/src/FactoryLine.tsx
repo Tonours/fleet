@@ -1,0 +1,431 @@
+import { useEffect, useId, useState, type ReactNode } from 'react';
+import { Rail } from '#components/rail';
+import { StatusLabel } from '#components/status-label';
+import { AlertDialog } from '#components/ui/alert-dialog';
+import { Button } from '#components/ui/button';
+import { Input } from '#components/ui/input';
+import { NativeSelect } from '#components/ui/native-select';
+import { Textarea } from '#components/ui/textarea';
+import { failureOf, failures } from './board';
+import type { Scope } from './desktop';
+import { exchange } from './dialogue';
+import { line as stations, pieceName, type FullOrder } from './factory';
+import { changes, drafted, mistakes, refusal, slugOf, written, type Act, type Draft, type ProjectLine, type Workflow } from './line';
+
+const why = (error: unknown) => failures[failureOf(error)] ?? 'Demande impossible';
+const label = 'grid gap-1 text-sm/5';
+const hint = 'text-xs/5 text-muted-foreground';
+
+function Problem({ children }: { children?: ReactNode }) {
+  return (
+    <div role="alert" className="text-sm/5 empty:hidden">
+      {children && (
+        <StatusLabel as="p" tone="warning" className="m-0 whitespace-pre-line">
+          {children}
+        </StatusLabel>
+      )}
+    </div>
+  );
+}
+
+/** Sends one act, and says what came of it. Without an answer, nobody knows: the list tells. */
+function useAct(scope: Scope, done: (order: string) => void) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string>();
+  async function send(act: Act) {
+    if (busy) return;
+    setBusy(true);
+    setProblem(undefined);
+    try {
+      const reply = await exchange(scope, 'order', act);
+      if (reply.order) done(reply.order);
+      else setProblem(`${refusal(reply.refused ?? 'Fleet a refusé')}.`);
+    } catch (error) {
+      setProblem(`${why(error)}. La demande est peut-être passée quand même : regarde la liste avant de recommencer.`);
+    }
+    setBusy(false);
+  }
+  return { busy, problem, send };
+}
+
+/** What the owner can do of an order that goes on. */
+export function Acts({ scope, order, offline, acted }: { scope: Scope; order: FullOrder; offline: boolean; acted: () => void }) {
+  const { busy, problem, send } = useAct(scope, acted);
+  const [reason, setReason] = useState('');
+  const stopped = !!order.hold?.includes('`fleet order retry ');
+  return (
+    <div className="grid gap-2">
+      <div className="flex flex-wrap gap-2">
+        {stopped && (
+          <Button variant="default" disabled={offline || busy} onClick={() => void send({ act: 'retry', id: order.id })}>
+            Relancer
+          </Button>
+        )}
+        <AlertDialog
+          trigger={
+            <Button variant="outline" disabled={offline || busy}>
+              Abandonner…
+            </Button>
+          }
+          title="Abandonner cet ordre ?"
+          action="Abandonner"
+          disabled={!reason.trim() || offline}
+          confirm={() => void send({ act: 'abandon', id: order.id, reason: reason.trim() })}
+        >
+          <p className="m-0 text-muted-foreground">
+            Fleet cesse de le suivre. Son agent, sa branche et sa PR restent comme ils sont.
+          </p>
+          <label className={`${label} mt-3`}>
+            Pourquoi
+            <Input value={reason} maxLength={240} onChange={(e) => setReason(e.currentTarget.value)} />
+          </label>
+        </AlertDialog>
+      </div>
+      <Problem>{problem}</Problem>
+    </div>
+  );
+}
+
+/** What was typed here outlives the window that closes. */
+const kept = { task: '', slug: undefined as string | undefined, project: undefined as string | undefined };
+
+/** A request to carry to a PR. */
+export function NewOrder({ scope, projects, offline, started }: { scope: Scope; projects: string[]; offline: boolean; started: (order: string) => void }) {
+  const [form, setForm] = useState({ ...kept });
+  const change = (part: Partial<typeof kept>) => setForm(Object.assign(kept, part) && { ...kept });
+  const { busy, problem, send } = useAct(scope, (order) => {
+    change({ task: '', slug: undefined });
+    started(order);
+  });
+  const project = form.project && projects.includes(form.project) ? form.project : projects[0];
+  const slug = form.slug ?? slugOf(form.task);
+  return (
+    <form
+      aria-label="Nouvel ordre"
+      className="grid content-start gap-5"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!offline) void send({ act: 'start', project, slug: slug.trim(), task: form.task.trim() });
+      }}
+    >
+      <header className="grid gap-1.5">
+        <h3 className="m-0 text-lg/6 font-semibold">Nouvel ordre</h3>
+        <p className="m-0 text-sm/5 text-muted-foreground">
+          Une demande, un changement, une PR. Un agent la porte jusqu’à ce qu’elle soit prête, et tu fusionnes.
+        </p>
+      </header>
+      {projects.length > 1 && (
+        <label className={label}>
+          Projet
+          <NativeSelect value={project} onChange={(e) => change({ project: e.currentTarget.value })}>
+            {projects.map((one) => (
+              <option key={one}>{one}</option>
+            ))}
+          </NativeSelect>
+        </label>
+      )}
+      <label className={label}>
+        Demande
+        <Textarea
+          rows={9}
+          required
+          value={form.task}
+          placeholder="Ce qui doit changer, pourquoi, et comment on saura que c’est bon."
+          onChange={(e) => change({ task: e.currentTarget.value })}
+        />
+      </label>
+      <label className={label}>
+        Nom
+        <Input
+          required
+          pattern="[a-z0-9][a-z0-9\-]*"
+          title="Minuscules, chiffres et tirets"
+          maxLength={30}
+          value={slug}
+          onChange={(e) => change({ slug: e.currentTarget.value || undefined })}
+        />
+        <span className={hint}>Il nomme la branche et l’espace de travail.</span>
+      </label>
+      <Problem>{problem}</Problem>
+      <Button type="submit" variant="default" className="justify-self-start" disabled={offline || busy || !form.task.trim()}>
+        {busy ? 'Lancement…' : `Lancer sur ${project}`}
+      </Button>
+    </form>
+  );
+}
+
+const pieces: Record<string, string> = {
+  'review.threat': 'quand le changement le demande',
+  'review.attack_tests': 'quand la relecture en demande',
+};
+
+/** Drafts that were not saved yet, with the revision they were written on. */
+const drafts = new Map<string, { revision: string | null; draft: Draft }>();
+
+/**
+ * The line of a project, on which every order it starts will go. It shows what Etabli asks, which no
+ * one changes here, and lets the owner ask for more at the step where it counts.
+ */
+export function LineEditor({ scope, project, offline }: { scope: Scope; project: string; offline: boolean }) {
+  const key = scope.target + ':' + project;
+  const [read, setRead] = useState<ProjectLine>();
+  const [draft, setDraft] = useState<Draft>();
+  /** The revision that the draft was written on. */
+  const [base, setBase] = useState<string | null>(null);
+  const [step, setStep] = useState<'edit' | 'review'>('edit');
+  const [said, setSaid] = useState<{ tone: 'good' | 'bad'; text: string }>();
+  const [busy, setBusy] = useState(false);
+  const id = useId();
+
+  function show(line: ProjectLine, saved = false) {
+    const own = saved ? undefined : drafts.get(key);
+    setRead(line);
+    setDraft(own?.draft ?? drafted(line.workflow));
+    setBase(own ? own.revision : line.revision);
+  }
+  useEffect(() => {
+    if (offline || read) return;
+    let live = true;
+    exchange(scope, 'line', { project }).then(
+      (line) => live && show(line),
+      (error: unknown) => live && setSaid({ tone: 'bad', text: `${why(error)}.` }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [offline, read]);
+
+  if (!read || !draft) {
+    return said ? <Problem>{said.text}</Problem> : <p className="m-0 text-sm/5 text-muted-foreground">Lecture de la ligne…</p>;
+  }
+  const change = (part: Partial<Draft>) => {
+    const next = { ...draft, ...part };
+    drafts.set(key, { revision: base, draft: next });
+    setDraft(next);
+    setSaid(undefined);
+  };
+  const now: Workflow = written(draft);
+  const made = changes(read.workflow, now, read.recipe.wakes);
+  const wrong = mistakes(now);
+  const moved = base !== read.revision;
+  const drop = () => {
+    drafts.delete(key);
+    show(read, true);
+    setStep('edit');
+    setSaid(undefined);
+  };
+  /** Over `revision`, which is the one that the changes shown were compared with. */
+  async function save(revision: string | null) {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const reply = await exchange(scope, 'line', { project, revision: revision ?? undefined, workflow: now });
+      if (reply.refused) {
+        // The draft stays, against the line as it is now.
+        setRead(reply);
+        setSaid({ tone: 'bad', text: `${refusal(reply.refused)}.` });
+      } else {
+        drafts.delete(key);
+        show(reply, true);
+        setSaid({ tone: 'good', text: 'Enregistré. Les prochains ordres suivront cette ligne.' });
+      }
+      setStep('edit');
+    } catch (error) {
+      setSaid({ tone: 'bad', text: `${why(error)}. Rouvre cette ligne pour voir si elle a changé.` });
+    }
+    setBusy(false);
+  }
+  const asks = (gives: readonly string[]) => (
+    <ul className="m-0 grid list-none gap-1 p-0 text-sm/5 text-muted-foreground">
+      {read.recipe.evidence
+        .filter(({ name }) => gives.includes(name))
+        .map(({ name, when }) => (
+          <li key={name}>
+            {pieceName(name)}
+            {when && !(name === 'review.threat' && draft.threatAlways) && ` · ${pieces[name] ?? 'selon le changement'}`}
+          </li>
+        ))}
+      {gives.includes('base.current') && !read.recipe.evidence.some(({ name }) => name === 'base.current') && <li>{pieceName('base.current')}</li>}
+    </ul>
+  );
+  const own: Record<string, ReactNode> = {
+    planning: (
+      <label className={label}>
+        Consignes pour l’agent
+        <Textarea
+          rows={Math.min(Math.max(draft.guidance.split('\n').length + 1, 2), 8)}
+          value={draft.guidance}
+          aria-describedby={id + 'guidance'}
+          onChange={(e) => change({ guidance: e.currentTarget.value })}
+        />
+        <span id={id + 'guidance'} className={hint}>Une par ligne. Il les lit avec la demande.</span>
+      </label>
+    ),
+    building: (
+      <>
+        <fieldset className="m-0 grid gap-2 border-0 p-0">
+          <legend className="mb-1 p-0 text-sm/5 text-muted-foreground">Étapes en plus</legend>
+          {draft.steps.map((one, i) => {
+            const set = (part: Partial<typeof one>) =>
+              change({ steps: draft.steps.map((step, at) => (at === i ? { ...step, ...part } : step)) });
+            return (
+              <div key={i} className="grid gap-2 @xl:grid-cols-[10rem_minmax(0,1fr)_auto]">
+                <Input aria-label={`Nom de l’étape ${i + 1}`} placeholder="changelog" value={one.name} onChange={(e) => set({ name: e.currentTarget.value })} />
+                <Input
+                  aria-label={`Ce que demande l’étape ${i + 1}`}
+                  placeholder="ajoute une ligne à CHANGELOG.md"
+                  value={one.ask}
+                  onChange={(e) => set({ ask: e.currentTarget.value })}
+                />
+                <Button
+                  variant="ghost"
+                  className="justify-self-start"
+                  aria-label={`Retirer l’étape ${i + 1}`}
+                  onClick={() => change({ steps: draft.steps.filter((_, at) => at !== i) })}
+                >
+                  Retirer
+                </Button>
+              </div>
+            );
+          })}
+          {draft.steps.length < 5 && (
+            <Button variant="outline" className="justify-self-start" onClick={() => change({ steps: [...draft.steps, { name: '', ask: '' }] })}>
+              Ajouter une étape
+            </Button>
+          )}
+          <p className={`m-0 ${hint}`}>L’agent dit ce qu’il en a fait à chaque version qu’il remet. Fleet ne le vérifie pas.</p>
+        </fieldset>
+        <label className={label}>
+          Fichiers et dossiers réservés
+          <Textarea
+            rows={Math.min(Math.max(draft.keep.split('\n').length, 2), 8)}
+            value={draft.keep}
+            aria-describedby={id + 'keep'}
+            onChange={(e) => change({ keep: e.currentTarget.value })}
+          />
+          <span id={id + 'keep'} className={hint}>
+            Un nom par ligne. Un ordre qui y touche s’arrête. Etabli réserve déjà {read.recipe.keep.join(', ')}.
+          </span>
+        </label>
+        <label className={label}>
+          Fleet t’appelle
+          <NativeSelect
+            className="max-w-[20rem]"
+            value={draft.wakes ?? read.recipe.wakes}
+            onChange={(e) => {
+              const wakes = Number(e.currentTarget.value);
+              change({ wakes: wakes === read.recipe.wakes ? null : wakes });
+            }}
+          >
+            {Array.from({ length: read.recipe.wakes }, (_, i) => i + 1).map((n) => (
+              <option key={n} value={n}>
+                après {n} {n > 1 ? 'réveils' : 'réveil'} sans résultat
+              </option>
+            ))}
+          </NativeSelect>
+        </label>
+      </>
+    ),
+    checking: <p className={`m-0 ${hint}`}>GitHub dit lesquels : la règle de la branche les exige.</p>,
+    reviewing: (
+      <>
+        <label className="flex cursor-pointer items-start gap-2 text-sm/5">
+          <input
+            type="checkbox"
+            className="m-0 mt-0.5 accent-foreground"
+            checked={draft.threatAlways}
+            onChange={(e) => change({ threatAlways: e.currentTarget.checked })}
+          />
+          Relecture de sécurité à chaque changement
+        </label>
+        <label className={label}>
+          Relecteur
+          <NativeSelect
+            className="max-w-[20rem]"
+            value={draft.reviewers.join(',')}
+            onChange={(e) => change({ reviewers: e.currentTarget.value.split(',').filter(Boolean) })}
+          >
+            <option value="">L’ordre d’Etabli</option>
+            {[...new Set([...read.families, ...(draft.reviewers.length ? [draft.reviewers.join(',')] : [])])].map((one) => (
+              <option key={one} value={one}>
+                {one.replaceAll(',', ', puis ')} d’abord
+              </option>
+            ))}
+          </NativeSelect>
+          <span className={hint}>Jamais de la famille qui a écrit le changement.</span>
+        </label>
+      </>
+    ),
+    ready: <p className="m-0 text-sm/5 text-muted-foreground">Toujours toi, sur GitHub.</p>,
+  };
+  return (
+    <article aria-label={`Ligne de ${project}`} className="grid content-start gap-6">
+      <header className="grid gap-1.5">
+        <h3 className="m-0 text-lg/6 font-semibold">Ligne de {project}</h3>
+        <p className="m-0 text-sm/5 text-muted-foreground">
+          Ce que suivra chaque nouvel ordre. Tu peux demander plus que la recette d’Etabli, jamais moins. Les ordres en cours gardent la leur.
+        </p>
+      </header>
+      {read.problem && <Problem>{`Aucun ordre ne part : ${read.file} est illisible. Enregistre cette ligne pour le remplacer.\n${read.problem}`}</Problem>}
+      {moved && made.length > 0 && (
+        <Problem>Cette ligne a changé depuis ton brouillon. Compare avant d’enregistrer, ou repars de la version actuelle.</Problem>
+      )}
+      <div role="status" className="text-sm/5 empty:hidden">
+        {said?.tone === 'good' && <StatusLabel tone="success">{said.text}</StatusLabel>}
+      </div>
+      {said?.tone === 'bad' && !moved && <Problem>{said.text}</Problem>}
+      {step === 'edit' ? (
+        <ol aria-label="Étapes de la ligne" className="m-0 list-none p-0">
+          {stations.map(({ phase, name, gives }, i) => (
+            <Rail key={phase} mark={phase === 'ready' ? 'locked' : 'open'} name={name} last={i === stations.length - 1}>
+              {gives.length > 0 && asks(gives)}
+              <div className="mt-1 grid gap-4">{own[phase]}</div>
+            </Rail>
+          ))}
+        </ol>
+      ) : (
+        <dl aria-label="Changements" className="m-0 grid gap-5 text-sm/5">
+          {made.map(({ what, before, after }) => (
+            <div key={what} className="grid gap-1">
+              <dt className="font-medium">{what}</dt>
+              <dd className="m-0 whitespace-pre-line text-muted-foreground">
+                <span className="sr-only">Avant : </span>
+                <del className="decoration-1">{before}</del>
+              </dd>
+              <dd className="m-0 whitespace-pre-line">
+                <span className="sr-only">Après : </span>
+                {after}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {wrong.length > 0 && <Problem>{wrong.map((one) => `${one}.`).join('\n')}</Problem>}
+      {(made.length > 0 || read.problem) && (
+        <div className="sticky bottom-0 flex flex-wrap items-center gap-2 bg-background py-3">
+          {step === 'edit' ? (
+            <Button variant="default" disabled={wrong.length > 0} onClick={() => setStep('review')}>
+              Revoir {made.length > 1 ? `les ${made.length} changements` : 'le changement'}
+            </Button>
+          ) : (
+            <>
+              <Button
+                variant="default"
+                disabled={offline || busy || wrong.length > 0}
+                onClick={() => void save(read.revision)}
+              >
+                {busy ? 'Enregistrement…' : 'Enregistrer'}
+              </Button>
+              <Button variant="outline" onClick={() => setStep('edit')}>
+                Continuer à modifier
+              </Button>
+            </>
+          )}
+          <Button variant="ghost" onClick={drop}>
+            {moved ? 'Repartir de la version actuelle' : 'Annuler mes changements'}
+          </Button>
+        </div>
+      )}
+    </article>
+  );
+}

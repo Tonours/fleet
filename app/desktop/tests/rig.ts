@@ -244,6 +244,7 @@ export async function open(
     if (chat.access.enabled) board.desktop.access = true;
     if (chat.blockages.enabled) board.desktop.blockages = true;
     if (chat.factory.enabled) board.desktop.orders = true;
+    if (chat.factory.acts) board.desktop.lines = true;
     if (chat.queue.enabled || chat.access.enabled || chat.blockages.enabled || chat.factory.enabled)
       board.daemon = chat.queue.daemon;
     adjust?.(board);

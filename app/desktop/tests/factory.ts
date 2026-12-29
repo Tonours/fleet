@@ -1,6 +1,9 @@
+import type { Act, ProjectLine, Workflow } from '../src/line';
 import type { FullOrder, OrderAPI, OrderPage, OrderPhase, OrderRow, Piece, Tally } from '../src/factory';
 
 type Request = OrderAPI['orders'][0];
+
+export const plain: Workflow = { threatAlways: false, keep: [], reviewers: [], wakes: null, steps: [], guidance: [] };
 
 const minute = 60_000;
 const none: Tally = { ms: {}, plans: 0, versions: 0, logic: 0, threat: 0, failed: 0, high: 0, wakes: 0, stalls: 0, retries: 0 };
@@ -49,7 +52,15 @@ export function factoryPeer(now: number) {
     /** An order whose own reading fails. */
     lost: undefined as string | undefined,
     calls: [] as Request[],
+    /** Whether the owner may act here, and what each project asks on top of the recipe. */
+    acts: false,
+    lines: {} as Record<string, { revision: string | null; workflow: Workflow; problem?: string }>,
+    acted: [] as Act[],
+    /** Why the next act or line is refused. */
+    refusal: undefined as string | undefined,
     handle,
+    line,
+    act,
   };
   function handle(q: Request) {
     peer.calls.push(q);
@@ -69,6 +80,40 @@ export function factoryPeer(now: number) {
       closed: shown.map(row),
       next: from + shown.length < closed.length ? shown.at(-1)!.id : null,
     } satisfies OrderPage;
+  }
+  function line(q: { project: string; revision?: string; workflow?: Workflow }): ProjectLine {
+    const known = (peer.lines[q.project] ??= { revision: null, workflow: plain });
+    let refused = q.workflow ? (peer.refusal ?? null) : null;
+    if (q.workflow && (q.revision ?? null) !== known.revision) {
+      refused = `order workflow refused: the line of ${q.project} changed since it was read: read it again`;
+    }
+    if (q.workflow && !refused) {
+      peer.lines[q.project] = { revision: `r${Number(known.revision?.slice(1) ?? 0) + 1}`, workflow: q.workflow };
+    }
+    const now = peer.lines[q.project];
+    return {
+      version: 1, project: q.project, file: `/config/workflows/${q.project}.json`, revision: now.revision,
+      problem: now.problem ?? null, refused, workflow: now.workflow, families: ['anthropic', 'openai', 'zai'],
+      recipe: {
+        evidence: names.filter((name) => name !== 'base.current').map((name) => ({
+          name, when: { 'review.threat': 'threat-trigger', 'review.attack_tests': 'threat-lists-tests' }[name] ?? null,
+        })),
+        keep: ['.github', 'scripts'], wakes: 3,
+      },
+    };
+  }
+  function act(q: Act) {
+    if (peer.failure) return peer.failure;
+    peer.acted.push(q);
+    if (peer.refusal) return { version: 1, order: null, refused: peer.refusal };
+    if (q.act === 'start') {
+      peer.orders = [order(q.slug, 'planning', now, { title: q.task.split('\n')[0], project: q.project, action: 'its agent writes the plan' }), ...peer.orders];
+      return { version: 1, order: q.slug, refused: null };
+    }
+    peer.orders = peer.orders.map((one) =>
+      one.id !== q.id ? one : q.act === 'abandon' ? order(one.id, 'abandoned', now, { title: one.title }) : { ...one, hold: null, who: 'fleet', action: 'review.logic: round 1 runs' },
+    );
+    return { version: 1, order: q.id, refused: null };
   }
   return peer;
 }

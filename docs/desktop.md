@@ -239,7 +239,13 @@ The first one opens at the end of **Ce qui t’attend**, and from the search. Th
 - On the right, one order: what it needs now and from whom, then the line every order follows, **Plan**, **Code**, **Contrôles**, **Relecture** and **Fusion**. Each step has its evidence and how long the order stayed there. **dit par l’agent** marks what Fleet did not check itself.
 - Under the line: what the reviewers found, what the order took and its journal. These are counts, not a score.
 
-The window reads again every 20 seconds while it is open. When a reading fails, it keeps the last one and says when that was. It moves no order: you merge on GitHub.
+The window reads again every 20 seconds while it is open. When a reading fails, it keeps the last one and says when that was. You merge on GitHub, never here.
+
+When the daemon lets you act:
+
+- **Nouvel ordre** starts one from a request. The name comes from its first words, and you can change it. A refusal keeps what you typed, and so does closing the window. The same request sent twice is one order.
+- **Relancer** shows on an order that stopped for a cause you can mend. **Abandonner…** asks why, then leaves the agent, the branch and the PR as they are.
+- **Lignes** opens the [line of a project](cli.md#fleet-order-workflow-project), on the same steps as an order. What Etabli asks is shown and cannot be changed, and **Fusion** stays yours. **Revoir les changements** shows each part before and after, then **Enregistrer** writes the file. When it changed elsewhere meanwhile, nothing is written: the comparison is made again with the line of now. The next orders follow the new line, those that go on keep theirs.
 
 ## Observed agents
 

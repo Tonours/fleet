@@ -2382,6 +2382,17 @@ fn parses_queued_starts_and_the_queue_commands_and_lists_one_line_per_item() {
                 json!({"method":"order-submit","params":{"checks":"c","spec":"s","findings":"f","tests":"t","noThreat":"n"}}),
             ),
             (
+                vec![
+                    "order", "submit", "--checks", "c", "--spec", "s", "--step", "docs=a=b",
+                    "--step", "log=none",
+                ],
+                json!({"method":"order-submit","params":{"checks":"c","spec":"s","steps":{"docs":"a=b","log":"none"}}}),
+            ),
+            (
+                vec!["order", "workflow", "web"],
+                json!({"method":"order-workflow","params":{"project":"web"}}),
+            ),
+            (
                 vec!["order", "retry", "o1"],
                 json!({"method":"order-retry","params":{"id":"o1"}}),
             ),

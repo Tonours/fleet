@@ -61,6 +61,8 @@ struct Piece {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     when: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    ask: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     why: Option<String>,
 }
 
@@ -175,7 +177,7 @@ pub enum Reply {
     },
 }
 
-fn named(id: &str) -> bool {
+pub(crate) fn named(id: &str) -> bool {
     (1..=128).contains(&id.len())
         && id
             .chars()

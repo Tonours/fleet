@@ -1,0 +1,146 @@
+/**
+ * The line of a project, as `desktop-line` of `docs/protocol.md` gives it: Etabli's recipe, which
+ * stays, and what its owner asks on top. A window changes a draft, then sends the whole line back.
+ */
+export interface Workflow {
+  threatAlways: boolean;
+  /** Names of files and folders that no order may change. */
+  keep: string[];
+  /** The families to ask first. */
+  reviewers: string[];
+  /** Wakes that bring nothing before the owner is told, when fewer than the daemon's. */
+  wakes: number | null;
+  steps: { name: string; ask: string }[];
+  guidance: string[];
+}
+
+export interface ProjectLine {
+  version: 1;
+  project: string;
+  file: string;
+  /** Of the file as it was read. A project that asks nothing more has none. */
+  revision: string | null;
+  /** Why the file cannot be used: no order starts until it is mended. */
+  problem: string | null;
+  refused: string | null;
+  workflow: Workflow;
+  recipe: { evidence: { name: string; when: string | null }[]; keep: string[]; wakes: number };
+  families: string[];
+}
+
+export type Act =
+  | { act: 'start'; project: string; slug: string; task: string }
+  | { act: 'retry'; id: string }
+  | { act: 'abandon'; id: string; reason: string };
+
+export type LineAPI = {
+  line: [{ project: string; revision?: string; workflow?: Workflow }, ProjectLine];
+  order: [Act, { version: 1; order: string | null; refused: string | null }];
+};
+
+/** A line as it is typed: a list is a text, one line for each. */
+export interface Draft extends Omit<Workflow, 'keep' | 'guidance'> {
+  keep: string;
+  guidance: string;
+}
+
+export const drafted = (workflow: Workflow): Draft => ({
+  ...workflow,
+  keep: workflow.keep.join('\n'),
+  guidance: workflow.guidance.join('\n'),
+});
+
+const lines = (text: string) => text.split('\n').map((line) => line.trim()).filter(Boolean);
+
+export const written = (draft: Draft): Workflow => ({
+  threatAlways: draft.threatAlways,
+  keep: lines(draft.keep),
+  reviewers: draft.reviewers,
+  wakes: draft.wakes,
+  steps: draft.steps.map(({ name, ask }) => ({ name: name.trim(), ask: ask.trim() })).filter(({ name, ask }) => name || ask),
+  guidance: lines(draft.guidance),
+});
+
+const twice = (all: string[]) => all.find((one, i) => all.findIndex((other) => other.toLowerCase() === one.toLowerCase()) < i);
+
+/** What the daemon would refuse of a line, said before it is sent. */
+export function mistakes({ keep, steps, guidance }: Workflow): string[] {
+  const found: (string | false | undefined)[] = [
+    keep.length > 20 && 'Vingt noms réservés au plus',
+    guidance.length > 10 && 'Dix consignes au plus',
+    steps.length > 5 && 'Cinq étapes au plus',
+  ];
+  const path = keep.find((name) => name.includes('/') || name.length > 64 || name === '.' || name === '..');
+  found.push(path && `« ${path} » n’est pas le nom d’un seul fichier ou dossier`);
+  const long = guidance.find((line) => line.length > 300);
+  found.push(long && `Une consigne tient en 300 caractères : « ${long.slice(0, 40)}… »`);
+  for (const { name, ask } of steps) {
+    if (!/^[a-z0-9-]{1,32}$/.test(name)) found.push(`Le nom d’une étape s’écrit en minuscules, chiffres et tirets : « ${name || ask.slice(0, 40)} »`);
+    else if (!ask) found.push(`L’étape « ${name} » ne demande rien`);
+    else if (ask.length > 300) found.push(`L’étape « ${name} » tient en 300 caractères`);
+  }
+  for (const all of [keep, guidance, steps.map(({ name }) => name)]) {
+    const again = twice(all);
+    found.push(again && `« ${again} » est écrit deux fois`);
+  }
+  return found.filter((one): one is string => !!one);
+}
+
+export interface Change {
+  what: string;
+  before: string;
+  after: string;
+}
+
+const none = 'rien';
+const listed = (all: string[]) => (all.length ? all.join('\n') : none);
+
+/** What a new line changes of the one that was read, part by part. */
+export function changes(was: Workflow, now: Workflow, most: number): Change[] {
+  const threat = (always: boolean) => (always ? 'à chaque changement' : 'quand le changement le demande');
+  const reviewer = (names: string[]) => (names.length ? names.join(', puis ') : 'l’ordre d’Etabli');
+  const wakes = (n: number | null) => `après ${n ?? most} ${(n ?? most) > 1 ? 'réveils' : 'réveil'} sans résultat`;
+  const steps = (all: Workflow['steps']) => listed(all.map(({ name, ask }) => `${name} : ${ask}`));
+  const all: Change[] = [
+    { what: 'Consignes', before: listed(was.guidance), after: listed(now.guidance) },
+    { what: 'Étapes en plus', before: steps(was.steps), after: steps(now.steps) },
+    { what: 'Noms réservés', before: listed(was.keep), after: listed(now.keep) },
+    { what: 'Fleet t’appelle', before: wakes(was.wakes), after: wakes(now.wakes) },
+    { what: 'Relecture de sécurité', before: threat(was.threatAlways), after: threat(now.threatAlways) },
+    { what: 'Relecteur', before: reviewer(was.reviewers), after: reviewer(now.reviewers) },
+  ];
+  return all.filter(({ before, after }) => before !== after);
+}
+
+/** The name of an order, from the first words of what it asks. */
+export function slugOf(task: string): string {
+  const plain = (lines(task)[0] ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  let slug = '';
+  for (const word of plain.match(/[a-z0-9]+/g) ?? []) {
+    const longer = slug ? `${slug}-${word}` : word;
+    if (longer.length > 30) break;
+    slug = longer;
+  }
+  return slug;
+}
+
+/** The daemon's refusals of an act or of a line, in words of the owner. */
+const refusals: [RegExp, (...values: string[]) => string][] = [
+  [/^unknown project (.+)$/, (project) => `Fleet ne connaît plus le projet ${project}`],
+  [/ takes no order; /, () => 'Ce projet ne prend pas d’ordre'],
+  [/ has \d+ repos: pass --repo$/, () => 'Ce projet a plusieurs dépôts. Lance l’ordre avec `fleet order start` et `--repo`'],
+  [/ has no repo: an order changes one$/, () => 'Ce projet n’a pas de dépôt'],
+  [/^slug must match /, () => 'Ce nom ne convient pas : minuscules, chiffres et tirets'],
+  [/^order retry refused: order \S+ is \w+$/, () => 'Cet ordre est déjà terminé'],
+  [/^order abandon refused: order \S+ is already \w+$/, () => 'Cet ordre est déjà terminé'],
+  [/^order start refused: (.+) cannot be used: (.+)$/s, (file, why) => `Aucun ordre ne part tant que ${file} n’est pas corrigé : ${why}`],
+  [/^order workflow refused: (?:the line of .+ changed since .+)$/, () => 'Cette ligne a changé entre-temps'],
+];
+
+export function refusal(text: string): string {
+  for (const [pattern, words] of refusals) {
+    const found = pattern.exec(text);
+    if (found) return words(...found.slice(1));
+  }
+  return text;
+}

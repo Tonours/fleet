@@ -517,6 +517,8 @@ export function dialogue(now = Date.now(), { eligible = false }: { eligible?: bo
     if (q.access) return access.handle(q.access);
     if (q.blockages) return blockages.handle(q.blockages);
     if (q.orders) return factory.handle(q.orders);
+    if (q.line) return factory.line(q.line);
+    if (q.order) return factory.act(q.order);
     if (q.jump) return state.jump ?? { ...q.jump, name: 'agent' };
     if (q.read) {
       const { cursor, mark, space, through } = q.read;

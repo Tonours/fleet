@@ -406,13 +406,30 @@ Fleet does the last steps itself. When only the base moved, it updates the branc
 
 The agent of an order hands its plan over to the build. Only the open session of the order's thread may run it. Fleet reads `PLAN.md` at the root of the thread's folder and answers `go` when it holds exactly one status line, `- Status: READY`. A missing file, a link, no status, a second one, `DRAFT` or `CHALLENGED` is refused, with the reason. The digest of the file read is recorded on the order, which moves to `building`. Nobody else approves the plan, and `fleet question --plan` is refused to that agent. Run again after the plan changed, the command records the new digest.
 
-### fleet order submit --checks \<text\> --spec \<text\> [--findings \<text\>] [--tests \<text\>] [--no-threat \<reason\>]
+### fleet order submit --checks \<text\> --spec \<text\> [--findings \<text\>] [--tests \<text\>] [--no-threat \<reason\>] [--step \<name\>=\<text\>]...
 
 The agent of an order hands over the change it pushed: `--checks` says which checks it ran and how they ended, `--spec` how the change answers the plan. Fleet refuses it when the folder holds anything neither committed nor ignored but `PLAN.md`, when the branch has no open PR, or when GitHub does not have the folder's commit yet.
 
 Fleet reads the change itself and records it with the two texts. They stand for `checks.local` and `review.spec`, shown as `declared`: Fleet did not check them. They count for that change alone, and `--spec` for the plan last handed over, so another push that changes a file asks for them again. A merge of the base that changes none of the same files does not, and neither does a Markdown file added under `docs/plan/`, where the plan's archive goes.
 
 `--findings` says what became of each finding, and is asked for once a review has ended. `--tests` says which of the attack tests listed by the Threat review are in the suite, at each version handed over. `--no-threat` says why the change has nothing for a Threat review to read; it only counts before the first one.
+
+`--step` says what came of one step the project asks on top of the recipe, and is given once for each of them. Fleet refuses a version that leaves one out, and `--no-threat` when the project asks for a Threat review of every change.
+
+### fleet order workflow \<project\>
+
+Shows the line of a project: the evidence and the floors of Etabli's recipe, and what the project asks on top. Fleet Desktop edits it. The file is `workflows/<project>.json` in the configuration folder, read when an order starts. No restart is needed, and the orders that go on keep the line they started with. Without a file the project asks nothing more; a file that cannot be used starts no order, and `problem` says why.
+
+| Key | What it asks | Limit |
+|---|---|---|
+| `steps` | One thing the agent does and reports at each version, as `{"name", "ask"}`. It becomes the evidence `step.<name>`, shown as `declared` | 5 |
+| `keep` | Names of files and folders, at any depth, that no order may change. They add to the recipe's | 20 |
+| `threatAlways` | A Threat review of every change, whatever its agent says | |
+| `reviewers` | The families to ask first, among those that did not write the change | 10 |
+| `wakes` | Wakes that bring nothing before you are told | 1 to 3 |
+| `guidance` | Lines the agent reads with its task | 10 |
+
+None of them removes anything the recipe asks ([ADR 0056](adr/0056-a-project-may-only-strengthen-its-line.md)).
 
 ### Reviews of an order
 

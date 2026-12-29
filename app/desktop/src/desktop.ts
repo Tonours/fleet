@@ -155,6 +155,8 @@ export interface Desktop {
   blockages?: boolean;
   /** The factory orders, negotiated apart too. */
   orders?: boolean;
+  /** What the owner asks of an order or of a project's line, negotiated apart too. */
+  lines?: boolean;
   /** Showing the terminal of an agent in herdr, negotiated apart too. */
   jump?: boolean;
   version: 1;

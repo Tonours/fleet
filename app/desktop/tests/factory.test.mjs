@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { changes, mistakes, refusal, slugOf, written } from '../src/line.ts';
 import { factText, fails, say, span, stations } from '../src/factory.ts';
 
 const daemon = (file) => readFileSync(new URL('../../../crates/fleet/src/daemon/' + file, import.meta.url), 'utf8');
@@ -28,11 +29,12 @@ test('every sentence of the daemon about an order has its French words', () => {
     ...sentences(part('orders/drive.rs', '\npub fn stalled(', '\n}\n')),
   ];
   // They only join others, or stand inside one.
-  const pieces = [', ', '{}: {}', '{}: {why}', '{action}; its PR was not read: {why}', 'no reason given', '; look first at {}', '{} {says}', '`fleet order abandon {} --reason <text>`, then start it again', '{why}. Mend it, then `fleet order retry <id>`'];
+  const pieces = [', ', '{woken} times', '{}: {}', '{}: {why}', '{action}; its PR was not read: {why}', 'no reason given', '; look first at {}', '{} {says}', '`fleet order abandon {} --reason <text>`, then start it again', '{why}. Mend it, then `fleet order retry <id>`'];
   // What stands in the place of each value.
   const filled = (text) =>
     text
       .replace('merge {} on GitHub{look}', 'merge https://github.com/acme/web/pull/7 on GitHub')
+      .replace('woken {times}', 'woken 3 times')
       .replace('takes {}', 'takes https://github.com/acme/web/pull/7')
       .replace(/the (?:\{\}) (?=review)|(?<=\{\} |last )\{\}(?= review)/g, (found) => (found.startsWith('the') ? 'the logic ' : 'logic'))
       .replace(/: \{(?:work|abandon|why)?\}$/, ': checks.required: missing')
@@ -45,6 +47,38 @@ test('every sentence of the daemon about an order has its French words', () => {
     .map((text) => (/^(?:failed|was skipped|is among|has not run|runs)/.test(text) ? `build ${text}` : filled(text)))
     .filter((text) => say(text) === text);
   assert.deepEqual(left, []);
+});
+
+test('a refusal of what the window asks has its French words', () => {
+  const written = [
+    ...sentences(part('orders.rs', '    pub async fn start(', '    fn started(')),
+    ...sentences(part('orders.rs', '    pub async fn retry(', '\n    }\n')),
+    ...sentences(part('orders.rs', '    pub fn abandon(', '\n    }\n')),
+  ].filter((text) => !/^order \{id\} is recorded|^the order closed while/.test(text));
+  assert.ok(written.length >= 6, String(written.length));
+  const left = written.map((text) => text.replace(/\{\w*\}/g, '3')).filter((text) => refusal(text) === text);
+  assert.deepEqual(left, []);
+  assert.equal(refusal('order workflow refused: the line of web changed since it was read: read it again'), 'Cette ligne a changé entre-temps');
+});
+
+const plain = { threatAlways: false, keep: [], reviewers: [], wakes: null, steps: [], guidance: [] };
+
+test('a line is compared part by part, and its mistakes are said before it is sent', () => {
+  assert.deepEqual(changes(plain, plain, 3), []);
+  assert.deepEqual(changes(plain, { ...plain, wakes: 1, keep: ['db'] }, 3), [
+    { what: 'Noms réservés', before: 'rien', after: 'db' },
+    { what: 'Fleet t’appelle', before: 'après 3 réveils sans résultat', after: 'après 1 réveil sans résultat' },
+  ]);
+  assert.deepEqual(mistakes(plain), []);
+  assert.equal(mistakes({ ...plain, keep: ['a/b', 'Db', 'db'], steps: [{ name: 'x', ask: '' }], guidance: ['y'.repeat(301)] }).length, 4);
+  assert.deepEqual(written({ ...plain, keep: ' db \n\n', guidance: '', steps: [{ name: ' ', ask: '' }] }), { ...plain, keep: ['db'] });
+});
+
+test('the name of an order comes from its request, within what Fleet takes', () => {
+  assert.equal(slugOf('## Réparer l’export : CSV\nplus'), 'reparer-l-export-csv');
+  assert.equal(slugOf('2 bugs'), '2-bugs');
+  assert.equal(slugOf('…'), '');
+  assert.ok(slugOf('anticonstitutionnellement anticonstitutionnellement').length <= 30);
 });
 
 test('a sentence inside another one is said in French too', () => {
@@ -60,6 +94,7 @@ test('a sentence inside another one is said in French too', () => {
     say('its agent writes the plan; its PR was not read: gh: HTTP 502'),
     'Écrit le plan. Sa PR n’a pas pu être lue : gh: HTTP 502',
   );
+  assert.match(say('its agent was woken once and brought nothing new: look at its thread, then `fleet order retry x`'), /réveillé une fois/);
   assert.equal(say('something new'), 'something new');
 });
 

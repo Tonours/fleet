@@ -246,7 +246,7 @@ When the daemon lets you act:
 - **Nouvel ordre** starts one from a request. The name comes from its first words, and you can change it. A refusal keeps what you typed, and so does closing the window. The same request sent twice is one order.
 - **Relancer** shows on an order that stopped for a cause you can mend. **Abandonner…** asks why, then leaves the agent, the branch and the PR as they are.
 - **Lignes** opens the [line of a project](cli.md#fleet-order-workflow-project), on the same steps as an order. What Etabli asks is shown and cannot be changed, and **Fusion** stays yours. **Revoir les changements** shows each part before and after, then **Enregistrer** writes the file. When it changed elsewhere meanwhile, nothing is written: the comparison is made again with the line of now. The next orders follow the new line, those that go on keep theirs.
-- **Propositions**, at the top of a line, says what came back in the last ten orders and what would answer it. **Ajouter à la ligne** fills the form, which you still review and save. **Écarter** sets it aside for good. **Ce que tes ajouts ont changé** counts, for each answer, the orders where the trouble came before and after. Nothing is added without you.
+- **Ce que montrent les derniers ordres**, at the top of a line, says what came back in the last ten orders and what would answer it. **Ajouter à la ligne** fills the form, which you still review and save. **Écarter** sets it aside for good. **Ce que tes ajouts ont changé** counts, for each answer, the orders where the trouble came before and after. Nothing is added without you.
 
 ## Observed agents
 

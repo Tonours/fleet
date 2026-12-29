@@ -389,7 +389,7 @@ impl Orders {
         root.ok_or_else(|| "Etabli's workflow has no parent folder".into())
     }
 
-    fn installed(&self, name: &str) -> Result<Value, String> {
+    pub(super) fn installed(&self, name: &str) -> Result<Value, String> {
         let path = self.workflow.join("runtime").join(name);
         let text = std::fs::read_to_string(&path).map_err(|error| error.to_string());
         text.and_then(|text| serde_json::from_str(&text).map_err(|error| error.to_string()))
@@ -430,12 +430,17 @@ impl Orders {
     }
 
     /// The reviewer to ask after `failed` of them: the pool's order, without the
-    /// families that wrote the change.
-    fn reviewer(&self, authors: &[String], failed: usize) -> Result<(String, Route), String> {
+    /// families that wrote the change, and the ones the project asks first at the head.
+    fn reviewer(
+        &self,
+        authors: &[String],
+        first: &[String],
+        failed: usize,
+    ) -> Result<(String, Route), String> {
         let policy = self.installed("adversary-model-policy.json")?;
         let pool: Vec<Reviewer> = serde_json::from_value(policy["frontier_pool"].clone())
             .map_err(|error| format!("the pool of reviewers cannot be read: {error}"))?;
-        let others: Vec<(String, Route)> = pool
+        let mut others: Vec<(String, Route)> = pool
             .into_iter()
             .filter(|reviewer| !authors.contains(&reviewer.family))
             .filter_map(|reviewer| {
@@ -443,6 +448,8 @@ impl Orders {
                 Some((reviewer.family, route))
             })
             .collect();
+        let place = |family: &String| first.iter().position(|one| one == family);
+        others.sort_by_key(|(family, _)| place(family).unwrap_or(usize::MAX));
         if others.is_empty() {
             return Err("every family of the pool wrote part of the change".into());
         }
@@ -530,7 +537,8 @@ impl Orders {
                 "head": pull.head, "base": pull.fork, "change": pull.change,
             });
             let chosen = self.authors(&facts).and_then(|authors| {
-                let (family, route) = self.reviewer(&authors, failed)?;
+                let first = super::asked(&order.recipe)?.added.reviewers;
+                let (family, route) = self.reviewer(&authors, &first, failed)?;
                 Ok((authors, family, route))
             });
             let Ok((authors, family, route)) = chosen else {

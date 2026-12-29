@@ -660,6 +660,8 @@ pub struct Placed {
     pub relay: Option<String>,
     /// The open order the thread works on.
     pub order: Option<String>,
+    /// What the project of that order adds to its line.
+    pub line: Vec<String>,
 }
 
 impl From<&ThreadRecord> for Placed {
@@ -679,6 +681,7 @@ impl From<&ThreadRecord> for Placed {
             plan: thread.plan,
             relay: None,
             order: None,
+            line: Vec::new(),
             done_when: thread.done_when.clone(),
         }
     }
@@ -2951,6 +2954,7 @@ impl Threads {
         let mut placed = thread.clone();
         if let Some(order) = self.storage.open_order_of(&placed.id)? {
             placed.plan = order.phase == crate::storage::db::OrderPhase::Planning;
+            placed.line = super::orders::told(&order.recipe);
             placed.order = Some(order.id);
         } else if placed.plan && self.storage.plan_answered(&placed.id)? {
             placed.plan = false;

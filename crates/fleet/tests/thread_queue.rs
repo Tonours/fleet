@@ -1031,6 +1031,7 @@ fn tells_a_coordinator_how_to_queue_a_worker() {
             plan: false,
             relay: None,
             order: None,
+            line: Vec::new(),
             done_when: None,
         },
         "Be careful.",

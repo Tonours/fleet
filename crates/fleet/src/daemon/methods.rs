@@ -615,6 +615,7 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
                     Rc::new(move || core.stopping.get())
                 },
                 data: options.data_dir.join("orders"),
+                lines: options.config_dir.join("workflows"),
             },
         ),
         &asks,

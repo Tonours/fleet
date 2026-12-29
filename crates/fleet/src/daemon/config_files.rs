@@ -151,6 +151,32 @@ pub fn create_config_files(options: ConfigFilesOptions) -> ConfigFiles {
     ConfigFiles { options }
 }
 
+/// Writes a whole file at once: a reader sees the old text or the new one.
+pub(super) fn replace_file(path: &std::path::Path, content: &str) -> CallResult<()> {
+    let folder = path.parent().map_or_else(PathBuf::new, PathBuf::from);
+    fs::create_dir_all(&folder).map_err(|error| fs_error(&error, "mkdir", &folder))?;
+    let mode = fs::metadata(path).map_or(0o644, |stat| stat.mode() & 0o777);
+    let base = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let temp = folder.join(format!(".{base}.{}.tmp", std::process::id()));
+    let _ = fs::remove_file(&temp);
+    let written = (|| {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(mode)
+            .open(&temp)
+            .map_err(|error| fs_error(&error, "open", &temp))?;
+        file.write_all(content.as_bytes())
+            .map_err(|error| fs_error(&error, "write", &temp))?;
+        fs::rename(&temp, path).map_err(|error| fs_error(&error, "rename", path))
+    })();
+    let _ = fs::remove_file(&temp);
+    written
+}
+
 impl ConfigFiles {
     fn path_of(&self, file: &str) -> PathBuf {
         self.options.config_dir.join(file)
@@ -391,28 +417,7 @@ impl ConfigFiles {
             fs::remove_file(&path).map_err(|error| fs_error(&error, "rm", &path))?;
             return Ok(path.to_string_lossy().into_owned());
         };
-        let folder = path.parent().map_or_else(PathBuf::new, PathBuf::from);
-        fs::create_dir_all(&folder).map_err(|error| fs_error(&error, "mkdir", &folder))?;
-        let mode = fs::metadata(&path).map_or(0o644, |stat| stat.mode() & 0o777);
-        let base = path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let temp = folder.join(format!(".{base}.{}.tmp", std::process::id()));
-        let _ = fs::remove_file(&temp);
-        let written = (|| {
-            let mut file = fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(mode)
-                .open(&temp)
-                .map_err(|error| fs_error(&error, "open", &temp))?;
-            file.write_all(content.as_bytes())
-                .map_err(|error| fs_error(&error, "write", &temp))?;
-            fs::rename(&temp, &path).map_err(|error| fs_error(&error, "rename", &path))
-        })();
-        let _ = fs::remove_file(&temp);
-        written?;
+        replace_file(&path, content)?;
         Ok(path.to_string_lossy().into_owned())
     }
 

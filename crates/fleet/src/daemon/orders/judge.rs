@@ -4,9 +4,11 @@
 use super::drive::stalled;
 use super::look::{CheckState, Pull};
 use super::review::{Axis, Turn, attack_tests, turn};
+use super::workflow::step_of;
 use super::{Evidence, last, plan_digest};
 use crate::storage::db::{OrderFact, OrderPhase};
 use serde::Serialize;
+use serde_json::Value;
 
 pub const PLAN: &str = "plan.ready";
 const LOCAL: &str = "checks.local";
@@ -43,6 +45,9 @@ pub struct Piece {
     /// The recipe's condition for asking it, when it has one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub when: Option<String>,
+    /// What a step of the project's own asks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ask: Option<String>,
     pub state: Standing,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
@@ -129,11 +134,15 @@ fn checks(pull: &Pull) -> (Standing, Option<String>) {
     (Standing::Given, None)
 }
 
-/// Whether the agent handed over the very change of `pull`.
+/// Whether the agent handed over the very change of `pull`, and what it said at `said`.
 fn submitted(facts: &[OrderFact], pull: &Pull, said: &str) -> (Standing, Option<String>) {
     let of_now = |fact: &&OrderFact| fact.body["change"] == pull.change.as_str();
     if let Some(fact) = last(facts, "submit").filter(of_now) {
-        let said = fact.body[said].as_str().map(str::to_string);
+        let said = fact
+            .body
+            .pointer(said)
+            .and_then(Value::as_str)
+            .map(str::to_string);
         return (Standing::Declared, said);
     }
     (
@@ -176,7 +185,7 @@ fn piece(asked: &Evidence, facts: &[OrderFact], pull: Option<&Pull>) -> Piece {
             Some("no READY plan was handed over with `fleet order plan`".into()),
         ),
         CHECKS => pull.map_or_else(no_pr, checks),
-        LOCAL => pull.map_or_else(no_pr, |pull| submitted(facts, pull, "checks")),
+        LOCAL => pull.map_or_else(no_pr, |pull| submitted(facts, pull, "/checks")),
         SPEC if last(facts, "submit").is_some_and(|fact| {
             // It answers one plan.
             fact.body["plan"].as_str() != plan_digest(facts)
@@ -190,12 +199,16 @@ fn piece(asked: &Evidence, facts: &[OrderFact], pull: Option<&Pull>) -> Piece {
                 ),
             )
         }
-        SPEC => pull.map_or_else(no_pr, |pull| submitted(facts, pull, "spec")),
+        SPEC => pull.map_or_else(no_pr, |pull| submitted(facts, pull, "/spec")),
         TESTS => pull.map_or_else(no_pr, |pull| standing(attack_tests(facts, pull))),
         name if axis_of(name).is_some() => match (axis_of(name), pull) {
             (Some(axis), Some(pull)) => standing(turn(axis, facts, pull)),
             _ => no_pr(),
         },
+        name if step_of(name).is_some() => pull.map_or_else(no_pr, |pull| {
+            let said = format!("/steps/{}", step_of(name).unwrap_or_default());
+            submitted(facts, pull, &said)
+        }),
         ARCHIVE if archived(facts) => (Standing::Given, None),
         ARCHIVE => (
             Standing::Missing,
@@ -218,6 +231,7 @@ fn piece(asked: &Evidence, facts: &[OrderFact], pull: Option<&Pull>) -> Piece {
         name: asked.name.clone(),
         from: asked.from.clone(),
         when: asked.when.clone(),
+        ask: asked.ask.clone(),
         state,
         why,
     }
@@ -251,6 +265,7 @@ pub fn judge(asked: &[Evidence], facts: &[OrderFact], pull: Option<&Pull>) -> Ju
         name: name.into(),
         from: "github".into(),
         when: None,
+        ask: None,
     });
     let unsaid = always
         .iter()

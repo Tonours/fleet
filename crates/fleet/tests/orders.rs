@@ -55,6 +55,7 @@ fn orders_reading(
             log: Rc::new(|_| {}),
             stopping: Rc::new(|| false),
             data: Path::new(&env.dir).join("orders"),
+            lines: Path::new(&env.dir).join("workflows"),
         },
     ))
 }

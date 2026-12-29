@@ -102,12 +102,13 @@ pub const USAGE: &str = "usage: fleet <command>
   queue hold <name> on|off
   order start <project> --slug <slug> (--task <text> | --task-file <path>) [--repo <path>]
   order plan
-  order submit --checks <text> --spec <text> [--findings <text>] [--tests <text>] [--no-threat <reason>]
+  order submit --checks <text> --spec <text> [--findings <text>] [--tests <text>] [--no-threat <reason>] [--step <name>=<text>]...
   order archive <path>
   order status
   order show [<order-id>]
   order retry <order-id>
   order abandon <order-id> --reason <text>
+  order workflow <project>
   automation list
   automation acknowledge <event>
   schedule list <after-routine-name>
@@ -372,6 +373,7 @@ fn command(name: &str) -> Option<Command> {
                 ("findings", Kind::Text),
                 ("tests", Kind::Text),
                 ("no-threat", Kind::Text),
+                ("step", Kind::Many),
             ],
         ),
         "followup" => (
@@ -674,7 +676,9 @@ fn order_call(positionals: &[String], values: &Values) -> Result<Call, Refusal> 
             Ok(Call::new("order-start", Some(Value::Object(params))).within(THREAD_TIMEOUT_MS))
         }
         ("plan", None) if takes(&[]) => Ok(Call::new("order-plan", None)),
-        ("submit", None) if takes(&["checks", "spec", "findings", "tests", "no-threat"]) => {
+        ("submit", None)
+            if takes(&["checks", "spec", "findings", "tests", "no-threat", "step"]) =>
+        {
             let mut params = Map::new();
             for name in ["checks", "spec"] {
                 params.insert(name.to_string(), json!(values.required(name)?));
@@ -685,6 +689,18 @@ fn order_call(positionals: &[String], values: &Values) -> Result<Call, Refusal> 
             if let Some(why) = values.text("no-threat") {
                 params.insert("noThreat".to_string(), json!(why));
             }
+            if let Some(steps) = values.many("step") {
+                let mut said = Map::new();
+                for step in steps {
+                    let Some((name, text)) = step.split_once('=') else {
+                        return usage_error("--step takes <name>=<text>");
+                    };
+                    if said.insert(name.to_string(), json!(text)).is_some() {
+                        return usage_error(format!("--step {name} is given twice"));
+                    }
+                }
+                params.insert("steps".to_string(), Value::Object(said));
+            }
             Ok(Call::new("order-submit", Some(Value::Object(params))).within(THREAD_TIMEOUT_MS))
         }
         ("archive", Some(path)) if takes(&[]) => {
@@ -693,6 +709,10 @@ fn order_call(positionals: &[String], values: &Values) -> Result<Call, Refusal> 
         ("status", None) if takes(&[]) => Ok(Call::new("order-status", None)),
         ("show", None) if takes(&[]) => Ok(Call::new("order-show", None)),
         ("show", Some(id)) if takes(&[]) => Ok(Call::new("order-show", Some(json!({ "id": id })))),
+        ("workflow", Some(project)) if takes(&[]) => Ok(Call::new(
+            "order-workflow",
+            Some(json!({ "project": project })),
+        )),
         ("retry", Some(id)) if takes(&[]) => {
             Ok(Call::new("order-retry", Some(json!({ "id": id }))).within(THREAD_TIMEOUT_MS))
         }
@@ -701,7 +721,7 @@ fn order_call(positionals: &[String], values: &Values) -> Result<Call, Refusal> 
             Some(json!({ "id": id, "reason": values.required("reason")? })),
         )),
         _ => usage_error(
-            "order expects start <project> with --slug and a task, plan, submit --checks <text> --spec <text>, archive <path>, status, show [<order-id>], retry <order-id> or abandon <order-id> --reason <text>",
+            "order expects start <project> with --slug and a task, plan, submit --checks <text> --spec <text>, archive <path>, status, show [<order-id>], retry <order-id>, abandon <order-id> --reason <text> or workflow <project>",
         ),
     }
 }

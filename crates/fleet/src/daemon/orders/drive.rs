@@ -1,17 +1,15 @@
 //! What keeps an order moving: its agent, once at rest, is woken with what is
 //! left for it to give. No model decides it, and it ends by itself.
 
-use super::Orders;
 use super::judge::{CHECKS, PLAN, Piece, Standing};
 use super::look::{CheckState, Pull};
 use super::review::{Axis, unended};
+use super::{Orders, WAKES, asked};
 use crate::daemon::socket::CallResult;
 use crate::storage::db::OrderFact;
 use serde_json::{Value, json};
 use std::rc::Rc;
 
-/// Wakes that brought nothing before the owner is told.
-const WAKES: usize = 3;
 /// How long the agent rests before the first of them. The next ones wait longer.
 const REST_MS: i64 = 180_000;
 /// How long before a wake that finds work in the background of its pane, such as
@@ -40,9 +38,15 @@ fn is_about(fact: &OrderFact, kind: &str, about: &Value) -> bool {
 /// Why the order waits for its owner, when its agent brought nothing new.
 pub fn stalled(evidence: &[Piece], facts: &[OrderFact], pull: Option<&Pull>) -> Option<String> {
     let last = given(facts).next()?;
+    let woken = last.body["woken"].as_u64().unwrap_or(WAKES as u64);
+    let times = if woken == 1 {
+        "once"
+    } else {
+        &format!("{woken} times")
+    };
     is_about(last, STALLED, &about(&owed(evidence, pull), pull)).then(|| {
         format!(
-            "its agent was woken {WAKES} times and brought nothing new: look at its thread, then `fleet order retry <id>`"
+            "its agent was woken {times} and brought nothing new: look at its thread, then `fleet order retry <id>`"
         )
     })
 }
@@ -106,7 +110,8 @@ impl Orders {
         if owed.is_empty() || judgement.hold.is_some() {
             return Ok(());
         }
-        let body = about(&owed, pull.as_ref());
+        let mut body = about(&owed, pull.as_ref());
+        let wakes = asked(&order.recipe).map_or(WAKES, |asked| asked.added.wakes.unwrap_or(WAKES));
         let facts = self.storage.order_facts(id)?;
         // Red checks do not hide a review of the version before.
         if Axis::ALL
@@ -133,7 +138,8 @@ impl Orders {
         if moved || (self.stopping)() || self.storage.paused()? {
             return Ok(());
         }
-        if woken >= WAKES {
+        if woken >= wakes {
+            body["woken"] = json!(woken);
             self.note(id, STALLED, &body)?;
             return Ok(());
         }

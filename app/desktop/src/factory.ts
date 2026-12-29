@@ -197,6 +197,7 @@ const said: [RegExp, (...values: string[]) => string][] = [
     (n) => `Son agent a été réveillé ${n} fois sans rien apporter de nouveau. Regarde son travail, puis relance l’ordre`,
   ],
   [/^the change still moves after (\d+) (\w+) reviews$/, (n, one) => `Le changement bouge encore après ${n} relectures ${axis(one)}`],
+  [/^the (\w+) review still blocks after (\d+) rounds$/, (one, n) => `La relecture ${axis(one)} bloque encore après ${n} tours`],
   [/^the (\w+) review failed (\d+) times: (.+)$/s, (one, n, why) => `La relecture ${axis(one)} a échoué ${n} fois : ${why}`],
   // Who acts next, and on what.
   [/^(.+); its PR was not read: (.+)$/s, (work, why) => `${say(work)}. Sa PR n’a pas pu être lue : ${why}`],

@@ -2368,3 +2368,36 @@ fn a_project_that_asks_a_threat_review_of_every_change_gets_one_for_each() {
         }
     });
 }
+
+#[test]
+fn a_threat_review_always_asked_that_still_blocks_waits_for_the_owner() {
+    run(async {
+        let made = Reviewed::with(Some(&json!({"threatAlways": true}))).await;
+        made.reports("logic", Some(&report(&[], "")));
+        made.reports("threat", Some(&report(&["high"], "")));
+        made.submit(&json!({})).await.expect("handed over");
+        made.settled().await;
+        made.submit(&json!({"findings": "fixed"}))
+            .await
+            .expect("again");
+        made.settled().await;
+        made.submit(&json!({"findings": "fixed at last"}))
+            .await
+            .expect("a third time");
+        let shown = made.settled().await;
+        assert_ne!(shown["phase"], "ready");
+        let hold = shown["hold"].as_str().expect("hold");
+        assert!(hold.contains("still blocks after 2 rounds"), "{hold}");
+        let threats = || {
+            let calls = made.calls().into_iter();
+            calls.filter(|call| call.starts_with("threat")).count()
+        };
+        assert_eq!(threats(), 2);
+        made.reports("threat", Some(&report(&[], "")));
+        let asked = json!({"id": made.line.id});
+        made.orders.retry(Some(&asked)).await.expect("one more");
+        let shown = made.settled().await;
+        assert_eq!(threats(), 3);
+        assert_eq!(shown["phase"], "ready");
+    });
+}

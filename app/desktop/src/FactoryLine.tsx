@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Rail } from '#components/rail';
 import { StatusLabel } from '#components/status-label';
 import { AlertDialog } from '#components/ui/alert-dialog';
@@ -93,9 +93,17 @@ const kept = { task: '', slug: undefined as string | undefined, project: undefin
 export function NewOrder({ scope, projects, offline, started }: { scope: Scope; projects: string[]; offline: boolean; started: (order: string) => void }) {
   const [form, setForm] = useState({ ...kept });
   const change = (part: Partial<typeof kept>) => setForm(Object.assign(kept, part) && { ...kept });
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
   const { busy, problem, send } = useAct(scope, (order) => {
-    change({ task: '', slug: undefined });
-    started(order);
+    // The form can have been left, and another request typed since.
+    if (kept.task === form.task) change({ task: '', slug: undefined });
+    if (here.current) started(order);
   });
   const project = form.project && projects.includes(form.project) ? form.project : projects[0];
   const slug = form.slug ?? slugOf(form.task);

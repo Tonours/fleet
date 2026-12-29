@@ -172,7 +172,16 @@ pub fn turn(axis: Axis, each: bool, facts: &[OrderFact], pull: &Pull) -> Turn {
             };
             return Turn::Agent(owes);
         };
-        if round >= ROUNDS {
+        if round >= ROUNDS && each {
+            // Nobody's word stands in for a review the project always asks: its
+            // owner looks, and can ask for one more.
+            if !facts[end.at..].iter().any(|fact| fact.kind == "retry") {
+                return Turn::Stuck(format!(
+                    "the {} review still blocks after {round} rounds",
+                    axis.as_str()
+                ));
+            }
+        } else if round >= ROUNDS {
             let said = answer.body["findings"].as_str().unwrap_or_default();
             return Turn::Declared(said.to_string());
         }

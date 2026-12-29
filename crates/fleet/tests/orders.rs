@@ -10,8 +10,8 @@ use common::support::run;
 use fleet::daemon::orders::{OrderTools, Orders};
 use fleet::daemon::socket::CallError;
 use fleet::storage::db::{
-    NewOrder, NewThread, NewWake, OrderPhase, Resolved, ThreadFields, ThreadRecord,
-    ThreadResolution, ThreadState, WakeRuleName,
+    NewOrder, NewThread, NewWake, OrderPhase, PrState, Resolved, ThreadFields, ThreadPr,
+    ThreadRecord, ThreadResolution, ThreadState, WakeRuleName,
 };
 use rusqlite::Connection;
 use serde_json::{Value, json};
@@ -3088,6 +3088,68 @@ fn what_no_order_may_change_goes_through_a_thread() {
             );
             assert!(made.env.storage.open_orders().expect("orders").is_empty());
         }
+    });
+}
+
+#[test]
+fn a_started_improvement_is_told_until_its_pr_is_merged() {
+    run(async {
+        let found: Vec<Value> = ["one", "two", "three"]
+            .map(|slug| improvement(slug, "p1"))
+            .into();
+        let made = Studied::new(1, true, Some(&found));
+        for n in 0..8 {
+            if n > 0 {
+                closed(&made.env, &made.repo, &format!("m{n}"), None, &[]);
+            }
+            made.call(json!({"act": "run"})).await.expect("asked");
+            made.settled().await;
+        }
+        let storage = &made.env.storage;
+        let order = json!({"project": "p1", "slug": "work", "task": "Do it"});
+        let order = made.orders.start(Some(&order)).await.expect("started");
+        let thread = order["thread"]["id"].as_str().expect("a thread");
+        assert!(
+            storage
+                .decide_improvement("i1-1", Some(thread))
+                .expect("decided")
+        );
+        // Every later decision, more than a page tells.
+        for one in storage.improvements(0).expect("read") {
+            if one.id != "i1-1" {
+                assert!(storage.decide_improvement(&one.id, None).expect("decided"));
+            }
+        }
+        let told = async || {
+            let shown = made.call(json!({})).await.expect("shown");
+            let all = shown["improvements"].as_array().expect("some").clone();
+            all.iter().any(|one| one["id"] == "i1-1")
+        };
+        assert!(told().await, "its agent works");
+
+        let mut pr = ThreadPr {
+            number: 7,
+            url: "https://github.com/acme/etabli/pull/7".into(),
+            state: PrState::Open,
+            waiting: None,
+        };
+        storage.set_thread_pr(thread, Some(&pr)).expect("opened");
+        let over = Resolved {
+            resolution: ThreadResolution::Owner,
+            head: None,
+            kept: None,
+        };
+        assert!(
+            storage
+                .resolve_thread(thread, &over)
+                .expect("resolved")
+                .is_some()
+        );
+        assert!(told().await, "its agent is over, its PR is open");
+
+        pr.state = PrState::Merged;
+        storage.set_thread_pr(thread, Some(&pr)).expect("merged");
+        assert!(!told().await, "it is one of the old decisions");
     });
 }
 

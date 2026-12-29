@@ -187,7 +187,10 @@ export function createPlace() {
   /** The owner scrolled, or something was brought into view: from there the view follows the end, or only what shows. */
   function moved() {
     const up = put - main.scrollTop;
-    /** What a scroll does by itself says nothing of where they want to read. */
+    /**
+     * What a scroll does by itself says nothing of where they want to read, whatever ends it: a key can be the next
+     * message. What they scroll from there on counts.
+     */
     if (!rolls.carries(up)) away += up;
     rolls.scrolled(up);
     const answers = opening().querySelector('[data-part=priority]')?.contains(document.activeElement);

@@ -20,7 +20,8 @@ export function momentum() {
   const most = () => 3 * peak;
   /**
    * How far up the wheel sends the page, that it has not gone yet: a frame of it, or a few where the engine smooths
-   * the wheel. Up to there the page does what the wheel asked. When the scroll bar did it, the step of the wheel comes
+   * the wheel. Up to there the page does what the wheel asked. A limit: the browser does not tell who moved the page,
+   * so a move of the scroll bar that is no longer than what is owed passes for that step. The step of the wheel comes
    * on top: together they go further than what it asked, and the owner reads there.
    */
   let owed = 0;

@@ -177,8 +177,8 @@ export function LineEditor({ scope, project, offline }: { scope: Scope; project:
   const [busy, setBusy] = useState(false);
   const id = useId();
 
-  function show(line: ProjectLine, saved = false) {
-    const own = saved ? undefined : drafts.get(key);
+  function show(line: ProjectLine) {
+    const own = drafts.get(key);
     setRead(line);
     setDraft(own?.draft ?? drafted(line.workflow));
     setBase(own ? own.revision : line.revision);
@@ -210,7 +210,7 @@ export function LineEditor({ scope, project, offline }: { scope: Scope; project:
   const moved = base !== read.revision;
   const drop = () => {
     drafts.delete(key);
-    show(read, true);
+    show(read);
     setStep('edit');
     setSaid(undefined);
   };
@@ -225,8 +225,9 @@ export function LineEditor({ scope, project, offline }: { scope: Scope; project:
         setRead(reply);
         setSaid({ tone: 'bad', text: `${refusal(reply.refused)}.` });
       } else {
-        drafts.delete(key);
-        show(reply, true);
+        // Another window of this line can have gone on writing.
+        if (drafts.get(key)?.draft === draft) drafts.delete(key);
+        show(reply);
         setSaid({ tone: 'good', text: 'Enregistré. Les prochains ordres suivront cette ligne.' });
       }
       setStep('edit');
@@ -416,12 +417,12 @@ export function LineEditor({ scope, project, offline }: { scope: Scope; project:
               >
                 {busy ? 'Enregistrement…' : 'Enregistrer'}
               </Button>
-              <Button variant="outline" onClick={() => setStep('edit')}>
+              <Button variant="outline" disabled={busy} onClick={() => setStep('edit')}>
                 Continuer à modifier
               </Button>
             </>
           )}
-          <Button variant="ghost" onClick={drop}>
+          <Button variant="ghost" disabled={busy} onClick={drop}>
             {moved ? 'Repartir de la version actuelle' : 'Annuler mes changements'}
           </Button>
         </div>

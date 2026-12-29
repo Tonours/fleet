@@ -66,9 +66,10 @@ const plain = { threatAlways: false, keep: [], reviewers: [], wakes: null, steps
 test('a line is compared part by part, and its mistakes are said before it is sent', () => {
   assert.deepEqual(changes(plain, plain, 3), []);
   assert.deepEqual(changes(plain, { ...plain, wakes: 1, keep: ['db'] }, 3), [
-    { what: 'Noms réservés', before: 'rien', after: 'db' },
+    { what: 'Noms réservés', before: '(rien)', after: 'db' },
     { what: 'Fleet t’appelle', before: 'après 3 réveils sans résultat', after: 'après 1 réveil sans résultat' },
   ]);
+  assert.equal(changes(plain, { ...plain, keep: ['(rien)'] }, 3).length, 1);
   assert.deepEqual(mistakes(plain), []);
   assert.equal(mistakes({ ...plain, keep: ['a/b', 'Db', 'db'], steps: [{ name: 'x', ask: '' }], guidance: ['y'.repeat(301)] }).length, 4);
   assert.deepEqual(written({ ...plain, keep: ' db \n\n', guidance: '', steps: [{ name: ' ', ask: '' }] }), { ...plain, keep: ['db'] });

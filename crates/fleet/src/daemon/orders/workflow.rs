@@ -6,12 +6,12 @@ use crate::daemon::asks::{Params, record, text};
 use crate::daemon::config_files::replace_file;
 use crate::daemon::projects::{fs_error, only};
 use crate::daemon::socket::{CallError, CallResult};
-use crate::json::sha256_hex;
+use crate::json::sha256_hex_of;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::io::ErrorKind;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub const READ: &str = "order-workflow";
 pub const WINDOW: &str = "desktop-line";
@@ -49,6 +49,14 @@ pub struct Workflow {
     pub steps: Vec<Step>,
     /// Lines the agent reads with its task.
     pub guidance: Vec<String>,
+}
+
+/// What a project adds, and the file that says it.
+struct Own {
+    path: PathBuf,
+    /// Of the bytes of the file, which one byte changes.
+    revision: Option<String>,
+    added: Result<Workflow, String>,
 }
 
 fn is_name(text: &str) -> bool {
@@ -145,18 +153,23 @@ impl Workflow {
             from: "author".into(),
             when: None,
             ask: Some(step.ask.clone()),
+            each: true,
         });
         evidence.splice(at..at, steps);
         if !self.threat_always {
             return;
         }
         match evidence.iter_mut().find(|one| one.name == THREAT) {
-            Some(threat) => threat.when = None,
+            Some(threat) => {
+                threat.when = None;
+                threat.each = true;
+            }
             None => evidence.push(Evidence {
                 name: THREAT.into(),
                 from: "reviewer".into(),
                 when: None,
                 ask: None,
+                each: true,
             }),
         }
     }
@@ -260,27 +273,52 @@ impl Orders {
         Ok(self.lines.join(format!("{project}.json")))
     }
 
-    fn workflow_text(&self, project: &str) -> CallResult<Option<String>> {
+    /// What a project adds, as its file says it. Only an absent file asks nothing.
+    fn own(&self, project: &str) -> CallResult<Own> {
         let path = self.workflow_path(project)?;
-        match std::fs::read(&path) {
-            Ok(bytes) => Ok(Some(String::from_utf8_lossy(&bytes).into_owned())),
-            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(fs_error(&error, "open", &path)),
-        }
+        let broken = |path: &Path| path.is_symlink() && !path.exists();
+        let read = match std::fs::read(&path) {
+            Ok(bytes) => Some(bytes),
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                if broken(&path) || broken(&self.lines) {
+                    let added = Err("it is a link to nothing".into());
+                    return Ok(Own {
+                        path,
+                        revision: None,
+                        added,
+                    });
+                }
+                None
+            }
+            Err(error) => return Err(fs_error(&error, "open", &path)),
+        };
+        let revision = read.as_deref().map(sha256_hex_of);
+        let added = match read {
+            None => Ok(Workflow::default()),
+            Some(bytes) if bytes.len() > MAX_FILE_BYTES => {
+                Err(format!("it is over {MAX_FILE_BYTES} bytes"))
+            }
+            Some(bytes) => String::from_utf8(bytes)
+                .map_err(|_| "it is not UTF-8".to_string())
+                .and_then(|text| Workflow::parse(&text)),
+        };
+        Ok(Own {
+            path,
+            revision,
+            added,
+        })
     }
 
     /// Etabli's recipe of now with what the project adds to it, as an order that
     /// starts keeps it.
     pub(super) fn recipe_of(&self, project: &str) -> CallResult<String> {
         let recipe = self.installed_recipe("order start")?;
-        let Some(text) = self.workflow_text(project)? else {
-            return Ok(recipe);
-        };
-        let added = Workflow::parse(&text).and_then(|added| pinned(recipe, &added));
-        added.map_err(|why| {
+        let own = self.own(project)?;
+        let pinned = own.added.and_then(|added| pinned(recipe, &added));
+        pinned.map_err(|why| {
             CallError::Refused(format!(
                 "order start refused: {} cannot be used: {why}",
-                self.lines.join(format!("{project}.json")).display()
+                own.path.display()
             ))
         })
     }
@@ -301,26 +339,16 @@ impl Orders {
     }
 
     fn line_of(&self, project: &str) -> CallResult<Value> {
-        let path = self.workflow_path(project)?;
-        let text = self.workflow_text(project)?;
-        let read = text.as_deref().map_or_else(
-            || Ok(Workflow::default()),
-            |text| {
-                if text.len() > MAX_FILE_BYTES {
-                    return Err(format!("it is over {MAX_FILE_BYTES} bytes"));
-                }
-                Workflow::parse(text)
-            },
-        );
+        let own = self.own(project)?;
         let recipe = self.installed_recipe("order workflow")?;
         let base = asked(&recipe).map_err(CallError::other)?;
         Ok(json!({
             "version": 1,
             "project": project,
-            "file": path.display().to_string(),
-            "revision": text.as_deref().map(sha256_hex),
-            "problem": read.as_ref().err(),
-            "workflow": read.unwrap_or_default(),
+            "file": own.path.display().to_string(),
+            "revision": own.revision,
+            "problem": own.added.as_ref().err(),
+            "workflow": own.added.unwrap_or_default(),
             "recipe": { "evidence": base.evidence, "keep": base.floors, "wakes": WAKES },
             "families": self.families().unwrap_or_default(),
         }))
@@ -332,6 +360,15 @@ impl Orders {
         let fields = record(params)?;
         only(&fields, &["project", "revision", "workflow"], WINDOW)?;
         let project = text(&fields, "project")?;
+        // A window takes an error `refused` for a lost right.
+        let shown = || {
+            self.line_of(&project).map_err(|error| match error {
+                CallError::Refused(why) => CallError::Other(why),
+                other => other,
+            })
+        };
+        // What cannot be shown is not written either.
+        shown()?;
         let refused = if fields.contains_key("workflow") {
             match self.set_workflow(&project, &fields) {
                 Ok(()) => None,
@@ -341,7 +378,7 @@ impl Orders {
         } else {
             None
         };
-        let mut shown = self.line_of(&project)?;
+        let mut shown = shown()?;
         shown["refused"] = json!(refused);
         Ok(shown)
     }
@@ -357,6 +394,15 @@ impl Orders {
             _ => return Err(CallError::other("revision must be a string or null")),
         };
         let asked = fields.get("workflow").cloned().unwrap_or(Value::Null);
+        // A part left out would be taken for a part to erase.
+        let whole = json!(Workflow::default());
+        let left_out = whole.as_object().into_iter().flatten();
+        if let Some((part, _)) = left_out
+            .into_iter()
+            .find(|(part, _)| asked.get(part).is_none())
+        {
+            return Err(refused(format!("send the whole line: it has no {part}")));
+        }
         let asked: Workflow =
             serde_json::from_value(asked).map_err(|error| refused(error.to_string()))?;
         asked.check().map_err(refused)?;
@@ -369,18 +415,14 @@ impl Orders {
                 )));
             }
         }
-        let before = self.workflow_text(project)?;
-        if before.as_deref().map(sha256_hex) != revision {
+        if self.own(project)?.revision != revision {
             return Err(refused(format!(
                 "the line of {project} changed since it was read: read it again"
             )));
         }
-        let links = |path: &std::path::Path| {
-            std::fs::symlink_metadata(path).is_ok_and(|stat| stat.file_type().is_symlink())
-        };
         if let Some(link) = [self.lines.as_path(), &path]
             .into_iter()
-            .find(|path| links(path))
+            .find(|path| path.is_symlink())
         {
             return Err(refused(format!(
                 "{} is a symbolic link; change it where it points",

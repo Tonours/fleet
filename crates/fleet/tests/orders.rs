@@ -2126,7 +2126,12 @@ fn a_window_shows_the_orders_that_go_on_and_what_the_closed_ones_cost() {
 
 /// Writes the line of the test's project, as its owner's window does.
 fn set_line(orders: &Orders, revision: &Value, workflow: &Value) -> Result<Value, String> {
-    let asked = json!({"project": "p1", "revision": revision, "workflow": workflow});
+    let mut whole = json!({"threatAlways": false, "keep": [], "reviewers": [], "wakes": null,
+        "steps": [], "guidance": []});
+    for (key, value) in workflow.as_object().into_iter().flatten() {
+        whole[key] = value.clone();
+    }
+    let asked = json!({"project": "p1", "revision": revision, "workflow": whole});
     let shown = orders.window_line(Some(&asked)).expect("an answer");
     match shown["refused"].as_str() {
         Some(why) => Err(why.into()),
@@ -2178,7 +2183,6 @@ fn a_project_line_is_saved_whole_and_only_over_what_was_read() {
                 json!({"steps": [{"name": "a", "ask": ""}]}),
                 "asks one line",
             ),
-            (json!(null), "invalid type"),
         ] {
             let refused = set_line(orders, revision, &bad).expect_err(&bad.to_string());
             assert!(refused.contains(why), "{bad}: {}", refused);
@@ -2188,6 +2192,20 @@ fn a_project_line_is_saved_whole_and_only_over_what_was_read() {
             revision,
             "nothing was written"
         );
+        let part = json!({"project": "p1", "revision": revision, "workflow": {"wakes": 1}});
+        let part = orders.window_line(Some(&part)).expect("an answer");
+        assert!(
+            part["refused"]
+                .as_str()
+                .expect("why")
+                .contains("the whole line")
+        );
+        assert_eq!(part["workflow"], wanted);
+        // Without the recipe nothing can be shown, so nothing is written.
+        recipe(&made.line.env, "{}");
+        let asked = json!({"project": "p1", "revision": revision, "workflow": wanted});
+        let error = orders.window_line(Some(&asked)).expect_err("no recipe");
+        assert!(matches!(error, CallError::Other(_)), "{error}");
         let other = json!({"project": "../web", "revision": null, "workflow": {}});
         assert!(orders.window_line(Some(&other)).is_err());
     });
@@ -2212,12 +2230,27 @@ fn a_line_that_cannot_be_read_starts_no_order_and_can_be_mended() {
         assert!(line_of(&orders)["problem"].is_null());
         start(&orders).await.expect("start");
 
+        let named = lines.join("p1.json");
+        let whole = std::fs::read(&named).expect("line");
+        let padded = [&whole[..], &b" ".repeat(65_536)[..]].concat();
+        for bad in [&b"{\"keep\": [\"db\xff\"]}"[..], &padded] {
+            std::fs::write(&named, bad).expect("line");
+            assert!(line_of(&orders)["problem"].as_str().is_some());
+            let other = json!({"project": "p1", "slug": "other", "task": "Another"});
+            let refused = orders.start(Some(&other)).await.expect_err("a bad line");
+            assert!(refused.message().contains("cannot be used"), "{refused}");
+        }
+        std::fs::write(&named, whole).expect("line");
         let elsewhere = Path::new(&env.dir).join("elsewhere.json");
         std::fs::rename(lines.join("p1.json"), &elsewhere).expect("move");
         std::os::unix::fs::symlink(&elsewhere, lines.join("p1.json")).expect("link");
         let revision = line_of(&orders)["revision"].clone();
         let refused = set_line(&orders, &revision, &json!({"wakes": 1})).expect_err("a link");
         assert!(refused.contains("symbolic link"));
+        std::fs::remove_file(&elsewhere).expect("remove");
+        let other = json!({"project": "p1", "slug": "other", "task": "Another"});
+        let refused = orders.start(Some(&other)).await.expect_err("a broken link");
+        assert!(refused.message().contains("a link to nothing"), "{refused}");
     });
 }
 
@@ -2311,5 +2344,27 @@ fn a_window_starts_and_closes_an_order_and_a_refusal_is_an_answer() {
                 .await
                 .is_err()
         );
+    });
+}
+
+#[test]
+fn a_project_that_asks_a_threat_review_of_every_change_gets_one_for_each() {
+    run(async {
+        let always = json!({"threatAlways": true});
+        for (line, threats) in [(None, 1), (Some(&always), 2)] {
+            let made = Reviewed::with(line).await;
+            made.reports("logic", Some(&report(&[], "")));
+            made.reports("threat", Some(&report(&[], "")));
+            made.submit(&json!({})).await.expect("handed over");
+            assert_eq!(made.settled().await["phase"], "ready");
+            made.line.commit("later.txt");
+            made.submit(&json!({"findings": "none"}))
+                .await
+                .expect("handed over");
+            assert_eq!(made.settled().await["phase"], "ready");
+            let calls = made.calls();
+            let read = calls.iter().filter(|call| call.starts_with("threat"));
+            assert_eq!(read.count(), threats, "{calls:?}");
+        }
     });
 }

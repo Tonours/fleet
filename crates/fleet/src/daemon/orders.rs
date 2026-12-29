@@ -88,6 +88,9 @@ struct Evidence {
     /// What a step of the project's own asks.
     #[serde(skip_deserializing)]
     ask: Option<String>,
+    /// Whether each version of the change needs its own.
+    #[serde(skip)]
+    each: bool,
 }
 
 fn asked(recipe: &str) -> Result<Asked, String> {

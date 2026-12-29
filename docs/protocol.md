@@ -290,7 +290,7 @@ GitHub nothing and moves nothing.
   `retries`. These are counts, not a score. Do not show a rate over so few orders.
 
 `desktop-line` reads the line of one `project`, or replaces what the project asks on top of the
-recipe. To replace it, pass the whole `workflow` and the `revision` that was read, absent when it
+recipe. To replace it, pass the whole `workflow`, each key present, and the `revision` that was read, absent when it
 was null. `desktop-order` acts on one order: `act` is `start` with `project`, `slug` and `task`,
 `retry` with `id`, or `abandon` with `id` and `reason`. A second `start` with the same request
 answers the order that goes on.
@@ -483,7 +483,7 @@ version. Parameters below are required unless marked optional. Use the
 | `order-retry` | `owner-terminal` | `id` | The order | `internal` |
 | `order-workflow` | `owner-terminal` | `project` | The [line of the project](cli.md#fleet-order-workflow-project) | `internal` |
 | `order-status` | `session` | None | The caller's order: `phase`, `next`, `evidence` and the last `reviews` | `internal` |
-| `order-submit` | `session` | `checks` and `spec`, optional `findings`, `tests` and `noThreat`: what the agent says it did | As `order-status` | `internal` |
+| `order-submit` | `session` | `checks` and `spec`, optional `findings`, `tests` and `noThreat`, and `steps`, one text by name for each step the project asks: what the agent says it did | As `order-status` | `internal` |
 | `order-start` | `owner-terminal` | `project`, `slug`, `task`, optional `repo` | Order and whether this call created it | `internal` |
 | `note` | `session` | `text` or `clear: true` | `thread`, `note`, and `at` for a saved note | `internal` |
 | `pause` | `owner` | None | `paused: true` | `internal` |

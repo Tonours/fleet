@@ -92,24 +92,25 @@ export interface Change {
   after: string;
 }
 
-const none = 'rien';
-const listed = (all: string[]) => (all.length ? all.join('\n') : none);
+const listed = (all: string[]) => (all.length ? all.join('\n') : '(rien)');
 
 /** What a new line changes of the one that was read, part by part. */
 export function changes(was: Workflow, now: Workflow, most: number): Change[] {
   const threat = (always: boolean) => (always ? 'à chaque changement' : 'quand le changement le demande');
   const reviewer = (names: string[]) => (names.length ? names.join(', puis ') : 'l’ordre d’Etabli');
   const wakes = (n: number | null) => `après ${n ?? most} ${(n ?? most) > 1 ? 'réveils' : 'réveil'} sans résultat`;
-  const steps = (all: Workflow['steps']) => listed(all.map(({ name, ask }) => `${name} : ${ask}`));
-  const all: Change[] = [
-    { what: 'Consignes', before: listed(was.guidance), after: listed(now.guidance) },
-    { what: 'Étapes en plus', before: steps(was.steps), after: steps(now.steps) },
-    { what: 'Noms réservés', before: listed(was.keep), after: listed(now.keep) },
-    { what: 'Fleet t’appelle', before: wakes(was.wakes), after: wakes(now.wakes) },
-    { what: 'Relecture de sécurité', before: threat(was.threatAlways), after: threat(now.threatAlways) },
-    { what: 'Relecteur', before: reviewer(was.reviewers), after: reviewer(now.reviewers) },
+  const all: [keyof Workflow, string, (line: Workflow) => string][] = [
+    ['guidance', 'Consignes', ({ guidance }) => listed(guidance)],
+    ['steps', 'Étapes en plus', ({ steps }) => listed(steps.map(({ name, ask }) => `${name} : ${ask}`))],
+    ['keep', 'Noms réservés', ({ keep }) => listed(keep)],
+    ['wakes', 'Fleet t’appelle', (line) => wakes(line.wakes)],
+    ['threatAlways', 'Relecture de sécurité', (line) => threat(line.threatAlways)],
+    ['reviewers', 'Relecteur', ({ reviewers }) => reviewer(reviewers)],
   ];
-  return all.filter(({ before, after }) => before !== after);
+  // By value: a line can hold the very word that says it holds none.
+  return all
+    .filter(([part]) => JSON.stringify(was[part]) !== JSON.stringify(now[part]))
+    .map(([, what, words]) => ({ what, before: words(was), after: words(now) }));
 }
 
 /** The name of an order, from the first words of what it asks. */

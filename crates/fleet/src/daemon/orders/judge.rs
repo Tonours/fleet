@@ -202,7 +202,7 @@ fn piece(asked: &Evidence, facts: &[OrderFact], pull: Option<&Pull>) -> Piece {
         SPEC => pull.map_or_else(no_pr, |pull| submitted(facts, pull, "/spec")),
         TESTS => pull.map_or_else(no_pr, |pull| standing(attack_tests(facts, pull))),
         name if axis_of(name).is_some() => match (axis_of(name), pull) {
-            (Some(axis), Some(pull)) => standing(turn(axis, facts, pull)),
+            (Some(axis), Some(pull)) => standing(turn(axis, asked.each, facts, pull)),
             _ => no_pr(),
         },
         name if step_of(name).is_some() => pull.map_or_else(no_pr, |pull| {
@@ -266,6 +266,7 @@ pub fn judge(asked: &[Evidence], facts: &[OrderFact], pull: Option<&Pull>) -> Ju
         from: "github".into(),
         when: None,
         ask: None,
+        each: false,
     });
     let unsaid = always
         .iter()
@@ -286,8 +287,9 @@ pub fn judge(asked: &[Evidence], facts: &[OrderFact], pull: Option<&Pull>) -> Ju
         && given(CHECKS)
         && pull.is_some_and(|pull| pull.state == "OPEN");
     let stuck = |pull: &Pull| {
-        let asked = evidence.iter().filter_map(|piece| axis_of(&piece.name));
-        let mut turns = asked.map(|axis| turn(axis, facts, pull));
+        let axes = asked.iter();
+        let axes = axes.filter_map(|asked| Some((axis_of(&asked.name)?, asked.each)));
+        let mut turns = axes.map(|(axis, each)| turn(axis, each, facts, pull));
         turns.find_map(|turn| match turn {
             Turn::Stuck(why) => Some(format!("{why}. Mend it, then `fleet order retry <id>`")),
             _ => None,

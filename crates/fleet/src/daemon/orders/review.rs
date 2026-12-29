@@ -2,7 +2,7 @@
 //! commits it read, and reads the report: no agent hands one in.
 
 use super::look::Pull;
-use super::{Orders, last};
+use super::{Orders, asked, last};
 use crate::daemon::socket::CallResult;
 use crate::harness::run::{ReadCommandOptions, read_command};
 use crate::storage::db::{Order, OrderFact};
@@ -126,7 +126,8 @@ fn handed<'a>(facts: &'a [OrderFact], pull: &Pull) -> Option<Ended<'a>> {
     })
 }
 
-pub fn turn(axis: Axis, facts: &[OrderFact], pull: &Pull) -> Turn {
+/// `each` asks for a clean review of this very version, whatever the axis.
+pub fn turn(axis: Axis, each: bool, facts: &[OrderFact], pull: &Pull) -> Turn {
     let done = complete(facts, axis);
     let handed = handed(facts, pull);
     if let Some(started) = unended(facts, axis) {
@@ -149,8 +150,10 @@ pub fn turn(axis: Axis, facts: &[OrderFact], pull: &Pull) -> Turn {
     let round = done.len() - clean.map_or(0, |at| at + 1);
     if let Some(end) = done.last() {
         let blocking = end.blocking();
-        // What changes after a clean Threat round is Logic's to read.
-        if blocking == 0 && (axis == Axis::Threat || end.body["change"] == pull.change.as_str()) {
+        // What changes after a clean Threat round is Logic's to read, unless the
+        // project asks for both.
+        let once = axis == Axis::Threat && !each;
+        if blocking == 0 && (once || end.body["change"] == pull.change.as_str()) {
             return Turn::Read;
         }
         // A clean review asks for no answer: this version can come before its end.
@@ -217,7 +220,7 @@ fn listing(facts: &[OrderFact]) -> Option<(Ended<'_>, u64)> {
 pub fn attack_tests(facts: &[OrderFact], pull: &Pull) -> Turn {
     if complete(facts, Axis::Threat).is_empty() {
         // Nothing lists any yet: they wait for what the review waits for.
-        return match turn(Axis::Threat, facts, pull) {
+        return match turn(Axis::Threat, false, facts, pull) {
             Turn::Declared(_) => Turn::Read,
             other => other,
         };
@@ -528,7 +531,11 @@ impl Orders {
             if !judgement.asks(axis.evidence()) {
                 continue;
             }
-            let Turn::Due { round, failed } = turn(axis, &facts, &pull) else {
+            let each = asked(&order.recipe).is_ok_and(|asked| {
+                let mut all = asked.evidence.iter();
+                all.any(|one| one.name == axis.evidence() && one.each)
+            });
+            let Turn::Due { round, failed } = turn(axis, each, &facts, &pull) else {
                 continue;
             };
             let run = on(&facts, "review", axis).count() + 1;
@@ -537,7 +544,7 @@ impl Orders {
                 "head": pull.head, "base": pull.fork, "change": pull.change,
             });
             let chosen = self.authors(&facts).and_then(|authors| {
-                let first = super::asked(&order.recipe)?.added.reviewers;
+                let first = asked(&order.recipe)?.added.reviewers;
                 let (family, route) = self.reviewer(&authors, &first, failed)?;
                 Ok((authors, family, route))
             });

@@ -3622,10 +3622,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                                     let started = orders.start(Some(&params)).await;
                                     let shown =
                                         started.map_err(|error| error.message().to_string())?;
-                                    let thread = shown["thread"]["id"].as_str();
-                                    thread
-                                        .map(str::to_string)
-                                        .ok_or_else(|| "the order has no thread".into())
+                                    super::orders::started_thread(&shown)
                                 })
                             })
                         },

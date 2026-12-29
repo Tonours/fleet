@@ -7,7 +7,7 @@ mod support;
 use common::gh::{FakeGh, fake_gh};
 use common::git_path;
 use common::support::run;
-use fleet::daemon::orders::{OrderTools, Orders};
+use fleet::daemon::orders::{OrderTools, Orders, started_thread};
 use fleet::daemon::socket::CallError;
 use fleet::storage::db::{
     NewOrder, NewQuestion, NewThread, NewWake, OrderPhase, PrState, QuestionAnswer, QuestionFrom,
@@ -415,7 +415,12 @@ fn an_order_outlives_a_restart_and_the_prune_of_its_thread() {
                 "base.current"
             ])
         );
-        assert_eq!(start(&orders).await.expect("same request")["id"], json!(id));
+        let again = start(&orders).await.expect("same request");
+        assert_eq!(again["id"], json!(id));
+        assert_eq!(
+            started_thread(&again).as_deref(),
+            Ok(before["thread"]["id"].as_str().expect("id"))
+        );
 
         let thread = before["thread"]["id"].as_str().expect("thread").to_string();
         env.end_session("s1", fleet::storage::db::SessionOutcome::Gone);
@@ -452,6 +457,12 @@ fn an_order_outlives_a_restart_and_the_prune_of_its_thread() {
         assert_eq!(after["phase"], "planning");
         assert_eq!(after["thread"]["state"], Value::Null);
         assert_eq!(after["next"]["who"], "owner");
+        let again = start(&orders).await.expect("same request");
+        let refused = started_thread(&again).expect_err("nobody works on it");
+        assert!(
+            refused.contains(&format!("fleet order abandon {id}")),
+            "{refused}"
+        );
         assert_eq!(holds("feat/renamed"), [id]);
     });
 }

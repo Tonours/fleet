@@ -620,8 +620,12 @@ fn record_thread(storage: &Storage, id: &str, parent: Option<&str>) {
 fn record_order(storage: &Storage, params: &Value) -> Result<String, String> {
     let of = |name: &str| params[name].as_str().expect(name).to_string();
     let id = format!("or-{}", of("slug"));
+    let request = request_digest(&of("project"), &of("slug"), &of("repo"), &of("task"));
+    if let Some(thread) = storage.order_thread_for(&request).expect("order") {
+        return Ok(thread.id);
+    }
     if storage.thread(&id).expect("thread").is_some() {
-        return Ok(id);
+        return Err(format!("thread {id} has that name"));
     }
     let thread = NewThread {
         id: id.clone(),
@@ -641,7 +645,7 @@ fn record_order(storage: &Storage, params: &Value) -> Result<String, String> {
     };
     let order = NewOrder {
         id: format!("o-{}", of("slug")),
-        request: request_digest(&of("project"), &of("slug"), &of("repo"), &of("task")),
+        request,
         tier: "standard".into(),
         recipe: "{}".into(),
         recipe_digest: "d".into(),

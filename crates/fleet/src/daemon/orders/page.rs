@@ -8,7 +8,9 @@ use crate::daemon::socket::{CallError, CallResult};
 use crate::storage::db::{Order, OrderFact, OrderPhase};
 use crate::time::{iso_string, now_ms, parse_ms};
 use serde_json::{Map, Value, json};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
+use std::time::Duration;
 
 pub const METHOD: &str = "desktop-orders";
 pub const ACT: &str = "desktop-order";
@@ -20,6 +22,10 @@ const TITLE_CHARS: usize = 200;
 const FACTS: usize = 200;
 /// Findings and questions of one review, each up to 4,000 characters.
 const FOUND: usize = 50;
+/// How long a call waits for a change before it answers what it has. A window
+/// gives such a call that much more than the others.
+const WAIT: Duration = Duration::from_secs(15);
+const PEEK: Duration = Duration::from_millis(250);
 
 /// Each phase the order entered, with when.
 fn steps(facts: &[OrderFact]) -> Vec<(OrderPhase, i64)> {
@@ -121,7 +127,13 @@ impl Orders {
             "hold": if closed { Value::Null } else { shown["hold"].clone() },
             "stale": shown["stale"],
             "thread": shown["thread"]["state"],
-            "pr": pull.map(|pull| json!({ "number": pull.number, "url": pull.url, "weakened": pull.weakened })),
+            "threadId": order.thread,
+            "pr": pull.map(|pull| json!({
+                "number": pull.number,
+                "url": pull.url,
+                "weakened": pull.weakened,
+                "checks": pull.checks.iter().map(|check| json!({ "name": check.name, "state": check.state })).collect::<Vec<_>>(),
+            })),
             "evidence": judgement.evidence.iter().map(state).collect::<Vec<_>>(),
             "createdAt": parse_ms(&order.created_at),
             "closedAt": order.closed_at.as_deref().and_then(parse_ms),
@@ -154,11 +166,38 @@ impl Orders {
         Ok(json!({ "version": 1, "order": order, "refused": refused }))
     }
 
+    /// Names what a window shows now. It changes with the record, with how the
+    /// last look at a PR ended, and with the daemon.
+    fn mark(&self) -> CallResult<String> {
+        let mut hasher = DefaultHasher::new();
+        self.storage.orders_mark()?.hash(&mut hasher);
+        self.born.hash(&mut hasher);
+        self.turns.get().hash(&mut hasher);
+        Ok(format!("{:016x}", hasher.finish()))
+    }
+
+    /// The first page once it is no longer the one named in `after`, or the same
+    /// one when nothing moves for a while.
+    pub async fn follow(&self, params: Option<&Value>) -> CallResult<Value> {
+        let mut fields = record(params)?;
+        if let Some(after) = optional_text(&fields, "after")? {
+            only(&fields, &["after"], METHOD)?;
+            let end = tokio::time::Instant::now() + WAIT;
+            while self.mark()? == after && tokio::time::Instant::now() < end && !(self.stopping)() {
+                tokio::time::sleep(PEEK).await;
+            }
+            fields.remove("after");
+        }
+        self.page(Some(&Value::Object(fields)))
+    }
+
     /// The orders a window shows, or one in full.
     pub fn page(&self, params: Option<&Value>) -> CallResult<Value> {
         let fields = record(params)?;
         only(&fields, &["order", "before"], METHOD)?;
         let now = iso_string(now_ms());
+        // Read first: what moves while the page is read shows in the next one.
+        let mark = self.mark()?;
         let before = optional_text(&fields, "before")?;
         let asked = optional_text(&fields, "order")?;
         if before.is_some() && asked.is_some() {
@@ -233,6 +272,7 @@ impl Orders {
         Ok(json!({
             "version": 1,
             "at": now,
+            "mark": mark,
             "projects": projects,
             "lessons": lessons,
             "study": self.studied()?,

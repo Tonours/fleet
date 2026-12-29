@@ -35,8 +35,10 @@ import { Acts, LineEditor, NewOrder } from './FactoryLine';
 import { Studied } from './FactoryStudy';
 import { WebLink } from './WebLink';
 
-/** How often an open window reads again. The daemon looks at each order about once a minute. */
+/** How soon a reading that failed is tried again, and how often a daemon that cannot tell of a change is asked. */
 const again = 20_000;
+/** Between two readings that the daemon answers when something changed, so that a busy factory is not a loop. */
+const breath = 250;
 
 const standings: Record<Standing, { Icon: typeof CircleCheck; sign: string; says?: string }> = {
   given: { Icon: CircleCheck, sign: 'text-success' },
@@ -269,7 +271,7 @@ export function Factory({ scope, connection, close }: Props) {
   const proposed = study?.improvements.filter(({ state }) => state === 'open').length ?? 0;
   /** Changes when the chosen order does: it is then read at once. */
   const known = [...(page?.open ?? []), ...past.rows];
-  const moved = known.find(({ id }) => id === chosen)?.movedAt;
+  const moved = page?.mark ?? known.find(({ id }) => id === chosen)?.movedAt;
   const why = (error: unknown) => failures[failureOf(error)] ?? 'Lecture impossible';
 
   // One reading at a time: a late answer never covers a newer one.
@@ -277,10 +279,15 @@ export function Factory({ scope, connection, close }: Props) {
     if (!connection) return;
     let live = true;
     let timer: ReturnType<typeof setTimeout>;
+    /** The page that the window has. The daemon answers the next call as soon as it changes. */
+    let after: string | undefined;
     const read = async () => {
+      let wait = again;
       try {
-        const reply = (await exchange(scope, 'orders', {})) as OrderPage;
+        const reply = (await exchange(scope, 'orders', after ? { after } : {})) as OrderPage;
         if (!live) return;
+        after = reply.mark;
+        if (after) wait = breath;
         setPage(reply);
         setPast(({ rows, next }) => {
           // A page that meets none of the known ones left some out: start again from it.
@@ -289,9 +296,10 @@ export function Factory({ scope, connection, close }: Props) {
         });
         setFailure(undefined);
       } catch (error) {
+        after = undefined;
         if (live) setFailure(why(error));
       }
-      if (live) timer = setTimeout(() => void read(), again);
+      if (live) timer = setTimeout(() => void read(), wait);
     };
     void read();
     return () => {

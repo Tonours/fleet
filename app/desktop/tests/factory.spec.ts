@@ -78,6 +78,26 @@ test('An order that moves shows by itself, and a reading that fails keeps the la
   await expect(view(page)).toContainText('Connexion à Fleet interrompue. Dernière lecture');
 });
 
+test('An order that moves shows at once when the daemon tells of it', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  const { chat } = await open(page, undefined, true, true, {
+    now,
+    prepare: (chat) => {
+      chat.factory.enabled = true;
+      chat.factory.follows = true;
+      chat.factory.orders = [reading];
+    },
+  });
+  await tool(page, 'Usine');
+  await expect(list(page).getByRole('region', { name: 'En cours' })).toBeVisible();
+  await page.clock.runFor(300);
+  await expect.poll(() => chat.factory.calls.filter((call) => 'after' in call).length).toBe(1);
+  chat.factory.orders = [{ ...reading, movedAt: now, phase: 'ready', who: 'owner', action: `merge ${pull.url} on GitHub`, evidence: evidence() }];
+  await expect(list(page).getByRole('region', { name: 'T’attend' })).toBeVisible();
+  await page.clock.runFor(300);
+  await expect.poll(() => chat.factory.calls.filter((call) => 'after' in call).length, 'it goes on following').toBe(2);
+});
+
 test('The older orders come on demand', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true, {
     now,

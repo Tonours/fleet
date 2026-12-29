@@ -279,6 +279,26 @@ impl Storage {
         })
     }
 
+    /// Changes with anything a window shows of the orders that this record holds.
+    pub fn orders_mark(&self) -> Result<String, StorageError> {
+        self.with("read the mark of the orders", |conn| {
+            Ok(conn.query_row(
+                "SELECT (SELECT COALESCE(MAX(seq), 0) FROM factory_facts)
+                    || '-' || (SELECT COALESCE(SUM(CASE status WHEN 'running' THEN 1 ELSE 2 END), 0) FROM factory_studies)
+                    || '-' || (SELECT COALESCE(SUM(CASE state WHEN 'open' THEN 1 WHEN 'started' THEN 2 ELSE 3 END), 0) FROM factory_improvements)
+                    || '-' || COALESCE((SELECT group_concat(id || state, '.') FROM (
+                        SELECT threads.id, threads.state FROM factory_orders JOIN threads ON threads.id = factory_orders.thread
+                        WHERE factory_orders.closed_at IS NULL ORDER BY threads.id)), '')
+                    || '-' || COALESCE((SELECT group_concat(id, '.') FROM (
+                        SELECT questions.id FROM factory_orders JOIN questions ON questions.from_thread = factory_orders.thread
+                        WHERE factory_orders.closed_at IS NULL AND questions.status = 'open' ORDER BY questions.id)), '')
+                    || '-' || COALESCE((SELECT paused FROM fleet_state WHERE id = 1), 0)",
+                [],
+                |row| row.get(0),
+            )?)
+        })
+    }
+
     pub fn order_facts(&self, id: &str) -> Result<Vec<OrderFact>, StorageError> {
         self.with("read order facts", |conn| {
             query_all(

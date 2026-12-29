@@ -25,6 +25,12 @@ export interface Tally {
   retries: number;
 }
 
+/** A required check on the last commit of a PR. */
+export interface Check {
+  name: string;
+  state: 'passed' | 'running' | 'failed' | 'skipped' | 'missing' | 'unread';
+}
+
 export interface OrderRow {
   id: string;
   project: string;
@@ -37,7 +43,9 @@ export interface OrderRow {
   /** The PR was not read again since the daemon started, or could not be. */
   stale: boolean;
   thread: string | null;
-  pr: { number: number; url: string; weakened: string[] } | null;
+  /** Its agent, for what it does now. Older daemons leave it out, as they do the checks. */
+  threadId?: string;
+  pr: { number: number; url: string; weakened: string[]; checks?: Check[] } | null;
   evidence: Piece[];
   createdAt: number;
   closedAt: number | null;
@@ -111,6 +119,8 @@ export interface Study {
 export interface OrderPage {
   version: 1;
   at: string;
+  /** Names this page. Sent back as `after`, it makes the daemon answer once the page changes. */
+  mark?: string;
   /** The projects that take orders. */
   projects: string[];
   /** How many changes of its line are proposed for a project, when some are. */
@@ -124,7 +134,7 @@ export interface OrderPage {
 
 export type OrderAPI = {
   orders:
-    | [{ before?: string }, OrderPage]
+    | [{ before?: string; after?: string }, OrderPage]
     | [{ order: string }, { version: 1; at: string; order: FullOrder }];
 };
 

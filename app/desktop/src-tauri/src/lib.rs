@@ -160,6 +160,9 @@ async fn call(target: Target, method: &str, params: Value) -> Result<Value, Fail
         || method == line::ACT
     {
         Duration::from_secs(210)
+    } else if method == orders::METHOD && params["after"].is_string() {
+        // The daemon waits up to 15 s for a change before it answers.
+        DEADLINE + Duration::from_secs(15)
     } else {
         DEADLINE
     };

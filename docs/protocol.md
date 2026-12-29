@@ -283,6 +283,11 @@ GitHub nothing and moves nothing.
   `missingAtMerge` and its last 200 `facts`. `earlier` counts the facts left out, and `omitted` in a
   review its findings and questions past the first 50 of each. A fact has its
   kind, date and producer, never the text of an agent.
+- `mark` in a page names what it shows. Pass it as `after`, alone, to follow the orders: the first page comes as soon
+  as it changes, or unchanged after 15 seconds. Older daemons give no `mark` and refuse `after`.
+- `threadId` in a row is the agent of the order. `checks` in its `pr` is each required check on the last commit read,
+  `passed`, `running`, `failed`, `skipped`, `missing` or `unread`. The daemon reads the PR of an order every minute,
+  and every 20 seconds while that order is `checking` or `ready`.
 - `lessons` in a page gives, for each project that has some, how many proposals its line waits on.
 - `study` in a page without `before` is what the last study of the traces found: `unread` closed orders out of `every`,
   the `last` one or null, and its `improvements`, each `open`, `started` with its `work`, or `dismissed`. Older daemons leave it out.
@@ -445,7 +450,7 @@ version. Parameters below are required unless marked optional. Use the
 | `desktop-attention` | `owner-terminal` | `epoch` alone, or with `instance` and exactly one of `cursor` or `row` (`kind`, `reference`, `revision`) | [Owner queue](#owner-queue) page, exact selection or `stale` | `internal` |
 | `desktop-access` | `owner-terminal` | `epoch` alone, or with `instance` and exactly one of `cursor` or `row` (`reference`) | [Access checks](#access-checks) page, exact selection, `stale`, `busy` or `timedOut` | `internal` |
 | `desktop-blockages` | `owner-terminal` | `epoch` alone, or with `instance` and `cursor` | [Blocked agents](#blocked-agents) page, `stale` or `busy` | `internal` |
-| `desktop-orders` | `owner-terminal` | Nothing, or exactly one of `before` (a closed order) or `order` | [Orders](#orders) page or one order in full. Version 1 | `internal` |
+| `desktop-orders` | `owner-terminal` | Nothing, or exactly one of `before` (a closed order), `after` (the `mark` of a page) or `order` | [Orders](#orders) page or one order in full. Version 1 | `internal` |
 | `desktop-line` | `owner-terminal` | `project`; optional `workflow` with `revision` | The [line](#orders) of a project. Version 1 | `internal` |
 | `desktop-order` | `owner-terminal` | `act`, then the fields of that act | `order` or `refused`. Version 1 | `internal` |
 | `desktop-decision` | `owner-terminal` | Journal epoch and exactly one of `id` or `operation` | Ordered clarification with opaque revision and optional option images, conflict, committed receipt or absent operation | `internal` |

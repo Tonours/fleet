@@ -375,15 +375,19 @@ for (const [what, pending, width] of [
     await expect.poll(() => fromEnd(page)).toBeLessThan(2);
   });
 
-for (const again of [false, true])
-  test(`a scroll that ends by itself after a message is sent ${again ? 'gives way to a new one' : 'does not leave its answer'}`, { tag: '@flow' }, async ({ page }) => {
+for (const [what, again, busy] of [
+  ['does not leave its answer', false, false],
+  ['does not leave its answer in a busy window', false, true],
+  ['gives way to a new one', true, false],
+] as const)
+  test(`a scroll that ends by itself after a message is sent ${what}`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 720 });
     const rig = await open(page, clock(), true, true, { prepare: (chat) => seedMessages(chat, 12) });
     const main = page.getByRole('main');
     const turns = page.locator('[data-part=message]');
     await expect(turns).toHaveCount(12);
     await composer(page).fill('Classe le dossier.');
-    const rolls = roll(main, -60, 40);
+    const rolls = roll(main, -60, 40, busy);
     await expect.poll(() => fromEnd(page)).toBeGreaterThan(100);
     await composer(page).press('Enter');
     await rolls;

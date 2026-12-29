@@ -31,6 +31,8 @@ export type Turn = {
   live?: LiveProgress | null;
   steps?: LiveStep[] | null;
 };
+/** The owner stopped this answer: the daemon keeps what was written, if only an empty text. A restart leaves none. */
+export const stoppedByOwner = (turn: Pick<Turn, 'state' | 'reply'>) => turn.state === 'interrupted' && turn.reply !== null;
 export type Watch = {
   conversation: string;
   thread: string;
@@ -343,6 +345,7 @@ export type API = import('./ReviewRequest').ReviewAPI &
     'approve-advice': [{ epoch: string; operation: string; revision: string }, Advice];
     operation: [{ epoch: string; operation: string }, Advice];
     fresh: [{ epoch: string; conversation: string }, { fresh: number }];
+    stop: [{ epoch: string; operation: string }, { turn: Turn | null }];
     read: [{ cursor: Cursor; space: WireSpace; mark: boolean; from?: number; through?: Cursor }, Return];
     watch: [{ epoch: string; change: Change }, Attention];
     /** herdr shows the terminal of this session. */

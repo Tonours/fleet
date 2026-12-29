@@ -1,5 +1,6 @@
 import { Select } from '@base-ui/react/select';
 import { localStore } from './localKeys';
+import { behindModal } from './modal';
 import { usePoll } from './pollClock';
 import { grow } from './growth';
 import { References } from './WebLink';
@@ -14,6 +15,7 @@ import {
   FileText,
   ListPlus,
   Plus,
+  Square,
   Upload,
   X,
 } from 'lucide-react';
@@ -57,6 +59,7 @@ import {
   operationId,
   readAttachmentPreview,
   saveAttachments,
+  stoppedByOwner,
   submitsMessage,
   type Change,
   type Message,
@@ -466,7 +469,8 @@ function Exchange({ turn, at, leaves }: {
 }) {
   const { state, finished, live } = turn;
   const steps = state === 'pending' ? live?.steps : turn.steps;
-  const words = state === 'answered' ? (turn.reply ?? '') : state === 'pending' ? live?.text : undefined;
+  const halted = stoppedByOwner(turn);
+  const words = state === 'answered' || halted ? (turn.reply ?? '') : state === 'pending' ? live?.text : undefined;
   return (
     <>
       <UserMessageBubble raw={turn.message} sent={turn.sent} at={at} />
@@ -476,7 +480,7 @@ function Exchange({ turn, at, leaves }: {
         {words ? (
           <Reply body={words} />
         ) : (
-          state !== 'answered' && (
+          state !== 'answered' && !halted && (
             <p className={cn(said, 'text-muted-foreground')}>
               {leaves
                 ? 'Envoi…'
@@ -487,6 +491,13 @@ function Exchange({ turn, at, leaves }: {
                   : 'Le Chief n’a pas pu répondre.'}
             </p>
           )
+        )}
+        {halted && (
+          <p className={cn(said, 'text-muted-foreground', (words || !!steps?.length) && 'mt-2')}>
+            {steps?.some(({ kind }) => kind === 'tool')
+              ? 'Réponse arrêtée. Ce qui était déjà fait reste fait.'
+              : 'Réponse arrêtée.'}
+          </p>
         )}
       </div>
     </>
@@ -982,6 +993,9 @@ export function Conversation({
   }
   const [uncertain, setUncertain] = useState(false);
   const [feedback, setFeedback] = useState('');
+  const [halting, setHalting] = useState(false);
+  /** The text of each message this window sent without a subject or a file. */
+  const wordsSent = useRef(new Map<string, string>());
   const [missingPending, setMissingPending] = useState<string>();
   const [conflictingPending, setConflictingPending] = useState<string>();
   const confirmingPending = useRef<string | undefined>(undefined);
@@ -1379,6 +1393,41 @@ export function Conversation({
     const settled = page?.turns.filter((t) => t.state !== 'pending').at(-1)?.seq ?? 0;
     hideThrough(Math.max(settled, cleared.seq));
   }
+  const stoppable =
+    !!scope.board.desktop.chiefStop && isPending && !disabled && !before.length && page?.loadedBefore === undefined;
+  /** What was written stays. A message stopped before anything was goes back to its empty field, to be corrected. */
+  async function halt() {
+    const operation = page?.turns.at(-1)?.operation;
+    if (!stoppable || halting || !operation) return;
+    setFeedback('');
+    setHalting(true);
+    try {
+      const { turn } = await exchange(scope, 'stop', { epoch, operation });
+      if (!alive.current) return;
+      const text = wordsSent.current.get(operation);
+      const { own, proposals } = latest.current;
+      if (text && turn && stoppedByOwner(turn) && !turn.reply && !turn.steps?.length && !own && !proposals.length)
+        write(typed(latest.current, text));
+      reload((n) => n + 1);
+    } catch {
+      if (alive.current) setFeedback('Arrêt non confirmé. Réessaie.');
+    } finally {
+      if (alive.current) {
+        setHalting(false);
+        composerInput.current?.focus({ preventScroll: true });
+      }
+    }
+  }
+  const haltKey = useEffectEvent((e: KeyboardEvent) => {
+    if (e.key !== '.' || !(e.metaKey || e.ctrlKey) || e.altKey || e.isComposing || behindModal(e)) return;
+    if (!stoppable || !composerInput.current?.checkVisibility()) return;
+    e.preventDefault();
+    if (!e.repeat) void halt();
+  });
+  useEffect(() => {
+    document.addEventListener('keydown', haltKey);
+    return () => document.removeEventListener('keydown', haltKey);
+  }, []);
   async function startFresh() {
     if (!page || !clearKey) return;
     setFeedback('');
@@ -1603,6 +1652,7 @@ export function Conversation({
       profile: identity.id,
       fingerprint: identity.fingerprint,
     };
+    if (!about && !pendingFiles.length) wordsSent.current.set(op, draft);
     const pendingRecord: StoredPendingMessage = {
       ...message,
       profileIdentity: identity,
@@ -2241,13 +2291,27 @@ export function Conversation({
                   {subject ? shortName(subject.label, scope.board) : 'Conversation générale'}
                 </small>
               )}
+              {stoppable && (
+                <Button
+                  variant="outline"
+                  size="icon"
+                  aria-label="Arrêter la réponse"
+                  aria-keyshortcuts="Control+. Meta+."
+                  title="Arrêter la réponse (Ctrl/⌘ .)"
+                  className="ml-auto phone:size-11"
+                  disabled={halting}
+                  onClick={() => void halt()}
+                >
+                  <Square aria-hidden className="size-3 fill-current" />
+                </Button>
+              )}
               <Button
                 type="submit"
                 variant={sendable && !wake ? 'default' : 'outline'}
                 size="icon"
                 aria-label={queueing ? 'Mettre en file' : 'Envoyer'}
                 title={queueing ? 'Mettre en file après la réponse (Entrée)' : 'Envoyer (Entrée · Maj+Entrée pour une ligne)'}
-                className="ml-auto phone:size-11"
+                className={cn('phone:size-11', !stoppable && 'ml-auto')}
                 disabled={disabled || uncertain || (isPending && !queueing) || !messageAvailable || !sendable}
               >
                 {queueing ? <ListPlus aria-hidden className="size-4" /> : <ArrowUp aria-hidden className="size-4" />}

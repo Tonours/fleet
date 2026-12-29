@@ -203,6 +203,7 @@ export function useSnapshot() {
               advice: false,
               approveAdvice: false,
               chiefFresh: false,
+              chiefStop: false,
               decisions: false,
               planning: false,
               proofs: false,

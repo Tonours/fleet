@@ -102,6 +102,7 @@ The button at the end of the bar names the source. Its menu holds **Tous les suj
 | Enter | A picked answer | Continue, or send a single question. The button shows **↵** while Enter presses it |
 | Enter | A free answer | Insert a line break |
 | Enter | Chief or agent message | Send. During a Chief reply, queue the message |
+| Ctrl or Command `.` | **Fleet**, during a Chief reply | Stop the reply |
 | Shift Enter | Chief or agent message | Insert a line break |
 | Ctrl or Command with `+`, `-`, `0` | Anywhere | Zoom in, zoom out, reset |
 
@@ -133,6 +134,8 @@ Write at the bottom of the first column and press Enter. A message holds up to 8
 - **Two drafts.** What the window proposes has its own draft, under **À propos de …**. Yours waits, and comes back once that message has left or once its cross has removed it. The two never leave together. A proposal that you changed, sent or gave files to waits under a newer one. A window opens with the draft that this device keeps, and clears it once a message has left with exactly its words, so you do not send it twice. What you typed in a window stays there until that window sends it. The field of an agent has its two drafts too.
 
 While the Chief replies, the send button puts your message in a queue. Queued messages stay on this device. They leave in order, one per completed reply, even while you read another space. Each keeps its profile, reference and attachments. A line above the field counts them and **Voir** lists them. Open a row to read it, or remove it with its cross before it leaves. While nothing can be sent they wait, still in reach. Once Fleet is back, they leave by themselves or the line says why they wait for **Reprendre**. After you reopen the window, the queue waits for **Reprendre** too.
+
+While the Chief replies, the square beside the send button stops the reply, like Ctrl or Command `.`. What was written stays, with **Réponse arrêtée.** under it. What the Chief already did stays done. If nothing was written yet, your words come back in the field when it is empty. The first message of the queue then leaves: remove it first if it should not. An older daemon shows no square.
 
 To clear the view, open **+** beside the field:
 
@@ -592,7 +595,7 @@ node tests/restart.mjs
 | [Journal and history](../crates/fleet/tests/desktop.rs) | Paging, late links, retained attempts, and agreement with the board over the local socket |
 | [Native contract](../app/desktop/src-tauri/tests/connection.rs) | Socket selection, method order, refusals, old or malformed peers, deadline and mismatched daemon |
 | [Window](../app/desktop/tests/window.spec.ts), [shell](../app/desktop/tests/shell.spec.ts), [spaces](../app/desktop/tests/spaces.spec.ts), [search](../app/desktop/tests/palette.spec.ts) | Navigation, keyboard, dated outage, late response after a source switch |
-| [Decisions](../app/desktop/tests/decision.spec.ts), [conversation](../app/desktop/tests/talk.spec.ts), [queue](../app/desktop/tests/queue.spec.ts), [what waits](../app/desktop/tests/waiting.spec.ts), [what moved](../app/desktop/tests/moved.spec.ts), [return](../app/desktop/tests/return.spec.ts), [watches](../app/desktop/tests/tracking.spec.ts) | Answers and conflicts, lost acknowledgements, reading place, alerts |
+| [Decisions](../app/desktop/tests/decision.spec.ts), [conversation](../app/desktop/tests/talk.spec.ts), [queue](../app/desktop/tests/queue.spec.ts), [stop](../app/desktop/tests/stop.spec.ts), [what waits](../app/desktop/tests/waiting.spec.ts), [what moved](../app/desktop/tests/moved.spec.ts), [return](../app/desktop/tests/return.spec.ts), [watches](../app/desktop/tests/tracking.spec.ts) | Answers and conflicts, lost acknowledgements, reading place, alerts |
 | [Agents](../app/desktop/tests/agents.spec.ts), [PRs and reviews](../app/desktop/tests/work.spec.ts), [results](../app/desktop/tests/result.spec.ts), [review requests](../app/desktop/tests/request.spec.ts) | Discussion, groups, evidence, sharing and requests |
 | [Beside](../app/desktop/tests/beside.spec.ts), [its pull request](../app/desktop/tests/pull.spec.ts), [its page and the lists](../app/desktop/tests/pages.spec.ts), [columns](../app/desktop/tests/columns.spec.ts), [their widths](../app/desktop/tests/split.spec.ts) | The thread beside its question, the PR under its words, one live field, each draft to its own thread, the keys from one thread to the next, what a window that changes size keeps |
 | [Correction](../app/desktop/tests/correction.spec.ts) | A decision taken back: who gets the message, what it says, and the drafts that wait under it |

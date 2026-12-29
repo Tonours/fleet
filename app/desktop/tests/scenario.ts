@@ -435,6 +435,8 @@ export function dialogue(now = Date.now(), { eligible = false }: { eligible?: bo
     refuse: false,
     /** A daemon with return pages. False plays an older daemon that refuses `through`. */
     paged: true,
+    /** The Chief takes its time: a message stays without an answer. */
+    answering: false,
     /** The last turn left out of the Chief's context by `desktop-fresh`. */
     fresh: 0,
     /** Apply the next mark, then lose its acknowledgement. */
@@ -595,6 +597,15 @@ export function dialogue(now = Date.now(), { eligible = false }: { eligible?: bo
       state.fresh = Math.max(0, ...own.map((t) => t.seq));
       return { version: 1, fresh: state.fresh };
     }
+    if (q.stop) {
+      const turn = turns.find((t) => t.operation === q.stop!.operation);
+      if (!turn) return 'rejected';
+      if (turn.state === 'pending') {
+        const { live } = turn;
+        Object.assign(turn, { state: 'interrupted', reply: live?.text ?? '', steps: live?.steps, live: null, finished: now });
+      }
+      return { version: 1, turn };
+    }
     if (q.conversation) {
       const { conversation, open, before } = q.conversation;
       const id = conversation ?? open?.key ?? 'global';
@@ -715,9 +726,9 @@ export function dialogue(now = Date.now(), { eligible = false }: { eligible?: bo
         seq: turns.length + 1,
         recipient: 'chief-of-staff',
         sent: now,
-        state: 'answered',
-        finished: now,
-        reply,
+        ...(state.answering
+          ? { state: 'pending' as const, finished: null, reply: null }
+          : { state: 'answered' as const, finished: now, reply }),
         profileIdentity: resolvedIdentity,
       };
       turns.push(turn);

@@ -6,6 +6,7 @@ mod decided;
 mod moved;
 mod prompt;
 mod resumption;
+pub(super) mod stop;
 pub(super) mod stream;
 use super::board::BoardDeps;
 use super::daemon::{Core, DaemonOneShotResult, OneShotRequest};

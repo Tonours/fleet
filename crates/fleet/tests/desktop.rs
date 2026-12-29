@@ -978,6 +978,95 @@ fn a_message_that_waits_for_the_board_yields_to_a_mode_change_a_pause_and_a_stop
     });
 }
 
+/// The owner stops a reply: what was written stays, the run ends, and the next message leaves.
+#[test]
+fn a_stopped_reply_keeps_its_words_and_ends_its_run() {
+    use common::support::{call, run};
+    use common::{agent_file_default, files};
+    use fleet::daemon::daemon::start_daemon;
+    use std::time::Duration;
+    run(async {
+        let fake = platform::fake_herdr();
+        let root = temp_dir();
+        let root = fs::canonicalize(root.path()).unwrap();
+        let herdr = fixtures::bound_herdr(&fake.binary, &fake.dir);
+        let chief = agent_file_default("harness:\n  kind: claude\n  model: opus");
+        let setup = desk(&herdr, &root, files(&[("chief-of-staff.md", &chief)]));
+        let hold = root.join("hold");
+        common::write_program(
+            &root.join("fake-harness"),
+            &format!(
+                "#!/bin/sh\ncat > /dev/null\nif [ -e '{}' ]; then\necho '{}'\nwhile sleep 0.05; do :; done\nfi\necho '{}'\n",
+                hold.display(),
+                json!({"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Login attend"}}}),
+                json!({"type":"result","subtype":"success","is_error":false,"result":"Fini."})
+            ),
+        );
+        let mut options = setup.options();
+        options.thread_sweep_ms = Some(3_600_000);
+        options.exchange_sweep_ms = Some(3_600_000);
+        options.stop_deadline_ms = Some(100);
+        let daemon = start_daemon(options).await.unwrap();
+        let read = |method, params| owner_reads(&daemon.socket_path, method, params);
+        let shown = read("desktop-snapshot", json!({})).await;
+        let epoch = &shown["desktop"]["feed"]["cursor"]["epoch"];
+        let page = read("desktop-conversation", json!({"epoch": epoch})).await;
+        let profile = &page["messageCapability"]["profileIdentity"];
+        let send = async |operation: &str, previous: Value| {
+            let message = json!({"epoch": epoch, "conversation": "global", "operation": operation,
+                "previous": previous, "message": "Où en est login ?",
+                "profile": profile["id"], "fingerprint": profile["fingerprint"]});
+            read("desktop-message", message).await
+        };
+        let on = |operation: &str| json!({"epoch": epoch, "operation": operation});
+        let until = async |operation: &str, reached: &dyn Fn(&Value) -> bool| {
+            for _ in 0..1000 {
+                let turn = read("desktop-operation", on(operation)).await["turn"].clone();
+                if reached(&turn) {
+                    return turn;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            panic!("{operation} never got there");
+        };
+
+        fs::write(&hold, "").unwrap();
+        send("first", json!(0)).await;
+        until("first", &|turn| turn["live"]["text"] == "Login attend").await;
+        let stopped = read("desktop-stop", on("first")).await["turn"].clone();
+        assert_eq!(stopped["state"], "interrupted", "{stopped}");
+        assert_eq!(stopped["reply"], "Login attend", "{stopped}");
+        let raw = Connection::open(setup.data_dir().join("fleet.sqlite")).unwrap();
+        let running = || {
+            let count =
+                "SELECT count(*) FROM sessions WHERE chain='desktop:first' AND ended_at IS NULL";
+            raw.query_row(count, [], |row| row.get::<_, i64>(0))
+                .unwrap()
+        };
+        platform::wait_for(|| running() == 0, 20_000).await;
+        let kept = until("first", &|_| true).await;
+        assert_eq!(
+            kept["reply"], "Login attend",
+            "the end of the run changes nothing"
+        );
+
+        fs::remove_file(&hold).unwrap();
+        send("next", stopped["seq"].clone()).await;
+        until("next", &|turn| turn["reply"] == "Fini.").await;
+        let late = read("desktop-stop", on("next")).await;
+        assert_eq!(late["turn"]["state"], "answered", "{late}");
+        for params in [on("nobody"), json!({"epoch": "old", "operation": "next"})] {
+            let refused = call(
+                &daemon.socket_path,
+                json!({"method": "desktop-stop", "params": params}),
+            )
+            .await;
+            assert_eq!(refused["ok"], false, "{refused}");
+        }
+        daemon.stop().await.unwrap();
+    });
+}
+
 #[test]
 fn a_history_cursor_separates_equal_dates_across_both_sources() {
     let (_dir, store, raw) = fixture();

@@ -40,6 +40,7 @@ const groups: Group[] = [
       [['Maj Entrée'], 'Sauter une ligne'],
       [['/'], 'Écrire à Fleet'],
       [['Ctrl/⌘ K'], 'Rechercher une décision, une PR ou un agent'],
+      [['Ctrl/⌘ .'], 'Arrêter la réponse du Chief'],
       [['H'], 'Dans Mes PR, dernière heure seulement'],
       [['?'], 'Afficher cette aide'],
     ],

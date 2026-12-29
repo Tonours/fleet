@@ -393,6 +393,15 @@ pub(super) struct Core {
 }
 
 impl Core {
+    /// Ends the run of this session, if it still runs.
+    pub(super) fn stop_run(&self, session: &str) {
+        for (id, entry) in self.running.borrow().iter() {
+            if id == session {
+                entry.signal.abort();
+            }
+        }
+    }
+
     fn path_env(&self) -> String {
         let path = self
             .base_env

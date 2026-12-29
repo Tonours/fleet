@@ -2097,9 +2097,17 @@ fn a_window_that_follows_the_orders_learns_a_change_at_once() {
         tokio::pin!(followed);
         let early = std::time::Duration::from_millis(600);
         assert!(tokio::time::timeout(early, &mut followed).await.is_err());
+        made.line.env.storage.set_paused(true).expect("paused");
+        let soon = std::time::Duration::from_secs(2);
+        let paused = tokio::time::timeout(soon, followed).await;
+        let mark = paused.expect("a pause shows at once").expect("page")["mark"].clone();
+
+        let following = json!({"after": mark});
+        let followed = made.orders.follow(Some(&following));
+        tokio::pin!(followed);
+        assert!(tokio::time::timeout(early, &mut followed).await.is_err());
         let closed = json!({"id": made.line.id, "reason": "enough"});
         made.orders.abandon(Some(&closed)).expect("abandoned");
-        let soon = std::time::Duration::from_secs(2);
         let next = tokio::time::timeout(soon, followed).await;
         let next = next.expect("at once").expect("page");
         assert_ne!(next["mark"], mark);

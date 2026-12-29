@@ -288,7 +288,11 @@ impl Storage {
                     || '-' || (SELECT COALESCE(SUM(CASE state WHEN 'open' THEN 1 WHEN 'started' THEN 2 ELSE 3 END), 0) FROM factory_improvements)
                     || '-' || COALESCE((SELECT group_concat(id || state, '.') FROM (
                         SELECT threads.id, threads.state FROM factory_orders JOIN threads ON threads.id = factory_orders.thread
-                        WHERE factory_orders.closed_at IS NULL ORDER BY threads.id)), '')",
+                        WHERE factory_orders.closed_at IS NULL ORDER BY threads.id)), '')
+                    || '-' || COALESCE((SELECT group_concat(id, '.') FROM (
+                        SELECT questions.id FROM factory_orders JOIN questions ON questions.from_thread = factory_orders.thread
+                        WHERE factory_orders.closed_at IS NULL AND questions.status = 'open' ORDER BY questions.id)), '')
+                    || '-' || COALESCE((SELECT paused FROM fleet_state WHERE id = 1), 0)",
                 [],
                 |row| row.get(0),
             )?)

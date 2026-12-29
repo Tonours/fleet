@@ -1148,8 +1148,8 @@ export function Decision({
               ))}
             </div>
             <Acts step={`Relecture · ${count} questions`} next={coming} reach={reach} openAll={openAll}>
-              <Go able={sendable} onClick={firstClick(() => void send())}>
-                {inFlight ? 'Envoi…' : count === 1 ? 'Envoyer la réponse' : `Envoyer les ${count} réponses`}
+              <Go able={sendable} waiting={inFlight && 'Envoi…'} onClick={firstClick(() => void send())}>
+                {count === 1 ? 'Envoyer la réponse' : `Envoyer les ${count} réponses`}
               </Go>
               {retryButton}
               <Button
@@ -1179,10 +1179,11 @@ export function Decision({
                 <Go
                   able={answered && sendable}
                   disabled={!answered}
-                  aria-label={inFlight ? undefined : 'Envoyer la réponse'}
+                  waiting={inFlight && 'Envoi…'}
+                  aria-label="Envoyer la réponse"
                   onClick={firstClick(() => void send())}
                 >
-                  {inFlight ? 'Envoi…' : 'Envoyer'}
+                  Envoyer
                 </Go>
               ) : (
                 <Go able={answered} disabled={!answered} onClick={() => save({ ...asking, step: asking.step + 1 })}>
@@ -1238,6 +1239,7 @@ export function Decision({
         (reviewing ? (
           <Button
             variant="default"
+            waiting={inFlight && 'Envoi…'}
             aria-disabled={busy || scope.disabled || scope.board.paused || !!problem}
             onClick={firstClick(() => void send())}
           >

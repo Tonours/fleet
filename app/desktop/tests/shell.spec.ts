@@ -402,6 +402,7 @@ const header = (page: Page) =>
     const tabs = [...head.querySelectorAll('nav button')];
     const active = head.querySelector('nav [aria-current=page]')!;
     const source = head.querySelector('[data-part=source] .truncate')!;
+    const line = active.querySelector('[data-part=here]')!.getBoundingClientRect();
     const first = tabs[0];
     const dot = first.querySelector('[data-part=dot]')!.getBoundingClientRect();
     const range = document.createRange();
@@ -412,8 +413,8 @@ const header = (page: Page) =>
     const sizes = [...head.querySelectorAll('button')].map((el) => el.getBoundingClientRect());
     return {
       rows: new Set(tabs.map((el) => Math.round(el.getBoundingClientRect().top))).size,
-      marked: tabs.map((el) => getComputedStyle(el).boxShadow !== 'none'),
-      line: getComputedStyle(active).boxShadow,
+      marked: tabs.map((el) => !!el.querySelector('[data-part=here]')),
+      line: [line.height, line.width - active.getBoundingClientRect().width, active.getBoundingClientRect().bottom - line.bottom],
       icons: head.querySelectorAll('nav svg').length,
       grounds: [...new Set(tabs.map((el) => getComputedStyle(el).backgroundColor))],
       toRule: Math.abs(rule - active.getBoundingClientRect().bottom),
@@ -437,7 +438,7 @@ test(
       const at = await header(page);
       expect.soft(at.rows, width + ' px').toBe(1);
       expect(at.marked).toEqual([false, true, false]);
-      expect(at.line).toMatch(/ 0px -2px 0px 0px inset$/);
+      expect(at.line).toEqual([2, 0, 0]);
       expect(at.toRule).toBe(0);
       // Words alone: no ground, no icon.
       expect(at.grounds).toEqual(['rgba(0, 0, 0, 0)']);

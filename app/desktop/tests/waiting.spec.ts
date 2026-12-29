@@ -241,6 +241,38 @@ test('Nothing more is said before the daemon has the answer', { tag: '@flow' }, 
   await expect(words(page)).toHaveText('On garde les raccourcis du menu précédent ?');
 });
 
+test('The button that sends stays full and as wide, and what follows the card moves once', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, undefined, true, true, { prepare: alone });
+  await option(page).first().click();
+  const answer = rig.holdRequest('answer');
+  const send = card(page).locator('button[data-variant=default]');
+  const shown = () => send.evaluate((el) => [el.getBoundingClientRect().width, getComputedStyle(el).opacity]);
+  const before = await shown();
+  await send.click();
+  await expect(send).toHaveText(/Envoi…/);
+  expect(await shown()).toEqual(before);
+  await send.click({ force: true });
+  expect(answer.calls()).toBe(1);
+  const place = card(page).locator('..');
+  const tall = (await place.boundingBox())!.height;
+  const next = rig.holdRequest('decision');
+  const operation = await page.evaluate(() => {
+    const kept = Object.keys(localStorage).find((key) => key.includes(':decision:') && key.endsWith(':pending'))!;
+    return localStorage.getItem(kept);
+  });
+  answer.release({
+    state: 'committed',
+    operation,
+    id: 'group',
+    committed: '2026-12-14T12:00:00Z',
+    recipients: [{ thread: 't0', label: 'Interface', state: 'delivered' }],
+  });
+  await expect.poll(next.waiting).toBe(true);
+  expect((await place.boundingBox())!.height).toBeGreaterThanOrEqual(tall - 1);
+  await expect(words(page)).toHaveText('On garde les raccourcis du menu précédent ?');
+  await expect.poll(async () => (await place.boundingBox())!.height, 'one that is never read gives the place back').toBeLessThan(tall);
+});
+
 test('A decision read again changes nothing on the screen, and its answer does not wait for that reading', { tag: '@flow' }, async ({ page }) => {
   const rig = await open(page, undefined, true, true, { prepare: alone });
   const send = card(page).getByRole('button', { name: 'Envoyer la réponse' });

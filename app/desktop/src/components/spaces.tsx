@@ -1,4 +1,5 @@
 import { Search } from 'lucide-react';
+import { useCallback, useRef } from 'react';
 import { cn } from '#lib/utils';
 import { keyOf, spaces, type Space } from '../desktop';
 import { Button } from './ui/button';
@@ -22,6 +23,19 @@ export function Spaces({
   search: () => void;
 }) {
   const ids = Object.keys(spaces) as Space[];
+  const left = useRef<DOMRect>(undefined);
+  /** The line goes from the space that is left to the one that was clicked. The keyboard is there at once. */
+  const line = useCallback((el: HTMLElement | null) => {
+    if (!el) return;
+    const here = el.getBoundingClientRect();
+    const before = left.current;
+    left.current = undefined;
+    if (before?.width && here.width && before.top === here.top && !matchMedia('(prefers-reduced-motion: reduce)').matches)
+      el.animate(
+        [{ transformOrigin: '0 0', transform: `translateX(${before.left - here.left}px) scaleX(${before.width / here.width})` }, { transformOrigin: '0 0', transform: 'none' }],
+        { duration: 160, easing: 'cubic-bezier(0.2, 0, 0, 1)' },
+      );
+  }, []);
   return (
     <>
       <nav
@@ -32,13 +46,17 @@ export function Spaces({
           <button
             key={id}
             type="button"
-            className="group relative min-h-11 cursor-pointer px-3 text-sm/5 font-medium text-muted-foreground hover:text-foreground aria-[current]:text-foreground aria-[current]:shadow-[inset_0_-2px_currentColor] phone:px-2"
+            className="group relative min-h-11 cursor-pointer px-3 text-sm/5 font-medium text-muted-foreground hover:text-foreground aria-[current]:text-foreground phone:px-2"
             aria-current={space === id ? 'page' : undefined}
             aria-keyshortcuts={letters ? keyOf(id) : undefined}
             aria-describedby={news[id] ? 'news-' + id : undefined}
-            onClick={(e) => go(id, e.detail > 0)}
+            onClick={(e) => {
+              if (e.detail > 0 && id !== space) left.current = e.currentTarget.parentElement?.querySelector('[data-part=here]')?.getBoundingClientRect();
+              go(id, e.detail > 0);
+            }}
           >
             <span>{spaces[id]}</span>
+            {space === id && <span ref={line} aria-hidden data-part="here" className="absolute inset-x-0 bottom-0 h-0.5 bg-current" />}
             {news[id] && (
               <span
                 aria-hidden

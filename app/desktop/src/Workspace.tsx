@@ -461,10 +461,15 @@ export const Workspace = memo(function Workspace(props: Props) {
   const cardKey = lost ? `lost:${lost.id}` : deciding ? `${deciding.id}:${opened}` : first?.key;
   /** The request that the app opens on is there at once. The next ones appear in its place. */
   const [atFirst] = useState(cardKey);
+  const drawnCard = useRef<HTMLElement>(null);
+  const height = useRef(0);
   /** What waits can leave with the focus, even during a poll. */
   const card = useCallback((el: HTMLElement | null) => {
     if (!el) return;
+    drawnCard.current = el;
+    if (height.current) el.style.minHeight = height.current + 'px';
     return () => {
+      height.current = el.offsetHeight;
       const held = document.activeElement;
       if (!(held instanceof HTMLElement) || !el.contains(held)) return;
       const seen = inView(held);
@@ -476,6 +481,17 @@ export const Workspace = memo(function Workspace(props: Props) {
       });
     };
   }, []);
+  /** Until the next request is read, its place stays as tall as the one that got its answer: what follows moves once. */
+  const awaited = read === undefined && !!deciding && !props.disabled;
+  useLayoutEffect(() => {
+    const release = () => {
+      height.current = 0;
+      drawnCard.current?.style.removeProperty('min-height');
+    };
+    if (!awaited) return release();
+    const timer = setTimeout(release, 1000);
+    return () => clearTimeout(timer);
+  }, [awaited, cardKey]);
   useLayoutEffect(() => {
     if (space === 'chief' && !kept && !lost && first?.key !== picked?.key) pick(first);
   }, [space, kept, lost, first, picked]);

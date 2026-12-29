@@ -277,3 +277,29 @@ for (const [reducedMotion, times] of [
     expect(await close.evaluate(lasts)).toBe(times.focused);
   });
 }
+
+test('The line under a space slides for the pointer alone, and nothing arrives twice', { tag: '@flow' }, async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.addInitScript(() => {
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (...how) {
+      if (this.matches('[data-part=here]')) document.body.dataset.slid = String(Number(document.body.dataset.slid ?? 0) + 1);
+      return animate.apply(this, how);
+    };
+  });
+  await open(page);
+  const tab = (name: string) => page.getByRole('navigation', { name: 'Espaces' }).getByRole('button', { name, exact: true });
+  const slid = () => page.evaluate(() => Number(document.body.dataset.slid ?? 0));
+  await tab('Mes PR').click();
+  expect(await slid()).toBe(1);
+  await tab('Reviews').press('Enter');
+  await expect(tab('Reviews')).toHaveAttribute('aria-current', 'page');
+  expect(await slid()).toBe(1);
+  await tab('Fleet').click();
+  await expect(page.locator('.appear').filter({ visible: true })).toHaveCount(0);
+  await tab('Mes PR').click();
+  await tab('Fleet').click();
+  const arriving = () =>
+    page.evaluate(() => document.getAnimations().filter((one) => one instanceof CSSAnimation && one.animationName === 'appear').length);
+  expect(await arriving()).toBe(0);
+});

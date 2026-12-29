@@ -2096,6 +2096,8 @@ fn a_window_shows_the_orders_that_go_on_and_what_the_closed_ones_cost() {
             made.orders.page(Some(&after)).expect("page")["closed"],
             json!([])
         );
+        let both = json!({"before": made.line.id, "order": made.line.id});
+        assert!(made.orders.page(Some(&both)).is_err());
         let unknown = json!({"before": "o-none"});
         assert!(made.orders.page(Some(&unknown)).is_err());
     });

@@ -280,7 +280,8 @@ GitHub nothing and moves nothing.
   `before` for the closed ones that precede it. A page with `before` has an empty `open`.
 - With `order`, the reply has that order alone: its row plus `steps` (each phase with when it
   entered it), the `evidence` with why each piece is in its state, the `reviews`, what was
-  `missingAtMerge` and its last 200 `facts`. `earlier` counts the facts left out. A fact has its
+  `missingAtMerge` and its last 200 `facts`. `earlier` counts the facts left out, and `omitted` in a
+  review its findings and questions past the first 50 of each. A fact has its
   kind, date and producer, never the text of an agent.
 - A row says `who` acts next (`agent`, `owner`, `fleet` or `github`) and on what in `action`.
   `hold` says why an order waits for its owner.

@@ -28,7 +28,7 @@ test('every sentence of the daemon about an order has its French words', () => {
     ...sentences(part('orders/drive.rs', '\npub fn stalled(', '\n}\n')),
   ];
   // They only join others, or stand inside one.
-  const pieces = [', ', '{}: {}', '{}: {why}', 'no reason given', '; look first at {}', '{} {says}', '`fleet order abandon {} --reason <text>`, then start it again', '{why}. Mend it, then `fleet order retry <id>`'];
+  const pieces = [', ', '{}: {}', '{}: {why}', '{action}; its PR was not read: {why}', 'no reason given', '; look first at {}', '{} {says}', '`fleet order abandon {} --reason <text>`, then start it again', '{why}. Mend it, then `fleet order retry <id>`'];
   // What stands in the place of each value.
   const filled = (text) =>
     text
@@ -55,6 +55,10 @@ test('a sentence inside another one is said in French too', () => {
   assert.equal(
     say('the threat review failed 2 times: no space left. Mend it, then `fleet order retry web-1`'),
     'La relecture de sécurité a échoué 2 fois : no space left. Corrige la cause, puis relance les relectures',
+  );
+  assert.equal(
+    say('its agent writes the plan; its PR was not read: gh: HTTP 502'),
+    'Écrit le plan. Sa PR n’a pas pu être lue : gh: HTTP 502',
   );
   assert.equal(say('something new'), 'something new');
 });

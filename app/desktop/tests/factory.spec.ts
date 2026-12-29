@@ -22,7 +22,7 @@ const reading = order('export', 'reviewing', now, {
     'review.threat': { state: 'waiting', why: 'round 1 runs' },
     'plan.archived': { state: 'missing', why: 'the plan is not archived with `fleet order archive <path>`' },
   }),
-  reviews: [{ axis: 'logic', round: 1, findings: [{ severity: 'medium', text: 'An empty list writes no header.' }], questions: [], notReviewed: [] }],
+  reviews: [{ axis: 'logic', round: 1, findings: [{ severity: 'medium', text: 'An empty list writes no header.' }], questions: [], notReviewed: [], omitted: 0 }],
 });
 const over = order('menu', 'delivered', now, { title: 'Garder le menu ouvert', missingAtMerge: ['review.logic'] });
 
@@ -62,7 +62,7 @@ test('An order that moves shows by itself, and a reading that fails keeps the la
   const { chat } = await start(page, [reading]);
   await tool(page, 'Usine');
   await expect(list(page).getByRole('region', { name: 'En cours' })).toBeVisible();
-  chat.factory.orders = [{ ...reading, phase: 'ready', who: 'owner', action: `merge ${pull.url} on GitHub`, evidence: evidence() }];
+  chat.factory.orders = [{ ...reading, movedAt: now, phase: 'ready', who: 'owner', action: `merge ${pull.url} on GitHub`, evidence: evidence() }];
   await page.clock.runFor(21_000);
   await expect(list(page).getByRole('region', { name: 'T’attend' })).toBeVisible();
   await expect(view(page)).toContainText('Fusionne la PR sur GitHub.');
@@ -86,6 +86,24 @@ test('The older orders come on demand', { tag: '@flow' }, async ({ page }) => {
   await list(page).getByRole('button', { name: 'Plus anciens' }).click();
   await expect(list(page).getByRole('button', { name: /Ordre/ })).toHaveCount(3);
   await expect(list(page).getByRole('button', { name: 'Plus anciens' })).toHaveCount(0);
+});
+
+test('An order that closes while the older ones are shown leaves no gap', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  const { chat } = await open(page, undefined, true, true, {
+    now,
+    prepare: (chat) => {
+      chat.factory.enabled = true;
+      chat.factory.size = 2;
+      chat.factory.orders = ['a', 'b', 'c', 'd'].map((id) => order(id, 'delivered', now));
+    },
+  });
+  await tool(page, 'Usine');
+  await list(page).getByRole('button', { name: 'Plus anciens' }).click();
+  await expect(list(page).getByRole('button', { name: /Ordre/ })).toHaveCount(4);
+  chat.factory.orders = [order('new', 'delivered', now), ...chat.factory.orders];
+  await page.clock.runFor(21_000);
+  await expect(list(page).getByRole('button', { name: /Ordre/ })).toHaveText([/new/, /Ordre a/, /Ordre b/, /Ordre c/, /Ordre d/]);
 });
 
 test('Without an order the factory says how to start one', { tag: '@flow' }, async ({ page }) => {

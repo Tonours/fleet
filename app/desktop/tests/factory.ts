@@ -22,7 +22,7 @@ export function order(id: string, phase: OrderPhase, now: number, own: Partial<F
   const steps = entered.map((phase, i) => ({ phase, at: first + i * 20 * minute }));
   return {
     id, project: 'web', slug: id, title: `Ordre ${id}`, phase, who: closed ? 'nobody' : 'agent',
-    action: closed ? `the order is ${phase}` : 'its agent builds the plan', hold: null, stale: false, thread: 'working',
+    action: closed ? `the order is ${phase}` : 'its agent builds the change', hold: null, stale: false, thread: 'working',
     pr: null, evidence: evidence(), createdAt: first, closedAt: closed ? steps.at(-1)!.at : null, movedAt: steps.at(-1)!.at,
     tally: {
       ...none,

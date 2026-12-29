@@ -16,6 +16,8 @@ const PAGE: usize = 25;
 const TITLE_CHARS: usize = 200;
 /// Facts of one order, the last ones: a page stays small enough to read.
 const FACTS: usize = 200;
+/// Findings and questions of one review, each up to 4,000 characters.
+const FOUND: usize = 50;
 
 /// Each phase the order entered, with when.
 fn steps(facts: &[OrderFact]) -> Vec<(OrderPhase, i64)> {
@@ -131,7 +133,14 @@ impl Orders {
         let fields = record(params)?;
         only(&fields, &["order", "before"], METHOD)?;
         let now = iso_string(now_ms());
-        if let Some(id) = optional_text(&fields, "order")? {
+        let before = optional_text(&fields, "before")?;
+        let asked = optional_text(&fields, "order")?;
+        if before.is_some() && asked.is_some() {
+            return Err(CallError::Range(format!(
+                "{METHOD} takes `order` or `before`, not both"
+            )));
+        }
+        if let Some(id) = asked {
             let order = self.known(&id)?;
             let facts = self.storage.order_facts(&id)?;
             let (judgement, _) = self.judged(&order)?;
@@ -141,7 +150,18 @@ impl Orders {
                 .map(|(phase, at)| json!({ "phase": phase, "at": at }))
                 .collect();
             shown["evidence"] = json!(judgement.evidence);
-            shown["reviews"] = json!(review::findings(&facts));
+            let mut reviews = review::findings(&facts);
+            for review in &mut reviews {
+                let mut omitted = 0;
+                for key in ["findings", "questions"] {
+                    if let Some(all) = review[key].as_array_mut() {
+                        omitted += all.len().saturating_sub(FOUND);
+                        all.truncate(FOUND);
+                    }
+                }
+                review["omitted"] = json!(omitted);
+            }
+            shown["reviews"] = json!(reviews);
             shown["missingAtMerge"] =
                 last(&facts, "pull").map_or(Value::Null, |fact| fact.body["missing"].clone());
             let early = facts.len().saturating_sub(FACTS);
@@ -149,7 +169,6 @@ impl Orders {
             shown["earlier"] = json!(early);
             return Ok(json!({ "version": 1, "at": now, "order": shown }));
         }
-        let before = optional_text(&fields, "before")?;
         if let Some(before) = &before
             && self
                 .storage

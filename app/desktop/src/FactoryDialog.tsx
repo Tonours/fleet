@@ -49,6 +49,12 @@ const titleOf = (order: OrderRow) => order.title ?? order.slug;
 const stateOf = (order: OrderRow) =>
   order.closedAt !== null || order.who === 'owner' ? phases[order.phase] : `${phases[order.phase]} · ${mover(order)}`;
 
+/** Two lists of closed orders, the newer reading of each one kept. */
+const joined = (first: OrderRow[], then: OrderRow[]) => [
+  ...first,
+  ...then.filter(({ id }) => !first.some((row) => row.id === id)),
+];
+
 function Line({ order, now, chosen, choose }: { order: OrderRow; now: string; chosen: boolean; choose: () => void }) {
   return (
     <li>
@@ -177,7 +183,7 @@ function Detail({ order, now }: { order: FullOrder; now: string }) {
       </ol>
 
       <div>
-        {reviews.map(({ axis, round, findings, questions }) => {
+        {reviews.map(({ axis, round, findings, questions, omitted }) => {
           const all = [...(findings ?? []), ...(questions ?? [])];
           return (
             <Disclosure
@@ -189,6 +195,7 @@ function Detail({ order, now }: { order: FullOrder; now: string }) {
                   <span className="font-medium">{severities[one.severity] ?? 'Question'}</span> · {one.text}
                 </p>
               ))}
+              {omitted > 0 && <p className="text-sm/5 text-muted-foreground">{omitted} de plus dans le rapport.</p>}
             </Disclosure>
           );
         })}
@@ -232,53 +239,66 @@ interface Props {
  */
 export function Factory({ scope, connection, close }: Props) {
   const [page, setPage] = useState<OrderPage>();
-  const [older, setOlder] = useState<{ rows: OrderRow[]; next: string | null }>();
+  /** Every closed order read so far, the latest first. One that leaves the first page keeps its place. */
+  const [closed, setClosed] = useState<OrderRow[]>([]);
+  /** Where the older ones go on, once some were asked for. */
+  const [older, setOlder] = useState<{ next: string | null }>();
   const [picked, pick] = useState<string>();
   const [order, setOrder] = useState<FullOrder>();
   const [failure, setFailure] = useState<string>();
   const [busy, setBusy] = useState(false);
   const detail = useRef<HTMLDivElement>(null);
 
-  const closed = page ? [...page.closed, ...(older?.rows ?? []).filter(({ id }) => !page.closed.some((row) => row.id === id))] : [];
   const all = page ? groups({ open: page.open, closed }) : [];
   const chosen = picked ?? all[0]?.rows[0].id;
-  // A result belongs to the link and to the order that asked for it.
-  const wanted = useRef(chosen);
-  wanted.current = chosen;
+  /** Changes when the chosen order does: it is then read at once. */
+  const moved = [...(page?.open ?? []), ...closed].find(({ id }) => id === chosen)?.movedAt;
+  const fail = (error: unknown) => setFailure(failures[failureOf(error)] ?? 'Lecture impossible');
 
+  // One reading at a time: a late answer never covers a newer one.
   useEffect(() => {
     if (!connection) return;
     let live = true;
+    let timer: ReturnType<typeof setTimeout>;
     const read = async () => {
       try {
-        const reply = await exchange(scope, 'orders', {});
+        const reply = (await exchange(scope, 'orders', {})) as OrderPage;
         if (!live) return;
-        setPage(reply as OrderPage);
+        setPage(reply);
+        setClosed((known) => joined(reply.closed, known));
         setFailure(undefined);
       } catch (error) {
-        if (live) setFailure(failures[failureOf(error)] ?? 'Lecture impossible');
+        if (live) fail(error);
       }
+      if (live) timer = setTimeout(() => void read(), again);
     };
     void read();
-    const timer = setInterval(() => void read(), again);
     return () => {
       live = false;
-      clearInterval(timer);
+      clearTimeout(timer);
     };
   }, [connection]);
 
-  // The order is read again with the page that shows it.
+  // The order goes on being read while it is chosen, whatever the list does meanwhile.
   useEffect(() => {
-    if (!connection || !chosen || !page) return;
+    if (!connection || !chosen) return;
     let live = true;
-    exchange(scope, 'orders', { order: chosen }).then(
-      (reply) => live && 'order' in reply && setOrder(reply.order),
-      (error: unknown) => live && setFailure(failures[failureOf(error)] ?? 'Lecture impossible'),
-    );
+    let timer: ReturnType<typeof setTimeout>;
+    const read = async () => {
+      try {
+        const reply = await exchange(scope, 'orders', { order: chosen });
+        if (live && 'order' in reply) setOrder(reply.order);
+      } catch (error) {
+        if (live) fail(error);
+      }
+      if (live) timer = setTimeout(() => void read(), again);
+    };
+    void read();
     return () => {
       live = false;
+      clearTimeout(timer);
     };
-  }, [connection, chosen, page]);
+  }, [connection, chosen, moved]);
 
   async function more() {
     const before = older ? older.next : page?.next;
@@ -286,9 +306,10 @@ export function Factory({ scope, connection, close }: Props) {
     setBusy(true);
     try {
       const reply = (await exchange(scope, 'orders', { before })) as OrderPage;
-      setOlder((known) => ({ rows: [...(known?.rows ?? []), ...reply.closed], next: reply.next }));
+      setClosed((known) => joined(known, reply.closed));
+      setOlder({ next: reply.next });
     } catch (error) {
-      setFailure(failures[failureOf(error)] ?? 'Lecture impossible');
+      fail(error);
     }
     setBusy(false);
   }
@@ -336,7 +357,7 @@ export function Factory({ scope, connection, close }: Props) {
             {page.projects.length
               ? 'Un ordre porte une demande jusqu’à une PR prête à fusionner : plan, code, contrôles, relecture. Lance le premier avec '
               : 'Pour ouvrir l’usine à un projet, ajoute dans son fichier de configuration la ligne '}
-            <code>{page.projects.length ? `fleet order start ${page.projects[0]}` : 'orders: true'}</code>.
+            <code>{page.projects.length ? `fleet order start ${page.projects[0]} --slug <nom> --task "<demande>"` : 'orders: true'}</code>.
           </p>
         </div>
       )}

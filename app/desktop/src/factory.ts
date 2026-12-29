@@ -68,6 +68,8 @@ export interface FullOrder extends OrderRow {
     findings: Finding[] | null;
     questions: Finding[] | null;
     notReviewed: string[] | null;
+    /** Findings and questions that the daemon left out. */
+    omitted: number;
   }[];
   missingAtMerge: string[] | null;
   facts: OrderFact[];
@@ -188,6 +190,7 @@ const said: [RegExp, (...values: string[]) => string][] = [
   [/^the change still moves after (\d+) (\w+) reviews$/, (n, one) => `Le changement bouge encore après ${n} relectures ${axis(one)}`],
   [/^the (\w+) review failed (\d+) times: (.+)$/s, (one, n, why) => `La relecture ${axis(one)} a échoué ${n} fois : ${why}`],
   // Who acts next, and on what.
+  [/^(.+); its PR was not read: (.+)$/s, (work, why) => `${say(work)}. Sa PR n’a pas pu être lue : ${why}`],
   [
     /^merge (\S+) on GitHub(?:; look first at (.+))?$/s,
     (_, tests) => `Fusionne la PR sur GitHub${tests ? `. Regarde d’abord ${tests}` : ''}`,
@@ -196,7 +199,7 @@ const said: [RegExp, (...values: string[]) => string][] = [
   [/^reads the PR again; the last try failed: (.+)$/s, (why) => `Relit la PR, le dernier essai a échoué : ${why}`],
   [/^reads the PR again after its start$/, () => 'Relit la PR après son démarrage'],
   [/^the order is \w+$/, () => 'Plus rien à faire'],
-  [/^its agent builds the plan$/, () => 'Construit le plan'],
+  [/^its agent builds the change$/, () => 'Écrit le changement'],
   [/^its agent writes the plan$/, () => 'Écrit le plan'],
   [/^its thread is gone: .+$/, () => 'Son agent n’existe plus. Abandonne l’ordre, puis relance-le'],
   [/^its thread is resolved: .+$/, () => 'Son travail a été clos. Abandonne l’ordre, puis relance-le'],
@@ -280,7 +283,7 @@ export function factText({ kind, phase, axis: read, round, status }: OrderFact):
 }
 
 /** What the order took, in counts. A count of zero is left out. */
-export function took({ plans, versions, logic, threat, failed, high, wakes, retries }: Tally): string[] {
+export function took({ plans, versions, logic, threat, failed, high, wakes, stalls, retries }: Tally): string[] {
   const counts: [number, string, string][] = [
     [plans, 'plan remis', 'plans remis'],
     [versions, 'version', 'versions'],
@@ -289,6 +292,7 @@ export function took({ plans, versions, logic, threat, failed, high, wakes, retr
     [high, 'point grave trouvé', 'points graves trouvés'],
     [failed, 'relecture sans résultat', 'relectures sans résultat'],
     [wakes, 'réveil', 'réveils'],
+    [stalls, 'arrêt faute de progrès', 'arrêts faute de progrès'],
     [retries, 'relance de ta part', 'relances de ta part'],
   ];
   return counts.filter(([n]) => n > 0).map(([n, one, many]) => plural(n, one, many));

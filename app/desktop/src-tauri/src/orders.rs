@@ -126,6 +126,8 @@ struct Review {
     findings: Option<Vec<Finding>>,
     questions: Option<Vec<Finding>>,
     not_reviewed: Option<Vec<String>>,
+    #[serde(default)]
+    omitted: u64,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -263,7 +265,7 @@ mod tests {
         let mut order = row("web-1", "reviewing");
         order["steps"] = json!([{"phase":"admitted","at":1}]);
         order["reviews"] = json!([{"axis":"logic","round":1,"head":"abc","findings":[{"severity":"high","text":"x"}],
-            "questions":[],"attackTests":null,"notReviewed":[]}]);
+            "questions":[],"attackTests":null,"notReviewed":[],"omitted":0}]);
         order["missingAtMerge"] = json!(null);
         order["facts"] = json!([{"kind":"submit","by":"agent","at":3}]);
         order["earlier"] = json!(0);

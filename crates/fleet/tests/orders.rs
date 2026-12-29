@@ -1818,6 +1818,25 @@ fn a_change_handed_over_whose_check_fails_still_wakes_its_agent() {
             .submit(&thread, Some(&said))
             .await
             .expect("submit");
+        // A review of the version before still runs.
+        let order = made.line.env.storage.order(&made.line.id);
+        let order = order.expect("read").expect("order");
+        let started = json!({"axis": "logic", "round": 1, "run": 1});
+        let env = &made.line.env;
+        let step = env
+            .storage
+            .step_order(&order, order.phase, "review", "daemon", &started);
+        assert!(step.expect("step"));
+        let place = format!("{}/orders/{}/logic-1.json", made.line.env.dir, made.line.id);
+        let mut alive = std::process::Command::new("sh")
+            .args(["-c", "read -r _", "run-reviewer", &place])
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .expect("a reviewer");
+        made.asleep(|_| true).await;
+        assert!(wakes(&made.line.env).is_empty(), "a review runs");
+        alive.kill().expect("killed");
+        alive.wait().expect("ended");
         made.asleep(|_| wakes(&made.line.env).len() == 1).await;
         let told = &wakes(&made.line.env)[0];
         assert!(told.contains("checks.required: test failed"), "{told}");

@@ -4,6 +4,7 @@
 use super::Orders;
 use super::judge::{CHECKS, PLAN, Piece, Standing};
 use super::look::{CheckState, Pull};
+use super::review::{Axis, unended};
 use crate::daemon::socket::CallResult;
 use crate::storage::db::OrderFact;
 use serde_json::{Value, json};
@@ -47,10 +48,9 @@ pub fn stalled(evidence: &[Piece], facts: &[OrderFact], pull: Option<&Pull>) -> 
 }
 
 /// Whether a wake asked for when the record held `at` facts still says what is
-/// left.
+/// left. A PR that moved since is judged again first.
 pub fn still_due(facts: &[OrderFact], at: usize) -> bool {
-    let mut later = facts.iter().skip(at);
-    later.all(|fact| ["pull", WAKE].contains(&fact.kind.as_str()))
+    facts.iter().skip(at).all(|fact| fact.kind == WAKE)
 }
 
 /// What the agent has to give now, none while anything else runs or is unknown.
@@ -108,6 +108,13 @@ impl Orders {
         }
         let body = about(&owed, pull.as_ref());
         let facts = self.storage.order_facts(id)?;
+        // Red checks do not hide a review of the version before.
+        if Axis::ALL
+            .iter()
+            .any(|axis| unended(&facts, *axis).is_some())
+        {
+            return Ok(());
+        }
         let woken = given(&facts).take_while(|fact| is_about(fact, WAKE, &body));
         let woken = woken.count();
         let patience = REST_MS * [1, 3, 9][woken.min(2)];

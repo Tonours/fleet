@@ -54,6 +54,8 @@ test('a refusal of what the window asks has its French words', () => {
     ...sentences(part('orders.rs', '    pub async fn start(', '    fn started(')),
     ...sentences(part('orders.rs', '    pub async fn retry(', '\n    }\n')),
     ...sentences(part('orders.rs', '    pub fn abandon(', '\n    }\n')),
+    ...sentences(part('orders/study.rs', '    fn study(', '    /// What the script is told')).filter((text) => /refused/.test(text)),
+    ...sentences(part('orders/study.rs', '    pub(super) fn study_now(', '    async fn carry(')).filter((text) => /refused/.test(text)),
   ].filter((text) => !/^the order closed while/.test(text));
   assert.ok(written.length >= 6, String(written.length));
   const left = written.map((text) => text.replace(/\{\w*\}/g, '3')).filter((text) => refusal(text) === text);

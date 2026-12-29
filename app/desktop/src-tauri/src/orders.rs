@@ -159,6 +159,62 @@ pub struct Full {
     earlier: u64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum StudyStatus {
+    Running,
+    Complete,
+    Failed,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LastStudy {
+    status: StudyStatus,
+    orders: u64,
+    started_at: Option<i64>,
+    ended_at: Option<i64>,
+    reason: Option<String>,
+    model: Option<String>,
+    partial: Option<u64>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Quote {
+    order: String,
+    quote: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Decision {
+    Open,
+    Started,
+    Dismissed,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Improvement {
+    id: String,
+    target: String,
+    title: String,
+    cause: String,
+    request: String,
+    proof: String,
+    evidence: Vec<Quote>,
+    state: Decision,
+    work: Option<String>,
+}
+
+/// What a reader found in the traces of the last orders.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Study {
+    every: u64,
+    unread: u64,
+    last: Option<LastStudy>,
+    improvements: Vec<Improvement>,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Reply {
@@ -175,6 +231,8 @@ pub enum Reply {
         /// How many changes of its line are proposed for a project.
         #[serde(default)]
         lessons: BTreeMap<String, u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        study: Option<Box<Study>>,
         open: Vec<Row>,
         closed: Vec<Row>,
         next: Option<String>,
@@ -217,12 +275,18 @@ impl Reply {
                 open,
                 closed,
                 next,
+                study,
                 ..
             } => {
                 let mut seen = HashSet::new();
                 *version == 1
                     && request.order.is_none()
                     && (request.before.is_none() || open.is_empty())
+                    && study.as_ref().is_none_or(|study| {
+                        let mut ids = HashSet::new();
+                        let all = &study.improvements;
+                        all.iter().all(|one| named(&one.id) && ids.insert(&one.id))
+                    })
                     && open.iter().all(|row| row.closed_at.is_none())
                     && closed.iter().all(|row| row.closed_at.is_some())
                     && open
@@ -262,8 +326,16 @@ mod tests {
         })
     }
 
+    fn study() -> Value {
+        json!({"every":10, "unread":2,
+            "last":{"status":"complete","orders":10,"startedAt":1,"endedAt":2,"reason":null,
+                "model":"m","partial":1},
+            "improvements":[{"id":"i1-1","target":"web","title":"Name the check","cause":"c","request":"r",
+                "proof":"p","evidence":[{"order":"login","quote":"q"}],"state":"open","work":null}]})
+    }
+
     fn page() -> Value {
-        json!({"version":1, "at":"now", "projects":["web"], "lessons":{"web":1}, "open":[row("web-1","reviewing")],
+        json!({"version":1, "at":"now", "projects":["web"], "lessons":{"web":1}, "study":study(), "open":[row("web-1","reviewing")],
             "closed":[row("web-0","delivered")], "next":"web-0"})
     }
 
@@ -296,6 +368,10 @@ mod tests {
             "high"
         );
         assert_eq!(shown["order"]["reviews"][0]["head"], json!(null));
+        let mut older = page();
+        older.as_object_mut().unwrap().remove("study");
+        let shown = serde_json::to_value(reading(&first, older.clone()).unwrap()).unwrap();
+        assert_eq!(shown, older);
         assert!(reading(&first, one()).is_err());
         assert!(reading(&full, page()).is_err());
         assert!(reading(&asked(json!({"order":"web-2"})), one()).is_err());
@@ -315,6 +391,9 @@ mod tests {
             ("/closed/0/closedAt", json!(null)),
             ("/open/0/pr/url", json!("javascript:alert(1)")),
             ("/next", json!("web-1")),
+            ("/study/last/status", json!("lost")),
+            ("/study/improvements/0/id", json!("../x")),
+            ("/study/improvements/0/state", json!("merged")),
         ] {
             let mut wrong = page();
             *wrong.pointer_mut(path).unwrap() = value;

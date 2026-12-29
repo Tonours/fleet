@@ -141,6 +141,9 @@ impl Orders {
             "start" => self.start(Some(&fields)).await,
             "retry" => self.retry(Some(&fields)).await,
             "abandon" => self.abandon(Some(&fields)),
+            "study" => self.study_now(),
+            "improve" => self.improve(&text(&record(Some(&fields))?, "id")?).await,
+            "dismiss" => self.set_aside(&text(&record(Some(&fields))?, "id")?),
             _ => return Err(CallError::Range(format!("{ACT} takes no act {act}"))),
         };
         let (order, refused) = match done {
@@ -232,6 +235,7 @@ impl Orders {
             "at": now,
             "projects": projects,
             "lessons": lessons,
+            "study": self.studied()?,
             "open": rows(&open)?,
             "closed": rows(&closed)?,
             "next": closed.last().filter(|_| more).map(|order| &order.id),

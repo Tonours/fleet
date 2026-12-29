@@ -394,7 +394,7 @@ struct Route {
 
 impl Orders {
     /// The folder Etabli's workflow is installed from. Its scripts are beside it.
-    fn etabli(&self) -> Result<PathBuf, String> {
+    pub(super) fn etabli(&self) -> Result<PathBuf, String> {
         let workflow = self.workflow.canonicalize();
         let workflow = workflow.map_err(|e| format!("{}: {e}", self.workflow.display()))?;
         let root = workflow.parent().map(Path::to_path_buf);

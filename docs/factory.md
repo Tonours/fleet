@@ -44,6 +44,8 @@ A project can ask for more than the recipe, never for less: its own steps, reser
 
 When the same trouble comes back in the last orders, Fleet proposes one addition for it. You add it or set it aside, then see in how many orders the trouble came before and after ([ADR 0057](adr/0057-a-line-learns-only-by-its-owner.md)).
 
+Every ten closed orders, a model also reads what their agents did and proposes three improvements at most, of the code, of Fleet or of Etabli's rules. Each one shows its cause and quotes. You start it or set it aside, and you merge its PR ([ADR 0058](adr/0058-a-model-reads-the-traces-of-orders-and-its-owner-picks.md)). `fleet order study --run` asks for one now.
+
 ## What it does not do
 
 - It takes one kind of change, at Etabli's `standard` tier. A change that needs a higher one stops.

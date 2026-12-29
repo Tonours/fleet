@@ -32,6 +32,7 @@ import {
   type Station,
 } from './factory';
 import { Acts, LineEditor, NewOrder } from './FactoryLine';
+import { Studied } from './FactoryStudy';
 import { WebLink } from './WebLink';
 
 /** How often an open window reads again. The daemon looks at each order about once a minute. */
@@ -227,8 +228,8 @@ function Detail({ order, now, acts }: { order: FullOrder; now: string; acts?: Re
   );
 }
 
-/** What the right side shows: an order, the line of a project, or a request to write. */
-type Pick = { order: string } | { line: string } | 'new';
+/** What the right side shows: an order, the line of a project, a request to write, or what the traces show. */
+type Pick = { order: string } | { line: string } | 'new' | 'study';
 
 interface Props {
   scope: Scope;
@@ -263,8 +264,12 @@ export function Factory({ scope, connection, close }: Props) {
   const acts = !!scope.board.desktop.lines;
   /** A project can stop taking orders while one of its own goes on. */
   const own = acts && !!page?.projects.length;
+  /** What the traces show, for the one who can act on it. */
+  const study = acts ? page?.study : undefined;
+  const proposed = study?.improvements.filter(({ state }) => state === 'open').length ?? 0;
   /** Changes when the chosen order does: it is then read at once. */
-  const moved = [...(page?.open ?? []), ...past.rows].find(({ id }) => id === chosen)?.movedAt;
+  const known = [...(page?.open ?? []), ...past.rows];
+  const moved = known.find(({ id }) => id === chosen)?.movedAt;
   const why = (error: unknown) => failures[failureOf(error)] ?? 'Lecture impossible';
 
   // One reading at a time: a late answer never covers a newer one.
@@ -418,6 +423,23 @@ export function Factory({ scope, connection, close }: Props) {
                 Plus anciens
               </Button>
             )}
+            {study && (own || study.last || study.unread > 0) && (
+              <section aria-label="Améliorer" className="grid gap-1">
+                <h3 className="m-0 px-3 text-xs/5 font-medium text-muted-foreground">Améliorer</h3>
+                <button type="button" aria-current={right === 'study' || undefined} onClick={() => go('study')} className={entry}>
+                  <span className="text-sm/5 font-medium">Analyse des traces</span>
+                  <span className="text-xs/5 text-muted-foreground">
+                    {study.last?.status === 'running'
+                      ? 'en cours'
+                      : proposed > 0
+                        ? `${proposed} ${proposed > 1 ? 'propositions' : 'proposition'}`
+                        : study.unread < study.every
+                          ? `${study.unread} sur ${study.every} ordres pour la prochaine`
+                          : `${study.unread} ordres à lire`}
+                  </span>
+                </button>
+              </section>
+            )}
             {own && (
               <section aria-label="Lignes" className="grid gap-1">
                 <h3 className="m-0 px-3 text-xs/5 font-medium text-muted-foreground">Lignes</h3>
@@ -457,6 +479,16 @@ export function Factory({ scope, connection, close }: Props) {
               />
             )}
             {lineOf && <LineEditor key={lineOf} scope={scope} project={lineOf} offline={!connection} />}
+            {right === 'study' && study && (
+              <Studied
+                scope={scope}
+                study={study}
+                now={now}
+                offline={!connection}
+                acted={() => setActed((n) => n + 1)}
+                opens={(work) => (known.some(({ id }) => id === work) ? () => go({ order: work }) : undefined)}
+              />
+            )}
             {right === 'new' && (
               <NewOrder
                 scope={scope}

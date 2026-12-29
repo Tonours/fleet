@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { evidence, order, plain, type factoryPeer } from './factory';
 import { menu, open, tool } from './rig';
-import type { FullOrder } from '../src/factory';
+import type { FullOrder, Improvement } from '../src/factory';
 
 type Factory = ReturnType<typeof factoryPeer>;
 const now = Date.parse('2026-12-15T10:00:00Z');
@@ -323,4 +323,54 @@ test('What came back in the last orders is proposed, and only the owner adds it'
     await expect(editor(page).getByRole('button', { name: 'Enregistrer' })).toHaveCount(0);
   }
   expect(chat.factory.lines.web.workflow).toEqual({ ...plain, keep: ['db'], guidance: ['Utilise npm.'], dismissed: ['stall', 'tests'] });
+});
+
+test('What the traces show is proposed with its proof, and starts only when the owner says so', { tag: '@flow' }, async ({ page }) => {
+  const found = (id: string, target: string, title: string): Improvement => ({
+    id, target, title, cause: 'Chaque agent cherche la commande des tests.', request: 'Écris la commande dans le README.',
+    proof: 'Le prochain ordre la lance du premier coup.', evidence: [{ order: 'export', quote: 'npm test: missing script' }], state: 'open', work: null,
+  });
+  const { chat } = await factory(page, [over], (peer) => {
+    // No project takes orders any more: the ones that closed can still be read.
+    peer.projects = [];
+    peer.study = { every: 10, unread: 3, last: null, improvements: [] };
+  });
+  await tool(page, 'Usine');
+  const entry = list(page).getByRole('button', { name: /Analyse des traces/ });
+  await expect(entry).toContainText('3 sur 10 ordres pour la prochaine');
+  await entry.click();
+  const study = view(page).getByRole('article', { name: 'Analyse des traces' });
+  await expect(study).toContainText('Aucune analyse pour l’instant.');
+  await study.getByRole('button', { name: 'Analyser maintenant' }).click();
+  await expect(study).toContainText('Analyse de 3 ordres en cours');
+  await expect(study.getByRole('button', { name: 'Analyser maintenant' })).toHaveCount(0);
+
+  chat.factory.study = {
+    every: 10, unread: 0,
+    last: { status: 'complete', orders: 3, startedAt: now, endedAt: now, reason: null, model: 'gpt-x', partial: 1 },
+    improvements: [found('i1-1', 'web', 'Dire comment lancer les tests'), found('i1-2', 'etabli', 'Raccourcir la consigne')],
+  };
+  await page.keyboard.press('Escape');
+  await tool(page, 'Usine');
+  await expect(entry).toContainText('2 propositions');
+  await entry.click();
+  await expect(study).toContainText('Traces incomplètes pour 1 ordre');
+  const proposed = study.getByRole('region', { name: 'Propositions' }).locator(':scope > ul > li');
+  await proposed.first().getByText('Ce que montrent les traces · 1 extrait').click();
+  await expect(proposed.first()).toContainText('« npm test: missing script »');
+  await proposed.first().getByText('Ce que recevra l’agent').click();
+  await expect(proposed.first().getByText('Écris la commande dans le README.')).toBeVisible();
+
+  chat.factory.refusal = 'order study refused: no project holds etabli any more';
+  await proposed.last().getByRole('button', { name: 'Lancer sur etabli' }).click();
+  await expect(study.getByRole('alert')).toContainText('Fleet n’a plus de projet pour etabli.');
+  chat.factory.refusal = undefined;
+  await proposed.last().getByRole('button', { name: 'Écarter' }).click();
+  await expect(proposed).toHaveCount(1);
+  await proposed.first().getByRole('button', { name: 'Lancer sur web' }).click();
+  await expect(proposed).toHaveCount(0);
+  expect(chat.factory.acted.map((one) => one.act)).toEqual(['study', 'improve', 'dismiss', 'improve']);
+  await study.getByText('Dire comment lancer les tests · lancée sur web').click();
+  await study.getByRole('button', { name: 'Voir l’ordre' }).click();
+  await expect(view(page).getByRole('heading', { level: 3, name: 'Ordre fait-i1-1' })).toBeVisible();
 });

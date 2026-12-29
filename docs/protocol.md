@@ -284,6 +284,8 @@ GitHub nothing and moves nothing.
   review its findings and questions past the first 50 of each. A fact has its
   kind, date and producer, never the text of an agent.
 - `lessons` in a page gives, for each project that has some, how many proposals its line waits on.
+- `study` in a page without `before` is what the last study of the traces found: `unread` closed orders out of `every`,
+  the `last` one or null, and its `improvements`, each `open`, `started` with its `work`, or `dismissed`. Older daemons leave it out.
 - A row says `who` acts next (`agent`, `owner`, `fleet` or `github`) and on what in `action`.
   `hold` says why an order waits for its owner.
 - `tally` counts what the order took: `ms` in each phase, `plans`, `versions` handed over,
@@ -294,7 +296,7 @@ GitHub nothing and moves nothing.
 recipe. To replace it, pass the whole `workflow`, each key present, and the `revision` that was read, absent when it
 was null. Its reply has the `lessons` that the last orders propose, each with what to `add` and the `orders` it
 comes from, and the `effects` of what the line already answers. `desktop-order` acts on one order: `act` is `start` with `project`, `slug` and `task`,
-`retry` with `id`, or `abandon` with `id` and `reason`. A second `start` with the same request
+`retry` with `id`, `abandon` with `id` and `reason`, `study` alone, or `improve` or `dismiss` with the `id` of an improvement. `improve` answers the order or the thread it started. A second `start` with the same request
 answers the order that goes on.
 
 Both answer what Fleet refuses in `refused`, as a sentence, and not as an error: an error `refused`
@@ -484,6 +486,7 @@ version. Parameters below are required unless marked optional. Use the
 | `order-show` | `owner-terminal` | Optional `id` | Open orders, or one order with its `evidence`, `pull`, `hold` and steps | `internal` |
 | `order-retry` | `owner-terminal` | `id` | The order | `internal` |
 | `order-workflow` | `owner-terminal` | `project` | The [line of the project](cli.md#fleet-order-workflow-project) | `internal` |
+| `order-study` | `owner-terminal` | Nothing, or `act`: `run`, or `start` or `dismiss` with `id` | What the [last study](cli.md#fleet-order-study---run----start-improvement-id----dismiss-improvement-id) found, or the `id` acted on | `internal` |
 | `order-status` | `session` | None | The caller's order: `phase`, `next`, `evidence` and the last `reviews` | `internal` |
 | `order-submit` | `session` | `checks` and `spec`, optional `findings`, `tests` and `noThreat`, and `steps`, one text by name for each step the project asks: what the agent says it did | As `order-status` | `internal` |
 | `order-start` | `owner-terminal` | `project`, `slug`, `task`, optional `repo` | Order and whether this call created it | `internal` |

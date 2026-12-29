@@ -1,0 +1,182 @@
+//! What a reader of the last orders' traces found (migration 103), and what the
+//! owner made of it.
+use super::*;
+use serde_json::json;
+
+string_enum!(StudyStatus {
+    Running => "running",
+    Complete => "complete",
+    Failed => "failed",
+});
+
+string_enum!(ImprovementState {
+    Open => "open",
+    Started => "started",
+    Dismissed => "dismissed",
+});
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Study {
+    pub seq: i64,
+    /// The orders it read, by id.
+    pub orders: Vec<String>,
+    pub status: StudyStatus,
+    pub body: Value,
+    pub started_at: String,
+    pub ended_at: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Improvement {
+    pub id: String,
+    /// The study that named it.
+    pub study: i64,
+    pub body: Value,
+    pub state: ImprovementState,
+    /// The order or the thread that carries it.
+    pub work: Option<String>,
+}
+
+fn study_row(row: &Row<'_>) -> rusqlite::Result<Study> {
+    Ok(Study {
+        seq: row.get("seq")?,
+        orders: serde_json::from_str(&row.get::<_, String>("orders")?).unwrap_or_default(),
+        status: row.get("status")?,
+        body: json_column(row, "body")?,
+        started_at: row.get("started_at")?,
+        ended_at: row.get("ended_at")?,
+    })
+}
+
+fn improvement_row(row: &Row<'_>) -> rusqlite::Result<Improvement> {
+    Ok(Improvement {
+        id: row.get("id")?,
+        study: row.get("study")?,
+        body: json_column(row, "body")?,
+        state: row.get("state")?,
+        work: row.get("work")?,
+    })
+}
+
+impl Storage {
+    /// The closed orders that no complete study read, the last one first.
+    pub fn unstudied_orders(&self, limit: usize) -> Result<Vec<String>, StorageError> {
+        self.with("read unstudied orders", |conn| {
+            query_all(
+                conn,
+                "SELECT id FROM factory_orders o WHERE closed_at IS NOT NULL AND NOT EXISTS (
+                    SELECT 1 FROM factory_studies s, json_each(s.orders) read
+                    WHERE s.status = 'complete' AND read.value = o.id)
+                    ORDER BY closed_at DESC, rowid DESC LIMIT ?",
+                [i64::try_from(limit).unwrap_or(i64::MAX)],
+                |row| row.get(0),
+            )
+        })
+    }
+
+    pub fn last_study(&self) -> Result<Option<Study>, StorageError> {
+        self.with("read last study", |conn| {
+            query_one(
+                conn,
+                "SELECT * FROM factory_studies ORDER BY seq DESC LIMIT 1",
+                [],
+                study_row,
+            )
+        })
+    }
+
+    pub fn study(&self, seq: i64) -> Result<Option<Study>, StorageError> {
+        self.with("read study", |conn| {
+            query_one(
+                conn,
+                "SELECT * FROM factory_studies WHERE seq = ?",
+                [seq],
+                study_row,
+            )
+        })
+    }
+
+    /// Records a study before it runs. `None` while another one runs.
+    pub fn begin_study(&self, orders: &[String]) -> Result<Option<i64>, StorageError> {
+        self.with("begin study", |conn| {
+            let added = execute(
+                conn,
+                "INSERT INTO factory_studies (orders, status, started_at) VALUES (?, 'running', ?)
+                    ON CONFLICT DO NOTHING",
+                params![js_stringify(&json!(orders)), now()],
+            )?;
+            Ok((added == 1).then(|| conn.last_insert_rowid()))
+        })
+    }
+
+    /// Ends a running study with what it says, and keeps its improvements for the
+    /// owner, in one transaction. Answers whether it still ran.
+    pub fn end_study(
+        &self,
+        seq: i64,
+        status: StudyStatus,
+        body: &Value,
+        improvements: &[Value],
+    ) -> Result<bool, StorageError> {
+        self.with("end study", |conn| {
+            transaction(conn, true, || {
+            let ended = execute(
+                conn,
+                "UPDATE factory_studies SET status = ?, body = ?, ended_at = ? WHERE seq = ? AND status = 'running'",
+                params![status, js_stringify(body), now(), seq],
+            )?;
+            if ended == 0 {
+                return Ok(false);
+            }
+            for (at, one) in improvements.iter().enumerate() {
+                execute(
+                    conn,
+                    "INSERT INTO factory_improvements (id, study, body) VALUES (?, ?, ?)",
+                    params![format!("i{seq}-{}", at + 1), seq, js_stringify(one)],
+                )?;
+            }
+            Ok(true)
+            })
+        })
+    }
+
+    pub fn improvement(&self, id: &str) -> Result<Option<Improvement>, StorageError> {
+        self.with("read improvement", |conn| {
+            query_one(
+                conn,
+                "SELECT * FROM factory_improvements WHERE id = ?",
+                [id],
+                improvement_row,
+            )
+        })
+    }
+
+    /// Every improvement that waits for the owner, then the last `decided` ones.
+    pub fn improvements(&self, decided: usize) -> Result<Vec<Improvement>, StorageError> {
+        self.with("read improvements", |conn| {
+            query_all(
+                conn,
+                "SELECT * FROM factory_improvements WHERE state = 'open' OR id IN (
+                    SELECT id FROM factory_improvements WHERE state <> 'open' ORDER BY decided_at DESC, study DESC, id LIMIT ?)
+                    ORDER BY state <> 'open', decided_at DESC, study DESC, id",
+                [i64::try_from(decided).unwrap_or(i64::MAX)],
+                improvement_row,
+            )
+        })
+    }
+
+    /// Closes an open improvement: started on `work`, or set aside without one.
+    pub fn decide_improvement(&self, id: &str, work: Option<&str>) -> Result<bool, StorageError> {
+        let state = match work {
+            Some(_) => ImprovementState::Started,
+            None => ImprovementState::Dismissed,
+        };
+        self.with("decide improvement", |conn| {
+            Ok(execute(
+                conn,
+                "UPDATE factory_improvements SET state = ?, work = ?, decided_at = ? WHERE id = ? AND state = 'open'",
+                params![state, work, now(), id],
+            )? == 1)
+        })
+    }
+}

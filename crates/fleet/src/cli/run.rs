@@ -109,6 +109,7 @@ pub const USAGE: &str = "usage: fleet <command>
   order retry <order-id>
   order abandon <order-id> --reason <text>
   order workflow <project>
+  order study [--run | --start <improvement-id> | --dismiss <improvement-id>]
   automation list
   automation acknowledge <event>
   schedule list <after-routine-name>
@@ -374,6 +375,9 @@ fn command(name: &str) -> Option<Command> {
                 ("tests", Kind::Text),
                 ("no-threat", Kind::Text),
                 ("step", Kind::Many),
+                ("run", Kind::Flag),
+                ("start", Kind::Text),
+                ("dismiss", Kind::Text),
             ],
         ),
         "followup" => (
@@ -709,6 +713,18 @@ fn order_call(positionals: &[String], values: &Values) -> Result<Call, Refusal> 
         ("status", None) if takes(&[]) => Ok(Call::new("order-status", None)),
         ("show", None) if takes(&[]) => Ok(Call::new("order-show", None)),
         ("show", Some(id)) if takes(&[]) => Ok(Call::new("order-show", Some(json!({ "id": id })))),
+        ("study", None) if takes(&["run", "start", "dismiss"]) => {
+            let run = values.flag("run").then(|| json!({ "act": "run" }));
+            let on = |act: &str| values.text(act).map(|id| json!({ "act": act, "id": id }));
+            let mut acts = [run, on("start"), on("dismiss")].into_iter().flatten();
+            let act = acts.next();
+            if acts.next().is_some() {
+                return usage_error(
+                    "order study takes one of --run, --start <id> or --dismiss <id>",
+                );
+            }
+            Ok(Call::new("order-study", act).within(THREAD_TIMEOUT_MS))
+        }
         ("workflow", Some(project)) if takes(&[]) => Ok(Call::new(
             "order-workflow",
             Some(json!({ "project": project })),
@@ -721,7 +737,7 @@ fn order_call(positionals: &[String], values: &Values) -> Result<Call, Refusal> 
             Some(json!({ "id": id, "reason": values.required("reason")? })),
         )),
         _ => usage_error(
-            "order expects start <project> with --slug and a task, plan, submit --checks <text> --spec <text>, archive <path>, status, show [<order-id>], retry <order-id>, abandon <order-id> --reason <text> or workflow <project>",
+            "order expects start <project> with --slug and a task, plan, submit --checks <text> --spec <text>, archive <path>, status, show [<order-id>], retry <order-id>, abandon <order-id> --reason <text>, workflow <project> or study [--run | --start <id> | --dismiss <id>]",
         ),
     }
 }

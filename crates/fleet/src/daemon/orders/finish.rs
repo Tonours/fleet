@@ -1,8 +1,8 @@
 //! The last steps of an order, which need no agent: Fleet brings the base in,
 //! opens the PR for its owner's merge, and tells them when an order waits.
 
-use super::Orders;
 use super::judge::BASE;
+use super::{Orders, drive};
 use crate::daemon::socket::CallResult;
 use crate::daemon::threads::env_with_gh;
 use crate::harness::run::{ReadCommandOptions, read_command};
@@ -129,6 +129,10 @@ impl Orders {
         let mut held = BTreeMap::new();
         let mut unread = BTreeSet::new();
         for order in self.storage.open_orders()? {
+            // Nothing of an order put aside waits for its owner, read again or not.
+            if drive::suspended(&self.storage.order_facts(&order.id)?).is_some() {
+                continue;
+            }
             // What was told of a PR stands until the PR is read again.
             if self.stale(&order) {
                 unread.insert(format!("{ORDER_SUBJECT}{}", order.id));

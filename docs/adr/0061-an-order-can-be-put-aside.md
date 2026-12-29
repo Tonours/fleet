@@ -11,11 +11,11 @@ The owner could let an order go on or give it up. When something else came first
 
 **Two facts of the owner.** `suspend`, with a reason, and `resume` are recorded like the other steps of an order ([ADR 0055](0055-an-order-carries-one-change-to-its-merge-on-recorded-evidence.md)). The last of the two says whether the order is aside. Its phase stays what the evidence says: aside is not a phase, and nothing has to be put back.
 
-**Fleet starts nothing more for it.** No wake of its agent, no review, no update of the branch, no PR taken out of draft and no notice. A wake that waited is dropped: what the order lacks is worked out again once it is taken up.
+**Fleet starts nothing more for it.** No wake of its agent, no review, no update of the branch, no PR taken out of draft and no notice. A wake that waited is dropped: what the order lacks is worked out again once it is taken up. An answer to a question of its agent is kept and given then.
 
 **What runs goes to its end.** The agent finishes its turn, a review keeps its result, and what the agent hands over counts. The PR is still read, so a merge on GitHub delivers the order.
 
-**It waits for nobody.** An order that was held for its owner no longer calls them while it is aside. `next` says `nobody`, with the reason.
+**It waits for nobody.** An order that was held for its owner no longer calls them while it is aside. `next` says `nobody`, with the reason. Taking it up is no new try: an agent that was woken in vain is still held, and `retry` lets it go on.
 
 ## Considered options
 

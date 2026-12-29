@@ -10,8 +10,8 @@ use common::support::run;
 use fleet::daemon::orders::{OrderTools, Orders};
 use fleet::daemon::socket::CallError;
 use fleet::storage::db::{
-    NewOrder, NewThread, NewWake, OrderPhase, PrState, Resolved, ThreadFields, ThreadPr,
-    ThreadRecord, ThreadResolution, ThreadState, WakeRuleName,
+    NewOrder, NewQuestion, NewThread, NewWake, OrderPhase, PrState, QuestionAnswer, QuestionFrom,
+    Resolved, ThreadFields, ThreadPr, ThreadRecord, ThreadResolution, ThreadState, WakeRuleName,
 };
 use rusqlite::Connection;
 use serde_json::{Value, json};
@@ -1914,8 +1914,14 @@ fn an_agent_at_rest_is_woken_with_what_is_left_until_its_owner_has_to_look() {
         made.line
             .answer(&[made.line.pull(|pull| pull["isDraft"] = json!(false))]);
         assert!(!made.sweep().await["hold"].is_null());
-
+        // Neither does the time its owner puts it aside.
         let asked = json!({"id": made.line.id});
+        let aside = json!({"id": made.line.id, "reason": "later"});
+        made.orders.suspend(Some(&aside)).expect("suspended");
+        made.orders.resume(Some(&asked)).await.expect("taken up");
+        assert_eq!(made.sweep().await["hold"], hold);
+        assert_eq!(wakes(&made.line.env).len(), 3);
+
         made.orders.retry(Some(&asked)).await.expect("go on");
         let shown = made.asleep(|_| wakes(&made.line.env).len() == 4).await;
         assert!(shown["hold"].is_null());
@@ -1935,6 +1941,8 @@ fn an_order_put_aside_costs_nothing_until_its_owner_takes_it_up() {
         };
         refused(made.orders.resume(Some(&asked)).await, "is not suspended");
         refused(made.orders.suspend(Some(&asked)), "reason");
+        let blank = json!({"id": id, "reason": " \n "});
+        refused(made.orders.suspend(Some(&blank)), "reason");
         let aside = json!({"id": id, "reason": "after the release"});
         let shown = made.orders.suspend(Some(&aside)).expect("suspended");
         assert_eq!(shown["next"]["who"], "nobody");
@@ -2000,6 +2008,72 @@ fn an_order_put_aside_costs_nothing_until_its_owner_takes_it_up() {
         made.orders.abandon(Some(&closed)).expect("abandoned");
         refused(made.orders.suspend(Some(&aside)), "is abandoned");
         refused(made.orders.resume(Some(&asked)).await, "is abandoned");
+    });
+}
+
+#[test]
+fn an_answer_waits_until_the_order_put_aside_is_taken_up() {
+    run(async {
+        let line = Line::new(PROVEN).await;
+        let orders = line.orders();
+        let thread = line.thread().id;
+        let storage = &line.env.storage;
+        storage
+            .set_thread_state(&thread, ThreadState::Sleeping, &ThreadFields::default())
+            .expect("asleep");
+        let answered = |id: &str| {
+            let question = NewQuestion {
+                id: id.into(),
+                from: QuestionFrom::Thread(thread.clone()),
+                project: Some("p1".into()),
+                chain: thread.clone(),
+                digest: id.into(),
+                session_id: None,
+                text: "Which name?".into(),
+                options: Vec::new(),
+                created_at: "2026-10-17T00:00:00.000Z".into(),
+            };
+            storage.record_question(&question).expect("question");
+            let answer = QuestionAnswer {
+                key: None,
+                text: Some("the short one".into()),
+                at: "2026-10-17T00:00:01.000Z".into(),
+            };
+            storage.answer_question(id, &answer).expect("answer");
+        };
+        // One had its wake before the order was put aside, the other is answered after.
+        answered("q1");
+        let wake = NewWake {
+            head: None,
+            key: format!("{thread}:question-answered:q1"),
+            rule: WakeRuleName::QuestionAnswered,
+            event: "answered".into(),
+            cause: None,
+            question_id: Some("q1".into()),
+            session_id: None,
+        };
+        storage.record_wakes(&thread, &[wake]).expect("recorded");
+        let aside = json!({"id": line.id, "reason": "later"});
+        orders.suspend(Some(&aside)).expect("suspended");
+        answered("q2");
+        for _ in 0..3 {
+            line.env.threads.sweep().await.expect("sweep");
+        }
+        let both = || ["q1", "q2"].map(|id| storage.delivered(id).expect("read"));
+        assert_eq!(both(), [false, false]);
+        assert_eq!(line.thread().state, ThreadState::Sleeping);
+        assert_eq!(storage.pending_wakes(&thread).expect("wakes").len(), 1);
+
+        let asked = json!({"id": line.id});
+        orders.resume(Some(&asked)).await.expect("taken up");
+        for _ in 0..500 {
+            line.env.threads.sweep().await.expect("sweep");
+            if both() == [true, true] {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(both(), [true, true]);
     });
 }
 
@@ -2239,6 +2313,18 @@ fn an_order_that_waits_for_its_owner_tells_them_until_it_goes_on() {
         }
         // One that is not read says nothing new, and takes nothing back.
         line.gh.set(&json!({"stderr": "down", "exit": 1}));
+        orders.sweep().await.expect("sweep");
+        assert_eq!(told(&line.env).len(), 1);
+        // Put aside it waits for nobody, although its PR is still not read.
+        let aside = json!({"id": line.id, "reason": "later"});
+        orders.suspend(Some(&aside)).expect("suspended");
+        orders.sweep().await.expect("sweep");
+        assert!(told(&line.env).is_empty());
+        orders
+            .resume(Some(&json!({"id": line.id})))
+            .await
+            .expect("taken up");
+        line.answer(&[line.pull(|pull| pull["state"] = json!("CLOSED"))]);
         orders.sweep().await.expect("sweep");
         assert_eq!(told(&line.env).len(), 1);
         line.answer(&[line.pull(|_| {})]);

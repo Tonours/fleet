@@ -18,10 +18,12 @@ const LONGEST_MS: i64 = 9 * REST_MS;
 const WAKE: &str = "wake";
 const STALLED: &str = "stalled";
 
-/// The facts from the last one back, without the reads of the PR: they say what
-/// GitHub did, not what the agent gave.
+/// The facts from the last one back, without the reads of the PR and the time
+/// aside: they say what GitHub or the owner did, not what the agent gave.
 fn given(facts: &[OrderFact]) -> impl Iterator<Item = &OrderFact> {
-    facts.iter().rev().filter(|fact| fact.kind != "pull")
+    let others = ["pull", "suspend", "resume"];
+    let mut back = facts.iter().rev();
+    std::iter::from_fn(move || back.find(|fact| !others.contains(&fact.kind.as_str())))
 }
 
 /// Why its owner put the order aside, until they take it up again.

@@ -478,9 +478,9 @@ fleet order suspend o4k2m9x7qa --reason "After the release."
 fleet order resume o4k2m9x7qa
 ```
 
-Puts an order aside, then takes it up again where it is ([ADR 0061](adr/0061-an-order-can-be-put-aside.md)). Meanwhile Fleet starts nothing for it: no wake of its agent, no review, no update of its branch and no notice to you. What already runs goes to its end: the agent finishes its turn, a review keeps its result, and what the agent hands over still counts. Fleet still reads the PR, so a merge delivers the order.
+Puts an order aside, then takes it up again where it is ([ADR 0061](adr/0061-an-order-can-be-put-aside.md)). Meanwhile Fleet starts nothing for it: no wake of its agent, no review, no update of its branch and no notice to you. What already runs goes to its end: the agent finishes its turn, a review keeps its result, and what the agent hands over still counts. Fleet still reads the PR, so a merge delivers the order. An answer you give to its agent waits until you take the order up.
 
-The branch, the PR and the thread stay as they are. The time spent aside is left out of what each step took. `fleet pause` stops all of Fleet, this stops one order.
+The branch, the PR and the thread stay as they are. The time spent aside is left out of what each step took. `fleet pause` stops all of Fleet, this stops one order. An order that was held after its agent was woken in vain is still held: `fleet order retry` lets it go on.
 
 ### fleet order archive \<path\>
 

@@ -1,5 +1,6 @@
 use super::*;
 use crate::daemon::conversation::agent;
+use crate::daemon::orders::drive;
 
 impl Threads {
     pub(super) fn settle(&self, id: &str, cause: Option<&str>) -> CallResult<()> {
@@ -70,6 +71,14 @@ impl Threads {
         }
         Ok(())
     }
+    /// Whether the thread carries an order that its owner put aside.
+    pub(super) fn put_aside(&self, id: &str) -> CallResult<bool> {
+        let Some(order) = self.storage.open_order_of(id)? else {
+            return Ok(false);
+        };
+        Ok(drive::suspended(&self.storage.order_facts(&order.id)?).is_some())
+    }
+
     fn not_type(&self, question: &QuestionRecord, thread: &str, reason: &str) {
         self.once(
             &self.not_typed,
@@ -95,6 +104,10 @@ impl Threads {
         }
         if self.storage.paused()? {
             self.not_type(question, id, "the fleet is paused");
+            return Ok(());
+        }
+        if self.put_aside(id)? {
+            self.not_type(question, id, "its order is put aside");
             return Ok(());
         }
         let thread = self.storage.thread(id)?;

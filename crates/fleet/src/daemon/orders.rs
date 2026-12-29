@@ -53,7 +53,7 @@ const LOOKS_EACH: u64 = 3;
 /// time: someone watches it.
 const SOON: Duration = Duration::from_secs(20);
 const MAX_RECIPE_BYTES: usize = 65_536;
-const MAX_REASON_BYTES: usize = 500;
+const MAX_REASON_BYTES: usize = 1000;
 /// How much an agent may say of one thing it did.
 const MAX_SAID_BYTES: usize = 8_000;
 /// What it says when it hands a change over; the first two it must.
@@ -593,7 +593,7 @@ impl Orders {
         let fields = record(params)?;
         only(&fields, &["id", "reason"], "order-abandon")?;
         let id = text(&fields, "id")?;
-        let reason = text(&fields, "reason")?;
+        let reason = text(&fields, "reason")?.trim().to_string();
         bytes_between(&reason, MAX_REASON_BYTES, "reason")?;
         let order = self.known(&id)?;
         if !self
@@ -843,7 +843,7 @@ impl Orders {
     pub fn suspend(&self, params: Option<&Value>) -> CallResult<Value> {
         let fields = record(params)?;
         only(&fields, &["id", "reason"], "order-suspend")?;
-        let reason = text(&fields, "reason")?;
+        let reason = text(&fields, "reason")?.trim().to_string();
         bytes_between(&reason, MAX_REASON_BYTES, "reason")?;
         let order = self.goes_on(&text(&fields, "id")?, "suspend")?;
         if drive::suspended(&self.storage.order_facts(&order.id)?).is_some() {
@@ -871,6 +871,7 @@ impl Orders {
         }
         self.storage
             .step_order(&order, order.phase, "resume", "owner", &json!({}))?;
+        self.threads.woken(&order.thread);
         self.settled(&order.id)?;
         self.review_due(&order.id).await?;
         self.summary(&self.known(&order.id)?)

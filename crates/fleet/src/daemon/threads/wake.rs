@@ -137,6 +137,10 @@ impl Threads {
                     continue;
                 }
             }
+            // An answer to the agent of an order put aside waits for its owner to take it up.
+            if wake.rule == WakeRuleName::QuestionAnswered && self.put_aside(id)? {
+                continue;
+            }
             // Only failed checks wake the agent of an order, and none does while its
             // owner put it aside: what still fails is said once they take it up.
             let of_order = match wake.rule {
@@ -145,9 +149,8 @@ impl Threads {
                 | WakeRuleName::ChecksFailed => self.storage.open_order_of(id)?,
                 _ => None,
             };
-            if let Some(order) = of_order
-                && (wake.rule != WakeRuleName::ChecksFailed
-                    || drive::suspended(&self.storage.order_facts(&order.id)?).is_some())
+            if of_order.is_some()
+                && (wake.rule != WakeRuleName::ChecksFailed || self.put_aside(id)?)
             {
                 self.storage.drop_wake(&wake.key)?;
                 continue;

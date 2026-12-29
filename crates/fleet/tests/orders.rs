@@ -1206,6 +1206,7 @@ here=$(dirname "$0")
 while [ $# -gt 0 ]; do eval "v_$(echo "${1#--}" | tr - _)=\$2"; shift 2; done
 echo "$v_axis $v_runner $v_model $v_author_family $(git status --porcelain | wc -l | tr -d ' ')" >> "$here/calls"
 printf %s "$v_intent" > "$here/intent"
+while [ -f "$here/wait" ]; do sleep 0.05; done
 [ -f "$here/$v_axis.json" ] || { echo "REVIEWER_UNAVAILABLE: no login" >&2; exit 2; }
 case $v_runner in codex) family=openai;; pi) family=zai;; *) family=anthropic;; esac
 sed "s/HEAD/$(git rev-parse HEAD)/;s/BASE/$v_diff_base/;s/FAMILY/$family/;s/AXIS/$v_axis/" \
@@ -1486,6 +1487,24 @@ fn a_clean_change_that_moves_is_read_again_by_logic_alone() {
 }
 
 #[test]
+fn a_version_handed_over_while_the_last_one_is_read_is_not_asked_for_again() {
+    run(async {
+        let made = Reviewed::new().await;
+        made.reports("logic", Some(&report(&[], "")));
+        let wait = made.scripts.join("wait");
+        std::fs::write(&wait, "").expect("wait");
+        let said = json!({"noThreat": "none"});
+        made.submit(&said).await.expect("handed over");
+        made.line.commit("more.txt");
+        made.submit(&said).await.expect("the next one");
+        std::fs::remove_file(&wait).expect("go on");
+        made.settled().await;
+        assert_eq!(made.sweep().await["phase"], "ready");
+        assert_eq!(made.calls().len(), 2);
+    });
+}
+
+#[test]
 fn a_threat_review_that_failed_is_not_waved_away() {
     run(async {
         let made = Reviewed::new().await;
@@ -1686,7 +1705,7 @@ fn a_review_cut_by_a_restart_counts_if_its_report_was_written_and_else_runs_agai
             }
             let calls = made.calls().len();
             let orders = made.line.orders();
-            // Its process outlived the daemon: it is waited for.
+            // Its process outlived the daemon.
             let path = format!("{}/orders/{}/logic-2.json", made.line.env.dir, made.line.id);
             let mut alive = std::process::Command::new("sh")
                 .args(["-c", "read -r _", "run-reviewer", &path])
@@ -1696,7 +1715,8 @@ fn a_review_cut_by_a_restart_counts_if_its_report_was_written_and_else_runs_agai
             orders.sweep().await.expect("sweep");
             assert_eq!(made.calls().len(), calls);
             assert!(!facts(&orders).to_string().contains("interrupted"));
-            assert_ne!(show(&orders, &made.line.id)["phase"], "ready");
+            // A report that is whole counts, whatever still holds its process.
+            assert_eq!(show(&orders, &made.line.id)["phase"] == "ready", written);
             alive.kill().expect("killed");
             alive.wait().expect("ended");
             orders.sweep().await.expect("sweep");

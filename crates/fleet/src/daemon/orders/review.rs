@@ -151,7 +151,9 @@ pub fn turn(axis: Axis, facts: &[OrderFact], pull: &Pull) -> Turn {
         if blocking == 0 && (axis == Axis::Threat || end.body["change"] == pull.change.as_str()) {
             return Turn::Read;
         }
-        let Some(answer) = handed.as_ref().filter(|handed| handed.at > end.at) else {
+        // A clean review asks for no answer: this version can come before its end.
+        let answers = |handed: &&Ended| blocking == 0 || handed.at > end.at;
+        let Some(answer) = handed.as_ref().filter(answers) else {
             let owes = if blocking > 0 {
                 format!(
                     "round {round} of the {} review has {blocking} blocking: fix or refute each, then `fleet order submit` with `--findings`",
@@ -473,6 +475,8 @@ impl Orders {
             let all = ["-axww", "-o", "command="].map(String::from);
             match read_command("ps", &all, 10_000, None).await {
                 Ok(all) if !named.iter().any(|name| all.contains(name)) => {}
+                // What it had to say is said, whatever still holds it.
+                Ok(_) if self.reported(&order.id, started).is_ok() => {}
                 Ok(_) => continue,
                 Err(error) => {
                     (self.log)(&format!("orders: {}: processes: {error}", order.id));
@@ -560,6 +564,13 @@ impl Orders {
         self.data.join(order).join(name)
     }
 
+    /// What the report of a review says, once it is whole.
+    fn reported(&self, id: &str, asked: &Value) -> Result<Value, String> {
+        let report = self.report_path(id, asked).with_extension("json");
+        let text = std::fs::read_to_string(report).map_err(|error| error.to_string())?;
+        verdict(&text, asked)
+    }
+
     /// Records how a review ended. The report on disk decides, whoever was there
     /// to see it written.
     fn end(
@@ -569,10 +580,7 @@ impl Orders {
         ran: Result<Value, String>,
         interrupted: bool,
     ) -> CallResult<()> {
-        let report = self.report_path(id, asked).with_extension("json");
-        let read = std::fs::read_to_string(report).map_err(|error| error.to_string());
-        let read = read.and_then(|text| verdict(&text, asked));
-        let mut body = match (read, ran) {
+        let mut body = match (self.reported(id, asked), ran) {
             (Ok(read), _) => read,
             // No reviewer failed: the round is asked again, and costs no attempt.
             (Err(_), Err(why)) if interrupted => json!({"status": "interrupted", "reason": why}),

@@ -143,7 +143,8 @@ impl Orders {
             git: tools.git,
             log: tools.log,
             stopping: tools.stopping,
-            data: tools.data,
+            // The reviewer and git run in other folders.
+            data: std::path::absolute(&tools.data).unwrap_or(tools.data),
             running: RefCell::default(),
             looks: RefCell::default(),
             storage,

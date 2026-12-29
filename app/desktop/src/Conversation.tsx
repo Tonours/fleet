@@ -1097,6 +1097,13 @@ export function Conversation({
       return false;
     }
   }
+  /** The owner changes what the field shows. */
+  function type(text: string) {
+    typing.current = true;
+    if (leaves) return writeAhead(text);
+    wrote.current.add(about?.canonical);
+    write(typed(latest.current, text));
+  }
   /** The files being read, by what they are for. */
   const reads = useRef(new Set<{ about?: string }>());
   /** What is in the field leaves with its files, even with those that are still being read. */
@@ -1140,7 +1147,8 @@ export function Conversation({
   useLayoutEffect(() => {
     if (!reference || !page) return;
     const base = over(newest().writing, latest.current, wrote.current);
-    if ((busy || uncertain) && joins(base, reference)) return;
+    /** What is typed ahead goes to the field it was typed in: the reference waits until it is there. */
+    if ((busy || uncertain) && (ahead || joins(base, reference))) return;
     const next = propose(base, reference, [...attachments, ...reads.current]);
     const top = next.proposals.at(-1)?.canonical;
     const prior = base.proposals.find((one) => !next.proposals.some((kept) => kept.canonical === one.canonical));
@@ -1150,7 +1158,7 @@ export function Conversation({
       wrote.current.add(top);
     }
     onReferenced?.();
-  }, [reference, page, busy, uncertain]);
+  }, [reference, page, busy, uncertain, ahead]);
 
   useEffect(() => {
     if (!active || scope.disabled || busy || (!id.current && paused)) return;
@@ -1869,11 +1877,7 @@ export function Conversation({
     scope,
     field: composerInput,
     text: draft,
-    write: (text) => {
-      typing.current = true;
-      wrote.current.add(about?.canonical);
-      write(typed(latest.current, text));
-    },
+    write: type,
     harness: activeProfile?.provider,
     commands: about || files.length ? [] : [
       ...(clearKey ? [{ name: 'clear', says: 'Effacer l’affichage', run: clearView }] : []),
@@ -1964,6 +1968,7 @@ export function Conversation({
                       clearDecisions();
                       clearDrafts(scope);
                       write({ own: '', proposals: [] });
+                      writeAhead('');
                     }}
                   >
                     <p>
@@ -2239,12 +2244,7 @@ export function Conversation({
               rows={1}
               readOnly={(busy && !leaves) || uncertain}
               value={written}
-              onChange={(e) => {
-                typing.current = true;
-                if (leaves) return writeAhead(e.target.value);
-                wrote.current.add(about?.canonical);
-                write(typed(latest.current, e.target.value));
-              }}
+              onChange={(e) => type(e.target.value)}
               onPaste={onPaste}
               {...completion.field}
               onKeyDown={(e) => {

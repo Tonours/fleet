@@ -8,13 +8,15 @@ use crate::daemon::socket::CallResult;
 use crate::storage::db::{Order, OrderFact};
 use regex::Regex;
 use serde_json::{Value, json};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::LazyLock;
 
 /// Orders that say something of the line of now, and the ones read to find them.
 const LAST: usize = 10;
 const READ: usize = 40;
+/// Proposals and effects a reply holds at most, each.
+const MAX_SHOWN: usize = 20;
 
 /// What went wrong in the closed orders of a project that count, by order.
 pub type Known = HashMap<String, Rc<BTreeSet<Trouble>>>;
@@ -23,7 +25,7 @@ pub type Known = HashMap<String, Rc<BTreeSet<Trouble>>>;
 /// path in it. A name goes on to its end, so that `a.ts.backup` is not `a.ts`.
 static PATHS: LazyLock<[Regex; 2]> = LazyLock::new(|| {
     let name = r"[A-Za-z0-9_.-]{1,60}\.[A-Za-z0-9]{1,10}";
-    let end = r"(?:[^A-Za-z0-9_./-]|\.(?:\s|$)|$)";
+    let end = r"(?:[^\p{L}\p{N}_./-]|\.(?:\s|$)|$)";
     let folder = "(?:[A-Za-z0-9_.-]{1,60}/)";
     [
         format!(r"(?mi)^[\s*-]{{0,6}}file[\s:*`]{{1,6}}({folder}{{0,12}}{name}){end}"),
@@ -44,14 +46,14 @@ fn file_of(text: &str) -> Option<&str> {
 pub enum Trouble {
     /// A required check failed on a version that was handed over.
     Check(String),
-    /// Reviews found a fault in this file.
-    File(String),
     /// The change removed a test, or kept one from running.
     Tests,
     /// The Threat review found something high.
     Threat,
     /// The agent was woken until the owner had to look.
     Stall,
+    /// Reviews found a fault in this file. The last kind: it alone can be many.
+    File(String),
 }
 
 /// What a line takes to answer a trouble: one of these alone.
@@ -169,13 +171,13 @@ impl Answer {
 /// What went wrong in one order, each thing once however often it did.
 fn troubles(facts: &[OrderFact]) -> BTreeSet<Trouble> {
     let of = |kind: &'static str| facts.iter().filter(move |fact| fact.kind == kind);
-    let handed: Vec<&str> = of("submit")
+    let handed: HashSet<&str> = of("submit")
         .filter_map(|fact| fact.body["head"].as_str())
         .collect();
     let mut found = BTreeSet::new();
     let pulls = of("pull")
         .filter_map(|fact| serde_json::from_value::<Pull>(fact.body["pull"].clone()).ok());
-    for pull in pulls.filter(|pull| handed.contains(&pull.head.as_str())) {
+    for pull in pulls.filter(|pull| handed.contains(pull.head.as_str())) {
         let failed = pull.checks.into_iter();
         // A name that could end the quotes around it stays out of a proposal.
         let failed = failed.filter(|check| {
@@ -286,6 +288,8 @@ impl Orders {
             shown["add"] = answer.shown();
             lessons.push(shown);
         }
+        lessons.truncate(MAX_SHOWN);
+        effects.truncate(MAX_SHOWN);
         Ok((json!(lessons), json!(effects)))
     }
 }
@@ -309,6 +313,7 @@ mod tests {
                 "src/settings.ts.backup is read",
                 Some("src/settings.ts.backup"),
             ),
+            ("in src/a.ts\u{e9}", None),
             ("file: ../../secrets.txt", None),
             ("the file is e.g. fine", None),
             ("/etc/passwd.txt", None),

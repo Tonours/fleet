@@ -2514,7 +2514,7 @@ fn what_comes_back_in_the_orders_of_a_project_is_proposed_once_and_never_applied
         let shown = line_of(&orders);
         assert_eq!(
             kinds(&shown, "lessons"),
-            ["check:lint", "file:src/pay/cart.ts", "threat", "stall"]
+            ["check:lint", "threat", "stall", "file:src/pay/cart.ts"]
         );
         let check = &shown["lessons"][0];
         assert_eq!(check["orders"], json!(["c", "a"]));

@@ -102,10 +102,11 @@ pub const USAGE: &str = "usage: fleet <command>
   queue hold <name> on|off
   order start <project> --slug <slug> (--task <text> | --task-file <path>) [--repo <path>]
   order plan
-  order submit --checks <text> --spec <text>
+  order submit --checks <text> --spec <text> [--findings <text>] [--tests <text>] [--no-threat <reason>]
   order archive <path>
   order status
   order show [<order-id>]
+  order retry <order-id>
   order abandon <order-id> --reason <text>
   automation list
   automation acknowledge <event>
@@ -368,6 +369,9 @@ fn command(name: &str) -> Option<Command> {
                 ("reason", Kind::Text),
                 ("checks", Kind::Text),
                 ("spec", Kind::Text),
+                ("findings", Kind::Text),
+                ("tests", Kind::Text),
+                ("no-threat", Kind::Text),
             ],
         ),
         "followup" => (
@@ -670,10 +674,16 @@ fn order_call(positionals: &[String], values: &Values) -> Result<Call, Refusal> 
             Ok(Call::new("order-start", Some(Value::Object(params))).within(THREAD_TIMEOUT_MS))
         }
         ("plan", None) if takes(&[]) => Ok(Call::new("order-plan", None)),
-        ("submit", None) if takes(&["checks", "spec"]) => {
+        ("submit", None) if takes(&["checks", "spec", "findings", "tests", "no-threat"]) => {
             let mut params = Map::new();
             for name in ["checks", "spec"] {
                 params.insert(name.to_string(), json!(values.required(name)?));
+            }
+            for name in ["findings", "tests"] {
+                insert_text(&mut params, values, name);
+            }
+            if let Some(why) = values.text("no-threat") {
+                params.insert("noThreat".to_string(), json!(why));
             }
             Ok(Call::new("order-submit", Some(Value::Object(params))).within(THREAD_TIMEOUT_MS))
         }
@@ -683,12 +693,15 @@ fn order_call(positionals: &[String], values: &Values) -> Result<Call, Refusal> 
         ("status", None) if takes(&[]) => Ok(Call::new("order-status", None)),
         ("show", None) if takes(&[]) => Ok(Call::new("order-show", None)),
         ("show", Some(id)) if takes(&[]) => Ok(Call::new("order-show", Some(json!({ "id": id })))),
+        ("retry", Some(id)) if takes(&[]) => {
+            Ok(Call::new("order-retry", Some(json!({ "id": id }))).within(THREAD_TIMEOUT_MS))
+        }
         ("abandon", Some(id)) if takes(&["reason"]) => Ok(Call::new(
             "order-abandon",
             Some(json!({ "id": id, "reason": values.required("reason")? })),
         )),
         _ => usage_error(
-            "order expects start <project> with --slug and a task, plan, submit --checks <text> --spec <text>, archive <path>, status, show [<order-id>] or abandon <order-id> --reason <text>",
+            "order expects start <project> with --slug and a task, plan, submit --checks <text> --spec <text>, archive <path>, status, show [<order-id>], retry <order-id> or abandon <order-id> --reason <text>",
         ),
     }
 }

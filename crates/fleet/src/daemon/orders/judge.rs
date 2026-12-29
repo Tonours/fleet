@@ -2,6 +2,7 @@
 //! here asks anyone: the same record always gives the same answer.
 
 use super::look::{CheckState, Pull};
+use super::review::{Axis, Turn, attack_tests, turn};
 use super::{Evidence, last, plan_digest};
 use crate::storage::db::{OrderFact, OrderPhase};
 use serde::Serialize;
@@ -9,6 +10,7 @@ use serde::Serialize;
 const PLAN: &str = "plan.ready";
 const LOCAL: &str = "checks.local";
 const SPEC: &str = "review.spec";
+const TESTS: &str = "review.attack_tests";
 const ARCHIVE: &str = "plan.archived";
 const CHECKS: &str = "checks.required";
 const BASE: &str = "base.current";
@@ -51,6 +53,9 @@ pub struct Judgement {
     /// What stops the order until the owner acts.
     pub hold: Option<String>,
     pub evidence: Vec<Piece>,
+    /// Whether the change is worth a reviewer: an open PR the owner need not
+    /// look at, whose required checks passed.
+    pub reviewable: bool,
 }
 
 impl Judgement {
@@ -62,6 +67,10 @@ impl Judgement {
                 piece.state = Standing::Unread;
             }
         }
+    }
+
+    pub fn asks(&self, name: &str) -> bool {
+        self.evidence.iter().any(|piece| piece.name == name)
     }
 
     /// The piece to give first: the plan, then a check that did not pass, then
@@ -118,14 +127,35 @@ fn checks(pull: &Pull) -> (Standing, Option<String>) {
 }
 
 /// Whether the agent handed over the very change of `pull`.
-fn submitted(facts: &[OrderFact], pull: &Pull) -> (Standing, Option<String>) {
-    if last(facts, "submit").is_some_and(|fact| fact.body["change"] == pull.change.as_str()) {
-        return (Standing::Declared, None);
+fn submitted(facts: &[OrderFact], pull: &Pull, said: &str) -> (Standing, Option<String>) {
+    let of_now = |fact: &&OrderFact| fact.body["change"] == pull.change.as_str();
+    if let Some(fact) = last(facts, "submit").filter(of_now) {
+        let said = fact.body[said].as_str().map(str::to_string);
+        return (Standing::Declared, said);
     }
     (
         Standing::Missing,
         Some("this version was not handed over with `fleet order submit`".into()),
     )
+}
+
+fn axis_of(name: &str) -> Option<Axis> {
+    Axis::ALL.into_iter().find(|axis| axis.evidence() == name)
+}
+
+fn standing(turn: Turn) -> (Standing, Option<String>) {
+    match turn {
+        Turn::Read => (Standing::Given, None),
+        Turn::Declared(said) => (Standing::Declared, Some(said)),
+        Turn::Agent(why) | Turn::Stuck(why) => (Standing::Missing, Some(why)),
+        Turn::Due { round, .. } => (
+            Standing::Waiting,
+            Some(format!(
+                "round {round} starts once the required checks pass"
+            )),
+        ),
+        Turn::Runs { round } => (Standing::Waiting, Some(format!("round {round} runs"))),
+    }
 }
 
 /// Whether the plan last handed over is the one archived.
@@ -143,7 +173,7 @@ fn piece(asked: &Evidence, facts: &[OrderFact], pull: Option<&Pull>) -> Piece {
             Some("no READY plan was handed over with `fleet order plan`".into()),
         ),
         CHECKS => pull.map_or_else(no_pr, checks),
-        LOCAL => pull.map_or_else(no_pr, |pull| submitted(facts, pull)),
+        LOCAL => pull.map_or_else(no_pr, |pull| submitted(facts, pull, "checks")),
         SPEC if last(facts, "submit").is_some_and(|fact| {
             // It answers one plan.
             fact.body["plan"].as_str() != plan_digest(facts)
@@ -157,7 +187,12 @@ fn piece(asked: &Evidence, facts: &[OrderFact], pull: Option<&Pull>) -> Piece {
                 ),
             )
         }
-        SPEC => pull.map_or_else(no_pr, |pull| submitted(facts, pull)),
+        SPEC => pull.map_or_else(no_pr, |pull| submitted(facts, pull, "spec")),
+        TESTS => pull.map_or_else(no_pr, |pull| standing(attack_tests(facts, pull))),
+        name if axis_of(name).is_some() => match (axis_of(name), pull) {
+            (Some(axis), Some(pull)) => standing(turn(axis, facts, pull)),
+            _ => no_pr(),
+        },
         ARCHIVE if archived(facts) => (Standing::Given, None),
         ARCHIVE => (
             Standing::Missing,
@@ -227,7 +262,20 @@ pub fn judge(asked: &[Evidence], facts: &[OrderFact], pull: Option<&Pull>) -> Ju
             .iter()
             .all(|piece| piece.name != name || piece.state.is_given())
     };
-    let hold = pull.and_then(hold);
+    let outside = pull.and_then(hold);
+    let reviewable = outside.is_none()
+        && given(PLAN)
+        && given(CHECKS)
+        && pull.is_some_and(|pull| pull.state == "OPEN");
+    let stuck = |pull: &Pull| {
+        let asked = evidence.iter().filter_map(|piece| axis_of(&piece.name));
+        let mut turns = asked.map(|axis| turn(axis, facts, pull));
+        turns.find_map(|turn| match turn {
+            Turn::Stuck(why) => Some(format!("{why}. Mend it, then `fleet order retry <id>`")),
+            _ => None,
+        })
+    };
+    let hold = outside.or_else(|| pull.and_then(stuck));
     let phase = match pull.map(|pull| pull.state.as_str()) {
         None if plan_digest(facts).is_some() => OrderPhase::Building,
         None => OrderPhase::Planning,
@@ -242,5 +290,6 @@ pub fn judge(asked: &[Evidence], facts: &[OrderFact], pull: Option<&Pull>) -> Ju
         phase,
         hold,
         evidence,
+        reviewable,
     }
 }

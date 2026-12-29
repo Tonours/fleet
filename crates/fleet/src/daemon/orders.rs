@@ -18,14 +18,18 @@ use look::Pull;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
 mod judge;
 mod look;
+mod review;
 
+/// A reviewer is given the whole request as one argument, which Linux holds to
+/// 128 KiB.
+const MAX_REQUEST_BYTES: usize = 64 * 1024;
 /// The only tier an order runs at (ADR 0055).
 const TIER: &str = "standard";
 const SCHEMA: i64 = 1;
@@ -36,6 +40,8 @@ const MAX_RECIPE_BYTES: usize = 65_536;
 const MAX_REASON_BYTES: usize = 500;
 /// How much an agent may say of one thing it did.
 const MAX_SAID_BYTES: usize = 8_000;
+/// What it says when it hands a change over; the first two it must.
+const SAID: [&str; 5] = ["checks", "spec", "findings", "tests", "noThreat"];
 
 /// The part of Etabli's `factory-recipe.json` read here. The order keeps the whole text.
 #[derive(Debug, Deserialize)]
@@ -102,13 +108,19 @@ pub struct OrderTools {
     pub log: Rc<dyn Fn(&str)>,
     /// Whether the daemon stops: no look starts then.
     pub stopping: Rc<dyn Fn() -> bool>,
+    /// Where the reviews of orders leave their reports.
+    pub data: PathBuf,
 }
 
 pub struct Orders {
     storage: Rc<Storage>,
     threads: Rc<Threads>,
     projects: ProjectCatalog,
-    recipe: PathBuf,
+    /// Etabli's workflow, as installed for this machine.
+    workflow: PathBuf,
+    data: PathBuf,
+    /// The reviews this daemon runs, by order and axis.
+    running: RefCell<HashSet<(String, &'static str)>>,
     gh: Option<String>,
     git: String,
     log: Rc<dyn Fn(&str)>,
@@ -131,22 +143,26 @@ impl Orders {
             git: tools.git,
             log: tools.log,
             stopping: tools.stopping,
+            // The reviewer and git run in other folders.
+            data: std::path::absolute(&tools.data).unwrap_or(tools.data),
+            running: RefCell::default(),
             looks: RefCell::default(),
             storage,
             threads,
             projects,
-            recipe: PathBuf::from(claude_home).join("workflow/runtime/factory-recipe.json"),
+            workflow: Path::new(claude_home).join("workflow"),
         }
     }
 
     fn installed_recipe(&self) -> CallResult<String> {
+        let recipe = self.workflow.join("runtime/factory-recipe.json");
         let refused = |why: String| {
             CallError::Refused(format!(
                 "order start refused: {} cannot be used: {why}",
-                self.recipe.display()
+                recipe.display()
             ))
         };
-        let text = std::fs::read_to_string(&self.recipe).map_err(|e| refused(e.to_string()))?;
+        let text = std::fs::read_to_string(&recipe).map_err(|e| refused(e.to_string()))?;
         if text.len() > MAX_RECIPE_BYTES {
             return Err(refused(format!("it is over {MAX_RECIPE_BYTES} bytes")));
         }
@@ -161,6 +177,12 @@ impl Orders {
         let project = text(&fields, "project")?;
         let slug = text(&fields, "slug")?;
         let task = text(&fields, "task")?;
+        if task.len() > MAX_REQUEST_BYTES {
+            return Err(CallError::Range(format!(
+                "the request of an order takes at most {} KiB: put the rest in a file of the repository",
+                MAX_REQUEST_BYTES / 1024
+            )));
+        }
         let Some(spec) = self.projects.get(&project) else {
             return Err(CallError::Range(format!("unknown project {project}")));
         };
@@ -241,17 +263,25 @@ impl Orders {
         Ok((judgement, pull))
     }
 
-    /// Looks at the PR of every open order, once.
-    pub async fn sweep(&self) -> CallResult<()> {
+    /// Looks at the PR of every open order, once, and starts the reviews it allows.
+    pub async fn sweep(self: &Rc<Self>) -> CallResult<()> {
         if self.storage.paused()? {
             return Ok(());
         }
         for order in self.storage.open_orders()? {
+            // Before the read, which may close the order and its record.
+            self.recover(&order).await?;
             if super::gh::paused() {
                 break;
             }
+            let order = self.known(&order.id)?;
             match self.look_at(&order).await {
-                Ok(held) => self.looked(&order.id, held),
+                Ok(held) => {
+                    self.looked(&order.id, held);
+                    if held {
+                        self.review_due(&order.id).await?;
+                    }
+                }
                 Err(Look::Storage(error)) => return Err(error),
                 Err(Look::Unread(why)) => self.unread(&order.id, &why),
             }
@@ -514,26 +544,44 @@ impl Orders {
     /// Hands the pushed change of `thread`'s order over: its agent says it is
     /// done, checked and what was asked. Fleet binds that to the change it reads
     /// itself, so it stops counting at the next one.
-    pub async fn submit(&self, thread: &ThreadRecord, params: Option<&Value>) -> CallResult<Value> {
+    pub async fn submit(
+        self: &Rc<Self>,
+        thread: &ThreadRecord,
+        params: Option<&Value>,
+    ) -> CallResult<Value> {
         let refused = |why: String| CallError::refused(format!("order submit refused: {why}"));
         let fields = record(params)?;
-        only(&fields, &["checks", "spec"], "order-submit")?;
+        only(&fields, &SAID, "order-submit")?;
         let mut body = json!({});
-        for name in ["checks", "spec"] {
-            let said = text(&fields, name)?;
-            bytes_between(&said, MAX_SAID_BYTES, name)?;
-            body[name] = json!(said);
+        for name in SAID {
+            let said = if ["checks", "spec"].contains(&name) {
+                Some(text(&fields, name)?)
+            } else {
+                optional_text(&fields, name)?
+            };
+            if let Some(said) = said {
+                bytes_between(&said, MAX_SAID_BYTES, name)?;
+                body[name] = json!(said);
+            }
         }
         let order = self.carried(thread, "order submit")?;
-        if plan_digest(&self.storage.order_facts(&order.id)?).is_none() {
+        let facts = self.storage.order_facts(&order.id)?;
+        if plan_digest(&facts).is_none() {
             return Err(refused(
                 "hand the plan over first: `fleet order plan`".into(),
             ));
         }
+        body["by"] = json!(self.threads.families(thread)?);
         let asked = asked(&order.recipe).map_err(refused)?;
         for _ in 0..3 {
             // The order as it was before the read: a step taken meanwhile voids it.
             let order = self.carried(thread, "order submit")?;
+            let facts = self.storage.order_facts(&order.id)?;
+            if review::any(&facts) && body["findings"].is_null() {
+                return Err(refused(
+                    "a review ended: say with `--findings` what became of each finding, or that there was none".into(),
+                ));
+            }
             let pull = self.look(&order, &asked.floors).await.map_err(|why| {
                 self.unread(&order.id, &why);
                 refused(format!("the PR is not read, run it again: {why}"))
@@ -579,6 +627,7 @@ impl Orders {
             return match self.settle(&order, &asked, Some(pull)) {
                 Ok(held) => {
                     self.looked(&order.id, held);
+                    self.review_due(&order.id).await?;
                     self.status(thread)
                 }
                 Err(Look::Storage(error)) => Err(error),
@@ -628,12 +677,32 @@ impl Orders {
         self.status(thread)
     }
 
+    /// Lets the reviewers be asked again once the owner mended why they failed.
+    pub async fn retry(self: &Rc<Self>, params: Option<&Value>) -> CallResult<Value> {
+        let fields = record(params)?;
+        only(&fields, &["id"], "order-retry")?;
+        let order = self.known(&text(&fields, "id")?)?;
+        if order.closed_at.is_some() {
+            return Err(CallError::refused(format!(
+                "order retry refused: order {} is {}",
+                order.id, order.phase
+            )));
+        }
+        self.storage
+            .step_order(&order, order.phase, "retry", "owner", &json!({}))?;
+        self.settled(&order.id)?;
+        self.review_due(&order.id).await?;
+        self.summary(&self.known(&order.id)?)
+    }
+
     /// What the agent of an order may know of it: how far it is and what it lacks.
     pub fn status(&self, thread: &ThreadRecord) -> CallResult<Value> {
         let order = self.carried(thread, "order status")?;
         let (judgement, _) = self.judged(&order)?;
         let mut shown = self.summary(&order)?;
         shown["evidence"] = json!(judgement.evidence);
+        let facts = self.storage.order_facts(&order.id)?;
+        shown["reviews"] = json!(review::findings(&facts));
         Ok(shown)
     }
 
@@ -706,7 +775,13 @@ fn next(
     }
     let work = match judgement.first_missing() {
         Some(piece) if piece.state == judge::Standing::Waiting => {
-            return Ok(("github", piece.why.clone().unwrap_or_default()));
+            let who = if piece.from == "reviewer" {
+                "fleet"
+            } else {
+                "github"
+            };
+            let why = piece.why.as_deref().unwrap_or("waits");
+            return Ok((who, format!("{}: {why}", piece.name)));
         }
         Some(piece) if pull.is_some() => {
             format!(
@@ -779,6 +854,14 @@ pub(super) fn order_methods(methods: &mut Methods, orders: Orders, asks: &Rc<Ask
         "order-archive".into(),
         sync_method(Access::Session, move |params, ctx| {
             archive.archive(&of(&ctx)?, params.as_ref())
+        }),
+    );
+    let retry = Rc::clone(&orders);
+    methods.insert(
+        "order-retry".into(),
+        async_method(Access::OwnerTerminal, move |params, _| {
+            let orders = Rc::clone(&retry);
+            async move { orders.retry(params.as_ref()).await }
         }),
     );
     let status = Rc::clone(&orders);

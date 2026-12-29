@@ -484,7 +484,7 @@ impl Threads {
             && thread.primary_profile.is_none()
             && follow.kind == thread.harness.unwrap_or(base.kind)
             && own != "pi"
-            && family(follow.kind, effective_model(follow)) == own)
+            && profile_family(follow) == own)
             .then(|| name.clone())
     }
 

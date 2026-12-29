@@ -35,7 +35,7 @@ fn recipe(env: &Env, text: &str) {
     std::fs::write(dir.join("factory-recipe.json"), text).expect("recipe");
 }
 
-fn orders(env: &Env, spec: fleet::config::schema::ProjectSpec) -> Orders {
+fn orders(env: &Env, spec: fleet::config::schema::ProjectSpec) -> Rc<Orders> {
     orders_reading(env, spec, None)
 }
 
@@ -43,8 +43,8 @@ fn orders_reading(
     env: &Env,
     spec: fleet::config::schema::ProjectSpec,
     gh: Option<&FakeGh>,
-) -> Orders {
-    Orders::new(
+) -> Rc<Orders> {
+    Rc::new(Orders::new(
         Rc::clone(&env.storage),
         Rc::clone(&env.threads),
         vec![spec].into(),
@@ -54,8 +54,9 @@ fn orders_reading(
             git: git_path().into(),
             log: Rc::new(|_| {}),
             stopping: Rc::new(|| false),
+            data: Path::new(&env.dir).join("orders"),
         },
-    )
+    ))
 }
 
 fn db(env: &Env) -> Connection {
@@ -185,6 +186,21 @@ fn an_order_starts_only_on_a_project_that_takes_them_and_a_recipe_fleet_reads() 
             (count(&env, "factory_orders"), count(&env, "threads")),
             (0, 0)
         );
+    });
+}
+
+#[test]
+fn a_request_too_long_for_a_reviewer_starts_no_order() {
+    run(async {
+        let made = repos();
+        let env = setup(vec![spec(&made.clone)]);
+        recipe(&env, RECIPE);
+        let task = "a".repeat(64 * 1024 + 1);
+        let asked = json!({"project": "p1", "slug": "long", "task": task});
+        let error = orders(&env, spec(&made.clone)).start(Some(&asked)).await;
+        let error = error.expect_err("too long");
+        assert!(error.message().contains("64 KiB"), "{}", error.message());
+        assert_eq!(count(&env, "factory_orders"), 0);
     });
 }
 
@@ -591,7 +607,7 @@ impl Line {
         line
     }
 
-    fn orders(&self) -> Orders {
+    fn orders(&self) -> Rc<Orders> {
         orders_reading(&self.env, spec(&self.made.clone), Some(&self.gh))
     }
 
@@ -1174,5 +1190,547 @@ fn another_plan_asks_again_how_the_change_answers_it() {
         assert_eq!(shown["phase"], "reviewing");
         assert_eq!(state_of(&shown, "review.spec"), "missing");
         assert_eq!(state_of(&shown, "checks.local"), "declared");
+    });
+}
+
+const REVIEWED: &str = r#"{"schema_version":1,"tiers":{"standard":{"evidence":[
+    {"name":"plan.ready","from":"repository"},{"name":"checks.required","from":"github"},
+    {"name":"review.logic","from":"reviewer"},{"name":"review.spec","from":"author"},
+    {"name":"review.threat","from":"reviewer","when":"threat-trigger"},
+    {"name":"review.attack_tests","from":"author","when":"threat-lists-tests"}]}}}"#;
+
+/// Stands for Etabli's `run-reviewer`: writes down how it was called, then the
+/// report set for its axis, about the commits it was given.
+const REVIEWER: &str = r#"#!/bin/sh
+here=$(dirname "$0")
+while [ $# -gt 0 ]; do eval "v_$(echo "${1#--}" | tr - _)=\$2"; shift 2; done
+echo "$v_axis $v_runner $v_model $v_author_family $(git status --porcelain | wc -l | tr -d ' ')" >> "$here/calls"
+printf %s "$v_intent" > "$here/intent"
+while [ -f "$here/wait" ]; do sleep 0.05; done
+[ -f "$here/$v_axis.json" ] || { echo "REVIEWER_UNAVAILABLE: no login" >&2; exit 2; }
+case $v_runner in codex) family=openai;; pi) family=zai;; *) family=anthropic;; esac
+sed "s/HEAD/$(git rev-parse HEAD)/;s/BASE/$v_diff_base/;s/FAMILY/$family/;s/AXIS/$v_axis/" \
+  "$here/$v_axis.json" > "$v_report_out"
+"#;
+
+/// What a reviewer reports: the severity of each finding, and its whole answer.
+fn report(findings: &[&str], answer: &str) -> Value {
+    let found: Vec<Value> = findings
+        .iter()
+        .map(|severity| json!({"severity": severity, "text": format!("{severity}: a.rs breaks")}))
+        .collect();
+    json!({"schema_version": 1, "status": "complete", "reason": null, "axis": "AXIS",
+        "reviewer_family": "FAMILY", "base": "BASE", "head": "HEAD", "effective_model": "m",
+        "verdict": "GO", "findings": found, "open_questions": [], "answer": answer})
+}
+
+/// An order whose plan is handed over, with a reviewer that answers as told.
+struct Reviewed {
+    line: Line,
+    orders: Rc<Orders>,
+    scripts: std::path::PathBuf,
+}
+
+impl Reviewed {
+    async fn new() -> Self {
+        let line = Line::new(REVIEWED).await;
+        line.hand_plan();
+        let home = Path::new(&line.env.dir).join("claude");
+        let scripts = home.join("scripts");
+        std::fs::create_dir_all(&scripts).expect("folder");
+        let script = scripts.join("run-reviewer");
+        std::fs::write(&script, REVIEWER).expect("script");
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+        std::fs::set_permissions(&script, mode).expect("mode");
+        let pool = json!({"frontier_pool": [
+            {"family": "anthropic", "routes": [{"harness": "claude", "model": "opus"}]},
+            {"family": "openai", "routes": [{"harness": "codex", "model": "sol"}]},
+            {"family": "zai", "routes": [{"harness": "pi", "model": "zai/glm"}]}
+        ]});
+        for (name, text) in [
+            ("adversary-model-policy.json", pool),
+            ("model-routing.json", json!({"models": {}})),
+        ] {
+            let path = home.join("workflow/runtime").join(name);
+            std::fs::write(path, text.to_string()).expect("policy");
+        }
+        let orders = line.orders();
+        Self {
+            line,
+            orders,
+            scripts,
+        }
+    }
+
+    fn reports(&self, axis: &str, report: Option<&Value>) {
+        let path = self.scripts.join(format!("{axis}.json"));
+        match report {
+            Some(report) => std::fs::write(path, report.to_string()).expect("report"),
+            None => std::fs::remove_file(path).expect("no report"),
+        }
+    }
+
+    fn calls(&self) -> Vec<String> {
+        let calls = std::fs::read_to_string(self.scripts.join("calls")).unwrap_or_default();
+        let mut calls: Vec<String> = calls.lines().map(str::to_string).collect();
+        calls.sort();
+        calls
+    }
+
+    async fn submit(&self, more: &Value) -> Result<Value, CallError> {
+        self.line.answer(&[self.line.pull(|_| {})]);
+        let mut said = json!({"checks": "all pass", "spec": "as asked"});
+        for (key, value) in more.as_object().expect("fields") {
+            said[key] = value.clone();
+        }
+        let said = Some(&said);
+        self.orders.submit(&self.line.thread(), said).await
+    }
+
+    /// The order once no reviewer runs.
+    async fn settled(&self) -> Value {
+        for _ in 0..500 {
+            let shown = show(&self.orders, &self.line.id);
+            if !shown.to_string().contains(" runs\"") {
+                return shown;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("a review never ended");
+    }
+
+    async fn sweep(&self) -> Value {
+        self.orders.sweep().await.expect("sweep");
+        self.settled().await
+    }
+}
+
+#[test]
+fn another_family_reads_the_change_once_it_is_handed_over_and_green() {
+    run(async {
+        let made = Reviewed::new().await;
+        let table =
+            "### Attack tests\n\n| Finding | Setup |\n| --- | --- |\n| a | b |\n\nVerdict: GO";
+        made.reports("logic", Some(&report(&["low"], "")));
+        made.reports("threat", Some(&report(&[], table)));
+        made.line.answer(&[made.line.pull(|_| {})]);
+        let shown = made.sweep().await;
+        assert!(made.calls().is_empty(), "nothing was handed over");
+        assert_eq!(shown["next"]["who"], "agent");
+
+        let red = made
+            .line
+            .pull(|pull| set_runs(pull, runs(&[("test", 15, "FAILURE")])));
+        made.line.answer(&[red]);
+        let said = json!({"checks": "c", "spec": "s"});
+        let thread = made.line.thread();
+        let shown = made.orders.submit(&thread, Some(&said)).await;
+        assert_eq!(shown.expect("handed over")["phase"], "checking");
+        assert!(made.calls().is_empty(), "a red change is not read");
+
+        made.submit(&json!({})).await.expect("handed over");
+        let shown = made.settled().await;
+        assert_eq!(
+            made.calls(),
+            ["logic claude opus openai 0", "threat claude opus openai 0"]
+        );
+        for name in ["review.logic", "review.threat"] {
+            assert_eq!(state_of(&shown, name), "given", "{shown}");
+        }
+        assert_eq!(state_of(&shown, "review.attack_tests"), "missing");
+        assert_eq!(shown["next"]["who"], "agent");
+        let left = std::fs::read_dir(Path::new(&made.line.env.dir).join("orders"));
+        let order = left.expect("orders").next().expect("one").expect("one");
+        let left: Vec<String> = std::fs::read_dir(order.path())
+            .expect("reports")
+            .map(|entry| {
+                entry
+                    .expect("entry")
+                    .file_name()
+                    .into_string()
+                    .expect("name")
+            })
+            .filter(|name| {
+                !std::path::Path::new(name)
+                    .extension()
+                    .is_some_and(|e| e == "json")
+            })
+            .collect();
+        assert!(left.is_empty(), "a checkout stays: {left:?}");
+
+        // What a review found is the agent's to read, and to answer.
+        let status = made.orders.status(&made.line.thread()).expect("status");
+        assert_eq!(status["reviews"][0]["findings"][0]["severity"], "low");
+        let error = made.submit(&json!({"tests": "added"})).await;
+        assert!(
+            error
+                .expect_err("no answer")
+                .message()
+                .contains("--findings")
+        );
+        let answer = json!({"tests": "added", "findings": "left the low one"});
+        let shown = made.submit(&answer).await.expect("handed over");
+        assert_eq!(state_of(&shown, "review.attack_tests"), "declared");
+        assert_eq!(shown["phase"], "ready", "{shown}");
+        assert_eq!(made.calls().len(), 2);
+
+        // The next version keeps them, or says nothing of them.
+        made.line.commit("more.txt");
+        let answer = json!({"findings": "left the low one"});
+        made.submit(&answer).await.expect("handed over");
+        let shown = made.settled().await;
+        assert_eq!(state_of(&shown, "review.attack_tests"), "missing");
+    });
+}
+
+#[test]
+fn no_review_starts_while_fleet_is_paused_or_when_a_family_is_unknown() {
+    run(async {
+        let made = Reviewed::new().await;
+        made.reports("logic", Some(&report(&[], "")));
+        made.reports("threat", Some(&report(&[], "")));
+        made.line.env.storage.set_paused(true).expect("paused");
+        made.submit(&json!({})).await.expect("handed over");
+        made.settled().await;
+        assert!(made.calls().is_empty(), "Fleet is paused");
+        made.line.env.storage.set_paused(false).expect("resumed");
+        db(&made.line.env)
+            .execute(
+                "UPDATE threads SET harness = 'pi', model = 'elsewhere/some-model' WHERE id = ?1",
+                [&made.line.thread().id],
+            )
+            .expect("another model");
+        made.submit(&json!({})).await.expect("handed over");
+        made.settled().await;
+        let shown = made.sweep().await;
+        assert!(made.calls().is_empty());
+        let hold = shown["hold"].as_str().expect("hold");
+        assert!(hold.contains("Etabli names no such family"), "{hold}");
+    });
+}
+
+#[test]
+fn a_blocking_finding_takes_a_second_round_and_never_a_third() {
+    run(async {
+        let made = Reviewed::new().await;
+        made.reports("logic", Some(&report(&["high", "low"], "")));
+        let mut threat = report(&[], "");
+        threat["open_questions"] = json!([{"severity": "medium", "text": "who checks this?"}]);
+        threat["verdict"] = json!("BLOCK");
+        made.reports("threat", Some(&threat));
+        made.submit(&json!({})).await.expect("handed over");
+        let shown = made.settled().await;
+        assert_eq!(state_of(&shown, "review.logic"), "missing");
+        assert_eq!(state_of(&shown, "review.threat"), "missing");
+        let action = shown["next"]["action"].as_str().expect("action");
+        assert!(
+            action.contains("round 1 of the logic review has 1 blocking"),
+            "{action}"
+        );
+        assert_eq!(made.sweep().await["phase"], "reviewing");
+        assert_eq!(made.calls().len(), 2, "a round is not asked twice");
+
+        made.reports("threat", Some(&report(&[], "")));
+        made.line.commit("fix.txt");
+        let answer = json!({"findings": "fixed the high one"});
+        made.submit(&answer).await.expect("handed over");
+        let shown = made.settled().await;
+        assert_eq!(made.calls().len(), 4);
+        assert_eq!(state_of(&shown, "review.threat"), "given");
+        let action = shown["next"]["action"].as_str().expect("action");
+        assert!(action.contains("round 2 of the logic review"), "{action}");
+
+        made.line.commit("fix.txt.again");
+        made.submit(&answer).await.expect("handed over");
+        let shown = made.settled().await;
+        assert_eq!(made.calls().len(), 4, "no third round");
+        assert_eq!(state_of(&shown, "review.logic"), "declared");
+        assert_eq!(shown["phase"], "ready", "{shown}");
+    });
+}
+
+#[test]
+fn a_clean_change_that_moves_is_read_again_by_logic_alone() {
+    run(async {
+        let made = Reviewed::new().await;
+        made.reports("logic", Some(&report(&[], "")));
+        made.reports("threat", Some(&report(&["medium"], "")));
+        made.submit(&json!({})).await.expect("handed over");
+        assert_eq!(made.settled().await["phase"], "ready");
+        made.line.commit("more.txt");
+        let answer = json!({"findings": "fixed the medium one"});
+        made.submit(&answer).await.expect("handed over");
+        assert_eq!(made.settled().await["phase"], "ready");
+        assert_eq!(made.calls().len(), 3);
+        assert_eq!(
+            made.calls()
+                .iter()
+                .filter(|call| call.starts_with("logic"))
+                .count(),
+            2
+        );
+
+        // Each version is read, until the owner is told it never settles.
+        for reads in 3..=5 {
+            made.line.commit(&format!("more{reads}.txt"));
+            made.submit(&answer).await.expect("handed over");
+            assert_eq!(made.settled().await["phase"], "ready");
+            assert_eq!(made.calls().len(), reads + 1);
+        }
+        made.line.commit("more6.txt");
+        made.submit(&answer).await.expect("handed over");
+        let shown = made.settled().await;
+        assert_eq!(made.calls().len(), 6);
+        let hold = shown["hold"].as_str().expect("hold");
+        assert!(hold.contains("still moves after 5 logic reviews"), "{hold}");
+    });
+}
+
+#[test]
+fn a_version_handed_over_while_the_last_one_is_read_is_not_asked_for_again() {
+    run(async {
+        let made = Reviewed::new().await;
+        made.reports("logic", Some(&report(&[], "")));
+        let wait = made.scripts.join("wait");
+        std::fs::write(&wait, "").expect("wait");
+        let said = json!({"noThreat": "none"});
+        made.submit(&said).await.expect("handed over");
+        made.line.commit("more.txt");
+        made.submit(&said).await.expect("the next one");
+        std::fs::remove_file(&wait).expect("go on");
+        made.settled().await;
+        assert_eq!(made.sweep().await["phase"], "ready");
+        assert_eq!(made.calls().len(), 2);
+    });
+}
+
+#[test]
+fn a_threat_review_that_failed_is_not_waved_away() {
+    run(async {
+        let made = Reviewed::new().await;
+        made.reports("logic", Some(&report(&[], "")));
+        for verdict in [Value::Null, json!("MAYBE")] {
+            let mut none = report(&[], "");
+            none["verdict"] = verdict;
+            made.reports("threat", Some(&none));
+            let said = json!({"findings": "none"});
+            made.submit(&said).await.expect("handed over");
+            made.settled().await;
+        }
+        let why = json!({"noThreat": "only a label changes", "findings": "none"});
+        made.submit(&why).await.expect("handed over");
+        let shown = made.settled().await;
+        assert_eq!(state_of(&shown, "review.threat"), "missing");
+        let hold = shown["hold"].as_str().expect("hold");
+        assert!(hold.contains("its report has no verdict"), "{hold}");
+    });
+}
+
+#[test]
+fn a_reviewer_reads_the_whole_request_or_nothing() {
+    run(async {
+        let made = Reviewed::new().await;
+        made.reports("logic", Some(&report(&[], "")));
+        let task = |text: &str| {
+            db(&made.line.env)
+                .execute(
+                    "UPDATE threads SET task = ?1 WHERE id = ?2",
+                    [text, &made.line.thread().id],
+                )
+                .expect("task");
+        };
+        task(&format!("{} and the last word", "long ".repeat(2_000)));
+        made.submit(&json!({"noThreat": "none"}))
+            .await
+            .expect("handed over");
+        made.settled().await;
+        let intent = std::fs::read_to_string(made.scripts.join("intent")).expect("intent");
+        assert!(intent.contains("and the last word"), "{}", intent.len());
+    });
+}
+
+#[test]
+fn no_reviewer_judges_a_change_whose_request_is_gone() {
+    run(async {
+        let made = Reviewed::new().await;
+        made.submit(&json!({"noThreat": "none"}))
+            .await
+            .expect("handed over");
+        made.settled().await;
+        made.sweep().await;
+        assert_eq!(made.calls().len(), 2, "both failed");
+        let gone = db(&made.line.env);
+        gone.pragma_update(None, "foreign_keys", false)
+            .expect("pragma");
+        gone.execute("DELETE FROM threads", []).expect("pruned");
+        made.reports("logic", Some(&report(&[], "")));
+        let asked = json!({"id": made.line.id});
+        made.orders.retry(Some(&asked)).await.expect("asked again");
+        made.settled().await;
+        let shown = made.sweep().await;
+        assert_eq!(made.calls().len(), 2);
+        assert_ne!(shown["phase"], "ready");
+        assert!(shown["facts"].to_string().contains("thread was pruned"));
+    });
+}
+
+#[test]
+fn a_pr_read_before_fleet_kept_its_fork_is_still_shown() {
+    run(async {
+        let made = Reviewed::new().await;
+        made.submit(&json!({})).await.expect("handed over");
+        made.settled().await;
+        db(&made.line.env)
+            .execute(
+                "UPDATE factory_orders SET seen = json_remove(seen, '$.fork')",
+                [],
+            )
+            .expect("an older record");
+        assert_eq!(show(&made.orders, &made.line.id)["pull"]["fork"], "");
+    });
+}
+
+#[test]
+fn a_model_that_never_started_wrote_nothing() {
+    run(async {
+        let made = Reviewed::new().await;
+        db(&made.line.env)
+            .execute(
+                "INSERT INTO sessions (id, run_id, kind, harness, thread, started_at, ended_at, outcome) SELECT 'never', run_id, kind, 'claude', thread, started_at, started_at, 'spawn-failed' FROM sessions WHERE thread = ?1 LIMIT 1",
+                [&made.line.thread().id],
+            )
+            .expect("session");
+        made.reports("logic", Some(&report(&[], "")));
+        made.submit(&json!({"noThreat": "none"}))
+            .await
+            .expect("handed over");
+        made.settled().await;
+        assert_eq!(made.calls(), ["logic claude opus openai 0"]);
+    });
+}
+
+#[test]
+fn an_agent_can_say_there_is_no_threat_to_read() {
+    run(async {
+        let made = Reviewed::new().await;
+        made.reports("logic", Some(&report(&[], "")));
+        let why = json!({"noThreat": "only a label changes"});
+        made.submit(&why).await.expect("handed over");
+        let shown = made.settled().await;
+        assert_eq!(made.calls().len(), 1);
+        assert_eq!(state_of(&shown, "review.threat"), "declared");
+        assert_eq!(state_of(&shown, "review.attack_tests"), "given");
+        assert_eq!(shown["phase"], "ready");
+    });
+}
+
+#[test]
+fn two_reviewers_that_fail_hold_the_order_until_the_owner_asks_again() {
+    run(async {
+        let made = Reviewed::new().await;
+        made.reports("threat", Some(&report(&[], "")));
+        made.submit(&json!({})).await.expect("handed over");
+        made.settled().await;
+        // Not the reviewer's report of this change.
+        let mut other = report(&[], "");
+        other["head"] = json!("0".repeat(40));
+        made.reports("logic", Some(&other));
+        let shown = made.sweep().await;
+        let asked: Vec<String> = made
+            .calls()
+            .into_iter()
+            .filter(|c| c.starts_with("logic"))
+            .collect();
+        assert_eq!(
+            asked,
+            ["logic claude opus openai 0", "logic pi zai/glm openai 0"]
+        );
+        let hold = shown["hold"].as_str().expect("hold");
+        assert!(
+            hold.contains("failed 2 times: its report is of another head"),
+            "{hold}"
+        );
+        assert_eq!(shown["next"]["who"], "owner");
+        assert!(shown["facts"].to_string().contains("no login"));
+        made.sweep().await;
+        assert_eq!(made.calls().len(), 3);
+
+        made.reports("logic", Some(&report(&[], "")));
+        let asked = json!({"id": made.line.id});
+        made.orders.retry(Some(&asked)).await.expect("asked again");
+        assert_eq!(made.settled().await["phase"], "ready");
+    });
+}
+
+#[test]
+fn a_review_cut_by_a_restart_counts_if_its_report_was_written_and_else_runs_again() {
+    run(async {
+        for written in [true, false] {
+            let made = Reviewed::new().await;
+            made.submit(&json!({"noThreat": "none"}))
+                .await
+                .expect("handed over");
+            made.settled().await;
+            // As a daemon that stopped during the review leaves the record.
+            let facts = |orders: &Rc<Orders>| show(orders, &made.line.id)["facts"].clone();
+            let before = facts(&made.orders);
+            let started = before
+                .as_array()
+                .expect("facts")
+                .iter()
+                .rfind(|fact| fact["kind"] == "review");
+            let mut started = started.expect("a review")["body"].clone();
+            started["run"] = json!(2);
+            let order = made
+                .line
+                .env
+                .storage
+                .order(&made.line.id)
+                .expect("read")
+                .expect("order");
+            let step =
+                made.line
+                    .env
+                    .storage
+                    .step_order(&order, order.phase, "review", "daemon", &started);
+            assert!(step.expect("step"));
+            if written {
+                let mut done = report(&[], "");
+                done["axis"] = json!("logic");
+                done["reviewer_family"] = started["family"].clone();
+                done["base"] = started["base"].clone();
+                done["head"] = started["head"].clone();
+                let path = format!("{}/orders/{}/logic-2.json", made.line.env.dir, made.line.id);
+                std::fs::write(path, done.to_string()).expect("report");
+            }
+            let calls = made.calls().len();
+            let orders = made.line.orders();
+            // Its process outlived the daemon.
+            let path = format!("{}/orders/{}/logic-2.json", made.line.env.dir, made.line.id);
+            let mut alive = std::process::Command::new("sh")
+                .args(["-c", "read -r _", "run-reviewer", &path])
+                .stdin(std::process::Stdio::piped())
+                .spawn()
+                .expect("a reviewer");
+            orders.sweep().await.expect("sweep");
+            assert_eq!(made.calls().len(), calls);
+            assert!(!facts(&orders).to_string().contains("interrupted"));
+            // A report that is whole counts, whatever still holds its process.
+            assert_eq!(show(&orders, &made.line.id)["phase"] == "ready", written);
+            alive.kill().expect("killed");
+            alive.wait().expect("ended");
+            orders.sweep().await.expect("sweep");
+            let shown = show(&orders, &made.line.id);
+            assert_eq!(shown["phase"] == "ready", written, "{shown}");
+            assert_eq!(facts(&orders).to_string().contains("interrupted"), !written);
+            for _ in 0..500 {
+                if !show(&orders, &made.line.id).to_string().contains(" runs\"") {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            assert_eq!(made.calls().len(), calls + usize::from(!written));
+            assert!(shown["hold"].is_null());
+        }
     });
 }

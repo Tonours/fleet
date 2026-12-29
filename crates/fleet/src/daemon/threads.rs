@@ -55,7 +55,7 @@ use crate::errno;
 use crate::exec::{ExecError, ExecOptions, exec_file, shell_quote};
 use crate::harness::kinds::{
     DEFAULT_LIMIT_TOKENS, effective_context_limit, effective_model, format_token_limit_exceeded,
-    only_permissions, with_effort, with_model, with_pi_guard,
+    only_permissions, pi_named_provider, with_effort, with_model, with_pi_guard,
 };
 use crate::harness::run::{
     READ_COMMAND_BYTES, ReadCommandOptions, read_command, read_command_or_partial,
@@ -924,7 +924,17 @@ fn session_family(harness: &str, args: Option<&[String]>) -> String {
         args: args.map(<[String]>::to_vec),
         context_limit: None,
     };
-    family(kind, effective_model(&launched))
+    profile_family(&launched)
+}
+
+/// The family a profile runs, whose Pi arguments can name the provider apart
+/// from the model.
+fn profile_family(profile: &HarnessProfile) -> String {
+    let provider = pi_named_provider(profile).filter(|_| profile.kind == HarnessKind::Pi);
+    provider.map_or_else(
+        || family(profile.kind, effective_model(profile)),
+        str::to_lowercase,
+    )
 }
 
 /// Same family, or one fleet cannot name (`pi`), which may be any.

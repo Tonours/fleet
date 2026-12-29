@@ -539,6 +539,16 @@ fn a_sibling_pi_session_with_no_model_rules_out_every_fallback() {
 
 #[test]
 fn a_sibling_pi_session_runs_the_family_of_its_last_model_flag() {
+    a_sibling_runs_zai(&["--model", "moonshot/kimi-k2", "--model", "zai/glm-5"]);
+}
+
+#[test]
+fn a_sibling_pi_session_runs_the_family_of_its_provider_flag() {
+    a_sibling_runs_zai(&["--provider", "zai", "--model", "glm-5"]);
+}
+
+fn a_sibling_runs_zai(args: &[&str]) {
+    let args: Vec<String> = args.iter().map(ToString::to_string).collect();
     run(async {
         let t = setup();
         t.start(&owner(), "lead", &[]).await;
@@ -554,18 +564,7 @@ fn a_sibling_pi_session_runs_the_family_of_its_last_model_flag() {
             ],
         )
         .await;
-        t.env
-            .storage
-            .set_session_args(
-                "s3",
-                &[
-                    "--model".to_string(),
-                    "moonshot/kimi-k2".to_string(),
-                    "--model".to_string(),
-                    "zai/glm-5".to_string(),
-                ],
-            )
-            .expect("args");
+        t.env.storage.set_session_args("s3", &args).expect("args");
         t.screens();
         t.limit(30 * 60_000);
         t.sweep().await;

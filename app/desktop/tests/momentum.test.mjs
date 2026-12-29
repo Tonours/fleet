@@ -75,3 +75,16 @@ test('a step that comes before its event waits for it', (t) => {
   }
   assert.equal(rolls.carries(220), false, 'no step of that scroll');
 });
+
+test('the scroll bar moves the page before the wheel does', (t) => {
+  const { rolls, step, send, wait } = scroll(t);
+  step(-60);
+  send();
+  step(-60, false);
+  assert.equal(rolls.carries(40), true, 'as a part of the step that the wheel asked');
+  rolls.scrolled(40);
+  // The step of the wheel comes on top: together they go further than it asked.
+  assert.equal(rolls.early(60), true);
+  wait(200);
+  assert.equal(rolls.carries(60), false, 'the owner reads there');
+});

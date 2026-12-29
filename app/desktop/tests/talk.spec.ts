@@ -434,6 +434,24 @@ test('one short move of the scroll bar right after a scroll stays', { tag: '@flo
   expect(await fromEnd(page)).toBeGreaterThan(50);
 });
 
+test('the scroll bar moves the page before the last step of a scroll does', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await open(page, clock(), true, true, { prepare: (chat) => seedMessages(chat, 12) });
+  const main = page.getByRole('main');
+  await expect(page.locator('[data-part=message]')).toHaveCount(12);
+  await composer(page).fill('Classe le dossier.');
+  const rolls = roll(main, -60, 70);
+  await expect.poll(() => fromEnd(page)).toBeGreaterThan(100);
+  await composer(page).press('Enter');
+  await rolls;
+  /** The wheel asks for 60 px. The bar moves the page by 40 px, and only then does the page do what the wheel asked. */
+  await main.evaluate((el) => el.dispatchEvent(new WheelEvent('wheel', { deltaY: -60, bubbles: true })));
+  await drag(main, -40, 1);
+  await drag(main, -60, 1);
+  await page.waitForTimeout(200);
+  expect(await fromEnd(page)).toBeGreaterThan(50);
+});
+
 test('a message refused while the page scrolls does not hold it back', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
   await open(page, clock(), true, true, { prepare: (chat) => seedMessages(chat, 12) });

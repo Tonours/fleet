@@ -227,12 +227,13 @@ fn files(raw: &str) -> impl Iterator<Item = (&str, &str)> {
 }
 
 /// What says two changes are the same. An added archive of a plan is left out:
-/// it is written once the rest is read.
+/// it is written once the rest is read. A link of that name is no archive.
 fn print(raw: &str) -> String {
     let kept: Vec<String> = files(raw)
         .filter(|(header, path)| {
             let archive = path.starts_with("docs/plan/") && path.ends_with(".md");
-            !(archive && header.ends_with(" A"))
+            let added = header.starts_with(":000000 100644 ") && header.ends_with(" A");
+            !(archive && added)
         })
         .map(|(header, path)| format!("{header}\0{path}\0"))
         .collect();

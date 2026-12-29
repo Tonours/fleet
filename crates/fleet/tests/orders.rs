@@ -1078,9 +1078,32 @@ fn a_change_is_handed_over_as_github_has_it_and_counts_for_itself_alone() {
         assert!(error.expect_err("unread").message().contains("not read"));
         assert_eq!(show(&orders, &line.id)["stale"], true);
         line.commit("again.txt");
-        let changed = line.look(&[line.pull(|_| {})]).await;
+        // A refusal does not keep the read of before it.
+        line.look(&[line.pull(|_| {})]).await;
+        let changed = submit(&[line.pull(|_| {})]).await.expect("handed over");
+        assert_eq!(state_of(&changed, "checks.local"), "declared");
+        line.commit("pushed.txt");
+        write("dirty.txt").expect("write");
+        line.answer(&[line.pull(|_| {})]);
+        let orders = line.orders();
+        refused(
+            orders.submit(&line.thread(), Some(&said)).await,
+            uncommitted,
+        );
+        let changed = show(&orders, &line.id);
+        assert_eq!(changed["stale"], false);
         assert_eq!(state_of(&changed, "checks.local"), "missing");
         assert_eq!(changed["next"]["who"], "agent");
+        std::fs::remove_file(Path::new(&line.dir).join("dirty.txt")).expect("remove");
+        submit(&[line.pull(|_| {})]).await.expect("handed over");
+        // A link is no archive, whatever its name.
+        let link = "docs/plan/later.md";
+        std::os::unix::fs::symlink("../../again.txt", Path::new(&line.dir).join(link))
+            .expect("link");
+        git(&line.dir, &["add", link]);
+        git(&line.dir, &["commit", "--quiet", "-m", "link"]);
+        let changed = line.look(&[line.pull(|_| {})]).await;
+        assert_eq!(state_of(&changed, "checks.local"), "missing");
     });
 }
 

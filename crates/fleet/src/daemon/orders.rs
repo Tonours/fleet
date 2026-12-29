@@ -539,16 +539,33 @@ impl Orders {
                 refused(format!("the PR is not read, run it again: {why}"))
             })?;
             // After the read, which left time for an edit.
-            let here = self.pushed(&thread.dir).await.map_err(refused)?;
-            let Some(pull) = pull.filter(|pull| pull.state == "OPEN") else {
-                return Err(refused("open the draft PR of this branch first".into()));
+            let here = self.pushed(&thread.dir).await;
+            let ready = match (&pull, here) {
+                (_, Err(why)) => Err(why),
+                (Some(pull), Ok(here)) if pull.state == "OPEN" => {
+                    if pull.head == here {
+                        Ok(pull.clone())
+                    } else {
+                        Err(format!(
+                            "GitHub has {} and this folder {here}: push, then run it again",
+                            pull.head
+                        ))
+                    }
+                }
+                _ => Err("open the draft PR of this branch first".into()),
             };
-            if pull.head != here {
-                return Err(refused(format!(
-                    "GitHub has {} and this folder {here}: push, then run it again",
-                    pull.head
-                )));
-            }
+            let pull = match ready {
+                Ok(pull) => pull,
+                Err(why) => {
+                    // What was read counts all the same: the PR can have moved.
+                    match self.settle(&order, &asked, pull) {
+                        Ok(held) => self.looked(&order.id, held),
+                        Err(Look::Storage(error)) => return Err(error),
+                        Err(Look::Unread(_)) => {}
+                    }
+                    return Err(refused(why));
+                }
+            };
             body["head"] = json!(pull.head);
             body["change"] = json!(pull.change);
             body["plan"] = json!(plan_digest(&self.storage.order_facts(&order.id)?));

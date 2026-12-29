@@ -22,7 +22,7 @@ const reading = order('export', 'reviewing', now, {
     'review.threat': { state: 'waiting', why: 'round 1 runs' },
     'plan.archived': { state: 'missing', why: 'the plan is not archived with `fleet order archive <path>`' },
   }),
-  reviews: [{ axis: 'logic', round: 1, findings: [{ severity: 'medium', text: 'An empty list writes no header.' }], questions: [], notReviewed: [], omitted: 0 }],
+  reviews: [{ axis: 'logic', round: 1, findings: [{ severity: 'medium', text: 'An empty list writes no header.' }], questions: [], notReviewed: ['package-lock.json'], omitted: 0 }],
 });
 const over = order('menu', 'delivered', now, { title: 'Garder le menu ouvert', missingAtMerge: ['review.logic'] });
 
@@ -50,7 +50,8 @@ test('The factory opens on what waits for the owner and shows the line of an ord
   const now = steps(page).and(page.locator('[aria-current=step]'));
   await expect(now).toContainText('Relecture');
   await expect(now).toContainText('L’agent n’a pas encore archivé le plan');
-  await view(page).getByText('Logique, tour 1 · 1 remarque').click();
+  await view(page).getByText('Logique, tour 1 · 1 remarque, 1 fichier non lu').click();
+  await expect(view(page)).toContainText('Non lu : package-lock.json.');
   await expect(view(page).getByText('An empty list writes no header.')).toBeVisible();
 
   await list(page).getByRole('button', { name: /Garder/ }).click();

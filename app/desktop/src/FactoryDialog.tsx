@@ -133,7 +133,7 @@ function Step({ station, last }: { station: Station; last: boolean }) {
 
 function Detail({ order, now }: { order: FullOrder; now: string }) {
   const counts = took(order.tally);
-  const reviews = order.reviews.filter(({ findings, questions }) => findings?.length || questions?.length);
+  const reviews = order.reviews.filter(({ findings, questions, notReviewed }) => findings?.length || questions?.length || notReviewed?.length);
   // A look that changed nothing is no step of the order.
   const facts = order.facts.filter(({ kind, phase }) => kind !== 'pull' || phase).reverse();
   const missing = order.phase === 'delivered' ? (order.missingAtMerge ?? []) : [];
@@ -183,12 +183,17 @@ function Detail({ order, now }: { order: FullOrder; now: string }) {
       </ol>
 
       <div>
-        {reviews.map(({ axis, round, findings, questions, omitted }) => {
+        {reviews.map(({ axis, round, findings, questions, notReviewed, omitted }) => {
           const all = [...(findings ?? []), ...(questions ?? [])];
+          const unread = notReviewed ?? [];
+          const said = [
+            all.length > 0 && `${all.length} ${all.length > 1 ? 'remarques' : 'remarque'}`,
+            unread.length > 0 && `${unread.length} ${unread.length > 1 ? 'fichiers non lus' : 'fichier non lu'}`,
+          ].filter(Boolean);
           return (
             <Disclosure
               key={axis}
-              summary={`${axes[axis] ?? axis}${round ? `, tour ${round}` : ''} · ${all.length > 1 ? `${all.length} remarques` : '1 remarque'}`}
+              summary={`${axes[axis] ?? axis}${round ? `, tour ${round}` : ''} · ${said.join(', ')}`}
             >
               {all.map((one, i) => (
                 <p key={i} className="text-sm/5 whitespace-pre-line">
@@ -196,6 +201,12 @@ function Detail({ order, now }: { order: FullOrder; now: string }) {
                 </p>
               ))}
               {omitted > 0 && <p className="text-sm/5 text-muted-foreground">{omitted} de plus dans le rapport.</p>}
+              {unread.length > 0 && (
+                <p className="text-sm/5 break-words text-muted-foreground">
+                  Non lu : {unread.slice(0, 20).join(', ')}
+                  {unread.length > 20 && ` et ${unread.length - 20} de plus`}.
+                </p>
+              )}
             </Disclosure>
           );
         })}

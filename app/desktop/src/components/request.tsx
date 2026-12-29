@@ -255,10 +255,12 @@ export function Asked({
  * The button that answers. It keeps its place and its size: an outline until it can act, then the only
  * filled one. « ↵ » is in it while Enter would press it, in the room its sides leave.
  */
-export function Go({ able, className, children, ...props }: ComponentProps<'button'> & { able: boolean }) {
+export function Go({ able: ready, waiting, className, children, ...props }: Omit<ComponentProps<typeof Button>, 'variant'> & { able: boolean }) {
+  const able = ready || !!waiting;
   return (
     <Button
       variant={able ? 'default' : 'outline'}
+      waiting={waiting}
       aria-disabled={!able}
       className={cn(
         'group/go min-w-28 px-6',

@@ -1,5 +1,5 @@
 import { cva, type VariantProps } from 'class-variance-authority';
-import type { ComponentProps, MouseEvent } from 'react';
+import { useEffect, useState, type ComponentProps, type MouseEvent } from 'react';
 import { cn } from '#lib/utils';
 
 /** The tint of a line goes past its words, on both sides. */
@@ -8,7 +8,7 @@ export const bleed =
 
 const styles = cva(
   // Labels wrap between words, never inside one.
-  'inline-flex max-w-full cursor-pointer items-center justify-center rounded-sm border border-transparent text-center text-sm font-medium wrap-normal text-balance disabled:cursor-default disabled:opacity-50 aria-disabled:cursor-default aria-disabled:opacity-50',
+  'inline-flex max-w-full cursor-pointer items-center justify-center rounded-sm border border-transparent text-center text-sm font-medium wrap-normal text-balance disabled:cursor-default disabled:opacity-50 aria-disabled:cursor-default aria-disabled:not-data-waiting:opacity-50',
   {
     variants: {
       variant: {
@@ -43,20 +43,55 @@ export const firstClick = (act: () => void) => (e: MouseEvent) => {
   if (e.detail < 2) act();
 };
 
-/** The variant is required: a surface names its one `default` action, nothing becomes it by position. */
+/** A reply that comes at once changes no word. */
+function useLate(waits: boolean) {
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    if (!waits) return;
+    const timer = setTimeout(() => setLate(true), 300);
+    return () => {
+      clearTimeout(timer);
+      setLate(false);
+    };
+  }, [waits]);
+  return waits && late;
+}
+
+/** The variant is required: a surface names its one `default` action, nothing becomes it by position.
+ *  `waiting` is what it says while what it asked for is on its way: it stays full, as wide, and takes no other click. */
 export function Button({
   variant,
   size,
   className,
   type = 'button',
+  waiting,
+  children,
   ...props
-}: ComponentProps<'button'> & { variant: Variant; size?: Variants['size'] }) {
+}: ComponentProps<'button'> & { variant: Variant; size?: Variants['size']; waiting?: string | false }) {
+  const late = useLate(!!waiting);
   return (
     <button
       data-variant={variant}
       type={type}
       className={cn(styles({ variant, size }), className)}
       {...props}
-    />
+      {...(waiting && {
+        'data-waiting': '',
+        'aria-disabled': true,
+        'aria-label': late ? undefined : props['aria-label'],
+        onClick: (e: MouseEvent) => e.preventDefault(),
+      })}
+    >
+      {late ? (
+        <span className="grid *:[grid-area:1/1]">
+          <span aria-hidden className="invisible inline-flex items-center justify-center gap-2">
+            {children}
+          </span>
+          <span className="appear">{waiting}</span>
+        </span>
+      ) : (
+        children
+      )}
+    </button>
   );
 }

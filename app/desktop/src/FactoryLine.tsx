@@ -182,8 +182,8 @@ export function NewOrder({ scope, projects, offline, started }: { scope: Scope; 
         </label>
       </fieldset>
       <Problem>{problem}</Problem>
-      <Button type="submit" variant="default" className="justify-self-start" disabled={offline || busy || !form.task.trim()}>
-        {busy ? 'Lancement…' : `Lancer sur ${project}`}
+      <Button type="submit" variant="default" className="justify-self-start" waiting={busy && 'Lancement…'} disabled={!busy && (offline || !form.task.trim())}>
+        Lancer sur {project}
       </Button>
     </form>
   );
@@ -498,10 +498,11 @@ export function LineEditor({ scope, project, offline }: { scope: Scope; project:
             <>
               <Button
                 variant="default"
-                disabled={offline || busy || wrong.length > 0}
+                waiting={busy && 'Enregistrement…'}
+                disabled={!busy && (offline || wrong.length > 0)}
                 onClick={() => void save(read.revision)}
               >
-                {busy ? 'Enregistrement…' : 'Enregistrer'}
+                Enregistrer
               </Button>
               <Button variant="outline" disabled={busy} onClick={() => setStep('edit')}>
                 Continuer à modifier

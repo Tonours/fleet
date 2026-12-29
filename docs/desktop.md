@@ -524,9 +524,10 @@ The window uses React, TypeScript and Vite, with a design system on Tailwind CSS
 | Text | Three sizes: 24 px on 32 for the title of a page and the question that waits, 16 on 24 for what is read, 14 on 20 for what helps |
 | Distances | 4, 8, 12, 16 or 24 px between two things and around them, in the components, the dialogs, **Mes PR** and **Reviews** |
 | Disabled controls | Say why beside the control and keep the draft editable |
+| Waiting buttons | What was asked is on its way: the button stays full and as wide, takes no other click, and says so in words after 300 ms |
 | Request | The question stays above its answers. Picking one does not move the button under them |
 | Focus | A grey tint on a control or a part of the page, a stronger outline on a field, a line in the text colour at the top of a list or a reading area. **Increase contrast** in macOS adds a ring in the text colour. Closing a dialog returns the focus to the opener |
-| Motion | What answers a gesture takes 100 ms, what arrives on the page takes 160 ms, both on one curve. A keyboard focus shows at once. Refreshes and live output never move, and nothing moves when the system asks for less motion |
+| Motion | What answers a gesture takes 100 ms, what arrives on the page takes 160 ms, both on one curve. A keyboard focus shows at once. The line under a space slides to the one that is clicked. What has arrived does not arrive again when its space is shown once more. After an answer, the card keeps its height until the next question is read. Refreshes and live output never move, and nothing moves when the system asks for less motion |
 | Dialogs | Title and actions stay in place while the body scrolls. In a short window, the whole dialog scrolls. The second click of a double click never sends what just appeared |
 | Reading place | Refreshes, new replies and older pages never move the reader |
 | Text fields | Spell checking and automatic correction are off, in this app alone, whatever the setting of the Mac |

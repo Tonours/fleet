@@ -282,8 +282,14 @@ impl Orders {
         let read = match std::fs::read(&path) {
             Ok(bytes) => Some(bytes),
             Err(error) if error.kind() == ErrorKind::NotFound => {
-                if broken(&path) || broken(&self.lines) {
-                    let added = Err("it is a link to nothing".into());
+                let gone = self.lines.parent().is_some_and(|config| !config.is_dir());
+                if gone || broken(&path) || broken(&self.lines) {
+                    let why = if gone {
+                        "the configuration folder is missing"
+                    } else {
+                        "it is a link to nothing"
+                    };
+                    let added = Err(why.into());
                     return Ok(Own {
                         path,
                         revision: None,

@@ -418,7 +418,7 @@ Fleet reads the change itself and records it with the two texts. They stand for 
 
 ### fleet order workflow \<project\>
 
-Shows the line of a project: the evidence and the floors of Etabli's recipe, and what the project asks on top. Fleet Desktop edits it. The file is `workflows/<project>.json` in the configuration folder, read when an order starts. No restart is needed, and the orders that go on keep the line they started with. Without a file the project asks nothing more; a file that cannot be used starts no order, and `problem` says why.
+Shows the line of a project: the evidence and the floors of Etabli's recipe, and what the project asks on top. Fleet Desktop edits it. The file is `workflows/<project>.json` in the configuration folder, read when an order starts. No restart is needed, and the orders that go on keep the line they started with. Without a file the project asks nothing more; a file that cannot be used starts no order, and `problem` says why. One that cannot be opened makes the command fail instead.
 
 | Key | What it asks | Limit |
 |---|---|---|

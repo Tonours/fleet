@@ -55,6 +55,7 @@ fn orders_reading(
     spec: fleet::config::schema::ProjectSpec,
     gh: Option<&FakeGh>,
 ) -> Rc<Orders> {
+    std::fs::create_dir_all(Path::new(&env.dir).join("config")).expect("config");
     Rc::new(Orders::new(
         Rc::clone(&env.storage),
         Rc::clone(&env.threads),
@@ -66,7 +67,7 @@ fn orders_reading(
             log: Rc::new(|_| {}),
             stopping: Rc::new(|| false),
             data: Path::new(&env.dir).join("orders"),
-            lines: Path::new(&env.dir).join("workflows"),
+            lines: Path::new(&env.dir).join("config/workflows"),
         },
     ))
 }
@@ -610,7 +611,7 @@ impl Line {
         let env = setup(vec![spec(&made.clone)]);
         recipe(&env, recipe_text);
         if let Some(added) = added {
-            let lines = Path::new(&env.dir).join("workflows");
+            let lines = Path::new(&env.dir).join("config/workflows");
             std::fs::create_dir_all(&lines).expect("folder");
             std::fs::write(lines.join("p1.json"), added.to_string()).expect("line");
         }
@@ -2216,7 +2217,7 @@ fn a_line_that_cannot_be_read_starts_no_order_and_can_be_mended() {
         let made = repos();
         let env = setup(vec![spec(&made.clone)]);
         recipe(&env, RECIPE);
-        let lines = Path::new(&env.dir).join("workflows");
+        let lines = Path::new(&env.dir).join("config/workflows");
         std::fs::create_dir_all(&lines).expect("folder");
         std::fs::write(lines.join("p1.json"), "{\"keep\": 3}").expect("line");
         let orders = orders(&env, spec(&made.clone));
@@ -2269,6 +2270,11 @@ fn a_line_that_cannot_be_read_starts_no_order_and_can_be_mended() {
         let other = json!({"project": "p1", "slug": "other", "task": "Another"});
         let refused = orders.start(Some(&other)).await.expect_err("a broken link");
         assert!(refused.message().contains("a link to nothing"), "{refused}");
+        // A configuration that went away is not one that asks nothing.
+        let config = Path::new(&env.dir).join("config");
+        std::fs::rename(&config, Path::new(&env.dir).join("away")).expect("away");
+        let refused = orders.start(Some(&other)).await.expect_err("no config");
+        assert!(refused.message().contains("folder is missing"), "{refused}");
     });
 }
 

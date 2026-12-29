@@ -52,6 +52,8 @@ export function factoryPeer(now: number) {
     /** An order whose own reading fails. */
     lost: undefined as string | undefined,
     calls: [] as Request[],
+    /** Whether the daemon tells of a change: a call with `after` then waits for one. */
+    follows: false,
     /** Whether the owner may act here, and what each project asks on top of the recipe. */
     acts: false,
     lines: {} as Record<string, { revision: string | null; workflow: Workflow; problem?: string }>,
@@ -65,8 +67,11 @@ export function factoryPeer(now: number) {
     line,
     act,
   };
-  function handle(q: Request) {
+  const mark = () => JSON.stringify(peer.orders);
+  async function handle(q: Request) {
     peer.calls.push(q);
+    // In real time: the clock of the window can be held.
+    while ('after' in q && q.after === mark()) await new Promise((done) => setTimeout(done, 20));
     if (peer.failure) return peer.failure;
     const at = new Date(now).toISOString();
     if ('order' in q) {
@@ -78,7 +83,7 @@ export function factoryPeer(now: number) {
     const from = 'before' in q ? closed.findIndex(({ id }) => id === q.before) + 1 : 0;
     const shown = closed.slice(from, from + peer.size);
     return {
-      version: 1, at, projects: peer.projects, lessons: peer.lessons.length ? { [peer.projects[0]]: peer.lessons.length } : {},
+      version: 1, at, ...(peer.follows && { mark: mark() }), projects: peer.projects, lessons: peer.lessons.length ? { [peer.projects[0]]: peer.lessons.length } : {},
       ...(!from && peer.study && { study: peer.study }),
       open: from ? [] : peer.orders.filter(({ closedAt }) => closedAt === null).map(row),
       closed: shown.map(row),

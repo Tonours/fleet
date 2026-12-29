@@ -17,6 +17,9 @@ pub struct Request {
     before: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     order: Option<String>,
+    /// The mark of the page that the window has: the answer waits for another one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    after: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -71,6 +74,26 @@ struct Pull {
     number: i64,
     url: String,
     weakened: Vec<String>,
+    /// Each required check on the last commit. An older daemon gives none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    checks: Option<Vec<Check>>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Check {
+    name: String,
+    state: CheckState,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum CheckState {
+    Passed,
+    Running,
+    Failed,
+    Skipped,
+    Missing,
+    Unread,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -100,6 +123,9 @@ pub struct Row {
     hold: Option<String>,
     stale: bool,
     thread: Option<String>,
+    /// Names the agent of the order, so that a window shows what it does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    thread_id: Option<String>,
     pr: Option<Pull>,
     evidence: Vec<Piece>,
     created_at: i64,
@@ -226,6 +252,9 @@ pub enum Reply {
     Page {
         version: u8,
         at: String,
+        /// Names this page, for the call that waits for the next one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mark: Option<String>,
         #[serde(default)]
         projects: Vec<String>,
         /// How many changes of its line are proposed for a project.
@@ -249,7 +278,7 @@ pub(crate) fn named(id: &str) -> bool {
 impl Request {
     /// Refused here, a malformed combination costs no call.
     pub(crate) fn valid(&self) -> bool {
-        let names = [&self.before, &self.order];
+        let names = [&self.before, &self.order, &self.after];
         names.iter().filter(|name| name.is_some()).count() <= 1
             && names.into_iter().flatten().all(|id| named(id))
     }
@@ -318,7 +347,7 @@ mod tests {
         json!({
             "id":id, "project":"web", "slug":"login", "title":"Fix the login.", "phase":phase,
             "who":"agent", "action":"review.logic: round 1", "hold":null, "stale":false,
-            "thread":"working", "pr":{"number":7,"url":"https://github.com/acme/web/pull/7","weakened":[]},
+            "thread":"working", "threadId":"t1", "pr":{"number":7,"url":"https://github.com/acme/web/pull/7","weakened":[],"checks":[{"name":"Tests","state":"running"}]},
             "evidence":[{"name":"plan.ready","state":"given"}], "createdAt":1,
             "closedAt":closed.then_some(9), "movedAt":2,
             "tally":{"ms":{"planning":4},"plans":1,"versions":1,"logic":1,"threat":0,"failed":0,
@@ -335,7 +364,7 @@ mod tests {
     }
 
     fn page() -> Value {
-        json!({"version":1, "at":"now", "projects":["web"], "lessons":{"web":1}, "study":study(), "open":[row("web-1","reviewing")],
+        json!({"version":1, "at":"now", "mark":"0a", "projects":["web"], "lessons":{"web":1}, "study":study(), "open":[row("web-1","reviewing")],
             "closed":[row("web-0","delivered")], "next":"web-0"})
     }
 
@@ -370,8 +399,13 @@ mod tests {
         assert_eq!(shown["order"]["reviews"][0]["head"], json!(null));
         let mut older = page();
         older.as_object_mut().unwrap().remove("study");
+        older.as_object_mut().unwrap().remove("mark");
+        older["open"][0].as_object_mut().unwrap().remove("threadId");
+        let pull = older["open"][0]["pr"].as_object_mut().unwrap();
+        pull.remove("checks");
         let shown = serde_json::to_value(reading(&first, older.clone()).unwrap()).unwrap();
         assert_eq!(shown, older);
+        assert!(reading(&asked(json!({"after":"0a"})), page()).is_ok());
         assert!(reading(&first, one()).is_err());
         assert!(reading(&full, page()).is_err());
         assert!(reading(&asked(json!({"order":"web-2"})), one()).is_err());
@@ -390,6 +424,7 @@ mod tests {
             ("/open/0/closedAt", json!(3)),
             ("/closed/0/closedAt", json!(null)),
             ("/open/0/pr/url", json!("javascript:alert(1)")),
+            ("/open/0/pr/checks/0/state", json!("lost")),
             ("/next", json!("web-1")),
             ("/study/last/status", json!("lost")),
             ("/study/improvements/0/id", json!("../x")),
@@ -405,6 +440,8 @@ mod tests {
     fn malformed_requests_never_leave_the_window() {
         for value in [
             json!({"order":"web-1","before":"web-0"}),
+            json!({"after":"0a","before":"web-0"}),
+            json!({"after":""}),
             json!({"order":""}),
             json!({"order":"a b"}),
             json!({"before":"e".repeat(129)}),

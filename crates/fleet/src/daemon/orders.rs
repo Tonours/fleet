@@ -13,6 +13,7 @@ use crate::json::sha256_hex;
 use crate::storage::db::{
     NewOrder, Order, OrderFact, OrderPhase, Storage, ThreadRecord, ThreadState,
 };
+use crate::time::now_ms;
 use judge::{Judgement, judge};
 use look::Pull;
 use serde::{Deserialize, Serialize};
@@ -45,6 +46,9 @@ const FLOOR_MATCH: &str = "whole-path-part-any-depth-ignore-case";
 /// Wakes that brought nothing before the owner is told.
 const WAKES: usize = 3;
 const LOOK_MS: u64 = 60_000;
+/// The same while GitHub runs checks or a PR waits to be merged: someone watches
+/// it. One look is one request.
+const SOON_MS: u64 = 20_000;
 const MAX_RECIPE_BYTES: usize = 65_536;
 const MAX_REASON_BYTES: usize = 500;
 /// How much an agent may say of one thing it did.
@@ -170,6 +174,10 @@ pub struct Orders {
     troubles: RefCell<HashMap<String, lessons::Known>>,
     /// How the last look at each order's PR ended, since this daemon started.
     looks: RefCell<HashMap<String, Result<(), String>>>,
+    /// How many of these looks ended another way than the one before.
+    turns: Cell<u64>,
+    /// When this daemon started.
+    born: i64,
     /// The last branch update and the last way out of draft of each order.
     finished: RefCell<HashMap<(String, bool), finish::Asked>>,
     /// Whether this daemon runs a study.
@@ -199,6 +207,8 @@ impl Orders {
             checkouts: tokio::sync::Mutex::default(),
             troubles: RefCell::default(),
             looks: RefCell::default(),
+            turns: Cell::default(),
+            born: now_ms(),
             finished: RefCell::default(),
             studying: Cell::default(),
             deciding: RefCell::default(),
@@ -357,6 +367,7 @@ impl Orders {
         let look = Err(why.to_string());
         let known = self.looks.borrow_mut().insert(order.into(), look.clone());
         if known != Some(look) {
+            self.turns.set(self.turns.get() + 1);
             (self.log)(&format!("orders: {order} is not read: {why}"));
         }
     }
@@ -371,10 +382,13 @@ impl Orders {
     /// Notes that an order was read; one that moved during the read was not.
     fn looked(&self, order: &str, held: bool) {
         let mut looks = self.looks.borrow_mut();
-        if held {
-            looks.insert(order.to_string(), Ok(()));
+        let known = if held {
+            looks.insert(order.to_string(), Ok(())) == Some(Ok(()))
         } else {
-            looks.remove(order);
+            looks.remove(order).is_none()
+        };
+        if !known {
+            self.turns.set(self.turns.get() + 1);
         }
     }
 
@@ -421,6 +435,16 @@ impl Orders {
             .observe_order(order, judged, seen.as_deref(), &body)?)
     }
 
+    fn rest(&self) -> Duration {
+        let soon = |order: &Order| [OrderPhase::Checking, OrderPhase::Ready].contains(&order.phase);
+        let open = self.storage.open_orders().unwrap_or_default();
+        Duration::from_millis(if open.iter().any(soon) {
+            SOON_MS
+        } else {
+            LOOK_MS
+        })
+    }
+
     /// Looks at the PRs of open orders until the daemon stops.
     fn watch(self: Rc<Self>) {
         tokio::task::spawn_local(super::call_guard::named_loop("orders", async move {
@@ -428,7 +452,7 @@ impl Orders {
                 if let Err(error) = self.sweep().await {
                     (self.log)(&format!("orders: {}", error.message()));
                 }
-                tokio::time::sleep(Duration::from_millis(LOOK_MS)).await;
+                tokio::time::sleep(self.rest()).await;
             }
         }));
     }
@@ -973,8 +997,9 @@ pub(super) fn order_methods(methods: &mut Methods, orders: Orders, asks: &Rc<Ask
     let page = Rc::clone(&orders);
     methods.insert(
         page::METHOD.into(),
-        sync_method(Access::OwnerTerminal, move |params, _| {
-            page.page(params.as_ref())
+        async_method(Access::OwnerTerminal, move |params, _| {
+            let orders = Rc::clone(&page);
+            async move { orders.follow(params.as_ref()).await }
         }),
     );
     let line = Rc::clone(&orders);

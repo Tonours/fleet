@@ -2065,6 +2065,38 @@ fn a_test_the_change_removes_is_shown_with_the_merge() {
 }
 
 #[test]
+fn a_window_that_follows_the_orders_learns_a_change_at_once() {
+    run(async {
+        let made = Reviewed::new().await;
+        let page = made.orders.page(None).expect("page");
+        let mark = page["mark"].clone();
+        assert_eq!(made.orders.page(None).expect("page")["mark"], mark);
+        let following = json!({"after": mark});
+
+        let followed = made.orders.follow(Some(&following));
+        tokio::pin!(followed);
+        let early = std::time::Duration::from_millis(600);
+        assert!(tokio::time::timeout(early, &mut followed).await.is_err());
+        let closed = json!({"id": made.line.id, "reason": "enough"});
+        made.orders.abandon(Some(&closed)).expect("abandoned");
+        let soon = std::time::Duration::from_secs(2);
+        let next = tokio::time::timeout(soon, followed).await;
+        let next = next.expect("at once").expect("page");
+        assert_ne!(next["mark"], mark);
+        assert_eq!(next["closed"][0]["id"], made.line.id);
+
+        // One that is late has its page without waiting, and so has a new daemon.
+        let late = tokio::time::timeout(early, made.orders.follow(Some(&following))).await;
+        assert_eq!(late.expect("at once").expect("page")["mark"], next["mark"]);
+        let both = json!({"after": mark, "order": made.line.id});
+        assert!(made.orders.follow(Some(&both)).await.is_err());
+        let one = json!({"order": made.line.id});
+        let one = made.orders.follow(Some(&one)).await.expect("order");
+        assert_eq!(one["order"]["id"], made.line.id);
+    });
+}
+
+#[test]
 fn a_window_shows_the_orders_that_go_on_and_what_the_closed_ones_cost() {
     run(async {
         let made = Reviewed::new().await;
@@ -2081,6 +2113,8 @@ fn a_window_shows_the_orders_that_go_on_and_what_the_closed_ones_cost() {
             (&json!("reviewing"), &json!("agent"))
         );
         assert_eq!(row["pr"]["number"], 7);
+        assert_eq!(row["pr"]["checks"][0]["state"], "passed");
+        assert_eq!(row["threadId"], json!(made.line.thread().id));
         assert_eq!(row["title"], "Fix the login.");
         assert_eq!(
             (&row["tally"]["logic"], &row["tally"]["high"]),

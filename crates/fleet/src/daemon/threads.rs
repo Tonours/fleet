@@ -924,9 +924,15 @@ fn session_family(harness: &str, args: Option<&[String]>) -> String {
         args: args.map(<[String]>::to_vec),
         context_limit: None,
     };
-    let provider = pi_named_provider(&launched).filter(|_| kind == HarnessKind::Pi);
+    profile_family(&launched)
+}
+
+/// The family a profile runs, whose Pi arguments can name the provider apart
+/// from the model.
+fn profile_family(profile: &HarnessProfile) -> String {
+    let provider = pi_named_provider(profile).filter(|_| profile.kind == HarnessKind::Pi);
     provider.map_or_else(
-        || family(kind, effective_model(&launched)),
+        || family(profile.kind, effective_model(profile)),
         str::to_lowercase,
     )
 }

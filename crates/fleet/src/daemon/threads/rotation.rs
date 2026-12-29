@@ -291,7 +291,7 @@ impl Threads {
                 .profiles
                 .get(name)
                 .filter(|profile| !claude_only || profile.kind == HarnessKind::Claude)?;
-            let family = family(profile.kind, effective_model(profile));
+            let family = profile_family(profile);
             (!taken.iter().any(|other| conflicts(other, &family))).then_some((name, profile))
         });
         let Some((name, profile)) = chosen else {
@@ -367,7 +367,7 @@ impl Threads {
                     .as_deref()
                     .and_then(|name| self.profiles.get(name))
             {
-                taken.push(family(profile.kind, effective_model(profile)));
+                taken.push(profile_family(profile));
             }
         }
         for (harness, args) in self.storage.sibling_sessions(id)? {
@@ -396,15 +396,18 @@ impl Threads {
             .as_deref()
             .and_then(|name| self.profiles.get(name))
         {
-            let model = thread.model.as_deref().or(effective_model(profile));
-            return Some(family(profile.kind, model));
+            return Some(match thread.model.as_deref() {
+                Some(model) => family(profile.kind, Some(model)),
+                None => profile_family(profile),
+            });
         }
         let project = self.projects.get(&thread.project)?;
         let kind = thread.harness.unwrap_or(project.thread_harness.kind);
-        let model = thread.model.as_deref().or(Some(&project.thread_harness)
-            .filter(|harness| harness.kind == kind)
-            .and_then(effective_model));
-        Some(family(kind, model))
+        let own = Some(&project.thread_harness).filter(|harness| harness.kind == kind);
+        Some(match (thread.model.as_deref(), own) {
+            (None, Some(harness)) => profile_family(harness),
+            (model, _) => family(kind, model),
+        })
     }
 
     /// Threads on a fallback whose primary's usage limit has reset: back on

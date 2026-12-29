@@ -529,7 +529,7 @@ The window uses React, TypeScript and Vite, with a design system on Tailwind CSS
 | Motion | What answers a gesture takes 100 ms, what arrives on the page takes 160 ms, both on one curve. A keyboard focus shows at once. Refreshes and live output never move, and nothing moves when the system asks for less motion |
 | Dialogs | Title and actions stay in place while the body scrolls. In a short window, the whole dialog scrolls. The second click of a double click never sends what just appeared |
 | Reading place | Refreshes, new replies and older pages never move the reader |
-| Text fields | Spell checking and automatic correction are off |
+| Text fields | Spell checking and automatic correction are off, in this app alone, whatever the setting of the Mac |
 
 The tests of [the four journeys](../app/desktop/tests/journeys.spec.ts) cover the WCAG AA criteria they name, such as single-key shortcuts, visible focus and status messages. They are not a certification.
 

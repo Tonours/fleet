@@ -488,3 +488,24 @@ test('What the traces show is proposed with its proof, and starts only when the 
   await study.getByRole('button', { name: 'Voir l’ordre' }).click();
   await expect(rows(page).filter({ hasText: 'Ordre fait-i1-1' })).toHaveAttribute('aria-current', 'true');
 });
+
+test('A view that is no longer there gives way to the orders', { tag: '@flow' }, async ({ page }) => {
+  const { chat } = await factory(page, [reading], (peer) => { peer.follows = true; });
+  await edit(page);
+  chat.factory.projects = [];
+  chat.factory.orders = [{ ...reading, movedAt: now }];
+  await expect(rows(page)).toHaveText([/Exporter/]);
+});
+
+test('The search leads to the orders, and the keys of the conversation stay in it', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await factory(page, [reading, merge]);
+  await expect(tab(page, /^Usine/)).toBeVisible();
+  await page.keyboard.press('Control+k');
+  await page.keyboard.type('usine');
+  await page.keyboard.press('Enter');
+  await expect(rows(page).first()).toBeFocused();
+  await page.getByRole('main').getByRole('button', { name: 'Voir lesquelles' }).focus();
+  await page.keyboard.press('j');
+  await expect(rows(page).and(page.locator(':focus'))).toHaveCount(0);
+});

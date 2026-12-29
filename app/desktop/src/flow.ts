@@ -30,14 +30,28 @@ const held = ({ who, action }: OrderRow) => who === 'agent' || (who === 'owner' 
 const sleeps = ({ action }: OrderRow) => /^sleeps until/.test(action);
 export const asks = ({ who, action }: OrderRow) => who === 'owner' && /^answer its question/.test(action);
 
+/**
+ * The evidence, with why the piece that the order waits for is not there: a list says it in the `action` alone, and
+ * only the reading of one order has the why of each piece.
+ */
+function evidenceOf({ action, evidence }: OrderRow): Piece[] {
+  const [, name, why] = /^(?:sleeps until Fleet wakes it for )?([\w.]+): (.+?)(?:; its PR was not read: .*)?$/s.exec(action) ?? [];
+  return evidence.map((piece) => (piece.name === name ? { ...piece, why: piece.why ?? why } : piece));
+}
+
+/** The line of an order with the why of each piece, from its own reading. A piece that moved since keeps its new state. */
+export const detailed = (row: OrderRow, full?: OrderRow): OrderRow =>
+  full ? { ...row, evidence: row.evidence.map((piece) => full.evidence.find(({ name, state }) => name === piece.name && state === piece.state) ?? piece) } : row;
+
 export function flowOf(order: OrderRow): Flow {
+  const evidence = evidenceOf(order);
   const known = new Set<string>(line.flatMap(({ gives }) => gives));
   const steps = line.map(({ phase, name, gives }) => ({
     phase,
     name,
     ms: order.tally.ms[phase],
     // A piece that a newer recipe asks for is shown with the reviews, a step of the project's own with the code.
-    pieces: order.evidence.filter(
+    pieces: evidence.filter(
       ({ name }) =>
         (gives as readonly string[]).includes(name) ||
         (!known.has(name) && phase === (name.startsWith('step.') ? 'building' : 'reviewing')),

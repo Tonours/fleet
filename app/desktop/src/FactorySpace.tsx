@@ -9,7 +9,7 @@ import { providerLabel } from './Conversation';
 import { ordersOf, ranked, type OrderRow } from './factory';
 import { Acts, LineEditor, NewOrder } from './FactoryLine';
 import { Studied } from './FactoryStudy';
-import { asks, doing, flowOf, markSays, tell } from './flow';
+import { asks, detailed, doing, flowOf, markSays, tell } from './flow';
 import { Marks, OrderFlow, PullButton, Since } from './OrderFlow';
 import { useOrder, type Orders } from './useOrders';
 
@@ -52,7 +52,7 @@ function useSlide(ids: string) {
  */
 export function Factory({ scope, connection, orders, shown, answer, work }: Props) {
   const { page, past, skew } = orders;
-  const [view, setView] = useState<View>('open');
+  const [chosen, setView] = useState<View>('open');
   const [picked, pick] = useState<string>();
   const [line, setLine] = useState<string>();
   const now = scope.board.at;
@@ -65,13 +65,17 @@ export function Factory({ scope, connection, orders, shown, answer, work }: Prop
   const studied = study && (own || study.last || study.unread > 0) ? study : undefined;
   const proposed = study?.improvements.filter(({ state }) => state === 'open').length ?? 0;
   const lessons = Object.values(page?.lessons ?? {}).reduce((all, n) => all + n, 0);
+  /** What a view shows can leave while it is open. */
+  const there = { open: true, closed: past.rows.length > 0, study: !!studied, lines: own, new: own };
+  const view = !page || there[chosen] ? chosen : 'open';
   const open = page?.open ?? [];
   const waiting = open.filter(({ who }) => who === 'owner').length;
   /** The one being read stays when it closes, until the owner goes elsewhere. */
   const rows = view === 'closed' ? past.rows : [...ranked(open), ...past.rows.filter(({ id }) => id === picked)];
   const listed = view === 'open' || view === 'closed';
-  const row = listed ? (rows.find(({ id }) => id === picked) ?? rows[0]) : undefined;
-  const { read, lost } = useOrder(scope, shown ? connection : null, row?.id, `${page?.mark ?? row?.movedAt}|${orders.acted}`);
+  const listing = listed ? (rows.find(({ id }) => id === picked) ?? rows[0]) : undefined;
+  const { read, lost } = useOrder(scope, shown ? connection : null, listing?.id, `${page?.mark ?? listing?.movedAt}|${orders.acted}`);
+  const row = listing && detailed(listing, read?.order);
   const list = useSlide(view + rows.map(({ id }) => id).join());
   const members = scope.board.desktop.missions.flatMap((mission) => mission.members);
   const memberOf = ({ threadId }: OrderRow): Member | undefined => (threadId ? members.find(({ id }) => id === threadId) : undefined);
@@ -101,7 +105,7 @@ export function Factory({ scope, connection, orders, shown, answer, work }: Prop
 
   const views: { id: View; name: string; count?: number }[] = [
     { id: 'open', name: 'En cours' },
-    ...(past.rows.length ? [{ id: 'closed' as const, name: 'Terminés' }] : []),
+    ...(there.closed ? [{ id: 'closed' as const, name: 'Terminés' }] : []),
     ...(studied ? [{ id: 'study' as const, name: 'Améliorer', count: proposed }] : []),
     ...(own ? [{ id: 'lines' as const, name: 'Lignes', count: lessons }] : []),
   ];
@@ -154,16 +158,17 @@ export function Factory({ scope, connection, orders, shown, answer, work }: Prop
             <span>{view === 'open' ? 'Maintenant' : 'Issue'}</span>
           </li>
           {rows.map((one) => {
-            const flow = flowOf(one);
+            const on = one === listing;
+            const flow = flowOf(on ? row : one);
             const mine = one.who === 'owner';
             const step = flow.steps[Math.min(flow.at, 4)];
             const reach = mine && asks(one) ? answer(one.threadId) : undefined;
             return (
-              <li key={one.id} data-order={one.id} data-chosen={one === row || undefined} className="order-row">
+              <li key={one.id} data-order={one.id} data-chosen={on || undefined} className="order-row">
                 <button
                   type="button"
                   data-item
-                  aria-current={one === row || undefined}
+                  aria-current={on || undefined}
                   className="order-pick"
                   onFocus={() => choose(one.id)}
                   onClick={() => choose(one.id)}

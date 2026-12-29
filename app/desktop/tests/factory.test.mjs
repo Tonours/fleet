@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { changes, mistakes, refusal, slugOf, troubleOf, written } from '../src/line.ts';
 import { age, factText, fails, say, span } from '../src/factory.ts';
-import { doing, flowOf, main, tell, wayBack } from '../src/flow.ts';
+import { detailed, doing, flowOf, main, tell, wayBack } from '../src/flow.ts';
 
 const daemon = (file) => readFileSync(new URL('../../../crates/fleet/src/daemon/' + file, import.meta.url), 'utf8');
 /** The part of a file from one item to the next one. */
@@ -171,4 +171,19 @@ test('lengths and facts are said in words', () => {
   assert.deepEqual([age(-5), age(4_200), age(120_000)], ['0 s', '4 s', '2 min']);
   assert.equal(factText({ kind: 'review_end', by: 'daemon', at: 0, axis: 'threat', round: 2, status: 'void' }), 'Relecture de sécurité sans résultat, tour 2');
   assert.equal(factText({ kind: 'plan', by: 'daemon', at: 0, phase: 'building' }), 'Plan remis · Code');
+});
+
+test('a list, which gives no why, still tells which step sent the change back', () => {
+  const whole = order('reviewing', { evidence: [{ name: 'checks.required', state: 'given' }, refused], action: `review.logic: ${refused.why}` });
+  const row = { ...whole, evidence: whole.evidence.map(({ name, state }) => ({ name, state })) };
+  assert.equal(marks(row), marks(whole));
+  assert.deepEqual(wayBack(flowOf(row), 'Claude'), wayBack(flowOf(whole), 'Claude'));
+  const asleep = { ...row, action: `sleeps until Fleet wakes it for ${row.action}; its PR was not read: timeout` };
+  assert.equal(marks(asleep), marks(whole));
+  // Its own reading has every why, also when the agent asks something. A piece that moved since keeps its new state.
+  const asking = { ...row, who: 'owner', action: 'answer its question: `fleet context --question q1`' };
+  assert.equal(flowOf(asking).from, undefined);
+  assert.equal(flowOf(detailed(asking, whole)).from, 'reviewing');
+  const mended = { ...row, evidence: row.evidence.map(({ name }) => ({ name, state: 'given' })) };
+  assert.deepEqual(detailed(mended, whole).evidence.map(({ state }) => state), ['given', 'given']);
 });

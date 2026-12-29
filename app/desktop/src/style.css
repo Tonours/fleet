@@ -322,7 +322,10 @@
   [data-part=opening] { margin-inline: calc(-1 * var(--inset)); background: var(--background) }
   [data-part=opening] h1 { white-space: normal }
   /* One button is filled at a time: the answer that is ready goes before the message, unless the page of an agent covers it. */
-  [data-part=split]:has(:is([data-part=priority], #factory-pane) [data-variant=default]) :is([data-part=composer], #side-pane > :not([data-settled])) [data-variant=default] {
+  [data-part=split]:is(
+      :not(:has([data-factory])):has([data-part=priority] [data-variant=default]),
+      :has([data-factory]):has(#factory-pane [data-variant=default])
+    ) :is([data-part=composer], #side-pane > :not([data-settled])) [data-variant=default] {
     border-color: var(--input);
     background: var(--background);
     color: var(--foreground);

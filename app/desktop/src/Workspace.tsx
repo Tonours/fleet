@@ -539,7 +539,8 @@ export const Workspace = memo(function Workspace(props: Props) {
     pointed();
     title.current?.focus({ preventScroll: true });
   });
-  const following = useMedia('(min-width: 137.5rem)');
+  /** The third column, which the factory takes the place of. */
+  const following = useMedia('(min-width: 137.5rem)') && !flanked;
   const asked = { raised, visit: visit.count };
   const recap = useReturn(props, space, asked, (decided) => openList({ kind: 'decided', decided, board }));
   const moved = useMoved(props, asked, recap, following);
@@ -905,7 +906,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       setAbsent('Pull request');
       main.current.scrollTop = 0;
       focusTitle();
-    } else if (!main.current.contains(document.activeElement)) focusTitle();
+    } else if (space !== 'factory' && !main.current.contains(document.activeElement)) focusTitle();
   }, [goal, main]);
 
   /** The page does not move: what was being read stays. A digit from there shows the answer that it picks. */
@@ -983,7 +984,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       if (to !== 'chief' || space !== 'chief' || !request) flushSync(() => go(to, false, false));
       else if (!e.repeat) toRequest();
     } else if (key === 'h' && space === 'personal') setRecent(!recent);
-    else if ((key === 'j' || key === 'k') && space === 'chief') steps.key(e);
+    else if ((key === 'j' || key === 'k') && (space === 'chief' || (flanked && main.current?.contains(at)))) steps.key(e);
     else if (key === 'j' || key === 'k') {
       const root = space === 'factory' ? document.getElementById('factory-pane') : main.current;
       const items = [...(root?.querySelectorAll<HTMLElement>('[data-item]') ?? [])].filter(

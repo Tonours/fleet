@@ -24,7 +24,7 @@ export function Improvements({ all, board, skew, offline, answer, work }: Props)
       </li>
       {all.map((each) => {
         const { one, member } = each;
-        const { text, ready, mine } = standing(each, board);
+        const { text, over, ready, mine } = standing(each, board);
         const reach = answer(member.id);
         const { pr } = member;
         return (
@@ -39,8 +39,8 @@ export function Improvements({ all, board, skew, offline, answer, work }: Props)
             </button>
             <span className="min-w-0 text-muted-foreground">{!offline && <Live member={member} skew={skew} />}</span>
             <span className="order-doing">
-              {ready && pr?.url ? (
-                <PullButton pr={{ number: pr.number, url: pr.url }} merge short />
+              {(ready || over) && pr?.url ? (
+                <PullButton pr={{ number: pr.number, url: pr.url }} merge={ready} short />
               ) : reach ? (
                 <Button variant="outline" className="py-0.25" onClick={reach}>
                   Répondre

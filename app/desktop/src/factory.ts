@@ -359,26 +359,32 @@ export function took({ plans, versions, logic, threat, failed, high, wakes, stal
 /** What waits for the owner comes first. */
 export const ranked = (orders: OrderRow[]) => [...orders].sort((a, b) => Number(b.who === 'owner') - Number(a.who === 'owner'));
 
-/** An improvement whose agent is still at it, outside of any order. */
+/** An improvement that goes on outside of any order: its agent is at it, or its PR is open. */
 export interface Improving {
   one: Improvement;
   member: Member;
 }
 
-/** The rules of the orders change through one agent and not through an order, which could not touch them. */
+/**
+ * The rules of the orders change through one agent and not through an order, which could not touch them. An agent that
+ * left the board says nothing of its PR any more: the study still tells where the improvement was started.
+ */
 export function improvingOf(page: OrderPage | undefined, { desktop }: Reading): Improving[] {
   const members = desktop.missions.flatMap((mission) => mission.members);
   return (page?.study?.improvements ?? []).flatMap((one) => {
     const member = one.state === 'started' ? members.find(({ id }) => id === one.work) : undefined;
-    return member && !isFinished(member) && member.pr?.state !== 'MERGED' ? [{ one, member }] : [];
+    const goes = member && member.pr?.state !== 'MERGED' && (!isFinished(member) || member.pr?.state === 'OPEN');
+    return goes ? [{ one, member }] : [];
   });
 }
 
 /** What its agent is at, and whether the owner has the next move. */
 export function standing({ member }: Improving, board: Reading) {
   const { kind, text } = memberState(member, board);
-  // Its work goes on, so the only thing done is a PR that is ready.
-  return { text, ready: kind === 'done', mine: kind === 'done' || kind === 'waiting' };
+  const over = isFinished(member);
+  // While its work goes on, the only thing done is a PR that is ready. Once it is over, nobody but the owner sees to
+  // the PR, and nothing says that it can be merged.
+  return { text, over, ready: kind === 'done' && !over, mine: over || kind === 'done' || kind === 'waiting' };
 }
 
 /** How many things of the factory wait for the owner. */

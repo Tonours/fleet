@@ -530,7 +530,14 @@ test('A started improvement of the rules stays in progress until its PR is merge
   await expect(view(page).getByRole('button', { name: 'Voir son agent' })).toBeVisible();
   await show(page, 'En cours');
 
+  /** Its agent is over and its PR is not merged: the owner sees to it. The other one ended with no PR. */
   members[0].state = 'resolved';
+  members[1].state = 'resolved';
+  await page.clock.runFor(21_000);
+  await expect(view(page).getByRole('heading', { level: 1 })).toHaveText('1 amélioration, 1 pour toi');
+  await expect(going).toHaveCount(1);
+  await expect(going.getByRole('link', { name: 'Ouvrir #31' })).toBeVisible();
+
   members[1].pr!.state = 'MERGED';
   await page.clock.runFor(21_000);
   await expect(view(page).getByRole('heading', { level: 1 })).toHaveText('Rien en cours');

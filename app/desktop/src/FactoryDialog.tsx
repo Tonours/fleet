@@ -260,7 +260,9 @@ export function Factory({ scope, connection, close }: Props) {
   const chosen = typeof right === 'object' && 'order' in right ? right.order : undefined;
   const lineOf = typeof right === 'object' && 'line' in right ? right.line : undefined;
   /** What the owner may do here, and not only see. */
-  const own = !!scope.board.desktop.lines && !!page?.projects.length;
+  const acts = !!scope.board.desktop.lines;
+  /** A project can stop taking orders while one of its own goes on. */
+  const own = acts && !!page?.projects.length;
   /** Changes when the chosen order does: it is then read at once. */
   const moved = [...(page?.open ?? []), ...past.rows].find(({ id }) => id === chosen)?.movedAt;
   const why = (error: unknown) => failures[failureOf(error)] ?? 'Lecture impossible';
@@ -446,7 +448,7 @@ export function Factory({ scope, connection, close }: Props) {
                 key={shown.order.id}
                 order={shown.order}
                 now={now}
-                acts={own && shown.order.closedAt === null && <Acts scope={scope} order={shown.order} offline={!connection || !!lost} acted={() => setActed((n) => n + 1)} />}
+                acts={acts && shown.order.closedAt === null && <Acts scope={scope} order={shown.order} offline={!connection || !!lost} acted={() => setActed((n) => n + 1)} />}
               />
             )}
             {lineOf && <LineEditor key={lineOf} scope={scope} project={lineOf} offline={!connection} />}

@@ -133,6 +133,8 @@ export function slugOf(task: string): string {
 
 /** The daemon's refusals of an act or of a line, in words of the owner. */
 const refusals: [RegExp, (...values: string[]) => string][] = [
+  [/^thread start refused: \S+ is already a live thread/, () => 'Un agent porte déjà ce nom. Choisis-en un autre'],
+  [/^order \S+ is recorded, but its thread did not start: (.+); see `[^`]+`$/s, (why) => `L’ordre est enregistré, mais son agent n’a pas démarré : ${why}. Tu peux l’abandonner depuis la liste`],
   [/^unknown project (.+)$/, (project) => `Fleet ne connaît plus le projet ${project}`],
   [/ takes no order; /, () => 'Ce projet ne prend pas d’ordre'],
   [/ has \d+ repos: pass --repo$/, () => 'Ce projet a plusieurs dépôts. Lance l’ordre avec `fleet order start` et `--repo`'],

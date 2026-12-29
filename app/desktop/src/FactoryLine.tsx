@@ -86,13 +86,19 @@ export function Acts({ scope, order, offline, acted }: { scope: Scope; order: Fu
   );
 }
 
-/** What was typed here outlives the window that closes. */
-let kept: { task: string; slug?: string; project?: string } = { task: '' };
+type Typed = { task: string; slug?: string; project?: string };
+
+/** What was typed for each Fleet outlives the window that closes. */
+const typed = new Map<string, Typed>();
 
 /** A request to carry to a PR. */
 export function NewOrder({ scope, projects, offline, started }: { scope: Scope; projects: string[]; offline: boolean; started: (order: string) => void }) {
-  const [form, setForm] = useState(kept);
-  const change = (part: Partial<typeof kept>) => setForm((kept = { ...kept, ...part }));
+  const [form, setForm] = useState<Typed>(() => typed.get(scope.target) ?? { task: '' });
+  const change = (part: Partial<Typed>) => {
+    const next = { ...form, ...part };
+    typed.set(scope.target, next);
+    setForm(next);
+  };
   const here = useRef(true);
   useEffect(() => {
     here.current = true;
@@ -102,7 +108,7 @@ export function NewOrder({ scope, projects, offline, started }: { scope: Scope; 
   }, []);
   const { busy, problem, send } = useAct(scope, (order) => {
     // The form can have been left, and what it held changed since.
-    if (kept === form) change({ task: '', slug: undefined });
+    if (typed.get(scope.target) === form) change({ task: '', slug: undefined });
     if (here.current) started(order);
   });
   const project = form.project && projects.includes(form.project) ? form.project : projects[0];

@@ -255,6 +255,13 @@ test('An order that starts late leaves what was typed since', { tag: '@flow' }, 
   await expect(form.getByLabel('Nom')).toHaveValue('seconde-idee');
 });
 
+test('An order goes on being the owner’s to act on once its project takes no more', { tag: '@flow' }, async ({ page }) => {
+  await factory(page, [reading], (peer) => { peer.projects = []; });
+  await tool(page, 'Usine');
+  await expect(view(page).getByRole('button', { name: 'Abandonner…' })).toBeVisible();
+  await expect(view(page).getByRole('button', { name: 'Nouvel ordre' })).toHaveCount(0);
+});
+
 test('An order that stopped is started again or given up, with its reason', { tag: '@flow' }, async ({ page }) => {
   const why = 'the logic review failed 2 times: no login. Mend it, then `fleet order retry export`';
   const { chat } = await factory(page, [order('export', 'reviewing', now, { title: 'Exporter', who: 'owner', hold: why, action: why })]);

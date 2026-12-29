@@ -39,7 +39,7 @@ mod workflow;
 
 /// A reviewer is given the whole request as one argument, which Linux holds to
 /// 128 KiB.
-const MAX_REQUEST_BYTES: usize = 64 * 1024;
+pub(super) const MAX_REQUEST_BYTES: usize = 64 * 1024;
 /// The only tier an order runs at (ADR 0055).
 const TIER: &str = "standard";
 const SCHEMA: i64 = 1;

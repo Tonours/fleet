@@ -2728,6 +2728,24 @@ fn a_standard_ticket_becomes_an_order_once_the_owner_says_go() {
 }
 
 #[test]
+fn a_long_ticket_still_fits_the_request_of_an_order() {
+    run(async {
+        let fake = fake();
+        let mut one = issue("i-1", "ENG-1");
+        one.description = "é".repeat(40_000);
+        fake.linear_sees(&[&one]);
+        let linear = fake.factory();
+        linear.linear.poll().await;
+        linear.poll().await;
+        let orders = fake.orders.borrow();
+        let task = orders[0]["task"].as_str().expect("task");
+        assert!((65_000..=64 * 1024).contains(&task.len()), "{}", task.len());
+        assert!(task.starts_with("ENG-1: "));
+        assert!(task.ends_with("(cut here: the rest is in Linear)"));
+    });
+}
+
+#[test]
 fn a_ticket_that_no_order_may_carry_keeps_its_coordinator() {
     run(async {
         for (field, value) in [("security", json!(true)), ("tier", json!("high-risk"))] {

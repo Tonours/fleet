@@ -958,9 +958,17 @@ pub(super) fn order_methods(methods: &mut Methods, orders: Orders, asks: &Rc<Ask
     );
     let line = Rc::clone(&orders);
     methods.insert(
-        workflow::SET.into(),
+        workflow::WINDOW.into(),
         sync_method(Access::OwnerTerminal, move |params, _| {
-            line.set_workflow(params.as_ref())
+            line.window_line(params.as_ref())
+        }),
+    );
+    let act = Rc::clone(&orders);
+    methods.insert(
+        page::ACT.into(),
+        async_method(Access::OwnerTerminal, move |params, _| {
+            let orders = Rc::clone(&act);
+            async move { orders.act(params.as_ref()).await }
         }),
     );
     let show = Rc::clone(&orders);

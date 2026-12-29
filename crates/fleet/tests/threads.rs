@@ -99,6 +99,7 @@ fn base_placed() -> Placed {
         plan: false,
         relay: None,
         order: None,
+        line: Vec::new(),
         done_when: None,
     }
 }

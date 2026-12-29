@@ -2,7 +2,7 @@
 //! Etabli's recipe, never for less (ADR 0056). An order keeps what it started with.
 
 use super::{Evidence, Orders, WAKES, asked};
-use crate::daemon::asks::{record, text};
+use crate::daemon::asks::{Params, record, text};
 use crate::daemon::config_files::replace_file;
 use crate::daemon::projects::{fs_error, only};
 use crate::daemon::socket::{CallError, CallResult};
@@ -14,7 +14,7 @@ use std::io::ErrorKind;
 use std::path::PathBuf;
 
 pub const READ: &str = "order-workflow";
-pub const SET: &str = "order-workflow-set";
+pub const WINDOW: &str = "desktop-line";
 /// The key of a pinned recipe that holds what the project added.
 const ADDED: &str = "fleet_project";
 const STEP: &str = "step.";
@@ -326,14 +326,31 @@ impl Orders {
         }))
     }
 
+    /// The line of a project for a window, which may send it back changed. A refusal
+    /// comes with the line as it is.
+    pub fn window_line(&self, params: Option<&Value>) -> CallResult<Value> {
+        let fields = record(params)?;
+        only(&fields, &["project", "revision", "workflow"], WINDOW)?;
+        let project = text(&fields, "project")?;
+        let refused = if fields.contains_key("workflow") {
+            match self.set_workflow(&project, &fields) {
+                Ok(()) => None,
+                Err(CallError::Storage(error)) => return Err(error.into()),
+                Err(error) => Some(error.message().to_string()),
+            }
+        } else {
+            None
+        };
+        let mut shown = self.line_of(&project)?;
+        shown["refused"] = json!(refused);
+        Ok(shown)
+    }
+
     /// Replaces what a project adds, if it is still what the owner read. The orders
     /// that go on keep the line they started with.
-    pub fn set_workflow(&self, params: Option<&Value>) -> CallResult<Value> {
+    fn set_workflow(&self, project: &str, fields: &Params) -> CallResult<()> {
         let refused = |why: String| CallError::refused(format!("order workflow refused: {why}"));
-        let fields = record(params)?;
-        only(&fields, &["project", "revision", "workflow"], SET)?;
-        let project = text(&fields, "project")?;
-        let path = self.workflow_path(&project)?;
+        let path = self.workflow_path(project)?;
         let revision = match fields.get("revision") {
             Some(Value::Null) => None,
             Some(Value::String(revision)) => Some(revision.clone()),
@@ -352,7 +369,7 @@ impl Orders {
                 )));
             }
         }
-        let before = self.workflow_text(&project)?;
+        let before = self.workflow_text(project)?;
         if before.as_deref().map(sha256_hex) != revision {
             return Err(refused(format!(
                 "the line of {project} changed since it was read: read it again"
@@ -374,6 +391,6 @@ impl Orders {
             serde_json::to_string_pretty(&asked).map_err(|error| refused(error.to_string()))?;
         replace_file(&path, &format!("{text}\n"))?;
         (self.log)(&format!("orders: the owner changed the line of {project}"));
-        self.line_of(&project)
+        Ok(())
     }
 }

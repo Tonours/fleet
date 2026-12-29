@@ -2,14 +2,16 @@
 //! closed, and one of them in full with what its steps cost.
 
 use super::{Orders, last, review};
-use crate::daemon::asks::{optional_text, record};
+use crate::daemon::asks::{optional_text, record, text};
 use crate::daemon::projects::only;
 use crate::daemon::socket::{CallError, CallResult};
 use crate::storage::db::{Order, OrderFact, OrderPhase};
 use crate::time::{iso_string, now_ms, parse_ms};
 use serde_json::{Map, Value, json};
+use std::rc::Rc;
 
 pub const METHOD: &str = "desktop-orders";
+pub const ACT: &str = "desktop-order";
 /// Closed orders of one page.
 const PAGE: usize = 25;
 /// How much of a request a row shows.
@@ -126,6 +128,27 @@ impl Orders {
             "movedAt": facts.last().and_then(|fact| parse_ms(&fact.observed_at)),
             "tally": tally(&facts, now_ms()),
         }))
+    }
+
+    /// Does what the owner asks of an order from a window. A refusal is an answer,
+    /// not a failed call: a window takes the latter for a lost right.
+    pub async fn act(self: &Rc<Self>, params: Option<&Value>) -> CallResult<Value> {
+        let mut fields = record(params)?;
+        let act = text(&fields, "act")?;
+        fields.remove("act");
+        let fields = Value::Object(fields);
+        let done = match act.as_str() {
+            "start" => self.start(Some(&fields)).await,
+            "retry" => self.retry(Some(&fields)).await,
+            "abandon" => self.abandon(Some(&fields)),
+            _ => return Err(CallError::Range(format!("{ACT} takes no act {act}"))),
+        };
+        let (order, refused) = match done {
+            Ok(shown) => (shown["id"].clone(), None),
+            Err(CallError::Storage(error)) => return Err(error.into()),
+            Err(error) => (Value::Null, Some(error.message().to_string())),
+        };
+        Ok(json!({ "version": 1, "order": order, "refused": refused }))
     }
 
     /// The orders a window shows, or one in full.

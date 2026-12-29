@@ -941,3 +941,24 @@ for (const kept of [true, false])
       await expect(composer(page)).toHaveValue('Classe le dossier.');
     }
   });
+
+for (const kept of [true, false])
+  test(`what is typed while a message leaves stays in the field, ${kept ? 'alone once it is received' : 'after its words when it is refused'}`, { tag: '@flow' }, async ({ page }) => {
+    const rig = await open(page, clock(), true, true, { prepare: (chat) => seedMessages(chat, 2) });
+    const { handle } = rig.chat;
+    let answer: (() => void) | undefined;
+    rig.chat.handle = (q) =>
+      q.message ? (new Promise((done) => (answer = () => done(kept ? handle(q) : 'rejected'))) as never) : handle(q);
+    await composer(page).fill('Classe le dossier.');
+    await composer(page).press('Enter');
+    await expect(composer(page)).toHaveValue('');
+    await composer(page).pressSequentially('Puis préviens-moi.');
+    await composer(page).press('Enter');
+    await expect(composer(page), 'it waits for the first one').toHaveValue('Puis préviens-moi.');
+    await expect.poll(() => !!answer).toBe(true);
+    answer!();
+    await expect(composer(page)).toHaveValue(kept ? 'Puis préviens-moi.' : 'Classe le dossier.\n\nPuis préviens-moi.');
+    await expect(composer(page)).toBeFocused();
+    await composer(page).pressSequentially(' Merci.');
+    await expect(composer(page)).toHaveValue(/Puis préviens-moi\. Merci\.$/);
+  });

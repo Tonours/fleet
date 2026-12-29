@@ -285,7 +285,7 @@ impl Orders {
                 }
             },
         };
-        let request = sha256_hex(&json!([project, slug, repo, task]).to_string());
+        let request = request_digest(&project, &slug, &repo, &task);
         let known = if once {
             self.storage.kept_order_for(&request)?
         } else {
@@ -916,6 +916,11 @@ fn seen(order: &Order) -> Option<Pull> {
 /// The last fact of a kind.
 fn last<'a>(facts: &'a [OrderFact], kind: &str) -> Option<&'a OrderFact> {
     facts.iter().rfind(|fact| fact.kind == kind)
+}
+
+/// What makes two requests the same one.
+pub fn request_digest(project: &str, slug: &str, repo: &str, task: &str) -> String {
+    sha256_hex(&json!([project, slug, repo, task]).to_string())
 }
 
 /// The digest of the plan last handed over.

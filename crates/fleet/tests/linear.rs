@@ -17,6 +17,7 @@ use fleet::daemon::linear::{
     fix_deadline, fix_draft, fix_start, take_fix, ticket_draft, ticket_result, ticket_result_key,
     ticket_views,
 };
+use fleet::daemon::orders::request_digest;
 use fleet::daemon::slack::{
     FixCreateOutcome, FixDraft, FixLookup, OwnerOnlyFn, TakeFix, TicketDraft, TicketResult,
 };
@@ -452,6 +453,7 @@ impl Fake {
         let storage = Rc::clone(&self.storage);
         let orders = Rc::clone(&self.orders);
         let orders_storage = Rc::clone(&self.storage);
+        let order_replies = Rc::clone(&self.start_replies);
         let resolves = Rc::clone(&self.resolves);
         let resolver = Rc::clone(&self.storage);
         let untrusted = Rc::clone(&self.untrusted);
@@ -518,7 +520,10 @@ impl Fake {
                 })
             }),
             start_order: Rc::new(move |params| -> LocalFuture<'static, _> {
-                let id = record_order(&orders_storage, &params);
+                let id = match order_replies.borrow_mut().pop_front() {
+                    Some(reply) => reply,
+                    None => record_order(&orders_storage, &params),
+                };
                 orders.borrow_mut().push(params);
                 Box::pin(async move { id })
             }),
@@ -636,7 +641,7 @@ fn record_order(storage: &Storage, params: &Value) -> Result<String, String> {
     };
     let order = NewOrder {
         id: format!("o-{}", of("slug")),
-        request: of("task"),
+        request: request_digest(&of("project"), &of("slug"), &of("repo"), &of("task")),
         tier: "standard".into(),
         recipe: "{}".into(),
         recipe_digest: "d".into(),
@@ -2827,7 +2832,7 @@ fn a_go_for_a_coordinator_starts_no_order() {
     });
 }
 
-/// An order and a thread of other projects, with the name of a ticket.
+/// An order of the same project and a thread of another, with the name of a ticket.
 fn others_named(storage: &Storage, slug: &str) {
     let thread = |id: &str, project: &str| NewThread {
         id: id.into(),
@@ -2853,7 +2858,7 @@ fn others_named(storage: &Storage, slug: &str) {
         recipe_digest: "d".into(),
     };
     storage
-        .record_order_thread(&thread("or-other", "other"), &order)
+        .record_order_thread(&thread("or-other", "app"), &order)
         .expect("other order");
     storage
         .record_thread(&thread("th-other", "another"))
@@ -2871,6 +2876,7 @@ fn an_order_start_that_left_nothing_starts_again_and_takes_no_other_thread() {
         let cut = TicketPatch {
             state: Some(TicketState::Starting),
             starting_at: Some(Some("2000-01-01T00:00:00.000Z".to_string())),
+            order_request: Some(Some("never recorded".into())),
             ..Default::default()
         };
         fake.storage
@@ -2883,12 +2889,25 @@ fn an_order_start_that_left_nothing_starts_again_and_takes_no_other_thread() {
         let ticket = fake.ticket("i-1");
         assert_eq!(ticket.state, TicketState::Queued);
         assert_eq!(ticket.thread, None);
-        for _ in 0..3 {
-            linear.poll().await;
-        }
+    });
+}
+
+#[test]
+fn an_order_refused_for_another_thread_does_not_take_that_thread() {
+    run(async {
+        let fake = fake();
+        let one = issue("i-1", "ENG-1");
+        fake.linear_sees(&[&one]);
+        let linear = fake.factory();
+        linear.linear.poll().await;
+        held_thread(&fake, "th-old", "app", "login", Some("fix/eng-1-login"));
+        fake.start_replies
+            .borrow_mut()
+            .push_back(Err(conflict("th-old", "app/login")));
+        linear.poll().await;
         let ticket = fake.ticket("i-1");
-        assert_eq!(ticket.state, TicketState::Started);
-        assert_eq!(ticket.thread.as_deref(), Some("or-eng-1"));
+        assert_eq!(ticket.state, TicketState::Failed);
+        assert_eq!(ticket.thread, None);
     });
 }
 
@@ -2910,9 +2929,9 @@ fn an_order_start_cut_by_a_restart_is_adopted_and_a_ticket_that_leaves_closes_it
         fake.storage
             .set_ticket("i-1", &cut, "2026-10-27T09:00:00.000Z")
             .expect("cut");
-        others_named(&fake.storage, "eng-1");
         linear.stop().await;
-        let linear = fake.factory();
+        // The team takes no order since.
+        let linear = fake.linear(LinearMode::Live);
         linear.start().expect("start");
         let ticket = fake.ticket("i-1");
         assert_eq!(ticket.state, TicketState::Started);
@@ -2925,8 +2944,7 @@ fn an_order_start_cut_by_a_restart_is_adopted_and_a_ticket_that_leaves_closes_it
             linear.poll().await;
         }
         assert_eq!(fake.ticket("i-1").state, TicketState::Stopped);
-        let open = fake.storage.open_orders().expect("open");
-        assert!(open.iter().all(|order| order.id == "o-other"));
+        assert!(fake.storage.open_orders().expect("open").is_empty());
         let order = fake.storage.order("o-eng-1").expect("read").expect("order");
         assert_eq!(order.phase, OrderPhase::Abandoned);
     });
@@ -2990,6 +3008,7 @@ fn stored(security: bool) -> (TicketRecord, Triage) {
         note: None,
         specialist: None,
         tick: None,
+        order_request: None,
         created_at: String::new(),
         updated_at: String::new(),
     };

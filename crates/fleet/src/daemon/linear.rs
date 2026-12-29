@@ -4,7 +4,7 @@ use super::automations::DispatchError;
 use super::call_guard::named_loop;
 use super::daemon::OneShotRequest;
 use super::event_router::{EmptyDir, inspection_profile};
-use super::orders::MAX_REQUEST_BYTES;
+use super::orders::{MAX_REQUEST_BYTES, request_digest};
 use super::reviews::Ended;
 use super::slack::{FixDraft, TicketDraft, TicketResult};
 use super::socket::CallError;
@@ -3051,6 +3051,13 @@ impl Linear {
             Goes::Specialist(name) => Some(name.clone()),
             _ => None,
         };
+        let order = match &goes {
+            Goes::Order(project) => Some((project, order_slug(ticket), order_request(ticket))),
+            _ => None,
+        };
+        let request = order
+            .as_ref()
+            .map(|(project, slug, task)| request_digest(project, slug, &triage.repo, task));
         if !self
             .check_trust(ticket, &triage, TicketPatch::default())
             .await?
@@ -3067,6 +3074,7 @@ impl Linear {
                     note: Some(None),
                     specialist: Some(specialist.clone()),
                     tick: Some(None),
+                    order_request: Some(request),
                     ..TicketPatch::default()
                 },
                 &self.iso(),
@@ -3082,12 +3090,12 @@ impl Linear {
             return Ok(true);
         }
         let claimed_revision = ticket.revision;
-        let started = if let Goes::Order(project) = &goes {
+        let started = if let Some((project, slug, task)) = order {
             let params = json!({
                 "project": project,
-                "slug": order_slug(ticket),
+                "slug": slug,
                 "repo": triage.repo,
-                "task": order_request(ticket),
+                "task": task,
             });
             (self.deps.start_order)(params).await
         } else {
@@ -3183,24 +3191,14 @@ impl Linear {
         }))
     }
 
-    /// The thread that the start of `ticket` left. One that goes to an order has
-    /// only its order's: without it, it starts again.
-    fn left_by_start(&self, ticket: &TicketRecord) -> Result<Option<ThreadRecord>, StorageError> {
-        if ticket.specialist.is_none()
-            && let Some(triage) = triage_of(ticket)
-            && let Goes::Order(project) = self.goes(ticket, &triage)?
-        {
-            let since = ticket.starting_at.as_deref().unwrap_or("");
-            return self
-                .storage()
-                .newest_order_thread(&project, &order_slug(ticket), since);
-        }
-        ticket_thread(self.storage(), &self.deps.intake.slug, ticket)
-    }
-
     fn adopt(&self, ticket: &TicketRecord, error: Option<&str>) -> Result<bool, StorageError> {
-        let mut found = self.left_by_start(ticket)?;
+        // A ticket that goes to an order has the thread of that order or none.
+        let mut found = match &ticket.order_request {
+            Some(request) => self.storage().order_thread_for(request)?,
+            None => ticket_thread(self.storage(), &self.deps.intake.slug, ticket)?,
+        };
         if found.is_none()
+            && ticket.order_request.is_none()
             && !self
                 .storage()
                 .mission(&ticket.id)?

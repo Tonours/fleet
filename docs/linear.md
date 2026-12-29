@@ -97,6 +97,7 @@ With `orders: true` in the `linear` key of the team's project, a ticket that you
 - It goes before a specialist that owns the repository.
 - The merge closes the ticket `done`. Abandoning the order leaves its thread, and so the ticket, as they are: resolve the thread to close both.
 - A started ticket that leaves you stops its thread and abandons its order.
+- An order refused because a thread already works the ticket fails the ticket, and does not take that thread: resolve it, then relaunch.
 - `@fleet fix` in Slack goes the same way, and stays your go.
 
 ### What your go covers

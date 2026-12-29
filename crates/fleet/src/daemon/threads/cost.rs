@@ -4,7 +4,7 @@
 
 use crate::daemon::asks::{record, text};
 use crate::daemon::socket::{CallError, CallResult};
-use crate::harness::transcripts::{Budget, Homes, UsageRead, read_usage};
+use crate::harness::transcripts::{Budget, Homes, UsageEntry, UsageRead, read_usage};
 use crate::storage::db::{SessionRecord, Storage};
 use crate::time::{iso_string, now_ms, parse_ms};
 use serde::Serialize;
@@ -171,9 +171,53 @@ fn pane_costs(
     since: i64,
     count_from: i64,
     homes: &Homes,
-    mut budget: Budget,
+    budget: Budget,
 ) -> Vec<SessionCost> {
     let mut costs: Vec<SessionCost> = panes.iter().map(base).collect();
+    let read = read_panes(panes, as_of, since, homes, budget, |index, entry| {
+        if entry.at_ms >= count_from {
+            let tokens = &mut costs[index].tokens;
+            tokens.add(entry.input, entry.cached, entry.output);
+        }
+    });
+    for (cost, status) in costs.iter_mut().zip(read) {
+        cost.status = status;
+    }
+    costs
+}
+
+/// The fresh tokens that `panes` spent in each of `windows`, which do not
+/// overlap, and whether every transcript showed them all.
+pub fn spent_in(
+    panes: &[SessionRecord],
+    as_of: i64,
+    windows: &[(i64, i64)],
+    homes: &Homes,
+    budget: Budget,
+) -> (Vec<u64>, bool) {
+    let mut spent = vec![0; windows.len()];
+    let since = windows.first().map_or(as_of, |(start, _)| *start) - DAY_MS;
+    let read = read_panes(panes, as_of, since, homes, budget, |_, entry| {
+        let held = |(start, end): &(i64, i64)| (*start..*end).contains(&entry.at_ms);
+        if let Some(at) = windows.iter().position(held) {
+            spent[at] += (entry.input + entry.output).saturating_sub(entry.cached);
+        }
+    });
+    let whole = read.iter().all(|status| *status == CostStatus::Complete);
+    (spent, whole)
+}
+
+/// Gives each call of these panes to its session, and answers how much of each
+/// session the transcripts showed.
+fn read_panes(
+    panes: &[SessionRecord],
+    as_of: i64,
+    since: i64,
+    homes: &Homes,
+    mut budget: Budget,
+    mut give: impl FnMut(usize, &UsageEntry),
+) -> Vec<CostStatus> {
+    let mut statuses = vec![CostStatus::Missing; panes.len()];
     let mut groups: BTreeMap<(&str, &str), Vec<(usize, (i64, i64))>> = BTreeMap::new();
     for (index, session) in panes.iter().enumerate() {
         if let (Some(cwd), Some(bounds)) = (&session.cwd, window(session, as_of)) {
@@ -197,32 +241,30 @@ fn pane_costs(
         }) else {
             continue;
         };
-        assign(&read, &members, count_from, &mut costs);
+        assign(&read, &members, &mut give, &mut statuses);
     }
-    costs
+    statuses
 }
 
 fn assign(
     read: &UsageRead,
     members: &[(usize, (i64, i64))],
-    count_from: i64,
-    costs: &mut [SessionCost],
+    give: &mut impl FnMut(usize, &UsageEntry),
+    statuses: &mut [CostStatus],
 ) {
     for entry in &read.entries {
         let owner = members
             .iter()
             .filter(|(_, (start, end))| *start <= entry.at_ms && entry.at_ms < *end)
             .max_by_key(|(index, (start, _))| (*start, *index));
-        if let Some((index, _)) = owner.filter(|_| entry.at_ms >= count_from) {
-            costs[*index]
-                .tokens
-                .add(entry.input, entry.cached, entry.output);
+        if let Some((index, _)) = owner {
+            give(*index, entry);
         }
     }
     for (index, (start, end)) in members {
         let first = read.lines.partition_point(|at| at < start);
         let seen = read.lines.get(first).is_some_and(|at| at < end);
-        costs[*index].status = if read.no_home {
+        statuses[*index] = if read.no_home {
             CostStatus::Missing
         } else if read.partial {
             CostStatus::Partial

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { changes, mistakes, refusal, slugOf, troubleOf, written } from '../src/line.ts';
-import { age, draftOf, factText, fails, sameAs, say, span } from '../src/factory.ts';
+import { age, draftOf, factText, fails, sameAs, costOf, say, span } from '../src/factory.ts';
 import { detailed, doing, flowOf, main, tell, wayBack } from '../src/flow.ts';
 
 const daemon = (file) => readFileSync(new URL('../../../crates/fleet/src/daemon/' + file, import.meta.url), 'utf8');
@@ -189,6 +189,16 @@ test('a list, which gives no why, still tells which step sent the change back', 
   assert.equal(flowOf(step).steps[1].pieces[0].why, 'this version was not handed over');
   const mended = { ...row, evidence: row.evidence.map(({ name }) => ({ name, state: 'given' })) };
   assert.deepEqual(detailed(mended, whole).evidence.map(({ state }) => state), ['given', 'given']);
+});
+
+test('the cost of an order says when more was used', () => {
+  const says = (total, whole = true) => costOf({ cost: { total, steps: {}, whole } })?.replace(/\s/g, ' ');
+  assert.equal(says(1), '1 jeton');
+  assert.equal(says(348_600), '349 000 jetons');
+  assert.equal(says(999_600), '1 M de jetons');
+  assert.equal(says(2_430_000, false), 'au moins 2,4 M de jetons');
+  assert.equal(says(0, false), undefined);
+  assert.equal(costOf({}), undefined);
 });
 
 test('a block holds an order only when it is whole', () => {

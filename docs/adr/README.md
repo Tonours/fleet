@@ -64,3 +64,4 @@ Decisions live in this directory. Run `/adr` to record one.
 - [0060](0060-the-chief-writes-an-order-and-the-owner-starts-it.md) — The Chief writes an order and the owner starts it [accepted]
 - [0061](0061-an-order-can-be-put-aside.md) — An order can be put aside [accepted]
 - [0062](0062-an-approved-ticket-can-become-an-order.md) — An approved ticket can become an order [accepted]
+- [0063](0063-an-order-counts-the-tokens-it-used.md) — An order counts the tokens it used [accepted]

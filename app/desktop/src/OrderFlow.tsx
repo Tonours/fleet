@@ -7,7 +7,7 @@ import { cn } from '#lib/utils';
 import { dateLabel, dated } from './board';
 import type { DiscussionAction } from './Conversation';
 import type { Member } from './desktop';
-import { age, axes, factText, fails, isGiven, pieceName, say, severity, span, took, type Check as Required, type FullOrder, type OrderRow, type Piece } from './factory';
+import { age, axes, costOf, factText, fails, isGiven, pieceName, say, severity, span, tokens, took, type Check as Required, type FullOrder, type OrderRow, type Piece } from './factory';
 import { asks, flowOf, main, markSays, tell, wayBack, type Flow, type Mark, type Step, type StepPhase } from './flow';
 import { useSecond } from './useOrders';
 import { useWebLink } from './WebLink';
@@ -217,11 +217,13 @@ function Panel({ step, order, work }: { step: Step; order: OrderRow & Partial<Fu
   const pieces = checks.length ? step.pieces.filter((piece) => piece.name !== 'checks.required') : step.pieces;
   const counts = phase === 'building' ? took(order.tally) : [];
   const reviews = phase === 'reviewing' ? (order.reviews ?? []) : [];
+  const used = order.cost?.steps[phase];
+  const spent = [ms !== undefined && `${span(ms)} en tout`, used && tokens(used)].filter(Boolean).join(' · ');
   return (
     <>
       <h3 className="m-0 flex items-baseline gap-3 text-base font-semibold text-foreground">
         {name}
-        {ms !== undefined && <span className="text-sm/5 font-normal text-muted-foreground tabular-nums">{span(ms)} en tout</span>}
+        {spent && <span className="text-sm/5 font-normal text-muted-foreground tabular-nums">{spent}</span>}
       </h3>
       {/* The findings say it better. */}
       {!(mark === 'bad' && reviews.some(({ findings }) => findings?.length)) && <p className="m-0 max-w-[62ch] text-base text-pretty text-foreground">{leads[phase][mark] ?? (mark === 'mine' || mark === 'stopped' ? leads[phase].now : undefined) ?? leads[phase].next}</p>}
@@ -319,6 +321,7 @@ export function OrderFlow({ order, full, member, by, now, skew, offline, work, a
   const who = [by, by, 'GitHub', 'Un autre agent', 'Toi, sur GitHub'];
   const missing = order.phase === 'delivered' ? (full?.missingAtMerge ?? []) : [];
   const title = order.title ?? order.slug;
+  const cost = costOf(order);
 
   /** Back at the code, the step says what it is for. */
   const called = (i: number) => (i === 1 && at === 1 && order.closedAt === null && flow.from ? 'Correction' : steps[i].name);
@@ -346,9 +349,9 @@ export function OrderFlow({ order, full, member, by, now, skew, offline, work, a
           <p className="mt-0.5 mb-0 max-w-[75ch] text-base text-pretty text-muted-foreground">
             <span className="font-medium text-foreground">{title}.</span> {then}
           </p>
-          {order.closedAt !== null && (
-            <p className="mt-1 mb-0 text-muted-foreground">
-              {order.phase === 'delivered' ? 'Livré' : 'Abandonné'} {dated('à', order.closedAt, now)}
+          {(order.closedAt !== null || cost) && (
+            <p className="mt-1 mb-0 text-muted-foreground tabular-nums">
+              {order.closedAt === null ? `${cost} jusqu’ici` : [`${order.phase === 'delivered' ? 'Livré' : 'Abandonné'} ${dated('à', order.closedAt, now)}`, cost].filter(Boolean).join(' · ')}
             </p>
           )}
         </div>

@@ -599,6 +599,14 @@ impl Orders {
         verdict(&text, asked)
     }
 
+    /// The tokens of a review that its report names, whatever else it lacks.
+    fn used(&self, id: &str, asked: &Value) -> Value {
+        let report = self.report_path(id, asked).with_extension("json");
+        let text = std::fs::read_to_string(report).unwrap_or_default();
+        let report: Value = serde_json::from_str(&text).unwrap_or_default();
+        report["usage"].clone()
+    }
+
     /// Records how a review ended. The report on disk decides, whoever was there
     /// to see it written.
     fn end(
@@ -615,7 +623,11 @@ impl Orders {
             (Err(_), Err(why)) => json!({"status": "void", "reason": cut(&why)}),
             (Err(why), Ok(_)) => json!({"status": "void", "reason": cut(&why)}),
         };
-        for key in ["axis", "round", "run", "head", "change", "family"] {
+        if body["status"] != "complete" {
+            // What it used is spent, whatever it found.
+            body["usage"] = self.used(id, asked);
+        }
+        for key in ["axis", "round", "run", "head", "change", "family", "runner"] {
             body[key] = asked[key].clone();
         }
         if self.note(id, "review_end", &body)? {

@@ -652,6 +652,21 @@ test('An older order that the Chief names is read on its own', { tag: '@flow' },
   await expect(rows(page)).toHaveText([/Exporter/]);
 });
 
+test('An order says what it cost, and each step its own', { tag: '@flow' }, async ({ page }) => {
+  const cost = { total: 1_240_000, steps: { planning: 210_000, building: 1_030_000 }, whole: true };
+  const { chat } = await start(page, [order('export', 'building', now, { title: 'Exporter les factures', cost })]);
+  await enter(page);
+  await expect(view(page)).toContainText(/1,2\sM de jetons jusqu’ici/);
+  const panel = view(page).getByRole('tabpanel');
+  await expect(panel).toContainText(/en tout · 1\sM de jetons/);
+  await steps(page).nth(0).click();
+  await expect(panel).toContainText(/en tout · 210\s000 jetons/);
+  await steps(page).nth(2).click();
+  await expect(panel).not.toContainText('jetons');
+  chat.factory.orders = [order('export', 'delivered', now, { title: 'Exporter les factures', cost: { ...cost, whole: false } })];
+  await expect(view(page)).toContainText(/Livré à .* · au moins 1,2\sM de jetons/, { timeout: 25_000 });
+});
+
 test('An older order asked for offline waits for the connection', { tag: '@flow' }, async ({ page }) => {
   await page.clock.install({ time: now });
   const old = order('o7k2m9x4qa', 'delivered', now, { title: 'Ranger les factures' });

@@ -10,7 +10,8 @@ use common::support::run;
 use fleet::daemon::orders::{OrderTools, Orders};
 use fleet::daemon::socket::CallError;
 use fleet::storage::db::{
-    NewOrder, NewThread, NewWake, OrderPhase, ThreadFields, ThreadRecord, ThreadState, WakeRuleName,
+    NewOrder, NewThread, NewWake, OrderPhase, Resolved, ThreadFields, ThreadRecord,
+    ThreadResolution, ThreadState, WakeRuleName,
 };
 use rusqlite::Connection;
 use serde_json::{Value, json};
@@ -2504,6 +2505,24 @@ fn a_window_that_starts_a_delivered_request_again_gets_its_order() {
         let again = orders.act(Some(&asked)).await.expect("the same");
         assert_eq!(again, first);
         assert!(env.storage.open_orders().expect("open").is_empty());
+
+        // The owner had it done once more from a terminal, then gave that up:
+        // what a draft asks stays delivered.
+        let done = Resolved {
+            resolution: ThreadResolution::Owner,
+            head: None,
+            kept: None,
+        };
+        let freed = env.storage.resolve_thread(&order.thread, &done);
+        assert!(freed.expect("resolve").is_some());
+        let mut more = asked.clone();
+        more.as_object_mut().expect("an object").remove("act");
+        let more = orders.start(Some(&more)).await.expect("started");
+        assert_eq!(more["created"], true);
+        let close = json!({"act": "abandon", "id": more["id"], "reason": "enough"});
+        let closed = orders.act(Some(&close)).await.expect("closed");
+        assert!(closed["refused"].is_null(), "{closed}");
+        assert_eq!(orders.act(Some(&asked)).await.expect("the same"), first);
     });
 }
 

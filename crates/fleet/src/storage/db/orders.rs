@@ -195,7 +195,8 @@ impl Storage {
         })
     }
 
-    /// The last order of a request that was not given up, open or delivered.
+    /// The last order of a request that was not given up, open or delivered. A
+    /// delivered one stays the answer when a later one was given up: its change is in.
     pub fn kept_order_for(&self, request: &str) -> Result<Option<Order>, StorageError> {
         self.with("read kept order by request", |conn| {
             query_one(

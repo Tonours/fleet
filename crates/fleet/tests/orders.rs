@@ -2320,7 +2320,7 @@ fn an_order_keeps_what_its_project_asked_when_it_started() {
             calls.iter().all(|call| call.contains(" pi zai/glm ")),
             "{calls:?}"
         );
-        assert_eq!(calls.len(), 2);
+        assert_eq!(calls.len(), 2, "{shown}");
 
         let shown = made.asleep(|shown| !shown["hold"].is_null()).await;
         let hold = shown["hold"].as_str().expect("hold");

@@ -56,8 +56,14 @@ pub(super) fn open_followup_on(
             conn,
             "SELECT 1 FROM review_followups
              WHERE lower(repo) = lower(?1) AND number = ?2 AND state = 'open'
-             AND (channel <> '' OR (thread = ?3 AND root_ts <> ?4))",
-            params![review.repo, review.number, review.thread, review.root_ts],
+             AND (channel <> '' OR (thread = ?3 AND root_ts <> ?4 AND verified_head = ?5))",
+            params![
+                review.repo,
+                review.number,
+                review.thread,
+                review.root_ts,
+                head
+            ],
         )?
     {
         return Ok(());
@@ -222,6 +228,18 @@ impl Storage {
                 "UPDATE review_followups SET state = 'closed', reason = 'stopped', updated_at = ?
                  WHERE thread = ? AND state = 'open' AND reason = 'asked'",
                 params![iso_string(now_ms()), thread],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// The review `thread` passed: the runs before it no longer count, even when the head moved since.
+    pub fn restart_followup_count(&self, thread: &str) -> Result<(), StorageError> {
+        self.with("restart follow-up count", |conn| {
+            execute(
+                conn,
+                "UPDATE review_followups SET runs = 0 WHERE thread = ? AND state = 'open'",
+                [thread],
             )?;
             Ok(())
         })

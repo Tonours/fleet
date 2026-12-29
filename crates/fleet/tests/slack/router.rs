@@ -11467,10 +11467,22 @@ fn followup_reruns_the_review_after_each_quiet_push_even_once_approved() {
         sweep_review(&rig).await;
         assert_eq!(starts().len(), 4, "a push after the approval is reviewed");
         confirm_approval();
+        rusqlite::Connection::open(rig._db.path().join("fleet.sqlite"))
+            .unwrap()
+            .execute("UPDATE review_followups SET runs = 5", [])
+            .unwrap();
         finish_thread_report(&rig, "th-2-4", &review_report("approved"), true);
+        push(THIRD_HEAD);
         sweep_review(&rig).await;
         assert_eq!(review_results(&rig).len(), 4);
         assert_eq!(request_reaction(&rig), "white_check_mark");
+        at_minute(71);
+        sweep_review(&rig).await;
+        assert_eq!(
+            starts().len(),
+            5,
+            "a push right after the last run that passed"
+        );
         rig.slack.stop().await;
     });
 }
@@ -11533,7 +11545,7 @@ fn followup_reviews_a_head_pushed_during_a_clean_run() {
         at_minute(7);
         sweep_review(&rig).await;
         assert_eq!(request_reaction(&rig), "ok_hand");
-        assert_eq!(followup_runs(&rig), Some(1), "the new head is unreviewed");
+        assert_eq!(followup_runs(&rig), Some(0), "a pass restarts the count");
         at_minute(12);
         sweep_review(&rig).await;
         assert_eq!(starts().len(), 3);
@@ -11546,8 +11558,8 @@ fn followup_reviews_a_head_pushed_during_a_clean_run() {
         sweep_review(&rig).await;
         assert_eq!(
             followup_runs(&rig),
-            Some(2),
-            "an unread head changes nothing"
+            Some(0),
+            "the pass counts even while GitHub does not answer"
         );
         PR_ACTIVITY.with(|answer| {
             // A thank-you on the reviewed head asks for no other run.

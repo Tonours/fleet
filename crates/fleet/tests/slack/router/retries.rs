@@ -1212,6 +1212,28 @@ fn a_verdict_keeps_the_follow_up_of_a_request_that_a_stop_would_end() {
     });
 }
 
+// it: a running review that read the push a terminal request found leaves nothing to review again
+#[test]
+fn a_push_that_the_running_review_read_is_not_reviewed_twice() {
+    run(async {
+        for (head, runs) in [(SECOND_HEAD, 1), (FIRST_HEAD, 2)] {
+            let rig = rig();
+            asked_after_a_push(&rig, false, ("", "local-2")).await;
+            rusqlite::Connection::open(rig._db.path().join("fleet.sqlite"))
+                .unwrap()
+                .execute("UPDATE slack_reviews SET head = ?", [head])
+                .unwrap();
+            sweep_at(&rig, 1).await;
+            finish_thread_report(&rig, "th-2", &review_report("changes-requested"), true);
+            for minute in [2, 8, 14] {
+                sweep_at(&rig, minute).await;
+            }
+            assert_eq!(starts().len(), runs, "{head}");
+            rig.slack.stop().await;
+        }
+    });
+}
+
 // it: a review asked from Desktop or a terminal follows its PR past its approval, and a Slack thread
 // that follows the same PR takes over
 #[test]

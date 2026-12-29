@@ -151,7 +151,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
   );
 
   let body: ReactNode = null;
-  if (awaited) body = <p className="my-6 text-muted-foreground">Lecture de l’ordre…</p>;
+  if (awaited) body = <p className="my-6 text-muted-foreground">{offline ? `L’ordre ${older} sera lu au retour de la connexion.` : 'Lecture de l’ordre…'}</p>;
   else if (page && listed && !row)
     body = (
       <>

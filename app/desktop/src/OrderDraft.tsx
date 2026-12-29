@@ -33,7 +33,7 @@ function Draft({ draft, desk: { scope, orders, offline, open } }: { draft: Order
   return (
     <section aria-label={`Ordre écrit par le Chief : ${slug}`} data-part="order-draft" className="my-3 grid gap-3 rounded-md border border-edge p-4">
       <p className="m-0 text-sm/5 text-muted-foreground">
-        {order ? 'Ordre lancé' : 'Ordre à lancer'} · {[project, repo, slug].filter(Boolean).join(' · ')}
+        {order ? 'Ordre lancé' : 'Ordre à lancer'} · {[project, repo?.split('/').pop(), slug].filter(Boolean).join(' · ')}
       </p>
       <p className="m-0 whitespace-pre-wrap">{task}</p>
       {!order && page && !takes && <p className="m-0 text-sm/5 text-muted-foreground">Le projet {project} ne prend pas d’ordre.</p>}

@@ -553,6 +553,19 @@ test('An older order that the Chief names is read on its own', { tag: '@flow' },
   await expect(rows(page)).toHaveText([/Exporter/]);
 });
 
+test('An older order asked for offline waits for the connection', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  const old = order('o7k2m9x4qa', 'delivered', now, { title: 'Ranger les factures' });
+  const { state } = await answered(page, 'Voir `o7k2m9x4qa`.', [reading, over, old], (peer) => { peer.size = 1; });
+  state.offline = true;
+  await page.clock.runFor(61_000);
+  await page.getByRole('link', { name: 'Ouvrir l’ordre o7k2m9x4qa' }).click();
+  await expect(view(page)).toContainText('L’ordre o7k2m9x4qa sera lu au retour de la connexion.');
+  state.offline = false;
+  await page.clock.runFor(61_000);
+  await expect(rows(page).filter({ hasText: 'Ranger les factures' })).toHaveAttribute('aria-current', 'true');
+});
+
 test('An order that cannot be read is said where no order goes on', { tag: '@flow' }, async ({ page }) => {
   await answered(page, 'Voir `o9zzzzzzzz`.', []);
   await page.getByRole('link', { name: 'Ouvrir l’ordre o9zzzzzzzz' }).click();
@@ -614,11 +627,11 @@ test('A draft that an older order delivered leads to it, without a second one', 
 });
 
 test('A draft names its repo when the project has several', { tag: '@flow' }, async ({ page }) => {
-  const { chat } = await answered(page, written.replace('nom:', 'dépôt: team/web\nnom:'), []);
-  await expect(draft(page)).toContainText('web · team/web · menu-clavier');
+  const { chat } = await answered(page, written.replace('nom:', 'dépôt: /work/site\nnom:'), []);
+  await expect(draft(page)).toContainText('web · site · menu-clavier');
   await draft(page).getByRole('button', { name: 'Lancer sur web' }).click();
   await expect(draft(page)).toContainText('Ordre lancé');
-  expect(chat.factory.acted.at(-1)).toMatchObject({ act: 'start', project: 'web', repo: 'team/web', slug: 'menu-clavier' });
+  expect(chat.factory.acted.at(-1)).toMatchObject({ act: 'start', project: 'web', repo: '/work/site', slug: 'menu-clavier' });
 });
 
 test('A draft that an order already carries leads to it', { tag: '@flow' }, async ({ page }) => {

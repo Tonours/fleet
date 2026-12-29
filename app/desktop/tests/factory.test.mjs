@@ -195,8 +195,9 @@ test('a block holds an order only when it is whole', () => {
   const words = 'projet: web\nnom: menu-clavier\n\n# Ouvrir le menu\n\nAu clavier.';
   const draft = draftOf(...block(words));
   assert.deepEqual(draft, { project: 'web', slug: 'menu-clavier', task: '# Ouvrir le menu\n\nAu clavier.' });
-  const placed = draftOf(...block(words.replace('nom:', 'dépôt: Team/Web\nnom:')));
-  assert.deepEqual(placed, { ...draft, repo: 'team/web' });
+  const placed = draftOf(...block(words.replace('nom:', 'dépôt: /work/My web \nnom:')));
+  assert.deepEqual(placed, { ...draft, repo: '/work/My web' });
+  assert.equal(draftOf(...block(words.replace('nom:', 'dépôt: team/web\nnom:'))), undefined);
   // Still being written, or cut by the daemon.
   assert.equal(draftOf('```ordre\n' + words, words), undefined);
   for (const wrong of ['projet: web\n\nSans nom', 'projet: web\nnom: Menu Clavier\n\nMajuscules', 'projet: web\nnom: vide\n\n '])
@@ -205,8 +206,8 @@ test('a block holds an order only when it is whole', () => {
   assert.equal(sameAs(order, draft), true);
   assert.equal(sameAs({ ...order, phase: 'abandoned' }, draft), false);
   assert.equal(sameAs({ ...order, title: 'Autre chose' }, draft), false);
-  assert.equal(sameAs({ ...order, repo: 'team/web' }, placed), true);
-  assert.equal(sameAs({ ...order, repo: 'team/api' }, placed), false);
+  assert.equal(sameAs({ ...order, repo: '/work/My web' }, placed), true);
+  assert.equal(sameAs({ ...order, repo: '/work/api' }, placed), false);
 });
 
 test('the Chief is told to write an order as the window reads it', () => {

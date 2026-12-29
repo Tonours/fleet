@@ -358,6 +358,7 @@ export interface OrderDraft {
   project: string;
   slug: string;
   task: string;
+  /** The folder of the repo, as the project names it. */
   repo?: string;
 }
 
@@ -367,9 +368,9 @@ export interface OrderDraft {
  */
 export function draftOf(raw: string, text: string): OrderDraft | undefined {
   if (!/\n[ \t]*(?:`{3,}|~{3,})\s*$/.test(raw)) return;
-  const found = /^\s*projet[ \t]*:[ \t]*(\S+)[ \t]*\r?\n(?:dépôt[ \t]*:[ \t]*([\w.-]+\/[\w.-]+)[ \t]*\r?\n)?nom[ \t]*:[ \t]*([a-z0-9][a-z0-9-]{0,29})[ \t]*\r?\n\s*\n([^]+)$/.exec(text);
+  const found = /^\s*projet[ \t]*:[ \t]*(\S+)[ \t]*\r?\n(?:dépôt[ \t]*:[ \t]*(\/[^\r\n]*\S)[ \t]*\r?\n)?nom[ \t]*:[ \t]*([a-z0-9][a-z0-9-]{0,29})[ \t]*\r?\n\s*\n([^]+)$/.exec(text);
   const task = found?.[4].trim();
-  return found && task ? { project: found[1], slug: found[3], task, ...(found[2] && { repo: found[2].toLowerCase() }) } : undefined;
+  return found && task ? { project: found[1], slug: found[3], task, ...(found[2] && { repo: found[2] }) } : undefined;
 }
 
 /** The first line of a request names its order, as in the daemon. */

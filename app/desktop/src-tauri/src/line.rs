@@ -136,7 +136,7 @@ pub enum Act {
         project: String,
         slug: String,
         task: String,
-        /// Named when the project has several.
+        /// The folder of one of the project's repos, named when it has several.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         repo: Option<String>,
     },
@@ -175,10 +175,7 @@ impl Act {
                 named(project)
                     && named(slug)
                     && !task.trim().is_empty()
-                    && repo.as_ref().is_none_or(|repo| {
-                        repo.split_once('/')
-                            .is_some_and(|(owner, name)| named(owner) && named(name))
-                    })
+                    && repo.as_ref().is_none_or(|repo| repo.starts_with('/'))
             }
             Self::Study {} => true,
             Self::Retry { id } | Self::Improve { id } | Self::Dismiss { id } => named(id),
@@ -283,14 +280,14 @@ mod tests {
             json!({"act":"retry","id":"o1","x":1}),
             json!({"act":"abandon","id":"o1","reason":" "}),
             json!({"act":"start","project":"web","slug":"a/b","task":"x"}),
-            json!({"act":"start","project":"web","slug":"a","task":"x","repo":"web"}),
-            json!({"act":"start","project":"web","slug":"a","task":"x","repo":"../web/a"}),
+            json!({"act":"start","project":"web","slug":"a","task":"x","repo":"team/web"}),
             json!({"act":"study","id":"i1-1"}),
             json!({"act":"improve","id":"../i"}),
         ] {
             assert!(act(refused.clone()).is_none(), "{refused}");
         }
-        let start = json!({"act":"start","project":"web","slug":"a","task":"x","repo":"team/web"});
+        let start =
+            json!({"act":"start","project":"web","slug":"a","task":"x","repo":"/work/my web"});
         let sent = serde_json::to_value(act(start.clone()).unwrap()).unwrap();
         assert_eq!(sent, start);
         let retry = act(json!({"act":"retry","id":"o1"})).unwrap();

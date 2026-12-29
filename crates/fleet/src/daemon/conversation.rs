@@ -2944,7 +2944,7 @@ mod advice_tests {
     fn desktop_gate_checks_pending_session_and_denies_advice_rpcs() {
         use super::super::exchange::{
             DESKTOP_ADVICE_CHAIN, DESKTOP_CHAIN, actor, desktop_method_refusal,
-            desktop_turn_active, owner_triggered_chief,
+            desktop_turn_active, owner_or_direct_chief, owner_triggered_chief,
         };
         use crate::peer::caller::Caller;
 
@@ -3009,7 +3009,7 @@ mod advice_tests {
             )
             .is_ok()
         );
-        assert_eq!(crate::daemon::exchange::DESKTOP_CHIEF_METHODS.len(), 23);
+        assert_eq!(crate::daemon::exchange::DESKTOP_CHIEF_METHODS.len(), 24);
         for ok_method in [
             "context",
             "board",
@@ -3019,6 +3019,7 @@ mod advice_tests {
             "thread-handover",
             "thread-resolve",
             "remember",
+            "review",
         ] {
             assert!(
                 desktop_method_refusal(&db, "s1", ok_method)
@@ -3038,7 +3039,6 @@ mod advice_tests {
             "thread-sleep",
             "mode",
             "merge",
-            "review",
             "desktop-message",
         ] {
             assert!(
@@ -3047,6 +3047,26 @@ mod advice_tests {
                     .is_some(),
                 "{bad_method}"
             );
+        }
+
+        // The owner's Desktop turn asks for a review. A run for a Slack message,
+        // which reads the text of colleagues, does not.
+        db.begin_session(
+            "s-slack",
+            run.id,
+            "one-shot",
+            None,
+            Some(INTERLOCUTOR),
+            Some("slack:C1:1.0"),
+            None,
+        )
+        .unwrap();
+        for (session, may) in [("s1", true), ("s-slack", false)] {
+            let caller = Caller::Session {
+                session_id: session.into(),
+            };
+            let asked = owner_or_direct_chief(&db, &caller, "review", "asks for a review");
+            assert_eq!(asked.is_ok(), may, "{session}");
         }
 
         // Foreign session claiming the same op is refused.

@@ -79,13 +79,11 @@ fn exchange_pane(session: &SessionRecord) -> bool {
         && session.ended_at.is_none()
 }
 
-/// Whether `caller` may read what the owner wrote to agents: the exchange pane
-/// or the Desktop turn the owner waits for. Not the owner's own terminal: the
-/// daemon builds the notes of other agents as the owner.
-pub(super) fn reads_owner_messages(
-    storage: &Storage,
-    caller: &Caller,
-) -> Result<bool, StorageError> {
+/// Whether `caller` is the chief where the owner alone writes to it: the
+/// exchange pane or the Desktop turn the owner waits for. A run for a Slack
+/// message is not: it reads what colleagues wrote too. Not the owner's own
+/// terminal either: the daemon builds the notes of other agents as the owner.
+pub(super) fn direct_chief(storage: &Storage, caller: &Caller) -> Result<bool, StorageError> {
     let Caller::Session { session_id } = caller else {
         return Ok(false);
     };
@@ -110,10 +108,10 @@ pub const DESKTOP_ADVICE_CHAIN: &str = "desktop-advice:";
 /// Reserved for inert Desktop proposal sessions without daemon authority.
 const DESKTOP_PROPOSAL_CHAIN: &str = "desktop-proposal:";
 
-/// Exact 23 socket RPC methods an active Desktop Chief one-shot may call (AC-5 / ADR-0047).
+/// Exact 24 socket RPC methods an active Desktop Chief one-shot may call (AC-5 / ADR-0047).
 /// Everything outside this allowlist (`pause`, `resume`, `restart`, `config-put`,
-/// `config-remove`, `project-add`, `thread-prune`, `thread-sleep`, `review`, `merge`,
-/// `desktop-*`, `mode`, etc.) is refused centrally at the socket gate.
+/// `config-remove`, `project-add`, `thread-prune`, `thread-sleep`, `merge`, `desktop-*`,
+/// `mode`, etc.) is refused centrally at the socket gate.
 pub const DESKTOP_CHIEF_METHODS: &[&str] = &[
     "hello",
     "status",
@@ -138,6 +136,7 @@ pub const DESKTOP_CHIEF_METHODS: &[&str] = &[
     "followup-list",
     "followup-cancel",
     "ask",
+    "review",
 ];
 
 /// Whether a session is a live, top-level Desktop Chief one-shot bound to an
@@ -272,6 +271,20 @@ pub fn owner_or_chief(
         },
         _ => owner_or_exchange(storage, caller, action, does),
     }
+}
+
+/// `owner_or_exchange` for what the chief also does in the Desktop turn of the
+/// owner, and never in a run for a Slack message.
+pub fn owner_or_direct_chief(
+    storage: &Storage,
+    caller: &Caller,
+    action: &str,
+    does: &str,
+) -> CallResult<()> {
+    if direct_chief(storage, caller)? {
+        return Ok(());
+    }
+    owner_or_exchange(storage, caller, action, does).map(|_| ())
 }
 
 /// Whether the owner or the live interlocutor pane acts: the verbs the chief

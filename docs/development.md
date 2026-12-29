@@ -73,7 +73,7 @@ How to read the table:
 - A macOS sandbox denies it outbound Unix socket connections, except the system name resolver socket (`/private/var/run/mDNSResponder`) so the provider's hostname lookups work. The rule covers descendants across daemon restarts, public Fleet status reads included. On Linux a seccomp filter refuses Unix sockets to the same processes, with no exception: names are resolved over the network. A provider that needs a Unix-socket proxy is incompatible with this observer.
 - This is tool restriction, with no separate OS account or scoped GitHub token: provider authentication and the operating-system account still exist. Administrator-managed policy and installed harness binaries remain trusted.
 
-**Requested reviews.** The owner or the live chief pane can invoke `fleet review`, and authenticated Slack review requests enter the same route. Workers, coordinators and native observers cannot use its owner authority.
+**Requested reviews.** The owner, the live chief pane or the Desktop turn of the owner can invoke `fleet review`, and authenticated Slack review requests enter the same route. Workers, coordinators and native observers cannot use its owner authority.
 
 - With the review watcher (`review-watch`, whose `owners` file lists the GitHub orgs it watches), `request_watcher_review` uses the daemon's GitHub login to request the owner as reviewer on another author's PR, after it verifies the head, the watcher state and existing requests. The external watcher may later publish its own verdict.
 - The explicitly requested council discussion can publish through its own executor.

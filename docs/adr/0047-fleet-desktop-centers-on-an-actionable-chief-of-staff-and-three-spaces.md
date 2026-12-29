@@ -42,3 +42,9 @@ A new message requires the owner terminal, a configured Chief, the current profi
 - An owner message to a live agent is typed whole into its pane. The journal, asks and wakes keep a reference. The agent's answer is stored beside the message.
 - « Tous les sujets » opens on request, in the place of what the owner reads, and replaces the list of agents that stayed in view. One exception: with an older daemon that has nothing to tell, it is in the third column by itself, so that this column is never empty. There is one subject, one list and one live field at a time. A page that closes gives back the place, the open files and the drafts.
 - The Chief reads the owner's recent direct messages in its exchange pane and in a Desktop turn, never in a run started from Slack. It does not copy them elsewhere.
+
+## Amendment: the Chief asks for a review from Desktop (2026-12-29)
+
+- An active Desktop turn may call `review`, as the exchange pane does. The Chief is told that `fleet review` is the only review route, so refusing it here left it no way to answer the owner.
+- What stays gated: asking a person to review a PR of the owner, merges, configuration and Slack posts.
+- A run started from Slack still cannot. It reads the text of colleagues, and the request runs as the owner.

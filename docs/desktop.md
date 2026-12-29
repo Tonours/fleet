@@ -252,6 +252,7 @@ The first one opens at the end of **Ce qui t’attend**, and from the search. Th
 - When GitHub or a reviewer refuses a change, the change is back at the code, named **Correction** there. An arrow over the steps says which one sent it back, at which round and for how many blocking points. **À refaire** marks what passed on the version that is being replaced.
 - Under the steps, what the chosen one has to show: its evidence, the checks one by one, what the reviewers found. **dit par l’agent** marks what Fleet did not check itself. It follows the order until you choose a step, and again once you choose the step where the order is. **Voir son travail** opens its agent.
 - **En parler à Fleet** puts the order and the step you read over the message field. The Chief gets them with your words, and reads the evidence itself.
+- Beside the time that a step took, and over the steps for the whole order, the [tokens](factory.md#what-an-order-costs) it used. **au moins** says that an agent did not tell all of them.
 - **Journal de l’ordre** has what happened, the latest first.
 - **Terminés** has the orders that ended. **Plus anciens** reads 25 more.
 

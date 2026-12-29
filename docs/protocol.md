@@ -295,6 +295,8 @@ GitHub nothing and moves nothing.
 - A row says `who` acts next (`agent`, `owner`, `fleet`, `github`, or `nobody` when it is closed or suspended) and on what in
   `action`. `hold` says why an order waits for its owner, `suspended` why its owner put it aside. `acts` has what this
   daemon can do of the order now, `suspend` or `resume`. Older daemons leave both out: offer neither.
+- `cost` has the fresh tokens of the order, in `total` and by phase in `steps`. `whole` is false when an agent did not tell
+  all it used. It is null before the first count, and older daemons leave it out.
 - `tally` counts what the order took: `ms` in each phase without the time it was suspended, `plans`, `versions` handed over,
   complete `logic` and `threat` reviews, `failed` ones, `high` findings, `wakes`, `stalls` and
   `retries`. These are counts, not a score. Do not show a rate over so few orders.

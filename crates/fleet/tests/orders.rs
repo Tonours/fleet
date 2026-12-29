@@ -9,6 +9,7 @@ use common::git_path;
 use common::support::run;
 use fleet::daemon::orders::{OrderTools, Orders, started_thread};
 use fleet::daemon::socket::CallError;
+use fleet::harness::transcripts::Homes;
 use fleet::storage::db::{
     NewOrder, NewQuestion, NewThread, NewWake, OrderPhase, PrState, QuestionAnswer, QuestionFrom,
     Resolved, ThreadFields, ThreadPr, ThreadRecord, ThreadResolution, ThreadState, WakeRuleName,
@@ -69,6 +70,12 @@ fn orders_reading(
             stopping: Rc::new(|| false),
             data: Path::new(&env.dir).join("orders"),
             lines: Path::new(&env.dir).join("config/workflows"),
+            homes: Homes {
+                claude: format!("{}/claude", env.dir),
+                codex: format!("{}/codex", env.dir),
+                pi: format!("{}/pi", env.dir),
+            },
+            reading: Rc::default(),
         },
     ))
 }
@@ -1473,6 +1480,123 @@ impl Reviewed {
 }
 
 #[test]
+fn an_order_counts_what_its_agent_and_its_reviewers_cost() {
+    run(async {
+        let made = Reviewed::new().await;
+        let mut read = report(&[], "");
+        read["usage"] = json!({"input_tokens": 100, "cached_input_tokens": 900,
+            "cache_creation_tokens": 30, "output_tokens": 7});
+        made.reports("logic", Some(&read));
+        let mut silent = report(&[], "");
+        silent["usage"] = json!({});
+        made.reports("threat", Some(&silent));
+        made.submit(&json!({})).await.expect("handed over");
+        made.settled().await;
+
+        let (env, dir) = (&made.line.env, &made.line.dir);
+        let facts = env.storage.order_facts(&made.line.id).expect("facts");
+        let at = |phase: &str| {
+            let entered = facts.iter().find(|fact| fact.body["phase"] == phase);
+            entered.expect(phase).observed_at.clone()
+        };
+        db(env)
+            .execute(
+                "INSERT INTO sessions (id, run_id, kind, harness, cwd, thread, started_at)
+                    SELECT 's-cost', MAX(run_id), 'pane', 'claude', ?1, ?2, ?3 FROM sessions",
+                [dir, &made.line.thread().id, &at("planning")],
+            )
+            .expect("session");
+        let call = |id: &str, at: String, input: u64| {
+            json!({"type": "assistant", "cwd": dir, "timestamp": at, "message": {"id": id, "usage": {
+                "input_tokens": input, "cache_creation_input_tokens": 10,
+                "cache_read_input_tokens": 5000, "output_tokens": 1}}})
+        };
+        let calls = [
+            call("m1", at("planning"), 200),
+            call("m2", at("building"), 400),
+            call("m3", at("building"), 500),
+        ];
+        let folder = dir.replace(|c: char| !c.is_ascii_alphanumeric(), "-");
+        let folder = Path::new(&env.dir).join("claude/projects").join(folder);
+        std::fs::create_dir_all(&folder).expect("folder");
+        std::fs::write(
+            folder.join("a.jsonl"),
+            calls.map(|call| format!("{call}\n")).concat(),
+        )
+        .expect("transcript");
+
+        assert!(show(&made.orders, &made.line.id)["cost"].is_null());
+        // No report says what the threat review used: the count is a least.
+        let cost = json!({"total": 1270, "whole": false,
+            "steps": {"planning": 211, "building": 922, "reviewing": 137}});
+        assert_eq!(made.sweep().await["cost"], cost);
+        let page = made.orders.page(None).expect("page");
+        assert_eq!(page["open"][0]["cost"], cost);
+
+        let order = env.storage.order(&made.line.id).expect("read");
+        let order = order.expect("an order");
+        env.storage
+            .move_order(&order, OrderPhase::Abandoned, "owner", "enough")
+            .expect("closed");
+        made.orders.sweep().await.expect("sweep");
+        made.orders.sweep().await.expect("sweep");
+        let facts = env.storage.order_facts(&order.id).expect("facts");
+        let counted: Vec<_> = facts.iter().filter(|fact| fact.kind == "cost").collect();
+        assert_eq!(counted.len(), 1);
+        assert_eq!(counted[0].body, cost);
+        let page = made.orders.page(None).expect("page");
+        assert_eq!(page["closed"][0]["cost"], cost);
+        let closed = fleet::time::parse_ms(&facts[facts.len() - 2].observed_at);
+        assert_eq!(page["closed"][0]["movedAt"], json!(closed));
+    });
+}
+
+#[test]
+fn a_closed_order_waits_for_what_the_review_that_ran_used() {
+    run(async {
+        for says in [true, false] {
+            let made = Reviewed::new().await;
+            let env = &made.line.env;
+            let order = env.storage.order(&made.line.id).expect("read");
+            let order = order.expect("an order");
+            let started = json!({"axis": "logic", "round": 1, "run": 1, "runner": "claude"});
+            let noted = env
+                .storage
+                .step_order(&order, order.phase, "review", "daemon", &started);
+            assert!(noted.expect("noted"));
+            let order = env.storage.order(&order.id).expect("read").expect("order");
+            env.storage
+                .move_order(&order, OrderPhase::Abandoned, "owner", "enough")
+                .expect("closed");
+            let cost = || {
+                let facts = env.storage.order_facts(&order.id).expect("facts");
+                facts.into_iter().rfind(|fact| fact.kind == "cost")
+            };
+            made.orders.sweep().await.expect("sweep");
+            assert!(cost().is_none(), "the review can still write its report");
+            let used = if says {
+                let folder = Path::new(&env.dir).join("orders").join(&order.id);
+                std::fs::create_dir_all(&folder).expect("folder");
+                let report = json!({"usage": {"input_tokens": 100, "output_tokens": 7}});
+                std::fs::write(folder.join("logic-1.json"), report.to_string()).expect("report");
+                json!({"reviewing": 107})
+            } else {
+                let old = "2020-01-01T00:00:00.000Z";
+                db(env)
+                    .execute("UPDATE factory_orders SET closed_at = ?", [old])
+                    .expect("closed long ago");
+                json!({})
+            };
+            made.orders.sweep().await.expect("sweep");
+            let counted = cost().expect("counted").body;
+            assert_eq!(counted["steps"], used);
+            // Its agent left no session to read.
+            assert_eq!(counted["whole"], false);
+        }
+    });
+}
+
+#[test]
 fn another_family_reads_the_change_once_it_is_handed_over_and_green() {
     run(async {
         let made = Reviewed::new().await;
@@ -2165,13 +2289,16 @@ fn the_time_an_order_is_put_aside_is_not_time_of_its_steps() {
             let ms = page["open"][0]["tally"]["ms"].clone();
             ms["building"].as_i64().expect("a time")
         };
+        let clock = std::time::Instant::now();
         let before = spent();
         tokio::time::sleep(std::time::Duration::from_millis(400)).await;
         assert!(spent() - before < 50);
         let asked = json!({"id": made.line.id});
         made.orders.resume(Some(&asked)).await.expect("taken up");
         let after = spent();
-        assert!(after - before < 300, "{before} {after}");
+        // However slow the machine, the 400 ms put aside are not counted.
+        let passed = i64::try_from(clock.elapsed().as_millis()).expect("a time");
+        assert!(after - before <= passed - 390, "{before} {after} {passed}");
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         assert!(spent() - after >= 100);
     });

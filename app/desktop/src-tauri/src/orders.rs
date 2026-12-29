@@ -110,6 +110,15 @@ struct Tally {
     retries: u64,
 }
 
+/// The tokens an order used, that no cache gave.
+#[derive(Debug, Serialize, Deserialize)]
+struct Cost {
+    total: u64,
+    steps: BTreeMap<String, u64>,
+    /// Whether every agent said what it used: if not, the count is a least.
+    whole: bool,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Row {
@@ -144,6 +153,9 @@ pub struct Row {
     closed_at: Option<i64>,
     moved_at: Option<i64>,
     tally: Tally,
+    /// An older daemon counts none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cost: Option<Cost>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

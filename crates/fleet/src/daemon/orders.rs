@@ -10,6 +10,7 @@ use super::socket::{Access, CallContext, CallError, CallResult, Methods};
 use super::threads::Threads;
 use super::threads::relay::{PlanStatus, only_plan_status, plan_text, text_in};
 use crate::config::schema::ProjectCatalog;
+use crate::harness::transcripts::Homes;
 use crate::json::sha256_hex;
 use crate::storage::db::{
     NewOrder, Order, OrderFact, OrderPhase, Storage, ThreadRecord, ThreadState,
@@ -27,6 +28,7 @@ use std::rc::Rc;
 use std::time::Duration;
 use workflow::Workflow;
 
+mod cost;
 pub(crate) mod drive;
 mod finish;
 mod judge;
@@ -158,6 +160,10 @@ pub struct OrderTools {
     pub data: PathBuf,
     /// Where the owner keeps what each project adds to its line.
     pub lines: PathBuf,
+    /// Where the harnesses keep their transcripts.
+    pub homes: Homes,
+    /// Held while transcripts are read for their tokens.
+    pub reading: Rc<tokio::sync::Mutex<()>>,
 }
 
 pub struct Orders {
@@ -190,6 +196,10 @@ pub struct Orders {
     studying: Cell<bool>,
     /// The improvements whose work starts now.
     deciding: RefCell<HashSet<String>>,
+    homes: Homes,
+    reading: Rc<tokio::sync::Mutex<()>>,
+    /// What each open order cost so far, and when it was counted.
+    costs: RefCell<HashMap<String, (i64, Value)>>,
 }
 
 impl Orders {
@@ -218,6 +228,9 @@ impl Orders {
             finished: RefCell::default(),
             studying: Cell::default(),
             deciding: RefCell::default(),
+            homes: tools.homes,
+            reading: tools.reading,
+            costs: RefCell::default(),
             storage,
             threads,
             projects,
@@ -367,7 +380,8 @@ impl Orders {
         if let Err(error) = self.study_due() {
             (self.log)(&format!("orders: study: {}", error.message()));
         }
-        self.tell()
+        self.tell()?;
+        self.count().await
     }
 
     /// The same for the orders that wait for GitHub alone: their checks, or a merge.
@@ -559,7 +573,9 @@ impl Orders {
         };
         let order = self.known(&id)?;
         let mut shown = self.summary(&order)?;
-        let recorded = self.storage.order_facts(&id)?;
+        let mut recorded = self.storage.order_facts(&id)?;
+        let cost = self.cost_of(&order, &recorded);
+        recorded.retain(|fact| fact.kind != "cost");
         let (judgement, pull) = self.judged(&order)?;
         let facts: Vec<Value> = recorded
             .into_iter()
@@ -580,6 +596,7 @@ impl Orders {
             ("missing", json!(judgement.missing())),
             ("pull", json!(pull)),
             ("facts", json!(facts)),
+            ("cost", cost),
             ("createdAt", json!(order.created_at)),
             ("closedAt", json!(order.closed_at)),
         ] {

@@ -32,6 +32,15 @@ Then leave it. Fleet wakes the agent when something is its to give, asks the rev
 
 Put one aside with **Suspendre…**, or [`fleet order suspend`](cli.md#fleet-order-suspend-and-fleet-order-resume): it costs nothing more until you take it up again.
 
+## What an order costs
+
+Fleet counts the tokens of an order that no cache gave, in the whole and in each step: those of its agent, from its transcripts, and those of its reviewers, from their reports ([ADR 0063](adr/0063-an-order-counts-the-tokens-it-used.md)). [**Usine**](desktop.md#usine) shows them, and `cost` in `fleet order show <id>`. The count of an open order is renewed every five minutes. Once the order closes, it stays on record.
+
+- A correction counts in the step where the order is, as its time does: what a review sends back is in the review.
+- `whole: false` marks a least: a transcript is gone, or a reviewer did not say what it used or still runs.
+- An order that closes during a review is counted once that review reports, or after its deadline.
+- They are tokens, not money: a subscription has no price for each one.
+
 ## What holds an order
 
 | Reason | What to do |

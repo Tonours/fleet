@@ -62,6 +62,8 @@ export interface OrderRow {
   closedAt: number | null;
   movedAt: number | null;
   tally: Tally;
+  /** The tokens that no cache gave, once they are counted. When not `whole`, there were more. */
+  cost?: { total: number; steps: Partial<Record<OrderPhase, number>>; whole: boolean };
 }
 
 export interface Finding {
@@ -346,6 +348,12 @@ export function factText({ kind, phase, axis: read, round, status }: OrderFact):
 
 /** How long something has gone on, to the second at first. */
 export const age = (ms: number) => (ms < 60_000 ? `${Math.max(0, Math.floor(ms / 1000))} s` : span(ms));
+
+const amount = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 });
+export const tokens = (n: number) =>
+  n < 1000 ? plural(n, 'jeton', 'jetons') : n < 999_500 ? `${amount.format(Math.round(n / 1000) * 1000)} jetons` : `${amount.format(n / 1_000_000)} M de jetons`;
+/** What an order used so far, or in all. Nothing before a first count. */
+export const costOf = ({ cost }: OrderRow) => (cost?.total ? `${cost.whole ? '' : 'au moins '}${tokens(cost.total)}` : undefined);
 
 /** What the order took, in counts. A count of zero is left out. */
 export function took({ plans, versions, logic, threat, failed, high, wakes, stalls, retries }: Tally): string[] {

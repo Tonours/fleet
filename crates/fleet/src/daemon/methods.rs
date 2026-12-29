@@ -641,6 +641,8 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
             },
             data: options.data_dir.join("orders"),
             lines: options.config_dir.join("workflows"),
+            homes: core.homes.clone(),
+            reading: Rc::clone(&spend_lock),
         },
     )));
     if let Some(orders) = orders_slot.get() {

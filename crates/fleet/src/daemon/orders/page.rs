@@ -27,7 +27,7 @@ const WAIT: Duration = Duration::from_secs(15);
 const PEEK: Duration = Duration::from_millis(250);
 
 /// Each phase the order entered, with when.
-fn steps(facts: &[OrderFact]) -> Vec<(OrderPhase, i64)> {
+pub(super) fn steps(facts: &[OrderFact]) -> Vec<(OrderPhase, i64)> {
     let entered = facts.iter().filter_map(|fact| {
         let phase = OrderPhase::parse(fact.body["phase"].as_str()?)?;
         Some((phase, parse_ms(&fact.observed_at)?))
@@ -183,7 +183,9 @@ impl Orders {
             "evidence": judgement.evidence.iter().map(state).collect::<Vec<_>>(),
             "createdAt": parse_ms(&order.created_at),
             "closedAt": order.closed_at.as_deref().and_then(parse_ms),
-            "movedAt": facts.last().and_then(|fact| parse_ms(&fact.observed_at)),
+            "cost": self.cost_of(order, &facts),
+            // Its cost is counted later, and moves nothing.
+            "movedAt": facts.iter().rfind(|fact| fact.kind != "cost").and_then(|fact| parse_ms(&fact.observed_at)),
             "tally": tally(&facts, now_ms()),
         }))
     }
@@ -255,7 +257,8 @@ impl Orders {
         }
         if let Some(id) = asked {
             let order = self.known(&id)?;
-            let facts = self.storage.order_facts(&id)?;
+            let mut facts = self.storage.order_facts(&id)?;
+            facts.retain(|fact| fact.kind != "cost");
             let (judgement, _) = self.judged(&order)?;
             let mut shown = self.row(&order)?;
             let ends = steps(&facts).into_iter();

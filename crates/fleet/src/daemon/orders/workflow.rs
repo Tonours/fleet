@@ -362,13 +362,15 @@ impl Orders {
         let own = self.own(project)?;
         let recipe = self.installed_recipe("order workflow")?;
         let base = asked(&recipe).map_err(CallError::other)?;
-        let families = self.families().unwrap_or_default();
+        let families = self.families();
         let unknown = own.added.as_ref().ok();
         let unknown = unknown.and_then(|added| self.reviewers_exist(added).err());
         let problem = own.added.as_ref().err().cloned().or(unknown);
-        // Saving what is shown mends the file.
         let mut added = own.added.unwrap_or_default();
-        added.reviewers.retain(|name| families.contains(name));
+        // Saving what is shown mends the file, unless Etabli could not be read.
+        if let Ok(families) = &families {
+            added.reviewers.retain(|name| families.contains(name));
+        }
         Ok(json!({
             "version": 1,
             "project": project,
@@ -377,7 +379,7 @@ impl Orders {
             "problem": problem,
             "workflow": added,
             "recipe": { "evidence": base.evidence, "keep": base.floors, "wakes": WAKES },
-            "families": families,
+            "families": families.unwrap_or_default(),
         }))
     }
 

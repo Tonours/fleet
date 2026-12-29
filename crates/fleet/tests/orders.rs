@@ -2237,6 +2237,15 @@ fn a_line_that_cannot_be_read_starts_no_order_and_can_be_mended() {
         assert!(problem.contains("no reviewer of family nobody"));
         assert_eq!(shown["workflow"]["reviewers"], json!(["zai"]));
         assert_eq!(shown["workflow"]["wakes"], 1);
+        // Without the list of Etabli, none is taken for unknown.
+        let policy =
+            Path::new(&env.dir).join("claude/workflow/runtime/adversary-model-policy.json");
+        std::fs::remove_file(&policy).expect("policy");
+        let blind = line_of(&orders);
+        assert!(blind["problem"].as_str().is_some());
+        assert_eq!(blind["workflow"]["reviewers"], json!(["nobody", "zai"]));
+        set_line(&orders, &blind["revision"], &blind["workflow"]).expect_err("no list");
+        recipe(&env, RECIPE);
         set_line(&orders, &shown["revision"], &shown["workflow"]).expect("mended");
         start(&orders).await.expect("start");
 

@@ -139,35 +139,49 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
   ];
   const project = line && page?.projects.includes(line) ? line : page?.projects[0];
 
+  const unread = (
+    <div role="status" className="empty:hidden">
+      {lost && !offline && (
+        <StatusLabel as="p" tone="warning" className="mt-3 mb-0">
+          {older ? `L’ordre ${older} n’a pas pu être lu` : lost}
+          {read && `. Le journal et les remarques datent ${dated('de', read.at, now)}.`}
+        </StatusLabel>
+      )}
+    </div>
+  );
+
   let body: ReactNode = null;
   if (awaited) body = <p className="my-6 text-muted-foreground">Lecture de l’ordre…</p>;
   else if (page && listed && !row)
     body = (
-      <div className="grid max-w-[34rem] justify-items-start gap-3 py-16">
-        <h2 className="m-0 text-2xl font-semibold tracking-tight text-foreground">{page.projects.length ? 'Aucun ordre en cours' : 'Aucun projet ne prend d’ordre'}</h2>
-        <p className="m-0 text-base text-muted-foreground">
-          {page.projects.length ? (
-            <>
-              Un ordre porte une demande jusqu’à une PR prête à fusionner : plan, code, contrôles, relecture. La fusion reste à toi.
-              {!own && (
-                <>
-                  {' '}
-                  Lance le premier avec <code>{`fleet order start ${page.projects[0]} --slug <nom> --task "<demande>"`}</code>.
-                </>
-              )}
-            </>
-          ) : (
-            <>
-              Pour ouvrir l’usine à un projet, ajoute dans son fichier de configuration la ligne <code>orders: true</code>.
-            </>
+      <>
+        {unread}
+        <div className="grid max-w-[34rem] justify-items-start gap-3 py-16">
+          <h2 className="m-0 text-2xl font-semibold tracking-tight text-foreground">{page.projects.length ? 'Aucun ordre en cours' : 'Aucun projet ne prend d’ordre'}</h2>
+          <p className="m-0 text-base text-muted-foreground">
+            {page.projects.length ? (
+              <>
+                Un ordre porte une demande jusqu’à une PR prête à fusionner : plan, code, contrôles, relecture. La fusion reste à toi.
+                {!own && (
+                  <>
+                    {' '}
+                    Lance le premier avec <code>{`fleet order start ${page.projects[0]} --slug <nom> --task "<demande>"`}</code>.
+                  </>
+                )}
+              </>
+            ) : (
+              <>
+                Pour ouvrir l’usine à un projet, ajoute dans son fichier de configuration la ligne <code>orders: true</code>.
+              </>
+            )}
+          </p>
+          {own && (
+            <Button variant="outline" onClick={() => show('new')}>
+              Écrire le premier ordre
+            </Button>
           )}
-        </p>
-        {own && (
-          <Button variant="outline" onClick={() => show('new')}>
-            Écrire le premier ordre
-          </Button>
-        )}
-      </div>
+        </div>
+      </>
     );
   else if (page && row) {
     const again = answer(row.threadId);
@@ -238,14 +252,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
             Plus anciens
           </Button>
         )}
-        <div role="status" className="empty:hidden">
-          {lost && !offline && (
-            <StatusLabel as="p" tone="warning" className="mt-3 mb-0">
-              {older ? `L’ordre ${older} n’a pas pu être lu` : lost}
-              {read && `. Le journal et les remarques datent ${dated('de', read.at, now)}.`}
-            </StatusLabel>
-          )}
-        </div>
+        {unread}
         <p role="status" className="sr-only">
           {row.title ?? row.slug} : {tell(row, flowOf(row), byOf(row))[0]}
         </p>

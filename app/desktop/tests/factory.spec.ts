@@ -553,6 +553,13 @@ test('An older order that the Chief names is read on its own', { tag: '@flow' },
   await expect(rows(page)).toHaveText([/Exporter/]);
 });
 
+test('An order that cannot be read is said where no order goes on', { tag: '@flow' }, async ({ page }) => {
+  await answered(page, 'Voir `o9zzzzzzzz`.', []);
+  await page.getByRole('link', { name: 'Ouvrir l’ordre o9zzzzzzzz' }).click();
+  await expect(view(page).getByRole('heading', { name: 'Aucun ordre en cours' })).toBeVisible();
+  await expect(view(page).getByRole('status').filter({ hasText: 'L’ordre o9zzzzzzzz n’a pas pu être lu' })).toBeVisible();
+});
+
 test('The owner speaks of the step they read, without leaving the factory', { tag: '@flow' }, async ({ page }) => {
   const { chat } = await answered(page, 'Tout avance.', [reading, merge]);
   await enter(page);

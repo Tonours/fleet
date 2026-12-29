@@ -1,9 +1,9 @@
-import type { Act, ProjectLine, Workflow } from '../src/line';
+import type { Act, Effect, Lesson, ProjectLine, Workflow } from '../src/line';
 import type { FullOrder, OrderAPI, OrderPage, OrderPhase, OrderRow, Piece, Tally } from '../src/factory';
 
 type Request = OrderAPI['orders'][0];
 
-export const plain: Workflow = { threatAlways: false, keep: [], reviewers: [], wakes: null, steps: [], guidance: [] };
+export const plain: Workflow = { threatAlways: false, keep: [], reviewers: [], wakes: null, steps: [], guidance: [], dismissed: [] };
 
 const minute = 60_000;
 const none: Tally = { ms: {}, plans: 0, versions: 0, logic: 0, threat: 0, failed: 0, high: 0, wakes: 0, stalls: 0, retries: 0 };
@@ -56,6 +56,8 @@ export function factoryPeer(now: number) {
     acts: false,
     lines: {} as Record<string, { revision: string | null; workflow: Workflow; problem?: string }>,
     acted: [] as Act[],
+    lessons: [] as Lesson[],
+    effects: [] as Effect[],
     /** Why the next act or line is refused. */
     refusal: undefined as string | undefined,
     handle,
@@ -75,7 +77,7 @@ export function factoryPeer(now: number) {
     const from = 'before' in q ? closed.findIndex(({ id }) => id === q.before) + 1 : 0;
     const shown = closed.slice(from, from + peer.size);
     return {
-      version: 1, at, projects: peer.projects,
+      version: 1, at, projects: peer.projects, lessons: peer.lessons.length ? { [peer.projects[0]]: peer.lessons.length } : {},
       open: from ? [] : peer.orders.filter(({ closedAt }) => closedAt === null).map(row),
       closed: shown.map(row),
       next: from + shown.length < closed.length ? shown.at(-1)!.id : null,
@@ -93,7 +95,8 @@ export function factoryPeer(now: number) {
     const now = peer.lines[q.project];
     return {
       version: 1, project: q.project, file: `/config/workflows/${q.project}.json`, revision: now.revision,
-      problem: now.problem ?? null, refused, workflow: now.workflow, families: ['anthropic', 'openai', 'zai'],
+      problem: now.problem ?? null, refused, workflow: now.workflow,
+      lessons: peer.lessons.filter(({ id }) => !now.workflow.dismissed.includes(id)), effects: peer.effects, families: ['anthropic', 'openai', 'zai'],
       recipe: {
         evidence: names.filter((name) => name !== 'base.current').map((name) => ({
           name, when: { 'review.threat': 'threat-trigger', 'review.attack_tests': 'threat-lists-tests' }[name] ?? null,

@@ -2127,7 +2127,7 @@ fn a_window_shows_the_orders_that_go_on_and_what_the_closed_ones_cost() {
 /// Writes the line of the test's project, as its owner's window does.
 fn set_line(orders: &Orders, revision: &Value, workflow: &Value) -> Result<Value, String> {
     let mut whole = json!({"threatAlways": false, "keep": [], "reviewers": [], "wakes": null,
-        "steps": [], "guidance": []});
+        "steps": [], "guidance": [], "dismissed": []});
     for (key, value) in workflow.as_object().into_iter().flatten() {
         whole[key] = value.clone();
     }
@@ -2157,7 +2157,8 @@ fn a_project_line_is_saved_whole_and_only_over_what_was_read() {
         assert_eq!(shown["families"], json!(["anthropic", "openai", "zai"]));
 
         let wanted = json!({"threatAlways": true, "keep": ["migrations"], "reviewers": ["zai"], "wakes": 1,
-            "steps": [{"name": "changelog", "ask": "add a line to CHANGELOG.md"}], "guidance": ["Use npm."]});
+            "steps": [{"name": "changelog", "ask": "add a line to CHANGELOG.md"}], "guidance": ["Use npm."],
+            "dismissed": []});
         let saved = set_line(orders, &Value::Null, &wanted).expect("saved");
         assert_eq!(saved["workflow"], wanted);
         assert_eq!(line_of(orders)["revision"], saved["revision"]);
@@ -2319,7 +2320,7 @@ fn an_order_keeps_what_its_project_asked_when_it_started() {
             calls.iter().all(|call| call.contains(" pi zai/glm ")),
             "{calls:?}"
         );
-        assert_eq!(calls.len(), 2);
+        assert_eq!(calls.len(), 2, "{shown}");
 
         let shown = made.asleep(|shown| !shown["hold"].is_null()).await;
         let hold = shown["hold"].as_str().expect("hold");
@@ -2424,5 +2425,155 @@ fn a_threat_review_always_asked_that_still_blocks_waits_for_the_owner() {
         let shown = made.settled().await;
         assert_eq!(threats(), 3);
         assert_eq!(shown["phase"], "ready");
+    });
+}
+
+/// An order that closed on `line`, with the facts given: a kind and its body.
+fn closed(env: &Env, repo: &str, slug: &str, line: Option<&Value>, facts: &[(&str, Value)]) {
+    let mut recipe: Value = serde_json::from_str(REVIEWED).expect("recipe");
+    if let Some(line) = line {
+        recipe["fleet_project"] = line.clone();
+    }
+    let conn = db(env);
+    let id = format!("o-{slug}");
+    let at = "2026-12-01T00:00:00.000Z";
+    conn.execute(
+        "INSERT INTO factory_orders (id, request, project, slug, repo, tier, recipe, recipe_digest, phase, thread, seq, created_at, closed_at)
+         VALUES (?1, ?1, 'p1', ?2, ?3, 'standard', ?4, 'd', 'delivered', ?1, 1, ?5, ?5)",
+        rusqlite::params![id, slug, repo, recipe.to_string(), at],
+    )
+    .expect("order");
+    for (seq, (kind, body)) in facts.iter().enumerate() {
+        conn.execute(
+            "INSERT INTO factory_facts (order_id, source_key, kind, producer, body, observed_at) VALUES (?1, ?2, ?3, 'daemon', ?4, ?5)",
+            rusqlite::params![id, format!("{id}:{seq}"), kind, body.to_string(), at],
+        )
+        .expect("fact");
+    }
+}
+
+/// The PR of a version that was handed over, with a check that failed.
+fn failed(check: &str) -> Vec<(&'static str, Value)> {
+    handed_over(
+        &json!([{"name": check, "app": 15, "state": "failed"}]),
+        &json!([]),
+    )
+}
+
+/// A version handed over, with its checks and what it does to the tests.
+fn handed_over(checks: &Value, weakened: &Value) -> Vec<(&'static str, Value)> {
+    let pull = json!({"number": 1, "url": "https://github.com/acme/web/pull/1", "state": "OPEN", "draft": true,
+        "open": 1, "base": "main", "head": "abc", "behind": false, "fork": "f", "change": "c", "raised": null,
+        "checks": checks, "weakened": weakened});
+    vec![
+        ("submit", json!({"head": "abc", "change": "c"})),
+        ("pull", json!({"pull": pull})),
+    ]
+}
+
+#[test]
+fn what_comes_back_in_the_orders_of_a_project_is_proposed_once_and_never_applied() {
+    run(async {
+        let made = repos();
+        let env = setup(vec![spec(&made.clone)]);
+        recipe(&env, REVIEWED);
+        let orders = orders(&env, spec(&made.clone));
+        let kinds = |shown: &Value, list: &str| -> Vec<String> {
+            let all = shown[list].as_array().expect("a list").iter();
+            all.map(|one| one["id"].as_str().expect("id").to_string())
+                .collect()
+        };
+        closed(&env, &made.clone, "a", None, &failed("lint"));
+        assert_eq!(
+            line_of(&orders)["lessons"],
+            json!([]),
+            "once proves nothing"
+        );
+        // The same check that fails before the agent said it was done is its work.
+        closed(&env, &made.clone, "b", None, &failed("lint")[1..]);
+        assert_eq!(line_of(&orders)["lessons"], json!([]));
+        let found = |severity: &str| {
+            let text = "file: src/pay/cart.ts\nline: 3";
+            let end = json!({"axis": "threat", "status": "complete", "findings": [{"severity": severity, "text": text}]});
+            ("review_end", end)
+        };
+        let both = [
+            &failed("lint")[..],
+            &[found("high"), ("stalled", json!({}))],
+        ]
+        .concat();
+        closed(&env, &made.clone, "c", None, &both);
+        closed(
+            &env,
+            &made.clone,
+            "d",
+            None,
+            &[found("high"), ("stalled", json!({}))],
+        );
+        closed(&env, &made.clone, "e", None, &[found("medium")]);
+        let shown = line_of(&orders);
+        assert_eq!(
+            kinds(&shown, "lessons"),
+            ["check:lint", "threat", "stall", "file:src/pay/cart.ts"]
+        );
+        let check = &shown["lessons"][0];
+        assert_eq!(check["orders"], json!(["c", "a"]));
+        assert_eq!(check["of"], 5);
+        let guidance = check["add"]["guidance"].as_str().expect("guidance");
+        assert!(guidance.contains("the check `lint`"), "{guidance}");
+        assert_eq!(
+            shown["workflow"]["guidance"],
+            json!([]),
+            "nothing is applied"
+        );
+        assert_eq!(
+            orders.page(None).expect("page")["lessons"],
+            json!({"p1": 4})
+        );
+
+        let line = json!({"guidance": [guidance], "threatAlways": true, "dismissed": ["stall"]});
+        let saved = set_line(&orders, &shown["revision"], &line).expect("saved");
+        assert_eq!(kinds(&saved, "lessons"), ["file:src/pay/cart.ts"]);
+        // What each answer changed, once orders followed it.
+        let followed = json!({"guidance": [guidance]});
+        closed(&env, &made.clone, "f", Some(&followed), &failed("lint"));
+        closed(&env, &made.clone, "g", Some(&followed), &[]);
+        let shown = line_of(&orders);
+        assert_eq!(kinds(&shown, "effects"), ["check:lint", "threat"]);
+        assert_eq!(shown["effects"][0]["before"], json!({"seen": 2, "of": 5}));
+        assert_eq!(shown["effects"][0]["after"], json!({"seen": 1, "of": 2}));
+        assert_eq!(shown["effects"][1]["after"], json!({"seen": 0, "of": 0}));
+
+        // What came only since the answer is told too.
+        let one = json!({"steps": [{"name": "weakened-tests", "ask": "name them"}]});
+        let lost = |what: &str| handed_over(&json!([]), &json!([what]));
+        let gone = lost("removes a.test.ts");
+        // One of the first time the line had it.
+        closed(&env, &made.clone, "early", Some(&one), &[]);
+        let unread = "marks not looked for: its diff cannot be read";
+        for slug in ["i", "j"] {
+            closed(&env, &made.clone, slug, None, &lost(unread));
+        }
+        closed(&env, &made.clone, "h", Some(&one), &gone);
+        let saved = set_line(&orders, &shown["revision"], &one).expect("saved");
+        let effects = saved["effects"].as_array().expect("effects");
+        let tests = effects.iter().find(|one| one["id"] == "tests");
+        let tests = tests.expect("an effect");
+        assert_eq!(tests["before"], json!({"seen": 0, "of": 2}));
+        assert_eq!(tests["after"], json!({"seen": 1, "of": 1}));
+
+        // An order does not keep what its owner refused.
+        let only = json!({"dismissed": ["STALL"]});
+        let shown = set_line(&orders, &saved["revision"], &only).expect("saved");
+        assert!(!kinds(&shown, "lessons").contains(&"stall".into()));
+        assert!(!kinds(&shown, "lessons").contains(&"tests".into()));
+        let much: Vec<String> = (0..100)
+            .map(|i| format!("{i}{}", "\u{20ac}".repeat(290)))
+            .collect();
+        let refused = set_line(&orders, &shown["revision"], &json!({ "dismissed": much }));
+        assert!(refused.expect_err("too long").contains("bytes"));
+        let started = start(&orders).await.expect("start");
+        let kept = env.storage.order(&id_of(&started)).expect("read");
+        assert_eq!(kept.expect("order").recipe, REVIEWED);
     });
 }

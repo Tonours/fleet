@@ -41,6 +41,9 @@ pub struct Check {
     pub state: CheckState,
 }
 
+/// Among what a change weakens, says that Fleet could not look for all of it.
+pub const UNREAD_MARKS: &str = "marks not looked for: its diff cannot be read";
+
 /// The PR of an order, bound to the commits it was read at.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pull {
@@ -464,7 +467,7 @@ impl Orders {
                     Ok(diff) => weakened(&raw, &diff),
                     Err(_) => {
                         let mut found = weakened(&raw, "");
-                        found.push("marks not looked for: its diff cannot be read".into());
+                        found.push(UNREAD_MARKS.into());
                         found
                     }
                 }

@@ -283,6 +283,7 @@ GitHub nothing and moves nothing.
   `missingAtMerge` and its last 200 `facts`. `earlier` counts the facts left out, and `omitted` in a
   review its findings and questions past the first 50 of each. A fact has its
   kind, date and producer, never the text of an agent.
+- `lessons` in a page gives, for each project that has some, how many proposals its line waits on.
 - A row says `who` acts next (`agent`, `owner`, `fleet` or `github`) and on what in `action`.
   `hold` says why an order waits for its owner.
 - `tally` counts what the order took: `ms` in each phase, `plans`, `versions` handed over,
@@ -291,7 +292,8 @@ GitHub nothing and moves nothing.
 
 `desktop-line` reads the line of one `project`, or replaces what the project asks on top of the
 recipe. To replace it, pass the whole `workflow`, each key present, and the `revision` that was read, absent when it
-was null. `desktop-order` acts on one order: `act` is `start` with `project`, `slug` and `task`,
+was null. Its reply has the `lessons` that the last orders propose, each with what to `add` and the `orders` it
+comes from, and the `effects` of what the line already answers. `desktop-order` acts on one order: `act` is `start` with `project`, `slug` and `task`,
 `retry` with `id`, or `abandon` with `id` and `reason`. A second `start` with the same request
 answers the order that goes on.
 

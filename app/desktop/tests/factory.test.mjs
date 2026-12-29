@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { changes, mistakes, refusal, slugOf, written } from '../src/line.ts';
+import { changes, mistakes, refusal, slugOf, troubleOf, written } from '../src/line.ts';
 import { factText, fails, say, span, stations } from '../src/factory.ts';
 
 const daemon = (file) => readFileSync(new URL('../../../crates/fleet/src/daemon/' + file, import.meta.url), 'utf8');
@@ -59,11 +59,12 @@ test('a refusal of what the window asks has its French words', () => {
   const left = written.map((text) => text.replace(/\{\w*\}/g, '3')).filter((text) => refusal(text) === text);
   assert.deepEqual(left, []);
   assert.equal(refusal('thread start refused: web/export is already a live thread (web-1)'), 'Un agent porte déjà ce nom. Choisis-en un autre');
+  assert.match(refusal('thread start refused: web/export is held by resolved thread web-1 (merged): start it under another slug'), /^Un agent porte déjà ce nom/);
   assert.match(refusal('order web-1 is recorded, but its thread did not start: no worktree; see `fleet order show web-1`'), /^L’ordre est enregistré.* : no worktree\./);
   assert.equal(refusal('order workflow refused: the line of web changed since it was read: read it again'), 'Cette ligne a changé entre-temps');
 });
 
-const plain = { threatAlways: false, keep: [], reviewers: [], wakes: null, steps: [], guidance: [] };
+const plain = { threatAlways: false, keep: [], reviewers: [], wakes: null, steps: [], guidance: [], dismissed: [] };
 
 test('a line is compared part by part, and its mistakes are said before it is sent', () => {
   assert.deepEqual(changes(plain, plain, 3), []);
@@ -75,7 +76,13 @@ test('a line is compared part by part, and its mistakes are said before it is se
   assert.deepEqual(mistakes(plain), []);
   assert.equal(mistakes({ ...plain, keep: ['a/b', 'Db', 'db'], steps: [{ name: 'x', ask: '' }], guidance: ['y'.repeat(301)] }).length, 4);
   assert.equal(mistakes({ ...plain, guidance: ['npm\tci'] }).length, 1);
-  assert.deepEqual(written({ ...plain, keep: ' db \n\n', guidance: '', steps: [{ name: ' ', ask: '' }] }), { ...plain, keep: ['db'] });
+  assert.deepEqual(written({ ...plain, keep: ' db \n\n', guidance: '', steps: [{ name: ' ', ask: '' }] }, []), { ...plain, keep: ['db'] });
+});
+
+test('every trouble that the daemon counts has its French words', () => {
+  const kinds = [...part('orders/lessons.rs', '    fn kind(&self)', '    fn value(').matchAll(/=> "(\w+)"/g)].map(([, kind]) => kind);
+  assert.ok(kinds.length >= 5);
+  for (const kind of kinds) assert.notEqual(troubleOf({ id: 'x', kind, value: 'y' }), 'x', kind);
 });
 
 test('the name of an order comes from its request, within what Fleet takes', () => {

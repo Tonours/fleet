@@ -12,6 +12,27 @@ export interface Workflow {
   wakes: number | null;
   steps: { name: string; ask: string }[];
   guidance: string[];
+  /** The proposals that the owner does not want. */
+  dismissed: string[];
+}
+
+/** Something that came back in orders of the project. */
+interface Trouble {
+  id: string;
+  kind: string;
+  value: string | null;
+}
+
+export interface Lesson extends Trouble {
+  /** The names of the orders it came in, among the last `of` ones. */
+  orders: string[];
+  of: number;
+  add: { threatAlways: boolean; wakes: number | null; step: { name: string; ask: string } | null; guidance: string | null };
+}
+
+export interface Effect extends Trouble {
+  before: { seen: number; of: number };
+  after: { seen: number; of: number };
 }
 
 export interface ProjectLine {
@@ -26,6 +47,8 @@ export interface ProjectLine {
   workflow: Workflow;
   recipe: { evidence: { name: string; when: string | null }[]; keep: string[]; wakes: number };
   families: string[];
+  lessons: Lesson[];
+  effects: Effect[];
 }
 
 export type Act =
@@ -39,12 +62,12 @@ export type LineAPI = {
 };
 
 /** A line as it is typed: a list is a text, one line for each. */
-export interface Draft extends Omit<Workflow, 'keep' | 'guidance'> {
+export interface Draft extends Omit<Workflow, 'keep' | 'guidance' | 'dismissed'> {
   keep: string;
   guidance: string;
 }
 
-export const drafted = (workflow: Workflow): Draft => ({
+export const drafted = ({ dismissed: _, ...workflow }: Workflow): Draft => ({
   ...workflow,
   keep: workflow.keep.join('\n'),
   guidance: workflow.guidance.join('\n'),
@@ -52,14 +75,50 @@ export const drafted = (workflow: Workflow): Draft => ({
 
 const lines = (text: string) => text.split('\n').map((line) => line.trim()).filter(Boolean);
 
-export const written = (draft: Draft): Workflow => ({
+/** `dismissed` is not typed: it stays as it was last read. */
+export const written = (draft: Draft, dismissed: string[]): Workflow => ({
   threatAlways: draft.threatAlways,
   keep: lines(draft.keep),
   reviewers: draft.reviewers,
   wakes: draft.wakes,
   steps: draft.steps.map(({ name, ask }) => ({ name: name.trim(), ask: ask.trim() })).filter(({ name, ask }) => name || ask),
   guidance: lines(draft.guidance),
+  dismissed,
 });
+
+const troubles: Record<string, (value: string) => string> = {
+  check: (name) => `Le contrôle ${name} échoue sur une version que l’agent croyait finie`,
+  file: (path) => `Les relectures reviennent sur ${path}`,
+  tests: () => 'Un test est retiré, sauté ou assoupli',
+  threat: () => 'La relecture de sécurité trouve un point grave',
+  stall: () => 'Son agent s’arrête sans rien apporter',
+};
+export const troubleOf = ({ kind, value, id }: Trouble) => troubles[kind]?.(value ?? '') ?? id;
+
+const orders = (n: number) => `${n} ${n > 1 ? 'ordres' : 'ordre'}`;
+export const seenIn = ({ orders: names, of }: Lesson) => `${names.length} des ${of} derniers ordres : ${names.join(', ')}`;
+/** Counts, not a rate: so few orders make none. */
+export const cameOf = ({ before, after }: Effect) =>
+  `avant, ${before.of ? `${before.seen} sur ${orders(before.of)}` : 'aucun ordre terminé'} ; depuis, ${after.of ? `${after.seen} sur ${orders(after.of)}` : 'aucun ordre terminé'}`;
+
+/** What a proposal adds, in the words of the line. */
+export function adds({ add }: Lesson): string {
+  if (add.guidance) return `Consigne : « ${add.guidance} »`;
+  if (add.step) return `Étape « ${add.step.name} » : ${add.step.ask}`;
+  if (add.wakes) return `Fleet t’appelle après ${add.wakes} ${add.wakes > 1 ? 'réveils' : 'réveil'} sans résultat`;
+  return 'Relecture de sécurité à chaque changement';
+}
+
+/** The line with a proposal, or without a change when it already has it. */
+export function taught(line: Workflow, { add }: Lesson): Workflow {
+  return {
+    ...line,
+    threatAlways: line.threatAlways || add.threatAlways,
+    wakes: add.wakes === null ? line.wakes : Math.min(line.wakes ?? add.wakes, add.wakes),
+    steps: add.step && !line.steps.some(({ name }) => name === add.step!.name) ? [...line.steps, add.step] : line.steps,
+    guidance: add.guidance && !line.guidance.includes(add.guidance) ? [...line.guidance, add.guidance] : line.guidance,
+  };
+}
 
 /** As the daemon counts them. */
 const long = (text: string, most: number) => [...text].length > most;
@@ -133,7 +192,7 @@ export function slugOf(task: string): string {
 
 /** The daemon's refusals of an act or of a line, in words of the owner. */
 const refusals: [RegExp, (...values: string[]) => string][] = [
-  [/^thread start refused: \S+ is already a live thread/, () => 'Un agent porte déjà ce nom. Choisis-en un autre'],
+  [/^thread start refused: \S+ is (?:already a live|held by resolved) thread/, () => 'Un agent porte déjà ce nom. Choisis-en un autre'],
   [/^order \S+ is recorded, but its thread did not start: (.+); see `[^`]+`$/s, (why) => `L’ordre est enregistré, mais son agent n’a pas démarré : ${why}. Tu peux l’abandonner depuis la liste`],
   [/^unknown project (.+)$/, (project) => `Fleet ne connaît plus le projet ${project}`],
   [/ takes no order; /, () => 'Ce projet ne prend pas d’ordre'],

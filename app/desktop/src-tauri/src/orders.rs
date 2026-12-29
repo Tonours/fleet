@@ -172,6 +172,9 @@ pub enum Reply {
         at: String,
         #[serde(default)]
         projects: Vec<String>,
+        /// How many changes of its line are proposed for a project.
+        #[serde(default)]
+        lessons: BTreeMap<String, u64>,
         open: Vec<Row>,
         closed: Vec<Row>,
         next: Option<String>,
@@ -260,7 +263,7 @@ mod tests {
     }
 
     fn page() -> Value {
-        json!({"version":1, "at":"now", "projects":["web"], "open":[row("web-1","reviewing")],
+        json!({"version":1, "at":"now", "projects":["web"], "lessons":{"web":1}, "open":[row("web-1","reviewing")],
             "closed":[row("web-0","delivered")], "next":"web-0"})
     }
 

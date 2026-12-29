@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { Disclosure } from '#components/disclosure';
 import { Rail } from '#components/rail';
 import { StatusLabel } from '#components/status-label';
 import { AlertDialog } from '#components/ui/alert-dialog';
@@ -10,7 +11,24 @@ import { failureOf, failures } from './board';
 import type { Scope } from './desktop';
 import { exchange } from './dialogue';
 import { line as stations, pieceName, type FullOrder } from './factory';
-import { changes, drafted, mistakes, refusal, slugOf, written, type Act, type Draft, type ProjectLine, type Workflow } from './line';
+import {
+  adds,
+  cameOf,
+  changes,
+  drafted,
+  mistakes,
+  refusal,
+  seenIn,
+  slugOf,
+  taught,
+  troubleOf,
+  written,
+  type Act,
+  type Draft,
+  type Lesson,
+  type ProjectLine,
+  type Workflow,
+} from './line';
 
 const why = (error: unknown) => failures[failureOf(error)] ?? 'Demande impossible';
 const label = 'grid gap-1 text-sm/5';
@@ -221,7 +239,7 @@ export function LineEditor({ scope, project, offline }: { scope: Scope; project:
     setDraft(next);
     setSaid(undefined);
   };
-  const now: Workflow = written(draft);
+  const now: Workflow = written(draft, read.workflow.dismissed);
   const made = changes(read.workflow, now, read.recipe.wakes);
   const wrong = mistakes(now);
   const moved = base !== read.revision;
@@ -232,20 +250,29 @@ export function LineEditor({ scope, project, offline }: { scope: Scope; project:
     setSaid(undefined);
   };
   /** Over `revision`, which is the one that the changes shown were compared with. */
-  async function save(revision: string | null) {
+  async function save(revision: string | null, whole: Workflow = now, done = 'Enregistré. Les prochains ordres suivront cette ligne.') {
     if (busy) return;
     setBusy(true);
     try {
-      const reply = await exchange(scope, 'line', { project, revision: revision ?? undefined, workflow: now });
+      const reply = await exchange(scope, 'line', { project, revision: revision ?? undefined, workflow: whole });
       if (reply.refused) {
-        // The draft stays, against the line as it is now.
-        setRead(reply);
+        // The draft stays, against the line as it is now, if it still asks something else.
+        const typed = drafts.get(key);
+        const left = typed && written(typed.draft, reply.workflow.dismissed);
+        if (left && changes(reply.workflow, left, reply.recipe.wakes).length) setRead(reply);
+        else {
+          drafts.delete(key);
+          show(reply);
+        }
         setSaid({ tone: 'bad', text: `${refusal(reply.refused)}.` });
       } else {
         // Another window of this line can have gone on writing.
-        if (drafts.get(key)?.draft === draft) drafts.delete(key);
+        const typed = drafts.get(key);
+        if (whole === now && typed?.draft === draft) drafts.delete(key);
+        // Only what a proposal became was saved: the rest of the draft goes on from there.
+        else if (whole !== now && typed) drafts.set(key, { revision: reply.revision, draft: typed.draft });
         show(reply);
-        setSaid({ tone: 'good', text: 'Enregistré. Les prochains ordres suivront cette ligne.' });
+        setSaid({ tone: 'good', text: done });
       }
       setStep('edit');
     } catch (error) {
@@ -253,6 +280,14 @@ export function LineEditor({ scope, project, offline }: { scope: Scope; project:
     }
     setBusy(false);
   }
+  const lessons = read.lessons.filter((one) => changes(now, taught(now, one), read.recipe.wakes).length > 0);
+  const refuse = (lesson: Lesson) =>
+    // Alone, on the line as it is saved: a draft beside it is neither sent nor lost.
+    void save(
+      read.revision,
+      { ...read.workflow, dismissed: [...read.workflow.dismissed, lesson.id] },
+      'Proposition écartée. Elle ne reviendra pas.',
+    );
   const asks = (gives: readonly string[]) => (
     <ul className="m-0 grid list-none gap-1 p-0 text-sm/5 text-muted-foreground">
       {read.recipe.evidence
@@ -392,6 +427,29 @@ export function LineEditor({ scope, project, offline }: { scope: Scope; project:
         {said?.tone === 'good' && <StatusLabel tone="success">{said.text}</StatusLabel>}
       </div>
       {said?.tone === 'bad' && !moved && <Problem>{said.text}</Problem>}
+      {step === 'edit' && lessons.length > 0 && (
+        <section aria-label="Propositions" className="grid gap-4">
+          <h4 className="m-0 text-sm/5 font-medium">Ce que montrent les derniers ordres</h4>
+          <ul className="m-0 grid list-none gap-4 p-0 text-sm/5">
+            {lessons.map((lesson) => (
+              <li key={lesson.id} className="grid gap-1">
+                <span>
+                  {troubleOf(lesson)} <span className="text-muted-foreground">· {seenIn(lesson)}</span>
+                </span>
+                <span className="text-muted-foreground">{adds(lesson)}</span>
+                <span className="mt-1 flex flex-wrap gap-2">
+                  <Button variant="outline" onClick={() => change(drafted(taught(now, lesson)))}>
+                    Ajouter à la ligne
+                  </Button>
+                  <Button variant="ghost" disabled={offline || busy || moved} onClick={() => refuse(lesson)}>
+                    Écarter
+                  </Button>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {step === 'edit' ? (
         <ol aria-label="Étapes de la ligne" className="m-0 list-none p-0">
           {stations.map(({ phase, name, gives }, i) => (
@@ -417,6 +475,17 @@ export function LineEditor({ scope, project, offline }: { scope: Scope; project:
             </div>
           ))}
         </dl>
+      )}
+      {step === 'edit' && read.effects.length > 0 && (
+        <Disclosure summary="Ce que tes ajouts ont changé">
+          <ul className="m-0 grid list-none gap-1 p-0 text-sm/5">
+            {read.effects.map((effect) => (
+              <li key={effect.id}>
+                {troubleOf(effect)} <span className="text-muted-foreground">· {cameOf(effect)}</span>
+              </li>
+            ))}
+          </ul>
+        </Disclosure>
       )}
       {wrong.length > 0 && <Problem>{wrong.map((one) => `${one}.`).join('\n')}</Problem>}
       {(made.length > 0 || read.problem) && (

@@ -51,6 +51,8 @@ const acts = {
     await chief(page).fill('Où en est la recherche ?');
     await chief(page).press('Enter');
     await expect(chief(page)).toHaveValue('');
+    /** Until Fleet has it, it is the last thing on the page: what is told meanwhile stays above it. */
+    await expect(page.locator('[data-part=message]').last()).not.toContainText('Envoi…');
   },
   async 'An agent opened'(page: Page) {
     await page.getByRole('button', { name: /^Factures en double/ }).click();

@@ -878,8 +878,12 @@ fn an_order_is_held_for_its_owner_when_no_more_work_can_help() {
         ] {
             line.commit(path);
             let raised = line.look(&[line.pull(|_| {})]).await;
-            let hold = raised["hold"].as_str().expect("hold");
-            assert!(hold.contains(path), "{hold}");
+            // Its agent can put it back: the owner is not called for it.
+            assert!(raised["hold"].is_null(), "{raised}");
+            assert_eq!(raised["evidence"][0]["name"], "paths.reserved");
+            let next = raised["next"]["action"].as_str().expect("next");
+            assert!(next.contains(path), "{next}");
+            assert_eq!(raised["next"]["who"], "agent");
             assert_eq!(raised["phase"], "reviewing");
             git(&line.dir, &["reset", "--quiet", "--hard", &clean]);
         }
@@ -2289,7 +2293,7 @@ fn an_order_keeps_what_its_project_asked_when_it_started() {
         made.reports("threat", Some(&report(&[], "")));
         let handoff = made.line.env.panes.prompts.borrow()[0].text.clone();
         for told in [
-            "Migrations",
+            "in any case: Migrations.",
             "`--step changelog=<text>`: add a line",
             "Use npm.",
             "`--no-threat` is refused",
@@ -2330,12 +2334,11 @@ fn an_order_keeps_what_its_project_asked_when_it_started() {
         made.line.commit("db/migrations/1.sql");
         made.line.answer(&[made.line.pull(|_| {})]);
         let shown = made.sweep().await;
-        assert!(
-            shown["hold"]
-                .as_str()
-                .expect("hold")
-                .contains("db/migrations/1.sql")
-        );
+        let next = shown["next"]["action"].as_str().expect("next");
+        assert!(next.contains("db/migrations/1.sql"), "{shown}");
+        made.asleep(|_| wakes(&made.line.env).len() == 2).await;
+        let asked = wakes(&made.line.env).pop().expect("a wake");
+        assert!(asked.contains("put it back as it is on main"), "{asked}");
     });
 }
 

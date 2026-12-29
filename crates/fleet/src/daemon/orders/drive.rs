@@ -1,7 +1,7 @@
 //! What keeps an order moving: its agent, once at rest, is woken with what is
 //! left for it to give. No model decides it, and it ends by itself.
 
-use super::judge::{CHECKS, PLAN, Piece, Standing};
+use super::judge::{CHECKS, PLAN, Piece, RESERVED, Standing};
 use super::look::{CheckState, Pull};
 use super::review::{Axis, unended};
 use super::{Orders, WAKES, asked};
@@ -67,8 +67,8 @@ fn owed(evidence: &[Piece], pull: Option<&Pull>) -> Vec<(String, String)> {
         let mut all = evidence.iter();
         all.any(|piece| piece.name == name && piece.state == state)
     };
-    // A review that waits for red checks waits for the agent.
-    let red = is(CHECKS, Standing::Missing);
+    // A review that waits for red checks, or for a reserved path, waits for the agent.
+    let red = is(CHECKS, Standing::Missing) || is(RESERVED, Standing::Missing);
     let others = evidence.iter().any(|piece| match piece.state {
         Standing::Unread => true,
         Standing::Waiting => !red,

@@ -115,11 +115,12 @@ const pieces: Record<string, string> = {
   'review.attack_tests': 'Tests d’attaque gardés',
   'plan.archived': 'Plan archivé',
   'base.current': 'Branche à jour',
+  'paths.reserved': 'Fichiers réservés',
 };
 export const isGiven = ({ state }: Piece) => state === 'given' || state === 'declared';
 /** Something went wrong, against what is only yet to come. */
 export const fails = ({ state, why = '' }: Piece) =>
-  state === 'missing' && (/ (?:failed|was skipped, which is no pass)$/.test(why) || / has \d+ blocking: /.test(why));
+  state === 'missing' && (/ (?:failed|was skipped, which is no pass)$/.test(why) || / has \d+ blocking: |, which no order may: /.test(why));
 /** A step of the project's own goes by the name its owner gave it. */
 export const pieceName = (name: string) => pieces[name] ?? name.replace(/^step\.(.+)$/, 'Étape « $1 »');
 
@@ -131,7 +132,7 @@ export const severity = (name: string) => severities.get(name) ?? 'Question';
 /** The one line that every order follows, with what each step has to give. */
 export const line = [
   { phase: 'planning', name: 'Plan', gives: ['plan.ready'] },
-  { phase: 'building', name: 'Code', gives: ['checks.local', 'review.spec'] },
+  { phase: 'building', name: 'Code', gives: ['paths.reserved', 'checks.local', 'review.spec'] },
   { phase: 'checking', name: 'Contrôles', gives: ['checks.required', 'base.current'] },
   { phase: 'reviewing', name: 'Relecture', gives: ['review.logic', 'review.threat', 'review.attack_tests', 'plan.archived'] },
   { phase: 'ready', name: 'Fusion', gives: [] },
@@ -182,10 +183,7 @@ const said: [RegExp, (...values: string[]) => string][] = [
   [/^(.+)\. Mend it, then `fleet order retry .*`$/s, (why) => `${say(why)}. Corrige la cause, puis relance les relectures`],
   [/^PR #(\d+) is closed: reopen it or abandon the order$/, (n) => `La PR #${n} est fermée. Rouvre-la ou abandonne l’ordre`],
   [/^its branch has (\d+) open PRs: keep one$/, (n) => `Sa branche a ${n} PR ouvertes. Gardes-en une seule`],
-  [
-    /^it changes (.+), which this tier may not: abandon the order and take the usual route$/,
-    (path) => `Il touche ${path}, réservé à un travail plus encadré. Abandonne l’ordre et passe par la voie habituelle`,
-  ],
+  [/^it changes (.+), which no order may: put it back .+$/, (path) => `Il touche ${path}, réservé. Son agent doit le remettre comme il était, ou te demander`],
   [
     /^(.+) requires no status check, so nothing proves the change: add a rule on GitHub$/,
     (base) => `${base} n’exige aucun contrôle, rien ne prouve donc le changement. Ajoute une règle sur GitHub`,

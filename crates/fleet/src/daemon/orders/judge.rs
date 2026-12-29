@@ -17,6 +17,8 @@ const TESTS: &str = "review.attack_tests";
 const ARCHIVE: &str = "plan.archived";
 pub const CHECKS: &str = "checks.required";
 pub const BASE: &str = "base.current";
+/// Only an order that touches one has it, whatever its recipe.
+pub const RESERVED: &str = "paths.reserved";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -237,6 +239,23 @@ fn piece(asked: &Evidence, facts: &[OrderFact], pull: Option<&Pull>) -> Piece {
     }
 }
 
+/// What a change to a reserved path has to give up. Its agent can: the owner is
+/// only called if it does not.
+fn reserved(pull: &Pull) -> Option<Piece> {
+    let path = pull.raised.as_ref()?;
+    Some(Piece {
+        name: RESERVED.into(),
+        from: "author".into(),
+        when: None,
+        ask: None,
+        state: Standing::Missing,
+        why: Some(format!(
+            "it changes {path}, which no order may: put it back as it is on {}, or ask the owner with `fleet question` when the request cannot do without it",
+            pull.base
+        )),
+    })
+}
+
 fn hold(pull: &Pull) -> Option<String> {
     let Pull { number, base, .. } = pull;
     if pull.state == "CLOSED" {
@@ -246,11 +265,6 @@ fn hold(pull: &Pull) -> Option<String> {
     }
     if pull.open > 1 {
         return Some(format!("its branch has {} open PRs: keep one", pull.open));
-    }
-    if let Some(path) = &pull.raised {
-        return Some(format!(
-            "it changes {path}, which this tier may not: abandon the order and take the usual route"
-        ));
     }
     pull.checks.is_empty().then(|| {
         format!(
@@ -271,11 +285,12 @@ pub fn judge(asked: &[Evidence], facts: &[OrderFact], pull: Option<&Pull>) -> Ju
     let unsaid = always
         .iter()
         .filter(|floor| asked.iter().all(|asked| asked.name != floor.name));
-    let evidence: Vec<Piece> = asked
+    let owed = asked
         .iter()
         .chain(unsaid)
-        .map(|asked| piece(asked, facts, pull))
-        .collect();
+        .map(|asked| piece(asked, facts, pull));
+    let reserved = pull.and_then(reserved);
+    let evidence: Vec<Piece> = reserved.into_iter().chain(owed).collect();
     let given = |name: &str| {
         evidence
             .iter()
@@ -283,6 +298,7 @@ pub fn judge(asked: &[Evidence], facts: &[OrderFact], pull: Option<&Pull>) -> Ju
     };
     let outside = pull.and_then(hold);
     let reviewable = outside.is_none()
+        && given(RESERVED)
         && given(PLAN)
         && given(CHECKS)
         && pull.is_some_and(|pull| pull.state == "OPEN");

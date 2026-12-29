@@ -52,7 +52,7 @@ export interface ProjectLine {
 }
 
 export type Act =
-  | { act: 'start'; project: string; slug: string; task: string }
+  | { act: 'start'; project: string; slug: string; task: string; repo?: string }
   | { act: 'retry'; id: string }
   | { act: 'abandon'; id: string; reason: string }
   | { act: 'study' }
@@ -198,7 +198,7 @@ const refusals: [RegExp, (...values: string[]) => string][] = [
   [/^order \S+ is recorded, but its thread did not start: (.+); see `[^`]+`$/s, (why) => `L’ordre est enregistré, mais son agent n’a pas démarré : ${why}. Tu peux l’abandonner depuis la liste`],
   [/^unknown project (.+)$/, (project) => `Fleet ne connaît plus le projet ${project}`],
   [/ takes no order; /, () => 'Ce projet ne prend pas d’ordre'],
-  [/ has \d+ repos: pass --repo$/, () => 'Ce projet a plusieurs dépôts. Lance l’ordre avec `fleet order start` et `--repo`'],
+  [/ has \d+ repos: pass --repo$/, () => 'Ce projet a plusieurs dépôts. Demande à Fleet d’écrire l’ordre avec le sien, ou lance-le avec `fleet order start` et `--repo`'],
   [/ has no repo: an order changes one$/, () => 'Ce projet n’a pas de dépôt'],
   [/^the request of an order takes at most (\d+) KiB/, (most) => `Cette demande est trop longue : ${most} Ko au plus. Mets le reste dans un fichier du dépôt`],
   [/^slug must match /, () => 'Ce nom ne convient pas : minuscules, chiffres et tirets'],

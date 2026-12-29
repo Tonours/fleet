@@ -173,6 +173,10 @@ fn an_order_starts_only_on_a_project_that_takes_them_and_a_recipe_fleet_reads() 
         refused(start(&orders(&env, bare)).await, "has no repo");
         let mut two = spec(&made.clone);
         two.repos.push("/r/b".into());
+        assert_eq!(
+            orders(&env, two.clone()).show(None).expect("show")["repos"],
+            json!({"p1": two.repos.clone()})
+        );
         refused(start(&orders(&env, two)).await, "pass --repo");
         let on = orders(&env, spec(&made.clone));
         refused(start(&on).await, "cannot be used");
@@ -574,7 +578,7 @@ fn a_step_applies_once_and_the_record_of_steps_never_changes() {
         assert_eq!(shown["facts"][3]["body"]["reason"], "wrong plan");
         assert_eq!(
             orders.show(None).expect("open"),
-            json!({"projects": ["p1"], "orders": []})
+            json!({"projects": ["p1"], "repos": {}, "orders": []})
         );
         assert!(orders.show(Some(&json!({"id": "o-none"}))).is_err());
         for sql in [
@@ -2424,7 +2428,10 @@ fn a_window_starts_and_closes_an_order_and_a_refusal_is_an_answer() {
             json!({"act": "start", "project": "p1", "slug": "login", "task": "Fix the login"});
         let first = act(asked.clone()).await.expect("started");
         assert_eq!(first["version"], 1);
-        assert_eq!(act(asked).await.expect("the same")["order"], first["order"]);
+        assert_eq!(
+            act(asked.clone()).await.expect("the same")["order"],
+            first["order"]
+        );
         let refused = act(json!({"act": "start", "project": "no", "slug": "a", "task": "b"}));
         let refused = refused.await.expect("an answer");
         assert!(refused["order"].is_null());
@@ -2438,11 +2445,36 @@ fn a_window_starts_and_closes_an_order_and_a_refusal_is_an_answer() {
                 .expect("why")
                 .contains("already abandoned")
         );
+        let anew = act(asked).await.expect("an answer");
+        assert_ne!(anew["order"], first["order"], "given up, it starts again");
         assert!(
             act(json!({"act": "merge", "id": first["order"]}))
                 .await
                 .is_err()
         );
+    });
+}
+
+#[test]
+fn a_window_that_starts_a_delivered_request_again_gets_its_order() {
+    run(async {
+        let made = repos();
+        let env = setup(vec![spec(&made.clone)]);
+        recipe(&env, RECIPE);
+        let orders = orders(&env, spec(&made.clone));
+        let asked =
+            json!({"act": "start", "project": "p1", "slug": "login", "task": "Fix the login"});
+        let first = orders.act(Some(&asked)).await.expect("started");
+        let id = first["order"].as_str().expect("an order");
+        let order = env.storage.order(id).expect("read").expect("an order");
+        assert!(
+            env.storage
+                .move_order(&order, OrderPhase::Delivered, "daemon", "merged")
+                .expect("delivered")
+        );
+        let again = orders.act(Some(&asked)).await.expect("the same");
+        assert_eq!(again, first);
+        assert!(env.storage.open_orders().expect("open").is_empty());
     });
 }
 

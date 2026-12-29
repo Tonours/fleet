@@ -121,6 +121,8 @@ export function factoryPeer(now: number) {
     peer.acted.push(q);
     if (peer.refusal) return { version: 1, order: null, refused: peer.refusal };
     if (q.act === 'start') {
+      const kept = peer.orders.find(({ slug, project, phase }) => slug === q.slug && project === q.project && phase !== 'abandoned');
+      if (kept) return { version: 1, order: kept.id, refused: null };
       peer.orders = [order(q.slug, 'planning', now, { title: q.task.split('\n')[0], project: q.project, action: 'its agent writes the plan' }), ...peer.orders];
       return { version: 1, order: q.slug, refused: null };
     }

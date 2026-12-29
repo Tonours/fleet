@@ -34,6 +34,8 @@ export interface Check {
 export interface OrderRow {
   id: string;
   project: string;
+  /** An older daemon does not say it. */
+  repo?: string;
   slug: string;
   title: string | null;
   phase: OrderPhase;
@@ -356,22 +358,23 @@ export interface OrderDraft {
   project: string;
   slug: string;
   task: string;
+  repo?: string;
 }
 
 /**
- * The order of a block of a reply: its project, its name, an empty line, then the whole request. Nothing when the
+ * The order of a block of a reply: its project, its repo when the project has several, its name, an empty line, then the whole request. Nothing when the
  * block is not closed: a reply that is still being written, or was cut, holds only a part of the request.
  */
 export function draftOf(raw: string, text: string): OrderDraft | undefined {
   if (!/\n[ \t]*(?:`{3,}|~{3,})\s*$/.test(raw)) return;
-  const found = /^\s*projet[ \t]*:[ \t]*(\S+)[ \t]*\r?\nnom[ \t]*:[ \t]*([a-z0-9][a-z0-9-]{0,29})[ \t]*\r?\n\s*\n([^]+)$/.exec(text);
-  const task = found?.[3].trim();
-  return found && task ? { project: found[1], slug: found[2], task } : undefined;
+  const found = /^\s*projet[ \t]*:[ \t]*(\S+)[ \t]*\r?\n(?:dépôt[ \t]*:[ \t]*([\w.-]+\/[\w.-]+)[ \t]*\r?\n)?nom[ \t]*:[ \t]*([a-z0-9][a-z0-9-]{0,29})[ \t]*\r?\n\s*\n([^]+)$/.exec(text);
+  const task = found?.[4].trim();
+  return found && task ? { project: found[1], slug: found[3], task, ...(found[2] && { repo: found[2].toLowerCase() }) } : undefined;
 }
 
 /** The first line of a request names its order, as in the daemon. */
 const titleOf = (task: string) => [...(task.split('\n').map((line) => line.trim()).find(Boolean) ?? '').replace(/^[# ]+/, '')].slice(0, 200).join('');
 
 /** Whether a draft became this order. One that was given up can be started again. */
-export const sameAs = ({ project, slug, title, phase }: OrderRow, draft: OrderDraft) =>
-  phase !== 'abandoned' && project === draft.project && slug === draft.slug && title === titleOf(draft.task);
+export const sameAs = ({ project, repo, slug, title, phase }: OrderRow, draft: OrderDraft) =>
+  phase !== 'abandoned' && project === draft.project && (!repo || !draft.repo || repo === draft.repo) && slug === draft.slug && title === titleOf(draft.task);

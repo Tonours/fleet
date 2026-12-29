@@ -24,7 +24,7 @@ function Draft({ draft, desk: { scope, orders, offline, open } }: { draft: Order
     setMade(id);
     orders.act();
   });
-  const { project, slug, task } = draft;
+  const { project, repo, slug, task } = draft;
   const known = [...(page?.open ?? []), ...past.rows];
   /** One that was given up leaves its draft to start again. */
   const goes = made && !known.some(({ id, phase }) => id === made && phase === 'abandoned') ? made : undefined;
@@ -33,7 +33,7 @@ function Draft({ draft, desk: { scope, orders, offline, open } }: { draft: Order
   return (
     <section aria-label={`Ordre écrit par le Chief : ${slug}`} data-part="order-draft" className="my-3 grid gap-3 rounded-md border border-edge p-4">
       <p className="m-0 text-sm/5 text-muted-foreground">
-        {order ? 'Ordre lancé' : 'Ordre à lancer'} · {project} · {slug}
+        {order ? 'Ordre lancé' : 'Ordre à lancer'} · {[project, repo, slug].filter(Boolean).join(' · ')}
       </p>
       <p className="m-0 whitespace-pre-wrap">{task}</p>
       {!order && page && !takes && <p className="m-0 text-sm/5 text-muted-foreground">Le projet {project} ne prend pas d’ordre.</p>}
@@ -49,7 +49,7 @@ function Draft({ draft, desk: { scope, orders, offline, open } }: { draft: Order
             className="justify-self-start"
             waiting={busy && 'Lancement…'}
             disabled={!busy && offline}
-            onClick={() => void send({ act: 'start', project, slug, task })}
+            onClick={() => void send({ act: 'start', ...draft })}
           >
             Lancer sur {project}
           </Button>

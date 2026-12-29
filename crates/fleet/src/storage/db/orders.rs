@@ -195,6 +195,18 @@ impl Storage {
         })
     }
 
+    /// The last order of a request that was not given up, open or delivered.
+    pub fn kept_order_for(&self, request: &str) -> Result<Option<Order>, StorageError> {
+        self.with("read kept order by request", |conn| {
+            query_one(
+                conn,
+                "SELECT * FROM factory_orders WHERE request = ? AND phase <> 'abandoned' ORDER BY closed_at IS NOT NULL, created_at DESC, rowid DESC LIMIT 1",
+                [request],
+                order_row,
+            )
+        })
+    }
+
     /// The open orders that work or worked on `branch`, in any repository.
     pub fn open_orders_on(&self, branch: &str) -> Result<Vec<Order>, StorageError> {
         self.with("read orders by branch", |conn| {

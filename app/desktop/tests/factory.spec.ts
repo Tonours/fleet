@@ -603,6 +603,24 @@ test('A draft that cannot start offers nothing to press', { tag: '@flow' }, asyn
   await expect(draft(page).getByRole('button')).toHaveCount(0);
 });
 
+test('A draft that an older order delivered leads to it, without a second one', { tag: '@flow' }, async ({ page }) => {
+  const old = order('o7k2m9x4qa', 'delivered', now, { title: 'Ouvrir le menu au clavier', slug: 'menu-clavier' });
+  const { chat } = await answered(page, written, [over, old], (peer) => { peer.size = 1; });
+  await draft(page).getByRole('button', { name: 'Lancer sur web' }).click();
+  await expect(draft(page)).toContainText('Ordre lancé');
+  await draft(page).getByRole('button', { name: 'Voir l’ordre' }).click();
+  await expect(rows(page).filter({ hasText: 'Ouvrir le menu au clavier' })).toHaveAttribute('aria-current', 'true');
+  expect(chat.factory.orders).toHaveLength(2);
+});
+
+test('A draft names its repo when the project has several', { tag: '@flow' }, async ({ page }) => {
+  const { chat } = await answered(page, written.replace('nom:', 'dépôt: team/web\nnom:'), []);
+  await expect(draft(page)).toContainText('web · team/web · menu-clavier');
+  await draft(page).getByRole('button', { name: 'Lancer sur web' }).click();
+  await expect(draft(page)).toContainText('Ordre lancé');
+  expect(chat.factory.acted.at(-1)).toMatchObject({ act: 'start', project: 'web', repo: 'team/web', slug: 'menu-clavier' });
+});
+
 test('A draft that an order already carries leads to it', { tag: '@flow' }, async ({ page }) => {
   await answered(page, written, [order('o1', 'building', now, { title: 'Ouvrir le menu au clavier', slug: 'menu-clavier' })]);
   await expect(draft(page).getByRole('button', { name: 'Voir l’ordre' })).toBeVisible();

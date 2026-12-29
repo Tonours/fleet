@@ -8,6 +8,7 @@ use crate::daemon::socket::{CallError, CallResult};
 use crate::storage::db::{Order, OrderFact, OrderPhase};
 use crate::time::{iso_string, now_ms, parse_ms};
 use serde_json::{Map, Value, json};
+use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 use std::time::Duration;
@@ -111,6 +112,17 @@ impl Orders {
         taking.map(|project| project.slug.clone()).collect()
     }
 
+    /// The repos of each of these projects that has several: an order names one.
+    pub(super) fn several_repos(&self) -> BTreeMap<String, Vec<String>> {
+        let projects = self.projects.snapshot();
+        let several = projects
+            .iter()
+            .filter(|project| project.orders && project.repos.len() > 1);
+        several
+            .map(|project| (project.slug.clone(), project.repos.clone()))
+            .collect()
+    }
+
     fn row(&self, order: &Order) -> CallResult<Value> {
         let shown = self.summary(order)?;
         let (judgement, pull) = self.judged(order)?;
@@ -121,6 +133,7 @@ impl Orders {
         Ok(json!({
             "id": order.id,
             "project": order.project,
+            "repo": order.repo,
             "slug": order.slug,
             "title": shown["title"],
             "phase": order.phase,
@@ -152,7 +165,7 @@ impl Orders {
         fields.remove("act");
         let fields = Value::Object(fields);
         let done = match act.as_str() {
-            "start" => self.start(Some(&fields)).await,
+            "start" => self.admit(Some(&fields), true).await,
             "retry" => self.retry(Some(&fields)).await,
             "abandon" => self.abandon(Some(&fields)),
             "study" => self.study_now(),

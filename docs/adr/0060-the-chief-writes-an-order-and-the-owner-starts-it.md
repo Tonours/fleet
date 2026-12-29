@@ -11,9 +11,9 @@ The owner speaks mostly to the Chief, and the Chief knew nothing of the orders: 
 
 **The Chief reads the orders.** `order-show` now also takes the chief's exchange pane and its active Desktop turn, the two that already act for the owner ([ADR 0047](0047-fleet-desktop-centers-on-an-actionable-chief-of-staff-and-three-spaces.md)). A specialist, a coordinator, a worker and a run for a Slack message stay refused. Starting, retrying and abandoning an order stay with the owner alone ([ADR 0055](0055-an-order-carries-one-change-to-its-merge-on-recorded-evidence.md)).
 
-**It writes an order as text.** A block `ordre` in its reply holds the project, the name and the whole request. Desktop shows it whole with **Lancer**, which sends exactly what shows as the owner's own `desktop-order`. A block that is not closed offers nothing, since a reply that is being written or was cut holds only a part of the request. Only the conversation of the Chief draws such a block: the same text from an agent, a PR or a file stays text.
+**It writes an order as text.** A block `ordre` in its reply holds the project, its repo when it has several, the name and the whole request. Desktop shows it whole with **Lancer**, which sends exactly what shows as the owner's own `desktop-order`. A block that is not closed offers nothing, since a reply that is being written or was cut holds only a part of the request. Only the conversation of the Chief draws such a block: the same text from an agent, a PR or a file stays text.
 
-**The daemon keeps no draft.** A draft that became an order is found again by its project, its name and the first line of its request. The daemon already answers the same request with the order that is open.
+**The daemon keeps no draft.** A draft that became an order is found again by its project, its name and the first line of its request. A window that no longer lists that order still starts no second one: `desktop-order` answers the same request with the order it became, open or delivered. Only one that was given up starts again.
 
 **A word leads to an order.** Its id between backticks, with a phase when the reply speaks of one step, becomes a link that says its title. An older one, in no list of the window, is read once its link is used. Speaking of an order to the Chief uses the reference that a PR or a decision already has over the message field.
 

@@ -240,6 +240,11 @@ impl Orders {
 
     /// Admits a request, once: the same request answers its open order.
     pub async fn start(&self, params: Option<&Value>) -> CallResult<Value> {
+        self.admit(params, false).await
+    }
+
+    /// `once`: a request that an order already delivered answers that order.
+    pub(super) async fn admit(&self, params: Option<&Value>, once: bool) -> CallResult<Value> {
         let mut fields = record(params)?;
         only(&fields, &["project", "slug", "task", "repo"], "order-start")?;
         let project = text(&fields, "project")?;
@@ -277,7 +282,12 @@ impl Orders {
             },
         };
         let request = sha256_hex(&json!([project, slug, repo, task]).to_string());
-        if let Some(order) = self.storage.open_order_for(&request)? {
+        let known = if once {
+            self.storage.kept_order_for(&request)?
+        } else {
+            self.storage.open_order_for(&request)?
+        };
+        if let Some(order) = known {
             return self.started(&order, false);
         }
         let recipe = self.recipe_of(&project)?;
@@ -522,7 +532,11 @@ impl Orders {
             let open = self.storage.open_orders()?;
             let shown: CallResult<Vec<Value>> =
                 open.iter().map(|order| self.summary(order)).collect();
-            return Ok(json!({ "projects": self.taking(), "orders": shown? }));
+            return Ok(json!({
+                "projects": self.taking(),
+                "repos": self.several_repos(),
+                "orders": shown?,
+            }));
         };
         let order = self.known(&id)?;
         let mut shown = self.summary(&order)?;

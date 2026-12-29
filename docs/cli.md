@@ -374,7 +374,7 @@ fleet order abandon o4k2m9x7qa --reason "The plan solves another problem."
 
 The order keeps the text and digest of `workflow/runtime/factory-recipe.json`, read in the Claude home where Etabli installs it. A later recipe does not change an open order. A missing recipe, or one with another `schema_version`, refuses the start.
 
-`fleet order show` lists the open orders: title, phase, thread, and who acts next, with the `projects` that take orders. The chief reads it too, and no other session does. With an id it adds each piece of evidence with what it lacks, the PR as last read, and every recorded step.
+`fleet order show` lists the open orders: title, phase, thread, and who acts next, with the `projects` that take orders and the `repos` of those that have several. The chief reads it too, and no other session does. With an id it adds each piece of evidence with what it lacks, the PR as last read, and every recorded step.
 
 `fleet order abandon` closes an order and records why. Its thread and branch stay: end the thread with `fleet thread resolve`.
 

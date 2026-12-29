@@ -2425,6 +2425,8 @@ fn a_threat_review_always_asked_that_still_blocks_waits_for_the_owner() {
         let shown = made.settled().await;
         assert_eq!(threats(), 3);
         assert_eq!(shown["phase"], "ready");
+    });
+}
 
 /// An order that closed on `line`, with the facts given: a kind and its body.
 fn closed(env: &Env, repo: &str, slug: &str, line: Option<&Value>, facts: &[(&str, Value)]) {

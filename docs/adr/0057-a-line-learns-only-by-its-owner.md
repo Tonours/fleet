@@ -17,7 +17,7 @@ Each order leaves a record: the checks that failed on versions handed over, what
 
 **An addition is followed by its effect.** For each trouble the line now answers, the window gives in how many orders it came before and after, ten at most on each side, from the line each order had pinned. These are counts, not a rate: ten orders prove little.
 
-**The text of a review stays data.** Only two things of a record reach a proposal: the name of a required check and the path of a file, each from a narrow pattern, in a sentence that Fleet wrote.
+**The text of a review stays data.** Only two things of a record reach a proposal: the name of a required check, which the owner chose, and the path of a file, held to a narrow pattern. The sentence around them is Fleet's.
 
 ## Considered options
 

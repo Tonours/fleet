@@ -671,7 +671,7 @@ for (const [end, reply] of [['refused', 'rejected'], ['without a receipt', 'time
     await expect(about(page)).toHaveText('À propos de Slack');
     const proposed = await composer(page).inputValue();
     await composer(page).press('Enter');
-    await expect(composer(page)).not.toBeEditable();
+    await expect(composer(page)).toHaveValue('');
     await name(page, 'Depot').click();
     await talk.click();
     await expect(about(page)).toHaveText('À propos de Depot');
@@ -701,7 +701,7 @@ for (const kind of ['of the owner', 'about a check'])
     const answered = new Promise<void>((done) => (answer = done));
     rig.chat.handle = ((q) => (q.message ? answered.then(() => handle(q)) : handle(q))) as typeof handle;
     await composer(page).press('Enter');
-    await expect(composer(page)).not.toBeEditable();
+    await expect(composer(page)).toHaveValue('');
     const newer = 'Range la page d’accueil';
     const draft = await page.evaluate((newer) => {
       const key = Object.keys(localStorage).find((name) => name.endsWith(':pending'))!.replace(/:pending$/, ':draft');
@@ -892,7 +892,7 @@ test('What this window sent leaves its field, though another one has read the re
   rig.chat.handle = ((q) => (q.message ? answered.then(() => handle(q)) : handle(q))) as typeof handle;
   await composer(page).fill('D’accord');
   await composer(page).press('Enter');
-  await expect(composer(page)).not.toBeEditable();
+  await expect(composer(page)).toHaveValue('');
   await page.evaluate((key) => localStorage.removeItem(key), `fleet:dialogue:local:${rig.state.epoch}:global:pending`);
   answer();
   await expect(composer(page)).toBeEditable();
@@ -1072,7 +1072,7 @@ for (const when of ['once it arrived', 'while it is on its way'])
     await request(page).getByRole('button', { name: 'M’en parler' }).click();
     await addFile(page, 'tard.txt');
     await composer(page).press('Enter');
-    await expect(composer(page)).not.toBeEditable();
+    await expect(composer(page)).toHaveValue('');
     if (when === 'while it is on its way') {
       await readFiles(page);
       await expect(file).toHaveText(/tard\.txt/);

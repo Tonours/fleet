@@ -1923,6 +1923,110 @@ fn an_agent_at_rest_is_woken_with_what_is_left_until_its_owner_has_to_look() {
 }
 
 #[test]
+fn an_order_put_aside_costs_nothing_until_its_owner_takes_it_up() {
+    run(async {
+        let made = Reviewed::new().await;
+        made.reports("logic", Some(&report(&[], "")));
+        let id = made.line.id.clone();
+        let asked = json!({"id": id});
+        let refused = |answer: Result<Value, CallError>, says: &str| {
+            let error = answer.expect_err("refused");
+            assert!(error.message().contains(says), "{}", error.message());
+        };
+        refused(made.orders.resume(Some(&asked)).await, "is not suspended");
+        refused(made.orders.suspend(Some(&asked)), "reason");
+        let aside = json!({"id": id, "reason": "after the release"});
+        let shown = made.orders.suspend(Some(&aside)).expect("suspended");
+        assert_eq!(shown["next"]["who"], "nobody");
+        assert_eq!(shown["suspended"], "after the release");
+        refused(made.orders.suspend(Some(&aside)), "already suspended");
+
+        // Its agent ends its turn: what it hands over counts, and nobody reviews it.
+        made.submit(&json!({"noThreat": "none"}))
+            .await
+            .expect("handed over");
+        made.sweep().await;
+        let env = &made.line.env;
+        let thread = made.line.thread().id;
+        env.storage
+            .set_thread_state(&thread, ThreadState::Sleeping, &ThreadFields::default())
+            .expect("asleep");
+        let shown = made.sweep().await;
+        assert_eq!(made.calls(), Vec::<String>::new());
+        assert!(wakes(env).is_empty());
+        assert_eq!(state_of(&shown, "review.spec"), "declared");
+        assert_eq!(shown["phase"], "reviewing");
+        assert!(shown["hold"].is_null());
+        // A failed check does not wake it either.
+        let key = format!("{thread}:checks-failed:abc");
+        let failed = NewWake {
+            head: None,
+            key: key.clone(),
+            rule: WakeRuleName::ChecksFailed,
+            event: "test failed".into(),
+            cause: None,
+            question_id: None,
+            session_id: None,
+        };
+        env.storage
+            .record_wakes(&thread, &[failed])
+            .expect("recorded");
+        for _ in 0..500 {
+            env.threads.woken(&thread);
+            if env.storage.wake(&key).expect("read").is_none() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(env.storage.wake(&key).expect("read").is_none());
+        assert_eq!(made.line.thread().state, ThreadState::Sleeping);
+        // Nothing of it waits for the owner, even after a restart.
+        let later = made.line.orders();
+        assert_eq!(show(&later, &id)["next"]["who"], "nobody");
+        let row = &made.orders.page(None).expect("page")["open"][0];
+        assert_eq!(
+            (&row["acts"], &row["suspended"]),
+            (&json!(["resume"]), &json!("after the release"))
+        );
+
+        let shown = made.orders.resume(Some(&asked)).await.expect("taken up");
+        assert!(shown["suspended"].is_null());
+        assert_eq!(made.settled().await["phase"], "ready");
+        assert_eq!(made.calls().len(), 1);
+        let row = &made.orders.page(None).expect("page")["open"][0];
+        assert_eq!(row["acts"], json!(["suspend"]));
+
+        let closed = json!({"id": id, "reason": "enough"});
+        made.orders.abandon(Some(&closed)).expect("abandoned");
+        refused(made.orders.suspend(Some(&aside)), "is abandoned");
+        refused(made.orders.resume(Some(&asked)).await, "is abandoned");
+    });
+}
+
+#[test]
+fn the_time_an_order_is_put_aside_is_not_time_of_its_steps() {
+    run(async {
+        let made = Reviewed::new().await;
+        let aside = json!({"id": made.line.id, "reason": "later"});
+        made.orders.suspend(Some(&aside)).expect("suspended");
+        let spent = || {
+            let page = made.orders.page(None).expect("page");
+            let ms = page["open"][0]["tally"]["ms"].clone();
+            ms["building"].as_i64().expect("a time")
+        };
+        let before = spent();
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        assert!(spent() - before < 50);
+        let asked = json!({"id": made.line.id});
+        made.orders.resume(Some(&asked)).await.expect("taken up");
+        let after = spent();
+        assert!(after - before < 300, "{before} {after}");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert!(spent() - after >= 100);
+    });
+}
+
+#[test]
 fn a_change_handed_over_whose_check_fails_still_wakes_its_agent() {
     run(async {
         let made = Reviewed::new().await;

@@ -28,6 +28,8 @@ Start one with [`fleet order start`](cli.md#fleet-order-start-fleet-order-show-a
 
 Then leave it. Fleet wakes the agent when something is its to give, asks the reviewers, brings the base in, takes the PR out of draft and tells you. It calls you before that in two cases only: the agent has a question that is yours, or the order is held, with the reason.
 
+Put one aside with **Suspendre…**, or [`fleet order suspend`](cli.md#fleet-order-suspend-and-fleet-order-resume): it costs nothing more until you take it up again.
+
 ## What holds an order
 
 | Reason | What to do |

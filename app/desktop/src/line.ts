@@ -54,7 +54,8 @@ export interface ProjectLine {
 export type Act =
   | { act: 'start'; project: string; slug: string; task: string; repo?: string }
   | { act: 'retry'; id: string }
-  | { act: 'abandon'; id: string; reason: string }
+  | { act: 'abandon' | 'suspend'; id: string; reason: string }
+  | { act: 'resume'; id: string }
   | { act: 'study' }
   | { act: 'improve' | 'dismiss'; id: string };
 
@@ -202,8 +203,9 @@ const refusals: [RegExp, (...values: string[]) => string][] = [
   [/ has no repo: an order changes one$/, () => 'Ce projet n’a pas de dépôt'],
   [/^the request of an order takes at most (\d+) KiB/, (most) => `Cette demande est trop longue : ${most} Ko au plus. Mets le reste dans un fichier du dépôt`],
   [/^slug must match /, () => 'Ce nom ne convient pas : minuscules, chiffres et tirets'],
-  [/^order retry refused: order \S+ is \w+$/, () => 'Cet ordre est déjà terminé'],
-  [/^order abandon refused: order \S+ is already \w+$/, () => 'Cet ordre est déjà terminé'],
+  [/^order suspend refused: order \S+ is already suspended$/, () => 'Cet ordre est déjà suspendu'],
+  [/^order resume refused: order \S+ is not suspended$/, () => 'Cet ordre n’est plus suspendu'],
+  [/^order \S+ refused: order \S+ is (?:already )?\w+$/, () => 'Cet ordre est déjà terminé'],
   [/^order start refused: (.+) cannot be used: (.+)$/s, (file, why) => `Aucun ordre ne part tant que ${file} n’est pas corrigé : ${why}`],
   [/^order study refused: Fleet is paused$/, () => 'Fleet est en pause'],
   [/^order study refused: one runs already$/, () => 'Une analyse est déjà en cours'],

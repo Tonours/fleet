@@ -24,6 +24,13 @@ fn given(facts: &[OrderFact]) -> impl Iterator<Item = &OrderFact> {
     facts.iter().rev().filter(|fact| fact.kind != "pull")
 }
 
+/// Why its owner put the order aside, until they take it up again.
+pub fn suspended(facts: &[OrderFact]) -> Option<&str> {
+    let mut acts = facts.iter().rev();
+    let last = acts.find(|fact| ["suspend", "resume"].contains(&fact.kind.as_str()))?;
+    (last.kind == "suspend").then(|| last.body["reason"].as_str().unwrap_or_default())
+}
+
 /// What a wake or a stall is about: the same pieces missing of the same change.
 fn about(owed: &[(String, String)], pull: Option<&Pull>) -> Value {
     let names: Vec<&str> = owed.iter().map(|(name, _)| name.as_str()).collect();
@@ -107,7 +114,7 @@ impl Orders {
         }
         let (judgement, pull) = self.judged(&order)?;
         let owed = owed(&judgement.evidence, pull.as_ref());
-        if owed.is_empty() || judgement.hold.is_some() {
+        if owed.is_empty() || judgement.hold.is_some() || judgement.suspended.is_some() {
             return Ok(());
         }
         let mut body = about(&owed, pull.as_ref());

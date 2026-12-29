@@ -127,6 +127,12 @@ pub struct Row {
     who: Who,
     action: String,
     hold: Option<String>,
+    /// Why its owner put it aside.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    suspended: Option<String>,
+    /// What this daemon can do of it now. An older one says nothing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    acts: Vec<String>,
     stale: bool,
     thread: Option<String>,
     /// Names the agent of the order, so that a window shows what it does.
@@ -352,7 +358,7 @@ mod tests {
         let closed = ["delivered", "abandoned"].contains(&phase);
         json!({
             "id":id, "project":"web", "slug":"login", "title":"Fix the login.", "phase":phase,
-            "who":"agent", "action":"review.logic: round 1", "hold":null, "stale":false,
+            "who":"agent", "action":"review.logic: round 1", "hold":null, "suspended":"later", "acts":["resume"], "stale":false,
             "thread":"working", "threadId":"t1", "pr":{"number":7,"url":"https://github.com/acme/web/pull/7","weakened":[],"checks":[{"name":"Tests","state":"running"}]},
             "evidence":[{"name":"plan.ready","state":"given"}], "createdAt":1,
             "closedAt":closed.then_some(9), "movedAt":2,

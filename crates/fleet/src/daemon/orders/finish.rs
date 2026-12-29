@@ -32,8 +32,8 @@ impl Orders {
             return Ok(false);
         };
         let (judgement, pull) = self.judged(&order)?;
-        let Some(pull) = pull.filter(|pull| pull.state == "OPEN" && judgement.hold.is_none())
-        else {
+        let free = judgement.hold.is_none() && judgement.suspended.is_none();
+        let Some(pull) = pull.filter(|pull| pull.state == "OPEN" && free) else {
             return Ok(false);
         };
         let mut parts = pull

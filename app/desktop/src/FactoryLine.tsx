@@ -66,10 +66,38 @@ export function useAct(scope: Scope, done: (order: string) => void) {
   return { busy, problem, send };
 }
 
+/** What ends or stops an order asks why first. */
+function Ends({ name, variant, off, confirm, children }: { name: string; variant?: 'default'; off: boolean; confirm: (reason: string) => void; children: ReactNode }) {
+  const [reason, setReason] = useState('');
+  return (
+    <AlertDialog
+      trigger={
+        <Button variant="outline" disabled={off}>
+          {name}…
+        </Button>
+      }
+      title={`${name} cet ordre ?`}
+      action={name}
+      variant={variant}
+      disabled={!reason.trim() || off}
+      confirm={() => {
+        confirm(reason.trim());
+        setReason('');
+      }}
+    >
+      <p className="m-0 text-muted-foreground">{children}</p>
+      <label className={`${label} mt-3`}>
+        Pourquoi
+        <Input value={reason} maxLength={240} onChange={(e) => setReason(e.currentTarget.value)} />
+      </label>
+    </AlertDialog>
+  );
+}
+
 /** What the owner can do of an order that goes on. `children` is what they can do elsewhere. */
 export function Acts({ scope, order, offline, acted, children }: { scope: Scope; order: OrderRow; offline: boolean; acted: () => void; children?: ReactNode }) {
   const { busy, problem, send } = useAct(scope, acted);
-  const [reason, setReason] = useState('');
+  const can = (act: string) => !!order.acts?.includes(act);
   const stopped = !!order.hold?.includes('`fleet order retry ');
   return (
     <div className="grid gap-2">
@@ -80,25 +108,19 @@ export function Acts({ scope, order, offline, acted, children }: { scope: Scope;
             Relancer
           </Button>
         )}
-        <AlertDialog
-          trigger={
-            <Button variant="outline" disabled={offline || busy}>
-              Abandonner…
-            </Button>
-          }
-          title="Abandonner cet ordre ?"
-          action="Abandonner"
-          disabled={!reason.trim() || offline}
-          confirm={() => void send({ act: 'abandon', id: order.id, reason: reason.trim() })}
-        >
-          <p className="m-0 text-muted-foreground">
-            Fleet cesse de le suivre. Son agent, sa branche et sa PR restent comme ils sont.
-          </p>
-          <label className={`${label} mt-3`}>
-            Pourquoi
-            <Input value={reason} maxLength={240} onChange={(e) => setReason(e.currentTarget.value)} />
-          </label>
-        </AlertDialog>
+        {can('resume') && (
+          <Button variant="default" disabled={offline || busy} onClick={() => void send({ act: 'resume', id: order.id })}>
+            Reprendre
+          </Button>
+        )}
+        {can('suspend') && (
+          <Ends name="Suspendre" variant="default" off={offline || busy} confirm={(reason) => void send({ act: 'suspend', id: order.id, reason })}>
+            Fleet ne réveille plus son agent et ne lance plus de relecture. Ce qui tourne déjà va à son terme. Tu le reprends quand tu veux.
+          </Ends>
+        )}
+        <Ends name="Abandonner" off={offline || busy} confirm={(reason) => void send({ act: 'abandon', id: order.id, reason })}>
+          Fleet cesse de le suivre. Son agent, sa branche et sa PR restent comme ils sont.
+        </Ends>
       </div>
       <Problem>{problem}</Problem>
     </div>

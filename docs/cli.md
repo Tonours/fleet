@@ -44,7 +44,7 @@ The daemon identifies the caller from its process, never from an argument. Anyth
 | Owner or the interlocutor's exchange pane | `review`, `thread prune`, `order show` |
 | Owner, the chief acting on your own request (below), and the specialist or coordinator that controls the thread | `thread steer` |
 | Owner or any open session | `react`, `topo`, `control`, `logs`, `metrics`, `day`, `schedule list <after-routine-name>`; the `board`, `series` and `timeline` methods behind them. An ended session or an unverified caller is refused. Sessions get the board view; opening an item (a question, a proposal or an unknown effect) goes through `item` and stays with the owner and the interlocutor. |
-| OS owner outside Fleet panes | `order start`, `order abandon`, `run`, `mode <name>`, `schedule edit`, `automation acknowledge`, `ahead list`, `ahead show`, `ahead cancel`, `ahead retry`, `ahead settle`, `ahead publish`; the independent `watchdog` process uses owner-only observation methods |
+| OS owner outside Fleet panes | `order start`, `order abandon`, `order suspend`, `order resume`, `run`, `mode <name>`, `schedule edit`, `automation acknowledge`, `ahead list`, `ahead show`, `ahead cancel`, `ahead retry`, `ahead settle`, `ahead publish`; the independent `watchdog` process uses owner-only observation methods |
 | Sessions | `proof`, `ask`, `answer`, `question`, `withdraw-question`, `note`, `activity`, `inbox`, `answer-worker`, `propose`, `remember`, `ask thread`, `thread done`, `order plan`, `order submit`, `order archive`, `order status`; `hook` is for the harness |
 
 Details:
@@ -470,6 +470,17 @@ Reports stay in `orders/<id>/` of the data directory, and the findings are kept 
 ### fleet order retry \<order-id\>
 
 Lets Fleet go on with an order it held after failed reviewers, too many reviews or wakes that brought nothing, once you mended why.
+
+### fleet order suspend and fleet order resume
+
+```sh
+fleet order suspend o4k2m9x7qa --reason "After the release."
+fleet order resume o4k2m9x7qa
+```
+
+Puts an order aside, then takes it up again where it is ([ADR 0061](adr/0061-an-order-can-be-put-aside.md)). Meanwhile Fleet starts nothing for it: no wake of its agent, no review, no update of its branch and no notice to you. What already runs goes to its end: the agent finishes its turn, a review keeps its result, and what the agent hands over still counts. Fleet still reads the PR, so a merge delivers the order.
+
+The branch, the PR and the thread stay as they are. The time spent aside is left out of what each step took. `fleet pause` stops all of Fleet, this stops one order.
 
 ### fleet order archive \<path\>
 

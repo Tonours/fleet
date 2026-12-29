@@ -162,6 +162,8 @@ fn protocol_document_has_a_method_table() {
         "desktop-decision",
         "order-start",
         "order-abandon",
+        "order-suspend",
+        "order-resume",
     ] {
         assert_eq!(
             methods.get(private).map(String::as_str),

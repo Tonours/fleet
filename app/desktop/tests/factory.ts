@@ -139,6 +139,14 @@ export function factoryPeer(now: number) {
       peer.study = { ...peer.study!, improvements };
       return { version: 1, order: work ?? q.id, refused: null };
     }
+    if (q.act === 'suspend' || q.act === 'resume') {
+      const suspended = q.act === 'suspend' ? q.reason : null;
+      const put = suspended === null
+        ? { who: 'agent' as const, action: 'its agent builds the change', acts: ['suspend'] }
+        : { who: 'nobody' as const, action: `suspended, \`fleet order resume ${q.id}\` takes it up again: ${suspended}`, acts: ['resume'], hold: null };
+      peer.orders = peer.orders.map((one) => (one.id === q.id ? { ...one, ...put, suspended } : one));
+      return { version: 1, order: q.id, refused: null };
+    }
     peer.orders = peer.orders.map((one) =>
       one.id !== q.id ? one : q.act === 'abandon' ? order(one.id, 'abandoned', now, { title: one.title }) : { ...one, hold: null, who: 'fleet', action: 'review.logic: round 1 runs' },
     );

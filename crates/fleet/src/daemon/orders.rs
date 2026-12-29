@@ -504,6 +504,9 @@ impl Orders {
         let state = thread.map(|thread| thread.state);
         let (judgement, pull) = self.judged(order)?;
         let (who, action) = match self.looks.borrow().get(&order.id) {
+            _ if judgement.suspended.is_some() && order.closed_at.is_none() => {
+                next(&self.storage, order, state, &judgement, pull.as_ref())?
+            }
             Some(Err(why)) if order.closed_at.is_none() && pull.is_some() => (
                 "fleet",
                 format!("reads the PR again; the last try failed: {why}"),
@@ -534,6 +537,7 @@ impl Orders {
             "weakened": pull.as_ref().map(|pull| &pull.weakened),
             "pr": pull.as_ref().map(|pull| &pull.url),
             "hold": judgement.hold,
+            "suspended": judgement.suspended,
             "stale": self.stale(order),
             "next": { "who": who, "action": action },
         }))
@@ -826,18 +830,62 @@ impl Orders {
     pub async fn retry(self: &Rc<Self>, params: Option<&Value>) -> CallResult<Value> {
         let fields = record(params)?;
         only(&fields, &["id"], "order-retry")?;
-        let order = self.known(&text(&fields, "id")?)?;
-        if order.closed_at.is_some() {
-            return Err(CallError::refused(format!(
-                "order retry refused: order {} is {}",
-                order.id, order.phase
-            )));
-        }
+        let order = self.goes_on(&text(&fields, "id")?, "retry")?;
         self.storage
             .step_order(&order, order.phase, "retry", "owner", &json!({}))?;
         self.settled(&order.id)?;
         self.review_due(&order.id).await?;
         self.summary(&self.known(&order.id)?)
+    }
+
+    /// Puts an order aside: Fleet starts nothing more for it. Its agent ends the
+    /// turn it is in, and what it hands over still counts.
+    pub fn suspend(&self, params: Option<&Value>) -> CallResult<Value> {
+        let fields = record(params)?;
+        only(&fields, &["id", "reason"], "order-suspend")?;
+        let reason = text(&fields, "reason")?;
+        bytes_between(&reason, MAX_REASON_BYTES, "reason")?;
+        let order = self.goes_on(&text(&fields, "id")?, "suspend")?;
+        if drive::suspended(&self.storage.order_facts(&order.id)?).is_some() {
+            return Err(CallError::refused(format!(
+                "order suspend refused: order {} is already suspended",
+                order.id
+            )));
+        }
+        let body = json!({ "reason": reason });
+        self.storage
+            .step_order(&order, order.phase, "suspend", "owner", &body)?;
+        self.summary(&self.known(&order.id)?)
+    }
+
+    /// Takes up a suspended order where it is.
+    pub async fn resume(self: &Rc<Self>, params: Option<&Value>) -> CallResult<Value> {
+        let fields = record(params)?;
+        only(&fields, &["id"], "order-resume")?;
+        let order = self.goes_on(&text(&fields, "id")?, "resume")?;
+        if drive::suspended(&self.storage.order_facts(&order.id)?).is_none() {
+            return Err(CallError::refused(format!(
+                "order resume refused: order {} is not suspended",
+                order.id
+            )));
+        }
+        self.storage
+            .step_order(&order, order.phase, "resume", "owner", &json!({}))?;
+        self.settled(&order.id)?;
+        self.review_due(&order.id).await?;
+        self.summary(&self.known(&order.id)?)
+    }
+
+    /// An order its owner can still act on.
+    fn goes_on(&self, id: &str, act: &str) -> CallResult<Order> {
+        let order = self.known(id)?;
+        if order.closed_at.is_some() {
+            return Err(CallError::refused(format!(
+                "order {act} refused: order {id} is {}",
+                order.phase
+            )));
+        }
+        Ok(order)
     }
 
     /// What the agent of an order may know of it: how far it is and what it lacks.
@@ -911,6 +959,13 @@ fn next(
 ) -> CallResult<(&'static str, String)> {
     if order.closed_at.is_some() {
         return Ok(("nobody", format!("the order is {}", order.phase)));
+    }
+    if let Some(reason) = &judgement.suspended {
+        let aside = format!(
+            "suspended, `fleet order resume {}` takes it up again: {reason}",
+            order.id
+        );
+        return Ok(("nobody", aside));
     }
     if let Some(hold) = &judgement.hold {
         return Ok(("owner", hold.clone()));
@@ -1028,6 +1083,21 @@ pub(super) fn order_methods(methods: &mut Methods, orders: Orders, asks: &Rc<Ask
         async_method(Access::OwnerTerminal, move |params, _| {
             let orders = Rc::clone(&retry);
             async move { orders.retry(params.as_ref()).await }
+        }),
+    );
+    let suspend = Rc::clone(&orders);
+    methods.insert(
+        "order-suspend".into(),
+        sync_method(Access::OwnerTerminal, move |params, _| {
+            suspend.suspend(params.as_ref())
+        }),
+    );
+    let resume = Rc::clone(&orders);
+    methods.insert(
+        "order-resume".into(),
+        async_method(Access::OwnerTerminal, move |params, _| {
+            let orders = Rc::clone(&resume);
+            async move { orders.resume(params.as_ref()).await }
         }),
     );
     let status = Rc::clone(&orders);

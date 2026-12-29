@@ -147,6 +147,13 @@ pub enum Act {
         id: String,
         reason: String,
     },
+    Suspend {
+        id: String,
+        reason: String,
+    },
+    Resume {
+        id: String,
+    },
     Study {},
     Improve {
         id: String,
@@ -178,8 +185,13 @@ impl Act {
                     && repo.as_ref().is_none_or(|repo| repo.starts_with('/'))
             }
             Self::Study {} => true,
-            Self::Retry { id } | Self::Improve { id } | Self::Dismiss { id } => named(id),
-            Self::Abandon { id, reason } => named(id) && !reason.trim().is_empty(),
+            Self::Retry { id }
+            | Self::Resume { id }
+            | Self::Improve { id }
+            | Self::Dismiss { id } => named(id),
+            Self::Abandon { id, reason } | Self::Suspend { id, reason } => {
+                named(id) && !reason.trim().is_empty()
+            }
         }
     }
 }
@@ -193,7 +205,11 @@ pub(crate) fn done(act: &Act, result: serde_json::Value) -> Result<Done, Failure
             named(id) && done.refused.is_none()
         }
         (
-            Act::Retry { id: asked } | Act::Abandon { id: asked, .. } | Act::Dismiss { id: asked },
+            Act::Retry { id: asked }
+            | Act::Abandon { id: asked, .. }
+            | Act::Suspend { id: asked, .. }
+            | Act::Resume { id: asked }
+            | Act::Dismiss { id: asked },
             Some(id),
         ) => asked == id && done.refused.is_none(),
     };
@@ -279,6 +295,9 @@ mod tests {
             json!({"act":"retry"}),
             json!({"act":"retry","id":"o1","x":1}),
             json!({"act":"abandon","id":"o1","reason":" "}),
+            json!({"act":"suspend","id":"o1"}),
+            json!({"act":"suspend","id":"o1","reason":" "}),
+            json!({"act":"resume","id":"o1","reason":"now"}),
             json!({"act":"start","project":"web","slug":"a/b","task":"x"}),
             json!({"act":"start","project":"web","slug":"a","task":"x","repo":"team/web"}),
             json!({"act":"study","id":"i1-1"}),
@@ -300,6 +319,13 @@ mod tests {
             answer(Value::Null, Value::Null),
         ] {
             assert_eq!(done(&retry, bad).unwrap_err(), Failure::Invalid);
+        }
+        let suspend = json!({"act":"suspend","id":"o1","reason":"later"});
+        for sent in [suspend, json!({"act":"resume","id":"o1"})] {
+            let asked = act(sent.clone()).unwrap();
+            assert_eq!(serde_json::to_value(&asked).unwrap(), sent);
+            assert!(done(&asked, answer(json!("o1"), Value::Null)).is_ok());
+            assert!(done(&asked, answer(json!("o2"), Value::Null)).is_err());
         }
         let study = act(json!({"act":"study"})).unwrap();
         assert_eq!(

@@ -1,7 +1,7 @@
 //! How far an order is, from what is recorded and what was last read. Nothing
 //! here asks anyone: the same record always gives the same answer.
 
-use super::drive::stalled;
+use super::drive::{stalled, suspended};
 use super::look::{CheckState, Pull};
 use super::review::{Axis, Turn, attack_tests, turn};
 use super::workflow::step_of;
@@ -60,9 +60,11 @@ pub struct Judgement {
     pub phase: OrderPhase,
     /// What stops the order until the owner acts.
     pub hold: Option<String>,
+    /// Why its owner put it aside. Nothing holds it then: it waits for nobody.
+    pub suspended: Option<String>,
     pub evidence: Vec<Piece>,
     /// Whether the change is worth a reviewer: an open PR the owner need not
-    /// look at, whose required checks passed.
+    /// look at, whose required checks passed, of an order nobody put aside.
     pub reviewable: bool,
 }
 
@@ -297,7 +299,9 @@ pub fn judge(asked: &[Evidence], facts: &[OrderFact], pull: Option<&Pull>) -> Ju
             .all(|piece| piece.name != name || piece.state.is_given())
     };
     let outside = pull.and_then(hold);
+    let suspended = suspended(facts).map(str::to_string);
     let reviewable = outside.is_none()
+        && suspended.is_none()
         && given(RESERVED)
         && given(PLAN)
         && given(CHECKS)
@@ -326,7 +330,8 @@ pub fn judge(asked: &[Evidence], facts: &[OrderFact], pull: Option<&Pull>) -> Ju
     };
     Judgement {
         phase,
-        hold,
+        hold: hold.filter(|_| suspended.is_none()),
+        suspended,
         evidence,
         reviewable,
     }

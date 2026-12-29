@@ -137,11 +137,17 @@ impl Threads {
                     continue;
                 }
             }
-            // Only failed checks wake the agent of an order.
-            if matches!(
-                wake.rule,
-                WakeRuleName::ReviewCommented | WakeRuleName::ChecksPassed
-            ) && self.storage.open_order_of(id)?.is_some()
+            // Only failed checks wake the agent of an order, and none does while its
+            // owner put it aside: what still fails is said once they take it up.
+            let of_order = match wake.rule {
+                WakeRuleName::ReviewCommented
+                | WakeRuleName::ChecksPassed
+                | WakeRuleName::ChecksFailed => self.storage.open_order_of(id)?,
+                _ => None,
+            };
+            if let Some(order) = of_order
+                && (wake.rule != WakeRuleName::ChecksFailed
+                    || drive::suspended(&self.storage.order_facts(&order.id)?).is_some())
             {
                 self.storage.drop_wake(&wake.key)?;
                 continue;

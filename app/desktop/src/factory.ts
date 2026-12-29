@@ -47,6 +47,10 @@ export interface OrderRow {
   who: 'agent' | 'owner' | 'fleet' | 'github' | 'nobody';
   action: string;
   hold: string | null;
+  /** Why its owner put it aside. */
+  suspended?: string | null;
+  /** What the daemon can do of it now. Older ones leave it out. */
+  acts?: string[];
   /** The PR was not read again since the daemon started, or could not be. */
   stale: boolean;
   thread: string | null;
@@ -250,6 +254,7 @@ const said: [RegExp, (...values: string[]) => string][] = [
   [/^takes \S+ out of draft$/, () => 'Sort la PR du brouillon'],
   [/^reads the PR again; the last try failed: (.+)$/s, (why) => `Relit la PR, le dernier essai a échoué : ${why}`],
   [/^reads the PR again after its start$/, () => 'Relit la PR après son démarrage'],
+  [/^suspended, `fleet order resume \S+` takes it up again: .+$/s, () => 'Suspendu'],
   [/^the order is \w+$/, () => 'Plus rien à faire'],
   [/^its agent builds the change$/, () => 'Écrit le changement'],
   [/^its agent writes the plan$/, () => 'Écrit le plan'],
@@ -309,6 +314,8 @@ const kinds: Record<string, string> = {
   submit: 'Version remise',
   archive: 'Plan archivé',
   retry: 'Relancé par toi',
+  suspend: 'Suspendu par toi',
+  resume: 'Repris par toi',
   wake: 'Agent réveillé',
   stalled: 'Agent sans résultat, à toi de voir',
   update: 'Branche mise à jour',

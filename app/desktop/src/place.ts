@@ -312,6 +312,8 @@ export function createPlace() {
       follows = sent || begun ? 'end' : pinned || last ? 'last' : 'request';
       reach();
       settle();
+      /** The field may have lost a line just before: what grows by as much would pass for nothing. */
+      ended = end();
     },
     /** With columns what waits stands outside what scrolls. From its headings too, the keys that read on move the page. */
     page({ key, shiftKey }: KeyboardEvent) {

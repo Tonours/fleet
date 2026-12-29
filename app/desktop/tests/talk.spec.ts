@@ -239,6 +239,30 @@ test('a reader who jumps from the caret to a message, and back, stays there when
   expect(caret).toBeCloseTo(0, 0);
 });
 
+test('what was sent leads to the end when the browser tells late that the field got shorter', { tag: '@flow' }, async ({ page }) => {
+  await page.addInitScript(() => {
+    const { ResizeObserver: Told } = window;
+    window.ResizeObserver = class extends Told {
+      constructor(tell: ResizeObserverCallback) {
+        super((sizes, one) => void setTimeout(() => tell(sizes, one), 400));
+      }
+    };
+  });
+  const { chat, turns } = await onePage(page, { width: 900, height: 720 });
+  const { handle } = chat;
+  chat.handle = (q) => {
+    const answer = handle(q);
+    if (q.message) Object.assign(chat.turns.at(-1)!, { state: 'pending', live: { text: 'Je regarde.', steps: [] } });
+    return answer;
+  };
+  await composer(page).fill('Classe le dossier.\nPréviens-moi.');
+  await page.waitForTimeout(900);
+  await composer(page).press('Enter');
+  await expect(turns.last()).toContainText('Je regarde.');
+  await page.waitForTimeout(900);
+  expect(await fromEnd(page)).toBeLessThan(2);
+});
+
 for (const size of [low, { width: 900, height: 720 }])
   test(`what was sent leads to the end, and a long reply is followed there, on one page of ${size.height} px`, { tag: '@flow' }, async ({ page }) => {
     const { chat, turns } = await onePage(page, size);
@@ -766,3 +790,37 @@ test('Growing live text follows the bottom until the reader scrolls up', { tag: 
   await expect(rows.last()).toContainText('Encore une ligne.');
   expect(Math.abs((await read.boundingBox())!.y - y)).toBeLessThan(2);
 });
+
+for (const kept of [true, false])
+  test(`a message shows as soon as it is sent, and ${kept ? 'stays in its place once it is received' : 'its words come back when it is refused'}`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const rig = await open(page, clock(), true, true, { prepare: (chat) => seedMessages(chat, 12) });
+    const turns = page.locator('[data-part=message]');
+    await expect(turns).toHaveCount(12);
+    await view(page, 0);
+    const { handle } = rig.chat;
+    let answer: (() => void) | undefined;
+    rig.chat.handle = (q) =>
+      q.message ? (new Promise((done) => (answer = () => done(kept ? handle(q) : 'rejected'))) as never) : handle(q);
+    await composer(page).fill('Classe le dossier.');
+    await composer(page).press('Enter');
+    await expect(turns).toHaveCount(13);
+    await expect(turns.last()).toContainText('Classe le dossier.');
+    await expect(turns.last()).toContainText('Envoi…');
+    await expect(composer(page)).toHaveValue('');
+    await expect(composer(page)).toBeFocused();
+    await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+    const bubble = await turns.last().elementHandle();
+    await expect.poll(() => !!answer).toBe(true);
+    answer!();
+    if (kept) {
+      await expect(turns.last()).not.toContainText('Envoi…');
+      await expect(turns).toHaveCount(13);
+      expect(await bubble!.evaluate((el) => el.isConnected)).toBe(true);
+      await expect(composer(page)).toHaveValue('');
+    } else {
+      await expect(turns).toHaveCount(12);
+      await expect(page.getByText('Envoi refusé.')).toBeVisible();
+      await expect(composer(page)).toHaveValue('Classe le dossier.');
+    }
+  });

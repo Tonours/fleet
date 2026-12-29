@@ -809,6 +809,71 @@ fn an_order_is_ready_only_on_a_required_check_that_passed_on_its_commit() {
 }
 
 #[test]
+fn an_owner_who_does_not_administer_the_repository_still_has_its_required_checks() {
+    run(async {
+        let line = Line::new(PROVEN).await;
+        line.hand_plan();
+        let ruled = |all: Value| {
+            line.pull(|pull| {
+                pull["baseRef"]["rules"] = json!({"totalCount": 0, "nodes": []});
+                pull["baseRef"]["refUpdateRule"] =
+                    json!({"requiredStatusCheckContexts": ["test", "coverage"]});
+                set_runs(pull, all);
+            })
+        };
+        let half = line.look(&[ruled(runs(&[("test", 15, "SUCCESS")]))]).await;
+        assert_eq!(half["phase"], "checking");
+        assert!(half["hold"].is_null(), "{half}");
+        let action = half["next"]["action"].as_str().expect("action");
+        assert!(action.contains("coverage has not run"), "{action}");
+        let both = runs(&[("test", 15, "SUCCESS"), ("coverage", 9, "SUCCESS")]);
+        assert_eq!(line.look(&[ruled(both)]).await["phase"], "ready");
+    });
+}
+
+#[test]
+fn every_page_of_the_checks_of_a_commit_is_read() {
+    run(async {
+        let line = Line::new(PROVEN).await;
+        line.hand_plan();
+        let page = |all: Value, end: Option<&str>| json!({"totalCount": 3, "pageInfo": {"endCursor": end}, "nodes": all["nodes"]});
+        let first =
+            line.pull(|pull| set_runs(pull, page(runs(&[("lint", 15, "SUCCESS")]), Some("one"))));
+        line.answer(&[first]);
+        let read = line.gh.state()["stdout"].clone();
+        let more = |after: &str, head: &str, all: Value| {
+            let commit = json!({"oid": head, "statusCheckRollup": {"contexts": all}});
+            let answer = json!({"data": {"repository": {"pullRequest": {"commits": {"nodes": [{"commit": commit}]}}}}});
+            json!({"argv": ["api", "graphql", "-F", "number=7", "-f", format!("after={after}")], "stdout": answer.to_string()})
+        };
+        let orders = line.orders();
+        let head = line.head();
+        let last = |conclusion| page(runs(&[("test", 15, conclusion)]), None);
+        for (second, third, phase, why) in [
+            (head.as_str(), Some("FAILURE"), "checking", "test failed"),
+            // A push between two pages, then a page that does not come.
+            ("0000", Some("SUCCESS"), "checking", "too many checks"),
+            (head.as_str(), None, "checking", "too many checks"),
+            (head.as_str(), Some("SUCCESS"), "ready", "out of draft"),
+        ] {
+            let mut routes = vec![more(
+                "one",
+                second,
+                page(runs(&[("docs", 15, "SUCCESS")]), Some("two")),
+            )];
+            routes.extend(third.map(|end| more("two", &head, last(end))));
+            routes.push(json!({"argv": ["api", "graphql", "-f"], "stdout": read}));
+            line.gh.set(&json!({ "routes": routes }));
+            orders.sweep().await.expect("sweep");
+            let shown = show(&orders, &line.id);
+            assert_eq!(shown["phase"], phase, "{shown}");
+            let action = shown["next"]["action"].as_str().expect("action");
+            assert!(action.contains(why), "{action}");
+        }
+    });
+}
+
+#[test]
 fn a_recipe_cannot_drop_the_required_checks() {
     run(async {
         let line = Line::new(&PROVEN.replace("checks.required", "review.logic")).await;

@@ -61,8 +61,10 @@ export function flowOf(order: OrderRow): Flow {
   }));
   const open = order.closedAt === null;
   const reached = places[order.phase] ?? Math.max(0, ...steps.map(({ ms }, i) => (ms === undefined ? 0 : i)));
-  const back = open && (reached === 2 || reached === 3) && held(order);
-  const from = !back ? undefined : steps[2].pieces.some(fails) ? 'checking' : steps[3].pieces.some(fails) ? 'reviewing' : undefined;
+  const failed = steps[2].pieces.some(fails) ? 'checking' : steps[3].pieces.some(fails) ? 'reviewing' : undefined;
+  /** Put aside, nobody holds it: what is to mend says that it was back at the code. */
+  const back = open && (reached === 2 || reached === 3) && (held(order) || (aside(order) && !!failed));
+  const from = back ? failed : undefined;
   const at = back ? 1 : reached;
   const mark = ({ phase, pieces }: (typeof steps)[number], i: number): Mark => {
     if (i < at) return 'done';

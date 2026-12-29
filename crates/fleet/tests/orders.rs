@@ -1002,6 +1002,22 @@ fn a_merge_closes_the_order_and_says_what_was_missing() {
 }
 
 #[test]
+fn a_merge_delivers_an_order_put_aside() {
+    run(async {
+        let line = Line::new(PROVEN).await;
+        line.hand_plan();
+        let aside = json!({"id": line.id, "reason": "later"});
+        line.orders().suspend(Some(&aside)).expect("suspended");
+        let merge = line.squash();
+        let merged = line.pull(|pull| {
+            pull["state"] = json!("MERGED");
+            pull["mergeCommit"] = json!({"oid": merge});
+        });
+        assert_eq!(line.look(&[merged]).await["phase"], "delivered");
+    });
+}
+
+#[test]
 fn a_merge_that_brings_more_than_what_was_checked_says_so() {
     run(async {
         for (moved, rebased, missing) in [
@@ -2084,6 +2100,46 @@ fn an_answer_and_the_end_of_a_job_wait_until_the_order_put_aside_is_taken_up() {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
         assert_eq!((both(), waiting()), ([true, true], 0));
+    });
+}
+
+#[test]
+fn what_an_order_lacks_is_said_once_it_is_taken_up() {
+    run(async {
+        let line = Line::new(PROVEN).await;
+        let orders = line.orders();
+        let thread = line.thread().id;
+        let storage = &line.env.storage;
+        storage
+            .set_thread_state(&thread, ThreadState::Sleeping, &ThreadFields::default())
+            .expect("asleep");
+        let at = storage.order_facts(&line.id).expect("facts").len();
+        let lacks = NewWake {
+            head: None,
+            key: format!("{thread}:order:{}:{at}", line.id),
+            rule: WakeRuleName::JobDone,
+            event: "hand the plan over".into(),
+            cause: None,
+            question_id: None,
+            session_id: None,
+        };
+        storage.record_wakes(&thread, &[lacks]).expect("recorded");
+        let aside = json!({"id": line.id, "reason": "later"});
+        orders.suspend(Some(&aside)).expect("suspended");
+        line.env.threads.sweep().await.expect("sweep");
+        let waiting = || storage.pending_wakes(&thread).expect("wakes").len();
+        assert_eq!(waiting(), 1);
+        let asked = json!({"id": line.id});
+        orders.resume(Some(&asked)).await.expect("taken up");
+        for _ in 0..500 {
+            line.env.threads.sweep().await.expect("sweep");
+            if waiting() == 0 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!((waiting(), wakes(&line.env).len()), (0, 1));
+        assert_eq!(line.thread().state, ThreadState::Working);
     });
 }
 

@@ -18,18 +18,20 @@ const LONGEST_MS: i64 = 9 * REST_MS;
 const WAKE: &str = "wake";
 const STALLED: &str = "stalled";
 
+/// What says that the owner put the order aside, or took it up again.
+const ASIDE: [&str; 2] = ["suspend", "resume"];
+
 /// The facts from the last one back, without the reads of the PR and the time
 /// aside: they say what GitHub or the owner did, not what the agent gave.
 fn given(facts: &[OrderFact]) -> impl Iterator<Item = &OrderFact> {
-    let others = ["pull", "suspend", "resume"];
-    let mut back = facts.iter().rev();
-    std::iter::from_fn(move || back.find(|fact| !others.contains(&fact.kind.as_str())))
+    let others = |kind: &str| kind == "pull" || ASIDE.contains(&kind);
+    facts.iter().rev().filter(move |fact| !others(&fact.kind))
 }
 
 /// Why its owner put the order aside, until they take it up again.
 pub fn suspended(facts: &[OrderFact]) -> Option<&str> {
     let mut acts = facts.iter().rev();
-    let last = acts.find(|fact| ["suspend", "resume"].contains(&fact.kind.as_str()))?;
+    let last = acts.find(|fact| ASIDE.contains(&fact.kind.as_str()))?;
     (last.kind == "suspend").then(|| last.body["reason"].as_str().unwrap_or_default())
 }
 
@@ -69,9 +71,10 @@ pub fn stalled(evidence: &[Piece], facts: &[OrderFact], pull: Option<&Pull>) -> 
 }
 
 /// Whether a wake asked for when the record held `at` facts still says what is
-/// left. A PR that moved since is judged again first.
+/// left. A PR that moved since is judged again first. The time aside changes nothing.
 pub fn still_due(facts: &[OrderFact], at: usize) -> bool {
-    facts.iter().skip(at).all(|fact| fact.kind == WAKE)
+    let mut since = facts.iter().skip(at).map(|fact| fact.kind.as_str());
+    since.all(|kind| kind == WAKE || ASIDE.contains(&kind))
 }
 
 /// What the agent has to give now, none while anything else runs or is unknown.

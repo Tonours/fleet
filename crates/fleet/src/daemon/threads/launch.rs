@@ -152,6 +152,7 @@ impl Threads {
         let harness = self.harness(project, &SessionThread::from(thread));
         let mut label = self.session_label(thread)?;
         self.record_launch(&project.slug, thread, &mut label);
+        // `start` answers `Paused` for an order put aside, and so does `prompt` in `hand_off`.
         let started = self
             .panes
             .start(PaneRequest {

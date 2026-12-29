@@ -77,6 +77,13 @@ const refused = order('tva', 'reviewing', now, {
   evidence: evidence({ 'review.logic': { state: 'missing', why: 'round 1 of the logic review has 2 blocking: mend or refute them' } }),
 });
 
+test('An order put aside while its agent mends stays at the code', { tag: '@flow' }, async ({ page }) => {
+  await start(page, [{ ...refused, who: 'nobody', suspended: 'Plus tard.' }]);
+  await enter(page);
+  for (const name of ['Correction, arrêté ici', 'Contrôles, à refaire', 'Relecture, renvoyé'])
+    await expect(view(page).getByRole('tab', { name, exact: true })).toBeVisible();
+});
+
 test('A review that refuses a change sends it back to the code', { tag: '@flow' }, async ({ page }) => {
   await start(page, [refused]);
   await enter(page);

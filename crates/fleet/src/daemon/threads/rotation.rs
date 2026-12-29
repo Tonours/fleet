@@ -437,7 +437,7 @@ impl Threads {
     /// a `resumed` wake when it fell asleep on a fallback's limit. A refused
     /// handover (a busy pane) waits for the next sweep.
     async fn return_primary(self: &Rc<Self>, id: &str) -> CallResult<()> {
-        if self.stands(id)? {
+        if self.mission_held(id)? {
             return Ok(());
         }
         let Some(thread) = self.storage.thread(id)? else {
@@ -475,6 +475,8 @@ impl Threads {
                     )?;
                 }
             }
+            // It moves to its primary once its owner takes its order up.
+            ThreadState::Working | ThreadState::Blocked if self.put_aside(id)? => return Ok(()),
             ThreadState::Working | ThreadState::Blocked => {
                 let Some(project) = self.projects.get(&thread.project) else {
                     return Ok(());

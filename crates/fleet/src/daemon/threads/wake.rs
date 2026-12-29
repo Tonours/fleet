@@ -393,6 +393,7 @@ impl Threads {
         if self.mission_held(id)? || self.review_wake_held(&wakes)? {
             return Ok(());
         }
+        // `prompt` looks again whether the order was put aside, `say` does not.
         let typed = if spoken {
             self.panes
                 .say(session.clone(), text, HANDOFF_TIMEOUT_MS, Some(false))

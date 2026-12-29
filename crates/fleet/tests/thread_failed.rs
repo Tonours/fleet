@@ -605,18 +605,6 @@ impl T {
     }
 }
 
-impl T {
-    /// The owner puts the order of the thread aside, or takes it up again.
-    fn order(&self, kind: &str) {
-        self.sql(&format!(
-            "INSERT OR IGNORE INTO factory_orders (id, request, project, slug, repo, thread, tier, recipe, recipe_digest, phase, seq, created_at)
-             VALUES ('o1', 'r', 'p1', 's', '/r', 't1', 'standard', '{{}}', 'd', 'building', 1, '2026-10-17T00:00:00.000Z');
-             INSERT INTO factory_facts (order_id, source_key, kind, producer, body, observed_at)
-             VALUES ('o1', '{kind}', '{kind}', 'owner', '{{\"reason\":\"later\"}}', '2026-10-17T00:00:00.000Z');"
-        ));
-    }
-}
-
 // it: starts nothing for a thread whose order is put aside, whatever stopped it, and goes on once it is taken up
 #[test]
 fn a_thread_whose_order_is_put_aside_is_started_again_only_once_it_is_taken_up() {
@@ -639,7 +627,7 @@ fn a_thread_whose_order_is_put_aside_is_started_again_only_once_it_is_taken_up()
         ];
         for (what, stop) in stops {
             let t = setup("pi", (what == "a full context").then_some(160_000));
-            t.order("suspend");
+            t.env.order("t1", "suspend");
             stop(&t);
             let state = t.state();
             for _ in 0..4 {
@@ -652,7 +640,7 @@ fn a_thread_whose_order_is_put_aside_is_started_again_only_once_it_is_taken_up()
                 "{what}"
             );
             assert!(t.pending().is_empty(), "{what}");
-            t.order("resume");
+            t.env.order("t1", "resume");
             for _ in 0..4 {
                 t.sweep().await;
             }
@@ -694,7 +682,7 @@ fn a_wake_of_an_order_put_aside_is_kept_and_holds_back_no_message() {
         ] {
             let t = setup("pi", None);
             t.wake(rule);
-            t.order("suspend");
+            t.env.order("t1", "suspend");
             t.sweep().await;
             assert_eq!(t.panes.prompt_count(), 0, "{rule:?}");
             t.env
@@ -717,7 +705,7 @@ fn a_wake_of_an_order_put_aside_is_kept_and_holds_back_no_message() {
             assert_eq!(texts.len(), 1, "{rule:?}");
             assert!(texts[0].contains("How far are you?"), "{}", texts[0]);
             assert_eq!(t.pending().len(), 1, "{rule:?}");
-            t.order("resume");
+            t.env.order("t1", "resume");
             t.sweep().await;
             assert!(t.pending().is_empty(), "{rule:?}");
             assert!(t.panes.texts()[1].contains("kept news"), "{rule:?}");
@@ -734,14 +722,14 @@ fn a_wake_on_its_way_stops_when_the_order_is_put_aside() {
         let (looked, aside) = (Rc::clone(&t), Cell::new(false));
         *t.panes.state_fn.borrow_mut() = Some(Rc::new(move || {
             if !aside.replace(true) {
-                looked.order("suspend");
+                looked.env.order("t1", "suspend");
             }
             Box::pin(async { Ok(IDLE) })
         }));
         t.sweep().await;
         t.sweep().await;
         assert_eq!((t.panes.prompt_count(), t.pending().len()), (0, 1));
-        t.order("resume");
+        t.env.order("t1", "resume");
         t.sweep().await;
         assert_eq!((t.panes.prompt_count(), t.pending().len()), (1, 0));
         *t.panes.state_fn.borrow_mut() = None;

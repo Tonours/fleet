@@ -454,6 +454,19 @@ impl Env {
             .expect("record thread")
     }
 
+    /// The owner puts the order of the thread aside (`suspend`), or takes it up again (`resume`).
+    pub fn order(&self, thread: &str, kind: &str) {
+        rusqlite::Connection::open(format!("{}/fleet.sqlite", self.dir))
+            .expect("open")
+            .execute_batch(&format!(
+                "INSERT OR IGNORE INTO factory_orders (id, request, project, slug, repo, thread, tier, recipe, recipe_digest, phase, seq, created_at)
+                 VALUES ('o1', 'r', 'p1', 's', '/r', '{thread}', 'standard', '{{}}', 'd', 'building', 1, '2026-10-17T00:00:00.000Z');
+                 INSERT INTO factory_facts (order_id, source_key, kind, producer, body, observed_at)
+                 VALUES ('o1', '{kind}', '{kind}', 'owner', '{{\"reason\":\"later\"}}', '2026-10-17T00:00:00.000Z');"
+            ))
+            .expect("order");
+    }
+
     pub fn session(&self, id: &str, thread: &str, agent: &str) {
         self.storage
             .begin_session(

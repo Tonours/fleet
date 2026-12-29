@@ -5,6 +5,7 @@ import { StatusLabel } from '#components/status-label';
 import { Button, type Variant } from '#components/ui/button';
 import { cn } from '#lib/utils';
 import { dateLabel, dated } from './board';
+import type { DiscussionAction } from './Conversation';
 import type { Member } from './desktop';
 import { age, axes, factText, fails, isGiven, pieceName, say, severity, span, took, type Check as Required, type FullOrder, type OrderRow, type Piece } from './factory';
 import { asks, flowOf, main, markSays, tell, wayBack, type Flow, type Mark, type Step, type StepPhase } from './flow';
@@ -292,15 +293,23 @@ interface Props {
   acts?: ReactNode;
   /** Back to the line of the order. */
   up: () => void;
+  /** A link leads to one of its steps. */
+  aim?: { step?: StepPhase };
+  talk?: DiscussionAction;
 }
 
 /** One order: where it is, what comes next, its way in five steps, and what the chosen step has to show. */
-export function OrderFlow({ order, full, member, by, now, skew, offline, work, acts, up }: Props) {
+export function OrderFlow({ order, full, member, by, now, skew, offline, work, acts, up, aim, talk }: Props) {
   const flow = flowOf(order);
   const [head, then] = tell(order, flow, by);
   const [first] = useState(head);
   /** The step that the owner chose to read. Without one, the panel follows the order. */
   const [looked, look] = useState<StepPhase>();
+  const [followed, setFollowed] = useState<Props['aim']>();
+  if (aim !== followed) {
+    setFollowed(aim);
+    if (aim) look(aim.step === main(flow) ? undefined : aim.step);
+  }
   const read = looked ?? main(flow);
   const tabs = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLElement>(null);
@@ -340,7 +349,23 @@ export function OrderFlow({ order, full, member, by, now, skew, offline, work, a
             </p>
           )}
         </div>
-        {acts}
+        <div className="flex flex-wrap items-start gap-2">
+          {talk && (
+            <Button
+              variant="outline"
+              onClick={() => {
+                const step = steps[reading].name;
+                talk.open({
+                  label: `${title}, ${step}`,
+                  canonical: `order:${order.id} « ${title.replace(/\s+/g, ' ')} » (${order.project}), ${step}`,
+                });
+              }}
+            >
+              {talk.label}
+            </Button>
+          )}
+          {acts}
+        </div>
       </div>
       {missing.length > 0 && (
         <StatusLabel as="p" tone="warning" className="mt-3 mb-0">

@@ -126,6 +126,11 @@ fn the_same_request_twice_is_one_order() {
         assert!(thread.plan, "an order asks for a plan");
         assert_eq!(first["phase"], "planning");
         assert_eq!(first["next"]["who"], "agent");
+
+        let all = orders.show(None).expect("show");
+        let project = spec(&made.clone).slug;
+        assert_eq!(all["projects"], json!([project]));
+        assert_eq!(all["orders"][0]["title"], "Fix the login.");
     });
 }
 
@@ -567,7 +572,10 @@ fn a_step_applies_once_and_the_record_of_steps_never_changes() {
         );
         let shown = show(&orders, &id);
         assert_eq!(shown["facts"][3]["body"]["reason"], "wrong plan");
-        assert_eq!(orders.show(None).expect("open"), json!({"orders": []}));
+        assert_eq!(
+            orders.show(None).expect("open"),
+            json!({"projects": ["p1"], "orders": []})
+        );
         assert!(orders.show(Some(&json!({"id": "o-none"}))).is_err());
         for sql in [
             "UPDATE factory_facts SET body = '{}'",

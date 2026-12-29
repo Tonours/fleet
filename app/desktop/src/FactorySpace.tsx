@@ -5,15 +5,21 @@ import { NativeSelect } from '#components/ui/native-select';
 import { cn } from '#lib/utils';
 import { dateLabel, dated } from './board';
 import type { Member, Scope } from './desktop';
-import { providerLabel } from './Conversation';
+import { providerLabel, type DiscussionAction } from './Conversation';
 import { ordersOf, ranked, type OrderRow } from './factory';
 import { Acts, LineEditor, NewOrder } from './FactoryLine';
 import { Studied } from './FactoryStudy';
-import { asks, detailed, doing, flowOf, markSays, tell } from './flow';
+import { asks, detailed, doing, flowOf, markSays, tell, type StepPhase } from './flow';
 import { Marks, OrderFlow, PullButton, Since } from './OrderFlow';
 import { useOrder, type Orders } from './useOrders';
 
 type View = 'open' | 'closed' | 'study' | 'lines' | 'new';
+
+/** An order that a link leads to, on one of its steps when it names one. Each use of the link is another one. */
+export interface Aim {
+  id: string;
+  step?: StepPhase;
+}
 
 interface Props {
   scope: Scope;
@@ -26,6 +32,9 @@ interface Props {
   answer: (thread?: string) => (() => void) | undefined;
   /** Opens the terminal of the agent of an order. */
   work: (thread?: string) => (() => void) | undefined;
+  aim?: Aim;
+  /** Speaks of an order to the Chief. */
+  talk?: DiscussionAction;
 }
 
 /** The lines slide to their new place when their order changes. Nothing moves at the first drawing. */
@@ -50,11 +59,22 @@ function useSlide(ids: string) {
  * The factory: every order on one line, then the chosen one with its way in five steps. The daemon alone moves an
  * order, and this space follows it.
  */
-export function Factory({ scope, connection, orders, shown, answer, work }: Props) {
+export function Factory({ scope, connection, orders, shown, answer, work, aim, talk }: Props) {
   const { page, past, skew } = orders;
   const [chosen, setView] = useState<View>('open');
   const [picked, pick] = useState<string>();
   const [line, setLine] = useState<string>();
+  /** The link that led here, until the owner chooses an order. */
+  const [came, setCame] = useState<Aim>();
+  const [followed, setFollowed] = useState<Aim>();
+  if (aim !== followed) {
+    setFollowed(aim);
+    setCame(aim);
+    if (aim) {
+      setView(past.rows.some(({ id }) => id === aim.id) ? 'closed' : 'open');
+      pick(aim.id);
+    }
+  }
   const now = scope.board.at;
   const offline = !connection;
   /** What the owner may do here, and not only see. */
@@ -86,9 +106,12 @@ export function Factory({ scope, connection, orders, shown, answer, work }: Prop
   const show = (next: View) => {
     setView(next);
     pick(undefined);
+    setCame(undefined);
   };
   const choose = (id: string) => {
-    if (id !== picked) pick(id);
+    if (id === picked) return;
+    pick(id);
+    setCame(undefined);
   };
   const toRow = () => list.current?.querySelector<HTMLElement>('[aria-current=true]')?.focus();
 
@@ -231,6 +254,8 @@ export function Factory({ scope, connection, orders, shown, answer, work }: Prop
           offline={offline}
           work={work(row.threadId)}
           up={toRow}
+          aim={came?.id === row.id ? came : undefined}
+          talk={talk}
           acts={
             acts && row.closedAt === null ? (
               <Acts scope={scope} order={row} offline={offline} acted={orders.act}>

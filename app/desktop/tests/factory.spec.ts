@@ -509,3 +509,74 @@ test('The search leads to the orders, and the keys of the conversation stay in i
   await page.keyboard.press('j');
   await expect(rows(page).and(page.locator(':focus'))).toHaveCount(0);
 });
+
+const said = (reply: string) => ({
+  ...{ seq: 1, operation: 'said', conversation: 'global', previous: 0, recipient: 'chief-of-staff', profileIdentity: null },
+  ...{ message: 'Où en est l’usine ?', sent: now - 60_000, state: 'answered' as const, reply, finished: now - 50_000 },
+});
+const written = '```ordre\nprojet: web\nnom: menu-clavier\n\nOuvrir le menu au clavier\n\nIl ne s’ouvre qu’à la souris.\n```';
+const answered = (page: Page, reply: string, orders: FullOrder[], more: (peer: Factory) => void = () => {}) =>
+  open(page, undefined, true, true, {
+    now,
+    prepare: (chat) => {
+      Object.assign(chat.factory, { enabled: true, acts: true, orders });
+      chat.turns.push(said(reply));
+      more(chat.factory);
+    },
+  });
+const draft = (page: Page) => page.getByRole('main').getByRole('region', { name: 'Ordre écrit par le Chief : menu-clavier' });
+
+test('An order that the Chief names leads to its step', { tag: '@flow' }, async ({ page }) => {
+  await answered(page, 'Un défaut sur `export:building`, et `connexion` attend ta fusion.', [reading, merge]);
+  await page.getByRole('link', { name: 'Ouvrir l’ordre Exporter les factures en CSV, Code' }).click();
+  await expect(rows(page).filter({ hasText: 'Exporter' })).toHaveAttribute('aria-current', 'true');
+  await expect(steps(page).nth(1)).toHaveAttribute('aria-selected', 'true');
+  await page.getByRole('link', { name: 'Ouvrir l’ordre Corriger la redirection après la connexion' }).click();
+  await expect(rows(page).filter({ hasText: 'Corriger' })).toHaveAttribute('aria-current', 'true');
+  // Once the owner chooses, the link leads no more.
+  await rows(page).filter({ hasText: 'Exporter' }).click();
+  await expect(steps(page).nth(3)).toHaveAttribute('aria-selected', 'true');
+});
+
+test('The owner speaks of the step they read, without leaving the factory', { tag: '@flow' }, async ({ page }) => {
+  const { chat } = await answered(page, 'Tout avance.', [reading, merge]);
+  await enter(page);
+  await rows(page).filter({ hasText: 'Exporter' }).click();
+  await steps(page).nth(1).click();
+  await view(page).getByRole('button', { name: 'En parler à Fleet' }).click();
+  const field = page.getByRole('main').locator('[data-part=composer] textarea');
+  await expect(field).toBeFocused();
+  await expect(page.getByRole('main')).toContainText('À propos de Exporter les factures en CSV, Code');
+  await field.fill('Pourquoi si long ?');
+  await field.press('Enter');
+  await expect.poll(() => chat.turns.at(-1)?.message).toBe('Réf : order:export « Exporter les factures en CSV » (web), Code\n\nPourquoi si long ?');
+  await expect(view(page)).toBeVisible();
+});
+
+test('The Chief writes an order and only the owner starts it, once', { tag: '@flow' }, async ({ page }) => {
+  const { chat } = await answered(page, `Je te propose ceci.\n\n${written}`, []);
+  await expect(draft(page)).toContainText('Il ne s’ouvre qu’à la souris.');
+  expect(chat.factory.acted).toEqual([]);
+  chat.factory.refusal = 'project web has 2 repos: pass --repo';
+  await draft(page).getByRole('button', { name: 'Lancer sur web' }).click();
+  await expect(draft(page).getByRole('alert')).toContainText('Ce projet a plusieurs dépôts');
+  chat.factory.refusal = undefined;
+  await draft(page).getByRole('button', { name: 'Lancer sur web' }).click();
+  await expect(draft(page)).toContainText('Ordre lancé');
+  await expect(draft(page).getByRole('button', { name: /^Lancer/ })).toHaveCount(0);
+  expect(chat.factory.acted.at(-1)).toEqual({ act: 'start', project: 'web', slug: 'menu-clavier', task: 'Ouvrir le menu au clavier\n\nIl ne s’ouvre qu’à la souris.' });
+  await draft(page).getByRole('button', { name: 'Voir l’ordre' }).click();
+  await expect(rows(page).filter({ hasText: 'Ouvrir le menu au clavier' })).toHaveAttribute('aria-current', 'true');
+});
+
+test('A draft that cannot start offers nothing to press', { tag: '@flow' }, async ({ page }) => {
+  await answered(page, written, [], (peer) => { peer.projects = ['api']; });
+  await expect(draft(page)).toContainText('Le projet web ne prend pas d’ordre.');
+  await expect(draft(page).getByRole('button')).toHaveCount(0);
+});
+
+test('A draft that an order already carries leads to it', { tag: '@flow' }, async ({ page }) => {
+  await answered(page, written, [order('o1', 'building', now, { title: 'Ouvrir le menu au clavier', slug: 'menu-clavier' })]);
+  await expect(draft(page).getByRole('button', { name: 'Voir l’ordre' })).toBeVisible();
+  await expect(draft(page).getByRole('button', { name: /^Lancer/ })).toHaveCount(0);
+});

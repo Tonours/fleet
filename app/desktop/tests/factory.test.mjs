@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { changes, mistakes, refusal, slugOf, troubleOf, written } from '../src/line.ts';
-import { age, factText, fails, say, span } from '../src/factory.ts';
+import { age, draftOf, factText, fails, sameAs, say, span } from '../src/factory.ts';
 import { detailed, doing, flowOf, main, tell, wayBack } from '../src/flow.ts';
 
 const daemon = (file) => readFileSync(new URL('../../../crates/fleet/src/daemon/' + file, import.meta.url), 'utf8');
@@ -184,6 +184,28 @@ test('a list, which gives no why, still tells which step sent the change back', 
   const asking = { ...row, who: 'owner', action: 'answer its question: `fleet context --question q1`' };
   assert.equal(flowOf(asking).from, undefined);
   assert.equal(flowOf(detailed(asking, whole)).from, 'reviewing');
+  const step = order('building', { evidence: [{ name: 'step.change-log', state: 'missing' }], action: 'step.change-log: this version was not handed over' });
+  assert.equal(flowOf(step).steps[1].pieces[0].why, 'this version was not handed over');
   const mended = { ...row, evidence: row.evidence.map(({ name }) => ({ name, state: 'given' })) };
   assert.deepEqual(detailed(mended, whole).evidence.map(({ state }) => state), ['given', 'given']);
+});
+
+test('a block holds an order only when it is whole', () => {
+  const block = (text) => [`\`\`\`ordre\n${text}\n\`\`\``, text];
+  const words = 'projet: web\nnom: menu-clavier\n\n# Ouvrir le menu\n\nAu clavier.';
+  const draft = draftOf(...block(words));
+  assert.deepEqual(draft, { project: 'web', slug: 'menu-clavier', task: '# Ouvrir le menu\n\nAu clavier.' });
+  // Still being written, or cut by the daemon.
+  assert.equal(draftOf('```ordre\n' + words, words), undefined);
+  for (const wrong of ['projet: web\n\nSans nom', 'projet: web\nnom: Menu Clavier\n\nMajuscules', 'projet: web\nnom: vide\n\n '])
+    assert.equal(draftOf(...block(wrong)), undefined, wrong);
+  const order = { project: 'web', slug: 'menu-clavier', title: 'Ouvrir le menu', phase: 'building' };
+  assert.equal(sameAs(order, draft), true);
+  assert.equal(sameAs({ ...order, phase: 'abandoned' }, draft), false);
+  assert.equal(sameAs({ ...order, title: 'Autre chose' }, draft), false);
+});
+
+test('the Chief is told to write an order as the window reads it', () => {
+  const told = daemon('conversation.rs').match(/```ordre[^]*?```/)[0].replace(/\\n/g, '\n');
+  assert.match(told, /^```ordre\nprojet: <[^>]+>\nnom: <[^>]+>\n\n</);
 });

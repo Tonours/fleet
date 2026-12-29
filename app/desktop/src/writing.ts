@@ -92,8 +92,8 @@ export function typed({ own, proposals }: Writing, text: string): Writing {
   return last ? { own, proposals: [...proposals.slice(0, -1), { ...last, text }] } : { own: text, proposals };
 }
 
-/** The question or the check that a proposal is about: its id stays when its words change. Without an id, its words are all there is. */
-const subjectOf = (canonical: string) => /^(?:question:\S+|check:[^\s:]+:\S+)(?= )/.exec(canonical)?.[0] ?? canonical;
+/** The question, the check or the order that a proposal is about: its id stays when its words change. Without an id, its words are all there is. */
+const subjectOf = (canonical: string) => /^(?:question:\S+|check:[^\s:]+:\S+|order:\S+)(?= )/.exec(canonical)?.[0] ?? canonical;
 
 /**
  * A message is on its way. What it was written in is not one that nobody touched. `kept` is what the device has:
@@ -230,7 +230,7 @@ export function letter(about: Pick<Proposal, 'canonical'> | undefined, ...parts:
   const whole = told(about?.canonical);
   if (room(whole) >= 0) return whole;
   const { canonical = '' } = about ?? {};
-  const prefix = /^(?:question:\S+|check:[^\s:]+:\S+|thread:\S+) /.exec(canonical)?.[0] ?? '';
+  const prefix = /^(?:question:\S+|check:[^\s:]+:\S+|thread:\S+|order:\S+) /.exec(canonical)?.[0] ?? '';
   // TextEncoder.encodeInto().read counts UTF-16 code units (matching String.slice), not UTF-8 bytes.
   const { read } = encoder.encodeInto(canonical, new Uint8Array(Math.max(0, room(told('…')))));
   return read < Math.max(least, prefix.length + 20) ? null : told(canonical.slice(0, read) + '…');

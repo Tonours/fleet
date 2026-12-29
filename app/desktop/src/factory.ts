@@ -350,3 +350,28 @@ export function took({ plans, versions, logic, threat, failed, high, wakes, stal
 
 /** What waits for the owner comes first. */
 export const ranked = (orders: OrderRow[]) => [...orders].sort((a, b) => Number(b.who === 'owner') - Number(a.who === 'owner'));
+
+/** An order that the Chief wrote, for the owner to start. */
+export interface OrderDraft {
+  project: string;
+  slug: string;
+  task: string;
+}
+
+/**
+ * The order of a block of a reply: its project, its name, an empty line, then the whole request. Nothing when the
+ * block is not closed: a reply that is still being written, or was cut, holds only a part of the request.
+ */
+export function draftOf(raw: string, text: string): OrderDraft | undefined {
+  if (!/\n[ \t]*(?:`{3,}|~{3,})\s*$/.test(raw)) return;
+  const found = /^\s*projet[ \t]*:[ \t]*(\S+)[ \t]*\r?\nnom[ \t]*:[ \t]*([a-z0-9][a-z0-9-]{0,29})[ \t]*\r?\n\s*\n([^]+)$/.exec(text);
+  const task = found?.[3].trim();
+  return found && task ? { project: found[1], slug: found[2], task } : undefined;
+}
+
+/** The first line of a request names its order, as in the daemon. */
+const titleOf = (task: string) => [...(task.split('\n').map((line) => line.trim()).find(Boolean) ?? '').replace(/^[# ]+/, '')].slice(0, 200).join('');
+
+/** Whether a draft became this order. One that was given up can be started again. */
+export const sameAs = ({ project, slug, title, phase }: OrderRow, draft: OrderDraft) =>
+  phase !== 'abandoned' && project === draft.project && slug === draft.slug && title === titleOf(draft.task);

@@ -16,8 +16,6 @@ pub const METHOD: &str = "desktop-orders";
 pub const ACT: &str = "desktop-order";
 /// Closed orders of one page.
 const PAGE: usize = 25;
-/// How much of a request a row shows.
-const TITLE_CHARS: usize = 200;
 /// Facts of one order, the last ones: a page stays small enough to read.
 const FACTS: usize = 200;
 /// Findings and questions of one review, each up to 4,000 characters.
@@ -95,24 +93,28 @@ fn fact(fact: &OrderFact) -> Value {
     shown
 }
 
+/// How much of a request names its order.
+const TITLE_CHARS: usize = 200;
+
+/// The first line of a request, which names its order.
+pub(super) fn title_of(task: &str) -> Option<String> {
+    let line = task.lines().map(str::trim).find(|line| !line.is_empty())?;
+    let words = line.trim_start_matches(['#', ' ']).chars();
+    Some(words.take(TITLE_CHARS).collect())
+}
+
 impl Orders {
+    /// The projects that take orders.
+    pub(super) fn taking(&self) -> Vec<String> {
+        let projects = self.projects.snapshot();
+        let taking = projects.iter().filter(|project| project.orders);
+        taking.map(|project| project.slug.clone()).collect()
+    }
+
     fn row(&self, order: &Order) -> CallResult<Value> {
         let shown = self.summary(order)?;
         let (judgement, pull) = self.judged(order)?;
         let facts = self.storage.order_facts(&order.id)?;
-        let task = self
-            .storage
-            .thread(&order.thread)?
-            .map(|thread| thread.task);
-        let title = task.as_deref().and_then(|task| {
-            let line = task.lines().map(str::trim).find(|line| !line.is_empty())?;
-            Some(
-                line.trim_start_matches(['#', ' '])
-                    .chars()
-                    .take(TITLE_CHARS)
-                    .collect::<String>(),
-            )
-        });
         let closed = order.closed_at.is_some();
         let state =
             |piece: &super::judge::Piece| json!({ "name": piece.name, "state": piece.state });
@@ -120,7 +122,7 @@ impl Orders {
             "id": order.id,
             "project": order.project,
             "slug": order.slug,
-            "title": title,
+            "title": shown["title"],
             "phase": order.phase,
             "who": shown["next"]["who"],
             "action": shown["next"]["action"],
@@ -259,14 +261,12 @@ impl Orders {
         let rows = |orders: &[Order]| -> CallResult<Vec<Value>> {
             orders.iter().map(|order| self.row(order)).collect()
         };
-        let projects = self.projects.snapshot();
-        let taking = projects.iter().filter(|project| project.orders);
-        let projects: Vec<&str> = taking.map(|project| project.slug.as_str()).collect();
+        let projects = self.taking();
         let mut lessons = Map::new();
         for project in &projects {
             let found = self.proposed(project)?;
             if found > 0 {
-                lessons.insert((*project).into(), json!(found));
+                lessons.insert(project.clone(), json!(found));
             }
         }
         Ok(json!({

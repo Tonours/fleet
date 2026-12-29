@@ -35,7 +35,7 @@ export const asks = ({ who, action }: OrderRow) => who === 'owner' && /^answer i
  * only the reading of one order has the why of each piece.
  */
 function evidenceOf({ action, evidence }: OrderRow): Piece[] {
-  const [, name, why] = /^(?:sleeps until Fleet wakes it for )?([\w.]+): (.+?)(?:; its PR was not read: .*)?$/s.exec(action) ?? [];
+  const [, name, why] = /^(?:sleeps until Fleet wakes it for )?([\w.-]+): (.+?)(?:; its PR was not read: .*)?$/s.exec(action) ?? [];
   return evidence.map((piece) => (piece.name === name ? { ...piece, why: piece.why ?? why } : piece));
 }
 

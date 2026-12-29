@@ -3,6 +3,7 @@
 
 use super::asks::{Asks, bytes_between, optional_text, record, text};
 use super::daemon::{async_method, no_params, sync_method};
+use super::exchange::owner_or_direct_chief;
 use super::methods::session_of;
 use super::projects::only;
 use super::socket::{Access, CallContext, CallError, CallResult, Methods};
@@ -16,6 +17,7 @@ use crate::storage::db::{
 use crate::time::now_ms;
 use judge::{Judgement, judge};
 use look::Pull;
+use page::title_of;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
@@ -472,10 +474,9 @@ impl Orders {
     }
 
     fn summary(&self, order: &Order) -> CallResult<Value> {
-        let state = self
-            .storage
-            .thread(&order.thread)?
-            .map(|thread| thread.state);
+        let thread = self.storage.thread(&order.thread)?;
+        let title = thread.as_ref().and_then(|thread| title_of(&thread.task));
+        let state = thread.map(|thread| thread.state);
         let (judgement, pull) = self.judged(order)?;
         let (who, action) = match self.looks.borrow().get(&order.id) {
             Some(Err(why)) if order.closed_at.is_none() && pull.is_some() => (
@@ -502,6 +503,7 @@ impl Orders {
             "id": order.id,
             "project": order.project,
             "slug": order.slug,
+            "title": title,
             "phase": order.phase,
             "thread": { "id": order.thread, "state": state },
             "weakened": pull.as_ref().map(|pull| &pull.weakened),
@@ -520,7 +522,7 @@ impl Orders {
             let open = self.storage.open_orders()?;
             let shown: CallResult<Vec<Value>> =
                 open.iter().map(|order| self.summary(order)).collect();
-            return Ok(json!({ "orders": shown? }));
+            return Ok(json!({ "projects": self.taking(), "orders": shown? }));
         };
         let order = self.known(&id)?;
         let mut shown = self.summary(&order)?;
@@ -1049,7 +1051,9 @@ pub(super) fn order_methods(methods: &mut Methods, orders: Orders, asks: &Rc<Ask
     let show = Rc::clone(&orders);
     methods.insert(
         "order-show".into(),
-        sync_method(Access::OwnerTerminal, move |params, _| {
+        sync_method(Access::Owner, move |params, ctx| {
+            let caller = (ctx.caller)();
+            owner_or_direct_chief(&show.storage, &caller, "order show", "reads orders")?;
             show.show(params.as_ref())
         }),
     );

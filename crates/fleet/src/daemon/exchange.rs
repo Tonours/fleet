@@ -108,7 +108,7 @@ pub const DESKTOP_ADVICE_CHAIN: &str = "desktop-advice:";
 /// Reserved for inert Desktop proposal sessions without daemon authority.
 const DESKTOP_PROPOSAL_CHAIN: &str = "desktop-proposal:";
 
-/// Exact 24 socket RPC methods an active Desktop Chief one-shot may call (AC-5 / ADR-0047).
+/// Exact 25 socket RPC methods an active Desktop Chief one-shot may call (AC-5 / ADR-0047).
 /// Everything outside this allowlist (`pause`, `resume`, `restart`, `config-put`,
 /// `config-remove`, `project-add`, `thread-prune`, `thread-sleep`, `merge`, `desktop-*`,
 /// `mode`, etc.) is refused centrally at the socket gate.
@@ -137,6 +137,7 @@ pub const DESKTOP_CHIEF_METHODS: &[&str] = &[
     "followup-cancel",
     "ask",
     "review",
+    "order-show",
 ];
 
 /// Whether a session is a live, top-level Desktop Chief one-shot bound to an

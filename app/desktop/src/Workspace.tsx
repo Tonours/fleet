@@ -59,7 +59,9 @@ import { Access } from './AccessDialog';
 import { exactSubjectKey, observedAgents, revalidateAgentRef, threadLinks, toldApart, type ObservedAgent } from './agents';
 import { ThreadLinks, type ThreadLink } from './Markdown';
 import { Blockages } from './BlockagesDialog';
-import { Factory } from './FactorySpace';
+import { Factory, type Aim } from './FactorySpace';
+import { Drafts } from './OrderDraft';
+import { line } from './factory';
 import { useOrders } from './useOrders';
 import { Queue } from './QueueDialog';
 import { ResultDialog } from './ResultDialog';
@@ -336,6 +338,8 @@ export const Workspace = memo(function Workspace(props: Props) {
   const connection = props.disabled ? null : JSON.stringify(board.daemon ?? null);
   const daemonKey = board.daemon ? JSON.stringify(board.daemon) : null;
   const factory = useOrders(props, orders ? connection : null);
+  /** The order that a link of a reply led to. */
+  const [led, setLed] = useState<Aim>();
   /** The conversation is beside the factory: the window has room for both. */
   const flanked = useMedia('(min-width: 75rem)') && space === 'factory';
   const home = space === 'chief' || flanked;
@@ -674,6 +678,10 @@ export const Workspace = memo(function Workspace(props: Props) {
     setDialog(undefined);
     return from === 'chief' ? undefined : from;
   }
+  function openOrder(to: Aim) {
+    setLed(to);
+    go('factory');
+  }
   function openList(list: List, searched?: boolean) {
     pages.openList(list, toPages(searched));
   }
@@ -712,18 +720,29 @@ export const Workspace = memo(function Workspace(props: Props) {
     setRevealComposer(true);
   }
   /** A link and the menu keep the functions of an earlier drawing. */
-  const acts = useRef({ inspectAgent, openList });
+  const acts = useRef({ inspectAgent, openList, openOrder });
   useLayoutEffect(() => {
-    acts.current = { inspectAgent, openList };
+    acts.current = { inspectAgent, openList, openOrder };
   });
+  const openOrders = factory.page?.open;
+  const closedOrders = factory.past.rows;
   // A thread named in a reply opens like its observed activity.
   const threadLink = useMemo<ThreadLink>(() => {
     const find = threadLinks(board, { offline: props.disabled, target: props.target, connection: daemonKey });
     return (token) => {
+      const [id, asked] = token.split(':');
+      const order = openOrders?.find((one) => one.id === id) ?? closedOrders.find((one) => one.id === id);
+      if (order) {
+        const step = line.find(({ phase }) => phase === asked);
+        const name = (order.title ?? order.slug) + (step ? `, ${step.name}` : '');
+        return { open: () => acts.current.openOrder({ id, step: step?.phase }), name };
+      }
       const item = find(token);
       return item && { open: () => acts.current.inspectAgent(item), subject: item.exactRef ? exactSubjectKey(item.exactRef) : undefined };
     };
-  }, [board, props.disabled, props.target, daemonKey]);
+  }, [board, props.disabled, props.target, daemonKey, openOrders, closedOrders]);
+
+  const drafting = orders && d.lines ? { scope: props, orders: factory, offline: !connection, open: (id: string) => openOrder({ id }) } : null;
 
   /** What a name or a number of the Chief's words opens. Null when its agent can no longer open. */
   function reachTold(opens: Opens, origin?: Reading) {
@@ -1366,6 +1385,8 @@ export const Workspace = memo(function Workspace(props: Props) {
               return asked ? reach(asked) : undefined;
             }}
             work={(thread) => (thread && threadLink(thread)?.open) || undefined}
+            aim={led}
+            talk={discussion}
           />
         </Tab>,
         factorySlot,
@@ -1393,6 +1414,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       <section hidden={!home} aria-label="Fleet" className="flex min-h-[calc(100cqh-var(--over,0px))] flex-col">
         <Tab active={home} from={from}>
           {d.dialogue ? (
+            <Drafts.Provider value={drafting}>
             <Conversation
               key="global"
               chiefHome
@@ -1426,6 +1448,7 @@ export const Workspace = memo(function Workspace(props: Props) {
               wake={wake}
               clearDecisions={() => props.drafts.clear()}
             />
+            </Drafts.Provider>
           ) : (
             <Alone
               place={place}

@@ -1343,17 +1343,20 @@ fn a_terminal_request_leaves_the_status_of_a_slack_message() {
 }
 
 // it: a review of the pushed commit that ended before the quiet minutes answers a terminal request
-// too, even when the author replied since; a Slack thread still gets its own answer
+// too, even when the author replied since, unless a reply came while it ran and it did not pass; a
+// Slack thread still gets its own answer
 #[test]
 fn a_finished_review_of_the_pushed_commit_answers_a_terminal_request() {
     run(async {
         for (asker, verdict, replied, runs) in [
-            (("", "5.0"), "changes-requested", false, 2),
-            (("", "5.0"), "clean", true, 2),
-            (("C7", "3.0"), "clean", false, 3),
-            (("C7", "3.0"), "changes-requested", true, 3),
+            (("", "5.0"), "changes-requested", None, 2),
+            (("", "5.0"), "changes-requested", Some(3), 3),
+            (("", "5.0"), "clean", Some(3), 2),
+            (("", "5.0"), "clean", Some(5), 2),
+            (("C7", "3.0"), "clean", None, 3),
+            (("C7", "3.0"), "changes-requested", Some(5), 3),
         ] {
-            let case = format!("{asker:?} {verdict} {replied}");
+            let case = format!("{asker:?} {verdict} {replied:?}");
             let rig = rig();
             JOIN_REVIEWS.with(|join| join.set(true));
             asked_after_a_push(&rig, false, asker).await;
@@ -1364,9 +1367,9 @@ fn a_finished_review_of_the_pushed_commit_answers_a_terminal_request() {
             assert_eq!(starts().len(), 2, "{case}");
             finish_thread_report(&rig, "th-2-2", &review_report(verdict), true);
             sweep_at(&rig, 4).await;
-            if replied {
+            if let Some(minute) = replied {
                 PR_ACTIVITY.with(|answer| {
-                    *answer.borrow_mut() = Ok(pr_activity(SECOND_HEAD, Some(T0 + 5 * 60_000)));
+                    *answer.borrow_mut() = Ok(pr_activity(SECOND_HEAD, Some(T0 + minute * 60_000)));
                 });
             }
             for minute in [5, 7, 11, 12, 20] {

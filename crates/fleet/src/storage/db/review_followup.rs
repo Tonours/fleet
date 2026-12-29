@@ -283,30 +283,6 @@ impl Storage {
         })
     }
 
-    /// Whether a review started after the one `followup` tracks gave a verdict on the head it
-    /// wants reviewed, whoever asked for it.
-    pub fn followup_answered(&self, followup: &ReviewFollowup) -> Result<bool, StorageError> {
-        self.with("read the review answering a follow-up", |conn| {
-            Ok(query_one(
-                conn,
-                "SELECT 1 FROM slack_reviews WHERE lower(repo) = lower(?1) AND number = ?2 AND head = ?3
-                 AND created_at > ?4 AND reaction <> 'pending' AND executor = 'thread' AND own = 0
-                 AND lower(reviewer) = (SELECT lower(reviewer) FROM slack_reviews WHERE thread = ?5)
-                 AND json_valid(result) AND json_extract(result, '$.verdict') NOT IN ('failed', 'inconclusive')
-                 LIMIT 1",
-                params![
-                    followup.repo,
-                    followup.number,
-                    followup.head,
-                    iso_string(followup.verified_at),
-                    followup.thread
-                ],
-                |_| Ok(()),
-            )?
-            .is_some())
-        })
-    }
-
     /// Saves what a sweep observed or started on an open follow-up.
     pub fn save_review_followup(&self, followup: &ReviewFollowup) -> Result<(), StorageError> {
         self.with("save review follow-up", |conn| {

@@ -119,14 +119,6 @@ impl Slack {
             followup.verified_at = followup.verified_at.max(followup.replied_at);
             followup.runs = 0;
         }
-        // Any review of the push answers a request without a Slack thread. A thread waits for its own.
-        if followup.channel.is_empty()
-            && followup.head != followup.verified_head
-            && self.storage.followup_answered(&followup)?
-        {
-            followup.verified_head = followup.head.clone();
-            followup.verified_at = now;
-        }
         let changed = !passed
             && (followup.head != followup.verified_head
                 || followup.replied_at > followup.verified_at);

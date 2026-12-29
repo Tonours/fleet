@@ -308,12 +308,24 @@ const kinds: Record<string, string> = {
   pull: 'PR relue',
 };
 
+/** What an order did when it came to a phase. */
+const reached: Record<OrderPhase, string> = {
+  admitted: 'Ordre reçu',
+  planning: 'Plan commencé',
+  building: 'Code commencé',
+  checking: 'Contrôles attendus',
+  reviewing: 'Contrôles verts, en relecture',
+  ready: 'Tout est acquis, à toi de fusionner',
+  delivered: 'PR fusionnée',
+  abandoned: 'Ordre abandonné',
+};
+
 /** One line of the journal. */
 export function factText({ kind, phase, axis: read, round, status }: OrderFact): string {
   const review = `Relecture ${axis(read ?? '')}`;
   if (kind === 'review') return `${review} lancée${round ? `, tour ${round}` : ''}`;
   if (kind === 'review_end') return `${review} ${status === 'complete' ? 'rendue' : 'sans résultat'}${round ? `, tour ${round}` : ''}`;
-  if (phase) return kind === 'phase' || kind === 'pull' ? `Passe à : ${phases[phase]}` : `${kinds[kind] ?? kind} · ${phases[phase]}`;
+  if (phase) return kind === 'phase' || kind === 'pull' ? reached[phase] : `${kinds[kind] ?? kind} · ${phases[phase]}`;
   return kinds[kind] ?? kind;
 }
 

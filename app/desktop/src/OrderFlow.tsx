@@ -1,5 +1,5 @@
 import { ArrowUpRight, Check, Circle, CircleDot, Minus, X } from 'lucide-react';
-import { Fragment, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
+import { Fragment, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type SVGProps } from 'react';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
 import { Button, type Variant } from '#components/ui/button';
@@ -7,15 +7,22 @@ import { cn } from '#lib/utils';
 import { dateLabel, dated } from './board';
 import type { Member } from './desktop';
 import { age, axes, factText, fails, isGiven, pieceName, say, severity, span, took, type Check as Required, type FullOrder, type OrderRow, type Piece } from './factory';
-import { flowOf, main, markSays, tell, wayBack, type Flow, type Mark, type Step, type StepPhase } from './flow';
+import { asks, flowOf, main, markSays, tell, wayBack, type Flow, type Mark, type Step, type StepPhase } from './flow';
 import { useSecond } from './useOrders';
 import { useWebLink } from './WebLink';
 
 const signs: Partial<Record<Mark, typeof Check>> = { done: Check, bad: X, stopped: Minus };
 
+/** Its agent asks something. */
+const QuestionMark = (props: SVGProps<SVGSVGElement>) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round" {...props}>
+    <path d="M7.5 8.5a4.5 4.5 0 1 1 6.8 3.9c-1.4.8-2.3 1.6-2.3 3.1M12 20.5h.01" />
+  </svg>
+);
+
 /** The state of a step: the same mark on the line of an order and on its way. */
-export function Sign({ mark }: { mark: Mark }) {
-  const Icon = signs[mark];
+export function Sign({ mark, ask }: { mark: Mark; ask?: boolean }) {
+  const Icon = ask && mark === 'mine' ? QuestionMark : signs[mark];
   return (
     <span aria-hidden data-mark={mark} className="step-mark">
       {Icon && <Icon strokeWidth={2.75} />}
@@ -52,6 +59,9 @@ export function PullButton({ pr, merge, variant = 'outline', short }: { pr: NonN
 }
 
 type Tone = 'done' | 'bad' | 'run' | 'wait';
+const rank: Tone[] = ['bad', 'run', 'wait', 'done'];
+/** What failed first, then what goes on. */
+const ordered = <T,>(all: T[], tone: (one: T) => Tone) => [...all].sort((a, b) => rank.indexOf(tone(a)) - rank.indexOf(tone(b)));
 const icons: Record<Tone, [typeof Check, string]> = {
   done: [Check, 'text-success'],
   bad: [X, 'text-destructive'],
@@ -104,10 +114,10 @@ function Lines({ step, order, member, skew }: { step: Step; order: OrderRow; mem
   const checks = phase === 'checking' ? (order.pr?.checks ?? []) : [];
   const all: [string, Tone, string][] = checks.length
     ? checks.map(({ name, state }) => [name, checkTone[state], checkSays[state]])
-    : pieces.map((piece) => [shortPiece(piece.name), toneOf(piece), '']);
+    : // The plan is put away last, and says nothing of the review.
+      pieces.filter(({ name }) => name !== 'plan.archived').map((piece) => [shortPiece(piece.name), toneOf(piece), '']);
   if (mark === 'next') return <span className="line-clamp-3 text-muted-foreground">{all.map(([name]) => name).join(', ')}</span>;
-  const rank: Tone[] = ['bad', 'run', 'wait', 'done'];
-  const shown = [...all].sort((a, b) => rank.indexOf(a[1]) - rank.indexOf(b[1])).slice(0, all.length > 3 ? 2 : 3);
+  const shown = ordered(all, ([, tone]) => tone).slice(0, all.length > 3 ? 2 : 3);
   return (
     <span className="grid gap-0.5">
       {shown.map(([name, tone, says]) => (
@@ -169,7 +179,7 @@ const leads: Record<StepPhase, Partial<Record<Mark, string>> & { next: string }>
 
 type Review = FullOrder['reviews'][number];
 
-function Found({ axis, round: n, findings, questions, notReviewed, omitted }: Review) {
+function Found({ axis, round: n, findings, questions, notReviewed, omitted, refused }: Review & { refused: boolean }) {
   const all = [...(findings ?? []), ...(questions ?? [])];
   const unread = notReviewed ?? [];
   if (!all.length && !unread.length) return null;
@@ -180,8 +190,11 @@ function Found({ axis, round: n, findings, questions, notReviewed, omitted }: Re
         {n ? `, tour ${n}` : ''}
       </h4>
       {all.map((one, i) => (
-        <p key={i} className="m-0 max-w-[62ch] text-base whitespace-pre-line text-foreground">
-          <span className="font-medium">{severity(one.severity)}</span> · {one.text}
+        <p key={i} className="m-0 flex max-w-[64ch] gap-2 text-base whitespace-pre-line text-foreground">
+          <X aria-hidden className={cn('mt-1 size-4 shrink-0', refused ? 'text-destructive' : 'text-muted-foreground')} />
+          <span className="min-w-0">
+            <span className="font-medium">{severity(one.severity)}</span> · {one.text}
+          </span>
         </p>
       ))}
       {omitted > 0 && <p className="m-0 text-muted-foreground">{omitted} de plus dans le rapport.</p>}
@@ -209,10 +222,11 @@ function Panel({ step, order, work }: { step: Step; order: OrderRow & Partial<Fu
         {name}
         {ms !== undefined && <span className="text-sm/5 font-normal text-muted-foreground tabular-nums">{span(ms)} en tout</span>}
       </h3>
-      <p className="m-0 max-w-[62ch] text-base text-pretty text-foreground">{leads[phase][mark] ?? (mark === 'mine' || mark === 'stopped' ? leads[phase].now : undefined) ?? leads[phase].next}</p>
+      {/* The findings say it better. */}
+      {!(mark === 'bad' && reviews.some(({ findings }) => findings?.length)) && <p className="m-0 max-w-[62ch] text-base text-pretty text-foreground">{leads[phase][mark] ?? (mark === 'mine' || mark === 'stopped' ? leads[phase].now : undefined) ?? leads[phase].next}</p>}
       {checks.length > 0 && (
         <ul aria-label="Contrôles exigés" className="m-0 grid list-none gap-1.5 p-0">
-          {checks.map(({ name, state }) => (
+          {ordered(checks, ({ state }) => checkTone[state]).map(({ name, state }) => (
             <Item key={name} tone={checkTone[state]}>
               <span className="text-foreground">{name}</span>
               {checkSays[state] && <span className="text-muted-foreground"> · {checkSays[state]}</span>}
@@ -220,7 +234,7 @@ function Panel({ step, order, work }: { step: Step; order: OrderRow & Partial<Fu
           ))}
         </ul>
       )}
-      {reviews.map((one) => <Found key={one.axis} {...one} />)}
+      {reviews.map((one) => <Found key={one.axis} {...one} refused={mark === 'bad'} />)}
       {pieces.length > 0 && (
         <ul aria-label="Preuves" className="m-0 grid list-none gap-1.5 p-0">
           {pieces.map((piece) => <Proof key={piece.name} piece={piece} />)}
@@ -241,16 +255,16 @@ function Journal({ order, now }: { order: FullOrder; now: string }) {
   const facts = order.facts.filter(({ kind, phase }) => kind !== 'pull' || phase);
   const [known] = useState(facts.length);
   const rows = facts.map((fact, i) => (
-    <li key={i} className={cn('grid grid-cols-[minmax(0,1fr)_auto] gap-3', i >= known && 'arrive')}>
+    <li key={i} className={cn('flex gap-3', i >= known && 'arrive')}>
+      <time className="min-w-10 shrink-0 text-muted-foreground tabular-nums">{fact.at !== null && dateLabel(fact.at, now)}</time>
       <span>{factText(fact)}</span>
-      {fact.at !== null && <time className="text-muted-foreground tabular-nums">{dateLabel(fact.at, now)}</time>}
     </li>
   ));
   const latest = rows.slice(-8).reverse();
   const older = rows.slice(0, -8).reverse();
   return (
     <section aria-label="Journal de l’ordre" className="order-log grid content-start gap-2">
-      <h3 className="m-0 text-sm/6 font-medium text-muted-foreground">Journal de l’ordre</h3>
+      <h3 className="m-0 text-sm/5 font-medium text-muted-foreground">Journal de l’ordre</h3>
       <ol className="m-0 grid list-none gap-1.5 p-0">{latest}</ol>
       {(older.length > 0 || order.earlier > 0) && (
         <Disclosure summary="Plus ancien" className="border-0">
@@ -335,7 +349,8 @@ export function OrderFlow({ order, full, member, by, now, skew, offline, work, a
       )}
 
       <div className="order-way" data-from={way.from} data-on={way.on || undefined}>
-        {order.closedAt === null && (
+        {/* Once all is given nothing goes back. */}
+        {at < 4 && order.closedAt === null && (
           <>
             <i aria-hidden />
             <span>{way.words}</span>
@@ -364,10 +379,10 @@ export function OrderFlow({ order, full, member, by, now, skew, offline, work, a
                 onClick={() => look(step.phase === main(flow) ? undefined : step.phase)}
               >
                 <span className="flex items-center gap-2 text-base font-semibold">
-                  <Sign mark={step.mark} />
+                  <Sign mark={step.mark} ask={asks(order)} />
                   <span className="min-w-0 truncate" data-part="step-name">{name}</span>
                   {here && !offline && (
-                    <span className="ml-auto text-sm/5 font-normal">
+                    <span data-part="step-time" className="ml-auto text-sm/5 font-normal whitespace-nowrap">
                       <Since at={order.movedAt} skew={skew} />
                     </span>
                   )}
@@ -406,10 +421,10 @@ export function OrderFlow({ order, full, member, by, now, skew, offline, work, a
 }
 
 /** The five marks of an order on its line, for who sees them. The words are said beside. */
-export function Marks({ flow }: { flow: Flow }) {
+export function Marks({ flow, ask }: { flow: Flow; ask: boolean }) {
   return (
     <span aria-hidden className="order-marks">
-      {flow.steps.map(({ phase, mark }) => <Sign key={phase} mark={mark} />)}
+      {flow.steps.map(({ phase, mark }) => <Sign key={phase} mark={mark} ask={ask} />)}
     </span>
   );
 }

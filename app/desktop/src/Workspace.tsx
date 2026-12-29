@@ -59,7 +59,7 @@ import { Access } from './AccessDialog';
 import { exactSubjectKey, observedAgents, revalidateAgentRef, threadLinks, toldApart, type ObservedAgent } from './agents';
 import { ThreadLinks, type ThreadLink } from './Markdown';
 import { Blockages } from './BlockagesDialog';
-import { Factory } from './Factory';
+import { Factory } from './FactorySpace';
 import { useOrders } from './useOrders';
 import { Queue } from './QueueDialog';
 import { ResultDialog } from './ResultDialog';

@@ -177,7 +177,7 @@ export function Factory({ scope, connection, orders, shown, answer, work }: Prop
                     , {step.name} {markSays[step.mark]}
                   </span>
                 </button>
-                <Marks flow={flow} />
+                <Marks flow={flow} ask={asks(one)} />
                 <span className="order-doing">
                   {/* What the owner can do at once says more than the state. */}
                   {mine && one.phase === 'ready' && one.pr ? (
@@ -314,7 +314,7 @@ export function Factory({ scope, connection, orders, shown, answer, work }: Prop
                 key={id}
                 variant="ghost"
                 aria-current={view === id || undefined}
-                className="aria-[current]:bg-secondary aria-[current]:text-foreground"
+                className="rounded-none aria-[current]:text-foreground aria-[current]:shadow-[inset_0_-2px_var(--foreground)]"
                 onClick={() => show(id)}
               >
                 {name}

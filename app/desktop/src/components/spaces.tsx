@@ -80,7 +80,7 @@ export function Spaces({
               <span
                 aria-hidden
                 data-part="shortcut-hint"
-                className="pointer-events-none absolute top-full left-1/2 z-30 mt-1 hidden -translate-x-1/2 items-center gap-1 rounded-sm bg-popover px-1.5 py-0.5 font-normal whitespace-nowrap text-muted-foreground shadow-overlay min-[50rem]:group-hover:inline-flex min-[50rem]:group-focus-visible:inline-flex"
+                className="pointer-events-none absolute top-full left-1/2 z-30 mt-1 hidden -translate-x-1/2 items-center gap-1 rounded-sm bg-popover px-1.5 py-0.5 font-normal whitespace-nowrap text-muted-foreground shadow-overlay min-[50rem]:group-[:not([aria-current]):hover]:inline-flex min-[50rem]:group-focus-visible:inline-flex"
               >
                 <span>Touche</span>
                 <Kbd>{keyOf(id, ids)}</Kbd>

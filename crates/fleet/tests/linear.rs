@@ -2827,6 +2827,71 @@ fn a_go_for_a_coordinator_starts_no_order() {
     });
 }
 
+/// An order and a thread of other projects, with the name of a ticket.
+fn others_named(storage: &Storage, slug: &str) {
+    let thread = |id: &str, project: &str| NewThread {
+        id: id.into(),
+        project: project.into(),
+        slug: slug.into(),
+        repo: Some(REPO.into()),
+        dir: "/tmp".into(),
+        task: "t".into(),
+        created_by: "owner".into(),
+        kind: None,
+        parent: None,
+        model: None,
+        effort: None,
+        harness: None,
+        profile: None,
+        done_when: None,
+    };
+    let order = NewOrder {
+        id: "o-other".into(),
+        request: "other".into(),
+        tier: "standard".into(),
+        recipe: "{}".into(),
+        recipe_digest: "d".into(),
+    };
+    storage
+        .record_order_thread(&thread("or-other", "other"), &order)
+        .expect("other order");
+    storage
+        .record_thread(&thread("th-other", "another"))
+        .expect("other thread");
+}
+
+#[test]
+fn an_order_start_that_left_nothing_starts_again_and_takes_no_other_thread() {
+    run(async {
+        let fake = fake();
+        let one = issue("i-1", "ENG-1");
+        fake.linear_sees(&[&one]);
+        let linear = fake.factory();
+        linear.linear.poll().await;
+        let cut = TicketPatch {
+            state: Some(TicketState::Starting),
+            starting_at: Some(Some("2000-01-01T00:00:00.000Z".to_string())),
+            ..Default::default()
+        };
+        fake.storage
+            .set_ticket("i-1", &cut, "2026-10-27T09:00:00.000Z")
+            .expect("cut");
+        others_named(&fake.storage, "eng-1");
+        linear.stop().await;
+        let linear = fake.factory();
+        linear.start().expect("start");
+        let ticket = fake.ticket("i-1");
+        assert_eq!(ticket.state, TicketState::Queued);
+        assert_eq!(ticket.thread, None);
+        for _ in 0..3 {
+            linear.poll().await;
+        }
+        let ticket = fake.ticket("i-1");
+        assert_eq!(ticket.state, TicketState::Started);
+        assert_eq!(ticket.thread.as_deref(), Some("or-eng-1"));
+    });
+}
+
 #[test]
 fn an_order_start_cut_by_a_restart_is_adopted_and_a_ticket_that_leaves_closes_it() {
     run(async {
@@ -2845,25 +2910,7 @@ fn an_order_start_cut_by_a_restart_is_adopted_and_a_ticket_that_leaves_closes_it
         fake.storage
             .set_ticket("i-1", &cut, "2026-10-27T09:00:00.000Z")
             .expect("cut");
-        // Another thread took the ticket's name since.
-        fake.storage
-            .record_thread(&NewThread {
-                id: "th-other".into(),
-                project: "other".into(),
-                slug: "eng-1".into(),
-                repo: None,
-                dir: "/tmp".into(),
-                task: "t".into(),
-                created_by: "owner".into(),
-                kind: None,
-                parent: None,
-                model: None,
-                effort: None,
-                harness: None,
-                profile: None,
-                done_when: None,
-            })
-            .expect("other thread");
+        others_named(&fake.storage, "eng-1");
         linear.stop().await;
         let linear = fake.factory();
         linear.start().expect("start");
@@ -2878,7 +2925,8 @@ fn an_order_start_cut_by_a_restart_is_adopted_and_a_ticket_that_leaves_closes_it
             linear.poll().await;
         }
         assert_eq!(fake.ticket("i-1").state, TicketState::Stopped);
-        assert!(fake.storage.open_orders().expect("open").is_empty());
+        let open = fake.storage.open_orders().expect("open");
+        assert!(open.iter().all(|order| order.id == "o-other"));
         let order = fake.storage.order("o-eng-1").expect("read").expect("order");
         assert_eq!(order.phase, OrderPhase::Abandoned);
     });

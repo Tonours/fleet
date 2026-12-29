@@ -101,7 +101,7 @@ With `orders: true` in the `linear` key of the team's project, a ticket that you
 
 ### What your go covers
 
-The approval is bound to the ticket ID and content, team, project, repository, branch, the specialist, the order's project or the coordinator it goes to, start number and ticket revision. A change to any of them, a specialist registered for the repository or `orders` turned on included, requires a new approval. A Linear update that changes none of them only makes fleet read the ticket again.
+The approval is bound to the ticket ID and content, team, project, repository, branch, the specialist, the order's project or the coordinator it goes to, start number and ticket revision. A change to any of them, a specialist registered for the repository or `orders` turned on included, requires a new approval. `@fleet fix` names a ticket and no destination: during its 2 hours it gives that new approval too ([ADR 0051](adr/0051-a-slack-fix-is-the-owners-go-for-a-linear-ticket.md)). A Linear update that changes none of them only makes fleet read the ticket again.
 
 Who may start a thread on a ticket's branch:
 

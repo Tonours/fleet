@@ -821,8 +821,8 @@ pub fn specialist_task(
 }
 
 /// The newest thread of `ticket`'s slug since its start: its worker, or its
-/// coordinator. One in the intake project wins, then that of the ticket's order;
-/// else a top-level worker started in another project counts.
+/// coordinator. One in the intake project wins; else a top-level worker
+/// started in another project counts.
 pub fn ticket_thread(
     storage: &Storage,
     intake: &str,
@@ -845,10 +845,7 @@ pub fn ticket_thread(
     let since = ticket.starting_at.as_deref().unwrap_or("");
     match storage.newest_thread(intake, &slug, since)? {
         Some(thread) => Ok(Some(thread)),
-        None => match storage.newest_order_thread(&order_slug(ticket), since)? {
-            Some(thread) => Ok(Some(thread)),
-            None => storage.newest_thread_anywhere(&slug, since),
-        },
+        None => storage.newest_thread_anywhere(&slug, since),
     }
 }
 
@@ -3186,8 +3183,23 @@ impl Linear {
         }))
     }
 
+    /// The thread that the start of `ticket` left. One that goes to an order has
+    /// only its order's: without it, it starts again.
+    fn left_by_start(&self, ticket: &TicketRecord) -> Result<Option<ThreadRecord>, StorageError> {
+        if ticket.specialist.is_none()
+            && let Some(triage) = triage_of(ticket)
+            && let Goes::Order(project) = self.goes(ticket, &triage)?
+        {
+            let since = ticket.starting_at.as_deref().unwrap_or("");
+            return self
+                .storage()
+                .newest_order_thread(&project, &order_slug(ticket), since);
+        }
+        ticket_thread(self.storage(), &self.deps.intake.slug, ticket)
+    }
+
     fn adopt(&self, ticket: &TicketRecord, error: Option<&str>) -> Result<bool, StorageError> {
-        let mut found = ticket_thread(self.storage(), &self.deps.intake.slug, ticket)?;
+        let mut found = self.left_by_start(ticket)?;
         if found.is_none()
             && !self
                 .storage()

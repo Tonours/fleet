@@ -1,0 +1,348 @@
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { StatusLabel } from '#components/status-label';
+import { Button } from '#components/ui/button';
+import { NativeSelect } from '#components/ui/native-select';
+import { cn } from '#lib/utils';
+import { dateLabel, dated } from './board';
+import type { Member, Scope } from './desktop';
+import { providerLabel } from './Conversation';
+import { ordersOf, ranked, type OrderRow } from './factory';
+import { Acts, LineEditor, NewOrder } from './FactoryLine';
+import { Studied } from './FactoryStudy';
+import { asks, doing, flowOf, markSays, tell } from './flow';
+import { Marks, OrderFlow, PullButton, Since } from './OrderFlow';
+import { useOrder, type Orders } from './useOrders';
+
+type View = 'open' | 'closed' | 'study' | 'lines' | 'new';
+
+interface Props {
+  scope: Scope;
+  /** The daemon run and the link it was read through, or null while the link is down. */
+  connection: string | null;
+  orders: Orders;
+  /** The space is on screen. */
+  shown: boolean;
+  /** Leads to the question that the agent of an order asks, when it waits for an answer. */
+  answer: (thread?: string) => (() => void) | undefined;
+  /** Opens the terminal of the agent of an order. */
+  work: (thread?: string) => (() => void) | undefined;
+}
+
+/** The lines slide to their new place when their order changes. Nothing moves at the first drawing. */
+function useSlide(ids: string) {
+  const list = useRef<HTMLUListElement>(null);
+  const places = useRef(new Map<string, number>());
+  useLayoutEffect(() => {
+    const before = places.current;
+    const rows = [...(list.current?.querySelectorAll<HTMLElement>('[data-order]') ?? [])];
+    places.current = new Map(rows.map((row) => [row.dataset.order!, row.offsetTop]));
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    for (const row of rows) {
+      const from = before.get(row.dataset.order!);
+      if (from !== undefined && from !== row.offsetTop)
+        row.animate([{ translate: `0 ${from - row.offsetTop}px` }, { translate: 'none' }], { duration: 200, easing: 'cubic-bezier(0.2, 0, 0, 1)' });
+    }
+  }, [ids]);
+  return list;
+}
+
+/**
+ * The factory: every order on one line, then the chosen one with its way in five steps. The daemon alone moves an
+ * order, and this space follows it.
+ */
+export function Factory({ scope, connection, orders, shown, answer, work }: Props) {
+  const { page, past, skew } = orders;
+  const [view, setView] = useState<View>('open');
+  const [picked, pick] = useState<string>();
+  const [line, setLine] = useState<string>();
+  const now = scope.board.at;
+  const offline = !connection;
+  /** What the owner may do here, and not only see. */
+  const acts = !!scope.board.desktop.lines;
+  /** A project can stop taking orders while one of its own goes on. */
+  const own = acts && !!page?.projects.length;
+  const study = acts ? page?.study : undefined;
+  const studied = study && (own || study.last || study.unread > 0) ? study : undefined;
+  const proposed = study?.improvements.filter(({ state }) => state === 'open').length ?? 0;
+  const lessons = Object.values(page?.lessons ?? {}).reduce((all, n) => all + n, 0);
+  const open = page?.open ?? [];
+  const waiting = open.filter(({ who }) => who === 'owner').length;
+  /** The one being read stays when it closes, until the owner goes elsewhere. */
+  const rows = view === 'closed' ? past.rows : [...ranked(open), ...past.rows.filter(({ id }) => id === picked)];
+  const listed = view === 'open' || view === 'closed';
+  const row = listed ? (rows.find(({ id }) => id === picked) ?? rows[0]) : undefined;
+  const { read, lost } = useOrder(scope, shown ? connection : null, row?.id, `${page?.mark ?? row?.movedAt}|${orders.acted}`);
+  const list = useSlide(view + rows.map(({ id }) => id).join());
+  const members = scope.board.desktop.missions.flatMap((mission) => mission.members);
+  const memberOf = ({ threadId }: OrderRow): Member | undefined => (threadId ? members.find(({ id }) => id === threadId) : undefined);
+  const byOf = (order: OrderRow) => {
+    const harness = memberOf(order)?.pane?.harness;
+    return harness ? providerLabel(harness) : 'Son agent';
+  };
+  const show = (next: View) => {
+    setView(next);
+    pick(undefined);
+  };
+  const choose = (id: string) => {
+    if (id !== picked) pick(id);
+  };
+  const toRow = () => list.current?.querySelector<HTMLElement>('[aria-current=true]')?.focus();
+
+  function key(e: KeyboardEvent) {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !(e.target instanceof HTMLElement) || !e.target.matches('[data-item]')) return;
+    const names = [...e.currentTarget.querySelectorAll<HTMLElement>('[data-item]')];
+    const at = names.indexOf(e.target);
+    const to = { ArrowUp: at - 1, ArrowDown: at + 1, Home: 0, End: names.length - 1 }[e.key];
+    if (to !== undefined) names[Math.max(0, Math.min(names.length - 1, to))].focus();
+    else if (e.key === 'ArrowRight') document.querySelector<HTMLElement>('#factory-pane [role=tab][aria-selected=true]')?.focus();
+    else return;
+    e.preventDefault();
+  }
+
+  const views: { id: View; name: string; count?: number }[] = [
+    { id: 'open', name: 'En cours' },
+    ...(past.rows.length ? [{ id: 'closed' as const, name: 'Terminés' }] : []),
+    ...(studied ? [{ id: 'study' as const, name: 'Améliorer', count: proposed }] : []),
+    ...(own ? [{ id: 'lines' as const, name: 'Lignes', count: lessons }] : []),
+  ];
+  const project = line && page?.projects.includes(line) ? line : page?.projects[0];
+
+  let body: ReactNode = null;
+  if (page && listed && !row)
+    body = (
+      <div className="grid max-w-[34rem] justify-items-start gap-3 py-16">
+        <h2 className="m-0 text-2xl font-semibold tracking-tight text-foreground">{page.projects.length ? 'Aucun ordre en cours' : 'Aucun projet ne prend d’ordre'}</h2>
+        <p className="m-0 text-base text-muted-foreground">
+          {page.projects.length ? (
+            <>
+              Un ordre porte une demande jusqu’à une PR prête à fusionner : plan, code, contrôles, relecture. La fusion reste à toi.
+              {!own && (
+                <>
+                  {' '}
+                  Lance le premier avec <code>{`fleet order start ${page.projects[0]} --slug <nom> --task "<demande>"`}</code>.
+                </>
+              )}
+            </>
+          ) : (
+            <>
+              Pour ouvrir l’usine à un projet, ajoute dans son fichier de configuration la ligne <code>orders: true</code>.
+            </>
+          )}
+        </p>
+        {own && (
+          <Button variant="outline" onClick={() => show('new')}>
+            Écrire le premier ordre
+          </Button>
+        )}
+      </div>
+    );
+  else if (page && row) {
+    const again = answer(row.threadId);
+    const merge = row.who === 'owner' && row.phase === 'ready';
+    const pull = row.pr && <PullButton pr={row.pr} merge={merge} variant={merge ? 'default' : 'outline'} />;
+    const reply = asks(row) && again && (
+      <Button variant="default" onClick={again}>
+        Répondre
+      </Button>
+    );
+    body = (
+      <>
+        <ul ref={list} aria-label="Ordres" className="order-rows" onKeyDown={key}>
+          <li aria-hidden className="order-row order-heads">
+            <span>Ordre</span>
+            <span className="order-marks">{['Plan', 'Code', 'Contrôles', 'Relecture', 'Fusion'].map((name) => <span key={name}>{name}</span>)}</span>
+            <span>{view === 'open' ? 'Maintenant' : 'Issue'}</span>
+          </li>
+          {rows.map((one) => {
+            const flow = flowOf(one);
+            const mine = one.who === 'owner';
+            const step = flow.steps[Math.min(flow.at, 4)];
+            const reach = mine && asks(one) ? answer(one.threadId) : undefined;
+            return (
+              <li key={one.id} data-order={one.id} data-chosen={one === row || undefined} className="order-row">
+                <button
+                  type="button"
+                  data-item
+                  aria-current={one === row || undefined}
+                  className="order-pick"
+                  onFocus={() => choose(one.id)}
+                  onClick={() => choose(one.id)}
+                >
+                  <span className="truncate text-base">{one.title ?? one.slug}</span>
+                  <span className="shrink-0 text-muted-foreground">
+                    {one.project}
+                    {one.pr && ` #${one.pr.number}`}
+                  </span>
+                  <span className="sr-only">
+                    , {step.name} {markSays[step.mark]}
+                  </span>
+                </button>
+                <Marks flow={flow} />
+                <span className="order-doing">
+                  {/* What the owner can do at once says more than the state. */}
+                  {mine && one.phase === 'ready' && one.pr ? (
+                    <PullButton pr={one.pr} merge short />
+                  ) : reach ? (
+                    <Button variant="outline" className="py-0.25" onClick={reach}>
+                      Répondre
+                    </Button>
+                  ) : (
+                    <span className={cn('truncate', mine && 'font-medium')}>{doing(one, flow)}</span>
+                  )}
+                  {one.closedAt !== null ? (
+                    <span className="shrink-0 text-muted-foreground tabular-nums">{dateLabel(one.closedAt, now)}</span>
+                  ) : (
+                    !offline && <Since at={one.movedAt} skew={skew} />
+                  )}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+        {view === 'closed' && past.next && (
+          <Button variant="ghost" className="mt-1 -ml-3" aria-disabled={orders.busy || offline} onClick={() => void orders.more()}>
+            Plus anciens
+          </Button>
+        )}
+        <div role="status" className="empty:hidden">
+          {lost && !offline && (
+            <StatusLabel as="p" tone="warning" className="mt-3 mb-0">
+              {lost}
+              {read && `. Le journal et les remarques datent ${dated('de', read.at, now)}.`}
+            </StatusLabel>
+          )}
+        </div>
+        <p role="status" className="sr-only">
+          {row.title ?? row.slug} : {tell(row, flowOf(row), byOf(row))[0]}
+        </p>
+        <OrderFlow
+          key={row.id}
+          order={row}
+          full={read?.order}
+          member={memberOf(row)}
+          by={byOf(row)}
+          now={now}
+          skew={skew}
+          offline={offline}
+          work={work(row.threadId)}
+          up={toRow}
+          acts={
+            acts && row.closedAt === null ? (
+              <Acts scope={scope} order={row} offline={offline} acted={orders.act}>
+                {reply}
+                {pull}
+              </Acts>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                {reply}
+                {pull}
+              </div>
+            )
+          }
+        />
+      </>
+    );
+  } else if (page && view === 'study' && studied)
+    body = (
+      <Studied
+        scope={scope}
+        study={studied}
+        now={now}
+        offline={offline}
+        acted={orders.act}
+        opens={(id) => {
+          const to = open.some((one) => one.id === id) ? 'open' : past.rows.some((one) => one.id === id) ? 'closed' : undefined;
+          return to && (() => {
+            show(to);
+            pick(id);
+          });
+        }}
+      />
+    );
+  else if (page && view === 'lines' && project)
+    body = (
+      <>
+        {page.projects.length > 1 && (
+          <label className="mb-6 grid w-fit gap-1">
+            Projet
+            <NativeSelect value={project} onChange={(e) => setLine(e.currentTarget.value)}>
+              {page.projects.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                  {page.lessons[name] ? ` · ${page.lessons[name]} ${page.lessons[name] > 1 ? 'propositions' : 'proposition'}` : ''}
+                </option>
+              ))}
+            </NativeSelect>
+          </label>
+        )}
+        <LineEditor key={project} scope={scope} project={project} offline={offline} />
+      </>
+    );
+  else if (page && view === 'new')
+    body = (
+      <NewOrder
+        scope={scope}
+        projects={page.projects}
+        offline={offline}
+        started={(id) => {
+          orders.act();
+          show('open');
+          pick(id);
+        }}
+      />
+    );
+
+  return (
+    <section aria-label="Usine" data-part="factory" className="column scroller h-full min-w-0 wrap-anywhere [overflow-anchor:none]">
+      <header data-part="factory-head">
+        <h1
+          tabIndex={-1}
+          className="m-0 text-base font-semibold outline-none"
+          onKeyDown={(e) => {
+            if (e.key !== 'ArrowDown' || !row) return;
+            e.preventDefault();
+            toRow();
+          }}
+        >
+          {!page ? 'Usine' : open.length ? ordersOf(open.length) : 'Rien en cours'}
+          {waiting > 0 && `, ${waiting} pour toi`}
+        </h1>
+        {views.length > 1 && (
+          <nav aria-label="Vues de l’usine" className="flex flex-wrap gap-1">
+            {views.map(({ id, name, count }) => (
+              <Button
+                key={id}
+                variant="ghost"
+                aria-current={view === id || undefined}
+                className="aria-[current]:bg-secondary aria-[current]:text-foreground"
+                onClick={() => show(id)}
+              >
+                {name}
+                {!!count && (
+                  <span className="tabular-nums">
+                    {count}
+                    <span className="sr-only"> {count > 1 ? 'propositions' : 'proposition'}</span>
+                  </span>
+                )}
+              </Button>
+            ))}
+          </nav>
+        )}
+        {own && (
+          <Button variant="outline" className="ml-auto" aria-pressed={view === 'new'} onClick={() => show('new')}>
+            Nouvel ordre
+          </Button>
+        )}
+      </header>
+      <div role="status" className="empty:hidden">
+        {!page && !orders.failure && <p className="my-6 text-muted-foreground">Lecture des ordres…</p>}
+        {orders.failure && (
+          <StatusLabel as="p" tone="warning" className="my-3">
+            {orders.failure}.{page && ` Les ordres continuent, cette page date ${dated('de', page.at, now)}.`}
+          </StatusLabel>
+        )}
+      </div>
+      <div className={cn('pb-10', !listed && 'max-w-[44rem] pt-6')}>{body}</div>
+    </section>
+  );
+}

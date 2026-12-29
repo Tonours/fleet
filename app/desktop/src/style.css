@@ -322,14 +322,14 @@
   [data-part=opening] { margin-inline: calc(-1 * var(--inset)); background: var(--background) }
   [data-part=opening] h1 { white-space: normal }
   /* One button is filled at a time: the answer that is ready goes before the message, unless the page of an agent covers it. */
-  [data-part=split]:has([data-part=priority] [data-variant=default]) :is([data-part=composer], #side-pane > :not([data-settled])) [data-variant=default] {
+  [data-part=split]:has(:is([data-part=priority], #factory-pane) [data-variant=default]) :is([data-part=composer], #side-pane > :not([data-settled])) [data-variant=default] {
     border-color: var(--input);
     background: var(--background);
     color: var(--foreground);
     box-shadow: none;
   }
-  [data-part=split]:has([data-part=priority] [data-variant=default]) :is([data-part=composer], #side-pane > :not([data-settled])) [data-variant=default]:hover { background: var(--accent) }
-  [data-part=split]:has([data-part=priority] [data-variant=default]) :is([data-part=composer], #side-pane > :not([data-settled])) [data-variant=default]:focus-visible { background: var(--surface-strong) }
+  [data-part=split]:has(:is([data-part=priority], #factory-pane) [data-variant=default]) :is([data-part=composer], #side-pane > :not([data-settled])) [data-variant=default]:hover { background: var(--accent) }
+  [data-part=split]:has(:is([data-part=priority], #factory-pane) [data-variant=default]) :is([data-part=composer], #side-pane > :not([data-settled])) [data-variant=default]:focus-visible { background: var(--surface-strong) }
   /* What is new in a column appears in its place. */
   @media (prefers-reduced-motion: no-preference) {
     .appear { animation: appear var(--settle) var(--out) }
@@ -456,6 +456,19 @@
     }
     #side-pane > aside > [data-part=head] h2 { font-size: 0.875rem; line-height: 1.25rem }
   }
+  /* The factory: its orders on the left, the conversation on the right. Under 75rem it is alone. */
+  [data-part=split] > #factory-pane { display: none; min-width: 0; min-height: 0 }
+  [data-part=split]:has([data-part=workspace][data-factory]) > #factory-pane { display: block; grid-area: 1 / 1 }
+  [data-part=split]:has([data-part=workspace][data-factory]) [data-part=priority] { display: none }
+  @media (width < 75rem) {
+    [data-part=split]:has([data-part=workspace][data-factory]) > :first-child { display: none }
+  }
+  @media (min-width: 75rem) {
+    [data-part=split]:has([data-part=workspace][data-factory]) {
+      grid-template-columns: minmax(0, 1fr) clamp(24rem, 26vw, 28rem);
+      > :first-child { --inset: 1.5rem; grid-area: 1 / 2; border-left: 1px solid var(--border) }
+    }
+  }
   /* A desk goes from one edge of the window to the other, and each of its columns has its own insets. */
   .decision-desk {
     /* Its insets do not take room from the words of its list. */
@@ -470,6 +483,222 @@
   @media (min-width: 64rem) {
     .decision-desk { min-height: 100cqh }
     :where(.decision-desk > *) { --inset: var(--column) }
+  }
+}
+
+/* The factory. An order is a line, and the chosen one is drawn under them: five steps joined from left to right, a frame
+   on the one where it is, and over them the way back to the code. A colour is a sign or a line, never a ground. */
+@layer components {
+  [data-part=factory] {
+    container: factory / inline-size;
+    /* The line of its head goes on beside the scroll bar. */
+    background: linear-gradient(var(--border), var(--border)) 0 calc(var(--head, 3.5rem) - 1px) / 100% 1px no-repeat;
+  }
+  [data-part=factory-head] {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1.5rem;
+    min-height: var(--head, 3.5rem);
+    margin-inline: calc(-1 * var(--inset));
+    padding: 0.5rem var(--inset);
+    border-bottom: 1px solid var(--border);
+    background: var(--background);
+  }
+  .step-mark {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 1.25rem;
+    height: 1.25rem;
+    border: 1.5px solid var(--edge);
+    border-radius: 50%;
+    background: var(--background);
+    > svg { width: 0.75rem; height: 0.75rem }
+    &:is([data-mark=now], [data-mark=mine])::after { content: ""; width: 0.375rem; height: 0.375rem; border-radius: 50%; background: currentColor }
+    &[data-mark=done] { border-color: var(--success); color: var(--success) }
+    &[data-mark=now] { border-color: var(--foreground); background: var(--foreground); color: var(--background) }
+    &[data-mark=mine] { border-color: var(--attention); color: var(--attention) }
+    &[data-mark=bad] { border-color: var(--destructive); color: var(--destructive) }
+    &[data-mark=again] { border-color: var(--input); border-style: dashed }
+    &[data-mark=stopped] { border-color: var(--input); color: var(--muted-foreground) }
+  }
+
+  .order-rows { margin: 0.5rem -0.75rem 0; padding: 0; list-style: none }
+  .order-row {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 24rem minmax(13rem, 0.5fr);
+    align-items: center;
+    gap: 1rem;
+    min-height: 2.625rem;
+    padding: 0 0.75rem;
+    border-radius: 6px;
+    &:not(.order-heads, [data-chosen]):hover { background: var(--surface-subtle) }
+    &[data-chosen] { background: var(--secondary) }
+    & + &:not([data-chosen], [data-chosen] + *)::before { content: ""; position: absolute; inset: 0 0.75rem auto; height: 1px; background: var(--border) }
+  }
+  .order-heads { min-height: 1.75rem; color: var(--muted-foreground) }
+  .order-pick {
+    display: flex;
+    align-items: baseline;
+    gap: 0.625rem;
+    min-width: 0;
+    text-align: left;
+    cursor: pointer;
+    /* The whole line is its target. */
+    &::after { content: ""; position: absolute; inset: 0; border-radius: 6px }
+    &:focus-visible { background: none }
+    &:focus-visible::after { box-shadow: inset 0 0 0 2px var(--foreground) }
+    [data-chosen] > & > :first-child { font-weight: 600 }
+  }
+  .order-marks {
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    > * { position: relative; justify-self: center; white-space: nowrap }
+    .order-row:not(.order-heads) &::before { content: ""; position: absolute; inset: 50% 10% auto; height: 1px; background: var(--edge) }
+  }
+  .order-doing {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.625rem;
+    min-width: 0;
+    > button { position: relative; z-index: 1 }
+  }
+
+  .order-one { margin-top: 1rem; padding-top: 1.5rem; border-top: 1px solid var(--border) }
+  .order-way, .order-flow { --gap: 2rem; --step: calc((100% - 4 * var(--gap)) / 5) }
+  .order-way {
+    position: relative;
+    height: 2.5rem;
+    margin-top: 0.75rem;
+    color: var(--muted-foreground);
+    > i {
+      position: absolute;
+      inset: 1.125rem calc(var(--step) * 1.5 + var(--gap)) 0;
+      border: 1.5px solid var(--edge);
+      border-bottom: 0;
+      border-radius: 6px 6px 0 0;
+      &::after {
+        content: "";
+        position: absolute;
+        left: -1px;
+        bottom: 1px;
+        width: 0.45rem;
+        height: 0.45rem;
+        border: solid var(--edge);
+        border-width: 0 1.5px 1.5px 0;
+        transform: translateX(-50%) rotate(45deg);
+      }
+    }
+    > span { position: absolute; top: 0.5rem; left: 50%; translate: -50%; padding-inline: 0.625rem; background: var(--background); white-space: nowrap }
+    &[data-from=checking] {
+      > i { right: 50% }
+      > span { left: calc((var(--step) * 1.5 + var(--gap) + 50%) / 2) }
+    }
+    &[data-on] {
+      color: var(--destructive);
+      font-weight: 500;
+      > i, > i::after { border-color: var(--destructive) }
+    }
+  }
+  .order-flow {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) repeat(4, var(--gap) minmax(0, 1fr));
+    padding-bottom: 1.25rem;
+    border-bottom: 1px solid var(--border);
+  }
+  .order-step {
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+    min-width: 0;
+    min-height: 8.5rem;
+    padding: 0.75rem 0.875rem;
+    border: 1px solid var(--edge);
+    border-radius: 6px;
+    text-align: left;
+    cursor: pointer;
+    &:hover { background: var(--surface-subtle) }
+    &:is([data-mark=next], [data-mark=again]) { border-style: dashed }
+    &[aria-selected=true] { border-color: var(--input) }
+    &:is([data-mark=next], [data-mark=again]):not([aria-selected=true]) [data-part=step-name] { font-weight: 500; color: var(--muted-foreground) }
+  }
+  .order-link {
+    position: relative;
+    align-self: center;
+    height: 1.5px;
+    margin-inline: 0.3rem;
+    background: var(--edge);
+    color: var(--edge);
+    &::after {
+      content: "";
+      position: absolute;
+      top: 50%;
+      right: 0;
+      width: 0.45rem;
+      height: 0.45rem;
+      border: solid;
+      border-width: 1.5px 1.5px 0 0;
+      transform: translateY(-50%) rotate(45deg);
+    }
+    &[data-done] { background: var(--foreground); color: var(--foreground) }
+  }
+  /* The frame is where the change is, the line under the steps is what is read below. They slide, nothing else does. */
+  .order-cursor, .order-read { position: absolute; left: 0; width: var(--step); pointer-events: none }
+  .order-cursor {
+    inset-block: 0 1.25rem;
+    border: 2px solid var(--foreground);
+    border-radius: 6px;
+    translate: calc(var(--at) * (100% + var(--gap)));
+    &[data-mine] { border-color: var(--attention) }
+  }
+  .order-read { bottom: -1px; height: 2px; background: var(--foreground); translate: calc(var(--read) * (100% + var(--gap))) }
+  @media (prefers-reduced-motion: no-preference) {
+    .order-cursor, .order-read { transition: translate 200ms var(--out), border-color var(--quick) var(--out) }
+    .order-row, .order-step { transition: background-color var(--quick) var(--out) }
+  }
+  .order-under {
+    display: grid;
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+    gap: 2rem;
+    padding-top: 1.25rem;
+    > .order-log { padding-left: 2rem; border-left: 1px solid var(--border) }
+  }
+  @container factory (width < 72rem) {
+    .order-way, .order-flow { --gap: 1.375rem }
+    .order-step { padding: 0.625rem 0.75rem }
+    .order-link { margin-inline: 0.15rem }
+    .order-row { grid-template-columns: minmax(0, 1fr) 20.5rem 12.5rem; gap: 0.75rem }
+  }
+  /* Too narrow for five steps side by side: they go down the page. */
+  @container factory (width < 52rem) {
+    .order-heads, .order-heads + .order-row::before { display: none }
+    .order-row { grid-template-columns: minmax(0, 1fr) auto; gap: 0.375rem 1rem; padding-block: 0.625rem }
+    .order-pick { grid-column: 1 / -1 }
+    .order-marks { width: 11rem }
+    .order-way {
+      height: auto;
+      margin-block: 1rem 0.5rem;
+      > i { display: none }
+      > span, &[data-from=checking] > span { position: static; translate: none; padding: 0; white-space: normal }
+    }
+    .order-flow { grid-template-columns: minmax(0, 1fr) }
+    .order-step { min-height: 0 }
+    .order-step[data-here] { box-shadow: 0 0 0 1px var(--foreground); border-color: var(--foreground) }
+    .order-step[data-here][data-mark=mine] { box-shadow: 0 0 0 1px var(--attention); border-color: var(--attention) }
+    .order-cursor, .order-read { display: none }
+    .order-step[aria-selected=true]:not([data-here]) { box-shadow: inset 2px 0 var(--foreground) }
+    .order-link { justify-self: center; width: 1.5px; height: 1.125rem; margin: 0.2rem 0 }
+    .order-link::after { top: auto; right: auto; bottom: 0; left: 50%; transform: translateX(-50%) rotate(135deg) }
+    .order-under { grid-template-columns: minmax(0, 1fr) }
+    .order-under > .order-log { padding: 1.25rem 0 0; border: 0; border-top: 1px solid var(--border) }
   }
 }
 

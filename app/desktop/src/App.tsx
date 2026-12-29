@@ -11,6 +11,7 @@ import { Button } from '#components/ui/button';
 import { Dialog } from '#components/ui/dialog';
 import { pendingId, type Draft } from './decisions';
 import { spaces } from './desktop';
+import { useMedia } from './media';
 import { shortName, wholeName } from './names';
 import { Split } from './Split';
 import { Workspace } from './Workspace';
@@ -334,8 +335,10 @@ export default function App() {
   );
   // Fleet has up to three columns. The desks of the other spaces have their own.
   const columns = !!board?.desktop && space === spaces.chief;
+  const factory = !!board?.desktop && space === spaces.factory;
+  const beside = useMedia('(min-width: 75rem)');
   // A list has no field: what stops Fleet is said over it. That the owner cannot write says nothing against a list.
-  const over = board?.desktop && space && !columns && (error || board.paused) ? stopped : undefined;
+  const over = board?.desktop && space && !columns && !(factory && beside) && (error || board.paused) ? stopped : undefined;
   return (
     <PollClock value={clock}>
       <header className="relative flex min-h-12 shrink-0 border-b border-border bg-surface-subtle phone:min-h-13">
@@ -386,7 +389,7 @@ export default function App() {
             ref={feed}
             tabIndex={0}
             aria-busy={loading}
-            aria-label={board?.desktop && space ? 'Fleet · ' + space : 'Activité Fleet'}
+            aria-label={factory ? 'Conversation avec Fleet' : board?.desktop && space ? 'Fleet · ' + space : 'Activité Fleet'}
             className="column scroller min-h-0 min-w-0 flex-1 wrap-anywhere focus-visible:-outline-offset-2 [overflow-anchor:none]"
           >
             {board?.desktop ? (

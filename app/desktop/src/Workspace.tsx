@@ -30,7 +30,7 @@ import { Stopped, type Stop } from '#components/stopped';
 import { Check } from '#components/verifications';
 import { Button } from '#components/ui/button';
 import { present, questionKey, verificationRecourse } from './board';
-import { type Cursor, type Reading, type Scope, type Space, pullKey, shortcuts, spaces } from './desktop';
+import { type Cursor, type Reading, type Scope, type Space, pullKey, spaceAt, spaces, spacesOf } from './desktop';
 import type { DecidedItem, MovedPull } from './dialogue';
 import { isDesktopMessageAvailable } from './dialogueState';
 import { Decision, type AnswerKeys } from './Decision';
@@ -59,7 +59,8 @@ import { Access } from './AccessDialog';
 import { exactSubjectKey, observedAgents, revalidateAgentRef, threadLinks, toldApart, type ObservedAgent } from './agents';
 import { ThreadLinks, type ThreadLink } from './Markdown';
 import { Blockages } from './BlockagesDialog';
-import { Factory } from './FactoryDialog';
+import { Factory } from './Factory';
+import { useOrders } from './useOrders';
 import { Queue } from './QueueDialog';
 import { ResultDialog } from './ResultDialog';
 import type { Pull } from './proofs';
@@ -100,7 +101,6 @@ type DialogState =
   | 'search'
   | { kind: 'pulls'; pulls: readonly MovedPull[] }
   | 'queue'
-  | 'factory'
   | Private
   | `${Private}FromQueue`;
 
@@ -284,6 +284,8 @@ export const Workspace = memo(function Workspace(props: Props) {
   const { given, add, learn, back, answered } = useAnswers(props);
   const title = useRef<HTMLHeadingElement>(null);
   const keys: AnswerKeys = useRef(null);
+  /** Beside the factory what waits is counted, and answered in Fleet. */
+  const noKeys: AnswerKeys = useRef(null);
   const askedId = useId();
   const wide = useMedia(columns);
   const decisionDraft = d.decisions && hasDecisionDraft(props, props.drafts);
@@ -318,6 +320,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   const pending = d.decisions ? pendingId(props) : undefined;
   const [dialog, setDialog] = useState<DialogState>();
   const paneSlot = document.getElementById('side-pane');
+  const factorySlot = document.getElementById('factory-pane');
   const listSlot = document.getElementById('list-pane');
   const entire = !!d.attention;
   useLayoutEffect(() => {
@@ -327,10 +330,15 @@ export const Workspace = memo(function Workspace(props: Props) {
   const checks = !!d.access;
   const blockages = !!d.blockages;
   const orders = !!d.orders;
+  const all = spacesOf(d);
   const openBlockages = blockages && !props.disabled ? () => setDialog('blockages') : undefined;
   // Another source or journal replaces this whole workspace, dialogs included.
   const connection = props.disabled ? null : JSON.stringify(board.daemon ?? null);
   const daemonKey = board.daemon ? JSON.stringify(board.daemon) : null;
+  const factory = useOrders(props, orders ? connection : null);
+  /** The conversation is beside the factory: the window has room for both. */
+  const flanked = useMedia('(min-width: 75rem)') && space === 'factory';
+  const home = space === 'chief' || flanked;
   /** An agent that asks can be asleep: a pause of Fleet does that. One that is read can have finished. */
   const roster = useMemo(() => observedAgents(board, {
     offline: props.disabled, target: props.target, connection: daemonKey, sleeping: true, finished: true,
@@ -338,8 +346,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   useLayoutEffect(() => {
     if (!checks) setDialog((open) => (typeof open === 'string' && open.startsWith('access') ? undefined : open));
     if (!blockages) setDialog((open) => (typeof open === 'string' && open.startsWith('blockages') ? undefined : open));
-    if (!orders) setDialog((open) => (open === 'factory' ? undefined : open));
-  }, [checks, blockages, orders]);
+  }, [checks, blockages]);
   const [recent, setRecent] = useState(false);
   const [personalReset, resetPersonal] = useState(0);
   const [reviewJump, setReviewJump] = useState<{ target?: string }>();
@@ -376,12 +383,11 @@ export const Workspace = memo(function Workspace(props: Props) {
   const tools = useMemo<Tool[]>(
     () => [
       { label: 'Tous les sujets', open: () => acts.current.openList({ kind: 'every' }) },
-      ...(orders ? [{ label: 'Usine', open: () => setDialog('factory'), disabled: props.disabled }] : []),
       ...(blockages ? [{ label: 'Agents bloqués', open: () => setDialog('blockages'), disabled: props.disabled }] : []),
       ...(checks ? [{ label: 'Accès par dépôt', open: () => setDialog('access'), disabled: props.disabled }] : []),
       { label: 'Raccourcis', open: () => setDialog('help'), shortcut: letters ? '?' : '' },
     ],
-    [orders, blockages, checks, props.disabled, letters],
+    [blockages, checks, props.disabled, letters],
   );
   useLayoutEffect(() => {
     offer(tools);
@@ -499,6 +505,9 @@ export const Workspace = memo(function Workspace(props: Props) {
   const hasQuestionsOrPending = visibleQuestions.length > 0 || !!pending;
   const hasVerificationsOrOmitted = verifications.length > 0 || omitted.total > 0;
   const news = useNews(props, space);
+  useLayoutEffect(() => {
+    if (space === 'factory' && !orders) go('chief');
+  }, [space, orders]);
   const waiting = space !== 'chief' && (attention > 0 || !!pending);
   const waitingLabel = hasQuestionsOrPending
     ? hasVerificationsOrOmitted
@@ -633,7 +642,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   const discussion = d.dialogue ? { open: talkAbout, label: canMessage ? 'En parler à Fleet' : 'Préparer un brouillon' } : undefined;
 
   function talkAbout(ref: ChatReference) {
-    toChief();
+    if (!flanked) toChief();
     writeToChief();
     setChatRef(ref);
   }
@@ -826,7 +835,12 @@ export const Workspace = memo(function Workspace(props: Props) {
     const at = landed.current;
     const focus = document.activeElement;
     if (!at || (at.focus === focus && at.top === main.current.scrollTop)) {
-      if (space !== 'chief') restore(main.current, positions.current[space]);
+      if (space === 'factory') {
+        if (flanked) place.back();
+        const pane = document.getElementById('factory-pane');
+        const first = pane?.querySelector<HTMLElement>('[data-item][aria-current=true]') ?? pane?.querySelector('h1');
+        if (!pane?.contains(focus)) first?.focus({ preventScroll: true });
+      } else if (space !== 'chief') restore(main.current, positions.current[space]);
       else {
         if (late.current) place.start();
         else place.back();
@@ -960,17 +974,19 @@ export const Workspace = memo(function Workspace(props: Props) {
     if (at.closest('textarea')) return;
     if (!at.closest(named)) {
       if (answers && !at.matches('h2, h3')) return;
-      if (/^\d$/.test(key) && deciding && (answers || at === title.current || at.closest('[data-asks]'))) return;
+      if (/^\d$/.test(key) && space === 'chief' && deciding && (answers || at === title.current || at.closest('[data-asks]'))) return;
     }
     const item = e.target.closest<HTMLElement>('[data-item]');
     if (key === '?') setDialog('help');
-    else if (Object.hasOwn(shortcuts, key)) {
-      if (shortcuts[key] !== 'chief' || space !== 'chief' || !request) flushSync(() => go(shortcuts[key], false, false));
+    else if (spaceAt(key, all)) {
+      const to = spaceAt(key, all)!;
+      if (to !== 'chief' || space !== 'chief' || !request) flushSync(() => go(to, false, false));
       else if (!e.repeat) toRequest();
     } else if (key === 'h' && space === 'personal') setRecent(!recent);
     else if ((key === 'j' || key === 'k') && space === 'chief') steps.key(e);
     else if (key === 'j' || key === 'k') {
-      const items = [...(main.current?.querySelectorAll<HTMLElement>('[data-item]') ?? [])].filter(
+      const root = space === 'factory' ? document.getElementById('factory-pane') : main.current;
+      const items = [...(root?.querySelectorAll<HTMLElement>('[data-item]') ?? [])].filter(
         (el) => el.getClientRects().length && !el.matches(':disabled, details:not([open]) details > summary'),
       );
       const index = item ? items.indexOf(item) : -1;
@@ -978,7 +994,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       items[next]?.focus();
     } else if (key === '/') {
       // The message field may still be there, hidden: show it before the focus.
-      flushSync(toChief);
+      if (!flanked) flushSync(toChief);
       const box = main.current?.querySelector<HTMLTextAreaElement>('[data-part=composer] textarea');
       if (pages.writes) writeToChief();
       else if (box) {
@@ -1044,8 +1060,8 @@ export const Workspace = memo(function Workspace(props: Props) {
     <Opening
       headline={unread ? count : greeting.text}
       heading={title}
-      asked={request ? askedId : undefined}
-      keys={keys}
+      asked={request && space !== 'factory' ? askedId : undefined}
+      keys={space === 'factory' ? noKeys : keys}
       leftOut={greeting.leftOut && (
         <>
           <StatusLabel tone="warning">{greeting.leftOut}</StatusLabel>
@@ -1067,8 +1083,14 @@ export const Workspace = memo(function Workspace(props: Props) {
       write={d.dialogue ? writeToChief : undefined}
       end={
         <>
-          {seeChecks}
-          {pages.gone && (
+          {space === 'factory' && waits.length > 0 ? (
+            <Button variant="link" className="ml-auto shrink-0 border-0 p-0 text-muted-foreground" onClick={() => toRequest()}>
+              {waits.length > 1 ? 'Voir lesquelles' : 'Voir laquelle'}
+            </Button>
+          ) : (
+            seeChecks
+          )}
+          {space !== 'factory' && pages.gone && (
             <Button variant="ghost" data-part="show-column" className="-mr-3 ml-auto shrink-0" onClick={showColumn}>
               Afficher la colonne
             </Button>
@@ -1198,6 +1220,8 @@ export const Workspace = memo(function Workspace(props: Props) {
     <div
       data-part="workspace"
       data-gone={pages.gone || undefined}
+      // Read by the columns around it, so that what it shows can take the focus at once.
+      data-factory={space === 'factory' || undefined}
       onFocus={({ target }) => {
         aside.current = target.closest('#side-pane > aside, #list-pane');
         steps.met(target);
@@ -1207,7 +1231,9 @@ export const Workspace = memo(function Workspace(props: Props) {
       {nav &&
         createPortal(
           <Spaces
+            ids={all}
             space={space}
+            waiting={factory.page?.open.filter(({ who }) => who === 'owner').length ?? 0}
             letters={letters}
             news={{
               chief: waiting && waitingLabel,
@@ -1259,12 +1285,11 @@ export const Workspace = memo(function Workspace(props: Props) {
         dialog === 'search' ||
         typeof dialog === 'object' ||
         (dialog === 'queue' && entire) ||
-        (dialog === 'factory' && orders) ||
         (typeof dialog === 'string' && dialog.startsWith('access') && checks) ||
         (typeof dialog === 'string' && dialog.startsWith('blockages') && blockages)) && (
         <ReturnFocus>
           {dialog === 'help' ? (
-            <Help close={() => setDialog(undefined)} />
+            <Help all={all} close={() => setDialog(undefined)} />
           ) : dialog === 'search' ? (
             <Palette
               board={board}
@@ -1286,8 +1311,6 @@ export const Workspace = memo(function Workspace(props: Props) {
               }}
               close={() => setDialog(undefined)}
             />
-          ) : dialog === 'factory' ? (
-            <Factory scope={props} connection={connection} close={() => setDialog(undefined)} />
           ) : dialog === 'queue' ? (
             <Queue
               scope={props}
@@ -1330,6 +1353,22 @@ export const Workspace = memo(function Workspace(props: Props) {
         </Tab>,
         paneSlot,
       )}
+      {factorySlot && orders && (complete || space === 'factory') && createPortal(
+        <Tab active={space === 'factory'} from={from}>
+          <Factory
+            scope={props}
+            connection={connection}
+            orders={factory}
+            shown={space === 'factory'}
+            answer={(thread) => {
+              const asked = thread && waits.find((one) => one.question && one.thread === thread);
+              return asked ? reach(asked) : undefined;
+            }}
+            work={(thread) => (thread && threadLink(thread)?.open) || undefined}
+          />
+        </Tab>,
+        factorySlot,
+      )}
       {listSlot && d.dialogue && createPortal(
         <Tab active={space === 'chief'} from={from}>
           {moved.column === null ? (
@@ -1350,13 +1389,13 @@ export const Workspace = memo(function Workspace(props: Props) {
         listSlot,
       )}
 
-      <section hidden={space !== 'chief'} aria-label="Fleet" className="flex min-h-[calc(100cqh-var(--over,0px))] flex-col">
-        <Tab active={space === 'chief'} from={from}>
+      <section hidden={!home} aria-label="Fleet" className="flex min-h-[calc(100cqh-var(--over,0px))] flex-col">
+        <Tab active={home} from={from}>
           {d.dialogue ? (
             <Conversation
               key="global"
               chiefHome
-              active={space === 'chief'}
+              active={home}
               outbox={outbox}
               alertsVisit={alertsVisit}
               inspect={inspect}

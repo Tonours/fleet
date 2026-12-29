@@ -22,7 +22,7 @@ import type { Asked, Listed } from './opening';
 
 type Saved = Return & { cursor: Cursor; read?: boolean; lists?: Listed };
 
-const wireSpace = (space: Space): WireSpace => (space === 'chief' ? 'feed' : space);
+const wireSpace = (space: Space): WireSpace => (space === 'chief' || space === 'factory' ? 'feed' : space);
 
 const categories: Record<ReturnCategory, string> = {
   relaunch: 'Relance acceptée, résultat non vérifié',

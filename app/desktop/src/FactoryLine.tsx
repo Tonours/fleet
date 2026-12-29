@@ -10,7 +10,7 @@ import { Textarea } from '#components/ui/textarea';
 import { failureOf, failures } from './board';
 import type { Scope } from './desktop';
 import { exchange } from './dialogue';
-import { line as stations, pieceName, type FullOrder } from './factory';
+import { line as stations, pieceName, type OrderRow } from './factory';
 import {
   adds,
   cameOf,
@@ -66,14 +66,15 @@ export function useAct(scope: Scope, done: (order: string) => void) {
   return { busy, problem, send };
 }
 
-/** What the owner can do of an order that goes on. */
-export function Acts({ scope, order, offline, acted }: { scope: Scope; order: FullOrder; offline: boolean; acted: () => void }) {
+/** What the owner can do of an order that goes on. `children` is what they can do elsewhere. */
+export function Acts({ scope, order, offline, acted, children }: { scope: Scope; order: OrderRow; offline: boolean; acted: () => void; children?: ReactNode }) {
   const { busy, problem, send } = useAct(scope, acted);
   const [reason, setReason] = useState('');
   const stopped = !!order.hold?.includes('`fleet order retry ');
   return (
     <div className="grid gap-2">
       <div className="flex flex-wrap gap-2">
+        {children}
         {stopped && (
           <Button variant="default" disabled={offline || busy} onClick={() => void send({ act: 'retry', id: order.id })}>
             Relancer
@@ -125,8 +126,9 @@ export function NewOrder({ scope, projects, offline, started }: { scope: Scope; 
     };
   }, []);
   const { busy, problem, send } = useAct(scope, (order) => {
-    // The form can have been left, and what it held changed since.
-    if (typed.get(scope.target) === form) change({ task: '', slug: undefined });
+    // The form can have been left, and what it held changed since: then it stays as it is.
+    if (typed.get(scope.target) !== form) return;
+    change({ task: '', slug: undefined });
     if (here.current) started(order);
   });
   const project = form.project && projects.includes(form.project) ? form.project : projects[0];

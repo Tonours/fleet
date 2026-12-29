@@ -1,0 +1,415 @@
+import { ArrowUpRight, Check, Circle, CircleDot, Minus, X } from 'lucide-react';
+import { Fragment, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
+import { Disclosure } from '#components/disclosure';
+import { StatusLabel } from '#components/status-label';
+import { Button, type Variant } from '#components/ui/button';
+import { cn } from '#lib/utils';
+import { dateLabel, dated } from './board';
+import type { Member } from './desktop';
+import { age, axes, factText, fails, isGiven, pieceName, say, severity, span, took, type Check as Required, type FullOrder, type OrderRow, type Piece } from './factory';
+import { flowOf, main, markSays, tell, wayBack, type Flow, type Mark, type Step, type StepPhase } from './flow';
+import { useSecond } from './useOrders';
+import { useWebLink } from './WebLink';
+
+const signs: Partial<Record<Mark, typeof Check>> = { done: Check, bad: X, stopped: Minus };
+
+/** The state of a step: the same mark on the line of an order and on its way. */
+export function Sign({ mark }: { mark: Mark }) {
+  const Icon = signs[mark];
+  return (
+    <span aria-hidden data-mark={mark} className="step-mark">
+      {Icon && <Icon strokeWidth={2.75} />}
+    </span>
+  );
+}
+
+/** How long ago, told each second. The hour of the daemon can differ from the one of this window. */
+export function Since({ at, skew, ago }: { at: number | null; skew: number; ago?: boolean }) {
+  const now = useSecond();
+  return at === null ? null : (
+    <span className="shrink-0 text-muted-foreground tabular-nums">
+      {ago && 'il y a '}
+      {age(now + skew - at)}
+    </span>
+  );
+}
+
+/** Opens the PR on GitHub. The merge itself stays there. */
+export function PullButton({ pr, merge, variant = 'outline', short }: { pr: NonNullable<OrderRow['pr']>; merge: boolean; variant?: Variant; short?: boolean }) {
+  const { activate, failure } = useWebLink(pr.url);
+  return (
+    <>
+      <Button variant={variant} role="link" className={cn('whitespace-nowrap', short && 'py-0.25')} onClick={activate}>
+        <span>
+          {merge ? 'Fusionner' : 'Ouvrir'}
+          <span className={short ? 'sr-only' : undefined}> #{pr.number}</span>
+        </span>
+        <ArrowUpRight aria-hidden className="size-4" />
+      </Button>
+      {failure}
+    </>
+  );
+}
+
+type Tone = 'done' | 'bad' | 'run' | 'wait';
+const icons: Record<Tone, [typeof Check, string]> = {
+  done: [Check, 'text-success'],
+  bad: [X, 'text-destructive'],
+  run: [CircleDot, ''],
+  wait: [Circle, 'text-muted-foreground'],
+};
+const checkTone: Record<Required['state'], Tone> = { passed: 'done', failed: 'bad', skipped: 'bad', running: 'run', missing: 'wait', unread: 'wait' };
+const checkSays: Record<Required['state'], string> = {
+  passed: '', failed: 'en échec', skipped: 'sauté', running: 'en cours', missing: 'pas lancé', unread: 'à relire',
+};
+const toneOf = (piece: Piece): Tone => (fails(piece) ? 'bad' : isGiven(piece) ? 'done' : / runs$/.test(piece.why ?? '') ? 'run' : 'wait');
+
+/** Inside a tab nothing is a list: its words are its name. */
+function Item({ tone, as: Tag = 'li', children }: { tone: Tone; as?: 'li' | 'span'; children: ReactNode }) {
+  const [Icon, color] = icons[tone];
+  return (
+    <Tag className="flex gap-2">
+      <Icon aria-hidden className={cn('mt-0.5 size-4 shrink-0', color)} />
+      <span className={cn('min-w-0', tone === 'bad' && 'text-destructive', tone === 'wait' && 'text-muted-foreground')}>{children}</span>
+    </Tag>
+  );
+}
+
+const names: Record<string, string> = { 'review.logic': 'Logique', 'review.threat': 'Sécurité', 'review.attack_tests': 'Tests d’attaque' };
+const shortPiece = (name: string) => names[name] ?? pieceName(name);
+
+/** What its agent does now, as far as Fleet sees. */
+function Live({ member, skew }: { member?: Member; skew: number }) {
+  if (!member?.activity?.tool) return null;
+  const { tool, at, stalled } = member.activity;
+  return (
+    <span className="flex gap-2">
+      <span className="min-w-0 truncate">{stalled ? 'Silencieux depuis' : tool}</span>
+      <Since at={at ? Date.parse(at) : null} skew={skew} ago={!stalled} />
+    </span>
+  );
+}
+
+/** Three lines at most: the panel under it holds the rest. */
+function Lines({ step, order, member, skew }: { step: Step; order: OrderRow; member?: Member; skew: number }) {
+  const { phase, mark, pieces } = step;
+  if (phase === 'ready') return mark === 'mine' ? <span>La PR t’attend</span> : null;
+  if (phase === 'planning' || phase === 'building') {
+    if (mark === 'now') return <Live member={member} skew={skew} />;
+    if (mark !== 'done') return null;
+    const n = order.tally.versions;
+    return <span>{phase === 'planning' ? 'Plan prêt' : n > 1 ? `${n} versions remises` : 'Version remise'}</span>;
+  }
+  if (mark === 'again') return <span className="text-muted-foreground">À refaire sur la prochaine version</span>;
+  const checks = phase === 'checking' ? (order.pr?.checks ?? []) : [];
+  const all: [string, Tone, string][] = checks.length
+    ? checks.map(({ name, state }) => [name, checkTone[state], checkSays[state]])
+    : pieces.map((piece) => [shortPiece(piece.name), toneOf(piece), '']);
+  if (mark === 'next') return <span className="line-clamp-3 text-muted-foreground">{all.map(([name]) => name).join(', ')}</span>;
+  const rank: Tone[] = ['bad', 'run', 'wait', 'done'];
+  const shown = [...all].sort((a, b) => rank.indexOf(a[1]) - rank.indexOf(b[1])).slice(0, all.length > 3 ? 2 : 3);
+  return (
+    <span className="grid gap-0.5">
+      {shown.map(([name, tone, says]) => (
+        <Item key={name} as="span" tone={tone}>
+          <span className="line-clamp-1 break-all">
+            {name}
+            {says && <span className="sr-only"> {says}</span>}
+          </span>
+        </Item>
+      ))}
+      {all.length > shown.length && <span className="pl-6 text-muted-foreground">{all.length - shown.length} de plus</span>}
+    </span>
+  );
+}
+
+function Proof({ piece }: { piece: Piece }) {
+  const says = piece.state === 'declared' ? 'dit par l’agent' : piece.state === 'unread' ? 'à relire' : undefined;
+  return (
+    <Item tone={toneOf(piece)}>
+      <span className="text-foreground">{pieceName(piece.name)}</span>
+      {isGiven(piece) && <span className="sr-only"> · acquis</span>}
+      {says && <span className="text-muted-foreground"> · {says}</span>}
+      {/* What the agent wrote of its own piece is long, and in its own words: the PR has it. */}
+      {!isGiven(piece) && piece.why && <span className="block text-muted-foreground">{say(piece.why)}</span>}
+    </Item>
+  );
+}
+
+const leads: Record<StepPhase, Partial<Record<Mark, string>> & { next: string }> = {
+  planning: {
+    done: 'Le plan couvre la demande. Fleet l’a vérifié avant de laisser écrire le code.',
+    now: 'Son agent étudie la demande et écrit le plan. Le code commence quand Fleet l’a vérifié.',
+    next: 'Le plan vient avant le code.',
+  },
+  building: {
+    done: 'Le changement est écrit et remis. Les contrôles disent ensuite s’il tient.',
+    now: 'Son agent travaille dans sa propre copie du projet, sur une branche à part.',
+    next: 'Le code commence quand le plan est prêt.',
+  },
+  checking: {
+    done: 'Tous les contrôles exigés passent sur cette version.',
+    now: 'GitHub vérifie cette version. La relecture commence quand tout passe.',
+    bad: 'GitHub a refusé cette version. Son agent lit l’échec et le répare.',
+    again: 'Ils passaient sur la version relue. La correction les relance tous.',
+    next: 'GitHub les lance quand une version est remise.',
+  },
+  reviewing: {
+    done: 'La relecture n’a plus rien contre cette version.',
+    now: 'Un agent qui n’a rien écrit du changement le relit.',
+    bad: 'La relecture a renvoyé cette version à son agent, avec ce qui suit.',
+    next: 'Un agent qui n’a rien écrit du changement le relit, quand les contrôles passent.',
+  },
+  ready: {
+    done: 'La PR est fusionnée, l’ordre est clos.',
+    mine: 'Tout le reste est acquis sur cette version de la PR. Fleet voit ta fusion et clôt l’ordre.',
+    next: 'Toi seul fusionnes, quand tout le reste est acquis.',
+  },
+};
+
+type Review = FullOrder['reviews'][number];
+
+function Found({ axis, round: n, findings, questions, notReviewed, omitted }: Review) {
+  const all = [...(findings ?? []), ...(questions ?? [])];
+  const unread = notReviewed ?? [];
+  if (!all.length && !unread.length) return null;
+  return (
+    <section aria-label={axes[axis] ?? axis} className="grid gap-2">
+      <h4 className="m-0 text-sm/5 font-medium">
+        {axes[axis] ?? axis}
+        {n ? `, tour ${n}` : ''}
+      </h4>
+      {all.map((one, i) => (
+        <p key={i} className="m-0 max-w-[62ch] text-base whitespace-pre-line text-foreground">
+          <span className="font-medium">{severity(one.severity)}</span> · {one.text}
+        </p>
+      ))}
+      {omitted > 0 && <p className="m-0 text-muted-foreground">{omitted} de plus dans le rapport.</p>}
+      {unread.length > 0 && (
+        <p className="m-0 break-words text-muted-foreground">
+          Non lu : {unread.slice(0, 20).join(', ')}
+          {unread.length > 20 && ` et ${unread.length - 20} de plus`}.
+        </p>
+      )}
+    </section>
+  );
+}
+
+/** What the chosen step has to show. */
+function Panel({ step, order, work }: { step: Step; order: OrderRow & Partial<FullOrder>; work?: () => void }) {
+  const { phase, mark, ms, name } = step;
+  const checks = phase === 'checking' ? (order.pr?.checks ?? []) : [];
+  /** Named one by one, the checks need no sum of them. */
+  const pieces = checks.length ? step.pieces.filter((piece) => piece.name !== 'checks.required') : step.pieces;
+  const counts = phase === 'building' ? took(order.tally) : [];
+  const reviews = phase === 'reviewing' ? (order.reviews ?? []) : [];
+  return (
+    <>
+      <h3 className="m-0 flex items-baseline gap-3 text-base font-semibold text-foreground">
+        {name}
+        {ms !== undefined && <span className="text-sm/5 font-normal text-muted-foreground tabular-nums">{span(ms)} en tout</span>}
+      </h3>
+      <p className="m-0 max-w-[62ch] text-base text-pretty text-foreground">{leads[phase][mark] ?? (mark === 'mine' || mark === 'stopped' ? leads[phase].now : undefined) ?? leads[phase].next}</p>
+      {checks.length > 0 && (
+        <ul aria-label="Contrôles exigés" className="m-0 grid list-none gap-1.5 p-0">
+          {checks.map(({ name, state }) => (
+            <Item key={name} tone={checkTone[state]}>
+              <span className="text-foreground">{name}</span>
+              {checkSays[state] && <span className="text-muted-foreground"> · {checkSays[state]}</span>}
+            </Item>
+          ))}
+        </ul>
+      )}
+      {reviews.map((one) => <Found key={one.axis} {...one} />)}
+      {pieces.length > 0 && (
+        <ul aria-label="Preuves" className="m-0 grid list-none gap-1.5 p-0">
+          {pieces.map((piece) => <Proof key={piece.name} piece={piece} />)}
+        </ul>
+      )}
+      {counts.length > 0 && <p className="m-0 text-muted-foreground">En tout : {counts.join(', ')}.</p>}
+      {work && (phase === 'building' || (phase === 'planning' && mark === 'now')) && (
+        <Button variant="outline" className="justify-self-start" onClick={work}>
+          Voir son travail
+        </Button>
+      )}
+    </>
+  );
+}
+
+function Journal({ order, now }: { order: FullOrder; now: string }) {
+  // A look that changed nothing is no step of the order.
+  const facts = order.facts.filter(({ kind, phase }) => kind !== 'pull' || phase);
+  const [known] = useState(facts.length);
+  const rows = facts.map((fact, i) => (
+    <li key={i} className={cn('grid grid-cols-[minmax(0,1fr)_auto] gap-3', i >= known && 'arrive')}>
+      <span>{factText(fact)}</span>
+      {fact.at !== null && <time className="text-muted-foreground tabular-nums">{dateLabel(fact.at, now)}</time>}
+    </li>
+  ));
+  const latest = rows.slice(-8).reverse();
+  const older = rows.slice(0, -8).reverse();
+  return (
+    <section aria-label="Journal de l’ordre" className="order-log grid content-start gap-2">
+      <h3 className="m-0 text-sm/6 font-medium text-muted-foreground">Journal de l’ordre</h3>
+      <ol className="m-0 grid list-none gap-1.5 p-0">{latest}</ol>
+      {(older.length > 0 || order.earlier > 0) && (
+        <Disclosure summary="Plus ancien" className="border-0">
+          <ol className="m-0 grid list-none gap-1.5 p-0">{older}</ol>
+          {order.earlier > 0 && <p className="text-muted-foreground">Le début du journal n’est pas affiché.</p>}
+        </Disclosure>
+      )}
+    </section>
+  );
+}
+
+interface Props {
+  order: OrderRow;
+  /** What only its own reading has. */
+  full?: FullOrder;
+  /** Its agent, when Fleet sees it. */
+  member?: Member;
+  by: string;
+  now: string;
+  skew: number;
+  /** While nothing is read, nothing is told as going on. */
+  offline: boolean;
+  /** Opens the terminal of its agent. */
+  work?: () => void;
+  acts?: ReactNode;
+  /** Back to the line of the order. */
+  up: () => void;
+}
+
+/** One order: where it is, what comes next, its way in five steps, and what the chosen step has to show. */
+export function OrderFlow({ order, full, member, by, now, skew, offline, work, acts, up }: Props) {
+  const flow = flowOf(order);
+  const [head, then] = tell(order, flow, by);
+  const [first] = useState(head);
+  /** The step that the owner chose to read. Without one, the panel follows the order. */
+  const [looked, look] = useState<StepPhase>();
+  const read = looked ?? main(flow);
+  const tabs = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLElement>(null);
+  const way = wayBack(flow, by);
+  const { steps, at } = flow;
+  const reading = steps.findIndex(({ phase }) => phase === read);
+  const who = [by, by, 'GitHub', 'Un autre agent', 'Toi, sur GitHub'];
+  const missing = order.phase === 'delivered' ? (full?.missingAtMerge ?? []) : [];
+  const title = order.title ?? order.slug;
+
+  function key(e: KeyboardEvent) {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    const to = { ArrowLeft: reading - 1, ArrowRight: reading + 1, Home: 0, End: steps.length - 1 }[e.key];
+    if (to !== undefined) {
+      const next = steps[Math.max(0, Math.min(steps.length - 1, to))].phase;
+      look(next === main(flow) ? undefined : next);
+      tabs.current?.querySelector<HTMLElement>(`[data-step=${next}]`)?.focus();
+    } else if (e.key === 'ArrowUp' || e.key === 'Escape') up();
+    else if (e.key === 'ArrowDown') panel.current?.focus();
+    else return;
+    e.preventDefault();
+  }
+
+  return (
+    <article aria-label={title} className="order-one">
+      <div className="flex flex-wrap items-start justify-between gap-x-8 gap-y-3">
+        <div className="min-w-0 flex-1 basis-96">
+          <h2 key={head} className={cn('m-0 text-2xl font-semibold tracking-tight text-balance text-foreground', head !== first && 'arrive')}>
+            {head}
+          </h2>
+          <p className="mt-0.5 mb-0 max-w-[75ch] text-base text-pretty text-muted-foreground">
+            <span className="font-medium text-foreground">{title}.</span> {then}
+          </p>
+          {order.closedAt !== null && (
+            <p className="mt-1 mb-0 text-muted-foreground">
+              {order.phase === 'delivered' ? 'Livré' : 'Abandonné'} {dated('à', order.closedAt, now)}
+            </p>
+          )}
+        </div>
+        {acts}
+      </div>
+      {missing.length > 0 && (
+        <StatusLabel as="p" tone="warning" className="mt-3 mb-0">
+          Fusionné alors qu’il manquait encore ceci : {missing.map(pieceName).join(', ').toLowerCase()}.
+        </StatusLabel>
+      )}
+
+      <div className="order-way" data-from={way.from} data-on={way.on || undefined}>
+        {order.closedAt === null && (
+          <>
+            <i aria-hidden />
+            <span>{way.words}</span>
+          </>
+        )}
+      </div>
+      <div ref={tabs} role="tablist" aria-label="Étapes" className="order-flow" onKeyDown={key} style={{ '--at': Math.min(at, 4), '--read': reading } as CSSProperties}>
+        {steps.map((step, i) => {
+          const here = i === at && order.closedAt === null;
+          const name = i === 1 && here && flow.from ? 'Correction' : step.name;
+          return (
+            <Fragment key={step.phase}>
+              <button
+                type="button"
+                role="tab"
+                id={`step-${step.phase}`}
+                data-step={step.phase}
+                data-mark={step.mark}
+                data-here={here || undefined}
+                // The seconds that go by and what the panel says better are not in its name.
+                aria-label={`${name}, ${markSays[step.mark]}`}
+                aria-selected={step.phase === read}
+                aria-controls="step-panel"
+                tabIndex={step.phase === read ? 0 : -1}
+                className="order-step"
+                onClick={() => look(step.phase === main(flow) ? undefined : step.phase)}
+              >
+                <span className="flex items-center gap-2 text-base font-semibold">
+                  <Sign mark={step.mark} />
+                  <span className="min-w-0 truncate" data-part="step-name">{name}</span>
+                  {here && !offline && (
+                    <span className="ml-auto text-sm/5 font-normal">
+                      <Since at={order.movedAt} skew={skew} />
+                    </span>
+                  )}
+                </span>
+                <span className="mb-1.5 text-muted-foreground">{who[i]}</span>
+                <Lines step={step} order={order} member={offline ? undefined : member} skew={skew} />
+              </button>
+              {i < steps.length - 1 && <i aria-hidden className="order-link" data-done={i < at || undefined} />}
+            </Fragment>
+          );
+        })}
+        {order.closedAt === null && <i aria-hidden className="order-cursor" data-mine={order.who === 'owner' || undefined} />}
+        <i aria-hidden className="order-read" />
+      </div>
+
+      <div className="order-under">
+        <section
+          ref={panel}
+          id="step-panel"
+          role="tabpanel"
+          tabIndex={0}
+          aria-labelledby={`step-${read}`}
+          className="grid content-start gap-3 rounded-sm outline-none"
+          onKeyDown={(e) => {
+            if (e.key !== 'Escape' || e.defaultPrevented) return;
+            e.preventDefault();
+            tabs.current?.querySelector<HTMLElement>('[aria-selected=true]')?.focus();
+          }}
+        >
+          <Panel step={steps[reading]} order={{ ...full, ...order }} work={work} />
+        </section>
+        {full && <Journal order={full} now={now} />}
+      </div>
+    </article>
+  );
+}
+
+/** The five marks of an order on its line, for who sees them. The words are said beside. */
+export function Marks({ flow }: { flow: Flow }) {
+  return (
+    <span aria-hidden className="order-marks">
+      {flow.steps.map(({ phase, mark }) => <Sign key={phase} mark={mark} />)}
+    </span>
+  );
+}

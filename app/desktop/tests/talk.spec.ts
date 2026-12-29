@@ -458,6 +458,27 @@ test('an owner who goes up while their file is kept stays there', { tag: '@flow'
   expect(await view(page)).toBeCloseTo(300, 0);
 });
 
+test('a scroll that ends by itself while a file is kept does not leave the message', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const rig = await open(page, clock(), true, true, { prepare: (chat) => seedMessages(chat, 12) });
+  const main = page.getByRole('main');
+  await expect(page.locator('[data-part=message]')).toHaveCount(12);
+  await page.locator('input[type=file]').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('x') });
+  await composer(page).fill('Lis ces notes.');
+  const saving = rig.holdRequest('save_attachments');
+  const rolls = roll(main, -60, 40);
+  await expect.poll(() => fromEnd(page)).toBeGreaterThan(100);
+  await composer(page).press('Enter');
+  await rolls;
+  await expect.poll(saving.waiting).toBe(true);
+  /** Longer than a scroll lasts after its last step. */
+  await page.waitForTimeout(1100);
+  expect(await fromEnd(page)).toBeGreaterThan(200);
+  saving.release([{ name: 'notes.txt', mime: 'text/plain', size: 1, path: '/tmp/notes.txt' }]);
+  await expect(composer(page)).toHaveValue('');
+  await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+});
+
 test('an owner who goes up as they send is led to what they sent', { tag: '@flow' }, async ({ page }) => {
   const rig = await onePage(page, { width: 900, height: 720 });
   /** The browser tells of the scroll a frame after the key. */

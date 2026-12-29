@@ -184,8 +184,10 @@ export function createPlace() {
 
   /** The owner scrolled, or something was brought into view: from there the view follows the end, or only what shows. */
   function moved() {
-    rolls.scrolled(put - main.scrollTop);
-    away += put - main.scrollTop;
+    const up = put - main.scrollTop;
+    /** What a scroll does by itself says nothing of where they want to read. */
+    if (!rolls.carries(up)) away += up;
+    rolls.scrolled(up);
     const answers = opening().querySelector('[data-part=priority]')?.contains(document.activeElement);
     const able = pinned || (!!news() && !answers);
     /** As far as the page went when the owner sent the view on: what has come under it since is still to follow. */

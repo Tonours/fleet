@@ -458,7 +458,12 @@ function UserMessageBubble({ raw, sent, at }: { raw: string; sent: number; at: s
 }
 
 /** One exchange: what the owner wrote, then what the Chief made of it. */
-function Exchange({ turn, at }: { turn: Turn; at: string }) {
+function Exchange({ turn, at, leaves }: {
+  turn: Pick<Turn, 'message' | 'sent' | 'state' | 'finished' | 'live' | 'steps' | 'reply'>;
+  at: string;
+  /** Its receipt is still to come. */
+  leaves?: boolean;
+}) {
   const { state, finished, live } = turn;
   const steps = state === 'pending' ? live?.steps : turn.steps;
   const words = state === 'answered' ? (turn.reply ?? '') : state === 'pending' ? live?.text : undefined;
@@ -466,14 +471,16 @@ function Exchange({ turn, at }: { turn: Turn; at: string }) {
     <>
       <UserMessageBubble raw={turn.message} sent={turn.sent} at={at} />
       <div className="mt-4">
-        <Signed at={finished} now={at} />
+        {!leaves && <Signed at={finished} now={at} />}
         {!!steps?.length && <TurnSteps steps={steps} active={state === 'pending'} />}
         {words ? (
           <Reply body={words} />
         ) : (
           state !== 'answered' && (
             <p className={cn(said, 'text-muted-foreground')}>
-              {state === 'pending'
+              {leaves
+                ? 'Envoi…'
+                : state === 'pending'
                 ? 'Je regarde…'
                 : state === 'interrupted'
                   ? 'Réponse interrompue au redémarrage.'
@@ -1012,7 +1019,13 @@ export function Conversation({
   const last = page?.loadedBefore ? undefined : page?.turns.at(-1);
   /** What the owner has sent, at once or through the queue. The view follows each one once it shows. */
   const sent = useRef(new Set<string>());
+  /** What the owner has just sent. It shows at once, and its words stay in the draft until its receipt. */
+  const [leaving, leave] = useState<{ operation: string; message: string; sent: number }>();
   useLayoutEffect(() => {
+    if (leaving) place.follow(true);
+  }, [leaving, place]);
+  useLayoutEffect(() => {
+    if (page?.turns.some(({ operation }) => operation === leaving?.operation)) leave(undefined);
     const shown = page?.turns.filter((turn) => sent.current.delete(turn.operation));
     if (shown?.length) place.follow(true);
   }, [page, place]);
@@ -1621,6 +1634,7 @@ export function Conversation({
     pendingAttachmentIds.current = { operation: op, ids: pendingFiles.map((item) => item.id) };
     sent.current.add(op);
     place.leaves();
+    leave({ operation: op, message: body, sent: Date.now() });
     sequence.current++;
     setBusy(true);
     try {
@@ -1633,6 +1647,7 @@ export function Conversation({
       onSent?.();
       reload((n) => n + 1);
     } catch (reason) {
+      if (alive.current) leave(undefined);
       if (reason === 'rejected' || reason === 'refused') {
         if (localStorage.getItem(key + ':pending') === pendingJson)
           localStore.removeItem(key + ':pending');
@@ -1928,6 +1943,11 @@ export function Conversation({
             </div>
           ),
           ...lived(true),
+          leaving && !before.length && !page?.turns.some(({ operation }) => operation === leaving.operation) && (
+            <article key={leaving.operation} data-part="message" className="appear">
+              <Exchange turn={{ ...leaving, state: 'pending', finished: null, reply: null }} at={poll.at} leaves />
+            </article>
+          ),
           error && (
             <StatusLabel key="error" as="p" tone="warning" role="alert" className="m-0">
               {error}{' '}
@@ -2134,7 +2154,7 @@ export function Conversation({
               }
               rows={1}
               readOnly={busy || uncertain}
-              value={draft}
+              value={leaving && busy ? '' : draft}
               onChange={(e) => {
                 typing.current = true;
                 wrote.current.add(about?.canonical);

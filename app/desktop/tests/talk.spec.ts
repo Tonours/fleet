@@ -766,3 +766,37 @@ test('Growing live text follows the bottom until the reader scrolls up', { tag: 
   await expect(rows.last()).toContainText('Encore une ligne.');
   expect(Math.abs((await read.boundingBox())!.y - y)).toBeLessThan(2);
 });
+
+for (const kept of [true, false])
+  test(`a message shows as soon as it is sent, and ${kept ? 'stays in its place once it is received' : 'its words come back when it is refused'}`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const rig = await open(page, clock(), true, true, { prepare: (chat) => seedMessages(chat, 12) });
+    const turns = page.locator('[data-part=message]');
+    await expect(turns).toHaveCount(12);
+    await view(page, 0);
+    const { handle } = rig.chat;
+    let answer: (() => void) | undefined;
+    rig.chat.handle = (q) =>
+      q.message ? (new Promise((done) => (answer = () => done(kept ? handle(q) : 'rejected'))) as never) : handle(q);
+    await composer(page).fill('Classe le dossier.');
+    await composer(page).press('Enter');
+    await expect(turns).toHaveCount(13);
+    await expect(turns.last()).toContainText('Classe le dossier.');
+    await expect(turns.last()).toContainText('Envoi…');
+    await expect(composer(page)).toHaveValue('');
+    await expect(composer(page)).toBeFocused();
+    await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+    const bubble = await turns.last().elementHandle();
+    await expect.poll(() => !!answer).toBe(true);
+    answer!();
+    if (kept) {
+      await expect(turns.last()).not.toContainText('Envoi…');
+      await expect(turns).toHaveCount(13);
+      expect(await bubble!.evaluate((el) => el.isConnected)).toBe(true);
+      await expect(composer(page)).toHaveValue('');
+    } else {
+      await expect(turns).toHaveCount(12);
+      await expect(page.getByText('Envoi refusé.')).toBeVisible();
+      await expect(composer(page)).toHaveValue('Classe le dossier.');
+    }
+  });

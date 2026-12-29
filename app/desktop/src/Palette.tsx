@@ -9,7 +9,7 @@ import { Kbd } from '#components/ui/kbd';
 import type { Tool } from '#components/tool-menu';
 import { observedAgents, type AgentExactRef } from './agents';
 import { present, type Question, type Target } from './board';
-import { keyOf, pullKey, spaces, type Reading, type Space } from './desktop';
+import { keyOf, pullKey, spaces, spacesOf, type Reading, type Space } from './desktop';
 import { pullHeading, shortName, wholeName } from './names';
 import { useSingleKeys } from './singleKeys';
 import { waitingList } from './waiting';
@@ -160,7 +160,7 @@ function list(
   });
 
   return [
-    ['Espaces', (Object.keys(spaces) as Space[]).map((space) => ({ id: space, space, name: spaces[space] }))],
+    ['Espaces', spacesOf(board.desktop).map((space) => ({ id: space, space, name: spaces[space] }))],
     [
       'Décisions',
       view.questions
@@ -333,7 +333,7 @@ export function Palette({
                       {[entry.detail, entry.leads].filter(Boolean).join(' · ')}
                     </span>
                   )}
-                  {entry.id === entry.space && letters && <Kbd aria-hidden>{keyOf(entry.space)}</Kbd>}
+                  {entry.id === entry.space && letters && <Kbd aria-hidden>{keyOf(entry.space, spacesOf(board.desktop))}</Kbd>}
                 </Command.Item>
               ))}
             </Command.Group>

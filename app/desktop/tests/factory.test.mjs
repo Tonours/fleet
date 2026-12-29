@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { changes, mistakes, refusal, slugOf, troubleOf, written } from '../src/line.ts';
-import { factText, fails, say, span, stations } from '../src/factory.ts';
+import { age, factText, fails, say, span } from '../src/factory.ts';
+import { detailed, doing, flowOf, main, tell, wayBack } from '../src/flow.ts';
 
 const daemon = (file) => readFileSync(new URL('../../../crates/fleet/src/daemon/' + file, import.meta.url), 'utf8');
 /** The part of a file from one item to the next one. */
@@ -119,19 +120,47 @@ test('a piece that failed is told from one that is only to come', () => {
   assert.ok(!fails(piece('build failed', 'waiting')));
 });
 
-test('the line shows where an order is, was stopped or ended', () => {
-  const order = (phase, ...steps) => ({
-    phase, closedAt: ['delivered', 'abandoned'].includes(phase) ? 1 : null, evidence: [{ name: 'review.new', state: 'missing' }],
-    tally: { ms: {} }, steps: ['admitted', ...steps].map((phase) => ({ phase, at: 0 })),
-  });
-  const states = (one) => stations(one).map(({ state }) => state);
-  assert.deepEqual(states(order('building', 'planning', 'building')), ['done', 'now', 'next', 'next', 'next']);
-  // Back to its checks after a new push.
-  assert.deepEqual(states(order('checking', 'planning', 'building', 'reviewing', 'checking')), ['done', 'done', 'now', 'next', 'next']);
-  assert.deepEqual(states(order('abandoned', 'planning', 'building', 'abandoned')), ['done', 'stopped', 'next', 'next', 'next']);
-  assert.deepEqual(states(order('delivered', 'planning', 'delivered')), ['done', 'done', 'done', 'done', 'done']);
+const order = (phase, more = {}, ...entered) => ({
+  phase, who: 'agent', action: 'its agent builds the change', closedAt: ['delivered', 'abandoned'].includes(phase) ? 1 : null,
+  evidence: [{ name: 'review.new', state: 'missing' }], pr: null, tally: { ms: Object.fromEntries(entered.map((phase) => [phase, 1])) }, ...more,
+});
+const marks = (one) => flowOf(one).steps.map(({ mark }) => mark).join(' ');
+const refused = { name: 'review.logic', state: 'missing', why: 'round 2 of the logic review has 3 blocking: mend or refute them' };
+
+test('the way shows where an order is, was stopped or ended', () => {
+  assert.equal(marks(order('building')), 'done now next next next');
+  assert.equal(marks(order('checking', { who: 'github' })), 'done done now next next');
+  assert.equal(marks(order('ready', { who: 'owner' })), 'done done done done mine');
+  assert.equal(marks(order('abandoned', { who: 'nobody' }, 'planning', 'building')), 'done stopped next next next');
+  assert.equal(marks(order('delivered', { who: 'nobody' })), 'done done done done done');
   // A recipe can ask for more than this window knows.
-  assert.equal(stations(order('planning', 'planning'))[3].pieces[0].name, 'review.new');
+  assert.equal(flowOf(order('planning')).steps[3].pieces[0].name, 'review.new');
+});
+
+test('a change that is refused is back at the code, and the step that refused it is read first', () => {
+  const review = order('reviewing', { evidence: [{ name: 'checks.required', state: 'given' }, refused], action: `review.logic: ${refused.why}` });
+  assert.equal(marks(review), 'done now again bad next');
+  assert.equal(main(flowOf(review)), 'reviewing');
+  assert.equal(doing(review, flowOf(review)), 'Corrige un défaut');
+  assert.equal(tell(review, flowOf(review), 'Claude')[0], 'La relecture a trouvé 3 points bloquants. Claude les corrige.');
+  assert.deepEqual(wayBack(flowOf(review), 'Claude'), { words: 'Tour 2 : 3 points bloquants, renvoyé à Claude', from: 'reviewing', on: true });
+  const checks = order('checking', { evidence: [{ name: 'checks.required', state: 'missing', why: 'Tests failed' }], action: 'checks.required: Tests failed' });
+  assert.equal(marks(checks), 'done now bad next next');
+  assert.equal(doing(checks, flowOf(checks)), 'Répare les contrôles');
+  // A review that gave up waits for the owner where it is.
+  assert.equal(marks(order('reviewing', { who: 'owner', evidence: [refused], action: 'the logic review still blocks after 3 rounds. Mend it, then `fleet order retry x`' })), 'done done done mine next');
+  // Its agent asks while it mends.
+  assert.equal(marks(order('reviewing', { who: 'owner', evidence: [refused], action: 'answer its question: `fleet answer x`' })), 'done mine again bad next');
+  // What was given stays given while its agent completes the rest.
+  assert.equal(marks(order('reviewing', { evidence: [{ name: 'checks.required', state: 'given' }, { name: 'plan.archived', state: 'missing', why: 'the plan is not archived with `x`' }] })), 'done now done next next');
+});
+
+test('what waits for the owner is one sentence, then what to do', () => {
+  const stuck = order('reviewing', { who: 'owner', action: 'the logic review failed 2 times: no login. Mend it, then `fleet order retry x`' });
+  assert.deepEqual(tell(stuck, flowOf(stuck), 'Claude'), ['La relecture de la logique a échoué 2 fois : no login.', 'Corrige la cause, puis relance les relectures.']);
+  const merge = order('ready', { who: 'owner', action: 'merge x on GitHub', pr: { weakened: ['a.test.ts'] } });
+  assert.match(tell(merge, flowOf(merge), 'Claude')[1], /regarde d’abord a\.test\.ts/);
+  assert.match(tell(order('building'), flowOf(order('building')), 'Codex').join(' '), /^Codex écrit le code\. Ensuite : .* Tu n’as rien à faire\.$/);
 });
 
 test('lengths and facts are said in words', () => {
@@ -139,6 +168,22 @@ test('lengths and facts are said in words', () => {
   assert.deepEqual([minutes(0), minutes(5), minutes(60), minutes(125), minutes(1440), minutes(1620)], [
     'moins d’une minute', '5 min', '1 h', '2 h 05', '1 j', '1 j 3 h',
   ]);
+  assert.deepEqual([age(-5), age(4_200), age(120_000)], ['0 s', '4 s', '2 min']);
   assert.equal(factText({ kind: 'review_end', by: 'daemon', at: 0, axis: 'threat', round: 2, status: 'void' }), 'Relecture de sécurité sans résultat, tour 2');
   assert.equal(factText({ kind: 'plan', by: 'daemon', at: 0, phase: 'building' }), 'Plan remis · Code');
+});
+
+test('a list, which gives no why, still tells which step sent the change back', () => {
+  const whole = order('reviewing', { evidence: [{ name: 'checks.required', state: 'given' }, refused], action: `review.logic: ${refused.why}` });
+  const row = { ...whole, evidence: whole.evidence.map(({ name, state }) => ({ name, state })) };
+  assert.equal(marks(row), marks(whole));
+  assert.deepEqual(wayBack(flowOf(row), 'Claude'), wayBack(flowOf(whole), 'Claude'));
+  const asleep = { ...row, action: `sleeps until Fleet wakes it for ${row.action}; its PR was not read: timeout` };
+  assert.equal(marks(asleep), marks(whole));
+  // Its own reading has every why, also when the agent asks something. A piece that moved since keeps its new state.
+  const asking = { ...row, who: 'owner', action: 'answer its question: `fleet context --question q1`' };
+  assert.equal(flowOf(asking).from, undefined);
+  assert.equal(flowOf(detailed(asking, whole)).from, 'reviewing');
+  const mended = { ...row, evidence: row.evidence.map(({ name }) => ({ name, state: 'given' })) };
+  assert.deepEqual(detailed(mended, whole).evidence.map(({ state }) => state), ['given', 'given']);
 });

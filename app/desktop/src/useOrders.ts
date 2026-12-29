@@ -1,0 +1,132 @@
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { failureOf, failures } from './board';
+import type { Scope } from './desktop';
+import { exchange } from './dialogue';
+import type { FullOrder, OrderPage, OrderRow } from './factory';
+
+/** How soon a reading that failed is tried again, and how often a daemon that cannot tell of a change is asked. */
+const again = 20_000;
+/** Between two readings that the daemon answers when something changed, so that a busy factory is not a loop. */
+const breath = 250;
+
+export const why = (error: unknown) => failures[failureOf(error)] ?? 'Lecture impossible';
+
+/** Two lists of closed orders, the newer reading of each one kept. */
+const joined = (first: OrderRow[], then: OrderRow[]) => [...first, ...then.filter(({ id }) => !first.some((row) => row.id === id))];
+
+/**
+ * The orders, read all the time that the daemon has some: the bar counts them from any space. The daemon alone moves
+ * an order. What was last read stays when a reading fails.
+ */
+export function useOrders(scope: Scope, connection: string | null) {
+  const [page, setPage] = useState<OrderPage>();
+  /** Every closed order read so far, the latest first, and where the older ones go on. */
+  const [past, setPast] = useState<{ rows: OrderRow[]; next: string | null }>({ rows: [], next: null });
+  const [failure, setFailure] = useState<string>();
+  /** Counts what the owner did here, which is read at once. */
+  const [acted, setActed] = useState(0);
+  const [busy, setBusy] = useState(false);
+  /** The hour of the daemon, against the one of this window. */
+  const [skew, setSkew] = useState(0);
+
+  // One reading at a time: a late answer never covers a newer one.
+  useEffect(() => {
+    if (!connection) return;
+    let live = true;
+    let timer: ReturnType<typeof setTimeout>;
+    /** The page that the window has. The daemon answers the next call as soon as it changes. */
+    let after: string | undefined;
+    const read = async () => {
+      let wait = again;
+      try {
+        const reply = (await exchange(scope, 'orders', after ? { after } : {})) as OrderPage;
+        if (!live) return;
+        after = reply.mark;
+        if (after) wait = breath;
+        setPage(reply);
+        setSkew(Date.parse(reply.at) - Date.now());
+        setPast(({ rows, next }) => {
+          // A page that meets none of the known ones left some out: start again from it.
+          const meets = !reply.next || reply.closed.some(({ id }) => rows.some((row) => row.id === id));
+          return meets && rows.length ? { rows: joined(reply.closed, rows), next } : { rows: reply.closed, next: reply.next };
+        });
+        setFailure(undefined);
+      } catch (error) {
+        after = undefined;
+        if (live) setFailure(why(error));
+      }
+      if (live) timer = setTimeout(() => void read(), wait);
+    };
+    void read();
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [connection, acted]);
+
+  async function more() {
+    const before = past.next;
+    if (busy || !before || !connection) return;
+    setBusy(true);
+    try {
+      const reply = (await exchange(scope, 'orders', { before })) as OrderPage;
+      setPast((known) => (known.next === before ? { rows: joined(known.rows, reply.closed), next: reply.next } : known));
+    } catch (error) {
+      setFailure(why(error));
+    }
+    setBusy(false);
+  }
+  return { page, past, more, busy, skew, acted, act: () => setActed((n) => n + 1), failure: connection ? failure : 'Connexion à Fleet interrompue' };
+}
+export type Orders = ReturnType<typeof useOrders>;
+
+/** One order in full, read again each time that it moves, whatever the list does meanwhile. */
+export function useOrder(scope: Scope, connection: string | null, id: string | undefined, moved: unknown) {
+  const [read, setRead] = useState<{ order: FullOrder; at: string }>();
+  const [lost, setLost] = useState<string>();
+  const asked = useRef(id);
+  useEffect(() => {
+    if (asked.current !== id) setLost(undefined);
+    asked.current = id;
+    if (!connection || !id) return;
+    let live = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const read = async () => {
+      try {
+        const reply = await exchange(scope, 'orders', { order: id });
+        if (!live || !('order' in reply)) return;
+        setRead(reply);
+        setLost(undefined);
+      } catch (error) {
+        if (live) setLost(why(error));
+      }
+      if (live) timer = setTimeout(() => void read(), again);
+    };
+    void read();
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [connection, id, moved]);
+  return { read: read?.order.id === id ? read : undefined, lost };
+}
+
+const listeners = new Set<() => void>();
+let timer: ReturnType<typeof setInterval> | undefined;
+let second = 0;
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  second = Date.now();
+  timer ??= setInterval(() => {
+    second = Date.now();
+    for (const tell of listeners) tell();
+  }, 1000);
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size) return;
+    clearInterval(timer);
+    timer = undefined;
+  };
+}
+/** The hour, to the second, for what counts how long something goes on. One timer does for all of them. */
+export const useSecond = () => useSyncExternalStore(subscribe, () => (second ||= Date.now()));

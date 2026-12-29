@@ -60,3 +60,4 @@ Decisions live in this directory. Run `/adr` to record one.
 - [0056](0056-a-project-may-only-strengthen-its-line.md) — A project may only strengthen its line [accepted]
 - [0057](0057-a-line-learns-only-by-its-owner.md) — A line learns only by its owner [accepted]
 - [0058](0058-a-model-reads-the-traces-of-orders-and-its-owner-picks.md) — A model reads the traces of orders and its owner picks [accepted]
+- [0059](0059-the-factory-is-a-space-of-the-desktop.md) — The factory is a space of the desktop [accepted]

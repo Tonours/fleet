@@ -189,23 +189,22 @@ export type Discuss = (id: string, label: string, thread?: string, root?: string
 
 export const spaces = {
   chief: 'Fleet',
+  factory: 'Usine',
   personal: 'Mes PR',
   reviews: 'Reviews',
 };
 export type Space = keyof typeof spaces;
-export const shortcuts: Record<string, Space> = {
-  '1': 'chief',
-  '2': 'personal',
-  '3': 'reviews',
-  f: 'chief',
-  p: 'personal',
-  r: 'reviews',
-};
+/** The spaces of the bar, in its order. Without a daemon that has orders there is no factory. */
+export const spacesOf = ({ orders }: Pick<Desktop, 'orders'>) =>
+  (Object.keys(spaces) as Space[]).filter((space) => space !== 'factory' || orders);
+const letters: Record<string, Space> = { f: 'chief', u: 'factory', p: 'personal', r: 'reviews' };
+/** The space that a key opens: its letter, or its place in the bar. */
+export function spaceAt(key: string, all: Space[]): Space | undefined {
+  const space = Object.hasOwn(letters, key) ? letters[key] : all[Number(key) - 1];
+  return space && all.includes(space) ? space : undefined;
+}
 /** The key that opens a space, as printed on the keyboard. */
-export const keyOf = (space: Space) =>
-  Object.keys(shortcuts)
-    .find((key) => shortcuts[key] === space)!
-    .toUpperCase();
+export const keyOf = (space: Space, all: Space[]) => String(all.indexOf(space) + 1);
 
 /** The mission an agent already works on, if the snapshot tells. */
 export const missionOf = (missions: Mission[], agent: { name: string; project: string | null }) =>

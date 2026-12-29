@@ -298,7 +298,7 @@ const PROVIDER_LABELS: Record<string, string> = {
   pi: 'Pi',
 };
 
-function providerLabel(provider: string): string {
+export function providerLabel(provider: string): string {
   return PROVIDER_LABELS[provider] ?? provider;
 }
 

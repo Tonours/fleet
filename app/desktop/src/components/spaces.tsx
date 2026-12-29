@@ -9,20 +9,25 @@ const command = /Mac|iP/.test(navigator.userAgent) ? '⌘K' : 'Ctrl K';
 
 /** The left of the bar: where the owner is, by its line, and what waits elsewhere, by a dot. Then the one search. */
 export function Spaces({
+  ids,
   space,
   news,
+  waiting,
   letters,
   go,
   search,
 }: {
+  /** The ones that this daemon has. */
+  ids: Space[];
   space: Space;
   /** What the dot of a space says, in words. */
   news: Partial<Record<Space, string | false>>;
+  /** How many orders wait for the owner. */
+  waiting: number;
   letters: boolean;
   go: (space: Space, pointer: boolean) => void;
   search: () => void;
 }) {
-  const ids = Object.keys(spaces) as Space[];
   const left = useRef<DOMRect>(undefined);
   /** The line goes from the space that is left to the one that was clicked. The keyboard is there at once. */
   const line = useCallback((el: HTMLElement | null) => {
@@ -48,7 +53,7 @@ export function Spaces({
             type="button"
             className="group relative min-h-11 cursor-pointer px-3 text-sm/5 font-medium text-muted-foreground hover:text-foreground aria-[current]:text-foreground phone:px-2"
             aria-current={space === id ? 'page' : undefined}
-            aria-keyshortcuts={letters ? keyOf(id) : undefined}
+            aria-keyshortcuts={letters ? keyOf(id, ids) : undefined}
             aria-describedby={news[id] ? 'news-' + id : undefined}
             onClick={(e) => {
               if (e.detail > 0 && id !== space) left.current = e.currentTarget.parentElement?.querySelector('[data-part=here]')?.getBoundingClientRect();
@@ -56,6 +61,13 @@ export function Spaces({
             }}
           >
             <span>{spaces[id]}</span>
+            {id === 'factory' && waiting > 0 && (
+              <span className="ml-2 text-foreground tabular-nums">
+                <span aria-hidden data-part="dot" className="mr-1.5 inline-block size-1.5 rounded-xs bg-attention align-middle" />
+                {waiting}
+                <span className="sr-only"> pour toi</span>
+              </span>
+            )}
             {space === id && <span ref={line} aria-hidden data-part="here" className="absolute inset-x-0 bottom-0 h-0.5 bg-current" />}
             {news[id] && (
               <span
@@ -68,10 +80,10 @@ export function Spaces({
               <span
                 aria-hidden
                 data-part="shortcut-hint"
-                className="pointer-events-none absolute top-full left-1/2 z-30 mt-1 hidden -translate-x-1/2 items-center gap-1 rounded-sm bg-popover px-1.5 py-0.5 font-normal whitespace-nowrap text-muted-foreground shadow-overlay min-[50rem]:group-hover:inline-flex min-[50rem]:group-focus-visible:inline-flex"
+                className="pointer-events-none absolute top-full left-1/2 z-30 mt-1 hidden -translate-x-1/2 items-center gap-1 rounded-sm bg-popover px-1.5 py-0.5 font-normal whitespace-nowrap text-muted-foreground shadow-overlay min-[50rem]:group-[:not([aria-current]):hover]:inline-flex min-[50rem]:group-focus-visible:inline-flex"
               >
                 <span>Touche</span>
-                <Kbd>{keyOf(id)}</Kbd>
+                <Kbd>{keyOf(id, ids)}</Kbd>
               </span>
             )}
           </button>

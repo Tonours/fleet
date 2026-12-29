@@ -47,7 +47,7 @@ Durations of 90, 100, 120 and 160 ms stood side by side with two curves, and mos
 - What arrives takes 160 ms (`--settle`): a column fades in, a menu or a dialog also comes from 4 px under its place.
 - Both use one curve, `--out`. Tailwind's own default duration and curve point to the first pair.
 - A button has a pressed state. The mark of a keyboard focus shows at once.
-- Nothing moves on a refresh, on live output or on a scroll position, and nothing moves under `prefers-reduced-motion`.
+- Nothing moves on a refresh, on live output or on a scroll position, and nothing moves under `prefers-reduced-motion`. The factory has one exception ([ADR 0059](0059-the-factory-is-a-space-of-the-desktop.md)).
 
 ## Amendment: a dialog stands out in the dark (2026-12-28)
 

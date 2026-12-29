@@ -1,21 +1,38 @@
 import { Fragment } from 'react';
 import { Dialog } from '#components/ui/dialog';
 import { Kbd } from '#components/ui/kbd';
+import { keyOf, spaces, type Space } from './desktop';
 import { setSingleKeys, useSingleKeys } from './singleKeys';
 
 /** `or` stands between two keys that do the same. */
 type Group = [string, [keys: string[], action: string, or?: boolean][]];
 
-const groups: Group[] = [
+const letters: Record<Space, string> = { chief: 'F', factory: 'U', personal: 'P', reviews: 'R' };
+
+const groupsOf = (all: Space[]): Group[] => [
   [
     'Espaces',
     [
-      [['1', 'F'], 'Fleet, puis ce qui t’attend', true],
-      [['2', 'P'], 'Mes PR', true],
-      [['3', 'R'], 'Reviews', true],
+      ...all.map((space): Group[1][number] => [
+        [keyOf(space, all), letters[space]],
+        space === 'chief' ? 'Fleet, puis ce qui t’attend' : spaces[space],
+        true,
+      ]),
       [['J', 'K'], 'Nom ou élément suivant, précédent'],
     ],
   ],
+  ...(all.includes('factory')
+    ? ([
+        [
+          'Usine',
+          [
+            [['↑', '↓'], 'Ordre précédent, suivant'],
+            [['←', '→'], 'Étape précédente, suivante'],
+            [['Échap'], 'Revenir à l’ordre, puis à Fleet'],
+          ],
+        ],
+      ] satisfies Group[])
+    : []),
   [
     'Sujets',
     [
@@ -55,7 +72,7 @@ const groups: Group[] = [
   ],
 ];
 
-export function Help({ close }: { close: () => void }) {
+export function Help({ all, close }: { all: Space[]; close: () => void }) {
   const letters = useSingleKeys();
   return (
     <Dialog
@@ -65,7 +82,7 @@ export function Help({ close }: { close: () => void }) {
       className="w-[min(94vw,40rem)]"
     >
       <div className="columns-[15rem] gap-6">
-        {groups.map(([title, rows]) => (
+        {groupsOf(all).map(([title, rows]) => (
           <section key={title} className="mb-6 break-inside-avoid last:mb-0">
             <h2 className="m-0 mb-1 text-xs/5">{title}</h2>
             <dl className="text-sm">

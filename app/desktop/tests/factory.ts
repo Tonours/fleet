@@ -38,7 +38,11 @@ export function order(id: string, phase: OrderPhase, now: number, own: Partial<F
   };
 }
 
-const row = ({ steps, reviews, missingAtMerge, facts, earlier, ...row }: FullOrder): OrderRow => row;
+/** A list has no why, as in the daemon. */
+const row = ({ steps, reviews, missingAtMerge, facts, earlier, ...row }: FullOrder): OrderRow => ({
+  ...row,
+  evidence: row.evidence.map(({ name, state }) => ({ name, state })),
+});
 
 /** A synthetic daemon for `desktop-orders`. */
 export function factoryPeer(now: number) {

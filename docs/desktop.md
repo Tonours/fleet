@@ -4,15 +4,16 @@ Fleet Desktop is an optional window on a running Fleet daemon. It shows what wai
 
 ![Animated tour of Fleet Desktop: the Fleet space lists what needs you first, and you answer a question there; Mes PR shows each of your pull requests with its checks and reviews; from there you ask for a review, reread the message and send it to Slack.](../assets/docs/desktop-tour.gif)
 
-The window has three spaces ([ADR 0047](adr/0047-fleet-desktop-centers-on-an-actionable-chief-of-staff-and-three-spaces.md)):
+The window has three spaces ([ADR 0047](adr/0047-fleet-desktop-centers-on-an-actionable-chief-of-staff-and-three-spaces.md)), and a fourth one when the daemon has [orders](factory.md) ([ADR 0059](adr/0059-the-factory-is-a-space-of-the-desktop.md)):
 
 | Space | Key | What it answers |
 | --- | --- | --- |
 | **Fleet** | `1` | What needs a decision from me, what changed since I left, and what does the Chief say? |
-| **Mes PR** | `2` | Which of my pull requests can move, and what blocks the others? |
-| **Reviews** | `3` | Which pull requests of colleagues wait for me, and what did Fleet do about them? |
+| **Usine** | `2` | Where is each order, which ones wait for me, and what do they need? |
+| **Mes PR** | `3` | Which of my pull requests can move, and what blocks the others? |
+| **Reviews** | `4` | Which pull requests of colleagues wait for me, and what did Fleet do about them? |
 
-On this page: [run it](#run), [the window](#the-window), [keyboard](#keyboard-shortcuts), [Fleet](#fleet), [decisions](#decisions), [agents](#observed-agents), [Mes PR](#mes-pr), [Reviews](#reviews), [PR results](#pr-results), [review requests](#first-review-request), [security](#security-and-privacy), [recovery](#recovery), [internals](#internals), [checks for contributors](#verify-r01-through-r16).
+On this page: [run it](#run), [the window](#the-window), [keyboard](#keyboard-shortcuts), [Fleet](#fleet), [decisions](#decisions), [Usine](#usine), [agents](#observed-agents), [Mes PR](#mes-pr), [Reviews](#reviews), [PR results](#pr-results), [review requests](#first-review-request), [security](#security-and-privacy), [recovery](#recovery), [internals](#internals), [checks for contributors](#verify-r01-through-r16).
 
 ## Run
 
@@ -62,14 +63,14 @@ node tests/demo.mjs --app "$D/usr/bin/fleet-desktop"
 
 ## The window
 
-One bar holds the three spaces, the search and the source. Under it, **Fleet** has two columns from 1,200 px: you answer in the first one and read in the second one. From 2,200 px a third one tells what moved, or holds the list that you open. **Mes PR** and **Reviews** keep their own list and detail. A narrower window shows one page, and what you open covers it. The columns of **Fleet** move only when you hide the second one or move the line between two of them. Each column scrolls alone.
+One bar holds the spaces, the search and the source. Under it, **Fleet** has two columns from 1,200 px: you answer in the first one and read in the second one. From 2,200 px a third one tells what moved, or holds the list that you open. **Usine** has the orders on the left and the same conversation on the right. **Mes PR** and **Reviews** keep their own list and detail. A narrower window shows one page, and what you open covers it. The columns of **Fleet** move only when you hide the second one or move the line between two of them. Each column scrolls alone.
 
-The button at the end of the bar names the source. Its menu holds **Tous les sujets**, the sources, then **Actualiser** with the state of the last reading, **Diagnostic**, which dates each reading and says what it covers, **Usine**, **Agents bloqués** and **Accès par dépôt** when the daemon offers them, and **Raccourcis**.
+The button at the end of the bar names the source. Its menu holds **Tous les sujets**, the sources, then **Actualiser** with the state of the last reading, **Diagnostic**, which dates each reading and says what it covers, **Agents bloqués** and **Accès par dépôt** when the daemon offers them, and **Raccourcis**.
 
 - **What you must know is said once.** A source that stopped answering shows on a line under the bar, in every space: **GitHub ne répond plus depuis 08:10. L’état des PR peut dater.** The state of a PR then carries that hour. Any other partial reading is written in the menu only. In both cases a dot marks the name of the source, even while Fleet is paused or out of reach.
 - **What stops you from sending** shows on one line above the message field, with its cause: no connection and since when, a paused Fleet, or a daemon that only lets you read. The line says so when it keeps a draft, then counts the messages that wait. **Mes PR** and **Reviews** have no field: a failure or a pause of Fleet shows there on a line under the bar. **Aperçu limité** means an older daemon that offers only its board.
 - **Refresh.** While the window is visible, it reads again five seconds after the previous reading ends. Hiding it pauses the readings and returning reads at once. **Actualiser** reads now and resets the retry delay. After a refusal or an incompatible reply, the readings stop until you use it.
-- **Dots.** An orange dot on **Fleet** says that a decision or a check waits for you there. A grey one on **Mes PR** or **Reviews** says that something came for you since your last visit on this device.
+- **Dots.** An orange dot on **Fleet** says that a decision or a check waits for you there. On **Usine** it comes with the number of orders that wait for you. A grey one on **Mes PR** or **Reviews** says that something came for you since your last visit on this device.
 - **Pages.** A name opens the page of its agent, a number the list of what it counts, a row of a list its agent. The conversation never leaves, except in a window of one page, where the page covers it and has its title in the bar after **‹**. Escape, **×** or **‹** closes the one opened last. Nothing opens by itself.
 - **Places are kept.** Changing space and coming back restores your scroll position, focus and draft. So does closing a page, also one that you opened from another space. An agent that you read again has the files that you had unfolded, on the same line. A window that changes size keeps them too, with what you had opened.
 - **Names.** A list, a sentence and the title of a page give the words of a name, without its ticket, within 32 characters. A name that Fleet wrote for a pull request gives the title of this pull request, also once it is merged, or **PR 12** when no title is known. A number at the end of a name proves nothing alone: when neither its thread nor a list has this pull request, it stays a word, as in **Web 12 ci**. The tooltip and **Détails** give the whole name, with its ticket. Every screen gives it when another agent would read the same. When two projects use one whole name, it has its project too: **Export csv · web** for an agent, **web/export-csv** for who asked, and for who asks when both wait.
@@ -83,8 +84,12 @@ The button at the end of the bar names the source. Its menu holds **Tous les suj
 | Keys | Where | Action |
 | --- | --- | --- |
 | `1` or `F` | Anywhere | Go to **Fleet**, where you left it. On **Fleet**, go to the request that waits |
-| `2` or `P` | Anywhere | Go to **Mes PR** |
-| `3` or `R` | Anywhere | Go to **Reviews** |
+| `2` or `U` | Anywhere | Go to **Usine**. Without orders this space is not there, and the two next ones answer to `2` and `3` |
+| `3` or `P` | Anywhere | Go to **Mes PR** |
+| `4` or `R` | Anywhere | Go to **Reviews** |
+| Up, Down, `J`, `K` | **Usine** | Next, previous order. From the steps, Up returns to the orders and Down goes to what the step shows |
+| Left, Right | **Usine** | From an order, Right goes to its steps. On the steps, previous, next one |
+| Escape | **Usine** | From a step to its order, then to **Fleet** |
 | `J`, `K` | **Fleet** | Next, previous name, then the rows of the third column. The agent of that name shows beside, unless the second column is hidden. The conversation and the field where you write do not move |
 | `J`, `K` | **Mes PR**, **Reviews** | Next, previous item |
 | Left, Right | **Fleet** | Previous, next column. From a name, Right goes in its agent |
@@ -240,21 +245,24 @@ The first one opens at the end of **Ce qui t’attend**, and from the search. Th
 
 ## Usine
 
-**Usine**, in the menu of the source and in the search, shows the [orders](cli.md#fleet-order-start-fleet-order-show-and-fleet-order-abandon) ([protocol](protocol.md#orders)). It is a window over the current space, not a fourth one.
+**Usine** shows the [orders](cli.md#fleet-order-start-fleet-order-show-and-fleet-order-abandon) ([protocol](protocol.md#orders)) as they move. It is there when the daemon has orders. From 1,200 px the conversation with the Chief stays on its right, with your draft. What waits for an answer is counted there and answered in **Fleet**.
 
-- On the left, the orders that wait for you, the ones that go on, then the ones that ended. **Plus anciens** reads 25 more.
-- On the right, one order: what it needs now and from whom, then the line every order follows, **Plan**, **Code**, **Contrôles**, **Relecture** and **Fusion**. Each step has its evidence and how long the order stayed there. **dit par l’agent** marks what Fleet did not check itself.
-- Under the line: what the reviewers found, what the order took and its journal. These are counts, not a score.
+- **En cours** has one line for each open order, the ones that wait for you first: its five steps, what goes on now and since when. **Fusionner** opens the PR on GitHub, **Répondre** leads to the question in **Fleet**. An order that closes keeps its line until you choose another one.
+- Under the list, the chosen order: where it is and what comes next in two sentences, then its way in five steps, **Plan**, **Code**, **Contrôles**, **Relecture** and **Fusion**. A frame marks the step where it is, in orange when it waits for you.
+- When GitHub or a reviewer refuses a change, the change is back at the code, named **Correction** there. An arrow over the steps says which one sent it back, at which round and for how many blocking points. **À refaire** marks what passed on the version that is being replaced.
+- Under the steps, what the chosen one has to show: its evidence, the checks one by one, what the reviewers found. **dit par l’agent** marks what Fleet did not check itself. It follows the order until you choose a step, and again once you choose the step where the order is. **Voir son travail** opens its agent.
+- **Journal de l’ordre** has what happened, the latest first.
+- **Terminés** has the orders that ended. **Plus anciens** reads 25 more.
 
-The window reads again every 20 seconds while it is open. When a reading fails, it keeps the last one and says when that was. You merge on GitHub, never here.
+The orders are read from any space. A daemon that can tell of a change does it at once, an older one is asked every 20 seconds. When a reading fails, the last one stays, with its hour. You merge on GitHub, never here.
 
 When the daemon lets you act:
 
-- **Nouvel ordre** starts one from a request. The name comes from its first words, and you can change it. A refusal keeps what you typed, and so does closing the window. The same request sent twice is one order.
+- **Nouvel ordre** starts one from a request. The name comes from its first words, and you can change it. A refusal keeps what you typed, and so does going elsewhere. The same request sent twice is one order.
 - **Relancer** shows on an order that stopped for a cause you can mend. **Abandonner…** asks why, then leaves the agent, the branch and the PR as they are.
 - **Lignes** opens the [line of a project](cli.md#fleet-order-workflow-project), on the same steps as an order. What Etabli asks is shown and cannot be changed, and **Fusion** stays yours. **Revoir les changements** shows each part before and after, then **Enregistrer** writes the file. When it changed elsewhere meanwhile, nothing is written: the comparison is made again with the line of now. The next orders follow the new line, those that go on keep theirs.
 - **Ce que montrent les derniers ordres**, at the top of a line, says what came back in the last ten orders and what would answer it. **Ajouter à la ligne** fills the form, which you still review and save. **Écarter** sets it aside for good. **Ce que tes ajouts ont changé** counts, for each answer, the orders where the trouble came before and after. Nothing is added without you.
-- **Analyse des traces** shows what a model found in the traces of the last orders ([study](cli.md#fleet-order-study---run----start-improvement-id----dismiss-improvement-id)): each improvement with its cause, the quotes and the whole request. **Lancer** starts it, **Écarter** sets it aside. A study starts by itself every ten orders, or with **Analyser maintenant**.
+- **Améliorer** shows what a model found in the traces of the last orders ([study](cli.md#fleet-order-study---run----start-improvement-id----dismiss-improvement-id)): each improvement with its cause, the quotes and the whole request. **Lancer** starts it, **Écarter** sets it aside. A study starts by itself every ten orders, or with **Analyser maintenant**.
 
 ## Observed agents
 

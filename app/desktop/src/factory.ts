@@ -198,32 +198,6 @@ export const line = [
   { phase: 'ready', name: 'Fusion', gives: [] },
 ] as const satisfies readonly { phase: OrderPhase; name: string; gives: readonly string[] }[];
 
-export interface Station {
-  phase: OrderPhase;
-  name: string;
-  state: 'done' | 'now' | 'next' | 'stopped';
-  ms?: number;
-  pieces: Piece[];
-}
-
-/** The line as this order stands on it. A piece that a newer recipe asks for is shown with the reviews. */
-export function stations(order: FullOrder): Station[] {
-  const known = new Set<string>(line.flatMap(({ gives }) => gives));
-  const reached = order.steps.filter(({ phase }) => line.some((one) => one.phase === phase)).at(-1)?.phase;
-  const at = order.phase === 'delivered' ? line.length : line.findIndex(({ phase }) => phase === (reached ?? 'planning'));
-  return line.map(({ phase, name, gives }, i) => ({
-    phase,
-    name,
-    state: i < at ? 'done' : i > at ? 'next' : order.closedAt === null ? 'now' : 'stopped',
-    ms: order.tally.ms[phase],
-    pieces: order.evidence.filter(
-      ({ name }) =>
-        (gives as readonly string[]).includes(name) ||
-        (!known.has(name) && phase === (name.startsWith('step.') ? 'building' : 'reviewing')),
-    ),
-  }));
-}
-
 /** A length of work, as a person says it. */
 export function span(ms: number): string {
   const minutes = Math.floor(ms / 60_000);
@@ -322,15 +296,6 @@ export function say(text: string): string {
   return text;
 }
 
-const movers: Record<OrderRow['who'], string> = {
-  agent: 'Son agent',
-  owner: 'À toi',
-  fleet: 'Fleet',
-  github: 'GitHub',
-  nobody: '',
-};
-export const mover = (order: OrderRow) => movers[order.who];
-
 const kinds: Record<string, string> = {
   plan: 'Plan remis',
   submit: 'Version remise',
@@ -343,14 +308,29 @@ const kinds: Record<string, string> = {
   pull: 'PR relue',
 };
 
+/** What an order did when it came to a phase. */
+const reached: Record<OrderPhase, string> = {
+  admitted: 'Ordre reçu',
+  planning: 'Plan commencé',
+  building: 'Code commencé',
+  checking: 'Contrôles attendus',
+  reviewing: 'Contrôles verts, en relecture',
+  ready: 'Tout est acquis, à toi de fusionner',
+  delivered: 'PR fusionnée',
+  abandoned: 'Ordre abandonné',
+};
+
 /** One line of the journal. */
 export function factText({ kind, phase, axis: read, round, status }: OrderFact): string {
   const review = `Relecture ${axis(read ?? '')}`;
   if (kind === 'review') return `${review} lancée${round ? `, tour ${round}` : ''}`;
   if (kind === 'review_end') return `${review} ${status === 'complete' ? 'rendue' : 'sans résultat'}${round ? `, tour ${round}` : ''}`;
-  if (phase) return kind === 'phase' || kind === 'pull' ? `Passe à : ${phases[phase]}` : `${kinds[kind] ?? kind} · ${phases[phase]}`;
+  if (phase) return kind === 'phase' || kind === 'pull' ? reached[phase] : `${kinds[kind] ?? kind} · ${phases[phase]}`;
   return kinds[kind] ?? kind;
 }
+
+/** How long something has gone on, to the second at first. */
+export const age = (ms: number) => (ms < 60_000 ? `${Math.max(0, Math.floor(ms / 1000))} s` : span(ms));
 
 /** What the order took, in counts. A count of zero is left out. */
 export function took({ plans, versions, logic, threat, failed, high, wakes, stalls, retries }: Tally): string[] {
@@ -368,11 +348,5 @@ export function took({ plans, versions, logic, threat, failed, high, wakes, stal
   return counts.filter(([n]) => n > 0).map(([n, one, many]) => plural(n, one, many));
 }
 
-/** What waits for the owner comes first, then what goes on, then what is over. */
-export function groups({ open, closed }: Pick<OrderPage, 'open' | 'closed'>) {
-  return [
-    { name: 'T’attend', rows: open.filter(({ who }) => who === 'owner') },
-    { name: 'En cours', rows: open.filter(({ who }) => who !== 'owner') },
-    { name: 'Terminés', rows: closed },
-  ].filter(({ rows }) => rows.length);
-}
+/** What waits for the owner comes first. */
+export const ranked = (orders: OrderRow[]) => [...orders].sort((a, b) => Number(b.who === 'owner') - Number(a.who === 'owner'));

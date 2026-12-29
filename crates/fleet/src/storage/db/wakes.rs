@@ -218,11 +218,12 @@ impl Storage {
     }
 
     /// The harness and argv of every session of a thread.
+    /// What each session of a thread ran, without those that never started.
     pub fn thread_argv(&self, id: &str) -> Result<Vec<SessionArgv>, StorageError> {
         self.with("read thread argv", |conn| {
             query_all(
                 conn,
-                "SELECT harness, args FROM sessions WHERE thread = ? ORDER BY started_at, rowid",
+                "SELECT harness, args FROM sessions WHERE thread = ? AND outcome IS NOT 'spawn-failed' ORDER BY started_at, rowid",
                 params![id],
                 argv_row,
             )

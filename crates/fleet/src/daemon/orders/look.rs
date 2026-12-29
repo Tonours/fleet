@@ -54,7 +54,9 @@ pub struct Pull {
     pub checks: Vec<Check>,
     /// Whether the base has commits the head lacks.
     pub behind: bool,
-    /// The commit of the base the change starts from.
+    /// The commit of the base the change starts from. Empty in a PR read before
+    /// Fleet kept it: an open order is read again before anything uses it.
+    #[serde(default)]
     pub fork: String,
     /// The digest of each file before and after: equal only for the same change
     /// on the same files.

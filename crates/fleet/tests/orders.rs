@@ -1190,6 +1190,7 @@ const REVIEWER: &str = r#"#!/bin/sh
 here=$(dirname "$0")
 while [ $# -gt 0 ]; do eval "v_$(echo "${1#--}" | tr - _)=\$2"; shift 2; done
 echo "$v_axis $v_runner $v_model $v_author_family $(git status --porcelain | wc -l | tr -d ' ')" >> "$here/calls"
+printf %s "$v_intent" > "$here/intent"
 [ -f "$here/$v_axis.json" ] || { echo "REVIEWER_UNAVAILABLE: no login" >&2; exit 2; }
 case $v_runner in codex) family=openai;; pi) family=zai;; *) family=anthropic;; esac
 sed "s/HEAD/$(git rev-parse HEAD)/;s/BASE/$v_diff_base/;s/FAMILY/$family/;s/AXIS/$v_axis/" \
@@ -1466,6 +1467,111 @@ fn a_clean_change_that_moves_is_read_again_by_logic_alone() {
         assert_eq!(made.calls().len(), 6);
         let hold = shown["hold"].as_str().expect("hold");
         assert!(hold.contains("still moves after 5 logic reviews"), "{hold}");
+    });
+}
+
+#[test]
+fn a_threat_review_that_failed_is_not_waved_away() {
+    run(async {
+        let made = Reviewed::new().await;
+        made.reports("logic", Some(&report(&[], "")));
+        for verdict in [Value::Null, json!("MAYBE")] {
+            let mut none = report(&[], "");
+            none["verdict"] = verdict;
+            made.reports("threat", Some(&none));
+            let said = json!({"findings": "none"});
+            made.submit(&said).await.expect("handed over");
+            made.settled().await;
+        }
+        let why = json!({"noThreat": "only a label changes", "findings": "none"});
+        made.submit(&why).await.expect("handed over");
+        let shown = made.settled().await;
+        assert_eq!(state_of(&shown, "review.threat"), "missing");
+        let hold = shown["hold"].as_str().expect("hold");
+        assert!(hold.contains("its report has no verdict"), "{hold}");
+    });
+}
+
+#[test]
+fn a_reviewer_reads_the_whole_request_or_nothing() {
+    run(async {
+        let made = Reviewed::new().await;
+        made.reports("logic", Some(&report(&[], "")));
+        let task = |text: &str| {
+            db(&made.line.env)
+                .execute(
+                    "UPDATE threads SET task = ?1 WHERE id = ?2",
+                    [text, &made.line.thread().id],
+                )
+                .expect("task");
+        };
+        task(&format!("{} and the last word", "long ".repeat(2_000)));
+        made.submit(&json!({"noThreat": "none"}))
+            .await
+            .expect("handed over");
+        made.settled().await;
+        let intent = std::fs::read_to_string(made.scripts.join("intent")).expect("intent");
+        assert!(intent.contains("and the last word"), "{}", intent.len());
+    });
+}
+
+#[test]
+fn no_reviewer_judges_a_change_whose_request_is_gone() {
+    run(async {
+        let made = Reviewed::new().await;
+        made.submit(&json!({"noThreat": "none"}))
+            .await
+            .expect("handed over");
+        made.settled().await;
+        made.sweep().await;
+        assert_eq!(made.calls().len(), 2, "both failed");
+        let gone = db(&made.line.env);
+        gone.pragma_update(None, "foreign_keys", false)
+            .expect("pragma");
+        gone.execute("DELETE FROM threads", []).expect("pruned");
+        made.reports("logic", Some(&report(&[], "")));
+        let asked = json!({"id": made.line.id});
+        made.orders.retry(Some(&asked)).await.expect("asked again");
+        made.settled().await;
+        let shown = made.sweep().await;
+        assert_eq!(made.calls().len(), 2);
+        assert_ne!(shown["phase"], "ready");
+        assert!(shown["facts"].to_string().contains("thread was pruned"));
+    });
+}
+
+#[test]
+fn a_pr_read_before_fleet_kept_its_fork_is_still_shown() {
+    run(async {
+        let made = Reviewed::new().await;
+        made.submit(&json!({})).await.expect("handed over");
+        made.settled().await;
+        db(&made.line.env)
+            .execute(
+                "UPDATE factory_orders SET seen = json_remove(seen, '$.fork')",
+                [],
+            )
+            .expect("an older record");
+        assert_eq!(show(&made.orders, &made.line.id)["pull"]["fork"], "");
+    });
+}
+
+#[test]
+fn a_model_that_never_started_wrote_nothing() {
+    run(async {
+        let made = Reviewed::new().await;
+        db(&made.line.env)
+            .execute(
+                "INSERT INTO sessions (id, run_id, kind, harness, thread, started_at, ended_at, outcome) SELECT 'never', run_id, kind, 'claude', thread, started_at, started_at, 'spawn-failed' FROM sessions WHERE thread = ?1 LIMIT 1",
+                [&made.line.thread().id],
+            )
+            .expect("session");
+        made.reports("logic", Some(&report(&[], "")));
+        made.submit(&json!({"noThreat": "none"}))
+            .await
+            .expect("handed over");
+        made.settled().await;
+        assert_eq!(made.calls(), ["logic claude opus openai 0"]);
     });
 }
 

@@ -266,7 +266,7 @@ The thread's messages go in the task the way the chief reads them: between `<unt
 
 ![Animated diagram: you write @fleet fix empty export in a Slack channel; fleet creates a Linear ticket and links it in the thread; a worker opens a PR; the PR is ready, and you merge.](../assets/docs/slack-fix.gif)
 
-Your mention is the go: no approval card is posted for the ticket. fleet assigns it to you when it has no assignee, moves it to its team's first unstarted state (`Todo`) when needed, and wakes the [Linear intake](linear.md#fix-from-slack), which triages and starts it as usual. The reply is `Fixing <KEY>: Fleet starts it after triage.` See [ADR 0051](adr/0051-a-slack-fix-is-the-owners-go-for-a-linear-ticket.md).
+Your mention is the go: no approval card is posted for the ticket. fleet assigns it to you when it has no assignee, moves it to its team's first unstarted state (`Todo`) when needed, and wakes the [Linear intake](linear.md#fix-from-slack), which triages and starts it as usual, as an [order](linear.md#tickets-for-the-factory) when its team's project asks for it. The reply is `Fixing <KEY>: Fleet starts it after triage.` See [ADR 0051](adr/0051-a-slack-fix-is-the-owners-go-for-a-linear-ticket.md).
 
 **Which ticket.** The one Linear key or `linear.app/<workspace>/issue/<KEY>` link your message names. Without one, fleet reads the thread and takes the keys of your own messages and of its own `Ticket Linear : <KEY>` replies, never a colleague's, a bot's or another fleet post.
 

@@ -45,6 +45,7 @@ pub(super) struct MethodDeps<'a> {
     pub exchanges: Rc<Vec<Rc<super::exchange::Exchange>>>,
     pub jobs: Rc<Jobs>,
     pub linear_slot: Rc<Slot<super::linear::Linear>>,
+    pub orders_slot: Rc<Slot<super::orders::Orders>>,
     pub jump: Rc<super::jump::Jump>,
     pub log: Rc<dyn Fn(&str)>,
     pub mode_fn: Rc<dyn Fn() -> CallResult<Value>>,
@@ -206,6 +207,7 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
         exchanges,
         jobs,
         linear_slot,
+        orders_slot,
         jump,
         log,
         mode_fn,
@@ -624,27 +626,26 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
         Path::new(&config.homes.claude.clone().unwrap_or_else(homedir)).join(".claude.json"),
     );
     blockage_methods(&mut methods, &storage, &panes);
-    super::orders::order_methods(
-        &mut methods,
-        super::orders::Orders::new(
-            Rc::clone(&storage),
-            Rc::clone(&threads),
-            board_deps.fleet.projects.clone(),
-            &core.homes.claude,
-            super::orders::OrderTools {
-                gh: config.binaries.gh.clone(),
-                git: config.binaries.git.clone(),
-                log: Rc::clone(&log),
-                stopping: {
-                    let core = Rc::clone(&core);
-                    Rc::new(move || core.stopping.get())
-                },
-                data: options.data_dir.join("orders"),
-                lines: options.config_dir.join("workflows"),
+    orders_slot.set(Rc::new(super::orders::Orders::new(
+        Rc::clone(&storage),
+        Rc::clone(&threads),
+        board_deps.fleet.projects.clone(),
+        &core.homes.claude,
+        super::orders::OrderTools {
+            gh: config.binaries.gh.clone(),
+            git: config.binaries.git.clone(),
+            log: Rc::clone(&log),
+            stopping: {
+                let core = Rc::clone(&core);
+                Rc::new(move || core.stopping.get())
             },
-        ),
-        &asks,
-    );
+            data: options.data_dir.join("orders"),
+            lines: options.config_dir.join("workflows"),
+        },
+    )));
+    if let Some(orders) = orders_slot.get() {
+        super::orders::order_methods(&mut methods, orders, &asks);
+    }
     for name in ["desktop-feed", "desktop-reviews"] {
         let orgs = config.github.orgs.clone();
         let storage = Rc::clone(&storage);

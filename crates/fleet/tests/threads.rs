@@ -2107,6 +2107,7 @@ fn team(team: &str) -> Option<ProjectLinear> {
         team: team.into(),
         mode: LinearMode::Live,
         ask: true,
+        orders: false,
     })
 }
 
@@ -2818,6 +2819,7 @@ fn leaves_a_shadow_linear_ticket_alone_when_a_session_starts_a_thread_that_names
                 team: "ENG".into(),
                 mode: LinearMode::Shadow,
                 ask: true,
+                orders: false,
             })
         })]);
         let at = "2026-11-23T00:00:00.000Z";

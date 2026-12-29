@@ -28,6 +28,7 @@ fn team(team: &str) -> Option<ProjectLinear> {
         team: team.into(),
         mode: LinearMode::Live,
         ask: true,
+        orders: false,
     })
 }
 

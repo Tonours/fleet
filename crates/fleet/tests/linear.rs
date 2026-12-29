@@ -24,8 +24,8 @@ use fleet::daemon::socket::{CallResult, LocalFuture};
 use fleet::harness::run::{OneShotOutcome, OneShotResult};
 use fleet::harness::skills::{COUNCIL, LINEAR_WORKER};
 use fleet::storage::db::{
-    FixGrant, NewThread, NewTicket, QuestionAnswer, QuestionStatus, Resolved, Storage,
-    ThreadFields, ThreadResolution, ThreadState, TicketPatch, TicketRecord, TicketState,
+    FixGrant, NewOrder, NewThread, NewTicket, OrderPhase, QuestionAnswer, QuestionStatus, Resolved,
+    Storage, ThreadFields, ThreadResolution, ThreadState, TicketPatch, TicketRecord, TicketState,
 };
 use regex::Regex;
 use serde_json::{Value, json};
@@ -174,6 +174,7 @@ struct Fake {
     empty_cwds: Rc<RefCell<Vec<bool>>>,
     replies: Rc<RefCell<VecDeque<CallResult<DaemonOneShotResult>>>>,
     starts: Rc<RefCell<Vec<Value>>>,
+    orders: Rc<RefCell<Vec<Value>>>,
     start_replies: Rc<RefCell<VecDeque<Result<String, String>>>>,
     resolves: Rc<RefCell<Vec<String>>>,
     untrusted: Rc<RefCell<Option<Vec<String>>>>,
@@ -265,6 +266,7 @@ fn fake() -> Fake {
         empty_cwds: Rc::default(),
         replies: Rc::default(),
         starts: Rc::default(),
+        orders: Rc::default(),
         start_replies: Rc::default(),
         resolves: Rc::default(),
         untrusted: Rc::new(RefCell::new(Some(Vec::new()))),
@@ -424,6 +426,7 @@ impl Fake {
                 team: "ENG".to_string(),
                 mode,
                 ask: true,
+                orders: false,
             }),
         );
         let web = spec(
@@ -434,6 +437,7 @@ impl Fake {
                 team: "WEB".to_string(),
                 mode,
                 ask: true,
+                orders: false,
             }),
         );
         let gate = Rc::clone(&self.gate);
@@ -446,6 +450,8 @@ impl Fake {
         let starts = Rc::clone(&self.starts);
         let start_replies = Rc::clone(&self.start_replies);
         let storage = Rc::clone(&self.storage);
+        let orders = Rc::clone(&self.orders);
+        let orders_storage = Rc::clone(&self.storage);
         let resolves = Rc::clone(&self.resolves);
         let resolver = Rc::clone(&self.storage);
         let untrusted = Rc::clone(&self.untrusted);
@@ -511,6 +517,11 @@ impl Fake {
                     }
                 })
             }),
+            start_order: Rc::new(move |params| -> LocalFuture<'static, _> {
+                let id = record_order(&orders_storage, &params);
+                orders.borrow_mut().push(params);
+                Box::pin(async move { id })
+            }),
             resolve_thread: Rc::new(move |id| -> LocalFuture<'static, _> {
                 resolves.borrow_mut().push(id.clone());
                 let done = resolver.resolve_thread(
@@ -543,6 +554,18 @@ impl Fake {
     fn linear(&self, mode: LinearMode) -> Rc<ApprovedLinear> {
         Rc::new(ApprovedLinear {
             linear: create_linear(self.deps(mode)),
+            storage: Rc::clone(&self.storage),
+        })
+    }
+
+    /// Tickets of the team of `app` that an order can carry start as one.
+    fn factory(&self) -> Rc<ApprovedLinear> {
+        let mut deps = self.deps(LinearMode::Live);
+        deps.projects[0].orders = true;
+        let linear = deps.projects[0].linear.as_mut().expect("linear");
+        linear.orders = true;
+        Rc::new(ApprovedLinear {
+            linear: create_linear(deps),
             storage: Rc::clone(&self.storage),
         })
     }
@@ -586,6 +609,48 @@ fn record_thread(storage: &Storage, id: &str, parent: Option<&str>) {
     storage
         .set_thread_state(id, ThreadState::Working, &ThreadFields::default())
         .expect("working");
+}
+
+/// The order of a request, once: the thread that is there answers it again.
+fn record_order(storage: &Storage, params: &Value) -> Result<String, String> {
+    let of = |name: &str| params[name].as_str().expect(name).to_string();
+    let id = format!("or-{}", of("slug"));
+    if storage.thread(&id).expect("thread").is_some() {
+        return Ok(id);
+    }
+    let thread = NewThread {
+        id: id.clone(),
+        project: of("project"),
+        slug: of("slug"),
+        repo: Some(of("repo")),
+        dir: "/tmp".into(),
+        task: of("task"),
+        created_by: "owner".into(),
+        kind: None,
+        parent: None,
+        model: None,
+        effort: None,
+        harness: None,
+        profile: None,
+        done_when: None,
+    };
+    let order = NewOrder {
+        id: format!("o-{}", of("slug")),
+        request: of("task"),
+        tier: "standard".into(),
+        recipe: "{}".into(),
+        recipe_digest: "d".into(),
+    };
+    storage
+        .record_order_thread(&thread, &order)
+        .expect("record order");
+    storage
+        .set_thread_state(&id, ThreadState::Working, &ThreadFields::default())
+        .expect("working");
+    storage
+        .set_thread_branch(&id, &format!("app/{}", of("slug")))
+        .expect("branch");
+    Ok(id)
 }
 
 fn answer(storage: &Storage, ticket: &TicketRecord, key: Option<&str>, text: Option<&str>) {
@@ -959,6 +1024,7 @@ fn linear_team(team: &str) -> Option<ProjectLinear> {
         team: team.to_string(),
         mode: LinearMode::Shadow,
         ask: true,
+        orders: false,
     })
 }
 
@@ -2353,7 +2419,7 @@ fn adopts_the_thread_of_a_start_cut_by_a_restart() {
         fake.storage
             .set_ticket(
                 &ticket.id,
-                &fleet::storage::db::TicketPatch {
+                &TicketPatch {
                     state: Some(TicketState::Starting),
                     starting_at: Some(Some("2000-01-01T00:00:00.000Z".to_string())),
                     ..Default::default()
@@ -2537,7 +2603,7 @@ fn a_relaunched_handed_ticket_is_handed_again_to_a_new_tick() {
         fake.storage
             .set_ticket(
                 "i-1",
-                &fleet::storage::db::TicketPatch {
+                &TicketPatch {
                     state: Some(TicketState::Failed),
                     tick: Some(Some("tick:backend:events:old".to_string())),
                     ..Default::default()
@@ -2613,6 +2679,138 @@ fn a_specialist_registered_after_the_go_sends_the_ticket_back_to_the_owner() {
         assert_eq!(ticket.state, TicketState::Starting);
         assert_eq!(ticket.specialist.as_deref(), Some("backend"));
         assert!(fake.starts.borrow().is_empty());
+    });
+}
+
+#[test]
+fn a_standard_ticket_becomes_an_order_once_the_owner_says_go() {
+    run(async {
+        let fake = fake();
+        let one = issue("i-1", "ENG-1");
+        fake.linear_sees(&[&one]);
+        let linear = fake.factory();
+        linear.linear.poll().await;
+        let ticket = fake.ticket("i-1");
+        assert_eq!(ticket.state, TicketState::Asking);
+        let question = ticket.question.as_deref().expect("question");
+        let question = fake.storage.question(question).expect("read");
+        let text = question.expect("question").text;
+        assert!(text.contains("starts it as an order of app"), "{text}");
+        assert!(!text.contains("branch"), "{text}");
+        assert!(fake.orders.borrow().is_empty());
+
+        linear.poll().await;
+        assert!(fake.starts.borrow().is_empty(), "no coordinator");
+        let asked = fake.orders.borrow()[0].clone();
+        assert_eq!(asked["project"], "app");
+        assert_eq!(asked["slug"], "eng-1");
+        assert_eq!(asked["repo"], REPO);
+        let task = asked["task"].as_str().expect("task");
+        assert!(task.starts_with("ENG-1: "), "{task}");
+        assert!(task.contains("`fixes ENG-1`"), "{task}");
+        assert!(task.contains("Seen on Safari."), "{task}");
+        let ticket = fake.ticket("i-1");
+        assert_eq!(ticket.state, TicketState::Started);
+        assert_eq!(ticket.thread.as_deref(), Some("or-eng-1"));
+
+        let merged = Resolved {
+            resolution: ThreadResolution::Merged,
+            head: None,
+            kept: None,
+        };
+        fake.storage
+            .resolve_thread("or-eng-1", &merged)
+            .expect("resolve");
+        linear.poll().await;
+        assert_eq!(fake.ticket("i-1").state, TicketState::Done);
+        assert_eq!(fake.orders.borrow().len(), 1);
+    });
+}
+
+#[test]
+fn a_ticket_that_no_order_may_carry_keeps_its_coordinator() {
+    run(async {
+        for (field, value) in [("security", json!(true)), ("tier", json!("high-risk"))] {
+            let fake = fake();
+            fake.replies
+                .borrow_mut()
+                .push_back(ok(&triage_json(|triage| triage[field] = value)));
+            let one = issue("i-1", "ENG-1");
+            fake.linear_sees(&[&one]);
+            fake.factory().poll().await;
+            assert!(fake.orders.borrow().is_empty(), "{field}");
+            assert_eq!(fake.starts.borrow().len(), 1, "{field}");
+        }
+        for takes in [true, false] {
+            let fake = fake();
+            let mut deps = fake.deps(LinearMode::Live);
+            deps.projects[0].orders = takes;
+            deps.projects[0].linear.as_mut().expect("linear").orders = !takes;
+            let one = issue("i-1", "ENG-1");
+            fake.linear_sees(&[&one]);
+            let linear = Rc::new(ApprovedLinear {
+                linear: create_linear(deps),
+                storage: Rc::clone(&fake.storage),
+            });
+            linear.poll().await;
+            assert!(fake.orders.borrow().is_empty());
+            assert_eq!(fake.starts.borrow().len(), 1);
+        }
+    });
+}
+
+#[test]
+fn a_go_for_a_coordinator_starts_no_order() {
+    run(async {
+        let fake = fake();
+        *fake.untrusted.borrow_mut() = Some(vec![REPO.to_string()]);
+        let one = issue("i-1", "ENG-1");
+        fake.linear_sees(&[&one]);
+        fake.linear(LinearMode::Live).poll().await;
+        assert_eq!(fake.ticket("i-1").state, TicketState::Trust);
+        *fake.untrusted.borrow_mut() = Some(Vec::new());
+        let linear = fake.factory();
+        linear.linear.poll().await;
+        assert_eq!(fake.ticket("i-1").state, TicketState::Asking);
+        assert!(fake.orders.borrow().is_empty());
+    });
+}
+
+#[test]
+fn an_order_start_cut_by_a_restart_is_adopted_and_a_ticket_that_leaves_closes_it() {
+    run(async {
+        let fake = fake();
+        let mut one = issue("i-1", "ENG-1");
+        fake.linear_sees(&[&one]);
+        let linear = fake.factory();
+        linear.poll().await;
+        let cut = TicketPatch {
+            state: Some(TicketState::Starting),
+            thread: Some(None),
+            starts: Some(0),
+            starting_at: Some(Some("2000-01-01T00:00:00.000Z".to_string())),
+            ..Default::default()
+        };
+        fake.storage
+            .set_ticket("i-1", &cut, "2026-10-27T09:00:00.000Z")
+            .expect("cut");
+        linear.stop().await;
+        let linear = fake.factory();
+        linear.start().expect("start");
+        let ticket = fake.ticket("i-1");
+        assert_eq!(ticket.state, TicketState::Started);
+        assert_eq!(ticket.thread.as_deref(), Some("or-eng-1"));
+        assert_eq!(fake.orders.borrow().len(), 1);
+
+        one.state = "canceled";
+        fake.linear_sees(&[&one]);
+        for _ in 0..3 {
+            linear.poll().await;
+        }
+        assert_eq!(fake.ticket("i-1").state, TicketState::Stopped);
+        assert!(fake.storage.open_orders().expect("open").is_empty());
+        let order = fake.storage.order("o-eng-1").expect("read").expect("order");
+        assert_eq!(order.phase, OrderPhase::Abandoned);
     });
 }
 

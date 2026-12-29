@@ -1047,8 +1047,7 @@ fn again(slug: &str, turn: usize) -> String {
     format!("{start}{end}")
 }
 
-pub(super) fn order_methods(methods: &mut Methods, orders: Orders, asks: &Rc<Asks>) {
-    let orders = Rc::new(orders);
+pub(super) fn order_methods(methods: &mut Methods, orders: Rc<Orders>, asks: &Rc<Asks>) {
     Rc::clone(&orders).watch();
     let asks = Rc::clone(asks);
     let caller: Rc<dyn Fn(&CallContext) -> CallResult<ThreadRecord>> = Rc::new(move |ctx| {

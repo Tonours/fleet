@@ -71,7 +71,7 @@ Open Claude once in the intake project's folder and once in each ticket repo, so
 1. A poll reads your assigned issues in an `unstarted` state of the mapped teams, all pages. A ticket labelled `fleet:skip` is skipped.
 2. The triage rates the ticket: Etabli tier (`small`, `standard`, `high-risk`), security, and three confidence axes from 0 to 1 (requirements, repo, scope). It picks the repo and the branch `<type>/<ticket>-<slug>`, the slug cut to its first 3 words. Three bad answers fail the ticket.
 3. Shadow mode stops here. Live mode goes on:
-   - Every ticket asks you before it can start, and only you can answer: the decider and other sessions may not authorize a start ([what the approval covers](#what-your-go-covers)). The question reads `<IDENT> "<title>": <triage question> Unsure about <axis> (<value>). go approves this exact ticket revision, repository <repo>, branch <branch>, and starts it as a coordinator thread …` (`hands it to specialist <name>` when one owns the repository), then what `go`, `skip` and a text alone do. It includes the triage question and any axis rated below 0.7.
+   - Every ticket asks you before it can start, and only you can answer: the decider and other sessions may not authorize a start ([what the approval covers](#what-your-go-covers)). The question reads `<IDENT> "<title>": <triage question> Unsure about <axis> (<value>). go approves this exact ticket revision, repository <repo>, branch <branch>, and starts it as a coordinator thread …` (`hands it to specialist <name>` when one owns the repository, `starts it as an order of <project>`, without a branch, when [the factory takes it](#tickets-for-the-factory)), then what `go`, `skip` and a text alone do. It includes the triage question and any axis rated below 0.7.
    - Configuration rejects `ask: false`. `ask: true` is accepted and optional.
    - A folder Claude has not trusted holds the ticket until it does.
 4. At most 4 tickets run at once. Each gets a coordinator thread in the intake project, on `claude-sonnet-5-5` at effort `medium`; the ticket moves to the team's first started state, retried at later polls after a failure, up to three attempts in all and only while the issue is still unstarted. A non-security ticket on a repo a specialist owns goes to that specialist instead, which starts the worker itself ([Agents](agents.md#its-tickets)).
@@ -89,9 +89,19 @@ When a ticket's thread fails, the ticket stays `started` with a note. Retry the 
 
 A start fleet refuses is not retried at each poll. `ticket ENG-1 is already on thread <project>/<slug> (<id>)` links the ticket to that thread when it is live, top-level and names the ticket, whatever its project or age. Any other start failure (a refusal, an outage) fails the ticket with `start refused: <cause>`; a start cut by a pause or a stop waits in the queue. Relaunch it (`Relaunch` in Slack, or the ticket retry) once the cause is gone: a failed ticket with a triage goes back to the queue and starts without editing it in Linear.
 
+### Tickets for the factory
+
+With `orders: true` in the `linear` key of the team's project, a ticket that you approve starts as an [order](factory.md) and not as a coordinator thread ([ADR 0062](adr/0062-an-approved-ticket-can-become-an-order.md)). It must be rated `standard`, not be a security ticket and have no [desktop mission](#desktop-missions), and a project with [`orders: true`](configuration.md#projects) must hold its repository. Any other ticket goes on as above.
+
+- The order takes the text of the ticket, with your clarification, as its request. Its name is the ticket's key in lower case, then `-r2`, `-r3` and so on when the ticket is taken again.
+- It goes before a specialist that owns the repository.
+- The merge closes the ticket `done`. Abandoning the order leaves its thread, and so the ticket, as they are: resolve the thread to close both.
+- A started ticket that leaves you stops its thread and abandons its order.
+- `@fleet fix` in Slack goes the same way, and stays your go.
+
 ### What your go covers
 
-The approval is bound to the ticket ID and content, team, project, repository, branch, the specialist it goes to or its coordinator, start number and ticket revision. A change to any of them, a specialist registered for the repository included, requires a new approval. A Linear update that changes none of them only makes fleet read the ticket again.
+The approval is bound to the ticket ID and content, team, project, repository, branch, the specialist, the order's project or the coordinator it goes to, start number and ticket revision. A change to any of them, a specialist registered for the repository or `orders` turned on included, requires a new approval. A Linear update that changes none of them only makes fleet read the ticket again.
 
 Who may start a thread on a ticket's branch:
 

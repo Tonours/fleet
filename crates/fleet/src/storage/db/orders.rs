@@ -208,6 +208,18 @@ impl Storage {
         })
     }
 
+    /// The thread of the last order of a request, whatever became of it.
+    pub fn order_thread_for(&self, request: &str) -> Result<Option<ThreadRecord>, StorageError> {
+        self.with("read order thread by request", |conn| {
+            query_one(
+                conn,
+                "SELECT * FROM threads WHERE id = (SELECT thread FROM factory_orders WHERE request = ? ORDER BY created_at DESC, rowid DESC LIMIT 1)",
+                [request],
+                thread_row,
+            )
+        })
+    }
+
     /// How many orders of a request were given up.
     pub fn abandoned_orders_for(&self, request: &str) -> Result<usize, StorageError> {
         self.with("count abandoned orders by request", |conn| {

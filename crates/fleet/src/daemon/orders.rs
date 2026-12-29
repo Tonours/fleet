@@ -39,7 +39,7 @@ mod workflow;
 
 /// A reviewer is given the whole request as one argument, which Linux holds to
 /// 128 KiB.
-const MAX_REQUEST_BYTES: usize = 64 * 1024;
+pub(super) const MAX_REQUEST_BYTES: usize = 64 * 1024;
 /// The only tier an order runs at (ADR 0055).
 const TIER: &str = "standard";
 const SCHEMA: i64 = 1;
@@ -285,7 +285,7 @@ impl Orders {
                 }
             },
         };
-        let request = sha256_hex(&json!([project, slug, repo, task]).to_string());
+        let request = request_digest(&project, &slug, &repo, &task);
         let known = if once {
             self.storage.kept_order_for(&request)?
         } else {
@@ -918,6 +918,24 @@ fn last<'a>(facts: &'a [OrderFact], kind: &str) -> Option<&'a OrderFact> {
     facts.iter().rfind(|fact| fact.kind == kind)
 }
 
+/// The thread of the order that a start answers. An open order outlives a thread that
+/// was pruned, and nobody works on it then.
+pub fn started_thread(shown: &Value) -> Result<String, String> {
+    let thread = &shown["thread"];
+    match thread["id"].as_str() {
+        Some(id) if thread["state"].is_string() => Ok(id.to_string()),
+        _ => Err(format!(
+            "the thread of its order is gone: run `fleet order abandon {} --reason <text>`, then relaunch",
+            shown["id"].as_str().unwrap_or_default()
+        )),
+    }
+}
+
+/// What makes two requests the same one.
+pub fn request_digest(project: &str, slug: &str, repo: &str, task: &str) -> String {
+    sha256_hex(&json!([project, slug, repo, task]).to_string())
+}
+
 /// The digest of the plan last handed over.
 fn plan_digest(facts: &[OrderFact]) -> Option<&str> {
     last(facts, "plan").and_then(|fact| fact.body["digest"].as_str())
@@ -1047,8 +1065,7 @@ fn again(slug: &str, turn: usize) -> String {
     format!("{start}{end}")
 }
 
-pub(super) fn order_methods(methods: &mut Methods, orders: Orders, asks: &Rc<Asks>) {
-    let orders = Rc::new(orders);
+pub(super) fn order_methods(methods: &mut Methods, orders: Rc<Orders>, asks: &Rc<Asks>) {
     Rc::clone(&orders).watch();
     let asks = Rc::clone(asks);
     let caller: Rc<dyn Fn(&CallContext) -> CallResult<ThreadRecord>> = Rc::new(move |ctx| {

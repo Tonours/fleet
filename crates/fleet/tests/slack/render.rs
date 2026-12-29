@@ -589,6 +589,7 @@ fn ticket(title: &str, url: &str) -> TicketRecord {
         note: None,
         specialist: None,
         tick: None,
+        order_request: None,
         created_at: String::new(),
         updated_at: String::new(),
     }

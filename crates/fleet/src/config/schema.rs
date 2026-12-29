@@ -388,6 +388,8 @@ pub struct ProjectLinear {
     /// Kept for configuration compatibility; live starts always require the
     /// owner's approval and configuration rejects `false`.
     pub ask: bool,
+    /// Whether a ticket an order can carry starts as one.
+    pub orders: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -1861,11 +1863,13 @@ fn project_linear(ctx: &mut Ctx, value: Option<&Value>) -> Option<ProjectLinear>
             None
         }
     });
-    unrecognized(ctx, map, &["team", "mode", "ask"]);
+    let orders = optional(ctx, map, "orders", boolean);
+    unrecognized(ctx, map, &["team", "mode", "ask", "orders"]);
     Some(ProjectLinear {
         team: team?,
         mode: mode?,
         ask: ask.unwrap_or(true),
+        orders: orders.unwrap_or(false),
     })
 }
 

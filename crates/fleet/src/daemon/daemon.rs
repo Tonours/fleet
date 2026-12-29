@@ -1852,6 +1852,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         })
     };
     let linear_slot: Rc<Slot<super::linear::Linear>> = Rc::new(Slot::default());
+    let orders_slot: Rc<Slot<super::orders::Orders>> = Rc::new(Slot::default());
     let reload: Rc<dyn Fn() -> String> = {
         let intake = Rc::downgrade(&linear_slot);
         let restart = Rc::clone(&restart);
@@ -2473,6 +2474,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
     ));
     let mut methods = super::methods::socket_methods(super::methods::MethodDeps {
         linear_slot: Rc::clone(&linear_slot),
+        orders_slot: Rc::clone(&orders_slot),
         ahead_slot: Rc::clone(&ahead_slot),
         asks: Rc::clone(&asks),
         automations_slot: Rc::clone(&automations_slot),
@@ -3611,6 +3613,19 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                         security: config.binaries.security().to_string(),
                         run_one_shot: Rc::clone(&run_one_shot_fn),
                         start_thread: Rc::clone(&start_thread),
+                        start_order: {
+                            let orders = Rc::clone(&orders_slot);
+                            Rc::new(move |params| {
+                                let orders = orders.get();
+                                Box::pin(async move {
+                                    let orders = orders.ok_or("the orders are not ready")?;
+                                    let started = orders.start(Some(&params)).await;
+                                    let shown =
+                                        started.map_err(|error| error.message().to_string())?;
+                                    super::orders::started_thread(&shown)
+                                })
+                            })
+                        },
                         resolve_thread,
                         trust,
                         log: Rc::clone(&log),

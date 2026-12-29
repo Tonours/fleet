@@ -1555,6 +1555,8 @@ pub struct TicketRecord {
     pub specialist: Option<String>,
     /// The event tick that took the handed ticket (migration 45).
     pub tick: Option<String>,
+    /// The digest of the request of the order its last start asked for.
+    pub order_request: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -1602,6 +1604,7 @@ pub struct TicketPatch {
     pub note: Option<Option<String>>,
     pub specialist: Option<Option<String>>,
     pub tick: Option<Option<String>>,
+    pub order_request: Option<Option<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2465,6 +2468,7 @@ fn ticket_row(row: &Row<'_>) -> rusqlite::Result<TicketRecord> {
         note: row.get("note")?,
         specialist: row.get("specialist")?,
         tick: row.get("tick")?,
+        order_request: row.get("order_request")?,
         created_at: row.get("created_at")?,
         updated_at: row.get("updated_at")?,
     })
@@ -2514,7 +2518,8 @@ fn update_ticket(
         starts,
         note,
         specialist,
-        tick
+        tick,
+        order_request
     );
     columns.push("updated_at = ?");
     values.push(&at);

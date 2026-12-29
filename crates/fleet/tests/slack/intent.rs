@@ -466,6 +466,7 @@ fn project(slug: &str, team: Option<&str>) -> ProjectSpec {
             team: team.into(),
             mode: LinearMode::Live,
             ask: false,
+            orders: false,
         }),
         setup: None,
         worktree: Default::default(),

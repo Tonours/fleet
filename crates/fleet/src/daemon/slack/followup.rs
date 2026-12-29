@@ -1,7 +1,7 @@
-//! A Slack review that ended with findings keeps following its PR: after a push or an author
-//! reply and 5 quiet minutes, the sweep starts the same review again in the same Slack thread,
-//! until the owner approves the PR, a review of its head is clean, or it is merged, closed or
-//! quiet for 7 days.
+//! A review that gave a verdict keeps following its PR until it is merged or closed: after a push
+//! and 5 quiet minutes, the sweep starts the same review again, in the same Slack thread when it
+//! has one. An approval holds for the head it read. An author reply starts one too, unless that
+//! head has passed.
 use super::{ReviewOrigin, Slack, reviews};
 use crate::storage::db::{ReviewFollowup, StorageError};
 use crate::time::iso_string;
@@ -11,8 +11,10 @@ use serde_json::json;
 pub(super) const RUN_PREFIX: &str = "followup-";
 /// A push or a reply restarts this wait, so a series of pushes starts one run.
 const QUIET_MS: i64 = 5 * 60_000;
-const LIFETIME_MS: i64 = 7 * 24 * 60 * 60_000;
-/// Automatic runs per follow-up: each one is a full review.
+/// A PR without a push or a reply for that long is read less often.
+const IDLE_MS: i64 = 7 * 24 * 60 * 60_000;
+const IDLE_READ_MS: i64 = 15 * 60_000;
+/// Automatic runs in a row without a head that passes: each one is a full review.
 const MAX_RUNS: i64 = 5;
 
 pub(super) fn is_run(request_ts: &str) -> bool {
@@ -25,12 +27,29 @@ pub(super) fn is_message(request_ts: &str) -> bool {
     request_ts.starts_with(|first: char| first.is_ascii_digit())
 }
 
+/// Whether the owner asked for the review of this `request_ts`, from Slack, Desktop or a terminal.
+pub(super) fn is_request(request_ts: &str) -> bool {
+    is_message(request_ts) || request_ts.starts_with(super::reviews::LOCAL_PREFIX)
+}
+
 impl Slack {
     pub(super) async fn follow_reviews(&self) -> Result<(), StorageError> {
         // A request made in the terminal needs no Slack call.
         let slack = self.reaches_slack().await;
         let mut followups = self.storage.open_review_followups()?;
-        followups.retain(|followup| slack || followup.channel.is_empty());
+        let now = (self.now)();
+        followups.retain(|followup| {
+            let mut read = self.followup_reads.borrow_mut();
+            let due = now - followup.last_event_at <= IDLE_MS
+                || read
+                    .get(&followup.id)
+                    .is_none_or(|at| now - at >= IDLE_READ_MS);
+            let kept = due && (slack || followup.channel.is_empty());
+            if kept {
+                read.insert(followup.id, now);
+            }
+            kept
+        });
         for chunk in followups.chunks(4) {
             if self.stopped.get() || super::super::gh::paused() {
                 break;
@@ -65,9 +84,6 @@ impl Slack {
         let now = (self.now)();
         let activity = match activity {
             Ok(activity) => activity,
-            Err(_) if now - followup.last_event_at > LIFETIME_MS => {
-                return self.close_followup(&followup, "expired");
-            }
             Err(error) => {
                 self.once(
                     &read_key,
@@ -78,6 +94,7 @@ impl Slack {
         };
         self.forget(&read_key);
         if !activity.open {
+            self.followup_reads.borrow_mut().remove(&followup.id);
             return self.close_followup(&followup, "merged or closed");
         }
         if activity.head != followup.head {
@@ -90,31 +107,29 @@ impl Slack {
         }
         let last = self.storage.slack_review(&followup.thread)?;
         let running = last.as_ref().is_some_and(|run| run.reaction == "pending");
-        if let Some(run) = &last {
-            let approved = activity
+        let passed = last.as_ref().is_some_and(|run| {
+            activity
                 .approved_by
                 .iter()
-                .any(|who| who.eq_ignore_ascii_case(&run.reviewer));
-            if approved {
-                return self.close_followup(&followup, "approved");
-            }
-            if !running && run.head == followup.head && reviews::is_clean(run) {
-                return self.close_followup(&followup, "clean");
-            }
+                .any(|who| who.eq_ignore_ascii_case(&run.reviewer))
+                || (!running && run.head == followup.head && reviews::has_passed(run))
+        });
+        if passed {
+            // A thank-you on a head that passed asks for no other run.
+            followup.verified_at = followup.verified_at.max(followup.replied_at);
+            followup.runs = 0;
         }
-        if now - followup.last_event_at > LIFETIME_MS {
-            return self.close_followup(&followup, "expired");
-        }
-        let changed =
-            followup.head != followup.verified_head || followup.replied_at > followup.verified_at;
-        // A terminal request is not followed further than the push it asked about, and any review
-        // of that push answers it. A Slack thread waits for its own.
+        // Any review of the push answers a request without a Slack thread. A thread waits for its own.
         if followup.channel.is_empty()
-            && (followup.head == followup.verified_head
-                || self.storage.followup_answered(&followup)?)
+            && followup.head != followup.verified_head
+            && self.storage.followup_answered(&followup)?
         {
-            return self.close_followup(&followup, "reviewed");
+            followup.verified_head = followup.head.clone();
+            followup.verified_at = now;
         }
+        let changed = !passed
+            && (followup.head != followup.verified_head
+                || followup.replied_at > followup.verified_at);
         // A run started now would join a review that no session runs.
         let held = running
             || self

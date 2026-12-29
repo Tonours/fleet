@@ -2242,13 +2242,16 @@ fn the_time_an_order_is_put_aside_is_not_time_of_its_steps() {
             let ms = page["open"][0]["tally"]["ms"].clone();
             ms["building"].as_i64().expect("a time")
         };
+        let clock = std::time::Instant::now();
         let before = spent();
         tokio::time::sleep(std::time::Duration::from_millis(400)).await;
         assert!(spent() - before < 50);
         let asked = json!({"id": made.line.id});
         made.orders.resume(Some(&asked)).await.expect("taken up");
         let after = spent();
-        assert!(after - before < 300, "{before} {after}");
+        // However slow the machine, the 400 ms put aside are not counted.
+        let passed = i64::try_from(clock.elapsed().as_millis()).expect("a time");
+        assert!(after - before <= passed - 390, "{before} {after} {passed}");
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         assert!(spent() - after >= 100);
     });

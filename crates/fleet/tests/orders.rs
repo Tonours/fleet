@@ -2580,3 +2580,272 @@ fn what_comes_back_in_the_orders_of_a_project_is_proposed_once_and_never_applied
         assert_eq!(kept.expect("order").recipe, REVIEWED);
     });
 }
+
+/// A script that keeps what it is asked and leaves the report it is given.
+const STUDY: &str = r#"#!/bin/sh
+here=$(dirname "$0")
+echo called >> "$here/studies"
+cp "$2" "$here/asked.json"
+if [ -f "$here/study.json" ]; then cp "$here/study.json" "$4"; else echo "no reviewer answered" >&2; exit 3; fi
+"#;
+
+fn improvement(slug: &str, target: &str) -> Value {
+    json!({"slug": slug, "target": target, "title": "Nommer la fixture", "cause": "Elle manque.",
+        "request": "Say which fixture a test needs.", "proof": "The test fails before.",
+        "evidence": [{"order": "o-n0", "quote": "npm test ended with a missing fixture"}]})
+}
+
+/// Ten closed orders, and a script of Etabli's that studies them.
+struct Studied {
+    env: Env,
+    orders: Rc<Orders>,
+    scripts: std::path::PathBuf,
+    repo: String,
+    _made: Repos,
+}
+
+impl Studied {
+    fn new(closed_orders: usize, takes: bool, report: Option<&[Value]>) -> Self {
+        let made = repos();
+        let project = project_with(|spec| {
+            spec.repos = vec![made.clone.clone()];
+            spec.orders = takes;
+        });
+        let env = setup(vec![project.clone()]);
+        recipe(&env, RECIPE);
+        let scripts = Path::new(&env.dir).join("claude/scripts");
+        std::fs::create_dir_all(&scripts).expect("folder");
+        let script = scripts.join("factory-study");
+        std::fs::write(&script, STUDY).expect("script");
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+        std::fs::set_permissions(&script, mode).expect("mode");
+        if let Some(found) = report {
+            let report = json!({"schema_version": 1, "status": "complete", "model": "m", "usage": {"input_tokens": 9},
+                "duration_ms": 5, "coverage": [{"order": "o-n0", "traces": 1, "complete": false}],
+                "improvements": found, "refused": [{"title": "x", "why": "y"}]});
+            std::fs::write(scripts.join("study.json"), report.to_string()).expect("report");
+        }
+        for n in 0..closed_orders {
+            let said = [("submit", json!({"checks": "npm test"}))];
+            closed(&env, &made.clone, &format!("n{n}"), None, &said);
+        }
+        let orders = orders(&env, project);
+        Self {
+            env,
+            orders,
+            scripts,
+            repo: made.clone.clone(),
+            _made: made,
+        }
+    }
+
+    fn runs(&self) -> usize {
+        let calls = std::fs::read_to_string(self.scripts.join("studies")).unwrap_or_default();
+        calls.lines().count()
+    }
+
+    async fn call(&self, asked: Value) -> Result<Value, CallError> {
+        self.orders.study_call(Some(&asked)).await
+    }
+
+    /// What is shown once no study runs.
+    async fn settled(&self) -> Value {
+        for _ in 0..500 {
+            let shown = self.call(json!({})).await.expect("shown");
+            if shown["last"]["status"] != "running" {
+                return shown;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("a study never ended");
+    }
+
+    async fn sweep(&self) -> Value {
+        self.orders.sweep().await.expect("sweep");
+        self.settled().await
+    }
+}
+
+fn why(answer: Result<Value, CallError>) -> String {
+    answer.expect_err("a refusal").message().to_string()
+}
+
+#[test]
+fn ten_closed_orders_are_studied_once_and_nothing_starts_by_itself() {
+    run(async {
+        let nine = Studied::new(9, true, Some(&[]));
+        assert!(nine.sweep().await["last"].is_null());
+        assert_eq!(nine.runs(), 0);
+
+        let made = Studied::new(10, true, Some(&[improvement("name-it", "p1")]));
+        let shown = made.sweep().await;
+        assert_eq!(shown["last"]["status"], "complete");
+        assert_eq!(shown["last"]["orders"], 10);
+        assert_eq!(shown["last"]["partial"], 1);
+        assert_eq!(shown["last"]["refused"], 1);
+        assert_eq!(shown["unread"], 0);
+        let one = &shown["improvements"][0];
+        assert_eq!(
+            (one["state"].as_str(), one["target"].as_str()),
+            (Some("open"), Some("p1"))
+        );
+        assert_eq!(one["evidence"][0]["order"], "n0", "an order by its name");
+        made.sweep().await;
+        assert_eq!(made.runs(), 1);
+        assert_eq!(count(&made.env, "threads"), 0);
+
+        let asked = std::fs::read_to_string(made.scripts.join("asked.json")).expect("asked");
+        let asked: Value = serde_json::from_str(&asked).expect("json");
+        assert_eq!(asked["orders"].as_array().map(Vec::len), Some(10));
+        assert_eq!(asked["orders"][0]["facts"][0]["body"]["checks"], "npm test");
+        assert_eq!(asked["targets"][0]["name"], "p1");
+        assert_eq!(asked["targets"][0]["repo"], json!(made.repo));
+        let left = Path::new(&made.env.dir).join("orders/studies/1");
+        assert!(!left.exists(), "the traces stay in no second place");
+    });
+}
+
+#[test]
+fn a_study_that_fails_waits_for_another_order_or_for_the_owner() {
+    run(async {
+        let made = Studied::new(10, true, None);
+        let shown = made.sweep().await;
+        assert_eq!(shown["last"]["status"], "failed");
+        let reason = shown["last"]["reason"].as_str().expect("why");
+        assert!(reason.contains("no reviewer answered"), "{reason}");
+        assert_eq!(shown["unread"], 10);
+        made.sweep().await;
+        assert_eq!(made.runs(), 1, "it is not paid for twice");
+        db(&made.env)
+            .execute_batch(
+                "INSERT INTO factory_orders (id, request, project, slug, repo, tier, recipe, recipe_digest, phase, thread, seq, created_at, closed_at)
+                 SELECT 'o-new', 'o-new', project, 'new', repo, tier, recipe, 'd', phase, 'o-new', 1, created_at, '2026-12-02T00:00:00.000Z' FROM factory_orders LIMIT 1",
+            )
+            .expect("another order");
+        made.sweep().await;
+        assert_eq!(made.runs(), 2);
+        made.call(json!({"act": "run"})).await.expect("asked");
+        assert_eq!(made.settled().await["last"]["status"], "failed");
+        assert_eq!(made.runs(), 3);
+
+        // One an earlier daemon left is over, and is not run again.
+        db(&made.env)
+            .execute_batch("INSERT INTO factory_studies (orders, status, started_at) VALUES ('[\"o-new\"]', 'running', '2026-12-03T00:00:00.000Z')")
+            .expect("left");
+        let shown = made.sweep().await;
+        assert_eq!(shown["last"]["reason"], "Fleet stopped while it ran");
+        made.sweep().await;
+        assert_eq!(made.runs(), 3);
+    });
+}
+
+#[test]
+fn an_owner_asks_for_a_study_and_picks_what_starts() {
+    run(async {
+        let found = [
+            improvement("one", "p1"),
+            improvement("two", "p1"),
+            improvement("gone", "p9"),
+        ];
+        let made = Studied::new(2, true, Some(&found));
+        let first = made.call(json!({"act": "run"})).await.expect("asked");
+        assert_eq!(first["id"], "study-1");
+        assert!(why(made.call(json!({"act": "run"})).await).contains("one runs already"));
+        made.settled().await;
+        assert!(
+            why(made.call(json!({"act": "run"})).await).contains("every closed order was read")
+        );
+
+        let act = async |fields: Value| made.orders.act(Some(&fields)).await.expect("an answer");
+        let done = act(json!({"act": "improve", "id": "i1-1"})).await;
+        let order = made
+            .env
+            .storage
+            .order(done["order"].as_str().expect("an order"))
+            .expect("read")
+            .expect("order");
+        assert_eq!((order.project.as_str(), order.slug.as_str()), ("p1", "one"));
+        let thread = made
+            .env
+            .storage
+            .thread(&order.thread)
+            .expect("read")
+            .expect("thread");
+        assert!(
+            thread.task.contains("The test fails before."),
+            "{}",
+            thread.task
+        );
+        assert_eq!(
+            act(json!({"act": "dismiss", "id": "i1-2"})).await["order"],
+            "i1-2"
+        );
+        for id in ["i1-1", "i1-2", "i9-9"] {
+            for name in ["improve", "dismiss"] {
+                let refused = act(json!({"act": name, "id": id})).await;
+                let refused = refused["refused"].as_str().expect("why").to_string();
+                assert!(refused.contains("waits for you"), "{refused}");
+            }
+        }
+        let refused = act(json!({"act": "improve", "id": "i1-3"})).await;
+        assert!(
+            refused["refused"]
+                .as_str()
+                .expect("why")
+                .contains("no project holds p9")
+        );
+
+        let page = made.orders.page(Some(&json!({}))).expect("page");
+        let state = |at: usize| page["study"]["improvements"][at]["state"].clone();
+        assert_eq!(state(0), "open", "the ones that wait come first");
+        let mut others = [state(1).to_string(), state(2).to_string()];
+        others.sort();
+        assert_eq!(others, ["\"dismissed\"", "\"started\""]);
+    });
+}
+
+#[test]
+fn what_no_order_may_change_goes_through_a_thread() {
+    run(async {
+        // A project that takes no order, then the one that holds the factory's own rules.
+        for rules in [false, true] {
+            let made = Studied::new(1, rules, Some(&[improvement("name-it", "p1")]));
+            if rules {
+                let workflow = Path::new(&made.env.dir).join("claude/workflow");
+                let moved = Path::new(&made.repo).join("workflow");
+                std::fs::rename(&workflow, &moved).expect("moved");
+                std::os::unix::fs::symlink(&moved, &workflow).expect("linked");
+                let scripts = Path::new(&made.repo).join("scripts");
+                std::os::unix::fs::symlink(&made.scripts, scripts).expect("linked");
+            }
+            made.call(json!({"act": "run"})).await.expect("asked");
+            made.settled().await;
+            let done = made
+                .call(json!({"act": "start", "id": "i1-1"}))
+                .await
+                .expect("started");
+            let thread = made
+                .env
+                .storage
+                .thread(done["id"].as_str().expect("id"))
+                .expect("read");
+            let thread = thread.expect("a thread");
+            assert!(
+                thread.task.ends_with("the owner merges it."),
+                "{}",
+                thread.task
+            );
+            assert!(made.env.storage.open_orders().expect("orders").is_empty());
+        }
+    });
+}
+
+#[test]
+fn an_etabli_without_the_script_studies_nothing_and_says_so() {
+    run(async {
+        let made = Studied::new(10, true, None);
+        std::fs::remove_file(made.scripts.join("factory-study")).expect("removed");
+        assert!(made.sweep().await["last"].is_null(), "the orders go on");
+        assert!(why(made.call(json!({"act": "run"})).await).contains("update it"));
+    });
+}

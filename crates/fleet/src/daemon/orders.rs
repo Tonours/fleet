@@ -17,7 +17,7 @@ use judge::{Judgement, judge};
 use look::Pull;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
@@ -31,6 +31,7 @@ mod lessons;
 mod look;
 mod page;
 mod review;
+mod study;
 mod workflow;
 
 /// A reviewer is given the whole request as one argument, which Linux holds to
@@ -171,6 +172,10 @@ pub struct Orders {
     looks: RefCell<HashMap<String, Result<(), String>>>,
     /// The last branch update and the last way out of draft of each order.
     finished: RefCell<HashMap<(String, bool), finish::Asked>>,
+    /// Whether this daemon runs a study.
+    studying: Cell<bool>,
+    /// The improvements whose work starts now.
+    deciding: RefCell<HashSet<String>>,
 }
 
 impl Orders {
@@ -195,6 +200,8 @@ impl Orders {
             troubles: RefCell::default(),
             looks: RefCell::default(),
             finished: RefCell::default(),
+            studying: Cell::default(),
+            deciding: RefCell::default(),
             storage,
             threads,
             projects,
@@ -337,6 +344,10 @@ impl Orders {
                 Err(Look::Storage(error)) => return Err(error),
                 Err(Look::Unread(why)) => self.unread(&order.id, &why),
             }
+        }
+        // A study that cannot start holds back nothing of the orders.
+        if let Err(error) = self.study_due() {
+            (self.log)(&format!("orders: study: {}", error.message()));
         }
         self.tell()
     }
@@ -986,6 +997,14 @@ pub(super) fn order_methods(methods: &mut Methods, orders: Orders, asks: &Rc<Ask
         async_method(Access::OwnerTerminal, move |params, _| {
             let orders = Rc::clone(&act);
             async move { orders.act(params.as_ref()).await }
+        }),
+    );
+    let study = Rc::clone(&orders);
+    methods.insert(
+        study::METHOD.into(),
+        async_method(Access::OwnerTerminal, move |params, _| {
+            let orders = Rc::clone(&study);
+            async move { orders.study_call(params.as_ref()).await }
         }),
     );
     let show = Rc::clone(&orders);

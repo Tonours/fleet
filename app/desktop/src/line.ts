@@ -54,7 +54,9 @@ export interface ProjectLine {
 export type Act =
   | { act: 'start'; project: string; slug: string; task: string }
   | { act: 'retry'; id: string }
-  | { act: 'abandon'; id: string; reason: string };
+  | { act: 'abandon'; id: string; reason: string }
+  | { act: 'study' }
+  | { act: 'improve' | 'dismiss'; id: string };
 
 export type LineAPI = {
   line: [{ project: string; revision?: string; workflow?: Workflow }, ProjectLine];
@@ -203,6 +205,13 @@ const refusals: [RegExp, (...values: string[]) => string][] = [
   [/^order retry refused: order \S+ is \w+$/, () => 'Cet ordre est déjà terminé'],
   [/^order abandon refused: order \S+ is already \w+$/, () => 'Cet ordre est déjà terminé'],
   [/^order start refused: (.+) cannot be used: (.+)$/s, (file, why) => `Aucun ordre ne part tant que ${file} n’est pas corrigé : ${why}`],
+  [/^order study refused: Fleet is paused$/, () => 'Fleet est en pause'],
+  [/^order study refused: one runs already$/, () => 'Une analyse est déjà en cours'],
+  [/^order study refused: every closed order was read$/, () => 'Tous les ordres terminés ont été lus'],
+  [/^order study refused: Etabli has no /, () => 'La version d’Etabli installée ne sait pas analyser. Mets-la à jour'],
+  [/^order study refused: no improvement \S+ waits for you$/, () => 'Cette proposition est déjà décidée'],
+  [/^order study refused: no project holds (.+) any more$/, (project) => `Fleet n’a plus de projet pour ${project}`],
+  [/^order study refused: \S+ is starting$/, () => 'Cette proposition démarre déjà'],
   [/^order workflow refused: (?:the line of .+ changed since .+)$/, () => 'Cette ligne a changé entre-temps'],
 ];
 

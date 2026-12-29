@@ -34,7 +34,7 @@ const why = (error: unknown) => failures[failureOf(error)] ?? 'Demande impossibl
 const label = 'grid gap-1 text-sm/5';
 const hint = 'text-xs/5 text-muted-foreground';
 
-function Problem({ children }: { children?: ReactNode }) {
+export function Problem({ children }: { children?: ReactNode }) {
   return (
     <div role="alert" className="text-sm/5 empty:hidden">
       {children && (
@@ -47,7 +47,7 @@ function Problem({ children }: { children?: ReactNode }) {
 }
 
 /** Sends one act, and says what came of it. Without an answer, nobody knows: the list tells. */
-function useAct(scope: Scope, done: (order: string) => void) {
+export function useAct(scope: Scope, done: (order: string) => void) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string>();
   async function send(act: Act) {

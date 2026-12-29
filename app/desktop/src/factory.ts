@@ -76,6 +76,38 @@ export interface FullOrder extends OrderRow {
   earlier: number;
 }
 
+/** Something that a model would change, after the traces of the last orders. */
+export interface Improvement {
+  id: string;
+  /** The project that would change. */
+  target: string;
+  title: string;
+  cause: string;
+  request: string;
+  proof: string;
+  evidence: { order: string; quote: string }[];
+  state: 'open' | 'started' | 'dismissed';
+  /** The order or the thread it became. */
+  work: string | null;
+}
+
+export interface Study {
+  /** Closed orders that start a study by themselves, and how many no study read. */
+  every: number;
+  unread: number;
+  last: {
+    status: 'running' | 'complete' | 'failed';
+    orders: number;
+    startedAt: number | null;
+    endedAt: number | null;
+    reason: string | null;
+    model: string | null;
+    /** The orders whose traces were not all there. */
+    partial: number | null;
+  } | null;
+  improvements: Improvement[];
+}
+
 export interface OrderPage {
   version: 1;
   at: string;
@@ -83,6 +115,8 @@ export interface OrderPage {
   projects: string[];
   /** How many changes of its line are proposed for a project, when some are. */
   lessons: Record<string, number>;
+  /** On the first page of a daemon that studies its orders. */
+  study?: Study;
   open: OrderRow[];
   closed: OrderRow[];
   next: string | null;
@@ -93,6 +127,22 @@ export type OrderAPI = {
     | [{ before?: string }, OrderPage]
     | [{ order: string }, { version: 1; at: string; order: FullOrder }];
 };
+
+export const ordersOf = (n: number) => `${n} ${n > 1 ? 'ordres' : 'ordre'}`;
+
+/** Where the study of the traces is, in one sentence. */
+export function studyState({ last, improvements }: Study, at: (ms: number) => string): string {
+  if (!last) return 'Aucune analyse pour l’instant.';
+  const when = last.endedAt ?? last.startedAt;
+  const date = when === null ? '' : ` ${at(when)}`;
+  if (last.status === 'running') return `Analyse de ${ordersOf(last.orders)} en cours, commencée${date}. Elle prend quelques minutes.`;
+  if (last.status === 'failed') {
+    const why = last.reason === 'Fleet stopped while it ran' ? 'Fleet s’est arrêté pendant ce temps' : last.reason;
+    return `L’analyse a échoué${date}${why ? ` : ${why.replace(/\.$/, '')}` : ''}.`;
+  }
+  const none = improvements.length ? '' : ' Rien à proposer.';
+  return `${ordersOf(last.orders)} ${last.orders > 1 ? 'analysés' : 'analysé'}${date}${last.model ? `, par ${last.model}` : ''}.${none}`;
+}
 
 export const phases: Record<OrderPhase, string> = {
   admitted: 'Reçu',

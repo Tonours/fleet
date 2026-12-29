@@ -276,6 +276,8 @@ pub use fix_grants::FixGrant;
 mod migrations;
 mod orders;
 pub use orders::{NewOrder, Order, OrderFact, OrderPhase};
+mod studies;
+pub use studies::{Improvement, ImprovementState, Study, StudyStatus};
 pub(crate) mod proposals;
 mod questions;
 mod queue;

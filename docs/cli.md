@@ -443,6 +443,16 @@ None of them removes anything the recipe asks ([ADR 0056](adr/0056-a-project-may
 | The Threat review found something `high` | 2 orders | `threatAlways` |
 | The agent was woken until the order was held | 2 orders | One wake less |
 
+### fleet order study [--run | --start \<improvement-id\> | --dismiss \<improvement-id\>]
+
+Shows what a reader found in the traces of the last orders: the last study, how many closed orders no study read yet, and the improvements it proposes. Once ten orders wait to be read, Fleet runs a study by itself.
+
+- `--run` reads the ones that wait now, ten at most. It answers at once, and the study goes on for some minutes.
+- `--start` starts an improvement that waits: an order when its project takes them, else a thread that opens a PR. One that changes Etabli is always a thread. You merge it.
+- `--dismiss` sets it aside. The next studies are told so.
+
+The script is `scripts/factory-study` of the Etabli checkout that the installed workflow links to. Improvements go to Etabli, to Fleet or to a repo the orders changed, when one of your projects holds it. The files of a study are removed once it is read. Nothing starts by itself ([ADR 0058](adr/0058-a-model-reads-the-traces-of-orders-and-its-owner-picks.md)).
+
 ### Reviews of an order
 
 Once the change is handed over and its required checks pass, Fleet runs Etabli's `scripts/run-reviewer` on it: one Logic review and, unless `--no-threat` was given, one Threat review, side by side. Each reads a clean checkout of the pushed commit, removed afterwards. The reviewer is the first of Etabli's pool (`workflow/runtime/adversary-model-policy.json`) whose family wrote none of the change. When a model of a family Etabli does not name wrote part of it, no reviewer is asked. The script comes from the checkout that the installed workflow links to, never from the branch under review.

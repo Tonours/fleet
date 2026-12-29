@@ -144,6 +144,13 @@ pub enum Act {
         id: String,
         reason: String,
     },
+    Study {},
+    Improve {
+        id: String,
+    },
+    Dismiss {
+        id: String,
+    },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -161,7 +168,8 @@ impl Act {
                 slug,
                 task,
             } => named(project) && named(slug) && !task.trim().is_empty(),
-            Self::Retry { id } => named(id),
+            Self::Study {} => true,
+            Self::Retry { id } | Self::Improve { id } | Self::Dismiss { id } => named(id),
             Self::Abandon { id, reason } => named(id) && !reason.trim().is_empty(),
         }
     }
@@ -171,10 +179,14 @@ impl Act {
 pub(crate) fn done(act: &Act, result: serde_json::Value) -> Result<Done, Failure> {
     let same = |done: &Done| match (act, &done.order) {
         (_, None) => done.refused.is_some(),
-        (Act::Start { .. }, Some(id)) => named(id) && done.refused.is_none(),
-        (Act::Retry { id: asked } | Act::Abandon { id: asked, .. }, Some(id)) => {
-            asked == id && done.refused.is_none()
+        // What it starts has a name of its own.
+        (Act::Start { .. } | Act::Study {} | Act::Improve { .. }, Some(id)) => {
+            named(id) && done.refused.is_none()
         }
+        (
+            Act::Retry { id: asked } | Act::Abandon { id: asked, .. } | Act::Dismiss { id: asked },
+            Some(id),
+        ) => asked == id && done.refused.is_none(),
     };
     serde_json::from_value::<Done>(result)
         .ok()
@@ -259,6 +271,8 @@ mod tests {
             json!({"act":"retry","id":"o1","x":1}),
             json!({"act":"abandon","id":"o1","reason":" "}),
             json!({"act":"start","project":"web","slug":"a/b","task":"x"}),
+            json!({"act":"study","id":"i1-1"}),
+            json!({"act":"improve","id":"../i"}),
         ] {
             assert!(act(refused.clone()).is_none(), "{refused}");
         }
@@ -273,5 +287,15 @@ mod tests {
         ] {
             assert_eq!(done(&retry, bad).unwrap_err(), Failure::Invalid);
         }
+        let study = act(json!({"act":"study"})).unwrap();
+        assert_eq!(
+            serde_json::to_value(&study).unwrap(),
+            json!({"act":"study"})
+        );
+        assert!(done(&study, answer(json!("study-1"), Value::Null)).is_ok());
+        let improve = act(json!({"act":"improve","id":"i1-1"})).unwrap();
+        assert!(done(&improve, answer(json!("web-3"), Value::Null)).is_ok());
+        let dismiss = act(json!({"act":"dismiss","id":"i1-1"})).unwrap();
+        assert!(done(&dismiss, answer(json!("i1-2"), Value::Null)).is_err());
     }
 }

@@ -1,5 +1,5 @@
 import type { Act, Effect, Lesson, ProjectLine, Workflow } from '../src/line';
-import type { FullOrder, OrderAPI, OrderPage, OrderPhase, OrderRow, Piece, Tally } from '../src/factory';
+import type { FullOrder, OrderAPI, OrderPage, OrderPhase, OrderRow, Piece, Study, Tally } from '../src/factory';
 
 type Request = OrderAPI['orders'][0];
 
@@ -58,6 +58,7 @@ export function factoryPeer(now: number) {
     acted: [] as Act[],
     lessons: [] as Lesson[],
     effects: [] as Effect[],
+    study: undefined as Study | undefined,
     /** Why the next act or line is refused. */
     refusal: undefined as string | undefined,
     handle,
@@ -78,6 +79,7 @@ export function factoryPeer(now: number) {
     const shown = closed.slice(from, from + peer.size);
     return {
       version: 1, at, projects: peer.projects, lessons: peer.lessons.length ? { [peer.projects[0]]: peer.lessons.length } : {},
+      ...(!from && peer.study && { study: peer.study }),
       open: from ? [] : peer.orders.filter(({ closedAt }) => closedAt === null).map(row),
       closed: shown.map(row),
       next: from + shown.length < closed.length ? shown.at(-1)!.id : null,
@@ -112,6 +114,19 @@ export function factoryPeer(now: number) {
     if (q.act === 'start') {
       peer.orders = [order(q.slug, 'planning', now, { title: q.task.split('\n')[0], project: q.project, action: 'its agent writes the plan' }), ...peer.orders];
       return { version: 1, order: q.slug, refused: null };
+    }
+    if (q.act === 'study') {
+      const last = { status: 'running' as const, orders: peer.study!.unread, startedAt: now, endedAt: null, reason: null, model: null, partial: null };
+      peer.study = { ...peer.study!, unread: 0, last };
+      return { version: 1, order: 'study-1', refused: null };
+    }
+    if (q.act === 'improve' || q.act === 'dismiss') {
+      const started = q.act === 'improve';
+      const work = started ? `fait-${q.id}` : null;
+      if (work) peer.orders = [order(work, 'planning', now), ...peer.orders];
+      const improvements = peer.study!.improvements.map((one) => (one.id === q.id ? { ...one, state: started ? ('started' as const) : ('dismissed' as const), work } : one));
+      peer.study = { ...peer.study!, improvements };
+      return { version: 1, order: work ?? q.id, refused: null };
     }
     peer.orders = peer.orders.map((one) =>
       one.id !== q.id ? one : q.act === 'abandon' ? order(one.id, 'abandoned', now, { title: one.title }) : { ...one, hold: null, who: 'fleet', action: 'review.logic: round 1 runs' },

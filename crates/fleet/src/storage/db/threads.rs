@@ -821,6 +821,22 @@ impl Storage {
         })
     }
 
+    /// The newest thread of `slug` since `since` that an order runs on.
+    pub fn newest_order_thread(
+        &self,
+        slug: &str,
+        since: &str,
+    ) -> Result<Option<ThreadRecord>, StorageError> {
+        self.with("read newest order thread", |conn| {
+            query_one(
+                conn,
+                "SELECT * FROM threads WHERE slug = ? AND created_at >= ? AND id IN (SELECT thread FROM factory_orders) ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                params![slug, since],
+                thread_row,
+            )
+        })
+    }
+
     /// Whether `thread` has a coordinator that is neither resolved nor failed.
     pub fn has_open_coordinator(&self, thread: &ThreadRecord) -> Result<bool, StorageError> {
         Ok(match thread.parent.as_deref() {

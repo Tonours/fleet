@@ -2752,6 +2752,33 @@ fn a_long_ticket_still_fits_the_request_of_an_order() {
 }
 
 #[test]
+fn the_last_words_of_an_owner_who_said_too_much_fit_the_request_of_an_order() {
+    run(async {
+        let fake = fake();
+        let one = issue("i-1", "ENG-1");
+        fake.linear_sees(&[&one]);
+        let linear = fake.factory();
+        linear.linear.poll().await;
+        let before = TicketPatch {
+            clarification: Some(Some("\u{1f980}".repeat(20_000))),
+            ..Default::default()
+        };
+        fake.storage
+            .set_ticket("i-1", &before, "2026-10-27T09:00:00.000Z")
+            .expect("said before");
+        let said = "Redirect to /home.";
+        answer(&fake.storage, &fake.ticket("i-1"), Some("go"), Some(said));
+        linear.poll().await;
+        linear.poll().await;
+        let orders = fake.orders.borrow();
+        let task = orders[0]["task"].as_str().expect("task");
+        assert!(task.len() <= 64 * 1024, "{}", task.len());
+        assert!(task.contains(&format!("{said}\n\nThe Linear")));
+        assert!(task.contains("Seen on Safari."));
+    });
+}
+
+#[test]
 fn a_ticket_that_no_order_may_carry_keeps_its_coordinator() {
     run(async {
         for (field, value) in [("security", json!(true)), ("tier", json!("high-risk"))] {
@@ -2818,6 +2845,25 @@ fn an_order_start_cut_by_a_restart_is_adopted_and_a_ticket_that_leaves_closes_it
         fake.storage
             .set_ticket("i-1", &cut, "2026-10-27T09:00:00.000Z")
             .expect("cut");
+        // Another thread took the ticket's name since.
+        fake.storage
+            .record_thread(&NewThread {
+                id: "th-other".into(),
+                project: "other".into(),
+                slug: "eng-1".into(),
+                repo: None,
+                dir: "/tmp".into(),
+                task: "t".into(),
+                created_by: "owner".into(),
+                kind: None,
+                parent: None,
+                model: None,
+                effort: None,
+                harness: None,
+                profile: None,
+                done_when: None,
+            })
+            .expect("other thread");
         linear.stop().await;
         let linear = fake.factory();
         linear.start().expect("start");

@@ -13,7 +13,7 @@ Work reaches Fleet through Linear and Slack, where it is triaged and approved. T
 
 **A team asks for it.** `orders: true` in the `linear` key of its project. By default nothing changes for a team that already works with coordinators.
 
-**The owner's go names the order.** The approval is bound to `order:<project>`, as it is to a specialist. A go given for a coordinator starts no order, and the reverse. No agent starts one, as before ([ADR 0055](0055-an-order-carries-one-change-to-its-merge-on-recorded-evidence.md)): `@fleet fix` is the owner's own go ([ADR 0051](0051-a-slack-fix-is-the-owners-go-for-a-linear-ticket.md)).
+**The owner's go names the order.** The approval is bound to `order:<project>`, as it is to a specialist. A go given for a coordinator starts no order, and the reverse. No agent starts one, as before ([ADR 0055](0055-an-order-carries-one-change-to-its-merge-on-recorded-evidence.md)): `@fleet fix` is the owner's own go ([ADR 0051](0051-a-slack-fix-is-the-owners-go-for-a-linear-ticket.md)). That go names a ticket and not where it goes, so for its 2 hours it answers the question of an order as it does that of a specialist.
 
 **The ticket follows the thread of the order.** It closes with it, by the rules that a worker already has. A ticket that is canceled or given to someone else stops the thread, and the daemon abandons the order.
 

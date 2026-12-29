@@ -23,7 +23,7 @@ const FACTS: usize = 200;
 /// Findings and questions of one review, each up to 4,000 characters.
 const FOUND: usize = 50;
 /// How long a call waits for a change before it answers what it has. A window
-/// gives up on a call after 25 seconds.
+/// gives such a call that much more than the others.
 const WAIT: Duration = Duration::from_secs(15);
 const PEEK: Duration = Duration::from_millis(250);
 

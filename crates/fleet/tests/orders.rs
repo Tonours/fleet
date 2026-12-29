@@ -1020,6 +1020,26 @@ fn a_failed_check_is_named_before_a_later_piece() {
 }
 
 #[test]
+fn only_an_order_that_waits_for_github_is_looked_at_between_two_minutes() {
+    run(async {
+        let line = Line::new(PROVEN).await;
+        line.hand_plan();
+        let orders = line.orders();
+        line.answer(&[line.pull(|_| {})]);
+        line.gh.forget_calls();
+        orders.sweep_soon().await.expect("sweep");
+        assert_eq!(show(&orders, &line.id)["phase"], "building");
+        assert!(line.gh.calls().is_empty(), "its agent still builds");
+        line.look(&[line.pull(|_| {})]).await;
+        let orders = line.orders();
+        assert_eq!(show(&orders, &line.id)["phase"], "ready");
+        line.gh.forget_calls();
+        orders.sweep_soon().await.expect("sweep");
+        assert!(!line.gh.calls().is_empty(), "a merge can come at any time");
+    });
+}
+
+#[test]
 fn a_pr_that_cannot_be_read_leaves_the_order_as_it_was() {
     run(async {
         let line = Line::new(PROVEN).await;

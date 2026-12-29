@@ -200,12 +200,17 @@ test('a block holds an order only when it is whole', () => {
   assert.equal(draftOf(...block(words.replace('nom:', 'dépôt: team/web\nnom:'))), undefined);
   // Still being written, or cut by the daemon.
   assert.equal(draftOf('```ordre\n' + words, words), undefined);
+  for (const end of ['~~~', '``']) assert.equal(draftOf(`\`\`\`ordre\n${words}\n${end}`, words), undefined);
+  assert.equal(draftOf(`\`\`\`\`ordre\n${words}\n\`\`\``, words), undefined);
   for (const wrong of ['projet: web\n\nSans nom', 'projet: web\nnom: Menu Clavier\n\nMajuscules', 'projet: web\nnom: vide\n\n '])
     assert.equal(draftOf(...block(wrong)), undefined, wrong);
   const order = { project: 'web', slug: 'menu-clavier', title: 'Ouvrir le menu', phase: 'building' };
   assert.equal(sameAs(order, draft), true);
   assert.equal(sameAs({ ...order, phase: 'abandoned' }, draft), false);
   assert.equal(sameAs({ ...order, title: 'Autre chose' }, draft), false);
+  assert.equal(sameAs({ ...order, slug: 'menu-clavier-r2' }, draft), true);
+  assert.equal(sameAs({ ...order, slug: 'menu-r2' }, draft), false);
+  assert.equal(sameAs({ ...order, slug: 'a'.repeat(27) + '-r2' }, { ...draft, slug: 'a'.repeat(30) }), true);
   assert.equal(sameAs({ ...order, repo: '/work/My web' }, placed), true);
   assert.equal(sameAs({ ...order, repo: '/work/api' }, placed), false);
 });

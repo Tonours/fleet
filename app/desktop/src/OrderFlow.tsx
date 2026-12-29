@@ -320,6 +320,9 @@ export function OrderFlow({ order, full, member, by, now, skew, offline, work, a
   const missing = order.phase === 'delivered' ? (full?.missingAtMerge ?? []) : [];
   const title = order.title ?? order.slug;
 
+  /** Back at the code, the step says what it is for. */
+  const called = (i: number) => (i === 1 && at === 1 && order.closedAt === null && flow.from ? 'Correction' : steps[i].name);
+
   function key(e: KeyboardEvent) {
     if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
     const to = { ArrowLeft: reading - 1, ArrowRight: reading + 1, Home: 0, End: steps.length - 1 }[e.key];
@@ -354,7 +357,7 @@ export function OrderFlow({ order, full, member, by, now, skew, offline, work, a
             <Button
               variant="outline"
               onClick={() => {
-                const step = steps[reading].name;
+                const step = called(reading);
                 talk.open({
                   label: `${title}, ${step}`,
                   canonical: `order:${order.id} « ${title.replace(/\s+/g, ' ')} » (${order.project}), ${step}`,
@@ -385,7 +388,7 @@ export function OrderFlow({ order, full, member, by, now, skew, offline, work, a
       <div ref={tabs} role="tablist" aria-label="Étapes" className="order-flow" onKeyDown={key} style={{ '--at': Math.min(at, 4), '--read': reading } as CSSProperties}>
         {steps.map((step, i) => {
           const here = i === at && order.closedAt === null;
-          const name = i === 1 && here && flow.from ? 'Correction' : step.name;
+          const name = called(i);
           return (
             <Fragment key={step.phase}>
               <button

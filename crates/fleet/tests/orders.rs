@@ -2445,8 +2445,15 @@ fn a_window_starts_and_closes_an_order_and_a_refusal_is_an_answer() {
                 .expect("why")
                 .contains("already abandoned")
         );
-        let anew = act(asked).await.expect("an answer");
-        assert_ne!(anew["order"], first["order"], "given up, it starts again");
+        let anew = act(asked.clone()).await.expect("an answer");
+        assert!(
+            anew["refused"].is_null(),
+            "given up, it starts again: {anew}"
+        );
+        assert_ne!(anew["order"], first["order"]);
+        let page = orders.page(None).expect("page");
+        assert_eq!(page["open"][0]["slug"], "login-r2");
+        assert_eq!(act(asked).await.expect("the same")["order"], anew["order"]);
         assert!(
             act(json!({"act": "merge", "id": first["order"]}))
                 .await

@@ -207,6 +207,18 @@ impl Storage {
         })
     }
 
+    /// How many orders of a request were given up.
+    pub fn abandoned_orders_for(&self, request: &str) -> Result<usize, StorageError> {
+        self.with("count abandoned orders by request", |conn| {
+            let count: i64 = conn.query_row(
+                "SELECT count(*) FROM factory_orders WHERE request = ? AND phase = 'abandoned'",
+                [request],
+                |row| row.get(0),
+            )?;
+            Ok(usize::try_from(count).unwrap_or_default())
+        })
+    }
+
     /// The open orders that work or worked on `branch`, in any repository.
     pub fn open_orders_on(&self, branch: &str) -> Result<Vec<Order>, StorageError> {
         self.with("read orders by branch", |conn| {

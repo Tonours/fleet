@@ -145,6 +145,9 @@ pub(super) fn told(recipe: &str) -> Vec<String> {
 }
 
 /// The commands an order's change is read with, and where failures are said.
+/// The longest name of a thread.
+const SLUG_CHARS: usize = 30;
+
 pub struct OrderTools {
     pub gh: Option<String>,
     pub git: String,
@@ -243,7 +246,8 @@ impl Orders {
         self.admit(params, false).await
     }
 
-    /// `once`: a request that an order already delivered answers that order.
+    /// `once`: a request that an order already delivered answers that order. One
+    /// that was given up starts anew beside it, since its thread keeps its name.
     pub(super) async fn admit(&self, params: Option<&Value>, once: bool) -> CallResult<Value> {
         let mut fields = record(params)?;
         only(&fields, &["project", "slug", "task", "repo"], "order-start")?;
@@ -289,6 +293,12 @@ impl Orders {
         };
         if let Some(order) = known {
             return self.started(&order, false);
+        }
+        if once {
+            let before = self.storage.abandoned_orders_for(&request)?;
+            if before > 0 {
+                fields.insert("slug".into(), Value::from(again(&slug, before + 1)));
+            }
         }
         let recipe = self.recipe_of(&project)?;
         let order = NewOrder {
@@ -966,6 +976,13 @@ fn next(
         Some(ThreadState::Working) => return Ok(("agent", work)),
     };
     Ok(("owner", action))
+}
+
+/// The name of the order that takes `slug` up for the `turn`th time.
+fn again(slug: &str, turn: usize) -> String {
+    let end = format!("-r{turn}");
+    let start: String = slug.chars().take(SLUG_CHARS - end.len()).collect();
+    format!("{start}{end}")
 }
 
 pub(super) fn order_methods(methods: &mut Methods, orders: Orders, asks: &Rc<Asks>) {

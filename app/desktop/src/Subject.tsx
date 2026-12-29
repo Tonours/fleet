@@ -204,6 +204,7 @@ function Exchange({
   heading,
   hold,
   toTop,
+  toEnd,
   atTop,
   unfolds,
   line,
@@ -232,6 +233,7 @@ function Exchange({
   heading: RefObject<HTMLHeadingElement | null>;
   hold: () => void;
   toTop: () => void;
+  toEnd: () => void;
   atTop: () => boolean;
   /** Its work shows without being asked for. */
   unfolds: boolean;
@@ -326,9 +328,8 @@ function Exchange({
                 ? 'Aucun message récent de l’agent.'
                 : 'Aucun message de l’agent pour le moment.';
 
-  /** A message on its way shows, wherever the owner reads. */
-  const sent = call === 'send' && pending ? 'request' + pending : null;
-  const page = useRef<HTMLDivElement>(null);
+  /** A message on its way leads to the end, wherever the owner reads, and its answer shows there. */
+  const sent = call === 'send' && pending;
   const foot = useRef<HTMLDivElement>(null);
   const hasFoot = !!(target || line || (finished && talk));
   useLayoutEffect(() => {
@@ -346,14 +347,14 @@ function Exchange({
     };
   }, [hasFoot]);
   useLayoutEffect(() => {
-    if (sent) page.current!.querySelector(`[data-target="${CSS.escape(sent)}"]`)?.scrollIntoView({ block: 'nearest' });
+    if (sent) toEnd();
   }, [sent]);
   const focus = () => heading.current?.focus({ preventScroll: true });
   /** What a click brings into the field. While it cannot be clicked, what waits there. */
   const drafted = stopped ? kept : text;
   return (
     <>
-      <div ref={page} className="text-base">
+      <div className="text-base">
         <div className="grid max-w-(--line) gap-2 py-6">
           {folds ? (
             <button
@@ -694,6 +695,7 @@ export const Subject = memo(
               heading={title}
               hold={still.hold}
               toTop={still.toTop}
+              toEnd={still.toEnd}
               atTop={still.atTop}
               unfolds={unfolds}
               line={told && <p role="status" className="m-0">{told}</p>}

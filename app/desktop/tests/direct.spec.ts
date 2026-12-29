@@ -132,6 +132,51 @@ test('A message says where it is, once, from its sending to its answer, and noth
   await expect(talk(page).locator('strong').filter({ hasText: 'formulaire' })).toBeVisible();
 });
 
+for (const width of [1512, 900])
+  test(`A message sent leads down to the end, and its answer shows there unless the owner goes up, ${width} px`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width, height: 720 });
+    const passages = 'Un passage de plus.\n\n'.repeat(40);
+    let at = now;
+    const says = (words: string) => ({ thread: 't2', id: words, source: 'agent' as const, at: at++, text: words + '\n\n' + passages });
+    const rig = await day(page, { ...morning(), prepare: (chat) => void chat.stream.push(says('Avant.')) });
+    await writes(page);
+    const view = (to?: number) =>
+      talk(page).evaluate(async (el, to) => {
+        if (to !== undefined) el.scrollTop = to;
+        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+        return { top: el.scrollTop, left: Math.round(el.scrollHeight - el.clientHeight - el.scrollTop) };
+      }, to);
+    /** The agent says one thing more, and the page reads it. */
+    const more = async (words: string) => {
+      const { top } = await view();
+      rig.chat.stream.push(says(words));
+      await page.clock.runFor(2000);
+      await expect(talk(page).getByText(words, { exact: true })).toBeAttached();
+      return { before: top, ...(await view()) };
+    };
+
+    expect((await view(0)).left).toBeGreaterThan(200);
+    await field(page).fill(text);
+    const held = rig.holdRequest('agent-message');
+    await field(page).press('Enter');
+    await expect(states(page)).toHaveText(['Envoi…']);
+    expect((await view()).left).toBeLessThan(2);
+    const message = kept(rig, { operation: await pending(page) });
+    held.release({ version: 1, message });
+    Object.assign(message, { received: now, answered: now, reply: 'Celui du formulaire.\n\n' + passages });
+    await page.clock.runFor(2000);
+    await expect(states(page)).toHaveText(['Répondu 08:45']);
+    expect((await view()).left).toBeLessThan(2);
+    expect((await more('Je le corrige.')).left).toBeLessThan(2);
+
+    const { top } = await view();
+    await view(top - 300);
+    const stays = await more('Il passe.');
+    expect(stays.top).toBe(stays.before);
+    await view(1e6);
+    expect((await more('Je pousse.')).left).toBeLessThan(2);
+  });
+
 test('A message that cannot leave stays in the field, under the reason, until it is written again', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1512, height: 944 });
   const rig = await day(page, morning());

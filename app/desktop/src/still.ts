@@ -7,14 +7,18 @@ const offset = (box: HTMLElement, row: Element) =>
 /**
  * What is read stays in its place when something comes, leaves or changes height above it: Safari does not see to
  * that. A box that shows again has its place back. What holds the view is the first row in it, by its `data-target`:
- * a reading can draw the same one somewhere else. At the top nothing is held: what comes there shows. All that
- * scrolls is in one element.
+ * a reading can draw the same one somewhere else. At the top nothing is held: what comes there shows. Once asked for
+ * its end, it follows it until the owner goes up or presses something in it, and again once they are back there. All
+ * that scrolls is in one element.
  */
 export function useStill(box: RefObject<HTMLElement | null>, reorder = false) {
   const place = useRef<{ top: number; rows: Array<{ row: string; at: number }> }>({ top: 0, rows: [] });
   const away = useRef(false);
+  /** Its end, once it was asked for. */
+  const follows = useRef<boolean>(undefined);
 
   const shows = () => !!box.current?.getClientRects().length;
+  const left = () => box.current!.scrollHeight - box.current!.clientHeight - box.current!.scrollTop;
   const read = () => {
     const el = box.current!;
     if (!shows()) return;
@@ -45,7 +49,10 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false) {
     const { top, rows } = place.current;
     if (away.current) el.scrollTop = top;
     away.current = false;
-    if (top > 0 && rows.length) {
+    /** The owner went up a moment ago, and its event is still to come. */
+    if (follows.current && top - el.scrollTop >= 48 && left() >= 48) follows.current = false;
+    if (follows.current) el.scrollTop = el.scrollHeight;
+    else if (top > 0 && rows.length) {
       const deltas = rows.flatMap(({ row, at }) => {
         const node = el.querySelector(`[data-target="${CSS.escape(row)}"]`);
         return node ? [offset(el, node) - at] : [];
@@ -74,10 +81,20 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false) {
     /** An image that loads, a file that unfolds, a column that shows again. */
     const sizes = new ResizeObserver(hold);
     for (const one of [el, el.firstElementChild!]) sizes.observe(one);
-    el.addEventListener('scroll', read, { passive: true });
+    const scrolled = () => {
+      const by = el.scrollTop - place.current.top;
+      if (follows.current !== undefined && by && shows()) follows.current = left() < 48 && (by > 0 || follows.current);
+      read();
+    };
+    const press = ({ target }: Event) => {
+      if ((target as Element).closest('button, summary, a') && follows.current) follows.current = false;
+    };
+    el.addEventListener('scroll', scrolled, { passive: true });
+    el.addEventListener('click', press);
     return () => {
       sizes.disconnect();
-      el.removeEventListener('scroll', read);
+      el.removeEventListener('click', press);
+      el.removeEventListener('scroll', scrolled);
     };
   }, []);
   return {
@@ -85,8 +102,14 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false) {
     hold,
     /** It starts again from its first line, or will when it shows again. */
     toTop: () => {
+      follows.current = undefined;
       place.current = { top: 0, rows: [] };
       if (shows()) box.current!.scrollTop = 0;
+    },
+    /** It goes to its last line, and to each one that comes after it. */
+    toEnd: () => {
+      follows.current = true;
+      hold();
     },
     /** Nothing was read further down. One that comes back into view has its place first. */
     atTop: () => shows() && !(away.current ? place.current.top : box.current!.scrollTop),

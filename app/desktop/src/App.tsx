@@ -1,3 +1,4 @@
+import { invoke } from '@tauri-apps/api/core';
 import { ReferenceScope } from './WebLink';
 import { PollClock, usePoll } from './pollClock';
 import type { Reading } from './desktop';
@@ -7,12 +8,14 @@ import { SourceMenu } from '#components/source-menu';
 import { StatusLabel } from '#components/status-label';
 import { Stopped, type Stop } from '#components/stopped';
 import type { Tool } from '#components/tool-menu';
+import { AlertDialog } from '#components/ui/alert-dialog';
 import { Button } from '#components/ui/button';
 import { Dialog } from '#components/ui/dialog';
 import { pendingId, type Draft } from './decisions';
 import { spaces } from './desktop';
 import { useMedia } from './media';
 import { shortName, wholeName } from './names';
+import { host } from './phone';
 import { Split } from './Split';
 import { Workspace } from './Workspace';
 import {
@@ -36,7 +39,9 @@ import { useSnapshot } from './useSnapshot';
 function guidance(error: Failure, target: Target) {
   switch (error) {
     case 'refused':
-      return 'Fleet n’autorise pas cette lecture. Vérifie les droits du client.';
+      return host
+        ? `${host} n’accepte plus ce téléphone. S’il y a été révoqué, choisis « Oublier cet ordinateur » dans le menu, puis appaire-le à nouveau.`
+        : 'Fleet n’autorise pas cette lecture. Vérifie les droits du client.';
     case 'incompatible':
       return 'Le daemon doit prendre en charge le protocole 1 et la lecture du tableau.';
     case 'unavailable':
@@ -46,6 +51,8 @@ function guidance(error: Failure, target: Target) {
     case 'invalid':
       return 'Le relevé reçu est incomplet ou illisible. Vérifie la version du daemon.';
     default:
+      if (host)
+        return `${host} doit être allumé${target === 'local' ? '' : ` et joindre ${target}`}, et Tailscale actif sur ce téléphone.`;
       return target === 'local'
         ? 'Vérifie que le daemon Fleet est lancé sur ce poste ou choisis le Mac dans le menu.'
         : 'Vérifie la connexion SSH à macbook-work et le daemon sur le Mac.';
@@ -128,7 +135,12 @@ function Board({ board, disconnected, target }: { board: Snapshot; disconnected:
   );
 }
 
-const names: Record<Target, string> = { local: 'Ce poste', 'macbook-work': 'macbook-work' };
+const names: Record<Target, string> = {
+  get local() {
+    return host ?? 'Ce poste';
+  },
+  'macbook-work': 'macbook-work',
+};
 
 function DiagnosticsDialog({
   board,
@@ -259,7 +271,10 @@ function DiagnosticsDialog({
   );
 }
 
-export default function App() {
+export default function App({ forgotten }: {
+  /** This phone is paired with no computer any more. */
+  forgotten: () => void;
+}) {
   const { clock, board, target, setTarget, loading, error, retry, feed, context, generation, stop, denyPrivate } =
     useSnapshot();
   const [space, announce] = useState<string>();
@@ -323,15 +338,31 @@ export default function App() {
     },
     [setTarget],
   );
+  const [leaves, askToLeave] = useState(false);
+  const [unforgotten, setUnforgotten] = useState(false);
+  async function forget() {
+    setUnforgotten(false);
+    try {
+      await invoke('phone_forget');
+      forgotten();
+    } catch {
+      setUnforgotten(true);
+    }
+  }
+  const last = useMemo<Tool[]>(
+    () => (host ? [{ label: 'Oublier cet ordinateur', open: () => askToLeave(true) }] : []),
+    [],
+  );
   // The search finds what the menu holds, the other sources too.
   const entries = useMemo<Tool[]>(
     () => [
       ...tools,
+      ...last,
       ...(Object.keys(names) as Target[])
         .filter((id) => id !== target)
         .map((id) => ({ label: names[id], detail: 'Source Fleet', open: () => choose(id) })),
     ],
-    [tools, target, choose],
+    [tools, last, target, choose],
   );
   // Fleet has up to three columns. The desks of the other spaces have their own.
   const columns = !!board?.desktop && space === spaces.chief;
@@ -352,7 +383,7 @@ export default function App() {
             state={state}
             late={!!error || freshness?.tone === 'warning'}
             first={every}
-            tools={[...tools, ...others]}
+            tools={[...tools, ...others, ...last]}
           />
         </div>
         {/* The room of the scroll bars under it. The bar itself cuts nothing: a hint hangs from it. */}
@@ -363,7 +394,23 @@ export default function App() {
       </header>
       <div role="status" data-part="late">
         {late && <Notice>{late}</Notice>}
+        {unforgotten && <Notice>Ce téléphone n’a pas pu oublier {host}. Réessaie.</Notice>}
       </div>
+      {host && (
+        <AlertDialog
+          open={leaves}
+          toggled={askToLeave}
+          title={`Oublier ${host} ?`}
+          action="Oublier"
+          confirm={() => void forget()}
+        >
+          <p className="m-0">Ce téléphone ne lira plus Fleet. Pour l’appairer à nouveau, il faudra un nouveau code.</p>
+          <p className="mt-3 mb-0">
+            {host} garde sa clé tant que tu ne la retires pas. Lances-y <code className="text-foreground">fleet phone list</code>, puis{' '}
+            <code className="text-foreground">fleet phone revoke</code> avec l’identifiant de ce téléphone.
+          </p>
+        </AlertDialog>
+      )}
       {over && (
         <div className="border-b border-border px-(--inset) py-2.5">
           <Stopped {...over} />

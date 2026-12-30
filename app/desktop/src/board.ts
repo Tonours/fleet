@@ -1,5 +1,6 @@
 import type { Desktop, Personal } from './desktop';
 import { point, shortName } from './names.ts';
+import { host } from './phone.ts';
 
 export type Target = 'local' | 'macbook-work';
 export type Failure = 'refused' | 'incompatible' | 'invalid' | 'offline' | 'timeout' | 'unavailable' | 'tooLarge';
@@ -138,14 +139,15 @@ export function questionKey(q: Question) {
   return q.id ? `id:${q.id}` : JSON.stringify([q.project, q.asker, q.createdAt, q.text]);
 }
 
-const host = (target: Target) => (target === 'local' ? 'ce poste' : target);
+/** A source inside a sentence. */
+export const hostOf = (target: Target) => (target === 'local' ? (host ?? 'ce poste') : target);
 
 /** Where the detail of one check is, when no window here has it. */
-export const checkRecourse = (target: Target) => `Le détail est dans fleet control, sur ${host(target)}.`;
+export const checkRecourse = (target: Target) => `Le détail est dans fleet control, sur ${hostOf(target)}.`;
 
 /** The same for a list that was cut. */
 export function verificationRecourse(target: Target): string {
-  return `Consulte le détail sur ${host(target)} avec fleet control ou fleet topo (limite de 100 par liste, sans pagination).`;
+  return `Consulte le détail sur ${hostOf(target)} avec fleet control ou fleet topo (limite de 100 par liste, sans pagination).`;
 }
 
 function nonNegativeInt(value: number | undefined): number {
@@ -345,8 +347,8 @@ export function obstacle(board: Snapshot, target: Target, error: Failure | null,
   if (!board.desktop) return 'Aperçu limité. Mets Fleet à jour pour répondre et lui écrire d’ici.';
   if (board.desktop.dialogue) return '';
   return board.desktop.decisions
-    ? `La conversation n’est pas activée sur ${host(target)}.`
-    : `Lecture seule sur ${host(target)}.`;
+    ? `La conversation n’est pas activée sur ${hostOf(target)}.`
+    : `Lecture seule sur ${hostOf(target)}.`;
 }
 
 export function sourceFreshness(

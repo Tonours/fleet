@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { StatusLabel, type Tone } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { Dialog } from '#components/ui/dialog';
-import { dated, dateLabel, verificationRecourse } from './board';
+import { dated, dateLabel, hostOf, verificationRecourse } from './board';
 import type { Reading, Scope } from './desktop';
 import type { Detail } from './decisions';
 import { exchange } from './dialogue';
@@ -92,7 +92,7 @@ function Entry({ board, row, at, busy, open }: { board: Reading; row: QueueRow; 
 /** Exact, read-only facts and where the owner can act. No link or action is made up here. */
 function Exact({ scope, selection }: { scope: Scope; selection: QueueSelection }) {
   const { row, ids, at } = selection;
-  const host = scope.target === 'local' ? 'ce poste' : scope.target;
+  const host = hostOf(scope.target);
   const when = (value: number) => dateLabel(value, new Date(at).toISOString());
   const facts = [
     ['Source', source(row, row.subject && wholeName(row.subject, scope.board))],

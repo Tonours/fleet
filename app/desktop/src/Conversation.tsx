@@ -94,6 +94,7 @@ import {
   verifyTurnReceipt,
 } from './dialogueState';
 import { dateLabel, momentLabel } from './board';
+import { host } from './phone';
 import { linearTicket } from './planning';
 import type { Cursor, Reading, Scope } from './desktop';
 import { doubtful, Followup } from './Followup';
@@ -1649,7 +1650,7 @@ export function Conversation({
           setBusy(false);
           setFeedback(
             reason === 'refused'
-              ? 'Les pièces jointes sont disponibles uniquement en local (« Ce poste »).'
+              ? `Les pièces jointes sont disponibles uniquement ${host ? 'pour ' + host : 'en local (« Ce poste »)'}.`
               : reason === 'tooLarge'
                 ? 'Pièce jointe trop volumineuse (15 Mo max par fichier).'
                 : 'Impossible d’enregistrer les pièces jointes.',

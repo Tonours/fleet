@@ -186,7 +186,7 @@ impl Binaries {
         self.curl.as_deref().unwrap_or("/usr/bin/curl")
     }
 
-    /// The command that reads the secrets of `[linear]` and `[slack]`:
+    /// The command that reads the secrets of `[linear]`, `[slack]` and `[firebase]`:
     /// configured, else the system one.
     pub fn security(&self) -> &str {
         self.security
@@ -349,6 +349,26 @@ impl Default for SlackConfig {
             user_keychain: "fleet-slack-user".to_string(),
         }
     }
+}
+
+/// `fleet.toml` `[firebase]`, as written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FirebaseTable {
+    /// The `google-services.json` of Fleet's Android app.
+    pub google_services: String,
+    pub keychain: String,
+}
+
+/// The owner's Firebase project, which carries the alerts to their phones (`docs/spec/phone-link.md`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FirebaseConfig {
+    pub project: String,
+    /// The number of the project.
+    pub sender: String,
+    pub app: String,
+    pub key: String,
+    /// The Keychain service holding the key of the service account that sends.
+    pub keychain: String,
 }
 
 pub const SLACK_IMMEDIATE_CLASSES: [&str; 6] = [
@@ -667,6 +687,7 @@ pub struct FleetConfig {
     pub alerts: Alerts,
     pub linear: Option<LinearConfig>,
     pub slack: Option<SlackConfig>,
+    pub firebase: Option<FirebaseConfig>,
     pub host: Host,
     pub superagent: SuperagentConfig,
     pub automations: Vec<AutomationSpec>,
@@ -1888,6 +1909,7 @@ pub struct FleetToml {
     pub alerts: Alerts,
     pub linear: Option<LinearConfig>,
     pub slack: Option<SlackConfig>,
+    pub firebase: Option<FirebaseTable>,
     pub host: Host,
     pub superagent: SuperagentConfig,
     pub profiles: BTreeMap<String, HarnessProfile>,
@@ -2041,6 +2063,7 @@ fn fleet_toml(ctx: &mut Ctx, value: &Value) -> Option<FleetToml> {
     let github = defaulted_object(ctx, map, "github", github_config, Github::default());
     let linear = optional(ctx, map, "linear", linear_config);
     let slack = optional(ctx, map, "slack", slack_config);
+    let firebase = optional(ctx, map, "firebase", firebase_table);
     let host = defaulted_object(ctx, map, "host", host, Host::default());
     let profiles = match map.get("profiles") {
         None => Some((BTreeMap::new(), BTreeMap::new())),
@@ -2153,6 +2176,7 @@ fn fleet_toml(ctx: &mut Ctx, value: &Value) -> Option<FleetToml> {
             "alerts",
             "linear",
             "slack",
+            "firebase",
             "host",
             "superagent",
             "profiles",
@@ -2180,6 +2204,7 @@ fn fleet_toml(ctx: &mut Ctx, value: &Value) -> Option<FleetToml> {
         } else {
             None
         },
+        firebase,
         host: host?,
         superagent: superagent?,
         profiles: profiles?,
@@ -2231,6 +2256,17 @@ fn linear_config(ctx: &mut Ctx, value: Option<&Value>) -> Option<LinearConfig> {
     Some(LinearConfig {
         agent: agent?,
         project: project?,
+        keychain: keychain?,
+    })
+}
+
+fn firebase_table(ctx: &mut Ctx, value: Option<&Value>) -> Option<FirebaseTable> {
+    let map = object(ctx, value)?;
+    let google_services = required(ctx, map, "google_services", absolute_path);
+    let keychain = keychain_service(ctx, map, "keychain", "fleet-firebase");
+    unrecognized(ctx, map, &["google_services", "keychain"]);
+    Some(FirebaseTable {
+        google_services: google_services?,
         keychain: keychain?,
     })
 }

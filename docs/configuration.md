@@ -59,7 +59,7 @@ idle = [["/usr/sbin/ioreg", "-c", "IOHIDSystem", "-d", "4"]]
 | `binaries.git` | no | Defaults to `/usr/bin/git`. Threads need git 2.18 or later. |
 | `binaries.gh` | no | Lets threads follow their PRs, sleep and wake. Required by `reviews.agent`. |
 | `binaries.claude`, `.codex`, `.pi` | when used | Required once an agent or a project runs that harness. |
-| `binaries.curl`, `.security` | no | Default to `/usr/bin/curl` and `/usr/bin/security`, or `/usr/bin/secret-tool` on Linux. Used by `[linear]` and `[slack]`. |
+| `binaries.curl`, `.security` | no | Default to `/usr/bin/curl` and `/usr/bin/security`, or `/usr/bin/secret-tool` on Linux. Used by `[linear]`, `[slack]` and `[firebase]`. |
 | `binaries.node` | no | On macOS, setup preserves a valid legacy Node path on the launchd service's `PATH`. Otherwise setup tries the previous service's `PATH`, then discovery. Fleet itself does not require Node. |
 | `homes.claude`, `.codex`, `.pi` | no | The harness home, when your shell moves it. See [Harness homes](#harness-homes). |
 
@@ -77,7 +77,7 @@ Every binary except `node` must be an executable file. Run setup again after you
 | `council.verify-fixes` | no | The skill a Slack review runs on a PR whose earlier commit its account already reviewed. After it, the worker resolves on GitHub the review threads opened by its own account that the skill reported closed at the head; every other thread stays open. A non-empty string such as `/verify-fixes`. Unset: the review runs no such step. The former `council.marker` key is accepted and ignored. |
 | `github.orgs` | no | GitHub owners (organizations or users, each 1 to 39 letters, digits or `-`, listed once without case) fleet's automatic PR work is limited to, compared without case: `Acme` matches `acme/server`. Outside them, a PR gets no [Your PRs](slack.md#your-prs) notice, automation rule, [recap](slack.md#pr-recap) line, and `reviews.agent` does not review it; fleet does not search its repo, so the board's PR list leaves it out too. The same scope applies to the Desktop PR inspector, review history, watcher, follow-ups and new review requests. Fleet filters before applying search and page limits. Explicit CLI commands (`fleet review <url>`), incoming Slack requests and buttons, and a thread's own PR wakes keep their separate rules. Unset or empty: every org. Takes effect at the daemon's restart; work already queued then (e.g. a digest line) finishes once. |
 
-### Linear and Slack
+### Linear, Slack and phones
 
 | Key | Required | Meaning |
 | --- | --- | --- |
@@ -101,6 +101,8 @@ Every binary except `node` must be an executable file. Run setup again after you
 | `slack.recap_at` | no | An array of one to four `"HH:MM"` times in `timezone`, from `03:00` to `20:59`, at least 60 minutes apart, e.g. `["09:00", "14:00", "17:00"]`. Turns on the [PR recap](slack.md#pr-recap) on working days. Refused without `slack.tech_pr_channel`, when `slack.channel` equals it, or with `report` in `slack.mute` or `slack.digest`. Defaults to off. |
 | `slack.progress` | no | `true` posts one live message per thread. Defaults to `false`. |
 | `slack.silent_after` | no | A whole number of minutes, 30 to 1440. Turns on the [dead-man warning](slack.md#dead-man-warning). |
+| `firebase.google_services` | with `[firebase]` | Absolute path of the `google-services.json` that the Firebase console gives for the Android app `com.tonours.fleet.desktop`. Turns on the [alerts on your phones](spec/phone-link.md#alerts). |
+| `firebase.keychain` | no | The Keychain service of the JSON key of the service account that sends, with the same rules as `linear.keychain`. Defaults to `fleet-firebase`. |
 
 ### Alerts, host, profiles and modes
 

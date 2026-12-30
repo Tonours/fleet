@@ -3,16 +3,18 @@
 mod common;
 
 use common::{
-    Fleet, FleetFixture, agent_file, agent_file_default, bin_dir, fake_binary, files, project_file,
-    project_file_default, temp_dir, text, write_fleet,
+    Fleet, FleetFixture, agent_file, agent_file_default, bin_dir, fake_binary, files,
+    google_services, project_file, project_file_default, temp_dir, text, write_fleet,
 };
 use fleet::config::load::{LoadResult, Overlay, load_config_dir, load_config_in};
 use fleet::config::schema::{
-    AgentSpec, AutomationMode, AutomationOn, AutomationSpec, AutonomyLevel, CatchUp, FleetConfig,
-    HarnessKind, HarnessProfile, LinearMode, ProjectRelay, ProjectSpec, RelayGo, Rules, Runtime,
-    Trigger, WakeRule, autonomy_of, is_cron, is_time_zone, wake_rule_enabled,
+    AgentSpec, AutomationMode, AutomationOn, AutomationSpec, AutonomyLevel, CatchUp,
+    FirebaseConfig, FleetConfig, HarnessKind, HarnessProfile, LinearMode, ProjectRelay,
+    ProjectSpec, RelayGo, Rules, Runtime, Trigger, WakeRule, autonomy_of, is_cron, is_time_zone,
+    wake_rule_enabled,
 };
 use fleet::harness::skills::{COUNCIL, LINEAR_WORKER};
+use serde_json::{Value, json};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -3306,4 +3308,102 @@ fn takes_the_daily_thread_token_alert() {
         .slack
         .expect("slack");
     assert_eq!(muted.mute, ["spend"]);
+}
+
+/// Loads a fleet whose `[firebase]` names a file that holds `services`.
+fn firebase_with(services: &str, more: &str) -> LoadResult {
+    let setup = linear_setup();
+    let file = setup._bin.path().join("google-services.json");
+    fs::write(&file, services).unwrap();
+    let table = format!("[firebase]\ngoogle_services = \"{}\"\n", text(&file));
+    let toml = format!("{}{table}{more}", setup.base);
+    load_config_dir(&write_fleet(linear_fleet(toml, &[])).config_dir())
+}
+
+#[test]
+fn takes_the_firebase_project_of_the_owner() {
+    assert_eq!(slack_loaded("").firebase, None);
+    let services = google_services().to_string();
+    assert_eq!(
+        loaded(firebase_with(&services, "")).firebase,
+        Some(FirebaseConfig {
+            project: "owner-alerts".into(),
+            sender: "123456789012".into(),
+            app: "1:123456789012:android:fleet".into(),
+            key: "a-key-of-fleet".into(),
+            keychain: "fleet-firebase".into(),
+        })
+    );
+    let custom = loaded(firebase_with(&services, "keychain = \"my.key\"\n"));
+    assert_eq!(custom.firebase.expect("firebase").keychain, "my.key");
+}
+
+#[test]
+fn refuses_a_firebase_file_that_lacks_a_value_and_quotes_none() {
+    let refused = |services: &str, why: &str| {
+        let errors = firebase_with(services, "").expect_err("refused");
+        let [error] = &errors[..] else {
+            panic!("{errors:?}");
+        };
+        assert!(
+            error.starts_with("fleet.toml: firebase.google_services: /") && error.ends_with(why),
+            "{error}"
+        );
+        assert!(!error.contains("private"), "{error}");
+    };
+    for (place, named) in [
+        ("/project_info/project_id", "/project_info/project_id"),
+        (
+            "/project_info/project_number",
+            "/project_info/project_number",
+        ),
+        (
+            "/client/1/client_info/mobilesdk_app_id",
+            "/client_info/mobilesdk_app_id",
+        ),
+        ("/client/1/api_key/0/current_key", "/api_key/0/current_key"),
+    ] {
+        for value in [json!(null), json!(""), json!("private value"), json!(7)] {
+            let mut services = google_services();
+            *services.pointer_mut(place).expect("value") = value;
+            refused(&services.to_string(), &format!("has no valid {named}"));
+        }
+    }
+    let mut services = google_services();
+    services["client"].as_array_mut().expect("clients").pop();
+    let missing = "has no Android app com.tonours.fleet.desktop";
+    refused(&services.to_string(), missing);
+    refused(&json!({"private": Value::Null}).to_string(), missing);
+    refused("{\"private\": ", "is not JSON");
+}
+
+#[test]
+fn refuses_a_malformed_firebase_table() {
+    for (table, why) in [
+        (
+            "",
+            "firebase.google_services: Invalid input: expected string, received undefined",
+        ),
+        (
+            "google_services = \"services.json\"\n",
+            "firebase.google_services: must be an absolute path",
+        ),
+        (
+            "google_services = \"/nonexistent/services.json\"\n",
+            "firebase.google_services: ENOENT: no such file or directory, open '/nonexistent/services.json'",
+        ),
+        (
+            "google_services = \"/a\"\nkeychain = \"a b\"\n",
+            "firebase.keychain: must match [A-Za-z0-9._-]{1,64}",
+        ),
+        (
+            "google_services = \"/a\"\nkey = \"a\"\n",
+            "firebase: Unrecognized key: \"key\"",
+        ),
+    ] {
+        slack_refused(
+            &format!("[firebase]\n{table}"),
+            &[&format!("fleet.toml: {why}")],
+        );
+    }
 }

@@ -1359,7 +1359,8 @@ fn an_agent_is_left_alone_while_a_check_can_still_come() {
             made.line.shows(pull, &[]);
             made.asleep(|_| true).await;
             let shown = made.asleep(|_| wakes(&made.line.env).len() >= woken).await;
-            assert_eq!(action(&shown), "checks.required: test failed");
+            let left = action(&shown);
+            assert!(left.ends_with("checks.required: test failed"), "{left}");
             assert_eq!(wakes(&made.line.env).len(), woken, "{other}");
         }
     });

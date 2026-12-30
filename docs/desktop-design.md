@@ -70,7 +70,7 @@ What the window becomes, and the rules that each page of it follows. [ADR 0069](
 | Large screen | 1,800 px and more | Two halves: result, checks and review at the left, change at the right | 460 px |
 | Desk | 1,240 to 1,799 px | One column. On a version to merge, checks and review stand beside the result | 392 px |
 | Small laptop | 900 to 1,239 px | One column | 320 px, 316 under 1,100 |
-| Sideways | 640 to 999 px, at most 560 px high | One column. A question has its reasons at the left and its answers at the right | 300 to 330 px |
+| Sideways, before the two around it | 640 to 999 px, at most 560 px high | One column. A question has its reasons at the left and its answers at the right | 300 to 330 px |
 | One column | Under 640 px, or under 900 px when it is higher than 560 px | One column, the works in hand under the thumb | Its head goes under the title, each remark under its line, its foot over the tabs |
 
 - The names of the gestures have a column of their own, so that all the works of the day start on the same line. A request, a reason or a question never goes past 780 px.
@@ -114,7 +114,7 @@ On a Mac, `⌘` stands for `Ctrl` and `⌥` for `Alt`. Single keys can be turned
 | The mark of what runs turns | 1.8 s a turn | It is the only thing that turns |
 | A check that has just been given draws itself | 180 ms, once | It says what changed |
 
-Nothing moves on a refresh, and nothing at all when the system asks for less motion.
+A refresh and live output start no other movement than that check. It draws itself in its place, so no row, no text and no scroll moves with it. Nothing moves at all when the system asks for less motion.
 
 ## On a phone
 

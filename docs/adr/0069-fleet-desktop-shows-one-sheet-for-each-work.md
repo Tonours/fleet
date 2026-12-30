@@ -21,7 +21,7 @@ The rules of behaviour are in [Desktop design](../desktop-design.md).
 
 ## Colours
 
-The values live in `app/desktop/src/style.css`. A text is measured on the ground where it reads least well, over every state of the drawing. AA asks 4.5:1 for a text, 3:1 for the outline of a field, a mark and the focus.
+The values live in `app/desktop/src/style.css`. A text is measured on the ground where it reads least well, over every state of the drawing. AA asks 4.5:1 for a text, 3:1 for the outline of a field, the focus, and a mark that says something no word beside it says. `--done` and `--rest` are quieter: they never stand without their word.
 
 | Token | Its job | Light | Lowest contrast | Dark | Lowest contrast |
 | --- | --- | --- | --- | --- | --- |
@@ -131,7 +131,7 @@ A menu, a dialog, a switch and a select stay on shadcn and Base UI.
 
 - **[ADR 0046](0046-fleet-desktop-owns-a-tailwind-and-shadcn-design-system.md)**: greys may lean to blue, by 6 levels of 255 at most for a ground and 12 for a word or a line. Text has four sizes. Corners have 9, 8, 6 and 5 px. The focus is a ring of 2 px again, on every control. A field keeps its outline at 3:1, a button does not need one, because its word names it. What arrives takes 180 ms. What stays: one filled action on a page, the theme of the system, no decoration that moves, Safari 16.4, and tests that measure all of it.
 - **[ADR 0047](0047-fleet-desktop-centers-on-an-actionable-chief-of-staff-and-three-spaces.md)**: the spaces, the third column and the line between two columns leave. The Chief stands at the right of every page that is not a work. Its authority does not change, nor do the guards of an answer.
-- **[ADR 0059](0059-the-factory-is-a-space-of-the-desktop.md)**: Usine is no longer a space. The five steps are a ring on a tab and the table of contents of the sheet. The arrow back is a sentence that says who sent the change back. A page comes from its side when one moves, and nothing moves on a refresh.
+- **[ADR 0059](0059-the-factory-is-a-space-of-the-desktop.md)**: Usine is no longer a space. The five steps are a ring on a tab and the table of contents of the sheet. The arrow back is a sentence that says who sent the change back. A page comes from its side when one moves. On a refresh the frame and the lines no longer slide: only a check that was just given draws itself, once and in its place, which is also the one exception to what ADR 0046 says of live output.
 
 ## Considered options
 

@@ -22,6 +22,8 @@ const ATTEMPTS: usize = 2;
 pub(super) const DEADLINE_S: u64 = 1_800;
 /// How much of one finding, and of the request, is kept or passed on.
 const MAX_TEXT_CHARS: usize = 4_000;
+/// The longest finding that is known to be whole: one that fills the limit can be cut.
+const WHOLE_TEXT_CHARS: usize = MAX_TEXT_CHARS - 1;
 /// Files a report says it did not read, and attack tests, kept of one review.
 const MAX_LISTED: usize = 200;
 /// What a reviewer is asked is one argument, which Linux holds to 128 KiB.
@@ -213,11 +215,11 @@ impl Objections<'_> {
 
     /// How many characters of each fit in `room` bytes. `None` when all of them do.
     fn cut(&self, room: usize) -> Option<usize> {
-        let mut keep = MAX_TEXT_CHARS;
+        let mut keep = WHOLE_TEXT_CHARS;
         while keep > 0 && self.ask(keep, "").len() > room {
             keep = keep * 9 / 10;
         }
-        (keep < MAX_TEXT_CHARS).then_some(keep)
+        (keep < WHOLE_TEXT_CHARS).then_some(keep)
     }
 
     /// The ones that a report does not settle, as blocking questions: in their first
@@ -584,7 +586,7 @@ fn told<'a>(facts: &'a [OrderFact], asked: &Value) -> Option<Objections<'a>> {
 /// How much of each objection the review that `asked` started was told.
 fn kept(asked: &Value) -> usize {
     let cut = asked["cut"].as_u64().and_then(|cut| cut.try_into().ok());
-    cut.unwrap_or(MAX_TEXT_CHARS)
+    cut.unwrap_or(WHOLE_TEXT_CHARS)
 }
 
 /// What a report says, if it is the review that `asked` started; else why it is none.
@@ -1094,7 +1096,7 @@ impl Orders {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_TEXT_CHARS, Objections};
+    use super::{Objections, WHOLE_TEXT_CHARS};
     use serde_json::json;
 
     #[test]
@@ -1162,7 +1164,7 @@ mod tests {
             // A table of its own can name an objection, under no heading.
             let own = "Attack tests\n\n| Finding | Setup |\n| --- | --- |\n| Objection 1 | a |\n| 1 | b |";
             let answer = format!("{head}\n{rows}\n\nFindings\n\n{own}\n\nVerdict: GO");
-            let stands = told.standing(MAX_TEXT_CHARS, &answer, &unread, &files, &mut Vec::new());
+            let stands = told.standing(WHOLE_TEXT_CHARS, &answer, &unread, &files, &mut Vec::new());
             assert_eq!(stands.is_empty(), settles, "{rows}");
             assert!(stands.iter().all(|one| one["text"] == "it breaks"));
         }
@@ -1187,7 +1189,7 @@ mod tests {
         ] {
             let mut findings = vec![json!({"severity": "high", "text": text})];
             let files = [("a.rs".to_string(), 20)];
-            let stands = told.standing(MAX_TEXT_CHARS, answer, &[], &files, &mut findings);
+            let stands = told.standing(WHOLE_TEXT_CHARS, answer, &[], &files, &mut findings);
             assert_eq!(findings.is_empty(), again, "{text}");
             let said = if again {
                 format!("stands: a.rs:12\n{text}")

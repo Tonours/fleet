@@ -3029,7 +3029,7 @@ fn objections_that_do_not_fit_are_cut_and_still_block() {
             .expect("task");
         let mut blocks = report(&[], "");
         let mut found = vec![json!({"severity": "high", "text": "short"})];
-        found.extend((0..40).map(|_| json!({"severity": "high", "text": "\"".repeat(4_000)})));
+        found.extend((0..40).map(|_| json!({"severity": "high", "text": "\"".repeat(3_999)})));
         blocks["findings"] = json!(found);
         made.reports("logic", Some(&blocks));
         made.submit(&json!({"noThreat": "none"}))
@@ -3054,6 +3054,26 @@ fn objections_that_do_not_fit_are_cut_and_still_block() {
         assert!(intent.contains(" more"), "the names are cut too");
         let why = why_of(&shown, "review.logic");
         assert!(why.contains("has 40 blocking"), "{why}");
+    });
+}
+
+#[test]
+fn an_objection_too_long_to_keep_is_not_settled_by_what_is_left_of_it() {
+    run(async {
+        let made = Reviewed::new().await;
+        let long = format!("{}, and in another case too", "x".repeat(4_000));
+        let mut blocks = report(&[], "");
+        let texts = [long, "y".repeat(3_999)];
+        blocks["findings"] = json!(texts.map(|text| json!({"severity": "high", "text": text})));
+        made.reports("logic", Some(&blocks));
+        made.reports("threat", Some(&report(&[], "")));
+        made.answer("none").await;
+        made.reports("logic", Some(&settles(&["answered", "answered"])));
+        let shown = made.answer("fixed").await;
+        let intent = made.intent("logic");
+        assert!(intent.contains("xx\" (cut here, it goes on)\n2. \"yy"));
+        assert!(intent.contains("yy\"\n"), "whole");
+        assert!(why_of(&shown, "review.logic").contains("has 1 blocking"));
     });
 }
 

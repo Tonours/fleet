@@ -5114,24 +5114,43 @@ impl Studied {
         std::fs::write(&script, STUDY).expect("script");
         let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
         std::fs::set_permissions(&script, mode).expect("mode");
-        if let Some(found) = report {
-            let report = json!({"schema_version": 1, "status": "complete", "model": "m", "usage": {"input_tokens": 9},
-                "duration_ms": 5, "coverage": [{"order": "o-n0", "traces": 1, "complete": false}],
-                "improvements": found, "refused": [{"title": "x", "why": "y"}]});
-            std::fs::write(scripts.join("study.json"), report.to_string()).expect("report");
-        }
         for n in 0..closed_orders {
             let said = [("submit", json!({"checks": "npm test"}))];
             closed(&env, &made.clone, &format!("n{n}"), None, &said);
         }
         let orders = orders(&env, project);
-        Self {
+        let made = Self {
             env,
             orders,
             scripts,
             repo: made.clone.clone(),
             _made: made,
+        };
+        if let Some(found) = report {
+            made.answers(
+                &json!([{"order": "o-n0", "traces": 1, "complete": false}]),
+                found,
+            );
         }
+        made
+    }
+
+    /// What the script reports next: how much it read of each order, and what it found.
+    fn answers(&self, coverage: &Value, found: &[Value]) {
+        let report = json!({"schema_version": 1, "status": "complete", "model": "m", "usage": {"input_tokens": 9},
+            "duration_ms": 5, "coverage": coverage, "improvements": found, "refused": [{"title": "x", "why": "y"}]});
+        std::fs::write(self.scripts.join("study.json"), report.to_string()).expect("report");
+    }
+
+    /// A session of the agent of an order that closed on December 1st.
+    fn session(&self, order: &str, tool: &str, day: &str, outcome: &str) {
+        db(&self.env)
+            .execute(
+                "INSERT INTO sessions (id, run_id, kind, harness, cwd, thread, started_at, ended_at, outcome)
+                    VALUES (hex(randomblob(8)), ?1, 'pane', ?2, '/work', ?3, ?4, ?4, ?5)",
+                rusqlite::params![self.env.run_id, tool, order, format!("{day}T00:00:00.000Z"), outcome],
+            )
+            .expect("session");
     }
 
     fn runs(&self) -> usize {
@@ -5197,6 +5216,123 @@ fn ten_closed_orders_are_studied_once_and_nothing_starts_by_itself() {
         assert_eq!(asked["targets"][0]["repo"], json!(made.repo));
         let left = Path::new(&made.env.dir).join("orders/studies/1");
         assert!(!left.exists(), "the traces stay in no second place");
+    });
+}
+
+/// Of the sessions of `o-n3`, one never started and one came once the order was closed.
+/// `o-n4` has none left, and the script says nothing of it.
+#[test]
+fn a_study_says_what_it_read_before_what_it_proposes() {
+    run(async {
+        let made = Studied::new(5, true, None);
+        db(&made.env)
+            .execute_batch("UPDATE factory_orders SET project = 'p2' WHERE slug IN ('n1', 'n2')")
+            .expect("another project");
+        for (order, tool, day, outcome) in [
+            ("o-n0", "claude", "2026-11-29", "ended"),
+            ("o-n0", "claude", "2026-11-30", "ended"),
+            ("o-n1", "claude", "2026-11-29", "ended"),
+            ("o-n1", "codex", "2026-11-30", "ended"),
+            ("o-n2", "pi", "2026-11-30", "ended"),
+            ("o-n3", "claude", "2026-11-30", "ended"),
+            ("o-n3", "codex", "2026-11-30", "spawn-failed"),
+            ("o-n3", "pi", "2026-12-02", "ended"),
+        ] {
+            made.session(order, tool, day, outcome);
+        }
+        let coverage = json!([
+            {"order": "o-n0", "traces": 2, "complete": true},
+            {"order": "o-n1", "traces": 1, "complete": false},
+            {"order": "o-n2", "traces": 0, "complete": false},
+            {"order": "o-n3", "traces": 1, "complete": true},
+        ]);
+        made.answers(&coverage, &[improvement("name-it", "p1")]);
+        made.call(json!({"act": "run"})).await.expect("asked");
+        let shown = made.settled().await;
+        let keys: Vec<&String> = shown.as_object().expect("a reply").keys().collect();
+        assert_eq!(keys, ["every", "unread", "last", "earlier", "improvements"]);
+        let last = &shown["last"];
+        assert_eq!(last["projects"], json!({"p1": 3, "p2": 2}));
+        assert_eq!(
+            last["tools"],
+            json!({"claude": 3, "codex": 1, "pi": 1, "unknown": 1})
+        );
+        assert_eq!(
+            last["traces"],
+            json!({"none": 1, "part": 1, "unknown": 1, "whole": 2})
+        );
+        let one = &shown["improvements"][0];
+        assert_eq!(one["study"], last["id"]);
+        assert_eq!(one["evidence"][0]["order"], "n0");
+        assert_eq!(one["evidence"][0]["project"], "p1");
+        let page = made.orders.page(Some(&json!({}))).expect("page");
+        assert_eq!(page["study"], shown, "a window is told the same");
+    });
+}
+
+/// The first study is from before Fleet kept what one read, and the third one fails.
+#[test]
+fn an_improvement_stands_by_what_its_own_study_read() {
+    run(async {
+        let found = [improvement("name-it", "p1")];
+        let made = Studied::new(1, true, None);
+        db(&made.env)
+            .execute_batch(&format!(
+                "INSERT INTO factory_studies (orders, status, body, started_at, ended_at)
+                    VALUES ('[\"o-n0\"]', 'complete', '{{\"model\":\"m\",\"partial\":1}}', '2026-12-01T00:00:00.000Z', '2026-12-01T00:10:00.000Z');
+                 INSERT INTO factory_improvements (id, study, body) VALUES ('i1-1', 1, '{}')",
+                found[0]
+            ))
+            .expect("an older study");
+        let shown = made.call(json!({})).await.expect("shown");
+        assert_eq!(shown["last"]["id"], "study-1");
+        assert_eq!(shown["last"]["partial"], 1);
+        assert_eq!(shown["last"]["projects"], json!({"p1": 1}), "on record");
+        for unknown in ["tools", "traces"] {
+            assert!(shown["last"][unknown].is_null(), "{unknown} is not zero");
+        }
+        assert_eq!(shown["improvements"][0]["study"], "study-1");
+        assert_eq!(shown["earlier"], json!([]));
+
+        let read = async |slug: &str| {
+            closed(&made.env, "/elsewhere", slug, None, &[]);
+            db(&made.env)
+                .execute(
+                    "UPDATE factory_orders SET project = 'p2' WHERE slug = ?1",
+                    [slug],
+                )
+                .expect("another project");
+            made.call(json!({"act": "run"})).await.expect("asked");
+            let shown = made.settled().await;
+            let all = shown["improvements"].as_array().expect("some").iter();
+            let from: Vec<Value> = all.map(|one| json!([one["id"], one["study"]])).collect();
+            assert_eq!(
+                from,
+                [json!(["i2-1", "study-2"]), json!(["i1-1", "study-1"])]
+            );
+            shown
+        };
+        made.answers(
+            &json!([{"order": "o-m1", "traces": 1, "complete": true}]),
+            &found,
+        );
+        let shown = read("m1").await;
+        assert_eq!(shown["last"]["id"], "study-2");
+        assert_eq!(shown["last"]["projects"], json!({"p2": 1}));
+        assert_eq!(shown["last"]["traces"], json!({"whole": 1}));
+        assert_eq!(shown["earlier"].as_array().map(Vec::len), Some(1));
+        assert_eq!(shown["earlier"][0]["id"], "study-1");
+        assert_eq!(shown["earlier"][0]["projects"], json!({"p1": 1}));
+        assert!(shown["earlier"][0]["traces"].is_null());
+
+        std::fs::remove_file(made.scripts.join("study.json")).expect("no answer");
+        let shown = read("m2").await;
+        assert_eq!(shown["last"]["status"], "failed");
+        assert!(shown["last"]["tools"].is_null() && shown["last"]["traces"].is_null());
+        let earlier = shown["earlier"].as_array().expect("some").iter();
+        let earlier: Vec<&Value> = earlier.map(|study| &study["id"]).collect();
+        assert_eq!(earlier, ["study-2", "study-1"]);
+        assert_eq!(shown["earlier"][0]["tools"], json!({"unknown": 1}));
     });
 }
 

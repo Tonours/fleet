@@ -236,9 +236,13 @@ enum StudyStatus {
     Failed,
 }
 
+/// One study, and how many of its orders each project, each tool and each way of
+/// reading counts. What the daemon does not know is absent, not zero.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct LastStudy {
+struct StudyRun {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
     status: StudyStatus,
     orders: u64,
     started_at: Option<i64>,
@@ -246,11 +250,19 @@ struct LastStudy {
     reason: Option<String>,
     model: Option<String>,
     partial: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    projects: Option<BTreeMap<String, u64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tools: Option<BTreeMap<String, u64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    traces: Option<BTreeMap<String, u64>>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 struct Quote {
     order: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    project: Option<String>,
     quote: String,
 }
 
@@ -271,6 +283,9 @@ struct Improvement {
     request: String,
     proof: String,
     evidence: Vec<Quote>,
+    /// The study that named it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    study: Option<String>,
     state: Decision,
     work: Option<String>,
 }
@@ -280,7 +295,10 @@ struct Improvement {
 pub struct Study {
     every: u64,
     unread: u64,
-    last: Option<LastStudy>,
+    last: Option<StudyRun>,
+    /// The other studies that the improvements come from, the last one first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    earlier: Vec<StudyRun>,
     improvements: Vec<Improvement>,
 }
 
@@ -484,6 +502,33 @@ mod tests {
                 assert_eq!(crossed, sent.filter(|value| !value.is_null()), "{path}");
             }
         }
+    }
+
+    #[test]
+    fn what_a_study_read_crosses_and_what_it_does_not_know_stays_out() {
+        let crossed = |page: &Value| {
+            let shown = reading(&asked(json!({})), page.clone()).expect("a page");
+            serde_json::to_value(shown).unwrap()["study"].clone()
+        };
+        let mut told = page();
+        let mut last = told["study"]["last"].clone();
+        last["id"] = json!("study-2");
+        last["projects"] = json!({"api":3,"web":7});
+        last["tools"] = json!({"claude":8,"codex":3,"unknown":1});
+        last["traces"] = json!({"none":2,"part":1,"whole":7});
+        let mut earlier = last.clone();
+        earlier["id"] = json!("study-1");
+        told["study"]["last"] = last;
+        told["study"]["earlier"] = json!([earlier]);
+        told["study"]["improvements"][0]["study"] = json!("study-1");
+        told["study"]["improvements"][0]["evidence"][0]["project"] = json!("web");
+        assert_eq!(crossed(&told), told["study"]);
+
+        let mut kept = page();
+        for unknown in ["tools", "traces"] {
+            kept["study"]["last"][unknown] = json!(null);
+        }
+        assert_eq!(crossed(&kept), page()["study"], "null is not zero");
     }
 
     #[test]

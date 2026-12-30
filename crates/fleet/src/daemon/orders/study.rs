@@ -9,11 +9,11 @@ use crate::daemon::projects::only;
 use crate::daemon::socket::{CallError, CallResult};
 use crate::harness::run::read_command;
 use crate::peer::caller::Caller;
-use crate::storage::db::{Improvement, ImprovementState, StudyStatus};
+use crate::storage::db::{Improvement, ImprovementState, SessionOutcome, Study, StudyStatus};
 use crate::time::parse_ms;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -27,6 +27,8 @@ const SHOWN: usize = 20;
 const MAX_REPORT_BYTES: u64 = 1_048_576;
 /// A window is in French, as its owner reads it.
 const LANGUAGE: &str = "French";
+/// What nothing on record tells.
+const UNKNOWN: &str = "unknown";
 
 #[derive(Debug, Serialize, Deserialize)]
 struct Quote {
@@ -46,9 +48,25 @@ struct Found {
     evidence: Vec<Quote>,
 }
 
+/// How much of one order the script read.
 #[derive(Debug, Deserialize)]
 struct Coverage {
+    order: Option<String>,
+    /// The transcripts it read.
+    traces: Option<u64>,
     complete: bool,
+}
+
+impl Coverage {
+    /// `none`: the order had its record alone.
+    fn read(&self) -> &'static str {
+        match self.traces {
+            None => UNKNOWN,
+            Some(0) => "none",
+            Some(_) if self.complete => "whole",
+            Some(_) => "part",
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -142,6 +160,7 @@ impl Orders {
     /// Starts a study of `orders`, on record before it runs.
     fn study(self: &Rc<Self>, orders: &[String]) -> CallResult<i64> {
         let input = self.told_of(orders)?;
+        let tools = self.tools_of(orders)?;
         let script = self.etabli().map_err(CallError::other)?;
         let script = script.join("scripts/factory-study");
         if !script.exists() {
@@ -157,8 +176,10 @@ impl Orders {
         };
         self.studying.set(true);
         let fleet = Rc::clone(self);
+        let orders = orders.to_vec();
         tokio::task::spawn_local(async move {
             let ran = fleet.run_study(seq, &script, &input).await;
+            let ran = ran.and_then(|report| found(report, &orders, &tools));
             fleet.studying.set(false);
             let ended = match ran {
                 Ok((body, found)) => {
@@ -240,13 +261,28 @@ impl Orders {
         Ok(json!({ "targets": targets, "settled": settled, "orders": told }))
     }
 
+    /// How many of `orders` each tool worked on until they closed. One that changed
+    /// tool counts for each, and the sessions of a pruned thread are lost.
+    fn tools_of(&self, orders: &[String]) -> CallResult<BTreeMap<String, usize>> {
+        let mut tools = Vec::new();
+        for id in orders {
+            let order = self.known(id)?;
+            let sessions = self.storage.thread_sessions(&order.thread)?.into_iter();
+            let own: BTreeSet<String> = sessions
+                .filter(|session| session.outcome != Some(SessionOutcome::SpawnFailed))
+                .filter(|session| Some(&session.started_at) <= order.closed_at.as_ref())
+                .map(|session| session.harness)
+                .collect();
+            if own.is_empty() {
+                tools.push(UNKNOWN.to_string());
+            }
+            tools.extend(own);
+        }
+        Ok(counted(tools))
+    }
+
     /// Runs the script, and reads what it left.
-    async fn run_study(
-        &self,
-        seq: i64,
-        script: &Path,
-        input: &Value,
-    ) -> Result<(Value, Vec<Value>), String> {
+    async fn run_study(&self, seq: i64, script: &Path, input: &Value) -> Result<Report, String> {
         let folder = self.data.join("studies").join(seq.to_string());
         private_folder(&folder).map_err(|error| error.to_string())?;
         let (asked, out) = (folder.join("orders.json"), folder.join("report.json"));
@@ -270,45 +306,72 @@ impl Orders {
             (self.log)(&format!("orders: study {seq}: {error}"));
         }
         match (read, ran) {
-            (Ok(report), _) => found(report),
+            (Ok(report), _) => Ok(report),
             (Err(_), Err(why)) => Err(why),
             (Err(why), Ok(_)) => Err(why),
         }
     }
 
-    /// What a window and the command line show.
+    /// How a study went and what it read. What it did not record is null, not zero.
+    fn told_by(&self, study: &Study) -> CallResult<Value> {
+        let mut projects = Vec::new();
+        for id in &study.orders {
+            let order = self.storage.order(id)?;
+            projects.push(order.map_or_else(|| UNKNOWN.to_string(), |order| order.project));
+        }
+        Ok(json!({
+            "id": named(study.seq),
+            "status": study.status,
+            "orders": study.orders.len(),
+            "startedAt": parse_ms(&study.started_at),
+            "endedAt": study.ended_at.as_deref().and_then(parse_ms),
+            "reason": study.body["reason"],
+            "model": study.body["model"],
+            "partial": study.body["partial"],
+            "refused": study.body["refused"],
+            "projects": counted(projects),
+            "tools": study.body["tools"],
+            "traces": study.body["traces"],
+        }))
+    }
+
+    /// What a window and the command line show: the last study, the improvements,
+    /// and the earlier studies that these come from.
     pub(super) fn studied(&self) -> CallResult<Value> {
         let last = self.storage.last_study()?;
-        let slug = |id: &str| -> CallResult<String> {
-            Ok(self
-                .storage
-                .order(id)?
-                .map_or_else(|| id.to_string(), |order| order.slug))
-        };
+        let mut from = BTreeSet::new();
         let mut shown = Vec::new();
         for one in self.storage.improvements(SHOWN)? {
             let mut body = one.body;
             for quote in body["evidence"].as_array_mut().into_iter().flatten() {
-                quote["order"] = json!(slug(quote["order"].as_str().unwrap_or_default())?);
+                let id = quote["order"].as_str().unwrap_or_default();
+                if let Some(order) = self.storage.order(id)? {
+                    *quote = json!({
+                        "order": order.slug, "project": order.project, "quote": quote["quote"],
+                    });
+                }
             }
+            from.insert(one.study);
             body["id"] = json!(one.id);
+            body["study"] = json!(named(one.study));
             body["state"] = json!(one.state);
             body["work"] = json!(one.work);
             shown.push(body);
         }
+        if let Some(last) = &last {
+            from.remove(&last.seq);
+        }
+        let mut earlier = Vec::new();
+        for seq in from.into_iter().rev() {
+            if let Some(study) = self.storage.study(seq)? {
+                earlier.push(self.told_by(&study)?);
+            }
+        }
         Ok(json!({
             "every": EVERY,
             "unread": self.storage.unstudied_orders(usize::MAX)?.len(),
-            "last": last.map(|last| json!({
-                "status": last.status,
-                "orders": last.orders.len(),
-                "startedAt": parse_ms(&last.started_at),
-                "endedAt": last.ended_at.as_deref().and_then(parse_ms),
-                "reason": last.body["reason"],
-                "model": last.body["model"],
-                "partial": last.body["partial"],
-                "refused": last.body["refused"],
-            })),
+            "last": last.map(|last| self.told_by(&last)).transpose()?,
+            "earlier": earlier,
             "improvements": shown,
         }))
     }
@@ -326,7 +389,7 @@ impl Orders {
                 "order study refused: every closed order was read".to_string(),
             ));
         }
-        Ok(json!({ "id": format!("study-{}", self.study(&unread)?) }))
+        Ok(json!({ "id": named(self.study(&unread)?) }))
     }
 
     fn waiting(&self, id: &str) -> CallResult<Improvement> {
@@ -416,6 +479,19 @@ impl Orders {
     }
 }
 
+fn named(study: i64) -> String {
+    format!("study-{study}")
+}
+
+/// How many times each name comes.
+fn counted<T: Ord>(names: impl IntoIterator<Item = T>) -> BTreeMap<T, usize> {
+    let mut counts = BTreeMap::new();
+    for name in names {
+        *counts.entry(name).or_default() += 1;
+    }
+    counts
+}
+
 fn private_folder(path: &PathBuf) -> std::io::Result<()> {
     use std::os::unix::fs::DirBuilderExt;
     std::fs::DirBuilder::new()
@@ -433,8 +509,12 @@ fn read_report(path: &Path) -> Result<Report, String> {
     serde_json::from_str(&text).map_err(|error| format!("its report is unreadable: {error}"))
 }
 
-/// What a study keeps of a report, and its improvements.
-fn found(report: Report) -> Result<(Value, Vec<Value>), String> {
+/// What a study of `orders` keeps of a report, and its improvements.
+fn found(
+    report: Report,
+    orders: &[String],
+    tools: &BTreeMap<String, usize>,
+) -> Result<(Value, Vec<Value>), String> {
     if report.schema_version != 1 {
         return Err("its report has another schema_version".into());
     }
@@ -442,12 +522,19 @@ fn found(report: Report) -> Result<(Value, Vec<Value>), String> {
         return Err(report.reason.unwrap_or_else(|| "it is incomplete".into()));
     }
     let partial = report.coverage.iter().filter(|one| !one.complete).count();
+    let traces = orders.iter().map(|id| {
+        let mut told = report.coverage.iter();
+        let own = told.find(|one| one.order.as_ref() == Some(id));
+        own.map_or(UNKNOWN, Coverage::read)
+    });
     let body = json!({
         "model": report.model,
         "usage": report.usage,
         "ms": report.duration_ms,
         "partial": partial,
         "refused": report.refused.len(),
+        "tools": tools,
+        "traces": counted(traces),
     });
     Ok((
         body,

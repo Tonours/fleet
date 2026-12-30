@@ -13,6 +13,8 @@ Fleet counts the troubles it has a rule for ([ADR 0057](0057-a-line-learns-only-
 
 **It names three improvements at most, each with its proof.** An improvement has a cause, a request ready to give to an agent, a way to see that it helped, and quotes. The script drops the ones whose quotes are not in the traces.
 
+**A study says what it read before what it proposes.** It counts its orders by project, by tool, and by how much of their traces was read: all of it condensed, a part, or the record of the order alone. An improvement names its study and the orders it quotes, so advice that comes from one project or one tool shows as such. The counts say what the model was given, not how well it read. What a study did not keep is unknown, never zero.
+
 **Nothing starts without the owner.** A proposal waits in the window. The owner starts it or sets it aside, once. Fleet then carries it as any other work: an order where the project takes them, else a thread that opens a PR. The owner merges it.
 
 **The rules of the factory never go through an order.** An improvement of Etabli's own checkout is always a thread. An order that changed the rules it is judged by would pass its own gate.

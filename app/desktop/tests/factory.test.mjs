@@ -56,6 +56,7 @@ test('every sentence of the daemon about an order has its French words', () => {
 test('a refusal of what the window asks has its French words', () => {
   const written = [
     ...sentences(part('orders.rs', '    pub async fn start(', '    fn started(')),
+    ...sentences(part('orders/expected.rs', 'pub fn taken(', '\n}\n')),
     ...sentences(part('orders.rs', '    pub async fn retry(', '\n    }\n')),
     ...sentences(part('orders.rs', '    pub fn abandon(', '\n    }\n')),
     ...sentences(part('orders.rs', '    pub fn suspend(', '    /// What the agent of an order may know')),
@@ -69,6 +70,8 @@ test('a refusal of what the window asks has its French words', () => {
   assert.match(refusal('thread start refused: web/export is held by resolved thread web-1 (merged): start it under another slug'), /^Un agent porte déjà ce nom/);
   assert.match(refusal('order web-1 is recorded, but its thread did not start: no worktree; see `fleet order show web-1`'), /^L’ordre est enregistré.* : no worktree\./);
   assert.equal(refusal('order workflow refused: the line of web changed since it was read: read it again'), 'Cette ligne a changé entre-temps');
+  assert.equal(refusal('mustNotChange takes one line of up to 300 characters'), '« À ne pas changer » tient en une ligne de 300 caractères au plus, sans tabulation');
+  assert.match(refusal('order start refused: order web-1 carries this request without these expectations'), /^Un ordre porte déjà cette demande, sans ces attentes/);
 });
 
 const plain = { threatAlways: false, keep: [], reviewers: [], wakes: null, steps: [], guidance: [], dismissed: [] };

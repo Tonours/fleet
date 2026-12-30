@@ -1,3 +1,5 @@
+import { expectationNames } from './factory.ts';
+
 /**
  * The line of a project, as `desktop-line` of `docs/protocol.md` gives it: Etabli's recipe, which
  * stays, and what its owner asks on top. A window changes a draft, then sends the whole line back.
@@ -54,7 +56,7 @@ export interface ProjectLine {
 }
 
 export type Act =
-  | { act: 'start'; project: string; slug: string; task: string; repo?: string }
+  | { act: 'start'; project: string; slug: string; task: string; repo?: string; expected?: string; mustNotChange?: string }
   | { act: 'retry'; id: string }
   | { act: 'abandon' | 'suspend'; id: string; reason: string }
   | { act: 'resume'; id: string }
@@ -205,6 +207,7 @@ const refusals: [RegExp, (...values: string[]) => string][] = [
   [/ has no repo: an order changes one$/, () => 'Ce projet n’a pas de dépôt'],
   [/^the request of an order takes at most (\d+) KiB/, (most) => `Cette demande est trop longue : ${most} Ko au plus. Mets le reste dans un fichier du dépôt`],
   [/^slug must match /, () => 'Ce nom ne convient pas : minuscules, chiffres et tirets'],
+  [/^(\w+) takes one line of up to (\d+) characters$/, (name, most) => `« ${expectationNames[name] ?? name} » tient en une ligne de ${most} caractères au plus, sans tabulation`],
   [/ carries this request without these expectations$/, () => 'Un ordre porte déjà cette demande, sans ces attentes. Elles ne changent plus après le lancement'],
   [/^order suspend refused: order \S+ is already suspended$/, () => 'Cet ordre est déjà suspendu'],
   [/^order resume refused: order \S+ is not suspended$/, () => 'Cet ordre n’est plus suspendu'],

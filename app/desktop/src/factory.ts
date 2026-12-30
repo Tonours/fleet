@@ -43,6 +43,15 @@ export interface Optional {
   whole: boolean;
 }
 
+/** A sentence of the owner on the change, and what its last review says of it. */
+export interface Expectation {
+  name: string;
+  text: string;
+  state: 'shown' | 'contradicted' | 'unchecked';
+  /** Where it is seen, or what was missing to tell. */
+  place: string | null;
+}
+
 export interface OrderRow {
   id: string;
   project: string;
@@ -75,6 +84,8 @@ export interface OrderRow {
    */
   pr: { number: number; url: string; weakened: string[]; checks?: Check[]; optional?: Optional; head?: string } | null;
   evidence: Piece[];
+  /** Left out when its owner said nothing at the start. */
+  expectations?: Expectation[];
   createdAt: number;
   closedAt: number | null;
   movedAt: number | null;
@@ -170,6 +181,8 @@ export interface OrderPage {
   mark?: string;
   /** The projects that take orders. */
   projects: string[];
+  /** A start takes what the owner expects. An older daemon refuses it. */
+  expectations?: boolean;
   /** How many changes of its line are proposed for a project, when some are. */
   lessons: Record<string, number>;
   /** On the first page of a daemon that studies its orders. */
@@ -267,6 +280,8 @@ export const fails = ({ state, why = '' }: Piece) =>
 export const isContested = ({ why = '' }: Piece) => / has \d+ blocking, which only its agent answered$/.test(why);
 /** A step of the project's own goes by the name its owner gave it. */
 export const pieceName = (name: string) => pieces[name] ?? name.replace(/^step\.(.+)$/, 'Étape « $1 »');
+
+export const expectationNames: Record<string, string> = { expected: 'Résultat attendu', mustNotChange: 'À ne pas changer' };
 
 export const axes: Record<string, string> = { logic: 'Logique', threat: 'Sécurité' };
 const severities = new Map([['high', 'Grave'], ['medium', 'Moyen'], ['low', 'Mineur']]);

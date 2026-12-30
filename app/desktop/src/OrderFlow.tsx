@@ -7,7 +7,7 @@ import { cn } from '#lib/utils';
 import { dateLabel, dated } from './board';
 import type { DiscussionAction } from './Conversation';
 import type { Member } from './desktop';
-import { age, axes, costOf, factText, fails, isContested, isGiven, pieceName, say, severity, sinceOf, span, tokens, took, type Check as Required, type FullOrder, type OrderRow, type Piece } from './factory';
+import { age, axes, costOf, expectationNames, factText, fails, isContested, isGiven, pieceName, say, severity, sinceOf, span, tokens, took, type Check as Required, type Expectation, type FullOrder, type OrderRow, type Piece } from './factory';
 import { asks, cautionOf, flowOf, main, markSays, objections, optionalOf, tell, wayBack, type Flow, type Mark, type Step, type StepPhase } from './flow';
 import { Exactly } from './ProposalDetail';
 import { shortRevision } from './Revision';
@@ -155,6 +155,33 @@ function Proof({ piece, mark }: { piece: Piece; mark: Mark }) {
   );
 }
 
+const stands: Record<Expectation['state'], [Tone, string]> = { shown: ['done', 'montré'], contradicted: ['bad', 'contredit'], unchecked: ['wait', 'non vérifié'] };
+
+/** What the owner wrote at the start, each with the word of the review. */
+function Expected({ all }: { all: Expectation[] }) {
+  return (
+    <section aria-label="Tes attentes" className="grid gap-2">
+      <h4 className="m-0 text-sm/5 font-medium">Tes attentes, d’après la relecture</h4>
+      <ul className="m-0 grid max-w-[64ch] list-none gap-1.5 p-0">
+        {all.map(({ name, text, state, place }) => {
+          const [tone, says] = stands[state];
+          return (
+            <Item key={name} tone={tone}>
+              <span className="text-foreground">
+                {expectationNames[name] ?? name} : {text}
+              </span>
+              <span className={cn('block', tone === 'done' && 'text-muted-foreground')}>
+                {says}
+                {place && ` · ${place}`}
+              </span>
+            </Item>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
 const leads: Record<StepPhase, Partial<Record<Mark, string>> & { next: string }> = {
   planning: {
     done: 'Le plan couvre la demande. Fleet l’a vérifié avant de laisser écrire le code.',
@@ -297,6 +324,7 @@ function Panel({ step, order, full, work }: { step: Step; order: OrderRow; full?
       {[...new Set(contested.map(({ head }) => head))].map((head) => <Changed key={head} head={head} pr={full?.pr} />)}
       {contested.length > 0 && full?.answer && <Answer text={full.answer} />}
       {reviews.map((one) => <Found key={one.axis} {...one} refused={mark === 'bad'} rest={contested.includes(one)} />)}
+      {phase === 'ready' && order.expectations && <Expected all={order.expectations} />}
       {pieces.length > 0 && (
         <ul aria-label="Preuves" className="m-0 grid list-none gap-1.5 p-0">
           {pieces.map((piece) => <Proof key={piece.name} piece={piece} mark={mark} />)}

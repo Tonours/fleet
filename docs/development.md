@@ -130,10 +130,10 @@ The other workflows:
 
 | Workflow | When | Does |
 | --- | --- | --- |
-| [`desktop.yml`](../.github/workflows/desktop.yml) | Each pull request and each push to `main` | Runs two jobs on Ubuntu and two on macOS. `interface` checks the types, the layout in WKWebView on macOS, and half of the Playwright tests. `native` runs the other half while it lints, tests and packages the desktop window, then reads through a daemon restart. `daemon` compiles on Linux the daemon that the macOS `native` restarts. `android` builds an APK on Ubuntu, tests its Kotlin code and checks its permissions. `desktop` passes when `android` passed, and `interface` and `native` on both systems. |
+| [`desktop.yml`](../.github/workflows/desktop.yml) | Each pull request and each push to `main` | Runs two jobs on Ubuntu and two on macOS. `interface` checks the types, the layout in WKWebView on macOS, and half of the Playwright tests. `native` runs the other half while it lints, tests and packages the desktop window, then reads through a daemon restart. `daemon` compiles on Linux the daemon that the macOS `native` restarts. `android` builds the APK of a release on Ubuntu, tests its Kotlin code, and checks its permissions and that nobody can debug it. `desktop` passes when `android` passed, and `interface` and `native` on both systems. On `main`, `android-signed` then [signs the APK](#sign-the-android-app). |
 | [`desktop-visual.yml`](../.github/workflows/desktop-visual.yml) | Each pull request | Compares screenshots of the desktop interface before and after the change, and uploads them as an artifact. |
 | [`cli-contract.yml`](../.github/workflows/cli-contract.yml) | Daily and on demand | Checks the harness flags fleet passes, as below. |
-| [`release.yml`](../.github/workflows/release.yml) | A pushed `v1.2.3` tag | Builds the binaries and Fleet Desktop for macOS and Linux, then publishes the GitHub release with them ([Release](#release)). |
+| [`release.yml`](../.github/workflows/release.yml) | A pushed `v1.2.3` tag | Builds the binaries and Fleet Desktop for macOS and Linux, and its APK for Android, then publishes the GitHub release with them ([Release](#release)). |
 
 The two desktop workflows are cancelled by the rule of `ci.yml`: a new commit replaces the runs of its pull request, and each `main` commit keeps its own.
 
@@ -271,9 +271,9 @@ Each case starts its own core under a scratch `/tmp/fh-*` root: its own `HOME`, 
 
 Run the herdr smoke test before tagging the commit to release. Tag a commit that was the tip of a push to `main`, such as a merged pull request: GitHub starts `ci.yml` and `desktop.yml` for the tip of each push only, and neither when the push skips CI (`[skip ci]`).
 
-The release workflow builds in four jobs without write access: `macos` and `linux` for the binaries, `desktop-macos` and `desktop-linux` for the window. Once all four pass, its `publish` job runs on a fresh runner, without the tagged commit's code: it waits until that commit's newest runs of `ci.yml` and `desktop.yml` on `main` have ended, then publishes the release only when the latest attempt of both succeeded, with the `linux` and `macos` jobs of the first and the `desktop` job of the second. Otherwise it publishes nothing and names the run at fault: re-run all jobs of that run (GitHub allows it for 30 days), then all jobs of the release workflow, or release a newer commit that has both runs.
+The release workflow builds in five jobs without write access: `macos` and `linux` for the binaries, `desktop-macos`, `desktop-linux` and `android` for the window. A sixth one, `android-signed`, [signs the APK](#sign-the-android-app). Once they pass, its `publish` job runs on a fresh runner, without the tagged commit's code: it waits until that commit's newest runs of `ci.yml` and `desktop.yml` on `main` have ended, then publishes the release only when the latest attempt of both succeeded, with the `linux` and `macos` jobs of the first and the `desktop` job of the second. Otherwise it publishes nothing and names the run at fault: re-run all jobs of that run (GitHub allows it for 30 days), then all jobs of the release workflow, or release a newer commit that has both runs.
 
-`publish` takes each file from the job that builds it. It signs the five files and `SHA256SUMS` with [`actions/attest`](https://github.com/actions/attest), checks each signature, then reads the tag and both runs once more. [Users check that signature](install.md#check-a-download): it says that a file came out of this workflow, at this tag and commit, not that the code is good. A signature cannot be taken back: when the last reading refuses the release, a public log keeps the digests of files that were never published.
+`publish` takes each file from the job that builds it. It signs these files and `SHA256SUMS` with [`actions/attest`](https://github.com/actions/attest), checks each signature, then reads the tag and both runs once more. [Users check that signature](install.md#check-a-download): it says that a file came out of this workflow, at this tag and commit, not that the code is good. A signature cannot be taken back: when the last reading refuses the release, a public log keeps the digests of files that were never published.
 
 GitHub runs the release workflow of the tagged commit, so the gate stops a release of a commit whose checks failed, not of a commit that changes its own release workflow. In the settings of the repository, a tag ruleset on `v*` that restricts updates and deletions keeps a tag on the commit it was built from.
 
@@ -301,7 +301,8 @@ The [release workflow](../.github/workflows/release.yml) runs for `v1.2.3` tags 
 | `fleet-desktop-macos-arm64.zip` | `Fleet Desktop.app`, signed locally and not notarized. |
 | `fleet-desktop-linux-amd64.deb` | The window for Ubuntu and Debian, built on Ubuntu 24.04. |
 | `fleet-desktop-linux-amd64.tar.gz` | The content of that package, for the other distributions. |
-| `SHA256SUMS` | The digest of the five files. |
+| `fleet-android-arm64.apk` | The window for Android 11 or later. A release has none until the owner has made [its key](#sign-the-android-app). |
+| `SHA256SUMS` | The digest of the other files. |
 
 The names hold no version, so the [install links](install.md#fleet-desktop) to the latest release never change. The release becomes public once every file is on it: when an upload fails, `gh` deletes the draft, and you re-run the workflow. If its log says `cleaning up draft failed`, delete the draft by hand first. It never replaces a release already published for the tag.
 
@@ -313,6 +314,45 @@ tar -xzf fleet-macos-arm64.tar.gz
 The manual `sh scripts/publish-dist.sh <commit>` command supplies the plugin's `dist` channel when needed. The plugin fetches that channel and requires a matching checkout SHA ([Operations](operations.md#prebuilt-from-the-dist-branch)).
 
 It publishes only a commit whose newest push CI run on `main` succeeded with its `macos` job. `scripts/main-ci-green.sh` checks that before the build and again right before the push, waits for a run still in progress, and needs an authenticated `gh`. It refuses a cancelled run, and a run whose latest attempt did not run `macos` again. Re-run all the jobs of that run: re-running only the failed ones leaves `macos` out unless a macOS job was among them.
+
+### Sign the Android app
+
+Android installs an APK over another only when both have the same key, and that is what keeps a phone paired. So one key signs the APK of `main` and of each release. The owner makes it, once. Then only the job `android-signed` of `desktop.yml` and of `release.yml` reads it. That job runs nothing of this repository nor of its dependencies. It takes the unsigned APK of `android` once the commit has passed its checks, signs it, and fails when the certificate is not the one of `.github/android-certificate.sha256`.
+
+This file turns the signature on, so it comes last. Without it, `main` signs with a key that it throws away and a release has no APK.
+
+1. Make the key, out of the checkout. OpenSSL asks for the password that will protect it:
+
+   ```sh
+   umask 077
+   openssl req -x509 -newkey rsa:4096 -sha256 -days 10950 -nodes -subj /CN=Fleet -keyout ~/fleet-android.pem -out ~/fleet-android.pem
+   openssl pkcs12 -export -in ~/fleet-android.pem -name fleet -out ~/fleet-android.p12
+   rm ~/fleet-android.pem
+   ```
+
+2. Copy `~/fleet-android.p12` and its password to a safe place outside of GitHub, which never gives them back.
+3. Create the environment that `main` and the `v*` tags alone may use, then put the key in it:
+
+   ```sh
+   environment=repos/Tonours/fleet/environments/android-signing
+   gh api -X PUT $environment -F 'deployment_branch_policy[protected_branches]=false' -F 'deployment_branch_policy[custom_branch_policies]=true'
+   gh api $environment/deployment-branch-policies -f name=main -f type=branch
+   gh api $environment/deployment-branch-policies -f name='v*' -f type=tag
+   base64 < ~/fleet-android.p12 | gh secret set ANDROID_KEY --env android-signing --repo Tonours/fleet
+   gh secret set ANDROID_KEY_PASSWORD --env android-signing --repo Tonours/fleet
+   ```
+
+4. Commit the fingerprint of the certificate, a public value, in a pull request:
+
+   ```sh
+   openssl pkcs12 -in ~/fleet-android.p12 -nokeys | openssl x509 -outform der | openssl dgst -sha256 -r | cut -c 1-64 > .github/android-certificate.sha256
+   ```
+
+5. Once `main` has signed an APK, delete `~/fleet-android.p12` from this computer.
+
+**Who can reach the key.** Whoever can push to `main`, merge into it or push a `v*` tag, since GitHub runs the workflows of that commit, and the administrators of the repository. An agent that works with the GitHub account of the owner is one of them. A pull request is not, wherever it comes from: GitHub refuses it the environment.
+
+**If you lose it,** nobody can make it again. Start over with another key, and [install the app anew](desktop.md#install-on-android) on each phone, which has to be paired again. Do the same if someone else may have the file and its password: they can sign an APK that a phone takes for an update.
 
 ### Runners
 

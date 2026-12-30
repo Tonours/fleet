@@ -337,6 +337,15 @@ To hand over a build of your own, record its commit, operating system and archit
 
 ## Remove
 
+If you paired phones, revoke each one first:
+
+```sh
+fleet phone list
+fleet phone revoke <id>
+```
+
+What follows leaves the keys of the phone in `~/.ssh/authorized_keys`, and the program that they open. Without the daemon, the phone no longer reads this machine, but it still reaches `macbook-work` through it: it reads there, and decides.
+
 The action `fleet: remove service` (or `bin/fleet-service remove`) unloads the service and the watchdog, and deletes their files. It removes `com.tonours.fleet.watchdog.plist` even if you wrote that file yourself: copy it first to keep your changes. On Linux it removes `com.tonours.fleet.watchdog.service` with any change you made to it, but refuses, and removes nothing, when Fleet did not write that unit. Only a watchdog with its own label and its own file name is left alone: unload it yourself. The configuration and the data folder stay.
 
 ## Several machines

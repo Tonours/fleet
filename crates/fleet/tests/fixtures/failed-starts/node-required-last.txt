@@ -1,0 +1,7 @@
+$ node start-the-tool.cjs
+Cannot find module 'commander'
+Require stack:
+- /opt/tool/options.cjs
+- /opt/tool/start-the-tool.cjs
+ABORTED
+$

@@ -1,0 +1,26 @@
+$ RUST_BACKTRACE=1 rust3/tool
+Error: cannot read the settings
+
+Caused by:
+    No such file or directory (os error 2)
+
+Stack backtrace:
+   0: <core::io::error::Error as anyhow::context::ext::StdError>::ext_context::<
+&str>
+   1: <core::result::Result<alloc::string::String, core::io::error::Error> as an
+yhow::Context<alloc::string::String, core::io::error::Error>>::context::<&str>
+   2: tool::load
+   3: tool::main
+   4: <fn() -> core::result::Result<(), anyhow::Error> as core::ops::function::F
+nOnce<()>>::call_once
+   5: std::sys::backtrace::__rust_begin_short_backtrace::<fn() -> core::result::
+Result<(), anyhow::Error>, core::result::Result<(), anyhow::Error>>
+   6: std::rt::lang_start::<core::result::Result<(), anyhow::Error>>::{closure#0
+}
+   7: std::rt::lang_start_internal
+   8: std::rt::lang_start::<core::result::Result<(), anyhow::Error>>
+   9: main
+  10: <unknown>
+  11: __libc_start_main
+  12: _start
+$

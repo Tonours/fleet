@@ -41,7 +41,7 @@ use super::jobs::{Jobs, valid_resource};
 use super::orders::drive;
 use super::panes::{
     MAX_PANE_PROMPT_BYTES, PanePromptResult, PaneRequest, PaneStartResult, PaneStatus,
-    RUNTIME_DOWN, start_timeout_ms,
+    RUNTIME_DOWN, START_GAP_MS, start_timeout_ms,
 };
 use super::shows::with_settings;
 use super::socket::{CallError, CallResult, LocalFuture};
@@ -193,7 +193,6 @@ pub const KEPT_ATTEMPTS: i64 = 3;
 const KEPT_RETRY_MS: i64 = 10 * 60_000;
 const START_ATTEMPTS: i64 = 3;
 const START_GRACE_MS: i64 = 10 * 60_000;
-const START_GAP_MS: i64 = 2 * 60_000;
 const BREAKER: &str = "breaker:";
 
 /// The one review-thread rule (AC-11): every path that hands feedback to a

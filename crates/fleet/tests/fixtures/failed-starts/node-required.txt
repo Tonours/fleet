@@ -1,0 +1,10 @@
+$ node required.cjs
+Cannot find module 'commander'
+Require stack:
+- /opt/tool/node_modules/.pnpm/@acme+agent@1.24.0/node_modules/@acme/agent/dist/
+options.cjs
+- /opt/tool/node_modules/.pnpm/@acme+agent@1.24.0/node_modules/@acme/agent/dist/
+start.cjs
+- /opt/tool/required.cjs
+--retry with --safe
+$

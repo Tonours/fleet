@@ -1032,6 +1032,61 @@ fn reads_the_herdr_version_once_and_fails_a_pane_whose_shell_or_agent_cannot_be_
     });
 }
 
+// it: names the error above a stack, once, then counts the same failure
+#[test]
+fn names_the_error_above_a_stack_once_then_counts_the_same_failure() {
+    run(async {
+        let rig = rig();
+        let daemon = start_daemon(rig.options()).await.expect("start");
+        let cwd = temp_dir();
+        let start = async |timeout_ms| {
+            let mut request = pane(cwd.path(), "a");
+            request.timeout_ms = timeout_ms;
+            daemon.start_pane_session(request).await.expect("start")
+        };
+        let dies = async |error: &str| {
+            let frames = "    at Module._compile (node:internal/modules/cjs/loader:1872:14)\n";
+            rig.fake.set(
+                "start-mode.json",
+                &json!({
+                    "delayMs": 1000,
+                    "screen": format!("$ claude\n{error}\n{}\nNode.js v24.19.0\n$ ", frames.repeat(200))
+                }),
+            );
+            let shown = format!(
+                "agent a did not start; the pane shows: $ claude / {error} / Node.js v24.19.0 / $"
+            );
+            assert_eq!(start(Some(50)).await, failed(&shown));
+            shown
+        };
+        let config = dies("Error: no config").await;
+        for _ in 0..3 {
+            dies("Error: no config").await;
+        }
+        let module = dies("Error: no module").await;
+        rig.fake.clear("start-mode.json");
+        let id = session_id(&start(None).await);
+        daemon.end_pane_session(&id).await.expect("end");
+        dies("Error: no module").await;
+        daemon.stop().await.expect("stop");
+        let lines = rig.lines.borrow();
+        let told: Vec<&str> = lines
+            .iter()
+            .filter_map(|line| Some(line.split_once(" for agent a failed to start: ")?.1))
+            .collect();
+        assert_eq!(
+            told,
+            [
+                &config,
+                "the same error 2 times in a row",
+                "the same error 4 times in a row",
+                &module,
+                &module
+            ]
+        );
+    });
+}
+
 // it: ends a session started while a pause landed
 #[test]
 fn ends_a_session_started_while_a_pause_landed() {

@@ -114,11 +114,11 @@ struct Objections<'a> {
 fn objections<'a>(facts: &'a [OrderFact], axis: Axis) -> Option<Objections<'a>> {
     let done = complete(facts, axis).into_iter().rev();
     let blocked: Vec<Ended> = done.take_while(|end| end.blocking() > 0).collect();
-    let (end, first) = (blocked.first()?, blocked.last()?);
+    let (last, first) = (blocked.first()?, blocked.last()?);
     let said = |found: &'a Value| found["text"].as_str();
-    let mut texts: Vec<&str> = found(end.body).filter(is_high).filter_map(said).collect();
+    let mut texts: Vec<&str> = found(last.body).filter(is_high).filter_map(said).collect();
     if texts.is_empty() {
-        texts = found(end.body).filter_map(said).collect();
+        texts = found(last.body).filter_map(said).collect();
     }
     if texts.is_empty() {
         texts.push("The review ended with BLOCK and names nothing.");

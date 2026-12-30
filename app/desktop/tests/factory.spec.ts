@@ -310,9 +310,14 @@ test('A review that only its agent answered asks for nothing while the other one
 
 test('A change merged on the word of its agent alone goes on saying so', { tag: '@flow' }, async ({ page }) => {
   const { reviews, evidence } = contested;
-  await start(page, [order('tva', 'delivered', now, { title: 'Arrondir la TVA', pr: contested.pr, reviews, evidence, missingAtMerge: ['review.logic'] })]);
+  await start(page, [order('ci', 'delivered', now), order('tva', 'delivered', now, { title: 'Arrondir la TVA', pr: contested.pr, reviews, evidence, missingAtMerge: ['review.logic'] })]);
   await enter(page);
   await show(page, 'Terminés');
+  const reviewed = (id: string) => list(page).locator(`[data-order=${id}] [data-mark]`).nth(3);
+  await expect(reviewed('ci')).toHaveAttribute('data-mark', 'done');
+  await expect(reviewed('tva'), 'before it is opened').toHaveAttribute('data-mark', 'stopped');
+  await rows(page).filter({ hasText: 'Arrondir la TVA' }).click();
+  await expect(reviewed('tva')).toHaveAttribute('data-mark', 'stopped');
   await expect(view(page)).toContainText('il manquait encore ceci : relecture de la logique');
   await expect(steps(page).nth(3)).toHaveAccessibleName('Relecture, arrêté ici');
   await steps(page).nth(3).click();
@@ -322,6 +327,18 @@ test('A change merged on the word of its agent alone goes on saying so', { tag: 
   await expect(disputed(page)).toHaveCount(1);
   await expect(disputed(page).locator('.text-success, .text-attention'), 'neither given nor waited for').toHaveCount(0);
   await expect(view(page).getByRole('button', { name: 'Faire vérifier' })).toHaveCount(0);
+});
+
+test('A change merged before its review was given never says that it was reviewed', { tag: '@flow' }, async ({ page }) => {
+  const due = { state: 'waiting' as const, why: 'round 1 starts once the required checks pass' };
+  await start(page, [order('ci', 'delivered', now), order('menu', 'delivered', now, { title: 'Garder le menu ouvert', evidence: evidence({ 'review.logic': due }), missingAtMerge: ['review.logic'] })]);
+  await enter(page);
+  await show(page, 'Terminés');
+  await expect(list(page).locator('[data-order=menu] [data-mark]').nth(3)).toHaveAttribute('data-mark', 'stopped');
+  await rows(page).filter({ hasText: 'Garder le menu ouvert' }).click();
+  await expect(steps(page).nth(3)).toHaveAccessibleName('Relecture, arrêté ici');
+  await steps(page).nth(3).click();
+  await expect(panel(page)).toContainText('Cette étape n’est pas allée au bout.');
 });
 
 test('What the owner settles comes from one reading of the order, and never green before it', { tag: '@flow' }, async ({ page }) => {

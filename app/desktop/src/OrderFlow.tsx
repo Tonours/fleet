@@ -178,6 +178,7 @@ const leads: Record<StepPhase, Partial<Record<Mark, string>> & { next: string }>
     done: 'La relecture n’a plus rien contre cette version.',
     now: 'Un agent qui n’a rien écrit du changement le relit.',
     bad: 'La relecture a renvoyé cette version à son agent, avec ce qui suit.',
+    stopped: 'Cette étape n’est pas allée au bout.',
     next: 'Un agent qui n’a rien écrit du changement le relit, quand les contrôles passent.',
   },
   ready: {

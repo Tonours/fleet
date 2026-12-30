@@ -221,6 +221,9 @@ const contested = (n, evidence) => {
   return order('reviewing', { who: 'owner', hold, action: hold, evidence });
 };
 
+/** The line of a list, as `page.rs` writes it: a piece is its name and its state alone. */
+const listed = (one) => ({ ...one, evidence: one.evidence.map(({ name, state }) => ({ name, state })) });
+
 test('what a review left is one of four things, the same in the list, the sentences, the evidence and the journal', () => {
   const review = (state, why) => [{ name: 'review.logic', state, why }];
   const ended = (round, blocking) => ({ kind: 'review_end', by: 'daemon', at: 0, axis: 'logic', round, status: 'complete', blocking });
@@ -275,14 +278,30 @@ test('an order to arbitrate waits at the review, and counts what both reviews ob
   assert.equal(tell(both, flowOf(both), 'Claude')[0], 'Seul son agent a répondu à 3 objections graves.');
   assert.equal(say(answered('threat', 2).why), 'Le tour 2 de la relecture de sécurité a 2 objections graves, et seul son agent y a répondu');
   assert.deepEqual(wayBack(flowOf(both), 'Claude'), { words: 'Tour 2, réponse à vérifier', from: 'reviewing', on: false });
-  const row = { ...both, evidence: both.evidence.map(({ name, state }) => ({ name, state })) };
-  assert.equal(marks(row), marks(both), 'a list, which gives no why');
-  assert.equal(doing(row, flowOf(row)), doing(both, flowOf(both)), 'a list, which gives no why');
+  assert.equal(marks(listed(both)), marks(both), 'a list, which gives no why');
+  assert.equal(doing(listed(both), flowOf(listed(both))), doing(both, flowOf(both)), 'a list, which gives no why');
   const aside = { ...both, who: 'nobody', hold: null, suspended: 'Plus tard.', action: 'suspended' };
   assert.equal(marks(aside), 'done done done stopped next');
   assert.equal(doing(aside, flowOf(aside)), 'Suspendu');
   assert.ok(flowOf(aside).steps[3].pieces.every(isContested), 'nothing is lifted while it is put aside');
-  assert.equal(marks(order('delivered', { closedAt: 1, evidence: both.evidence })), 'done done done stopped done');
+});
+
+test('an order merged before its review was given says so, in the list as on its page', () => {
+  const logic = (state, why) => ({ name: 'review.logic', state, why });
+  for (const [review, mark] of [
+    [answered(), 'stopped'],
+    [answered('threat'), 'stopped'],
+    [logic('missing', 'round 1 of the logic review has 2 blocking: fix or refute each, then `fleet order submit` with `--findings`'), 'stopped'],
+    [logic('waiting', 'round 1 starts once the required checks pass'), 'stopped'],
+    [logic('given'), 'done'],
+    [logic('declared'), 'done'],
+  ]) {
+    const plan = { name: 'plan.archived', state: 'missing', why: 'the plan is not archived with `fleet order archive <path>`' };
+    const merged = order('delivered', { who: 'nobody', evidence: [review, plan] });
+    for (const one of [merged, listed(merged)]) assert.equal(marks(one), `done done done ${mark} done`, `${review.name} ${review.state}`);
+  }
+  const ready = order('ready', { who: 'fleet', action: 'reads the PR again after its start', evidence: [logic('unread')] });
+  assert.equal(marks(listed(ready)), 'done done done done now', 'given, for the PR as last read');
 });
 
 test('the list says when Fleet reads the PR again, and not that a review goes on', () => {

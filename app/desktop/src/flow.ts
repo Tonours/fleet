@@ -33,6 +33,8 @@ const aside = ({ suspended, closedAt }: OrderRow) => closedAt === null && typeof
 export const asks = ({ who, action }: OrderRow) => who === 'owner' && /^answer its question/.test(action);
 /** How many objections only its agent answered, while its owner has to settle them. */
 export const objections = ({ hold }: OrderRow) => Number(/^(\d+) blocking objections? that only its agent answered: /.exec(hold ?? '')?.[1] ?? 0);
+/** A review still to be given. Its state alone says it: the line of a list has no why. */
+const lacking = ({ name, state }: Piece) => /^review\.(?:logic|threat)$/.test(name) && (state === 'missing' || state === 'waiting');
 /** The files of its CI that the PR changes, as the daemon marks them when no check is required. */
 const ownChecks = ({ pr }: OrderRow) => (pr?.weakened ?? []).filter((what) => what.endsWith(' (CI)'));
 
@@ -81,7 +83,7 @@ export function flowOf(order: OrderRow): Flow {
   const from = back ? failed : undefined;
   const at = back ? 1 : reached;
   const mark = ({ phase, pieces }: (typeof steps)[number], i: number): Mark => {
-    if (i < at) return pieces.some(isContested) ? 'stopped' : 'done';
+    if (i < at) return pieces.some(lacking) ? 'stopped' : 'done';
     if (i === at) return !open || aside(order) ? 'stopped' : order.who === 'owner' ? 'mine' : 'now';
     if (phase === from) return 'bad';
     if (from === 'reviewing' && phase === 'checking') return 'again';

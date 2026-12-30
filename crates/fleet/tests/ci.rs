@@ -569,7 +569,7 @@ fn gives_one_verdict_per_system_from_its_lint_and_every_shard() {
 fn gives_one_desktop_verdict_from_both_jobs_on_both_systems() {
     let desktop = workflow_file("desktop.yml");
     // With a filter, the check of a pull request that it leaves out waits for ever.
-    assert!(desktop["on"]["pull_request"].is_null());
+    assert_eq!(desktop["on"].get("pull_request"), Some(&Value::Null));
     let main = serde_yaml_ng::from_str::<Value>("branches: [main]").expect("trigger");
     assert_eq!(desktop["on"]["push"], main);
 
@@ -812,10 +812,10 @@ fn releases_only_a_commit_whose_main_ci_run_passed() {
         kinds,
         [
             "actions/download-artifact",
-            "Wait for the main CI run of the tagged commit",
+            "Wait for both runs of the tagged commit on main",
             "Publish the release with its files"
         ],
-        "publish runs no code from the tagged commit and checks CI right before the upload"
+        "publish runs no code from the tagged commit and checks its runs right before the upload"
     );
     assert!(
         publish_steps[0]["with"]["name"].is_null(),
@@ -831,39 +831,6 @@ fn releases_only_a_commit_whose_main_ci_run_passed() {
     );
     let gate = &publish_steps[1];
     assert_eq!(pairs(&gate["env"]), [("GH_TOKEN", "${{ github.token }}")]);
-    let lines: Vec<&str> = gate["run"]
-        .as_str()
-        .expect("gate script")
-        .lines()
-        .map(str::trim)
-        .collect();
-    assert_eq!(
-        lines,
-        [
-            "find_run() {",
-            r#"gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch main --event push --commit "$GITHUB_SHA" --limit 1 --json databaseId --jq '.[0].databaseId // empty'"#,
-            "}",
-            "for _ in $(seq 10); do",
-            r#"run="$(find_run)""#,
-            r#"[ -n "$run" ] && break"#,
-            "sleep 30",
-            "done",
-            r#"if [ -z "$run" ]; then"#,
-            r#"echo "No CI run on main for $GITHUB_SHA. Release a commit that was the tip of a push to main, once its CI run has started." >&2"#,
-            "exit 1",
-            "fi",
-            r#"gh run watch --repo "$GITHUB_REPOSITORY" "$run" --exit-status --interval 30"#,
-            r#"attempt="$(gh run view --repo "$GITHUB_REPOSITORY" "$run" --json attempt --jq .attempt)""#,
-            r#"verdict="$(gh run view --repo "$GITHUB_REPOSITORY" "$run" --attempt "$attempt" --json conclusion,jobs --jq '"\(.conclusion) \([.jobs[] | select(.name == "macos" or .name == "linux").conclusion] | join(" "))"')""#,
-            r#"latest="$(gh run view --repo "$GITHUB_REPOSITORY" "$run" --json attempt --jq .attempt)""#,
-            r#"newest="$(find_run)""#,
-            r#"if [ "$verdict" != "success success success" ] || [ "$latest" != "$attempt" ] || [ "$newest" != "$run" ]; then"#,
-            r#"echo "CI run $run attempt $attempt: run, linux and macos jobs $verdict, latest attempt $latest, newest run $newest. Re-run all jobs of the newest CI run, then of this workflow." >&2"#,
-            "exit 1",
-            "fi",
-        ],
-        "the release gate, line by line"
-    );
     let upload = &publish_steps[2];
     assert_eq!(pairs(&upload["env"]), [("GH_TOKEN", "${{ github.token }}")]);
     let lines: Vec<&str> = upload["run"]
@@ -888,6 +855,141 @@ fn releases_only_a_commit_whose_main_ci_run_passed() {
         ],
         "one command creates the release with every file"
     );
+}
+
+/// Answers as GitHub would from the files of a folder, and plays `after-<key>` once a call is served.
+const GH: &str = r#"
+after() { if [ -f "$STATE/after-$1" ]; then (cd "$STATE" && . "./after-$1"); fi; }
+sleep() { after sleep; }
+gh() {
+  case "$*" in
+    "run list --repo Tonours/fleet --workflow $6 --branch main --event push --commit c0ffee --limit 1 --json databaseId --jq "*)
+      jq -r "${18}" "$STATE/$6" ;;
+    "run watch --repo Tonours/fleet $5 --interval 30") after "watch-$5" ;;
+    "run view --repo Tonours/fleet $5 --json attempt --jq .attempt") jq -r .attempt "$STATE/$5" ;;
+    "run view --repo Tonours/fleet $5 --attempt $7 --json conclusion,jobs --jq "*)
+      jq -r "${11}" "$STATE/$5.$7"
+      after "view-$5" ;;
+    *) echo "unexpected: gh $*" >&2; return 1 ;;
+  esac
+}
+"#;
+
+fn attempt(conclusion: &str, jobs: &[(&str, &str)]) -> String {
+    let jobs: Vec<_> = jobs
+        .iter()
+        .map(|(name, conclusion)| serde_json::json!({"name": name, "conclusion": conclusion}))
+        .collect();
+    serde_json::json!({"conclusion": conclusion, "jobs": jobs}).to_string()
+}
+
+/// The folder of `GH`: a green run of both workflows, then what the test changes.
+fn github(changes: &[(&str, &str)]) -> tempfile::TempDir {
+    let ci = ["node", "macos", "linux"].map(|name| (name, "success"));
+    let desktop = ["native (macos-15)", "desktop"].map(|name| (name, "success"));
+    let state = tempfile::tempdir().expect("tempdir");
+    let green = [
+        ("ci.yml", r#"[{"databaseId": 11}]"#),
+        ("11", r#"{"attempt": 1}"#),
+        ("11.1", &attempt("success", &ci)),
+        ("desktop.yml", r#"[{"databaseId": 21}]"#),
+        ("21", r#"{"attempt": 1}"#),
+        ("21.1", &attempt("success", &desktop)),
+    ];
+    for (name, text) in green.iter().chain(changes) {
+        fs::write(state.path().join(name), text).expect(name);
+    }
+    state
+}
+
+/// Runs a script as GitHub does. Gives its refusal, empty when it passes.
+fn refusal(script: &str, state: &Path) -> String {
+    let output = Command::new("bash")
+        .args(["-eo", "pipefail", "-c", &format!("{GH}{script}")])
+        .env("STATE", state)
+        .env("GITHUB_REPOSITORY", "Tonours/fleet")
+        .env("GITHUB_SHA", "c0ffee")
+        .output()
+        .expect("run the script");
+    let said = String::from_utf8(output.stderr).expect("message");
+    assert_eq!(output.status.success(), said.is_empty(), "{said}");
+    said
+}
+
+#[test]
+fn releases_only_after_the_newest_runs_of_both_workflows_passed() {
+    let publish = steps(&workflow_file("release.yml"), "publish");
+    let gate = publish[1]["run"].as_str().expect("gate script");
+    let refusal = |changes: &[(&str, &str)]| refusal(gate, github(changes).path());
+
+    assert_eq!(refusal(&[]), "");
+    let late = r#"echo x >> tries; if [ "$(wc -l < tries)" -eq 9 ]; then echo '[{"databaseId": 21}]' > desktop.yml; fi"#;
+    assert_eq!(refusal(&[("desktop.yml", "[]"), ("after-sleep", late)]), "");
+    let again = r#"{"attempt": 2}"#;
+    let both = attempt("success", &[("linux", "success"), ("macos", "success")]);
+    assert_eq!(refusal(&[("11", again), ("11.2", &both)]), "");
+
+    for (workflow, run, names) in [
+        ("ci.yml", "11", &["linux", "macos"][..]),
+        ("desktop.yml", "21", &["desktop"]),
+    ] {
+        let refused = |what: &str, changes: &[(&str, &str)]| {
+            let said = refusal(changes);
+            assert!(said.contains(workflow), "{workflow}, {what}: {said:?}");
+        };
+        refused("no run", &[(workflow, "[]")]);
+        let read = |what: &str, conclusion: &str, jobs: &[(&str, &str)]| {
+            refused(what, &[(&format!("{run}.1"), &attempt(conclusion, jobs))]);
+        };
+        let passed: Vec<_> = names.iter().map(|name| (*name, "success")).collect();
+        for result in ["failure", "cancelled", "skipped", ""] {
+            read("a run", result, &passed);
+            for at in 0..names.len() {
+                let mut jobs = passed.clone();
+                jobs[at].1 = result;
+                read("a verdict", "success", &jobs);
+            }
+        }
+        for at in 0..names.len() {
+            let mut jobs = passed.clone();
+            jobs.push(jobs[at]);
+            read("a verdict twice", "success", &jobs);
+            jobs.retain(|job| *job != passed[at]);
+            read("a verdict gone", "success", &jobs);
+        }
+        let failed = attempt("failure", &passed);
+        refused(
+            "a second attempt that failed",
+            &[(run, again), (&format!("{run}.2"), &failed)],
+        );
+    }
+    for read in ["11", "21"] {
+        for (moved, change) in [
+            ("11 2, 21 1", r#"echo '{"attempt": 2}' > 11"#),
+            ("99 1, 21 1", r#"echo '[{"databaseId": 99}]' > ci.yml"#),
+            ("11 1, 21 2", r#"echo '{"attempt": 2}' > 21"#),
+            ("11 1, 99 1", r#"echo '[{"databaseId": 99}]' > desktop.yml"#),
+        ] {
+            let said = refusal(&[
+                ("99", r#"{"attempt": 1}"#),
+                (&format!("after-view-{read}"), change),
+            ]);
+            let now = format!("were 11 1, 21 1 and are {moved} now");
+            assert!(
+                said.contains(&now),
+                "{change} once {read} is read: {said:?}"
+            );
+        }
+    }
+
+    let twice = attempt("success", &[("linux", "success"); 2]);
+    let said = refusal(&[("11.1", &twice)]);
+    assert!(said.contains("linux=success linux=success instead of"));
+    let said = refusal(&[
+        ("after-watch-21", r#"echo '{"attempt": 2}' > 11"#),
+        ("11.2", &attempt("", &[])),
+    ]);
+    assert!(said.contains("ci.yml run 11 attempt 2"), "{said:?}");
 }
 
 #[test]

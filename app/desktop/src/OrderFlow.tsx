@@ -8,7 +8,7 @@ import { dateLabel, dated } from './board';
 import type { DiscussionAction } from './Conversation';
 import type { Member } from './desktop';
 import { age, axes, costOf, factText, fails, isGiven, pieceName, say, severity, span, tokens, took, type Check as Required, type FullOrder, type OrderRow, type Piece } from './factory';
-import { asks, flowOf, main, markSays, tell, wayBack, type Flow, type Mark, type Step, type StepPhase } from './flow';
+import { asks, cautionOf, flowOf, main, markSays, tell, wayBack, type Flow, type Mark, type Step, type StepPhase } from './flow';
 import { useSecond } from './useOrders';
 import { useWebLink } from './WebLink';
 
@@ -59,8 +59,8 @@ export function PullButton({ pr, merge, variant = 'outline', short }: { pr: Pick
   );
 }
 
-type Tone = 'done' | 'bad' | 'run' | 'wait';
-const rank: Tone[] = ['bad', 'run', 'wait', 'done'];
+type Tone = 'done' | 'bad' | 'run' | 'wait' | 'off';
+const rank: Tone[] = ['bad', 'run', 'wait', 'done', 'off'];
 /** What failed first, then what goes on. */
 const ordered = <T,>(all: T[], tone: (one: T) => Tone) => [...all].sort((a, b) => rank.indexOf(tone(a)) - rank.indexOf(tone(b)));
 const icons: Record<Tone, [typeof Check, string]> = {
@@ -68,8 +68,11 @@ const icons: Record<Tone, [typeof Check, string]> = {
   bad: [X, 'text-destructive'],
   run: [CircleDot, ''],
   wait: [Circle, 'text-muted-foreground'],
+  off: [Minus, 'text-muted-foreground'],
 };
-const checkTone: Record<Required['state'], Tone> = { passed: 'done', failed: 'bad', skipped: 'bad', running: 'run', missing: 'wait', unread: 'wait' };
+const checkTones: Record<Required['state'], Tone> = { passed: 'done', failed: 'bad', skipped: 'bad', running: 'run', missing: 'wait', unread: 'wait' };
+/** Skipped, a check that nothing requires refuses nothing. */
+const checkTone = (state: Required['state'], { caution }: OrderRow): Tone => (state === 'skipped' && caution ? 'off' : checkTones[state]);
 const checkSays: Record<Required['state'], string> = {
   passed: '', failed: 'en échec', skipped: 'sauté', running: 'en cours', missing: 'pas lancé', unread: 'à relire',
 };
@@ -81,7 +84,7 @@ function Item({ tone, as: Tag = 'li', children }: { tone: Tone; as?: 'li' | 'spa
   return (
     <Tag className="flex gap-2">
       <Icon aria-hidden className={cn('mt-0.5 size-4 shrink-0', color)} />
-      <span className={cn('min-w-0', tone === 'bad' && 'text-destructive', tone === 'wait' && 'text-muted-foreground')}>{children}</span>
+      <span className={cn('min-w-0', tone === 'bad' && 'text-destructive', (tone === 'wait' || tone === 'off') && 'text-muted-foreground')}>{children}</span>
     </Tag>
   );
 }
@@ -114,15 +117,15 @@ function Lines({ step, order, member, skew }: { step: Step; order: OrderRow; mem
   if (mark === 'again') return <span className="text-muted-foreground">À refaire sur la prochaine version</span>;
   const checks = phase === 'checking' ? (order.pr?.checks ?? []) : [];
   const all: [string, Tone, string][] = checks.length
-    ? checks.map(({ name, state }) => [name, checkTone[state], checkSays[state]])
+    ? checks.map(({ name, state }) => [name, checkTone(state, order), checkSays[state]])
     : // The plan is put away last, and says nothing of the review.
       pieces.filter(({ name }) => name !== 'plan.archived').map((piece) => [shortPiece(piece.name), toneOf(piece), '']);
   if (mark === 'next') return <span className="line-clamp-3 text-muted-foreground">{all.map(([name]) => name).join(', ')}</span>;
   const shown = ordered(all, ([, tone]) => tone).slice(0, all.length > 3 ? 2 : 3);
   return (
     <span className="grid gap-0.5">
-      {shown.map(([name, tone, says]) => (
-        <Item key={name} as="span" tone={tone}>
+      {shown.map(([name, tone, says], i) => (
+        <Item key={i} as="span" tone={tone}>
           <span className="line-clamp-1 break-all">
             {name}
             {says && <span className="sr-only"> {says}</span>}
@@ -161,6 +164,7 @@ const leads: Record<StepPhase, Partial<Record<Mark, string>> & { next: string }>
   checking: {
     done: 'Tous les contrôles exigés passent sur cette version.',
     now: 'GitHub vérifie cette version. La relecture commence quand tout passe.',
+    mine: 'La relecture commence quand les contrôles passent sur cette version.',
     bad: 'GitHub a refusé cette version. Son agent lit l’échec et le répare.',
     again: 'Ils passaient sur la version relue. La correction les relance tous.',
     next: 'GitHub les lance quand une version est remise.',
@@ -213,10 +217,14 @@ function Found({ axis, round: n, findings, questions, notReviewed, omitted, refu
 function Panel({ step, order, work }: { step: Step; order: OrderRow & Partial<FullOrder>; work?: () => void }) {
   const { phase, mark, ms, name } = step;
   const checks = phase === 'checking' ? (order.pr?.checks ?? []) : [];
-  /** Named one by one, the checks need no sum of them. */
-  const pieces = checks.length ? step.pieces.filter((piece) => piece.name !== 'checks.required') : step.pieces;
+  /** Named one by one, the checks need no sum of them, but for why more of them are waited for. */
+  const pieces = checks.length ? step.pieces.filter(({ name, why = '' }) => name !== 'checks.required' || / can still come$/.test(why)) : step.pieces;
   const counts = phase === 'building' ? took(order.tally) : [];
   const reviews = phase === 'reviewing' ? (order.reviews ?? []) : [];
+  const lead =
+    phase === 'checking' && mark === 'done' && order.caution
+      ? 'Les contrôles qui ont tourné sur cette version passent.'
+      : (leads[phase][mark] ?? (mark === 'mine' || mark === 'stopped' ? leads[phase].now : undefined) ?? leads[phase].next);
   const used = order.cost?.steps[phase];
   const spent = [ms !== undefined && `${span(ms)} en tout`, used && tokens(used)].filter(Boolean).join(' · ');
   return (
@@ -226,11 +234,11 @@ function Panel({ step, order, work }: { step: Step; order: OrderRow & Partial<Fu
         {spent && <span className="text-sm/5 font-normal text-muted-foreground tabular-nums">{spent}</span>}
       </h3>
       {/* The findings say it better. */}
-      {!(mark === 'bad' && reviews.some(({ findings }) => findings?.length)) && <p className="m-0 max-w-[62ch] text-base text-pretty text-foreground">{leads[phase][mark] ?? (mark === 'mine' || mark === 'stopped' ? leads[phase].now : undefined) ?? leads[phase].next}</p>}
+      {!(mark === 'bad' && reviews.some(({ findings }) => findings?.length)) && <p className="m-0 max-w-[62ch] text-base text-pretty text-foreground">{lead}</p>}
       {checks.length > 0 && (
-        <ul aria-label="Contrôles exigés" className="m-0 grid list-none gap-1.5 p-0">
-          {ordered(checks, ({ state }) => checkTone[state]).map(({ name, state }) => (
-            <Item key={name} tone={checkTone[state]}>
+        <ul aria-label={order.caution ? 'Contrôles de la PR' : 'Contrôles exigés'} className="m-0 grid list-none gap-1.5 p-0">
+          {ordered(checks, ({ state }) => checkTone(state, order)).map(({ name, state }, i) => (
+            <Item key={i} tone={checkTone(state, order)}>
               <span className="text-foreground">{name}</span>
               {checkSays[state] && <span className="text-muted-foreground"> · {checkSays[state]}</span>}
             </Item>
@@ -320,6 +328,7 @@ export function OrderFlow({ order, full, member, by, now, skew, offline, work, a
   const reading = steps.findIndex(({ phase }) => phase === read);
   const who = [by, by, 'GitHub', 'Un autre agent', 'Toi, sur GitHub'];
   const missing = order.phase === 'delivered' ? (full?.missingAtMerge ?? []) : [];
+  const caution = cautionOf(order);
   const title = order.title ?? order.slug;
   const cost = costOf(order);
 
@@ -376,6 +385,11 @@ export function OrderFlow({ order, full, member, by, now, skew, offline, work, a
       {missing.length > 0 && (
         <StatusLabel as="p" tone="warning" className="mt-3 mb-0">
           Fusionné alors qu’il manquait encore ceci : {missing.map(pieceName).join(', ').toLowerCase()}.
+        </StatusLabel>
+      )}
+      {caution && (
+        <StatusLabel as="p" tone="warning" className="mt-3 mb-0 max-w-[75ch] text-pretty">
+          {caution}
         </StatusLabel>
       )}
 

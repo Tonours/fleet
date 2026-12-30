@@ -1,7 +1,7 @@
 //! What the last orders of a project say of its line. Fleet counts what came
 //! back and names one thing to add for it. Its owner adds it, or not (ADR 0057).
 
-use super::look::{CheckState, Pull, UNREAD_MARKS};
+use super::look::{CI, CheckState, Pull, UNREAD_MARKS};
 use super::workflow::{Step, Workflow, added};
 use super::{Orders, WAKES};
 use crate::daemon::socket::CallResult;
@@ -178,14 +178,17 @@ fn troubles(facts: &[OrderFact]) -> BTreeSet<Trouble> {
     let pulls = of("pull")
         .filter_map(|fact| serde_json::from_value::<Pull>(fact.body["pull"].clone()).ok());
     for pull in pulls.filter(|pull| handed.contains(pull.head.as_str())) {
-        let failed = pull.checks.into_iter();
+        // The owner chose the name of a check their base requires, and of no other.
+        let ruled = pull.unruled.is_none();
+        let failed = pull.checks.into_iter().filter(|_| ruled);
         // A name that could end the quotes around it stays out of a proposal.
         let failed = failed.filter(|check| {
             let plain = |c: char| c != '`' && !c.is_control();
             check.state == CheckState::Failed && check.name.chars().all(plain)
         });
         found.extend(failed.map(|check| Trouble::Check(check.name)));
-        if pull.weakened.iter().any(|what| what != UNREAD_MARKS) {
+        let test = |what: &String| what != UNREAD_MARKS && !what.ends_with(CI);
+        if pull.weakened.iter().any(test) {
             found.insert(Trouble::Tests);
         }
     }

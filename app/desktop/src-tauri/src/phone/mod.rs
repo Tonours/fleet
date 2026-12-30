@@ -1,9 +1,11 @@
 //! A phone reads both sources through the host it is paired with, over a
 //! confined SSH key. The terms are in `docs/spec/phone-link.md`.
+mod alerts;
 mod decision;
 mod link;
 mod pairing;
 
+pub use alerts::{Alerts, Firebase, alerts};
 pub(crate) use decision::decision;
 pub use pairing::{Pairing, pair_cancel, pair_start, pair_wait};
 
@@ -16,6 +18,7 @@ use std::io::{ErrorKind, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::io::{BufReader, DuplexStream, split};
@@ -86,6 +89,7 @@ struct Phone {
     everyday: link::Everyday,
     pending: Mutex<Option<pairing::Pending>>,
     canceled: Notify,
+    alerted: AtomicBool,
 }
 
 static PHONE: OnceLock<Phone> = OnceLock::new();
@@ -117,6 +121,7 @@ impl Phone {
         file.sync_all()?;
         fs::rename(part, self.dir.join(FILE))?;
         *self.host() = Some(host);
+        self.alerted.store(false, Ordering::Relaxed);
         status().ok_or(Failure::Unavailable)
     }
 }
@@ -137,6 +142,7 @@ pub fn install(dir: PathBuf, keys: Arc<dyn Keys>) -> Result<(), Failure> {
         everyday: Default::default(),
         pending: Mutex::new(None),
         canceled: Notify::new(),
+        alerted: AtomicBool::new(false),
     };
     PHONE.set(phone).map_err(|_| Failure::Rejected)
 }
@@ -204,6 +210,14 @@ impl Session {
     }
 }
 
+/// One question that the bridge of the paired host answers itself.
+async fn ask(method: &str, params: Value) -> Result<Value, Failure> {
+    let (host, source) = source(Target::Local)?;
+    let mut session = Session::everyday(host, source).await?;
+    let (reader, writer) = (&mut session.reader, &mut session.writer);
+    crate::request(reader, writer, method, Some(params), 0).await
+}
+
 /// The calls of the attachments wait for the disk on a desktop, and for the host here,
 /// on a runtime with several threads, as the one of Tauri is.
 pub(crate) fn attachment<T: DeserializeOwned>(
@@ -215,14 +229,8 @@ pub(crate) fn attachment<T: DeserializeOwned>(
         .ok()
         .filter(|runtime| runtime.runtime_flavor() == RuntimeFlavor::MultiThread)
         .ok_or(Failure::Unavailable)?;
-    let asked = async {
-        let (host, source) = source(Target::Local)?;
-        let mut session = Session::everyday(host, source).await?;
-        let (reader, writer) = (&mut session.reader, &mut session.writer);
-        crate::request(reader, writer, method, Some(params), 0).await
-    };
-    let result = block_in_place(|| runtime.block_on(timeout(budget, asked)))
-        .map_err(|_| Failure::Timeout)??;
+    let asked = timeout(budget, ask(method, params));
+    let result = block_in_place(|| runtime.block_on(asked)).map_err(|_| Failure::Timeout)??;
     serde_json::from_value(result).map_err(|_| Failure::Invalid)
 }
 

@@ -78,11 +78,52 @@ Until the owner has made [the key of Fleet](development.md#sign-the-android-app)
 - **Update.** Install the next APK over the one you have: the pairing and the drafts stay. Take it from `main` or from a release, as you like. Android refuses one whose commit is older by a minute or more.
 - **Another key.** Android refuses it too. Uninstall Fleet first, which erases the keys of the phone and its drafts. On the computer, find that phone with `fleet phone list` and end it with `fleet phone revoke <id>`. Then install the APK and [pair the phone](#pair-it) again.
 
+### Turn on the alerts
+
+A phone that is [paired](#pair-it) can [ring](#what-changes-there) when a request waits for you. Google delivers these messages, with Firebase Cloud Messaging, through a project of yours:
+
+1. In the [Firebase console](https://console.firebase.google.com/), create a project without Google Analytics. Add an Android app to it with the package name `com.tonours.fleet.desktop`, then choose **Download google-services.json** and leave the assistant there. Move the file to `~/.config/fleet` on the computer.
+2. In the [Google Cloud console](https://console.cloud.google.com/), in the same project, open **IAM & Admin**, **Service Accounts**, and choose **Create service account**. Give it one role, **Firebase Cloud Messaging API Admin**.
+3. In its **Keys** tab, choose **Add key**, **Create new key**, then **JSON**. Store the file that you get in the keyring:
+
+   ```sh
+   secret-tool store --label='Fleet Firebase' service fleet-firebase < key.json
+   ```
+
+   On a Mac, store it in the Keychain, in base64:
+
+   ```sh
+   security add-generic-password -s fleet-firebase -a fleet -w "$(base64 -i key.json)" -T /usr/bin/security
+   ```
+
+   Then delete the file that you downloaded. Whoever has this key can ring your phone and clear its notification, nothing else.
+4. Add the first file to `fleet.toml`, with its full path, then run `fleet restart`:
+
+   ```toml
+   [firebase]
+   google_services = "/home/me/.config/fleet/google-services.json"
+   ```
+
+   In `fleet status`, `push` becomes `ready`, or says what fails.
+5. On the phone, swipe Fleet out of the recent apps, open it again and allow its notifications. `fleet phone list` then ends the line of this phone with `(alerts)`, and `fleet phone test` rings it.
+
+**What Google sees.** Your project, an id for Fleet on this phone, when a message goes, how many requests wait and since when. Never a title, a text, or the name of a project or of a computer.
+
+**Turn them off.** For one phone, turn off the notifications of Fleet in the settings of Android. The computer stops sending once Fleet starts again there. For every phone, remove `[firebase]`, then run `fleet restart`: each one leaves Google the next time that Fleet starts there. **Oublier cet ordinateur** does it at once.
+
+| Nothing rings | What to do |
+| --- | --- |
+| No `(alerts)` in `fleet phone list` | Android asks once. Allow the notifications of Fleet in its settings, then start Fleet again as in step 5. The phone needs Google Play services |
+| On a Samsung | An app that you have not opened for 16 days goes in deep sleep, and [its notifications stop](https://developer.samsung.com/mobile/app-management.html). Add Fleet to **Never sleeping apps**, in **Settings**, **Device care**, **Battery**, **Background usage limits** |
+| A new request shows without a sound | Android quiets the notifications that come close together, or just after a restart. Turn off [**Notification cooldown**](https://support.google.com/android/answer/9079661) in **Settings**, **Notifications**. On Android 11, **Demandes en attente** stays silent once you turned it off and on again: touch its name in the notifications of Fleet, then **Default** |
+| After a restart of the phone, or **Force stop** | Unlock the phone once, or open Fleet once |
+| Away from home | The computer has to be awake. Both need the internet, but the phone needs Tailscale only once you open Fleet |
+
 ### Build for Android
 
 `npm run android` builds the APK of a release, which no phone takes until it is signed. `npm run android -- --debug` builds one that installs as it is, five times larger, and that a computer on the cable can open. Both need the Android SDK and NDK, a JDK 17 and the Rust target `aarch64-linux-android`.
 
-The project is in `app/desktop/src-tauri/gen/android`, and its Kotlin code holds the keys, the fingerprint prompt, the camera and the links. It targets API level 36: from 37 on, an app must [ask the owner](https://developer.android.com/privacy-and-security/local-network-permission) before it reaches a tailnet address.
+The project is in `app/desktop/src-tauri/gen/android`, and its Kotlin code holds the keys, the fingerprint prompt, the alerts, the camera and the links. It targets API level 36: from 37 on, an app must [ask the owner](https://developer.android.com/privacy-and-security/local-network-permission) before it reaches a tailnet address.
 
 ## The window
 
@@ -171,6 +212,7 @@ The phone then opens **Fleet**. The end of its bar has the name of that computer
 - **Return.** When you put the phone away, Fleet stops reading, unless a message waits its turn. It reads again as soon as you come back, or as the phone finds its network. When what shows is more than a minute old, a line under the bar gives its hour until the reading ends: **Relevé de 08:20. Nouvelle lecture en cours…**
 - **Writing.** The keyboard opens when you touch a field, never by itself. The field stays above it, with its button when there is room for both. **Lancer** stays at the bottom of the page while you write a new order. In a message, Enter starts a line and only the button sends.
 - **Shortcuts.** No key is shown, and the menu has no **Raccourcis**.
+- **Alerts.** Once you have [turned them on](#turn-on-the-alerts), the phone rings for a new request, with Fleet closed and the screen off. The notification counts all those that wait, **3 demandes t’attendent**, and opens Fleet. The number then goes down in silence, and the notification leaves when nothing waits any more or when you open Fleet. Only the computer that the phone is paired with rings it, and the [coordinated silence](#watches-and-silence) holds it back too.
 
 ## Fleet
 
@@ -256,7 +298,7 @@ The folded line names what needs a look:
 - Deadline alerts need silence on. Fleet sends one alert per conversation and deadline when the watched thread is blocked in the last hour before it, even while paused. It tries again only when it knows that the alert did not leave.
 - Held digest items stay pending and can leave once you turn silence off.
 
-Update the Herdr mod before turning silence on, since an older mod still sends its own alerts, and check that local notifications reach you. The window itself sends no ordinary notification.
+Update the Herdr mod before turning silence on, since an older mod still sends its own alerts, and check that local notifications reach you. The window itself sends no ordinary notification. A phone [can ring](#turn-on-the-alerts).
 
 **Reminders cannot be postponed.** The daemon cannot store a wake time or wake on a new risk, so a snooze kept in the window could hide one. Stopping the watch is the explicit way out.
 
@@ -502,7 +544,7 @@ Fleet offers this only for the same PR, mission, approved plan, account, project
 
 **What stays on this device.** Drafts, the message queue, pending operation keys and display choices live in the local storage of the window, by source and database. The snapshot lives in memory and closing the window discards it. Attachments are the exception: they are copied to the Fleet data directory, and the window does not delete them.
 
-**What leaves the machine.** A capture, a PR section and a Slack message each need their own confirmation, with the destination named. The Chief and the follow-up work within the permissions you gave them. A profile sends its conversation to its provider.
+**What leaves the machine.** A capture, a PR section and a Slack message each need their own confirmation, with the destination named. The Chief and the follow-up work within the permissions you gave them. A profile sends its conversation to its provider. The [alerts of a phone](#turn-on-the-alerts) go through Google, without a word of what waits.
 
 ## Recovery
 

@@ -1,14 +1,15 @@
-//! What the window asks of the phone: its keys, its camera and its browser.
+//! What the window asks of the phone: its keys, its alerts, its camera and its browser.
 use crate::Failure;
-use crate::phone::{self, BoxFuture, Key, Keys, Pairing, SignFailure};
+use crate::phone::{self, Alerts, BoxFuture, Firebase, Key, Keys, Pairing, SignFailure};
+use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use tauri::plugin::mobile::PluginInvokeError;
 use tauri::plugin::{Builder, PluginHandle, TauriPlugin};
-use tauri::{Manager, State, Webview, Wry};
+use tauri::{AppHandle, Manager, State, Webview, Wry};
 
-/// Where the Kotlin side of both plugins is.
+/// Where the Kotlin side of the plugins is.
 const PACKAGE: &str = "com.tonours.fleet.desktop";
 
 /// The word that the Kotlin side refuses with. A failure of Tauri has none.
@@ -61,6 +62,39 @@ impl Keys for Keystore {
     }
 }
 
+pub struct Messaging(PluginHandle<Wry>);
+
+impl Messaging {
+    /// Kotlin says in the log what failed.
+    async fn ask<T: DeserializeOwned>(
+        &self,
+        what: &str,
+        args: impl Serialize,
+    ) -> Result<T, Failure> {
+        let answer = self.0.run_mobile_plugin_async(what, args).await;
+        answer.map_err(|_| Failure::Unavailable)
+    }
+}
+
+impl Alerts for Messaging {
+    fn register(&self, firebase: Firebase) -> BoxFuture<'_, Result<Option<String>, Failure>> {
+        Box::pin(self.ask("register", firebase))
+    }
+
+    fn unregister(&self) -> BoxFuture<'_, Result<(), Failure>> {
+        Box::pin(self.ask("unregister", ()))
+    }
+}
+
+/// After each reply of the host, which waits for none of it.
+pub fn alert(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        if let Err(failure) = phone::alerts(app.state::<Messaging>().inner()).await {
+            eprintln!("no alerts for this phone: {failure:?}");
+        }
+    });
+}
+
 pub struct Shell(PluginHandle<Wry>);
 
 impl Shell {
@@ -77,6 +111,17 @@ pub fn keys() -> TauriPlugin<Wry> {
             phone::install(app.path().app_data_dir()?, Arc::new(keystore.clone()))
                 .map_err(|failure| format!("{failure:?}"))?;
             app.manage(keystore);
+            Ok(())
+        })
+        .build()
+}
+
+pub fn alerts() -> TauriPlugin<Wry> {
+    Builder::new("fleet-alerts")
+        .setup(|app, api| {
+            app.manage(Messaging(
+                api.register_android_plugin(PACKAGE, "AlertsPlugin")?,
+            ));
             Ok(())
         })
         .build()
@@ -135,7 +180,12 @@ pub fn phone_pair_cancel() {
 }
 
 #[tauri::command]
-pub async fn phone_forget(keystore: State<'_, Keystore>) -> Result<(), Failure> {
+pub async fn phone_forget(
+    keystore: State<'_, Keystore>,
+    messaging: State<'_, Messaging>,
+) -> Result<(), Failure> {
     phone::forget()?;
-    Ok(keystore.ask("forget", Value::Null).await?)
+    let alerts = messaging.ask("forget", ()).await;
+    keystore.ask::<()>("forget", Value::Null).await?;
+    alerts
 }

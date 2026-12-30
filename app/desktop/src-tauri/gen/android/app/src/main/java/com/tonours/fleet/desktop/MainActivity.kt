@@ -33,6 +33,17 @@ class MainActivity : TauriActivity() {
     }
   }
 
+  override fun onResume() {
+    super.onResume()
+    Alerts.opened(this)
+  }
+
+  /** The window pauses at once, and Android stops it a second later. A request in between would never ring. */
+  override fun onPause() {
+    super.onPause()
+    Alerts.left()
+  }
+
   override fun onConfigurationChanged(newConfig: Configuration) {
     super.onConfigurationChanged(newConfig)
     enableEdgeToEdge()

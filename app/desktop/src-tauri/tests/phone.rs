@@ -3,7 +3,7 @@
 #![cfg(feature = "phone")]
 use fleet_desktop::attachments::{self, AttachmentUpload};
 use fleet_desktop::conversation::{self, Reply};
-use fleet_desktop::phone::{self, BoxFuture, Key, Keys, SignFailure};
+use fleet_desktop::phone::{self, Alerts, BoxFuture, Firebase, Key, Keys, SignFailure};
 use fleet_desktop::{Failure, Target};
 use ring::rand::{SecureRandom, SystemRandom};
 use ring::signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair};
@@ -97,6 +97,35 @@ impl Keys for Keystore {
     }
 }
 
+/// Stands for Android: the id that it registers with, and what was asked of it.
+struct Android {
+    fid: Result<Option<&'static str>, Failure>,
+    asked: Mutex<Vec<Value>>,
+}
+
+impl Android {
+    fn new(fid: Result<Option<&'static str>, Failure>) -> Self {
+        let asked = Mutex::new(vec![]);
+        Self { fid, asked }
+    }
+
+    fn asked(self) -> Vec<Value> {
+        self.asked.into_inner().unwrap()
+    }
+}
+
+impl Alerts for Android {
+    fn register(&self, firebase: Firebase) -> BoxFuture<'_, Result<Option<String>, Failure>> {
+        self.asked.lock().unwrap().push(json!(firebase));
+        Box::pin(async { self.fid.map(|fid| fid.map(str::to_owned)) })
+    }
+
+    fn unregister(&self) -> BoxFuture<'_, Result<(), Failure>> {
+        self.asked.lock().unwrap().push(json!("unregister"));
+        Box::pin(async { Ok(()) })
+    }
+}
+
 /// A request that the bridge read, and the connection it came by.
 #[derive(Debug)]
 struct Asked {
@@ -175,11 +204,15 @@ impl Host {
 
     async fn paired() -> Option<Self> {
         let host = Self::new().await?;
-        host.write("owner", "yes");
-        let start = spawn(phone::pair_start(host.code(""), "Pixel".into()));
+        host.pair().await;
+        Some(host)
+    }
+
+    async fn pair(&self) {
+        self.write("owner", "yes");
+        let start = spawn(phone::pair_start(self.code(""), "Pixel".into()));
         start.await.unwrap().unwrap();
         spawn(phone::pair_wait()).await.unwrap().unwrap();
-        Some(host)
     }
 
     fn path(&self, name: &str) -> PathBuf {
@@ -647,6 +680,78 @@ async fn a_key_that_does_not_sign_sends_nothing() {
     assert!(host.asked().is_empty());
     host.keys.refuse(None);
     approve().await.unwrap();
+}
+
+#[tokio::test]
+async fn the_host_learns_once_where_its_alerts_go() {
+    let Some(host) = Host::paired().await else {
+        return;
+    };
+    let firebase = json!({"project":"p-1","sender":"123","app":"1:123:android:ab","key":"k-1"});
+    let result = json!({"firebase":firebase});
+    host.reply("local", "phone-push", json!({"ok":true,"result":result}));
+    for fid in [Some("fid-1"), None] {
+        let android = Android::new(Ok(fid));
+        phone::alerts(&android).await.unwrap();
+        phone::alerts(&android).await.unwrap();
+        assert_eq!(android.asked(), std::slice::from_ref(&firebase));
+        let asked = host.asked();
+        assert_eq!(methods(&asked), ["phone-push", "phone-push"]);
+        let sent = asked.iter().map(|one| &one.request["params"]);
+        assert!(sent.eq([&json!({}), &json!({"fid":fid})]), "{asked:?}");
+        for one in &asked {
+            assert_eq!((&*one.key, &*one.source), ("everyday", "local"));
+        }
+        host.pair().await;
+    }
+}
+
+#[tokio::test]
+async fn without_alerts_of_the_host_the_phone_leaves_google() {
+    let Some(host) = Host::paired().await else {
+        return;
+    };
+    for reply in [
+        json!({"ok":true,"result":{"firebase":null}}),
+        json!({"ok":false,"code":"forbidden"}),
+    ] {
+        host.reply("local", "phone-push", reply);
+        let android = Android::new(Ok(Some("fid-1")));
+        phone::alerts(&android).await.unwrap();
+        assert_eq!(android.asked(), [json!("unregister")]);
+        assert_eq!(methods(&host.asked()), ["phone-push"]);
+        assert_eq!(pid(Target::Local).await, Ok(17));
+        host.asked();
+        host.pair().await;
+    }
+}
+
+#[tokio::test]
+async fn a_failure_changes_nothing_of_the_alerts() {
+    let Some(host) = Host::paired().await else {
+        return;
+    };
+    let android = Android::new(Ok(Some("fid-1")));
+    for (reply, failure) in [
+        (json!({"ok":false,"code":"failed"}), Failure::Unavailable),
+        (
+            json!({"ok":true,"result":{"firebase":{"project":"p-1"}}}),
+            Failure::Invalid,
+        ),
+    ] {
+        host.reply("local", "phone-push", reply);
+        assert_eq!(phone::alerts(&android).await, Err(failure));
+        host.pair().await;
+    }
+    assert!(android.asked().is_empty());
+    host.asked();
+
+    let firebase = json!({"project":"p-1","sender":"123","app":"1:123:android:ab","key":"k-1"});
+    let result = json!({"firebase":firebase});
+    host.reply("local", "phone-push", json!({"ok":true,"result":result}));
+    let android = Android::new(Err(Failure::Offline));
+    assert_eq!(phone::alerts(&android).await, Err(Failure::Offline));
+    assert_eq!(methods(&host.asked()), ["phone-push"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

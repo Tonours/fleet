@@ -736,6 +736,85 @@ fn thread_with_session(unit: &Unit, id: &str, parent: Option<&str>, session: &st
         .expect("state");
 }
 
+// it: lists what a proposal holds only to who may decide or recall it
+#[test]
+fn lists_what_a_proposal_holds_only_to_who_may_decide_or_recall_it() {
+    let unit = unit(None);
+    unit.storage
+        .set_specialists([("ops".to_string(), Vec::new())]);
+    thread_with_session(&unit, "c1", None, "cs");
+    thread_with_session(&unit, "w1", Some("c1"), "ws");
+    let run = unit.storage.session("alpha").expect("read").expect("alpha");
+    unit.storage
+        .begin_session(
+            "chief",
+            run.run_id,
+            "claude",
+            None,
+            Some(fleet::daemon::exchange::INTERLOCUTOR),
+            None,
+            None,
+        )
+        .expect("chief");
+    let held = unit.ok(
+        "alpha",
+        with(
+            comment(),
+            json!({"args": {"body": "held back"}, "preconditions": [pr_open()]}),
+        ),
+    );
+    let session = |id: &str| Caller::Session {
+        session_id: id.into(),
+    };
+    let list = |caller: &Caller| unit.context(caller, json!({}))["proposals"][0].clone();
+    for caller in [
+        Caller::Owner,
+        session("chief"),
+        session("ops"),
+        session("cs"),
+        session("alpha"),
+    ] {
+        let row = list(&caller);
+        assert_eq!(row["args"], json!({"body": "held back"}), "{caller:?}");
+        assert_eq!(row["preconditions"], json!([pr_open()]), "{caller:?}");
+        assert!(row.get("private").is_none(), "{caller:?}");
+    }
+    let hidden = |caller: &Caller| {
+        let whole = unit.context(caller, json!({}));
+        assert!(!whole.to_string().contains("held back"), "{caller:?}");
+        let row = &whole["proposals"][0];
+        assert_eq!(row["private"], json!(true), "{caller:?}");
+        assert_eq!(row["id"], held["id"]);
+        assert_eq!(row["summary"], json!("Say hi"));
+        for key in ["args", "preconditions", "shows", "failure"] {
+            assert_eq!(row[key], Value::Null, "{caller:?} {key}");
+        }
+    };
+    for id in ["gamma", "ws", "cs-old", "none"] {
+        hidden(&session(id));
+    }
+    unit.storage
+        .set_specialists([("ops".to_string(), Vec::new()), ("beta".into(), Vec::new())]);
+    let shared = unit
+        .remember("ops", json!({"text": "for all", "scope": "shared"}))
+        .expect("shared");
+    assert_eq!(shared["status"], json!("pending"));
+    for (caller, sees) in [
+        (Caller::Owner, true),
+        (session("chief"), true),
+        (session("ops"), true),
+        (session("beta"), false),
+        (session("cs"), false),
+    ] {
+        let whole = unit.context(&caller, json!({}));
+        let row = &whole["proposals"][0];
+        assert_eq!(row["id"], shared["id"]);
+        assert_eq!(row["args"].is_object(), sees, "{caller:?}");
+        assert_eq!(row["shows"].is_string(), sees, "{caller:?}");
+        assert_eq!(whole.to_string().contains("for all"), sees, "{caller:?}");
+    }
+}
+
 // it: takes a thread's memory line as its project's lesson, from its current session only
 #[test]
 fn takes_a_threads_memory_line_as_its_projects_lesson_from_its_current_session_only() {

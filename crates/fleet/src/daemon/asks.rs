@@ -555,6 +555,28 @@ pub(super) fn question_view(question: &QuestionRecord) -> Value {
     view
 }
 
+/// A listed proposal, without what it holds for a caller that may not see it.
+fn listed_proposal(
+    storage: &Storage,
+    caller: &Caller,
+    proposal: &ProposalRecord,
+) -> CallResult<Value> {
+    let mut view = proposal_view(proposal);
+    if !super::routing::sees_arguments(storage, caller, proposal)? {
+        withhold(&mut view, proposal);
+    }
+    Ok(view)
+}
+
+/// Leave that a proposal waits, not what it holds.
+pub(super) fn withhold(view: &mut Value, proposal: &ProposalRecord) {
+    for key in ["args", "preconditions", "shows", "failure"] {
+        view[key] = Value::Null;
+    }
+    view["summary"] = json!(super::proposals::bare_summary(proposal));
+    view["private"] = json!(true);
+}
+
 pub(super) fn proposal_view(proposal: &ProposalRecord) -> Value {
     let mut view = to_json(proposal);
     with_shows(&mut view, proposal_shows(proposal));
@@ -2002,8 +2024,8 @@ impl Asks {
                 self.storage
                     .decision_queue(slug.as_deref(), LIST_LIMIT)?
                     .iter()
-                    .map(proposal_view)
-                    .collect(),
+                    .map(|proposal| listed_proposal(&self.storage, caller, proposal))
+                    .collect::<CallResult<_>>()?,
             ),
         );
         let live = self.storage.live_threads(slug.as_deref(), LIST_LIMIT)?;

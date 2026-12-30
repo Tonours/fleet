@@ -758,27 +758,10 @@ impl Proposals {
         Ok(record)
     }
 
-    /// A shared memory line is decided by the decider (the chief) or the owner,
-    /// never by a specialist, `ops` included, or a coordinator; a specialist's
-    /// definition by the owner alone.
     fn decides_reserved(&self, caller: &Caller, id: &str, action: &str) -> CallResult<()> {
-        let Some(proposal) = self.storage.proposal(id)? else {
-            return Ok(());
-        };
-        let shared = proposal.tool == MEMORY_TOOL
-            && memory_change(&proposal.args).scope == MemoryScope::Shared;
-        let definition = is_definition(&proposal);
-        match actor(&self.storage, caller, action, "decides proposals")? {
-            Actor::Owner => Ok(()),
-            _ if definition => Err(CallError::refused(format!(
-                "{action} refused: only the owner decides a specialist's definition"
-            ))),
-            Actor::Specialist { .. } | Actor::Coordinator { .. } if shared => {
-                Err(CallError::refused(format!(
-                    "{action} refused: only the decider or the owner decides a shared memory line"
-                )))
-            }
-            _ => Ok(()),
+        match self.storage.proposal(id)? {
+            Some(proposal) => check_decides(&self.storage, caller, &proposal, action),
+            None => Ok(()),
         }
     }
 
@@ -863,6 +846,47 @@ impl Proposals {
             );
         }
         Ok(record)
+    }
+}
+
+fn is_shared_memory(proposal: &ProposalRecord) -> bool {
+    proposal.tool == MEMORY_TOOL && memory_change(&proposal.args).scope == MemoryScope::Shared
+}
+
+/// Whether a coordinator is kept from deciding this proposal (`check_decides`).
+pub(super) fn above_coordinators(proposal: &ProposalRecord) -> bool {
+    is_definition(proposal) || is_shared_memory(proposal)
+}
+
+/// The summary for a session that may not see the arguments: the one Fleet
+/// writes for a memory line starts with the text of that line.
+pub(super) fn bare_summary(proposal: &ProposalRecord) -> String {
+    if proposal.tool != MEMORY_TOOL {
+        return proposal.summary.clone();
+    }
+    let change = memory_change(&proposal.args);
+    format!("remember for {} {}", change.scope.as_str(), change.owner)
+}
+
+/// Who may decide this proposal. A shared memory line is decided by the decider
+/// (the chief) or the owner, never by a specialist, `ops` included, or a
+/// coordinator; a specialist's definition by the owner alone.
+pub(super) fn check_decides(
+    storage: &Storage,
+    caller: &Caller,
+    proposal: &ProposalRecord,
+    action: &str,
+) -> CallResult<()> {
+    let shared = is_shared_memory(proposal);
+    match actor(storage, caller, action, "decides proposals")? {
+        Actor::Owner => Ok(()),
+        _ if is_definition(proposal) => Err(CallError::refused(format!(
+            "{action} refused: only the owner decides a specialist's definition"
+        ))),
+        Actor::Specialist { .. } | Actor::Coordinator { .. } if shared => Err(CallError::refused(
+            format!("{action} refused: only the decider or the owner decides a shared memory line"),
+        )),
+        _ => Ok(()),
     }
 }
 

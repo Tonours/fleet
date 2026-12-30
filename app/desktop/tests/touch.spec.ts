@@ -116,7 +116,11 @@ for (const [held, viewport] of [
       await fits(page, 'conversation');
       const slides = main.locator(':has(> table), pre').evaluateAll((all) => all.map((el) => el.scrollWidth > el.clientWidth));
       expect(await slides).toEqual([held !== 'sideways', true]);
-      await main.getByRole('combobox', { name: 'Choisir le profil et le modèle' }).tap();
+      const picker = main.getByRole('combobox', { name: 'Choisir le profil et le modèle' });
+      await picker.scrollIntoViewIfNeeded();
+      /** The field scrolls with the page there. What waits is told over it once out of view, and that moves it. */
+      if (held === 'sideways') await expect(main.locator('[data-part=composer] [data-part=line]')).not.toBeEmpty();
+      await picker.tap();
       await expect(page.getByRole('option').first()).toBeVisible();
       await fits(page, 'profiles');
     });

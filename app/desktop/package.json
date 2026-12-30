@@ -17,7 +17,8 @@
     "desktop": "npm run build && cargo run --locked --manifest-path src-tauri/Cargo.toml --bin fleet-desktop",
     "probe": "cargo run --locked --manifest-path src-tauri/Cargo.toml --no-default-features --bin probe --",
     "demo": "npm run build && cargo build --locked --manifest-path src-tauri/Cargo.toml --bin fleet-desktop && node tests/demo.mjs",
-    "package": "npm run build && node package.mjs"
+    "package": "npm run build && node package.mjs",
+    "android": "npm run build && tauri android build --debug --apk --target aarch64 --features phone"
   },
   "dependencies": {
     "@base-ui/react": "1.9.0",

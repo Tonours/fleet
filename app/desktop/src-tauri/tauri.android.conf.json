@@ -1,5 +1,4 @@
 {
   "productName": "Fleet",
-  "build": { "features": ["phone"] },
   "bundle": { "android": { "minSdkVersion": 30 } }
 }

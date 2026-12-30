@@ -24,7 +24,6 @@ jobs:
         with:
           node-version: 24
       - run: npm ci --no-fund --no-audit
-      - run: npm run build
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           targets: aarch64-linux-android
@@ -34,7 +33,7 @@ jobs:
       - name: Build the APK
         run: |
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
-          time npx tauri android build --debug --apk --target aarch64 --ci
+          time npm run android -- --ci
       - name: Test the Kotlin side
         working-directory: app/desktop/src-tauri/gen/android
         run: time ./gradlew --console=plain testUniversalDebugUnitTest

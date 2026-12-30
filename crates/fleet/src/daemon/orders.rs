@@ -505,8 +505,25 @@ impl Orders {
             .observe_order(order, judged, seen.as_deref(), &body)?)
     }
 
+    /// Takes `ready` back from an order that an earlier Fleet called so and this
+    /// one does not. Until its PR is read again, others go by its phase.
+    pub fn judge_ready(&self) -> CallResult<()> {
+        let open = self.storage.open_orders()?.into_iter();
+        for order in open.filter(|order| order.phase == OrderPhase::Ready) {
+            if let (Ok(asked), Some(pull)) = (asked(&order.recipe), seen(&order))
+                && let Err(Look::Storage(error)) = self.settle(&order, &asked, Some(pull))
+            {
+                (self.log)(&format!("orders: {}: {}", order.id, error.message()));
+            }
+        }
+        Ok(())
+    }
+
     /// Looks at the PRs of open orders until the daemon stops.
     fn watch(self: Rc<Self>) {
+        if let Err(error) = self.judge_ready() {
+            (self.log)(&format!("orders: {}", error.message()));
+        }
         tokio::task::spawn_local(super::call_guard::named_loop("orders", async move {
             for look in 0u64.. {
                 if (self.stopping)() {
@@ -863,13 +880,22 @@ impl Orders {
         self.status(thread)
     }
 
-    /// Lets the reviewers be asked again once the owner mended why they failed.
+    /// Lets the reviewers be asked again once the owner mended why they failed,
+    /// or to check what its agent alone answered. That ask is for the version of
+    /// now, and names the axes that wait for it.
     pub async fn retry(self: &Rc<Self>, params: Option<&Value>) -> CallResult<Value> {
         let fields = record(params)?;
         only(&fields, &["id"], "order-retry")?;
         let order = self.goes_on(&text(&fields, "id")?, "retry")?;
+        let (judgement, pull) = self.judged(&order)?;
+        let body = match pull {
+            Some(pull) if !judgement.contested.is_empty() => {
+                json!({ "contested": judgement.contested, "change": pull.change })
+            }
+            _ => json!({}),
+        };
         self.storage
-            .step_order(&order, order.phase, "retry", "owner", &json!({}))?;
+            .step_order(&order, order.phase, "retry", "owner", &body)?;
         self.settled(&order.id)?;
         self.review_due(&order.id).await?;
         self.summary(&self.known(&order.id)?)

@@ -104,7 +104,7 @@ fn owed(evidence: &[Piece], pull: Option<&Pull>) -> Vec<(String, String)> {
     }
     evidence
         .iter()
-        .filter(|piece| piece.state == Standing::Missing)
+        .filter(|piece| piece.state == Standing::Missing && piece.contested == 0)
         // Before the PR, each other piece only says that there is none.
         .filter(|piece| pull.is_some() || piece.name == PLAN)
         .map(|piece| {
@@ -175,5 +175,67 @@ impl Orders {
             .record_run_wake(&thread, &format!("order:{id}:{}", facts.len()), event);
         self.note(id, WAKE, &body)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::judge::{BASE, CHECKS, Piece, Standing, contested};
+    use super::owed;
+    use serde_json::json;
+
+    /// Each piece in each state that it has: given, missing, waiting, or its owner's.
+    #[test]
+    fn an_order_that_is_not_ready_waits_for_somebody() {
+        let archive = "plan.archived";
+        let names = [
+            CHECKS,
+            "review.spec",
+            "review.logic",
+            "review.threat",
+            archive,
+            BASE,
+        ];
+        let states = [Standing::Given, Standing::Missing, Standing::Waiting];
+        let pull = json!({"number": 1, "url": "u", "state": "OPEN", "draft": true, "open": 1,
+            "base": "main", "head": "h", "checks": [], "behind": false, "change": "c", "raised": null});
+        let pull = serde_json::from_value(pull).expect("a PR");
+        for case in 0..4_usize.pow(6) {
+            let piece = |(at, name): (usize, &&str)| {
+                let state = case / 4_usize.pow(u32::try_from(at).expect("small")) % 4;
+                // Nobody runs an archive or a base, and only a review is contested.
+                let is_review = name.starts_with("review.l") || name.starts_with("review.t");
+                let state = if [archive, BASE].contains(name) {
+                    state % 2
+                } else {
+                    state
+                };
+                Piece {
+                    name: (*name).into(),
+                    from: String::new(),
+                    when: None,
+                    ask: None,
+                    state: states.get(state).copied().unwrap_or(Standing::Missing),
+                    why: None,
+                    contested: usize::from(state == 3 && is_review),
+                }
+            };
+            let evidence: Vec<Piece> = names.iter().enumerate().map(piece).collect();
+            let runs = evidence
+                .iter()
+                .any(|piece| piece.state == Standing::Waiting);
+            let owed = owed(&evidence, Some(&pull));
+            let asks = !contested(&evidence).is_empty();
+            let ready = evidence.iter().all(|piece| piece.state.is_given());
+            assert!(ready || asks || runs || !owed.is_empty(), "{evidence:?}");
+            // Its owner is asked as soon as nobody else has anything to do before them.
+            let after = |(name, _): &(String, String)| [archive, BASE].contains(&name.as_str());
+            let theirs = evidence.iter().any(|piece| piece.contested > 0);
+            assert_eq!(
+                asks,
+                theirs && !runs && owed.iter().all(after),
+                "{evidence:?}"
+            );
+        }
     }
 }

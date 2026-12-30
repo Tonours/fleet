@@ -108,15 +108,6 @@ export function linearTicket(text: string): string | undefined {
   }
 }
 
-export const emptyIdea: Idea = { title: '', team: '', problem: '', criteria: '', scope: '' };
-export function readLocal<T>(key: string): T | undefined {
-  try {
-    const raw = localStorage.getItem(key);
-    return raw ? (JSON.parse(raw) as T) : undefined;
-  } catch {
-    return undefined;
-  }
-}
 export const phases: Record<string, string> = {
   waiting: 'En attente du tri',
   triaging: 'Analyse du ticket',

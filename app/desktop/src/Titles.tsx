@@ -13,33 +13,6 @@ export function linkedPr(mission: Mission, board: Reading): Personal | undefined
   return listedPull(pulls[0], board)?.row;
 }
 
-/**
- * Human-readable title for a mission. When the mission name is a raw branch/task slug
- * (e.g. `conflict-10283`, `forestadmin-10519-ci`) and a linked PR carries a full title,
- * promote the PR subject and keep the slug as a subtle subtitle.
- */
-export function missionDisplay(mission: Mission, board: Reading) {
-  const fallback = missionTitle(mission.name);
-  const pr = linkedPr(mission, board);
-  const project = mission.members[0]?.project;
-  const rawSlug = !/\s/.test(mission.name.trim()) && /[-_]/.test(mission.name);
-  if (pr && rawSlug) {
-    const { subject } = pullHeading(pr.title);
-    return {
-      title: subject,
-      subtitle: `#${pr.number} · ${fallback}`,
-      pr,
-      project,
-    };
-  }
-  return {
-    title: fallback,
-    subtitle: pr ? `#${pr.number}` : undefined,
-    pr,
-    project,
-  };
-}
-
 export function PullTitle({ text, detail = false }: { text: string; detail?: boolean }) {
   const { subject, context } = pullHeading(text);
   const heading = detail ? (

@@ -208,12 +208,6 @@ export function spaceAt(key: string, all: Space[]): Space | undefined {
 /** The key that opens a space, as printed on the keyboard. */
 export const keyOf = (space: Space, all: Space[]) => String(all.indexOf(space) + 1);
 
-/** The mission an agent already works on, if the snapshot tells. */
-export const missionOf = (missions: Mission[], agent: { name: string; project: string | null }) =>
-  missions.find((m) =>
-    m.members.some((x) => x.pane?.agent === agent.name && (!agent.project || x.project === agent.project)),
-  );
-
 /** Nothing more will come from it. */
 export const isFinished = ({ state, stage }: Member) => ['resolved', 'failed'].includes(state) || stage === 'done';
 
@@ -297,22 +291,4 @@ export const labels: Record<string, string> = {
 };
 export function label(value: string) {
   return Object.hasOwn(labels, value) ? labels[value] : value;
-}
-
-export function bySeq(rows: Entry[]) {
-  return [...new Map(rows.map((row) => [row.seq, row])).values()].sort((a, b) => b.seq - a.seq);
-}
-
-export function groupEntries(rows: Entry[], links: Record<string, Link>) {
-  // Bucket by durable sequence, never by position in a sliding window.
-  // Interleaved updates for a mission share a summary within that interval.
-  const groups = new Map<string, { id: string | null; entries: Entry[] }>();
-  for (const row of rows) {
-    const id = (row.thread && links[row.thread]?.id) || row.mission;
-    const key = id ? Math.floor((row.seq - 1) / 10) + ':' + id : String(row.seq);
-    const group = groups.get(key);
-    if (group) group.entries.push(row);
-    else groups.set(key, { id, entries: [row] });
-  }
-  return [...groups.values()];
 }

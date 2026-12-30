@@ -569,7 +569,7 @@ fn gives_one_verdict_per_system_from_its_lint_and_every_shard() {
 fn gives_one_desktop_verdict_from_both_jobs_on_both_systems() {
     let desktop = workflow_file("desktop.yml");
     // With a filter, the check of a pull request that it leaves out waits for ever.
-    assert!(desktop["on"]["pull_request"].is_null());
+    assert_eq!(desktop["on"].get("pull_request"), Some(&Value::Null));
     let main = serde_yaml_ng::from_str::<Value>("branches: [main]").expect("trigger");
     assert_eq!(desktop["on"]["push"], main);
 

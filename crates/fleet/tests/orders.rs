@@ -1222,6 +1222,18 @@ fn a_workflow_counts_until_it_is_over_and_by_its_last_run() {
                 "",
             ),
             (
+                "a run that a newer one follows can still list a job",
+                with(&[("lint", 1, "SUCCESS")]),
+                vec![suite(1, 1, ""), done()],
+                "ci runs",
+            ),
+            (
+                "the job that it runs was done again: it can still list another",
+                with(&[("test", 1, "")]),
+                vec![suite(1, 1, ""), done()],
+                "2 passed, and another can still come",
+            ),
+            (
                 "its next job is not listed yet: nothing replaced it",
                 jobs(&[("lint", 2, "SUCCESS"), ("test", 1, "FAILURE")]),
                 vec![suite(1, 1, "FAILURE"), suite(2, 2, "")],
@@ -1337,6 +1349,19 @@ fn an_agent_is_left_alone_while_a_check_can_still_come() {
         made.asleep(|_| wakes(&made.line.env).len() == 1).await;
         let event = &wakes(&made.line.env)[0];
         assert!(event.contains("review.spec"), "{event}");
+        // Two workflows have a job of the same name: one failed, the other runs.
+        for (other, woken) in [("", 1), ("SUCCESS", 2)] {
+            let both = jobs(&[("test", 1, "FAILURE"), ("test", 2, other)]);
+            let pull = made.line.pull(|pull| {
+                unruled(pull);
+                set_runs(pull, both);
+            });
+            made.line.shows(pull, &[]);
+            made.asleep(|_| true).await;
+            let shown = made.asleep(|_| wakes(&made.line.env).len() >= woken).await;
+            assert_eq!(action(&shown), "checks.required: test failed");
+            assert_eq!(wakes(&made.line.env).len(), woken, "{other}");
+        }
     });
 }
 
@@ -3725,20 +3750,30 @@ fn what_comes_back_in_the_orders_of_a_project_is_proposed_once_and_never_applied
         }
         closed(&env, &made.clone, "h", Some(&one), &gone);
         let saved = set_line(&orders, &shown["revision"], &one).expect("saved");
-        let effects = saved["effects"].as_array().expect("effects");
-        let tests = effects.iter().find(|one| one["id"] == "tests");
-        let tests = tests.expect("an effect");
-        assert_eq!(tests["before"], json!({"seen": 0, "of": 2}));
-        assert_eq!(tests["after"], json!({"seen": 1, "of": 1}));
+        let tests = |line: &Value| {
+            let effects = line["effects"].as_array().expect("effects");
+            let found = effects.iter().find(|one| one["id"] == "tests");
+            found.expect("an effect").clone()
+        };
+        assert_eq!(tests(&saved)["before"], json!({"seen": 0, "of": 2}));
+        assert_eq!(tests(&saved)["after"], json!({"seen": 1, "of": 1}));
 
-        // Nobody chose the name of a check that no rule asks for.
-        for slug in ["k", "l"] {
-            let mut facts = failed("weird");
-            facts[1].1["pull"]["unruled"] = json!({"since": 0, "waits": false});
-            facts[1].1["pull"]["weakened"] = json!([".gitlab-ci.yml (CI)"]);
-            closed(&env, &made.clone, slug, None, &facts);
+        // Nobody chose the name of a check that no rule asks for, and a file of the
+        // CI is no test.
+        let bare = json!({"head": 0, "since": 0, "waits": false});
+        for (slugs, unruled) in [(["k", "l"], bare), (["m", "n"], Value::Null)] {
+            let ruled = unruled.is_null();
+            for slug in slugs {
+                let mut facts = failed("weird");
+                facts[1].1["pull"]["unruled"] = unruled.clone();
+                facts[1].1["pull"]["weakened"] = json!([".gitlab-ci.yml (CI)"]);
+                closed(&env, &made.clone, slug, Some(&one), &facts);
+            }
+            let line = line_of(&orders);
+            let named = kinds(&line, "lessons").contains(&"check:weird".into());
+            assert_eq!(named, ruled, "{line}");
+            assert_eq!(tests(&line)["after"]["seen"], 1, "{line}");
         }
-        assert!(!kinds(&line_of(&orders), "lessons").contains(&"check:weird".into()));
 
         // An order does not keep what its owner refused.
         let only = json!({"dismissed": ["STALL"]});

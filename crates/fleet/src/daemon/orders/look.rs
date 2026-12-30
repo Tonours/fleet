@@ -67,7 +67,7 @@ pub struct Unruled {
     pub head: i64,
     /// Since when its checks are the ones read now.
     pub since: i64,
-    /// Whether all of them ended, but too early to be sure that no other comes.
+    /// Whether one still runs, or all ended too early to be sure that no other comes.
     pub waits: bool,
 }
 
@@ -221,12 +221,13 @@ fn turn(suite: &Value) -> Option<(i64, &str, i64)> {
     Some((workflow, run["event"].as_str()?, run["runNumber"].as_i64()?))
 }
 
-/// All that reported on a commit, each once by name and app. The worst speaks.
+/// All that reported on a commit, each once by name and app, and whether one still
+/// runs. The worst speaks for a name.
 ///
 /// A job is left out once a newer run of its workflow did it again, for the same
 /// change: a new title for the PR, or a cancelled run, whose verdict job is red. Two
 /// runs started by hand can have other inputs: only a cancelled one is left out.
-fn every(runs: &[Value], suites: &[Value]) -> Result<Vec<Check>, String> {
+fn every(runs: &[Value], suites: &[Value]) -> Result<(Vec<Check>, bool), String> {
     let of: HashMap<i64, &Value> = suites
         .iter()
         .filter_map(|suite| Some((suite["databaseId"].as_i64()?, suite)))
@@ -267,6 +268,7 @@ fn every(runs: &[Value], suites: &[Value]) -> Result<Vec<Check>, String> {
         }
         Ok(())
     };
+    let mut running = false;
     for run in runs {
         let name = if run["name"].is_null() {
             &run["context"]
@@ -274,24 +276,29 @@ fn every(runs: &[Value], suites: &[Value]) -> Result<Vec<Check>, String> {
             &run["name"]
         };
         if !suite_of(run).is_some_and(|suite| replaced(suite, name.as_str())) {
+            running |= ended(run) == CheckState::Running;
             add(name, &run["checkSuite"]["app"], ended(run))?;
         }
     }
     // A job that needs another is listed in its turn, and a workflow that cannot
     // start lists none: its run then says what no job does.
-    for suite in suites {
-        if turn(suite).is_none() || replaced(suite, None) {
-            continue;
-        }
+    for suite in suites.iter().filter(|suite| turn(suite).is_some()) {
         let state = if suite["status"] == "COMPLETED" {
             ended(suite)
         } else {
             CheckState::Running
         };
+        // Until it is over, a run can list a job that the newer one skipped.
+        let counts = match state {
+            CheckState::Running => true,
+            CheckState::Failed => !replaced(suite, None),
+            _ => false,
+        };
         let said = |run: &Value| {
             run["checkSuite"]["databaseId"] == suite["databaseId"] && ended(run) == state
         };
-        if [CheckState::Running, CheckState::Failed].contains(&state) && !runs.iter().any(said) {
+        running |= state == CheckState::Running;
+        if counts && !runs.iter().any(said) {
             add(
                 &suite["workflowRun"]["workflow"]["name"],
                 &suite["app"],
@@ -299,14 +306,13 @@ fn every(runs: &[Value], suites: &[Value]) -> Result<Vec<Check>, String> {
             )?;
         }
     }
-    Ok(all
-        .into_iter()
-        .map(|((name, app), state)| Check { name, app, state })
-        .collect())
+    let all = all.into_iter();
+    let checks = all.map(|((name, app), state)| Check { name, app, state });
+    Ok((checks.collect(), running))
 }
 
 /// Whether the checks of `pull` can still change, against the PR as last read.
-fn unruled(seen: Option<Pull>, pull: &Pull, now: i64) -> Unruled {
+fn unruled(seen: Option<Pull>, pull: &Pull, running: bool, now: i64) -> Unruled {
     let seen = seen.filter(|seen| seen.head == pull.head);
     let same = seen.as_ref().is_some_and(|seen| seen.checks == pull.checks);
     let known = seen.and_then(|seen| seen.unruled);
@@ -315,16 +321,16 @@ fn unruled(seen: Option<Pull>, pull: &Pull, now: i64) -> Unruled {
     let since = known.filter(|_| same);
     let since = since.map_or(now, |known| known.since.min(now));
     let any = |state| pull.checks.iter().any(|check| check.state == state);
-    let over = !any(CheckState::Failed) && !any(CheckState::Running);
     let young = if any(CheckState::Passed) {
         YOUNG_MS
     } else {
         SILENT_MS
     };
+    let early = !any(CheckState::Failed) && (now - since < QUIET_MS || now - head < young);
     Unruled {
         head,
         since,
-        waits: pull.state == "OPEN" && over && (now - since < QUIET_MS || now - head < young),
+        waits: pull.state == "OPEN" && (running || early),
     }
 }
 
@@ -617,14 +623,15 @@ impl Orders {
         }
     }
 
-    /// Reads the checks of a head whose base requires none: whatever reported on it.
+    /// Reads the checks of a head whose base requires none, whatever reported on it,
+    /// and says whether one still runs.
     async fn read_unruled(
         &self,
         gh: &str,
         (owner, name): (&str, &str),
         pull: &mut Pull,
         commit: &Value,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         let head = format!("head={}", pull.head);
         let fields = ["-f", &head, "-f", owner, "-f", name];
         let answer = self.ask(gh, SUITES, &fields).await?;
@@ -632,8 +639,9 @@ impl Orders {
         let (Some(runs), Some(suites)) = (runs(commit), suites) else {
             return Err("not all the checks of its last commit were read".into());
         };
-        pull.checks = every(runs, suites)?;
-        Ok(())
+        let running;
+        (pull.checks, running) = every(runs, suites)?;
+        Ok(running)
     }
 
     /// Keeps the name of the branch an order starts from when it requires no check.
@@ -707,13 +715,12 @@ impl Orders {
         let seen = super::seen(order);
         if pull.unruled.is_some() {
             let read = self.read_unruled(gh, (&owner, &name), &mut pull, &commit);
-            // A merge closes the order, whatever its checks said.
-            if let Err(why) = read.await
-                && pull.state != "MERGED"
-            {
-                return Err(why);
-            }
-            pull.unruled = Some(unruled(seen.clone(), &pull, now_ms()));
+            let running = match read.await {
+                // A merge closes the order, whatever its checks said.
+                Err(why) if pull.state != "MERGED" => return Err(why),
+                read => read.unwrap_or(false),
+            };
+            pull.unruled = Some(unruled(seen.clone(), &pull, running, now_ms()));
         }
         let (Onto::Tip(landed) | Onto::Merge(landed)) = &onto;
         if !self.holds(repo, landed).await || !self.holds(repo, &pull.head).await {

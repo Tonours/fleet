@@ -61,13 +61,26 @@ ar p src-tauri/target/release/bundle/deb/*.deb data.tar.gz | tar xzf - -C "$D"
 node tests/demo.mjs --app "$D/usr/bin/fleet-desktop"
 ```
 
-### Build for Android
+### Install on Android
 
 The same window runs on an Android phone, paired with the host that it reads ([ADR 0064](adr/0064-the-phone-runs-fleet-desktop-over-a-confined-ssh-key.md)). It needs Android 11 and an enrolled fingerprint, or another biometric that Android calls strong: without one, pairing fails.
 
-The `android` job of the [desktop workflow](../.github/workflows/desktop.yml) builds `fleet-android-arm64.apk` for each pull request and keeps it for seven days. Each build has a debug signature of its own, so uninstall the previous one before you install the next, then pair again.
+Take `fleet-android-arm64.apk` with a browser, since `gh run download` unpacks it. Then open it on the phone, and allow that app to install it when Android asks.
 
-To build it yourself, run `npm run android`. You need the Android SDK and NDK, a JDK 17 and the Rust target `aarch64-linux-android`.
+| From | For | Signed with |
+| --- | --- | --- |
+| The [latest release](https://github.com/Tonours/fleet/releases/latest) | Every day | The key of Fleet |
+| A green [run of `main`](https://github.com/Tonours/fleet/actions/workflows/desktop.yml?query=branch%3Amain+is%3Asuccess), for seven days, once signed in to GitHub | Every day, with the last changes | The key of Fleet |
+| The run of a pull request, for seven days too | Trying a change | A key made for that run, then lost |
+
+Until the owner has made [the key of Fleet](development.md#sign-the-android-app), a release has no APK and `main` uses a lost key too: the summary of its run says so.
+
+- **Update.** Install the next APK over the one you have: the pairing and the drafts stay. Take it from `main` or from a release, as you like. Android refuses one whose commit is older.
+- **Another key.** Android refuses it too. Uninstall Fleet first, which erases the keys of the phone and its drafts. On the computer, find that phone with `fleet phone list` and end it with `fleet phone revoke <id>`. Then install the APK and [pair the phone](#pair-it) again.
+
+### Build for Android
+
+`npm run android` builds the APK of a release, which no phone takes until it is signed. `npm run android -- --debug` builds one that installs as it is, five times larger, and that a computer on the cable can open. Both need the Android SDK and NDK, a JDK 17 and the Rust target `aarch64-linux-android`.
 
 The project is in `app/desktop/src-tauri/gen/android`, and its Kotlin code holds the keys, the fingerprint prompt, the camera and the links. It targets API level 36: from 37 on, an app must [ask the owner](https://developer.android.com/privacy-and-security/local-network-permission) before it reaches a tailnet address.
 
@@ -129,7 +142,7 @@ If you dictate or press keys by accident, clear **Raccourcis à une touche** at 
 
 ## On a phone
 
-The [Android app](#build-for-android) is this window on one page. It reads Fleet through the one computer that it is paired with, over SSH and Tailscale ([ADR 0064](adr/0064-the-phone-runs-fleet-desktop-over-a-confined-ssh-key.md), [their link](spec/phone-link.md)). The rest of this page holds there too, except for what follows.
+The [Android app](#install-on-android) is this window on one page. It reads Fleet through the one computer that it is paired with, over SSH and Tailscale ([ADR 0064](adr/0064-the-phone-runs-fleet-desktop-over-a-confined-ssh-key.md), [their link](spec/phone-link.md)). The rest of this page holds there too, except for what follows.
 
 ### Pair it
 

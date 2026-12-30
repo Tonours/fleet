@@ -182,11 +182,11 @@ They fail with the strings of `Failure`. The six commands of the desktop and `op
 
 The library is `com.google.firebase:firebase-messaging`, alone: no Analytics, no Google plugin for Gradle and no `google-services.json`. The app starts Firebase with the options that the host gave. Once for each process, after the first reply of the host and after a pairing, in the background:
 
-1. It asks `phone-push {}`. Without options, or with `forbidden`, it unregisters if it was registered, and ends.
+1. It asks `phone-push {}`. Without options, or with `forbidden`, it deletes its installation if it registered one, and ends.
 2. On Android 13 and later it asks for the right to notify, if the owner was not asked yet.
-3. With that right it registers, waits for its installation id and sends `phone-push {"fid":"..."}`. Without it, or without Google Play services, it unregisters and sends `phone-push {"fid":null}`.
+3. With that right it registers, waits for its installation id and sends `phone-push {"fid":"..."}`. Without it, or without Google Play services, it deletes its installation if it registered one, and sends `phone-push {"fid":null}`. The second request goes to the host of the first, even when the phone was paired with another one meanwhile.
 
-`phone_forget` deletes the installation, so the former host gets `UNREGISTERED`, and removes the options, the ids and the notification.
+`phone_forget` removes the ids and the notification. Once a registration under way has ended, it deletes the installation, so the former host gets `UNREGISTERED`, and removes the options.
 
 | The message | The phone |
 | --- | --- |

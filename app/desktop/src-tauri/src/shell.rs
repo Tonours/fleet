@@ -10,6 +10,8 @@ pub(crate) mod phone;
 mod phone {
     use crate::Failure;
 
+    pub fn alert(_: tauri::AppHandle) {}
+
     #[tauri::command]
     pub fn phone_status() -> Option<()> {
         None
@@ -43,11 +45,14 @@ mod phone {
 
 #[tauri::command]
 async fn snapshot(
+    app: tauri::AppHandle,
     target: Target,
     cursor: Option<Cursor>,
     threads: Option<Vec<String>>,
 ) -> Result<Snapshot, Failure> {
-    crate::read(target, cursor, threads.unwrap_or_default()).await
+    let snapshot = crate::read(target, cursor, threads.unwrap_or_default()).await?;
+    phone::alert(app);
+    Ok(snapshot)
 }
 
 #[tauri::command]
@@ -90,7 +95,10 @@ async fn read_attachment_preview(path: String) -> Result<String, Failure> {
 pub fn run() -> tauri::Result<()> {
     let app = tauri::Builder::default();
     #[cfg(target_os = "android")]
-    let app = app.plugin(phone::keys()).plugin(phone::shell());
+    let app = app
+        .plugin(phone::keys())
+        .plugin(phone::alerts())
+        .plugin(phone::shell());
     app.invoke_handler(tauri::generate_handler![
         web_link::open_web_link,
         snapshot,

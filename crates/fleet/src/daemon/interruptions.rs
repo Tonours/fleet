@@ -40,7 +40,7 @@ const IDLE_MS: i64 = 30 * 60_000;
 const STARTING_MS: i64 = 10 * 60_000;
 const BUDGET_MS: i64 = 4 * 60 * 60_000;
 const SPEND_EVERY_MS: i64 = 10 * 60_000;
-/// How many of the requests that wait a phone hears of.
+/// How many of the requests that wait a phone hears of: the newest, so that a new one always rings.
 const MAX_WAITING: usize = 100;
 
 static BLANKS: LazyLock<Regex> = LazyLock::new(|| {
@@ -256,7 +256,7 @@ pub fn waiting_for_owner(storage: &Storage, now: i64) -> Result<Vec<String>, Sto
         }
     }
     waiting.sort_unstable();
-    waiting.truncate(MAX_WAITING);
+    waiting.drain(..waiting.len().saturating_sub(MAX_WAITING));
     Ok(waiting
         .into_iter()
         .map(|(_, key)| sha256_hex(&key)[..16].to_string())

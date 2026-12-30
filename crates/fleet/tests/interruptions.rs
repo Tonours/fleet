@@ -2897,23 +2897,28 @@ fn an_id_changes_when_the_owner_has_to_be_told_again() {
 }
 
 #[test]
-fn a_phone_hears_of_the_hundred_oldest_requests_in_their_order() {
+fn a_phone_hears_of_the_hundred_newest_requests_in_their_order() {
     let seeded = seeded();
     let storage = &*seeded.storage;
     storage.record_proposal(&proposal("P1")).expect("proposal");
     left_to_the_owner(storage, "P1");
     let oldest = waiting(storage);
-    for minutes in 1..=100 {
+    let ask = |minutes: i64| {
         let question = asked(&format!("Q{minutes}"), Some("ex"), now() - minutes * MINUTE);
         ask_escalated(storage, &question, "really?");
-    }
+    };
+    (1..=100).for_each(ask);
     let first = waiting(storage);
     assert_eq!(first.len(), 100);
-    assert_eq!(first[0], oldest[0], "a proposal of the day before");
-    answer(storage, "Q100");
+    assert!(!first.contains(&oldest[0]), "a proposal of the day before");
+    ask(0);
     let next = waiting(storage);
     assert_eq!(next.len(), 100);
-    assert_eq!(next[0], first[0]);
-    assert_eq!(next[1..99], first[2..], "the one after it moves up");
+    assert_eq!(next[..99], first[1..], "the oldest leaves");
     assert!(!first.contains(&next[99]), "the newest comes in last");
+    answer(storage, "Q0");
+    answer(storage, "Q50");
+    let last = waiting(storage);
+    assert_eq!(last.len(), 100);
+    assert_eq!(last[0], oldest[0], "it comes back once there is room");
 }

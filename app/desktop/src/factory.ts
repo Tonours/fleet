@@ -346,6 +346,11 @@ const said: [RegExp, (...values: string[]) => string][] = [
     /^its agent was woken (\d+) times and brought nothing new: look at its thread, then `fleet order retry .*`$/,
     (n) => `Son agent a été réveillé ${n} fois sans rien apporter de nouveau. Regarde son travail, puis relance l’ordre`,
   ],
+  [
+    /^Fleet's own command does not run, so every command of its agent is refused: (.+?)( is gone)?\. Once it runs again, Fleet goes on by itself$/s,
+    (why, gone) =>
+      `La commande de Fleet ne se lance plus. Toutes les commandes de son agent sont refusées. ${gone ? 'Remets ce fichier en place, l’ordre repartira seul' : 'L’ordre repartira seul dès qu’elle marchera'} : ${why}`,
+  ],
   [/^the change still moves after (\d+) (\w+) reviews$/, (n, one) => `Le changement bouge encore après ${n} relectures ${axis(one)}`],
   [/^the (\w+) review still blocks after (\d+) rounds$/, (one, n) => `La relecture ${axis(one)} bloque encore après ${n} tours`],
   [/^the (\w+) review failed (\d+) times: (.+)$/s, (one, n, why) => `La relecture ${axis(one)} a échoué ${n} fois : ${why}`],
@@ -440,6 +445,8 @@ const kinds: Record<string, string> = {
   resume: 'Repris par toi',
   wake: 'Agent réveillé',
   stalled: 'Agent sans résultat, à toi de voir',
+  lost: 'Commande de Fleet en panne, à toi de voir',
+  back: 'Commande de Fleet revenue',
   update: 'Branche mise à jour',
   opened: 'PR sortie du brouillon',
   pull: 'PR relue',

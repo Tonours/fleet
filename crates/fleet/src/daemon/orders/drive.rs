@@ -3,9 +3,10 @@
 
 use super::judge::{CHECKS, PLAN, Piece, RESERVED, Standing};
 use super::look::{CheckState, Pull};
-use super::review::{Axis, unended};
+use super::review::{Axis, cut, unended};
 use super::{Orders, WAKES, asked};
 use crate::daemon::socket::CallResult;
+use crate::harness::run::{ReadCommandOptions, read_command};
 use crate::storage::db::{OrderFact, Storage, StorageError};
 use serde_json::{Value, json};
 use std::rc::Rc;
@@ -15,16 +16,20 @@ const REST_MS: i64 = 180_000;
 /// How long before a wake that finds work in the background of its pane, such as
 /// a server nobody stops.
 const LONGEST_MS: i64 = 9 * REST_MS;
+/// How long Fleet's own command may take to answer nothing: what a guard waits.
+const ANSWERS_MS: u64 = 10_000;
 const WAKE: &str = "wake";
 const STALLED: &str = "stalled";
+const LOST: &str = "lost";
+const BACK: &str = "back";
 
 /// What says that the owner put the order aside, or took it up again.
 const ASIDE: [&str; 2] = ["suspend", "resume"];
 
-/// The facts from the last one back, without the reads of the PR and the time
-/// aside: they say what GitHub or the owner did, not what the agent gave.
+/// The facts from the last one back, without the reads of the PR, the time aside
+/// and the losses of Fleet's own command: nothing of these is what the agent gave.
 fn given(facts: &[OrderFact]) -> impl Iterator<Item = &OrderFact> {
-    let others = |kind: &str| kind == "pull" || ASIDE.contains(&kind);
+    let others = |kind: &str| ["pull", LOST, BACK].contains(&kind) || ASIDE.contains(&kind);
     facts.iter().rev().filter(move |fact| !others(&fact.kind))
 }
 
@@ -52,6 +57,24 @@ fn about(owed: &[(String, String)], pull: Option<&Pull>) -> Value {
 fn is_about(fact: &OrderFact, kind: &str, about: &Value) -> bool {
     let same = |key: &str| fact.body[key] == about[key];
     fact.kind == kind && same("lacks") && same("change")
+}
+
+/// Why the agent can run no command at all: its guard asks Fleet's own first, which
+/// did not run when Fleet last tried it.
+pub fn refused(facts: &[OrderFact]) -> Option<&OrderFact> {
+    let mut tries = facts.iter().rev();
+    let last = tries.find(|fact| [LOST, BACK].contains(&fact.kind.as_str()))?;
+    (last.kind == LOST).then_some(last)
+}
+
+/// Why the order waits for its owner, when it lacks something of such an agent.
+pub fn lost(evidence: &[Piece], facts: &[OrderFact], pull: Option<&Pull>) -> Option<String> {
+    let why = refused(facts)?.body["why"].as_str().unwrap_or_default();
+    (!owed(evidence, pull).is_empty()).then(|| {
+        format!(
+            "Fleet's own command does not run, so every command of its agent is refused: {why}. Once it runs again, Fleet goes on by itself"
+        )
+    })
 }
 
 /// Why the order waits for its owner, when its agent brought nothing new.
@@ -120,12 +143,17 @@ impl Orders {
         let Some(order) = self.storage.order(id)? else {
             return Ok(());
         };
-        let Some(rested) = self.threads.rests(&order.thread)? else {
-            return Ok(());
-        };
+        let facts = self.storage.order_facts(id)?;
         if order.closed_at.is_some() {
             return Ok(());
         }
+        if refused(&facts).is_some() && suspended(&facts).is_none() {
+            self.runs(id, &facts).await?;
+            return Ok(());
+        }
+        let Some(rested) = self.threads.rests(&order.thread)? else {
+            return Ok(());
+        };
         let (judgement, pull) = self.judged(&order)?;
         let owed = owed(&judgement.evidence, pull.as_ref());
         if owed.is_empty() || judgement.hold.is_some() || judgement.suspended.is_some() {
@@ -133,7 +161,6 @@ impl Orders {
         }
         let mut body = about(&owed, pull.as_ref());
         let wakes = asked(&order.recipe).map_or(WAKES, |asked| asked.added.wakes.unwrap_or(WAKES));
-        let facts = self.storage.order_facts(id)?;
         // Red checks do not hide a review of the version before.
         if Axis::ALL
             .iter()
@@ -149,7 +176,10 @@ impl Orders {
         {
             return Ok(());
         }
-        // The look at the pane left time for the owner, or for a step.
+        if !self.runs(id, &facts).await? {
+            return Ok(());
+        }
+        // Both looks left time for the owner, or for a step.
         let Some(thread) = self.storage.thread(&order.thread)? else {
             return Ok(());
         };
@@ -159,7 +189,10 @@ impl Orders {
         if moved || (self.stopping)() || self.storage.paused()? {
             return Ok(());
         }
-        if woken >= wakes {
+        // The last wake before a loss may have been in vain: one more is due.
+        let mut since = facts.iter().rev().map(|fact| fact.kind.as_str());
+        let back = since.find(|kind| [WAKE, BACK].contains(kind)) == Some(BACK);
+        if woken >= wakes && !back {
             body["woken"] = json!(woken);
             self.note(id, STALLED, &body)?;
             return Ok(());
@@ -167,6 +200,9 @@ impl Orders {
         let mut event = String::from(
             "your order is not finished, and what it lacks is yours to give. `fleet order status` shows it in full; if you cannot give it, ask the owner with `fleet question`.",
         );
+        if back {
+            event.push_str(" Fleet's own command was missing, so yours were refused: it is back.");
+        }
         for (name, why) in &owed {
             event.push_str(&format!("\n  - {name}: {why}"));
         }
@@ -175,6 +211,56 @@ impl Orders {
             .record_run_wake(&thread, &format!("order:{id}:{}", facts.len()), event);
         self.note(id, WAKE, &body)?;
         Ok(())
+    }
+
+    /// Whether Fleet's own command runs for the guard of each agent. The record says
+    /// when it is lost and when it is back.
+    async fn runs(&self, id: &str, facts: &[OrderFact]) -> CallResult<bool> {
+        let answer = self.answers().await;
+        if (self.stopping)() {
+            return Ok(false);
+        }
+        let lost = refused(facts);
+        let Err((gone, why)) = answer else {
+            if lost.is_some() {
+                self.note(id, BACK, &json!({}))?;
+            }
+            return Ok(true);
+        };
+        let gone = json!(gone);
+        // The words of the same failure can change each time, such as its pid.
+        if lost.is_none_or(|last| last.body["gone"] != gone) {
+            self.note(id, LOST, &json!({ "gone": gone, "why": why }))?;
+        }
+        Ok(false)
+    }
+
+    /// Asks Fleet's own command what a guard does, of no tool. Which file of it is
+    /// gone, if one is, and why it did not run.
+    async fn answers(&self) -> Result<(), (Option<String>, String)> {
+        // A guard drops the allow list that it inherits.
+        let env = std::env::vars().filter(|(name, _)| name != "FLEET_ALLOW");
+        let options = ReadCommandOptions {
+            env: Some(env.collect()),
+            stdin: Some(String::new()),
+            ..ReadCommandOptions::default()
+        };
+        let fleet = self.fleet[0].to_string_lossy();
+        let ran = read_command(&fleet, &["hook".into()], ANSWERS_MS, Some(&options)).await;
+        // It has nothing to say of no tool, and a guard refuses what it cannot read.
+        let ran = ran.and_then(|said| match said.trim() {
+            "" => Ok(()),
+            said => Err(format!("{fleet} answers {said}")),
+        });
+        ran.map_err(|why| {
+            let mut files = self.fleet.iter().filter(|file| !file.exists());
+            let gone = files.next().map(|file| file.display().to_string());
+            let why = match &gone {
+                Some(file) => format!("{file} is gone"),
+                None => cut(&why),
+            };
+            (gone, why)
+        })
     }
 }
 

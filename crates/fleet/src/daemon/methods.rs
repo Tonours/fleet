@@ -3,8 +3,8 @@
 use super::asks::{optional_text, record, text, thread_activities, to_json};
 use super::board::{BoardDeps, board_for, board_item};
 use super::daemon::{
-    Core, DaemonOptions, async_method, config_applied, context_pane_states, no_params, sync_method,
-    timeline,
+    Core, DaemonOptions, async_method, cli_path, config_applied, context_pane_states, no_params,
+    sync_method, timeline,
 };
 use super::desktop_access::DesktopAccess;
 use super::desktop_blockages::DesktopBlockages;
@@ -647,6 +647,7 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
             lines: options.config_dir.join("workflows"),
             homes: core.homes.clone(),
             reading: Rc::clone(&spend_lock),
+            fleet: [options.data_dir.join("bin/fleet"), cli_path(&options.cli)],
         },
     )));
     if let Some(orders) = orders_slot.get() {

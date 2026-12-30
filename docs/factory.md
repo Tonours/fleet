@@ -63,6 +63,7 @@ Fleet counts the tokens of an order that no cache gave, in the whole and in each
 | Two reviewers failed | Mend why, such as an expired login, then `fleet order retry` |
 | The second round of a review blocks, and only the agent answered it | Read the objection and the answer, which nobody checked. `fleet order retry` has the change checked once more, or merge the PR on GitHub as it is ([ADR 0068](adr/0068-an-objection-that-only-its-author-answered-waits-for-the-owner.md)) |
 | Three wakes brought nothing | Look at the thread, then `fleet order retry` |
+| Fleet's own command does not run, so its agent can run nothing | Put back the file that the reason names, which a security tool may have removed. The order then goes on by itself |
 | The PR was closed | Reopen it, or abandon the order |
 | Several open PRs come from its folder | Fleet counts the PRs of every branch that the folder was ever on, and names them. Close all but the one that carries the order, without merging them: such a merge would end the order. Their work can go out again from a branch that the folder was never on |
 

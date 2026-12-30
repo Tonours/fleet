@@ -147,14 +147,3 @@ pub async fn phone_forget(keystore: State<'_, Keystore>) -> Result<(), Failure> 
     phone::forget()?;
     Ok(keystore.forget().await?)
 }
-
-impl From<SignFailure> for Failure {
-    fn from(failure: SignFailure) -> Self {
-        match failure {
-            SignFailure::Locked => Self::Locked,
-            SignFailure::Canceled => Self::Canceled,
-            SignFailure::Invalidated => Self::Invalidated,
-            SignFailure::Unavailable => Self::Unavailable,
-        }
-    }
-}

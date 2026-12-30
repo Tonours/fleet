@@ -99,12 +99,13 @@ pub async fn pair_start(code: String, phone: String) -> Result<Pairing, Failure>
     let here = self::phone()?;
     let canceled = here.canceled.notified();
     tokio::select! {
+        biased;
+        () = canceled => Err(Failure::Canceled),
         enrolled = timeout(DEADLINE, enroll(here, &code, phone)) => {
             let (pairing, pending) = enrolled.map_err(|_| Failure::Timeout)??;
             *here.pending() = Some(pending);
             Ok(pairing)
         }
-        () = canceled => Err(Failure::Canceled),
     }
 }
 

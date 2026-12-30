@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { changes, mistakes, refusal, slugOf, troubleOf, written } from '../src/line.ts';
 import { age, draftOf, factText, fails, sameAs, costOf, say, span } from '../src/factory.ts';
-import { detailed, doing, flowOf, main, tell, wayBack } from '../src/flow.ts';
+import { cautionOf, detailed, doing, flowOf, main, tell, wayBack } from '../src/flow.ts';
 
 const daemon = (file) => readFileSync(new URL('../../../crates/fleet/src/daemon/' + file, import.meta.url), 'utf8');
 /** The part of a file from one item to the next one. */
@@ -162,6 +162,27 @@ test('what waits for the owner is one sentence, then what to do', () => {
   const merge = order('ready', { who: 'owner', action: 'merge x on GitHub', pr: { weakened: ['a.test.ts'] } });
   assert.match(tell(merge, flowOf(merge), 'Claude')[1], /regarde d’abord a\.test\.ts/);
   assert.match(tell(order('building'), flowOf(order('building')), 'Codex').join(' '), /^Codex écrit le code\. Ensuite : .* Tu n’as rien à faire\.$/);
+});
+
+test('an order whose base requires no check says that its proof is weaker', () => {
+  const caution = 'main requires no check on GitHub, so every one that reports on the PR counts instead. This proves less: one that the change removes or turns off would not be missed';
+  const pr = { weakened: ['a.test.ts', '.github/workflows/ci.yml (CI)'] };
+  assert.equal(cautionOf(order('building')), undefined);
+  assert.equal(cautionOf(order('delivered', { caution, pr })), undefined);
+  assert.equal(
+    cautionOf(order('planning', { caution })),
+    'Preuve plus faible : main n’exige aucun contrôle sur GitHub. Fleet compte tous ceux qui tournent sur la PR, mais ne verrait pas qu’elle en retire ou en désactive un.',
+  );
+  assert.match(cautionOf(order('checking', { caution, pr })), / Cette PR change sa CI : \.github\/workflows\/ci\.yml\.$/);
+  // Once it is ready, its last sentence names them.
+  const ready = order('ready', { who: 'owner', action: 'merge x on GitHub', caution, pr });
+  assert.doesNotMatch(cautionOf(ready), /change sa CI/);
+  assert.equal(tell(ready, flowOf(ready), 'Claude')[1], 'Elle touche à ce qui la vérifie, regarde d’abord a.test.ts, .github/workflows/ci.yml (CI).');
+  // Before Fleet takes it out of draft, or put aside, nothing else does.
+  for (const other of [{ who: 'fleet', action: 'takes https://github.com/acme/web/pull/7 out of draft' }, { who: 'owner', action: 'merge x on GitHub', suspended: 'later' }])
+    assert.match(cautionOf(order('ready', { ...other, caution, pr })), /change sa CI/);
+  // An older daemon holds every order of such a branch.
+  assert.match(say('main requires no status check, so nothing proves the change: add a rule on GitHub'), /^main n’exige aucun contrôle/);
 });
 
 test('lengths and facts are said in words', () => {

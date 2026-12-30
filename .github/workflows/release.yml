@@ -210,29 +210,46 @@ jobs:
         with:
           path: ${{ runner.temp }}/release
           merge-multiple: true
-      - name: Wait for the main CI run of the tagged commit
+      - name: Wait for both runs of the tagged commit on main
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           find_run() {
-            gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch main --event push --commit "$GITHUB_SHA" --limit 1 --json databaseId --jq '.[0].databaseId // empty'
+            gh run list --repo "$GITHUB_REPOSITORY" --workflow "$1" --branch main --event push --commit "$GITHUB_SHA" --limit 1 --json databaseId --jq '.[0].databaseId // empty'
           }
-          for _ in $(seq 10); do
-            run="$(find_run)"
-            [ -n "$run" ] && break
-            sleep 30
-          done
-          if [ -z "$run" ]; then
-            echo "No CI run on main for $GITHUB_SHA. Release a commit that was the tip of a push to main, once its CI run has started." >&2
-            exit 1
-          fi
-          gh run watch --repo "$GITHUB_REPOSITORY" "$run" --exit-status --interval 30
-          attempt="$(gh run view --repo "$GITHUB_REPOSITORY" "$run" --json attempt --jq .attempt)"
-          verdict="$(gh run view --repo "$GITHUB_REPOSITORY" "$run" --attempt "$attempt" --json conclusion,jobs --jq '"\(.conclusion) \([.jobs[] | select(.name == "macos" or .name == "linux").conclusion] | join(" "))"')"
-          latest="$(gh run view --repo "$GITHUB_REPOSITORY" "$run" --json attempt --jq .attempt)"
-          newest="$(find_run)"
-          if [ "$verdict" != "success success success" ] || [ "$latest" != "$attempt" ] || [ "$newest" != "$run" ]; then
-            echo "CI run $run attempt $attempt: run, linux and macos jobs $verdict, latest attempt $latest, newest run $newest. Re-run all jobs of the newest CI run, then of this workflow." >&2
+          await() {
+            for _ in $(seq 10); do
+              run="$(find_run "$1")"
+              [ -n "$run" ] && break
+              sleep 30
+            done
+            if [ -z "$run" ]; then
+              echo "No $1 run on main for $GITHUB_SHA. Release a commit that was the tip of a push to main, once its runs have started." >&2
+              exit 1
+            fi
+            gh run watch --repo "$GITHUB_REPOSITORY" "$run" --interval 30
+          }
+          newest() {
+            run="$(find_run "$1")"
+            echo "$run $(gh run view --repo "$GITHUB_REPOSITORY" "$run" --json attempt --jq .attempt)"
+          }
+          require() {
+            verdict="$(gh run view --repo "$GITHUB_REPOSITORY" "$2" --attempt "$3" --json conclusion,jobs --jq '"run=\(.conclusion) \([.jobs[] | select(.name | IN("linux", "macos", "desktop")) | "\(.name)=\(.conclusion)"] | sort | join(" "))"')"
+            if [ "$verdict" != "$4" ]; then
+              echo "$1 run $2 attempt $3: $verdict instead of $4. Re-run all jobs of that run, then of this workflow." >&2
+              exit 1
+            fi
+          }
+          # Both have ended before either is read: a run started again during the wait for the other is seen.
+          await ci.yml
+          await desktop.yml
+          ci="$(newest ci.yml)"
+          desktop="$(newest desktop.yml)"
+          require ci.yml $ci "run=success linux=success macos=success"
+          require desktop.yml $desktop "run=success desktop=success"
+          now="$(newest ci.yml), $(newest desktop.yml)"
+          if [ "$now" != "$ci, $desktop" ]; then
+            echo "The newest runs and attempts of ci.yml and desktop.yml were $ci, $desktop and are $now now. Once both have ended, re-run all jobs of this workflow." >&2
             exit 1
           fi
       - name: Publish the release with its files

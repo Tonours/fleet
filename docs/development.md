@@ -269,18 +269,18 @@ Each case starts its own core under a scratch `/tmp/fh-*` root: its own `HOME`, 
 
 ## Release
 
-Run the herdr smoke test before tagging the commit to release. Tag a commit that was the tip of a push to `main`, such as a merged pull request: GitHub starts a CI run for the tip of each push only, and none when the push skips CI (`[skip ci]`).
+Run the herdr smoke test before tagging the commit to release. Tag a commit that was the tip of a push to `main`, such as a merged pull request: GitHub starts `ci.yml` and `desktop.yml` for the tip of each push only, and neither when the push skips CI (`[skip ci]`).
 
-The release workflow builds in four jobs without write access: `macos` and `linux` for the binaries, `desktop-macos` and `desktop-linux` for the window. Once all four pass, its `publish` job runs on a fresh runner, without the tagged commit's code: it waits for that commit's newest CI run on `main` and publishes the release only when the latest attempt of that run succeeded with its `macos` and `linux` jobs. Otherwise it publishes nothing: re-run all jobs of that CI run (GitHub allows it for 30 days), then all jobs of the release workflow, or release a newer commit that has a CI run.
+The release workflow builds in four jobs without write access: `macos` and `linux` for the binaries, `desktop-macos` and `desktop-linux` for the window. Once all four pass, its `publish` job runs on a fresh runner, without the tagged commit's code: it waits until that commit's newest runs of `ci.yml` and `desktop.yml` on `main` have ended, then publishes the release only when the latest attempt of both succeeded, with the `linux` and `macos` jobs of the first and the `desktop` job of the second. Otherwise it publishes nothing and names the run at fault: re-run all jobs of that run (GitHub allows it for 30 days), then all jobs of the release workflow, or release a newer commit that has both runs.
 
-GitHub runs the release workflow of the tagged commit, so the gate stops a release of a commit whose CI failed, not of a commit that changes its own release workflow. A release of a commit older than this gate builds without it, so run the native checks by hand first:
+GitHub runs the release workflow of the tagged commit, so the gate stops a release of a commit whose checks failed, not of a commit that changes its own release workflow. In the settings of the repository, a tag ruleset on `v*` that restricts updates and deletions keeps a tag on the commit it was built from.
+
+The workflow of an older commit has no gate, or one that reads `ci.yml` alone. To release such a commit, check by hand that its last [desktop run](../.github/workflows/desktop.yml) on `main` passed, and run the native checks first:
 
 ```sh
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked --no-fail-fast
 ```
-
-That gate reads `ci.yml` alone. Check by hand that the last [desktop run](../.github/workflows/desktop.yml) on `main` passed: it starts only when its paths change.
 
 1. In a pull request, raise `version` in the root `Cargo.toml` and run `cargo check` to carry it into `Cargo.lock`. The desktop packages take this version too.
 2. Once merged, tag that commit with the same version:
@@ -290,7 +290,7 @@ That gate reads `ci.yml` alone. Check by hand that the last [desktop run](../.gi
    git push origin v<version>
    ```
 
-The [release workflow](../.github/workflows/release.yml) runs for `v1.2.3` tags only, not for prereleases, and refuses a tag that does not match `Cargo.toml` or that moved during the build. It takes about 15 minutes, plus the wait for CI, then publishes the release with generated notes and these files:
+The [release workflow](../.github/workflows/release.yml) runs for `v1.2.3` tags only, not for prereleases, and refuses a tag that does not match `Cargo.toml` or that moved during the build. It takes about 15 minutes, plus the wait for both runs, then publishes the release with generated notes and these files:
 
 | File | Content |
 | --- | --- |

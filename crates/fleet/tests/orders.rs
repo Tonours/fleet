@@ -616,6 +616,15 @@ const PROVEN: &str = r#"{"schema_version":1,"tiers":{"standard":{"evidence":[
     {"name":"checks.required","from":"github"}]}},
     "tier_floors":{"match":"whole-path-part-any-depth-ignore-case","high-risk":["scripts","sécurité"]}}"#;
 
+/// The same origin, under a path that reads as `acme/web` on GitHub.
+fn named_origin(made: &Repos) -> String {
+    let named = format!("{}.d/github.com/acme", made.origin);
+    std::fs::create_dir_all(&named).expect("folder");
+    let named = format!("{named}/web.git");
+    std::os::unix::fs::symlink(&made.origin, &named).expect("link");
+    named
+}
+
 /// An order whose branch holds one commit, on an origin that reads as `acme/web`.
 struct Line {
     made: Repos,
@@ -634,10 +643,7 @@ impl Line {
     /// With what the project adds to the recipe, when it adds something.
     async fn with(recipe_text: &str, added: Option<&Value>) -> Self {
         let made = repos();
-        let named = format!("{}.d/github.com/acme", made.origin);
-        std::fs::create_dir_all(&named).expect("folder");
-        let named = format!("{named}/web.git");
-        std::os::unix::fs::symlink(&made.origin, &named).expect("link");
+        let named = named_origin(&made);
         git(&made.clone, &["remote", "set-url", "origin", &named]);
         let env = setup(vec![spec(&made.clone)]);
         recipe(&env, recipe_text);
@@ -944,12 +950,9 @@ fn an_order_is_held_for_its_owner_when_no_more_work_can_help() {
     run(async {
         let line = Line::new(PROVEN).await;
         line.hand_plan();
-        let unasked =
-            |pull: &mut Value| pull["baseRef"]["rules"] = json!({"totalCount": 0, "nodes": []});
         let closed = |pull: &mut Value| pull["state"] = json!("CLOSED");
         let second = line.pull(|pull| pull["number"] = json!(8));
         for (pulls, why) in [
-            (vec![line.pull(unasked)], "requires no status check"),
             (vec![line.pull(closed)], "PR #7 is closed"),
             (vec![line.pull(|_| {}), second], "2 open PRs"),
         ] {
@@ -983,6 +986,598 @@ fn an_order_is_held_for_its_owner_when_no_more_work_can_help() {
             assert_eq!(raised["phase"], "reviewing");
             git(&line.dir, &["reset", "--quiet", "--hard", &clean]);
         }
+    });
+}
+
+/// The jobs of GitHub Actions on a commit: a name, the suite they are of and how they
+/// ended; "" still runs.
+fn jobs(all: &[(&str, i64, &str)]) -> Value {
+    let mut told = runs(
+        &all.iter()
+            .map(|(name, _, end)| (*name, 15, *end))
+            .collect::<Vec<_>>(),
+    );
+    for (node, (_, suite, _)) in told["nodes"]
+        .as_array_mut()
+        .expect("nodes")
+        .iter_mut()
+        .zip(all)
+    {
+        node["checkSuite"]["databaseId"] = json!(suite);
+    }
+    told
+}
+
+/// The suite of a run of the workflow `ci`: its number and how it ended; "" goes on.
+fn suite(id: i64, number: i64, conclusion: &str) -> Value {
+    let ended = (!conclusion.is_empty()).then_some(conclusion);
+    json!({"databaseId": id, "status": if ended.is_some() { "COMPLETED" } else { "QUEUED" },
+        "conclusion": ended, "app": {"databaseId": 15}, "workflowRun": {
+            "runNumber": number, "event": "pull_request", "workflow": {"databaseId": 1, "name": "ci"}}})
+}
+
+fn unruled(pull: &mut Value) {
+    pull["baseRef"]["rules"] = json!({"totalCount": 0, "nodes": []});
+}
+
+const SECOND: i64 = 1_000;
+
+impl Line {
+    /// GitHub, once `main` requires nothing: the PR, and the suites of its head commit.
+    fn shows(&self, pull: Value, suites: &[Value]) {
+        let head = format!("head={}", pull["headRefOid"].as_str().expect("a head"));
+        self.answer(&[pull]);
+        let read = self.gh.state()["stdout"].clone();
+        let list = json!({"totalCount": suites.len(), "nodes": suites});
+        let list = json!({"data": {"repository": {"object": {"checkSuites": list}}}});
+        self.gh.set(&json!({"routes": [
+            {"argv": ["api", "graphql", "-f", head], "stdout": list.to_string()},
+            {"argv": ["api", "graphql"], "stdout": read},
+        ]}));
+    }
+
+    /// What the last read showed, and its commit, were first seen that much earlier.
+    fn ages(&self, ms: i64) {
+        for key in ["head", "since"] {
+            let sql = format!(
+                "UPDATE factory_orders SET seen = json_set(seen, '$.unruled.{key}', json_extract(seen, '$.unruled.{key}') - ?1)"
+            );
+            db(&self.env).execute(&sql, [ms]).expect("an older read");
+        }
+    }
+
+    /// The order after a read of these jobs, which nothing requires.
+    async fn unruled(&self, jobs: Value, suites: &[Value]) -> Value {
+        self.shows(
+            self.pull(|pull| {
+                unruled(pull);
+                set_runs(pull, jobs);
+            }),
+            suites,
+        );
+        let orders = self.orders();
+        orders.sweep().await.expect("sweep");
+        show(&orders, &self.id)
+    }
+}
+
+fn action(shown: &Value) -> &str {
+    shown["next"]["action"].as_str().expect("action")
+}
+
+#[test]
+fn a_base_that_requires_no_check_takes_every_one_that_reported() {
+    run(async {
+        let line = Line::new(PROVEN).await;
+        line.hand_plan();
+        let over = [suite(1, 1, "SUCCESS")];
+        let status = |state: &str| {
+            let mut all = jobs(&[("lint", 1, "SUCCESS")]);
+            let nodes = all["nodes"].as_array_mut().expect("nodes");
+            nodes.push(json!({"context": "ci/other", "state": state}));
+            all["totalCount"] = json!(2);
+            all
+        };
+        let with = |end| jobs(&[("lint", 1, "SUCCESS"), ("test", 1, end)]);
+        for (all, who, why) in [
+            (with(""), "github", "test runs"),
+            (with("FAILURE"), "agent", "test failed"),
+            (with("TIMED_OUT"), "agent", "test failed"),
+            (status("PENDING"), "github", "ci/other runs"),
+            (status("EXPECTED"), "github", "ci/other runs"),
+            (status("ERROR"), "agent", "ci/other failed"),
+        ] {
+            line.unruled(all.clone(), &over).await;
+            line.ages(3_600 * SECOND);
+            let shown = line.unruled(all, &over).await;
+            assert_eq!(shown["phase"], "checking", "{why}");
+            assert_eq!(shown["next"]["who"], who, "{shown}");
+            assert_eq!(action(&shown), format!("checks.required: {why}"));
+            assert!(shown["hold"].is_null(), "{shown}");
+        }
+
+        // All green on a commit that is young: a CI can take a moment to report.
+        line.commit("again.txt");
+        let green = |more: &[(&str, i64, &str)]| {
+            let all = [
+                ("lint", 1, "SUCCESS"),
+                ("test", 1, "SUCCESS"),
+                ("deploy", 1, "SKIPPED"),
+            ];
+            jobs(&[&all[..], more].concat())
+        };
+        let shown = line.unruled(green(&[]), &over).await;
+        assert_eq!(shown["phase"], "checking", "{shown}");
+        assert_eq!(shown["next"]["who"], "github");
+        assert_eq!(
+            action(&shown),
+            "checks.required: 2 passed, and another can still come"
+        );
+        line.ages(120 * SECOND);
+        assert_eq!(line.unruled(green(&[]), &over).await["phase"], "checking");
+        line.ages(60 * SECOND);
+        let ready = line.unruled(green(&[]), &over).await;
+        assert_eq!(ready["phase"], "ready", "{ready}");
+        let caution = ready["caution"].as_str().expect("caution");
+        assert!(
+            caution.starts_with("main requires no check on GitHub"),
+            "{caution}"
+        );
+        let piece = &ready["evidence"][1];
+        assert_eq!(piece["name"], "checks.required");
+        assert_eq!(piece["state"], "given");
+        assert_eq!(
+            piece["why"],
+            "main requires no check: 2 passed on this commit"
+        );
+
+        // One that comes later still counts, and starts the wait again.
+        let shown = line.unruled(green(&[("docs", 1, "")]), &over).await;
+        assert_eq!(action(&shown), "checks.required: docs runs");
+        for (ages, phase) in [(0, "checking"), (30, "checking"), (30, "ready")] {
+            line.ages(ages * SECOND);
+            let shown = line.unruled(green(&[("docs", 1, "SUCCESS")]), &over).await;
+            assert_eq!(shown["phase"], phase, "{ages}: {shown}");
+        }
+        let shown = line.unruled(green(&[("docs", 1, "FAILURE")]), &over).await;
+        assert_eq!(shown["phase"], "checking");
+        assert_eq!(action(&shown), "checks.required: docs failed");
+    });
+}
+
+#[test]
+fn a_workflow_counts_until_it_is_over_and_by_its_last_run() {
+    run(async {
+        let line = Line::new(PROVEN).await;
+        line.hand_plan();
+        let other = json!({"databaseId": 9, "status": "QUEUED", "conclusion": null,
+            "app": {"databaseId": 99}, "workflowRun": null});
+        let hand = |id: i64, number: i64, conclusion: &str| {
+            let mut suite = suite(id, number, conclusion);
+            suite["workflowRun"]["event"] = json!("workflow_dispatch");
+            suite
+        };
+        let by_hand = |conclusion: &str| hand(4, 3, conclusion);
+        let broken = {
+            let mut suite = suite(3, 1, "STARTUP_FAILURE");
+            suite["workflowRun"]["workflow"] = json!({"databaseId": 2, "name": "deploy"});
+            suite
+        };
+        let done = || suite(2, 2, "SUCCESS");
+        let with = |more: &[(&'static str, i64, &'static str)]| {
+            let green = [("lint", 2, "SUCCESS"), ("test", 2, "SUCCESS")];
+            jobs(&[&green[..], more].concat())
+        };
+        for (what, all, suites, why) in [
+            (
+                "an app that runs nothing here waits for ever",
+                with(&[]),
+                vec![done(), other],
+                "",
+            ),
+            (
+                "a job that needs another is listed in its turn",
+                with(&[]),
+                vec![suite(2, 2, "")],
+                "ci runs",
+            ),
+            (
+                "a workflow has listed no job yet",
+                with(&[]),
+                vec![done(), by_hand("")],
+                "ci runs",
+            ),
+            (
+                "a workflow that cannot start lists none",
+                with(&[]),
+                vec![done(), broken],
+                "deploy failed",
+            ),
+            (
+                "a run replaced by a newer one ends cancelled, with a red verdict",
+                with(&[("lint", 1, "CANCELLED"), ("test", 1, "FAILURE")]),
+                vec![suite(1, 1, "CANCELLED"), done()],
+                "",
+            ),
+            (
+                "one cancelled before its first job is replaced too",
+                with(&[]),
+                vec![suite(1, 1, "CANCELLED"), done()],
+                "",
+            ),
+            (
+                "the newer run skipped the job: nothing replaced it",
+                jobs(&[
+                    ("lint", 2, "SUCCESS"),
+                    ("test", 2, "SKIPPED"),
+                    ("test", 1, "CANCELLED"),
+                ]),
+                vec![suite(1, 1, "CANCELLED"), done()],
+                "test failed",
+            ),
+            (
+                "a run that failed counts no more once the same change ran again",
+                with(&[("test", 1, "FAILURE")]),
+                vec![suite(1, 1, "FAILURE"), done()],
+                "",
+            ),
+            (
+                "a run that a newer one follows can still list a job",
+                with(&[("lint", 1, "SUCCESS")]),
+                vec![suite(1, 1, ""), done()],
+                "ci runs",
+            ),
+            (
+                "the job that it runs was done again: it can still list another",
+                with(&[("test", 1, "")]),
+                vec![suite(1, 1, ""), done()],
+                "2 passed, and another can still come",
+            ),
+            (
+                "a run that failed lists no job that did: which one is not known",
+                with(&[("lint", 1, "SUCCESS")]),
+                vec![suite(1, 1, "FAILURE"), done()],
+                "ci failed",
+            ),
+            (
+                "its next job is not listed yet: nothing replaced it",
+                jobs(&[("lint", 2, "SUCCESS"), ("test", 1, "FAILURE")]),
+                vec![suite(1, 1, "FAILURE"), suite(2, 2, "")],
+                "test failed",
+            ),
+            (
+                "two runs started by hand can have other inputs",
+                jobs(&[("test", 1, "FAILURE"), ("test", 2, "SUCCESS")]),
+                vec![hand(1, 1, "FAILURE"), hand(2, 2, "SUCCESS")],
+                "test failed",
+            ),
+            (
+                "started by hand again, a cancelled one is replaced",
+                jobs(&[("test", 1, "CANCELLED"), ("test", 2, "SUCCESS")]),
+                vec![hand(1, 1, "CANCELLED"), hand(2, 2, "SUCCESS")],
+                "",
+            ),
+            (
+                "another event is another run, not a newer one",
+                with(&[("test", 4, "CANCELLED")]),
+                vec![done(), by_hand("CANCELLED")],
+                "test failed",
+            ),
+            (
+                "nothing followed the one that was cancelled",
+                with(&[]),
+                vec![done(), by_hand("CANCELLED")],
+                "ci failed",
+            ),
+        ] {
+            line.unruled(all.clone(), &suites).await;
+            line.ages(180 * SECOND);
+            let shown = line.unruled(all, &suites).await;
+            if why.is_empty() {
+                assert_eq!(shown["phase"], "ready", "{what}: {shown}");
+            } else {
+                assert_eq!(shown["phase"], "checking", "{what}: {shown}");
+                assert_eq!(action(&shown), format!("checks.required: {why}"), "{what}");
+            }
+        }
+    });
+}
+
+#[test]
+fn a_pr_without_any_check_waits_then_calls_its_owner_until_one_reports() {
+    run(async {
+        let line = Line::new(PROVEN).await;
+        line.hand_plan();
+        for none in [jobs(&[]), jobs(&[("lint", 1, "SKIPPED")])] {
+            // Each version starts its own wait.
+            line.commit(&format!("{}.txt", none["totalCount"]));
+            let shown = line.unruled(none.clone(), &[]).await;
+            assert!(shown["hold"].is_null(), "CI can take a moment: {shown}");
+            assert_eq!(shown["next"]["who"], "github", "{shown}");
+            assert_eq!(action(&shown), "checks.required: no check has run yet");
+            line.ages(540 * SECOND);
+            assert!(line.unruled(none.clone(), &[]).await["hold"].is_null());
+            line.ages(60 * SECOND);
+            let shown = line.unruled(none, &[]).await;
+            let hold = shown["hold"].as_str().expect("hold");
+            assert!(
+                hold.starts_with("no check ran on PR #7 and main requires none"),
+                "{hold}"
+            );
+            assert!(hold.contains("no administrator rights"), "{hold}");
+            assert_eq!(shown["phase"], "checking");
+            assert_eq!(shown["next"]["who"], "owner");
+            assert_eq!(told(&line.env), [hold]);
+
+            // Nobody has to say that it goes on.
+            let shown = line.unruled(jobs(&[("test", 1, "")]), &[]).await;
+            assert!(shown["hold"].is_null(), "{shown}");
+            assert_eq!(action(&shown), "checks.required: test runs");
+            assert!(told(&line.env).is_empty());
+        }
+        // Its owner can take it out of draft, for a CI that skips drafts.
+        let open = line.pull(|pull| {
+            unruled(pull);
+            pull["isDraft"] = json!(false);
+            set_runs(pull, jobs(&[("test", 1, "SUCCESS")]));
+        });
+        line.shows(open, &[]);
+        let orders = line.orders();
+        orders.sweep().await.expect("sweep");
+        line.ages(180 * SECOND);
+        orders.sweep().await.expect("sweep");
+        let shown = show(&orders, &line.id);
+        assert_eq!(
+            action(&shown),
+            "merge https://github.com/acme/web/pull/7 on GitHub"
+        );
+    });
+}
+
+#[test]
+fn an_agent_is_left_alone_while_a_check_can_still_come() {
+    run(async {
+        let made = Reviewed::new().await;
+        for jobs in [jobs(&[]), jobs(&[("test", 1, "SUCCESS")])] {
+            let pull = made.line.pull(|pull| {
+                unruled(pull);
+                set_runs(pull, jobs);
+            });
+            made.line.shows(pull, &[]);
+            made.asleep(|_| true).await;
+            let shown = made.asleep(|_| true).await;
+            assert_eq!(shown["next"]["who"], "github", "{shown}");
+            assert!(wakes(&made.line.env).is_empty());
+            assert!(made.calls().is_empty(), "no review either");
+        }
+        // Once they are all there is, what is left is its own.
+        made.line.ages(180 * SECOND);
+        made.asleep(|_| wakes(&made.line.env).len() == 1).await;
+        let event = &wakes(&made.line.env)[0];
+        assert!(event.contains("review.spec"), "{event}");
+        // Two workflows have a job of the same name: one failed, the other runs.
+        for (other, woken) in [("", 1), ("SUCCESS", 2)] {
+            let both = jobs(&[("test", 1, "FAILURE"), ("test", 2, other)]);
+            let pull = made.line.pull(|pull| {
+                unruled(pull);
+                set_runs(pull, both);
+            });
+            made.line.shows(pull, &[]);
+            made.asleep(|_| true).await;
+            let shown = made.asleep(|_| wakes(&made.line.env).len() >= woken).await;
+            let left = action(&shown);
+            assert!(left.ends_with("checks.required: test failed"), "{left}");
+            assert_eq!(wakes(&made.line.env).len(), woken, "{other}");
+        }
+    });
+}
+
+#[test]
+fn an_order_held_by_an_older_fleet_goes_on_without_a_new_build() {
+    run(async {
+        let made = Reviewed::new().await;
+        made.reports("logic", Some(&report(&[], "")));
+        let green = made.line.pull(|pull| {
+            unruled(pull);
+            let ran = [("test", 1, "SUCCESS"), ("deploy", 1, "SKIPPED")];
+            set_runs(pull, jobs(&ran));
+        });
+        made.line.shows(green, &[suite(1, 1, "SUCCESS")]);
+        let said = json!({"checks": "all pass", "spec": "as asked", "noThreat": "no input"});
+        let thread = made.line.thread();
+        let shown = made.orders.submit(&thread, Some(&said)).await;
+        assert_eq!(shown.expect("handed over")["phase"], "checking");
+        // The PR as the version before kept it: no check that it knew of.
+        let older = "UPDATE factory_orders SET seen = json_set(json_remove(seen, '$.unruled'), '$.checks', json('[]'))";
+        db(&made.line.env)
+            .execute(older, [])
+            .expect("an older record");
+        let orders = made.line.orders();
+        orders.sweep().await.expect("sweep");
+        assert!(made.calls().is_empty(), "a check can still come");
+        assert_eq!(show(&orders, &made.line.id)["next"]["who"], "github");
+        made.line.ages(180 * SECOND);
+        orders.sweep().await.expect("sweep");
+        for _ in 0..500 {
+            if state_of(&show(&orders, &made.line.id), "review.logic") == "given" {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        let shown = show(&orders, &made.line.id);
+        assert_eq!(made.calls(), ["logic claude opus openai 0"]);
+        assert_eq!(shown["phase"], "ready", "{shown}");
+        let facts = shown["facts"].as_array().expect("facts");
+        let handed = facts.iter().filter(|fact| fact["kind"] == "submit");
+        assert_eq!(handed.count(), 1, "its agent did nothing more");
+        let intent = std::fs::read_to_string(made.scripts.join("intent")).expect("intent");
+        assert!(
+            intent.contains("main requires no check on GitHub"),
+            "{intent}"
+        );
+        assert!(
+            !intent.contains("The checks that GitHub requires"),
+            "{intent}"
+        );
+        assert!(intent.contains("a skipped one proves nothing"), "{intent}");
+    });
+}
+
+#[test]
+fn a_start_says_at_once_that_its_base_requires_no_check() {
+    run(async {
+        let ruled = json!({"totalCount": 1, "nodes": [{"type": "REQUIRED_STATUS_CHECKS", "parameters":
+            {"requiredStatusChecks": [{"context": "test", "integrationId": 15}]}}]});
+        let bare = json!({"totalCount": 0, "nodes": []});
+        for (rules, warns) in [(bare, true), (ruled, false)] {
+            let made = repos();
+            let named = named_origin(&made);
+            git(&made.clone, &["remote", "set-url", "origin", &named]);
+            let env = setup(vec![spec(&made.clone)]);
+            recipe(&env, PROVEN);
+            let gh = fake_gh();
+            let base = json!({"name": "main", "rules": rules, "branchProtectionRule": null, "refUpdateRule": null});
+            let none = json!({"data": {"repository": {"defaultBranchRef": base,
+                "pullRequests": {"totalCount": 0, "nodes": []}}}});
+            gh.set(&json!({"stdout": none.to_string()}));
+            let orders = orders_reading(&env, spec(&made.clone), Some(&gh));
+            let started = start(&orders).await.expect("start");
+            assert_eq!(started["created"], true);
+            assert_eq!(started["caution"].is_string(), warns, "{started}");
+            // Another daemon reads it again, long before there is a PR.
+            let orders = orders_reading(&env, spec(&made.clone), Some(&gh));
+            orders.sweep().await.expect("sweep");
+            let shown = show(&orders, &id_of(&started));
+            assert_eq!(shown["phase"], "planning");
+            assert_eq!(shown["caution"], started["caution"]);
+            let page = orders.page(None).expect("page");
+            assert_eq!(page["open"][0]["caution"], started["caution"]);
+        }
+        // GitHub that does not answer holds back no start.
+        let made = repos();
+        let env = setup(vec![spec(&made.clone)]);
+        recipe(&env, PROVEN);
+        let gh = fake_gh();
+        gh.set(&json!({"stderr": "down", "exit": 1}));
+        let orders = orders_reading(&env, spec(&made.clone), Some(&gh));
+        let started = start(&orders).await.expect("start");
+        assert!(started["caution"].is_null());
+        assert_eq!(started["next"]["action"], "its agent writes the plan");
+    });
+}
+
+#[test]
+fn a_change_to_the_ci_is_told_when_nothing_requires_its_checks() {
+    run(async {
+        let line = Line::new(PROVEN).await;
+        line.hand_plan();
+        line.commit(".github/workflows/ci.yml");
+        line.commit("deploy/.gitlab-ci.yml");
+        line.commit(".github/CODEOWNERS");
+        let shown = line.look(&[line.pull(|_| {})]).await;
+        assert_eq!(
+            shown["weakened"],
+            json!([]),
+            "the base says which must pass"
+        );
+        assert!(shown["caution"].is_null());
+        let shown = line.unruled(jobs(&[("test", 1, "SUCCESS")]), &[]).await;
+        assert_eq!(
+            shown["weakened"],
+            json!([
+                ".github/workflows/ci.yml (CI)",
+                "deploy/.gitlab-ci.yml (CI)"
+            ])
+        );
+        // Read twice, told once. A rule on the base takes it back.
+        let again = line.unruled(jobs(&[("test", 1, "SUCCESS")]), &[]).await;
+        assert_eq!(again["weakened"], shown["weakened"]);
+        let shown = line.look(&[line.pull(|_| {})]).await;
+        assert_eq!(shown["weakened"], json!([]));
+    });
+}
+
+#[test]
+fn a_commit_with_more_checks_than_fleet_reads_is_not_read() {
+    run(async {
+        let line = Line::new(PROVEN).await;
+        line.hand_plan();
+        let green = || jobs(&[("test", 1, "SUCCESS")]);
+        line.shows(
+            line.pull(|pull| {
+                unruled(pull);
+                set_runs(pull, green());
+            }),
+            &[suite(1, 1, "SUCCESS")],
+        );
+        let mut state = line.gh.state();
+        let cut = json!({"data": {"repository": {"object": {"checkSuites": {"totalCount": 101, "nodes": [suite(1, 1, "SUCCESS")]}}}}});
+        state["routes"][0]["stdout"] = json!(cut.to_string());
+        line.gh.set(&state);
+        let orders = line.orders();
+        orders.sweep().await.expect("sweep");
+        let shown = show(&orders, &line.id);
+        assert_eq!(shown["phase"], "building", "{shown}");
+        assert!(action(&shown).contains("its PR was not read: "), "{shown}");
+        let mut many = green();
+        many["totalCount"] = json!(1_001);
+        let shown = line.unruled(many, &[suite(1, 1, "SUCCESS")]).await;
+        assert!(action(&shown).contains("its PR was not read: "), "{shown}");
+    });
+}
+
+#[test]
+fn a_merge_on_a_base_that_requires_nothing_counts_what_had_reported() {
+    run(async {
+        let again = jobs(&[("test", 1, ""), ("test", 2, "SUCCESS")]);
+        let both = |first| vec![suite(1, 1, first), suite(2, 2, "SUCCESS")];
+        for (jobs, suites, missing) in [
+            (jobs(&[("test", 1, "SUCCESS")]), vec![], json!([])),
+            (jobs(&[]), vec![], json!(["checks.required"])),
+            (jobs(&[("test", 1, "")]), vec![], json!(["checks.required"])),
+            // An older run was not over, whatever the newer one did again.
+            (again.clone(), both(""), json!(["checks.required"])),
+            (again, both("CANCELLED"), json!([])),
+        ] {
+            let line = Line::new(PROVEN).await;
+            line.hand_plan();
+            let merge = line.squash();
+            let merged = line.pull(|pull| {
+                unruled(pull);
+                pull["state"] = json!("MERGED");
+                pull["mergeCommit"] = json!({"oid": merge});
+                set_runs(pull, jobs);
+            });
+            line.shows(merged, &suites);
+            let orders = line.orders();
+            orders.sweep().await.expect("sweep");
+            let shown = show(&orders, &line.id);
+            assert_eq!(shown["phase"], "delivered", "{shown}");
+            let facts = shown["facts"].as_array().expect("facts");
+            assert_eq!(facts.last().expect("a fact")["body"]["missing"], missing);
+        }
+    });
+}
+
+#[test]
+fn a_base_that_requires_checks_costs_one_request() {
+    run(async {
+        let line = Line::new(PROVEN).await;
+        line.hand_plan();
+        line.answer(&[line.pull(|_| {})]);
+        line.gh.forget_calls();
+        let orders = line.orders();
+        orders.sweep().await.expect("sweep");
+        let reads = line
+            .gh
+            .calls()
+            .iter()
+            .filter(|call| call["argv"][1] == "graphql")
+            .count();
+        assert_eq!(reads, 1);
+        let shown = show(&orders, &line.id);
+        assert!(shown["pull"].get("unruled").is_none(), "{shown}");
+        assert!(shown["caution"].is_null());
     });
 }
 
@@ -3169,11 +3764,30 @@ fn what_comes_back_in_the_orders_of_a_project_is_proposed_once_and_never_applied
         }
         closed(&env, &made.clone, "h", Some(&one), &gone);
         let saved = set_line(&orders, &shown["revision"], &one).expect("saved");
-        let effects = saved["effects"].as_array().expect("effects");
-        let tests = effects.iter().find(|one| one["id"] == "tests");
-        let tests = tests.expect("an effect");
-        assert_eq!(tests["before"], json!({"seen": 0, "of": 2}));
-        assert_eq!(tests["after"], json!({"seen": 1, "of": 1}));
+        let tests = |line: &Value| {
+            let effects = line["effects"].as_array().expect("effects");
+            let found = effects.iter().find(|one| one["id"] == "tests");
+            found.expect("an effect").clone()
+        };
+        assert_eq!(tests(&saved)["before"], json!({"seen": 0, "of": 2}));
+        assert_eq!(tests(&saved)["after"], json!({"seen": 1, "of": 1}));
+
+        // Nobody chose the name of a check that no rule asks for, and a file of the
+        // CI is no test.
+        let bare = json!({"head": 0, "since": 0, "waits": false});
+        for (slugs, unruled) in [(["k", "l"], bare), (["m", "n"], Value::Null)] {
+            let ruled = unruled.is_null();
+            for slug in slugs {
+                let mut facts = failed("weird");
+                facts[1].1["pull"]["unruled"] = unruled.clone();
+                facts[1].1["pull"]["weakened"] = json!([".gitlab-ci.yml (CI)"]);
+                closed(&env, &made.clone, slug, Some(&one), &facts);
+            }
+            let line = line_of(&orders);
+            let named = kinds(&line, "lessons").contains(&"check:weird".into());
+            assert_eq!(named, ruled, "{line}");
+            assert_eq!(tests(&line)["after"]["seen"], 1, "{line}");
+        }
 
         // An order does not keep what its owner refused.
         let only = json!({"dismissed": ["STALL"]});

@@ -31,6 +31,18 @@ const sleeps = ({ action }: OrderRow) => /^sleeps until/.test(action);
 /** Its owner put it aside: nothing goes on. */
 const aside = ({ suspended, closedAt }: OrderRow) => closedAt === null && typeof suspended === 'string';
 export const asks = ({ who, action }: OrderRow) => who === 'owner' && /^answer its question/.test(action);
+/** The files of its CI that the PR changes, as the daemon marks them when no check is required. */
+const ownChecks = ({ pr }: OrderRow) => (pr?.weakened ?? []).filter((what) => what.endsWith(' (CI)'));
+
+/** Only the merge is left: its last sentence names the files to look at first. */
+const merges = (order: OrderRow) => order.phase === 'ready' && order.who === 'owner' && !aside(order) && !asks(order);
+
+/** What makes the proof of an open order weaker. */
+export function cautionOf(order: OrderRow): string | undefined {
+  if (!order.caution || order.closedAt !== null) return undefined;
+  const changed = merges(order) ? [] : ownChecks(order);
+  return [`${say(order.caution)}.`, changed.length > 0 && `Cette PR change sa CI : ${changed.join(', ').replaceAll(' (CI)', '')}.`].filter(Boolean).join(' ');
+}
 
 /**
  * The evidence, with why the piece that the order waits for is not there: a list says it in the `action` alone, and
@@ -128,11 +140,13 @@ export function tell(order: OrderRow, flow: Flow, by: string): [now: string, the
   if (aside(order)) return ['Cet ordre est suspendu.', `Pourquoi : ${order.suspended!.replace(/[.\s]+$/, '')}. Fleet ne réveille plus son agent et ne lance plus de relecture.`];
   const next = `${ahead[at]} ${calm}`.trim();
   if (asks(order)) return [`${by} attend ta réponse.`, 'Le travail reprend dès que tu as répondu.'];
-  if (order.who === 'owner' && at === 4) {
+  if (merges(order)) {
     const touched = order.pr?.weakened ?? [];
     return [
       'Il ne manque que ta fusion.',
-      touched.length ? `Elle touche à des tests, regarde d’abord ${touched.join(', ')}.` : 'Le plan, les contrôles et la relecture sont acquis sur cette version de la PR.',
+      touched.length
+        ? `Elle touche ${ownChecks(order).length ? 'à ce qui la vérifie' : 'à des tests'}, regarde d’abord ${touched.join(', ')}.`
+        : 'Le plan, les contrôles et la relecture sont acquis sur cette version de la PR.',
     ];
   }
   if (from === 'checking' && !sleeps(order)) return [`Des contrôles ont échoué. ${by} les répare.`, `Ensuite : nouveaux contrôles, puis la relecture. ${calm}`];

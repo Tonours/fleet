@@ -54,6 +54,8 @@ const LOOKS_EACH: u64 = 3;
 /// An order whose checks run, or whose PR waits to be merged, is looked at each
 /// time: someone watches it.
 const SOON: Duration = Duration::from_secs(20);
+/// How long a start waits for GitHub to say what its base requires.
+const FIRST_LOOK: Duration = Duration::from_secs(10);
 const MAX_RECIPE_BYTES: usize = 65_536;
 const MAX_REASON_BYTES: usize = 1000;
 /// How much an agent may say of one thing it did.
@@ -188,6 +190,8 @@ pub struct Orders {
     looks: RefCell<HashMap<String, Result<(), String>>>,
     /// How many of these looks ended another way than the one before.
     turns: Cell<u64>,
+    /// For each order with no PR yet, the branch it starts from when it requires no check.
+    bases: RefCell<HashMap<String, String>>,
     /// When this daemon started.
     born: i64,
     /// The last branch update and the last way out of draft of each order.
@@ -224,6 +228,7 @@ impl Orders {
             troubles: RefCell::default(),
             looks: RefCell::default(),
             turns: Cell::default(),
+            bases: RefCell::default(),
             born: now_ms(),
             finished: RefCell::default(),
             studying: Cell::default(),
@@ -336,6 +341,14 @@ impl Orders {
             // Another call admitted the same request while this one prepared.
             (Some(order), _) if order.id != id => self.started(&order, false),
             (Some(order), Ok(outcome)) => {
+                // What its base does not require is told now, not once the change is
+                // built. When GitHub does not answer, the next look tells it.
+                let look = tokio::time::timeout(FIRST_LOOK, self.look_at(&order));
+                if !super::gh::paused()
+                    && let Ok(Ok(held)) = look.await
+                {
+                    self.looked(&order.id, held);
+                }
                 let mut shown = self.started(&order, true)?;
                 shown["outcome"] = json!(outcome.as_str());
                 Ok(shown)
@@ -541,6 +554,10 @@ impl Orders {
                 (who, action)
             }
         };
+        let bare = match &pull {
+            Some(pull) => pull.unruled.is_some().then(|| pull.base.clone()),
+            None => self.bases.borrow().get(&order.id).cloned(),
+        };
         Ok(json!({
             "id": order.id,
             "project": order.project,
@@ -548,6 +565,9 @@ impl Orders {
             "title": title,
             "phase": order.phase,
             "thread": { "id": order.thread, "state": state },
+            "caution": bare.map(|base| format!(
+                "{base} requires no check on GitHub, so every one that reports on the PR counts instead. This proves less: one that the change removes or turns off would not be missed"
+            )),
             "weakened": pull.as_ref().map(|pull| &pull.weakened),
             "pr": pull.as_ref().map(|pull| &pull.url),
             "hold": judgement.hold,

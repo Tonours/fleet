@@ -13,7 +13,7 @@ const offset = (box: HTMLElement, row: Element) =>
  * that scrolls is in one element.
  */
 export function useStill(box: RefObject<HTMLElement | null>, reorder = false) {
-  const place = useRef<{ top: number; rows: Array<{ row: string; at: number }> }>({ top: 0, rows: [] });
+  const place = useRef<{ top: number; end: number; rows: Array<{ row: string; at: number }> }>({ top: 0, end: 0, rows: [] });
   const away = useRef(false);
   /** Its end, once it was asked for. */
   const follows = useRef<boolean>(undefined);
@@ -21,7 +21,8 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false) {
   const waits = useRef(0);
 
   const shows = () => !!box.current?.getClientRects().length;
-  const left = () => box.current!.scrollHeight - box.current!.clientHeight - box.current!.scrollTop;
+  const end = () => box.current!.scrollHeight - box.current!.clientHeight;
+  const left = () => end() - box.current!.scrollTop;
   const read = () => {
     const el = box.current!;
     if (!shows()) return;
@@ -31,6 +32,7 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false) {
       const first = candidates.find((row) => row.getBoundingClientRect().bottom > edge);
       place.current = {
         top: el.scrollTop,
+        end: end(),
         rows: first?.dataset.target !== undefined ? [{ row: first.dataset.target, at: offset(el, first) }] : [],
       };
       return;
@@ -41,7 +43,7 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false) {
         return rect.bottom > edge && rect.top < bottom && row.dataset.target !== undefined;
       })
       .map((row) => ({ row: row.dataset.target!, at: offset(el, row) }));
-    place.current = { top: el.scrollTop, rows };
+    place.current = { top: el.scrollTop, end: end(), rows };
   };
   const hold = () => {
     const el = box.current!;
@@ -49,7 +51,7 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false) {
       away.current = true;
       return;
     }
-    const { top, rows } = place.current;
+    const { top, end: ended, rows } = place.current;
     if (away.current) el.scrollTop = top;
     away.current = false;
     /** The owner went up a moment ago, and its event is still to come. */
@@ -61,6 +63,8 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false) {
       return;
     }
     if (follows.current && !rolls.carries(up) && up >= 48 && left() >= 48) follows.current = false;
+    /** They came back to the end, as it was or as it is, and that event is still to come. */
+    if (follows.current === false && up < 0 && (left() < 48 || Math.abs(ended - el.scrollTop) < 48)) follows.current = true;
     /** What got shorter was not scrolled. */
     if (left() > 1) rolls.scrolled(up);
     if (follows.current) el.scrollTop = el.scrollHeight;
@@ -126,7 +130,7 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false) {
     /** It starts again from its first line, or will when it shows again. */
     toTop: () => {
       follows.current = undefined;
-      place.current = { top: 0, rows: [] };
+      place.current = { top: 0, end: 0, rows: [] };
       if (shows()) box.current!.scrollTop = 0;
     },
     /** It goes to its last line, and to each one that comes after it. */

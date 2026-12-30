@@ -1,7 +1,7 @@
 //! The daemon's socket methods: each name, its access and its handler.
 
 use super::asks::{optional_text, record, text, thread_activities, to_json};
-use super::board::{BoardDeps, board_item, board_snapshot};
+use super::board::{BoardDeps, board_for, board_item};
 use super::daemon::{
     Core, DaemonOptions, async_method, config_applied, context_pane_states, no_params, sync_method,
     timeline,
@@ -681,6 +681,7 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
                     )?;
                     let window = super::desktop::window(params.as_ref(), true)?;
                     let mut snap = super::board::snapshot_with_window(&deps, Some(window)).await?;
+                    super::board::withhold_arguments(&deps.storage, &(ctx.caller)(), &mut snap)?;
                     if let Some(desktop) = snap.get_mut("desktop").and_then(Value::as_object_mut) {
                         desktop.insert("chiefActions".into(), json!(message_capability.available));
                         desktop.insert("messageCapability".into(), json!(message_capability));
@@ -699,7 +700,7 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
                 async move {
                     super::exchange::owner_or_session(&deps.storage, &(ctx.caller)(), "board")?;
                     no_params(&params, "board")?;
-                    board_snapshot(&deps).await
+                    board_for(&deps, &(ctx.caller)()).await
                 }
             }),
         );

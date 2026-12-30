@@ -333,6 +333,46 @@ pub fn can_read_proposal(
     is_active_agent(storage, caller, &proposal.agent)
 }
 
+/// Whether a list shows this caller what the proposal would run: to who may
+/// recall it, and to who may decide it, since a decision is on the arguments.
+/// Every other session sees that it waits, not what it holds.
+pub fn sees_arguments(
+    storage: &Storage,
+    caller: &Caller,
+    proposal: &crate::storage::db::ProposalRecord,
+) -> CallResult<bool> {
+    if can_read_proposal(storage, caller, proposal)? {
+        return Ok(true);
+    }
+    match super::proposals::check_decides(storage, caller, proposal, "context") {
+        Ok(()) => Ok(true),
+        Err(CallError::Storage(error)) => Err(CallError::Storage(error)),
+        Err(_) => Ok(false),
+    }
+}
+
+/// The same rule for the message Fleet writes to a thread, whose session may
+/// not exist yet.
+pub(super) fn thread_sees_arguments(
+    storage: &Storage,
+    thread: &str,
+    proposal: &crate::storage::db::ProposalRecord,
+) -> CallResult<bool> {
+    if proposal.agent == thread {
+        return Ok(true);
+    }
+    if let Some(author) = storage.thread(&proposal.agent)?
+        && author.parent.as_deref() == Some(thread)
+    {
+        return Ok(true);
+    }
+    let Some(record) = storage.thread(thread)? else {
+        return Ok(false);
+    };
+    let coordinates = record.parent.is_none() && storage.specialist_of(&record)?.is_none();
+    Ok(coordinates && !super::proposals::above_coordinators(proposal))
+}
+
 /// An open question is readable by the owner and by any open session; a
 /// closed one only by its author and controllers.
 pub fn can_read_question(

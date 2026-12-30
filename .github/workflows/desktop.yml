@@ -1,26 +1,8 @@
 name: Fleet desktop
 on:
   pull_request:
-    paths:
-      - 'app/desktop/**'
-      - 'crates/fleet/src/daemon/**'
-      - 'crates/fleet/src/cli/**'
-      - 'crates/fleet/src/client.rs'
-      - 'crates/fleet/src/board/**'
-      - 'crates/fleet/src/storage/**'
-      - 'crates/fleet/tests/desktop.rs'
-      - '.github/workflows/desktop.yml'
   push:
     branches: [main]
-    paths:
-      - 'app/desktop/**'
-      - 'crates/fleet/src/daemon/**'
-      - 'crates/fleet/src/cli/**'
-      - 'crates/fleet/src/client.rs'
-      - 'crates/fleet/src/board/**'
-      - 'crates/fleet/src/storage/**'
-      - 'crates/fleet/tests/desktop.rs'
-      - '.github/workflows/desktop.yml'
 
 permissions:
   contents: read
@@ -32,10 +14,15 @@ concurrency:
 jobs:
   interface:
     strategy:
+      # Each system says whether it is at fault.
+      fail-fast: false
       matrix:
         os: [ubuntu-24.04, macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    outputs:
+      Linux: ${{ steps.passed.outputs.Linux }}
+      macOS: ${{ steps.passed.outputs.macOS }}
     defaults:
       run:
         working-directory: app/desktop
@@ -59,6 +46,17 @@ jobs:
         if: runner.os == 'macOS'
         run: swift tests/layout.swift
       - run: npm run test:built -- --shard=1/2
+      - name: Keep what the failed tests left
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-${{ github.job }}-${{ matrix.os }}-${{ github.run_attempt }}
+          path: app/desktop/test-results
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Sign for this system
+        id: passed
+        run: echo "$RUNNER_OS=passed" >> "$GITHUB_OUTPUT"
 
   # Linux compiles the daemon for the Mac of native, with the files that only a Mac makes and that ci.yml records.
   daemon:
@@ -141,10 +139,15 @@ jobs:
       contents: read
       actions: read # to fetch what the job daemon uploaded
     strategy:
+      # Each system says whether it is at fault.
+      fail-fast: false
       matrix:
         os: [ubuntu-24.04, macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    outputs:
+      Linux: ${{ steps.passed.outputs.Linux }}
+      macOS: ${{ steps.passed.outputs.macOS }}
     # These builds are checked, then thrown away: compile them fast. The release keeps the profiles of the manifests.
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
@@ -240,3 +243,29 @@ jobs:
       - name: Read through a real daemon restart
         run: node tests/restart.mjs
       - wait: other-half
+      - name: Keep what the failed tests left
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-${{ github.job }}-${{ matrix.os }}-${{ github.run_attempt }}
+          path: app/desktop/test-results
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Sign for this system
+        id: passed
+        run: echo "$RUNNER_OS=passed" >> "$GITHUB_OUTPUT"
+
+  # The one desktop verdict. The path of a file does not say whether the window depends on it, so it is always given.
+  desktop:
+    if: ${{ always() }}
+    needs: [interface, native]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      # GitHub can report a matrix as successful when one of its machines never started, so each system signs.
+      - name: Require both jobs on both systems
+        run: |
+          test "${{ needs.interface.result }} ${{ needs.native.result }}" = "success success"
+          test "${{ join(needs.interface.outputs.*, ' ') }}" = "passed passed"
+          test "${{ join(needs.native.outputs.*, ' ') }}" = "passed passed"

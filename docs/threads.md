@@ -92,12 +92,14 @@ A work thread's state lists itself, its parent and its workers, including a
 parent or active workers in other projects. Already-listed failed or kept
 workers stay visible for recovery. Tickets and PR reviews are limited to those
 threads; review-watch counters still describe the global watch. Questions,
-proposals, asks and standing instructions stay complete within the existing
-project snapshot. Memory holds the newest entries that fit 8 KiB, skipping any
+asks and standing instructions stay complete within the existing project
+snapshot. Memory holds the newest entries that fit 8 KiB, skipping any
 too large for what is left, and says how many are left out; `fleet context
 --memory` prints the newest 100 entries, and the message names how many older
 ones that window leaves out. Open questions and asks involving its workers are
-also included across projects. Discussions keep the project-wide view.
+also included across projects. Discussions keep the project-wide view. A
+proposal that the thread may neither decide nor recall shows that it waits,
+without its arguments.
 Read `fleet context <project>` for other project work, or `fleet context` for
 cross-project details; the command's complete response is unchanged.
 

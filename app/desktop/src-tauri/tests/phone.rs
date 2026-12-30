@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 use tokio::net::TcpListener;
+use tokio::process::Child;
 use tokio::spawn;
 use tokio::sync::MutexGuard;
 
@@ -31,6 +32,8 @@ struct Keystore {
     everyday: EcdsaKeyPair,
     decision: EcdsaKeyPair,
     refusal: Mutex<Option<SignFailure>>,
+    /// What happens to the host while the next signature is made.
+    meanwhile: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     signed: Mutex<Vec<(Key, String)>>,
 }
 
@@ -46,6 +49,7 @@ impl Keystore {
             everyday: pair(),
             decision: pair(),
             refusal: Mutex::new(None),
+            meanwhile: Mutex::new(None),
             signed: Mutex::new(vec![]),
         }
     }
@@ -82,6 +86,9 @@ impl Keys for Keystore {
             if let Some(refusal) = *self.refusal.lock().unwrap() {
                 return Err(refusal);
             }
+            if let Some(happens) = self.meanwhile.lock().unwrap().take() {
+                happens();
+            }
             self.signed.lock().unwrap().push((key, reason));
             let signature = self.pair(key).sign(&SystemRandom::new(), &data);
             Ok(signature.unwrap().as_ref().to_vec())
@@ -103,6 +110,7 @@ struct Host {
     dir: TempDir,
     port: u16,
     keys: Arc<Keystore>,
+    open: Arc<Mutex<Vec<Child>>>,
     _alone: MutexGuard<'static, ()>,
 }
 
@@ -129,6 +137,7 @@ impl Host {
             port: listener.local_addr().unwrap().port(),
             dir,
             keys: keys.clone(),
+            open: Default::default(),
             _alone: alone,
         };
         host.prove();
@@ -143,8 +152,8 @@ impl Host {
             ),
         );
         let args = ["-i", "-f", &at("sshd_config"), "-E", &at("sshd.log")].map(str::to_owned);
+        let open = host.open.clone();
         spawn(async move {
-            let mut open = vec![];
             while let Ok((stream, _)) = listener.accept().await {
                 let stream = stream.into_std().unwrap();
                 stream.set_nonblocking(false).unwrap();
@@ -154,7 +163,7 @@ impl Host {
                     .stdout(OwnedFd::from(stream))
                     .kill_on_drop(true)
                     .spawn();
-                open.push(sshd.unwrap());
+                open.lock().unwrap().push(sshd.unwrap());
             }
         });
         for (source, pid) in [("local", 17), ("macbook-work", 19)] {
@@ -479,10 +488,34 @@ async fn a_connection_without_room_gives_way_to_another() {
     let Some(host) = Host::paired().await else {
         return;
     };
-    for read in [(); ROOM + 2].map(|()| spawn(look(Target::Local))) {
+    let late = 2;
+    let reads: Vec<_> = (0..ROOM + late)
+        .map(|_| spawn(look(Target::Local)))
+        .collect();
+    for read in reads {
         read.await.unwrap().unwrap();
     }
-    assert!(host.keys.signed().len() <= ROOM);
+    assert!((2..=1 + late).contains(&host.keys.signed().len()));
+}
+
+#[tokio::test]
+async fn a_revoked_phone_is_refused_and_a_cut_login_is_not() {
+    let Some(host) = Host::paired().await else {
+        return;
+    };
+    let open = host.open.clone();
+    *host.keys.meanwhile.lock().unwrap() = Some(Box::new(move || {
+        for sshd in open.lock().unwrap().iter_mut() {
+            let _ = sshd.start_kill();
+        }
+    }));
+    assert_eq!(pid(Target::Local).await, Err(Failure::Offline));
+    assert_eq!(host.keys.signed(), [everyday()]);
+
+    host.write("authorized_keys", "");
+    assert_eq!(pid(Target::Local).await, Err(Failure::Refused));
+    assert_eq!(approve().await.unwrap_err(), Failure::Refused);
+    assert_eq!(host.keys.signed(), [], "no finger for a host that forgot");
 }
 
 #[tokio::test]

@@ -281,6 +281,8 @@ fn hands_the_items_to_one_run_of_the_interlocutor_which_decides_them() {
         assert!(prompts[0].contains("fleet escalate <id>"));
         assert!(prompts[0].contains("--recommend <key> | --recommend-text <text>"));
         assert!(!prompts[0].contains("[--recommend <key>]"));
+        assert!(prompts[0].contains(r"Inside this JSON only, write an apostrophe as \u0027"));
+        assert!(prompts[0].contains("(`--text`, `--recommend-text`) takes plain text"));
         assert_eq!(rig.question("q1").status, QuestionStatus::Answered);
         assert_eq!(rig.question("q1").escalated_at, None);
         assert_eq!(rig.proposal("p1").status, ProposalStatus::Rejected);

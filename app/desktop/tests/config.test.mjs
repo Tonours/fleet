@@ -101,3 +101,27 @@ test('G2 · no ground has a colour of its own', () => {
     );
   }
 });
+
+test('in CI a browser test that failed is played again alone, keeps its trace and stays red', async () => {
+  const read = async (ci) => {
+    const { CI } = process.env;
+    if (ci) process.env.CI = 'true';
+    else delete process.env.CI;
+    const { default: config } = await import(`../playwright.config.ts?ci=${ci}`);
+    if (CI === undefined) delete process.env.CI;
+    else process.env.CI = CI;
+    const { forbidOnly, retries, retryStrategy, failOnFlakyTests, maxFailures, reporter, use } = config;
+    return { forbidOnly, retries, retryStrategy, failOnFlakyTests, maxFailures, reporter, trace: use.trace };
+  };
+  assert.deepEqual(await read(true), {
+    forbidOnly: true,
+    retries: 1,
+    retryStrategy: 'isolated',
+    failOnFlakyTests: true,
+    maxFailures: 30,
+    reporter: [['dot'], ['github']],
+    trace: { mode: 'retain-on-failure-and-retries', screenshots: false },
+  });
+  const { retries, trace } = await read(false);
+  assert.deepEqual({ retries, trace }, { retries: 0, trace: 'off' });
+});

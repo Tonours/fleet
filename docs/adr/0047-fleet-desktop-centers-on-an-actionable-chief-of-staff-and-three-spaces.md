@@ -15,6 +15,10 @@ The initial implementation withheld all new messages because Fleet could not ver
 
 A new message requires the owner terminal, a configured Chief, the current profile ID and fingerprint, and an unpaused daemon. The policy change invalidates previous profile selections until reconfirmed. Existing operation receipts remain recoverable with the original request, including v92 receipts without profile identity. Explicit advice retains its separate policy.
 
+## Amendment · 2026-12-30
+
+Desktop also decides pending proposals. The owner had to leave the window for a command, while Slack, the herdr app and `fleet control` could already do it. The window shows the exact arguments ([ADR 0004](0004-effects-gated-by-proposals-credentials-in-daemon.md)) before the two answers, then calls the daemon's own `approve` and `reject`. They are recorded with the source `board`. Unknown effects, repository trust and blocked agents stay on the host.
+
 ## Considered Options
 
 - Keep the five-space mission cockpit and add more filters: filtering still leaves the owner acting as the dispatcher across 50+ missions.

@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef, useState } from 'react';
 import { StatusLabel, type Tone } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { Dialog } from '#components/ui/dialog';
@@ -6,6 +7,8 @@ import type { Reading, Scope } from './desktop';
 import type { Detail } from './decisions';
 import { exchange } from './dialogue';
 import { shortName, wholeName } from './names';
+import { ProposalDetail } from './ProposalDetail';
+import { outcomeOf, restarts, type Proposal, type Verdict } from './proposals';
 import { continuesQueue, type QueueKind, type QueuePage, type QueueRow, type QueueSelection } from './queue';
 import { ended, useTraversal } from './traversal';
 
@@ -54,6 +57,12 @@ const since = (row: QueueRow, at: number) =>
 
 function Entry({ board, row, at, busy, open }: { board: Reading; row: QueueRow; at: number; busy: boolean; open: () => void }) {
   const { tone, title } = kinds[row.kind];
+  const way =
+    row.route === 'decision'
+      ? 'Ouvrir la décision'
+      : row.kind === 'proposal' && board.desktop.proposals
+        ? 'Lire et décider'
+        : 'Voir le détail · lecture seule';
   return (
     <li className="border-t border-border first:border-t-0">
       <Button variant="ghost" size="row" className="scroll-my-1 focus:bg-accent" data-reference={row.reference} aria-disabled={busy} onClick={open}>
@@ -72,9 +81,7 @@ function Entry({ board, row, at, busy, open }: { board: Reading; row: QueueRow; 
           </span>
           <span className="flex flex-wrap items-baseline justify-between gap-x-3 text-muted-foreground">
             <span className="text-sm/5">{reasonOf(row, at)}</span>
-            <span className="text-xs/5">
-              {row.route === 'decision' ? 'Ouvrir la décision' : 'Voir le détail · lecture seule'}
-            </span>
+            <span className="text-xs/5">{way}</span>
           </span>
         </span>
       </Button>
@@ -157,7 +164,10 @@ interface Props {
 export function Queue({ scope, connection, sending, blocked, trust, decide, openAccess, openBlockages, close }: Props) {
   const epoch = scope.board.desktop.feed.cursor.epoch;
   const { list, exact, end, note, busy, body, erase, ask, hold, open, extend, show, back } =
-    useTraversal<QueuePage, QueueSelection>(connection, () => void first());
+    useTraversal<QueuePage, QueueSelection & { proposal?: Proposal }>(connection, () => void first());
+  const [outcome, setOutcome] = useState<ReturnType<typeof outcomeOf>>();
+  const told = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => told.current?.focus(), [outcome]);
 
   async function first() {
     if (busy || !connection) return;
@@ -182,6 +192,7 @@ export function Queue({ scope, connection, sending, blocked, trust, decide, open
 
   async function activate(row: QueueRow) {
     if (busy || !list) return;
+    setOutcome(undefined);
     if (row.route === 'decision' && sending)
       return hold('Un envoi attend sa confirmation. Ouvre une autre décision ensuite.');
     const { kind, reference, revision } = row;
@@ -191,8 +202,14 @@ export function Queue({ scope, connection, sending, blocked, trust, decide, open
     if (!chosen) return;
     if (chosen.state === 'stale') return erase(changed.stale);
     if (chosen.state !== 'selected') return erase(ended.unread);
-    if (chosen.row.route !== 'decision' || !scope.board.desktop.decisions) return show(chosen);
     const id = chosen.ids[0];
+    if (row.kind === 'proposal' && scope.board.desktop.proposals) {
+      const proposal = await ask(() => exchange(scope, 'proposal', { act: 'read', id }));
+      if (!proposal) return;
+      if (proposal.status !== 'pending') return erase(changed.moved);
+      return show({ ...chosen, proposal });
+    }
+    if (chosen.row.route !== 'decision' || !scope.board.desktop.decisions) return show(chosen);
     const detail = await ask(() => exchange(scope, 'decision', { epoch, id }));
     if (!detail) return;
     // The question may have moved between the two reads. Never follow it.
@@ -204,6 +221,28 @@ export function Queue({ scope, connection, sending, blocked, trust, decide, open
     )
       return erase(changed.moved);
     decide(detail);
+  }
+
+  /** One verdict, sent once. When its reply is lost, the proposal itself says what became of it. */
+  async function settle({ id }: Proposal, verdict: Verdict) {
+    if (busy || !connection) return;
+    let reply: Parameters<typeof outcomeOf>[2] = 'given';
+    const after = await ask(async () => {
+      try {
+        return await exchange(scope, 'proposal', { id, ...verdict });
+      } catch (error) {
+        if (error === 'refused') throw error;
+        reply = error === 'rejected' ? 'refused' : 'lost';
+        return exchange(scope, 'proposal', { act: 'read', id }).catch(() => null);
+      }
+    });
+    if (after === undefined) return;
+    if (!after) return erase('Fleet ne répond plus. Recharge la liste pour savoir si ta décision est passée.');
+    const became = outcomeOf(verdict.act, after, reply);
+    if (after.status === 'pending') return hold(became.text);
+    erase();
+    setOutcome(became);
+    if (!restarts(after)) await first();
   }
 
   const apart = [
@@ -258,7 +297,10 @@ export function Queue({ scope, connection, sending, blocked, trust, decide, open
               variant="outline"
               data-part="reload"
               aria-disabled={busy || !connection}
-              onClick={() => void first()}
+              onClick={() => {
+                setOutcome(undefined);
+                void first();
+              }}
             >
               Recharger la liste
             </Button>
@@ -272,6 +314,11 @@ export function Queue({ scope, connection, sending, blocked, trust, decide, open
       }
     >
       <div role="status" className="text-sm/5 empty:hidden">
+        {outcome && (
+          <p ref={told} tabIndex={-1} className="mt-0 mb-3">
+            <StatusLabel tone={outcome.tone}>{outcome.text}</StatusLabel>
+          </p>
+        )}
         {busy && !list && 'Lecture de la liste…'}
         {note && (
           <StatusLabel as="p" tone="warning" className="mt-0 mb-3">
@@ -284,7 +331,16 @@ export function Queue({ scope, connection, sending, blocked, trust, decide, open
           </StatusLabel>
         )}
       </div>
-      {exact && <Exact scope={scope} selection={exact} />}
+      {exact?.proposal ? (
+        <ProposalDetail
+          proposal={exact.proposal}
+          at={exact.at}
+          busy={busy}
+          decide={(verdict) => exact.proposal && void settle(exact.proposal, verdict)}
+        />
+      ) : (
+        exact && <Exact scope={scope} selection={exact} />
+      )}
       {list && (
         <div hidden={!!exact} className="grid gap-4">
           {shown > 0 ? (

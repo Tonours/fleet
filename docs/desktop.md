@@ -232,7 +232,7 @@ The home shows a summary. Three lists read more, only when you open, continue or
 
 | List | Shows | What you can do |
 | --- | --- | --- |
-| **Toutes les demandes** ([protocol](protocol.md#owner-queue)) | Every unknown effect, open question and proposal, beyond the limits of the summary | Open a question that can be answered here. Others show their ids and the `fleet context` command to run on the host |
+| **Toutes les demandes** ([protocol](protocol.md#owner-queue)) | Every unknown effect, open question and proposal, beyond the limits of the summary | Open a question that can be answered here. [Decide a proposal](#decide-a-proposal). Others show their ids and the `fleet context` command to run on the host |
 | **Accès par dépôt** ([protocol](protocol.md#access-checks)) | Configured repositories that Claude Code does not trust yet: project, rank and a short reference, never a path | Get the `fleet config show` command that names the repository. Trust itself is given in Claude Code |
 | **Agents bloqués** ([protocol](protocol.md#blocked-agents)) | Open sessions observed as blocked, with their rank, opening time and a short reference | Nothing here. Open the agent on the host to find out why |
 
@@ -241,7 +241,18 @@ The first one opens at the end of **Ce qui t’attend**, and from the search. Th
 - What could not be read is counted apart. It is never shown as trusted or as not blocked. **Aucun agent bloqué vu** appears only when every open session was read.
 - Under hc a row reads **Bloqué ou en erreur**, because hc reports both the same way.
 - **Toutes les demandes** expires two minutes after its first page, or when an entry changes. Choose **Recharger la liste**.
-- These lists approve, settle and send nothing. They live in memory: a refusal, a failed board reading, a daemon restart or another source erases them. Drafts and receipts are not affected.
+- Reading these lists decides nothing. Only a proposal that you confirm is approved or rejected. They live in memory: a refusal, a failed board reading, a daemon restart or another source erases them. Drafts and receipts are not affected.
+
+### Decide a proposal
+
+An [action an agent asks for](concepts.md) waits as a proposal. Open it in **Toutes les demandes** to read what Fleet will receive: the action, each argument, and what Fleet checks again before it acts. The summary comes from the agent and nobody checked it. A character that would not show, such as one that reverses the text, has its code in a frame.
+
+- **Approuver…** and **Refuser…** come after the arguments, and each asks for a confirmation. A refusal needs a reason and takes a note. The list is read again after.
+- Fleet decides a proposal once. If the reply is lost, the window reads the proposal again and says what became of it. It never sends the decision twice.
+- **La proposition attend toujours** means that nothing was decided. When Fleet refuses to apply it as it is, the file it changes may have moved since: ask the agent to propose it again. `fleet context --proposal <id>` on the host reads the proposal and decides nothing.
+- Approving a configuration or a project makes Fleet reload it or restart. A restart erases the list. If Fleet wrote it but does not use it yet, the window shows the reason that Fleet gives.
+
+A daemon that does not give all of `item`, `approve` and `reject` to the owner shows the ids alone. An unknown effect is still settled on the host.
 
 ## Usine
 

@@ -54,6 +54,8 @@ pub struct Desktop {
     pub lines: bool,
     #[serde(default)]
     pub jump: bool,
+    #[serde(default)]
+    pub proposals: bool,
     pub version: u32,
     pub feed: Feed,
     pub history: History,

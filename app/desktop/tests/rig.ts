@@ -273,6 +273,7 @@ export async function open(
       privateApi && eligible ? syntheticEligibleCapability : unverifiedMessageCapability;
     if (decisions) chat.decisions.adapt(board);
     if (chat.queue.enabled) board.desktop.attention = true;
+    if (chat.queue.proposals) board.desktop.proposals = true;
     if (chat.access.enabled) board.desktop.access = true;
     if (chat.blockages.enabled) board.desktop.blockages = true;
     if (chat.factory.enabled) board.desktop.orders = true;

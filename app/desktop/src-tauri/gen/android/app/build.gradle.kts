@@ -17,6 +17,10 @@ val tauriProperties = Properties().apply {
 val fleetVersion = Regex("(?m)^version = \"(.+)\"$")
     .find(file("../../../../../../Cargo.toml").readText())!!.groupValues[1]
 
+/** Android refuses a lower code than the installed one, and no commit of main is older than the one before it. */
+val commitSeconds = providers.exec { commandLine("git", "log", "-1", "--format=%ct") }
+    .standardOutput.asText.map { it.trim().toLong() }
+
 android {
     compileSdk = 37
     namespace = "com.tonours.fleet.desktop"
@@ -24,7 +28,7 @@ android {
         applicationId = "com.tonours.fleet.desktop"
         minSdk = 30
         targetSdk = 36
-        versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
+        versionCode = (commitSeconds.get() / 60).toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", fleetVersion)
     }
     buildTypes {

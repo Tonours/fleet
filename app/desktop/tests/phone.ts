@@ -31,6 +31,7 @@ export async function pocket(page: Page, commands: Commands = {}) {
           async invoke(name, query) {
             if (!name.startsWith('phone_')) return value.invoke(name, query);
             const reply = await native.pocket(name, query);
+            performance.mark(name);
             if ('failure' in reply) throw reply.failure;
             return reply.value;
           },
@@ -39,6 +40,12 @@ export async function pocket(page: Page, commands: Commands = {}) {
     });
   });
   return { calls, answers };
+}
+
+/** Until the page has had `times` answers to this command, and has drawn what comes of the last one. */
+export async function heard(page: Page, command: string, times: number) {
+  await page.waitForFunction(([name, count]) => performance.getEntriesByName(name).length >= count, [command, times] as const);
+  await page.evaluate(() => new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn))));
 }
 
 /** The back button of the phone, once the page has told the history where it is: its own timer is due before this one. */

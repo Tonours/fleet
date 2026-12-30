@@ -23,6 +23,8 @@ interface Sending {
   rig: Rig;
   /** The request that a key of the phone signs. */
   request: string;
+  /** The request that leaves last, when it is another one. */
+  leaves?: string;
   /** With clicks: the app drops the second one of two taps as quick as these. */
   send: () => Promise<unknown>;
   /** What the owner was deciding is still there. */
@@ -154,13 +156,16 @@ const senders: Record<string, (page: Page) => Promise<Sending>> = {
     await field(page).fill('À relire');
     await page.locator('input[type=file]').first().setInputFiles(notes);
     return {
-      ...{ rig, request: 'save_attachments' },
+      ...{ rig, request: 'save_attachments', leaves: 'message' },
       send: () => page.getByRole('button', { name: 'Envoyer', exact: true }).click(),
       async kept() {
         await expect(field(page)).toHaveValue('À relire');
         await expect(page.locator('[data-part=composer]').getByText('notes.txt')).toBeVisible();
       },
-      done: () => expect.poll(() => rig.attachmentsSaved.length).toBe(1),
+      async done() {
+        await expect(page.locator('[data-part=message]').last()).toContainText('À relire');
+        expect(rig.attachmentsSaved).toHaveLength(1);
+      },
     };
   },
   async 'a message to an agent'(page) {
@@ -253,9 +258,9 @@ test.describe('a phone', () => {
   for (const [what, prepare] of Object.entries(senders))
     test(`${what} stays with the owner until the phone signs it, then leaves once`, { tag: '@flow' }, async ({ page }) => {
       await pocket(page);
-      const { rig, request, send, kept, done } = await prepare(page);
+      const { rig, request, leaves = request, send, kept, done } = await prepare(page);
       const calls = journal(rig.chat);
-      const sent = () => calls.flatMap((call) => Object.entries(call)).filter(([name]) => name === request);
+      const sent = () => calls.flatMap((call) => Object.entries(call)).filter(([name]) => name === leaves);
       for (const [failure, text] of Object.entries(words)) {
         const held = rig.holdRequest(request);
         await send();
@@ -270,7 +275,7 @@ test.describe('a phone', () => {
       await done();
       /** What is read again after it has another action. */
       const actions = sent().map(([, asked]) => Object(asked).action);
-      expect(actions.filter((action) => action === actions[0]).length).toBeLessThanOrEqual(1);
+      expect(actions.filter((action) => action === actions[0]).length).toBe(1);
     });
 
   test('a message that waits for its turn stops with the reason, and goes on when the owner says so', { tag: '@flow' }, async ({ page }) => {

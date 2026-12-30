@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { confirm, menu, open } from './rig';
-import { goBack, pocket, small } from './phone';
+import { goBack, heard, pocket, small } from './phone';
 
 test.use(small);
 
@@ -118,7 +118,7 @@ test('a refusal in the terminal ends the pairing', { tag: '@flow' }, async ({ pa
 
 test('leaving the pairing cancels it, by its button and by the back button', { tag: '@flow' }, async ({ page }) => {
   const { calls, answer } = await unpaired(page);
-  for (const leave of [() => button(page, 'Annuler').click(), () => goBack(page)]) {
+  for (const [before, leave] of [() => button(page, 'Annuler').click(), () => goBack(page)].entries()) {
     calls.length = 0;
     await button(page, 'Scanner le code').click();
     await expect(page.locator('[data-part=check]')).toBeVisible();
@@ -128,6 +128,7 @@ test('leaving the pairing cancels it, by its button and by the back button', { t
     await expect.poll(() => calls).toEqual(['phone_scan', 'phone_pair_start', 'phone_pair_wait', 'phone_pair_cancel']);
     /** What comes of the pairing that was left says nothing any more. */
     answer().no('canceled');
+    await heard(page, 'phone_pair_wait', before + 1);
     await expect(page.locator('[data-tone=warning]')).toHaveCount(0);
   }
 });

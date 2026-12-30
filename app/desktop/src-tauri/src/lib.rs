@@ -15,6 +15,7 @@ pub mod missions;
 pub mod orders;
 pub mod personal;
 pub mod proofs;
+pub mod proposals;
 pub mod review_request;
 use desktop::{Cursor, Feed, History, HistoryKey};
 
@@ -482,6 +483,10 @@ async fn exchange(
     let line = |m: &str| hello["methods"][m] == "owner-terminal";
     let lines = supported && line(line::METHOD) && line(line::ACT);
     let jumps = supported && hello["methods"][jump::METHOD] == "owner";
+    let proposals = supported
+        && proposals::METHODS
+            .iter()
+            .all(|m| hello["methods"][*m] == "owner");
     if (method == personal::METHOD && !personal)
         || (method == attention::METHOD && !queue)
         || (method == access::METHOD && !checks)
@@ -489,6 +494,7 @@ async fn exchange(
         || (method == orders::METHOD && !orders)
         || ([line::METHOD, line::ACT].contains(&method) && !line(method))
         || (method == jump::METHOD && !jumps)
+        || (proposals::METHODS.contains(&method) && !proposals)
         || (method == review_request::METHOD && !review)
         || (proofs::METHODS.contains(&method) && !proofs)
         || (missions::METHODS.contains(&method) && !missions)
@@ -512,7 +518,7 @@ async fn exchange(
         } else {
             &result["version"]
         };
-        if version != 1 && method != jump::METHOD {
+        if version != 1 && method != jump::METHOD && !proposals::METHODS.contains(&method) {
             return Err(Failure::Incompatible);
         }
         if method == "desktop-snapshot" {
@@ -539,6 +545,7 @@ async fn exchange(
             result["desktop"]["orders"] = json!(orders);
             result["desktop"]["lines"] = json!(lines);
             result["desktop"]["jump"] = json!(jumps);
+            result["desktop"]["proposals"] = json!(proposals);
         }
         result
     } else if method == "desktop-snapshot" {
@@ -615,6 +622,7 @@ async fn request(
     let mut reply: Value = serde_json::from_slice(&line).map_err(|_| Failure::Invalid)?;
     if reply["ok"] == false {
         return Err(match reply["code"].as_str() {
+            Some("refused") if proposals::decides(method) => Failure::Rejected,
             Some("forbidden" | "refused") => Failure::Refused,
             Some("invalid")
                 if conversation::METHODS.contains(&method)
@@ -632,6 +640,7 @@ async fn request(
                     || method == orders::METHOD
                     || [line::METHOD, line::ACT].contains(&method)
                     || method == jump::METHOD
+                    || proposals::METHODS.contains(&method)
                     || method == review_request::METHOD
                     || proofs::METHODS.contains(&method)
                     || missions::METHODS.contains(&method) =>
@@ -1207,6 +1216,69 @@ mod tests {
         }
     }
 
+    /// Reading and deciding go together. A refusal of a decision is about the
+    /// proposal, so it leaves the private view alone.
+    #[tokio::test]
+    async fn proposals_are_decided_only_where_the_owner_may_do_all_of_it() {
+        let peer = |rights: [Option<&str>; 3], reply: Value| {
+            let mut methods = json!({"status":"public","board":"any","desktop-snapshot":"any",
+                "desktop-feed":"any","desktop-reviews":"any"});
+            for (method, right) in proposals::METHODS.iter().zip(rights) {
+                if let Some(right) = right {
+                    methods[*method] = json!(right);
+                }
+            }
+            format!(
+                "{}\n{}\n{}\n",
+                json!({"id":"hello","ok":true,"result":{"protocol":1,"methods":methods}}),
+                json!({"id":"status","ok":true,"result":{"pid":1,"paused":false}}),
+                reply
+            )
+        };
+        let snapshot = json!({"id":"desktop-snapshot","ok":true,"result":{"daemon":{"pid":1},
+            "desktop":{"version":1,"proposals":true}}});
+        let all = [Some("owner"); 3];
+        for (rights, offered) in [
+            (all, true),
+            ([None; 3], false),
+            ([None, Some("owner"), Some("owner")], false),
+            ([Some("owner"), Some("any"), Some("owner")], false),
+            ([Some("owner"), Some("owner"), None], false),
+        ] {
+            let wire = peer(rights, snapshot.clone());
+            let board = read_board(wire.as_bytes(), Vec::new(), "desktop-snapshot", json!({}))
+                .await
+                .unwrap();
+            assert_eq!(board["desktop"]["proposals"], offered, "{rights:?}");
+            if offered {
+                continue;
+            }
+            for method in proposals::METHODS {
+                let mut sent = Vec::new();
+                assert_eq!(
+                    read_board(wire.as_bytes(), &mut sent, method, json!({"id":"p1"})).await,
+                    Err(Failure::Incompatible)
+                );
+                assert_eq!(String::from_utf8(sent).unwrap().lines().count(), 2);
+            }
+        }
+        for (method, code, expected) in [
+            (proposals::APPROVE, "refused", Failure::Rejected),
+            (proposals::REJECT, "refused", Failure::Rejected),
+            (proposals::READ, "refused", Failure::Refused),
+            (proposals::APPROVE, "forbidden", Failure::Refused),
+            (proposals::APPROVE, "invalid", Failure::Rejected),
+            (proposals::APPROVE, "error", Failure::Unavailable),
+        ] {
+            let wire = peer(all, json!({"ok":false,"code":code}));
+            assert_eq!(
+                read_board(wire.as_bytes(), Vec::new(), method, json!({"id":"p1"})).await,
+                Err(expected),
+                "{method} {code}"
+            );
+        }
+    }
+
     async fn negotiates_alone(own: &str, flag: &str, other: &str, other_flag: &str) {
         let peer = |methods: &Value, reply: Value| {
             format!(
@@ -1470,6 +1542,9 @@ mod session_tests {
         never_replays(access::METHOD, "owner-terminal").await;
         never_replays(blockages::METHOD, "owner-terminal").await;
         never_replays(jump::METHOD, "owner").await;
+        for method in proposals::METHODS {
+            never_replays(method, "owner").await;
+        }
         never_replays(line::METHOD, "owner-terminal").await;
         never_replays(line::ACT, "owner-terminal").await;
     }
@@ -1507,7 +1582,8 @@ mod session_tests {
                         "hello" => {
                             json!({"protocol":1,"methods":{"status":"public","board":"any",
                                 "desktop-snapshot":"any","desktop-feed":"any",
-                                "desktop-reviews":"any",check:right}})
+                                "desktop-reviews":"any","item":"owner","approve":"owner",
+                                "reject":"owner",check:right}})
                         }
                         "status" => json!({"pid":7,"paused":false}),
                         _ => {

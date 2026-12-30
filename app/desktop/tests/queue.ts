@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import type { Proposal, ProposalAPI } from '../src/proposals';
 import type { QueueAPI, QueueKind, QueuePage, QueueRow } from '../src/queue';
 
 type Request = QueueAPI['attention'][0];
@@ -38,6 +39,11 @@ export function queuePeer(now: number) {
     instance: 'a'.repeat(32),
     items: [] as QueueItem[],
     calls: [] as Request[],
+    /** The proposals that can be read and decided. Without them the daemon only lists. */
+    proposals: undefined as Record<string, Proposal> | undefined,
+    /** What the daemon says after it wrote a configuration. */
+    applied: 'restarting',
+    verdicts: [] as ProposalAPI['proposal'][0][],
     /** A new process on the same database. `known` also shows it on the board. */
     restart({ known = true } = {}) {
       peer.instance = hash(peer.instance).slice(0, 32);
@@ -45,6 +51,7 @@ export function queuePeer(now: number) {
     },
     reference: (item: QueueItem) => hash([peer.instance, item.kind, item.ids]),
     handle,
+    decide,
   };
   const cursors = new Map<string, { at: number; position: number; fingerprint: string }>();
 
@@ -83,6 +90,19 @@ export function queuePeer(now: number) {
       rows: shown.map(bare),
       next,
     };
+  }
+
+  /** `item`, `approve` and `reject` of the daemon: a verdict counts once, while the proposal waits. */
+  function decide(q: ProposalAPI['proposal'][0]): Proposal | string {
+    peer.verdicts.push(q);
+    const found = peer.proposals?.[q.id];
+    if (!found) return 'rejected';
+    if (q.act === 'read') return { ...found };
+    if (found.status !== 'pending') return 'unavailable';
+    found.status = q.act === 'reject' ? 'rejected' : found.tool.startsWith('fleet.') ? 'done' : 'approved';
+    peer.items = peer.items.filter((item) => !item.ids.includes(q.id));
+    const applies = q.act === 'approve' && ['fleet.config', 'fleet.project'].includes(found.tool);
+    return { ...found, ...(applies && { restart: peer.applied }) };
   }
 
   function handle(q: Request) {

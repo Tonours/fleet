@@ -516,6 +516,7 @@ export function dialogue(now = Date.now(), { eligible = false }: { eligible?: bo
       return reply;
     }
     if (q.attention) return queue.handle(q.attention);
+    if (q.proposal) return queue.decide(q.proposal);
     if (q.access) return access.handle(q.access);
     if (q.blockages) return blockages.handle(q.blockages);
     if (q.orders) return factory.handle(q.orders);

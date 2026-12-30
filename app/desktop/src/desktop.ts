@@ -153,6 +153,8 @@ export interface Desktop {
   reviewRequest?: boolean;
   /** The owner's whole queue, negotiated apart from every other private method. */
   attention?: boolean;
+  /** Reading a pending proposal and deciding it, negotiated apart from the queue that lists it. */
+  proposals?: boolean;
   /** The trust of Claude Code per repository, negotiated apart from the queue. */
   access?: boolean;
   /** The blocked pane agents, negotiated apart from the two others. */

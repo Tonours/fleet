@@ -316,6 +316,7 @@ export type API = import('./ReviewRequest').ReviewAPI &
   import('./planning').PlanningAPI &
   import('./decisions').DecisionAPI &
   import('./queue').QueueAPI &
+  import('./proposals').ProposalAPI &
   import('./access').AccessAPI &
   import('./blockages').BlockageAPI &
   import('./factory').OrderAPI &

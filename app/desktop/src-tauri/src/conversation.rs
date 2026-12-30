@@ -161,6 +161,7 @@ pub enum Request {
     Line(crate::line::Request),
     Order(crate::line::Act),
     Jump(crate::jump::Request),
+    Proposal(crate::proposals::Request),
     Review(Box<crate::review_request::Request>),
     Personal(crate::personal::Request),
     Proof(Box<crate::proofs::Request>),
@@ -855,6 +856,7 @@ pub enum Reply {
     Line(Box<crate::line::Reply>),
     Done(crate::line::Done),
     Jump(crate::jump::Reply),
+    Proposal(Box<crate::proposals::Proposal>),
     Review(Box<crate::review_request::View>),
     Personal(Box<crate::personal::View>),
     Proof(Box<crate::proofs::View>),
@@ -897,6 +899,7 @@ pub async fn exchange(target: Target, request: Request) -> Result<Reply, Failure
         Request::Line(request) => request.valid(),
         Request::Order(act) => act.valid(),
         Request::Jump(request) => request.valid(),
+        Request::Proposal(request) => request.valid(),
         _ => true,
     };
     if !valid {
@@ -907,11 +910,15 @@ pub async fn exchange(target: Target, request: Request) -> Result<Reply, Failure
         .as_object()
         .and_then(|o| o.iter().next())
         .ok_or(Failure::Invalid)?;
-    let method = match &request {
-        Request::Jump(_) => crate::jump::METHOD.to_owned(),
-        _ => format!("desktop-{key}"),
+    let (method, params) = match &request {
+        Request::Jump(_) => (crate::jump::METHOD.to_owned(), params.clone()),
+        Request::Proposal(request) => {
+            let (method, params) = request.call();
+            (method.to_owned(), params)
+        }
+        _ => (format!("desktop-{key}"), params.clone()),
     };
-    let result = crate::call(target, &method, params.clone()).await?;
+    let result = crate::call(target, &method, params).await?;
     match request {
         Request::AgentStream { .. } => return stream(result).map(Reply::AgentStream),
         Request::AgentHistory { .. } => serde_json::from_value(result).map(Reply::AgentHistory),
@@ -938,6 +945,10 @@ pub async fn exchange(target: Target, request: Request) -> Result<Reply, Failure
         }
         Request::Order(act) => return crate::line::done(&act, result).map(Reply::Done),
         Request::Jump(request) => return crate::jump::reading(&request, result).map(Reply::Jump),
+        Request::Proposal(request) => {
+            return crate::proposals::reading(&request, result)
+                .map(|reply| Reply::Proposal(Box::new(reply)));
+        }
         Request::Review(_) => serde_json::from_value(result).map(Reply::Review),
         Request::Personal(_) => serde_json::from_value(result).map(Reply::Personal),
         Request::Proof(_) => serde_json::from_value(result).map(Reply::Proof),

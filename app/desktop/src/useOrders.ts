@@ -3,6 +3,7 @@ import { failureOf, failures } from './board';
 import type { Scope } from './desktop';
 import { exchange } from './dialogue';
 import type { FullOrder, OrderPage, OrderRow } from './factory';
+import { away, onReturn } from './phone';
 
 /** How soon a reading that failed is tried again, and how often a daemon that cannot tell of a change is asked. */
 const again = 20_000;
@@ -29,6 +30,7 @@ export function useOrders(scope: Scope, connection: string | null) {
   /** The hour of the daemon, against the one of this window. */
   const [skew, setSkew] = useState(0);
 
+  useEffect(() => onReturn(() => setActed((n) => n + 1)), []);
   // One reading at a time: a late answer never covers a newer one.
   useEffect(() => {
     if (!connection) return;
@@ -55,7 +57,7 @@ export function useOrders(scope: Scope, connection: string | null) {
         after = undefined;
         if (live) setFailure(why(error));
       }
-      if (live) timer = setTimeout(() => void read(), wait);
+      if (live && !away()) timer = setTimeout(() => void read(), wait);
     };
     void read();
     return () => {

@@ -19,6 +19,7 @@ import { host } from './phone';
 import { Split } from './Split';
 import { Workspace } from './Workspace';
 import {
+  dated,
   dateLabel,
   failures,
   inSentence,
@@ -279,7 +280,7 @@ export default function App({ forgotten }: {
   /** This phone is paired with no computer any more. */
   forgotten: () => void;
 }) {
-  const { clock, board, target, setTarget, loading, error, retry, feed, context, generation, stop, denyPrivate } =
+  const { clock, board, target, setTarget, loading, old, error, retry, feed, context, generation, stop, denyPrivate } =
     useSnapshot();
   const [space, announce] = useState<string>();
   // The menu belongs to the bar, the tools to the workspace: it hands them over.
@@ -324,7 +325,11 @@ export default function App({ forgotten }: {
     () => (cause ? { cause, retry: error ? refresh : undefined, busy: loading } : undefined),
     [cause, error, refresh, loading],
   );
-  const late = board ? lateLine(board) : '';
+  const late = old
+    ? `Relevé ${dated('de', at, new Date().toISOString())}. Nouvelle lecture en cours…`
+    : board
+      ? lateLine(board)
+      : '';
   const [every, ...others] = offered;
   const state = freshness?.label ?? (error ? inSentence(failures[error]) : 'connexion en cours');
   const tools = useMemo<Tool[]>(

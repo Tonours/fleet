@@ -16,3 +16,23 @@ export function statusOf(reply: unknown): Status {
   if (paired === true && typeof name === 'string' && name) return { paired, name };
   throw 'invalid';
 }
+
+/** A phone that is put away reads nothing: `onReturn` starts again. */
+export const away = () => !!host && document.hidden;
+
+/**
+ * Calls when the owner comes back to Fleet on their phone, or the phone to its network. What was being read by then
+ * can wait for its deadline on a link that is gone. On a computer nothing calls.
+ */
+export function onReturn(back: () => void) {
+  if (!host) return;
+  const returned = () => {
+    if (!document.hidden) back();
+  };
+  document.addEventListener('visibilitychange', returned);
+  window.addEventListener('online', returned);
+  return () => {
+    document.removeEventListener('visibilitychange', returned);
+    window.removeEventListener('online', returned);
+  };
+}

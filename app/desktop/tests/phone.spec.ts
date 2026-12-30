@@ -2,8 +2,9 @@ import { expect, test, type Page } from '@playwright/test';
 import { beside, day, morning } from './beside';
 import { order } from './factory';
 import { entries } from './queue';
-import { confirm, find, invitation, journal, open, request, result, seedMessages } from './rig';
+import { confirm, find, hide, invitation, journal, open, request, result, seedMessages, source } from './rig';
 import { pocket, small } from './phone';
+import type { Reading } from '../src/desktop';
 
 const now = Date.parse('2026-12-15T10:00:00Z');
 const tab = (page: Page, name: RegExp) => page.getByRole('navigation', { name: 'Espaces' }).getByRole('button', { name });
@@ -295,4 +296,45 @@ test.describe('a phone', () => {
       if (failure !== 'locked') await main.getByRole('button', { name: 'Réessayer' }).tap();
       await expect(tab(page, /^Fleet/)).toBeVisible();
     });
+
+  test('back from sleep, Fleet reads again at once and says how old the rest is', { tag: '@flow' }, async ({ page }) => {
+    await page.clock.install({ time: now });
+    await pocket(page);
+    let last: Reading | undefined;
+    const rig = await open(page, (board) => void (last = board), true, true, { now });
+    const late = page.locator('[data-part=late]');
+    /** The sleep cuts the link: what was being read never comes. */
+    const lost = rig.holdRequest('snapshot');
+    await page.clock.runFor(6_000);
+    await expect.poll(lost.waiting).toBe(true);
+    await hide(page, true);
+    await page.clock.fastForward(3_600_000);
+    expect(lost.calls()).toBe(1);
+
+    const next = rig.holdRequest('snapshot');
+    await hide(page, false);
+    await expect.poll(next.waiting).toBe(true);
+    await page.clock.runFor(400);
+    await expect(late).toHaveText(/^Relevé .+\. Nouvelle lecture en cours…$/);
+    await expect(late).toBeInViewport();
+    next.release(last);
+    await expect(late).toBeEmpty();
+    lost.release('offline');
+    await page.clock.runFor(400);
+    await expect(source(page)).toHaveAccessibleName(/^Source Fleet : atelier, (?!hors connexion)/);
+  });
+
+  test('back on its network, a phone reads again without waiting for a lost answer', { tag: '@flow' }, async ({ page }) => {
+    await page.clock.install({ time: now });
+    await pocket(page);
+    const rig = await orders(page);
+    /** Their answers never come. */
+    const lost = ['orders', 'snapshot'].map((name) => rig.holdRequest(name));
+    await page.clock.runFor(21_000);
+    await expect.poll(() => lost.map(({ calls }) => calls())).toEqual([1, 1]);
+    await page.evaluate(() => void window.dispatchEvent(new Event('online')));
+    await expect.poll(() => lost.map(({ calls }) => calls())).toEqual([2, 2]);
+    /** The last reading was a moment ago: nothing on screen is old. */
+    await expect(page.locator('[data-part=late]')).toBeEmpty();
+  });
 });

@@ -16,6 +16,7 @@ import {
   cachePrefix, exchange, memory, operationId, submitsMessage,
   type AgentMessage, type AgentLine, type AgentTarget, type AgentThread,
 } from './dialogue';
+import { away, onReturn } from './phone';
 import type { Entry } from './session';
 import {
   delivered, inField, keepWriting, letter, propose, putAway, readWriting, sending as onItsWay, toSend, typed, uncovered,
@@ -287,6 +288,7 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
   const [done, finish] = useState<string>();
   if (!reads && done !== undefined) finish(undefined);
   const [attempt, again] = useState(0);
+  useEffect(() => onReturn(() => again((n) => n + 1)), []);
   const due = reads && !disabled && !busy && (often || older || done !== moved);
   useEffect(() => {
     if (!due) return;
@@ -306,7 +308,7 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
         miss(!whole);
         setLoading(false);
         setOlder(false);
-      } else if (often) timer = window.setTimeout(refresh, 2000);
+      } else if (often && !away()) timer = window.setTimeout(refresh, 2000);
     }
     void refresh();
     return () => {

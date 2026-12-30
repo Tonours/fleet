@@ -610,7 +610,7 @@ The window uses React, TypeScript and Vite, with a design system on Tailwind CSS
 | Text fields | Spell checking and automatic correction are off, in this app alone, whatever the setting of the Mac |
 | Touch | Under a finger (`pointer: coarse`), a control has 44 px each way and a field its text of 16 px, or the phone zooms on it. A name in a sentence keeps the height of its line. `phone` in the styles means a narrow window or a finger. What only a phone needs waits for the finger, or for `host` in `src/phone.ts`, so that no window of a computer moves |
 | Back button | What closes with Escape or **×** goes through `useBack` in `src/back.ts`, the one place that writes in the history |
-| Screen edges | The page and what floats stay between the bars of Android, `--above` and `--below`. The digits of the pairing are larger than the three sizes, 40 px on 48 |
+| Screen edges | The page and what floats stay between the bars of Android, `--above` and `--below`. A WebView older than 144 may not know where they are: the app then only gives it the room between them. The digits of the pairing are larger than the three sizes, 40 px on 48 |
 
 The tests of [the four journeys](../app/desktop/tests/journeys.spec.ts) cover the WCAG AA criteria they name, such as single-key shortcuts, visible focus and status messages. They are not a certification.
 

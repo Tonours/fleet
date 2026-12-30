@@ -90,7 +90,7 @@ pub(super) fn render(
                     "Open its PR when the work is ready for review. Never merge the PR.".to_string()
                 }
                 Some(order) => format!(
-                    "This thread carries order {order}: one change, one PR. Open the PR as a draft once your local checks pass, and leave it a draft. Fleet says when the order is ready and the owner merges on GitHub: never merge the PR or mark it ready."
+                    "This thread carries order {order}: one change, one PR. Keep this folder on this branch, and make any other PR the owner agrees to from another worktree: two open PRs from the branches this folder was on stop the order. Open the PR as a draft once your local checks pass, and leave it a draft. Fleet says when the order is ready and the owner merges on GitHub: never merge the PR or mark it ready."
                 ),
             };
             lines.push(format!("Commit on this branch and push it without asking. {publish} To bring an open PR up to date, merge its base branch into this branch; never rebase it, since the force-push drops the PR's approvals. Ask with `fleet question` before a push to another branch, or before a force-push, saying it drops the PR's approvals; a force-push the owner asked for in this pane needs no question: use `git push --force-with-lease` on this branch only."));

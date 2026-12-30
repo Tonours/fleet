@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-/// Etabli settles what a review found in two rounds, never a third.
+/// Etabli settles what a review found in two rounds. Only the owner asks a third.
 const ROUNDS: usize = 2;
 /// Versions of a change one axis reads before the owner is told it keeps moving.
 const READS: usize = 5;
@@ -57,6 +57,8 @@ pub enum Turn {
     Declared(String),
     /// The agent owes something first.
     Agent(String),
+    /// The last round blocks and the agent alone answered it: its owner decides.
+    Contested { blocking: usize, why: String },
     /// A review can start: its round, and how many failed in it already.
     Due { round: usize, failed: usize },
     /// One runs.
@@ -82,6 +84,28 @@ impl Ended<'_> {
             .count();
         high.max(usize::from(self.body["verdict"] == "BLOCK"))
     }
+}
+
+/// What the agent last wrote of the findings for the change of `pull`, and where
+/// in the record.
+fn answer<'a>(facts: &'a [OrderFact], pull: &Pull) -> Option<(usize, &'a str)> {
+    let mut all = facts.iter().enumerate().rev();
+    all.find_map(|(at, fact)| {
+        let of_now = fact.kind == "submit" && fact.body["change"] == pull.change.as_str();
+        let said = fact.body["findings"].as_str()?.trim();
+        (of_now && !said.is_empty()).then_some((at, said))
+    })
+}
+
+/// Whether the owner asked, once the review at `since` had ended, to have this
+/// axis of the change of `pull` checked again.
+fn asked_again(facts: &[OrderFact], since: usize, axis: Axis, pull: &Pull) -> bool {
+    let mut later = facts[since..].iter().filter(|fact| fact.kind == "retry");
+    later.any(|fact| {
+        let axes = fact.body["contested"].as_array().into_iter().flatten();
+        fact.body["change"] == pull.change.as_str()
+            && axes.into_iter().any(|one| one == axis.as_str())
+    })
 }
 
 /// The facts of `kind` on one axis, with where each stands in the record.
@@ -150,15 +174,19 @@ pub fn turn(axis: Axis, each: bool, facts: &[OrderFact], pull: &Pull) -> Turn {
     let round = done.len() - clean.map_or(0, |at| at + 1);
     if let Some(end) = done.last() {
         let blocking = end.blocking();
+        let contested = |rounds: &[Ended]| rounds.iter().all(|end| end.blocking() > 0);
         // What changes after a clean Threat round is Logic's to read, unless the
-        // project asks for both.
-        let once = axis == Axis::Threat && !each;
+        // project asks for both or the rounds ran out once.
+        let once = axis == Axis::Threat && !each && !done.windows(ROUNDS).any(contested);
         if blocking == 0 && (once || end.body["change"] == pull.change.as_str()) {
             return Turn::Read;
         }
         // A clean review asks for no answer: this version can come before its end.
-        let answers = |handed: &&Ended| blocking == 0 || handed.at > end.at;
-        let Some(answer) = handed.as_ref().filter(answers) else {
+        // The last round asks for one in words: they are what its owner reads.
+        let words = || answer(facts, pull).is_some_and(|(at, _)| at > end.at);
+        let answers =
+            |handed: &Ended| blocking == 0 || (handed.at > end.at && (round < ROUNDS || words()));
+        if !handed.is_some_and(|handed| answers(&handed)) {
             let owes = if blocking > 0 {
                 format!(
                     "round {round} of the {} review has {blocking} blocking: fix or refute each, then `fleet order submit` with `--findings`",
@@ -171,19 +199,16 @@ pub fn turn(axis: Axis, each: bool, facts: &[OrderFact], pull: &Pull) -> Turn {
                 )
             };
             return Turn::Agent(owes);
-        };
-        if round >= ROUNDS && each {
-            // Nobody's word stands in for a review the project always asks: its
-            // owner looks, and can ask for one more.
-            if !facts[end.at..].iter().any(|fact| fact.kind == "retry") {
-                return Turn::Stuck(format!(
-                    "the {} review still blocks after {round} rounds",
+        }
+        // Nobody's word closes what a reviewer found.
+        if round >= ROUNDS && !asked_again(facts, end.at, axis, pull) {
+            return Turn::Contested {
+                blocking,
+                why: format!(
+                    "round {round} of the {} review has {blocking} blocking, which only its agent answered",
                     axis.as_str()
-                ));
-            }
-        } else if round >= ROUNDS {
-            let said = answer.body["findings"].as_str().unwrap_or_default();
-            return Turn::Declared(said.to_string());
+                ),
+            };
         }
     } else if handed.is_none() {
         return Turn::Agent(

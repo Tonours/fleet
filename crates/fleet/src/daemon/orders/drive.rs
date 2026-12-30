@@ -104,7 +104,7 @@ fn owed(evidence: &[Piece], pull: Option<&Pull>) -> Vec<(String, String)> {
     }
     evidence
         .iter()
-        .filter(|piece| piece.state == Standing::Missing)
+        .filter(|piece| piece.state == Standing::Missing && piece.contested == 0)
         // Before the PR, each other piece only says that there is none.
         .filter(|piece| pull.is_some() || piece.name == PLAN)
         .map(|piece| {

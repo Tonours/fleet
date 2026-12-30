@@ -1993,7 +1993,11 @@ impl Reviewed {
     }
 
     async fn with(added: Option<&Value>) -> Self {
-        let line = Line::with(REVIEWED, added).await;
+        Self::on(REVIEWED, added).await
+    }
+
+    async fn on(recipe_text: &str, added: Option<&Value>) -> Self {
+        let line = Line::with(recipe_text, added).await;
         line.hand_plan();
         let home = Path::new(&line.env.dir).join("claude");
         let scripts = home.join("scripts");
@@ -2072,6 +2076,54 @@ impl Reviewed {
         self.orders.sweep().await.expect("sweep");
         self.settled().await
     }
+
+    /// Hands the change of now over with what became of the findings, until no
+    /// reviewer runs.
+    async fn answer(&self, findings: &str) -> Value {
+        let said = json!({ "findings": findings });
+        self.submit(&said).await.expect("handed over");
+        self.settled().await
+    }
+
+    /// Takes the order to its owner: these axes block twice, and only its agent
+    /// answers them.
+    async fn contest(&self, axes: &[&str]) -> Value {
+        for axis in ["logic", "threat"] {
+            let found: &[&str] = if axes.contains(&axis) { &["high"] } else { &[] };
+            self.reports(axis, Some(&report(found, "")));
+        }
+        for said in ["none", "fixed"] {
+            self.answer(said).await;
+        }
+        self.answer("fixed at last").await
+    }
+
+    async fn retry(&self) -> Value {
+        let asked = json!({"id": self.line.id});
+        self.orders.retry(Some(&asked)).await.expect("asked again");
+        self.settled().await
+    }
+
+    /// How many reviews of an axis started.
+    fn read(&self, axis: &str) -> usize {
+        let calls = self.calls().into_iter();
+        calls.filter(|call| call.starts_with(axis)).count()
+    }
+
+    /// What the owner is asked about this many objections.
+    fn arbitration(&self, count: &str) -> String {
+        format!(
+            "{count} that only its agent answered: `fleet order retry {}` has the change checked again, or merge its PR on GitHub as it is",
+            self.line.id
+        )
+    }
+}
+
+fn why_of(shown: &Value, name: &str) -> String {
+    let pieces = shown["evidence"].as_array().expect("evidence");
+    let piece = pieces.iter().find(|piece| piece["name"] == name);
+    let why = piece.expect(name)["why"].as_str();
+    why.unwrap_or_default().to_string()
 }
 
 #[test]
@@ -2296,7 +2348,7 @@ fn no_review_starts_while_fleet_is_paused_or_when_a_family_is_unknown() {
 }
 
 #[test]
-fn a_blocking_finding_takes_a_second_round_and_never_a_third() {
+fn a_blocking_finding_takes_a_second_round_then_waits_for_the_owner() {
     run(async {
         let made = Reviewed::new().await;
         made.reports("logic", Some(&report(&["high", "low"], "")));
@@ -2329,9 +2381,356 @@ fn a_blocking_finding_takes_a_second_round_and_never_a_third() {
         made.line.commit("fix.txt.again");
         made.submit(&answer).await.expect("handed over");
         let shown = made.settled().await;
-        assert_eq!(made.calls().len(), 4, "no third round");
-        assert_eq!(state_of(&shown, "review.logic"), "declared");
+        assert_eq!(made.calls().len(), 4, "no third round by itself");
+        assert_eq!(state_of(&shown, "review.logic"), "missing");
+        assert_eq!(
+            why_of(&shown, "review.logic"),
+            "round 2 of the logic review has 1 blocking, which only its agent answered"
+        );
+        assert_eq!(shown["phase"], "reviewing", "{shown}");
+        assert_eq!(shown["hold"], made.arbitration("1 blocking objection"));
+        assert_eq!(
+            shown["next"],
+            json!({"who": "owner", "action": shown["hold"]})
+        );
+    });
+}
+
+/// `REVIEWED`, whose plan is archived last.
+fn archived_last() -> String {
+    let archive = r#","when":"threat-lists-tests"},{"name":"plan.archived","from":"repository"}]"#;
+    REVIEWED.replace(r#","when":"threat-lists-tests"}]"#, archive)
+}
+
+#[test]
+fn what_both_axes_object_to_is_one_decision() {
+    run(async {
+        let made = Reviewed::new().await;
+        made.reports("logic", Some(&report(&["high", "high", "low"], "")));
+        let mut threat = report(&[], "");
+        threat["open_questions"] = json!([{"severity": "high", "text": "who may call it?"}]);
+        made.reports("threat", Some(&threat));
+        for said in ["none", "fixed", "fixed at last"] {
+            made.answer(said).await;
+        }
+        let shown = made.sweep().await;
+        assert_eq!(shown["hold"], made.arbitration("3 blocking objections"));
+        for name in ["review.logic", "review.threat"] {
+            let pieces = shown["evidence"].as_array().expect("evidence");
+            let piece = pieces.iter().find(|piece| piece["name"] == name);
+            assert_eq!(piece.expect(name)["from"], "owner");
+        }
+        assert_eq!((made.read("logic"), made.read("threat")), (2, 2));
+
+        for axis in ["logic", "threat"] {
+            made.reports(axis, Some(&report(&[], "")));
+        }
+        let shown = made.retry().await;
+        assert_eq!((made.read("logic"), made.read("threat")), (3, 3));
         assert_eq!(shown["phase"], "ready", "{shown}");
+        assert!(shown["hold"].is_null());
+    });
+}
+
+#[test]
+fn an_owner_is_asked_once_only_their_decision_is_left() {
+    run(async {
+        let made = Reviewed::on(&archived_last(), None).await;
+        // The archive and the base come after it, and a change with no threat
+        // to read is no less its agent's word.
+        made.line.made.commit("other");
+        made.reports("logic", Some(&report(&["high"], "")));
+        let said = json!({"noThreat": "only a label changes", "findings": "refuted"});
+        for _ in 0..3 {
+            made.submit(&said).await.expect("handed over");
+            made.settled().await;
+        }
+        let shown = made.sweep().await;
+        assert_eq!(shown["hold"], made.arbitration("1 blocking objection"));
+        assert_eq!(state_of(&shown, "review.threat"), "declared");
+        for name in ["plan.archived", "base.current"] {
+            assert_eq!(state_of(&shown, name), "missing");
+        }
+
+        // What its agent still owes comes first, and is named first.
+        let plan = Path::new(&made.line.dir).join("PLAN.md");
+        std::fs::write(plan, "# More\n- Status: READY\n").expect("plan");
+        made.orders.plan(&made.line.thread()).expect("go");
+        let shown = made.sweep().await;
+        assert!(shown["hold"].is_null(), "{shown}");
+        assert_eq!(shown["next"]["who"], "agent");
+        let action = shown["next"]["action"].as_str().expect("action");
+        assert!(
+            action.starts_with("review.spec: the plan changed"),
+            "{action}"
+        );
+    });
+}
+
+#[test]
+fn a_new_version_of_a_contested_change_is_its_agents_then_its_owners_again() {
+    run(async {
+        let made = Reviewed::new().await;
+        let shown = made.contest(&["threat"]).await;
+        assert_eq!(shown["hold"], made.arbitration("1 blocking objection"));
+        made.line.commit("later.txt");
+        made.line.answer(&[made.line.pull(|_| {})]);
+        let shown = made.sweep().await;
+        assert!(shown["hold"].is_null(), "{shown}");
+        assert_eq!(shown["next"]["who"], "agent");
+        assert!(
+            why_of(&shown, "review.threat").contains("round 2 of the threat review has 1 blocking"),
+            "{shown}"
+        );
+        let shown = made.answer("fixed in later.txt").await;
+        assert_eq!(shown["hold"], made.arbitration("1 blocking objection"));
+        assert_eq!(made.read("threat"), 2, "no round by itself");
+    });
+}
+
+#[test]
+fn an_answer_without_a_word_on_the_findings_leaves_the_review_to_its_agent() {
+    run(async {
+        let made = Reviewed::new().await;
+        made.contest(&["logic"]).await;
+        made.line.commit("later.txt");
+        let shown = made.answer(" \n ").await;
+        assert!(shown["hold"].is_null(), "{shown}");
+        assert_eq!(shown["next"]["who"], "agent");
+        let action = shown["next"]["action"].as_str().expect("action");
+        assert!(action.contains("round 2 of the logic review"), "{action}");
+        let shown = made.answer("fixed in later.txt").await;
+        assert_eq!(shown["hold"], made.arbitration("1 blocking objection"));
+        // Handed over again for another plan, it says no more of the findings.
+        let shown = made.answer(" ").await;
+        assert_eq!(shown["hold"], made.arbitration("1 blocking objection"));
+    });
+}
+
+#[test]
+fn an_ask_starts_the_check_that_it_was_for_and_nothing_else() {
+    run(async {
+        let made = Reviewed::new().await;
+        made.reports("logic", Some(&report(&["high"], "")));
+        for said in ["none", "fixed"] {
+            made.answer(said).await;
+        }
+        // Before its agent answered, as every ask of an older Fleet was.
+        made.retry().await;
+        let shown = made.answer("fixed at last").await;
+        assert_eq!(made.read("logic"), 2);
+        // For the reviewers of the other axis, who failed.
+        let hold = shown["hold"].as_str().expect("hold");
+        assert!(hold.contains("the threat review failed 2 times"), "{hold}");
+        made.reports("threat", Some(&report(&[], "")));
+        let shown = made.retry().await;
+        assert_eq!(shown["hold"], made.arbitration("1 blocking objection"));
+        assert_eq!(made.read("logic"), 2);
+
+        // For another axis, or for a version that was replaced before it ran.
+        let storage = &made.line.env.storage;
+        let order = || storage.order(&made.line.id).expect("read").expect("order");
+        let change = shown["pull"]["change"].clone();
+        let other = json!({"contested": ["threat"], "change": change});
+        let now = order();
+        let step = storage.step_order(&now, now.phase, "retry", "owner", &other);
+        assert!(step.expect("step"));
+        assert_eq!(made.sweep().await["hold"], shown["hold"]);
+        storage.set_paused(true).expect("paused");
+        made.retry().await;
+        made.line.commit("later.txt");
+        made.answer("fixed in later.txt").await;
+        storage.set_paused(false).expect("resumed");
+        assert_eq!(made.sweep().await["hold"], shown["hold"]);
+        assert_eq!(made.read("logic"), 2);
+
+        // Asked twice it runs once, and each later round needs its own ask.
+        let wait = made.scripts.join("wait");
+        std::fs::write(&wait, "").expect("wait");
+        let asked = json!({"id": made.line.id});
+        for _ in 0..2 {
+            made.orders.retry(Some(&asked)).await.expect("asked");
+        }
+        std::fs::remove_file(&wait).expect("go on");
+        let blocked = made.settled().await;
+        assert_eq!(made.read("logic"), 3);
+        let action = blocked["next"]["action"].as_str().expect("action");
+        assert!(action.contains("round 3 of the logic review"), "{action}");
+        assert_eq!(made.answer("again").await["hold"], shown["hold"]);
+        assert_eq!(made.sweep().await["hold"], shown["hold"]);
+        assert_eq!(made.read("logic"), 3);
+    });
+}
+
+#[test]
+fn a_check_that_the_owner_asked_for_ends_while_things_move() {
+    run(async {
+        let clean = report(&[], "");
+        let blocks = report(&["high"], "");
+        for (ends, moved) in [
+            (Some(&clean), false),
+            (Some(&clean), true),
+            (Some(&blocks), false),
+            (Some(&blocks), true),
+            (None, false),
+            (None, true),
+        ] {
+            let case = format!("{ends:?} {moved}");
+            let made = Reviewed::new().await;
+            let hold = made.contest(&["logic"]).await["hold"].clone();
+            let wait = made.scripts.join("wait");
+            std::fs::write(&wait, "").expect("wait");
+            let asked = json!({"id": made.line.id});
+            let shown = made.orders.retry(Some(&asked)).await.expect("asked");
+            assert_eq!(shown["next"]["who"], "fleet", "{shown}");
+            assert!(shown["hold"].is_null());
+            if moved {
+                made.line.commit("later.txt");
+                let said = json!({"findings": "fixed in later.txt"});
+                made.submit(&said).await.expect("handed over");
+            }
+            made.reports("logic", ends);
+            std::fs::remove_file(&wait).expect("go on");
+            made.settled().await;
+            let shown = made.sweep().await;
+            match (ends, moved) {
+                (Some(end), _) if *end == clean => {
+                    assert_eq!(shown["phase"], "ready", "{case}: {shown}");
+                    // The version that came meanwhile starts over by itself.
+                    assert_eq!(made.read("logic"), 3 + usize::from(moved), "{case}");
+                }
+                (Some(_), _) => {
+                    // What was handed over before its end answers nothing.
+                    assert_eq!(shown["next"]["who"], "agent", "{case}: {shown}");
+                    assert_eq!(made.answer("again").await["hold"], hold, "{case}");
+                    assert_eq!(made.read("logic"), 3, "{case}");
+                }
+                (None, true) => {
+                    assert_eq!(shown["hold"], hold, "{case}");
+                    assert_eq!(made.read("logic"), 3, "{case}");
+                }
+                (None, false) => {
+                    let why = shown["hold"].as_str().expect("hold");
+                    assert!(why.contains("logic review failed 2 times"), "{case}: {why}");
+                    assert_eq!(made.read("logic"), 4, "{case}");
+                    // The owner mends the reviewers: their ask still stands.
+                    made.reports("logic", Some(&clean));
+                    assert_eq!(made.retry().await["phase"], "ready", "{case}");
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn a_check_that_the_owner_asked_for_outlives_a_restart_and_a_suspension() {
+    run(async {
+        for (written, moved) in [(true, false), (false, false), (false, true)] {
+            let made = Reviewed::new().await;
+            let hold = made.contest(&["logic"]).await["hold"].clone();
+            let storage = &made.line.env.storage;
+            // As a daemon that stopped during the check leaves the record.
+            storage.set_paused(true).expect("paused");
+            made.retry().await;
+            let facts = storage.order_facts(&made.line.id).expect("facts");
+            let last = facts.iter().rfind(|fact| fact.kind == "review");
+            let mut started = last.expect("a review").body.clone();
+            for (key, value) in [("round", 3), ("run", 9)] {
+                started[key] = json!(value);
+            }
+            let order = storage.order(&made.line.id).expect("read").expect("order");
+            let step = storage.step_order(&order, order.phase, "review", "daemon", &started);
+            assert!(step.expect("step"));
+            if written {
+                let mut done = report(&[], "");
+                for (key, of) in [
+                    ("base", "base"),
+                    ("head", "head"),
+                    ("reviewer_family", "family"),
+                ] {
+                    done[key] = started[of].clone();
+                }
+                done["axis"] = json!("logic");
+                let path = format!("{}/orders/{}/logic-9.json", made.line.env.dir, made.line.id);
+                std::fs::write(path, done.to_string()).expect("report");
+            }
+            if moved {
+                made.line.commit("later.txt");
+                made.submit(&json!({"findings": "fixed in later.txt"}))
+                    .await
+                    .expect("handed over");
+            }
+            storage.set_paused(false).expect("resumed");
+            made.reports("logic", Some(&report(&[], "")));
+            let later = Reviewed {
+                orders: made.line.orders(),
+                scripts: made.scripts.clone(),
+                line: made.line,
+            };
+            let shown = later.sweep().await;
+            let read = later.read("logic");
+            if moved {
+                assert_eq!((&shown["hold"], read), (&hold, 2), "{shown}");
+            } else {
+                // Asked again by itself, and only when nothing was written.
+                assert_eq!(shown["phase"], "ready", "{shown}");
+                assert_eq!(read, 2 + usize::from(!written));
+            }
+        }
+
+        let made = Reviewed::new().await;
+        made.contest(&["logic"]).await;
+        made.reports("logic", None);
+        let wait = made.scripts.join("wait");
+        std::fs::write(&wait, "").expect("wait");
+        let asked = json!({"id": made.line.id});
+        made.orders.retry(Some(&asked)).await.expect("asked");
+        let aside = json!({"id": made.line.id, "reason": "later"});
+        made.orders.suspend(Some(&aside)).expect("suspended");
+        std::fs::remove_file(&wait).expect("go on");
+        made.settled().await;
+        let shown = made.sweep().await;
+        assert!(shown["facts"].to_string().contains("no login"));
+        assert_eq!(made.read("logic"), 3, "nothing starts meanwhile");
+        made.reports("logic", Some(&report(&[], "")));
+        made.orders.resume(Some(&asked)).await.expect("taken up");
+        assert_eq!(made.settled().await["phase"], "ready");
+        assert_eq!(made.read("logic"), 4);
+    });
+}
+
+#[test]
+fn a_threat_review_once_contested_reads_each_later_version() {
+    run(async {
+        let made = Reviewed::new().await;
+        made.contest(&["threat"]).await;
+        made.reports("threat", Some(&report(&[], "")));
+        assert_eq!(made.retry().await["phase"], "ready");
+        assert_eq!(made.read("threat"), 3);
+        made.line.commit("later.txt");
+        made.line.answer(&[made.line.pull(|_| {})]);
+        let shown = made.sweep().await;
+        assert_eq!(state_of(&shown, "review.threat"), "missing");
+        assert_eq!(made.answer("none").await["phase"], "ready");
+        assert_eq!(made.read("threat"), 4);
+    });
+}
+
+#[test]
+fn a_contested_change_merged_as_it_is_names_the_review_it_lacked() {
+    run(async {
+        let made = Reviewed::new().await;
+        made.contest(&["logic"]).await;
+        let merge = made.line.squash();
+        made.line.answer(&[made.line.pull(|pull| {
+            pull["state"] = json!("MERGED");
+            pull["mergeCommit"] = json!({"oid": merge});
+        })]);
+        let shown = made.sweep().await;
+        assert_eq!(shown["phase"], "delivered");
+        let facts = shown["facts"].as_array().expect("facts");
+        let missing = &facts.last().expect("a fact")["body"]["missing"];
+        assert_eq!(*missing, json!(["review.logic"]));
     });
 }
 
@@ -2983,6 +3382,40 @@ fn an_order_that_waits_for_others_wakes_nobody() {
     });
 }
 
+#[test]
+fn an_agent_is_never_woken_for_what_its_owner_decides() {
+    run(async {
+        let made = Reviewed::on(&archived_last(), None).await;
+        made.contest(&["logic"]).await;
+        let env = &made.line.env;
+        for _ in 0..3 {
+            made.asleep(|_| true).await;
+        }
+        assert!(
+            wakes(env).is_empty(),
+            "the archive comes after: {:?}",
+            wakes(env)
+        );
+        let plan = Path::new(&made.line.dir).join("PLAN.md");
+        std::fs::write(plan, "# More\n- Status: READY\n").expect("plan");
+        made.orders.plan(&made.line.thread()).expect("go");
+        made.asleep(|_| wakes(env).len() == 1).await;
+        let told = &wakes(env)[0];
+        assert!(told.contains("review.spec: the plan changed"), "{told}");
+        assert!(!told.contains("review.logic"), "{told}");
+
+        made.answer("as before").await;
+        made.reports("logic", Some(&report(&[], "")));
+        assert_eq!(state_of(&made.retry().await, "review.logic"), "given");
+        made.asleep(|_| wakes(env).len() == 2).await;
+        let told = &wakes(env)[1];
+        assert!(
+            told.contains("plan.archived: the plan is not archived"),
+            "{told}"
+        );
+    });
+}
+
 /// What GitHub was asked to change, without the reads.
 fn writes(line: &Line) -> Vec<String> {
     let calls = line.gh.calls();
@@ -3068,6 +3501,74 @@ fn fleet_brings_the_base_in_and_opens_the_pr_without_its_agent() {
         line.gh.forget_calls();
         orders.sweep().await.expect("sweep");
         assert_eq!(writes(&line), ["pr ready 8 --repo github.com/acme/web"]);
+    });
+}
+
+#[test]
+fn a_contested_pr_moves_only_once_its_owner_decided() {
+    run(async {
+        let made = Reviewed::new().await;
+        let line = &made.line;
+        line.made.commit("other");
+        let hold = made.contest(&["logic"]).await["hold"].clone();
+        let update = json!({"argv": ["api", "-X", "PUT"], "stdout": "{}", "exit": 0});
+        let ready = json!({"argv": ["pr", "ready"], "stdout": "", "exit": 0});
+        github(line, line.pull(|_| {}), &[update.clone(), ready.clone()]);
+        for _ in 0..3 {
+            made.sweep().await;
+            assert_eq!(told(&line.env), [hold.as_str().expect("hold")], "told once");
+        }
+        assert!(writes(line).is_empty(), "{:?}", writes(line));
+
+        made.reports("logic", Some(&report(&[], "")));
+        made.retry().await;
+        made.sweep().await;
+        assert!(told(&line.env).is_empty(), "the order goes on");
+        assert!(
+            writes(line)[0].contains("update-branch"),
+            "{:?}",
+            writes(line)
+        );
+    });
+}
+
+#[test]
+fn an_order_ready_on_the_word_of_its_agent_is_not_once_fleet_is_updated() {
+    run(async {
+        let made = Reviewed::new().await;
+        let hold = made.contest(&["logic"]).await["hold"].clone();
+        let env = &made.line.env;
+        // As the Fleet before this rule left it.
+        db(env)
+            .execute("UPDATE factory_orders SET phase = 'ready'", [])
+            .expect("an older record");
+        let order = || {
+            env.storage
+                .order(&made.line.id)
+                .expect("read")
+                .expect("order")
+        };
+        let head = made.line.head();
+        assert!(order().ships(7, &head));
+        let later = made.line.orders();
+        later.judge_ready().expect("judged");
+        assert!(!order().ships(7, &head), "nobody announces its PR");
+        let facts = env.storage.order_facts(&made.line.id).expect("facts");
+        let last = facts.last().expect("a fact");
+        assert_eq!(
+            (&last.body["from"], &last.body["phase"]),
+            (&json!("ready"), &json!("reviewing"))
+        );
+        later.judge_ready().expect("judged");
+        assert_eq!(
+            env.storage.order_facts(&made.line.id).expect("facts").len(),
+            facts.len()
+        );
+
+        github(&made.line, made.line.pull(|_| {}), &[]);
+        later.sweep().await.expect("sweep");
+        assert_eq!(told(env), [hold.as_str().expect("hold")]);
+        assert!(writes(&made.line).is_empty(), "{:?}", writes(&made.line));
     });
 }
 
@@ -3619,20 +4120,12 @@ fn a_threat_review_always_asked_that_still_blocks_waits_for_the_owner() {
             .await
             .expect("a third time");
         let shown = made.settled().await;
-        assert_ne!(shown["phase"], "ready");
-        let hold = shown["hold"].as_str().expect("hold");
-        assert!(hold.contains("still blocks after 2 rounds"), "{hold}");
-        let threats = || {
-            let calls = made.calls().into_iter();
-            calls.filter(|call| call.starts_with("threat")).count()
-        };
-        assert_eq!(threats(), 2);
+        assert_eq!(shown["phase"], "reviewing");
+        assert_eq!(shown["hold"], made.arbitration("1 blocking objection"));
+        assert_eq!(made.read("threat"), 2);
         made.reports("threat", Some(&report(&[], "")));
-        let asked = json!({"id": made.line.id});
-        made.orders.retry(Some(&asked)).await.expect("one more");
-        let shown = made.settled().await;
-        assert_eq!(threats(), 3);
-        assert_eq!(shown["phase"], "ready");
+        assert_eq!(made.retry().await["phase"], "ready");
+        assert_eq!(made.read("threat"), 3);
     });
 }
 

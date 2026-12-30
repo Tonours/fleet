@@ -393,7 +393,12 @@ fn a_start_message_holds_the_arguments_only_for_who_may_decide_them() {
                 deps.fleet.clone(),
             ));
             deps.context = Rc::new(move |project| {
-                asks.context(&Caller::Owner, Some(&json!({"project":project})))
+                let mut state = asks.context(&Caller::Owner, Some(&json!({"project":project})))?;
+                state["proposals"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({"id":"pruned","summary":"PRUNED","args":{"body":"PRUNED"}}));
+                Ok(state)
             });
         });
         env.session("other", "elsewhere", "web");
@@ -451,6 +456,7 @@ fn a_start_message_holds_the_arguments_only_for_who_may_decide_them() {
         let text = last();
         assert!(!text.contains("HELD_BACK"));
         assert!(!text.contains("PRIVATE_LINE"));
+        assert!(!text.contains("PRUNED"));
         let state = snapshot(&text);
         let rows = state["proposals"].as_array().unwrap();
         assert_eq!(rows.len(), 2);

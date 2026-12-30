@@ -3015,13 +3015,16 @@ impl Threads {
 
     fn handoff_state(&self, thread: &Placed) -> CallResult<Value> {
         let mut state = (self.context)(&thread.project)?;
-        let proposals = state.get_mut("proposals").and_then(Value::as_array_mut);
-        for row in proposals.into_iter().flatten() {
-            let id = row["id"].as_str().unwrap_or_default();
-            if let Some(proposal) = self.storage.proposal(id)?
-                && !super::routing::thread_sees_arguments(&self.storage, &thread.id, &proposal)?
-            {
-                super::asks::withhold(row, &proposal);
+        if let Some(rows) = state.get_mut("proposals").and_then(Value::as_array_mut) {
+            for mut row in std::mem::take(rows) {
+                let id = row["id"].as_str().unwrap_or_default();
+                let Some(proposal) = self.storage.proposal(id)? else {
+                    continue;
+                };
+                if !super::routing::thread_sees_arguments(&self.storage, &thread.id, &proposal)? {
+                    super::asks::withhold(&mut row, &proposal);
+                }
+                rows.push(row);
             }
         }
         if thread.kind == ThreadKind::Discussion {

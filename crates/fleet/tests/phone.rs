@@ -511,7 +511,7 @@ impl Host {
     fn pair(&self) -> Terminal {
         let mut process = self
             .command("script")
-            .args(["-qec", &format!("{FLEET} phone pair"), "/dev/null"])
+            .args(["-qec", &format!("exec {FLEET} phone pair"), "/dev/null"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()

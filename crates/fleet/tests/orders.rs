@@ -746,6 +746,7 @@ impl Line {
         let mut pull = json!({
             "number": 7, "url": "https://github.com/acme/web/pull/7", "state": "OPEN",
             "isDraft": true, "isCrossRepository": false, "headRefOid": head, "baseRefName": "main",
+            "headRefName": self.branch,
             "mergeCommit": null, "createdAt": "2999-01-01T00:00:00Z",
             "baseRef": {
                 "target": {"oid": git(&self.made.seed, &["rev-parse", "HEAD"])},
@@ -1680,6 +1681,83 @@ fn a_merge_that_brings_more_than_what_was_checked_says_so() {
     });
 }
 
+/// What GitHub answers of one branch.
+fn on(branch: &str, pulls: Value) -> Value {
+    let count = pulls.as_array().expect("pulls").len();
+    let list = json!({"totalCount": count, "nodes": pulls});
+    let answer = json!({"data": {"repository": {"pullRequests": list}}});
+    json!({"argv": ["api", "graphql", "-f", format!("branch={branch}")], "stdout": answer.to_string()})
+}
+
+#[test]
+fn a_second_pr_from_the_folder_is_named_and_closing_it_lets_the_order_go_on() {
+    run(async {
+        let line = Line::new(PROVEN).await;
+        line.hand_plan();
+        line.env
+            .storage
+            .add_order_branch(&line.id, "feat/other")
+            .expect("branch");
+        let own = |state: &str| line.pull(|pull| pull["state"] = json!(state));
+        let second = |branch: &str, state: &str| {
+            let mut pull = own(state);
+            pull["number"] = json!(8);
+            pull["headRefName"] = json!(branch);
+            pull
+        };
+        let orders = line.orders();
+        let look = async |own: Value, second: Value| {
+            let branch = second["headRefName"].as_str().expect("branch").to_string();
+            line.gh.set(&json!({"routes": [
+                on(&line.branch, json!([own])),
+                on(&branch, json!([second])),
+                on("feat/other", json!([])),
+            ]}));
+            orders.sweep().await.expect("sweep");
+            let shown = show(&orders, &line.id);
+            (shown["phase"].clone(), shown["hold"].clone())
+        };
+        let both = format!(
+            "2 open PRs come from its folder: #7 ({}), #8 (feat/other). Only #7 carries the order. Close any other on GitHub without merging it, since its merge would end the order. Its work can open again from a branch that this folder was never on",
+            line.branch
+        );
+        let held = (json!("reviewing"), json!(both));
+        let free = (json!("ready"), Value::Null);
+        let open = || own("OPEN");
+        assert_eq!(look(open(), second("feat/other", "OPEN")).await, held);
+        assert_eq!(look(open(), second("feat/other", "CLOSED")).await, free);
+        // The folder was on that branch once, and that is for good.
+        assert_eq!(look(open(), second("feat/other", "OPEN")).await, held);
+        assert_eq!(look(open(), second("feat/again", "OPEN")).await, free);
+        // The other way round, the order loses the PR that carries it.
+        let (_, hold) = look(own("CLOSED"), second("feat/other", "OPEN")).await;
+        assert_eq!(hold, "PR #7 is closed: reopen it or abandon the order");
+        look(open(), second("feat/other", "OPEN")).await;
+        db(&line.env)
+            .execute(
+                "UPDATE factory_orders SET seen = json_remove(seen, '$.several')",
+                [],
+            )
+            .expect("as an earlier daemon kept it");
+        let kept = show(&line.orders(), &line.id)["hold"].clone();
+        let unnamed = "2 open PRs come from its folder: #7. Only #7 carries the order. Close";
+        assert!(kept.as_str().expect("held").starts_with(unnamed), "{kept}");
+        let mut merged = second("feat/other", "MERGED");
+        merged["mergeCommit"] = json!({"oid": line.squash()});
+        line.gh.set(&json!({"routes": [
+            on(&line.branch, json!([open(), second(&line.branch, "OPEN")])),
+            on("feat/other", json!([merged])),
+        ]}));
+        orders.sweep().await.expect("sweep");
+        let ended = show(&orders, &line.id);
+        assert_eq!(
+            (&ended["phase"], &ended["hold"]),
+            (&json!("delivered"), &Value::Null),
+            "a merge of the other one ends the order"
+        );
+    });
+}
+
 #[test]
 fn the_pr_of_a_branch_left_behind_still_speaks_for_the_order() {
     run(async {
@@ -1690,12 +1768,6 @@ fn the_pr_of_a_branch_left_behind_still_speaks_for_the_order() {
             .storage
             .add_order_branch(&line.id, "feat/other")
             .expect("branch");
-        let on = |branch: &str, pulls: Value| {
-            let count = pulls.as_array().expect("pulls").len();
-            let list = json!({"totalCount": count, "nodes": pulls});
-            let answer = json!({"data": {"repository": {"pullRequests": list}}});
-            json!({"argv": ["api", "graphql", "-f", format!("branch={branch}")], "stdout": answer.to_string()})
-        };
         let merge = line.squash();
         let merged = |opened: &str| {
             line.pull(|pull| {

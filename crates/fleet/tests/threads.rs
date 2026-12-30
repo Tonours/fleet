@@ -118,6 +118,7 @@ fn the_agent_of_an_order_opens_a_draft_and_leaves_it() {
         carried
             .contains("Open the PR as a draft once your local checks pass, and leave it a draft.")
     );
+    assert!(carried.contains("Keep this folder on this branch, and make any other PR the owner agrees to from another worktree"));
     assert!(carried.contains("on failed checks, by name. Read no review or comment on the PR"));
     assert!(!carried.contains("on green checks of a draft PR and on reviews"));
     assert!(!carried.contains("Open its PR when the work is ready for review."));
@@ -142,6 +143,7 @@ fn the_agent_of_an_order_opens_a_draft_and_leaves_it() {
     let plain = text(None);
     assert!(plain.contains("Open its PR when the work is ready for review. Never merge the PR."));
     assert!(!plain.contains("carries order"));
+    assert!(!plain.contains("from another worktree"));
 }
 
 // it: puts the fixed block first, then the instructions, the state, the memory and the task

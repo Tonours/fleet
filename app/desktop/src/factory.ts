@@ -315,6 +315,12 @@ const said: [RegExp, (...values: string[]) => string][] = [
   // What waits for the owner. The way out comes with the reason.
   [/^(.+)\. Mend it, then `fleet order retry .*`$/s, (why) => `${say(why)}. Corrige la cause, puis relance les relectures`],
   [/^PR #(\d+) is closed: reopen it or abandon the order$/, (n) => `La PR #${n} est fermée. Rouvre-la ou abandonne l’ordre`],
+  [
+    /^(\d+) open PRs come from its folder: (.+)\. Only #(\d+) carries the order\. .+$/s,
+    (n, names, own) =>
+      `${n} PR ouvertes viennent de son dossier. Les voici : ${names}. L’ordre ne porte que la #${own}. Ferme toute autre PR sur GitHub sans la fusionner, car sa fusion terminerait l’ordre. Son travail peut repartir d’une branche que ce dossier n’a jamais eue`,
+  ],
+  // An older daemon names none of them.
   [/^its branch has (\d+) open PRs: keep one$/, (n) => `Sa branche a ${n} PR ouvertes. Gardes-en une seule`],
   [/^it changes (.+), which no order may: put it back .+$/, (path) => `Il touche ${path}, réservé. Son agent doit le remettre comme il était. Si la demande en a besoin, abandonne l’ordre : la PR reste, hors de la ligne`],
   // An older daemon holds every order of such a branch.

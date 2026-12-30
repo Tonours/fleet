@@ -337,8 +337,16 @@ fn hold(pull: &Pull) -> Option<String> {
             "PR #{number} is closed: reopen it or abandon the order"
         ));
     }
-    if pull.open > 1 {
-        return Some(format!("its branch has {} open PRs: keep one", pull.open));
+    if pull.open > 1 && pull.state == "OPEN" {
+        let named = if pull.several.is_empty() {
+            format!("#{number}")
+        } else {
+            pull.several.join(", ")
+        };
+        return Some(format!(
+            "{} open PRs come from its folder: {named}. Only #{number} carries the order. Close any other on GitHub without merging it, since its merge would end the order. Its work can open again from a branch that this folder was never on",
+            pull.open
+        ));
     }
     let unruled = pull.unruled.as_ref()?;
     let mut states = pull.checks.iter().map(|check| check.state);

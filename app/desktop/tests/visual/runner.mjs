@@ -451,9 +451,6 @@ export async function runComparison({
               .getByRole('navigation', { name: 'Espaces' })
               .getByRole('button', { name: 'Fleet', exact: true })
               .click();
-            await page.locator('main').evaluate((el) => {
-              el.scrollTop = 0;
-            });
             await compareChiefDecision(
               page,
               async (name) => {

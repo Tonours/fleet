@@ -297,16 +297,16 @@ function Panel({ step, order, full, work }: { step: Step; order: OrderRow; full?
   const pieces = checks.length ? step.pieces.filter(({ name, why = '' }) => name !== 'checks.required' || / can still come$/.test(why)) : step.pieces;
   const counts = phase === 'building' ? took(order.tally) : [];
   const reviews = phase === 'reviewing' ? (full?.reviews ?? []) : [];
-  const contested = reviews.filter(({ axis }) => pieces.some((piece) => piece.name === `review.${axis}` && isContested(piece)));
-  /** Nothing else goes on there: it waits for its owner, will once the checks pass, or ended there. */
-  const settles = (mark === 'mine' && objections(order) > 0) || (contested.length > 0 && ['mine', 'next', 'stopped'].includes(mark));
+  const contested = reviews.filter(({ axis }) => full?.evidence.some((piece) => piece.name === `review.${axis}` && isContested(piece)));
   const owed = phase === 'reviewing' ? owedOf(order) : undefined;
+  /** Nothing else goes on there: it waits for its owner, will once the checks pass, or ended there. */
+  const settles = (mark === 'mine' && objections(order) > 0) || (owed !== 'review' && pieces.some(isContested) && ['mine', 'next', 'stopped'].includes(mark));
   const read = owed === 'nothing' && (mark === 'mine' || (mark === 'next' && order.phase === 'checking'));
   const lead = settles
     ? 'La relecture s’est arrêtée sur ce qui suit, et seul son agent y a répondu.'
     : phase === 'checking' && mark === 'done' && order.caution
       ? 'Les contrôles qui ont tourné sur cette version passent.'
-      : mark === 'next' && owed === 'unsure'
+      : mark === 'next' && (owed === 'unsure' || owed === 'decision')
         ? 'Cette étape vient quand les contrôles passent.'
         : (leads[phase][read ? 'done' : mark] ?? leads[phase].next);
   const used = order.cost?.steps[phase];

@@ -36,6 +36,8 @@ export const asks = ({ who, action }: OrderRow) => who === 'owner' && /^answer i
 export const objections = ({ hold }: OrderRow) => Number(/^(\d+) blocking objections? that only its agent answered: /.exec(hold ?? '')?.[1] ?? 0);
 /** A review still to be given. Its state alone says it: the line of a list has no why. */
 const lacking = ({ name, state }: Piece) => /^review\.(?:logic|threat)$/.test(name) && (state === 'missing' || state === 'waiting');
+/** No reviewer reads what answers the last round of a review: its owner does. */
+const ofOwner = (piece: Piece) => isContested(piece) || /, which gives for each a test /.test(piece.why ?? '');
 /** The files of its CI that the PR changes, as the daemon marks them when no check is required. */
 const ownChecks = ({ pr }: OrderRow) => (pr?.weakened ?? []).filter((what) => what.endsWith(' (CI)'));
 
@@ -60,19 +62,27 @@ function evidenceOf(order: OrderRow): Piece[] {
   return order.evidence.map((piece) => (piece.name === name ? { ...piece, why } : piece));
 }
 
-/** What the reviews of this version still owe. `unsure` where nothing says why one is missing: it is to give or to settle. */
+/** What the reviews still have to give, whose names a newer recipe can add to. The archive of the plan comes after all of them. */
+const openOf = ({ steps }: Flow) => steps[3].pieces.filter((piece) => !isGiven(piece) && piece.name !== 'plan.archived');
+
+/**
+ * What the reviews of this version still owe. As in the daemon, every one that a reviewer gives comes before the decision
+ * of its owner. `unsure` where nothing says why one is missing: it is to give or to settle.
+ */
 export function owedOf(order: OrderRow): 'nothing' | 'review' | 'decision' | 'unsure' {
-  const open = evidenceOf(order).filter((piece) => !isGiven(piece));
-  if (!open.some(({ name }) => name.startsWith('review.'))) return 'nothing';
-  /** As the daemon decides it: the base and the archive of the plan come after the decision. */
-  const after = [awaited(order)[0], 'base.current', 'plan.archived'];
-  if (open.some(isContested) && open.every((piece) => isContested(piece) || after.includes(piece.name))) return 'decision';
-  return open.some((piece) => lacking(piece) && !isContested(piece) && (piece.state === 'waiting' || piece.why)) ? 'review' : 'unsure';
+  const open = openOf(flowOf(order));
+  if (!open.length) return 'nothing';
+  if (open.some((piece) => lacking(piece) && !ofOwner(piece) && (piece.state === 'waiting' || piece.why))) return 'review';
+  const [now] = awaited(order);
+  return open.some(ofOwner) && open.every((piece) => ofOwner(piece) || piece.name === now) ? 'decision' : 'unsure';
 }
 
-/** The line of an order with the why of each piece, from its own reading. A piece that moved since keeps its new state. */
+/**
+ * The line of an order with the why of each piece, from its own reading. A piece that moved since keeps its new state, and
+ * what was said of an earlier version says nothing of this one.
+ */
 export const detailed = (row: OrderRow, full?: OrderRow): OrderRow =>
-  full ? { ...row, evidence: row.evidence.map((piece) => full.evidence.find(({ name, state }) => name === piece.name && state === piece.state) ?? piece) } : row;
+  full && full.pr?.head === row.pr?.head ? { ...row, evidence: row.evidence.map((piece) => full.evidence.find(({ name, state }) => name === piece.name && state === piece.state) ?? piece) } : row;
 
 export function flowOf(order: OrderRow): Flow {
   const evidence = evidenceOf(order);
@@ -185,6 +195,16 @@ const stops: [RegExp, Partial<State>][] = [
   [/^its agent is starting; /, { word: 'Démarre', mark: 'running', act: undefined }],
 ];
 
+/** What comes once what goes on now is done. A review that runs can still find something, and another one can have already. */
+function nextOf(at: number, open: Piece[], owed: ReturnType<typeof owedOf>, agent: string, decision: string): string {
+  const others = open.filter(({ state }) => state === 'missing');
+  if (at === 3 && others.some(fails)) return `Ensuite : ${agent} corrige ce qu’une relecture a déjà trouvé.`;
+  if (owed === 'decision') return `Ensuite : ${decision}.`;
+  if (at === 3 && others.length > 0) return others.every(isContested) ? `Ensuite, sans autre défaut : ${decision}.` : '';
+  if (at === 2 && owed === 'unsure') return 'Ensuite : la relecture.';
+  return ahead[at === 2 && owed === 'nothing' ? 3 : at];
+}
+
 /** The state of an order, `by` its agent. Who acts next comes before what sent the change back. */
 export function stateOf(order: OrderRow, by: string): State {
   if (order.phase === 'delivered') return { word: 'Fusionné', mark: 'success', now: 'Cet ordre est fusionné.', then: 'Fleet s’arrête là et ne déploie rien.' };
@@ -216,15 +236,13 @@ export function stateOf(order: OrderRow, by: string): State {
 
   const flow = flowOf(order);
   const { at, from } = flow;
-  const reviews = flow.steps[3].pieces;
-  const left = reviews.reduce((n, piece) => n + contestedIn(piece), 0);
+  const agent = by === 'Son agent' ? 'son agent' : by;
+  const open = openOf(flow);
+  const left = open.reduce((n, piece) => n + contestedIn(piece), 0);
   const owed = owedOf(order);
-  const decision = owed === 'decision' && `ta décision sur ${left > 1 ? 'les objections' : 'l’objection'}`;
-  const next = [
-    left > 0 && `Seul ${by === 'Son agent' ? 'son agent' : by} a répondu à ${objectionsOf(left)}.`,
-    decision ? `Ensuite : ${decision}.` : at === 2 && owed === 'unsure' ? 'Ensuite : la relecture.' : ahead[at === 2 && owed === 'nothing' ? 3 : at],
-    calm,
-  ].filter(Boolean).join(' ');
+  /** What its agent has not answered yet is not counted. */
+  const decision = left > 0 && !open.some(fails) ? `ta décision sur ${left > 1 ? 'les objections' : 'l’objection'}` : 'ta décision';
+  const next = [left > 0 && `Seul ${agent} a répondu à ${objectionsOf(left)}.`, nextOf(at, open, owed, agent, decision), calm].filter(Boolean).join(' ');
   /** What the daemon says of it, unless this window says it better. */
   const goes = { mark: 'running', now, then: [more, next].filter(Boolean).join(' ') } as const;
   const better = (now: string) => ({ ...goes, now, then: next });
@@ -236,16 +254,14 @@ export function stateOf(order: OrderRow, by: string): State {
   }
   if (sleeps(order)) return { ...goes, word: 'En veille', mark: 'resting' };
   if (from === 'checking')
-    return { word: 'Répare un échec', mark: 'running', now: `Des contrôles ont échoué. ${by} les répare.`, then: `Ensuite : nouveaux contrôles, puis ${decision || 'la relecture'}. ${calm}` };
+    return { word: 'Répare un échec', mark: 'running', now: `Des contrôles ont échoué. ${by} les répare.`, then: `Ensuite : nouveaux contrôles, puis ${owed === 'decision' ? decision : 'la relecture'}. ${calm}` };
   if (from) {
     const n = round(flow)?.blocking ?? 1;
-    /** No reviewer reads what answers the last round: its owner does. */
-    const last = reviews.some(({ why = '' }) => /, which gives for each a test /.test(why)) && !reviews.some(({ state }) => state === 'waiting');
     return {
       word: 'Corrige un défaut',
       mark: 'running',
       now: `La relecture a trouvé ${points(n)}. ${by} ${n > 1 ? 'les corrige' : 'le corrige'}.`,
-      then: `Ensuite : nouveaux contrôles, puis ${last ? 'ta décision' : 'une autre relecture'}. ${calm}`,
+      then: `Ensuite : nouveaux contrôles, puis ${owed === 'decision' ? decision : owed === 'review' ? 'une autre relecture' : 'la relecture'}. ${calm}`,
     };
   }
   if (at === 0) return { ...(/^its agent writes/.test(order.action) ? better(`${by} écrit le plan.`) : goes), word: 'Écrit le plan' };

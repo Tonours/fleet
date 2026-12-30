@@ -199,8 +199,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
       </>
     );
   else if (page && row) {
-    /** What was objected to an earlier version is still shown, dated, and announces nothing of this one. */
-    const state = stateOf(read?.order.pr?.head === row.pr?.head ? row : listing, byOf(row));
+    const state = stateOf(row, byOf(row));
     const again = answer(row.threadId);
     const merge = row.who === 'owner' && row.phase === 'ready';
     const pull = row.pr && <PullButton pr={row.pr} merge={merge} variant={merge ? 'default' : 'outline'} />;

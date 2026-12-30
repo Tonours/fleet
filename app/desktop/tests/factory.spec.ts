@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { cases, evidence, order, plain, type factoryPeer } from './factory';
+import { blocks, cases, evidence, only, order, plain, type factoryPeer } from './factory';
 import { enlarge, small } from './phone';
 import { open } from './rig';
 import type { FullOrder, Improvement, OrderPhase } from '../src/factory';
@@ -242,7 +242,7 @@ test('The line of an order, its page and its steps say one thing', { tag: '@flow
   await start(page, every);
   await enter(page);
   const opened = async (from: OrderPhase[]) => {
-    for (const [i, { word, now, own, act }] of cases.entries()) {
+    for (const [i, { word, now, then, own, act }] of cases.entries()) {
       if (!from.includes(every[i].phase)) continue;
       const line = list(page).locator(`[data-order=cas-${i}]`);
       await line.locator('[data-item]').click();
@@ -250,6 +250,7 @@ test('The line of an order, its page and its steps say one thing', { tag: '@flow
       await expect(view(page).getByRole('heading', { level: 2 })).toHaveText(title);
       await expect(view(page).getByRole('status').filter({ hasText: `Ordre cas-${i} : ` })).toHaveText(`Ordre cas-${i} : ${title}`);
       if (act !== 'Fusionner') await expect(line.locator('.order-doing')).toContainText(word);
+      if (then) await expect(view(page).getByRole('article')).toContainText(then.replace('Seul Claude', 'Seul son agent').replace('Claude', 'son agent'));
       if (own.who !== 'owner') continue;
       await expect(view(page), word).not.toContainText('rien à faire');
       await expect(panel(page), word).not.toContainText(/Son agent (?:étudie|travaille|lit)|GitHub vérifie|le relit\./);
@@ -291,6 +292,53 @@ test('While a contested version is checked, no part of its page announces anothe
   await expect(view(page)).toContainText('Le journal et les remarques datent de');
   await expect(view(page).getByRole('article')).toContainText('Ensuite : la relecture. Tu n’as rien à faire.');
   await expect(view(page).getByRole('article')).not.toContainText('ta décision');
+});
+
+test('While a version is checked, the step of the review announces what its page does', { tag: '@flow' }, async ({ page }) => {
+  const checked = (reviews: Parameters<typeof evidence>[0]): Partial<FullOrder> => ({
+    phase: 'checking', who: 'github', hold: null, action: 'checks.required: Tests runs', evidence: evidence({ 'checks.required': { state: 'waiting', why: 'Tests runs' }, ...reviews }),
+  });
+  const due = { state: 'waiting' as const, why: 'round 2 starts once the required checks pass' };
+  await start(page, [
+    { ...contested, ...checked({ 'review.logic': only('logic'), 'review.threat': due }) },
+    order('last', 'checking', now, { ...checked({ 'review.logic': blocks('logic', 2) }), reviews: contested.reviews }),
+  ]);
+  await enter(page);
+  for (const [name, then, says] of [
+    [contested.title!, 'Ensuite : un autre agent relit le changement.', 'Un agent qui n’a rien écrit du changement le relit, quand les contrôles passent.'],
+    ['Ordre last', 'Ensuite : ta décision.', 'Cette étape vient quand les contrôles passent.'],
+  ]) {
+    await rows(page).filter({ hasText: name }).click();
+    await expect(view(page).getByRole('article')).toContainText(then);
+    await steps(page).nth(3).click();
+    await expect(panel(page)).toContainText(says);
+    await expect(review(page, 'Logique')).toContainText('A refund of half a cent is rounded up.');
+    await expect(panel(page)).not.toContainText('La relecture s’est arrêtée');
+  }
+});
+
+test('A version pushed since its order was read is not said to be sent back', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  const sent: FullOrder = { ...refused, pr: { ...refused.pr!, head: proposed }, reviews: contested.reviews };
+  const { chat } = await start(page, [sent]);
+  await enter(page);
+  await expect(steps(page).nth(1)).toHaveAccessibleName('Correction, en cours');
+  await expect(view(page).getByRole('article')).toContainText('renvoyé à son agent');
+  chat.factory.lost = sent.id;
+  const unrun = 'Tests has not run on this commit';
+  chat.factory.orders = [{
+    ...sent, phase: 'checking', movedAt: now, action: `checks.required: ${unrun}`, pr: { ...sent.pr!, head: later, checks: [{ name: 'Tests', state: 'missing' }] },
+    evidence: evidence({ 'checks.required': { state: 'missing', why: unrun }, 'review.logic': sent.evidence.find(({ name }) => name === 'review.logic')! }),
+  }];
+  await page.clock.runFor(21_000);
+  await expect(view(page)).toContainText('Le journal et les remarques datent de');
+  await expect(list(page).locator('.order-doing')).toContainText('Complète la PR');
+  await expect(steps(page).nth(1)).toHaveAccessibleName('Code, en cours');
+  await expect(steps(page).nth(3)).toHaveAccessibleName('Relecture, à venir');
+  await expect(view(page).getByRole('article')).not.toContainText('renvoyé');
+  // What the last reading has is still there, with its date.
+  await steps(page).nth(3).click();
+  await expect(panel(page)).toContainText('A refund of half a cent is rounded up.');
 });
 
 test('The step of the review says what it still owes while its order waits for its owner', { tag: '@flow' }, async ({ page }) => {
@@ -372,7 +420,6 @@ test('A review that refuses a change sends it back to the code', { tag: '@flow' 
 const [first, second, proposed, later] = ['a1', 'b2', 'c3', 'd4'].map((two) => two.repeat(20));
 const settle = (n: number) =>
   `${n} blocking ${n > 1 ? 'objections' : 'objection'} that only its agent answered: \`fleet order retry tva\` has the change checked again, or merge its PR on GitHub as it is`;
-const only = (axis: string, n = 1) => ({ state: 'missing' as const, why: `round 2 of the ${axis} review has ${n} blocking, which only its agent answered` });
 /** Its second round still blocks, and only its agent answered. */
 const contested = order('tva', 'reviewing', now, {
   title: 'Arrondir la TVA', who: 'owner', hold: settle(1), action: settle(1), pr: { ...pull, number: 12, head: proposed },

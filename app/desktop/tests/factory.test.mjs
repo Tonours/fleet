@@ -169,14 +169,16 @@ test('an order whose PR is merged says merged, and that nothing is deployed', ()
 
 test('each thing that the daemon says of an order has one word, one mark, one act and one sentence', () => {
   const failed = evidence({ 'checks.required': { state: 'missing', why: 'Tests failed' }, 'review.logic': refused });
-  for (const { phases, own, now, ...says } of cases)
+  for (const { phases, own, now, then: next, ...says } of cases)
     for (const phase of phases) {
       const one = whole('web-1', phase, 0, own);
       const name = `${phase}: ${one.action}`;
       const { now: said, then, ...state } = stateOf(one, 'Claude');
       assert.deepEqual({ act: undefined, ...state, now: said }, { act: undefined, ...says, now }, name);
       assert.doesNotMatch(state.word, /\d{3}/, name);
-      assert.deepEqual(stateOf(row(one), 'Claude'), { ...state, now, then }, `${name}, in a list, which gives no why`);
+      if (next) assert.equal(then, next, name);
+      const listed = stateOf(row(one), 'Claude');
+      assert.deepEqual(listed, { ...state, now, then: next ? listed.then : then }, `${name}, in a list, which gives no why`);
       if (one.who === 'nobody') continue;
       const mine = one.who === 'owner';
       assert.equal(/Tu n’as rien à faire\.$/.test(then), !mine, `${name}: ${then}`);
@@ -191,7 +193,7 @@ test('while a contested version is checked or read again, its page announces a d
   };
   assert.equal(then(1), 'Seul Claude a répondu à 1 objection grave. Ensuite : ta décision sur l’objection. Tu n’as rien à faire.');
   assert.equal(then(2), 'Seul Claude a répondu à 2 objections graves. Ensuite : ta décision sur les objections. Tu n’as rien à faire.');
-  const read = { phase: 'reviewing', who: 'fleet', action: 'review.threat: round 1 runs', evidence: [{ name: 'checks.required', state: 'given' }, answered()] };
+  const read = { phase: 'reviewing', who: 'fleet', action: 'reads the PR again after its start', evidence: [{ name: 'checks.required', state: 'given' }, answered()] };
   assert.match(then(1, read), /Ensuite : ta décision sur l’objection\./);
   assert.match(told(order('checking', { who: 'github', evidence: [answered()] }), 'Son agent')[1], /^Seul son agent a répondu/);
   const mends = { who: 'agent', evidence: [{ name: 'checks.required', state: 'missing', why: 'Tests failed' }, answered()], action: 'checks.required: Tests failed' };
@@ -222,6 +224,10 @@ test('after its last round, a review that refuses the change leaves the decision
   assert.equal(then(last.split(', which')[0]), 'Ensuite : nouveaux contrôles, puis une autre relecture. Tu n’as rien à faire.');
   const due = { name: 'review.threat', state: 'waiting', why: 'round 2 starts once the checks pass' };
   assert.equal(then(last, due), 'Ensuite : nouveaux contrôles, puis une autre relecture. Tu n’as rien à faire.');
+  assert.equal(then(last, { name: 'review.threat', state: 'missing' }), 'Ensuite : nouveaux contrôles, puis la relecture. Tu n’as rien à faire.', 'a list does not say why it is missing');
+  const failed = { name: 'checks.required', state: 'missing', why: 'Tests failed' };
+  const mends = order('checking', { action: 'checks.required: Tests failed', evidence: [{ name: 'checks.local', state: 'missing' }, failed, { name: 'review.logic', state: 'missing', why: last }] });
+  assert.equal(told(mends)[1], 'Ensuite : nouveaux contrôles, puis ta décision. Tu n’as rien à faire.', 'its new version is not handed over yet');
 });
 
 test('a page whose own reading fails announces no more than what the list says', () => {
@@ -234,6 +240,22 @@ test('a page whose own reading fails announces no more than what the list says',
   const again = { ...listed, phase: 'reviewing', who: 'agent', action: 'review.logic: round 3 of the logic review has 2 blocking: fix or refute each' };
   assert.equal(word(detailed(again, read)), 'Corrige un défaut');
   assert.equal(told(detailed(again, read))[0], 'La relecture a trouvé 2 points bloquants. Claude les corrige.');
+  // A review that runs while another one is missing, nothing says why: it promises nothing.
+  const runs = { ...listed, phase: 'reviewing', who: 'fleet', action: 'review.threat: round 1 runs', evidence: [...listed.evidence.slice(1), { name: 'review.threat', state: 'waiting' }] };
+  assert.deepEqual(told(runs), ['Un autre agent relit le changement.', 'Tu n’as rien à faire.']);
+});
+
+test('what sent an earlier version back says nothing of the one that was pushed since', () => {
+  const read = order('reviewing', { pr: { head: 'a' }, evidence: [{ name: 'checks.required', state: 'given' }, refused], action: `review.logic: ${refused.why}` });
+  const pushed = {
+    ...read, phase: 'checking', pr: { head: 'b' }, action: 'checks.required: Tests has not run on this commit',
+    evidence: [{ name: 'checks.required', state: 'missing' }, { name: 'review.logic', state: 'missing' }],
+  };
+  const now = detailed(pushed, read);
+  assert.equal(marks(now), 'done now next next next');
+  assert.equal(word(now), 'Complète la PR');
+  assert.deepEqual(wayBack(flowOf(now), 'Claude'), { words: 'Un défaut renvoie au code', from: 'reviewing', on: false });
+  assert.equal(marks(detailed({ ...pushed, pr: read.pr }, read)), 'done now again bad next', 'the version that was read');
 });
 
 test('a change that is refused is back at the code, and the step that refused it is read first', () => {

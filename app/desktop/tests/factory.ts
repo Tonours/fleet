@@ -45,14 +45,26 @@ const waits = (action: string) => ({ who: 'owner' as const, action });
 const objects = (n: number) =>
   holds(`${n} blocking ${n > 1 ? 'objections' : 'objection'} that only its agent answered: \`fleet order retry <id>\` has the change checked again, or merge its PR on GitHub as it is`);
 const gone = "Fleet's own command does not run, so every command of its agent is refused: /opt/fleet is gone. Once it runs again, Fleet goes on by itself";
+/** The last round of a review, which only its agent answered. */
+export const only = (axis: string, n = 1) => ({ state: 'missing' as const, why: `round 2 of the ${axis} review has ${n} blocking, which only its agent answered` });
+/** A review that sends the change back. No reviewer reads what answers its second round, the last. */
+export const blocks = (axis: string, round: 1 | 2) => ({
+  state: 'missing' as const,
+  why: `round ${round} of the ${axis} review has 1 blocking: fix or refute each, then \`fleet order submit\` with \`--findings\`${round === 2 ? ', which gives for each a test that failed on the commit reviewed and passes now, or what was tried' : ''}`,
+});
+const runs = (round: number) => ({ state: 'waiting' as const, why: `round ${round} runs` });
+const checked = (reviews: Record<string, Omit<Piece, 'name'>>) => ({
+  who: 'github' as const, action: 'checks.required: Tests runs', evidence: evidence({ 'checks.required': { state: 'waiting', why: 'Tests runs' }, ...reviews }),
+});
 const work: OrderPhase[] = ['planning', 'building', 'checking', 'reviewing'];
 const pr: OrderPhase[] = ['checking', 'reviewing'];
 
 /**
  * Each thing that the daemon says of an order, with the phases where it says it: the word of its line, what its owner
- * does of it, the mark, and the sentence that opens its page.
+ * does of it, the mark, and the sentence that opens its page. `then` is what comes next, where only the whys of its own
+ * reading tell it.
  */
-export const cases: { phases: OrderPhase[]; own: Partial<FullOrder>; word: string; act?: string; mark: string; now: string }[] = [
+export const cases: { phases: OrderPhase[]; own: Partial<FullOrder>; word: string; act?: string; mark: string; now: string; then?: string }[] = [
   { phases: ['delivered'], own: {}, word: 'Fusionné', mark: 'success', now: 'Cet ordre est fusionné.' },
   { phases: ['abandoned'], own: {}, word: 'Abandonné', mark: 'muted', now: 'Cet ordre est abandonné.' },
   {
@@ -119,6 +131,24 @@ export const cases: { phases: OrderPhase[]; own: Partial<FullOrder>; word: strin
   { phases: work, own: holds('a sentence of a newer daemon'), word: 'À débloquer', act: 'Débloquer', mark: 'destructive', now: 'a sentence of a newer daemon.' },
   { phases: ['checking'], own: { who: 'github', action: 'checks.required: Tests runs' }, word: 'Contrôles', mark: 'resting', now: 'GitHub vérifie le changement.' },
   { phases: ['reviewing'], own: { who: 'fleet', action: 'review.logic: round 1 runs' }, word: 'En relecture', mark: 'running', now: 'Un autre agent relit le changement.' },
+  {
+    phases: ['reviewing'], own: { who: 'fleet', action: 'review.threat: round 2 runs', evidence: evidence({ 'review.logic': only('logic'), 'review.threat': runs(2) }) },
+    word: 'En relecture', mark: 'running', now: 'Un autre agent relit le changement.',
+    then: 'Seul Claude a répondu à 1 objection grave. Ensuite, sans autre défaut : ta décision sur l’objection. Tu n’as rien à faire.',
+  },
+  {
+    phases: ['reviewing'], own: { who: 'fleet', action: 'review.logic: round 1 runs', evidence: evidence({ 'review.logic': runs(1), 'review.threat': blocks('threat', 1) }) },
+    word: 'En relecture', mark: 'running', now: 'Un autre agent relit le changement.', then: 'Ensuite : Claude corrige ce qu’une relecture a déjà trouvé. Tu n’as rien à faire.',
+  },
+  {
+    phases: ['checking'], own: checked({ 'review.logic': only('logic'), 'review.threat': { state: 'waiting', why: 'round 2 starts once the required checks pass' } }),
+    word: 'Contrôles', mark: 'resting', now: 'GitHub vérifie le changement.',
+    then: 'Seul Claude a répondu à 1 objection grave. Ensuite : un autre agent relit le changement. Tu n’as rien à faire.',
+  },
+  {
+    phases: ['checking'], own: checked({ 'review.logic': blocks('logic', 2) }),
+    word: 'Contrôles', mark: 'resting', now: 'GitHub vérifie le changement.', then: 'Ensuite : ta décision. Tu n’as rien à faire.',
+  },
   { phases: [...pr, 'ready'], own: { who: 'fleet', action: 'reads the PR again after its start' }, word: 'Relit la PR', mark: 'running', now: 'Relit la PR après son démarrage.' },
   { phases: ['ready'], own: { who: 'fleet', action: `takes ${url} out of draft` }, word: 'Fleet s’en occupe', mark: 'running', now: 'Sort la PR du brouillon.' },
   { phases: work, own: { action: 'sleeps until Fleet wakes it for plan.archived: missing' }, word: 'En veille', mark: 'resting', now: 'En veille.' },
@@ -133,6 +163,15 @@ export const cases: { phases: OrderPhase[]; own: Partial<FullOrder>; word: strin
       evidence: evidence({ 'review.logic': { state: 'missing', why: 'round 1 of the logic review has 2 blocking: fix or refute each' } }),
     },
     word: 'Corrige un défaut', mark: 'running', now: 'La relecture a trouvé 2 points bloquants. Claude les corrige.',
+  },
+  {
+    phases: ['reviewing'], own: { action: `review.logic: ${blocks('logic', 2).why}`, evidence: evidence({ 'review.logic': blocks('logic', 2), 'review.threat': blocks('threat', 1) }) },
+    word: 'Corrige un défaut', mark: 'running', now: 'La relecture a trouvé 1 point bloquant. Claude le corrige.', then: 'Ensuite : nouveaux contrôles, puis une autre relecture. Tu n’as rien à faire.',
+  },
+  {
+    phases: ['reviewing'], own: { action: `review.logic: ${blocks('logic', 2).why}`, evidence: evidence({ 'review.logic': blocks('logic', 2), 'review.threat': only('threat') }) },
+    word: 'Corrige un défaut', mark: 'running', now: 'La relecture a trouvé 1 point bloquant. Claude le corrige.',
+    then: 'Ensuite : nouveaux contrôles, puis ta décision. Tu n’as rien à faire.',
   },
   { phases: ['admitted', 'planning'], own: { action: 'its agent writes the plan' }, word: 'Écrit le plan', mark: 'running', now: 'Claude écrit le plan.' },
   { phases: ['building'], own: { action: 'its agent builds the change' }, word: 'Écrit le code', mark: 'running', now: 'Claude écrit le code.' },

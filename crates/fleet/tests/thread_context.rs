@@ -378,3 +378,87 @@ fn start_and_handover_enrich_records_and_pending_decisions_across_projects() {
         assert_eq!(std::fs::metadata(note).unwrap().len(), 64 * 1024 + 1);
     });
 }
+
+#[test]
+fn a_start_message_holds_the_arguments_only_for_who_may_decide_them() {
+    use fleet::daemon::asks::{AsksOptions, create_asks};
+    use fleet::peer::caller::Caller;
+    use fleet::storage::db::{NewProposal, ProposalStatus};
+    use std::rc::Rc;
+
+    common::support::run(async {
+        let env = support::setup_with(vec![support::project()], |deps| {
+            let asks = create_asks(AsksOptions::new(
+                Rc::clone(&deps.storage),
+                deps.fleet.clone(),
+            ));
+            deps.context = Rc::new(move |project| {
+                asks.context(&Caller::Owner, Some(&json!({"project":project})))
+            });
+        });
+        env.session("other", "elsewhere", "web");
+        let record = |id: &str, tool: &str, args: Value, summary: &str| {
+            env.storage
+                .record_proposal(&NewProposal {
+                    id: id.into(),
+                    agent: "web".into(),
+                    project: Some("p1".into()),
+                    chain: id.into(),
+                    digest: id.into(),
+                    session_id: "other".into(),
+                    tool: tool.into(),
+                    args,
+                    summary: summary.into(),
+                    preconditions: Vec::new(),
+                    status: ProposalStatus::Pending,
+                    created_at: "2026-11-06T00:00:00.000Z".into(),
+                    expires_at: "2099-01-01T00:00:00.000Z".into(),
+                    decision: None,
+                })
+                .unwrap();
+        };
+        record(
+            "P1",
+            "gh.comment",
+            json!({"body":"HELD_BACK"}),
+            "Say something",
+        );
+        record(
+            "P2",
+            "fleet.remember",
+            json!({"scope":"shared","owner":"fleet","text":"PRIVATE_LINE"}),
+            "remember for shared fleet: PRIVATE_LINE",
+        );
+        let last = || env.panes.prompts.borrow().last().unwrap().text.clone();
+        let parent = env
+            .threads
+            .start(
+                &Caller::Owner,
+                Some(&support::params(&[("slug", json!("parent"))])),
+            )
+            .await
+            .unwrap();
+        let text = last();
+        assert!(text.contains("HELD_BACK"));
+        assert!(!text.contains("PRIVATE_LINE"));
+        env.threads
+            .start(
+                &support::as_session(parent.session.as_deref().unwrap()),
+                Some(&support::params(&[("slug", json!("child"))])),
+            )
+            .await
+            .unwrap();
+        let text = last();
+        assert!(!text.contains("HELD_BACK"));
+        assert!(!text.contains("PRIVATE_LINE"));
+        let state = snapshot(&text);
+        let rows = state["proposals"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|row| row["private"] == json!(true)));
+        assert!(rows.iter().any(|row| row["summary"] == "Say something"));
+        assert!(
+            rows.iter()
+                .any(|row| row["summary"] == "remember for shared fleet")
+        );
+    });
+}

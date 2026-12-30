@@ -22,13 +22,15 @@ use fleet::board::run::FetchError;
 use fleet::board::style::{Part, Tone, plain};
 use fleet::config::load::load_config_dir;
 use fleet::config::schema::{FleetSpec, HarnessKind, HarnessProfile, ProjectSpec, Rules};
-use fleet::daemon::board::{BoardDeps, board_snapshot};
+use fleet::daemon::board::{BoardDeps, board_for, board_snapshot, withhold_arguments};
 use fleet::daemon::daemon::start_daemon;
+use fleet::daemon::exchange::INTERLOCUTOR;
 use fleet::daemon::panes::{PaneRequest, PaneStartResult, PaneStateFn, PaneStatus};
 use fleet::daemon::pr_overview::{PrFeed, PrRead, PrSlot};
 use fleet::daemon::prs::parse_search;
 use fleet::daemon::slack::topo_blocks;
 use fleet::daemon::socket::{CallError, CallResult};
+use fleet::peer::caller::Caller;
 use fleet::runtime::AgentStatus;
 use fleet::storage::db::{
     AskStatus, BriefStatus, NewAsk, NewBrief, NewProposal, NewQuestion, NewThread, NewTick,
@@ -4089,6 +4091,107 @@ fn leaves_long_proposal_args_out_of_the_snapshot() {
         |id: &str| items.iter().find(|item| item["id"] == id).expect(id)["args"].is_string();
     assert!(carried("FITS"));
     assert!(!carried("LONG"));
+}
+
+#[test]
+fn gives_the_args_of_a_proposal_only_to_who_may_see_them() {
+    let Seeded {
+        storage,
+        run: started,
+        _dir,
+        ..
+    } = seeded();
+    let fleet = fleet_dir();
+    storage
+        .begin_session(
+            "chief",
+            started,
+            "claude",
+            None,
+            Some(INTERLOCUTOR),
+            None,
+            None,
+        )
+        .expect("begin session");
+    storage
+        .record_proposal(&NewProposal {
+            args: json!({ "body": "held back" }),
+            ..proposal("P1")
+        })
+        .expect("record");
+    storage
+        .record_proposal(&NewProposal {
+            tool: "fleet.config".into(),
+            args: json!({ "file": "agents/ops.md", "owner": true, "content": "for the owner" }),
+            ..proposal("P2")
+        })
+        .expect("record");
+    storage
+        .record_proposal(&NewProposal {
+            tool: "fleet.remember".into(),
+            args: json!({ "scope": "shared", "owner": "fleet", "text": "a private line" }),
+            summary: "remember for shared fleet: a private line".into(),
+            ..proposal("P3")
+        })
+        .expect("record");
+    storage.set_specialists([("beta".to_string(), Vec::new())]);
+    storage
+        .begin_session("gamma", started, "claude", None, Some("gamma"), None, None)
+        .expect("begin session");
+    storage
+        .mark_decider(
+            &[],
+            &["P1".into(), "P2".into(), "P3".into()],
+            &[],
+            &iso(now()),
+        )
+        .expect("mark decider");
+    let mut board = deps(
+        &storage,
+        spec_of(&fleet),
+        pane_fn(Box::new(|_| Ok(PaneStatus::Gone))),
+    );
+    board.now = Some(Rc::new(now));
+    let session = |id: &str| Caller::Session {
+        session_id: id.into(),
+    };
+    for (caller, ordinary, reserved) in [
+        (Caller::Owner, true, true),
+        (session("chief"), true, true),
+        (session("p1"), true, true),
+        (session("p2"), true, false),
+        (session("gamma"), false, false),
+    ] {
+        let read = run(async { board_for(&board, &caller).await }).expect("board");
+        for (id, held, sees) in [
+            ("P1", "held back", ordinary),
+            ("P2", "for the owner", reserved),
+            ("P3", "a private line", reserved),
+        ] {
+            let items = read["needsYou"]["proposals"]["items"].as_array();
+            let row = items.expect("items").iter().find(|row| row["id"] == id);
+            let row = row.expect(id);
+            if id == "P3" {
+                let start = "remember for shared fleet";
+                assert!(row["summary"].as_str().expect("summary").starts_with(start));
+            } else {
+                assert_eq!(row["summary"], json!(format!("post {id}")));
+            }
+            assert_eq!(row["args"].is_string(), sees, "{caller:?} {id}");
+            assert_eq!(read.to_string().contains(held), sees, "{caller:?} {id}");
+        }
+    }
+    let mut pruned = snapshot_of(&board);
+    for row in pruned["needsYou"]["proposals"]["items"]
+        .as_array_mut()
+        .expect("items")
+    {
+        row["id"] = json!("pruned since");
+    }
+    withhold_arguments(&storage, &session("gamma"), &mut pruned).expect("withhold");
+    for held in ["held back", "for the owner", "a private line"] {
+        assert!(!pruned.to_string().contains(held), "{held}");
+    }
 }
 
 #[test]

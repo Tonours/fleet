@@ -579,6 +579,8 @@
     > * { position: relative; justify-self: center; white-space: nowrap }
     .order-row:not(.order-heads) &::before { content: ""; position: absolute; inset: 50% 10% auto; height: 1px; background: var(--trace) }
   }
+  .order-optional { grid-area: 2 / 1 / auto / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+  .order-row:has(> .order-optional) { row-gap: 0.25rem; padding-block: 0.625rem }
   .order-doing {
     display: flex;
     align-items: center;

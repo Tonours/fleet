@@ -81,6 +81,20 @@ struct Pull {
     /// required. An older daemon gives none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     checks: Option<Vec<Check>>,
+    /// The checks that the base does not ask for, once the owner can merge or merged.
+    /// An older daemon gives none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    optional: Option<Optional>,
+}
+
+/// What became of the checks that nothing requires.
+#[derive(Debug, Serialize, Deserialize)]
+struct Optional {
+    failed: Vec<String>,
+    more: u64,
+    running: bool,
+    /// Whether the daemon read all of them, and which ones are required.
+    whole: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -410,7 +424,7 @@ mod tests {
         json!({
             "id":id, "project":"web", "slug":"login", "title":"Fix the login.", "phase":phase,
             "who":"agent", "action":"review.logic: round 1", "hold":null, "suspended":"later", "caution":"main requires no check", "acts":["resume"], "stale":false,
-            "thread":"working", "threadId":"t1", "pr":{"number":7,"url":"https://github.com/acme/web/pull/7","weakened":[],"checks":[{"name":"Tests","state":"running"}]},
+            "thread":"working", "threadId":"t1", "pr":{"number":7,"url":"https://github.com/acme/web/pull/7","weakened":[],"checks":[{"name":"Tests","state":"running"}],"optional":{"failed":["compare"],"more":2,"running":true,"whole":false}},
             "evidence":[{"name":"plan.ready","state":"given"}], "createdAt":1,
             "closedAt":closed.then_some(9), "movedAt":2, "waitsSince":1,
             "tally":{"ms":{"planning":4},"plans":1,"versions":1,"logic":1,"threat":0,"failed":0,
@@ -468,8 +482,13 @@ mod tests {
         }
         let pull = older["open"][0]["pr"].as_object_mut().unwrap();
         pull.remove("checks");
+        pull.remove("optional");
         let shown = serde_json::to_value(reading(&first, older.clone()).unwrap()).unwrap();
         assert_eq!(shown, older);
+        let mut early = older.clone();
+        early["open"][0]["pr"]["optional"] = json!(null);
+        let shown = serde_json::to_value(reading(&first, early).unwrap()).unwrap();
+        assert_eq!(shown, older, "an order that its owner cannot merge yet");
         assert!(reading(&asked(json!({"after":"0a"})), page()).is_ok());
         assert!(reading(&first, one()).is_err());
         assert!(reading(&full, page()).is_err());
@@ -546,6 +565,7 @@ mod tests {
             ("/closed/0/closedAt", json!(null)),
             ("/open/0/pr/url", json!("javascript:alert(1)")),
             ("/open/0/pr/checks/0/state", json!("lost")),
+            ("/open/0/pr/optional/more", json!(-1)),
             ("/next", json!("web-1")),
             ("/study/last/status", json!("lost")),
             ("/study/improvements/0/id", json!("../x")),

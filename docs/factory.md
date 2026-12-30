@@ -8,7 +8,7 @@ The factory takes one request and carries it to a PR you only have to merge. Fle
 | **Code** | the agent | A draft PR, what it ran, and how the change answers the plan |
 | **Checks** | GitHub | The checks that the base branch requires, on the last commit. [When it requires none](#when-the-base-requires-no-check), every one that reported |
 | **Review** | another model family | One Logic review and, when the change needs it, one Threat review. Two rounds at most, then you decide |
-| **Merge** | you | On GitHub. Fleet never merges the PR of an order |
+| **Merge** | you | On GitHub. Fleet never merges the PR of an order. It names the checks that failed without being required, and you decide |
 
 No model decides where an order stands. The daemon reads the plan, the PR, the checks and the reports itself, and keeps every step ([ADR 0055](adr/0055-an-order-carries-one-change-to-its-merge-on-recorded-evidence.md)).
 

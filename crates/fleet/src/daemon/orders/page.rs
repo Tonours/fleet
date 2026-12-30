@@ -245,6 +245,7 @@ impl Orders {
                 "head": pull.head,
                 "weakened": pull.weakened,
                 "checks": pull.checks.iter().map(|check| json!({ "name": check.name, "state": check.state })).collect::<Vec<_>>(),
+                "optional": pull.optional,
             })),
             "evidence": judgement.evidence.iter().map(state).collect::<Vec<_>>(),
             "createdAt": parse_ms(&order.created_at),

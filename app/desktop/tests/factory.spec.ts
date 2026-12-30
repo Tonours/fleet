@@ -107,6 +107,40 @@ test('What has waited longest for the owner comes first, and says since when', {
   await expect(title).toHaveText('3 ordres, 2 pour toi');
 });
 
+test('A check that failed without being required is named before the merge, in orange', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  const optional = { failed: ['compare', 'visual'], more: 0, running: true, whole: true };
+  const red = { ...merge, pr: { ...pull, optional } };
+  const { chat } = await start(page, [red, { ...over, pr: { ...pull, optional } }]);
+  await enter(page);
+  const words = 'Contrôles facultatifs en échec : compare, visual. Des contrôles facultatifs sont encore en cours';
+  const short = list(page).getByText(words, { exact: true });
+  const said = view(page).getByText(`${words}.`, { exact: true });
+  for (const one of [short, said]) await expect(one).toHaveAttribute('data-tone', 'attention');
+  await expect(view(page).getByRole('heading', { level: 2, name: 'Il ne manque que ta fusion.' })).toBeVisible();
+  await expect(rows(page).first()).toHaveAttribute('aria-current', 'true');
+  const button = view(page).getByRole('link', { name: 'Fusionner #7' });
+  const before = (one: Node, other: Node | null) => !!(one.compareDocumentPosition(other!) & Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(await short.evaluate(before, await button.first().elementHandle())).toBe(true);
+  expect(await said.evaluate(before, await button.last().elementHandle())).toBe(true);
+
+  const none = { ...optional, failed: [], running: false };
+  chat.factory.orders = [{ ...merge, pr: { ...pull, optional: { ...none, whole: false } } }, over];
+  await page.clock.runFor(21_000);
+  const unread = view(page).getByText('Ses contrôles facultatifs n’ont pas tous été lus');
+  await expect(unread).toHaveCount(2);
+  for (const one of await unread.all()) await expect(one).toHaveAttribute('data-tone', 'attention');
+  chat.factory.orders = [{ ...merge, pr: { ...pull, optional: none } }, over];
+  await page.clock.runFor(21_000);
+  await expect(view(page).getByText('facultatif')).toHaveCount(0);
+  chat.factory.orders = [{ ...over, pr: { ...pull, optional } }];
+  await page.clock.runFor(21_000);
+  await show(page, 'Terminés');
+  const then = 'Contrôles facultatifs en échec : compare, visual. Des contrôles facultatifs étaient encore en cours';
+  for (const one of [list(page).getByText(then, { exact: true }), view(page).getByText(`${then}.`, { exact: true })])
+    await expect(one).toHaveAttribute('data-tone', 'warning');
+});
+
 const refused = order('tva', 'reviewing', now, {
   title: 'Arrondir la TVA', pr: { ...pull, number: 12, checks: [{ name: 'Tests', state: 'passed' }] },
   action: 'review.logic: round 1 of the logic review has 2 blocking: mend or refute them',
@@ -275,6 +309,29 @@ test('An order to arbitrate says as well that its base requires no check', { tag
   await steps(page).nth(2).click();
   await expect(panel(page)).toContainText('Les contrôles qui ont tourné sur cette version passent.');
   await expect(panel(page).getByRole('list', { name: 'Contrôles de la PR' }).getByRole('listitem')).toHaveText(['Tests', 'Deploy · sauté']);
+});
+
+test('An order to arbitrate names the optional checks that failed before what its owner can do', { tag: '@flow' }, async ({ page }) => {
+  const optional = { failed: ['compare'], more: 0, running: false, whole: true };
+  const action = `${settle(1)}; look first at its optional checks that failed: compare`;
+  await factory(page, [{ ...contested, action, pr: { ...contested.pr!, optional } }]);
+  await enter(page);
+  const words = 'Contrôle facultatif en échec : compare';
+  const told = view(page).getByText('facultatif');
+  await expect(told).toHaveText([words, `${words}.`]);
+  for (const one of await told.all()) await expect(one).toHaveAttribute('data-tone', 'attention');
+  await expect(view(page)).toContainText('Fais vérifier sa réponse, ou fusionne la PR sur GitHub telle quelle.');
+  const [short, said] = await told.all();
+  const [marks, state] = [list(page).locator('[data-order=tva] .order-marks'), list(page).getByText('À arbitrer · 1 objection grave')];
+  const act = view(page).getByRole('button', { name: 'Faire vérifier' });
+  for (const width of [350, 390, 1280, 1512]) {
+    await page.setViewportSize({ width, height: 900 });
+    const [line, note, sent, count, way] = await Promise.all([rows(page), short, act, state, marks].map(async (one) => (await one.boundingBox())!));
+    expect(note.y, `under its title at ${width} px`).toBeGreaterThanOrEqual(line.y + line.height);
+    for (const other of [count, way]) expect(note.y >= other.y + other.height || note.y + note.height <= other.y, `beside its marks at ${width} px`).toBe(true);
+    const own = (await said.boundingBox())!;
+    expect(own.y + own.height <= sent.y || own.x + own.width <= sent.x, `apart from its buttons at ${width} px`).toBe(true);
+  }
 });
 
 test('What the agent of a contested order answers is shown as it is written', { tag: '@flow' }, async ({ page }) => {

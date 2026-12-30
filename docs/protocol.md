@@ -297,6 +297,11 @@ GitHub nothing and moves nothing.
   `passed`, `running`, `failed`, `skipped`, `missing` or `unread`. When the base branch requires none, it is each check
   that reported, and `caution` says that they prove less. Otherwise `caution` is null, and older daemons leave it out.
   The daemon reads the PR of an order every minute, and every 20 seconds while that order is `checking` or `ready`.
+- `optional` in that `pr` is about the other checks of the commit, for whoever merges: five names at most of those that
+  `failed`, how many `more`, and whether some are still `running`. When `whole` is false, the daemon could not read all
+  of them, or which ones are required: say so, and never that none failed. It is there once the order waits for its merge
+  or for its owner to arbitrate, and once it is merged. It is null for any other order, for one merged before the daemon
+  kept them, and when the base branch requires no check: each one is then in `checks`. Older daemons leave it out.
 - `lessons` in a page gives, for each project that has some, how many proposals its line waits on.
 - `study` in a page without `before` is what the last study of the traces found: `unread` closed orders out of `every`,
   the `last` one or null, and its `improvements`, each `open`, `started` with its `work`, or `dismissed`. Older daemons leave it out.

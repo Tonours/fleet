@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 // Runs after the build: it reads what ships.
@@ -18,3 +18,13 @@ for (const [name, source] of [
       .find((part) => part.startsWith(name));
     assert.ok(section?.includes(notice));
   });
+
+test('the bundle carries the typeface with its whole notice', () => {
+  const notice = read('src/fonts/OFL.txt');
+  assert.match(notice, /SIL OPEN FONT LICENSE Version 1\.1/);
+  const section = read('dist/licenses.md')
+    .split(/^## /m)
+    .find((part) => part.startsWith('Geist'));
+  assert.ok(section?.includes(notice));
+  assert.equal(readdirSync(new URL('../dist/assets/', import.meta.url)).filter((name) => /^geist.*\.woff2$/.test(name)).length, 4);
+});

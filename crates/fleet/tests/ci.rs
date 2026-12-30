@@ -579,7 +579,7 @@ fn gives_one_desktop_verdict_from_both_jobs_on_both_systems() {
     let jobs = ["interface", "native"];
     assert_eq!(
         verdict["needs"],
-        serde_yaml_ng::to_value(jobs).expect("needs")
+        serde_yaml_ng::to_value(["interface", "native", "android"]).expect("needs")
     );
     let step = steps(&desktop, "desktop");
     assert_eq!(step.len(), 1);
@@ -591,13 +591,14 @@ fn gives_one_desktop_verdict_from_both_jobs_on_both_systems() {
     // GitHub gives an empty string for a system that signed nothing.
     let signed = ["passed passed", "passed ", " passed", " "];
     let mut green = Vec::new();
-    for case in 0..256 {
+    for case in 0..1024 {
         let at = |place: usize| case / 4_usize.pow(u32::try_from(place).expect("place")) % 4;
         let values = [
             ("needs.interface.result", results[at(0)]),
             ("needs.native.result", results[at(1)]),
             ("join(needs.interface.outputs.*, ' ')", signed[at(2)]),
             ("join(needs.native.outputs.*, ' ')", signed[at(3)]),
+            ("needs.android.result", results[at(4)]),
         ];
         if passes(command, &values) {
             green.push(values);
@@ -608,6 +609,7 @@ fn gives_one_desktop_verdict_from_both_jobs_on_both_systems() {
         ("needs.native.result", "success"),
         ("join(needs.interface.outputs.*, ' ')", "passed passed"),
         ("join(needs.native.outputs.*, ' ')", "passed passed"),
+        ("needs.android.result", "success"),
     ];
     assert_eq!(green, [all]);
 

@@ -58,7 +58,7 @@ When `gh` answers with the GitHub API rate limit, the log says once `gh: GitHub 
 | Layer | What it counts |
 | --- | --- |
 | `host` | hc JSON-RPC calls (`terminal.*`, `server.status`, `agent.focus`). |
-| `command` | Whole one-shot commands: hc, herdr, host idle commands, git and `gh` reads, and the `curl` and Keychain calls of Linear and Slack. A persistent hc process counts its spawn only, under `command.<binary>.spawn`, never its lifetime. |
+| `command` | Whole one-shot commands: hc, herdr, host idle commands, git and `gh` reads, and the `curl` and Keychain calls of Linear, Slack and Firebase. A persistent hc process counts its spawn only, under `command.<binary>.spawn`, never its lifetime. |
 | `socket` | Every daemon method, with refused, failed and malformed requests. |
 | `board` | Snapshot stages: `sessions`, `pane_states`, `threads`, `activity_signals` and `rest`. They measure board work, not more host calls. |
 

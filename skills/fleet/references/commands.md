@@ -17,7 +17,7 @@ Every command, grouped by who may run it, with its flags and rules. `docs/cli.md
 
 - `fleet hello`: protocol and schema versions, runtime capabilities, socket method access classes.
 - `fleet mode`: the mode the daemon runs (`null` for the base config), a `pending` one, the configured `modes` and how many open sessions a switch would move.
-- `fleet status`: daemon pid, run, previousRun, storage, paused, Slack status (`off`, `connecting`, `connected` or `disconnected: <reason>`).
+- `fleet status`: daemon pid, run, previousRun, storage, paused, Slack status (`off`, `connecting`, `connected` or `disconnected: <reason>`), and `push`, the alerts of the phones (`off`, `connecting`, `ready` or `failing: <reason>`).
 - `fleet context [<project>]`: the fleet state as the caller sees it. Every field is in `state.md`. One selector at a time, without a positional project except with `--index` and `--ids`:
   - `--index`: at most 24 KiB of compact JSON keeping the IDs of live threads and open questions (`state.md`, Compact index);
   - `--ids <id>[,<id>...]`: up to ten thread or question rows from the index, whole;

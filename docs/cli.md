@@ -571,6 +571,23 @@ Prints the id, the day of the pairing and the name of each phone, `(revoked)` af
 
 Ends a phone: it opens nothing from then on, its lines leave `authorized_keys` and its SSH connections end.
 
+### Alerts of a phone
+
+[`[firebase]`](configuration.md#linear-slack-and-phones) names the Firebase project that carries the alerts to your phones ([ADR 0071](adr/0071-the-phone-is-alerted-through-the-owners-firebase-project.md), [terms](spec/phone-link.md#alerts)). The daemon tries it when it starts, and `push` in `fleet status` says what came of it: `off` without `[firebase]`, `connecting`, `ready`, or `failing:` and one of these reasons. The log has one line when a failure starts and one when it ends.
+
+| Reason | What to look at |
+| --- | --- |
+| `no key in the keyring` | The item `fleet-firebase` is missing, or the keyring is locked. |
+| `the key in the keyring is not the JSON key of a service account` | Store the file again, as Google gives it or in base64. |
+| `the key in the keyring is for another project` | The key and `google-services.json` have to come from one project. |
+| `Google refuses the key, or the clock of this computer is wrong` | The key was deleted in the Google Cloud console, or the time here is off by some minutes. |
+| `the service account may not send, or the API is off` | Its role, *Firebase Cloud Messaging API Admin*, and the *Firebase Cloud Messaging API* of the project. |
+| `Google cannot be reached` | The network of this computer. |
+| `Google asks to wait`, `Google is down` | Nothing: Fleet tries again. |
+| `Google refuses the message`, `Google gave an unexpected answer` | Update Fleet. |
+
+After a failure Fleet tries again when Google says, else after 1 minute, then twice as long each time, up to 1 hour. A change in the keyring needs no restart, a change in `fleet.toml` does.
+
 ### fleet phone enroll and fleet phone bridge
 
 Never run them by hand. sshd runs `fleet phone enroll --pairing <pairing-id>` for the key of a code, and `fleet phone bridge --phone <phone-id> --key <everyday|decision>` for those of a phone. For `macbook-work` the bridge uses the SSH alias of [Fleet Desktop](desktop.md), which has to connect here without the SSH agent of your session.

@@ -4109,6 +4109,18 @@ fn an_agent_whose_commands_are_all_refused_is_left_alone_until_fleets_own_is_bac
             .expect("handed over");
         assert_eq!(made.settled().await["phase"], "ready");
         assert_eq!(made.sweep().await["phase"], "ready");
+
+        // Nor does one whose base moved, which Fleet brings in by itself.
+        let line = &made.line;
+        line.made.commit("other");
+        let update = json!({"argv": ["api", "-X", "PUT"], "stdout": "{}", "exit": 0});
+        github(line, line.pull(|_| {}), &[update]);
+        line.gh.forget_calls();
+        let shown = made.sweep().await;
+        assert!(!held(&shown), "{shown}");
+        assert!(told(env).is_empty(), "{:?}", told(env));
+        assert_eq!(writes(line).len(), 1, "{:?}", writes(line));
+        assert!(writes(line)[0].contains("update-branch"));
     });
 }
 

@@ -641,6 +641,9 @@ test('G4 · a late decision does not move a reader who scrolled after the jump, 
   await expect(input).toBeFocused();
   const main = page.getByRole('main');
   const top = () => main.evaluate((el) => el.scrollTop);
+  await expect(about(page)).toBeVisible();
+  await expect(page.locator('[data-part=return]')).toBeAttached();
+  /** Where the jump ends: the field has the focus before these two make room for themselves above it. */
   const jumped = await top();
   await input.hover();
   await page.mouse.wheel(0, -24);

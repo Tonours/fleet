@@ -47,9 +47,20 @@ export async function plus(page: Page) {
   return page.getByRole('menu');
 }
 
-/** A reading that nobody asked for, as when the window comes back. The focus stays where it is. */
-export const poll = (page: Page) =>
-  page.evaluate(() => void document.dispatchEvent(new Event('visibilitychange')));
+/** How many times each page read the board. */
+const readings = new WeakMap<Page, number>();
+
+/**
+ * A reading that nobody asked for, as when the window comes back. The focus stays where it is.
+ * While a reading of before is on its way the window only waits for that one: ask again until a new one leaves.
+ */
+export async function poll(page: Page) {
+  const before = readings.get(page) ?? 0;
+  await expect(async () => {
+    await page.evaluate(() => void document.dispatchEvent(new Event('visibilitychange')));
+    expect(readings.get(page) ?? 0).toBeGreaterThan(before);
+  }).toPass();
+}
 
 /** Another window covers the app, then leaves it in view. A hidden app reads nothing. */
 export const hide = (page: Page, hidden: boolean) =>
@@ -237,6 +248,7 @@ export async function open(
     };
   }
   const rpc: Rpc = (method, query) => {
+    if (method === 'snapshot') readings.set(page, (readings.get(page) ?? 0) + 1);
     const key = method === 'exchange' ? Object.keys((query as { request: object }).request)[0] : method;
     const hold = delayed.get(key);
     if (hold) return hold();

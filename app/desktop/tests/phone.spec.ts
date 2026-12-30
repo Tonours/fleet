@@ -66,6 +66,29 @@ async function factory(page: Page) {
   return { rig, view: page.getByRole('region', { name: 'Usine', exact: true }) };
 }
 
+/** What is read again and again while it shows, with the request that reads it. */
+const readings: Record<string, [string, (page: Page) => Promise<Rig>]> = {
+  'what the Chief answers': [
+    'conversation',
+    (page) =>
+      open(page, undefined, true, true, {
+        prepare: (chat) => {
+          seedMessages(chat, 1);
+          Object.assign(chat.turns[0], { state: 'pending', reply: null, finished: null });
+        },
+      }),
+  ],
+  'an open order': ['orders', async (page) => (await factory(page)).rig],
+  'an agent at work': [
+    'agent-stream',
+    async (page) => {
+      const rig = await day(page, morning());
+      await find(page, 'Nora');
+      return rig;
+    },
+  ],
+};
+
 const senders: Record<string, (page: Page) => Promise<Sending>> = {
   async 'an approval'(page) {
     const { rig, list } = await proposal(page);
@@ -322,7 +345,46 @@ test.describe('a phone', () => {
     lost.release('offline');
     await page.clock.runFor(400);
     await expect(source(page)).toHaveAccessibleName(/^Source Fleet : atelier, (?!hors connexion)/);
+
+    const first = rig.holdRequest('snapshot');
+    await page.reload();
+    await expect.poll(first.waiting).toBe(true);
+    await hide(page, true);
+    await page.clock.fastForward(3_600_000);
+    await hide(page, false);
+    await expect.poll(first.calls).toBe(2);
+    await page.clock.runFor(400);
+    /** Nothing was read yet: there is no hour to say. */
+    await expect(late).toBeEmpty();
   });
+
+  for (const [what, [request, show]] of Object.entries(readings))
+    test(`put away, a phone stops reading ${what}, and reads it again as soon as it is back`, { tag: '@flow' }, async ({ page }) => {
+      await page.clock.install({ time: now });
+      await pocket(page);
+      const rig = await show(page);
+      const calls = journal(rig.chat);
+      const read = () => calls.filter((call) => request in call).length;
+      await page.clock.runFor(21_000);
+      await expect.poll(read).toBeGreaterThan(0);
+      await hide(page, true);
+      /** The next reading was planned already. It is the last one. */
+      await page.clock.runFor(21_000);
+      const before = read();
+      await page.clock.runFor(60_000);
+      expect(read()).toBe(before);
+
+      await hide(page, false);
+      await expect.poll(read).toBeGreaterThan(before);
+      /** The sleep cuts the link: what was being read never comes. */
+      const lost = rig.holdRequest(request);
+      await page.clock.runFor(21_000);
+      await expect.poll(lost.waiting).toBe(true);
+      const cut = lost.calls();
+      await hide(page, true);
+      await hide(page, false);
+      await expect.poll(lost.calls).toBeGreaterThan(cut);
+    });
 
   test('back on its network, a phone reads again without waiting for a lost answer', { tag: '@flow' }, async ({ page }) => {
     await page.clock.install({ time: now });

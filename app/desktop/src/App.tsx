@@ -325,11 +325,11 @@ export default function App({ forgotten }: {
     () => (cause ? { cause, retry: error ? refresh : undefined, busy: loading } : undefined),
     [cause, error, refresh, loading],
   );
-  const late = old
-    ? `Relevé ${dated('de', at, new Date().toISOString())}. Nouvelle lecture en cours…`
-    : board
-      ? lateLine(board)
-      : '';
+  const late = !board
+    ? ''
+    : old
+      ? `Relevé ${dated('de', at, new Date().toISOString())}. Nouvelle lecture en cours…`
+      : lateLine(board);
   const [every, ...others] = offered;
   const state = freshness?.label ?? (error ? inSentence(failures[error]) : 'connexion en cours');
   const tools = useMemo<Tool[]>(

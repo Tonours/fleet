@@ -102,7 +102,7 @@ export function useOrder(scope: Scope, connection: string | null, id: string | u
       } catch (error) {
         if (live) setLost(why(error));
       }
-      if (live) timer = setTimeout(() => void read(), again);
+      if (live && !away()) timer = setTimeout(() => void read(), again);
     };
     void read();
     return () => {

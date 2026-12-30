@@ -95,7 +95,7 @@ import {
 } from './dialogueState';
 import { Back } from './back';
 import { dateLabel, momentLabel, unsent } from './board';
-import { host, onToField } from './phone';
+import { away, host, onReturn, onToField } from './phone';
 import { linearTicket } from './planning';
 import type { Cursor, Reading, Scope } from './desktop';
 import { doubtful, Followup } from './Followup';
@@ -1278,6 +1278,7 @@ export function Conversation({
   useEffect(() => {
     if (!loading.current && !scope.disabled && !busy) reload((n) => n + 1);
   }, [poll]);
+  useEffect(() => onReturn(() => reload((n) => n + 1)), []);
 
   function forgetTracking() {
     const key = prefix + page?.id + ':pending';
@@ -1492,7 +1493,7 @@ export function Conversation({
   useEffect(() => {
     if (!active || !isPending || scope.disabled || busy || paused) return;
     const timer = window.setInterval(() => {
-      if (!loading.current) reload((n) => n + 1);
+      if (!loading.current && !away()) reload((n) => n + 1);
     }, 350);
     return () => window.clearInterval(timer);
   }, [active, isPending, scope.disabled, busy, paused]);

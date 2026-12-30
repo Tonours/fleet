@@ -2,8 +2,9 @@
 //! to their completion hour in UTC. Each layer has its own counters.
 use crate::storage::db::{Storage, StorageError};
 use crate::time::{Clock, now_ms};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
+use std::future::Future;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -185,6 +186,7 @@ impl Recorder {
             recorder: self.clone(),
             key,
             started: Instant::now(),
+            waited: waited(),
             outcome: Outcome::Cancelled,
         }
     }
@@ -314,10 +316,50 @@ impl Recorder {
     }
 }
 
+tokio::task_local! {
+    /// How long the call under way has waited on purpose.
+    static WAITED: Cell<Duration>;
+}
+
+/// Runs a call whose waits on purpose are left out of its spans.
+pub(crate) async fn call<T>(call: impl Future<Output = T>) -> T {
+    WAITED.scope(Cell::default(), call).await
+}
+
+/// Awaits what a call is made to wait for, until `end` at the latest: an
+/// answer, the next change. A wait for a turn behind other work is not one: it
+/// tells that the daemon is busy, as does what comes after `end`.
+pub(crate) async fn waiting<T>(end: tokio::time::Instant, awaited: impl Future<Output = T>) -> T {
+    let _wait = Wait {
+        from: Instant::now(),
+        end: end.into_std(),
+    };
+    awaited.await
+}
+
+/// Counts a wait when it ends, or when a daemon that stops drops its call.
+struct Wait {
+    from: Instant,
+    end: Instant,
+}
+
+impl Drop for Wait {
+    fn drop(&mut self) {
+        let end = self.end.min(Instant::now());
+        let wait = end.saturating_duration_since(self.from);
+        let _ = WAITED.try_with(|waited| waited.set(waited.get() + wait));
+    }
+}
+
+fn waited() -> Duration {
+    WAITED.try_with(Cell::get).unwrap_or_default()
+}
+
 pub struct Span {
     recorder: Recorder,
     key: String,
     started: Instant,
+    waited: Duration,
     outcome: Outcome,
 }
 
@@ -329,8 +371,9 @@ impl Span {
 
 impl Drop for Span {
     fn drop(&mut self) {
-        self.recorder
-            .record(&self.key, self.outcome, self.started.elapsed());
+        let waited = waited().saturating_sub(self.waited);
+        let took = self.started.elapsed().saturating_sub(waited);
+        self.recorder.record(&self.key, self.outcome, took);
     }
 }
 
@@ -375,6 +418,48 @@ mod tests {
         assert_eq!(lag["calls"], 2);
         assert_eq!(lag["timeouts"], 1);
         assert_eq!(lag["maxMs"], 1_250.0);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_call_is_slow_only_beyond_what_it_is_made_to_wait_for() {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let messages = Rc::clone(&log);
+        let recorder = Recorder::new(
+            Rc::new(move |message| messages.borrow_mut().push(message.to_string())),
+            Rc::new(|| 0),
+        );
+        let sleep = |ms| tokio::time::sleep(Duration::from_millis(ms));
+        let one = |method, most, waits, works| {
+            let recorder = &recorder;
+            call(async move {
+                let span = recorder.socket(method, true);
+                let end = tokio::time::Instant::now() + Duration::from_millis(most);
+                waiting(end, sleep(waits)).await;
+                let command = recorder.command(method);
+                sleep(works).await;
+                command.finish(Outcome::Ok);
+                span.finish(Outcome::Ok);
+            })
+        };
+        let dropped = one("dropped", 9_000, 9_000, 0);
+        let (dropped, ..) = tokio::join!(
+            tokio::time::timeout(Duration::from_millis(1_100), dropped),
+            one("waits", 1_100, 1_100, 1),
+            one("works", 9_000, 1, 1_100),
+            one("late", 1, 1_100, 0),
+        );
+        assert!(dropped.is_err());
+        let log = log.borrow();
+        let slow = |key: &str| {
+            log.iter()
+                .any(|line| line.contains(&format!("slow {key} ")))
+        };
+        assert!(slow("socket.works") && slow("command.works"), "{log:?}");
+        assert!(slow("socket.late") && log.len() == 3, "{log:?}");
+        let pending = recorder.pending.borrow();
+        let ms = |key: &str| pending.buckets[&(0, key.to_string())].max_us / 1_000;
+        assert!((1..1_000).contains(&ms("socket.waits")) && ms("command.waits") >= 1);
+        assert!(ms("socket.dropped") < 1_000 && ms("socket.works") >= 1_100);
     }
 
     #[test]

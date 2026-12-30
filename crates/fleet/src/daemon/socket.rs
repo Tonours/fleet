@@ -1038,7 +1038,8 @@ async fn serve(
     while let Some(item) = receiver.recv().await {
         let keep_serving = match item {
             Item::Line { text, _bytes } => {
-                let answer = inner.handle(&text, connection, Rc::clone(&closed)).await;
+                let handled = inner.handle(&text, connection, Rc::clone(&closed));
+                let answer = crate::health::call(handled).await;
                 send(
                     &writer,
                     &answer,

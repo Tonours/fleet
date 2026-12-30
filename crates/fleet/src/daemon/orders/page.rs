@@ -302,7 +302,7 @@ impl Orders {
             only(&fields, &["after"], METHOD)?;
             let end = tokio::time::Instant::now() + WAIT;
             while self.mark()? == after && tokio::time::Instant::now() < end && !(self.stopping)() {
-                tokio::time::sleep(PEEK).await;
+                crate::health::waiting(end + PEEK, tokio::time::sleep(PEEK)).await;
             }
             fields.remove("after");
         }

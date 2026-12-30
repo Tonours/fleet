@@ -53,7 +53,7 @@ When `gh` answers with the GitHub API rate limit, the log says once `gh: GitHub 
 
 ## Health counters
 
-`fleet metrics --since 24h` flushes and reads the daemon's health counters. The log also reports each call that takes at least 1000 ms, at most once per key every 60 seconds, with the key, duration and outcome only.
+`fleet metrics --since 24h` flushes and reads the daemon's health counters. The log also reports each call that takes at least 1000 ms, at most once per key every 60 seconds, with the key, duration and outcome only. The time that a call is made to wait is left out of its duration, in the log and in the counters: `ask` and `ask-thread` with `wait`, for an answer, and `desktop-orders` with `after`, for a change. A turn behind other work stays in: it tells that the daemon is busy.
 
 | Layer | What it counts |
 | --- | --- |

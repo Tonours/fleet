@@ -926,11 +926,15 @@ impl Asks {
             .min(until_deadline + DEADLINE_SLACK_MS)
             .max(0)
             .unsigned_abs();
-        tokio::select! {
-            () = notify.notified() => {}
-            () = signal.wait_aborted() => {}
-            () = tokio::time::sleep(Duration::from_millis(timeout)) => {}
-        }
+        let end = tokio::time::Instant::now() + Duration::from_millis(timeout);
+        crate::health::waiting(end, async {
+            tokio::select! {
+                () = notify.notified() => {}
+                () = signal.wait_aborted() => {}
+                () = tokio::time::sleep_until(end) => {}
+            }
+        })
+        .await;
         let mut waiters = self.waiters.borrow_mut();
         if let Some(list) = waiters.get_mut(&ask.id) {
             list.retain(|(waiter, _)| *waiter != key);

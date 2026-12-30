@@ -64,7 +64,10 @@ export async function bars(page: Page, insets = { top: 32, bottom: 24 }) {
   await session.send('Emulation.setSafeAreaInsetsOverride', { insets });
 }
 
-/** The text of the system, larger: its letters and its lines grow, nothing else does. Once the page is drawn. */
+/**
+ * The text of the system, larger: its letters and its lines grow, nothing else does. Once the page is drawn. The rule
+ * of the body gives its own in one `font`, whose parts a rule does not tell: they are read on the body itself.
+ */
 export const enlarge = (page: Page, by: number) =>
   page.evaluate((by) => {
     const grow = (rules: CSSRuleList) => {
@@ -79,6 +82,8 @@ export const enlarge = (page: Page, by: number) =>
       }
     };
     for (const sheet of document.styleSheets) grow(sheet.cssRules);
+    const { fontSize, lineHeight } = getComputedStyle(document.body);
+    Object.assign(document.body.style, { fontSize: `${parseFloat(fontSize) * by}px`, lineHeight: `${parseFloat(lineHeight) * by}px` });
   }, by);
 
 /**

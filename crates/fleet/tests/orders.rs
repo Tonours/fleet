@@ -1379,7 +1379,8 @@ fn an_order_held_by_an_older_fleet_goes_on_without_a_new_build() {
         made.reports("logic", Some(&report(&[], "")));
         let green = made.line.pull(|pull| {
             unruled(pull);
-            set_runs(pull, jobs(&[("test", 1, "SUCCESS")]));
+            let ran = [("test", 1, "SUCCESS"), ("deploy", 1, "SKIPPED")];
+            set_runs(pull, jobs(&ran));
         });
         made.line.shows(green, &[suite(1, 1, "SUCCESS")]);
         let said = json!({"checks": "all pass", "spec": "as asked", "noThreat": "no input"});
@@ -1418,6 +1419,7 @@ fn an_order_held_by_an_older_fleet_goes_on_without_a_new_build() {
             !intent.contains("The checks that GitHub requires"),
             "{intent}"
         );
+        assert!(intent.contains("a skipped one proves nothing"), "{intent}");
     });
 }
 

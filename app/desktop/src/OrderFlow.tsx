@@ -124,8 +124,8 @@ function Lines({ step, order, member, skew }: { step: Step; order: OrderRow; mem
   const shown = ordered(all, ([, tone]) => tone).slice(0, all.length > 3 ? 2 : 3);
   return (
     <span className="grid gap-0.5">
-      {shown.map(([name, tone, says]) => (
-        <Item key={name} as="span" tone={tone}>
+      {shown.map(([name, tone, says], i) => (
+        <Item key={i} as="span" tone={tone}>
           <span className="line-clamp-1 break-all">
             {name}
             {says && <span className="sr-only"> {says}</span>}
@@ -237,8 +237,8 @@ function Panel({ step, order, work }: { step: Step; order: OrderRow & Partial<Fu
       {!(mark === 'bad' && reviews.some(({ findings }) => findings?.length)) && <p className="m-0 max-w-[62ch] text-base text-pretty text-foreground">{lead}</p>}
       {checks.length > 0 && (
         <ul aria-label={order.caution ? 'Contrôles de la PR' : 'Contrôles exigés'} className="m-0 grid list-none gap-1.5 p-0">
-          {ordered(checks, ({ state }) => checkTone(state, order)).map(({ name, state }) => (
-            <Item key={name} tone={checkTone(state, order)}>
+          {ordered(checks, ({ state }) => checkTone(state, order)).map(({ name, state }, i) => (
+            <Item key={i} tone={checkTone(state, order)}>
               <span className="text-foreground">{name}</span>
               {checkSays[state] && <span className="text-muted-foreground"> · {checkSays[state]}</span>}
             </Item>

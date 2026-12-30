@@ -178,6 +178,9 @@ test('an order whose base requires no check says that its proof is weaker', () =
   const ready = order('ready', { who: 'owner', action: 'merge x on GitHub', caution, pr });
   assert.doesNotMatch(cautionOf(ready), /change sa CI/);
   assert.equal(tell(ready, flowOf(ready), 'Claude')[1], 'Elle touche à ce qui la vérifie, regarde d’abord a.test.ts, .github/workflows/ci.yml (CI).');
+  // Before Fleet takes it out of draft, or put aside, nothing else does.
+  for (const other of [{ who: 'fleet', action: 'takes https://github.com/acme/web/pull/7 out of draft' }, { who: 'owner', action: 'merge x on GitHub', suspended: 'later' }])
+    assert.match(cautionOf(order('ready', { ...other, caution, pr })), /change sa CI/);
   // An older daemon holds every order of such a branch.
   assert.match(say('main requires no status check, so nothing proves the change: add a rule on GitHub'), /^main n’exige aucun contrôle/);
 });

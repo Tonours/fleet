@@ -665,7 +665,7 @@ impl Orders {
         let pull = super::seen(order);
         let checks = match pull.as_ref().filter(|pull| pull.unruled.is_some()) {
             Some(pull) => format!(
-                "{} requires no check on GitHub. Those that reported on this commit passed, and one that the change removes or turns off would not be missed: look whether it does. Fleet follows the text of the PR and the plan: that you did not verify them, or the checks that passed,",
+                "{} requires no check on GitHub. Of those that reported on this commit, none failed and at least one passed: a skipped one proves nothing. One that the change removes or turns off would not be missed: look whether it does. Fleet follows the text of the PR and the plan: that you did not verify them, or the checks that passed,",
                 pull.base
             ),
             None => "The checks that GitHub requires passed on this commit, and Fleet follows the text of the PR and the plan: that you did not verify them".into(),

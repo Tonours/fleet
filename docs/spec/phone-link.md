@@ -1,0 +1,92 @@
+# The link between the phone and the host
+
+What the host, the Rust client, the Android shell and the interface agree on ([ADR 0064](../adr/0064-the-phone-runs-fleet-desktop-over-a-confined-ssh-key.md)). A change here changes all four.
+
+## Keys
+
+| Key | Type | Signs | Its line runs |
+| --- | --- | --- | --- |
+| everyday | P-256, Android Keystore | while the phone is unlocked | `fleet phone bridge --phone <id> --key everyday` |
+| decision | P-256, Android Keystore | after a fingerprint, once per signature. Only a strong biometric opens it, and a new fingerprint ends it | `fleet phone bridge --phone <id> --key decision` |
+| enrolling | Ed25519, made by `fleet phone pair` | for two minutes, once | `fleet phone enroll --pairing <id>` |
+
+Each line of `authorized_keys` starts with `restrict,command="..."` with the absolute path of `fleet`, and ends with the comment `fleet-phone:<id>:<key>`. The enrolling line also has `expiry-time`. Fleet reads and writes only lines that have both the comment and its own command. It keeps every other byte, writes a new file with the same mode beside the old one, syncs it, then renames it. It refuses a file that is a link, that another user owns, or that changed since it was read.
+
+## Pairing
+
+1. `fleet phone pair` runs in the owner's terminal only: it asks the daemon through a method with access `owner-terminal`. It shows a QR code and the same text: `fleet-phone:1:` then base64url, without padding, of this JSON:
+
+   ```json
+   {"v":1,"pairing":"<id>","name":"<host>","host":"<tailnet name>","port":22,"user":"<user>","hostKeys":["SHA256:..."],"seed":"<base64 of the 32-byte Ed25519 seed>"}
+   ```
+
+2. The phone checks the host key against `hostKeys` before it signs, opens a session with the enrolling key, runs `enroll` and sends one line: `{"v":1,"name":"<phone>","everyday":"ecdsa-sha2-nistp256 AAAA...","decision":"ecdsa-sha2-nistp256 AAAA..."}`.
+3. The host answers `{"ok":true,"state":"waiting","check":"123456"}`. Both ends compute the check, they do not trust the one received: the first four bytes of the SHA-256 of `fleet-phone-check:1\n<pairing>\n<hostKeys[0]>\n<everyday>\n<decision>\n`, each key as `type base64` without a comment, read as a big-endian integer, modulo 1,000,000, with leading zeros.
+4. The owner compares the two numbers and answers in the terminal. The host removes the enrolling line, writes the two others, then sends `{"ok":true,"state":"paired","phone":"<id>"}`. A failure is `{"ok":false,"code":"refused|expired|used|invalid"}`.
+
+The first phone that enrolls takes the pairing: a second one gets `used`. The seed never goes in an argument, a log or a file other than the one that `pair` removes when it ends.
+
+`fleet phone list` gives the id, the name and the date of each phone. `fleet phone revoke <id>` removes its lines, then ends its open bridges.
+
+## Bridge
+
+The phone runs the command `local` or `macbook-work`: the source to read. Any other text is refused. The rest is the daemon's own protocol ([protocol](../protocol.md)): one JSON line for each request and for each reply. The bridge parses each line, checks `method`, then relays it. It drops any claimed session. For the other source it uses the link of the desktop on that host.
+
+| Everyday key | Decision key |
+| --- | --- |
+| `hello`, every other method that Fleet Desktop calls, and the two attachment methods | `hello`, then one of the decisions, then the bridge closes |
+
+Decisions: `approve`, `desktop-approve-advice`, and `desktop-order` with `act` `start`, `improve` or `abandon`. The everyday key gets `{"id":...,"ok":false,"code":"decision_key","error":"..."}` for them. A method off the list gets `forbidden` with either key. A test walks the methods and the acts of the desktop client: a new one without a class fails it.
+
+A phone has no disk that the host reads, so the bridge takes the attachments, with the limits and the checks of the desktop (`attachments.rs`), for the source `local` only:
+
+- `phone-attachment-save`: `{"operation":"...","files":[{"name":"...","mime":"...","data":"<base64>"}]}` gives `[{"name","mime","size","path"}]`.
+- `phone-attachment-read`: `{"path":"..."}` gives the data URL of an image.
+
+A request holds 1 MiB at most, and `phone-attachment-save` 42 MiB.
+
+## Rust client
+
+In `app/desktop/src-tauri/src/phone/`, behind the Cargo feature `phone`, without Tauri:
+
+```rust
+pub enum Key { Everyday, Decision }
+pub enum SignFailure { Locked, Canceled, Invalidated, Unavailable }
+pub trait Keys: Send + Sync {
+    /// The public point, SEC1 uncompressed: 65 bytes.
+    fn public(&self, key: Key) -> BoxFuture<'_, Result<Vec<u8>, SignFailure>>;
+    /// An ASN.1 DER ECDSA signature over SHA-256 of `data`. `reason` is shown with the fingerprint.
+    fn sign(&self, key: Key, data: Vec<u8>, reason: String) -> BoxFuture<'_, Result<Vec<u8>, SignFailure>>;
+}
+/// Once, before any other call. `dir` keeps the paired host.
+pub fn install(dir: PathBuf, keys: Arc<dyn Keys>) -> Result<(), Failure>;
+pub fn status() -> Option<Host>;                                   // Host { name, phone }
+pub async fn pair_start(code: String, phone: String) -> Result<Pairing, Failure>; // Pairing { host, check }
+pub async fn pair_wait() -> Result<Host, Failure>;
+pub fn pair_cancel();
+pub fn forget() -> Result<(), Failure>;
+```
+
+Once `install` has run, both targets of the client go through the paired host. The public calls of the library (`read`, `feed`, `reviews`, `conversation::exchange`, the attachments) keep their signatures. A decision opens a connection of its own with the decision key, and its `reason` says in French what it decides. It is sent once and never again.
+
+`Failure` gains `Locked`, `Canceled` and `Invalidated`, sent to the interface as `locked`, `canceled` and `invalidated`.
+
+## Android shell
+
+The Tauri plugin `fleet-keys`, in Kotlin, gives `Keys` to Rust. It makes both keys on the first pairing, in StrongBox when the phone has it. Private keys never leave the Keystore.
+
+Tauri commands, on every platform:
+
+| Command | Gives |
+| --- | --- |
+| `phone_status` | `null` on a computer, else `{"paired":false}` or `{"paired":true,"name":"<host>"}` |
+| `phone_scan` | The text of a QR code, or `null` when the owner goes back |
+| `phone_pair_start {code}` | `{"host":"...","check":"123456"}` |
+| `phone_pair_wait` | `{"name":"..."}` once the owner has confirmed on the host |
+| `phone_pair_cancel`, `phone_forget` | Nothing |
+
+They fail with the strings of `Failure`. The six commands of the desktop and `open_web_link` keep their names and their shapes.
+
+## Interface
+
+`phone_status` decides, not the user agent. Unpaired, the app shows the pairing alone. Paired, it is Fleet Desktop: the same pages, with 44 px targets, the safe areas of the screen, and the Android back button that closes what is open before it leaves. `canceled` gives the owner back what they were deciding, and `invalidated` says to pair again.

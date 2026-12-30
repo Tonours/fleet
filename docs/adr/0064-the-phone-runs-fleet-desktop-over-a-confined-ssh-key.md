@@ -17,12 +17,14 @@ The owner wants on an Android phone everything that Fleet Desktop does. Slack co
 
 **Two keys, both made in the Android Keystore,** which signs and never gives them out:
 
-- The everyday key signs only while the phone is unlocked. The bridge refuses it what engages the owner: approving a proposal, starting or abandoning an order.
+- The everyday key signs only while the phone is unlocked. The bridge refuses it what engages the owner: approving a proposal or an advice, starting or abandoning an order.
 - The decision key asks for the fingerprint at each signature. Its bridge takes one decision, then closes. A new fingerprint on the phone ends this key.
 
 **Pairing goes by a code on the screen of the host.** `fleet phone pair`, which only the owner's terminal may run, shows a QR code for two minutes: the host, its SSH fingerprint and a one-time key that can only enroll. The phone sends its two public keys, the terminal shows their fingerprint, and the owner confirms it. `fleet phone list` and `fleet phone revoke` read and end a phone.
 
 A trial on 2026-12-30 with OpenSSH and the Rust client `russh` 0.66 held: a P-256 key that only returns a signature opens the session, the forced command replaces the one asked for, and a terminal, a port forward, an expired key and an unknown host are refused. The Keystore itself is not tried yet.
+
+The exact terms are in [the link between the phone and the host](../spec/phone-link.md).
 
 ## Considered options
 

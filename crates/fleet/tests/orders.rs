@@ -16,7 +16,7 @@ use fleet::storage::db::{
 };
 use fleet::time::{now_ms, parse_ms, skew_clock};
 use rusqlite::Connection;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::path::Path;
 use std::rc::Rc;
 use support::{Env, Repos, git, params, project_with, reopened, repos, setup};
@@ -266,6 +266,7 @@ fn an_order_and_its_thread_are_written_together_or_not_at_all() {
         tier: "standard".into(),
         recipe: RECIPE.into(),
         recipe_digest: "d".into(),
+        expectations: Map::new(),
     };
     env.storage
         .record_order_thread(&thread("t000000001"), &order("o1"))
@@ -650,6 +651,11 @@ impl Line {
 
     /// With what the project adds to the recipe, when it adds something.
     async fn with(recipe_text: &str, added: Option<&Value>) -> Self {
+        Self::asking(recipe_text, added, &[]).await
+    }
+
+    /// With `more` than the request asked of its start.
+    async fn asking(recipe_text: &str, added: Option<&Value>, more: &[(&str, Value)]) -> Self {
         let made = repos();
         let named = named_origin(&made);
         git(&made.clone, &["remote", "set-url", "origin", &named]);
@@ -660,9 +666,8 @@ impl Line {
             std::fs::create_dir_all(&lines).expect("folder");
             std::fs::write(lines.join("p1.json"), added.to_string()).expect("line");
         }
-        let started = start(&orders(&env, spec(&made.clone)))
-            .await
-            .expect("start");
+        let orders = orders(&env, spec(&made.clone));
+        let started = orders.start(Some(&params(more))).await.expect("start");
         let thread = env.thread(started["thread"]["id"].as_str().expect("thread"));
         let line = Self {
             id: id_of(&started),
@@ -2022,7 +2027,14 @@ impl Reviewed {
     }
 
     async fn on(recipe_text: &str, added: Option<&Value>) -> Self {
-        let line = Line::with(recipe_text, added).await;
+        Self::over(Line::with(recipe_text, added).await)
+    }
+
+    async fn expecting() -> Self {
+        Self::over(Line::asking(REVIEWED, None, &sentences()).await)
+    }
+
+    fn over(line: Line) -> Self {
         line.hand_plan();
         let home = Path::new(&line.env.dir).join("claude");
         let scripts = home.join("scripts");
@@ -3363,7 +3375,7 @@ fn two_reviewers_that_fail_hold_the_order_until_the_owner_asks_again() {
 fn a_review_cut_by_a_restart_counts_if_its_report_was_written_and_else_runs_again() {
     run(async {
         for written in [true, false] {
-            let made = Reviewed::new().await;
+            let made = Reviewed::expecting().await;
             made.submit(&json!({"noThreat": "none"}))
                 .await
                 .expect("handed over");
@@ -3392,7 +3404,7 @@ fn a_review_cut_by_a_restart_counts_if_its_report_was_written_and_else_runs_agai
                     .step_order(&order, order.phase, "review", "daemon", &started);
             assert!(step.expect("step"));
             if written {
-                let mut done = report(&[], "");
+                let mut done = says(&[], SHOWN);
                 done["axis"] = json!("logic");
                 done["reviewer_family"] = started["family"].clone();
                 done["base"] = started["base"].clone();
@@ -3419,6 +3431,7 @@ fn a_review_cut_by_a_restart_counts_if_its_report_was_written_and_else_runs_agai
             orders.sweep().await.expect("sweep");
             let shown = show(&orders, &made.line.id);
             assert_eq!(shown["phase"] == "ready", written, "{shown}");
+            assert_eq!(standing(&shown) == UNCHECKED, !written);
             assert_eq!(facts(&orders).to_string().contains("interrupted"), !written);
             for _ in 0..500 {
                 if !show(&orders, &made.line.id).to_string().contains(" runs\"") {
@@ -5267,6 +5280,472 @@ fn a_threat_review_always_asked_that_still_blocks_waits_for_the_owner() {
         made.reports("threat", Some(&settles(&["answered"])));
         assert_eq!(made.retry().await["phase"], "ready");
         assert_eq!(made.read("threat"), 3);
+    });
+}
+
+/// What an owner says they expect, as a start takes it.
+fn sentences() -> [(&'static str, Value); 2] {
+    [
+        ("expected", json!("the page asked for opens")),
+        ("mustNotChange", json!("passwords stay as they are")),
+    ]
+}
+
+/// Each sentence of an order with where it stands: its name, its state, its place.
+fn standing(shown: &Value) -> Vec<String> {
+    let all = shown["expectations"].as_array().expect("expectations");
+    let words = |one: &Value| {
+        ["name", "state", "place"].map(|key| one[key].as_str().unwrap_or("-").to_string())
+    };
+    all.iter().map(|one| words(one).join(" ")).collect()
+}
+
+const UNCHECKED: [&str; 2] = ["expected unchecked -", "mustNotChange unchecked -"];
+
+/// A report that says of the sentences what `rows` say.
+fn says(findings: &[&str], rows: &str) -> Value {
+    let head = "### Expectations\n| Name | State | Where |";
+    report(
+        findings,
+        &format!("{head}\n| --- | --- | --- |\n{rows}\n\nVerdict: GO"),
+    )
+}
+
+const SHOWN: &str =
+    "| expected | shown | src/a.rs:3 |\n| mustNotChange | contradicted | src/b.rs:9 |";
+
+#[test]
+fn an_order_keeps_what_its_owner_expects_of_the_change() {
+    run(async {
+        let made = repos();
+        let env = setup(vec![spec(&made.clone)]);
+        recipe(&env, RECIPE);
+        let orders = orders(&env, spec(&made.clone));
+        let long = "\u{e9}".repeat(300);
+        let more = [
+            ("expected", json!("  the page asked for opens \n")),
+            ("mustNotChange", json!(long)),
+        ];
+        let started = orders.start(Some(&params(&more))).await.expect("start");
+        let kept = json!([
+            {"name": "expected", "text": "the page asked for opens", "state": "unchecked", "place": null},
+            {"name": "mustNotChange", "text": long, "state": "unchecked", "place": null}
+        ]);
+        assert_eq!(started["expectations"], kept);
+        assert_eq!(started["title"], "Fix the login.");
+        let thread = started["thread"]["id"].as_str().expect("thread");
+        assert_eq!(env.thread(thread).task, "Fix the login.");
+        let gone = db(&env);
+        gone.pragma_update(None, "foreign_keys", false)
+            .expect("pragma");
+        gone.execute("DELETE FROM threads", []).expect("pruned");
+        assert_eq!(show(&orders, &id_of(&started))["expectations"], kept);
+        let page = orders.page(None).expect("page");
+        assert_eq!(page["expectations"], true);
+        assert_eq!(page["open"][0]["expectations"], kept);
+
+        let blank = [
+            ("slug", json!("other")),
+            ("expected", json!(" \t\n ")),
+            ("mustNotChange", json!("")),
+        ];
+        let blank = orders.start(Some(&params(&blank))).await.expect("start");
+        assert!(blank.get("expectations").is_none(), "{blank}");
+        let facts = env.storage.order_facts(&id_of(&blank)).expect("facts");
+        let keys: Vec<_> = facts[0].body.as_object().expect("a body").keys().collect();
+        assert_eq!(keys, ["phase", "tier", "recipe"]);
+        let page = orders.page(None).expect("page");
+        let row = page["open"]
+            .as_array()
+            .expect("open")
+            .iter()
+            .find(|row| row["slug"] == "other");
+        assert!(row.expect("the other")["expectations"].is_null());
+    });
+}
+
+#[test]
+fn an_expectation_that_is_no_line_starts_no_order() {
+    run(async {
+        let made = repos();
+        let env = setup(vec![spec(&made.clone)]);
+        recipe(&env, RECIPE);
+        let orders = orders(&env, spec(&made.clone));
+        for name in ["expected", "mustNotChange"] {
+            for text in ["a".repeat(301), "one\ntwo".into(), "a \u{7} bell".into()] {
+                let asked = params(&[(name, json!(text))]);
+                let error = orders.start(Some(&asked)).await.expect_err("no line");
+                let why = format!("{name} takes one line of up to 300 characters");
+                assert_eq!(error.message(), why, "{text:?}");
+            }
+            let error = orders.start(Some(&params(&[(name, json!(3))]))).await;
+            let error = error.expect_err("no text");
+            assert_eq!(error.message(), format!("{name} must be a string"));
+        }
+        for table in ["factory_orders", "factory_facts", "threads"] {
+            assert_eq!(count(&env, table), 0, "{table}");
+        }
+    });
+}
+
+#[test]
+fn a_request_that_has_its_order_takes_no_other_expectations() {
+    run(async {
+        let made = repos();
+        let env = setup(vec![spec(&made.clone)]);
+        recipe(&env, RECIPE);
+        let orders = orders(&env, spec(&made.clone));
+        let ask = async |slug: &str, more: &[(&str, Value)]| {
+            let asked = [&[("slug", json!(slug))], more].concat();
+            orders.start(Some(&params(&asked))).await
+        };
+        let refused = |answer: Result<Value, CallError>, order: &str| {
+            let error = answer.expect_err("other expectations");
+            let why = format!(
+                "order start refused: order {order} carries this request without these expectations"
+            );
+            assert_eq!(error.message(), why);
+        };
+        let own = sentences();
+        let other = [("expected", json!("the home page opens"))];
+
+        let first = id_of(&ask("login", &own).await.expect("started"));
+        for same in [&own[..], &[]] {
+            let again = ask("login", same).await.expect("the same");
+            assert_eq!(
+                (id_of(&again), &again["created"]),
+                (first.clone(), &json!(false))
+            );
+        }
+        refused(ask("login", &other).await, &first);
+        refused(ask("login", &own[..1]).await, &first);
+        let none = id_of(&ask("plain", &[]).await.expect("started"));
+        refused(ask("plain", &other).await, &none);
+
+        let both = tokio::join!(ask("race", &own), ask("race", &other));
+        let (won, lost) = match both {
+            (Ok(won), lost) => (won, lost),
+            (lost, won) => (won.expect("one of them"), lost),
+        };
+        refused(lost, &id_of(&won));
+        assert_eq!(count(&env, "factory_orders"), 3);
+    });
+}
+
+#[test]
+fn a_window_starts_a_request_with_other_expectations_only_once_it_was_given_up() {
+    run(async {
+        let made = repos();
+        let env = setup(vec![spec(&made.clone)]);
+        recipe(&env, RECIPE);
+        let orders = orders(&env, spec(&made.clone));
+        let act = async |slug: &str, expected: &str| {
+            let asked = json!({"act": "start", "project": "p1", "slug": slug, "task": "Fix it",
+                "expected": expected});
+            orders.act(Some(&asked)).await.expect("an answer")
+        };
+        let first = act("login", "--repo=/x").await;
+        let id = first["order"].as_str().expect("an order").to_string();
+        assert_eq!(show(&orders, &id)["expectations"][0]["text"], "--repo=/x");
+        let order = env.storage.order(&id).expect("read").expect("an order");
+        let delivered = env
+            .storage
+            .move_order(&order, OrderPhase::Delivered, "daemon", "merged");
+        assert!(delivered.expect("delivered"));
+        let over = Resolved {
+            resolution: ThreadResolution::Owner,
+            head: None,
+            kept: None,
+        };
+        let freed = env.storage.resolve_thread(&order.thread, &over);
+        assert!(freed.expect("resolved").is_some());
+        assert_eq!(act("login", "--repo=/x").await, first);
+        let other = act("login", "the home page opens").await;
+        assert!(other["order"].is_null());
+        let why = other["refused"].as_str().expect("why");
+        assert!(
+            why.contains(&format!("order {id} carries this request")),
+            "{why}"
+        );
+
+        let given_up = act("menu", "it opens").await["order"].clone();
+        let close = json!({"act": "abandon", "id": given_up, "reason": "not now"});
+        let closed = orders.act(Some(&close)).await.expect("an answer");
+        assert!(closed["refused"].is_null(), "{closed}");
+        let anew = act("menu", "it closes").await["order"].clone();
+        let anew = show(&orders, anew.as_str().expect("an order"));
+        assert_eq!(anew["slug"], "menu-r2");
+        assert_eq!(anew["expectations"][0]["text"], "it closes");
+    });
+}
+
+#[test]
+fn an_agent_reads_what_its_owner_expects_when_it_starts_and_when_it_wakes() {
+    run(async {
+        let told = "Fix the login.\n\nThe owner reads this again before they merge:\n- `expected`, what the change must show: the page asked for opens\n- `mustNotChange`, what must stay as it is: passwords stay as they are\n";
+        for (more, reads) in [(&sentences()[..], true), (&[], false)] {
+            let line = Line::asking(PROVEN, None, more).await;
+            let prompts = &line.env.panes.prompts;
+            let start = prompts.borrow()[0].text.clone();
+            assert_eq!(start.contains(told), reads, "{start}");
+            assert_eq!(start.contains("Your own word proves neither"), reads);
+            assert_eq!(start.contains("The owner reads this again"), reads);
+
+            let thread = line.thread().id;
+            let storage = &line.env.storage;
+            storage
+                .set_thread_state(&thread, ThreadState::Sleeping, &ThreadFields::default())
+                .expect("asleep");
+            let wake = NewWake {
+                head: None,
+                key: format!("{thread}:job:j1"),
+                rule: WakeRuleName::JobDone,
+                event: "job j1 ended".into(),
+                cause: None,
+                question_id: None,
+                session_id: None,
+            };
+            storage.record_wakes(&thread, &[wake]).expect("recorded");
+            for _ in 0..500 {
+                line.env.threads.sweep().await.expect("sweep");
+                if storage.pending_wakes(&thread).expect("wakes").is_empty() {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            let woken = prompts.borrow().last().expect("a prompt").text.clone();
+            assert!(woken.contains("job j1 ended"), "{woken}");
+            assert_eq!(woken.contains(told), reads, "{woken}");
+        }
+    });
+}
+
+#[test]
+fn a_change_is_reviewed_against_what_its_owner_expects() {
+    run(async {
+        let intents = async |made: &Reviewed| {
+            made.reports("logic", Some(&report(&[], "")));
+            made.reports("threat", Some(&report(&[], "")));
+            made.submit(&json!({})).await.expect("handed over");
+            made.settled().await;
+            ["logic", "threat"].map(|axis| made.intent(axis))
+        };
+        let judged = "The owner asked for this change: Fix the login.\n\nAs part of the request, the owner expects this of the change:\n- `expected`, what the change must show: the page asked for opens\n- `mustNotChange`, what must stay as it is: passwords stay as they are\n\nThe request is what to judge the change against";
+        let [logic, threat] = intents(&Reviewed::expecting().await).await;
+        assert!(threat.starts_with(judged), "{threat}");
+        let asked = logic.strip_prefix(&threat).expect("one request for both");
+        assert!(asked.contains("### Expectations"), "{asked}");
+        assert!(asked.contains("`expected` and `mustNotChange`"), "{asked}");
+
+        let [logic, threat] = intents(&Reviewed::new().await).await;
+        assert_eq!(logic, threat);
+        let today =
+            "The owner asked for this change: Fix the login.\n\nThe request is what to judge";
+        assert!(logic.starts_with(today), "{logic}");
+    });
+}
+
+#[test]
+fn what_a_review_says_of_an_expectation_holds_nothing_back() {
+    run(async {
+        let made = Reviewed::expecting().await;
+        made.reports("logic", Some(&says(&[], SHOWN)));
+        let other = "| expected | contradicted | src/c.rs:1 |";
+        made.reports("threat", Some(&says(&[], other)));
+        let word = format!("### Expectations\n| a | b | c |\n| - | - | - |\n{SHOWN}");
+        assert_eq!(standing(&show(&made.orders, &made.line.id)), UNCHECKED);
+        made.submit(&json!({"spec": word}))
+            .await
+            .expect("handed over");
+        let shown = made.settled().await;
+        let said = [
+            "expected shown src/a.rs:3",
+            "mustNotChange contradicted src/b.rs:9",
+        ];
+        assert_eq!(standing(&shown), said);
+        assert_eq!(shown["phase"], "ready");
+        assert_eq!(
+            (&shown["hold"], &shown["missing"]),
+            (&Value::Null, &json!([]))
+        );
+        let page = made.orders.page(None).expect("page");
+        assert_eq!(standing(&page["open"][0]), said);
+
+        let later = made.line.orders();
+        let unread = standing(&show(&later, &made.line.id));
+        assert_eq!(unread, UNCHECKED, "the PR was not read since the restart");
+        later.sweep().await.expect("sweep");
+        assert_eq!(standing(&show(&later, &made.line.id)), said);
+    });
+}
+
+#[test]
+fn the_word_of_the_agent_and_a_table_left_out_leave_an_expectation_unchecked() {
+    run(async {
+        let table = says(&[], SHOWN);
+        let said = table["answer"].clone();
+        for (word, read) in [
+            (json!({"spec": said, "checks": said, "noThreat": said}), 1),
+            (json!({"spec": said, "checks": said}), 2),
+        ] {
+            let made = Reviewed::expecting().await;
+            made.reports("logic", Some(&report(&[], "Verdict: GO")));
+            made.reports("threat", Some(&table));
+            made.submit(&word).await.expect("handed over");
+            let shown = made.settled().await;
+            assert_eq!(standing(&shown), UNCHECKED, "{read} reviews");
+            assert_eq!(state_of(&shown, "review.logic"), "given");
+            assert_eq!(shown["phase"], "ready");
+            assert_eq!(made.calls().len(), read, "no report was a failure");
+        }
+    });
+}
+
+#[test]
+fn a_review_shows_an_expectation_of_the_version_it_read_alone() {
+    run(async {
+        let made = Reviewed::expecting().await;
+        let none = json!({"noThreat": "none", "findings": "none"});
+        let said = [
+            "expected shown src/a.rs:3",
+            "mustNotChange contradicted src/b.rs:9",
+        ];
+        made.reports("logic", Some(&says(&[], SHOWN)));
+        made.submit(&none).await.expect("handed over");
+        assert_eq!(standing(&made.settled().await), said);
+        let first = made.line.head();
+
+        let moved = made.line.made.commit("other");
+        git(&made.line.dir, &["fetch", "--quiet", "origin"]);
+        git(&made.line.dir, &["merge", "--quiet", "--no-edit", &moved]);
+        made.line.commit("docs/plan/20260101-x.md");
+        made.line.answer(&[made.line.pull(|_| {})]);
+        let same = "neither the base nor the plan's archive is part of the change";
+        assert_eq!(standing(&made.sweep().await), said, "{same}");
+
+        made.line.commit("later.txt");
+        made.line.answer(&[made.line.pull(|_| {})]);
+        assert_eq!(standing(&made.sweep().await), UNCHECKED);
+        made.reports(
+            "logic",
+            Some(&says(&[], "| expected | shown | src/z.rs:1 |")),
+        );
+        made.submit(&none).await.expect("handed over");
+        let last = ["expected shown src/z.rs:1", "mustNotChange unchecked -"];
+        assert_eq!(standing(&made.settled().await), last);
+
+        git(&made.line.dir, &["reset", "--quiet", "--hard", &first]);
+        made.line.answer(&[made.line.pull(|_| {})]);
+        let back = standing(&made.sweep().await);
+        assert_eq!(back, UNCHECKED, "the last review read another version");
+    });
+}
+
+#[test]
+fn an_order_that_closes_keeps_the_proof_of_the_version_it_delivered_alone() {
+    run(async {
+        let said = [
+            "expected shown src/a.rs:3",
+            "mustNotChange contradicted src/b.rs:9",
+        ];
+        for (pushed, moved, merged, left) in [
+            (false, false, true, said),
+            (true, false, true, UNCHECKED),
+            (false, true, true, UNCHECKED),
+            (false, false, false, UNCHECKED),
+        ] {
+            let made = Reviewed::expecting().await;
+            made.reports("logic", Some(&says(&[], SHOWN)));
+            made.submit(&json!({"noThreat": "none"}))
+                .await
+                .expect("handed over");
+            assert_eq!(standing(&made.settled().await), said);
+            if pushed {
+                made.line.commit("later.txt");
+            }
+            if moved {
+                made.line.made.commit("other");
+            }
+            let shown = if merged {
+                let merge = made.line.squash();
+                made.line.answer(&[made.line.pull(|pull| {
+                    pull["state"] = json!("MERGED");
+                    pull["mergeCommit"] = json!({"oid": merge});
+                })]);
+                made.sweep().await
+            } else {
+                let given_up = json!({"id": made.line.id, "reason": "another way"});
+                made.orders.abandon(Some(&given_up)).expect("abandoned")
+            };
+            let phase = if merged { "delivered" } else { "abandoned" };
+            assert_eq!(shown["phase"], phase, "{shown}");
+            assert_eq!(
+                standing(&shown),
+                left,
+                "pushed since: {pushed}, base moved: {moved}, {phase}"
+            );
+        }
+    });
+}
+
+#[test]
+fn a_second_review_of_a_version_decides_once_it_is_complete() {
+    run(async {
+        let made = Reviewed::expecting().await;
+        made.reports(
+            "logic",
+            Some(&says(&["high"], "| expected | shown | a.rs:1 |")),
+        );
+        made.submit(&json!({"noThreat": "none"}))
+            .await
+            .expect("handed over");
+        let first = ["expected shown a.rs:1", "mustNotChange unchecked -"];
+        assert_eq!(standing(&made.settled().await), first);
+
+        made.reports("logic", None);
+        let answer = json!({"noThreat": "none", "findings": "none holds"});
+        made.submit(&answer).await.expect("handed over");
+        made.settled().await;
+        let shown = made.sweep().await;
+        assert_eq!(made.calls().len(), 3, "both reviewers failed");
+        assert_eq!(standing(&shown), first);
+
+        made.reports("logic", Some(&settles(&["answered"])));
+        let asked = json!({"id": made.line.id});
+        made.orders.retry(Some(&asked)).await.expect("asked again");
+        let shown = made.settled().await;
+        assert_eq!(shown["phase"], "ready");
+        assert_eq!(standing(&shown), UNCHECKED);
+    });
+}
+
+#[test]
+fn a_review_that_settles_an_objection_still_says_what_it_sees_of_an_expectation() {
+    run(async {
+        let made = Reviewed::expecting().await;
+        let wrong = "| expected | contradicted | src/a.rs:3 |";
+        made.reports("logic", Some(&says(&["high"], wrong)));
+        let answer = json!({"noThreat": "none", "findings": "fixed"});
+        made.submit(&answer).await.expect("handed over");
+        assert_eq!(made.settled().await["phase"], "reviewing");
+
+        let tables = [says(&[], SHOWN), settles(&["answered"])];
+        let [sees, settled] = tables.map(|one| one["answer"].as_str().map(str::to_string));
+        let settled = settled.expect("a table");
+        let both = sees.expect("a table").replace("Verdict: GO", &settled);
+        made.reports("logic", Some(&report(&[], &both)));
+        made.submit(&answer).await.expect("handed over");
+        let shown = made.settled().await;
+        let intent = made.intent("logic");
+        let asked = ["### Expectations", "| Objection | State | Where |"];
+        let [first, last] = asked.map(|part| intent.find(part).expect(part));
+        assert!(first < last, "{intent}");
+        assert_eq!(shown["phase"], "ready", "{shown}");
+        let said = [
+            "expected shown src/a.rs:3",
+            "mustNotChange contradicted src/b.rs:9",
+        ];
+        assert_eq!(standing(&shown), said);
     });
 }
 

@@ -26,7 +26,7 @@ const MAX_STEPS: usize = 5;
 const MAX_GUIDANCE: usize = 10;
 const MAX_DISMISSED: usize = 100;
 const MAX_NAME_CHARS: usize = 64;
-const MAX_LINE_CHARS: usize = 300;
+pub(super) const MAX_LINE_CHARS: usize = 300;
 
 /// One thing the agent does and says at each version it hands over.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -85,7 +85,7 @@ pub(super) fn ask_threat(evidence: &mut Vec<Evidence>) {
 }
 
 /// One line of text a person wrote.
-fn is_line(text: &str, most: usize) -> bool {
+pub(super) fn is_line(text: &str, most: usize) -> bool {
     text.trim() == text
         && !text.is_empty()
         && text.chars().count() <= most

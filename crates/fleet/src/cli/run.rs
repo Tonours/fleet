@@ -106,7 +106,7 @@ pub const USAGE: &str = "usage: fleet <command>
   followup cancel <id>
   queue max <name> <n>
   queue hold <name> on|off
-  order start <project> --slug <slug> (--task <text> | --task-file <path>) [--repo <path>]
+  order start <project> --slug <slug> (--task <text> | --task-file <path>) [--repo <path>] [--expected <text>] [--must-not-change <text>]
   order plan
   order submit --checks <text> --spec <text> [--findings <text>] [--tests <text>] [--no-threat <reason>] [--step <name>=<text>]...
   order archive <path>
@@ -387,6 +387,8 @@ fn command(name: &str) -> Option<Command> {
                 ("task", Kind::Text),
                 ("task-file", Kind::Text),
                 ("repo", Kind::Text),
+                ("expected", Kind::Text),
+                ("must-not-change", Kind::Text),
                 ("reason", Kind::Text),
                 ("checks", Kind::Text),
                 ("spec", Kind::Text),
@@ -689,13 +691,26 @@ fn ask_call(positionals: &[String], values: &Values) -> Result<Call, Refusal> {
 fn order_call(positionals: &[String], values: &Values) -> Result<Call, Refusal> {
     let takes = |keys: &[&str]| values.0.keys().all(|key| keys.contains(&key.as_str()));
     match (positionals[0].as_str(), positionals.get(1)) {
-        ("start", Some(project)) if takes(&["slug", "task", "task-file", "repo"]) => {
+        ("start", Some(project))
+            if takes(&[
+                "slug",
+                "task",
+                "task-file",
+                "repo",
+                "expected",
+                "must-not-change",
+            ]) =>
+        {
             let mut params = Map::new();
             params.insert("project".to_string(), json!(project));
             params.insert("slug".to_string(), json!(values.required("slug")?));
             let task = bounded(values.text_of("task", "task-file")?, "task", MAX_ASK_BYTES)?;
             params.insert("task".to_string(), json!(task));
             insert_text(&mut params, values, "repo");
+            insert_text(&mut params, values, "expected");
+            if let Some(same) = values.text("must-not-change") {
+                params.insert("mustNotChange".to_string(), json!(same));
+            }
             Ok(Call::new("order-start", Some(Value::Object(params))).within(THREAD_TIMEOUT_MS))
         }
         ("plan", None) if takes(&[]) => Ok(Call::new("order-plan", None)),

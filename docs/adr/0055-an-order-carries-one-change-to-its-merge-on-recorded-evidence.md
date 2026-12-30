@@ -46,6 +46,7 @@ Agents run under the owner's account and can reach the database, the recipe and 
 - Bad: a moving `main` makes an order run its CI again.
 - Orders are off until a project turns them on. The pilot is three orders on alambic, then ten on fleet.
 - Review on 2027-03-31, or after those thirteen orders if sooner. If orders are unused by then, remove them.
+- Amended by [ADR 0065](0065-an-order-shows-its-owner-what-they-expected.md): an order can keep two sentences of its owner, which the Logic review answers and which hold nothing back.
 - Amended by [ADR 0067](0067-without-a-required-check-every-check-that-reported-counts.md): when the base requires no check, every one that reported counts, and the order says that this proves less.
 - Amended by [ADR 0068](0068-an-objection-that-only-its-author-answered-waits-for-the-owner.md): after the second round, the agent's account of each finding no longer stands in for a review. The owner decides. A Threat review that blocked twice is asked of each later version.
 - Amended by [ADR 0070](0070-an-order-may-change-claude-for-a-threat-review.md): a path that the recipe opens stays on the line, for a Threat review of each version.

@@ -366,6 +366,7 @@ An order is one request carried as one change ([ADR 0055](adr/0055-an-order-carr
 
 ```sh
 fleet order start api --slug fix-login --task "Fix the login redirect."
+fleet order start api --slug fix-menu --task "Keep the menu open." --expected "The menu stays open on the next page." --must-not-change "The keyboard shortcuts."
 fleet order show
 fleet order show o4k2m9x7qa
 fleet order abandon o4k2m9x7qa --reason "The plan solves another problem."
@@ -374,6 +375,8 @@ fleet order abandon o4k2m9x7qa --reason "The plan solves another problem."
 `fleet order start` records the order and starts its thread, which writes a plan. The project's file needs `orders: true` ([Configuration](configuration.md#project-files)). The same project, slug, repository and task answer the order already open, with `"created": false`, and start nothing. A task takes at most 64 KiB. The start takes no place in the project's `queue` and does not use its `relay`.
 
 When the task names something the recipe or the project reserves, the answer says what in `reserved`. A name counts as a whole part of a path, such as `skills/fleet/SKILL.md` or `AGENTS.md`, whatever its case, and never as a word of a sentence. The order starts all the same, since the task may only say to leave that file alone. A task that allows the change lifts nothing: have it made outside an order.
+
+`--expected` says one result that a person can see or a test can check, and `--must-not-change` one thing that stays as it is. Both are optional, one line of at most 300 characters. The agent reads them with its task, and the reviewers judge the change against them. `fleet order show` gives each one in `expectations`, with [what the review says of it](#reviews-of-an-order). They cannot change after the start: the same request with other sentences is refused, and without any it answers its order.
 
 The order keeps the text and digest of `workflow/runtime/factory-recipe.json`, read in the Claude home where Etabli installs it. A later recipe does not change an open order. A missing recipe, or one with another `schema_version`, refuses the start.
 
@@ -481,6 +484,7 @@ Once the change is handed over and its required checks pass, Fleet runs Etabli's
 - A clean Logic review counts for its change alone: what changes later is read again, in rounds of its own. After five Logic reviews the order is held. A clean Threat review counts for the order, since Logic reads what changes later, unless two rounds in a row blocked before it.
 - After two failed reviewers the order is held, with the reason. `fleet order retry <id>` lets Fleet ask again.
 - A review cut by a restart counts if its report was written, and else runs again. That costs no attempt. One whose process outlived Fleet is waited for.
+- The Logic review says of each sentence of [`--expected` and `--must-not-change`](#fleet-order-start-fleet-order-show-and-fleet-order-abandon) whether the change shows it, and where. Its `state` is `shown`, `contradicted` or `unchecked`, by the last complete Logic review, and only for the version it read: the same files before and after, as for a clean review. A sentence that the report leaves out is `unchecked`, and so is one that it calls shown without a `path:line`. Once the order is abandoned, both are `unchecked`: Fleet no longer reads its PR. They are too when it was merged on a base that had moved: nobody reviewed the result. What the agent says of them never counts. No state holds the order back.
 - No review starts while Fleet is paused.
 - Files Etabli leaves out of a review, such as a lockfile, are listed as `notReviewed`.
 

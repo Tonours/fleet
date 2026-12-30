@@ -2476,6 +2476,74 @@ fn parses_queued_starts_and_the_queue_commands_and_lists_one_line_per_item() {
 }
 
 #[test]
+fn an_order_start_says_what_its_owner_expects_of_the_change() {
+    run(async {
+        let start = |more: &[&'static str]| {
+            [
+                &["order", "start", "p1", "--slug", "s", "--task", "t"],
+                more,
+            ]
+            .concat()
+        };
+        let server = recording_server();
+        let env = [("FLEET_SOCKET", text(&server.path))];
+        let cases = [
+            (
+                start(&["--expected", "it opens", "--must-not-change", "the menu"]),
+                json!({"expected": "it opens", "mustNotChange": "the menu"}),
+            ),
+            (
+                start(&["--expected", "a", "--expected", "b"]),
+                json!({"expected": "b"}),
+            ),
+            (
+                start(&["--expected=--repo", "--must-not-change=-1"]),
+                json!({"expected": "--repo", "mustNotChange": "-1"}),
+            ),
+            (
+                start(&["--expected", "### Expectations"]),
+                json!({"expected": "### Expectations"}),
+            ),
+            (start(&["--expected", ""]), json!({"expected": ""})),
+        ];
+        for (args, said) in &cases {
+            assert_eq!(fleet(args, &env).await.status, 0, "{args:?}");
+            let mut asked = json!({"project": "p1", "slug": "s", "task": "t"});
+            for (name, value) in said.as_object().expect("texts") {
+                asked[name] = value.clone();
+            }
+            let sent = server.requests.lock().expect("requests").pop();
+            let expected = json!({"method": "order-start", "params": asked});
+            assert_eq!(sent, Some(expected), "{args:?}");
+        }
+
+        let count = counting_server();
+        for (args, says) in [
+            (start(&["--expected"]), "argument missing"),
+            (start(&["--expected", "--repo", "/r"]), "is ambiguous"),
+            (start(&["--must-not-change", "-1"]), "is ambiguous"),
+            (start(&["--expected", "--", "--help"]), "is ambiguous"),
+            (start(&["--", "--expected", "x"]), "usage:"),
+            (vec!["order", "show", "--expected", "x"], "usage:"),
+            (
+                vec!["order", "retry", "o1", "--must-not-change", "x"],
+                "usage:",
+            ),
+        ] {
+            let ran = fleet(&args, &count.env()).await;
+            assert_eq!(ran.status, 2, "{args:?}");
+            assert!(ran.stderr.contains(says), "{args:?}: {}", ran.stderr);
+        }
+        for args in [["--help", "--nope"], ["--nope", "--help"]] {
+            let ran = fleet(&[&["order", "start"], &args[..]].concat(), &count.env()).await;
+            assert_eq!((ran.status, ran.stderr.as_str()), (0, ""), "{args:?}");
+            assert!(ran.stdout.starts_with("usage: fleet <command>\n"));
+        }
+        assert_eq!(count.connections(), 0);
+    });
+}
+
+#[test]
 fn prints_a_deferred_handover_as_waiting_and_exits_zero() {
     run(async {
         let waiting = replying_server(json!({"deferred": "h1", "waitsOn": "input"}));

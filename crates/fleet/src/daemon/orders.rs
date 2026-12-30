@@ -1,7 +1,7 @@
 //! `fleet order`: one request carried as one change. The daemon records the
 //! order with the thread that works on it, against the recipe Etabli installed.
 
-use super::asks::{Asks, bytes_between, optional_text, record, text};
+use super::asks::{Asks, Params, bytes_between, optional_text, record, text};
 use super::daemon::{async_method, no_params, sync_method};
 use super::exchange::owner_or_direct_chief;
 use super::methods::session_of;
@@ -30,6 +30,7 @@ use workflow::Workflow;
 
 mod cost;
 pub(crate) mod drive;
+pub(crate) mod expected;
 mod finish;
 mod judge;
 mod lessons;
@@ -306,6 +307,7 @@ impl Orders {
     /// that was given up starts anew beside it, since its thread keeps its name.
     pub(super) async fn admit(&self, params: Option<&Value>, once: bool) -> CallResult<Value> {
         let mut fields = record(params)?;
+        let expectations = expected::taken(&mut fields)?;
         only(&fields, &["project", "slug", "task", "repo"], "order-start")?;
         let project = text(&fields, "project")?;
         let slug = text(&fields, "slug")?;
@@ -348,7 +350,7 @@ impl Orders {
             self.storage.open_order_for(&request)?
         };
         if let Some(order) = known {
-            return self.started(&order, &task, false);
+            return self.answered(&order, &task, &expectations);
         }
         if once {
             let before = self.storage.abandoned_orders_for(&request)?;
@@ -368,6 +370,7 @@ impl Orders {
             tier: TIER.into(),
             recipe_digest: sha256_hex(&recipe),
             recipe,
+            expectations: expectations.clone(),
         };
         let id = order.id.clone();
         fields.insert("repo".into(), Value::from(repo));
@@ -377,7 +380,7 @@ impl Orders {
         let launched = self.threads.start_order(fields, order).await;
         match (self.storage.open_order_for(&request)?, launched) {
             // Another call admitted the same request while this one prepared.
-            (Some(order), _) if order.id != id => self.started(&order, &task, false),
+            (Some(order), _) if order.id != id => self.answered(&order, &task, &expectations),
             (Some(order), Ok(outcome)) => {
                 // What its base does not require is told now, not once the change is
                 // built. When GitHub does not answer, the next look tells it.
@@ -398,6 +401,19 @@ impl Orders {
             (None, Err(error)) => Err(error),
             (None, Ok(_)) => Err(CallError::other("the order closed while it started")),
         }
+    }
+
+    /// The order that a request has already. It keeps the sentences it started with:
+    /// other ones are refused, and none ask for nothing else.
+    fn answered(&self, order: &Order, task: &str, expectations: &Params) -> CallResult<Value> {
+        let kept = expected::kept(&self.storage.order_facts(&order.id)?);
+        if !expectations.is_empty() && *expectations != kept {
+            return Err(CallError::Refused(format!(
+                "order start refused: order {} carries this request without these expectations",
+                order.id
+            )));
+        }
+        self.started(order, task, false)
     }
 
     /// The answer to a request, with what it names that no order may change.
@@ -625,11 +641,12 @@ impl Orders {
                 (who, action)
             }
         };
+        let stale = self.stale(order);
         let bare = match &pull {
             Some(pull) => pull.unruled.is_some().then(|| pull.base.clone()),
             None => self.bases.borrow().get(&order.id).cloned(),
         };
-        Ok(json!({
+        let mut shown = json!({
             "id": order.id,
             "project": order.project,
             "slug": order.slug,
@@ -643,9 +660,20 @@ impl Orders {
             "pr": pull.as_ref().map(|pull| &pull.url),
             "hold": judgement.hold,
             "suspended": judgement.suspended,
-            "stale": self.stale(order),
+            "stale": stale,
             "next": { "who": who, "action": action },
-        }))
+        });
+        let facts = self.storage.order_facts(&order.id)?;
+        let known = pull.as_ref().filter(|pull| match order.phase {
+            OrderPhase::Abandoned => false,
+            OrderPhase::Delivered => !pull.behind,
+            _ => !stale,
+        });
+        let expectations = expected::shown(&facts, known);
+        if !expectations.is_empty() {
+            shown["expectations"] = json!(expectations);
+        }
+        Ok(shown)
     }
 
     /// One order in full, or every open one.

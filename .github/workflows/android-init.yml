@@ -1,0 +1,29 @@
+name: android init (temporary)
+on:
+  push:
+    branches: [feat/android-shell]
+permissions:
+  contents: read
+jobs:
+  init:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: app/desktop
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - run: npm ci --no-fund --no-audit
+      - run: env | grep -E 'ANDROID|JAVA_HOME|NDK' && ls "$ANDROID_HOME/licenses"
+      - run: NDK_HOME="$ANDROID_NDK_LATEST_HOME" npx tauri android init --ci --skip-targets-install
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gen-android
+          path: app/desktop/src-tauri/gen/android
+          include-hidden-files: true
+          retention-days: 1

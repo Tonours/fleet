@@ -7,6 +7,9 @@ default-run = "fleet-desktop"
 
 [workspace]
 
+[lib]
+crate-type = ["cdylib", "rlib"]
+
 [features]
 default = ["desktop"]
 desktop = ["dep:tauri", "dep:tauri-build", "tauri/custom-protocol"]

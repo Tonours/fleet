@@ -1050,7 +1050,7 @@ fn names_the_error_above_a_stack_once_then_counts_the_same_failure() {
                 "start-mode.json",
                 &json!({
                     "delayMs": 1000,
-                    "screen": format!("$ claude\n{error}\n{}\nNode.js v24.19.0\n$ ", frames.repeat(200))
+                    "screen": format!("$ claude\n{error}\n{}\nNode.js v24.19.0\n$ ", frames.repeat(1_000))
                 }),
             );
             let shown = format!(

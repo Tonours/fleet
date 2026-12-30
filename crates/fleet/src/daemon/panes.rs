@@ -68,8 +68,6 @@ const MAX_PANE_PROMPT_TIMEOUT_MS: i64 = 3_600_000;
 const MAX_READ_LINES: i64 = 10_000;
 const FAILED_SCREEN_LINES: u64 = 5;
 const FAILED_SCREEN_CHARS: usize = 500;
-/// Enough to hold an error and the stack it prints after it.
-const FAILED_SCREEN_READ: u64 = 400;
 /// The most rows that one line of a stack takes.
 const FRAME_ROWS: usize = 8;
 /// Claude prints no status before its folder trust dialog is answered, so its
@@ -1325,7 +1323,7 @@ impl Panes {
     async fn with_screen(&self, pane_id: &str, error: String) -> String {
         let options = ReadOptions {
             source: ReadSource::Recent,
-            lines: FAILED_SCREEN_READ,
+            lines: MAX_READ_LINES as u64,
             ansi: false,
         };
         let screen = self

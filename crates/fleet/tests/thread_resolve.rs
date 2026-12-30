@@ -2766,6 +2766,9 @@ fn keeps_unknown_ignored_data_and_accepts_normal_monorepo_caches() {
             "apps/web/node_modules/pkg",
             "packages/app/dist",
             "node_modules/pkg",
+            "node_modules/pkg/node_modules/inner",
+            "scripts/generate/node_modules/pkg",
+            ".agents/skills/drive/harness/node_modules/pkg",
             "target/debug",
             ".nx/cache",
             ".husky/_",
@@ -2799,6 +2802,22 @@ fn keeps_unknown_ignored_data_and_accepts_normal_monorepo_caches() {
             Value::Null
         );
         assert!(!Path::new(&t.dir).exists());
+    });
+}
+
+#[test]
+fn keeps_a_local_file_named_like_installed_packages() {
+    run(async {
+        let t = setup(None, true);
+        exclude(&t, "node_modules\n");
+        let file = Path::new(&t.dir).join("scripts/node_modules");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, "local file").unwrap();
+        assert_eq!(
+            t.resolve(json!({"id":"t1"})).await.unwrap()["kept"],
+            "worktree kept: ignored local files: scripts/node_modules"
+        );
+        assert!(file.is_file());
     });
 }
 

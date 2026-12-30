@@ -9,9 +9,7 @@ use std::path::PathBuf;
 const ENV_BYTES: u64 = 1024 * 1024;
 const REMOTE_TIMEOUT_MS: u64 = 10_000;
 const BUILTIN_CACHES: &[&str] = &[
-    "node_modules",
-    "packages/*/node_modules",
-    "apps/*/node_modules",
+    "**/node_modules",
     "packages/*/dist",
     "target",
     ".nx",
@@ -31,7 +29,11 @@ pub(super) const STATUS_ARGS: &[&str] = &[
     "--ignored=matching",
 ];
 
-fn path_matches(pattern: &str, path: &str) -> bool {
+/// `**/<name>` is a folder of that name at any depth, never a file.
+fn path_matches(pattern: &str, path: &str, folder: bool) -> bool {
+    if let Some(name) = pattern.strip_prefix("**/") {
+        return folder && path.rsplit('/').next() == Some(name);
+    }
     let parts = path.split('/').collect::<Vec<_>>();
     let expected = pattern.split('/').collect::<Vec<_>>();
     parts.len() == expected.len()
@@ -521,13 +523,19 @@ impl Threads {
         let root = Path::new(dir);
         let patterns = patterns.into_iter().collect::<Vec<_>>();
         let mut found = Vec::new();
-        for path in ignored_paths(status).map(|path| path.trim_end_matches('/')) {
-            // Git lists each file of a directory ignored from within, such as `.husky/_`.
+        for path in ignored_paths(status) {
+            // Git ends the name of a folder with a slash, and lists each file of one that is
+            // ignored from within, such as `.husky/_`.
             let cache = path
                 .match_indices('/')
-                .map(|(end, _)| &path[..end])
-                .chain([path])
-                .find(|prefix| patterns.iter().any(|pattern| path_matches(pattern, prefix)));
+                .map(|(end, _)| (&path[..end], true))
+                .chain([(path, false)])
+                .find(|(prefix, folder)| {
+                    patterns
+                        .iter()
+                        .any(|pattern| path_matches(pattern, prefix, *folder))
+                })
+                .map(|(prefix, _)| prefix);
             let unsaved = |cache: &&str| {
                 dirty_status(status).any(|row| {
                     row.get(3..).is_some_and(|dirty| {

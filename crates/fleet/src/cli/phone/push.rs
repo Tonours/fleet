@@ -96,7 +96,7 @@ mod tests {
     }
 
     const PLAIN: &str =
-        "timezone = \"UTC\"\n[binaries]\nherdr = \"/bin/herdr\"\nclaude = \"/bin/claude\"\n";
+        "timezone = \"UTC\"\n[binaries]\nherdr = \"/usr/bin/true\"\nclaude = \"/usr/bin/true\"\n";
     const FIREBASE: &str = "[firebase]\ngoogle_services = \"FILE\"\n";
 
     #[test]

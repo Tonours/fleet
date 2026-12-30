@@ -5175,6 +5175,9 @@ fn an_order_changes_an_open_folder_for_a_threat_review_of_each_version() {
         ] {
             assert!(handoff.contains(told), "{told}: {handoff}");
         }
+        let recipe = line_of(&made.orders)["recipe"].clone();
+        assert_eq!(recipe["open"], json!([".claude"]));
+        assert_eq!(recipe["keep"], json!(["scripts", "skills"]));
         made.reports("logic", Some(&report(&[], "")));
         made.reports("threat", Some(&report(&[], "")));
         // Its agent judges a change that leaves the folder alone.
@@ -5242,11 +5245,15 @@ fn a_project_keeps_what_its_recipe_opens() {
         for (keep, told) in [
             (".claude", "in any case: scripts, skills, .claude."),
             ("Skills", "Out of reach there too: Skills."),
+            (
+                "Scripts",
+                "`.claude/skills/a` may change, `skills/.claude/a`",
+            ),
         ] {
             let made = Reviewed::on(&opened(), Some(&json!({"keep": [keep]}))).await;
             let handoff = made.line.env.panes.prompts.borrow()[0].text.clone();
             assert!(handoff.contains(told), "{told}: {handoff}");
-            made.line.commit(".claude/skills/verify/SKILL.md");
+            made.line.commit(".claude/skills/verify/scripts/run.sh");
             made.line.answer(&[made.line.pull(|_| {})]);
             let shown = made.sweep().await;
             assert_eq!(

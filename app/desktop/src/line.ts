@@ -47,13 +47,20 @@ export interface ProjectLine {
   problem: string | null;
   refused: string | null;
   workflow: Workflow;
-  recipe: { evidence: { name: string; when: string | null }[]; keep: string[]; wakes: number };
+  /** `open` has the names that an order may change, for a Threat review of each version. An older daemon leaves it out. */
+  recipe: { evidence: { name: string; when: string | null }[]; keep: string[]; open?: string[]; wakes: number };
   families: string[];
   lessons: Lesson[];
   effects: Effect[];
   /** The reserved names that the `task` asked about writes as a path. */
   named: string[];
 }
+
+/** What an order of the project may change although a name of the recipe reserves it. */
+export const opens = ({ recipe, workflow }: ProjectLine) => {
+  const kept = workflow.keep.map((name) => name.toLowerCase());
+  return (recipe.open ?? []).filter((name) => !kept.includes(name.toLowerCase()));
+};
 
 export type Act =
   | { act: 'start'; project: string; slug: string; task: string; repo?: string; expected?: string; mustNotChange?: string }

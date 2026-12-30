@@ -413,7 +413,7 @@ impl Orders {
             "revision": own.revision,
             "problem": problem,
             "workflow": added,
-            "recipe": { "evidence": base.evidence, "keep": base.floors.reserved, "wakes": WAKES },
+            "recipe": { "evidence": base.evidence, "keep": base.floors.reserved, "open": base.floors.open, "wakes": WAKES },
             "families": families.unwrap_or_default(),
         });
         if let Some(task) = task {

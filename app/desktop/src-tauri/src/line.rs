@@ -55,6 +55,9 @@ struct Piece {
 struct Recipe {
     evidence: Vec<Piece>,
     keep: Vec<String>,
+    /// The names that an order may change, for a Threat review of each version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    open: Option<Vec<String>>,
     wakes: u8,
 }
 

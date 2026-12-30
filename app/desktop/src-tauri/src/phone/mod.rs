@@ -19,7 +19,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::io::{BufReader, DuplexStream, split};
-use tokio::runtime::Handle;
+use tokio::runtime::{Handle, RuntimeFlavor};
 use tokio::sync::Notify;
 use tokio::task::block_in_place;
 use tokio::time::timeout;
@@ -204,19 +204,39 @@ impl Session {
     }
 }
 
-/// The calls of the attachments wait for the disk on a desktop, and for the host here.
+/// The calls of the attachments wait for the disk on a desktop, and for the host here,
+/// on a runtime with several threads, as the one of Tauri is.
 pub(crate) fn attachment<T: DeserializeOwned>(
     method: &str,
     params: Value,
     budget: Duration,
 ) -> Result<T, Failure> {
+    let runtime = Handle::try_current()
+        .ok()
+        .filter(|runtime| runtime.runtime_flavor() == RuntimeFlavor::MultiThread)
+        .ok_or(Failure::Unavailable)?;
     let asked = async {
         let (host, source) = source(Target::Local)?;
         let mut session = Session::everyday(host, source).await?;
         let (reader, writer) = (&mut session.reader, &mut session.writer);
         crate::request(reader, writer, method, Some(params), 0).await
     };
-    let result = block_in_place(|| Handle::current().block_on(timeout(budget, asked)))
+    let result = block_in_place(|| runtime.block_on(timeout(budget, asked)))
         .map_err(|_| Failure::Timeout)??;
     serde_json::from_value(result).map_err(|_| Failure::Invalid)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_attachment_fails_where_nothing_can_wait_for_it() {
+        let ask = || attachment::<Value>("phone-attachment-read", Value::Null, Duration::ZERO);
+        assert_eq!(ask(), Err(Failure::Unavailable));
+        assert_eq!(
+            std::thread::spawn(ask).join().unwrap(),
+            Err(Failure::Unavailable)
+        );
+    }
 }

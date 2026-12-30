@@ -652,7 +652,12 @@ export function ResultDialog({
     )
   );
   /** What covers the result, one over the other. Closing it is all that is left while something is on its way. */
-  const inner = [preview && (() => review(undefined)), editor && (() => edit(undefined)), proofs && reviewRequest && asking && (() => ask(false))].filter((back) => !!back);
+  const inner = [
+    preview && (() => review(undefined)),
+    editor && (() => edit(undefined)),
+    release && (() => offer(undefined)),
+    proofs && reviewRequest && asking && (() => ask(false)),
+  ].filter((back) => !!back);
   useBack(busy ? 0 : inner.length, () => inner[0]());
   const known = local?.title ? ' · ' + local.title : '';
   return (

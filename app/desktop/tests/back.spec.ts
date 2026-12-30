@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { afternoon, day, every, name, subjects } from './beside';
 import { order } from './factory';
 import { entries } from './queue';
-import { confirm, find, invitation, menu, open, seedMessages } from './rig';
+import { confirm, find, invitation, menu, open, result, seedMessages } from './rig';
 import { goBack, pocket, small } from './phone';
 
 test.use({ ...small, timezoneId: 'Europe/Paris' });
@@ -114,6 +114,22 @@ test('the back button goes back in a result before it closes it', { tag: '@flow'
   await goBack(page);
   await expect(dialog).toHaveCount(0);
   await expect(here(page)).toHaveText(/Mes PR/);
+});
+
+test('the back button waits for a lost publication before it closes the result', { tag: '@flow' }, async ({ page }) => {
+  await pocket(page);
+  const { dialog, peer } = await result(page);
+  peer.flags.rejectedPatch = true;
+  await dialog.getByText('Préparer la section Vérifications').tap();
+  await dialog.getByRole('button', { name: 'Publier sur la PR' }).click();
+  await dialog.getByRole('button', { name: 'Vérifier la publication' }).tap();
+  const lost = dialog.getByRole('heading', { name: 'Publication non retrouvée' });
+  await expect(lost).toBeVisible();
+  await goBack(page);
+  await expect(lost).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: 'Vérifier la publication' })).toBeVisible();
+  await goBack(page);
+  await expect(dialog).toHaveCount(0);
 });
 
 test('the back button goes back from a new order to the orders, with what was typed', { tag: '@flow' }, async ({ page }) => {

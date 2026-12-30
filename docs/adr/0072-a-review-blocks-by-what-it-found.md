@@ -13,7 +13,7 @@ A review of an order ended on a verdict, and `BLOCK` held the change whatever st
 
 **Each reviewer knows what its grades do.** Etabli's brief lets a request that is not met be `medium`. Fleet now tells the reviewer of each axis what `high` is for: a part of the request that is not done, something that worked and no longer does, data that is lost or exposed. No other grade is to be raised to block.
 
-**What does not block reaches the owner.** It is a remark: it takes no round and wakes no agent. Beside each merge that it offers, the window counts the remarks of the last review of each axis, and shows each one with its review. The journal of the order counts those of every review.
+**What does not block reaches the owner.** It is a remark: it takes no round and wakes no agent. Beside each merge that it offers, the window counts the remarks of the last review of each axis, and shows each one with its review. The notice that the PR is ready counts them too, since it leads straight to GitHub. The journal of the order counts those of every review.
 
 ## Considered options
 

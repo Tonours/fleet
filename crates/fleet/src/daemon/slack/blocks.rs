@@ -3,6 +3,7 @@
 
 use super::redact::{redact, redact_value};
 use crate::board::render::clean;
+use crate::daemon::orders::left_to_read;
 use crate::daemon::proposals::REJECT_REASONS;
 use crate::storage::db::{
     EventKind, OwnerEvent, PrState, ProposalRecord, ProposalStatus, QuestionOption, QuestionRecord,
@@ -584,7 +585,7 @@ fn event_title(event: &OwnerEvent) -> String {
     let body = &event.body;
     let number = body["number"].as_i64().unwrap_or_default();
     match event.kind {
-        EventKind::Ready => format!("PR #{number} ready for review"),
+        EventKind::Ready => format!("PR #{number} ready for review{}", left_to_read(event)),
         EventKind::Approved => format!("PR #{number} approved by {}", event.text("reviewer")),
         EventKind::Feedback => format!("Review feedback on PR #{number}"),
         EventKind::Red => format!("CI failed on PR #{number}"),
@@ -800,6 +801,12 @@ pub fn event_message(card: &EventCard, rev: i64) -> Value {
         blocks.push(context(
             "GitHub reports conflicts with the base branch. A start waits while another thread holds the branch.",
         ));
+    }
+    if !left_to_read(event).is_empty() {
+        blocks.push(rich(vec![text(&format!(
+            "Read them before you merge, in Usine or with `fleet order show {}`.",
+            event.text("order")
+        ))]));
     }
     let owned = matches!(
         event.kind,

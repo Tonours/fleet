@@ -3,6 +3,7 @@
 
 use super::call_guard::named_loop;
 use super::notification_groups::{event_subject, question_subject};
+use super::orders::left_to_read;
 use super::panes::{PaneStateFn, PaneStatus};
 use super::slack::quiet::zone_of;
 use super::socket::CallError;
@@ -295,7 +296,7 @@ fn event_item(event: &OwnerEvent, subject: String) -> Option<Item> {
             Sound::Done,
         ),
         EventKind::Ready => (
-            format!("fleet: {pr} ready for review"),
+            format!("fleet: {pr} ready for review{}", left_to_read(event)),
             format!("{}: {}", event.text("title"), event.text("url")),
             Sound::Done,
         ),
@@ -400,7 +401,7 @@ fn event_item(event: &OwnerEvent, subject: String) -> Option<Item> {
     };
     let (native_title, native_subtitle) = match event.kind {
         EventKind::Approved => ("✅ PR approved".to_string(), pr),
-        EventKind::Ready => ("👀 Ready for review".to_string(), pr),
+        EventKind::Ready => (format!("👀 Ready for review{}", left_to_read(event)), pr),
         EventKind::Feedback => ("💬 Review feedback".to_string(), pr),
         EventKind::Red => ("❌ CI failed".to_string(), pr),
         EventKind::Conflict => ("⚠️ Merge conflict".to_string(), pr),

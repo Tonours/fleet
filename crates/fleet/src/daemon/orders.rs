@@ -13,7 +13,7 @@ use crate::config::schema::ProjectCatalog;
 use crate::harness::transcripts::Homes;
 use crate::json::sha256_hex;
 use crate::storage::db::{
-    NewOrder, Order, OrderFact, OrderPhase, Storage, ThreadRecord, ThreadState,
+    NewOrder, Order, OrderFact, OrderPhase, OwnerEvent, Storage, ThreadRecord, ThreadState,
 };
 use crate::time::now_ms;
 use judge::{Judgement, judge};
@@ -188,6 +188,26 @@ pub(super) fn told(recipe: &str) -> Vec<String> {
     }
     told.extend(asked.added.told());
     told
+}
+
+/// What the notice that the PR of order `id` is ready says besides the PR.
+pub(super) fn notice(id: &str, facts: &[OrderFact]) -> Value {
+    json!({ "order": id, "remarks": review::remarks_left(facts) })
+}
+
+/// How many remarks `notice` counts. One from an earlier Fleet counts none.
+pub(super) fn remarks_in(notice: &Value) -> u64 {
+    notice["remarks"].as_u64().unwrap_or_default()
+}
+
+/// What the title of that notice ends with: the remarks to read before the merge. The
+/// notice leads to GitHub, which shows none of them.
+pub(super) fn left_to_read(event: &OwnerEvent) -> String {
+    match remarks_in(&event.body) {
+        0 => String::new(),
+        1 => " · 1 remark to read".into(),
+        left => format!(" · {left} remarks to read"),
+    }
 }
 
 /// The commands an order's change is read with, and where failures are said.

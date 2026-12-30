@@ -27,6 +27,26 @@ pub fn note(database: &Path, id: &str, kind: &str) {
         .expect("fact");
 }
 
+/// Notes a whole review of order `id` on `axis`, with the grade of each finding and of
+/// each open question.
+pub fn reviewed(database: &Path, id: &str, axis: &str, findings: &[&str], questions: &[&str]) {
+    let graded = |grades: &[&str]| {
+        let found = |grade| serde_json::json!({ "severity": grade, "text": "Look here." });
+        grades.iter().map(found).collect::<Vec<_>>()
+    };
+    let body = serde_json::json!({
+        "axis": axis, "status": "complete", "findings": graded(findings), "questions": graded(questions),
+    });
+    Connection::open(database)
+        .expect("database")
+        .execute(
+            "INSERT INTO factory_facts (order_id, source_key, kind, producer, body, observed_at)
+             VALUES (?1, hex(randomblob(8)), 'review_end', 'daemon', ?2, '2026-01-01T00:00:00.000Z')",
+            [id, &body.to_string()],
+        )
+        .expect("review");
+}
+
 /// Moves order `id` to `phase`, judged on commit `head` of PR `number`.
 pub fn reach(database: &Path, id: &str, phase: &str, number: i64, head: &str) {
     let seen = serde_json::json!({ "number": number, "head": head }).to_string();

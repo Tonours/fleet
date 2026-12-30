@@ -532,7 +532,7 @@ The daemon checks every minute, like the herdr notifications, and posts each ite
 | A question escalated to you, or open for 15 min without an answer (a plan question still open after 2 h sends one reminder) | The question, the escalation, a free-text recommendation and the numbered options ([Questions](#questions-and-proposals)) | One per option, the recommended one highlighted, and `Answer in my words` |
 | A proposal the decider left to you | Tool, summary and the full `args` as code | `Approve` (highlighted), `Reject` (red). Only `Reject` when it is too large to show in full |
 | An effect whose outcome is unknown | Tool and summary | None: settle it in `fleet control`, or read it with `fleet context --proposal <id>` and settle it with `fleet settle <id> done` or `failed` |
-| `PR #<n> ready for review` | The PR link and title | `Mark ready for review` on a draft, which runs `gh pr ready`. None otherwise |
+| `PR #<n> ready for review` | The PR link and title. For the PR of an order, how many remarks its reviews left, and where to read them | `Mark ready for review` on a draft, which runs `gh pr ready`. None otherwise |
 | `Review feedback on PR #<n>` | Each new review, inline comment or PR comment: who, what, the text cut to 300 characters and a link, 20 at most | `Handle feedback`, or `Thread <slug> handles it.` |
 | `CI failed on PR #<n>` | The failed checks and the head | `Fix CI`, or `Thread <slug> handles it.` |
 | `Merge conflict on PR #<n>` | The PR link and title: GitHub reports it conflicting with its base branch | `Fix conflicts`, or `Thread <slug> handles it.` |
@@ -581,7 +581,7 @@ With `[binaries] gh`, the daemon reads your open PRs every 2 minutes, in the Git
 
 **What triggers a notice**
 
-- **Ready**: its checks are green and no review thread opened by someone else is unresolved. No posted validator review is needed or read. It is posted when the PR becomes ready: a new green commit on a ready PR posts nothing, a red one going green posts again.
+- **Ready**: its checks are green and no review thread opened by someone else is unresolved. No posted validator review is needed or read. It is posted when the PR becomes ready: a new green commit on a ready PR posts nothing, a red one going green posts again. The PR of an [order](factory.md) is ready when its order is, and another review that leaves more or fewer remarks posts again.
 - **Ready, for a PR of another author**: its checks are green, the latest validator review says it conforms (`Passed /validator run`, or `**Spec (…)**: conforms`) and no review thread opened by someone else is unresolved. Only a verdict from a bot, or from a member or collaborator of the repo, counts: anyone else's is plain feedback. A PR from a fork never is.
 - **Feedback**: anything new from someone else than you: a review with a body, an inline comment outside a resolved thread, a comment by a person. A conforming validator review is not feedback. One message per PR per pass gathers it.
 - **Approved**: a human approval, which counts until GitHub clears it, a later push included ([ADR 0037](adr/0037-an-approval-survives-a-push.md)).

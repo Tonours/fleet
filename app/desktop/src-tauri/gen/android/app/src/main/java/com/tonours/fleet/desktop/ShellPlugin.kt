@@ -36,7 +36,7 @@ class ShellPlugin(private val context: Activity) : Plugin(context) {
   fun scan(invoke: Invoke) {
     val scan = ScanOptions()
       .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-      .setPrompt("Cadre le code affiché dans le terminal")
+      .setPrompt("")
       .setBeepEnabled(false)
       .addExtra(Intents.Scan.SHOW_MISSING_CAMERA_PERMISSION_DIALOG, false)
     startActivityForResult(invoke, scan.createScanIntent(context), "scanned")

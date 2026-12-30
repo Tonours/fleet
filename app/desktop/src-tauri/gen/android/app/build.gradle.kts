@@ -14,6 +14,9 @@ val tauriProperties = Properties().apply {
     }
 }
 
+val fleetVersion = Regex("(?m)^version = \"(.+)\"$")
+    .find(file("../../../../../../Cargo.toml").readText())!!.groupValues[1]
+
 android {
     compileSdk = 37
     namespace = "com.tonours.fleet.desktop"
@@ -22,7 +25,7 @@ android {
         minSdk = 30
         targetSdk = 36
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
-        versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
+        versionName = tauriProperties.getProperty("tauri.android.versionName", fleetVersion)
     }
     buildTypes {
         getByName("debug") {

@@ -1,13 +1,18 @@
-name: android init (temporary)
+name: android (temporary)
 on:
   push:
     branches: [feat/android-shell]
 permissions:
   contents: read
+concurrency:
+  group: android-temporary
+  cancel-in-progress: true
 jobs:
-  init:
+  android:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
+    env:
+      CARGO_BUILD_WARNINGS: deny
     defaults:
       run:
         working-directory: app/desktop
@@ -19,11 +24,39 @@ jobs:
         with:
           node-version: 24
       - run: npm ci --no-fund --no-audit
-      - run: env | grep -E 'ANDROID|JAVA_HOME|NDK' && ls "$ANDROID_HOME/licenses"
-      - run: NDK_HOME="$ANDROID_NDK_LATEST_HOME" npx tauri android init --ci --skip-targets-install
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - run: npm run build
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          name: gen-android
-          path: app/desktop/src-tauri/gen/android
-          include-hidden-files: true
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: app/desktop/src-tauri
+      - name: Build the APK
+        run: |
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          time npx tauri android build --debug --apk --target aarch64 --ci
+      - name: Test the Kotlin side
+        working-directory: app/desktop/src-tauri/gen/android
+        run: time ./gradlew --console=plain testUniversalDebugUnitTest
+      - name: Look at the APK
+        if: always()
+        working-directory: app/desktop/src-tauri/gen/android
+        run: |
+          git status --short . || true
+          find app/build/outputs -name '*.apk' -exec ls -l {} +
+          find app/build/test-results -name '*.xml' -exec cat {} + || true
+          apk="$(find app/build/outputs -name '*.apk' | head -1)"
+          tools="$(ls -d "$ANDROID_HOME"/build-tools/* | tail -1)"
+          "$tools/aapt2" dump permissions "$apk"
+          "$tools/aapt2" dump badging "$apk" | head -40
+          "$tools/apksigner" verify --verbose --print-certs "$apk" | head -20
+          "$tools/zipalign" -c -P 16 -v 4 "$apk" | tail -5
+          unzip -lv "$apk" | sort -k1 -n | tail -15
+          "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest print "$apk"
+          du -sh ~/.gradle ~/.gradle/* || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: apk-debug
+          path: app/desktop/src-tauri/gen/android/app/build/outputs
           retention-days: 1

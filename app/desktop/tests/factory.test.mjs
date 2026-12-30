@@ -148,7 +148,7 @@ const order = (phase, more = {}, ...entered) => ({
 const marks = (one) => flowOf(one).steps.map(({ mark }) => mark).join(' ');
 const word = (one) => stateOf(one, 'Claude').word;
 /** The two sentences of its page. */
-const told = (one, by = 'Claude') => (({ now, then }) => [now, then])(stateOf(one, by));
+const told = (one, by = 'Claude') => (({ now, then }) => [now, then.replaceAll('\u00a0', ' ')])(stateOf(one, by));
 const refused = { name: 'review.logic', state: 'missing', why: 'round 2 of the logic review has 3 blocking: mend or refute them' };
 
 test('the way shows where an order is, was stopped or ended', () => {
@@ -282,9 +282,36 @@ test('a change that is refused is back at the code, and the step that refused it
 test('what waits for the owner is one sentence, then what to do', () => {
   const stuck = order('reviewing', { who: 'owner', action: 'the logic review failed 2 times: no login. Mend it, then `fleet order retry x`' });
   assert.deepEqual(told(stuck), ['La relecture de la logique a échoué 2 fois : no login.', 'Corrige la cause, puis relance les relectures.']);
-  const merge = order('ready', { who: 'owner', action: 'merge x on GitHub', pr: { weakened: ['a.test.ts'] } });
-  assert.match(told(merge)[1], /regarde d’abord a\.test\.ts/);
   assert.match(told(order('building'), 'Codex').join(' '), /^Codex écrit le code\. Ensuite : .* Tu n’as rien à faire\.$/);
+});
+
+test('who merges or settles an objection reads what the change does to its tests and to its CI', () => {
+  const caution = 'main requires no check on GitHub, so every one that reports on the PR counts instead. This proves less';
+  const hold = '1 blocking objection that only its agent answered: `fleet order retry x` has the change checked again, or merge the PR as it is';
+  const five = ['a', 'b', 'c', 'd', 'e'].map((name) => `${name}.test.ts`);
+  for (const [weakened, says] of [
+    [['tests/login.test.ts (deleted)'], 'Cette version supprime un fichier de tests : tests/login.test.ts.'],
+    [['a.test.ts (deleted)', 'b.test.ts (deleted)'], 'Cette version supprime 2 fichiers de tests : a.test.ts, b.test.ts.'],
+    [['src/a.rs (adds `#[ignore`)', 'a.test.ts (adds `test.only`)'], 'Cette version ajoute de quoi empêcher des tests de tourner : src/a.rs (#[ignore), a.test.ts (test.only).'],
+    [[...five.map((name) => `${name} (deleted)`), '3 more'], `Cette version supprime 5 fichiers de tests : ${five.join(', ')}. Elle compte 3 autres points de ce genre.`],
+    [['a.test.ts (deleted)', '1 more'], 'Cette version supprime un fichier de tests : a.test.ts. Elle compte 1 autre point de ce genre.'],
+    [
+      ['a.test.ts (deleted)', 'marks not looked for: its diff cannot be read'],
+      'Cette version supprime un fichier de tests : a.test.ts. Elle n’a pas pu être lue en entier : regarde si elle empêche des tests de tourner.',
+    ],
+    [['.github/workflows/ci.yml (CI)', '2 more (CI)'], 'Cette version change sa CI : .github/workflows/ci.yml et 2 de plus.'],
+    [
+      ['a.test.ts (deleted)', 'b.test.ts (adds `it.skip`)', 'Jenkinsfile (CI)'],
+      'Cette version supprime un fichier de tests : a.test.ts. Elle ajoute de quoi empêcher des tests de tourner : b.test.ts (it.skip). Elle change sa CI : Jenkinsfile.',
+    ],
+    [['a word of a newer daemon'], 'Cette version touche à ce qui la vérifie : a word of a newer daemon.'],
+  ]) {
+    const merge = order('ready', { who: 'owner', action: 'merge x on GitHub', caution, pr: { weakened } });
+    assert.equal(told(merge)[1], `${says} Commence par là.`);
+    const settle = order('reviewing', { who: 'owner', action: hold, hold, caution, pr: { weakened } });
+    assert.equal(told(settle)[1], `Fais vérifier sa réponse, ou fusionne la PR sur GitHub telle quelle. ${says}`);
+    for (const one of [merge, settle]) assert.doesNotMatch(cautionOf(one), /sa CI/);
+  }
 });
 
 test('the remarks that the reviews leave are told wherever the owner can merge, and nowhere else', () => {
@@ -298,23 +325,30 @@ test('the remarks that the reviews leave are told wherever the owner can merge, 
 
 test('an order whose base requires no check says that its proof is weaker', () => {
   const caution = 'main requires no check on GitHub, so every one that reports on the PR counts instead. This proves less: one that the change removes or turns off would not be missed';
-  const pr = { weakened: ['a.test.ts', '.github/workflows/ci.yml (CI)'] };
+  const pr = { weakened: ['a.test.ts (deleted)', '.github/workflows/ci.yml (CI)'] };
   assert.equal(cautionOf(order('building')), undefined);
   assert.equal(cautionOf(order('delivered', { caution, pr })), undefined);
   assert.equal(
     cautionOf(order('planning', { caution })),
     'Preuve plus faible : main n’exige aucun contrôle sur GitHub. Fleet compte tous ceux qui tournent sur la PR, mais ne verrait pas qu’elle en retire ou en désactive un.',
   );
-  assert.match(cautionOf(order('checking', { caution, pr })), / Cette PR change sa CI : \.github\/workflows\/ci\.yml\.$/);
+  assert.match(cautionOf(order('checking', { caution, pr })), / Cette PR change sa CI\u00a0: \.github\/workflows\/ci\.yml\.$/);
   // Once it is ready, its last sentence names them.
   const ready = order('ready', { who: 'owner', action: 'merge x on GitHub', caution, pr });
   assert.doesNotMatch(cautionOf(ready), /change sa CI/);
-  assert.equal(told(ready)[1], 'Elle touche à ce qui la vérifie, regarde d’abord a.test.ts, .github/workflows/ci.yml (CI).');
+  assert.equal(told(ready)[1], 'Cette version supprime un fichier de tests : a.test.ts. Elle change sa CI : .github/workflows/ci.yml. Commence par là.');
   const proven = order('ready', { who: 'owner', action: 'merge x on GitHub', caution, pr: { weakened: [] } });
   assert.equal(told(proven)[1], 'Le plan, les contrôles et la relecture sont acquis sur cette version de la PR.');
-  // Before Fleet takes it out of draft, or put aside, nothing else does.
-  for (const other of [{ who: 'fleet', action: 'takes https://github.com/acme/web/pull/7 out of draft' }, { who: 'owner', action: 'merge x on GitHub', suspended: 'later' }])
-    assert.match(cautionOf(order('ready', { ...other, caution, pr })), /change sa CI/);
+  // Before Fleet takes it out of draft, put aside, or while its agent asks something else, nothing else does.
+  const hold = '1 blocking objection that only its agent answered: `fleet order retry x` has the change checked again';
+  for (const other of [
+    { who: 'fleet', action: 'takes https://github.com/acme/web/pull/7 out of draft' },
+    { who: 'owner', action: 'merge x on GitHub', suspended: 'later' },
+    { phase: 'reviewing', who: 'owner', action: hold, hold, suspended: 'later' },
+    { phase: 'reviewing', who: 'owner', action: 'answer its question: `fleet answer x`', hold },
+    { phase: 'reviewing', who: 'fleet', action: 'reads the PR again after its start', hold },
+  ])
+    assert.match(cautionOf(order('ready', { ...other, caution, pr })), /change sa CI\u00a0: \.github\/workflows\/ci\.yml\.$/);
   // An older daemon holds every order of such a branch.
   assert.match(say('main requires no status check, so nothing proves the change: add a rule on GitHub'), /^main n’exige aucun contrôle/);
 });

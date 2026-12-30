@@ -355,6 +355,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
       <NewOrder
         scope={scope}
         projects={page.projects}
+        expects={!!page.expectations}
         offline={offline}
         started={(id) => {
           orders.act();

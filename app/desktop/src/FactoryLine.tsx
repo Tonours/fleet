@@ -10,7 +10,7 @@ import { Textarea } from '#components/ui/textarea';
 import { failureOf, failures, unsent } from './board';
 import type { Scope } from './desktop';
 import { exchange } from './dialogue';
-import { line as stations, pieceName, type OrderRow } from './factory';
+import { expectationNames, line as stations, pieceName, type OrderRow } from './factory';
 import { objections } from './flow';
 import {
   adds,
@@ -180,13 +180,13 @@ export function Named({ scope, offline, project, task }: { scope: Scope; offline
   );
 }
 
-type Typed = { task: string; slug?: string; project?: string };
+type Typed = { task: string; expected?: string; mustNotChange?: string; slug?: string; project?: string };
 
 /** What was typed for each Fleet outlives the window that closes. */
 const typed = new Map<string, Typed>();
 
 /** A request to carry to a PR. */
-export function NewOrder({ scope, projects, offline, started }: { scope: Scope; projects: string[]; offline: boolean; started: (order: string) => void }) {
+export function NewOrder({ scope, projects, expects, offline, started }: { scope: Scope; projects: string[]; expects: boolean; offline: boolean; started: (order: string) => void }) {
   const [form, setForm] = useState<Typed>(() => typed.get(scope.target) ?? { task: '' });
   const change = (part: Partial<Typed>) => {
     const next = { ...form, ...part };
@@ -203,11 +203,12 @@ export function NewOrder({ scope, projects, offline, started }: { scope: Scope; 
   const { busy, problem, send } = useAct(scope, (order) => {
     // The form can have been left, and what it held changed since: then it stays as it is.
     if (typed.get(scope.target) !== form) return;
-    change({ task: '', slug: undefined });
+    change({ task: '', expected: undefined, mustNotChange: undefined, slug: undefined });
     if (here.current) started(order);
   });
   const project = form.project && projects.includes(form.project) ? form.project : projects[0];
   const slug = form.slug ?? slugOf(form.task);
+  const said = (text = '') => (expects && text.trim()) || undefined;
   const line = useLine(scope, offline, project);
   const kept = line && [...new Set([...line.recipe.keep, ...line.workflow.keep])];
   const id = useId();
@@ -217,7 +218,7 @@ export function NewOrder({ scope, projects, offline, started }: { scope: Scope; 
       className="grid content-start gap-5"
       onSubmit={(e) => {
         e.preventDefault();
-        if (!offline) void send({ act: 'start', project, slug: slug.trim(), task: form.task.trim() });
+        if (!offline) void send({ act: 'start', project, slug: slug.trim(), task: form.task.trim(), expected: said(form.expected), mustNotChange: said(form.mustNotChange) });
       }}
     >
       <header className="grid gap-1.5">
@@ -253,6 +254,20 @@ export function NewOrder({ scope, projects, offline, started }: { scope: Scope; 
           </span>
         </label>
         <Named scope={scope} offline={offline} project={project} task={form.task} />
+        {expects && (
+          <>
+            <label className={label}>
+              {expectationNames.expected}
+              <Input maxLength={300} value={form.expected ?? ''} onChange={(e) => change({ expected: e.currentTarget.value })} />
+              <span className={hint}>Facultatif. Une chose qu’on peut voir ou tester une fois le changement fait.</span>
+            </label>
+            <label className={label}>
+              {expectationNames.mustNotChange}
+              <Input maxLength={300} value={form.mustNotChange ?? ''} onChange={(e) => change({ mustNotChange: e.currentTarget.value })} />
+              <span className={hint}>Facultatif. La relecture dit si le changement respecte ces deux phrases, et tu les revois avant de fusionner.</span>
+            </label>
+          </>
+        )}
         <label className={label}>
           Nom
           <Input

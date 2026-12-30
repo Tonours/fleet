@@ -780,6 +780,72 @@ test('A daemon that does not read a request still says what is reserved, and sta
   await expect(rows(page).filter({ hasText: 'Laisser scripts/ci.sh' })).toHaveAttribute('aria-current', 'true');
 });
 
+test('An order starts with what its owner expects, and a refusal keeps it', { tag: '@flow' }, async ({ page }) => {
+  const { chat } = await factory(page, [], (peer) => { peer.expects = true; });
+  const form = await writing(page);
+  const [expected, same] = [form.getByLabel('Résultat attendu'), form.getByLabel('À ne pas changer')];
+  await form.getByLabel('Demande').fill('Réparer la redirection');
+  await expected.fill(' La page demandée s’ouvre ');
+  await same.fill('Les mots de passe');
+  chat.factory.refusal = 'order start refused: order web-1 carries this request without these expectations';
+  await form.getByRole('button', { name: 'Lancer sur web' }).click();
+  await expect(form.getByRole('alert')).toContainText('Un ordre porte déjà cette demande, sans ces attentes');
+  await expect(expected).toHaveValue(' La page demandée s’ouvre ');
+  await expect(same).toHaveValue('Les mots de passe');
+  chat.factory.refusal = undefined;
+  await form.getByRole('button', { name: 'Lancer sur web' }).click();
+  await expect(rows(page).filter({ hasText: 'Réparer la redirection' })).toHaveAttribute('aria-current', 'true');
+  const asked = { act: 'start', project: 'web', slug: 'reparer-la-redirection', task: 'Réparer la redirection' };
+  expect(chat.factory.acted.at(-1)).toEqual({ ...asked, expected: 'La page demandée s’ouvre', mustNotChange: 'Les mots de passe' });
+
+  await view(page).getByRole('button', { name: 'Nouvel ordre' }).click();
+  await expect(expected).toHaveValue('');
+  await expect(same).toHaveValue('');
+  await form.getByLabel('Demande').fill('Réparer le menu');
+  await expected.fill('  ');
+  await form.getByRole('button', { name: 'Lancer sur web' }).click();
+  await expect.poll(() => chat.factory.acted.at(-1)).toEqual({ act: 'start', project: 'web', slug: 'reparer-le-menu', task: 'Réparer le menu' });
+});
+
+test('An older daemon is not asked for what it would refuse', { tag: '@flow' }, async ({ page }) => {
+  const { chat } = await factory(page, []);
+  const form = await writing(page);
+  await form.getByLabel('Demande').fill('Réparer le menu');
+  await expect(form.getByRole('textbox')).toHaveCount(2);
+  await form.getByRole('button', { name: 'Lancer sur web' }).click();
+  await expect.poll(() => chat.factory.acted.at(-1)).toEqual({ act: 'start', project: 'web', slug: 'reparer-le-menu', task: 'Réparer le menu' });
+});
+
+test('The merge shows what its owner expected, and green is what the review saw alone', { tag: '@flow' }, async ({ page }) => {
+  const expected = { name: 'expected', text: 'La page demandée s’ouvre' };
+  const same = { name: 'mustNotChange', text: 'Les mots de passe' };
+  const mine = { who: 'owner' as const, pr: pull, action: `merge ${pull.url} on GitHub` };
+  await start(page, [
+    order('vu', 'ready', now, { ...mine, expectations: [{ ...expected, state: 'shown', place: 'tests/login.test.ts:12' }, { ...same, state: 'unchecked', place: null }] }),
+    order('faux', 'ready', now, { ...mine, expectations: [{ ...expected, state: 'contradicted', place: 'src/login.ts:4' }, { ...same, state: 'unchecked', place: 'aucun test' }] }),
+    order('rien', 'ready', now, mine),
+  ]);
+  await enter(page);
+  const own = panel(page).getByRole('region', { name: 'Tes attentes' });
+  const seen = (tone: string) => own.getByRole('listitem').filter({ has: page.locator(`svg.${tone}`) });
+  await rows(page).filter({ hasText: 'Ordre vu' }).click();
+  await expect(own.getByRole('listitem')).toHaveText(['Résultat attendu : La page demandée s’ouvremontré · tests/login.test.ts:12', 'À ne pas changer : Les mots de passenon vérifié']);
+  await expect(seen('text-success')).toHaveText([/La page demandée/]);
+  await expect(seen('text-muted-foreground')).toHaveText([/Les mots de passe/]);
+  await steps(page).nth(3).click();
+  await expect(own).toHaveCount(0);
+
+  await rows(page).filter({ hasText: 'Ordre faux' }).click();
+  await expect(own.getByRole('listitem')).toHaveText([/contredit · src\/login\.ts:4$/, /non vérifié · aucun test$/]);
+  await expect(seen('text-destructive')).toHaveText([/La page demandée/]);
+  await expect(seen('text-success')).toHaveCount(0);
+  await expect(view(page).getByRole('heading', { level: 2, name: 'Il ne manque que ta fusion.' })).toBeVisible();
+
+  await rows(page).filter({ hasText: 'Ordre rien' }).click();
+  await expect(panel(page).getByRole('heading', { name: 'Fusion' })).toBeVisible();
+  await expect(own).toHaveCount(0);
+});
+
 test('An order that starts late leaves what was typed since', { tag: '@flow' }, async ({ page }) => {
   const { holdRequest } = await factory(page, []);
   const form = view(page).getByRole('form', { name: 'Nouvel ordre' });

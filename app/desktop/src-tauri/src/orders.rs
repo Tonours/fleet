@@ -114,6 +114,23 @@ enum CheckState {
     Unread,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Proof {
+    Shown,
+    Contradicted,
+    Unchecked,
+}
+
+/// One sentence of the owner on the change, and what its last review says of it.
+#[derive(Debug, Serialize, Deserialize)]
+struct Expectation {
+    name: String,
+    text: String,
+    state: Proof,
+    place: Option<String>,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 struct Tally {
     ms: BTreeMap<String, i64>,
@@ -173,6 +190,9 @@ pub struct Row {
     thread_id: Option<String>,
     pr: Option<Pull>,
     evidence: Vec<Piece>,
+    /// None when its owner said nothing, and from an older daemon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    expectations: Option<Vec<Expectation>>,
     created_at: i64,
     closed_at: Option<i64>,
     moved_at: Option<i64>,
@@ -334,6 +354,9 @@ pub enum Reply {
         mark: Option<String>,
         #[serde(default)]
         projects: Vec<String>,
+        /// Whether a start takes what the owner expects: an older daemon refuses it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expectations: Option<bool>,
         /// How many changes of its line are proposed for a project.
         #[serde(default)]
         lessons: BTreeMap<String, u64>,
@@ -425,7 +448,8 @@ mod tests {
             "id":id, "project":"web", "slug":"login", "title":"Fix the login.", "phase":phase,
             "who":"agent", "action":"review.logic: round 1", "hold":null, "suspended":"later", "caution":"main requires no check", "acts":["resume"], "stale":false,
             "thread":"working", "threadId":"t1", "pr":{"number":7,"url":"https://github.com/acme/web/pull/7","weakened":[],"checks":[{"name":"Tests","state":"running"}],"optional":{"failed":["compare"],"more":2,"running":true,"whole":false}},
-            "evidence":[{"name":"plan.ready","state":"given"}], "createdAt":1,
+            "evidence":[{"name":"plan.ready","state":"given"}],
+            "expectations":[{"name":"expected","text":"it opens","state":"shown","place":"a.rs:3"}], "createdAt":1,
             "closedAt":closed.then_some(9), "movedAt":2, "waitsSince":1,
             "tally":{"ms":{"planning":4},"plans":1,"versions":1,"logic":1,"threat":0,"failed":0,
                 "high":0,"wakes":0,"stalls":0,"retries":0}
@@ -441,7 +465,7 @@ mod tests {
     }
 
     fn page() -> Value {
-        json!({"version":1, "at":"now", "mark":"0a", "projects":["web"], "lessons":{"web":1}, "study":study(), "open":[row("web-1","reviewing")],
+        json!({"version":1, "at":"now", "mark":"0a", "projects":["web"], "expectations":true, "lessons":{"web":1}, "study":study(), "open":[row("web-1","reviewing")],
             "closed":[row("web-0","delivered")], "next":"web-0"})
     }
 
@@ -477,7 +501,8 @@ mod tests {
         let mut older = page();
         older.as_object_mut().unwrap().remove("study");
         older.as_object_mut().unwrap().remove("mark");
-        for new in ["threadId", "caution", "waitsSince"] {
+        older.as_object_mut().unwrap().remove("expectations");
+        for new in ["threadId", "caution", "waitsSince", "expectations"] {
             older["open"][0].as_object_mut().unwrap().remove(new);
         }
         let pull = older["open"][0]["pr"].as_object_mut().unwrap();
@@ -489,6 +514,9 @@ mod tests {
         early["open"][0]["pr"]["optional"] = json!(null);
         let shown = serde_json::to_value(reading(&first, early).unwrap()).unwrap();
         assert_eq!(shown, older, "an order that its owner cannot merge yet");
+        let mut none = page();
+        none["open"][0]["expectations"] = json!(null);
+        assert!(reading(&first, none).is_ok());
         assert!(reading(&asked(json!({"after":"0a"})), page()).is_ok());
         assert!(reading(&first, one()).is_err());
         assert!(reading(&full, page()).is_err());
@@ -566,6 +594,7 @@ mod tests {
             ("/open/0/pr/url", json!("javascript:alert(1)")),
             ("/open/0/pr/checks/0/state", json!("lost")),
             ("/open/0/pr/optional/more", json!(-1)),
+            ("/open/0/expectations/0/state", json!("given")),
             ("/next", json!("web-1")),
             ("/study/last/status", json!("lost")),
             ("/study/improvements/0/id", json!("../x")),

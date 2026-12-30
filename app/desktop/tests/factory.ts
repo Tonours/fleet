@@ -58,6 +58,8 @@ export function factoryPeer(now: number) {
     calls: [] as Request[],
     /** Whether the daemon tells of a change: a call with `after` then waits for one. */
     follows: false,
+    /** Whether a start takes what the owner expects. */
+    expects: false,
     /** Whether the owner may act here, and what each project asks on top of the recipe. */
     acts: false,
     lines: {} as Record<string, { revision: string | null; workflow: Workflow; problem?: string }>,
@@ -90,7 +92,7 @@ export function factoryPeer(now: number) {
     const from = 'before' in q ? closed.findIndex(({ id }) => id === q.before) + 1 : 0;
     const shown = closed.slice(from, from + peer.size);
     return {
-      version: 1, at, ...(peer.follows && { mark: mark() }), projects: peer.projects, lessons: peer.lessons.length ? { [peer.projects[0]]: peer.lessons.length } : {},
+      version: 1, at, ...(peer.follows && { mark: mark() }), projects: peer.projects, ...(peer.expects && { expectations: true }), lessons: peer.lessons.length ? { [peer.projects[0]]: peer.lessons.length } : {},
       ...(!from && peer.study && { study: peer.study }),
       open: from ? [] : peer.orders.filter(({ closedAt }) => closedAt === null).map(row),
       closed: shown.map(row),

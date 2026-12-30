@@ -66,6 +66,7 @@ Decisions live in this directory. Run `/adr` to record one.
 - [0062](0062-an-approved-ticket-can-become-an-order.md) — An approved ticket can become an order [accepted]
 - [0063](0063-an-order-counts-the-tokens-it-used.md) — An order counts the tokens it used [accepted]
 - [0064](0064-the-phone-runs-fleet-desktop-over-a-confined-ssh-key.md) — The phone runs Fleet Desktop over a confined SSH key [accepted]
+- [0065](0065-an-order-shows-its-owner-what-they-expected.md) — An order shows its owner what they expected [accepted]
 - [0066](0066-two-failed-plans-reopen-the-choice-to-build-without-approval.md) — Two failed plans reopen the choice to build without approval [accepted]
 - [0067](0067-without-a-required-check-every-check-that-reported-counts.md) — Without a required check, every check that reported counts [accepted]
 - [0068](0068-an-objection-that-only-its-author-answered-waits-for-the-owner.md) — An objection that only its author answered waits for the owner [accepted]

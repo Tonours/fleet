@@ -29,7 +29,7 @@ use fleet::storage::db::{
     Storage, ThreadFields, ThreadResolution, ThreadState, TicketPatch, TicketRecord, TicketState,
 };
 use regex::Regex;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::fs;
@@ -649,6 +649,7 @@ fn record_order(storage: &Storage, params: &Value) -> Result<String, String> {
         tier: "standard".into(),
         recipe: "{}".into(),
         recipe_digest: "d".into(),
+        expectations: Map::new(),
     };
     storage
         .record_order_thread(&thread, &order)
@@ -2860,6 +2861,7 @@ fn others_named(storage: &Storage, slug: &str) {
         tier: "standard".into(),
         recipe: "{}".into(),
         recipe_digest: "d".into(),
+        expectations: Map::new(),
     };
     storage
         .record_order_thread(&thread("or-other", "app"), &order)

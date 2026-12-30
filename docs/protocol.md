@@ -302,6 +302,10 @@ GitHub nothing and moves nothing.
   of them, or which ones are required: say so, and never that none failed. It is there once the order waits for its merge
   or for its owner to arbitrate, and once it is merged. It is null for any other order, for one merged before the daemon
   kept them, and when the base branch requires no check: each one is then in `checks`. Older daemons leave it out.
+- `expectations` is true in a page when a `start` takes `expected` and `mustNotChange`. Older daemons leave it out and refuse both.
+- `expectations` in a row has the sentences that the owner wrote at the start: the `name` of each (`expected` or `mustNotChange`), its `text`,
+  its `state` (`shown`, `contradicted` or `unchecked`) and the `place` that settles it, or what the review missed. It is what the last complete Logic
+  review says, when it read the change of now. It is null when the owner wrote none, and older daemons leave it out.
 - `lessons` in a page gives, for each project that has some, how many proposals its line waits on.
 - `study` in a page without `before` is what the last study of the traces found: `unread` closed orders out of `every`,
   the `last` one or null, and its `improvements`, each `open`, `started` with its `work`, or `dismissed`. Older daemons leave it out.
@@ -326,8 +330,9 @@ recipe. To replace it, pass the whole `workflow`, each key present, and the `rev
 was null. Its reply has the `lessons` that the last orders propose, each with what to `add` and the `orders` it
 comes from, and the `effects` of what the line already answers. With `task`, the text of a request, it also has `named`: the
 names of `recipe.keep` and `workflow.keep` that this text writes as a path. Older daemons refuse `task`: say nothing then. `desktop-order` acts on one order: `act` is `start` with `project`, `slug`, `task`
-and, when the project has several, `repo`, `retry` with `id`, `abandon` or `suspend` with `id` and `reason`, `resume` with `id`, `study` alone, or `improve` or `dismiss` with the `id` of an improvement. `improve` answers the order or the thread it started. A second `start` with the same request
+and, when the project has several, `repo`, with optional `expected` and `mustNotChange`, one line of at most 300 characters each, `retry` with `id`, `abandon` or `suspend` with `id` and `reason`, `resume` with `id`, `study` alone, or `improve` or `dismiss` with the `id` of an improvement. `improve` answers the order or the thread it started. A second `start` with the same request
 answers the order that goes on or that was delivered, even when a later one was abandoned: its change is in.
+With other `expected` or `mustNotChange` than this order has, it is refused; with neither, it is answered.
 To have it done once more, use `fleet order start`. A request with only abandoned orders starts again,
 under its name and the first free of `-r2`, `-r3` and so on, since its first thread stays. The row of that order has the
 name that was asked in `asked`.
@@ -519,15 +524,15 @@ version. Parameters below are required unless marked optional. Use the
 | `order-abandon` | `owner-terminal` | `id`, `reason` | Closed order | `internal` |
 | `order-archive` | `session` | `path` of the archive, inside the thread's folder | As `order-status` | `internal` |
 | `order-plan` | `session` | None | `order`, digest of the `plan`, `answer: go` and, when the plan names a reserved path, `reserved` | `internal` |
-| `order-show` | `owner` | Optional `id` | `orders` that go on with the `projects` that take some and the `repos` of those that have several, or one order with its `evidence`, `pull`, `hold` and steps | `internal` |
+| `order-show` | `owner` | Optional `id` | `orders` that go on with the `projects` that take some and the `repos` of those that have several, or one order with its `evidence`, `expectations`, `pull`, `hold` and steps | `internal` |
 | `order-retry` | `owner-terminal` | `id` | The order | `internal` |
 | `order-suspend` | `owner-terminal` | `id`, `reason` | The order | `internal` |
 | `order-resume` | `owner-terminal` | `id` | The order | `internal` |
 | `order-workflow` | `owner-terminal` | `project` | The [line of the project](cli.md#fleet-order-workflow-project) | `internal` |
 | `order-study` | `owner-terminal` | Nothing, or `act`: `run`, or `start` or `dismiss` with `id` | What the [last study](cli.md#fleet-order-study---run----start-improvement-id----dismiss-improvement-id) found, or the `id` acted on | `internal` |
-| `order-status` | `session` | None | The caller's order: `phase`, `next`, `evidence` and the last `reviews` | `internal` |
+| `order-status` | `session` | None | The caller's order: `phase`, `next`, `evidence`, `expectations` and the last `reviews` | `internal` |
 | `order-submit` | `session` | `checks` and `spec`, optional `findings`, `tests` and `noThreat`, and `steps`, one text by name for each step the project asks: what the agent says it did | As `order-status` | `internal` |
-| `order-start` | `owner-terminal` | `project`, `slug`, `task`, optional `repo` | Order, whether this call created it and, when the task names a reserved path, `reserved` | `internal` |
+| `order-start` | `owner-terminal` | `project`, `slug`, `task`, optional `repo`, `expected` and `mustNotChange` | Order, whether this call created it and, when the task names a reserved path, `reserved` | `internal` |
 | `note` | `session` | `text` or `clear: true` | `thread`, `note`, and `at` for a saved note | `internal` |
 | `pause` | `owner` | None | `paused: true` | `internal` |
 | `project-add` | `any` | `slug`, `goal`, `threadHarness`, `instructions`, optional `dir` and `repos` | Added project and configuration status or a proposal | `internal` |

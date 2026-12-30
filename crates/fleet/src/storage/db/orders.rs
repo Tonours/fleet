@@ -2,7 +2,7 @@
 //! current state, `factory_facts` every step that led to it. Neither has a
 //! foreign key to a thread, so an order outlives the thread that worked on it.
 use super::*;
-use serde_json::json;
+use serde_json::{Map, json};
 
 string_enum!(OrderPhase {
     Admitted => "admitted",
@@ -31,6 +31,9 @@ pub struct NewOrder {
     /// The recipe's text as installed at the start, which judges the order to its end.
     pub recipe: String,
     pub recipe_digest: String,
+    /// What the owner expects of the change, each sentence by its name. Kept in the
+    /// first fact, so it outlives the thread.
+    pub expectations: Map<String, Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -151,15 +154,12 @@ pub(super) fn admit_order_on(
         "UPDATE threads SET plan = 1 WHERE id = ?",
         [&thread.id],
     )?;
-    add_fact(
-        conn,
-        &order.id,
-        1,
-        "phase",
-        "owner",
-        &json!({"phase": OrderPhase::Admitted, "tier": order.tier, "recipe": order.recipe_digest}),
-        at,
-    )?;
+    let mut admitted =
+        json!({"phase": OrderPhase::Admitted, "tier": order.tier, "recipe": order.recipe_digest});
+    for (name, text) in &order.expectations {
+        admitted[name] = text.clone();
+    }
+    add_fact(conn, &order.id, 1, "phase", "owner", &admitted, at)?;
     add_fact(
         conn,
         &order.id,

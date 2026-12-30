@@ -138,6 +138,7 @@ pub(crate) fn reading(request: &Request, result: serde_json::Value) -> Result<Re
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "act", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Act {
+    #[serde(rename_all = "camelCase")]
     Start {
         project: String,
         slug: String,
@@ -145,6 +146,11 @@ pub enum Act {
         /// The folder of one of the project's repos, named when it has several.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         repo: Option<String>,
+        /// What the owner expects of the change, for a daemon that takes it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        must_not_change: Option<String>,
     },
     Retry {
         id: String,
@@ -184,6 +190,7 @@ impl Act {
                 slug,
                 task,
                 repo,
+                ..
             } => {
                 named(project)
                     && named(slug)
@@ -331,6 +338,11 @@ mod tests {
             json!({"act":"start","project":"web","slug":"a","task":"x","repo":"/work/my web"});
         let sent = serde_json::to_value(act(start.clone()).unwrap()).unwrap();
         assert_eq!(sent, start);
+        let mut expects = start;
+        expects["expected"] = json!("--it opens");
+        expects["mustNotChange"] = json!("the menu");
+        let sent = serde_json::to_value(act(expects.clone()).unwrap()).unwrap();
+        assert_eq!(sent, expects);
         let retry = act(json!({"act":"retry","id":"o1"})).unwrap();
         let answer =
             |order: Value, refused: Value| json!({"version":1,"order":order,"refused":refused});

@@ -371,7 +371,7 @@ impl Rig {
         let rig = Self::new();
         rig.world.phones(&[phone(PIXEL, "paired", "fid-of-pixel")]);
         rig.look().await;
-        assert_eq!(rig.told(), [told("normal", "")]);
+        assert_eq!(rig.told(), [told("NORMAL", "")]);
         assert_eq!(rig.push.status(), "ready");
         rig
     }
@@ -795,7 +795,7 @@ fn a_new_request_goes_at_once_and_the_rest_waits_three_minutes() {
         rig.look().await;
         let first = rig.waiting();
         assert_eq!(ids(&first).len(), 1);
-        assert_eq!(rig.told(), [told("high", &first)]);
+        assert_eq!(rig.told(), [told("HIGH", &first)]);
 
         rig.ask("b");
         rig.ask("c");
@@ -803,14 +803,14 @@ fn a_new_request_goes_at_once_and_the_rest_waits_three_minutes() {
         let three = rig.waiting();
         assert_eq!(ids(&three)[0], first, "the oldest is first");
         assert_eq!(ids(&three).len(), 3);
-        assert_eq!(rig.told(), [told("high", &three)], "several go together");
+        assert_eq!(rig.told(), [told("HIGH", &three)], "several go together");
 
         rig.answer("a");
         rig.look_after(3 * MINUTE - 30 * SECOND).await;
         assert!(rig.told().is_empty());
         rig.look_after(30 * SECOND).await;
         let two = rig.waiting();
-        assert_eq!(rig.told(), [told("normal", &two)]);
+        assert_eq!(rig.told(), [told("NORMAL", &two)]);
 
         rig.answer("b");
         rig.look().await;
@@ -819,12 +819,12 @@ fn a_new_request_goes_at_once_and_the_rest_waits_three_minutes() {
         rig.look().await;
         let now = rig.waiting();
         assert_eq!(ids(&now).len(), 2);
-        assert_eq!(rig.told(), [told("high", &now)], "with the state of now");
+        assert_eq!(rig.told(), [told("HIGH", &now)], "with the state of now");
 
         rig.answer("c");
         rig.answer("d");
         rig.look_after(3 * MINUTE).await;
-        assert_eq!(rig.told(), [told("normal", "")]);
+        assert_eq!(rig.told(), [told("NORMAL", "")]);
         assert!(rig.log().is_empty());
     });
 }
@@ -854,9 +854,9 @@ fn a_message_holds_ids_and_nothing_of_a_request() {
         assert_eq!(
             messages,
             [
-                expected("normal", "waiting", "", at(0)),
-                expected("high", "waiting", &rig.waiting(), at(1)),
-                expected("high", "test", "1", at(2)),
+                expected("NORMAL", "waiting", "", at(0)),
+                expected("HIGH", "waiting", &rig.waiting(), at(1)),
+                expected("HIGH", "test", "1", at(2)),
             ]
         );
     });
@@ -869,15 +869,15 @@ fn a_request_that_comes_back_does_not_wake_the_phone_again() {
         rig.ask("a");
         rig.look().await;
         let known = rig.waiting();
-        assert_eq!(rig.told(), [told("high", &known)]);
+        assert_eq!(rig.told(), [told("HIGH", &known)]);
         rig.storage.set_desktop_quiet(true).expect("quiet");
         rig.look_after(3 * MINUTE).await;
-        assert_eq!(rig.told(), [told("normal", "")]);
+        assert_eq!(rig.told(), [told("NORMAL", "")]);
         rig.storage.set_desktop_quiet(false).expect("not quiet");
         rig.look().await;
         assert!(rig.told().is_empty());
         rig.look_after(3 * MINUTE).await;
-        assert_eq!(rig.told(), [told("normal", &known)]);
+        assert_eq!(rig.told(), [told("NORMAL", &known)]);
 
         rig.storage.set_desktop_quiet(true).expect("quiet");
         rig.look().await;
@@ -894,15 +894,15 @@ fn a_start_tells_the_state_whatever_it_is() {
         rig.ask("a");
         rig.look().await;
         let known = rig.waiting();
-        assert_eq!(rig.told(), [told("high", &known)]);
+        assert_eq!(rig.told(), [told("HIGH", &known)]);
         rig.restart();
         assert_eq!(rig.push.status(), "connecting");
         rig.look().await;
-        assert_eq!(rig.told(), [told("high", &known)]);
+        assert_eq!(rig.told(), [told("HIGH", &known)]);
         rig.answer("a");
         rig.restart();
         rig.look().await;
-        assert_eq!(rig.told(), [told("normal", "")]);
+        assert_eq!(rig.told(), [told("NORMAL", "")]);
     });
 }
 
@@ -913,7 +913,7 @@ fn a_message_that_google_takes_proves_the_setup() {
         rig.world.phones(&[phone(PIXEL, "paired", "fid-of-pixel")]);
         rig.world.put("send", "503\n200");
         rig.look().await;
-        assert_eq!(rig.told(), [told("normal", "")]);
+        assert_eq!(rig.told(), [told("NORMAL", "")]);
         assert_eq!(rig.push.status(), "ready");
         rig.look_after(MINUTE).await;
         assert_eq!(rig.world.calls("send").len(), 2, "no other trial");
@@ -937,7 +937,7 @@ fn a_failure_ends_with_the_state_of_then() {
         rig.answer("a");
         rig.world.put("send", "200");
         rig.look_after(2 * MINUTE).await;
-        assert_eq!(rig.told(), [told("high", &rig.waiting())]);
+        assert_eq!(rig.told(), [told("HIGH", &rig.waiting())]);
         assert_eq!(rig.push.status(), "ready");
         assert_eq!(rig.log().len(), 2);
 
@@ -958,7 +958,7 @@ fn a_clock_that_goes_back_keeps_a_phone_up_to_date() {
         rig.told();
         rig.answer("a");
         rig.look_after(-26 * HOUR).await;
-        assert_eq!(rig.told(), [told("normal", "")]);
+        assert_eq!(rig.told(), [told("NORMAL", "")]);
     });
 }
 
@@ -983,7 +983,7 @@ fn an_address_that_google_does_not_know_goes_away() {
             rig.world
                 .phones(&[phone(PIXEL, "paired", "fid-after-that"), tablet]);
             rig.look().await;
-            assert_eq!(rig.told(), [told("high", &rig.waiting())], "afresh");
+            assert_eq!(rig.told(), [told("HIGH", &rig.waiting())], "afresh");
             rig.world.put("send", &format!("{answer}\n200"));
             let later = [phone(PIXEL, "paired", "fid-given-meanwhile")];
             rig.world.put("during.send", &json!(later).to_string());
@@ -1077,7 +1077,7 @@ fn a_phone_that_google_refuses_does_not_hold_the_other_one() {
         assert_eq!(rig.told().len(), 1);
         assert_eq!(rig.push.status(), "failing: Google refuses the message");
         rig.look_after(MINUTE).await;
-        assert_eq!(rig.told(), [told("high", &rig.waiting())]);
+        assert_eq!(rig.told(), [told("HIGH", &rig.waiting())]);
         assert_eq!(rig.push.status(), "ready");
         assert_eq!(rig.log().len(), 2);
     });
@@ -1144,7 +1144,7 @@ fn a_test_says_what_google_answered_and_changes_nothing_else() {
         assert_eq!(rig.push.status(), "ready");
         rig.seen.set(rig.world.messages().len());
         rig.look().await;
-        assert_eq!(rig.told(), [told("high", &rig.waiting())]);
+        assert_eq!(rig.told(), [told("HIGH", &rig.waiting())]);
 
         let tablet = phone(TABLET, "paired", "fid-of-tablet");
         rig.world

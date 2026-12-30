@@ -108,13 +108,13 @@ impl Told {
     /// The priority with which `waiting` goes now, if it goes.
     fn due(&self, waiting: &[String], now: i64) -> Option<&'static str> {
         if waiting.iter().any(|id| !self.sent.contains(id)) {
-            return Some("high");
+            return Some("HIGH");
         }
         let is_due = self
             .state
             .as_ref()
             .is_none_or(|(state, at)| state != waiting && !(0..QUIET_MS).contains(&(now - at)));
-        is_due.then_some("normal")
+        is_due.then_some("NORMAL")
     }
 
     fn took(&mut self, waiting: Vec<String>, at: i64) {
@@ -270,7 +270,7 @@ impl Push {
         }
         let mut answers = Vec::new();
         for phone in &phones {
-            let message = || Ok(Some(((), self.message(phone, "high", "test", "1"))));
+            let message = || Ok(Some(((), self.message(phone, "HIGH", "test", "1"))));
             let sent = tokio::select! {
                 sent = self.deliver(phone, message) => sent,
                 () = self.stopping.wait_aborted() => return Err(CallError::other("the daemon stops")),
@@ -374,12 +374,12 @@ mod tests {
         for from in (0..500).step_by(100) {
             told.took(ids(from, from + 100), 0);
         }
-        assert_eq!(told.due(&ids(0, 100), QUIET_MS), Some("normal"));
+        assert_eq!(told.due(&ids(0, 100), QUIET_MS), Some("NORMAL"));
         told.took(ids(0, 1), 0);
         told.took(ids(500, 501), 0);
-        assert_eq!(told.due(&ids(0, 1), QUIET_MS), Some("normal"), "sent again");
-        assert_eq!(told.due(&ids(1, 2), QUIET_MS), Some("high"), "the oldest");
-        assert_eq!(told.due(&ids(2, 3), QUIET_MS), Some("normal"));
+        assert_eq!(told.due(&ids(0, 1), QUIET_MS), Some("NORMAL"), "sent again");
+        assert_eq!(told.due(&ids(1, 2), QUIET_MS), Some("HIGH"), "the oldest");
+        assert_eq!(told.due(&ids(2, 3), QUIET_MS), Some("NORMAL"));
         assert_eq!(told.sent.len(), MAX_SENT);
     }
 }

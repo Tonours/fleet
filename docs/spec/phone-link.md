@@ -99,7 +99,7 @@ The reply is always `{"firebase":null}` or:
 
 ```json
 {"message":{"fid":"<id>",
-  "android":{"priority":"high","collapse_key":"waiting"},
+  "android":{"priority":"HIGH","collapse_key":"waiting"},
   "data":{"v":"1","phone":"<id of the pairing>","at":"1798646400000","waiting":"6f1c0b52a94e7d38 c07e1f7a5b2d9044"}}}
 ```
 
@@ -110,12 +110,12 @@ The reply is always `{"firebase":null}` or:
 - A test has `"test":"1"` in the place of `waiting`, and the collapse key `test`.
 - Every value is a string, as Google wants, and none is a text, a title, a project, a repository or the name of the host.
 
-The daemon looks every 10 seconds while a paired phone takes alerts, and only then. For each phone it keeps in memory the last state that Google took and the last 500 ids that went there:
+The daemon looks at what waits every 10 seconds, only while a paired phone takes alerts. For each phone it keeps in memory the last state that Google took and the last 500 ids that went there:
 
 | Change | Sent | Priority |
 | --- | --- | --- |
-| An id that this phone was not sent yet | At once | `high`: it wakes a phone at rest |
-| Any other change | Once the last message is 3 minutes old | `normal`: it only tidies |
+| An id that this phone was not sent yet | At once | `HIGH`: it wakes a phone at rest |
+| Any other change | Once the last message is 3 minutes old | `NORMAL`: it only tidies |
 | No change | Nothing | |
 
 What goes is the state of that moment, never a queue of the former ones. The first state after a start of the daemon goes whatever it is: the phone knows the ids that it has seen, and does not ring twice.

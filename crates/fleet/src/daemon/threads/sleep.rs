@@ -97,13 +97,16 @@ impl Threads {
     }
 
     /// For how long the agent has rested, in milliseconds, with nothing on its
-    /// way to it: no question, answer, wake or job. Without end once it sleeps.
+    /// way to it: no question, answer, wake or job. It rested before it slept.
     pub(crate) fn rests(&self, id: &str) -> CallResult<Option<i64>> {
         let Some(thread) = self.storage.thread(id)? else {
             return Ok(None);
         };
         let rested = match thread.state {
-            ThreadState::Sleeping => Some(i64::MAX),
+            ThreadState::Sleeping => {
+                let slept = thread.slept_at.as_deref().and_then(parse_ms);
+                Some(slept.map_or(i64::MAX, |slept| now_ms() - slept + self.sleep_after_ms))
+            }
             ThreadState::Working => {
                 let since = self.idle.borrow().get(id).copied();
                 since.map(|since| now_ms() - since)

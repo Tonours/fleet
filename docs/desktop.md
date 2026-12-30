@@ -63,7 +63,7 @@ node tests/demo.mjs --app "$D/usr/bin/fleet-desktop"
 
 ### Install on Android
 
-The same window runs on an Android phone, paired with the host that it reads ([ADR 0064](adr/0064-the-phone-runs-fleet-desktop-over-a-confined-ssh-key.md)). It needs Android 11 and an enrolled fingerprint, or another biometric that Android calls strong: without one, pairing fails.
+The same window runs on an Android phone, paired with the host that it reads ([ADR 0064](adr/0064-the-phone-runs-fleet-desktop-over-a-confined-ssh-key.md)). It needs Android 11 and an enrolled fingerprint, or another biometric that Android calls strong: without one, pairing fails. If the page stays blank, update **Android System WebView** in the Play Store: the one that came with Android 11 is too old.
 
 Take `fleet-android-arm64.apk` with a browser, since `gh run download` unpacks it. Then open it on the phone, and allow that app to install it when Android asks.
 

@@ -352,11 +352,13 @@ test('a study says what it read, and that the rest is unknown', () => {
 });
 
 test('an improvement names each order it rests on once, with its project', () => {
-  const quoted = (study, ...orders) => ({ study, evidence: orders.map(([order, project]) => ({ order, project, quote: 'q' })) });
+  const quoted = (study, ...orders) => ({ study, evidence: orders.map(([order, project, id]) => ({ id, order, project, quote: 'q' })) });
   const all = { last: { id: 'study-2', orders: 2 }, earlier: [{ id: 'study-1', orders: 10 }] };
   const twice = [['export', 'web'], ['export', 'api'], ['export', 'web']];
   assert.equal(restsOn(quoted('study-1', ...twice), all), 'S’appuie sur 2 des 10 ordres lus : export (web), export (api).');
   assert.equal(restsOn(quoted('study-2', ...twice), all), 'S’appuie sur 2 ordres : export (web), export (api).');
+  const again = [['export', 'web', 'o-1'], ['export', 'web', 'o-2'], ['export', 'web', 'o-1']];
+  assert.equal(restsOn(quoted('study-1', ...again), all), 'S’appuie sur 2 des 10 ordres lus : export (web), export (web).', 'two orders can share a name');
   assert.equal(restsOn(quoted(undefined, ['export']), { last: { orders: 10 } }), 'S’appuie sur 1 ordre : export.', 'an older daemon names no study: the last one may be another');
 });
 

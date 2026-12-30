@@ -5263,6 +5263,7 @@ fn a_study_says_what_it_read_before_what_it_proposes() {
         );
         let one = &shown["improvements"][0];
         assert_eq!(one["study"], last["id"]);
+        assert_eq!(one["evidence"][0]["id"], "o-n0");
         assert_eq!(one["evidence"][0]["order"], "n0");
         assert_eq!(one["evidence"][0]["project"], "p1");
         let page = made.orders.page(Some(&json!({}))).expect("page");

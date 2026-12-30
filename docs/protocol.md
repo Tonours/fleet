@@ -302,7 +302,7 @@ GitHub nothing and moves nothing.
   the `last` one or null, and its `improvements`, each `open`, `started` with its `work`, or `dismissed`. Older daemons leave it out.
 - The `last` study, and each of the `earlier` ones that its improvements come from, has an `id` and counts its orders by
   `projects`, by `tools` and by how much of their `traces` was read: `whole`, `part`, `none` or `unknown`. An improvement
-  names its `study`, and a quote the `project` of its order. A count that is null or absent is unknown, not zero.
+  names its `study`, and a quote the `id` and `project` of its order. A count that is null or absent is unknown, not zero.
 - A row says `who` acts next (`agent`, `owner`, `fleet`, `github`, or `nobody` when it is closed or suspended) and on what in
   `action`. `hold` says why an order waits for its owner, `suspended` why its owner put it aside. `acts` has what this
   daemon can do of the order now, `suspend` or `resume`. Older daemons leave both out: offer neither.

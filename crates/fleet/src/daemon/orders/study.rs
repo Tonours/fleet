@@ -358,8 +358,10 @@ impl Orders {
             for quote in body["evidence"].as_array_mut().into_iter().flatten() {
                 let id = quote["order"].as_str().unwrap_or_default();
                 if let Some(order) = self.storage.order(id)? {
+                    // Two orders of a project can share a name.
                     *quote = json!({
-                        "order": order.slug, "project": order.project, "quote": quote["quote"],
+                        "id": order.id, "order": order.slug, "project": order.project,
+                        "quote": quote["quote"],
                     });
                 }
             }

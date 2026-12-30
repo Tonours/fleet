@@ -481,6 +481,8 @@ async fn both_sources_share_one_connection() {
     for one in local.iter().chain(&remote) {
         assert_eq!((&*one.key, &one.link), ("everyday", &local[0].link));
     }
+    let exit = std::thread::spawn(fleet_desktop::close_idle_sessions);
+    assert!(exit.join().is_ok(), "the window exits outside the runtime");
 }
 
 #[tokio::test]

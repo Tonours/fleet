@@ -158,9 +158,13 @@ function useLine(scope: Scope, offline: boolean, project: string, task?: string)
   return line?.project === project ? line : undefined;
 }
 
-/** Says which reserved names a request writes as a path, before an order starts on it. It holds nothing back. */
+/**
+ * Says which reserved names a request writes as a path, before an order starts on it. It holds
+ * nothing back. The answer is about the text of a moment ago: a name that left it goes at once.
+ */
 export function Named({ scope, offline, project, task }: { scope: Scope; offline: boolean; project: string; task: string }) {
-  const named = useLine(scope, offline, project, task)?.named ?? [];
+  const said = useLine(scope, offline, project, task)?.named ?? [];
+  const named = said.filter((name) => task.toLowerCase().includes(name.toLowerCase()));
   return (
     <div role="status" className="text-sm/5 empty:hidden">
       {named.length > 0 && (

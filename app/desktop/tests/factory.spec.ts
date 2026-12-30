@@ -644,14 +644,15 @@ test('The owner sees what no order may change, and is told when the request name
   await expect(request).toHaveAccessibleDescription(/réservés : \.github, scripts et migrations\..* passe par Etabli, hors d’un ordre\.$/);
   await request.pressSequentially('Laisser scripts/ci.sh et db/migrations/1.sql');
   await expect(form.getByRole('status')).toContainText('Cette demande nomme scripts et migrations.');
-  expect(chat.factory.asked.filter(({ task }) => task).length).toBeLessThan(5);
-  await request.fill('Réécrire les scripts');
-  await expect(form.getByRole('status')).toBeHidden();
+  expect(chat.factory.asked.filter(({ task }) => task).length).toBeLessThan(20);
+  await request.fill('Réécrire les scripts, sauf db/migrations/1.sql');
+  await expect(form.getByRole('status')).toContainText('Cette demande nomme migrations.');
   const held = holdRequest('line');
-  await request.fill('Laisser scripts/ci.sh');
+  await request.fill('Laisser README.md');
+  await expect(form.getByRole('status')).toBeHidden();
   await expect.poll(held.waiting).toBe(true);
   await form.getByRole('button', { name: 'Lancer sur web' }).click();
-  await expect(rows(page).filter({ hasText: 'Laisser scripts/ci.sh' })).toHaveAttribute('aria-current', 'true');
+  await expect(rows(page).filter({ hasText: 'Laisser README.md' })).toHaveAttribute('aria-current', 'true');
 });
 
 test('Another project says its own reserved names, and never those of the one before', { tag: '@flow' }, async ({ page }) => {

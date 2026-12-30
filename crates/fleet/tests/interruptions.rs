@@ -1042,7 +1042,7 @@ fn shows_each_owner_event_once_with_ended_ones_born_closed() {
     run(async {
         let seeded = seeded();
         let storage = &seeded.storage;
-        let pr = json!({
+        let mut pr = json!({
             "repo": "o/r",
             "number": 7,
             "url": "https://github.com/o/r/pull/7",
@@ -1052,6 +1052,7 @@ fn shows_each_owner_event_once_with_ended_ones_born_closed() {
         });
         let mut ended = pr.clone();
         ended["merged"] = json!(true);
+        pr["remarks"] = json!(2);
         let added = storage
             .apply_events(
                 &EventChanges {
@@ -1086,7 +1087,7 @@ fn shows_each_owner_event_once_with_ended_ones_born_closed() {
             shown[0]["body"]
                 .as_str()
                 .unwrap()
-                .contains("ready for review")
+                .contains("ready for review · 2 remarks to read: Fix it")
         );
         assert!(shown[0]["body"].as_str().unwrap().contains("merged"));
         assert!(interrupted(storage, &format!("event:{}", added[1])));
@@ -1714,13 +1715,21 @@ fn native_headings_keep_subjects_with_separators_and_acknowledge_only_successful
 #[test]
 fn native_pr_headings_cover_each_state_and_grouped_updates_without_changing_sounds() {
     run(async {
-        for (kind, merged, title, sound) in [
-            (EventKind::Ready, false, "👀 Ready for review", "done"),
-            (EventKind::Approved, false, "✅ PR approved", "done"),
-            (EventKind::Feedback, false, "💬 Review feedback", "request"),
-            (EventKind::Red, false, "❌ CI failed", "request"),
-            (EventKind::Ended, true, "🎉 PR merged", "done"),
-            (EventKind::Ended, false, "📪 PR closed", "done"),
+        let left = "👀 Ready for review · 2 remarks to read";
+        for (kind, merged, remarks, title, sound) in [
+            (EventKind::Ready, false, 0, "👀 Ready for review", "done"),
+            (EventKind::Ready, false, 2, left, "done"),
+            (EventKind::Approved, false, 0, "✅ PR approved", "done"),
+            (
+                EventKind::Feedback,
+                false,
+                0,
+                "💬 Review feedback",
+                "request",
+            ),
+            (EventKind::Red, false, 0, "❌ CI failed", "request"),
+            (EventKind::Ended, true, 0, "🎉 PR merged", "done"),
+            (EventKind::Ended, false, 0, "📪 PR closed", "done"),
         ] {
             let seeded = seeded();
             let storage = &seeded.storage;
@@ -1751,7 +1760,7 @@ fn native_pr_headings_cover_each_state_and_grouped_updates_without_changing_soun
                 events: vec![NewEvent {
                     kind,
                     subject: "o/r#7".to_string(),
-                    body: json!({"repo":"o/r", "number":7, "title":"Fix", "url":"https://github.com/o/r/pull/7", "merged":merged, "items": [{"who":"owner", "text":"Please update"}], "checks": ["test"]}),
+                    body: json!({"repo":"o/r", "number":7, "title":"Fix", "url":"https://github.com/o/r/pull/7", "merged":merged, "remarks":remarks, "items": [{"who":"owner", "text":"Please update"}], "checks": ["test"]}),
                     thread: None,
                 }],
                 ..EventChanges::default()

@@ -126,6 +126,11 @@ pub fn remarks(end: &Value) -> usize {
     found(end).filter(|found| !is_high(found)).count()
 }
 
+/// What the last review of each axis leaves to read.
+pub fn remarks_left(facts: &[OrderFact]) -> usize {
+    findings(facts).iter().map(remarks).sum()
+}
+
 /// What a reviewer of any axis is told of its grades: they alone hold a change back.
 const WHAT_GRADES_DO: &str = "Only a finding or an open question graded `high` holds this change back, whatever your verdict: with a `medium` or a `low` it is merged as it is. Before you grade one, ask three questions. Does it show a part of the request that is not done, or something changed that the request says to leave? Something that worked and no longer does? Data that is lost or exposed? One yes makes it `high`, even when its impact is small. Without one it is `medium` or `low`, which the owner reads before the merge: raise no grade to block. Grade an open question as if it were true.";
 

@@ -844,6 +844,43 @@ fn an_order_ready_before_the_first_look_at_its_repository_is_still_told() {
 }
 
 #[test]
+fn the_ready_notice_of_an_order_counts_what_its_last_reviews_left_to_read() {
+    run(async {
+        let rig = rig(&["o/r"]);
+        let database = rig._dirs[0].path().join("fleet.sqlite");
+        let read = pr(7, 'a');
+        let branch = read.node()["headRefName"]
+            .as_str()
+            .expect("branch")
+            .to_string();
+        rig.pass(&[]).await;
+        common::orders::carry(&database, "o1", "t1", &rig.repos[0], &branch);
+        common::orders::reviewed(&database, "o1", "logic", &["high", "medium", "low"], &[]);
+        common::orders::reviewed(&database, "o1", "logic", &["medium", "low"], &[]);
+        common::orders::reviewed(&database, "o1", "threat", &[], &["medium"]);
+        common::orders::reach(&database, "o1", "ready", 7, &read.head);
+        rig.pass(&[&read, &pr(8, 'b').ready()]).await;
+        let left = |number: i64| {
+            let open = rig.open();
+            let event = open.iter().find(|event| event.body["number"] == number);
+            let body = &event.expect("ready").body;
+            json!([body["order"], body["remarks"]])
+        };
+        assert_eq!(left(7), json!(["o1", 3]));
+        assert_eq!(left(8), json!([null, null]), "no order carries it");
+        let told: Vec<String> = rig.open().into_iter().map(|event| event.id).collect();
+        rig.pass(&[&read, &pr(8, 'b').ready()]).await;
+        let still: Vec<String> = rig.open().into_iter().map(|event| event.id).collect();
+        assert_eq!(told, still, "each is told once");
+        // Read again before this look, and ready at both.
+        common::orders::reviewed(&database, "o1", "logic", &["low"], &[]);
+        rig.pass(&[&read, &pr(8, 'b').ready()]).await;
+        assert_eq!(left(7), json!(["o1", 2]));
+        assert_eq!(rig.open().len(), 2);
+    });
+}
+
+#[test]
 fn a_pass_sees_the_branch_the_agent_of_an_order_just_switched_to() {
     run(async {
         let rig = rig(&["o/r"]);

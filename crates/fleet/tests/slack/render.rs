@@ -879,6 +879,27 @@ fn renders_each_owner_event_with_its_one_button() {
     assert_eq!(buttons(&draft)[0]["action_id"], "event_ready");
     assert_eq!(buttons(&draft)[0]["text"]["text"], "Mark ready for review");
 
+    let left = |remarks: usize| {
+        let mut body = crate::support::pr_body(7, "Fix login");
+        body["order"] = json!("o1");
+        body["remarks"] = json!(remarks);
+        let message = card(&event(EventKind::Ready, body), false);
+        assert_limits(&message);
+        message
+    };
+    let read = "Read them before you merge, in Usine or with `fleet order show o1`.";
+    for (remarks, title) in [
+        (3, "PR #7 ready for review · 3 remarks to read"),
+        (1, "PR #7 ready for review · 1 remark to read"),
+    ] {
+        let message = left(remarks);
+        assert_eq!(texts(&message)[0], title);
+        assert_eq!(message["text"], format!("{title} · Fix login"));
+        assert!(all_text(&message).contains(read));
+    }
+    assert_eq!(texts(&left(0))[0], "PR #7 ready for review");
+    assert!(!all_text(&left(0)).contains("fleet order show"));
+
     let mut body = crate::support::pr_body(7, "Fix login");
     body["items"] =
         json!([{ "who": "ana", "what": "review", "text": "rename *it*", "url": "https://x/1" }]);

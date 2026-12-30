@@ -3,6 +3,7 @@ use super::automations::DispatchError;
 use super::call_guard::named_loop;
 use super::exchange::{Actor, actor};
 
+use super::orders;
 use super::pr_overview::{PrRead, PrSlot};
 use super::projects::only;
 use super::reviews::ORIGIN;
@@ -1730,12 +1731,19 @@ impl Prs {
                 self.order_on(&pr.repo, &pr.branch, &watched)?
             };
             let ordered = order.is_some();
-            // An order says itself when its PR may ship.
+            let mut notice = json!({});
+            // An order says itself when its PR may ship, and what to read first.
             let ready = match order {
-                Some(order) => self
-                    .storage()
-                    .order(&order)?
-                    .is_some_and(|order| order.ships(pr.number, &pr.head) && !pr.draft),
+                Some(id) => {
+                    let ships = self
+                        .storage()
+                        .order(&id)?
+                        .is_some_and(|order| order.ships(pr.number, &pr.head) && !pr.draft);
+                    if ships {
+                        notice = orders::notice(&id, &self.storage().order_facts(&id)?);
+                    }
+                    ships
+                }
                 None => pr_ready(pr),
             };
             let found = Found {
@@ -1746,6 +1754,7 @@ impl Prs {
                 observed_at,
                 owner: owner.as_ref(),
                 ready,
+                notice,
                 ordered,
             };
             self.diff(&found, &open, &mut changes)?;
@@ -2155,7 +2164,15 @@ impl Prs {
     ) -> Result<Option<String>, StorageError> {
         let (pr, ready) = (found.pr, found.ready);
         if event.kind == EventKind::Ready {
-            return Ok((!ready).then(|| "No longer ready".to_string()));
+            let left = orders::remarks_in(&found.notice);
+            let outcome = if !ready {
+                Some("No longer ready")
+            } else if found.ordered && orders::remarks_in(&event.body) != left {
+                Some("Reviewed again")
+            } else {
+                None
+            };
+            return Ok(outcome.map(str::to_string));
         }
         let pushed = event.text("head") != pr.head;
         if let Some(id) = &event.thread {
@@ -2319,9 +2336,13 @@ impl Prs {
             return Ok(());
         }
         let subject = subject(&pr.repo, pr.number);
+        let mut told = prev.is_some_and(|row| row.ready);
         for event in open.iter().filter(|event| event.subject == subject) {
             match self.close_rule(event, found, changes)? {
-                Some(outcome) => changes.closes.push((event.id.clone(), outcome)),
+                Some(outcome) => {
+                    told &= event.kind != EventKind::Ready;
+                    changes.closes.push((event.id.clone(), outcome));
+                }
                 None if event.kind == EventKind::Ready
                     && prev.is_some_and(|row| row.draft != pr.draft) =>
                 {
@@ -2369,8 +2390,10 @@ impl Prs {
                 ));
             }
         }
-        if ready && !prev.is_some_and(|row| row.ready) {
-            changes.events.push(event(EventKind::Ready, json!({})));
+        if ready && !told {
+            changes
+                .events
+                .push(event(EventKind::Ready, found.notice.clone()));
         }
         if !fresh.is_empty() {
             let items: Vec<Value> = fresh
@@ -3271,6 +3294,8 @@ struct Found<'a> {
     observed_at: i64,
     /// Green and mergeable, and no order says when it may ship.
     ready: bool,
+    /// What the notice says then, besides the PR.
+    notice: Value,
     /// An open order says when it may ship.
     ordered: bool,
 }

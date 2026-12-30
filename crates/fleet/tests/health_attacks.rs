@@ -15,8 +15,40 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::process::{Command, Stdio};
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+#[test]
+fn a_window_that_waits_for_a_change_is_not_slow() {
+    run(async {
+        let setup = Setup::new();
+        let lines: Rc<RefCell<Vec<String>>> = Rc::default();
+        let log = Rc::clone(&lines);
+        let mut options = setup.options();
+        options.log = Some(Rc::new(move |line| log.borrow_mut().push(line.into())));
+        let daemon = start_daemon(options).await.unwrap();
+        let socket = &daemon.socket_path;
+        let first = call(socket, json!({"method": "desktop-orders"})).await;
+        let mark = &first["result"]["mark"];
+        let follow = json!({"method": "desktop-orders", "params": {"after": mark}});
+        let from = Instant::now();
+        let follow = async { (call(socket, follow).await, from.elapsed()) };
+        let ((next, took), _) = tokio::join!(follow, async {
+            tokio::time::sleep(Duration::from_millis(1_200)).await;
+            call(socket, json!({"method": "pause"})).await
+        });
+        let next = &next["result"]["mark"];
+        assert!(next.is_string() && next != mark, "{next}");
+        assert!(took.as_secs() >= 1, "{took:?}");
+        let metrics = call(socket, json!({"method": "metrics"})).await;
+        let orders = &metrics["result"]["health"]["socket"]["desktop-orders"];
+        assert_eq!(orders["calls"], 2, "{metrics}");
+        assert!(orders["maxMs"].as_f64().unwrap() < 1_000.0, "{orders}");
+        let slow = |line: &String| line.contains("slow socket.desktop-orders");
+        assert!(!lines.borrow().iter().any(slow));
+        daemon.stop().await.unwrap();
+    });
+}
 
 #[test]
 fn native_metrics_refuse_a_forged_caller_and_let_open_sessions_read() {

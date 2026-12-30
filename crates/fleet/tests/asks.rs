@@ -1409,6 +1409,8 @@ fn keeps_an_ask_wait_open_past_five_seconds_and_returns_it_open_at_the_bound() {
             .await;
         assert!(started.elapsed() > Duration::from_millis(5000));
         fixtures::subset(&ran[0].json(), &json!({"status": "open"}));
+        let slow = |line: &String| line.contains("slow socket.ask ");
+        assert!(!fx.lines.borrow().iter().any(slow));
         fx.stop().await;
     });
 }

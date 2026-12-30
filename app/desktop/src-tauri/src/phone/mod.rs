@@ -1,10 +1,28 @@
 //! A phone reads both sources through the host it is paired with, over a
 //! confined SSH key. The terms are in `docs/spec/phone-link.md`.
-use crate::Failure;
-use serde::Serialize;
+mod decision;
+mod link;
+mod pairing;
+
+pub(crate) use decision::decision;
+pub use pairing::{Pairing, pair_cancel, pair_start, pair_wait};
+
+use crate::{Endpoint, Failure, Session, Target};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::fs;
+use std::io::{ErrorKind, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant};
+use tokio::io::{BufReader, DuplexStream, split};
+use tokio::runtime::Handle;
+use tokio::sync::Notify;
+use tokio::task::block_in_place;
+use tokio::time::timeout;
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -42,32 +60,163 @@ pub struct Host {
     pub phone: String,
 }
 
-/// The number to compare with the one that the host shows.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct Pairing {
-    pub host: String,
-    pub check: String,
+/// Where a host is, and the fingerprints it proves itself with.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Address {
+    name: String,
+    host: String,
+    port: u16,
+    user: String,
+    host_keys: Vec<String>,
 }
 
-/// Once, before any other call. `dir` keeps the paired host.
-pub fn install(_dir: PathBuf, _keys: Arc<dyn Keys>) -> Result<(), Failure> {
-    Err(Failure::Unavailable)
+/// All that this phone keeps of its host. None of it is a secret.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Paired {
+    phone: String,
+    #[serde(flatten)]
+    at: Address,
+}
+
+struct Phone {
+    dir: PathBuf,
+    keys: Arc<dyn Keys>,
+    host: Mutex<Option<Paired>>,
+    everyday: link::Everyday,
+    pending: Mutex<Option<pairing::Pending>>,
+    canceled: Notify,
+}
+
+static PHONE: OnceLock<Phone> = OnceLock::new();
+const FILE: &str = "host.json";
+
+fn phone() -> Result<&'static Phone, Failure> {
+    PHONE.get().ok_or(Failure::Unavailable)
+}
+
+impl Phone {
+    fn host(&self) -> MutexGuard<'_, Option<Paired>> {
+        self.host.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn pending(&self) -> MutexGuard<'_, Option<pairing::Pending>> {
+        self.pending.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn keep(&self, host: Paired) -> Result<Host, Failure> {
+        let record = serde_json::to_vec(&host).map_err(|_| Failure::Invalid)?;
+        let part = self.dir.join("host.json.part");
+        let _ = fs::remove_file(&part);
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&part)?;
+        file.write_all(&record)?;
+        file.sync_all()?;
+        fs::rename(part, self.dir.join(FILE))?;
+        *self.host() = Some(host);
+        status().ok_or(Failure::Unavailable)
+    }
+}
+
+/// Once, before any other call. `dir` keeps the paired host. A record of it that
+/// cannot be read is none: the owner pairs again.
+pub fn install(dir: PathBuf, keys: Arc<dyn Keys>) -> Result<(), Failure> {
+    fs::create_dir_all(&dir)?;
+    let host = match fs::read(dir.join(FILE)) {
+        Ok(record) => serde_json::from_slice(&record).ok(),
+        Err(error) if error.kind() == ErrorKind::NotFound => None,
+        Err(error) => return Err(error.into()),
+    };
+    let phone = Phone {
+        dir,
+        keys,
+        host: Mutex::new(host),
+        everyday: Default::default(),
+        pending: Mutex::new(None),
+        canceled: Notify::new(),
+    };
+    PHONE.set(phone).map_err(|_| Failure::Rejected)
+}
+
+pub(crate) fn installed() -> bool {
+    PHONE.get().is_some()
 }
 
 pub fn status() -> Option<Host> {
-    None
+    let host = PHONE.get()?.host().clone()?;
+    Some(Host {
+        name: host.at.name,
+        phone: host.phone,
+    })
 }
 
-pub async fn pair_start(_code: String, _phone: String) -> Result<Pairing, Failure> {
-    Err(Failure::Unavailable)
-}
-
-pub async fn pair_wait() -> Result<Host, Failure> {
-    Err(Failure::Unavailable)
-}
-
-pub fn pair_cancel() {}
-
+/// The host still knows this phone: `fleet phone revoke` ends it there.
 pub fn forget() -> Result<(), Failure> {
-    Err(Failure::Unavailable)
+    let here = phone()?;
+    match fs::remove_file(here.dir.join(FILE)) {
+        Err(error) if error.kind() != ErrorKind::NotFound => return Err(error.into()),
+        _ => *here.host() = None,
+    }
+    crate::close_idle_sessions();
+    Ok(())
+}
+
+/// Both sources are read through the paired host, which has a command for each.
+pub(crate) fn source(target: Target) -> Result<(Paired, &'static str), Failure> {
+    let host = phone()?.host().clone().ok_or(Failure::Offline)?;
+    let command = match target {
+        Target::Local => "local",
+        Target::MacbookWork => "macbook-work",
+    };
+    Ok((host, command))
+}
+
+impl Session {
+    /// One channel of the connection that the everyday exchanges share.
+    pub(crate) async fn everyday(host: Paired, source: &'static str) -> Result<Self, Failure> {
+        let here = phone()?;
+        let stream = here.everyday.run(&host, &*here.keys, source).await?;
+        Ok(Self::over(host, source, stream))
+    }
+
+    /// A connection for one decision, open once the owner has put their finger.
+    /// They take their time, so the budget of the exchange starts after it.
+    pub(crate) async fn deciding(target: Target, reason: String) -> Result<Self, Failure> {
+        let (host, source) = source(target)?;
+        let link = link::login(&host.at, &*phone()?.keys, Key::Decision, reason).await?;
+        let stream = link::run(Arc::new(link), source).await?;
+        Ok(Self::over(host, source, stream))
+    }
+
+    fn over(host: Paired, source: &'static str, stream: DuplexStream) -> Self {
+        let (reader, writer) = split(stream);
+        Self {
+            endpoint: Endpoint::Phone(host, source),
+            reader: BufReader::new(Box::new(reader)),
+            writer: Box::new(writer),
+            _ssh: None,
+            negotiated: None,
+            used: Instant::now(),
+        }
+    }
+}
+
+/// The calls of the attachments wait for the disk on a desktop, and for the host here.
+pub(crate) fn attachment<T: DeserializeOwned>(
+    method: &str,
+    params: Value,
+    budget: Duration,
+) -> Result<T, Failure> {
+    let asked = async {
+        let (host, source) = source(Target::Local)?;
+        let mut session = Session::everyday(host, source).await?;
+        let (reader, writer) = (&mut session.reader, &mut session.writer);
+        crate::request(reader, writer, method, Some(params), 0).await
+    };
+    let result = block_in_place(|| Handle::current().block_on(timeout(budget, asked)))
+        .map_err(|_| Failure::Timeout)??;
+    serde_json::from_value(result).map_err(|_| Failure::Invalid)
 }

@@ -1,0 +1,643 @@
+//! A phone with keys in software, against a private `sshd` whose forced command
+//! is `bridge.sh`. Nothing here reads the SSH files or the daemon of the machine.
+#![cfg(feature = "phone")]
+use fleet_desktop::attachments::{self, AttachmentUpload};
+use fleet_desktop::conversation::{self, Reply};
+use fleet_desktop::phone::{self, BoxFuture, Key, Keys, SignFailure};
+use fleet_desktop::{Failure, Target};
+use ring::rand::{SecureRandom, SystemRandom};
+use ring::signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair};
+use russh::keys::ssh_key::{PrivateKey, private::Ed25519Keypair};
+use serde_json::{Value, json};
+use std::fs;
+use std::os::fd::OwnedFd;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+use tempfile::TempDir;
+use tokio::net::TcpListener;
+use tokio::spawn;
+use tokio::sync::MutexGuard;
+
+const SSHD: &str = "/usr/sbin/sshd";
+/// The channels that this `sshd` takes on one connection.
+const ROOM: usize = 3;
+/// Groups of base64 that make more than the 2 MiB which SSH sends without an answer.
+const LONG: usize = 600_000;
+
+struct Keystore {
+    everyday: EcdsaKeyPair,
+    decision: EcdsaKeyPair,
+    refusal: Mutex<Option<SignFailure>>,
+    signed: Mutex<Vec<(Key, String)>>,
+}
+
+impl Keystore {
+    fn new() -> Self {
+        let pair = || {
+            let random = SystemRandom::new();
+            let kind = &ECDSA_P256_SHA256_ASN1_SIGNING;
+            let made = EcdsaKeyPair::generate_pkcs8(kind, &random).unwrap();
+            EcdsaKeyPair::from_pkcs8(kind, made.as_ref(), &random).unwrap()
+        };
+        Self {
+            everyday: pair(),
+            decision: pair(),
+            refusal: Mutex::new(None),
+            signed: Mutex::new(vec![]),
+        }
+    }
+
+    fn pair(&self, key: Key) -> &EcdsaKeyPair {
+        match key {
+            Key::Everyday => &self.everyday,
+            Key::Decision => &self.decision,
+        }
+    }
+
+    fn refuse(&self, failure: Option<SignFailure>) {
+        *self.refusal.lock().unwrap() = failure;
+    }
+
+    /// What was signed since the last call, with the reason shown.
+    fn signed(&self) -> Vec<(Key, String)> {
+        std::mem::take(&mut *self.signed.lock().unwrap())
+    }
+}
+
+impl Keys for Keystore {
+    fn public(&self, key: Key) -> BoxFuture<'_, Result<Vec<u8>, SignFailure>> {
+        Box::pin(async move { Ok(self.pair(key).public_key().as_ref().to_vec()) })
+    }
+
+    fn sign(
+        &self,
+        key: Key,
+        data: Vec<u8>,
+        reason: String,
+    ) -> BoxFuture<'_, Result<Vec<u8>, SignFailure>> {
+        Box::pin(async move {
+            if let Some(refusal) = *self.refusal.lock().unwrap() {
+                return Err(refusal);
+            }
+            self.signed.lock().unwrap().push((key, reason));
+            let signature = self.pair(key).sign(&SystemRandom::new(), &data);
+            Ok(signature.unwrap().as_ref().to_vec())
+        })
+    }
+}
+
+/// A request that the bridge read, and the connection it came by.
+#[derive(Debug)]
+struct Asked {
+    link: String,
+    key: String,
+    source: String,
+    request: Value,
+}
+
+/// The library has one phone for the whole process: one test at a time holds it.
+struct Host {
+    dir: TempDir,
+    port: u16,
+    keys: Arc<Keystore>,
+    _alone: MutexGuard<'static, ()>,
+}
+
+impl Host {
+    /// A host that this phone does not know yet, or none where there is no `sshd`.
+    async fn new() -> Option<Self> {
+        static ALONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        static KEYS: OnceLock<Arc<Keystore>> = OnceLock::new();
+        if !Path::new(SSHD).exists() {
+            eprintln!("skipped: no {SSHD}");
+            return None;
+        }
+        let alone = ALONE.lock().await;
+        let keys = KEYS.get_or_init(installed);
+        phone::forget().unwrap();
+        keys.refuse(None);
+        keys.signed();
+
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/bridge.sh");
+        fs::copy(bridge, dir.path().join("bridge.sh")).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let host = Self {
+            port: listener.local_addr().unwrap().port(),
+            dir,
+            keys: keys.clone(),
+            _alone: alone,
+        };
+        host.prove();
+        let at = |name: &str| host.path(name).display().to_string();
+        host.write(
+            "sshd_config",
+            &format!(
+                "HostKey {}\nAuthorizedKeysFile {}\nMaxSessions {ROOM}\nStrictModes no\n\
+                 UsePAM no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\n",
+                at("host"),
+                at("authorized_keys")
+            ),
+        );
+        let args = ["-i", "-f", &at("sshd_config"), "-E", &at("sshd.log")].map(str::to_owned);
+        spawn(async move {
+            let mut open = vec![];
+            while let Ok((stream, _)) = listener.accept().await {
+                let stream = stream.into_std().unwrap();
+                stream.set_nonblocking(false).unwrap();
+                let sshd = tokio::process::Command::new(SSHD)
+                    .args(&args)
+                    .stdin(OwnedFd::from(stream.try_clone().unwrap()))
+                    .stdout(OwnedFd::from(stream))
+                    .kill_on_drop(true)
+                    .spawn();
+                open.push(sshd.unwrap());
+            }
+        });
+        for (source, pid) in [("local", 17), ("macbook-work", 19)] {
+            host.serve(source, pid);
+        }
+        Some(host)
+    }
+
+    async fn paired() -> Option<Self> {
+        let host = Self::new().await?;
+        host.write("owner", "yes");
+        let start = spawn(phone::pair_start(host.code(""), "Pixel".into()));
+        start.await.unwrap().unwrap();
+        spawn(phone::pair_wait()).await.unwrap().unwrap();
+        Some(host)
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.dir.path().join(name)
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        let path = self.path(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    fn remove(&self, name: &str) {
+        fs::remove_file(self.path(name)).unwrap();
+    }
+
+    /// Gives the host a new key to prove itself with.
+    fn prove(&self) {
+        let _ = fs::remove_file(self.path("host"));
+        sh(&format!(
+            "ssh-keygen -q -t ed25519 -N '' -C '' -f {}",
+            self.path("host").display()
+        ));
+    }
+
+    fn fingerprint(&self) -> String {
+        sh(&format!(
+            "ssh-keygen -lf {} | cut -d' ' -f2",
+            self.path("host.pub").display()
+        ))
+    }
+
+    /// What `fleet phone pair` shows. `limits` go on the line of its key.
+    fn code(&self, limits: &str) -> String {
+        let mut seed = [0; 32];
+        SystemRandom::new().fill(&mut seed).unwrap();
+        let key = PrivateKey::from(Ed25519Keypair::from_seed(&seed));
+        self.write(
+            "authorized_keys",
+            &format!(
+                "restrict,command=\"exec sh {} enroll\"{limits} {}\n",
+                self.path("bridge.sh").display(),
+                key.public_key().to_openssh().unwrap()
+            ),
+        );
+        let fingerprint = self.fingerprint();
+        self.write("pairing", &format!("p-1\n{fingerprint}"));
+        let code = json!({"v":1,"pairing":"p-1","name":"tower","host":"127.0.0.1",
+            "port":self.port,"user":sh("id -un"),"hostKeys":[fingerprint],"seed":base64(&seed)});
+        let text = base64(code.to_string().as_bytes());
+        let text = text.replace('+', "-").replace('/', "_").replace('=', "");
+        format!("fleet-phone:1:{text}")
+    }
+
+    /// What the bridge answers to `method`, where it cuts the connection without it.
+    fn reply(&self, source: &str, method: &str, reply: Value) {
+        let after_the_id = &reply.to_string()[1..];
+        self.write(&format!("replies/{source}/{method}"), after_the_id);
+    }
+
+    fn serve(&self, source: &str, pid: u64) {
+        let mut methods = json!({"status":"public","board":"any","desktop-snapshot":"any",
+            "desktop-feed":"any","desktop-reviews":"any","desktop-line":"owner-terminal",
+            "desktop-order":"owner-terminal"});
+        for method in ["item", "approve", "reject"] {
+            methods[method] = json!("owner");
+        }
+        let mut board: Value =
+            serde_json::from_str(include_str!("../../tests/board.json")).unwrap();
+        board["daemon"]["pid"] = json!(pid);
+        board["desktop"] = json!({"version":1,"missions":[],"agents":[],"others":[],"moreLive":0,
+            "moreWork":0,"hidden":0,"watch":[],"watchError":false,"watchMore":0,"requestsMore":0,
+            "feed":{"version":1,"cursor":{"epoch":"e","seq":0,"witness":null},"reset":false,
+                "truncated":false,"older":false,"newer":false,"first":null,"last":null,"events":[],
+                "links":{}},
+            "history":{"version":1,"epoch":"e","reset":false,"items":[],"next":null,"total":0}});
+        for (method, result) in [
+            ("hello", json!({"protocol":1,"methods":methods})),
+            ("status", json!({"pid":pid,"paused":false})),
+            ("desktop-snapshot", board),
+            (
+                "item",
+                json!({"kind":"proposal","proposal":proposal("pending")}),
+            ),
+            ("approve", proposal("approved")),
+            (
+                "desktop-order",
+                json!({"version":1,"order":"o-1","refused":null}),
+            ),
+        ] {
+            self.reply(source, method, json!({"ok":true,"result":result}));
+        }
+    }
+
+    /// What the bridge read since the last call.
+    fn asked(&self) -> Vec<Asked> {
+        let lines = fs::read_to_string(self.path("requests")).unwrap_or_default();
+        let _ = fs::remove_file(self.path("requests"));
+        let read = |line: &str| {
+            let [link, key, source, request] = line
+                .splitn(4, ' ')
+                .collect::<Vec<_>>()
+                .try_into()
+                .unwrap_or_else(|parts| panic!("{parts:?}"));
+            Asked {
+                link: link.into(),
+                key: key.into(),
+                source: source.into(),
+                request: serde_json::from_str(request).unwrap(),
+            }
+        };
+        lines.lines().map(read).collect()
+    }
+}
+
+fn installed() -> Arc<Keystore> {
+    let record = json!({"phone":"ph-0","name":"tower","host":"127.0.0.1","port":22,"user":"me",
+        "hostKeys":["SHA256:x"]});
+    fs::create_dir_all(kept()).unwrap();
+    fs::write(kept().join("host.json"), record.to_string()).unwrap();
+    let keys = Arc::new(Keystore::new());
+    phone::install(kept(), keys.clone()).unwrap();
+    assert_eq!(phone::status().unwrap().phone, "ph-0", "it stays paired");
+    let again = phone::install(kept(), keys.clone());
+    assert_eq!(again, Err(Failure::Rejected));
+    keys
+}
+
+/// Where the library keeps the paired host for the time of the tests.
+fn kept() -> PathBuf {
+    Path::new(env!("CARGO_TARGET_TMPDIR")).join("phone")
+}
+
+fn sh(script: &str) -> String {
+    let run = Command::new("sh").args(["-c", script]).output().unwrap();
+    assert!(run.status.success(), "{script}: {run:?}");
+    String::from_utf8(run.stdout).unwrap().trim().to_owned()
+}
+
+fn base64(bytes: &[u8]) -> String {
+    let octal: String = bytes.iter().map(|b| format!("\\{b:03o}")).collect();
+    sh(&format!("printf '{octal}' | base64 | tr -d '\\n'"))
+}
+
+fn proposal(status: &str) -> Value {
+    json!({"id":"a-1","agent":"ops","project":null,"tool":"fleet.config","args":{},"summary":"s",
+        "preconditions":[],"status":status,"createdAt":"2026-12-30T09:00:00.000Z",
+        "expiresAt":"2026-12-31T09:00:00.000Z"})
+}
+
+fn methods(asked: &[Asked]) -> Vec<&str> {
+    let method = asked.iter().map(|one| one.request["method"].as_str());
+    method.map(Option::unwrap).collect()
+}
+
+async fn ask(target: Target, request: Value) -> Result<Reply, Failure> {
+    conversation::exchange(target, serde_json::from_value(request).unwrap()).await
+}
+
+async fn approve() -> Result<Reply, Failure> {
+    let request = json!({"proposal":{"act":"approve","id":"a-1"}});
+    ask(Target::Local, request).await
+}
+
+/// A read that gets a channel of its own, where those of `pid` share one.
+async fn look(target: Target) -> Result<Reply, Failure> {
+    ask(target, json!({"proposal":{"act":"read","id":"a-1"}})).await
+}
+
+async fn pid(target: Target) -> Result<u64, Failure> {
+    let snapshot = fleet_desktop::snapshot(target).await?;
+    let shown = serde_json::to_value(snapshot).unwrap();
+    Ok(shown["daemon"]["pid"].as_u64().unwrap())
+}
+
+fn everyday() -> (Key, String) {
+    (Key::Everyday, String::new())
+}
+
+#[tokio::test]
+async fn the_owner_confirms_the_number_that_both_ends_compute() {
+    let Some(host) = Host::new().await else {
+        return;
+    };
+    assert_eq!(phone::status(), None);
+    assert_eq!(pid(Target::Local).await, Err(Failure::Offline));
+
+    let pairing = phone::pair_start(host.code(""), "Pixel".into()).await;
+    let check = fs::read_to_string(host.path("check")).unwrap();
+    let pairing = pairing.unwrap();
+    assert_eq!((pairing.host, pairing.check), ("tower".into(), check));
+    let sent: Value = serde_json::from_slice(&fs::read(host.path("enrolled")).unwrap()).unwrap();
+    assert_eq!((&sent["v"], &sent["name"]), (&json!(1), &json!("Pixel")));
+    assert_eq!(phone::status(), None, "nothing before the owner answers");
+
+    host.write("owner", "yes");
+    let known = phone::pair_wait().await.unwrap();
+    assert_eq!((&*known.name, &*known.phone), ("tower", "ph-1"));
+    assert_eq!(phone::status(), Some(known));
+    let file = kept().join("host.json");
+    assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+    let record: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    assert_eq!(
+        record,
+        json!({"phone":"ph-1","name":"tower","host":"127.0.0.1","port":host.port,
+            "user":sh("id -un"),"hostKeys":[host.fingerprint()]})
+    );
+
+    phone::forget().unwrap();
+    assert_eq!(phone::status(), None);
+    assert!(!file.exists());
+}
+
+#[tokio::test]
+async fn a_code_that_does_not_hold_pairs_nothing() {
+    let Some(host) = Host::new().await else {
+        return;
+    };
+    let start = |code: String| phone::pair_start(code, "Pixel".into());
+
+    let expired = host.code(",expiry-time=\"200001010000\"");
+    assert_eq!(start(expired).await, Err(Failure::Refused));
+    for (code, failure) in [
+        ("used", Failure::Refused),
+        ("invalid", Failure::Rejected),
+        ("expired", Failure::Timeout),
+    ] {
+        host.write("ends", &json!({"ok":false,"code":code}).to_string());
+        assert_eq!(start(host.code("")).await, Err(failure), "{code}");
+    }
+    host.remove("ends");
+
+    host.write("wrong", "");
+    assert_eq!(start(host.code("")).await, Err(Failure::Refused));
+    assert_eq!(phone::pair_wait().await, Err(Failure::Canceled));
+    host.remove("wrong");
+
+    for (code, failure) in [("refused", Failure::Refused), ("expired", Failure::Timeout)] {
+        start(host.code("")).await.unwrap();
+        host.write("owner", &json!({"ok":false,"code":code}).to_string());
+        assert_eq!(phone::pair_wait().await, Err(failure), "{code}");
+        host.remove("owner");
+    }
+
+    start(host.code("")).await.unwrap();
+    let leave = async {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        phone::pair_cancel();
+    };
+    let (left, ()) = tokio::join!(phone::pair_wait(), leave);
+    assert_eq!(left, Err(Failure::Canceled));
+    assert_eq!(phone::status(), None);
+    assert_eq!(host.keys.signed(), [], "the enrolling key signs alone");
+}
+
+#[tokio::test]
+async fn another_host_key_is_refused_before_anything_is_signed() {
+    let Some(host) = Host::new().await else {
+        return;
+    };
+    let code = host.code("");
+    host.prove();
+    let start = phone::pair_start(code, "Pixel".into()).await;
+    assert_eq!(start, Err(Failure::Refused));
+    assert!(!host.path("enrolled").exists());
+    drop(host);
+
+    let host = Host::paired().await.unwrap();
+    host.prove();
+    assert_eq!(pid(Target::Local).await, Err(Failure::Refused));
+    assert_eq!(approve().await.unwrap_err(), Failure::Refused);
+    assert_eq!(host.keys.signed(), []);
+    assert!(host.asked().is_empty());
+}
+
+#[tokio::test]
+async fn both_sources_share_one_connection() {
+    let Some(host) = Host::paired().await else {
+        return;
+    };
+    let (local, remote, read) = tokio::join!(
+        pid(Target::Local),
+        pid(Target::MacbookWork),
+        look(Target::MacbookWork)
+    );
+    assert_eq!((local, remote), (Ok(17), Ok(19)));
+    read.unwrap();
+    assert_eq!(pid(Target::Local).await, Ok(17));
+    assert_eq!(host.keys.signed(), [everyday()]);
+
+    let (local, remote): (Vec<_>, Vec<_>) = host
+        .asked()
+        .into_iter()
+        .partition(|one| one.source == "local");
+    let read = "desktop-snapshot";
+    assert_eq!(methods(&local), ["hello", "status", read, read]);
+    let mut sent = methods(&remote);
+    sent.sort_unstable();
+    assert_eq!(sent, [read, "hello", "hello", "item", "status", "status"]);
+    for one in local.iter().chain(&remote) {
+        assert_eq!((&*one.key, &one.link), ("everyday", &local[0].link));
+    }
+}
+
+#[tokio::test]
+async fn a_connection_without_room_gives_way_to_another() {
+    let Some(host) = Host::paired().await else {
+        return;
+    };
+    for read in [(); ROOM + 2].map(|()| spawn(look(Target::Local))) {
+        read.await.unwrap().unwrap();
+    }
+    assert!(host.keys.signed().len() <= ROOM);
+}
+
+#[tokio::test]
+async fn a_dead_connection_is_opened_again() {
+    let Some(host) = Host::paired().await else {
+        return;
+    };
+    for signal in ["TERM", "STOP"] {
+        assert_eq!(pid(Target::Local).await, Ok(17));
+        let dead = host.asked().remove(0).link;
+        sh(&format!("kill -{signal} {dead}"));
+        let start = Instant::now();
+        let new = async {
+            look(Target::Local).await.unwrap();
+            assert!(start.elapsed() < Duration::from_secs(10), "{signal}");
+        };
+        let ((), shared) = tokio::join!(new, pid(Target::Local));
+        assert_eq!(shared, Ok(17), "{signal}");
+        if signal == "STOP" {
+            sh(&format!("kill -KILL {dead}"));
+        }
+        assert!(host.asked().iter().all(|one| one.link != dead));
+    }
+}
+
+#[tokio::test]
+async fn a_decision_has_its_own_connection_and_says_what_it_does() {
+    let Some(host) = Host::paired().await else {
+        return;
+    };
+    assert_eq!(pid(Target::Local).await, Ok(17));
+    host.keys.signed();
+    let shared = host.asked().remove(0).link;
+    assert!(matches!(approve().await, Ok(Reply::Proposal(_))));
+    let reason = "Approuver cette proposition".to_owned();
+    assert_eq!(host.keys.signed(), [(Key::Decision, reason)]);
+    let asked = host.asked();
+    assert_eq!(methods(&asked), ["hello", "status", "approve"]);
+    assert_eq!(
+        asked[2].request["params"],
+        json!({"id":"a-1","via":"board"})
+    );
+    for one in &asked {
+        assert_eq!((&*one.key, &*one.source), ("decision", "local"));
+        assert_ne!(one.link, shared);
+    }
+
+    let start = json!({"order":{"act":"start","project":"web","slug":"export","task":"x"}});
+    ask(Target::MacbookWork, start).await.unwrap();
+    let reason = "Lancer l’ordre export sur web".to_owned();
+    assert_eq!(host.keys.signed(), [(Key::Decision, reason)]);
+    let asked = host.asked();
+    assert_eq!(methods(&asked), ["hello", "status", "desktop-order"]);
+    assert!(asked.iter().all(|one| one.source == "macbook-work"));
+
+    let study = json!({"order":{"act":"study"}});
+    ask(Target::MacbookWork, study).await.unwrap();
+    assert!(host.asked().iter().all(|one| one.key == "everyday"));
+}
+
+#[tokio::test]
+async fn a_decision_is_never_sent_again() {
+    let Some(host) = Host::paired().await else {
+        return;
+    };
+    host.remove("replies/local/approve");
+    assert_eq!(approve().await.unwrap_err(), Failure::Offline);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(methods(&host.asked()), ["hello", "status", "approve"]);
+    assert_eq!(host.keys.signed().len(), 1);
+    look(Target::Local).await.unwrap();
+    host.asked();
+
+    host.remove("replies/local/hello");
+    assert_eq!(approve().await.unwrap_err(), Failure::Offline);
+    assert_eq!(methods(&host.asked()), ["hello"]);
+}
+
+#[tokio::test]
+async fn a_key_that_does_not_sign_sends_nothing() {
+    let Some(host) = Host::paired().await else {
+        return;
+    };
+    for (refusal, failure, told) in [
+        (SignFailure::Locked, Failure::Locked, "locked"),
+        (SignFailure::Canceled, Failure::Canceled, "canceled"),
+        (
+            SignFailure::Invalidated,
+            Failure::Invalidated,
+            "invalidated",
+        ),
+        (
+            SignFailure::Unavailable,
+            Failure::Unavailable,
+            "unavailable",
+        ),
+    ] {
+        host.keys.refuse(Some(refusal));
+        assert_eq!(approve().await.unwrap_err(), failure);
+        assert_eq!(pid(Target::Local).await, Err(failure));
+        assert_eq!(json!(failure), told);
+    }
+    assert!(host.asked().is_empty());
+    host.keys.refuse(None);
+    approve().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn attachments_go_to_the_host() {
+    let Some(host) = Host::paired().await else {
+        return;
+    };
+    let save = |target, operation: &str, data: &str| {
+        let file = AttachmentUpload {
+            name: "écran 1.png".into(),
+            mime: "image/png".into(),
+            data: data.into(),
+        };
+        attachments::save_attachments(target, operation, vec![file])
+    };
+    let kept = json!([{"name":"_cran_1.png","mime":"image/png","size":3,"path":"/x/_cran_1.png"}]);
+    let method = "phone-attachment-save";
+    host.reply("local", method, json!({"ok":true,"result":kept}));
+    let long = "QUJD".repeat(LONG);
+    let saved = save(Target::Local, "op-1", &long).unwrap();
+    assert_eq!(serde_json::to_value(saved).unwrap(), kept);
+    let asked = host.asked();
+    assert_eq!(methods(&asked), [method]);
+    assert_eq!((&*asked[0].key, &*asked[0].source), ("everyday", "local"));
+    let file = json!({"name":"écran 1.png","mime":"image/png","data":long});
+    let params = json!({"operation":"op-1","files":[file]});
+    assert!(asked[0].request["params"] == params);
+
+    let method = "phone-attachment-read";
+    let image = format!("data:image/png;base64,{long}");
+    host.reply("local", method, json!({"ok":true,"result":image}));
+    let shown = attachments::read_attachment_preview("/x/_cran_1.png");
+    assert!(shown.unwrap() == image);
+    let asked = host.asked();
+    assert_eq!(methods(&asked), [method]);
+    assert_eq!(asked[0].request["params"], json!({"path":"/x/_cran_1.png"}));
+
+    let refused = json!({"ok":false,"code":"refused"});
+    host.reply("local", "phone-attachment-save", refused);
+    let failure = save(Target::Local, "op-1", "QUJD").unwrap_err();
+    assert_eq!(failure, Failure::Rejected, "about the files, not the phone");
+    host.asked();
+    let much = "QUJD".repeat(5 * 1024 * 1024 + 1);
+    for (target, operation, data, failure) in [
+        (Target::MacbookWork, "op-1", "QUJD", Failure::Refused),
+        (Target::Local, "../op", "QUJD", Failure::Rejected),
+        (Target::Local, "op-1", "?", Failure::Invalid),
+        (Target::Local, "op-1", &much, Failure::TooLarge),
+    ] {
+        assert_eq!(save(target, operation, data).unwrap_err(), failure);
+    }
+    assert!(host.asked().is_empty(), "what cannot pass costs no upload");
+}

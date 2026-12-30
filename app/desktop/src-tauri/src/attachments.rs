@@ -6,13 +6,19 @@ use crate::{Failure, Target};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
+#[cfg(feature = "phone")]
+use std::time::Duration;
 
 const MAX_FILES: usize = 8;
 const MAX_FILE_BYTES: usize = 15 * 1024 * 1024;
 const MAX_TOTAL_BYTES: usize = 30 * 1024 * 1024;
 const MAX_PREVIEW_BYTES: usize = 5 * 1024 * 1024;
+/// A phone has no disk that the host reads: its bridge writes the files.
+pub(crate) const SAVE: &str = "phone-attachment-save";
+#[cfg(feature = "phone")]
+pub(crate) const READ: &str = "phone-attachment-read";
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AttachmentUpload {
     pub name: String,
@@ -37,11 +43,22 @@ pub fn save_attachments(
     if !matches!(target, Target::Local) {
         return Err(Failure::Refused);
     }
+    #[cfg(feature = "phone")]
+    if crate::phone::installed() {
+        checked(operation, &files)?;
+        let params = serde_json::json!({"operation": operation, "files": files});
+        return crate::phone::attachment(SAVE, params, Duration::from_secs(210));
+    }
     let root = attachments_root()?;
     save_attachments_in(&root, operation, files)
 }
 
 pub fn read_attachment_preview(path: &str) -> Result<String, Failure> {
+    #[cfg(feature = "phone")]
+    if crate::phone::installed() {
+        let params = serde_json::json!({"path": path});
+        return crate::phone::attachment(READ, params, crate::DEADLINE);
+    }
     let root = attachments_root()?;
     read_attachment_preview_in(&root, path)
 }
@@ -100,15 +117,14 @@ fn sanitize_mime(raw: &str) -> String {
     }
 }
 
-fn save_attachments_in(
-    root: &Path,
+fn checked(
     operation: &str,
-    files: Vec<AttachmentUpload>,
-) -> Result<Vec<SavedAttachment>, Failure> {
+    files: &[AttachmentUpload],
+) -> Result<Vec<(String, String, Vec<u8>)>, Failure> {
     if !valid_operation(operation) || files.is_empty() || files.len() > MAX_FILES {
         return Err(Failure::Rejected);
     }
-    let mut decoded: Vec<(String, String, Vec<u8>)> = Vec::with_capacity(files.len());
+    let mut decoded = Vec::with_capacity(files.len());
     let mut total = 0usize;
     for file in files {
         let bytes = decode_base64(&file.data).ok_or(Failure::Invalid)?;
@@ -121,7 +137,15 @@ fn save_attachments_in(
         }
         decoded.push((sanitize_name(&file.name), sanitize_mime(&file.mime), bytes));
     }
+    Ok(decoded)
+}
 
+fn save_attachments_in(
+    root: &Path,
+    operation: &str,
+    files: Vec<AttachmentUpload>,
+) -> Result<Vec<SavedAttachment>, Failure> {
+    let decoded = checked(operation, &files)?;
     let op_dir = root.join(operation);
     fs::create_dir_all(&op_dir)?;
     #[cfg(unix)]
@@ -177,7 +201,7 @@ fn read_attachment_preview_in(root: &Path, path: &str) -> Result<String, Failure
     Ok(format!("data:{mime};base64,{}", encode_base64(&bytes)))
 }
 
-fn decode_base64(input: &str) -> Option<Vec<u8>> {
+pub(crate) fn decode_base64(input: &str) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity((input.len() / 4) * 3);
     let mut buf = [0u8; 4];
     let mut len = 0usize;
@@ -228,7 +252,7 @@ fn decode_base64(input: &str) -> Option<Vec<u8>> {
     }
 }
 
-fn encode_base64(bytes: &[u8]) -> String {
+pub(crate) fn encode_base64(bytes: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {

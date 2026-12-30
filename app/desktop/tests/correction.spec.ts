@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { Reading } from '../src/desktop';
 import type { DecidedItem } from '../src/dialogue';
 import { beside, day, list, name, night, now, place, put, rule } from './beside';
-import { about, faint, filled, poll as ask, raw, request, shapes, tinted, unmarked } from './rig';
+import { about, faint, filled, poll, raw, request, shapes, tinted, unmarked } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris', viewport: { width: 1512, height: 944 } });
 test.beforeEach(({ page }) => page.clock.install({ time: now }));
@@ -20,8 +20,6 @@ const items = [
   asked('night', null, null, 'Je coupe les essais cette nuit ?', 'Oui, jusqu’à 8 h.'),
 ].map((item, i): DecidedItem => ({ why: null, by: 'chief', at: new Date(now - (700 - i) * 60_000).toISOString(), ...item }));
 
-/** How many readings the daemon was asked for. */
-let readings = 0;
 /** A morning when these questions were settled for the owner. An agent without a terminal has no session. */
 const start = (page: Page, decided = items, adjust: (board: Reading) => void = () => {}, asks = night().asks) =>
   day(page, {
@@ -29,19 +27,10 @@ const start = (page: Page, decided = items, adjust: (board: Reading) => void = (
     asks,
     decided: { proposals: 0, items: decided },
     adjust: (board) => {
-      readings++;
       board.desktop.missions.forEach(({ members }) => members.forEach((one) => Object.assign(one, one.pane ? {} : { session: null })));
       adjust(board);
     },
   });
-/** The window reads the board as it is now. While a reading of before is on its way it only waits for that one: ask again until a new one leaves. */
-async function poll(page: Page) {
-  const before = readings;
-  await expect(async () => {
-    await ask(page);
-    expect(readings).toBeGreaterThan(before);
-  }).toPass();
-}
 /** The agent that works on the filters ends its work while the window is open. */
 async function ends(page: Page, { subjects }: Day) {
   put('merged', subjects.find(({ id }) => id === 't2')!);

@@ -132,7 +132,11 @@ fn objections<'a>(facts: &'a [OrderFact], axis: Axis) -> Option<Objections<'a>> 
 /// A file and a line of it, which an objection is answered with.
 static PLACE: LazyLock<Regex> =
     // The pattern is a constant, valid by construction.
-    LazyLock::new(|| Regex::new(r"([^\s`|,;:]+)`?:L?[1-9]").expect("valid pattern"));
+    LazyLock::new(|| Regex::new(r"([^\s`|,;:]+)`?:L?(\d+)").expect("valid pattern"));
+
+/// What can stand right before the name of a file in a report, or be a part of that
+/// name which the report is read without.
+const MARKS: [char; 5] = [' ', '(', '[', '*', '"'];
 
 /// What the issue of a finding begins with when it is an objection told to the reviewer.
 static SAME: LazyLock<Regex> = LazyLock::new(|| {
@@ -140,23 +144,40 @@ static SAME: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?im)(?:^|[/:])[ *_`-]*objection #?(\d+)[ *_`]*:").expect("valid pattern")
 });
 
-/// Whether a text names a line of one of these files: by its path, by the end of
-/// it, or by where the reviewer had it.
-fn shows(text: &str, files: &[String]) -> bool {
-    let is_file = |name: &str| {
-        let mut folders = files.iter().filter_map(|file| {
-            if name.starts_with('/') {
-                name.strip_suffix(file.as_str())
-            } else {
-                file.strip_suffix(name)
-            }
-        });
-        folders.any(|folder| folder.is_empty() || folder.ends_with('/'))
-    };
-    PLACE.captures_iter(text).any(|place| {
-        let bare = place[1].trim_start_matches(['(', '[', '*', '"']);
-        is_file(&place[1]) || is_file(bare.trim_start_matches("./"))
+/// The places that a text names: what it calls the file, and the line.
+fn places(text: &str) -> impl Iterator<Item = (&str, usize)> {
+    PLACE.captures_iter(text).filter_map(|place| {
+        let (_, [name, line]) = place.extract();
+        Some((name.trim_start_matches(MARKS), line.parse().ok()?))
     })
+}
+
+/// Whether a text names a line that one of these files has: by its path, by the end
+/// of it, or by where the reviewer had it.
+fn shows(text: &str, files: &[&(String, usize)]) -> bool {
+    places(text).any(|(name, line)| {
+        let mut long = (files.iter()).filter(|(_, lines)| (1..=*lines).contains(&line));
+        long.any(|(file, _)| {
+            let more = name.strip_suffix(file.as_str());
+            let more = more.or_else(|| file.strip_suffix(name));
+            more.is_some_and(|more| more.is_empty() || more.ends_with('/') || more.ends_with(MARKS))
+        })
+    })
+}
+
+/// What finds in git the files that a report settles its objections with, by the
+/// last part of their names.
+fn searched(answer: &str) -> Vec<String> {
+    let marks: String = MARKS.iter().collect();
+    let mut found = Vec::new();
+    for (name, _) in settled(answer).iter().flat_map(|row| places(row.2)) {
+        let last = name.rsplit('/').next().unwrap_or(name);
+        // There, `?` is any character: it stands for the ones that have a meaning.
+        let last = last.replace(['*', '?', '[', '\\'], "?");
+        found.push(format!(":(glob)**/{last}"));
+        found.push(format!(":(glob)**/*[{marks}]{last}"));
+    }
+    found
 }
 
 /// Whether a text names this file, and not one whose name only holds it.
@@ -202,24 +223,26 @@ impl Objections<'_> {
     /// The ones that a report does not settle, as blocking questions: in their first
     /// words, so that whoever answers or checks them next reads the same text, with
     /// what the report said of each. Silence settles nothing, and neither does an
-    /// answer about a part of one, or from a file that was not read or is none of
-    /// `files`. A finding that is one of them goes with it, or it would count twice.
+    /// answer about a part of one, or from a line that no file of `files` has or that
+    /// was not read. A finding that is one of them goes with it, or it would count twice.
     fn standing(
         &self,
         keep: usize,
         answer: &str,
         unread: &[String],
-        files: &[String],
+        files: &[(String, usize)],
         findings: &mut Vec<Value>,
     ) -> Vec<Value> {
         let rows = settled(answer);
+        let read = files.iter().filter(|(file, _)| !unread.contains(file));
+        let read: Vec<_> = read.collect();
         let all = self.texts.iter().enumerate();
         let stands = all.filter_map(|(at, text)| {
             let mut of = rows.iter().filter(|(number, ..)| *number == at + 1);
             let answers = |(_, state, place): &(usize, &str, &str)| {
                 let state = state.trim_matches(|mark: char| !mark.is_alphabetic());
                 state.eq_ignore_ascii_case("answered")
-                    && shows(place, files)
+                    && shows(place, &read)
                     && !unread.iter().any(|file| names(place, file))
             };
             let mut said: Vec<String> = (of.clone())
@@ -565,11 +588,12 @@ fn kept(asked: &Value) -> usize {
 }
 
 /// What a report says, if it is the review that `asked` started; else why it is none.
-/// `told` has the objections that it had to settle, and the files it could open.
+/// `told` has the objections that it had to settle, and the files it settles them
+/// with, each with how many lines it has.
 fn verdict(
     text: &str,
     asked: &Value,
-    told: Option<(Objections, Vec<String>)>,
+    told: Option<(Objections, Vec<(String, usize)>)>,
 ) -> Result<Value, String> {
     let report: Report =
         serde_json::from_str(text).map_err(|error| format!("its report is unreadable: {error}"))?;
@@ -860,10 +884,13 @@ impl Orders {
         let facts = facts.map_err(|error| error.to_string())?;
         let told = match told(&facts, asked) {
             Some(told) => {
+                let report: Value = serde_json::from_str(&text).unwrap_or_default();
+                let searched = searched(report["answer"].as_str().unwrap_or_default());
                 let head = asked["head"].as_str().unwrap_or_default();
-                let mut files = self.files(&order.repo, head).await?;
-                // One that is gone answers what was said of it.
-                files.extend(self.files(&order.repo, told.head).await.unwrap_or_default());
+                let mut files = self.files(&order.repo, head, &searched).await?;
+                // A file or a line that is gone answers what was said of it.
+                let before = self.files(&order.repo, told.head, &searched).await;
+                files.extend(before.unwrap_or_default());
                 Some((told, files))
             }
             None => None,
@@ -871,11 +898,28 @@ impl Orders {
         verdict(&text, asked, told)
     }
 
-    /// Every file of a commit.
-    async fn files(&self, repo: &str, commit: &str) -> Result<Vec<String>, String> {
-        let args = ["ls-tree", "-r", "-z", "--name-only", commit];
+    /// The files of a commit that are `searched`, each with how many lines it has.
+    async fn files(
+        &self,
+        repo: &str,
+        commit: &str,
+        searched: &[String],
+    ) -> Result<Vec<(String, usize)>, String> {
+        if searched.is_empty() {
+            return Ok(Vec::new());
+        }
+        // The tree without any file, which git knows by name: every line is new since.
+        let empty = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+        let mut args = vec!["diff-tree", "-r", "-z", "--numstat", empty, commit, "--"];
+        args.extend(searched.iter().map(String::as_str));
         let files = self.git(repo, &args).await?;
-        Ok(files.split_terminator('\0').map(String::from).collect())
+        let files = files.split_terminator('\0').filter_map(|file| {
+            let mut parts = file.splitn(3, '\t');
+            let (lines, name) = (parts.next()?, parts.nth(1)?);
+            // git counts none in a file that it holds for binary.
+            Some((name.to_string(), lines.parse().unwrap_or(usize::MAX)))
+        });
+        Ok(files.collect())
     }
 
     /// The tokens of a review that its report names, whatever else it lacks.
@@ -1059,15 +1103,17 @@ mod tests {
             head: "h",
             texts: vec!["it breaks"],
         };
-        let unread = ["dist/a.js".to_string()];
+        let unread = ["dist/a.js", "dist/b.js"].map(String::from);
         let files = [
             "src/a.rs",
             "other-dist/a.js",
             "dist/a.js",
+            "dist/b.js",
             "app/[id]/(b)/a.ts",
             ".ci/a.yml",
+            "docs/how to.md",
         ];
-        let files = files.map(String::from);
+        let files = files.map(|file| (file.to_string(), 20));
         for (rows, settles) in [
             ("| 1 | answered | src/a.rs:12 |", true),
             ("| **#1** | `Answered` | see `src/a.rs`:12-14 |", true),
@@ -1075,9 +1121,20 @@ mod tests {
             ("| 1 | answered | **a.rs:12:5** |", true),
             ("| 1 | answered | (./src/a.rs:L12) and more |", true),
             ("| 1 | answered | app/[id]/(b)/a.ts:3 |", true),
+            ("| 1 | answered | (b)/a.ts:3 |", true),
             ("| 1 | answered | /tmp/logic-2/src/a.rs:12 |", true),
+            ("| 1 | answered | b/src/a.rs:12 |", true),
+            (
+                "| 1 | answered | [a.rs](/Application Support/logic-2/src/a.rs:12) |",
+                true,
+            ),
             ("| 1 | answered | /tmp/logic-2/b.rs:12 |", false),
             ("| 1 | answered | .ci/a.yml:3 |", true),
+            ("| 1 | answered | docs/how to.md:3 |", true),
+            ("| 1 | answered | a.js:3 |", true),
+            ("| 1 | answered | b.js:3 |", false),
+            ("| 1 | answered | src/a.rs:20 |", true),
+            ("| 1 | answered | src/a.rs:21 |", false),
             ("| 1 | answered | note:1 |", false),
             ("| 1 | answered | src/b.rs:12 |", false),
             ("| 1 | answered | lib/a.rs:12 |", false),
@@ -1129,7 +1186,7 @@ mod tests {
             ("high / a.rs / 30 / Objection 1 hides another leak", false),
         ] {
             let mut findings = vec![json!({"severity": "high", "text": text})];
-            let files = ["a.rs".to_string()];
+            let files = [("a.rs".to_string(), 20)];
             let stands = told.standing(MAX_TEXT_CHARS, answer, &[], &files, &mut findings);
             assert_eq!(findings.is_empty(), again, "{text}");
             let said = if again {

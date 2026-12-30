@@ -1989,7 +1989,7 @@ fn report(findings: &[&str], answer: &str) -> Value {
 /// What a reviewer reports of the objections it was told, a state for each.
 fn settles(states: &[&str]) -> Value {
     let rows: Vec<String> = (states.iter().enumerate())
-        .map(|(at, state)| format!("| {} | {state} | change.txt:{} |", at + 1, at + 10))
+        .map(|(at, state)| format!("| {} | {state} | change.txt:1 |", at + 1))
         .collect();
     let table = "| Objection | State | Where |\n| --- | --- | --- |";
     report(&[], &format!("{table}\n{}\n\nVerdict: GO", rows.join("\n")))
@@ -2828,7 +2828,7 @@ fn an_objection_that_a_review_does_not_settle_blocks_again_in_its_first_words() 
         let first = json!({"severity": "high", "text": "medium: a.rs breaks"});
         assert_eq!(logic["questions"], json!([first]));
         assert_eq!(threat["findings"], json!([]), "the same one, counted once");
-        let said = format!("stands: change.txt:10\n{again}");
+        let said = format!("stands: change.txt:1\n{again}");
         assert_eq!(threat["questions"][0]["said"], said);
         assert_eq!(threat["attackTests"], json!(["| a | b |"]));
         for axis in ["logic", "threat"] {
@@ -2853,29 +2853,86 @@ fn an_objection_that_a_review_does_not_settle_blocks_again_in_its_first_words() 
 }
 
 #[test]
-fn an_objection_is_answered_from_a_file_that_a_reviewer_could_open() {
+fn an_objection_is_answered_from_a_line_that_a_reviewer_could_read() {
     run(async {
         let made = Reviewed::new().await;
-        let texts = ["was deleted", "is there", "never was", "is no file"];
-        let objects = texts.map(|text| json!({"severity": "high", "text": text}));
+        let places = [
+            ("change.txt:1", "it was deleted"),
+            ("see **later.txt:1**", "it is there"),
+            ("src/[id].txt:1", "it is there"),
+            ("src/by[id].txt:1", "it is there"),
+            ("src/[id] of b.txt:1", "it is there"),
+            ("src/all.strings:9", "git counts no line in it"),
+            ("later.txt:2", ""),
+            ("src/never.txt:1", ""),
+            ("built.txt:1", ""),
+            ("note:1", ""),
+        ];
+        let objects = places.map(|(place, _)| json!({"severity": "high", "text": place}));
         let mut blocks = report(&[], "");
         blocks["findings"] = json!(objects);
         made.reports("logic", Some(&blocks));
         made.reports("threat", Some(&report(&[], "")));
         made.answer("none").await;
-        made.line.commit("src/later.txt");
+        for file in [
+            "later.txt",
+            "[id].txt",
+            "by[id].txt",
+            "[id] of b.txt",
+            "dist/built.txt",
+        ] {
+            made.line.commit(&format!("src/{file}"));
+        }
+        let binary = Path::new(&made.line.dir).join("src/all.strings");
+        std::fs::write(binary, "a\0").expect("strings");
+        git(&made.line.dir, &["add", "src/all.strings"]);
         git(&made.line.dir, &["rm", "--quiet", "change.txt"]);
         git(&made.line.dir, &["commit", "--quiet", "-m", "gone"]);
-        let rows = "| 1 | answered | change.txt:1 |\n| 2 | answered | see `later.txt`:1 |\n| 3 | answered | src/never.txt:1 |\n| 4 | answered | note:1 |";
+        let rows = places.iter().enumerate();
+        let rows = rows.map(|(at, (place, _))| format!("| {} | answered | {place} |\n", at + 1));
         let table = "| Objection | State | Where |\n| --- | --- | --- |";
-        let clean = report(&[], &format!("{table}\n{rows}\n\nVerdict: GO"));
+        let rows: String = rows.collect();
+        let mut clean = report(&[], &format!("{table}\n{rows}\nVerdict: GO"));
+        clean["not_reviewed"] = json!(["src/dist/built.txt"]);
         made.reports("logic", Some(&clean));
         let shown = made.answer("fixed").await;
-        assert!(why_of(&shown, "review.logic").contains("has 2 blocking"));
+        assert!(why_of(&shown, "review.logic").contains("has 4 blocking"));
         let status = made.orders.status(&made.line.thread()).expect("status");
         let left = status["reviews"][0]["questions"].as_array().expect("left");
         let left: Vec<&Value> = left.iter().map(|one| &one["text"]).collect();
-        assert_eq!(left, ["never was", "is no file"]);
+        let stand = places.iter().filter(|(_, why)| why.is_empty());
+        assert_eq!(left, stand.map(|(place, _)| *place).collect::<Vec<_>>());
+    });
+}
+
+#[test]
+fn a_review_settles_an_objection_whatever_the_size_of_the_repository() {
+    run(async {
+        let made = Reviewed::new().await;
+        // Their names are more than Fleet reads from one command.
+        let base = &made.line.made;
+        let folder = Path::new(&base.seed).join("d".repeat(240));
+        std::fs::create_dir(&folder).expect("folder");
+        for at in 0..2_200 {
+            std::fs::write(folder.join(format!("{at:0>240}")), "").expect("file");
+        }
+        git(&base.seed, &["add", "--all"]);
+        base.commit("other");
+        let merge = ["pull", "--quiet", "--no-rebase", "origin", "main"];
+        git(&made.line.dir, &merge);
+        made.reports("logic", Some(&report(&["high"], "")));
+        made.reports("threat", Some(&report(&[], "")));
+        made.answer("none").await;
+        // It names no place.
+        made.reports("logic", Some(&report(&[], "")));
+        let shown = made.answer("fixed").await;
+        let why = why_of(&shown, "review.logic");
+        assert!(why.starts_with("round 2 of the logic review has 1 blocking"));
+        made.answer("fixed at last").await;
+        let rows = "| Objection | State | Where |\n| 1 | answered | in src/:1, change.txt:1 |";
+        made.reports("logic", Some(&report(&[], rows)));
+        assert_eq!(made.retry().await["phase"], "ready");
+        assert_eq!(made.read("logic"), 3);
     });
 }
 
@@ -2885,7 +2942,7 @@ fn a_look_while_a_report_is_read_does_not_end_its_review_twice() {
         let made = Reviewed::new().await;
         made.contest(&["logic"]).await;
         let slow = format!(
-            "#!/bin/sh\ncase \" $* \" in *\" ls-tree \"*) sleep 0.2;; esac\nexec {} \"$@\"\n",
+            "#!/bin/sh\ncase \" $* \" in *\" --numstat \"*) sleep 0.2;; esac\nexec {} \"$@\"\n",
             git_path()
         );
         let git = Path::new(&made.line.env.dir).join("git");

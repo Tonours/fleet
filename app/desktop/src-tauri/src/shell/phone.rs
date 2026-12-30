@@ -113,8 +113,12 @@ pub async fn phone_scan(
     })
 }
 
+/// A paired phone forgets its host first: its keys open that one alone.
 #[tauri::command]
 pub async fn phone_pair_start(code: String, shell: State<'_, Shell>) -> Result<Pairing, Failure> {
+    if phone::status().is_some() {
+        return Err(Failure::Invalid);
+    }
     let model = shell.0.run_mobile_plugin_async("model", ()).await;
     phone::pair_start(code, model.map_err(|_| Failure::Unavailable)?).await
 }

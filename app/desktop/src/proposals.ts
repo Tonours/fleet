@@ -109,6 +109,11 @@ export function outcomeOf(
 ): { tone: Tone; text: string } {
   if (status === 'rejected' && act === 'reject' && reply !== 'given')
     return { tone: 'warning', text: 'Cette proposition est refusée. Rien ne confirme que ta raison a été gardée.' };
+  if (status === 'pending' && reply === 'lost')
+    return {
+      tone: 'warning',
+      text: 'Fleet n’a pas répondu, et la proposition attend encore. Recharge la liste avant de décider à nouveau.',
+    };
   if (status === 'pending' && act === 'approve' && reply === 'refused')
     return {
       tone: 'warning',

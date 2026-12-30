@@ -248,7 +248,7 @@ The first one opens at the end of **Ce qui t’attend**, and from the search. Th
 An [action an agent asks for](concepts.md) waits as a proposal. Open it in **Toutes les demandes** to read what Fleet will receive: the action, each argument, and what Fleet checks again before it acts. The summary comes from the agent and nobody checked it. A character that would not show, such as one that reverses the text, has its code in a frame.
 
 - **Approuver…** and **Refuser…** come after the arguments, and each asks for a confirmation. A refusal needs a reason and takes a note. The list is read again after.
-- Fleet decides a proposal once. If the reply is lost, the window reads the proposal again and says what became of it. It never sends the decision twice.
+- Fleet decides a proposal once. If the reply is lost, the window reads the proposal again and says what became of it. It never sends the decision twice. If the proposal still waits, it closes: reload the list before you decide again.
 - **La proposition attend toujours** means that nothing was decided. When Fleet refuses to apply it as it is, the file it changes may have moved since: ask the agent to propose it again. `fleet context --proposal <id>` on the host reads the proposal and decides nothing.
 - Approving a configuration or a project makes Fleet reload it or restart. A restart erases the list. If Fleet wrote it but does not use it yet, the window shows the reason that Fleet gives.
 

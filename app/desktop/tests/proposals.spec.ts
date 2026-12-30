@@ -153,7 +153,7 @@ test('a note is counted in characters, as the daemon counts it', { tag: '@flow' 
 
 for (const [name, reached, said, left] of [
   ['that arrived', true, 'Proposition approuvée. Son action attend que Fleet l’exécute.', 2],
-  ['that never arrived', false, 'Fleet n’a pas pris cette décision. La proposition attend toujours.', 3],
+  ['that never arrived', false, /^Fleet n’a pas répondu, et la proposition attend encore/, 3],
 ] as const)
   test(`a lost reply to an approval ${name} is read again, never sent again`, { tag: '@flow' }, async ({ page }) => {
     const { queue } = await start(page);
@@ -168,7 +168,8 @@ for (const [name, reached, said, left] of [
     await approve(page);
     await expect(view(page).getByText(said)).toBeVisible();
     expect(queue.verdicts.map(({ act }) => act)).toEqual(['read', 'approve', 'read']);
-    if (!reached) await view(page).getByRole('button', { name: 'Retour à la liste' }).click();
+    await expect(detail(page)).toHaveCount(0);
+    if (!reached) await view(page).getByRole('button', { name: 'Recharger la liste' }).click();
     await expect(rows(page)).toHaveCount(left);
   });
 

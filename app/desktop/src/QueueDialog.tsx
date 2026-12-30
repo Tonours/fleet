@@ -226,7 +226,7 @@ export function Queue({ scope, connection, sending, blocked, trust, decide, open
   /** One verdict, sent once. When its reply is lost, the proposal itself says what became of it. */
   async function settle({ id }: Proposal, verdict: Verdict) {
     if (busy || !connection) return;
-    let reply: Parameters<typeof outcomeOf>[2] = 'given';
+    let reply = 'given' as Parameters<typeof outcomeOf>[2];
     const after = await ask(async () => {
       try {
         return await exchange(scope, 'proposal', { id, ...verdict });
@@ -239,7 +239,8 @@ export function Queue({ scope, connection, sending, blocked, trust, decide, open
     if (after === undefined) return;
     if (!after) return erase('Fleet ne répond plus. Recharge la liste pour savoir si ta décision est passée.');
     const became = outcomeOf(verdict.act, after, reply);
-    if (after.status === 'pending') return hold(became.text);
+    // A verdict without a reply may still arrive: another one waits for a new reading.
+    if (after.status === 'pending') return reply === 'lost' ? erase(became.text) : hold(became.text);
     erase();
     setOutcome(became);
     if (!restarts(after)) await first();

@@ -733,6 +733,8 @@ A thread takes back one of its own open questions once it no longer matters. Onl
 
 Hands an open question to the owner with its rephrasing (1 to 2000 bytes) and exactly one recommendation: `--recommend <key>` selects an existing option, or `--recommend-text <text>` supplies a nonblank answer (1 to 2000 bytes), including for a question without options. Missing recommendations, both flags together and unknown option keys are refused without changing the question. `fleet context --question <id>` shows the advice, and `fleet answer-question <id> --key <key>` or `--text <text>` takes it. Automatic owner questions and decider failure fallbacks can still arrive without advice. Only escalated questions show in Needs you. Questions also notify after 15 minutes unanswered, even before escalation ([Interruptions](board.md#interruptions)).
 
+`--text` and `--recommend-text` are plain text, stored and shown as typed: write `--recommend-text "It's ready."`. An escape such as `\u0027` belongs only to the JSON of [`fleet question --group`](#linked-questions), and here the owner would read its six characters.
+
 ### fleet answer-worker \<question-id\> [--key \<key\>] [--text \<text\>]
 
 A coordinator thread answers a question one of its live workers asked with `fleet question`. Any other caller or question is refused ([Threads](threads.md#questions-for-the-coordinator)).

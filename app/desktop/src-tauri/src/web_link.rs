@@ -1,3 +1,4 @@
+#[cfg(not(target_os = "android"))]
 use std::process::Stdio;
 
 fn destination(raw: &str) -> Result<tauri::Url, &'static str> {
@@ -21,6 +22,17 @@ fn destination(raw: &str) -> Result<tauri::Url, &'static str> {
     Ok(url)
 }
 
+#[cfg(target_os = "android")]
+#[tauri::command]
+pub async fn open_web_link(
+    url: String,
+    shell: tauri::State<'_, crate::shell::phone::Shell>,
+) -> Result<(), &'static str> {
+    let target = destination(&url)?;
+    shell.open(target.as_str()).await.map_err(|_| "unavailable")
+}
+
+#[cfg(not(target_os = "android"))]
 #[tauri::command]
 pub async fn open_web_link(url: String) -> Result<(), &'static str> {
     let target = destination(&url)?;

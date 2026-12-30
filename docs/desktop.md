@@ -61,6 +61,16 @@ ar p src-tauri/target/release/bundle/deb/*.deb data.tar.gz | tar xzf - -C "$D"
 node tests/demo.mjs --app "$D/usr/bin/fleet-desktop"
 ```
 
+### Build for Android
+
+The same window runs on an Android phone, paired with the host that it reads ([ADR 0064](adr/0064-the-phone-runs-fleet-desktop-over-a-confined-ssh-key.md)). It needs Android 11 and an enrolled fingerprint, or another biometric that Android calls strong: without one, pairing fails.
+
+The `android` job of the [desktop workflow](../.github/workflows/desktop.yml) builds `fleet-android-arm64.apk` for each pull request and keeps it for seven days. Each build has a debug signature of its own, so uninstall the previous one before you install the next, then pair again.
+
+To build it yourself, run `npm run android`. You need the Android SDK and NDK, a JDK 17 and the Rust target `aarch64-linux-android`.
+
+The project is in `app/desktop/src-tauri/gen/android`, and its Kotlin code holds the keys, the fingerprint prompt, the camera and the links. It targets API level 36: from 37 on, an app must [ask the owner](https://developer.android.com/privacy-and-security/local-network-permission) before it reaches a tailnet address.
+
 ## The window
 
 One bar holds the spaces, the search and the source. Under it, **Fleet** has two columns from 1,200 px: you answer in the first one and read in the second one. From 2,200 px a third one tells what moved, or holds the list that you open. **Usine** has the orders on the left and the same conversation on the right. **Mes PR** and **Reviews** keep their own list and detail. A narrower window shows one page, and what you open covers it. The columns of **Fleet** move only when you hide the second one or move the line between two of them. Each column scrolls alone.

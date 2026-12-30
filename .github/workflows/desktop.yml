@@ -91,6 +91,49 @@ jobs:
           path: target/aarch64-apple-darwin/debug/fleet*
           retention-days: 1
 
+  # An APK to try on a phone. The job makes its debug key: only the owner signs a release.
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CARGO_BUILD_WARNINGS: deny
+    defaults:
+      run:
+        working-directory: app/desktop
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - run: npm ci --no-fund --no-audit
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: app/desktop/src-tauri
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build the APK
+        run: NDK_HOME="$ANDROID_NDK_LATEST_HOME" npm run android -- --ci
+      - name: Test the Kotlin side
+        working-directory: app/desktop/src-tauri/gen/android
+        run: ./gradlew testUniversalDebugUnitTest
+      # A library can add its own to both.
+      - name: Check what the APK may do and what other apps can open in it
+        run: |
+          mv src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk fleet-android-arm64.apk
+          analyzer="$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"
+          "$analyzer" manifest permissions fleet-android-arm64.apk | grep -v '^com\.tonours\.' | sort |
+            diff - <(printf 'android.permission.%s\n' CAMERA INTERNET USE_BIOMETRIC)
+          test "$("$analyzer" manifest print fleet-android-arm64.apk | grep -c 'android:exported="true"')" = 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: app/desktop/fleet-android-arm64.apk
+          archive: false
+          retention-days: 7
+
   native:
     permissions:
       contents: read
@@ -215,14 +258,14 @@ jobs:
   # The one desktop verdict. The path of a file does not say whether the window depends on it, so it is always given.
   desktop:
     if: ${{ always() }}
-    needs: [interface, native]
+    needs: [interface, native, android]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
     steps:
       # GitHub can report a matrix as successful when one of its machines never started, so each system signs.
-      - name: Require both jobs on both systems
+      - name: Require both jobs on both systems, and the APK
         run: |
-          test "${{ needs.interface.result }} ${{ needs.native.result }}" = "success success"
+          test "${{ needs.interface.result }} ${{ needs.native.result }} ${{ needs.android.result }}" = "success success success"
           test "${{ join(needs.interface.outputs.*, ' ') }}" = "passed passed"
           test "${{ join(needs.native.outputs.*, ' ') }}" = "passed passed"

@@ -19,6 +19,10 @@ pub mod phone;
 pub mod proofs;
 pub mod proposals;
 pub mod review_request;
+#[cfg(feature = "desktop")]
+pub mod shell;
+#[cfg(feature = "desktop")]
+mod web_link;
 use desktop::{Cursor, Feed, History, HistoryKey};
 
 pub use board::Snapshot;

@@ -56,7 +56,7 @@ class KeysPlugin(private val context: Activity) : Plugin(context) {
   fun publicKey(invoke: Invoke) {
     val args = invoke.parseArgs(PublicKeyArgs::class.java)
     work(invoke) {
-      if (args.make && !store.containsAlias(args.key)) make(args.key)
+      if (args.make) make(args.key)
       val certificate = store.getCertificate(args.key) ?: throw KeyPermanentlyInvalidatedException()
       invoke.resolveBytes(certificate.publicKey.encoded.takeLast(65))
     }

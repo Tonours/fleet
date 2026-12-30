@@ -32,10 +32,6 @@ impl Keystore {
             _ => SignFailure::Unavailable,
         })
     }
-
-    async fn forget(&self) -> Result<(), SignFailure> {
-        self.ask("forget", Value::Null).await
-    }
 }
 
 fn alias(key: Key) -> &'static str {
@@ -46,7 +42,7 @@ fn alias(key: Key) -> &'static str {
 }
 
 impl Keys for Keystore {
-    /// Only a pairing makes keys: the host knows no other one.
+    /// Each pairing makes new keys: a host refuses one that it already has.
     fn public(&self, key: Key) -> BoxFuture<'_, Result<Vec<u8>, SignFailure>> {
         let make = phone::status().is_none();
         Box::pin(self.ask("publicKey", json!({"key": alias(key), "make": make})))
@@ -117,16 +113,8 @@ pub async fn phone_scan(
     })
 }
 
-/// A host refuses a key that it already has, so each pairing brings new ones.
 #[tauri::command]
-pub async fn phone_pair_start(
-    code: String,
-    keystore: State<'_, Keystore>,
-    shell: State<'_, Shell>,
-) -> Result<Pairing, Failure> {
-    if phone::status().is_none() {
-        keystore.forget().await?;
-    }
+pub async fn phone_pair_start(code: String, shell: State<'_, Shell>) -> Result<Pairing, Failure> {
     let model = shell.0.run_mobile_plugin_async("model", ()).await;
     phone::pair_start(code, model.map_err(|_| Failure::Unavailable)?).await
 }
@@ -145,5 +133,5 @@ pub fn phone_pair_cancel() {
 #[tauri::command]
 pub async fn phone_forget(keystore: State<'_, Keystore>) -> Result<(), Failure> {
     phone::forget()?;
-    Ok(keystore.forget().await?)
+    Ok(keystore.ask("forget", Value::Null).await?)
 }

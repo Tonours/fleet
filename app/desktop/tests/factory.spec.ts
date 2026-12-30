@@ -762,7 +762,10 @@ test('The owner reads what an order may change although other names are reserved
   await form.getByLabel('Projet').selectOption('api');
   await expect(request).toHaveAccessibleDescription(/ : \.github, scripts et \.Claude\..* hors d’un ordre\.$/);
   await edit(page);
-  await expect(editor(page).getByLabel('Fichiers et dossiers réservés')).toHaveAccessibleDescription(/ Il ouvre \.claude, .* écris ce nom ici pour le fermer\.$/);
+  const reserved = editor(page).getByLabel('Fichiers et dossiers réservés');
+  await expect(reserved).toHaveAccessibleDescription(/ Il ouvre \.claude, .* écris ce nom ici pour le fermer\.$/);
+  await reserved.fill('.Claude');
+  await expect(reserved).toHaveAccessibleDescription(/ Etabli réserve déjà [^:]*\.$/);
 });
 
 test('Another project says its own reserved names, and never those of the one before', { tag: '@flow' }, async ({ page }) => {

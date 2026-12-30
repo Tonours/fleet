@@ -343,6 +343,7 @@ export function LineEditor({ scope, project, offline }: { scope: Scope; project:
     setSaid(undefined);
   };
   const now: Workflow = written(draft, read.workflow.dismissed);
+  const open = opens({ ...read, workflow: now });
   const made = changes(read.workflow, now, read.recipe.wakes);
   const wrong = mistakes(now);
   const moved = base !== read.revision;
@@ -461,7 +462,7 @@ export function LineEditor({ scope, project, offline }: { scope: Scope; project:
           />
           <span id={id + 'keep'} className={hint}>
             Un nom par ligne. Un ordre qui y touche s’arrête. Etabli réserve déjà {read.recipe.keep.join(', ')}.
-            {!!read.recipe.open?.length && ` Il ouvre ${list.format(read.recipe.open)}, avec une relecture de sécurité à chaque version : écris ce nom ici pour le fermer.`}
+            {!!open.length && ` Il ouvre ${list.format(open)}, avec une relecture de sécurité à chaque version : écris ce nom ici pour le fermer.`}
           </span>
         </label>
         <label className={label}>

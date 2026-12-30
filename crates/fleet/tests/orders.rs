@@ -14,7 +14,7 @@ use fleet::storage::db::{
     NewOrder, NewQuestion, NewThread, NewWake, OrderPhase, PrState, QuestionAnswer, QuestionFrom,
     Resolved, ThreadFields, ThreadPr, ThreadRecord, ThreadResolution, ThreadState, WakeRuleName,
 };
-use fleet::time::{now_ms, parse_ms, skew_clock};
+use fleet::time::{iso_string, now_ms, parse_ms, skew_clock};
 use rusqlite::Connection;
 use serde_json::{Map, Value, json};
 use std::path::Path;
@@ -683,6 +683,23 @@ impl Line {
 
     fn orders(&self) -> Rc<Orders> {
         orders_reading(&self.env, spec(&self.made.clone), Some(&self.gh))
+    }
+
+    /// Whether the thread of the order sleeps, since that many minutes. It cannot
+    /// while a wake is typed to it.
+    fn sleeps(&self, minutes: i64) -> bool {
+        let id = self.thread().id;
+        let storage = &self.env.storage;
+        if !storage.pending_wakes(&id).expect("wakes").is_empty() {
+            return false;
+        }
+        storage
+            .set_thread_state(&id, ThreadState::Sleeping, &ThreadFields::default())
+            .expect("asleep");
+        let since = iso_string(now_ms() - minutes * 60_000);
+        let sql = "UPDATE threads SET slept_at = ? WHERE id = ?";
+        db(&self.env).execute(sql, [since, id]).expect("since then");
+        true
     }
 
     fn commit(&self, file: &str) -> String {
@@ -2166,17 +2183,11 @@ impl Reviewed {
         panic!("a review never ended");
     }
 
-    /// Fleet looks at the order while its thread sleeps, until `seen` says enough.
-    /// A thread cannot sleep while a wake is typed to it.
+    /// Fleet looks at the order while its thread sleeps, for hours already, until
+    /// `seen` says enough.
     async fn asleep(&self, seen: impl Fn(&Value) -> bool) -> Value {
-        let storage = &self.line.env.storage;
-        let id = self.line.thread().id;
         for _ in 0..500 {
-            if storage.pending_wakes(&id).expect("wakes").is_empty() {
-                storage
-                    .set_thread_state(&id, ThreadState::Sleeping, &ThreadFields::default())
-                    .expect("asleep");
-            }
+            self.line.sleeps(300);
             self.orders.sweep().await.expect("sweep");
             let shown = show(&self.orders, &self.line.id);
             if seen(&shown) {
@@ -3571,6 +3582,38 @@ fn an_agent_at_rest_is_woken_with_what_is_left_until_its_owner_has_to_look() {
 }
 
 #[test]
+fn an_agent_that_sleeps_is_woken_as_rarely_as_one_at_rest() {
+    run(async {
+        let made = Reviewed::new().await;
+        made.reports("logic", Some(&report(&["high"], "")));
+        made.submit(&json!({"noThreat": "none"}))
+            .await
+            .expect("handed over");
+        made.settled().await;
+        // Its thread went to sleep after two minutes of rest.
+        let after = async |rest: i64| {
+            for _ in 0..500 {
+                if made.line.sleeps(rest - 2) {
+                    made.orders.sweep().await.expect("sweep");
+                    return show(&made.orders, &made.line.id);
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            panic!("a wake was never typed");
+        };
+        for (woken, rest) in [(0, 3), (1, 9), (2, 27)] {
+            after(rest - 1).await;
+            assert_eq!(wakes(&made.line.env).len(), woken, "{rest} minutes");
+            after(rest).await;
+            assert_eq!(wakes(&made.line.env).len(), woken + 1, "{rest} minutes");
+        }
+        assert!(after(26).await["hold"].is_null(), "it can still answer");
+        assert!(!after(27).await["hold"].is_null());
+        assert_eq!(wakes(&made.line.env).len(), 3);
+    });
+}
+
+#[test]
 fn an_order_put_aside_costs_nothing_until_its_owner_takes_it_up() {
     run(async {
         let made = Reviewed::new().await;
@@ -4082,11 +4125,7 @@ fn a_base_that_conflicts_goes_back_to_the_agent() {
         git(&line.made.seed, &["push", "--quiet", "origin", "HEAD:main"]);
         let refused = json!({"argv": ["api", "-X", "PUT"], "stderr": "merge conflict", "exit": 1});
         github(&line, line.pull(|_| {}), &[refused]);
-        let id = line.thread().id;
-        line.env
-            .storage
-            .set_thread_state(&id, ThreadState::Sleeping, &ThreadFields::default())
-            .expect("asleep");
+        assert!(line.sleeps(300));
         orders.sweep().await.expect("sweep");
         assert_eq!(writes(&line).len(), 1);
         assert!(wakes(&line.env)[0].contains("base.current: main moved"));

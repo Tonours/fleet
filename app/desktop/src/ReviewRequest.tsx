@@ -8,6 +8,7 @@ import { AlertDialog } from '#components/ui/alert-dialog';
 import { Button } from '#components/ui/button';
 import { Input } from '#components/ui/input';
 import { NativeSelect } from '#components/ui/native-select';
+import { Back } from './back';
 import { dateLabel, unsent } from './board';
 import { exchange, operationId } from './dialogue';
 import type { Scope } from './desktop';
@@ -692,6 +693,7 @@ export function ReviewRequest({
           <p>Aucune destination Slack configurée ou disponible.</p>
         ) : prepared ? (
           <>
+            {!busy && <Back close={() => preview(undefined)} />}
             <Summary p={prepared.proposal} />
             <p>Vérifie que cette audience a accès au dépôt et peut voir ces informations.</p>
             <h3>

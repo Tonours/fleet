@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { afternoon, day, every, name, subjects } from './beside';
 import { order } from './factory';
 import { entries } from './queue';
-import { confirm, find, menu, open, result, seedMessages } from './rig';
+import { confirm, find, invitation, menu, open, seedMessages } from './rig';
 import { goBack, pocket, small } from './phone';
 
 test.use({ ...small, timezoneId: 'Europe/Paris' });
@@ -95,7 +95,13 @@ test('a page opened from another space goes back to it', { tag: '@flow' }, async
 
 test('the back button goes back in a result before it closes it', { tag: '@flow' }, async ({ page }) => {
   await pocket(page);
-  const { dialog } = await result(page);
+  const { dialog, panel, send } = await invitation(page);
+  const message = panel.getByLabel('Message de review');
+  await goBack(page);
+  await expect(send).toHaveCount(0);
+  await expect(message).toHaveValue('Peux-tu vérifier les droits ?');
+  await goBack(page);
+  await expect(message).toHaveCount(0);
   const field = dialog.getByRole('textbox', { name: 'Ce qui doit changer' });
   await dialog.getByText('Demander une correction').tap();
   await field.fill('Garde le filtre');

@@ -169,7 +169,7 @@ export function Named({ scope, offline, project, task }: { scope: Scope; offline
     <div role="status" className="text-sm/5 empty:hidden">
       {named.length > 0 && (
         <StatusLabel as="p" tone="warning" className="m-0">
-          Cette demande nomme {list.format(named)}. Aucun ordre n’y touche : si c’est ce qui doit changer, passe par Etabli.
+          Cette demande nomme {list.format(named)}. Aucun ordre n’y touche, même si elle l’autorise : si c’est ce qui doit changer, fais-le faire hors d’un ordre.
         </StatusLabel>
       )}
     </div>
@@ -245,7 +245,7 @@ export function NewOrder({ scope, projects, offline, started }: { scope: Scope; 
             onChange={(e) => change({ task: e.currentTarget.value })}
           />
           <span id={id} className={`${hint} empty:hidden`}>
-            {!!kept?.length && `Fichiers et dossiers réservés : ${list.format(kept)}. Un ordre n’y touche pas. Pour les changer, passe par Etabli, hors d’un ordre.`}
+            {!!kept?.length && `Fichiers et dossiers réservés : ${list.format(kept)}. Un ordre n’y touche pas, même si la demande l’autorise. Fais-les changer hors d’un ordre.`}
           </span>
         </label>
         <Named scope={scope} offline={offline} project={project} task={form.task} />

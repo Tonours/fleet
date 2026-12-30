@@ -69,3 +69,4 @@ Decisions live in this directory. Run `/adr` to record one.
 - [0066](0066-two-failed-plans-reopen-the-choice-to-build-without-approval.md) — Two failed plans reopen the choice to build without approval [accepted]
 - [0067](0067-without-a-required-check-every-check-that-reported-counts.md) — Without a required check, every check that reported counts [accepted]
 - [0068](0068-an-objection-that-only-its-author-answered-waits-for-the-owner.md) — An objection that only its author answered waits for the owner [accepted]
+- [0070](0070-an-order-may-change-claude-for-a-threat-review.md) — An order may change .claude for a Threat review [accepted]

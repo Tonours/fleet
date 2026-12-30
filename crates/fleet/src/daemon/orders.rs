@@ -17,7 +17,7 @@ use crate::storage::db::{
 };
 use crate::time::now_ms;
 use judge::{Judgement, judge};
-use look::Pull;
+use look::{Pull, Reach};
 use page::title_of;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -47,6 +47,8 @@ const TIER: &str = "standard";
 const SCHEMA: i64 = 1;
 /// How a recipe matches the paths that ask for a higher tier, the only way read here.
 const FLOOR_MATCH: &str = "whole-path-part-any-depth-ignore-case";
+/// The one way on for a request that cannot do without a reserved path.
+const WAY_OUT: &str = "ask the owner with `fleet question` to abandon the order, so that this thread carries the change as an ordinary PR: no other answer lifts this";
 /// Wakes that brought nothing before the owner is told.
 const WAKES: usize = 3;
 /// One look is one request, so every order is looked at each minute only.
@@ -77,15 +79,30 @@ struct Floors {
     how: Option<String>,
     #[serde(rename = "high-risk", default)]
     high_risk: Vec<String>,
+    /// Those of `high-risk` that an order may change, for a Threat review of each
+    /// version. An earlier Fleet does not read it, and still refuses them.
+    #[serde(rename = "threat-review", default)]
+    threat_review: Vec<String>,
 }
 
 /// What the order's recipe asks of it.
 struct Asked {
     evidence: Vec<Evidence>,
-    /// The names of files and folders that ask for a higher tier.
-    floors: Vec<String>,
+    floors: Reach,
     /// What its project added when it started.
     added: Workflow,
+}
+
+impl Asked {
+    /// The evidence that a change owes. One that touches an open folder also owes a
+    /// Threat review of each version.
+    fn owed(&self, pull: Option<&Pull>) -> Vec<Evidence> {
+        let mut evidence = self.evidence.clone();
+        if pull.is_some_and(|pull| pull.opened.is_some()) {
+            workflow::ask_threat(&mut evidence);
+        }
+        evidence
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -93,7 +110,7 @@ struct Tier {
     evidence: Vec<Evidence>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 struct Evidence {
     name: String,
     from: String,
@@ -120,15 +137,14 @@ fn asked(recipe: &str) -> Result<Asked, String> {
     if tier.evidence.is_empty() {
         return Err(format!("its {TIER} tier asks for no evidence"));
     }
-    let mut floors = parsed.tier_floors;
+    let floors = parsed.tier_floors;
     if !floors.high_risk.is_empty() && floors.how.as_deref() != Some(FLOOR_MATCH) {
         return Err(format!("its tier_floors do not match by {FLOOR_MATCH}"));
     }
     added.extend(&mut tier.evidence);
-    floors.high_risk.extend_from_slice(&added.keep);
     Ok(Asked {
         evidence: tier.evidence,
-        floors: floors.high_risk,
+        floors: Reach::new(floors.high_risk, &floors.threat_review).keeping(&added.keep),
         added,
     })
 }
@@ -138,13 +154,35 @@ pub(super) fn told(recipe: &str) -> Vec<String> {
     let Ok(asked) = asked(recipe) else {
         return Vec::new();
     };
-    let mut told = asked.added.told();
-    if !asked.floors.is_empty() {
-        told.insert(0, format!(
-            "Some files and folders are out of reach of an order. Change nothing at or under one of these names, at any depth and in any case: {}. When the request cannot do without one, ask the owner before you build.",
-            asked.floors.join(", ")
+    let mut told = Vec::new();
+    let Reach {
+        reserved,
+        open,
+        kept,
+    } = &asked.floors;
+    let all = asked.floors.all();
+    if !all.is_empty() {
+        told.push(format!(
+            "Some files and folders are out of reach of an order. Change nothing at or under one of these names, at any depth and in any case: {}. When the request cannot do without one, build nothing and {WAY_OUT}.",
+            all.join(", ")
         ));
     }
+    if let Some(name) = open.first() {
+        let mut line = format!(
+            "An order may change what is at or under {}, when the request asks for it. Each version then gets a Threat review: `--no-threat` is refused.",
+            open.join(", ")
+        );
+        if let Some(other) = reserved.first() {
+            line += &format!(
+                " Of these names, the first one of a path decides: `{name}/{other}/a` may change, `{other}/{name}/a` may not."
+            );
+        }
+        if !kept.is_empty() {
+            line += &format!(" Out of reach there too: {}.", kept.join(", "));
+        }
+        told.push(line);
+    }
+    told.extend(asked.added.told());
     told
 }
 
@@ -366,11 +404,11 @@ impl Orders {
     fn started(&self, order: &Order, task: &str, created: bool) -> CallResult<Value> {
         let mut shown = self.summary(order)?;
         shown["created"] = Value::Bool(created);
-        let floors = asked(&order.recipe).map_or_else(|_| Vec::new(), |asked| asked.floors);
-        let named = look::named(task, &floors);
+        let named =
+            asked(&order.recipe).map_or_else(|_| Vec::new(), |asked| asked.floors.named(task));
         if !named.is_empty() {
             shown["reserved"] = json!(format!(
-                "the request names {}, which no order may change: such a change goes through Etabli, outside an order",
+                "the request names {}, which no order may change, even when it says so: have such a change made outside an order",
                 named.join(", ")
             ));
         }
@@ -384,7 +422,7 @@ impl Orders {
         })?;
         let facts = self.storage.order_facts(&order.id)?;
         let pull = seen(order);
-        let mut judgement = judge(&asked.evidence, &facts, pull.as_ref());
+        let mut judgement = judge(&asked.owed(pull.as_ref()), &facts, pull.as_ref());
         judgement.hold = judgement.hold.map(|why| why.replace("<id>", &order.id));
         if self.stale(order) {
             judgement.doubt();
@@ -499,7 +537,7 @@ impl Orders {
     fn settle(&self, order: &Order, asked: &Asked, pull: Option<Pull>) -> Result<bool, Look> {
         let seen = pull.as_ref().map(|pull| json!(pull).to_string());
         let facts = self.storage.order_facts(&order.id)?;
-        let judgement = judge(&asked.evidence, &facts, pull.as_ref());
+        let judgement = judge(&asked.owed(pull.as_ref()), &facts, pull.as_ref());
         if seen == order.seen && judgement.phase == order.phase {
             return Ok(self.storage.order(&order.id)?.as_ref() == Some(order));
         }
@@ -712,7 +750,16 @@ impl Orders {
             }
             self.settled(&order.id)?;
         }
-        Ok(json!({ "order": order.id, "plan": digest, "answer": "go" }))
+        let mut answer = json!({ "order": order.id, "plan": digest, "answer": "go" });
+        let named =
+            asked(&order.recipe).map_or_else(|_| Vec::new(), |asked| asked.floors.named(&text));
+        if !named.is_empty() {
+            answer["reserved"] = json!(format!(
+                "the plan names {}, which no order may change. If the change needs it, build nothing and {WAY_OUT}",
+                named.join(", ")
+            ));
+        }
+        Ok(answer)
     }
 
     /// The open order `thread` works on.
@@ -799,16 +846,16 @@ impl Orders {
             let here = self.pushed(&thread.dir).await;
             let ready = match (&pull, here) {
                 (_, Err(why)) => Err(why),
-                (Some(pull), Ok(here)) if pull.state == "OPEN" => {
-                    if pull.head == here {
-                        Ok(pull.clone())
-                    } else {
-                        Err(format!(
-                            "GitHub has {} and this folder {here}: push, then run it again",
-                            pull.head
-                        ))
-                    }
-                }
+                (Some(pull), Ok(here)) if pull.state == "OPEN" => match &pull.opened {
+                    _ if pull.head != here => Err(format!(
+                        "GitHub has {} and this folder {here}: push, then run it again",
+                        pull.head
+                    )),
+                    Some(path) if !body["noThreat"].is_null() => Err(format!(
+                        "it changes {path}, which gets a Threat review: leave `--no-threat` out"
+                    )),
+                    _ => Ok(pull.clone()),
+                },
                 _ => Err("open the draft PR of this branch first".into()),
             };
             let pull = match ready {

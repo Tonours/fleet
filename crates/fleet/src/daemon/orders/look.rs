@@ -99,6 +99,9 @@ pub struct Pull {
     pub change: String,
     /// The first path that asks for more than the order's tier.
     pub raised: Option<String>,
+    /// The first path that asks for a Threat review of each version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opened: Option<String>,
     /// Where the change removes a test or keeps one from running. It proves
     /// nothing wrong: it is what the reviewer and the owner look at first.
     #[serde(default)]
@@ -409,6 +412,7 @@ fn read(now: &[Value], earlier: &[Value]) -> Result<Option<Read>, String> {
             fork: String::new(),
             change: String::new(),
             raised: None,
+            opened: None,
             weakened: Vec::new(),
         },
         commit: commit.clone(),
@@ -423,13 +427,15 @@ fn files(raw: &str) -> impl Iterator<Item = (&str, &str)> {
 }
 
 /// What says two changes are the same. An added archive of a plan is left out:
-/// it is written once the rest is read. A link of that name is no archive.
-fn print(raw: &str) -> String {
+/// it is written once the rest is read. A link of that name is no archive, nor is a
+/// file that asks for a review.
+fn print(raw: &str, floors: &Reach) -> String {
+    let may = floors.rule();
     let kept: Vec<String> = files(raw)
         .filter(|(header, path)| {
             let archive = path.starts_with("docs/plan/") && path.ends_with(".md");
             let added = header.starts_with(":000000 100644 ") && header.ends_with(" A");
-            !(archive && added)
+            !(archive && added) || may(path) == Some(true)
         })
         .map(|(header, path)| format!("{header}\0{path}\0"))
         .collect();
@@ -541,36 +547,118 @@ fn ci(raw: &str) -> Vec<String> {
     found
 }
 
-/// The first of `raw`'s paths with a part that `floors` names, whatever its case.
-fn raised(raw: &str, floors: &[String]) -> Option<String> {
-    let floors: Vec<String> = floors.iter().map(|floor| floor.to_lowercase()).collect();
-    files(raw)
-        .map(|(_, path)| path)
-        .find(|path| {
-            path.split('/')
-                .any(|part| floors.contains(&part.to_lowercase()))
-        })
-        .map(str::to_string)
+/// The names of files and folders that say what an order may change, in any case. Of
+/// the recipe's, the first one of a path decides: an open folder opens what it holds.
+#[derive(Debug)]
+pub struct Reach {
+    /// What no order may change.
+    pub reserved: Vec<String>,
+    /// What an order may, for a Threat review of each version.
+    pub open: Vec<String>,
+    /// What the project reserves itself, in an open folder too.
+    pub kept: Vec<String>,
 }
 
-/// The names of `floors` that a request writes as a path: what `raised` looks for, in a
-/// text. Such a name is a whole part, with a `/` beside it or a dot of its own. Alone,
-/// `workflow` is a word of a sentence.
-pub(super) fn named(request: &str, floors: &[String]) -> Vec<String> {
-    let request = request.to_lowercase();
-    let goes_on = |c: char| c.is_alphanumeric() || ".-_".contains(c);
-    let mut seen = HashSet::new();
-    let written = |floor: &&String| {
-        let floor = floor.to_lowercase();
-        let found = request.match_indices(&floor).any(|(at, _)| {
-            let (before, after) = (&request[..at], &request[at + floor.len()..]);
-            let whole =
-                !before.ends_with(goes_on) && !after.trim_start_matches('.').starts_with(goes_on);
-            whole && (floor.contains('.') || before.ends_with('/') || after.starts_with('/'))
-        });
-        found && seen.insert(floor)
-    };
-    floors.iter().filter(written).cloned().collect()
+fn lowered(names: &[String]) -> Vec<String> {
+    names.iter().map(|name| name.to_lowercase()).collect()
+}
+
+impl Reach {
+    /// `opens` says which of the `reserved` an order may change.
+    pub fn new(reserved: Vec<String>, opens: &[String]) -> Self {
+        let opens = lowered(opens);
+        let opened = |name: &String| opens.contains(&name.to_lowercase());
+        let (open, reserved) = reserved.into_iter().partition(opened);
+        Self {
+            reserved,
+            open,
+            kept: Vec::new(),
+        }
+    }
+
+    /// With what a project reserves itself, an open folder among it.
+    pub fn keeping(mut self, kept: &[String]) -> Self {
+        let lower = lowered(kept);
+        self.open
+            .retain(|name| !lower.contains(&name.to_lowercase()));
+        self.kept = kept.to_vec();
+        self
+    }
+
+    /// Everything that no order may change, as it is written.
+    pub fn all(&self) -> Vec<String> {
+        [&self.reserved[..], &self.kept].concat()
+    }
+
+    /// Says of a path whether an order may change it, when one of its names tells.
+    fn rule(&self) -> impl Fn(&str) -> Option<bool> + use<> {
+        let [reserved, open, kept] = [&self.reserved, &self.open, &self.kept].map(|of| lowered(of));
+        move |path| {
+            let path = path.to_lowercase();
+            let at = |names: &[String]| {
+                path.split('/')
+                    .position(|part| names.iter().any(|name| name == part))
+            };
+            let free = at(&open);
+            let held = at(&reserved).is_some_and(|held| free.is_none_or(|free| held < free));
+            if held || at(&kept).is_some() {
+                return Some(false);
+            }
+            free.map(|_| true)
+        }
+    }
+
+    /// The first of `raw`'s paths that no order may change, and the first of those
+    /// that ask for a Threat review.
+    fn touched(&self, raw: &str) -> (Option<String>, Option<String>) {
+        let may = self.rule();
+        let first = |wanted: bool| {
+            let mut paths = files(raw).map(|(_, path)| path);
+            paths
+                .find(|path| may(path) == Some(wanted))
+                .map(str::to_string)
+        };
+        (first(false), first(true))
+    }
+
+    /// The names that `text` writes as the path of what no order may change: what
+    /// `touched` looks for, in a text. Such a name is a whole part, with a `/` beside it
+    /// or a dot of its own. Alone, `workflow` is a word of a sentence.
+    pub fn named(&self, text: &str) -> Vec<String> {
+        let text = text.to_lowercase();
+        let open = lowered(&self.open);
+        let goes_on = |c: char| c.is_alphanumeric() || ".-_".contains(c);
+        // `@scope` is a part of a path, and the sign of `@.claude/a` is none.
+        let in_open = |before: &str| {
+            let path = before.rsplit(|c| !goes_on(c) && !"/@+".contains(c)).next();
+            path.is_some_and(|path| {
+                path.trim_start_matches(['@', '+'])
+                    .split('/')
+                    .any(|part| open.iter().any(|name| name == part))
+            })
+        };
+        let mut seen = HashSet::new();
+        let mut written = |name: &&String, kept: bool| {
+            let name = name.to_lowercase();
+            let found = text.match_indices(&name).any(|(at, _)| {
+                let (before, after) = (&text[..at], &text[at + name.len()..]);
+                let whole = !before.ends_with(goes_on)
+                    && !after.trim_start_matches('.').starts_with(goes_on);
+                let path = name.contains('.') || before.ends_with('/') || after.starts_with('/');
+                whole && path && (kept || !in_open(before))
+            });
+            found && seen.insert(name)
+        };
+        let mut names: Vec<String> = Vec::new();
+        names.extend(
+            self.reserved
+                .iter()
+                .filter(|name| written(name, false))
+                .cloned(),
+        );
+        names.extend(self.kept.iter().filter(|name| written(name, true)).cloned());
+        names
+    }
 }
 
 impl Orders {
@@ -680,11 +768,7 @@ impl Orders {
     }
 
     /// The order's PR as it stands, none when its branches have none.
-    pub(super) async fn look(
-        &self,
-        order: &Order,
-        floors: &[String],
-    ) -> Result<Option<Pull>, String> {
+    pub(super) async fn look(&self, order: &Order, floors: &Reach) -> Result<Option<Pull>, String> {
         let gh = self.gh.as_deref().ok_or("no [binaries] gh in fleet.toml")?;
         let repo = &order.repo;
         let origin = self.git(repo, &["remote", "get-url", "origin"]).await?;
@@ -774,9 +858,9 @@ impl Orders {
         let from = [fork, &pull.head];
         let args = ["diff-tree", "-r", "-z", "--raw", "--no-renames"];
         let raw = self.git(repo, &[&args[..], &from].concat()).await?;
-        pull.change = print(&raw);
+        pull.change = print(&raw, floors);
         pull.fork = fork.to_string();
-        pull.raised = raised(&raw, floors);
+        (pull.raised, pull.opened) = floors.touched(&raw);
         pull.weakened = match seen {
             Some(seen) if (&seen.fork, &seen.head) == (&pull.fork, &pull.head) => seen.weakened,
             _ => {
@@ -805,7 +889,11 @@ impl Orders {
 
 #[cfg(test)]
 mod tests {
-    use super::{named, raised, weakened};
+    use super::{Reach, print, weakened};
+
+    fn names(of: &[&str]) -> Vec<String> {
+        of.iter().map(ToString::to_string).collect()
+    }
 
     #[test]
     fn a_test_removed_or_kept_from_running_is_named() {
@@ -824,11 +912,21 @@ mod tests {
     }
 
     #[test]
+    fn an_archive_of_a_plan_leaves_the_change_as_it_was_read() {
+        let opens = names(&[".tools"]);
+        let floors = Reach::new(opens.clone(), &opens);
+        let of = |path: &str| print(&format!(":000000 100644 0 b A\0{path}\0"), &floors);
+        assert_eq!(of("docs/plan/20261230-a.md"), print("", &floors));
+        // One that asks for a review is a change like another.
+        assert_ne!(of("docs/plan/.tools/a.md"), print("", &floors));
+    }
+
+    #[test]
     fn a_request_names_what_it_writes_as_a_path() {
-        let floors = ".github agents.md scripts sécurité workflow Scripts";
-        let floors: Vec<String> = floors.split(' ').map(String::from).collect();
+        let reserved = names(&[".github", "agents.md", "scripts", "sécurité", "workflow"]);
+        let floors = Reach::new(reserved, &[]).keeping(&names(&["Scripts"]));
         let none: &[&str] = &[];
-        for (request, names) in [
+        for (request, found) in [
             ("Range `scripts/run.sh` ailleurs.", &["scripts"][..]),
             (
                 "Tout crates/x/Scripts, puis ./workflow.",
@@ -840,13 +938,15 @@ mod tests {
             ("Un `workflow` : test, scripts / build", none),
             ("GitHub, agents, mon-agents.md, agents.md.bak", none),
         ] {
-            assert_eq!(named(request, &floors), names, "{request}");
+            assert_eq!(floors.named(request), found, "{request}");
         }
     }
 
     #[test]
     fn a_path_is_named_when_an_order_may_not_change_it() {
-        let floors = [".github", "agents.md", "Scripts"].map(String::from);
+        let reserved = names(&[".github", "agents.md", "Scripts", ".tools"]);
+        let opens = names(&[".Tools", "docs"]);
+        let floors = Reach::new(reserved, &opens).keeping(&names(&["migrations"]));
         for (path, held) in [
             ("scripts/run.sh", true),
             ("crates/x/SCRIPTS/run.sh", true),
@@ -859,11 +959,34 @@ mod tests {
             ("src/scripts.ts", false),
             ("src/scripts_old", false),
             ("a.github/ci.yml", false),
+            (".tools/run.sh", false),
+            (".tools/x/scripts/run.sh", false),
+            ("a/.TOOLS/AGENTS.md", false),
+            ("scripts/.tools/run.sh", true),
+            (".tools.old/scripts/run.sh", true),
+            (".tools/x/migrations/1.sql", true),
+            (".tools/@scope/scripts/run.sh", false),
+            ("pkg+.tools/scripts/run.sh", true),
         ] {
             let raw = format!(":100644 100644 a b M\0{path}\0");
-            assert_eq!(raised(&raw, &floors).is_some(), held, "{path}");
+            let (raised, opened) = floors.touched(&raw);
+            assert_eq!(raised.is_some(), held, "{path}");
+            let open = path.to_lowercase().contains(".tools/") && !held;
+            assert_eq!(opened.is_some(), open, "{path}");
             let request = format!("Change {path}.");
-            assert_eq!(!named(&request, &floors).is_empty(), held, "{path}");
+            assert_eq!(!floors.named(&request).is_empty(), held, "{path}");
         }
+        // The sign that some write before a path is no part of it.
+        let none: [&str; 0] = [];
+        assert_eq!(floors.named("Look at @.tools/scripts/a.sh"), none);
+        // One name can be written in both places.
+        let both = "Change .tools/scripts/a.sh and scripts/b.sh";
+        assert_eq!(floors.named(both), ["Scripts"]);
+        let raw = ":1 1 a b M\0.tools/a\0:1 1 a b M\0scripts/b\0:1 1 a b M\0docs/c\0";
+        let (raised, opened) = floors.touched(raw);
+        assert_eq!(
+            (raised.as_deref(), opened.as_deref()),
+            (Some("scripts/b"), Some(".tools/a"))
+        );
     }
 }

@@ -375,8 +375,10 @@ pub fn turn(axis: Axis, each: bool, facts: &[OrderFact], pull: &Pull) -> Turn {
             round: usize::try_from(round).unwrap_or(1),
         };
     }
-    // Said once a review was asked, it would hide why that review failed.
+    // Said once a review was asked, it would hide why that review failed. It holds for
+    // no version that owes its own, as an earlier Fleet can have taken it.
     if axis == Axis::Threat
+        && !each
         && on(facts, "review", axis).next().is_none()
         && let Some(why) = handed
             .as_ref()
@@ -820,8 +822,9 @@ impl Orders {
                 continue;
             }
             let each = asked(&order.recipe).is_ok_and(|asked| {
-                let mut all = asked.evidence.iter();
-                all.any(|one| one.name == axis.evidence() && one.each)
+                let owed = asked.owed(Some(&pull));
+                owed.iter()
+                    .any(|one| one.name == axis.evidence() && one.each)
             });
             let Turn::Due { round, failed } = turn(axis, each, &facts, &pull) else {
                 continue;

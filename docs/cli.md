@@ -373,7 +373,7 @@ fleet order abandon o4k2m9x7qa --reason "The plan solves another problem."
 
 `fleet order start` records the order and starts its thread, which writes a plan. The project's file needs `orders: true` ([Configuration](configuration.md#project-files)). The same project, slug, repository and task answer the order already open, with `"created": false`, and start nothing. A task takes at most 64 KiB. The start takes no place in the project's `queue` and does not use its `relay`.
 
-When the task names something the recipe or the project reserves, the answer says what in `reserved`. A name counts as a whole part of a path, such as `skills/fleet/SKILL.md` or `AGENTS.md`, whatever its case, and never as a word of a sentence. The order starts all the same, since the task may only say to leave that file alone. To change it, go through Etabli, outside an order.
+When the task names something the recipe or the project reserves, the answer says what in `reserved`. A name counts as a whole part of a path, such as `skills/fleet/SKILL.md` or `AGENTS.md`, whatever its case, and never as a word of a sentence. The order starts all the same, since the task may only say to leave that file alone. A task that allows the change lifts nothing: have it made outside an order.
 
 The order keeps the text and digest of `workflow/runtime/factory-recipe.json`, read in the Claude home where Etabli installs it. A later recipe does not change an open order. A missing recipe, or one with another `schema_version`, refuses the start.
 
@@ -398,7 +398,8 @@ About once a minute, the daemon reads the PRs of the order's branches on GitHub 
 - When the base branch requires none, [every check that reported](factory.md#when-the-base-requires-no-check) on the last commit counts instead. From its start, `caution` says that such an order proves less.
 - The branch must hold the last commit of its base before the order is `ready`. A new base takes `ready` back, and so does a new push until its own evidence is in.
 - An order is held for you, with the reason in `hold`, when its PR is closed, when its branch has several open PRs, when no check ran and the base branch requires none, when two reviewers failed, or when only its agent answered what the [last round of a review](#reviews-of-an-order) blocks on.
-- A change that touches a path the recipe or the project reserves shows `paths.reserved`, and gets no review. Its agent is told these names when it starts. It puts the file back, or asks you.
+- A change that touches a path the recipe or the project reserves shows `paths.reserved`, and gets no review. Its agent is told these names when it starts, and again when its plan names one. It puts the file back, or asks you to abandon the order: no other answer lifts this.
+- A change that touches a folder the recipe opens, such as `.claude`, stays on the line with all that this folder holds. Each version owes a Threat review, and `--no-threat` is refused ([ADR 0070](adr/0070-an-order-may-change-claude-for-a-threat-review.md)).
 - When GitHub or git cannot be read, the order stays as it was. Once a PR was read, `stale` is then true, `next` says why, and the evidence taken from that read is `unread` until the next one.
 
 When the agent rests while the next piece is its own, Fleet wakes it with the list of what is missing: after 3 minutes, then 9, then 27, or at once when its thread sleeps. Work left in the background of its pane makes it wait the 27 minutes. Nothing wakes it while a check or a review runs, one of its jobs runs, or its question waits for you. After three wakes for the same thing that brought nothing new, the order is held for you. `fleet order retry <id>` starts over.
@@ -428,7 +429,7 @@ Shows the line of a project: the evidence and the floors of Etabli's recipe, and
 | Key | What it asks | Limit |
 |---|---|---|
 | `steps` | One thing the agent does and reports at each version, as `{"name", "ask"}`. It becomes the evidence `step.<name>`, shown as `declared` | 5 |
-| `keep` | Names of files and folders, at any depth, that no order may change. They add to the recipe's | 20 |
+| `keep` | Names of files and folders, at any depth, that no order may change. They add to the recipe's, and hold in a folder that it opens | 20 |
 | `threatAlways` | A Threat review of each version handed over, whatever its agent says | |
 | `reviewers` | The families to ask first, among those that did not write the change | 10 |
 | `wakes` | Wakes that bring nothing before you are told | 1 to 3 |

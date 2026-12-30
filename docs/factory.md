@@ -26,7 +26,9 @@ No model decides where an order stands. The daemon reads the plan, the PR, the c
 
 Start one with [`fleet order start`](cli.md#fleet-order-start-fleet-order-show-and-fleet-order-abandon), or with **Nouvel ordre** in [**Usine**](desktop.md#usine). Write the request as you would write a ticket: what must be true once it is done, and what must not change.
 
-Some files and folders are out of reach of an order, such as `.github`: a change to them goes through Etabli, outside an order. **Nouvel ordre** lists them, and both ways to start say when your request names one. Neither holds the start back.
+Some files and folders are out of reach of an order, such as `.github`, even when the request allows the change: have it made outside an order. **Nouvel ordre** lists them, and both ways to start say when your request names one. Neither holds the start back.
+
+Etabli's recipe opens `.claude` to orders, with all that it holds. Each version of such a change gets a Threat review ([ADR 0070](adr/0070-an-order-may-change-claude-for-a-threat-review.md)). To close it for a project, reserve it in the [line of that project](cli.md#fleet-order-workflow-project).
 
 A Linear ticket that you approve can start as an order too, from Linear or from `@fleet fix` in Slack: turn it on for a team in [Linear intake](linear.md#tickets-for-the-factory).
 
@@ -56,7 +58,7 @@ Fleet counts the tokens of an order that no cache gave, in the whole and in each
 
 | Reason | What to do |
 | --- | --- |
-| Its agent asks for a reserved path, such as `.github` | Do that part yourself, or abandon the order |
+| Its agent asks for a reserved path, such as `.github` | Abandon the order: its agent, branch and PR stay, and it carries the change as an ordinary PR. Or do that part yourself |
 | No check ran, and the base branch requires none | Take the PR out of draft if its CI skips drafts, start a workflow on its branch, or add one to the base branch and merge that branch into the PR. The order then goes on by itself |
 | Two reviewers failed | Mend why, such as an expired login, then `fleet order retry` |
 | The second round of a review blocks, and only the agent answered it | Read the objection and the answer, which nobody checked. `fleet order retry` has the change checked once more, or merge the PR on GitHub as it is ([ADR 0068](adr/0068-an-objection-that-only-its-author-answered-waits-for-the-owner.md)) |

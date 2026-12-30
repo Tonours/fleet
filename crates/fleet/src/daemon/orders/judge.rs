@@ -5,7 +5,7 @@ use super::drive::{stalled, suspended};
 use super::look::{CheckState, Pull};
 use super::review::{Axis, Turn, attack_tests, turn};
 use super::workflow::step_of;
-use super::{Evidence, last, plan_digest};
+use super::{Evidence, WAY_OUT, last, plan_digest};
 use crate::storage::db::{OrderFact, OrderPhase};
 use serde::Serialize;
 use serde_json::Value;
@@ -298,7 +298,7 @@ fn reserved(pull: &Pull) -> Option<Piece> {
         ask: None,
         state: Standing::Missing,
         why: Some(format!(
-            "it changes {path}, which no order may: put it back as it is on {}, or ask the owner with `fleet question` when the request cannot do without it",
+            "it changes {path}, which no order may: put it back as it is on {}. When the request cannot do without it, {WAY_OUT}",
             pull.base
         )),
         contested: 0,

@@ -243,7 +243,7 @@ const said: [RegExp, (...values: string[]) => string][] = [
   [/^(.+)\. Mend it, then `fleet order retry .*`$/s, (why) => `${say(why)}. Corrige la cause, puis relance les relectures`],
   [/^PR #(\d+) is closed: reopen it or abandon the order$/, (n) => `La PR #${n} est fermée. Rouvre-la ou abandonne l’ordre`],
   [/^its branch has (\d+) open PRs: keep one$/, (n) => `Sa branche a ${n} PR ouvertes. Gardes-en une seule`],
-  [/^it changes (.+), which no order may: put it back .+$/, (path) => `Il touche ${path}, réservé. Son agent doit le remettre comme il était, ou te demander`],
+  [/^it changes (.+), which no order may: put it back .+$/, (path) => `Il touche ${path}, réservé. Son agent doit le remettre comme il était. Si la demande en a besoin, abandonne l’ordre : la PR reste, hors de la ligne`],
   // An older daemon holds every order of such a branch.
   [
     /^(.+) requires no status check, so nothing proves the change: add a rule on GitHub$/,

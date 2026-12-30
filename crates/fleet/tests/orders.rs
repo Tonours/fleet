@@ -988,6 +988,8 @@ fn an_order_is_held_for_its_owner_when_no_more_work_can_help() {
             assert_eq!(raised["evidence"][0]["name"], "paths.reserved");
             let next = raised["next"]["action"].as_str().expect("next");
             assert!(next.contains(path), "{next}");
+            // Nothing records a yes: what it asks for has to be a way out.
+            assert!(next.contains("to abandon the order"), "{next}");
             assert_eq!(raised["next"]["who"], "agent");
             assert_eq!(raised["phase"], "reviewing");
             git(&line.dir, &["reset", "--quiet", "--hard", &clean]);
@@ -4345,11 +4347,30 @@ fn a_request_that_names_a_reserved_path_is_told_so_and_starts() {
             assert_eq!(shown["created"], created);
             assert_eq!(
                 shown["reserved"],
-                "the request names scripts, Migrations, which no order may change: such a change goes through Etabli, outside an order"
+                "the request names scripts, Migrations, which no order may change, even when it says so: have such a change made outside an order"
             );
         }
         let shown = start("rewrite", plain).await;
         assert!(shown.get("reserved").is_none(), "{shown}");
+    });
+}
+
+#[test]
+fn a_plan_that_names_a_reserved_path_is_told_so_before_the_build() {
+    run(async {
+        let line = Line::new(PROVEN).await;
+        let plan = |text: &str| {
+            let text = format!("- Status: READY\n{text}\n");
+            std::fs::write(Path::new(&line.dir).join("PLAN.md"), text).expect("plan");
+            line.orders().plan(&line.thread()).expect("go")
+        };
+        let told = plan("- `scripts/ci.sh`: run the checks twice");
+        assert_eq!(told["answer"], "go");
+        let why = told["reserved"].as_str().expect("what it cannot do");
+        assert!(why.starts_with("the plan names scripts, "), "{why}");
+        assert!(why.contains("to abandon the order"), "{why}");
+        let told = plan("- `src/ci.rs`: run the checks twice");
+        assert!(told.get("reserved").is_none(), "{told}");
     });
 }
 
@@ -4606,6 +4627,107 @@ fn a_project_that_asks_a_threat_review_of_every_change_gets_one_for_each() {
             let calls = made.calls();
             let read = calls.iter().filter(|call| call.starts_with("threat"));
             assert_eq!(read.count(), threats, "{calls:?}");
+        }
+    });
+}
+
+/// What `REVIEWED` asks, where the recipe reserves three names and opens one of them.
+fn opened() -> String {
+    let mut recipe: Value = serde_json::from_str(REVIEWED).expect("a recipe");
+    recipe["tier_floors"] = json!({"match": "whole-path-part-any-depth-ignore-case",
+        "high-risk": [".claude", "scripts", "skills"], "threat-review": [".claude"]});
+    recipe.to_string()
+}
+
+#[test]
+fn an_order_changes_an_open_folder_for_a_threat_review_of_each_version() {
+    run(async {
+        let made = Reviewed::on(&opened(), None).await;
+        let handoff = made.line.env.panes.prompts.borrow()[0].text.clone();
+        for told in [
+            "in any case: scripts, skills.",
+            "`.claude/scripts/a` may change, `scripts/.claude/a` may not.",
+        ] {
+            assert!(handoff.contains(told), "{told}: {handoff}");
+        }
+        made.reports("logic", Some(&report(&[], "")));
+        made.reports("threat", Some(&report(&[], "")));
+        // Its agent judges a change that leaves the folder alone.
+        let label = json!({"noThreat": "only a label changes"});
+        made.submit(&label).await.expect("handed over");
+        assert_eq!(made.settled().await["phase"], "ready");
+        assert_eq!(made.read("threat"), 0);
+
+        let paths = [
+            ".claude/skills/verify/SKILL.md",
+            ".claude/skills/verify/scripts/run.sh",
+        ];
+        for (at, path) in paths.iter().enumerate() {
+            made.line.commit(path);
+            let label = json!({"noThreat": "only a skill", "findings": "none"});
+            let refused = made.submit(&label).await.expect_err("a Threat review");
+            assert!(refused.message().contains(paths[0]), "{refused}");
+            // What was read counts all the same.
+            let shown = show(&made.orders, &made.line.id);
+            assert_ne!(shown["phase"], "ready", "{shown}");
+            let none = json!({"findings": "none"});
+            made.submit(&none).await.expect("handed over");
+            let shown = made.settled().await;
+            assert_eq!(shown["phase"], "ready", "{shown}");
+            assert_eq!(state_of(&shown, "review.threat"), "given");
+            assert_eq!(made.read("threat"), at + 1);
+        }
+
+        // Another reserved name comes first there: the folder opens nothing.
+        made.line.commit("scripts/.claude/run.sh");
+        made.line.answer(&[made.line.pull(|_| {})]);
+        let shown = made.sweep().await;
+        let next = shown["next"]["action"].as_str().expect("next");
+        assert!(next.contains("scripts/.claude/run.sh"), "{next}");
+    });
+}
+
+#[test]
+fn a_threat_review_said_useless_to_an_earlier_fleet_is_asked_all_the_same() {
+    run(async {
+        // It did not read what its recipe opens.
+        let read = opened().replace("threat-review", "unknown");
+        let made = Reviewed::on(&read, None).await;
+        made.reports("logic", Some(&report(&[], "")));
+        made.reports("threat", Some(&report(&[], "")));
+        made.line.commit(".claude/skills/verify/SKILL.md");
+        let label = json!({"noThreat": "only a skill"});
+        made.submit(&label).await.expect("handed over");
+        assert_eq!(
+            made.settled().await["evidence"][0]["name"],
+            "paths.reserved"
+        );
+        db(&made.line.env)
+            .execute("UPDATE factory_orders SET recipe = ?1", [opened()])
+            .expect("the update");
+        let shown = made.sweep().await;
+        assert_eq!(made.read("threat"), 1, "{shown}");
+        assert_eq!(shown["phase"], "ready", "{shown}");
+    });
+}
+
+#[test]
+fn a_project_keeps_what_its_recipe_opens() {
+    run(async {
+        for (keep, told) in [
+            (".claude", "in any case: scripts, skills, .claude."),
+            ("Skills", "Out of reach there too: Skills."),
+        ] {
+            let made = Reviewed::on(&opened(), Some(&json!({"keep": [keep]}))).await;
+            let handoff = made.line.env.panes.prompts.borrow()[0].text.clone();
+            assert!(handoff.contains(told), "{told}: {handoff}");
+            made.line.commit(".claude/skills/verify/SKILL.md");
+            made.line.answer(&[made.line.pull(|_| {})]);
+            let shown = made.sweep().await;
+            assert_eq!(
+                shown["evidence"][0]["name"], "paths.reserved",
+                "{keep}: {shown}"
+            );
         }
     });
 }

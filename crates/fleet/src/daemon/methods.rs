@@ -50,6 +50,7 @@ pub(super) struct MethodDeps<'a> {
     pub log: Rc<dyn Fn(&str)>,
     pub mode_fn: Rc<dyn Fn() -> CallResult<Value>>,
     pub options: &'a DaemonOptions,
+    pub push: Option<Rc<super::push::Push>>,
     pub panes: Rc<Panes>,
     pub pane_state: PaneStateFn,
     pub pause_fn: Rc<dyn Fn() -> CallResult<Value>>,
@@ -212,6 +213,7 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
         log,
         mode_fn,
         options,
+        push,
         panes,
         pane_state,
         pause_fn,
@@ -446,6 +448,7 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
                     "slack": slack
                         .get()
                         .map_or_else(|| super::slack::SlackStatus::Off.to_string(), |slack| slack.status()),
+                    "push": push.as_ref().map_or_else(|| "off".to_string(), |push| push.status()),
                 }))
             }),
         );

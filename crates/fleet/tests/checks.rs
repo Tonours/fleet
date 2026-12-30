@@ -98,6 +98,7 @@ fn fleet(agents: Vec<AgentSpec>, projects: Vec<ProjectSpec>) -> FleetConfig {
         host: Host::default(),
         linear: None,
         slack: None,
+        firebase: None,
     }
 }
 

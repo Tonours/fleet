@@ -1,8 +1,9 @@
 //! The lines of the phones in `~/.ssh/authorized_keys`. Every other byte of that file is the owner's.
 
-use super::{Key, is_id, private_dir, replace};
+use super::{Key, is_id};
 use crate::errno::{fs_message, is_not_found};
 use crate::peer::native::current_uid;
+use crate::phones::{private_dir, replace};
 use std::fs::{self, OpenOptions};
 use std::io::Read;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};

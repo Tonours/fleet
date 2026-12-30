@@ -555,7 +555,7 @@ version. Parameters below are required unless marked optional. Use the
 | `schedule-show` | `owner` | `id` | `task`, `instructions`, `history`, `editor` | `internal` |
 | `series` | `any` | None | `from` and 24 hourly entries (number or null) in `wakes`, `ticksOk`, `ticksFailed`, `tokens` (one-shot sessions), `socketMs` (mean, except `ask`, `ask-thread`) | `internal` |
 | `settle` | `owner` | `id`, `outcome` of `done` or `failed`, optional owner-only `via` (`cli` or `board`) | Updated proposal record | `internal` |
-| `status` | `public` | None | Stable fields are integer `pid` and boolean `paused`. Diagnostics such as `run`, `previousRun`, `storage`, `mode`, `modeError` and `slack` are internal. | `stable` |
+| `status` | `public` | None | Stable fields are integer `pid` and boolean `paused`. Diagnostics such as `run`, `previousRun`, `storage`, `mode`, `modeError`, `slack` and `push` are internal. | `stable` |
 | `thread-cost` | `any` | `id` | Cost breakdown for a thread | `internal` |
 | `thread-done` | `session` | None for a discussion. Optional string `evidence` for any other thread. | `thread`, `outcome: "resolving"` (discussion) or `"claimed"` | `internal` |
 | `thread-follow` | `any` | `id`, `source`, `key` | Source subscription for the thread | `internal` |

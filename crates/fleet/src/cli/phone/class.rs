@@ -10,12 +10,13 @@ pub(super) enum Class {
     Opening,
     Everyday,
     Decision,
-    /// For the everyday key, and answered by the bridge itself.
-    Attachment,
+    /// For the everyday key and the source `local`, and answered by the bridge itself.
+    Own,
 }
 
 pub(super) const SAVE: &str = "phone-attachment-save";
 pub(super) const READ: &str = "phone-attachment-read";
+pub(super) const PUSH: &str = "phone-push";
 
 pub(super) fn class(method: &str, params: &Value) -> Option<Class> {
     let act = params["act"].as_str().unwrap_or_default();
@@ -77,7 +78,7 @@ pub(super) fn class(method: &str, params: &Value) -> Option<Class> {
             | "desktop-watch",
             ..,
         ) => Class::Everyday,
-        (SAVE | READ, ..) => Class::Attachment,
+        (SAVE | READ | PUSH, ..) => Class::Own,
         _ => return None,
     })
 }

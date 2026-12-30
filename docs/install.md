@@ -24,7 +24,7 @@ Each GitHub release also carries the five binaries for Apple silicon and for Lin
 
 - A user session run by systemd, or setup refuses, and a kernel 6.5 or later, or the daemon does not start. x86-64, or ARM64, which is built from source and not tested by the CI.
 - To build: a C compiler, `pkg-config` and OpenSSL's development files (`sudo apt install build-essential pkg-config libssl-dev` on Debian and Ubuntu, `sudo pacman -S base-devel openssl` on Arch).
-- `secret-tool` (`libsecret-tools` on Debian and Ubuntu, `libsecret` on Arch) and a running keyring, for the Linear key and the Slack tokens.
+- `secret-tool` (`libsecret-tools` on Debian and Ubuntu, `libsecret` on Arch) and a running keyring, for the Linear key, the Slack tokens and the Firebase key.
 - `notify-send` (`libnotify-bin` on Debian and Ubuntu, `libnotify` on Arch) and a notification server, for the alerts.
 - `/usr/bin/bwrap`, from `bubblewrap`, for [Acting Ahead](superagent.md#acting-ahead) only.
 

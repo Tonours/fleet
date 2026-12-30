@@ -8,7 +8,7 @@ use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use common::database::place_database;
 use common::support::{Setup, bind_mount, call, in_mount_namespace, run};
-use common::{temp_dir, write_program};
+use common::{google_services, temp_dir, write_program};
 use fleet::daemon::daemon::start_daemon;
 use regex::Regex;
 use serde_json::{Value, json};
@@ -538,6 +538,19 @@ impl Host {
         self.read("home/.ssh/authorized_keys")
     }
 
+    /// Gives the owner a Firebase project.
+    fn firebase(&self) {
+        let services = self.path("home/.config/fleet/google-services.json");
+        let folder = services.parent().expect("folder");
+        fs::create_dir_all(folder).expect("folder");
+        fs::write(&services, google_services().to_string()).expect("services");
+        let toml = format!(
+            "timezone = \"UTC\"\n[binaries]\nherdr = \"/bin/sh\"\nclaude = \"/bin/sh\"\n[firebase]\ngoogle_services = \"{}\"\n",
+            services.display()
+        );
+        fs::write(folder.join("fleet.toml"), toml).expect("fleet.toml");
+    }
+
     /// Makes a key and gives its public half, a type and its base64.
     fn key(&self, name: &str, kind: &str) -> String {
         let made = Command::new("ssh-keygen")
@@ -788,6 +801,20 @@ fn a_phone_goes_from_its_code_to_its_revocation_through_sshd() {
     assert_eq!(channel.ask("hello")["result"], "hello");
     assert_eq!(channel.ask("desktop-read")["result"], "desktop-read");
     assert_eq!(channel.ask("approve")["code"], "decision_key");
+    let push = json!({"id": 1, "method": "phone-push", "params": {"fid": "of-this-phone"}});
+    assert_eq!(channel.say(&push).expect("a reply")["code"], "error");
+    host.firebase();
+    assert_eq!(
+        channel.say(&push).expect("a reply")["result"],
+        json!({"firebase": {
+            "project": "owner-alerts",
+            "sender": "123456789012",
+            "app": "1:123456789012:android:fleet",
+            "key": "a-key-of-fleet",
+        }})
+    );
+    let (_, listed, _) = host.phone(&["list"], "");
+    assert!(listed.ends_with("  Pixel 9 (alerts)\n"), "{listed}");
     let (_ssh, mut other) = sshd.channel(&mut sshd.client("everyday"), "id");
     assert_eq!(other.next().expect("a refusal")["code"], "forbidden");
 
@@ -815,6 +842,7 @@ fn a_phone_goes_from_its_code_to_its_revocation_through_sshd() {
     assert!(ok);
     assert_eq!(open.end().code(), Some(255), "its connection ends with it");
     assert_eq!(host.keys(), OWNERS);
+    assert!(!host.read("data/phones.json").contains("of-this-phone"));
     fs::write(
         host.path("home/.ssh/authorized_keys"),
         of("everyday", &everyday),

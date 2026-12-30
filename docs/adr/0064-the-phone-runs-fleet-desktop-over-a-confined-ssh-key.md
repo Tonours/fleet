@@ -42,4 +42,4 @@ The exact terms are in [the link between the phone and the host](../spec/phone-l
 - The limit of ADR 0053 stays: a hostile process of the same user can add its own key.
 - An APK has to be signed and installed by hand, and its signing key kept.
 - Shortcuts and zoom have no use on a phone. Showing an agent in herdr moves the screen of the host.
-- Notifications come later: without a push service, Android only lets the app look from time to time. Slack keeps alerting.
+- Notifications come later: without a push service, Android only lets the app look from time to time. Slack keeps alerting. [ADR 0071](0071-the-phone-is-alerted-through-the-owners-firebase-project.md) adds them.

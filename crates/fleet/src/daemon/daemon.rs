@@ -1129,6 +1129,7 @@ pub struct Daemon {
     prs: Option<Rc<super::prs::Prs>>,
     automations: Rc<super::automations::Automations>,
     slack: Option<Rc<super::slack::Slack>>,
+    push: Option<Rc<super::push::Push>>,
     decider: Rc<super::decider::Decider>,
     event_router: Rc<super::event_router::EventRouter>,
     ahead: Rc<super::ahead::Ahead>,
@@ -2226,6 +2227,16 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         }),
         has_interlocutor: config.agents.iter().any(|agent| agent.name == INTERLOCUTOR),
     });
+    let push = config.firebase.clone().map(|firebase| {
+        super::push::Push::new(super::push::PushOptions {
+            config: firebase,
+            curl: config.binaries.curl().to_string(),
+            security: config.binaries.security().to_string(),
+            health: health.clone(),
+            log: Rc::clone(&log),
+            look_ms: options.interrupt_sweep_ms,
+        })
+    });
     let ladder = super::ladder::create_ladder(super::ladder::LadderDeps {
         storage: Rc::clone(&storage),
         pane_state: Rc::clone(&pane_state),
@@ -2489,6 +2500,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         log: Rc::clone(&log),
         mode_fn: Rc::clone(&mode_fn),
         options: &options,
+        push: push.clone(),
         panes: Rc::clone(&panes),
         pane_state: Rc::clone(&pane_observe),
         pause_fn: Rc::clone(&pause_fn),
@@ -3660,6 +3672,9 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         slack.start();
         slack.start_reader();
     }
+    if let Some(push) = &push {
+        push.start();
+    }
     let held: super::automations::HeldEvent = {
         let prs = prs.clone();
         Rc::new(move |event: OwnerEvent| {
@@ -3805,6 +3820,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         prs,
         automations,
         slack,
+        push,
         decider,
         event_router,
         ahead,
@@ -3964,6 +3980,12 @@ impl Daemon {
             trace.begin(
                 "slack",
                 self.slack
+                    .clone()
+                    .map(|part| async move { part.stop().await }),
+            ),
+            trace.begin(
+                "push",
+                self.push
                     .clone()
                     .map(|part| async move { part.stop().await }),
             ),

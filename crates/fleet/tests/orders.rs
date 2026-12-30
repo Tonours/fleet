@@ -4319,6 +4319,41 @@ fn a_project_line_is_saved_whole_and_only_over_what_was_read() {
 }
 
 #[test]
+fn a_request_that_names_a_reserved_path_is_told_so_and_starts() {
+    run(async {
+        let made = repos();
+        let env = setup(vec![spec(&made.clone)]);
+        recipe(&env, PROVEN);
+        let orders = orders(&env, spec(&made.clone));
+        set_line(&orders, &Value::Null, &json!({"keep": ["Migrations"]})).expect("saved");
+        let named = "Leave scripts/ci.sh and db/migrations/1.sql as they are.";
+        let plain = "Rewrite the scripts of the migrations.";
+
+        let line = |asked: Value| orders.window_line(Some(&asked)).expect("an answer");
+        let ask = |task: &str| line(json!({"project": "p1", "task": task}))["named"].clone();
+        assert_eq!(ask(named), json!(["scripts", "Migrations"]));
+        assert_eq!(ask(plain), json!([]));
+        assert!(line(json!({"project": "p1"})).get("named").is_none());
+        assert!(line_of(&orders).get("named").is_none());
+
+        let start = async |slug: &str, task: &str| {
+            let asked = params(&[("slug", json!(slug)), ("task", json!(task))]);
+            orders.start(Some(&asked)).await.expect("it starts")
+        };
+        for created in [true, false] {
+            let shown = start("tidy", named).await;
+            assert_eq!(shown["created"], created);
+            assert_eq!(
+                shown["reserved"],
+                "the request names scripts, Migrations, which no order may change: such a change goes through Etabli, outside an order"
+            );
+        }
+        let shown = start("rewrite", plain).await;
+        assert!(shown.get("reserved").is_none(), "{shown}");
+    });
+}
+
+#[test]
 fn a_line_that_cannot_be_read_starts_no_order_and_can_be_mended() {
     run(async {
         let made = repos();

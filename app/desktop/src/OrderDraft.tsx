@@ -1,7 +1,7 @@
 import { createContext, useContext, useState } from 'react';
 import { Button } from '#components/ui/button';
 import type { Scope } from './desktop';
-import { Problem, useAct } from './FactoryLine';
+import { Named, Problem, useAct } from './FactoryLine';
 import { draftOf, sameAs, type OrderDraft } from './factory';
 import type { Orders } from './useOrders';
 
@@ -37,6 +37,7 @@ function Draft({ draft, desk: { scope, orders, offline, open } }: { draft: Order
       </p>
       <p className="m-0 whitespace-pre-wrap">{task}</p>
       {!order && page && !takes && <p className="m-0 text-sm/5 text-muted-foreground">Le projet {project} ne prend pas d’ordre.</p>}
+      {!order && takes && <Named scope={scope} offline={offline} project={project} task={task} />}
       <Problem>{problem}</Problem>
       {order ? (
         <Button variant="outline" className="justify-self-start" onClick={() => open(order)}>

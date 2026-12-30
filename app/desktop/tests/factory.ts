@@ -1,4 +1,4 @@
-import type { Act, Effect, Lesson, ProjectLine, Workflow } from '../src/line';
+import type { Act, Effect, Lesson, LineAPI, ProjectLine, Workflow } from '../src/line';
 import type { FullOrder, OrderAPI, OrderPage, OrderPhase, OrderRow, Piece, Study, Tally } from '../src/factory';
 
 type Request = OrderAPI['orders'][0];
@@ -67,6 +67,9 @@ export function factoryPeer(now: number) {
     study: undefined as Study | undefined,
     /** Why the next act or line is refused. */
     refusal: undefined as string | undefined,
+    /** What was asked of the lines, and whether the daemon is from before `task`, which it then refuses. */
+    asked: [] as LineAPI['line'][0][],
+    older: false,
     handle,
     line,
     act,
@@ -94,7 +97,9 @@ export function factoryPeer(now: number) {
       next: from + shown.length < closed.length ? shown.at(-1)!.id : null,
     } satisfies OrderPage;
   }
-  function line(q: { project: string; revision?: string; workflow?: Workflow }): ProjectLine {
+  function line(q: LineAPI['line'][0]): ProjectLine | string {
+    peer.asked.push(q);
+    if (q.task !== undefined && peer.older) return 'unavailable';
     const known = (peer.lines[q.project] ??= { revision: null, workflow: plain });
     let refused = q.workflow ? (peer.refusal ?? null) : null;
     if (q.workflow && (q.revision ?? null) !== known.revision) {
@@ -104,15 +109,17 @@ export function factoryPeer(now: number) {
       peer.lines[q.project] = { revision: `r${Number(known.revision?.slice(1) ?? 0) + 1}`, workflow: q.workflow };
     }
     const now = peer.lines[q.project];
+    const keep = ['.github', 'scripts'];
     return {
       version: 1, project: q.project, file: `/config/workflows/${q.project}.json`, revision: now.revision,
       problem: now.problem ?? null, refused, workflow: now.workflow,
       lessons: peer.lessons.filter(({ id }) => !now.workflow.dismissed.includes(id)), effects: peer.effects, families: ['anthropic', 'openai', 'zai'],
+      named: [...keep, ...now.workflow.keep].filter((name) => q.task?.includes(`${name}/`)),
       recipe: {
         evidence: names.filter((name) => name !== 'base.current').map((name) => ({
           name, when: { 'review.threat': 'threat-trigger', 'review.attack_tests': 'threat-lists-tests' }[name] ?? null,
         })),
-        keep: ['.github', 'scripts'], wakes: 3,
+        keep, wakes: 3,
       },
     };
   }

@@ -312,7 +312,8 @@ GitHub nothing and moves nothing.
 `desktop-line` reads the line of one `project`, or replaces what the project asks on top of the
 recipe. To replace it, pass the whole `workflow`, each key present, and the `revision` that was read, absent when it
 was null. Its reply has the `lessons` that the last orders propose, each with what to `add` and the `orders` it
-comes from, and the `effects` of what the line already answers. `desktop-order` acts on one order: `act` is `start` with `project`, `slug`, `task`
+comes from, and the `effects` of what the line already answers. With `task`, the text of a request, it also has `named`: the
+names of `recipe.keep` and `workflow.keep` that this text writes as a path. Older daemons refuse `task`: say nothing then. `desktop-order` acts on one order: `act` is `start` with `project`, `slug`, `task`
 and, when the project has several, `repo`, `retry` with `id`, `abandon` or `suspend` with `id` and `reason`, `resume` with `id`, `study` alone, or `improve` or `dismiss` with the `id` of an improvement. `improve` answers the order or the thread it started. A second `start` with the same request
 answers the order that goes on or that was delivered, even when a later one was abandoned: its change is in.
 To have it done once more, use `fleet order start`. A request with only abandoned orders starts again,
@@ -466,7 +467,7 @@ version. Parameters below are required unless marked optional. Use the
 | `desktop-access` | `owner-terminal` | `epoch` alone, or with `instance` and exactly one of `cursor` or `row` (`reference`) | [Access checks](#access-checks) page, exact selection, `stale`, `busy` or `timedOut` | `internal` |
 | `desktop-blockages` | `owner-terminal` | `epoch` alone, or with `instance` and `cursor` | [Blocked agents](#blocked-agents) page, `stale` or `busy` | `internal` |
 | `desktop-orders` | `owner-terminal` | Nothing, or exactly one of `before` (a closed order), `after` (the `mark` of a page) or `order` | [Orders](#orders) page or one order in full. Version 1 | `internal` |
-| `desktop-line` | `owner-terminal` | `project`; optional `workflow` with `revision` | The [line](#orders) of a project. Version 1 | `internal` |
+| `desktop-line` | `owner-terminal` | `project`; optional `workflow` with `revision`; optional `task` | The [line](#orders) of a project. Version 1 | `internal` |
 | `desktop-order` | `owner-terminal` | `act`, then the fields of that act | `order` or `refused`. Version 1 | `internal` |
 | `desktop-decision` | `owner-terminal` | Journal epoch and exactly one of `id` or `operation` | Ordered clarification with opaque revision and optional option images, conflict, committed receipt or absent operation | `internal` |
 | `desktop-answer` | `owner-terminal` | Epoch, id, revision, operation and all answers in order | One [decision receipt](desktop.md#decisions) or a conflict with current facts | `internal` |
@@ -514,7 +515,7 @@ version. Parameters below are required unless marked optional. Use the
 | `order-study` | `owner-terminal` | Nothing, or `act`: `run`, or `start` or `dismiss` with `id` | What the [last study](cli.md#fleet-order-study---run----start-improvement-id----dismiss-improvement-id) found, or the `id` acted on | `internal` |
 | `order-status` | `session` | None | The caller's order: `phase`, `next`, `evidence` and the last `reviews` | `internal` |
 | `order-submit` | `session` | `checks` and `spec`, optional `findings`, `tests` and `noThreat`, and `steps`, one text by name for each step the project asks: what the agent says it did | As `order-status` | `internal` |
-| `order-start` | `owner-terminal` | `project`, `slug`, `task`, optional `repo` | Order and whether this call created it | `internal` |
+| `order-start` | `owner-terminal` | `project`, `slug`, `task`, optional `repo` | Order, whether this call created it and, when the task names a reserved path, `reserved` | `internal` |
 | `note` | `session` | `text` or `clear: true` | `thread`, `note`, and `at` for a saved note | `internal` |
 | `pause` | `owner` | None | `paused: true` | `internal` |
 | `project-add` | `any` | `slug`, `goal`, `threadHarness`, `instructions`, optional `dir` and `repos` | Added project and configuration status or a proposal | `internal` |

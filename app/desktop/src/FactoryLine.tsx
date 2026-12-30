@@ -34,6 +34,7 @@ import {
 const why = (error: unknown) => failures[failureOf(error)] ?? 'Demande impossible';
 const label = 'grid gap-1 text-sm/5';
 const hint = 'text-xs/5 text-muted-foreground';
+const list = new Intl.ListFormat('fr');
 
 export function Problem({ children }: { children?: ReactNode }) {
   return (
@@ -141,6 +142,44 @@ export function Acts({ scope, order, offline, acted, children }: { scope: Scope;
   );
 }
 
+/**
+ * The line of a project. With a `task`, asked about once its owner pauses, it says which reserved
+ * names the task writes as a path. An older daemon refuses the question: nothing is said then.
+ */
+function useLine(scope: Scope, offline: boolean, project: string, task?: string) {
+  const [line, setLine] = useState<ProjectLine>();
+  useEffect(() => {
+    if (offline) return;
+    if (task?.trim() === '') return setLine(undefined);
+    let live = true;
+    const show = (read?: ProjectLine) => live && setLine(read);
+    const timer = setTimeout(() => exchange(scope, 'line', { project, task }).then(show, () => show()), task ? 500 : 0);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [offline, project, task]);
+  return line?.project === project ? line : undefined;
+}
+
+/**
+ * Says which reserved names a request writes as a path, before an order starts on it. It holds
+ * nothing back. The answer is about the text of a moment ago: a name that left it goes at once.
+ */
+export function Named({ scope, offline, project, task }: { scope: Scope; offline: boolean; project: string; task: string }) {
+  const said = useLine(scope, offline, project, task)?.named ?? [];
+  const named = said.filter((name) => task.toLowerCase().includes(name.toLowerCase()));
+  return (
+    <div role="status" className="text-sm/5 empty:hidden">
+      {named.length > 0 && (
+        <StatusLabel as="p" tone="warning" className="m-0">
+          Cette demande nomme {list.format(named)}. Aucun ordre n’y touche : si c’est ce qui doit changer, passe par Etabli.
+        </StatusLabel>
+      )}
+    </div>
+  );
+}
+
 type Typed = { task: string; slug?: string; project?: string };
 
 /** What was typed for each Fleet outlives the window that closes. */
@@ -169,6 +208,9 @@ export function NewOrder({ scope, projects, offline, started }: { scope: Scope; 
   });
   const project = form.project && projects.includes(form.project) ? form.project : projects[0];
   const slug = form.slug ?? slugOf(form.task);
+  const line = useLine(scope, offline, project);
+  const kept = line && [...new Set([...line.recipe.keep, ...line.workflow.keep])];
+  const id = useId();
   return (
     <form
       aria-label="Nouvel ordre"
@@ -203,9 +245,14 @@ export function NewOrder({ scope, projects, offline, started }: { scope: Scope; 
             required
             value={form.task}
             placeholder="Ce qui doit changer, pourquoi, et comment on saura que c’est bon."
+            aria-describedby={id}
             onChange={(e) => change({ task: e.currentTarget.value })}
           />
+          <span id={id} className={`${hint} empty:hidden`}>
+            {!!kept?.length && `Fichiers et dossiers réservés : ${list.format(kept)}. Un ordre n’y touche pas. Pour les changer, passe par Etabli, hors d’un ordre.`}
+          </span>
         </label>
+        <Named scope={scope} offline={offline} project={project} task={form.task} />
         <label className={label}>
           Nom
           <Input

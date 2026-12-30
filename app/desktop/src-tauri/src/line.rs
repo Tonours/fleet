@@ -40,6 +40,9 @@ pub struct Request {
     revision: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     workflow: Option<Workflow>,
+    /// A request being written, to learn which reserved names it writes as a path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    task: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -106,6 +109,9 @@ pub struct Reply {
     lessons: Vec<Lesson>,
     #[serde(default)]
     effects: Vec<Effect>,
+    /// The reserved names that the request asked about writes as a path.
+    #[serde(default)]
+    named: Vec<String>,
     families: Vec<String>,
 }
 
@@ -285,6 +291,22 @@ mod tests {
         let mut other = reply(own(json!(2)));
         other["project"] = json!("api");
         assert_eq!(reading(&sent, other).unwrap_err(), Failure::Invalid);
+    }
+
+    #[test]
+    fn a_request_being_written_learns_which_reserved_names_it_has() {
+        let asked = json!({"project":"web","task":"Leave scripts/ci.sh as it is."});
+        let sent: Request = serde_json::from_value(asked.clone()).unwrap();
+        assert!(sent.valid());
+        assert_eq!(serde_json::to_value(&sent).unwrap(), asked);
+        let named = |reply: Value| {
+            let shown = reading(&sent, reply).unwrap();
+            serde_json::to_value(shown).unwrap()["named"].clone()
+        };
+        let mut said = reply(own(json!(null)));
+        assert_eq!(named(said.clone()), json!([]));
+        said["named"] = json!(["scripts"]);
+        assert_eq!(named(said), json!(["scripts"]));
     }
 
     #[test]

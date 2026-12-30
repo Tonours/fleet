@@ -17,7 +17,7 @@ use crate::storage::db::{
 };
 use crate::time::now_ms;
 use judge::{Judgement, judge};
-use look::{Pull, Reach};
+use look::{Optional, Pull, Reach};
 use page::title_of;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -415,7 +415,8 @@ impl Orders {
         Ok(shown)
     }
 
-    /// The judgement of an order on its record, and the PR last read.
+    /// The judgement of an order on its record, and the PR last read. Its optional
+    /// checks are for who `merges`: that can end before the PR is read again.
     fn judged(&self, order: &Order) -> CallResult<(Judgement, Option<Pull>)> {
         let asked = asked(&order.recipe).map_err(|why| {
             CallError::other(format!("order {}: its recipe is unusable: {why}", order.id))
@@ -427,6 +428,11 @@ impl Orders {
         if self.stale(order) {
             judgement.doubt();
         }
+        let told = merges(order.phase, &judgement);
+        let pull = pull.map(|pull| Pull {
+            optional: pull.optional.filter(|_| told),
+            ..pull
+        });
         Ok((judgement, pull))
     }
 
@@ -535,9 +541,10 @@ impl Orders {
 
     /// Records what was read of an order, and how far that brings it.
     fn settle(&self, order: &Order, asked: &Asked, pull: Option<Pull>) -> Result<bool, Look> {
-        let seen = pull.as_ref().map(|pull| json!(pull).to_string());
         let facts = self.storage.order_facts(&order.id)?;
         let judgement = judge(&asked.owed(pull.as_ref()), &facts, pull.as_ref());
+        let pull = pull.map(|pull| pull.kept(merges(judgement.phase, &judgement)));
+        let seen = pull.as_ref().map(|pull| json!(pull).to_string());
         if seen == order.seen && judgement.phase == order.phase {
             return Ok(self.storage.order(&order.id)?.as_ref() == Some(order));
         }
@@ -1027,6 +1034,16 @@ impl Orders {
     }
 }
 
+/// Whether the owner can merge an order of this phase now, or merged it. They also
+/// can when only its agent answered an objection.
+fn merges(phase: OrderPhase, judgement: &Judgement) -> bool {
+    match phase {
+        OrderPhase::Ready | OrderPhase::Delivered => true,
+        OrderPhase::Reviewing => !judgement.contested.is_empty(),
+        _ => false,
+    }
+}
+
 /// The PR of an order as last read.
 fn seen(order: &Order) -> Option<Pull> {
     serde_json::from_str(order.seen.as_deref()?).ok()
@@ -1106,8 +1123,10 @@ fn next(
         );
         return Ok(("nobody", aside));
     }
+    let others = pull.and_then(|pull| pull.optional.as_ref());
+    let others = others.map(Optional::told).unwrap_or_default();
     if let Some(hold) = &judgement.hold {
-        return Ok(("owner", hold.clone()));
+        return Ok(("owner", format!("{hold}{others}")));
     }
     if let (OrderPhase::Ready, Some(pull), None) = (order.phase, pull, judgement.first_missing()) {
         let facts = storage.order_facts(&order.id)?;
@@ -1122,7 +1141,10 @@ fn next(
         } else {
             format!("; look first at {}", pull.weakened.join(", "))
         };
-        return Ok(("owner", format!("merge {} on GitHub{look}", pull.url)));
+        return Ok((
+            "owner",
+            format!("merge {} on GitHub{look}{others}", pull.url),
+        ));
     }
     let work = match judgement.first_missing() {
         Some(piece) if piece.state == judge::Standing::Waiting => {

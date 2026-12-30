@@ -871,8 +871,12 @@ fn an_owner_who_does_not_administer_the_repository_still_has_its_required_checks
         assert!(half["hold"].is_null(), "{half}");
         let action = half["next"]["action"].as_str().expect("action");
         assert!(action.contains("coverage has not run"), "{action}");
-        let both = runs(&[("test", 15, "SUCCESS"), ("coverage", 9, "SUCCESS")]);
-        assert_eq!(line.look(&[ruled(both)]).await["phase"], "ready");
+        let both = [("test", 15, "SUCCESS"), ("coverage", 9, "SUCCESS")];
+        assert_eq!(line.look(&[ruled(runs(&both))]).await["phase"], "ready");
+        let red = [&both[..], &[("test", 99, "FAILURE")]].concat();
+        let red = line.look(&[ruled(runs(&red))]).await;
+        assert_eq!(red["phase"], "checking", "nobody says from which app");
+        assert_eq!(red["pull"]["checks"][0]["state"], "failed");
     });
 }
 
@@ -904,7 +908,7 @@ fn every_page_of_the_checks_of_a_commit_is_read() {
             let mut routes = vec![more(
                 "one",
                 second,
-                page(runs(&[("docs", 15, "SUCCESS")]), Some("two")),
+                page(runs(&[("docs", 15, "FAILURE")]), Some("two")),
             )];
             routes.extend(third.map(|end| more("two", &head, last(end))));
             routes.push(json!({"argv": ["api", "graphql", "-f"], "stdout": read}));
@@ -915,6 +919,8 @@ fn every_page_of_the_checks_of_a_commit_is_read() {
             let action = shown["next"]["action"].as_str().expect("action");
             assert!(action.contains(why), "{action}");
         }
+        let failed = show(&orders, &line.id)["pull"]["optional"].clone();
+        assert_eq!(failed, optional(&["docs"], 0, false));
     });
 }
 
@@ -4203,6 +4209,363 @@ fn a_test_the_change_removes_is_shown_with_the_merge() {
         );
         let action = shown["next"]["action"].as_str().expect("action");
         assert!(action.contains("look first at tests/a.test.ts"), "{action}");
+    });
+}
+
+/// What became of the checks that nothing requires, once all of them were read.
+fn optional(failed: &[&str], more: usize, running: bool) -> Value {
+    json!({"failed": failed, "more": more, "running": running, "whole": true})
+}
+
+/// The PR out of draft, its required check green and `others` beside it.
+fn beside(line: &Line, others: &[(&str, i64, &str)]) -> Value {
+    let all = [&[("test", 15, "SUCCESS")], others].concat();
+    line.pull(|pull| {
+        pull["isDraft"] = json!(false);
+        set_runs(pull, runs(&all));
+    })
+}
+
+#[test]
+fn a_check_that_failed_without_being_required_is_named_with_the_merge_and_holds_nothing() {
+    run(async {
+        let line = Line::new(PROVEN).await;
+        line.hand_plan();
+        let seven = ["g", "f", "e", "d", "c", "b", "a"].map(|name| (name, 15, "FAILURE"));
+        let merge = "merge https://github.com/acme/web/pull/7 on GitHub";
+        let named = "; look first at its optional checks that failed: ";
+        for (what, others, read, next) in [
+            (
+                "none failed",
+                &[("docs", 15, "SUCCESS"), ("lint", 15, "SKIPPED")][..],
+                optional(&[], 0, false),
+                String::new(),
+            ),
+            (
+                "a cancelled one did not pass",
+                &[("desktop", 15, "FAILURE"), ("compare", 15, "CANCELLED")],
+                optional(&["compare", "desktop"], 0, false),
+                format!("{named}compare, desktop"),
+            ),
+            (
+                "another app uses the name of the required one",
+                &[("test", 99, "FAILURE")],
+                optional(&["test"], 0, false),
+                format!("{named}test"),
+            ),
+            (
+                "the check of that other app runs",
+                &[("test", 99, "")],
+                optional(&[], 0, true),
+                "; its optional checks still run".into(),
+            ),
+            (
+                "one that failed runs again",
+                &[("desktop", 15, ""), ("desktop", 15, "FAILURE")],
+                optional(&["desktop"], 0, true),
+                format!("{named}desktop; others still run"),
+            ),
+            (
+                "two apps with one name, one of them twice",
+                &[
+                    ("lint", 15, "FAILURE"),
+                    ("lint", 99, "FAILURE"),
+                    ("lint", 99, "FAILURE"),
+                ],
+                optional(&["lint", "lint"], 0, false),
+                format!("{named}lint, lint"),
+            ),
+            (
+                "more than are named",
+                &seven,
+                optional(&["a", "b", "c", "d", "e"], 2, false),
+                format!("{named}a, b, c, d, e and 2 more"),
+            ),
+        ] {
+            let shown = line.look(&[beside(&line, others)]).await;
+            assert_eq!(shown["phase"], "ready", "{what}: {shown}");
+            assert_eq!(shown["pull"]["optional"], read, "{what}");
+            let next = json!({"who": "owner", "action": format!("{merge}{next}")});
+            assert_eq!(shown["next"], next, "{what}");
+            assert!(shown["hold"].is_null(), "{what}");
+            assert_eq!(shown["missing"], json!([]), "{what}");
+        }
+
+        line.commit("tests/a.test.ts");
+        std::fs::write(Path::new(&line.dir).join("tests/a.test.ts"), "it.skip('a')")
+            .expect("write");
+        git(&line.dir, &["commit", "--quiet", "-am", "skip"]);
+        let mut statuses = beside(&line, &[]);
+        let commit = &mut statuses["commits"]["nodes"][0]["commit"];
+        let contexts = &mut commit["statusCheckRollup"]["contexts"];
+        contexts["totalCount"] = json!(3);
+        let nodes = contexts["nodes"].as_array_mut().expect("runs");
+        nodes.push(json!({"context": "ci/old", "state": "ERROR"}));
+        nodes.push(json!({"context": "ci/new", "state": "PENDING"}));
+        let shown = line.look(&[statuses]).await;
+        assert_eq!(shown["pull"]["optional"], optional(&["ci/old"], 0, true));
+        let first = "; look first at tests/a.test.ts (adds `it.skip`)";
+        let next = format!("{merge}{first}{named}ci/old; others still run");
+        assert_eq!(shown["next"]["action"], next);
+
+        let mut cut = beside(&line, &[]);
+        cut["baseRef"]["rules"]["totalCount"] = json!(101);
+        let shown = line.look(&[cut]).await;
+        let why = "reads the PR again; the last try failed: its base has more than 100 rules";
+        assert_eq!(shown["next"], json!({"who": "fleet", "action": why}));
+    });
+}
+
+#[test]
+fn an_order_that_no_longer_waits_for_its_merge_tells_no_optional_check() {
+    run(async {
+        let line = Line::new(PROVEN).await;
+        line.hand_plan();
+        let red = [beside(&line, &[("desktop", 15, "FAILURE")])];
+        let read = optional(&["desktop"], 0, false);
+        assert_eq!(line.look(&red).await["pull"]["optional"], read);
+
+        let plan = Path::new(&line.dir).join("PLAN.md");
+        std::fs::write(plan, "# Another plan\n- Status: READY\n").expect("plan");
+        let restarted = line.orders();
+        restarted.plan(&line.thread()).expect("go");
+        let shown = show(&restarted, &line.id);
+        assert_eq!(shown["phase"], "reviewing");
+        assert!(shown["pull"]["optional"].is_null(), "{shown}");
+        let page = restarted.page(None).expect("page");
+        assert!(page["open"][0]["pr"]["optional"].is_null(), "{page}");
+
+        assert_eq!(line.look(&red).await["pull"]["optional"], read);
+        let given_up = json!({"id": line.id, "reason": "enough"});
+        restarted.abandon(Some(&given_up)).expect("abandoned");
+        let shown = show(&restarted, &line.id);
+        assert!(shown["pull"]["optional"].is_null(), "{shown}");
+        let page = restarted.page(None).expect("page");
+        assert!(page["closed"][0]["pr"]["optional"].is_null(), "{page}");
+    });
+}
+
+#[test]
+fn an_optional_check_records_nothing_before_the_order_waits_for_its_merge() {
+    run(async {
+        let made = Reviewed::new().await;
+        made.reports("logic", Some(&report(&["high"], "")));
+        let none = json!({"noThreat": "none"});
+        made.submit(&none).await.expect("handed over");
+        made.settled().await;
+        let looks = async |others: &[(&str, i64, &str)]| {
+            made.line.answer(&[beside(&made.line, others)]);
+            made.sweep().await
+        };
+        let before = looks(&[("desktop", 15, "")]).await;
+        assert_eq!(before["next"]["who"], "agent");
+        let after = looks(&[("desktop", 15, "FAILURE")]).await;
+        assert_eq!(
+            after["facts"], before["facts"],
+            "a read recorded now would drop the wake on its way"
+        );
+        assert!(after["pull"]["optional"].is_null(), "{after}");
+
+        let stalled = made.asleep(|shown| !shown["hold"].is_null()).await;
+        let after = looks(&[]).await;
+        assert_eq!(after["facts"], stalled["facts"], "its owner looks first");
+        assert_eq!(after["hold"], stalled["hold"]);
+        let page = made.orders.page(None).expect("page");
+        assert!(page["open"][0]["pr"]["optional"].is_null(), "{page}");
+    });
+}
+
+#[test]
+fn an_order_ready_before_a_look_says_that_its_optional_checks_are_not_read() {
+    run(async {
+        let made = Reviewed::new().await;
+        made.reports("logic", Some(&report(&[], "")));
+        let red = || beside(&made.line, &[("desktop", 15, "FAILURE")]);
+        made.line.answer(&[red()]);
+        let said = json!({"checks": "c", "spec": "s", "noThreat": "none"});
+        let thread = made.line.thread();
+        let handed = made.orders.submit(&thread, Some(&said)).await;
+        assert_eq!(handed.expect("handed over")["phase"], "reviewing");
+
+        let shown = made.settled().await;
+        assert_eq!(shown["phase"], "ready", "its review ended: {shown}");
+        assert_eq!(shown["pull"]["optional"]["whole"], false);
+        let action = shown["next"]["action"].as_str().expect("action");
+        let unread = "on GitHub; its optional checks could not all be read";
+        assert!(action.ends_with(unread), "{action}");
+        let since = waits_since(&made.orders).as_i64().expect("a date");
+
+        skew_clock(60_000);
+        let shown = made.sweep().await;
+        let read = optional(&["desktop"], 0, false);
+        assert_eq!(shown["pull"]["optional"], read);
+        let page = made.orders.page(None).expect("page");
+        assert_eq!(page["open"][0]["pr"]["optional"], read);
+        assert_eq!(page["open"][0]["waitsSince"], since, "since it was ready");
+
+        made.line.commit("more.txt");
+        made.line.answer(&[red()]);
+        let shown = made.sweep().await;
+        assert_eq!(shown["phase"], "reviewing");
+        assert!(shown["pull"]["optional"].is_null(), "{shown}");
+    });
+}
+
+#[test]
+fn an_order_to_arbitrate_names_its_optional_checks_too() {
+    run(async {
+        let made = Reviewed::new().await;
+        let held = made.contest(&["logic"]).await;
+        let hold = held["hold"].as_str().expect("hold");
+        let since = waits_since(&made.orders).as_i64().expect("a date");
+        let red = "; look first at its optional checks that failed: desktop";
+        for (others, read, said) in [
+            (
+                [("desktop", 15, "")],
+                optional(&[], 0, true),
+                "; its optional checks still run",
+            ),
+            (
+                [("desktop", 15, "FAILURE")],
+                optional(&["desktop"], 0, false),
+                red,
+            ),
+        ] {
+            skew_clock(60_000);
+            made.line.answer(&[beside(&made.line, &others)]);
+            let shown = made.sweep().await;
+            assert_eq!(shown["phase"], "reviewing", "{shown}");
+            assert_eq!(shown["pull"]["optional"], read);
+            let next = json!({"who": "owner", "action": format!("{hold}{said}")});
+            assert_eq!(shown["next"], next);
+            assert_eq!(shown["hold"], hold, "they hold nothing");
+            assert_eq!(told(&made.line.env), [hold], "told once");
+            let page = made.orders.page(None).expect("page");
+            assert_eq!(page["open"][0]["pr"]["optional"], read);
+            assert_eq!(page["open"][0]["waitsSince"], since, "since it was held");
+        }
+
+        skew_clock(60_000);
+        made.reports("logic", Some(&settles(&["answered"])));
+        assert_eq!(made.retry().await["phase"], "ready");
+        let ready = waits_since(&made.orders).as_i64().expect("a date");
+        assert!(
+            ready >= since + 180_000,
+            "nothing counted while it was held"
+        );
+        skew_clock(60_000);
+        let shown = made.sweep().await;
+        assert_eq!(shown["pull"]["optional"], optional(&["desktop"], 0, false));
+        assert!(action(&shown).ends_with(&format!("on GitHub{red}")));
+        assert_eq!(waits_since(&made.orders), ready, "since it was ready");
+    });
+}
+
+#[test]
+fn a_base_that_requires_no_check_has_no_optional_one() {
+    run(async {
+        let line = Line::new(PROVEN).await;
+        line.hand_plan();
+        let looks = async |state: &str, end: &str| {
+            let merge = (state == "MERGED").then(|| json!({"oid": line.squash()}));
+            let pull = line.pull(|pull| {
+                unruled(pull);
+                pull["isDraft"] = json!(false);
+                pull["state"] = json!(state);
+                pull["mergeCommit"] = json!(merge);
+                set_runs(pull, jobs(&[("desktop", 1, end)]));
+            });
+            line.shows(pull, &[suite(1, 1, end)]);
+            let orders = line.orders();
+            orders.sweep().await.expect("sweep");
+            show(&orders, &line.id)
+        };
+        looks("OPEN", "SUCCESS").await;
+        line.ages(180 * SECOND);
+        let ready = looks("OPEN", "SUCCESS").await;
+        assert_eq!(ready["phase"], "ready", "{ready}");
+        assert!(ready["pull"]["optional"].is_null(), "each one counts");
+        let merge = "merge https://github.com/acme/web/pull/7 on GitHub";
+        assert_eq!(action(&ready), merge);
+
+        let shown = looks("MERGED", "FAILURE").await;
+        assert_eq!(shown["phase"], "delivered", "{shown}");
+        let failed = json!([{"name": "desktop", "app": 15, "state": "failed"}]);
+        assert_eq!(shown["pull"]["checks"], failed);
+        assert!(shown["pull"]["optional"].is_null(), "told once");
+    });
+}
+
+#[test]
+fn a_merge_keeps_what_its_optional_checks_had_become() {
+    run(async {
+        let others = [("desktop", 15, "FAILURE"), ("docs", 15, "")];
+        let red = [("desktop", 15, "FAILURE"), ("test", 15, "FAILURE")];
+        let partial = json!({"failed": ["desktop"], "more": 0, "running": true, "whole": false});
+        let unknown = json!({"failed": [], "more": 0, "running": false, "whole": false});
+        let known: fn(&mut Value) = |_| {};
+        for (what, others, total, base, read) in [
+            (
+                "all read",
+                others,
+                3,
+                known,
+                optional(&["desktop"], 0, true),
+            ),
+            (
+                "a required one failed too",
+                red,
+                3,
+                known,
+                optional(&["desktop"], 0, false),
+            ),
+            ("a page of them did not come", others, 4, known, partial),
+            (
+                "its base is gone",
+                others,
+                3,
+                |base| *base = Value::Null,
+                unknown.clone(),
+            ),
+            (
+                "its base has more rules than a page",
+                others,
+                3,
+                |base| base["rules"]["totalCount"] = json!(101),
+                unknown.clone(),
+            ),
+        ] {
+            let line = Line::new(PROVEN).await;
+            line.hand_plan();
+            let merge = line.squash();
+            let mut merged = beside(&line, &others);
+            merged["state"] = json!("MERGED");
+            merged["mergeCommit"] = json!({"oid": merge});
+            let commit = &mut merged["commits"]["nodes"][0]["commit"];
+            commit["statusCheckRollup"]["contexts"]["totalCount"] = json!(total);
+            base(&mut merged["baseRef"]);
+            let shown = line.look(&[merged]).await;
+            assert_eq!(shown["phase"], "delivered", "{shown}");
+            assert_eq!(shown["next"]["who"], "nobody");
+            assert_eq!(shown["pull"]["optional"], read, "{what}");
+            let last = shown["facts"].as_array().expect("facts").last().cloned();
+            let last = last.expect("a fact");
+            assert_eq!(last["body"]["pull"]["optional"], read, "{what}");
+            let why = why_of(&shown, "checks.required");
+            let unread = why == "no check main requires is known";
+            assert_eq!(unread, read == unknown, "{what}: {why}");
+            assert!(last["body"]["hold"].is_null(), "nobody says it asks none");
+            let closed = || {
+                let page = line.orders().page(None).expect("page");
+                page["closed"][0]["pr"].clone()
+            };
+            assert_eq!(closed()["optional"], read, "{what}");
+
+            let older = "UPDATE factory_orders SET seen = json_remove(seen, '$.optional')";
+            db(&line.env).execute(older, []).expect("an older record");
+            assert_eq!(closed()["number"], 7);
+            assert!(closed()["optional"].is_null());
+        }
     });
 }
 

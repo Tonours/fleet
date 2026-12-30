@@ -55,6 +55,45 @@ pub struct Check {
     pub state: CheckState,
 }
 
+/// What became of the checks that nothing requires. It holds nothing back: it is
+/// read by who merges.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Optional {
+    /// The first names of those that failed. Two apps can use one name.
+    pub failed: Vec<String>,
+    /// How many more failed.
+    pub more: usize,
+    /// Whether some still run, one that failed and runs again included.
+    pub running: bool,
+    /// Whether every run was read, and every rule that says which are required.
+    pub whole: bool,
+}
+
+impl Optional {
+    /// What `next` adds of them to what the owner does: nothing when all passed.
+    pub fn told(&self) -> String {
+        let mut told = String::new();
+        if !self.failed.is_empty() {
+            told.push_str("; look first at its optional checks that failed: ");
+            told.push_str(&self.failed.join(", "));
+        }
+        if self.more > 0 {
+            told.push_str(&format!(" and {} more", self.more));
+        }
+        if self.running {
+            told.push_str(if self.failed.is_empty() {
+                "; its optional checks still run"
+            } else {
+                "; others still run"
+            });
+        }
+        if !self.whole {
+            told.push_str("; its optional checks could not all be read");
+        }
+        told
+    }
+}
+
 /// Among what a change weakens, says that Fleet could not look for all of it.
 pub const UNREAD_MARKS: &str = "marks not looked for: its diff cannot be read";
 /// Ends the name of a file that tells a CI what to run.
@@ -88,6 +127,9 @@ pub struct Pull {
     /// Set when the base branch asks for nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unruled: Option<Unruled>,
+    /// The checks that the base does not ask for, once the owner can merge or merged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub optional: Option<Optional>,
     /// Whether the base has commits the head lacks.
     pub behind: bool,
     /// The commit of the base the change starts from. Empty in a PR read before
@@ -106,6 +148,20 @@ pub struct Pull {
     /// nothing wrong: it is what the reviewer and the owner look at first.
     #[serde(default)]
     pub weakened: Vec<String>,
+}
+
+impl Pull {
+    /// As its order keeps it. Where the owner `merges`, or merged, its optional
+    /// checks are told as unread until a look gives them. Anywhere else they go:
+    /// a read that differs by them alone would drop a wake that is on its way. When
+    /// the base requires no check, none is optional: each one counts.
+    pub fn kept(self, merges: bool) -> Self {
+        let told = merges && self.unruled.is_none();
+        Self {
+            optional: told.then(|| self.optional.unwrap_or_default()),
+            ..self
+        }
+    }
 }
 
 /// One entry of the answer, before git is asked.
@@ -178,13 +234,16 @@ fn ended(run: &Value) -> CheckState {
     }
 }
 
+/// Whether a run is of the check `name`, from `app` when the rule names one.
+fn answers(run: &Value, name: &str, app: Option<i64>) -> bool {
+    let from = run["checkSuite"]["app"]["databaseId"].as_i64();
+    (run["name"] == name || run["context"] == name) && (app.is_none() || from == app)
+}
+
 /// Two jobs can share a name: the worst one speaks for it.
 fn state_of(name: &str, app: Option<i64>, runs: &[Value]) -> CheckState {
-    let same = |run: &&Value| {
-        let from = run["checkSuite"]["app"]["databaseId"].as_i64();
-        (run["name"] == name || run["context"] == name) && (app.is_none() || from == app)
-    };
-    let found: Vec<CheckState> = runs.iter().filter(same).map(ended).collect();
+    let same = runs.iter().filter(|run| answers(run, name, app));
+    let found: Vec<CheckState> = same.map(ended).collect();
     [
         CheckState::Failed,
         CheckState::Running,
@@ -314,6 +373,29 @@ fn every(runs: &[Value], suites: &[Value]) -> Result<(Vec<Check>, bool), String>
     Ok((checks.collect(), running))
 }
 
+/// What became of the checks of a commit beside the ones that are `asked`. Its suites
+/// are not read for them: a job that ran twice counts by its worst run.
+fn others(asked: &[(String, Option<i64>)], commit: &Value) -> Optional {
+    let read = commit["statusCheckRollup"]["contexts"]["nodes"].as_array();
+    let beside = |run: &&Value| !asked.iter().any(|(name, app)| answers(run, name, *app));
+    let beside: Vec<Value> = read.into_iter().flatten().filter(beside).cloned().collect();
+    let Ok((all, running)) = every(&beside, &[]) else {
+        return Optional::default();
+    };
+    let failed = all
+        .into_iter()
+        .filter(|one| one.state == CheckState::Failed);
+    let mut failed: Vec<String> = failed.map(|one| one.name).collect();
+    let more = failed.len().saturating_sub(SHOWN);
+    failed.truncate(SHOWN);
+    Optional {
+        failed,
+        more,
+        running,
+        whole: runs(commit).is_some(),
+    }
+}
+
 /// Whether the checks of `pull` can still change, against the PR as last read.
 fn unruled(seen: Option<Pull>, pull: &Pull, running: bool, now: i64) -> Unruled {
     let seen = seen.filter(|seen| seen.head == pull.head);
@@ -375,10 +457,9 @@ fn read(now: &[Value], earlier: &[Value]) -> Result<Option<Read>, String> {
     if base.is_null() && !merged {
         return Err(format!("its base branch {} is gone", pr["baseRefName"]));
     }
-    let asked = if base.is_null() {
-        None
-    } else {
-        Some(required(base)?)
+    let asked = match required(base) {
+        Err(_) if merged => None,
+        asked => Some(asked?),
     };
     let head = text(&pr["headRefOid"])?;
     let commit = &pr["commits"]["nodes"][0]["commit"];
@@ -406,6 +487,11 @@ fn read(now: &[Value], earlier: &[Value]) -> Result<Option<Read>, String> {
                     since: 0,
                     waits: false,
                 }),
+            optional: Some(
+                asked
+                    .as_ref()
+                    .map_or_else(Optional::default, |asked| others(asked, commit)),
+            ),
             checks: checks(asked.unwrap_or_default(), commit),
             head,
             behind: true,

@@ -19,6 +19,7 @@ on:
       - app/desktop/tests/android/**
       - crates/fleet/src/cli/phone.rs
       - crates/fleet/src/cli/phone/**
+      - crates/fleet/src/phones.rs
   push:
     branches: [main]
     paths: *link

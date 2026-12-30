@@ -142,6 +142,7 @@ impl Orders {
             && last.status == StudyStatus::Running
         {
             let why = json!({ "reason": "Fleet stopped while it ran" });
+            self.forget_input(last.seq);
             self.storage
                 .end_study(last.seq, StudyStatus::Failed, &why, &[])?;
             return Ok(());
@@ -281,9 +282,23 @@ impl Orders {
         Ok(counted(tools))
     }
 
+    fn study_folder(&self, seq: i64) -> PathBuf {
+        self.data.join("studies").join(seq.to_string())
+    }
+
+    /// The traces and the requests of the owner stay in no second place.
+    fn forget_input(&self, seq: i64) {
+        let folder = self.study_folder(seq);
+        if folder.exists()
+            && let Err(error) = std::fs::remove_dir_all(&folder)
+        {
+            (self.log)(&format!("orders: study {seq}: {error}"));
+        }
+    }
+
     /// Runs the script, and reads what it left.
     async fn run_study(&self, seq: i64, script: &Path, input: &Value) -> Result<Report, String> {
-        let folder = self.data.join("studies").join(seq.to_string());
+        let folder = self.study_folder(seq);
         private_folder(&folder).map_err(|error| error.to_string())?;
         let (asked, out) = (folder.join("orders.json"), folder.join("report.json"));
         std::fs::write(&asked, input.to_string()).map_err(|error| error.to_string())?;
@@ -301,10 +316,7 @@ impl Orders {
         let limit = (2 * DEADLINE_S + 120) * 1_000;
         let ran = read_command(&script.to_string_lossy(), &args, limit, None).await;
         let read = read_report(&out);
-        // The traces and the requests of the owner stay in no second place.
-        if let Err(error) = std::fs::remove_dir_all(&folder) {
-            (self.log)(&format!("orders: study {seq}: {error}"));
-        }
+        self.forget_input(seq);
         match (read, ran) {
             (Ok(report), _) => Ok(report),
             (Err(_), Err(why)) => Err(why),

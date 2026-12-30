@@ -63,7 +63,7 @@ import { ThreadLinks, type ThreadLink } from './Markdown';
 import { Blockages } from './BlockagesDialog';
 import { Factory, type Aim } from './FactorySpace';
 import { Drafts } from './OrderDraft';
-import { line, waitingIn } from './factory';
+import { line, ordersOf, outageOf, waitingIn } from './factory';
 import { useOrders } from './useOrders';
 import { Queue } from './QueueDialog';
 import { ResultDialog } from './ResultDialog';
@@ -340,6 +340,8 @@ export const Workspace = memo(function Workspace(props: Props) {
   const connection = props.disabled ? null : JSON.stringify(board.daemon ?? null);
   const daemonKey = board.daemon ? JSON.stringify(board.daemon) : null;
   const factory = useOrders(props, orders ? connection : null);
+  /** The page of the orders tells it in its list. A list that could not be read again says nothing of now. */
+  const outage = orders && !factory.failure && space !== 'factory' ? outageOf(factory.page?.open ?? []) : undefined;
   /** The order that a link of a reply led to. */
   const [led, setLed] = useState<Aim>();
   /** The conversation is beside the factory: the window has room for both. */
@@ -1291,8 +1293,17 @@ export const Workspace = memo(function Workspace(props: Props) {
       <p role="status" data-part="waiting-news" className="sr-only">
         {[count, greeting.leftOut].filter(Boolean).join(' ')}
       </p>
-      {noticeSlot && (notice || absent) && createPortal(
+      {noticeSlot && (notice || absent || outage) && createPortal(
         <>
+          {outage && (
+            <Notice tone="destructive">
+              La commande de Fleet ne se lance plus{'\u00a0'}: {ordersOf(outage.held.length).replace(' ', '\u00a0')}{' '}
+              {outage.held.length > 1 ? 'l’attendent' : 'l’attend'}.
+              <Button variant="outline" onClick={() => openOrder({})}>
+                Voir ce qui bloque
+              </Button>
+            </Notice>
+          )}
           {notice && (
             <Notice>
               Journal réinitialisé · La continuité de lecture est interrompue.

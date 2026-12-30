@@ -44,7 +44,6 @@ const holds = (hold: string) => ({ who: 'owner' as const, hold, action: hold });
 const waits = (action: string) => ({ who: 'owner' as const, action });
 const objects = (n: number) =>
   holds(`${n} blocking ${n > 1 ? 'objections' : 'objection'} that only its agent answered: \`fleet order retry <id>\` has the change checked again, or merge its PR on GitHub as it is`);
-const gone = "Fleet's own command does not run, so every command of its agent is refused: /opt/fleet is gone. Once it runs again, Fleet goes on by itself";
 /** The last round of a review, which only its agent answered. */
 export const only = (axis: string, n = 1) => ({ state: 'missing' as const, why: `round 2 of the ${axis} review has ${n} blocking, which only its agent answered` });
 /** A review that sends the change back. No reviewer reads what answers its second round, the last. */
@@ -63,6 +62,9 @@ const unread = (reviews: Record<string, Omit<Piece, 'name'>>) =>
 const checked = (reviews: Record<string, Omit<Piece, 'name'>>) => ({
   who: 'github' as const, action: 'checks.required: Tests runs', evidence: evidence({ 'checks.required': { state: 'waiting', why: 'Tests runs' }, ...reviews }),
 });
+/** Fleet's own command does not run: the daemon says it of each order that needs it. */
+export const halts = (why = '/opt/fleet is gone') =>
+  holds(`Fleet's own command does not run, so every command of its agent is refused: ${why}. Once it runs again, Fleet goes on by itself`);
 const work: OrderPhase[] = ['planning', 'building', 'checking', 'reviewing'];
 const pr: OrderPhase[] = ['checking', 'reviewing'];
 
@@ -121,7 +123,7 @@ export const cases: { phases: OrderPhase[]; own: Partial<FullOrder>; word: strin
     },
     word: 'Bloqué', act: 'Débloquer', mark: 'destructive', now: 'Son agent a été réveillé 3 fois sans rien apporter de nouveau.',
   },
-  { phases: work, own: holds(gone), word: 'À l’arrêt', act: 'Débloquer', mark: 'muted', now: 'La commande de Fleet ne se lance plus.' },
+  { phases: work, own: halts(), word: 'À l’arrêt', mark: 'muted', now: 'Cet ordre attend la commande de Fleet.' },
   { phases: work, own: waits('its thread is gone: `fleet order abandon <id> --reason <text>`, then start it again'), word: 'Agent perdu', act: 'Débloquer', mark: 'destructive', now: 'Son agent n’existe plus.' },
   { phases: work, own: waits('its thread is resolved: `fleet order abandon <id> --reason <text>`, then start it again'), word: 'Agent perdu', act: 'Débloquer', mark: 'destructive', now: 'Son travail a été clos.' },
   {

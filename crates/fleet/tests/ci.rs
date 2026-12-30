@@ -698,7 +698,9 @@ fn releases_only_a_commit_whose_main_ci_run_passed() {
         [
             ("contents", "write"),
             ("actions", "read"),
-            ("checks", "read")
+            ("checks", "read"),
+            ("id-token", "write"),
+            ("attestations", "write")
         ]
     );
     let publish_steps = steps(&release, "publish");
@@ -773,6 +775,11 @@ fn releases_only_a_commit_whose_main_ci_run_passed() {
         assert_eq!(stored["with"]["name"].as_str(), Some(artifact));
         assert_eq!(stored["with"]["path"].as_str(), Some(path));
         assert_eq!(stored["with"]["if-no-files-found"].as_str(), Some("error"));
+        assert_eq!(stored["id"].as_str(), Some("files"));
+        assert_eq!(
+            pairs(&release["jobs"][name]["outputs"]),
+            [("files", "${{ steps.files.outputs.artifact-id }}")]
+        );
     }
 
     let linux = steps(&release, "linux");
@@ -808,59 +815,50 @@ fn releases_only_a_commit_whose_main_ci_run_passed() {
                 .expect("step kind")
         })
         .collect();
+    let gate = "Check the tag and both of its runs on main";
     assert_eq!(
         kinds,
         [
             "actions/download-artifact",
-            "Wait for both runs of the tagged commit on main",
+            "actions/download-artifact",
+            "actions/download-artifact",
+            "actions/download-artifact",
+            "Gather the files of the release",
+            gate,
+            "actions/attest",
+            "Verify the provenance of each file",
+            gate,
             "Publish the release with its files"
         ],
-        "publish runs no code from the tagged commit and checks its runs right before the upload"
+        "publish runs no code from the tagged commit"
     );
-    assert!(
-        publish_steps[0]["with"]["name"].is_null(),
-        "publish takes every build"
-    );
+    assert_eq!(publish_steps[5], publish_steps[8], "the same gate twice");
+    let from = ["macos", "linux", "desktop-macos", "desktop-linux"];
+    for (step, job) in publish_steps.iter().zip(from) {
+        let files = format!("${{{{ needs.{job}.outputs.files }}}}");
+        let path = format!("${{{{ runner.temp }}}}/{job}");
+        assert_eq!(
+            pairs(&step["with"]),
+            [("artifact-ids", files.as_str()), ("path", path.as_str())]
+        );
+    }
+    assert_eq!(publish_steps[6]["id"].as_str(), Some("provenance"));
     assert_eq!(
-        publish_steps[0]["with"]["merge-multiple"].as_bool(),
-        Some(true)
+        pairs(&publish_steps[6]["with"]),
+        [("subject-path", "${{ runner.temp }}/release/*")]
     );
-    assert_eq!(
-        publish_steps[0]["with"]["path"].as_str(),
-        Some("${{ runner.temp }}/release")
-    );
-    let gate = &publish_steps[1];
-    assert_eq!(pairs(&gate["env"]), [("GH_TOKEN", "${{ github.token }}")]);
-    let upload = &publish_steps[2];
-    assert_eq!(pairs(&upload["env"]), [("GH_TOKEN", "${{ github.token }}")]);
-    let lines: Vec<&str> = upload["run"]
-        .as_str()
-        .expect("publish script")
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.starts_with('#'))
-        .collect();
-    assert_eq!(
-        lines,
-        [
-            r#"cd "$RUNNER_TEMP/release""#,
-            "files=(fleet-macos-arm64.tar.gz fleet-linux-x86_64.tar.gz fleet-desktop-macos-arm64.zip fleet-desktop-linux-amd64.deb fleet-desktop-linux-amd64.tar.gz)",
-            r#"sha256sum "${files[@]}" > SHA256SUMS"#,
-            r#"tagged="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF" --jq .sha)""#,
-            r#"if [ "$tagged" != "$GITHUB_SHA" ]; then"#,
-            r#"echo "The tag $GITHUB_REF_NAME moved to $tagged since this build of $GITHUB_SHA." >&2"#,
-            "exit 1",
-            "fi",
-            r#"gh release create --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes -- "$GITHUB_REF_NAME" "${files[@]}" SHA256SUMS"#,
-        ],
-        "one command creates the release with every file"
-    );
+    let token = ("GH_TOKEN", "${{ github.token }}");
+    let bundle = ("BUNDLE", "${{ steps.provenance.outputs.bundle-path }}");
+    assert_eq!(pairs(&publish_steps[5]["env"]), [token]);
+    assert_eq!(pairs(&publish_steps[7]["env"]), [token, bundle]);
+    assert_eq!(pairs(&publish_steps[9]["env"]), [token]);
 }
 
 /// Answers as GitHub would from the files of a folder, and plays `after-<key>` once a call is served.
 const GH: &str = r#"
 after() { if [ -f "$STATE/after-$1" ]; then (cd "$STATE" && . "./after-$1"); fi; }
 sleep() { after sleep; }
+sha256sum() { shasum -a 256 "$@"; }
 gh() {
   case "$*" in
     "run list --repo Tonours/fleet --workflow $6 --branch main --event push --commit c0ffee --limit 1 --json databaseId --jq "*)
@@ -870,6 +868,13 @@ gh() {
     "run view --repo Tonours/fleet $5 --attempt $7 --json conclusion,jobs --jq "*)
       jq -r "${11}" "$STATE/$5.$7"
       after "view-$5" ;;
+    "api repos/Tonours/fleet/commits/refs/tags/v1.2.3 --jq .sha") cat "$STATE/tag" ;;
+    "attestation verify $3 --bundle signed.json --repo Tonours/fleet --signer-workflow Tonours/fleet/.github/workflows/release.yml --source-ref refs/tags/v1.2.3 --source-digest c0ffee")
+      echo "${3##*/}" >> "$STATE/verified"
+      if [ -f "$STATE/unsigned" ]; then echo "no attestation" >&2; return 1; fi ;;
+    "release create --repo Tonours/fleet --verify-tag --generate-notes -- v1.2.3 "*)
+      shift 8
+      (cd "$STATE" && printf '%s\n' "${@##*/}" > published) ;;
     *) echo "unexpected: gh $*" >&2; return 1 ;;
   esac
 }
@@ -895,6 +900,7 @@ fn github(changes: &[(&str, &str)]) -> tempfile::TempDir {
         ("desktop.yml", r#"[{"databaseId": 21}]"#),
         ("21", r#"{"attempt": 1}"#),
         ("21.1", &attempt("success", &desktop)),
+        ("tag", "c0ffee"),
     ];
     for (name, text) in green.iter().chain(changes) {
         fs::write(state.path().join(name), text).expect(name);
@@ -906,9 +912,14 @@ fn github(changes: &[(&str, &str)]) -> tempfile::TempDir {
 fn refusal(script: &str, state: &Path) -> String {
     let output = Command::new("bash")
         .args(["-eo", "pipefail", "-c", &format!("{GH}{script}")])
+        .env("LC_ALL", "C")
         .env("STATE", state)
+        .env("RUNNER_TEMP", state)
+        .env("BUNDLE", "signed.json")
         .env("GITHUB_REPOSITORY", "Tonours/fleet")
         .env("GITHUB_SHA", "c0ffee")
+        .env("GITHUB_REF", "refs/tags/v1.2.3")
+        .env("GITHUB_REF_NAME", "v1.2.3")
         .output()
         .expect("run the script");
     let said = String::from_utf8(output.stderr).expect("message");
@@ -919,7 +930,7 @@ fn refusal(script: &str, state: &Path) -> String {
 #[test]
 fn releases_only_after_the_newest_runs_of_both_workflows_passed() {
     let publish = steps(&workflow_file("release.yml"), "publish");
-    let gate = publish[1]["run"].as_str().expect("gate script");
+    let gate = publish[5]["run"].as_str().expect("gate script");
     let refusal = |changes: &[(&str, &str)]| refusal(gate, github(changes).path());
 
     assert_eq!(refusal(&[]), "");
@@ -990,6 +1001,80 @@ fn releases_only_after_the_newest_runs_of_both_workflows_passed() {
         ("11.2", &attempt("", &[])),
     ]);
     assert!(said.contains("ci.yml run 11 attempt 2"), "{said:?}");
+}
+
+#[test]
+fn publishes_the_file_of_each_job_and_their_digests_or_nothing() {
+    let publish = steps(&workflow_file("release.yml"), "publish");
+    let scripts: Vec<&str> = publish
+        .iter()
+        .filter_map(|step| step["run"].as_str())
+        .collect();
+    let built = [
+        ("desktop-linux", "fleet-desktop-linux-amd64.deb"),
+        ("desktop-linux", "fleet-desktop-linux-amd64.tar.gz"),
+        ("desktop-macos", "fleet-desktop-macos-arm64.zip"),
+        ("linux", "fleet-linux-x86_64.tar.gz"),
+        ("macos", "fleet-macos-arm64.tar.gz"),
+    ];
+    let downloaded = || {
+        let state = github(&[]);
+        let intruder = ("linux", "fleet-macos-arm64.tar.gz");
+        for (job, file) in built.into_iter().chain([intruder]) {
+            let folder = state.path().join(job);
+            fs::create_dir_all(&folder).expect(job);
+            fs::write(folder.join(file), format!("from {job}")).expect(file);
+        }
+        state
+    };
+    let passes = |state: &Path, scripts: &[&str]| {
+        scripts
+            .iter()
+            .all(|script| refusal(script, state).is_empty())
+    };
+    let read = |state: &Path, name: &str| fs::read_to_string(state.join(name)).unwrap_or_default();
+
+    let state = downloaded();
+    let state = state.path();
+    assert!(passes(state, &scripts));
+    let files = built.map(|(_, file)| format!("{file}\n")).concat();
+    assert_eq!(read(state, "published"), format!("SHA256SUMS\n{files}"));
+    assert_eq!(read(state, "verified"), read(state, "published"));
+    let sums = read(state, "release/SHA256SUMS");
+    let named: Vec<&str> = sums.lines().map(|line| &line[66..]).collect();
+    assert_eq!(named, built.map(|(_, file)| file));
+    for (job, file) in built {
+        assert_eq!(
+            read(state, &format!("release/{file}")),
+            format!("from {job}")
+        );
+    }
+
+    for (job, file) in built {
+        let state = downloaded();
+        let state = state.path();
+        fs::create_dir(state.join(job).join("lower")).expect("lower");
+        fs::rename(
+            state.join(job).join(file),
+            state.join(job).join("lower").join(file),
+        )
+        .expect(file);
+        assert!(!passes(state, &scripts), "{file} is one folder lower");
+        assert_eq!(read(state, "published"), "");
+    }
+    for (what, name, text) in [
+        ("the tag moved", "tag", "bad"),
+        ("a run started again", "21", r#"{"attempt": 2}"#),
+        ("a file is not the one that was signed", "unsigned", ""),
+    ] {
+        let state = downloaded();
+        let state = state.path();
+        let (before, after) = scripts.split_at(2);
+        assert!(passes(state, before));
+        fs::write(state.join(name), text).expect(name);
+        assert!(!passes(state, after), "{what} during the signature");
+        assert_eq!(read(state, "published"), "", "{what}");
+    }
 }
 
 #[test]

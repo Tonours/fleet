@@ -2,18 +2,6 @@ import type { Snapshot } from './board';
 import type { Mission, WorkActivity, WorkResult } from './desktop';
 import { shortName } from './names.ts';
 
-export const kinds: Record<string, string> = {
-  source: 'Mise à jour',
-  dependency: 'Attente déclarée',
-  session: 'Session',
-  wake: 'Reprise',
-  ci: 'Vérifications',
-  question: 'Décision',
-  event: 'Changement',
-  relay: 'Relais',
-  tick: 'Exécution',
-};
-
 function timestamp(result: WorkResult, now: number) {
   const at = result.completed ?? result.observed;
   return Number.isSafeInteger(at) &&

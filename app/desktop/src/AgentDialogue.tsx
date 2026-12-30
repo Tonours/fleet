@@ -1,6 +1,5 @@
 import { localStore } from './localKeys';
 import { grow } from './growth';
-import { missionTitle } from './Titles';
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { ArrowUp } from 'lucide-react';
 import { About, useItsEnd } from '#components/about';
@@ -8,13 +7,13 @@ import { FootLine } from '#components/foot-line';
 import { Stopped } from '#components/stopped';
 import { Button, firstClick } from '#components/ui/button';
 import type { AgentExactRef } from './agents';
-import { dateLabel, unsent } from './board';
+import { unsent } from './board';
 import { useCompletion } from './Completion';
 import { agentFinished } from './correction';
-import { hears, type Member, type Mission, type Scope } from './desktop';
+import { hears, type Scope } from './desktop';
 import {
   cachePrefix, exchange, memory, operationId, submitsMessage,
-  type AgentMessage, type AgentLine, type AgentTarget, type AgentThread,
+  type AgentMessage, type AgentLine, type AgentTarget,
 } from './dialogue';
 import { away, onReturn, onToField } from './phone';
 import type { Entry } from './session';
@@ -22,9 +21,6 @@ import {
   delivered, inField, keepWriting, letter, propose, putAway, readWriting, sending as onItsWay, toSend, typed, uncovered,
   type ChatReference, type Writing,
 } from './writing';
-
-export type AgentContact = { target: AgentTarget; name: string; mission: string };
-export type WriteAgent = (mission: Mission, member: Member) => void;
 
 function saved(key: string) {
   try {
@@ -92,72 +88,6 @@ async function directHistory(
     before = first;
   }
   return null;
-}
-
-export function AgentArchive({ scope, select }: { scope: Scope; select: (contact: AgentContact) => void }) {
-  const [threads, list] = useState<AgentThread[]>();
-  const [busy, wait] = useState(false);
-  const [more, next] = useState(false);
-  const [error, fail] = useState(false);
-  async function load(before?: number) {
-    if (busy || scope.disabled) return;
-    wait(true);
-    fail(false);
-    try {
-      const page = await exchange(scope, 'agent-history', {
-        epoch: scope.board.desktop.feed.cursor.epoch,
-        before,
-      });
-      if (!page.threads) throw new Error();
-      list([...(before && threads ? threads : []), ...page.threads]);
-      next(page.more);
-    } catch {
-      fail(true);
-    } finally {
-      wait(false);
-    }
-  }
-  return (
-    <div data-anchor>
-      <Button
-        variant="outline"
-        aria-expanded={!!threads}
-        disabled={busy || scope.disabled}
-        onClick={() => (threads ? list(undefined) : void load())}
-      >
-        Échanges privés
-      </Button>
-      {error && <p role="status">Liste des échanges indisponible.</p>}
-      {threads?.length === 0 && <p>Aucun échange privé.</p>}
-      {threads?.map(({ seq, sent, root, thread, generation }) => {
-        const mission = scope.board.desktop.missions.find((m) =>
-          m.members.some((a) => a.id === thread && a.generation === generation),
-        );
-        const worker = mission?.members.find((a) => a.id === thread);
-        const name = worker?.pane?.agent || worker?.slug || thread;
-        const label = mission?.name ?? root;
-        return (
-          <Button
-            key={seq}
-            variant="ghost"
-            size="row"
-            onClick={() => select({ target: { root, thread, generation }, name, mission: label })}
-          >
-            {missionTitle(name)} · {missionTitle(label)} · {dateLabel(sent, scope.board.at)}
-          </Button>
-        );
-      })}
-      {threads && more && (
-        <Button
-          variant="link"
-          disabled={busy || scope.disabled}
-          onClick={() => void load(threads.at(-1)?.seq)}
-        >
-          Échanges précédents
-        </Button>
-      )}
-    </div>
-  );
 }
 
 /**

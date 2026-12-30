@@ -1,44 +1,8 @@
 import type { Ref } from 'react';
-import { listedPull, memberPull, type Mission, type Personal, type Reading } from './desktop';
-
-import { identity } from './requests';
-import { missionTitle, pullHeading, shortName } from './names';
+import type { Reading } from './desktop';
+import { pullHeading, shortName } from './names';
 import { questionAlone, restOf, watchdog } from './question';
-export { missionTitle, watchdog };
-
-/** Find a personal PR linked to any member of a mission. */
-export function linkedPr(mission: Mission, board: Reading): Personal | undefined {
-  const pulls = mission.members.map(memberPull).filter((pull) => pull !== null);
-  if (new Set(pulls.map(identity)).size !== 1) return undefined;
-  return listedPull(pulls[0], board)?.row;
-}
-
-/**
- * Human-readable title for a mission. When the mission name is a raw branch/task slug
- * (e.g. `conflict-10283`, `forestadmin-10519-ci`) and a linked PR carries a full title,
- * promote the PR subject and keep the slug as a subtle subtitle.
- */
-export function missionDisplay(mission: Mission, board: Reading) {
-  const fallback = missionTitle(mission.name);
-  const pr = linkedPr(mission, board);
-  const project = mission.members[0]?.project;
-  const rawSlug = !/\s/.test(mission.name.trim()) && /[-_]/.test(mission.name);
-  if (pr && rawSlug) {
-    const { subject } = pullHeading(pr.title);
-    return {
-      title: subject,
-      subtitle: `#${pr.number} · ${fallback}`,
-      pr,
-      project,
-    };
-  }
-  return {
-    title: fallback,
-    subtitle: pr ? `#${pr.number}` : undefined,
-    pr,
-    project,
-  };
-}
+export { watchdog };
 
 export function PullTitle({ text, detail = false }: { text: string; detail?: boolean }) {
   const { subject, context } = pullHeading(text);

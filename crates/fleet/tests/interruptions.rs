@@ -2911,10 +2911,10 @@ fn a_phone_hears_of_the_hundred_newest_requests_in_their_order() {
         .mark_decider(&[], &["P1".to_string()], &[], &iso(now() - 3 * HOUR))
         .expect("the decider leaves it");
     let oldest = waiting(storage);
-    for minutes in 1..=100 {
-        let question = asked(&format!("Q{minutes}"), Some("ex"), now() - DAY);
+    for seconds in 1..=100 {
+        let question = asked(&format!("Q{seconds}"), Some("ex"), now() - DAY);
         storage.record_question(&question).expect("question");
-        let at = iso(now() - minutes * MINUTE);
+        let at = iso(now() - seconds * 1000);
         let left = storage.escalate_question(&question.id, "really?", None, &at);
         assert!(left.expect("escalate"));
     }
@@ -2929,6 +2929,12 @@ fn a_phone_hears_of_the_hundred_newest_requests_in_their_order() {
     assert_eq!(next[..99], first[1..], "the oldest leaves");
     assert!(!first.contains(&next[99]), "the newest comes in last");
 
+    let alone = asked("Q-alone", Some("ex"), now() - 15 * MINUTE);
+    storage.record_question(&alone).expect("question");
+    let late = waiting(storage);
+    assert_eq!(late[..99], next[1..]);
+    assert!(!next.contains(&late[99]), "its quarter of an hour is over");
+
     storage
         .decide_proposal(
             "P2",
@@ -2936,13 +2942,18 @@ fn a_phone_hears_of_the_hundred_newest_requests_in_their_order() {
             &decision(Some(RejectReason::Wrong)),
         )
         .expect("reject");
+    answer(storage, "Q-alone");
     answer(storage, "Q50");
     let last = waiting(storage);
     assert_eq!(last.len(), 100);
     assert_eq!(last[0], oldest[0], "it comes back once there is room");
 
+    let approved = ProposalDecision {
+        at: iso(now() - 2 * HOUR),
+        ..decision(None)
+    };
     storage
-        .decide_proposal("P1", ProposalStatus::Approved, &decision(None))
+        .decide_proposal("P1", ProposalStatus::Approved, &approved)
         .expect("approve");
     lose(storage, "P1");
     let lost = waiting(storage);

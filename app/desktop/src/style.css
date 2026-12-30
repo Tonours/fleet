@@ -2,8 +2,10 @@
 
 /* Short windows keep the desktop type scale and tighten vertical spacing. */
 @custom-variant short (@media (max-height: 49rem));
-/* A phone, where a finger needs 44 px. */
-@custom-variant phone (@media (width <= 32.5rem));
+/* A phone, whichever way it is held, or a window as narrow (`phone` in media.ts). A finger needs 44 px. */
+@custom-variant phone {
+  @media (width <= 32.5rem), (pointer: coarse) { @slot }
+}
 /* Two columns, in a window high enough to pin the request at the top of the first one (`columns` in media.ts). */
 @custom-variant columns (@media (min-width: 75rem) and (min-height: 30rem));
 
@@ -50,6 +52,9 @@
   --column: clamp(1.5rem, 3.2vw, 3rem); /* on both sides of a column */
   /* A scroll bar that takes room stops a pinned head short of its edge: its line goes on beside it. */
   --head-line: linear-gradient(var(--border), var(--border)) 0 calc(3.5rem - 1px) / 100% 1px no-repeat;
+  /* The bars that Android draws over the page. A computer has none. */
+  --above: env(safe-area-inset-top, 0px);
+  --below: env(safe-area-inset-bottom, 0px);
   /* On both sides of what is read, of the bar and of the lines under it. One page stands in the middle. */
   --inset: max(1.5rem, calc((100vw - var(--measure)) / 2));
 }
@@ -164,6 +169,8 @@
     background: var(--background);
     -webkit-font-smoothing: antialiased;
   }
+  /* The app stands between them, and the ground of its bar goes on under the first one. */
+  #app { padding-block: var(--above) var(--below); background: linear-gradient(var(--surface-subtle) var(--above), transparent 0) }
   /* Plain text in its place: a title, a sentence, a detail. Components say the rest. */
   h1 { margin-block: 0.25rem 0.5rem; font-size: 1.5rem; line-height: 2rem; font-weight: 600; letter-spacing: -0.02em }
   h2 { margin: 2rem 0 0.5rem; font-size: 0.875rem; line-height: 1.25rem; font-weight: 600; color: var(--muted-foreground) }
@@ -206,7 +213,7 @@
     }
   }
   .picker-list {
-    max-height: min(28rem, var(--available-height));
+    max-height: min(28rem, var(--available-height) - max(var(--above), var(--below)));
     max-width: var(--available-width);
     overflow-y: auto;
     overscroll-behavior: contain;
@@ -450,7 +457,7 @@
     header:has(~ [data-part=split] > #side-pane > aside[data-settled]) > div { visibility: hidden }
     #side-pane > aside > [data-part=head] {
       position: fixed;
-      inset: 0 0 auto;
+      inset: var(--above) 0 auto;
       gap: 0.5rem;
       min-height: 3rem;
       padding-block: 0;
@@ -499,7 +506,7 @@
     --most: 92rem;
     /* The way still to go: lighter than what is done, and still seen in the dark. */
     --trace: color-mix(in srgb, var(--edge), var(--input));
-    @variant phone { --inset: 1.25rem }
+    @variant phone { --inset: max(1.25rem, env(safe-area-inset-left), env(safe-area-inset-right)) }
     > :not([data-part=factory-head]) { max-width: var(--most) }
     /* The line of its head goes on beside the scroll bar. */
     background: linear-gradient(var(--border), var(--border)) 0 calc(var(--head, 3.5rem) - 1px) / 100% 1px no-repeat;
@@ -877,6 +884,36 @@
     background: var(--foreground);
   }
   :is([role=tabpanel], ul[tabindex="0"]):focus-visible { box-shadow: inset 0 1px var(--foreground) }
+}
+
+/* Every control has its 44 px under a finger, and a field its text of 16 px: a phone zooms on a smaller one. */
+@layer utilities {
+  @media (pointer: coarse) {
+    :is([data-variant], [data-part=follow-latest]) { min-width: 2.75rem; min-height: 2.75rem }
+    :is(select, input:not([type=checkbox], [type=radio], [type=file], [aria-hidden]), label:has(> :is([type=checkbox], [type=radio]))) { min-height: 2.75rem }
+    :is(summary, [role=option]) { padding-block: 0.75rem }
+    :is(select, textarea, input):not([hidden]) { font-size: 1rem; line-height: 1.5rem }
+    /* The keyboard leaves half of the window. The field stays over it while the owner writes there. */
+    @media (height >= 20rem) {
+      .foot:focus-within { position: sticky; bottom: 0; z-index: 10 }
+    }
+    @media (height < 30rem) { textarea { max-height: 7rem } }
+    @media (height < 20rem) { textarea { max-height: 3.5rem } }
+    /* The bar can take two lines. The page that covers it has one. */
+    header:has(~ [data-part=split] > #side-pane > aside[data-settled]) > div { height: 0 }
+    /* The factory: its views on one line that scrolls, and the five marks of an order beside a larger button. */
+    @container factory (width < 46rem) {
+      [data-part=factory-head] > h1 { flex: 1 }
+      [data-part=factory-head] > nav { order: 1; flex: 0 0 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none }
+      [data-part=factory-head] > nav > button { flex: none; padding-inline: 0.5rem }
+      .order-row { grid-template-columns: auto minmax(0, 1fr) }
+      .order-marks { width: 7.75rem }
+    }
+    @media (height < 30rem) {
+      [data-part=factory] { background: none }
+      [data-part=factory-head] { position: static }
+    }
+  }
 }
 
 @keyframes appear {

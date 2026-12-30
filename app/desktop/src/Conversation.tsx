@@ -93,7 +93,9 @@ import {
   unavailableReasonCopy,
   verifyTurnReceipt,
 } from './dialogueState';
-import { dateLabel, momentLabel } from './board';
+import { Back } from './back';
+import { dateLabel, momentLabel, unsent } from './board';
+import { away, host, onReturn, onToField } from './phone';
 import { linearTicket } from './planning';
 import type { Cursor, Reading, Scope } from './desktop';
 import { doubtful, Followup } from './Followup';
@@ -349,6 +351,7 @@ function ProfilePicker({
   onClearSelection: () => void;
   disabled: boolean;
 }) {
+  const root = useRef<Select.Root.Actions>(null);
   if (!profiles.length && !staleProfileId) return null;
   const groups: Array<{ provider: string; items: ProfileOption[] }> = [];
   for (const item of profiles) {
@@ -368,6 +371,7 @@ function ProfilePicker({
 
   return (
     <Select.Root
+      actionsRef={root}
       disabled={disabled}
       value={selected?.id ?? null}
       onValueChange={(id) => {
@@ -402,6 +406,7 @@ function ProfilePicker({
             aria-label="Profils Fleet"
             className="picker-list arrive w-[23rem]"
           >
+            <Back close={() => root.current?.close()} />
             {staleProfileId && (
               <Select.Item value="" className="cursor-pointer rounded-sm px-2.5 py-2 text-xs font-medium">
                 {resetLabel}
@@ -1273,6 +1278,7 @@ export function Conversation({
   useEffect(() => {
     if (!loading.current && !scope.disabled && !busy) reload((n) => n + 1);
   }, [poll]);
+  useEffect(() => onReturn(() => reload((n) => n + 1)), []);
 
   function forgetTracking() {
     const key = prefix + page?.id + ':pending';
@@ -1430,12 +1436,12 @@ export function Conversation({
       const next = !!draft.own || draft.proposals.length > 0 || held.current.length > 0 || reads.current.size > 0;
       if (text && turn && stoppedByOwner(turn) && !turn.reply && !turn.steps?.length && !next) write(typed(draft, text));
       reload((n) => n + 1);
-    } catch {
-      if (alive.current) setFeedback('Arrêt non confirmé. Réessaie.');
+    } catch (reason) {
+      if (alive.current) setFeedback(unsent(reason) ?? 'Arrêt non confirmé. Réessaie.');
     } finally {
       if (alive.current) {
         setHalting(false);
-        composerInput.current?.focus({ preventScroll: true });
+        onToField(composerInput.current);
       }
     }
   }
@@ -1459,9 +1465,10 @@ export function Conversation({
     } catch (reason) {
       if (alive.current)
         setFeedback(
-          reason === 'rejected'
-            ? 'Nouvelle conversation impossible pendant une réponse ou une pause.'
-            : 'Nouvelle conversation non confirmée. Réessaie.',
+          unsent(reason) ??
+            (reason === 'rejected'
+              ? 'Nouvelle conversation impossible pendant une réponse ou une pause.'
+              : 'Nouvelle conversation non confirmée. Réessaie.'),
         );
     } finally {
       if (alive.current) setBusy(false);
@@ -1486,7 +1493,7 @@ export function Conversation({
   useEffect(() => {
     if (!active || !isPending || scope.disabled || busy || paused) return;
     const timer = window.setInterval(() => {
-      if (!loading.current) reload((n) => n + 1);
+      if (!loading.current && !away()) reload((n) => n + 1);
     }, 350);
     return () => window.clearInterval(timer);
   }, [active, isPending, scope.disabled, busy, paused]);
@@ -1648,11 +1655,12 @@ export function Conversation({
         if (alive.current) {
           setBusy(false);
           setFeedback(
-            reason === 'refused'
-              ? 'Les pièces jointes sont disponibles uniquement en local (« Ce poste »).'
-              : reason === 'tooLarge'
-                ? 'Pièce jointe trop volumineuse (15 Mo max par fichier).'
-                : 'Impossible d’enregistrer les pièces jointes.',
+            unsent(reason) ??
+              (reason === 'refused'
+                ? `Les pièces jointes sont disponibles uniquement ${host ? 'pour ' + host : 'en local (« Ce poste »)'}.`
+                : reason === 'tooLarge'
+                  ? 'Pièce jointe trop volumineuse (15 Mo max par fichier).'
+                  : 'Impossible d’enregistrer les pièces jointes.'),
           );
         }
         return;
@@ -1722,12 +1730,13 @@ export function Conversation({
       reload((n) => n + 1);
     } catch (reason) {
       if (alive.current) leave(undefined);
-      if (reason === 'rejected' || reason === 'refused') {
+      const kept = unsent(reason);
+      if (kept || reason === 'rejected' || reason === 'refused') {
         if (localStorage.getItem(key + ':pending') === pendingJson)
           localStore.removeItem(key + ':pending');
         pendingAttachmentIds.current = undefined;
-        if (alive.current && reason === 'rejected')
-          setFeedback('Envoi refusé. Vérifie la dernière réponse avant de réessayer.');
+        if (alive.current && reason !== 'refused')
+          setFeedback(kept ?? 'Envoi refusé. Vérifie la dernière réponse avant de réessayer.');
       } else if (alive.current) {
         setUncertain(true);
         if (reason === 'mismatch') {
@@ -1750,9 +1759,10 @@ export function Conversation({
     } catch (reason) {
       if (!alive.current || reason === 'refused') return;
       setFeedback(
-        reason === 'rejected'
-          ? 'Suivi refusé. Vérifie la mission et l’échéance.'
-          : 'Modification à vérifier. Relis le suivi avant de réessayer.',
+        unsent(reason) ??
+          (reason === 'rejected'
+            ? 'Suivi refusé. Vérifie la mission et l’échéance.'
+            : 'Modification à vérifier. Relis le suivi avant de réessayer.'),
       );
     } finally {
       if (alive.current) setBusy(false);
@@ -2066,7 +2076,7 @@ export function Conversation({
             className="absolute -top-10 right-[max(0.25rem,calc(var(--inset)-2.75rem))] flex size-8 cursor-pointer items-center justify-center rounded-sm bg-popover text-foreground shadow-overlay hover:bg-surface-strong"
             onClick={() => {
               place.follow();
-              (atRest.current ?? composerInput.current)?.focus({ preventScroll: true });
+              onToField(atRest.current ?? composerInput.current);
             }}
           >
             <ArrowDown aria-hidden className="size-4" />
@@ -2194,7 +2204,7 @@ export function Conversation({
                         type="button"
                         aria-label={`Retirer ${item.name}`}
                         onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== item.id))}
-                        className="absolute top-1 right-1 inline-flex size-4 items-center justify-center rounded-sm bg-background/90 text-foreground transition-colors hover:bg-surface-strong"
+                        className="absolute top-1 right-1 inline-flex size-4 items-center justify-center rounded-sm bg-background/90 text-foreground transition-colors hover:bg-surface-strong pointer-coarse:top-0 pointer-coarse:right-0 pointer-coarse:size-11 pointer-coarse:bg-clip-content pointer-coarse:pt-1 pointer-coarse:pr-1 pointer-coarse:pb-5 pointer-coarse:pl-5"
                       >
                         <X aria-hidden className="size-2.5" />
                       </button>
@@ -2214,7 +2224,7 @@ export function Conversation({
                         type="button"
                         aria-label={`Retirer ${item.name}`}
                         onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== item.id))}
-                        className="inline-flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                        className="inline-flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground pointer-coarse:-my-1 pointer-coarse:-mr-2.5 pointer-coarse:size-11"
                       >
                         <X aria-hidden className="size-3" />
                       </button>

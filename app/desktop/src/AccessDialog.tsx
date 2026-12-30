@@ -2,13 +2,12 @@ import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { Dialog } from '#components/ui/dialog';
 import { continuesAccess, type AccessPage, type AccessRow, type AccessSelection } from './access';
-import { dated, dateLabel } from './board';
+import { dated, dateLabel, hostOf } from './board';
 import type { Scope } from './desktop';
 import { exchange } from './dialogue';
 import { ended, useTraversal } from './traversal';
 
 const plural = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : one}`;
-const hostOf = (scope: Scope) => (scope.target === 'local' ? 'ce poste' : scope.target);
 
 /** No answer is an answer about trust. Each one says what happened, and nothing more. */
 const absent = {
@@ -59,7 +58,7 @@ function Entry({ row, read, busy, open }: { row: AccessRow; read: string; busy: 
 
 /** Exact, read-only facts and where the owner can look. Nothing here approves or leads anywhere. */
 function Exact({ scope, selection: { row, at } }: { scope: Scope; selection: AccessSelection }) {
-  const host = hostOf(scope);
+  const host = hostOf(scope.target);
   const facts = [
     ['Projet', source(row)],
     ['Référence', mark(row)],
@@ -153,7 +152,7 @@ export function Access({ scope, connection, openQueue, close }: Props) {
     show(chosen);
   }
 
-  const host = hostOf(scope);
+  const host = hostOf(scope.target);
   const shown = list?.rows.length ?? 0;
   const says = list && outcome(list, host);
   const unresolved = list?.counts.unresolved ?? 0;

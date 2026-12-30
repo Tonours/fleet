@@ -1,0 +1,52 @@
+import { invoke } from '@tauri-apps/api/core';
+import { useLayoutEffect, useState } from 'react';
+import { Button } from '#components/ui/button';
+import App from './App';
+import { listenToBack } from './back';
+import { Pairing } from './Pairing';
+import { keepFieldInView, pairWith, statusOf, type Status } from './phone';
+
+/** Asks once what Fleet runs on. A computer gets the app, and so does a phone once it is paired with one. */
+export function Entry() {
+  const [status, setStatus] = useState<Status>();
+  const [asking, ask] = useState(true);
+  const [failed, fail] = useState(false);
+
+  function enter(next: Status) {
+    if (next) {
+      listenToBack();
+      for (const change of ['resize', 'input']) window.addEventListener(change, keepFieldInView);
+    }
+    pairWith(next?.paired ? next.name : undefined);
+    /** This early reading failed, or belongs to the computer that was forgotten. */
+    if (next && !next.paired) delete window.firstRead;
+    setStatus(next);
+  }
+  async function start() {
+    ask(true);
+    try {
+      enter(statusOf(await invoke('phone_status')));
+      fail(false);
+    } catch {
+      fail(true);
+    }
+    ask(false);
+  }
+  useLayoutEffect(() => void start(), []);
+
+  if (failed)
+    return (
+      <main className="column scroller min-h-0 flex-1 py-6">
+        <section className="max-w-(--measure)">
+          <h1 className="mt-0">Fleet n’a pas démarré</h1>
+          <p>L’application n’a pas pu lire ses réglages sur cet appareil. Si un nouvel essai n’y change rien, ferme-la puis rouvre-la.</p>
+          <Button variant="default" className="mt-4" waiting={asking && 'Nouvel essai…'} onClick={() => void start()}>
+            Réessayer
+          </Button>
+        </section>
+      </main>
+    );
+  if (status === undefined) return null;
+  if (status?.paired === false) return <Pairing paired={(name) => enter({ paired: true, name })} ask={() => void start()} />;
+  return <App forgotten={() => enter({ paired: false })} />;
+}

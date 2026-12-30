@@ -1,0 +1,98 @@
+import type { Page } from '@playwright/test';
+
+/** The two phones that the interface is checked on. */
+export const small = { viewport: { width: 360, height: 780 }, isMobile: true, hasTouch: true };
+export const large = { viewport: { width: 412, height: 915 }, isMobile: true, hasTouch: true };
+
+type Commands = Record<string, (query: { code?: string }) => unknown>;
+type Reply = { value: unknown } | { failure: string };
+
+/** The commands of a phone, in front of the fake daemon. One that throws a string fails with it. Before `open`. */
+export async function pocket(page: Page, commands: Commands = {}) {
+  const answers: Commands = { phone_status: () => ({ paired: true, name: 'atelier' }), ...commands };
+  const calls: string[] = [];
+  await page.exposeFunction('pocket', async (name: string, query: { code?: string }): Promise<Reply> => {
+    calls.push(name);
+    try {
+      return { value: (await answers[name](query)) ?? null };
+    } catch (failure) {
+      if (typeof failure === 'string') return { failure };
+      throw failure;
+    }
+  });
+  await page.addInitScript(() => {
+    type Invoke = (name: string, query: { code?: string }) => Promise<unknown>;
+    const native = window as unknown as { pocket: (...call: Parameters<Invoke>) => Promise<Reply> };
+    let internals: { invoke: Invoke };
+    Object.defineProperty(window, '__TAURI_INTERNALS__', {
+      get: () => internals,
+      set(value: typeof internals) {
+        internals = {
+          async invoke(name, query) {
+            if (!name.startsWith('phone_')) return value.invoke(name, query);
+            const reply = await native.pocket(name, query);
+            performance.mark(name);
+            if ('failure' in reply) throw reply.failure;
+            return reply.value;
+          },
+        };
+      },
+    });
+  });
+  return { calls, answers };
+}
+
+/** Until the page has had `times` answers to this command, and has drawn what comes of the last one. */
+export async function heard(page: Page, command: string, times: number) {
+  await page.waitForFunction(([name, count]) => performance.getEntriesByName(name).length >= count, [command, times] as const);
+  await page.evaluate(() => new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn))));
+}
+
+/** The back button of the phone, once the page has told the history where it is: its own timer is due before this one. */
+export async function goBack(page: Page) {
+  await page.evaluate(async () => {
+    await new Promise((told) => setTimeout(told, 250));
+    const moved = new Promise((heard) => addEventListener('popstate', heard, { once: true }));
+    history.back();
+    await moved;
+  });
+}
+
+/** The bars that Android draws over the page, in pixels. Before `open`. */
+export async function bars(page: Page, insets = { top: 32, bottom: 24 }) {
+  const session = await page.context().newCDPSession(page);
+  await session.send('Emulation.setSafeAreaInsetsOverride', { insets });
+}
+
+/**
+ * What a finger would miss in the surface on top, the fields that the phone would zoom on, and what goes past the
+ * window outside of a box that scrolls for it. A name in a sentence is as high as its line.
+ */
+export const unfit = (page: Page) =>
+  page.evaluate(() => {
+    const layers = document.querySelectorAll('[role=dialog], [role=alertdialog]');
+    const top = layers[layers.length - 1] ?? document.body;
+    const shown = (within: ParentNode, parts: string) =>
+      [...within.querySelectorAll(parts)].filter(
+        (el) => el.checkVisibility({ visibilityProperty: true }) && el.getBoundingClientRect().width > 1,
+      );
+    const controls = shown(top, 'button, a, summary, input, select, textarea, [role=option], [role^=menuitem]');
+    const small = controls.filter((el) => {
+      const { width, height } = (el.closest('label, .order-row') ?? el).getBoundingClientRect();
+      return Math.min(width, height) < 43.5 && !el.matches('[data-part=door], [data-part=web-link]');
+    });
+    const fields = shown(document, 'input:not([type=checkbox], [type=radio]), select, textarea');
+    const zooms = fields.filter((el) => parseFloat(getComputedStyle(el).fontSize) < 16);
+    const past = controls.filter((el) => {
+      const { left, right } = el.getBoundingClientRect();
+      return (left < -1 || right > innerWidth + 1) && !el.closest('nav');
+    });
+    const slides = shown(document, '*').filter(
+      (el) =>
+        el.scrollWidth > el.clientWidth + 1 &&
+        /auto|scroll/.test(getComputedStyle(el).overflowX) &&
+        !el.matches('pre, nav, textarea, :has(> table)'),
+    );
+    const name = (el: Element) => `${el.tagName.toLowerCase()} ${el.ariaLabel || el.textContent?.trim().slice(0, 40)}`;
+    return Object.entries({ small, zooms, past, slides }).flatMap(([what, all]) => all.map((el) => `${what}: ${name(el)}`));
+  });

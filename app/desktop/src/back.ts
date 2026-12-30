@@ -1,0 +1,82 @@
+import { useEffectEvent, useLayoutEffect, useRef } from 'react';
+
+/** Something open over the home page, and how many presses of the back button lead out of it. */
+interface Layer {
+  steps: number;
+  back: () => void;
+}
+
+/** The one opened last is at the end: it closes first. */
+const layers: Layer[] = [];
+/** The entries that this page added to the history. Without any, the phone leaves the app. */
+let entries = 0;
+let listens = false;
+/** The page itself goes back in the history, and hears of it later. */
+let asked = false;
+let later = 0;
+
+const steps = () => layers.reduce((sum, layer) => sum + layer.steps, 0);
+
+/**
+ * One entry for each step, added by the gesture that opens it: Chromium passes over the ones that a page adds by
+ * itself. The entry of a layer that closed waits a moment for the next one, as a dialog follows its menu.
+ */
+function settle() {
+  window.clearTimeout(later);
+  if (!listens || asked) return;
+  while (entries < steps()) history.pushState({ entries: ++entries }, '');
+  if (entries > steps())
+    later = window.setTimeout(() => {
+      asked = true;
+      history.go(steps() - entries);
+    }, 200);
+}
+
+/** The back button of Android reaches a web page as a move in its history. A computer has none. */
+export function listenToBack() {
+  if (listens) return;
+  listens = true;
+  entries = history.state?.entries ?? 0;
+  window.addEventListener('popstate', ({ state }) => {
+    const pressed = !asked;
+    asked = false;
+    entries = state?.entries ?? 0;
+    const top = layers.filter((layer) => layer.steps > 0).at(-1);
+    if (pressed && top && entries < steps()) {
+      /** It has gone from here on, even while it is still drawn. */
+      top.steps--;
+      top.back();
+    }
+    settle();
+  });
+  settle();
+}
+
+/** While something is open, the back button of the phone goes back in it before it leaves the app. */
+export function useBack(open: number | boolean, back: () => void) {
+  const leave = useEffectEvent(back);
+  const own = useRef<Layer>(undefined);
+  const shown = !!open;
+  useLayoutEffect(() => {
+    if (!shown) return;
+    const layer = { steps: 0, back: () => leave() };
+    own.current = layer;
+    layers.push(layer);
+    return () => {
+      own.current = undefined;
+      layers.splice(layers.indexOf(layer), 1);
+      settle();
+    };
+  }, [shown]);
+  useLayoutEffect(() => {
+    if (!own.current) return;
+    own.current.steps = Number(open);
+    settle();
+  }, [open]);
+}
+
+/** The same, from inside what is only drawn while it is open. */
+export function Back({ close }: { close: () => void }) {
+  useBack(true, close);
+  return null;
+}

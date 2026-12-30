@@ -28,6 +28,7 @@ import { waitingFor } from './activity';
 import { dateLabel } from './board';
 import type { ReviewResult } from './proofs';
 import { Requests } from './ExistingRequests';
+import { host } from './phone';
 import { useSingleKeys } from './singleKeys';
 import { identity } from './requests';
 import {
@@ -915,7 +916,7 @@ export function Personal({
     <div data-part="head" className={board.desktop.personalDetail ? undefined : '-mx-(--inset)'}>
       <h1 className="mr-auto outline-none">Mes PR</h1>
       {prs && (
-        <label className="flex cursor-pointer items-center gap-2">
+        <label className="flex cursor-pointer items-center gap-2 pointer-coarse:-my-0.5">
           <input
             type="checkbox"
             className="m-0 accent-foreground"
@@ -924,7 +925,7 @@ export function Personal({
             onChange={(e) => setRecent(e.currentTarget.checked)}
           />
           Dernière heure
-          {letters && <Kbd aria-hidden>H</Kbd>}
+          {letters && !host && <Kbd aria-hidden>H</Kbd>}
         </label>
       )}
     </div>

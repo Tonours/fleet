@@ -9,7 +9,7 @@ import { Input } from '#components/ui/input';
 import { NativeSelect } from '#components/ui/native-select';
 import { Textarea } from '#components/ui/textarea';
 import { cachePrefix, exchange, operationId } from './dialogue';
-import { dateLabel } from './board';
+import { dateLabel, unsent } from './board';
 import { label as stateLabel, type Scope } from './desktop';
 import {
   emptyIdea,
@@ -303,12 +303,14 @@ export function Planning({
       set(q.action === 'detail' ? withHistory(data) : data);
       show((current) => (current === 'closed' ? current : 'detail'));
     } catch (error) {
-      if (error === 'rejected' || error === 'refused') settle();
+      const kept = unsent(error);
+      if (kept ? writing && command !== pending : error === 'rejected' || error === 'refused') settle();
       if (alive.current)
         warn(
-          error === 'rejected'
-            ? 'Demande refusée. Vérifie le ticket et les champs.'
-            : 'Échange interrompu. Vérifie le résultat avant de poursuivre.',
+          kept ??
+            (error === 'rejected'
+              ? 'Demande refusée. Vérifie le ticket et les champs.'
+              : 'Échange interrompu. Vérifie le résultat avant de poursuivre.'),
         );
     } finally {
       running.current = false;

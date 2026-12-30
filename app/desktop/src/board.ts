@@ -1,8 +1,12 @@
 import type { Desktop, Personal } from './desktop';
 import { point, shortName } from './names.ts';
+import { host } from './phone.ts';
 
 export type Target = 'local' | 'macbook-work';
-export type Failure = 'refused' | 'incompatible' | 'invalid' | 'offline' | 'timeout' | 'unavailable' | 'tooLarge';
+export type Failure =
+  | 'refused' | 'incompatible' | 'invalid' | 'offline' | 'timeout' | 'unavailable' | 'tooLarge'
+  /** Only on a phone: its keys did not sign. */
+  | 'locked' | 'canceled' | 'invalidated';
 
 interface Page<T> {
   items: T[];
@@ -73,7 +77,19 @@ export const failures: Record<Failure, string> = {
   incompatible: 'Version de Fleet incompatible',
   invalid: 'Réponse de Fleet illisible',
   refused: 'Accès refusé par Fleet',
+  locked: 'Téléphone verrouillé',
+  canceled: 'Empreinte annulée',
+  invalidated: 'Appairage à refaire',
 };
+
+const unsigned = new Map<unknown, string>([
+  ['locked', 'Téléphone verrouillé, rien n’est parti. Déverrouille-le, puis recommence.'],
+  ['canceled', 'Empreinte annulée, rien n’est parti.'],
+  ['invalidated', 'Les empreintes de ce téléphone ont changé, rien n’est parti. Pour l’appairer à nouveau, choisis « Oublier cet ordinateur » dans le menu.'],
+]);
+
+/** Why nothing left the phone, when its keys did not sign. The owner is given back what they were sending. */
+export const unsent = (error: unknown) => unsigned.get(error);
 
 /** After a comma: « Ce poste, hors connexion ». */
 export const inSentence = (text: string) => (text.startsWith('Fleet') ? text : text[0].toLowerCase() + text.slice(1));
@@ -138,14 +154,15 @@ export function questionKey(q: Question) {
   return q.id ? `id:${q.id}` : JSON.stringify([q.project, q.asker, q.createdAt, q.text]);
 }
 
-const host = (target: Target) => (target === 'local' ? 'ce poste' : target);
+/** A source inside a sentence. */
+export const hostOf = (target: Target) => (target === 'local' ? (host ?? 'ce poste') : target);
 
 /** Where the detail of one check is, when no window here has it. */
-export const checkRecourse = (target: Target) => `Le détail est dans fleet control, sur ${host(target)}.`;
+export const checkRecourse = (target: Target) => `Le détail est dans fleet control, sur ${hostOf(target)}.`;
 
 /** The same for a list that was cut. */
 export function verificationRecourse(target: Target): string {
-  return `Consulte le détail sur ${host(target)} avec fleet control ou fleet topo (limite de 100 par liste, sans pagination).`;
+  return `Consulte le détail sur ${hostOf(target)} avec fleet control ou fleet topo (limite de 100 par liste, sans pagination).`;
 }
 
 function nonNegativeInt(value: number | undefined): number {
@@ -345,8 +362,8 @@ export function obstacle(board: Snapshot, target: Target, error: Failure | null,
   if (!board.desktop) return 'Aperçu limité. Mets Fleet à jour pour répondre et lui écrire d’ici.';
   if (board.desktop.dialogue) return '';
   return board.desktop.decisions
-    ? `La conversation n’est pas activée sur ${host(target)}.`
-    : `Lecture seule sur ${host(target)}.`;
+    ? `La conversation n’est pas activée sur ${hostOf(target)}.`
+    : `Lecture seule sur ${hostOf(target)}.`;
 }
 
 export function sourceFreshness(

@@ -2,7 +2,7 @@ import { localStore } from './localKeys';
 import { usePoll } from './pollClock';
 import { QuestionHeading } from './Titles';
 import { OptionPreview, pictured, previewHeight, useOptionImages } from './OptionPreview';
-import { compareQuestions, dateLabel } from './board';
+import { compareQuestions, dateLabel, unsent } from './board';
 import { Check, Plus } from 'lucide-react';
 import {
   useContext,
@@ -226,7 +226,7 @@ function Question({
   const free = open ? (
     <div data-part="option-other" className={cn(row, ordered.length ? 'grid-cols-[1rem_minmax(0,1fr)]' : 'grid-cols-1')}>
       {ordered.length > 0 && sign}
-      <label className="min-w-0 cursor-text scroll-my-3">
+      <label className="min-w-0 cursor-text scroll-my-3 pointer-coarse:-my-2.75 pointer-coarse:py-2.75">
         {added && <span className="block text-sm/6">Précision (facultative)</span>}
         <Textarea
           ref={field}
@@ -958,9 +958,10 @@ export function Decision({
       if (!live.current) return;
       const at = document.activeElement;
       moveFocus.current = held && (at === document.body || !!cardRef.current?.contains(at));
-      if (error === 'rejected') {
+      const kept = unsent(error);
+      if (kept || error === 'rejected') {
         forget(op);
-        setRefused('Envoi refusé. Vérifie la taille des réponses et l’état de Fleet.');
+        setRefused(kept ?? 'Envoi refusé. Vérifie la taille des réponses et l’état de Fleet.');
       } else setProblem('Réception à vérifier. Aucun renvoi automatique.');
     } finally {
       sending.current = false;
@@ -1273,7 +1274,7 @@ export function Decision({
       close={() => close({ id, draft, conflict, refused })}
       focus={heading}
       body={body}
-      className="h-[min(88vh,38rem)] max-h-none w-[min(94vw,34rem)]"
+      className="h-[min(88vh-var(--above)-var(--below),38rem)] max-h-none w-[min(94vw,34rem)]"
       header={
         <strong
           ref={heading}

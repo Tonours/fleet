@@ -12,7 +12,8 @@ import { NativeSelect } from '#components/ui/native-select';
 import { Textarea } from '#components/ui/textarea';
 import { actions, ReviewRequest, shown as text, type Offer } from './ReviewRequest';
 import { read, useProofReceipts } from './useProofReceipts';
-import { dateLabel } from './board';
+import { useBack } from './back';
+import { dateLabel, unsent } from './board';
 import { cachePrefix, exchange, operationId } from './dialogue';
 import type { Scope } from './desktop';
 import { pullState } from './facts';
@@ -394,17 +395,15 @@ export function ResultDialog({
         if (started !== era.current) return;
         stand('stale');
       }
-      if (
-        (error === 'rejected' || error === 'refused') &&
-        stored &&
-        !deferred &&
-        !pending.some((p) => p.operation === stored?.operation)
-      )
-        settle('rejected', stored);
+      const kept = reading ? undefined : unsent(error);
+      const again = pending.some((p) => p.operation === stored?.operation);
+      if (stored && !deferred && (kept || (!again && (error === 'rejected' || error === 'refused'))))
+        settle(again ? 'absent' : 'rejected', stored);
       notify(
-        stored && error !== 'rejected'
-          ? message('unknown')
-          : [note, message(String(error))].filter(Boolean).join(' · '),
+        kept ??
+          (stored && error !== 'rejected'
+            ? message('unknown')
+            : [note, message(String(error))].filter(Boolean).join(' · ')),
       );
     } finally {
       // Carry a write receipt across the scheduled reread, never a stale read error.
@@ -652,11 +651,19 @@ export function ResultDialog({
       </>
     )
   );
+  /** What covers the result, one over the other. Closing it is all that is left while something is on its way. */
+  const inner = [
+    preview && (() => review(undefined)),
+    editor && (() => edit(undefined)),
+    release && (() => offer(undefined)),
+    proofs && reviewRequest && asking && (() => ask(false)),
+  ].filter((back) => !!back);
+  useBack(busy ? 0 : inner.length, () => inner[0]());
   const known = local?.title ? ' · ' + local.title : '';
   return (
     <Dialog
       label={proofs ? 'Résultat de la PR' : 'Demande de review'}
-      className="h-[min(92vh,48rem)] w-[min(94vw,48rem)]"
+      className="h-[min(92vh-var(--above)-var(--below),48rem)] w-[min(94vw,48rem)]"
       focus={title}
       body={body}
       close={close}
@@ -730,7 +737,7 @@ export function ResultDialog({
       )}
       {busy && <p role="status">Vérification en cours…</p>}
       {proofs && (home || requesting) && (shown || standing) && (
-        <p data-part="tally" className="my-2 flex flex-wrap gap-2 text-sm font-medium text-foreground">
+        <p data-part="tally" className="my-2 flex flex-wrap gap-2 pointer-coarse:items-center text-sm font-medium text-foreground">
           {shown
             ? parts(shown).map((part, i) => (
                 <Fragment key={part.text}>

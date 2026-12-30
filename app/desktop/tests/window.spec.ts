@@ -19,10 +19,11 @@ async function open(page: Page, read: Read) {
   await page.addInitScript(() => {
     const native = window as Window & typeof globalThis & {
       readSnapshot: Read;
-      __TAURI_INTERNALS__: { invoke: (cmd: string, args: { target: Target }) => Promise<Snapshot> };
+      __TAURI_INTERNALS__: { invoke: (cmd: string, args: { target: Target }) => Promise<Snapshot | null> };
     };
     native.__TAURI_INTERNALS__ = {
       async invoke(cmd, { target }) {
+        if (cmd === 'phone_status') return null;
         if (cmd !== 'snapshot') throw new Error('Unexpected command');
         const result = await native.readSnapshot(target);
         if (typeof result === 'string') throw result;

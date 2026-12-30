@@ -252,6 +252,8 @@ export async function open(
     const key = method === 'exchange' ? Object.keys((query as { request: object }).request)[0] : method;
     const hold = delayed.get(key);
     if (hold) return hold();
+    /** A computer. `tests/phone.ts` answers before this for a phone. */
+    if (method === 'phone_status') return null;
     if (demo.state.offline) return 'offline';
     if (method === 'exchange' && (privateApi || decisions) && options.refuse) return 'refused';
     if (method === 'exchange' && (privateApi || decisions))

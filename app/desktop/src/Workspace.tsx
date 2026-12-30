@@ -29,6 +29,7 @@ import { StatusLabel } from '#components/status-label';
 import { Stopped, type Stop } from '#components/stopped';
 import { Check } from '#components/verifications';
 import { Button } from '#components/ui/button';
+import { useBack } from './back';
 import { present, questionKey, verificationRecourse } from './board';
 import { type Cursor, type Reading, type Scope, type Space, pullKey, spaceAt, spaces, spacesOf } from './desktop';
 import type { DecidedItem, MovedPull } from './dialogue';
@@ -52,6 +53,7 @@ import { threadOf, type Asking } from './beside';
 import { columns, useMedia } from './media';
 import { behindModal, focusTitle, modalOpen, ReturnFocus } from './modal';
 import { wholeName } from './names';
+import { host } from './phone';
 import { headline, type Opens } from './opening';
 import { createPlace, type Place, type Unseen } from './place';
 import { Palette, type Goal, type Loaded } from './Palette';
@@ -389,7 +391,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       { label: 'Tous les sujets', open: () => acts.current.openList({ kind: 'every' }) },
       ...(blockages ? [{ label: 'Agents bloqués', open: () => setDialog('blockages'), disabled: props.disabled }] : []),
       ...(checks ? [{ label: 'Accès par dépôt', open: () => setDialog('access'), disabled: props.disabled }] : []),
-      { label: 'Raccourcis', open: () => setDialog('help'), shortcut: letters ? '?' : '' },
+      ...(host ? [] : [{ label: 'Raccourcis', open: () => setDialog('help'), shortcut: letters ? '?' : '' }]),
     ],
     [blockages, checks, props.disabled, letters],
   );
@@ -560,6 +562,9 @@ export const Workspace = memo(function Workspace(props: Props) {
     error: props.disabled ? 'unavailable' : null,
   });
   const count = countOf(waits);
+  /** The spaces that the owner went through since Fleet, up to this one. In Fleet, only while a page leads back there. */
+  const [trail, setTrail] = useState<Space[]>([]);
+  const behind = space === 'chief' && !pages.leads ? [] : trail;
   const last = given.length > raised.answers ? given.at(-1)?.receipt : undefined;
 
   function go(to: Space, quiet = false, inside = true) {
@@ -595,6 +600,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     setDirect(inside || (recent && to === 'personal'));
     setMoves((n) => n + 1);
     setSpace(to);
+    setTrail(to === 'chief' ? [] : [...behind.slice(0, behind.includes(to) ? behind.indexOf(to) : undefined), to]);
     /** The columns come in the drawing of their space: the conversation has its place back at its own width. */
     announce(spaces[to]);
   }
@@ -678,7 +684,9 @@ export const Workspace = memo(function Workspace(props: Props) {
     // The search only moves the view: a receipt held back stays unchecked.
     go('chief', from === 'chief' ? deferred : searched);
     setDialog(undefined);
-    return from === 'chief' ? undefined : from;
+    if (from === 'chief') return undefined;
+    setTrail(behind);
+    return from;
   }
   function openOrder(to: Aim) {
     setLed(to);
@@ -707,6 +715,10 @@ export const Workspace = memo(function Workspace(props: Props) {
     const from = pages.close(kind);
     if (from) go(from);
   }
+  useBack(behind.length + pages.count, () => {
+    if (space === 'chief' && pages.opened) closePage();
+    else go(behind.at(-2) ?? 'chief');
+  });
   /** The button that brings the column back takes the place of the one that hid it. */
   function hideColumn() {
     flushSync(pages.hide);

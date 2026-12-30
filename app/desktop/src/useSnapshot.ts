@@ -7,6 +7,7 @@ import { flushSync } from 'react-dom';
 import { drawWithFirstDecision } from './firstDecision';
 import { invoke } from '@tauri-apps/api/core';
 import { failureOf, type Failure, type Snapshot, type Target } from './board';
+import { onReturn } from './phone';
 
 interface Reading {
   board: Snapshot | null;
@@ -36,6 +37,7 @@ export function useSnapshot() {
   const [generation, bump] = useState(0);
   const [reading, setReading] = useState(empty);
   const [loading, setLoading] = useState(true);
+  const [old, setOld] = useState(false);
   const context = useRef<{ cursor?: Cursor; threads?: string[] }>({});
   const feed = useRef<HTMLElement>(null);
   const actions = useMemo(() => ({
@@ -58,6 +60,8 @@ export function useSnapshot() {
     let timer: ReturnType<typeof setTimeout>;
     let delay = 5000;
     let lastFailure: 'busy' | 'connection' | null = null;
+    let readAt = Date.now();
+    let slow: ReturnType<typeof setTimeout>;
     const started = takeFirstRead();
     let drawn = false;
     let first = target === 'local' && !document.hidden ? started : undefined;
@@ -92,8 +96,11 @@ export function useSnapshot() {
         error = failureOf(reason);
       }
       if (!active || sequence !== revision) return;
+      if (next) readAt = Date.now();
+      clearTimeout(slow);
+      setOld(false);
 
-      const terminal = error === 'refused' || error === 'incompatible';
+      const terminal = error === 'refused' || error === 'incompatible' || error === 'invalidated';
       // Local dates can change at midnight or when the system timezone changes.
       const payload = next && JSON.stringify({ ...next, at: [new Date(next.at).toDateString(), Intl.DateTimeFormat().resolvedOptions().timeZone] });
       const unchanged = next && payload === fingerprint && !next.desktop?.feed.reset && !lastFailure && !manual;
@@ -147,7 +154,7 @@ export function useSnapshot() {
 
       if (terminal) { stopped = true; return; }
       if (error) {
-        const kind = error === 'unavailable' ? 'busy' : 'connection';
+        const kind = error === 'unavailable' || error === 'locked' ? 'busy' : 'connection';
         const initial = kind === 'busy' ? 1000 : 10000;
         delay = kind === lastFailure ? Math.min(delay * 2, 30000) : initial;
         lastFailure = kind;
@@ -176,14 +183,23 @@ export function useSnapshot() {
       clearTimeout(timer);
       if (!document.hidden) void read();
     }
+    const awake = onReturn(() => {
+      revision++;
+      pending = false;
+      clearTimeout(slow);
+      if (Date.now() - readAt > 60000) slow = setTimeout(() => setOld(true), 300);
+      void read();
+    });
     document.addEventListener('visibilitychange', visibility);
     void read();
     return () => {
+      awake?.();
       document.removeEventListener('visibilitychange', visibility);
       active = false;
       main.scrollTop = 0;
       actions.stop = actions.refresh = () => {};
       clearTimeout(timer);
+      clearTimeout(slow);
     };
   }, [target, clock, actions]);
 
@@ -229,6 +245,8 @@ export function useSnapshot() {
     target,
     setTarget,
     loading,
+    /** Read before the phone slept: the next reading is late. */
+    old,
     feed,
     retry: useCallback(() => actions.refresh(), [actions]),
   };

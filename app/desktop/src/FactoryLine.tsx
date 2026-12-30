@@ -7,7 +7,7 @@ import { Button } from '#components/ui/button';
 import { Input } from '#components/ui/input';
 import { NativeSelect } from '#components/ui/native-select';
 import { Textarea } from '#components/ui/textarea';
-import { failureOf, failures } from './board';
+import { failureOf, failures, unsent } from './board';
 import type { Scope } from './desktop';
 import { exchange } from './dialogue';
 import { line as stations, pieceName, type OrderRow } from './factory';
@@ -51,24 +51,28 @@ export function Problem({ children }: { children?: ReactNode }) {
 export function useAct(scope: Scope, done: (order: string) => void) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string>();
+  /** Whether the phone kept it: nothing was sent. */
   async function send(act: Act) {
-    if (busy) return;
+    if (busy) return false;
     setBusy(true);
     setProblem(undefined);
+    let kept: string | undefined;
     try {
       const reply = await exchange(scope, 'order', act);
       if (reply.order) done(reply.order);
       else setProblem(`${refusal(reply.refused ?? 'Fleet a refusé')}.`);
     } catch (error) {
-      setProblem(`${why(error)}. La demande est peut-être passée quand même : regarde la liste avant de recommencer.`);
+      kept = unsent(error);
+      setProblem(kept ?? `${why(error)}. La demande est peut-être passée quand même : regarde la liste avant de recommencer.`);
     }
     setBusy(false);
+    return !!kept;
   }
   return { busy, problem, send };
 }
 
 /** What ends or stops an order asks why first. */
-function Ends({ name, variant, off, confirm, children }: { name: string; variant?: 'default'; off: boolean; confirm: (reason: string) => void; children: ReactNode }) {
+function Ends({ name, variant, off, confirm, children }: { name: string; variant?: 'default'; off: boolean; confirm: (reason: string) => Promise<boolean>; children: ReactNode }) {
   const [reason, setReason] = useState('');
   return (
     <AlertDialog
@@ -82,8 +86,8 @@ function Ends({ name, variant, off, confirm, children }: { name: string; variant
       variant={variant}
       disabled={!reason.trim() || off}
       confirm={() => {
-        confirm(reason.trim());
         setReason('');
+        void confirm(reason.trim()).then((kept) => kept && setReason(reason));
       }}
     >
       <p className="m-0 text-muted-foreground">{children}</p>
@@ -119,11 +123,11 @@ export function Acts({ scope, order, offline, acted, children }: { scope: Scope;
           </Button>
         )}
         {can('suspend') && (
-          <Ends name="Suspendre" variant="default" off={offline || busy} confirm={(reason) => void send({ act: 'suspend', id: order.id, reason })}>
+          <Ends name="Suspendre" variant="default" off={offline || busy} confirm={(reason) => send({ act: 'suspend', id: order.id, reason })}>
             Fleet ne réveille plus son agent et ne lance plus de relecture. Ce qui tourne déjà va à son terme. Tu le reprends quand tu veux.
           </Ends>
         )}
-        <Ends name="Abandonner" off={offline || busy} confirm={(reason) => void send({ act: 'abandon', id: order.id, reason })}>
+        <Ends name="Abandonner" off={offline || busy} confirm={(reason) => send({ act: 'abandon', id: order.id, reason })}>
           Fleet cesse de le suivre. Son agent, sa branche et sa PR restent comme ils sont.
         </Ends>
       </div>
@@ -310,7 +314,7 @@ export function LineEditor({ scope, project, offline }: { scope: Scope; project:
       }
       setStep('edit');
     } catch (error) {
-      setSaid({ tone: 'bad', text: `${why(error)}. Rouvre cette ligne pour voir si elle a changé.` });
+      setSaid({ tone: 'bad', text: unsent(error) ?? `${why(error)}. Rouvre cette ligne pour voir si elle a changé.` });
     }
     setBusy(false);
   }

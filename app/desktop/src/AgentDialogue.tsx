@@ -8,7 +8,7 @@ import { FootLine } from '#components/foot-line';
 import { Stopped } from '#components/stopped';
 import { Button, firstClick } from '#components/ui/button';
 import type { AgentExactRef } from './agents';
-import { dateLabel } from './board';
+import { dateLabel, unsent } from './board';
 import { useCompletion } from './Completion';
 import { agentFinished } from './correction';
 import { hears, type Member, type Mission, type Scope } from './desktop';
@@ -16,6 +16,7 @@ import {
   cachePrefix, exchange, memory, operationId, submitsMessage,
   type AgentMessage, type AgentLine, type AgentTarget, type AgentThread,
 } from './dialogue';
+import { away, onReturn, onToField } from './phone';
 import type { Entry } from './session';
 import {
   delivered, inField, keepWriting, letter, propose, putAway, readWriting, sending as onItsWay, toSend, typed, uncovered,
@@ -287,6 +288,7 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
   const [done, finish] = useState<string>();
   if (!reads && done !== undefined) finish(undefined);
   const [attempt, again] = useState(0);
+  useEffect(() => onReturn(() => again((n) => n + 1)), []);
   const due = reads && !disabled && !busy && (often || older || done !== moved);
   useEffect(() => {
     if (!due) return;
@@ -306,7 +308,7 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
         miss(!whole);
         setLoading(false);
         setOlder(false);
-      } else if (often) timer = window.setTimeout(refresh, 2000);
+      } else if (often && !away()) timer = window.setTimeout(refresh, 2000);
     }
     void refresh();
     return () => {
@@ -399,14 +401,16 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
       if (!check) onSent();
       show((items) => [...items.filter((m) => m.seq !== message.seq), message].sort((a, b) => a.seq - b.seq));
     } catch (reason) {
-      if (reason === 'rejected' && !check && !pending && saved(receipt) === operation) {
-        warn('Envoi refusé. Vérifie le destinataire.');
+      const kept = unsent(reason);
+      if ((kept || reason === 'rejected') && !check && !pending && saved(receipt) === operation) {
+        warn(kept ?? 'Envoi refusé. Vérifie le destinataire.');
         try {
           forget(operation);
         } catch {
           warn('Envoi refusé. Reçu local indisponible.');
         }
-      } else if (reason === 'rejected' && !check) {
+      } else if (kept) warn(kept);
+      else if (reason === 'rejected' && !check) {
         warn('Nouvel essai refusé. Vérifie le reçu du premier envoi.');
       } else if (check) warn('Confirmation indisponible.');
     } finally {
@@ -610,7 +614,7 @@ export function AgentField({ dialogue, name, field, line, write }: {
   return (
     <>
       <FootLine>
-        {halts(dialogue, () => field.current?.focus({ preventScroll: true }))}
+        {halts(dialogue, () => onToField(field.current))}
         {line}
       </FootLine>
       <div className="composer-box relative flex flex-wrap items-end gap-2">

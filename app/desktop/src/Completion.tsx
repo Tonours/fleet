@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { cn } from '#lib/utils';
+import { useBack } from './back';
 import { called, completed, naming, offered, type Offer, type Skills } from './naming';
 import type { Scope } from './desktop';
 import { exchange } from './dialogue';
@@ -62,6 +63,7 @@ export function useCompletion({ scope, field, text, write, harness, commands = [
   const offers = [...acts, ...names];
   const open = !!name && left !== name.from && offers.length > 0;
   const at = Math.min(picked, offers.length - 1);
+  useBack(open, () => name && leave(name.from));
 
   function take(offer: Offer) {
     if (!name || caret === undefined) return;

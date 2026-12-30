@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronRight, X } from 'lucide-react';
+import { unsent } from './board';
 import type { Scope } from './desktop';
 import { cachePrefix, exchange, stoppedByOwner, type Message, type Turn } from './dialogue';
 import {
@@ -204,9 +205,10 @@ export function useChiefQueue(scope: Scope) {
           accepted(item, turn);
         } catch (reason) {
           if (!valid()) return;
-          if (reason === 'rejected' || reason === 'refused') {
+          const kept = unsent(reason);
+          if (kept || reason === 'rejected' || reason === 'refused') {
             persist({ ...current.current, checking: false });
-            pause('Envoi refusé. Vérifie la conversation avant de reprendre.');
+            pause(kept ?? 'Envoi refusé. Vérifie la conversation avant de reprendre.');
           } else {
             const { turn } = await exchange(owner.current, 'operation', { epoch, operation: item.operation });
             accepted(item, turn);

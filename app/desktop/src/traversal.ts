@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { failureOf, failures } from './board';
+import { useBack } from './back';
+import { failureOf, failures, unsent } from './board';
 
 type Row = { reference: string };
 
@@ -57,8 +58,10 @@ export function useTraversal<List extends { rows: Row[] }, Selection extends { r
       const reply = await read();
       if (mine === request.current) return reply;
     } catch (error) {
-      if (mine === request.current)
-        erase(`${error === 'rejected' ? 'Lecture refusée par Fleet' : failures[failureOf(error)]}. La liste est effacée.`);
+      if (mine !== request.current) return undefined;
+      const kept = unsent(error);
+      if (kept) hold(kept);
+      else erase(`${error === 'rejected' ? 'Lecture refusée par Fleet' : failures[failureOf(error)]}. La liste est effacée.`);
     }
     return undefined;
   }
@@ -89,6 +92,7 @@ export function useTraversal<List extends { rows: Row[] }, Selection extends { r
     if (exact) focus.current = `[data-reference="${exact.row.reference}"]`;
     setExact(undefined);
   }
+  useBack(!!exact, back);
 
   // Opening the window is the gesture that asks for the first page.
   useLayoutEffect(() => first(), []);

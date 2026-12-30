@@ -421,6 +421,10 @@ export function usePages(
     page: over === 'list' ? list?.key : shown?.key,
     /** Escape has something to close. */
     opened: !!top,
+    /** How many pages it closes one after the other. */
+    count: [open.subject, open.list].filter(Boolean).length,
+    /** Closing one of them leads back to the space that it was opened from. */
+    leads: !!(open.subject?.from ?? open.list?.from),
     /** The owner left words for the agent that shows. Its field can be at rest. */
     drafted: () => !!to && !!agentDraft(scope, to),
     writes,

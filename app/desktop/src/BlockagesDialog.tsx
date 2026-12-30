@@ -8,7 +8,7 @@ import {
   type BlockagePage,
   type SeenBlockage,
 } from './blockages';
-import { dated, lasted } from './board';
+import { dated, hostOf, lasted } from './board';
 import type { Reading, Scope } from './desktop';
 import { exchange } from './dialogue';
 import { shortName, wholeName } from './names';
@@ -113,7 +113,7 @@ export function Blockages({ scope, connection, openQueue, close }: Props) {
     extend(list, seen(reply));
   }
 
-  const host = scope.target === 'local' ? 'ce poste' : scope.target;
+  const host = hostOf(scope.target);
   const shown = list?.rows.length ?? 0;
   const words = states[list?.rows[0]?.state ?? 'blocked'];
   const until = list?.observedAt ?? 0;

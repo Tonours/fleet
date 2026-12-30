@@ -10,7 +10,7 @@ default-run = "fleet-desktop"
 [features]
 default = ["desktop"]
 desktop = ["dep:tauri", "dep:tauri-build", "tauri/custom-protocol"]
-phone = ["dep:russh"]
+phone = ["dep:russh", "tokio/rt-multi-thread", "tokio/sync"]
 
 [[bin]]
 name = "fleet-desktop"
@@ -31,6 +31,7 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 tauri-build = { version = "2.8", optional = true }
 
 [dev-dependencies]
+ring = "0.17"
 tempfile = "3"
 
 [profile.dev]

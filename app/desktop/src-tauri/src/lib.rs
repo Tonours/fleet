@@ -56,7 +56,7 @@ pub enum Target {
     MacbookWork,
 }
 
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Failure {
     Offline,
@@ -175,6 +175,15 @@ async fn call(target: Target, method: &str, params: Value) -> Result<Value, Fail
     } else {
         DEADLINE
     };
+    #[cfg(feature = "phone")]
+    if phone::installed()
+        && let Some(reason) = phone::decision(method, &params)
+    {
+        let mut session = Session::deciding(target, reason).await?;
+        return timeout(budget, session.send(method, params))
+            .await
+            .map_err(|_| Failure::Timeout)?;
+    }
     timeout(budget, connect(target, method, params))
         .await
         .map_err(|_| Failure::Timeout)?
@@ -277,6 +286,8 @@ fn ssh_args(control_dir: Option<&Path>) -> Vec<String> {
 enum Endpoint {
     Local(PathBuf, u64, u64),
     Remote,
+    #[cfg(feature = "phone")]
+    Phone(phone::Paired, &'static str),
 }
 
 struct Session {
@@ -297,6 +308,10 @@ struct Negotiated {
 impl Session {
     async fn open(endpoint: Endpoint) -> Result<Self, Failure> {
         let used = std::time::Instant::now();
+        #[cfg(feature = "phone")]
+        if let Endpoint::Phone(host, source) = endpoint {
+            return Self::everyday(host, source).await;
+        }
         if let Endpoint::Local(path, ..) = &endpoint {
             let (reader, writer) = UnixStream::connect(path).await?.into_split();
             return Ok(Self {
@@ -350,6 +365,15 @@ pub fn close_idle_sessions() {
 }
 
 async fn connect(target: Target, method: &str, params: Value) -> Result<Value, Failure> {
+    #[cfg(feature = "phone")]
+    if phone::installed() {
+        let (host, source) = phone::source(target)?;
+        let pool = match target {
+            Target::Local => &LOCAL,
+            Target::MacbookWork => &REMOTE,
+        };
+        return pooled(pool, Endpoint::Phone(host, source), method, params).await;
+    }
     let (endpoint, pool) = match target {
         Target::Local => {
             let path = local_socket()?;
@@ -592,6 +616,15 @@ fn most(method: &str) -> u64 {
     }
 }
 
+/// The longest request a method may make.
+fn longest(method: &str) -> usize {
+    if method == attachments::SAVE {
+        42 * 1024 * 1024
+    } else {
+        1024 * 1024
+    }
+}
+
 async fn request(
     reader: &mut (impl AsyncBufRead + Unpin),
     writer: &mut (impl AsyncWrite + Unpin),
@@ -609,7 +642,7 @@ async fn request(
         request["params"] = params;
     }
     let line = format!("{request}\n");
-    if line.len() > 1024 * 1024 + 1 {
+    if line.len() > longest(method) + 1 {
         return Err(Failure::TooLarge);
     }
     writer.write_all(line.as_bytes()).await?;
@@ -630,7 +663,9 @@ async fn request(
     let mut reply: Value = serde_json::from_slice(&line).map_err(|_| Failure::Invalid)?;
     if reply["ok"] == false {
         return Err(match reply["code"].as_str() {
-            Some("refused") if proposals::decides(method) => Failure::Rejected,
+            Some("refused") if proposals::decides(method) || method == attachments::SAVE => {
+                Failure::Rejected
+            }
             Some("forbidden" | "refused") => Failure::Refused,
             Some("invalid")
                 if conversation::METHODS.contains(&method)
@@ -655,7 +690,7 @@ async fn request(
             {
                 Failure::Rejected
             }
-            Some("unknown_method") => Failure::Incompatible,
+            Some("unknown_method" | "decision_key") => Failure::Incompatible,
             _ if reply["error"]
                 .as_str()
                 .is_some_and(|e| e.starts_with("unknown method:")) =>
@@ -1336,6 +1371,10 @@ mod tests {
             (json!({"ok":false,"code":"forbidden"}), Failure::Refused),
             (
                 json!({"ok":false,"code":"unknown_method"}),
+                Failure::Incompatible,
+            ),
+            (
+                json!({"ok":false,"code":"decision_key"}),
                 Failure::Incompatible,
             ),
             (json!({"ok":false,"code":"error"}), Failure::Unavailable),

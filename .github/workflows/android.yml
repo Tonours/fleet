@@ -7,10 +7,7 @@ on:
       - app/desktop/src-tauri/Cargo.toml
       - app/desktop/src-tauri/build.rs
       - app/desktop/src-tauri/gen/**
-      - app/desktop/src-tauri/src/lib.rs
-      - app/desktop/src-tauri/src/phone/**
-      - app/desktop/src-tauri/src/shell.rs
-      - app/desktop/src-tauri/src/shell/**
+      - app/desktop/src-tauri/src/**
       - app/desktop/src-tauri/tauri.android.conf.json
       - app/desktop/src-tauri/tauri.conf.json
       - app/desktop/src/Entry.tsx

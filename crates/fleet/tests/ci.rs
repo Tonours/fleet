@@ -1490,6 +1490,8 @@ fn runs_the_android_app_against_fleet_when_their_link_changes() {
 
     for job in ["apk", "host", "link"] {
         trusts_no_action(&steps(&android, job));
+        let own = &android["jobs"][job]["permissions"];
+        assert!(own.is_null(), "{job} takes those of the workflow");
     }
     let link = &android["jobs"]["link"];
     let images = serde_yaml_ng::to_value(["android-30", "android-36"]).expect("images");

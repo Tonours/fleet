@@ -22,11 +22,11 @@ export async function until(what, test, ms = 15_000) {
   }
 }
 
-/** What to read once a step failed: the screen, black where Android hides it, what was last found on it, and the log. */
+/** What to read once a step failed: the log, the screen, black where Android hides it, and what was last found on it. */
 export function keep(out) {
+  fs.writeFileSync(`${out}/logcat.txt`, run(['logcat', '-d']));
   fs.writeFileSync(`${out}/screen.png`, run(['exec-out', 'screencap', '-p']));
   fs.writeFileSync(`${out}/screen.xml`, run(['exec-out', 'cat', '/sdcard/ui.xml']));
-  fs.writeFileSync(`${out}/logcat.txt`, run(['logcat', '-d']));
 }
 
 /** What a screen reader finds on the screens of Android. It misses a page at times: `Page.find` reads the one of Fleet. */
@@ -111,12 +111,13 @@ export class Page {
       const targets = await (await fetch('http://127.0.0.1:9222/json')).json();
       return targets.find(({ url }) => url.includes('tauri.localhost'))?.webSocketDebuggerUrl;
     }, 60_000);
-    const page = new Page(url);
+    const page = new Page(url, pid);
     await until('its bridge', () => page.evaluate('document.readyState === "complete" && "__TAURI_INTERNALS__" in window'));
     return page;
   }
 
-  constructor(url) {
+  constructor(url, pid) {
+    this.pid = pid;
     this.socket = new WebSocket(url);
     this.ready = new Promise((resolve) => (this.socket.onopen = resolve));
     this.gone = new Promise((_, reject) => (this.socket.onclose = () => reject(new Error('the page is gone'))));

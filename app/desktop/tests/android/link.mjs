@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { Host, Pairing } from './host.mjs';
 import { Page, adb, enroll, finger, keep, lock, see, shell, touch, unlock, until } from './phone.mjs';
 
-assert.ok(process.env.GITHUB_ACTIONS, 'This takes the Fleet and the sshd of the machine: on a runner only');
+assert.equal(process.env.GITHUB_ACTIONS, 'true', 'This takes the Fleet and the sshd of the machine: on a runner only');
 const [, , bin, apk, out] = process.argv;
 /** The WebView of the Android 11 image is too old to draw the interface. Its native commands still answer. */
 const draws = Number(shell('getprop ro.build.version.sdk')) > 30;
@@ -84,9 +84,11 @@ await step('a finger approves a proposal', async () => {
 
 /** For a new size of text, Android makes the window again in the same process. */
 await step('the back button stays in the page of a new window', async () => {
+  const { pid } = page;
   await page.evaluate('window.old = true');
   shell('settings put system font_scale 1.15');
   await until('a new page', async () => !(await (page = await Page.open()).evaluate('window.old')), 60_000);
+  assert.equal(page.pid, pid);
   await page.evaluate('location.hash = "opened"');
   shell('input keyevent BACK');
   await until('the page before', async () => !(await page.evaluate('location.hash')));
@@ -100,7 +102,7 @@ await step('nothing is approved without a finger', async () => {
   assert.equal(host.status('left'), 'pending');
 });
 
-await step('a locked phone reads and approves nothing', async () => {
+await step('a locked phone opens no connection and approves nothing', async () => {
   await lock();
   host.cut();
   await until('a refused read', async () => (await read()) === 'locked');

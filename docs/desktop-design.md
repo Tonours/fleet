@@ -1,0 +1,129 @@
+# Desktop design
+
+What the window becomes, and the rules that each page of it follows. [ADR 0069](adr/0069-fleet-desktop-shows-one-sheet-for-each-work.md) says why, and holds the colours, the sizes and the components. [Fleet desktop](desktop.md) says what the window does today. Until the last of the four spaces leaves, the two differ.
+
+## The window
+
+```
+┌ Aujourd’hui │ a work │ a work │ a work ×│ + ──────────────── Chercher Ctrl K  3 machines ┐
+│ 9 pour toi  │ state  │ state  │ state   │                                                │
+├───────────────────────────────────────────────────────┬────────────────────────────────┤
+│ project, PR, asked when                             … │ its agent              Échange │
+│ Name of the work                            Version 3 │ what the agent does now        │
+│ The request, in the words it was made with            │                                │
+│ Résultat · Changement · Contrôles · Relecture         │ what the agent says            │
+│ ───────────────────────────────────────────────────── │                                │
+│ Résultat    the picture, the file or the answer       │ 1  a remark, level with …      │
+│ Changement  file by file, what is not read yet first  │                                │
+│    11  const next = { ...filters }                  2 │ 2  … its line or its point     │
+│ Contrôles, Relecture                                  │ ───────────────────────────────│
+│                                                       │ the field, then the one act    │
+└───────────────────────────────────────────────────────┴────────────────────────────────┘
+```
+
+- **A work** is one request, one agent and one PR. An agent without an order and a PR without an agent are works too.
+- **Along the top**, **Aujourd’hui** with the number of works that wait for the owner, then the works in hand. A tab says the name, then what happens in two or three words. Its ring has five parts: plan, code, checks, review, merge. A tab never changes place because its agent moved on.
+- **At the left**, the sheet. The row under the request is both the state of the work and its table of contents.
+- **At the right**, who holds the work. The head and the foot stay in the window, the remarks follow the sheet. On a page that is not a work, the Chief stands there.
+- **The foot** of that column holds the one act of the page.
+
+**Aujourd’hui** sorts what waits by gesture: **Répondre**, **Fusionner**, **Débloquer**, **Relire**. The longest wait comes first in each. Then comes what goes on without the owner.
+
+## One state, one voice
+
+- One function gives the word of a state, its sentence, its mark and its act. The tab, the row, the page and the phone read it.
+- The word fits in a tab: two or three words, never cut, never on two lines. The day and the page say the same thing in a sentence.
+- A state is a word first, then a mark, then a colour. The mark and the word take their colour from the same rule.
+- Orange says that something waits for the owner, and nothing else. Red says that something failed, contradicts the request or is blocked. Green says given. Grey says at work or at rest.
+- The numbers of a sentence are those of what it shows. The size of a change is counted from its lines. A fold says what it hides, and a patch that GitHub cuts says so.
+- What stands still because of one outage is one item, the outage. Each work it holds starts again by itself.
+
+## Decide
+
+- The question and its answers are the agent’s, word for word. An advised answer says **Conseillé** and is never chosen in advance.
+- Nothing leaves on the first press.
+- A question that changed while it was read refuses the answer. The choice is cleared, and the notice says what was chosen, what it said, and what it says now.
+- Linked questions are read one by one and leave together. An agreement is a question with two answers and no advice. A refusal asks for its reason.
+- An objection is a decision too. Its page says first when the result contradicts the request, and names each test that the change weakens. Its three ways: another version, a check by another model, or the merge as it is.
+- An act that leads to a place of the page is full while that place is out of sight, and an outline once it is there. It gives the focus to the card, never to one of its choices.
+
+## Correct
+
+- A press on a line or on a point of the picture puts a remark there. The remarks leave together, in one act, with the word under them.
+- While some wait, the merge is not offered, and the page says why. Nothing offers a correction where none could leave.
+- A file is marked as read. A new version of it is to read again. Over a dozen files, they are read by folder, and those that a tool wrote come last.
+
+## What holds a work, and what is not known
+
+- What holds a work is said the same way each time: the cause with its proof, then two or three ways out, the likeliest first. When the way out is a command, it is written whole, and an act checks that it worked.
+- An agent without a sign for ten minutes waits for its owner.
+- What is not known is said, with its hour, and never filled in. Cut off, a work that waited keeps its word with its hour. An effect without an answer is looked at, then told to Fleet, and never tried again by itself.
+
+## Words
+
+**travail**, **version**, **fusionner**, **prêt à fusionner**, **contrôles**, **relecture**. The window says **tu**. Each label reads alone, out of its page and at the width of a phone.
+
+## Room
+
+| Form | The window | The sheet | The right column |
+| --- | --- | --- | --- |
+| Large screen | 1,800 px and more | Two halves: result, checks and review at the left, change at the right | 460 px |
+| Desk | 1,240 to 1,799 px | One column. On a version to merge, checks and review stand beside the result | 392 px |
+| Small laptop | 900 to 1,239 px | One column | 320 px, 316 under 1,100 |
+| Sideways | 640 to 999 px, at most 560 px high | One column. A question has its reasons at the left and its answers at the right | 300 to 330 px |
+| One column | Under 640 px, or under 900 px when it is higher than 560 px | One column, the works in hand under the thumb | Its head goes under the title, each remark under its line, its foot over the tabs |
+
+- The names of the gestures have a column of their own, so that all the works of the day start on the same line. A request, a reason or a question never goes past 780 px.
+- The tabs share the room that the day, the tools and the open page leave: 136 to 224 px each, 184 at least for the open one. Under a finger the bar holds whole places only: the day, the works that fit at 150 px, **3 autres, 1 pour toi**, and **+**. The bar is measured, not the window.
+
+## Keys
+
+| Where | Key | What it does |
+| --- | --- | --- |
+| Everywhere | `Ctrl K` | Find a work, a project, an act |
+| | `N` | New work |
+| | `0` | **Aujourd’hui** |
+| | `Alt 1` to `Alt 9` | The first work in hand, the second… |
+| | `←` `→` | Previous work, next work |
+| | `J` `K` | Next row, previous row |
+| | `/` | Write |
+| | `T` | The whole talk |
+| | `Ctrl ↵` | Launch, restart, send the corrections |
+| | `Échap` | Close the last thing opened, then the day |
+| A question | `1` to `9`, `↑` `↓`, `↵` | Choose, then send |
+| A version | `C` | Correct the line |
+| | `L` | The file is read, go to the next one |
+| | `B` | See the version before, while the key is held |
+| | `E`, `O` | The editor, the terminal of the agent |
+| The talk | `↵`, `⇧↵` | Send, new line |
+| | `Ctrl .` | Stop the answer of the Chief |
+
+On a Mac, `⌘` stands for `Ctrl` and `⌥` for `Alt`. Single keys can be turned off, the figures of a question and `Ctrl K` stay.
+
+- `Tab` follows the order of reading: tabs, sheet, right column. What it reaches always shows whole: the room of the head, of the steps and of the foot is measured and given to `scroll-padding`.
+- The focus goes to what an act led to, and is never lost when the page changes. A menu that opened over the page closes when the focus leaves it.
+- A field has an outline at 3:1. A card, an answer or a button does not need one, because its words name it. So what one writes in never looks like what one presses.
+
+## What moves
+
+| What | How long | Why |
+| --- | --- | --- |
+| A page comes from its side: right for a work further along, left for the day, below for the next question | 180 ms, 16 to 20 px | It says where one went |
+| Hover, press | 100 ms | It answers the hand |
+| The focus | At once | The keyboard never waits |
+| The mark of what runs turns | 1.8 s a turn | It is the only thing that turns |
+| A check that has just been given draws itself | 180 ms, once | It says what changed |
+
+Nothing moves on a refresh, and nothing at all when the system asks for less motion.
+
+## On a phone
+
+The interface is the same one, for one thumb, from 360 px. What one touches has 44 px.
+
+- **Upright**, the works in hand are at the bottom, with **Aujourd’hui** always in sight. Over them, the one act of the page. A remark, a word of the Chief or an objection stands under what it speaks of.
+- **Sideways**, two columns, as on a desk.
+- **With the keyboard open**, 360 × 456 upright and 780 × 160 sideways, the field and its act both show. The line that says a state never pushes the field.
+- **A picture of a computer** keeps its natural size and slides under the finger.
+- **The back button** closes the last thing opened, and leaves only from the day.
+- **Text up to twice its size**: nothing is cut, nothing goes past the edge.
+- Nothing shows on hover only, no key is shown, and neither the editor nor the terminal is offered: the command to run is written.

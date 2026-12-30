@@ -53,6 +53,7 @@ Each of these is optional.
 | Page | Read it to |
 | --- | --- |
 | [Development](development.md) | Find each feature in the code, build, test and release fleet. |
+| [Desktop design](desktop-design.md) | Build a page of the window: what it becomes, and the rules that each page follows. |
 | [Speed](performance.md) | Replay the six timings the owner waits for and compare two versions. |
 | [Desktop release rehearsal](desktop-rehearsal.md) | Check the desktop window against an isolated daemon before a release. |
 
@@ -95,4 +96,6 @@ This table lists the ADRs that another one changes, and the one on hold:
 | [0034](adr/0034-pane-runtimes-are-adapters.md) | Amended by [0053](adr/0053-on-linux-the-owner-is-told-by-ancestry-and-environment.md) |
 | [0036](adr/0036-fleet-control-is-the-owners-terminal-surface.md) | Amended by [0041](adr/0041-the-herdr-app-window-takes-decisions.md) |
 | [0039](adr/0039-the-daemon-hands-the-chief-what-it-cannot-settle.md) | Amended by [0047](adr/0047-fleet-desktop-centers-on-an-actionable-chief-of-staff-and-three-spaces.md) |
-| [0046](adr/0046-fleet-desktop-owns-a-tailwind-and-shadcn-design-system.md) | Amended by [0047](adr/0047-fleet-desktop-centers-on-an-actionable-chief-of-staff-and-three-spaces.md) |
+| [0046](adr/0046-fleet-desktop-owns-a-tailwind-and-shadcn-design-system.md) | Amended by [0047](adr/0047-fleet-desktop-centers-on-an-actionable-chief-of-staff-and-three-spaces.md), [0069](adr/0069-fleet-desktop-shows-one-sheet-for-each-work.md) |
+| [0047](adr/0047-fleet-desktop-centers-on-an-actionable-chief-of-staff-and-three-spaces.md) | Amended by [0059](adr/0059-the-factory-is-a-space-of-the-desktop.md), [0069](adr/0069-fleet-desktop-shows-one-sheet-for-each-work.md) |
+| [0059](adr/0059-the-factory-is-a-space-of-the-desktop.md) | Amended by [0069](adr/0069-fleet-desktop-shows-one-sheet-for-each-work.md) |

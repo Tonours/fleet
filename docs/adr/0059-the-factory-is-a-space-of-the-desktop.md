@@ -29,3 +29,4 @@ The orders opened in a window from the menu of the source: two clicks away, clos
 - The menu of the source no longer holds **Usine**. The search finds it as a space.
 - One long reading stays open while the window is visible or not, as long as the daemon has orders.
 - `Mes PR` and `Reviews` answer to `3` and `4` when the factory is there, and to `P` and `R` always.
+- Amended by [ADR 0069](0069-fleet-desktop-shows-one-sheet-for-each-work.md): the factory is no longer a space. An order has the sheet of its work, and its five steps are the ring of a tab.

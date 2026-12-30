@@ -65,4 +65,4 @@ Decisions live in this directory. Run `/adr` to record one.
 - [0061](0061-an-order-can-be-put-aside.md) — An order can be put aside [accepted]
 - [0062](0062-an-approved-ticket-can-become-an-order.md) — An approved ticket can become an order [accepted]
 - [0063](0063-an-order-counts-the-tokens-it-used.md) — An order counts the tokens it used [accepted]
-- [0064](0064-the-phone-runs-fleet-desktop-over-a-confined-ssh-key.md) — The phone runs Fleet Desktop over a confined SSH key [proposed]
+- [0064](0064-the-phone-runs-fleet-desktop-over-a-confined-ssh-key.md) — The phone runs Fleet Desktop over a confined SSH key [accepted]

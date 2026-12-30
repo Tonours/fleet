@@ -61,7 +61,7 @@ Each of these is optional.
 | Folder | Holds |
 | --- | --- |
 | [`adr/`](adr/) | Architecture decisions, one per file. See the [decision index](adr/README.md). |
-| [`spec/`](spec/) | The original tech spec. |
+| [`spec/`](spec/) | The original tech spec, and [the link between the phone and the host](spec/phone-link.md). |
 
 The glossary is [`CONTEXT.md`](../CONTEXT.md), at the root.
 

@@ -10,7 +10,9 @@ What the host, the Rust client, the Android shell and the interface agree on ([A
 | decision | P-256, Android Keystore | after a fingerprint, once per signature. Only a strong biometric opens it, and a new fingerprint ends it | `fleet phone bridge --phone <id> --key decision` |
 | enrolling | Ed25519, made by `fleet phone pair` | for two minutes, once | `fleet phone enroll --pairing <id>` |
 
-Each line of `authorized_keys` starts with `restrict,command="..."` with the absolute path of `fleet`, and ends with the comment `fleet-phone:<id>:<key>`. The enrolling line also has `expiry-time`. Fleet reads and writes only lines that have both the comment and its own command. It keeps every other byte, writes a new file with the same mode beside the old one, syncs it, then renames it. It refuses a file that is a link, that another user owns, or that changed since it was read.
+Each line of `authorized_keys` starts with `restrict,command="..."` with the absolute path of `fleet`, and ends with the comment `fleet-phone:<id>:<key>`. The enrolling line also has `expiry-time`. Fleet reads and writes only lines that have both the comment and its own command. It keeps every other byte, writes a new file with the same mode beside the old one, syncs it, then renames it. It refuses a file that is a link, that another user owns, or that changed since it was read. One lock covers every write of Fleet, and the file is compared again right before the rename.
+
+`phones.json`, in the data folder, keeps the state of each phone: `paired` or `revoked`. It is written first. The bridge reads it when it starts and before each request, so a line that stayed behind opens nothing.
 
 ## Pairing
 
@@ -22,26 +24,32 @@ Each line of `authorized_keys` starts with `restrict,command="..."` with the abs
 
 2. The phone checks the host key against `hostKeys` before it signs, opens a session with the enrolling key, runs `enroll` and sends one line: `{"v":1,"name":"<phone>","everyday":"ecdsa-sha2-nistp256 AAAA...","decision":"ecdsa-sha2-nistp256 AAAA..."}`.
 3. The host answers `{"ok":true,"state":"waiting","check":"123456"}`. Both ends compute the check, they do not trust the one received: the first four bytes of the SHA-256 of `fleet-phone-check:1\n<pairing>\n<hostKeys[0]>\n<everyday>\n<decision>\n`, each key as `type base64` without a comment, read as a big-endian integer, modulo 1,000,000, with leading zeros.
-4. The owner compares the two numbers and answers in the terminal. The host removes the enrolling line, writes the two others, then sends `{"ok":true,"state":"paired","phone":"<id>"}`. A failure is `{"ok":false,"code":"refused|expired|used|invalid"}`.
+4. The owner compares the two numbers, on the phone in their hand, and answers in the same terminal. The two minutes are checked again at that moment. Another answer, a cut or an expiry ends the pairing: the next one needs a new code. The host removes the enrolling line, writes the two others, then sends `{"ok":true,"state":"paired","phone":"<id>"}`. A failure is `{"ok":false,"code":"refused|expired|used|invalid"}`.
 
-The first phone that enrolls takes the pairing: a second one gets `used`. The seed never goes in an argument, a log or a file other than the one that `pair` removes when it ends.
+The first phone that enrolls takes the pairing: a second one gets `used`. Two equal keys, and a key that `authorized_keys` already has, are `invalid`. The seed never goes in an argument, a log or a file other than the one that `pair` removes when it ends.
 
-`fleet phone list` gives the id, the name and the date of each phone. `fleet phone revoke <id>` removes its lines, then ends its open bridges.
+`fleet phone list` gives the id, the name and the date of each phone. `fleet phone revoke <id>` marks it revoked, removes its lines, then ends its SSH connections.
 
 ## Bridge
 
-The phone runs the command `local` or `macbook-work`: the source to read. Any other text is refused. The rest is the daemon's own protocol ([protocol](../protocol.md)): one JSON line for each request and for each reply. The bridge parses each line, checks `method`, then relays it. It drops any claimed session. For the other source it uses the link of the desktop on that host.
+The phone runs the command `local` or `macbook-work`: the source to read. Any other text is refused. The rest is the daemon's own protocol ([protocol](../protocol.md)): one JSON line for each request and for each reply. The bridge reads each line as one strict envelope, `id`, `method` and `params`: a key given twice, another key or text after it is refused. It writes the line it relays from what it read, never the line it got. For the other source it uses the link of the desktop on that host.
 
 | Everyday key | Decision key |
 | --- | --- |
-| `hello`, every other method that Fleet Desktop calls, and the two attachment methods | `hello`, then one of the decisions, then the bridge closes |
+| `hello`, every other method that Fleet Desktop calls, and the two attachment methods | `hello`, then one of the decisions |
 
-Decisions: `approve`, `desktop-approve-advice`, and `desktop-order` with `act` `start`, `improve` or `abandon`. The everyday key gets `{"id":...,"ok":false,"code":"decision_key","error":"..."}` for them. A method off the list gets `forbidden` with either key. A test walks the methods and the acts of the desktop client: a new one without a class fails it.
+Decisions: `approve`, `desktop-approve-advice`, `desktop-order` with `act` `start`, `improve` or `abandon`, and `desktop-plan` with `action` `approve`, `authorize` or `abandon`. The everyday key gets `{"id":...,"ok":false,"code":"decision_key","error":"..."}` for them. A method off the list gets `forbidden` with either key. A test walks the methods, the acts and the actions of the desktop client: a new one without a class fails it, and an act that the bridge does not know is `forbidden`.
+
+One signature is one decision. A connection opened with the decision key has one bridge: a second one is refused, also at the same time. The bridge takes its slot before it relays the decision, and ends the SSH connection after the reply. A lost reply is read again with the everyday key, as the desktop does.
+
+The everyday key is still the owner. It answers questions, rejects proposals and writes to the Chief, who may then act. The decision key adds a fingerprint to what engages the most. It is not a wall between two people.
 
 A phone has no disk that the host reads, so the bridge takes the attachments, with the limits and the checks of the desktop (`attachments.rs`), for the source `local` only:
 
 - `phone-attachment-save`: `{"operation":"...","files":[{"name":"...","mime":"...","data":"<base64>"}]}` gives `[{"name","mime","size","path"}]`.
-- `phone-attachment-read`: `{"path":"..."}` gives the data URL of an image.
+- `phone-attachment-read`: `{"path":"..."}` gives the data URL of an image, one of the desktop included.
+
+The bridge puts the id of the phone before `operation`. It never replaces a file: the same operation with the same bytes gives the same reply, with others it is refused. A phone keeps 500 MiB at most.
 
 A request holds 1 MiB at most, and `phone-attachment-save` 42 MiB.
 
@@ -90,3 +98,10 @@ They fail with the strings of `Failure`. The six commands of the desktop and `op
 ## Interface
 
 `phone_status` decides, not the user agent. Unpaired, the app shows the pairing alone. Paired, it is Fleet Desktop: the same pages, with 44 px targets, the safe areas of the screen, and the Android back button that closes what is open before it leaves. `canceled` gives the owner back what they were deciding, and `invalidated` says to pair again.
+
+## Limits accepted
+
+- The host trusts the app that pairs to keep the decision key behind the fingerprint. It does not ask Android to prove it.
+- A phone taken over while it is unlocked can show one decision and sign another.
+- A hostile process of the same Unix user on the host can add its own key.
+- Somebody who photographs the code can take the pairing first. The numbers then differ, and the owner starts again.

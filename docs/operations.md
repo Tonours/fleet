@@ -307,4 +307,39 @@ A session's processes can outlive that close, such as a script cleaning up on SI
 
 ### Database
 
-At start and every 24 hours, the daemon deletes what ended over 30 days ago: resolved threads not kept and their wakes, answered or expired questions and asks, settled proposals, old ticks (the last 10 per trigger stay), old reviews and briefs (the latest stay), ended sessions nothing names, and old daemon runs. It logs `storage: pruned <table> <n>, …`. A prune that fails, such as on a busy database, is logged as `storage: prune failed, retry next period: <cause>` and the daemon keeps running; the next period prunes again. Every other storage call still stops the daemon on a failure.
+At start and every 24 hours, the daemon deletes what ended over 30 days ago: resolved threads not kept and their wakes, answered or expired questions and asks, settled proposals, old ticks (the last 10 per trigger stay), old reviews and briefs (the latest stay), ended sessions nothing names, and old daemon runs. [Orders](#what-is-kept-of-an-order) and their studies stay. It logs `storage: pruned <table> <n>, …`. A prune that fails, such as on a busy database, is logged as `storage: prune failed, retry next period: <cause>` and the daemon keeps running; the next period prunes again. Every other storage call still stops the daemon on a failure.
+
+### What is kept of an order
+
+The tables are in `fleet.sqlite`. The folders `orders/` and `jobs/` are beside it, in the data folder.
+
+| What | Where | Until |
+| --- | --- | --- |
+| The order and its steps: project, branch, PR, what the agent handed over, what the reviews found, the text of the archived plan, your reasons, the tokens | `factory_orders`, `factory_facts` | You delete the database |
+| The studies, with quotes from the work of the agents | `factory_studies`, `factory_improvements` | You delete the database |
+| Your request, the questions of the agent and your answers | `threads`, `questions` | The prune above, 30 days after the [thread is resolved](threads.md#resolve) with nothing kept |
+| The same words in a Linear ticket, or in a message sent from the window | `tickets`, `desktop_turns`, `desktop_agent_messages` | You delete the database |
+| The reports of the reviewers, with their whole answers | `orders/<order id>/` | You delete them |
+| The output of the project's setup, and of your `fleet run` | `jobs/` | You delete it |
+| The handoff note, and copies of the plans and reports | Beside the worktree, and in `docs/plan/` of the repository | You delete them |
+| The transcripts of the agent, and those Codex keeps of a review or a study | The home of each harness | The harness decides. Fleet deletes none |
+
+The [copies made before an upgrade](#database-upgrades-and-rollback), in `backups/`, hold the whole database of that day. The newest of each version stays, five at most, whatever its age. So a copy can still hold a request that the prune deleted since.
+
+**One order cannot be deleted.** No command does it, and the database refuses to delete a step. What you can remove today:
+
+- **Requests, before the 30 days.** [`fleet thread prune`](cli.md#fleet-thread-prune---older-than-1d---dry-run---force---after-) takes 50 resolved threads at a time, forgets those resolved over a day ago, and says which ones it keeps and why. You cannot name one, and their questions stay until they are 30 days old. After an abandoned order, end its thread first with `fleet thread resolve`.
+- **The reports of the reviewers.** Delete those in `orders/<order id>/` once the order is closed and none of its reviews runs. What they found stays in the database.
+- **All orders at once.** With no agent at work, [remove the service](#remove) and its watchdog, delete `fleet.sqlite` with its `-wal` and `-shm` files, `backups/`, `orders/` and `jobs/`, then set the service up again. The threads, the questions, the tickets and the memory go too. The notes, the plans and the transcripts are elsewhere, as the table says.
+
+### What an order sends to model providers
+
+| When | What is sent | To the provider of |
+| --- | --- | --- |
+| A Linear ticket is [rated](linear.md), before it can become an order | Its text, its comments and your clarification, with the goal of the project and the paths of its repositories | The triage agent's model |
+| Its agent works | The session: the request, and what the agent reads, runs and writes | The agent's model |
+| A review runs | The request, the change, any file of the checkout that the reviewer opens and, after a review that blocked, its objections | Each reviewer asked, whose model family did not write the change |
+| A study runs | For each order, the request, what Fleet recorded and its Claude Code transcripts, shortened, as far as they are still there. Also the names of your projects, and the titles of recent commits and of earlier proposals | One model of Etabli's pool, and a second one if the first fails |
+| The Chief or the [decider](interlocutor.md#the-decider) answers about it | The questions of the agent, and what either reads to answer, such as the PR. The Chief can read `fleet order show` | The Chief's model |
+
+Only a study is cleaned first, on this machine. It loses home folders, e-mail addresses, secrets of a known shape, and your login name when it is longer than three characters. The names of other people, of hosts and of projects can stay, and so can a secret of another shape ([ADR 0058](adr/0058-a-model-reads-the-traces-of-orders-and-its-owner-picks.md)).

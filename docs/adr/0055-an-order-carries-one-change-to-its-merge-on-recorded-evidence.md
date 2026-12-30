@@ -42,6 +42,7 @@ Agents run under the owner's account and can reach the database, the recipe and 
 
 - Good: a restart, a prune or a lost session no longer loses the state of a request, and "what is missing?" has one answer.
 - Bad: nobody but its author judges a `standard` plan. A wrong direction costs a whole build. The pilot counts failures caused by the plan apart; two in ten orders reopen this choice.
+- Amended by [ADR 0066](0066-two-failed-plans-reopen-the-choice-to-build-without-approval.md): every order that got a plan counts, and the second plan failure reopens this choice.
 - Bad: a moving `main` makes an order run its CI again.
 - Orders are off until a project turns them on. The pilot is three orders on alambic, then ten on fleet.
 - Review on 2027-03-31, or after those thirteen orders if sooner. If orders are unused by then, remove them.

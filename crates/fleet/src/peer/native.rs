@@ -6,9 +6,9 @@
 //! because the `libc` crate lacks the struct.
 //! There is nothing to load, so [`load_native`] cannot fail, and the addon's
 //! argument type checks are the Rust types. `kill`, `detach_session`,
-//! `access_x_ok`, `fd_path`, `open_at` and `unlink_at` are the other system
-//! calls the crate needs; they live here to keep `unsafe` out of the other
-//! modules.
+//! `access_x_ok`, `fd_path`, `open_at`, `unlink_at`, `is_unread` and
+//! `discard_input` are the other system calls the crate needs; they live here
+//! to keep `unsafe` out of the other modules.
 
 use std::collections::HashMap;
 use std::ffi::CString;
@@ -33,7 +33,8 @@ use linux as platform;
 use macos as platform;
 
 pub use platform::{
-    fd_path, list_pids, peer_pid, process_info, process_snapshot, process_started_at_ms, rss_bytes,
+    fd_path, list_pids, peer_pid, process_info, process_name, process_snapshot,
+    process_started_at_ms, rss_bytes,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -269,6 +270,25 @@ pub fn current_uid() -> u32 {
 pub fn isatty(fd: RawFd) -> bool {
     // SAFETY: `isatty` only inspects the descriptor number.
     unsafe { libc::isatty(fd) == 1 }
+}
+
+/// Whether nothing can read what is written to the pipe or socket `fd`: its
+/// other end is closed.
+pub fn is_unread(fd: RawFd) -> bool {
+    let mut state = libc::pollfd {
+        fd,
+        events: libc::POLLOUT,
+        revents: 0,
+    };
+    // SAFETY: `state` is one live `pollfd`, and the call does not wait.
+    let ready = unsafe { libc::poll(&raw mut state, 1, 0) };
+    ready > 0 && state.revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0
+}
+
+/// Forgets what was typed in the terminal `fd` and is not read yet.
+pub fn discard_input(fd: RawFd) {
+    // SAFETY: `tcflush` takes two integers and touches no memory.
+    unsafe { libc::tcflush(fd, libc::TCIFLUSH) };
 }
 
 /// The size of the terminal on `fd` as `(columns, rows)`, if it has one.

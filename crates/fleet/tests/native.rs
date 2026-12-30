@@ -6,13 +6,13 @@ mod platform;
 
 use common::temp_dir;
 use fleet::peer::native::{
-    ProcessTable, access_x_ok, detach_session, load_native, peer_pid, process_info,
-    process_started_at_ms,
+    ProcessTable, access_x_ok, detach_session, is_unread, load_native, peer_pid, process_info,
+    process_name, process_started_at_ms,
 };
-use platform::{TrackedChild, node_path};
+use platform::{TrackedChild, node_path, wait_for_sync};
 use std::fs::File;
 use std::os::fd::AsRawFd;
-use std::os::unix::net::UnixListener;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -103,6 +103,28 @@ fn an_owned_unreaped_child_retains_its_birth_without_becoming_a_live_survivor() 
     assert_eq!(child.wait().expect("reap").code(), Some(1));
     assert_eq!(process_started_at_ms(pid), None);
     assert_eq!(process_started_at_ms(0), None);
+}
+
+/// Linux lets the parent go on just before it names the child.
+#[test]
+fn a_process_has_the_name_of_the_file_it_runs() {
+    let mut sleep = TrackedChild(Command::new("/bin/sleep").arg("30").spawn().expect("spawn"));
+    let pid = sleep.0.id() as i32;
+    wait_for_sync(|| process_name(pid).as_deref() == Some("sleep"), 5000);
+    sleep.0.kill().expect("kill");
+    sleep.0.wait().expect("wait");
+    assert_eq!(process_name(pid), None);
+}
+
+/// Another test may start a program meanwhile, which holds the readers until its own exec.
+#[test]
+fn a_pipe_and_a_socket_are_unread_once_their_reader_left() {
+    let (pipe_reader, pipe) = std::io::pipe().expect("pipe");
+    let (socket_reader, socket) = UnixStream::pair().expect("socket");
+    let are_unread = || [pipe.as_raw_fd(), socket.as_raw_fd()].map(is_unread);
+    assert_eq!(are_unread(), [false; 2]);
+    drop((pipe_reader, socket_reader));
+    wait_for_sync(|| are_unread() == [true; 2], 5000);
 }
 
 // it: names the missing piece when the build cannot run

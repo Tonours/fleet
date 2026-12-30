@@ -15,7 +15,7 @@ The socket is `FLEET_SOCKET`, else `$FLEET_DATA_DIR/fleet.sock`, else `~/Library
 | 1 | The daemon refused, cannot be reached, or an input file cannot be read, is not JSON (`propose`) or is out of bounds. The reason is on stderr. |
 | 2 | Usage error. The usage of that command follows, or the whole list when no command is given. |
 
-Results are JSON, except these, which print text: `topo`, `control`, `logs`, `queue`, `followup list`, a `thread handover` that waits or is cancelled, `watchdog --print-plist` (a launchd plist, on macOS), and help. JSON is indented on a terminal, and on one line in a session (`FLEET_SESSION_ID` is set), when stdout is not a terminal, or with `context --index`. `--compact` or `--pretty` forces one of the two.
+Results are JSON, except these, which print text: `topo`, `control`, `logs`, `queue`, `phone`, `followup list`, a `thread handover` that waits or is cancelled, `watchdog --print-plist` (a launchd plist, on macOS), and help. JSON is indented on a terminal, and on one line in a session (`FLEET_SESSION_ID` is set), when stdout is not a terminal, or with `context --index`. `--compact` or `--pretty` forces one of the two.
 
 An error says the cause first, then the next step when one holds for the caller: ``fleet: unknown thread t9; `fleet context` lists the live threads``. A session reads ``; `fleet context`, if you may run it, lists the live threads``: what it may run depends on its harness and its `allow` list. These pages quote only the cause.
 
@@ -44,7 +44,7 @@ The daemon identifies the caller from its process, never from an argument. Anyth
 | Owner or the interlocutor's exchange pane | `review`, `thread prune`, `order show` |
 | Owner, the chief acting on your own request (below), and the specialist or coordinator that controls the thread | `thread steer` |
 | Owner or any open session | `react`, `topo`, `control`, `logs`, `metrics`, `day`, `schedule list <after-routine-name>`; the `board`, `series` and `timeline` methods behind them. An ended session or an unverified caller is refused. Sessions get the board view; opening an item (a question, a proposal or an unknown effect) goes through `item` and stays with the owner and the interlocutor. |
-| OS owner outside Fleet panes | `order start`, `order abandon`, `order suspend`, `order resume`, `run`, `mode <name>`, `schedule edit`, `automation acknowledge`, `ahead list`, `ahead show`, `ahead cancel`, `ahead retry`, `ahead settle`, `ahead publish`; the independent `watchdog` process uses owner-only observation methods |
+| OS owner outside Fleet panes | `order start`, `order abandon`, `order suspend`, `order resume`, `run`, `mode <name>`, `phone pair`, `schedule edit`, `automation acknowledge`, `ahead list`, `ahead show`, `ahead cancel`, `ahead retry`, `ahead settle`, `ahead publish`; the independent `watchdog` process uses owner-only observation methods |
 | Sessions | `proof`, `ask`, `answer`, `question`, `withdraw-question`, `note`, `activity`, `inbox`, `answer-worker`, `propose`, `remember`, `ask thread`, `thread done`, `order plan`, `order submit`, `order archive`, `order status`; `hook` is for the harness |
 
 Details:
@@ -59,6 +59,7 @@ Details:
 - A socket client waits for the response before exiting: a caller already gone is refused owner actions.
 - Source recall is scoped to recipients and their controllers. The chief can inspect admitted receipts; an unrelated session cannot read private source asks through `context` or `ask-result`.
 - `ahead` uses a stricter check: only the OS owner outside Fleet panes, never a fleet session. See [Source routing commands](#source-routing-commands).
+- `phone list` and `phone revoke` do not ask the daemon, so you can end a lost phone while it is down. sshd runs `phone enroll` and `phone bridge` for the phone ([Phones](#phones)).
 
 > [!WARNING]
 > `FLEET_SESSION_ID`, when set, is sent as a claim that must match the caller. Unset it in an owner terminal, or every command is refused with `caller claims session … but is not a fleet session`.
@@ -520,6 +521,37 @@ Changes Fleet's own reactions on one Slack message, with the bot token Fleet rea
 Fleet removes first, then adds, whatever the order on the command line, so `fleet react <url> --remove table_tennis_paddle_and_ball --add white_check_mark` swaps one for the other. It prints `{"channel": ..., "ts": ..., "results": [{"name": ..., "result": ...}]}`, where `result` is `removed`, `absent` (Fleet had not reacted with it), `added` or `present` (already there). Other people's reactions are never touched. The first other Slack error stops the command and names the emoji and the Slack code, such as `missing_scope` without `reactions:write`; the changes made before it stay, and running the same command again is safe. Fleet paces Slack calls one second apart, so the command waits up to five minutes. The token never appears in the output or the log.
 
 It requires `[slack]`. You and any open fleet session may run it: the chief (pane or one-shot), a specialist, a coordinator or worker thread. A caller Fleet cannot verify, or an ended session, is refused.
+
+## Phones
+
+A phone runs Fleet Desktop over SSH, with two keys that open Fleet and never a shell ([ADR 0064](adr/0064-the-phone-runs-fleet-desktop-over-a-confined-ssh-key.md), [terms of the link](spec/phone-link.md)).
+
+### fleet phone pair
+
+Pairs one phone, from the owner's terminal only. It shows a QR code, and the same text to paste, which let one phone in, once, for two minutes. The phone and the terminal then show a number of six digits. Answer `y` when the phone in your hand shows the same one. Any other answer, Ctrl-C or a phone that leaves ends the pairing: run the command again for a new code.
+
+It needs:
+
+- a running daemon;
+- `tailscale`, connected, since the phone joins this host by its tailnet name. Keep Tailscale SSH off: it answers in the place of the SSH server;
+- an SSH server on port 22, from OpenSSH 9.1, with an Ed25519 host key, the only kind that the phone takes;
+- `ssh-keyscan` and `ssh-keygen`.
+
+In `~/.ssh/authorized_keys` it adds one line for the code, which it removes when the pairing ends, then one for each key of the phone. Your own lines keep every byte. It writes nothing when the file or its folder is a link or belongs to another user, or when the file changes at the same time.
+
+sshd starts `fleet` with an environment of its own. If you moved the data folder with `FLEET_DATA_DIR`, give sshd the same value, for example with `SetEnv` in `sshd_config`.
+
+### fleet phone list
+
+Prints the id, the day of the pairing and the name of each phone, and `(revoked)` after those that you ended.
+
+### fleet phone revoke \<phone-id\>
+
+Ends a phone: it opens nothing from then on, its lines leave `authorized_keys` and its SSH connections end.
+
+### fleet phone enroll and fleet phone bridge
+
+Never run them by hand. sshd runs `fleet phone enroll --pairing <pairing-id>` for the key of a code, and `fleet phone bridge --phone <phone-id> --key <everyday|decision>` for those of a phone. For `macbook-work` the bridge uses the SSH alias of [Fleet Desktop](desktop.md), which has to connect here without the SSH agent of your session.
 
 ## Threads, queues and configuration
 

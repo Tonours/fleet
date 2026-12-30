@@ -1,0 +1,145 @@
+name: Android
+on:
+  pull_request:
+    paths: &link
+      - .github/workflows/android.yml
+      - app/desktop/src-tauri/Cargo.lock
+      - app/desktop/src-tauri/Cargo.toml
+      - app/desktop/src-tauri/build.rs
+      - app/desktop/src-tauri/gen/**
+      - app/desktop/src-tauri/src/**
+      - app/desktop/src-tauri/tauri.android.conf.json
+      - app/desktop/src-tauri/tauri.conf.json
+      - app/desktop/src/Entry.tsx
+      - app/desktop/src/Pairing.tsx
+      - app/desktop/src/phone.ts
+      - app/desktop/tests/android/**
+      - crates/fleet/src/cli/phone.rs
+      - crates/fleet/src/cli/phone/**
+      - crates/fleet/src/phones.rs
+  push:
+    branches: [main]
+    paths: *link
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: app/desktop
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          targets: x86_64-linux-android
+      - run: npm ci --no-fund --no-audit
+      - run: npm run build
+      # The release that a phone gets, for the processor of the emulator, with DevTools for the script. These settings
+      # leave out optimizations of the Rust code that take two minutes more.
+      - run: NDK_HOME="$ANDROID_NDK_LATEST_HOME" npx tauri android build --ci --apk --target x86_64 --features phone,tauri/devtools
+        env:
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+          CARGO_PROFILE_RELEASE_LTO: 'off'
+      - name: Sign it with a throwaway key
+        run: |
+          tools="$(printf '%s\n' "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
+          keytool -genkeypair -keystore throwaway.p12 -storepass throwaway -alias throwaway -keyalg RSA -dname CN=throwaway
+          "$tools/apksigner" sign --ks throwaway.p12 --ks-pass pass:throwaway --out fleet.apk \
+            src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: apk
+          path: app/desktop/fleet.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - run: cargo build --config .github/cargo.toml --locked --bin fleet --bin fleet-daemon
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: host
+          path: |
+            target/debug/fleet
+            target/debug/fleet-daemon
+          if-no-files-found: error
+          retention-days: 1
+
+  link:
+    needs: [apk, host]
+    strategy:
+      # Each version says whether it is at fault.
+      fail-fast: false
+      matrix:
+        image: [android-30, android-36]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      ANDROID_AVD_HOME: ${{ github.workspace }}/avd
+      PACKAGE: system-images;${{ matrix.image }};google_apis;x86_64
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: built
+      - name: Let the emulator use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install the emulator
+        run: |
+          sudo chown -R "$USER" "$ANDROID_HOME"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install emulator "$PACKAGE" < /dev/null | grep -v %
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+      - name: Give this machine a tailnet
+        run: |
+          sudo ip address add 100.100.1.1/32 dev lo
+          echo '100.100.1.1 tower.fleet-test.internal' | sudo tee -a /etc/hosts
+          sudo systemctl start ssh
+      - name: Start the emulator
+        run: |
+          mkdir -p out "$ANDROID_AVD_HOME"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n phone -k "$PACKAGE" -d pixel_6 < /dev/null
+          printf 'hw.ramSize=3072\nhw.cpu.ncore=4\ndisk.dataPartition.size=4G\n' >> "$ANDROID_AVD_HOME/phone.avd/config.ini"
+          # The camera reads its picture again each time it opens.
+          cp assets/brand/fleet-logo.png out/camera.png
+          nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot \
+            -gpu swiftshader_indirect -camera-back "imagefile:$PWD/out/camera.png" > out/emulator.log 2>&1 &
+          timeout 180 adb wait-for-device
+          timeout 300 sh -c 'until [ "$(adb shell getprop sys.boot_completed)" = 1 ]; do sleep 1; done'
+      - name: Pair, read, decide, revoke
+        run: |
+          chmod +x built/host/*
+          node app/desktop/tests/android/link.mjs "$PWD/built/host" built/apk/fleet.apk "$PWD/out"
+      - name: Keep the screen and the logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.image }}-${{ github.run_attempt }}
+          path: out
+          retention-days: 7

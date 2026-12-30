@@ -117,7 +117,9 @@ setInterval(() => {
             if client.2.exists() {
                 fs::remove_file(&client.2).unwrap();
             }
-            fs::write(&client.1, json!({"socket":socket,"body":body}).to_string()).unwrap();
+            let whole = client.1.with_extension("tmp");
+            fs::write(&whole, json!({"socket":socket,"body":body}).to_string()).unwrap();
+            fs::rename(&whole, &client.1).unwrap();
             platform::wait_for(|| client.2.exists(), 5000).await;
             serde_json::from_str(&fs::read_to_string(&client.2).unwrap()).unwrap()
         }

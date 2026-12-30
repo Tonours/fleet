@@ -1,0 +1,164 @@
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import { setTimeout as wait } from 'node:timers/promises';
+
+const APP = 'com.tonours.fleet.desktop';
+const PIN = '1234';
+
+const run = (args, encoding) => execFileSync('adb', args, { encoding, timeout: 90_000, maxBuffer: 1 << 27, stdio: ['ignore', 'pipe', 'pipe'] });
+export const adb = (...args) => run(args, 'utf8').trim();
+export const shell = (command) => adb('shell', command);
+
+export async function until(what, test, ms = 15_000) {
+  const end = Date.now() + ms;
+  for (let last; ; await wait(200)) {
+    try {
+      last = await test();
+      if (last) return last;
+    } catch (error) {
+      last = error;
+    }
+    if (Date.now() > end) throw new Error(`waited ${ms / 1000} s for ${what}: ${last}`);
+  }
+}
+
+/** What to read once a step failed: the log, the screen, black where Android hides it, and what was last found on it. */
+export function keep(out) {
+  fs.writeFileSync(`${out}/logcat.txt`, run(['logcat', '-d']));
+  fs.writeFileSync(`${out}/screen.png`, run(['exec-out', 'screencap', '-p']));
+  fs.writeFileSync(`${out}/screen.xml`, run(['exec-out', 'cat', '/sdcard/ui.xml']));
+}
+
+/** What a screen reader finds on the screens of Android. It misses a page at times: `Page.find` reads the one of Fleet. */
+async function screen() {
+  const dump = 'rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml > /dev/null 2>&1; cat /sdcard/ui.xml';
+  const nodes = await until('a dump of the screen', () => shell(dump).match(/<node [^>]*>/g), 25_000);
+  const read = (node, name) => new RegExp(` ${name}="([^"]*)"`).exec(node)[1];
+  return nodes.map((node) => {
+    const [left, top, right, bottom] = read(node, 'bounds').match(/-?\d+/g).map(Number);
+    return {
+      name: read(node, 'text') || read(node, 'content-desc'),
+      id: read(node, 'resource-id'),
+      password: read(node, 'password') === 'true',
+      at: [(left + right) >> 1, (top + bottom) >> 1],
+    };
+  });
+}
+
+export const see = (what, test) => until(what, async () => (await screen()).find(test), 40_000);
+
+/** As long as a finger stays: some buttons miss a shorter one. */
+const press = ([x, y]) => shell(`input swipe ${x} ${y} ${x} ${y} 90`);
+export const touch = async (what, test) => press((await see(what, test)).at);
+
+export async function finger(which) {
+  adb('emu', 'finger', 'touch', String(which));
+  await wait(400);
+  adb('emu', 'finger', 'remove');
+}
+
+/** Through the settings, as Android gives no other way, up to their last screen: it would come over Fleet. */
+export async function enroll(which) {
+  if (which === 1) shell(`locksettings set-pin ${PIN}`);
+  const open = () => shell('am start --activity-clear-task -a android.settings.FINGERPRINT_ENROLL');
+  open();
+  await until(
+    'an enrolled finger',
+    async () => {
+      // A phone that has just started can lock itself as soon as it has a PIN.
+      if (locked()) {
+        await unlock();
+        open();
+      }
+      const nodes = await screen();
+      const button = nodes.find(({ name }) => /^(more|i agree|agree|next|start|continue|got it|ok)$/i.test(name));
+      if (nodes.some(({ password }) => password)) shell(`input text ${PIN} && input keyevent ENTER`);
+      else if (button) press(button.at);
+      // On a slow phone, the settings of Android 16 can lose their first page and stay empty.
+      else if (!nodes.some(({ name }) => name)) open();
+      else await finger(which);
+      return /ResumedActivity.*FingerprintEnrollFinish/.test(shell('dumpsys activity activities'));
+    },
+    150_000,
+  );
+}
+
+const locked = () => /deviceLocked=(1|true)/.test(shell('dumpsys trust'));
+
+export function lock() {
+  shell('input keyevent SLEEP');
+  return until('a locked phone', locked);
+}
+
+export async function unlock() {
+  shell('input keyevent WAKEUP && wm dismiss-keyguard');
+  await see('the field of the PIN', ({ password }) => password);
+  shell(`input text ${PIN} && input keyevent ENTER`);
+  await until('an unlocked phone', () => !locked());
+}
+
+/** The page of Fleet, through the DevTools of its build. */
+export class Page {
+  waiting = new Map();
+  last = 0;
+
+  /** Brings Fleet to the front, and to its page. */
+  static async open() {
+    shell(`am start -W -n ${APP}/.MainActivity`);
+    const pid = await until('the app', () => shell(`pidof ${APP}`));
+    adb('forward', 'tcp:9222', `localabstract:webview_devtools_remote_${pid}`);
+    const url = await until('its page', async () => {
+      const targets = await (await fetch('http://127.0.0.1:9222/json')).json();
+      return targets.find(({ url }) => url.includes('tauri.localhost'))?.webSocketDebuggerUrl;
+    }, 60_000);
+    const page = new Page(url, pid);
+    await until('its bridge', () => page.evaluate('document.readyState === "complete" && "__TAURI_INTERNALS__" in window'));
+    return page;
+  }
+
+  constructor(url, pid) {
+    this.pid = pid;
+    this.socket = new WebSocket(url);
+    this.ready = new Promise((resolve) => (this.socket.onopen = resolve));
+    this.gone = new Promise((_, reject) => (this.socket.onclose = () => reject(new Error('the page is gone'))));
+    this.gone.catch(() => {});
+    this.socket.onmessage = ({ data }) => {
+      const { id, result, error } = JSON.parse(data);
+      this.waiting.get(id)?.(error ?? result);
+      this.waiting.delete(id);
+    };
+  }
+
+  async send(method, params) {
+    await Promise.race([this.gone, this.ready]);
+    const id = (this.last += 1);
+    this.socket.send(JSON.stringify({ id, method, params }));
+    return Promise.race([this.gone, new Promise((resolve) => this.waiting.set(id, resolve))]);
+  }
+
+  async evaluate(expression) {
+    const asked = { expression, awaitPromise: true, returnByValue: true, userGesture: true };
+    const { result, exceptionDetails } = await this.send('Runtime.evaluate', asked);
+    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
+    return result.value;
+  }
+
+  /** What a screen reader finds in the page under this role and this name. */
+  find(role, name) {
+    return until(`the ${role} ${name}`, async () => {
+      const { nodes } = await this.send('Accessibility.getFullAXTree');
+      return nodes.find((node) => !node.ignored && node.role.value === role && name.test(node.name?.value));
+    }, 40_000);
+  }
+
+  /** A click, as a screen reader makes it. */
+  async click(role, name) {
+    const { object } = await this.send('DOM.resolveNode', { backendNodeId: (await this.find(role, name)).backendDOMNodeId });
+    await this.send('Runtime.callFunctionOn', { objectId: object.objectId, functionDeclaration: 'function () { this.click(); }' });
+  }
+
+  /** A command of the app, called as its page does. What it refuses comes back as a word. */
+  invoke(command, args = {}) {
+    return this.evaluate(`__TAURI_INTERNALS__.invoke(${JSON.stringify(command)}, ${JSON.stringify(args)}).catch((failed) => failed)`);
+  }
+}

@@ -1,0 +1,130 @@
+import assert from 'node:assert/strict';
+import { Host, Pairing } from './host.mjs';
+import { Page, adb, enroll, finger, keep, lock, see, shell, touch, unlock, until } from './phone.mjs';
+
+assert.equal(process.env.GITHUB_ACTIONS, 'true', 'This takes the Fleet and the sshd of the machine: on a runner only');
+const [, , bin, apk, out] = process.argv;
+/** The WebView of the Android 11 image is too old to draw the interface. Its native commands still answer. */
+const draws = Number(shell('getprop ro.build.version.sdk')) > 30;
+const host = new Host(bin, out);
+let page;
+
+async function step(name, play) {
+  const start = Date.now();
+  try {
+    await play();
+  } catch (error) {
+    console.error(`${name}: failed`, error);
+    keep(out);
+    process.exit(1);
+  }
+  console.log(`${name}: ${((Date.now() - start) / 1000).toFixed(1)} s`);
+}
+
+/** What the computer answers, or the word for what went wrong. A phone that just woke up can miss its first try, and its page asks again too. */
+const ask = (command, args) =>
+  until('an answer', async () => {
+    const reply = await page.invoke(command, { target: 'local', ...args });
+    return reply !== 'offline' && reply;
+  }, 30_000);
+/** The process of the Fleet that answers. */
+async function read() {
+  const reply = await ask('snapshot', { cursor: null, threads: [] });
+  return reply.daemon?.pid ?? reply;
+}
+async function approve(id) {
+  const reply = await ask('exchange', { request: { proposal: { act: 'approve', id } } });
+  return reply.status ?? reply;
+}
+const prompt = () => see('the prompt', ({ name }) => name === 'Confirme ta décision');
+const letItSee = () => touch('the question about the camera', ({ id }) => id.endsWith('/permission_allow_foreground_only_button'));
+
+await step('the app is installed, with a finger enrolled', async () => {
+  adb('install', '-r', apk);
+  await enroll(1);
+  await host.start();
+  host.propose('approved', 'left');
+  page = await Page.open();
+  assert.deepEqual(await page.invoke('phone_status'), { paired: false });
+});
+
+await step('it pairs with the code that the terminal draws', async () => {
+  const pairing = new Pairing(host);
+  const code = await pairing.code();
+  pairing.show(`${out}/camera.png`);
+  let check;
+  if (draws) {
+    await page.click('button', /^Scanner le code$/);
+    await letItSee();
+    check = (await page.find('StaticText', /^\d( \d){5}$/)).name.value.replaceAll(' ', '');
+  } else {
+    const scanned = page.invoke('phone_scan');
+    await letItSee();
+    assert.equal(await scanned, code);
+    ({ check } = await page.invoke('phone_pair_start', { code }));
+    void page.invoke('phone_pair_wait');
+  }
+  assert.equal(check, await pairing.check());
+  await pairing.answer('y');
+  await until('a paired phone', async () => (await page.invoke('phone_status')).paired);
+  assert.equal((await page.invoke('phone_status')).name, 'tower');
+});
+
+await step('it reads the Fleet of that computer', async () => {
+  assert.equal(await read(), host.daemon.pid);
+});
+
+await step('a finger approves a proposal', async () => {
+  const answer = approve('approved');
+  await prompt();
+  await finger(1);
+  assert.equal(await answer, 'done');
+  assert.equal(host.status('approved'), 'done');
+});
+
+/** For a new size of text, Android makes the window again in the same process. */
+await step('the back button stays in the page of a new window', async () => {
+  const { pid } = page;
+  await page.evaluate('window.old = true');
+  shell('settings put system font_scale 1.15');
+  await until('a new page', async () => !(await (page = await Page.open()).evaluate('window.old')), 60_000);
+  assert.equal(page.pid, pid);
+  await page.evaluate('location.hash = "opened"');
+  shell('input keyevent BACK');
+  await until('the page before', async () => !(await page.evaluate('location.hash')));
+});
+
+await step('nothing is approved without a finger', async () => {
+  const answer = approve('left');
+  await prompt();
+  shell('input keyevent BACK');
+  assert.equal(await answer, 'canceled');
+  assert.equal(host.status('left'), 'pending');
+});
+
+await step('a locked phone opens no connection and approves nothing', async () => {
+  await lock();
+  host.cut();
+  await until('a refused read', async () => (await read()) === 'locked');
+  assert.equal(await approve('left'), 'canceled');
+  await unlock();
+  assert.equal(await read(), host.daemon.pid);
+});
+
+await step('a new finger ends the key of the decisions, not of the readings', async () => {
+  await enroll(2);
+  page = await Page.open();
+  assert.equal(await approve('left'), 'invalidated');
+  assert.equal(await read(), host.daemon.pid);
+  assert.equal(host.status('left'), 'pending');
+});
+
+await step('a revoked phone reads nothing', async () => {
+  const [id] = host.fleet('phone', 'list').split(' ');
+  host.fleet('phone', 'revoke', id);
+  assert.equal(await read(), 'refused');
+  assert.deepEqual(host.phones(), []);
+});
+
+await host.stop();
+process.exit();

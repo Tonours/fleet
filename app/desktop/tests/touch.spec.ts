@@ -271,6 +271,29 @@ for (const [what, reach] of Object.entries(fields)) {
   });
 }
 
+test('on a phone that draws late, a field shows over the keyboard before its first letter', { tag: '@flow' }, async ({ page }) => {
+  /** React asks for its next drawing through a message to itself. */
+  await page.addInitScript(() => {
+    window.MessageChannel = class {
+      port1 = { onmessage: null as null | (() => void) };
+      port2 = { postMessage: () => void setTimeout(() => this.port1.onmessage?.(), 60) };
+    } as never;
+  });
+  await page.setViewportSize({ width: 780, height: 360 });
+  await pocket(page);
+  await bars(page);
+  const [field] = await fields['a correction'](page);
+  await field.tap();
+  await page.setViewportSize({ width: 780, height: 160 });
+  await expect(page.getByRole('dialog', { name: 'Résultat de la PR' })).toHaveClass(/overflow-y-auto/);
+  await expect
+    .poll(() => field.evaluate((el) => {
+      const { left, right, top } = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint((left + right) / 2, top + 20));
+    }), { timeout: 2000 })
+    .toBe(true);
+});
+
 /** A small phone and a large one, once Android has taken the height of its keyboard. */
 for (const high of [456, 590]) {
   test(`each field of a new order shows over its button in ${high} px, and so does a refusal`, { tag: '@flow' }, async ({ page }) => {

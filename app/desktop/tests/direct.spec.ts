@@ -161,7 +161,8 @@ for (const width of [1512, 900])
     const view = (to?: number) =>
       talk(page).evaluate(async (el, to) => {
         if (to !== undefined) el.scrollTop = to;
-        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+        /** Sizes are told in a frame that the window draws, after its scroll. The clock of a test has frames of its own. */
+        await new Promise<void>((done) => new ResizeObserver((_, sizes) => (sizes.disconnect(), done())).observe(el));
         return { top: el.scrollTop, left: Math.round(el.scrollHeight - el.clientHeight - el.scrollTop) };
       }, to);
     /** The agent says one thing more, and the page reads it. */

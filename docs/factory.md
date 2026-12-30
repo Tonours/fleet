@@ -7,8 +7,8 @@ The factory takes one request and carries it to a PR you only have to merge. Fle
 | **Plan** | the agent | A plan that is `READY` in Etabli's format. You are not asked to approve it |
 | **Code** | the agent | A draft PR, what it ran, and how the change answers the plan |
 | **Checks** | GitHub | The checks that the base branch requires, on the last commit. [When it requires none](#when-the-base-requires-no-check), every one that reported |
-| **Review** | another model family | One Logic review and, when the change needs it, one Threat review. Two rounds at most, then you decide |
-| **Merge** | you | On GitHub. Fleet never merges the PR of an order. It names the checks that failed without being required, and you decide |
+| **Review** | another model family | One Logic review and, when the change needs it, one Threat review. Only what they grade `high` sends the change back. Two rounds at most, then you decide |
+| **Merge** | you | On GitHub. Fleet never merges the PR of an order. It names the checks that failed without being required and counts the remarks of the reviews, and you decide |
 
 No model decides where an order stands. The daemon reads the plan, the PR, the checks and the reports itself, and keeps every step ([ADR 0055](adr/0055-an-order-carries-one-change-to-its-merge-on-recorded-evidence.md)).
 
@@ -33,6 +33,8 @@ Etabli's recipe opens `.claude` to orders, with all that it holds. Each version 
 A Linear ticket that you approve can start as an order too, from Linear or from `@fleet fix` in Slack: turn it on for a team in [Linear intake](linear.md#tickets-for-the-factory).
 
 Then leave it. Fleet wakes the agent when something is its to give, asks the reviewers, brings the base in, takes the PR out of draft and tells you. It calls you before that in two cases only: the agent has a question that is yours, or the order is held, with the reason.
+
+Read the remarks of the reviews before you merge. A defect graded `medium` holds nothing back, and no agent is asked to fix it ([ADR 0072](adr/0072-a-review-blocks-by-what-it-found.md)).
 
 Put one aside with **Suspendre…**, or [`fleet order suspend`](cli.md#fleet-order-suspend-and-fleet-order-resume): Fleet starts nothing more for it until you take it up again. A turn or a review that already runs goes to its end, and its tokens count.
 

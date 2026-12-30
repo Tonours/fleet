@@ -141,6 +141,7 @@ fn fact(fact: &OrderFact) -> Value {
     }
     if fact.kind == "review_end" && fact.body["status"] == "complete" {
         shown["blocking"] = json!(review::blocking(&fact.body));
+        shown["remarks"] = json!(review::remarks(&fact.body));
     }
     shown
 }
@@ -249,6 +250,7 @@ impl Orders {
                 "optional": pull.optional,
             })),
             "evidence": judgement.evidence.iter().map(state).collect::<Vec<_>>(),
+            "remarks": review::findings(&facts).iter().map(review::remarks).sum::<usize>(),
             "createdAt": parse_ms(&order.created_at),
             "closedAt": order.closed_at.as_deref().and_then(parse_ms),
             "cost": self.cost_of(order, &facts),

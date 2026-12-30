@@ -286,11 +286,12 @@ GitHub nothing and moves nothing.
   kind, date and producer, never the text of an agent.
 - `phase` in a row is how far the order is. `delivered` means that its PR is merged, not that anything is deployed.
 - `head` in a `pr` is the last commit read, and in a review of the full order the commit it read. A complete
-  `review_end` in `facts` says how many things it found `blocking`. An objection that a later review did not settle is
+  `review_end` in `facts` says how many things it found `blocking`, which are the `high` ones whatever its `verdict`, and
+  how many `remarks` it left besides. `remarks` in a row adds up those of the last review of each axis. An objection that a later review did not settle is
   among its `questions` in the words of the first one, with what that review `said` of it, if anything.
 - `answer` in the full order is what its agent last wrote of the findings. It is there only while the order waits for its
   owner to arbitrate them. Nobody checked it: show it as text, and as the word of the agent. Older daemons give no
-  `answer`, no `blocking` and no `head` in a `pr`.
+  `answer`, no `blocking`, no `remarks` and no `head` in a `pr`.
 - `mark` in a page names what it shows. Pass it as `after`, alone, to follow the orders: the first page comes as soon
   as it changes, or unchanged after 15 seconds. Older daemons give no `mark` and refuse `after`.
 - `threadId` in a row is the agent of the order. `checks` in its `pr` is each required check on the last commit read,

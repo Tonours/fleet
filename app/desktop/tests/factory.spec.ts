@@ -71,6 +71,42 @@ test('The factory opens on what waits for the owner and shows the way of an orde
   await expect(view(page)).toContainText('il manquait encore ceci : relecture de la logique');
 });
 
+test('What a review leaves without blocking is counted beside each merge, and read at its step', { tag: '@flow' }, async ({ page }) => {
+  const [logic] = reading.reviews;
+  const ended = (axis: string, remarks?: number) => ({ kind: 'review_end', by: 'daemon', at: now, axis, round: 1, status: 'complete', blocking: 0, remarks });
+  const optional = { failed: ['compare', 'visual'], more: 0, running: true, whole: true };
+  const other = order('tarifs', 'ready', now, { title: 'Arrondir les tarifs', who: 'owner', pr: { ...pull, number: 8, optional }, action: merge.action, remarks: 1 });
+  await start(page, [{
+    ...merge, remarks: 3, facts: [ended('logic', 3), ended('threat')],
+    reviews: [
+      { ...logic, questions: [{ severity: 'low', text: 'Who reads the last line?' }], omitted: 1 },
+      { ...logic, axis: 'threat', findings: [], questions: [] },
+    ],
+  }, other]);
+  await enter(page);
+  await expect(list(page).locator('[data-order=connexion]')).toContainText('3 remarques à lire dans Relecture');
+  const lines = list(page).locator('[data-order=tarifs] > .order-optional');
+  await expect(lines.last()).toHaveText('1 remarque à lire dans Relecture');
+  const left = view(page).getByText('3 remarques à lire dans Relecture.', { exact: true });
+  const button = view(page).getByRole('link', { name: 'Fusionner #7' }).last();
+  await page.setViewportSize({ width: 390, height: 900 });
+  const [said, act] = [(await left.boundingBox())!, (await button.boundingBox())!];
+  expect(said.y + said.height, 'over its button on a phone').toBeLessThanOrEqual(act.y);
+  const [checks, count] = await lines.evaluateAll((all) => all.map((one) => {
+    const { top, bottom } = one.getBoundingClientRect();
+    return { top, bottom, cut: one.scrollWidth > one.clientWidth };
+  }));
+  expect(count.top, 'under the line of the checks').toBeGreaterThanOrEqual(checks.bottom);
+  expect([checks.cut, count.cut], 'whole when the checks are not').toEqual([true, false]);
+  const journal = view(page).getByRole('region', { name: 'Journal de l’ordre' });
+  await expect(journal).toContainText('Relecture de la logique rendue, tour 1 : rien de bloquant, 3 remarques');
+  await expect(journal.getByRole('listitem').filter({ hasText: 'sécurité' })).toHaveText(/ : rien de bloquant$/);
+  await steps(page).nth(3).click();
+  await expect(panel(page)).toContainText('La relecture n’a plus rien de bloquant contre cette version.');
+  await expect(review(page, 'Logique')).toContainText('Moyen · An empty list writes no header.');
+  await expect(review(page, 'Logique')).toContainText('Mineur · Who reads the last line?');
+});
+
 test('What has waited longest for the owner comes first, and says since when', { tag: '@flow' }, async ({ page }) => {
   const hour = 60 * 60_000;
   const asks = order('tarifs', 'building', now, {
@@ -416,7 +452,7 @@ test('A change merged on the word of its agent alone goes on saying so', { tag: 
   await steps(page).nth(3).click();
   await expect(panel(page)).toContainText('La relecture s’est arrêtée sur ce qui suit, et seul son agent y a répondu.');
   await expect(panel(page)).toContainText('A refund of half a cent is rounded up.');
-  await expect(panel(page)).not.toContainText('n’a plus rien contre cette version');
+  await expect(panel(page)).not.toContainText('n’a plus rien de bloquant contre cette version');
   await expect(disputed(page)).toHaveCount(1);
   await expect(disputed(page).locator('.text-success, .text-attention'), 'neither given nor waited for').toHaveCount(0);
   await expect(view(page).getByRole('button', { name: 'Faire vérifier' })).toHaveCount(0);

@@ -32,3 +32,4 @@ An order says when it can be merged, and on what evidence. It did not say what i
 - `shown` is the word of a model on a place that the owner can open. Fleet checked nothing itself.
 - What a reviewer writes in the place is shown as it is, in its own language. One can also call `shown` what it only inferred: the place lets the owner judge.
 - To merge the base into the branch keeps a state when that changes none of the files of the change, even if what it brings in changes how they behave. The checks run again then, no review does.
+- Amended by [ADR 0072](0072-a-review-blocks-by-what-it-found.md): a contradiction blocks when its finding is graded `high`. Each reviewer is told to grade so what the request asks for and the change does not do, or says to leave and the change touches.

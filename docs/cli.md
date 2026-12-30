@@ -408,6 +408,8 @@ Fleet does the last steps itself. When only the base moved, it updates the branc
 
 `weakened` lists where the change deletes a test file or adds a mark that keeps a test from running, such as `#[ignore]` or `it.skip`. When the base branch requires no check, it also lists the files of the CI that the change touches, marked `(CI)`. It holds nothing back. The reviewer is asked whether the request calls for it, and `next` names it beside the merge.
 
+`pull.optional` has the checks of the last commit that the base branch does not require. It is there once the order is `ready` or merged, and while it waits for you because only its agent answered a review. `failed` names five of those that failed or were cancelled, `more` counts the rest, and `running` says that some still run. `whole` is false when Fleet could not read all of them, or which ones are required. They hold nothing back and wake nobody: `next` names them beside what is yours to do. When the base branch requires no check, none is optional: each one is in `pull.checks`.
+
 ### fleet order plan
 
 The agent of an order hands its plan over to the build. Only the open session of the order's thread may run it. Fleet reads `PLAN.md` at the root of the thread's folder and answers `go` when it holds exactly one status line, `- Status: READY`. A missing file, a link, no status, a second one, `DRAFT` or `CHALLENGED` is refused, with the reason. The digest of the file read is recorded on the order, which moves to `building`. Nobody else approves the plan, and `fleet question --plan` is refused to that agent. Run again after the plan changed, the command records the new digest.

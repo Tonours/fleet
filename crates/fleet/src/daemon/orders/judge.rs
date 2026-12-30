@@ -109,6 +109,10 @@ impl Judgement {
 
 fn checks(pull: &Pull) -> (Standing, Option<String>) {
     let named = |state: CheckState| -> Vec<&str> {
+        // Nobody asked for one that was skipped when the base requires none.
+        if state == CheckState::Skipped && pull.unruled.is_some() {
+            return Vec::new();
+        }
         let same = pull.checks.iter().filter(|check| check.state == state);
         same.map(|check| check.name.as_str()).collect()
     };
@@ -128,6 +132,25 @@ fn checks(pull: &Pull) -> (Standing, Option<String>) {
             };
             return (standing, Some(format!("{} {says}", names.join(", "))));
         }
+    }
+    if let Some(unruled) = &pull.unruled {
+        let passed = named(CheckState::Passed).len();
+        let (state, why) = match (passed, unruled.waits) {
+            (0, true) => (Standing::Waiting, "no check has run yet".into()),
+            (0, false) => (Standing::Missing, "no check ran on this commit".into()),
+            (_, true) => (
+                Standing::Waiting,
+                format!("{passed} passed, and another can still come"),
+            ),
+            (_, false) => (
+                Standing::Given,
+                format!(
+                    "{} requires no check: {passed} passed on this commit",
+                    pull.base
+                ),
+            ),
+        };
+        return (state, Some(why));
     }
     if pull.checks.is_empty() {
         return (
@@ -159,16 +182,18 @@ fn axis_of(name: &str) -> Option<Axis> {
     Axis::ALL.into_iter().find(|axis| axis.evidence() == name)
 }
 
-fn standing(turn: Turn) -> (Standing, Option<String>) {
+fn standing(turn: Turn, pull: &Pull) -> (Standing, Option<String>) {
     match turn {
         Turn::Read => (Standing::Given, None),
         Turn::Declared(said) => (Standing::Declared, Some(said)),
         Turn::Agent(why) | Turn::Stuck(why) => (Standing::Missing, Some(why)),
         Turn::Due { round, .. } => (
             Standing::Waiting,
-            Some(format!(
-                "round {round} starts once the required checks pass"
-            )),
+            Some(if pull.unruled.is_some() {
+                format!("round {round} starts once the checks pass")
+            } else {
+                format!("round {round} starts once the required checks pass")
+            }),
         ),
         Turn::Runs { round } => (Standing::Waiting, Some(format!("round {round} runs"))),
     }
@@ -204,9 +229,9 @@ fn piece(asked: &Evidence, facts: &[OrderFact], pull: Option<&Pull>) -> Piece {
             )
         }
         SPEC => pull.map_or_else(no_pr, |pull| submitted(facts, pull, "/spec")),
-        TESTS => pull.map_or_else(no_pr, |pull| standing(attack_tests(facts, pull))),
+        TESTS => pull.map_or_else(no_pr, |pull| standing(attack_tests(facts, pull), pull)),
         name if axis_of(name).is_some() => match (axis_of(name), pull) {
-            (Some(axis), Some(pull)) => standing(turn(axis, asked.each, facts, pull)),
+            (Some(axis), Some(pull)) => standing(turn(axis, asked.each, facts, pull), pull),
             _ => no_pr(),
         },
         name if step_of(name).is_some() => pull.map_or_else(no_pr, |pull| {
@@ -268,9 +293,12 @@ fn hold(pull: &Pull) -> Option<String> {
     if pull.open > 1 {
         return Some(format!("its branch has {} open PRs: keep one", pull.open));
     }
-    pull.checks.is_empty().then(|| {
+    let unruled = pull.unruled.as_ref()?;
+    let mut states = pull.checks.iter().map(|check| check.state);
+    let silent = !unruled.waits && states.all(|state| state == CheckState::Skipped);
+    silent.then(|| {
         format!(
-            "{base} requires no status check, so nothing proves the change: add a rule on GitHub"
+            "no check ran on PR #{number} and {base} requires none, so nothing proves the change. You need no administrator rights: take the PR out of draft if its CI skips drafts, start a workflow on its branch, or add one to {base} and merge {base} into the branch. The order goes on by itself once a check reports"
         )
     })
 }

@@ -7,21 +7,31 @@ use crate::daemon::threads::env_with_gh;
 use crate::harness::run::{ReadCommandOptions, read_command};
 use crate::json::sha256_hex;
 use crate::storage::db::Order;
-use crate::time::parse_ms;
+use crate::time::{now_ms, parse_ms};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::LazyLock;
 
 const TIMEOUT_MS: u64 = 30_000;
 const PAGE: u64 = 100;
 const SHOWN: usize = 5;
 
-const READ: &str = "query($owner:String!,$name:String!,$branch:String!){repository(owner:$owner,name:$name){pullRequests(headRefName:$branch,first:100,orderBy:{field:CREATED_AT,direction:DESC}){totalCount nodes{number url state isDraft isCrossRepository createdAt headRefOid baseRefName mergeCommit{oid} baseRef{target{oid} rules(first:100){totalCount nodes{type parameters{... on RequiredStatusChecksParameters{requiredStatusChecks{context integrationId}}}}} branchProtectionRule{requiredStatusChecks{context app{databaseId}}} refUpdateRule{requiredStatusCheckContexts}} commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){totalCount pageInfo{endCursor} nodes{... on CheckRun{name status conclusion checkSuite{app{databaseId}}} ... on StatusContext{context state}}}}}}}}}}}";
+const READ: &str = "query($owner:String!,$name:String!,$branch:String!){repository(owner:$owner,name:$name){defaultBranchRef{name rules(first:100){totalCount nodes{type parameters{... on RequiredStatusChecksParameters{requiredStatusChecks{context integrationId}}}}} branchProtectionRule{requiredStatusChecks{context app{databaseId}}} refUpdateRule{requiredStatusCheckContexts}} pullRequests(headRefName:$branch,first:100,orderBy:{field:CREATED_AT,direction:DESC}){totalCount nodes{number url state isDraft isCrossRepository createdAt headRefOid baseRefName mergeCommit{oid} baseRef{target{oid} rules(first:100){totalCount nodes{type parameters{... on RequiredStatusChecksParameters{requiredStatusChecks{context integrationId}}}}} branchProtectionRule{requiredStatusChecks{context app{databaseId}}} refUpdateRule{requiredStatusCheckContexts}} commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){totalCount pageInfo{endCursor} nodes{... on CheckRun{name status conclusion checkSuite{databaseId app{databaseId}}} ... on StatusContext{context state}}}}}}}}}}}";
 /// The checks of one PR past the first page.
-const MORE: &str = "query($owner:String!,$name:String!,$number:Int!,$after:String!){repository(owner:$owner,name:$name){pullRequest(number:$number){commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100,after:$after){totalCount pageInfo{endCursor} nodes{... on CheckRun{name status conclusion checkSuite{app{databaseId}}} ... on StatusContext{context state}}}}}}}}}}";
+const MORE: &str = "query($owner:String!,$name:String!,$number:Int!,$after:String!){repository(owner:$owner,name:$name){pullRequest(number:$number){commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100,after:$after){totalCount pageInfo{endCursor} nodes{... on CheckRun{name status conclusion checkSuite{databaseId app{databaseId}}} ... on StatusContext{context state}}}}}}}}}}";
 /// A PR with more pages of checks than this has none that is read.
 const MORE_PAGES: usize = 9;
+/// What reports on a commit, asked only when its base requires no check.
+const SUITES: &str = "query($owner:String!,$name:String!,$head:GitObjectID!){repository(owner:$owner,name:$name){object(oid:$head){... on Commit{checkSuites(first:100){totalCount nodes{databaseId status conclusion app{databaseId} workflowRun{runNumber event workflow{databaseId name}}}}}}}}";
+/// How long the checks that no rule asks for have to stay the same before Fleet
+/// takes them for all there is.
+const QUIET_MS: i64 = 60_000;
+/// How long a commit is too young for that: a CI can take a moment to report.
+const YOUNG_MS: i64 = 180_000;
+/// How long before the owner is told that nothing reports on it.
+const SILENT_MS: i64 = 600_000;
 
 /// Where a required check stands on the head commit. Only `Passed` is a pass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,6 +57,19 @@ pub struct Check {
 
 /// Among what a change weakens, says that Fleet could not look for all of it.
 pub const UNREAD_MARKS: &str = "marks not looked for: its diff cannot be read";
+/// Ends the name of a file that tells a CI what to run.
+pub const CI: &str = " (CI)";
+
+/// What Fleet knows of the checks of a head whose base requires none.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unruled {
+    /// When this head was first read, in milliseconds.
+    pub head: i64,
+    /// Since when its checks are the ones read now.
+    pub since: i64,
+    /// Whether one still runs, or all ended too early to be sure that no other comes.
+    pub waits: bool,
+}
 
 /// The PR of an order, bound to the commits it was read at.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,8 +83,11 @@ pub struct Pull {
     pub open: usize,
     pub base: String,
     pub head: String,
-    /// What the base branch asks for. Empty when it asks for nothing.
+    /// What the base branch asks for, or whatever reported when it asks for nothing.
     pub checks: Vec<Check>,
+    /// Set when the base branch asks for nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unruled: Option<Unruled>,
     /// Whether the base has commits the head lacks.
     pub behind: bool,
     /// The commit of the base the change starts from. Empty in a PR read before
@@ -82,6 +108,8 @@ pub struct Pull {
 /// One entry of the answer, before git is asked.
 struct Read {
     pull: Pull,
+    /// Its head commit, with its checks.
+    commit: Value,
     /// The tip of the base, or the commit a merge landed on.
     onto: Onto,
 }
@@ -137,19 +165,23 @@ fn required(base: &Value) -> Result<Vec<(String, Option<i64>)>, String> {
     Ok(asked)
 }
 
+/// Where a run, a status or a suite stands.
+fn ended(run: &Value) -> CheckState {
+    match run["conclusion"].as_str().or(run["state"].as_str()) {
+        Some("SUCCESS") => CheckState::Passed,
+        Some("SKIPPED" | "NEUTRAL") => CheckState::Skipped,
+        None | Some("PENDING" | "EXPECTED") => CheckState::Running,
+        Some(_) => CheckState::Failed,
+    }
+}
+
 /// Two jobs can share a name: the worst one speaks for it.
 fn state_of(name: &str, app: Option<i64>, runs: &[Value]) -> CheckState {
     let same = |run: &&Value| {
         let from = run["checkSuite"]["app"]["databaseId"].as_i64();
         (run["name"] == name || run["context"] == name) && (app.is_none() || from == app)
     };
-    let worst = |run: &Value| match run["conclusion"].as_str().or(run["state"].as_str()) {
-        Some("SUCCESS") => CheckState::Passed,
-        Some("SKIPPED" | "NEUTRAL") => CheckState::Skipped,
-        None | Some("PENDING" | "EXPECTED") => CheckState::Running,
-        Some(_) => CheckState::Failed,
-    };
-    let found: Vec<CheckState> = runs.iter().filter(same).map(worst).collect();
+    let found: Vec<CheckState> = runs.iter().filter(same).map(ended).collect();
     [
         CheckState::Failed,
         CheckState::Running,
@@ -161,22 +193,145 @@ fn state_of(name: &str, app: Option<i64>, runs: &[Value]) -> CheckState {
     .unwrap_or(CheckState::Missing)
 }
 
-fn checks(base: &Value, commit: &Value) -> Result<Vec<Check>, String> {
+/// The runs and statuses of a commit, none when there are more than were read.
+fn runs(commit: &Value) -> Option<&[Value]> {
     let rollup = &commit["statusCheckRollup"];
-    let none = Vec::new();
-    let runs = if rollup.is_null() {
-        Some(&none)
-    } else {
-        whole(&rollup["contexts"])
-    };
-    Ok(required(base)?
+    if rollup.is_null() {
+        return Some(&[]);
+    }
+    whole(&rollup["contexts"]).map(Vec::as_slice)
+}
+
+fn checks(asked: Vec<(String, Option<i64>)>, commit: &Value) -> Vec<Check> {
+    let runs = runs(commit);
+    asked
         .into_iter()
         .map(|(name, app)| Check {
             state: runs.map_or(CheckState::Unread, |runs| state_of(&name, app, runs)),
             name,
             app,
         })
-        .collect())
+        .collect()
+}
+
+/// The run of a workflow behind a suite: the workflow, its event and its number.
+fn turn(suite: &Value) -> Option<(i64, &str, i64)> {
+    let run = &suite["workflowRun"];
+    let workflow = run["workflow"]["databaseId"].as_i64()?;
+    Some((workflow, run["event"].as_str()?, run["runNumber"].as_i64()?))
+}
+
+/// All that reported on a commit, each once by name and app, and whether one still
+/// runs. The worst speaks for a name.
+///
+/// A job is left out once a newer run of its workflow did it again, for the same
+/// change: a new title for the PR, or a cancelled run, whose verdict job is red. Two
+/// runs started by hand can have other inputs: only a cancelled one is left out.
+fn every(runs: &[Value], suites: &[Value]) -> Result<(Vec<Check>, bool), String> {
+    let of: HashMap<i64, &Value> = suites
+        .iter()
+        .filter_map(|suite| Some((suite["databaseId"].as_i64()?, suite)))
+        .collect();
+    let suite_of = |run: &Value| {
+        let id = run["checkSuite"]["databaseId"].as_i64()?;
+        of.get(&id).copied()
+    };
+    // The last run that did a job, by name, and that did any.
+    let mut last: HashMap<(i64, &str, Option<&str>), i64> = HashMap::new();
+    for run in runs.iter().filter(|run| ended(run) != CheckState::Skipped) {
+        if let Some((workflow, event, number)) = suite_of(run).and_then(turn) {
+            for job in [None, run["name"].as_str()] {
+                let known = last.entry((workflow, event, job)).or_insert(number);
+                *known = number.max(*known);
+            }
+        }
+    }
+    let replaced = |suite: &Value, job: Option<&str>| {
+        turn(suite).is_some_and(|(workflow, event, number)| {
+            let last = last.get(&(workflow, event, job));
+            let again = ["pull_request", "pull_request_target", "push"].contains(&event);
+            (again || suite["conclusion"] == "CANCELLED") && last.is_some_and(|last| *last > number)
+        })
+    };
+    let mut all: BTreeMap<(String, Option<i64>), CheckState> = BTreeMap::new();
+    let mut add = |name: &Value, app: &Value, state: CheckState| -> Result<(), String> {
+        let rank = |state: CheckState| match state {
+            CheckState::Failed => 0,
+            CheckState::Running => 1,
+            CheckState::Passed => 2,
+            _ => 3,
+        };
+        let known = all.entry((text(name)?, app["databaseId"].as_i64()));
+        let known = known.or_insert(state);
+        if rank(state) < rank(*known) {
+            *known = state;
+        }
+        Ok(())
+    };
+    let mut running = false;
+    for run in runs {
+        let name = if run["name"].is_null() {
+            &run["context"]
+        } else {
+            &run["name"]
+        };
+        if !suite_of(run).is_some_and(|suite| replaced(suite, name.as_str())) {
+            running |= ended(run) == CheckState::Running;
+            add(name, &run["checkSuite"]["app"], ended(run))?;
+        }
+    }
+    // A job that needs another is listed in its turn, and a workflow that cannot
+    // start lists none: its run then says what no job does.
+    for suite in suites.iter().filter(|suite| turn(suite).is_some()) {
+        let state = if suite["status"] == "COMPLETED" {
+            ended(suite)
+        } else {
+            CheckState::Running
+        };
+        // A run can have done, or still list, a job that the newer one skipped.
+        let counts = match state {
+            CheckState::Running => true,
+            CheckState::Failed => suite["conclusion"] != "CANCELLED" || !replaced(suite, None),
+            _ => false,
+        };
+        let said = |run: &Value| {
+            run["checkSuite"]["databaseId"] == suite["databaseId"] && ended(run) == state
+        };
+        running |= state == CheckState::Running;
+        if counts && !runs.iter().any(said) {
+            add(
+                &suite["workflowRun"]["workflow"]["name"],
+                &suite["app"],
+                state,
+            )?;
+        }
+    }
+    let all = all.into_iter();
+    let checks = all.map(|((name, app), state)| Check { name, app, state });
+    Ok((checks.collect(), running))
+}
+
+/// Whether the checks of `pull` can still change, against the PR as last read.
+fn unruled(seen: Option<Pull>, pull: &Pull, running: bool, now: i64) -> Unruled {
+    let seen = seen.filter(|seen| seen.head == pull.head);
+    let same = seen.as_ref().is_some_and(|seen| seen.checks == pull.checks);
+    let known = seen.and_then(|seen| seen.unruled);
+    // A clock that was set back holds nothing for ever.
+    let head = known.as_ref().map_or(now, |known| known.head.min(now));
+    let since = known.filter(|_| same);
+    let since = since.map_or(now, |known| known.since.min(now));
+    let any = |state| pull.checks.iter().any(|check| check.state == state);
+    let young = if any(CheckState::Passed) {
+        YOUNG_MS
+    } else {
+        SILENT_MS
+    };
+    let early = !any(CheckState::Failed) && (now - since < QUIET_MS || now - head < young);
+    Unruled {
+        head,
+        since,
+        waits: running || (pull.state == "OPEN" && early),
+    }
 }
 
 /// The PRs of one branch opened since the order began, the newest first. A fork
@@ -217,6 +372,11 @@ fn read(now: &[Value], earlier: &[Value]) -> Result<Option<Read>, String> {
     if base.is_null() && !merged {
         return Err(format!("its base branch {} is gone", pr["baseRefName"]));
     }
+    let asked = if base.is_null() {
+        None
+    } else {
+        Some(required(base)?)
+    };
     let head = text(&pr["headRefOid"])?;
     let commit = &pr["commits"]["nodes"][0]["commit"];
     if commit["oid"] != head.as_str() {
@@ -235,11 +395,15 @@ fn read(now: &[Value], earlier: &[Value]) -> Result<Option<Read>, String> {
             draft: pr["isDraft"] == true,
             open: all().filter(is("OPEN")).count(),
             base: text(&pr["baseRefName"])?,
-            checks: if base.is_null() {
-                Vec::new()
-            } else {
-                checks(base, commit)?
-            },
+            unruled: asked
+                .as_ref()
+                .filter(|asked| asked.is_empty())
+                .map(|_| Unruled {
+                    head: 0,
+                    since: 0,
+                    waits: false,
+                }),
+            checks: checks(asked.unwrap_or_default(), commit),
             head,
             behind: true,
             fork: String::new(),
@@ -247,6 +411,7 @@ fn read(now: &[Value], earlier: &[Value]) -> Result<Option<Read>, String> {
             raised: None,
             weakened: Vec::new(),
         },
+        commit: commit.clone(),
         onto,
     }))
 }
@@ -342,6 +507,40 @@ fn weakened(raw: &str, diff: &str) -> Vec<String> {
     found
 }
 
+/// The files of a change that tell the usual CIs what to run.
+fn ci(raw: &str) -> Vec<String> {
+    let tells = |path: &str| {
+        let path = path.to_lowercase();
+        let own = [
+            ".circleci",
+            ".buildkite",
+            ".woodpecker",
+            ".gitlab-ci.yml",
+            ".travis.yml",
+            ".cirrus.yml",
+            ".drone.yml",
+            "appveyor.yml",
+            "azure-pipelines.yml",
+            "bitbucket-pipelines.yml",
+            "jenkinsfile",
+        ];
+        path.starts_with(".github/workflows/")
+            || path.starts_with(".github/actions/")
+            || path.split('/').any(|part| own.contains(&part))
+    };
+    let mut found: Vec<String> = files(raw)
+        .map(|(_, path)| path)
+        .filter(|path| tells(path))
+        .map(|path| format!("{path}{CI}"))
+        .collect();
+    let more = found.len().saturating_sub(SHOWN);
+    found.truncate(SHOWN);
+    if more > 0 {
+        found.push(format!("{more} more{CI}"));
+    }
+    found
+}
+
 /// The first of `raw`'s paths with a part that `floors` names, whatever its case.
 fn raised(raw: &str, floors: &[String]) -> Option<String> {
     let floors: Vec<String> = floors.iter().map(|floor| floor.to_lowercase()).collect();
@@ -424,6 +623,42 @@ impl Orders {
         }
     }
 
+    /// Reads the checks of a head whose base requires none, whatever reported on it,
+    /// and says whether one still runs.
+    async fn read_unruled(
+        &self,
+        gh: &str,
+        (owner, name): (&str, &str),
+        pull: &mut Pull,
+        commit: &Value,
+    ) -> Result<bool, String> {
+        let head = format!("head={}", pull.head);
+        let fields = ["-f", &head, "-f", owner, "-f", name];
+        let answer = self.ask(gh, SUITES, &fields).await?;
+        let suites = whole(&answer["data"]["repository"]["object"]["checkSuites"]);
+        let (Some(runs), Some(suites)) = (runs(commit), suites) else {
+            return Err("not all the checks of its last commit were read".into());
+        };
+        let running;
+        (pull.checks, running) = every(runs, suites)?;
+        Ok(running)
+    }
+
+    /// Keeps the name of the branch an order starts from when it requires no check.
+    /// Its PR says more, once there is one.
+    fn starts_from(&self, order: &str, base: &Value) {
+        let bare = required(base).is_ok_and(|asked| asked.is_empty());
+        let name = base["name"].as_str().filter(|_| bare);
+        let mut bases = self.bases.borrow_mut();
+        if bases.get(order).map(String::as_str) != name {
+            match name {
+                Some(name) => bases.insert(order.into(), name.into()),
+                None => bases.remove(order),
+            };
+            self.turns.set(self.turns.get() + 1);
+        }
+    }
+
     /// The order's PR as it stands, none when its branches have none.
     pub(super) async fn look(
         &self,
@@ -440,11 +675,15 @@ impl Orders {
         let (owner, name) = slug.split_once('/').unwrap_or_default();
         let (owner, name) = (format!("owner={owner}"), format!("name={name}"));
         let (mut now, mut earlier, mut unread) = (Vec::new(), Vec::new(), None);
+        let mut base = Value::Null;
         for branch in &order.branches {
             let on = format!("branch={branch}");
-            let answer = self
+            let mut answer = self
                 .ask(gh, READ, &["-f", &on, "-f", &owner, "-f", &name])
                 .await;
+            if let Ok(answer) = &mut answer {
+                base = answer["data"]["repository"]["defaultBranchRef"].take();
+            }
             let mut prs = answer.and_then(|answer| own(&answer, &order.created_at));
             for pr in prs.iter_mut().flatten() {
                 self.complete(gh, &owner, &name, pr).await;
@@ -464,9 +703,25 @@ impl Orders {
         {
             return Err(why);
         }
-        let Some(Read { mut pull, onto }) = found else {
+        let Some(Read {
+            mut pull,
+            commit,
+            onto,
+        }) = found
+        else {
+            self.starts_from(&order.id, &base);
             return Ok(None);
         };
+        let seen = super::seen(order);
+        if pull.unruled.is_some() {
+            let read = self.read_unruled(gh, (&owner, &name), &mut pull, &commit);
+            let running = match read.await {
+                // A merge closes the order, whatever its checks said.
+                Err(why) if pull.state != "MERGED" => return Err(why),
+                read => read.unwrap_or(false),
+            };
+            pull.unruled = Some(unruled(seen.clone(), &pull, running, now_ms()));
+        }
         let (Onto::Tip(landed) | Onto::Merge(landed)) = &onto;
         if !self.holds(repo, landed).await || !self.holds(repo, &pull.head).await {
             // By commit: a merged branch may be gone.
@@ -502,7 +757,7 @@ impl Orders {
         pull.change = print(&raw);
         pull.fork = fork.to_string();
         pull.raised = raised(&raw, floors);
-        pull.weakened = match super::seen(order) {
+        pull.weakened = match seen {
             Some(seen) if (&seen.fork, &seen.head) == (&pull.fork, &pull.head) => seen.weakened,
             _ => {
                 let args = ["-c", "core.quotePath=false", "diff", "-U0", "--no-color"];
@@ -519,6 +774,11 @@ impl Orders {
                 }
             }
         };
+        // Without a rule, the change itself says which checks run.
+        pull.weakened.retain(|what| !what.ends_with(CI));
+        if pull.unruled.is_some() {
+            pull.weakened.extend(ci(&raw));
+        }
         Ok(Some(pull))
     }
 }

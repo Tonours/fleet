@@ -392,8 +392,9 @@ About once a minute, the daemon reads the PRs of the order's branches on GitHub 
 | `delivered` | the PR is merged. The last step names what was missing then, if anything |
 
 - The required checks are those of the base branch's rules or protection, matched by name and by the app the rule names. A skipped or neutral check is no pass, and neither is one Fleet could not read.
+- When the base branch requires none, [every check that reported](factory.md#when-the-base-requires-no-check) on the last commit counts instead. From its start, `caution` says that such an order proves less.
 - The branch must hold the last commit of its base before the order is `ready`. A new base takes `ready` back, and so does a new push until its own evidence is in.
-- An order is held for you, with the reason in `hold`, when its PR is closed, when its branch has several open PRs, when the base branch requires no check, or when two reviewers failed.
+- An order is held for you, with the reason in `hold`, when its PR is closed, when its branch has several open PRs, when no check ran and the base branch requires none, or when two reviewers failed.
 - A change that touches a path the recipe or the project reserves shows `paths.reserved`, and gets no review. Its agent is told these names when it starts. It puts the file back, or asks you.
 - When GitHub or git cannot be read, the order stays as it was. Once a PR was read, `stale` is then true, `next` says why, and the evidence taken from that read is `unread` until the next one.
 
@@ -401,7 +402,7 @@ When the agent rests while the next piece is its own, Fleet wakes it with the li
 
 Fleet does the last steps itself. When only the base moved, it updates the branch on GitHub, once per commit; if that conflicts, the agent is woken to merge it. Once the order is `ready`, it takes the PR out of draft and tells you, as for any PR that is ready for review. An order held for you is told the same way, with the reason, until it goes on.
 
-`weakened` lists where the change deletes a test file or adds a mark that keeps a test from running, such as `#[ignore]` or `it.skip`. It holds nothing back. The reviewer is asked whether the request calls for it, and `next` names it beside the merge.
+`weakened` lists where the change deletes a test file or adds a mark that keeps a test from running, such as `#[ignore]` or `it.skip`. When the base branch requires no check, it also lists the files of the CI that the change touches, marked `(CI)`. It holds nothing back. The reviewer is asked whether the request calls for it, and `next` names it beside the merge.
 
 ### fleet order plan
 

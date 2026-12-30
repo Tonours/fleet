@@ -84,6 +84,41 @@ test('An order put aside while its agent mends stays at the code', { tag: '@flow
     await expect(view(page).getByRole('tab', { name, exact: true })).toBeVisible();
 });
 
+const caution = 'main requires no check on GitHub, so every one that reports on the PR counts instead. This proves less: one that the change removes or turns off would not be missed';
+const silent = 'no check ran on PR #7 and main requires none, so nothing proves the change. You need no administrator rights: take the PR out of draft if its CI skips drafts, start a workflow on its branch, or add one to main and merge main into the branch. The order goes on by itself once a check reports';
+
+test('An order whose base requires no check says so from its start', { tag: '@flow' }, async ({ page }) => {
+  const why = '1 passed, and another can still come';
+  await start(page, [
+    order('plan', 'planning', now, { title: 'Arrondir la TVA', action: 'its agent writes the plan', caution }),
+    order('checks', 'checking', now, {
+      title: 'Exporter en CSV', who: 'github', action: `checks.required: ${why}`, caution,
+      pr: { ...pull, weakened: ['.github/workflows/ci.yml (CI)'], checks: [{ name: 'Deploy', state: 'skipped' }, { name: 'Tests', state: 'passed' }] },
+      evidence: evidence({ 'checks.required': { state: 'waiting', why } }),
+    }),
+    order('silent', 'checking', now, {
+      title: 'Garder le menu ouvert', who: 'owner', action: silent, hold: silent, caution, pr: { ...pull, checks: [] },
+      evidence: evidence({ 'checks.required': { state: 'missing', why: 'no check ran on this commit' } }),
+    }),
+  ]);
+  await enter(page);
+  const weaker = view(page).getByText('Preuve plus faible : main n’exige aucun contrôle sur GitHub.');
+  await expect(view(page).getByRole('heading', { level: 2 })).toHaveText('Aucun contrôle n’a tourné sur la PR #7, et main n’en exige aucun.');
+  await expect(view(page)).toContainText('Sans être administrateur, tu peux sortir la PR du brouillon');
+  await expect(weaker).toBeVisible();
+
+  await rows(page).filter({ hasText: 'Arrondir la TVA' }).click();
+  await expect(view(page).getByRole('heading', { level: 2 })).toHaveText('Son agent écrit le plan.');
+  await expect(weaker).toBeVisible();
+
+  await rows(page).filter({ hasText: 'Exporter en CSV' }).click();
+  await expect(weaker).toContainText('Cette PR change sa CI : .github/workflows/ci.yml.');
+  const checks = panel(page).getByRole('list', { name: 'Contrôles de la PR' });
+  await expect(checks.getByRole('listitem')).toHaveText(['Tests', 'Deploy · sauté']);
+  await expect(checks.locator('.text-destructive')).toHaveCount(0);
+  await expect(panel(page)).toContainText('1 contrôle passé, un autre peut encore arriver');
+});
+
 test('A review that refuses a change sends it back to the code', { tag: '@flow' }, async ({ page }) => {
   await start(page, [refused]);
   await enter(page);

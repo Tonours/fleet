@@ -82,6 +82,7 @@ fn owed(evidence: &[Piece], pull: Option<&Pull>) -> Vec<(String, String)> {
     let unsettled = |pull: &Pull| {
         let mut states = pull.checks.iter().map(|check| check.state);
         states.any(|state| matches!(state, CheckState::Running | CheckState::Unread))
+            || pull.unruled.as_ref().is_some_and(|unruled| unruled.waits)
     };
     let is = |name: &str, state: Standing| {
         let mut all = evidence.iter();

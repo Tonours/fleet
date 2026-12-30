@@ -3,24 +3,50 @@ package com.tonours.fleet.desktop
 import android.content.res.Configuration
 import android.os.Bundle
 import android.view.View
+import android.webkit.WebView
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.addCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsCompat.Type
+
+/** The first WebView that always tells its page where the bars of Android are. */
+private const val TELLS_THE_BARS = 144
+
+/** What covers the page in this version of the WebView, without the page being told. */
+fun covers(webView: String): Int {
+  val told = (webView.substringBefore('.').toIntOrNull() ?: 0) >= TELLS_THE_BARS
+  return if (told) Type.ime() else Type.ime() or Type.systemBars() or Type.displayCutout()
+}
 
 class MainActivity : TauriActivity() {
+  private lateinit var back: OnBackPressedCallback
+
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+    val covers = covers(version)
     ViewCompat.setOnApplyWindowInsetsListener(findViewById<View>(android.R.id.content)) { content, insets ->
-      val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
-      content.setPadding(0, 0, 0, keyboard)
-      insets.inset(0, 0, 0, keyboard)
+      val room = insets.getInsets(covers)
+      content.setPadding(room.left, room.top, room.right, room.bottom)
+      insets.inset(room)
     }
   }
 
   override fun onConfigurationChanged(newConfig: Configuration) {
     super.onConfigurationChanged(newConfig)
     enableEdgeToEdge()
+    window.setBackgroundDrawableResource(R.color.bars)
+  }
+
+  /** Tauri only hears the back button of the first activity, and Android makes another one for a new size of text. */
+  override fun onWebViewCreate(webView: WebView) {
+    back = onBackPressedDispatcher.addCallback(this, enabled = false) { webView.goBack() }
+  }
+
+  override fun onWebViewHistoryChanged(webView: WebView) {
+    super.onWebViewHistoryChanged(webView)
+    back.isEnabled = webView.canGoBack()
   }
 
   /** Back ends here with nothing open. Closing would stop the process, and a quick return with it. */

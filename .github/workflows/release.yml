@@ -209,41 +209,76 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  publish:
-    needs: [macos, linux, desktop-linux, desktop-macos]
+  # Without this file, the release has no APK and builds none. With it, no release comes out without its APK:
+  # the code of a dependency could withhold what its own job says, so it never runs in this one.
+  owner:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      certificate: ${{ steps.owner.outputs.certificate }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Read the certificate of the owner
+        id: owner
+        run: |
+          file="$GITHUB_WORKSPACE/.github/android-certificate.sha256"
+          if [ -e "$file" ]; then
+            certificate="$(grep -xE '[0-9a-f]{64}' "$file")"
+            echo "certificate=$certificate" >> "$GITHUB_OUTPUT"
+          fi
+
+  # The APK of a phone, without the key of the owner.
+  android:
+    needs: owner
+    if: ${{ needs.owner.outputs.certificate != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      files: ${{ steps.files.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: stable
+          targets: aarch64-linux-android
+      - name: Build the APK
+        run: |
+          cd app/desktop
+          npm ci --no-fund --no-audit
+          NDK_HOME="$ANDROID_NDK_LATEST_HOME" npm run android -- --ci
+          mv src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk "$RUNNER_TEMP/fleet-android-unsigned.apk"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: files
+        with:
+          name: fleet-android-unsigned
+          path: ${{ runner.temp }}/fleet-android-unsigned.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  # The same signature as in desktop.yml, by a job that runs nothing of this repository nor of its dependencies.
+  android-signed:
+    needs: [owner, android]
+    runs-on: ubuntu-24.04
     timeout-minutes: 120
     permissions:
-      contents: write
       actions: read
       checks: read
-      id-token: write
-      attestations: write
+      contents: read
+    environment:
+      name: android-signing
+      deployment: false
+    outputs:
+      files: ${{ steps.files.outputs.artifact-id }}
     steps:
-      # By id, so that each file comes from the job that builds it, whatever another job uploads.
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          artifact-ids: ${{ needs.macos.outputs.files }}
-          path: ${{ runner.temp }}/macos
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          artifact-ids: ${{ needs.linux.outputs.files }}
-          path: ${{ runner.temp }}/linux
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          artifact-ids: ${{ needs.desktop-macos.outputs.files }}
-          path: ${{ runner.temp }}/desktop-macos
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          artifact-ids: ${{ needs.desktop-linux.outputs.files }}
-          path: ${{ runner.temp }}/desktop-linux
-      - name: Gather the files of the release
-        run: |
-          cd "$RUNNER_TEMP"
-          mkdir release
-          mv macos/fleet-macos-arm64.tar.gz linux/fleet-linux-x86_64.tar.gz desktop-macos/fleet-desktop-macos-arm64.zip desktop-linux/fleet-desktop-linux-amd64.deb desktop-linux/fleet-desktop-linux-amd64.tar.gz release
-          cd release
-          sha256sum * > SHA256SUMS
       - &gate
         name: Check the tag and both of its runs on main
         env:
@@ -292,6 +327,81 @@ jobs:
             echo "The tag $GITHUB_REF_NAME moved to $tagged since this build of $GITHUB_SHA." >&2
             exit 1
           fi
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.android.outputs.files }}
+          path: ${{ runner.temp }}
+      - name: Sign the APK with the key of the owner
+        env:
+          CERTIFICATE: ${{ needs.owner.outputs.certificate }}
+          KEY: ${{ secrets.ANDROID_KEY }}
+          PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          cd "$RUNNER_TEMP"
+          tools="$(printf '%s\n' "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
+          trap 'rm -f key.p12' EXIT
+          (umask 077 && base64 -d <<< "$KEY" > key.p12)
+          "$tools/zipalign" -P 16 4 fleet-android-unsigned.apk fleet-android-arm64.apk
+          "$tools/apksigner" sign --ks key.p12 --ks-pass env:PASSWORD fleet-android-arm64.apk
+          signer="$("$tools/apksigner" verify --print-certs fleet-android-arm64.apk | sed -n 's/^.*certificate SHA-256 digest: //p' | sort -u)"
+          if [ "$signer" != "$CERTIFICATE" ]; then
+            echo "The certificate of the APK is ${signer:-missing} instead of $CERTIFICATE." >&2
+            exit 1
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: files
+        with:
+          name: fleet-android
+          path: ${{ runner.temp }}/fleet-android-arm64.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [macos, linux, desktop-linux, desktop-macos, owner, android, android-signed]
+    # The APK is skipped until the owner has a key. Anything else that did not pass publishes nothing.
+    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write
+      actions: read
+      checks: read
+      id-token: write
+      attestations: write
+    steps:
+      # By id, so that each file comes from the job that builds it, whatever another job uploads.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.macos.outputs.files }}
+          path: ${{ runner.temp }}/macos
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.linux.outputs.files }}
+          path: ${{ runner.temp }}/linux
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.desktop-macos.outputs.files }}
+          path: ${{ runner.temp }}/desktop-macos
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.desktop-linux.outputs.files }}
+          path: ${{ runner.temp }}/desktop-linux
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: ${{ needs.owner.outputs.certificate != '' }}
+        with:
+          artifact-ids: ${{ needs.android-signed.outputs.files }}
+          path: ${{ runner.temp }}/android-signed
+      - name: Gather the files of the release
+        env:
+          CERTIFICATE: ${{ needs.owner.outputs.certificate }}
+        run: |
+          cd "$RUNNER_TEMP"
+          mkdir release
+          mv macos/fleet-macos-arm64.tar.gz linux/fleet-linux-x86_64.tar.gz desktop-macos/fleet-desktop-macos-arm64.zip desktop-linux/fleet-desktop-linux-amd64.deb desktop-linux/fleet-desktop-linux-amd64.tar.gz release
+          if [ -n "$CERTIFICATE" ]; then mv android-signed/fleet-android-arm64.apk release; fi
+          cd release
+          sha256sum * > SHA256SUMS
+      - *gate
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         id: provenance
         with:

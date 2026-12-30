@@ -1,0 +1,16 @@
+$ bun bun-throws.mjs
+1 | import { readFileSync } from "node:fs";
+2 | function load() { return readFileSync("/opt/tool/none/settings.json", "utf8"
+) }
+3 | load();
+    ^
+ENOENT: no such file or directory, open '/opt/tool/none/settings.json'
+    path: "/opt/tool/none/settings.json",
+ syscall: "open",
+   errno: -2,
+    code: "ENOENT"
+
+      at /opt/tool/bun-throws.mjs:3:1
+
+Bun v1.4.5 (Linux x64)
+$

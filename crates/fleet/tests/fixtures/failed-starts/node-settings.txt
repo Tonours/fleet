@@ -1,0 +1,6 @@
+$ node settings.cjs
+SyntaxError: Unexpected end of JSON input
+    at JSON.parse (<anonymous>)
+    at readSettings (/opt/tool/settings.cjs:1:37)
+ABORTED
+$

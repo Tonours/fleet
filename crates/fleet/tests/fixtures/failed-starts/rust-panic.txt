@@ -1,0 +1,18 @@
+$ RUST_BACKTRACE=1 rust/p
+
+thread 'main' (2118406) panicked at p.rs:1:14:
+no usable profile
+stack backtrace:
+   0: std::panicking::begin_panic::<&str>
+             at /rustc/4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25/library/std/src/
+panicking.rs:747:5
+   1: p::inner
+             at ./rust/p.rs:1:14
+   2: p::main
+             at ./rust/p.rs:2:13
+   3: <fn() as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25/library/core/src
+/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose bac
+ktrace.
+$

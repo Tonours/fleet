@@ -1,0 +1,29 @@
+$ node node_modules/.pnpm/@acme+agent@1.24.0/node_modules/@acme/agent/dist/start
+.mjs
+{
+  tried: [
+    Error: no home
+        at file:///opt/tool/node_modules/.pnpm/@acme+agent@1.24.0/node_modules/@
+acme/agent/dist/start.mjs:2:16
+        at ModuleJob.run (node:internal/modules/esm/module_job:439:25)
+        at async node:internal/modules/esm/loader:643:26
+        at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main
+:101:5),
+    Error: ENOENT: no such file or directory, open '/opt/tool/node_modules/.pnpm
+/@acme+agent@1.24.0/node_modules/@acme/agent/settings.json'
+        at async open (node:internal/fs/promises:697:25)
+        at async readFile (node:internal/fs/promises:1348:14)
+        at async Promise.all (index 0)
+        at async file:///opt/tool/node_modules/.pnpm/@acme+agent@1.24.0/node_mod
+ules/@acme/agent/dist/start.mjs:3:1 {
+      errno: -2,
+      code: 'ENOENT',
+      syscall: 'open',
+      path: '/opt/tool/node_modules/.pnpm/@acme+agent@1.24.0/node_modules/@acme/
+agent/settings.json'
+    }
+  ],
+  hint: 'set HOME'
+}
+fatal: no settings
+$

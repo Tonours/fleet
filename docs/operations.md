@@ -47,7 +47,7 @@ The line is `friction <source> rule=<rule> [method=<m> | tool=<t>] caller=<kind>
 - `ask` and `answer` authorization refusals (an agent that may not ask the callee, a session that is not the callee) are `refused` and counted. Bad input stays `invalid`, or `error` for a missing or mistyped field, and is not counted.
 - Hook counts are a signal, not an audit: a hook that cannot reach the daemon within half a second is not counted, and a local process can send a line no hook denied.
 
-Each entry fits on one line: a newline shows as ` ⏎ `, and an entry past 2000 characters is cut with `… (<n> more chars)`. A pane that fails to start names its subject: `pane session <id> for thread <thread> failed to start: <error>`, or `for agent <name>`.
+Each entry fits on one line: a newline shows as ` ⏎ `, and an entry past 2000 characters is cut with `… (<n> more chars)`. A pane that fails to start names its subject: `pane session <id> for thread <thread> failed to start: <error>`, or `for agent <name>`. The same error back within 2 minutes, its numbers aside, is counted, not repeated: `failed to start: the same error 4 times in a row`, at 2, 4, 8 times and so on.
 
 When `gh` answers with the GitHub API rate limit, the log says once `gh: GitHub API rate limit reached; background reads pause until <time>`. For 15 minutes, the thread PR reads, your own PRs' pass and the PR reviews make no `gh` call. Commands you run still call `gh`.
 

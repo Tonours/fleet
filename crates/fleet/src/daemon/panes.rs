@@ -36,6 +36,30 @@ static AGENT_NAME: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^[a-z][a-z0-9_-]{0,31}$").expect("valid pattern")
 });
 
+/// A whole line of a stack, as Node, Bun and Rust print it.
+static FRAME: LazyLock<Regex> = LazyLock::new(|| {
+    // The pattern is a constant, valid by construction.
+    Regex::new(
+        r"(?x) ^\s{4,} (?:
+            at\ (?: [^()]+ \( (?: [^()]*:\d+ | <anonymous> | index\ \d+ ) \) | (?:async\ )? \S*:\d+ ) (?: \ \{ | , )?
+            | \.\.\.\ .*lines\ matching\ .*\.\.\.
+        ) $",
+    )
+    .expect("valid pattern")
+});
+
+/// Who required a missing module.
+static REQUIRED: LazyLock<Regex> = LazyLock::new(|| {
+    // The pattern is a constant, valid by construction.
+    Regex::new(r"^\s*- /.*\.[cm]?[jt]s$").expect("valid pattern")
+});
+
+/// The start of an error that another one carries in braces.
+static CARRIED: LazyLock<Regex> = LazyLock::new(|| {
+    // The pattern is a constant, valid by construction.
+    Regex::new(r"^\s+(?:\[cause\]: |(?:[A-Z]\w*)?Error[ :])").expect("valid pattern")
+});
+
 const MAX_START_TIMEOUT_MS: i64 = 300_000;
 pub const PANE_KILL_GRACE_MS: u64 = 30_000;
 pub const RUNTIME_DOWN: &str = "herdr server is not running";
@@ -44,10 +68,14 @@ const MAX_PANE_PROMPT_TIMEOUT_MS: i64 = 3_600_000;
 const MAX_READ_LINES: i64 = 10_000;
 const FAILED_SCREEN_LINES: u64 = 5;
 const FAILED_SCREEN_CHARS: usize = 500;
+/// The most rows that one line of a stack takes.
+const FRAME_ROWS: usize = 8;
 /// Claude prints no status before its folder trust dialog is answered, so its
 /// start times out. The dialog ends the screen: both choices, then its footer.
 const TRUST_CHOICES: [&str; 2] = ["No, exit", "Yes, I trust this folder"];
 const TRUST_FOOTER: &str = "Enter to confirm · Esc to ";
+/// A pause this long in the failures of a start starts their count again.
+pub(super) const START_GAP_MS: i64 = 2 * 60_000;
 const SHELL_START_SLACK_MS: f64 = 1000.0;
 const SHELL_READY_TIMEOUT_MS: i64 = 10_000;
 const SHELL_READY_POLL_MS: u64 = 200;
@@ -333,6 +361,34 @@ pub struct Panes {
     observation: RefCell<Option<Rc<Observation>>>,
     observation_tasks: RefCell<Vec<JoinHandle<()>>>,
     observation_stopped: Cell<bool>,
+    failed_starts: RefCell<FailedStarts>,
+}
+
+/// The last failed start of each thread or agent: its error without the
+/// numbers, how many times in a row it came back, and when.
+#[derive(Default)]
+struct FailedStarts(HashMap<String, (String, u32, i64)>);
+
+impl FailedStarts {
+    /// What the log says of one more: its error, then how many times the same
+    /// one came back, at each power of two. A number in it may differ, as a
+    /// process id does at each start.
+    fn told(&mut self, subject: &str, error: &str, now: i64) -> Option<String> {
+        self.0.retain(|_, (_, _, at)| now - *at <= START_GAP_MS);
+        let (last, times, at) = self.0.entry(subject.to_string()).or_default();
+        let same = error.replace(|one: char| one.is_ascii_digit(), "");
+        if *last != same {
+            (*last, *times) = (same, 0);
+        }
+        (*times, *at) = (*times + 1, now);
+        match *times {
+            1 => Some(error.to_string()),
+            times if times.is_power_of_two() => {
+                Some(format!("the same error {times} times in a row"))
+            }
+            _ => None,
+        }
+    }
 }
 
 fn label(name: &str, thread: Option<&ThreadRecord>) -> String {
@@ -370,6 +426,7 @@ pub fn create_panes(deps: PaneDeps) -> Rc<Panes> {
         observation: RefCell::new(None),
         observation_tasks: RefCell::new(Vec::new()),
         observation_stopped: Cell::new(false),
+        failed_starts: RefCell::default(),
     });
     let weak = Rc::downgrade(&panes);
     let subscription = panes.deps.scanner.on_scan_every(
@@ -1178,26 +1235,35 @@ impl Panes {
         let mut opened: Option<Opened> = None;
         let mut pane: Option<Rc<Pane>> = None;
         let root = self.topic_root(request.thread.as_deref())?;
+        let subject = match request.thread.as_deref() {
+            Some(thread) => format!("thread {thread}"),
+            None => format!(
+                "agent {}",
+                request.agent.as_deref().unwrap_or(&request.name)
+            ),
+        };
         match self
             .drive(&id, request, &args, &mut opened, &mut pane)
             .await?
         {
-            Ok(result) => Ok(result),
+            Ok(result) => {
+                self.failed_starts.borrow_mut().0.remove(&subject);
+                Ok(result)
+            }
             Err(error) => {
                 let error = match &pane {
                     Some(pane) => self.with_screen(&pane.pane_id, error).await,
                     None => error,
                 };
-                let subject = match request.thread.as_deref() {
-                    Some(thread) => format!("thread {thread}"),
-                    None => format!(
-                        "agent {}",
-                        request.agent.as_deref().unwrap_or(&request.name)
-                    ),
-                };
-                self.log(&format!(
-                    "pane session {id} for {subject} failed to start: {error}"
-                ));
+                let told = self
+                    .failed_starts
+                    .borrow_mut()
+                    .told(&subject, &error, now_ms());
+                if let Some(told) = told {
+                    self.log(&format!(
+                        "pane session {id} for {subject} failed to start: {told}"
+                    ));
+                }
                 if let Some(pane) = pane {
                     self.close_proven(&pane).await;
                     self.finish(&pane, SessionOutcome::SpawnFailed, self.deps.kill_grace_ms)
@@ -1257,7 +1323,7 @@ impl Panes {
     async fn with_screen(&self, pane_id: &str, error: String) -> String {
         let options = ReadOptions {
             source: ReadSource::Recent,
-            lines: FAILED_SCREEN_LINES,
+            lines: MAX_READ_LINES as u64,
             ansi: false,
         };
         let screen = self
@@ -1266,19 +1332,10 @@ impl Panes {
             .agent_read(pane_id, options)
             .await
             .unwrap_or_default();
-        let shown: Vec<&str> = screen
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty())
-            .collect();
+        let shown = screen_end(&screen);
         if shown.is_empty() {
             return error;
         }
-        // The end of the screen: the reason a command printed as it failed
-        // comes after its own long command line.
-        let shown = shown.join(" / ");
-        let skip = shown.chars().count().saturating_sub(FAILED_SCREEN_CHARS);
-        let shown: String = shown.chars().skip(skip).collect();
         format!("{error}; the pane shows: {shown}")
     }
 
@@ -2317,6 +2374,101 @@ fn is_trust_dialog(screen: &str) -> bool {
     footer.starts_with(TRUST_FOOTER) && TRUST_CHOICES.iter().all(|wanted| choices.contains(wanted))
 }
 
+/// The end of a screen on one line: the reason a command printed as it failed
+/// comes after its own long command line, and before its stack.
+fn screen_end(screen: &str) -> String {
+    let rows: Vec<&str> = screen.lines().map(str::trim_end).collect();
+    let mut told = without_stacks(&rows);
+    if told.len() == rows.len() {
+        told.drain(..rows.len().saturating_sub(FAILED_SCREEN_LINES as usize));
+    }
+    let shown = told
+        .into_iter()
+        .map(str::trim)
+        .filter(|row| !row.is_empty())
+        .collect::<Vec<_>>()
+        .join(" / ");
+    let skip = shown.chars().count().saturating_sub(FAILED_SCREEN_CHARS);
+    shown.chars().skip(skip).collect()
+}
+
+/// The rows of a screen without the stacks of its errors: the frames, who
+/// required a missing module, and what an error carries in braces but the
+/// errors in there.
+fn without_stacks<'a>(rows: &[&'a str]) -> Vec<&'a str> {
+    let width = rows
+        .iter()
+        .map(|row| row.chars().count())
+        .max()
+        .unwrap_or(0);
+    // The space a row was cut at is no longer there.
+    let fills = |row: &&str| row.chars().count() + 1 >= width;
+    // How many rows a line of that shape takes from this one, if there is one:
+    // a row that fills the width may go on in the next.
+    let taken = |from: usize, shape: &Regex| {
+        let rows = &rows[from..rows.len().min(from + FRAME_ROWS)];
+        let full = rows.iter().take_while(|row| fills(row)).count();
+        let mut line = String::new();
+        (1..=rows.len().min(full + 1))
+            .filter(|taken| {
+                line += rows[taken - 1];
+                shape.is_match(&line)
+            })
+            .last()
+    };
+    let mut told = Vec::new();
+    // Node puts what an error carries in braces after its last frame. They
+    // close under the error, four columns left of its frames.
+    let mut closes = None;
+    let mut carried = false;
+    let mut at = 0;
+    while let Some(row) = rows.get(at).copied() {
+        let text = row.trim_start();
+        let left = row.len() - text.len();
+        if let Some(taken) = taken(at, &FRAME) {
+            at += taken;
+            carried = false;
+            if rows[at - 1].ends_with(" {") {
+                closes = closes.or(Some(left.saturating_sub(4)));
+            }
+            continue;
+        }
+        at += 1;
+        if text == "Require stack:" {
+            while rows
+                .get(at)
+                .is_some_and(|row| row.trim_start().starts_with("- /"))
+            {
+                at += taken(at, &REQUIRED).unwrap_or(1);
+            }
+            continue;
+        }
+        if text.eq_ignore_ascii_case("stack backtrace:") {
+            let listed = rows[at..].iter().take_while(|row| !row.is_empty());
+            let numbered = listed.enumerate().filter(|(_, row)| {
+                let number = row.trim_start().split(": ").next();
+                number.is_some_and(|number| number.parse::<u16>().is_ok())
+            });
+            at += numbered.last().map_or(0, |(last, _)| last + 1);
+            continue;
+        }
+        let closing = text.starts_with('}');
+        let rest = at > 1 && fills(&rows[at - 2]);
+        if closes.is_some_and(|end| left > end || rest) {
+            carried |= CARRIED.is_match(row);
+            if carried {
+                told.push(row);
+            }
+        } else {
+            if closes.take().is_none() || !closing {
+                told.push(row);
+            }
+            carried = false;
+        }
+    }
+    told
+}
+
 /// A dialog row without its cursor and number: `❯ 1. No, exit` reads `No, exit`.
 fn choice(line: &str) -> &str {
     let line = line.trim_start_matches('❯').trim_start();
@@ -2382,6 +2534,142 @@ mod trust_dialog_tests {
                 .to_string(),
         ] {
             assert!(!is_trust_dialog(&screen), "{screen:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod failed_start_tests {
+    use super::{FailedStarts, START_GAP_MS, screen_end};
+
+    /// What a terminal of 80 columns showed after each command died.
+    #[test]
+    fn a_stack_leaves_the_error_above_it() {
+        for (screen, shown) in [
+            (
+                include_str!("../../tests/fixtures/failed-starts/node-throws.txt"),
+                r#"$ node throws.cjs / /opt/tool/throws.cjs:1 / throw new Error("no config at ~/.tool"); / ^ / Error: no config at ~/.tool / Node.js v24.19.0 / $"#,
+            ),
+            (
+                include_str!("../../tests/fixtures/failed-starts/node-syntax.txt"),
+                r#"$ node syntax.cjs / /opt/tool/syntax.cjs:1 / if (process.env.CI) then { / ^ / SyntaxError: Unexpected token '{' / Node.js v24.19.0 / $"#,
+            ),
+            (
+                include_str!("../../tests/fixtures/failed-starts/node-missing.txt"),
+                r#"$ node deep/a.cjs / node:internal/modules/cjs/loader:1520 / throw err; / ^ / Error: Cannot find module 'commander' / Node.js v24.19.0 / $"#,
+            ),
+            (
+                include_str!("../../tests/fixtures/failed-starts/node-required.txt"),
+                r#"$ node required.cjs / Cannot find module 'commander' / --retry with --safe / $"#,
+            ),
+            (
+                include_str!("../../tests/fixtures/failed-starts/node-required-last.txt"),
+                r#"$ node start-the-tool.cjs / Cannot find module 'commander' / ABORTED / $"#,
+            ),
+            (
+                include_str!("../../tests/fixtures/failed-starts/node-settings.txt"),
+                r#"$ node settings.cjs / SyntaxError: Unexpected end of JSON input / ABORTED / $"#,
+            ),
+            (
+                include_str!("../../tests/fixtures/failed-starts/node-array.txt"),
+                r#"$ node node_modules/.pnpm/@acme+agent@1.24.0/node_modules/@acme/agent/dist/start / .mjs / { / tried: [ / Error: no home / Error: ENOENT: no such file or directory, open '/opt/tool/node_modules/.pnpm / /@acme+agent@1.24.0/node_modules/@acme/agent/settings.json' / ], / hint: 'set HOME' / } / fatal: no settings / $"#,
+            ),
+            (
+                include_str!("../../tests/fixtures/failed-starts/node-cause.txt"),
+                r#"$ node cause-both.cjs / /opt/tool/cause-both.cjs:2 / throw Object.assign(new Error("cannot start the session", { cause }), { isToolEr / ror: true, code: "E_START" }); / ^ / Error: cannot start the session / [cause]: Error: cannot open the configuration file of this project, since the / folder that holds it is gone: / - /opt/tool/settings.json / Node.js v24.19.0 / $"#,
+            ),
+            (
+                include_str!("../../tests/fixtures/failed-starts/node-refused.txt"),
+                r#"$ node refused.mjs / node:events:487 / throw er; // Unhandled 'error' event / ^ / AggregateError [ECONNREFUSED]: / Emitted 'error' event on Socket instance at: / Error: connect ECONNREFUSED ::1:9 / Error: connect ECONNREFUSED 127.0.0.1:9 / Node.js v24.19.0 / $"#,
+            ),
+            (
+                include_str!("../../tests/fixtures/failed-starts/rust-panic.txt"),
+                r#"$ RUST_BACKTRACE=1 rust/p / thread 'main' (2118406) panicked at p.rs:1:14: / no usable profile / note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose bac / ktrace. / $"#,
+            ),
+            (
+                include_str!("../../tests/fixtures/failed-starts/rust-two-panics.txt"),
+                r#"$ RUST_BACKTRACE=1 rust2/twice / thread 'main' (2655611) panicked at twice.rs:2:28: / no usable profile / note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose bac / ktrace. / thread 'main' (2655611) panicked at twice.rs:3:67: / cannot go on without one / note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose bac / ktrace. / $"#,
+            ),
+            (
+                include_str!("../../tests/fixtures/failed-starts/rust-caused-by.txt"),
+                r#"$ RUST_BACKTRACE=1 rust3/tool / Error: cannot read the settings / Caused by: / No such file or directory (os error 2) / $"#,
+            ),
+            (
+                include_str!("../../tests/fixtures/failed-starts/bun-throws.txt"),
+                r#"$ bun bun-throws.mjs / 1 | import { readFileSync } from "node:fs"; / 2 | function load() { return readFileSync("/opt/tool/none/settings.json", "utf8" / ) } / 3 | load(); / ^ / ENOENT: no such file or directory, open '/opt/tool/none/settings.json' / path: "/opt/tool/none/settings.json", / syscall: "open", / errno: -2, / code: "ENOENT" / Bun v1.4.5 (Linux x64) / $"#,
+            ),
+        ] {
+            assert_eq!(screen_end(screen), shown);
+        }
+    }
+
+    #[test]
+    fn a_failure_that_comes_back_is_said_once_then_counted() {
+        let mut failed = FailedStarts::default();
+        let mut told = |error: &str, at: i64| failed.told("thread t1", error, at);
+        let lines: Vec<_> = (1..=8)
+            .filter_map(|at| told(&format!("process {at} panicked"), at))
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                "process 1 panicked",
+                "the same error 2 times in a row",
+                "the same error 4 times in a row",
+                "the same error 8 times in a row"
+            ]
+        );
+        let other = told("no module", 9);
+        assert_eq!(other.as_deref(), Some("no module"));
+        let again = told("no module", 9 + START_GAP_MS);
+        assert_eq!(again.as_deref(), Some("the same error 2 times in a row"));
+        let later = told("no module", 10 + 2 * START_GAP_MS);
+        assert_eq!(later.as_deref(), Some("no module"));
+        failed.told("thread t2", "no module", 11 + 3 * START_GAP_MS);
+        assert_eq!(failed.0.len(), 1);
+    }
+
+    #[test]
+    fn a_plain_error_keeps_the_last_rows() {
+        for (screen, shown) in [
+            (
+                r#"$ nope-cmd --model x
+bash: nope-cmd: command not found
+$"#,
+                r#"$ nope-cmd --model x / bash: nope-cmd: command not found / $"#,
+            ),
+            (
+                r#"$ ./pi --model zai/glm-5.4 --append-system-prompt "You work in a folder of your
+own. Keep it on its branch, say what you did in one line, and end your turn when
+ at last a check (or a review) waits for somebody else. Ask before you widen wha
+t was asked, and never merge." --name fleet:web/round-each-line
+pi: this project asks for Node 24, found 20
+$"#,
+                r#"own. Keep it on its branch, say what you did in one line, and end your turn when / at last a check (or a review) waits for somebody else. Ask before you widen wha / t was asked, and never merge." --name fleet:web/round-each-line / pi: this project asks for Node 24, found 20 / $"#,
+            ),
+            (
+                r#"$ node prose.cjs
+error: a number is needed
+  at /opt/tool/settings.yml:3:7
+  at least one of --file/--stdin
+    at most 2 of them (see help.txt)
+$"#,
+                r#"error: a number is needed / at /opt/tool/settings.yml:3:7 / at least one of --file/--stdin / at most 2 of them (see help.txt) / $"#,
+            ),
+            (
+                r#"$ python3 throws.py
+Traceback (most recent call last):
+  File "/opt/tool/throws.py", line 3, in <module>
+    f()
+    ~^^
+  File "/opt/tool/throws.py", line 2, in f
+    raise ValueError("no config")
+ValueError: no config
+$"#,
+                r#"~^^ / File "/opt/tool/throws.py", line 2, in f / raise ValueError("no config") / ValueError: no config / $"#,
+            ),
+        ] {
+            assert_eq!(screen_end(screen), shown);
         }
     }
 }

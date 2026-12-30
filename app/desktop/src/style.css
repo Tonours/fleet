@@ -702,11 +702,13 @@
   @container factory (width < 56rem) {
     .order-heads, .order-heads + .order-row::before { display: none }
     .order-row { grid-template-columns: minmax(0, 1fr) auto; gap: 0.375rem 1rem; padding-block: 0.625rem }
+    .order-row:has(> .order-marks) { grid-template-columns: 11rem minmax(0, 1fr) }
     .order-pick { grid-column: 1 / -1 }
-    .order-marks { width: 11rem }
+    .order-marks + .order-doing { justify-content: flex-end; text-align: right }
   }
   /* Too narrow for five steps side by side: they go down the page. */
   @container factory (width < 46rem) {
+    .order-row:has(> .order-marks) { grid-template-columns: 9rem minmax(0, 1fr) }
     .order-way {
       height: auto;
       margin-block: 1rem 0.5rem;

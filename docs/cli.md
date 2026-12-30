@@ -15,7 +15,7 @@ The socket is `FLEET_SOCKET`, else `$FLEET_DATA_DIR/fleet.sock`, else `~/Library
 | 1 | The daemon refused, cannot be reached, or an input file cannot be read, is not JSON (`propose`) or is out of bounds. The reason is on stderr. |
 | 2 | Usage error. The usage of that command follows, or the whole list when no command is given. |
 
-Results are JSON, except these, which print text: `topo`, `control`, `logs`, `queue`, `followup list`, a `thread handover` that waits or is cancelled, `watchdog --print-plist` (a launchd plist, on macOS), and help. JSON is indented on a terminal, and on one line in a session (`FLEET_SESSION_ID` is set), when stdout is not a terminal, or with `context --index`. `--compact` or `--pretty` forces one of the two.
+Results are JSON, except these, which print text: `topo`, `control`, `logs`, `queue`, `phone pair`, `phone list`, `phone revoke`, `followup list`, a `thread handover` that waits or is cancelled, `watchdog --print-plist` (a launchd plist, on macOS), and help. JSON is indented on a terminal, and on one line in a session (`FLEET_SESSION_ID` is set), when stdout is not a terminal, or with `context --index`. `--compact` or `--pretty` forces one of the two.
 
 An error says the cause first, then the next step when one holds for the caller: ``fleet: unknown thread t9; `fleet context` lists the live threads``. A session reads ``; `fleet context`, if you may run it, lists the live threads``: what it may run depends on its harness and its `allow` list. These pages quote only the cause.
 
@@ -44,7 +44,7 @@ The daemon identifies the caller from its process, never from an argument. Anyth
 | Owner or the interlocutor's exchange pane | `review`, `thread prune`, `order show` |
 | Owner, the chief acting on your own request (below), and the specialist or coordinator that controls the thread | `thread steer` |
 | Owner or any open session | `react`, `topo`, `control`, `logs`, `metrics`, `day`, `schedule list <after-routine-name>`; the `board`, `series` and `timeline` methods behind them. An ended session or an unverified caller is refused. Sessions get the board view; opening an item (a question, a proposal or an unknown effect) goes through `item` and stays with the owner and the interlocutor. |
-| OS owner outside Fleet panes | `order start`, `order abandon`, `order suspend`, `order resume`, `run`, `mode <name>`, `schedule edit`, `automation acknowledge`, `ahead list`, `ahead show`, `ahead cancel`, `ahead retry`, `ahead settle`, `ahead publish`; the independent `watchdog` process uses owner-only observation methods |
+| OS owner outside Fleet panes | `order start`, `order abandon`, `order suspend`, `order resume`, `run`, `mode <name>`, `phone pair`, `schedule edit`, `automation acknowledge`, `ahead list`, `ahead show`, `ahead cancel`, `ahead retry`, `ahead settle`, `ahead publish`; the independent `watchdog` process uses owner-only observation methods |
 | Sessions | `proof`, `ask`, `answer`, `question`, `withdraw-question`, `note`, `activity`, `inbox`, `answer-worker`, `propose`, `remember`, `ask thread`, `thread done`, `order plan`, `order submit`, `order archive`, `order status`; `hook` is for the harness |
 
 Details:
@@ -59,6 +59,7 @@ Details:
 - A socket client waits for the response before exiting: a caller already gone is refused owner actions.
 - Source recall is scoped to recipients and their controllers. The chief can inspect admitted receipts; an unrelated session cannot read private source asks through `context` or `ask-result`.
 - `ahead` uses a stricter check: only the OS owner outside Fleet panes, never a fleet session. See [Source routing commands](#source-routing-commands).
+- `phone list` and `phone revoke` do not ask the daemon, so you can end a lost phone while it is down. sshd runs `phone enroll` and `phone bridge` for the phone ([Phones](#phones)).
 
 > [!WARNING]
 > `FLEET_SESSION_ID`, when set, is sent as a claim that must match the caller. Unset it in an owner terminal, or every command is refused with `caller claims session … but is not a fleet session`.
@@ -394,7 +395,7 @@ About once a minute, the daemon reads the PRs of the order's branches on GitHub 
 - The required checks are those of the base branch's rules or protection, matched by name and by the app the rule names. A skipped or neutral check is no pass, and neither is one Fleet could not read.
 - When the base branch requires none, [every check that reported](factory.md#when-the-base-requires-no-check) on the last commit counts instead. From its start, `caution` says that such an order proves less.
 - The branch must hold the last commit of its base before the order is `ready`. A new base takes `ready` back, and so does a new push until its own evidence is in.
-- An order is held for you, with the reason in `hold`, when its PR is closed, when its branch has several open PRs, when no check ran and the base branch requires none, or when two reviewers failed.
+- An order is held for you, with the reason in `hold`, when its PR is closed, when its branch has several open PRs, when no check ran and the base branch requires none, when two reviewers failed, or when only its agent answered what the [last round of a review](#reviews-of-an-order) blocks on.
 - A change that touches a path the recipe or the project reserves shows `paths.reserved`, and gets no review. Its agent is told these names when it starts. It puts the file back, or asks you.
 - When GitHub or git cannot be read, the order stays as it was. Once a PR was read, `stale` is then true, `next` says why, and the evidence taken from that read is `unread` until the next one.
 
@@ -414,7 +415,7 @@ The agent of an order hands over the change it pushed: `--checks` says which che
 
 Fleet reads the change itself and records it with the two texts. They stand for `checks.local` and `review.spec`, shown as `declared`: Fleet did not check them. They count for that change alone, and `--spec` for the plan last handed over, so another push that changes a file asks for them again. A merge of the base that changes none of the same files does not, and neither does a Markdown file added under `docs/plan/`, where the plan's archive goes.
 
-`--findings` says what became of each finding, and is asked for once a review has ended. `--tests` says which of the attack tests listed by the Threat review are in the suite, at each version handed over. `--no-threat` says why the change has nothing for a Threat review to read; it only counts before the first one.
+`--findings` says what became of each finding, and is asked for once a review has ended. After the last round, it gives for each one that blocks a test that failed on the commit reviewed and passes now, or what was tried. You read it, no reviewer does. `--tests` says which of the attack tests listed by the Threat review are in the suite, at each version handed over. `--no-threat` says why the change has nothing for a Threat review to read; it only counts before the first one.
 
 `--step` says what came of one step the project asks on top of the recipe, and is given once for each of them. Fleet refuses a version that leaves one out, and `--no-threat` when the project asks for a Threat review of every change.
 
@@ -426,7 +427,7 @@ Shows the line of a project: the evidence and the floors of Etabli's recipe, and
 |---|---|---|
 | `steps` | One thing the agent does and reports at each version, as `{"name", "ask"}`. It becomes the evidence `step.<name>`, shown as `declared` | 5 |
 | `keep` | Names of files and folders, at any depth, that no order may change. They add to the recipe's | 20 |
-| `threatAlways` | A Threat review of each version handed over, whatever its agent says. When the second round still blocks, the order waits for you: `fleet order retry` asks for one more | |
+| `threatAlways` | A Threat review of each version handed over, whatever its agent says | |
 | `reviewers` | The families to ask first, among those that did not write the change | 10 |
 | `wakes` | Wakes that bring nothing before you are told | 1 to 3 |
 | `guidance` | Lines the agent reads with its task | 10 |
@@ -459,8 +460,10 @@ The script is `scripts/factory-study` of the Etabli checkout that the installed 
 Once the change is handed over and its required checks pass, Fleet runs Etabli's `scripts/run-reviewer` on it: one Logic review and, unless `--no-threat` was given, one Threat review, side by side. Each reads a clean checkout of the pushed commit, removed afterwards. The reviewer is the first of Etabli's pool (`workflow/runtime/adversary-model-policy.json`) whose family wrote none of the change. When a model of a family Etabli does not name wrote part of it, no reviewer is asked. The script comes from the checkout that the installed workflow links to, never from the branch under review.
 
 - Fleet records each review before it starts and reads its report itself. A report that is incomplete, or about another commit, base or family, is no review.
-- A finding or an open question blocks when it is `high`, and so does a `BLOCK` verdict. The agent fixes or refutes it and submits again, and a second round reads the change. After the second round, the agent's `--findings` stands as `declared`.
-- A clean Logic review counts for its change alone: what changes later is read again, in rounds of its own. After five Logic reviews the order is held. A clean Threat review counts for the order: Logic reads what changes later.
+- A finding or an open question blocks when it is `high`, and so does a `BLOCK` verdict. The agent fixes or refutes it and submits again, and a second round reads the change.
+- When the second round blocks too, no review starts by itself and the agent's `--findings` lifts nothing. Once the agent has answered and given the rest, the order waits for you, with the number of objections in `hold`: `fleet order show <id>` has each one and the answer. `fleet order retry <id>` has the change checked once more, or merge its PR on GitHub as it is. A new version waits for its agent, then for you again ([ADR 0068](adr/0068-an-objection-that-only-its-author-answered-waits-for-the-owner.md)).
+- A review that follows a blocking one is told each objection, the first commit that was blocked and the files that changed since, never what the agent answered. It has to say of each one that it is answered, and name a line of the code that shows it, else that one blocks again.
+- A clean Logic review counts for its change alone: what changes later is read again, in rounds of its own. After five Logic reviews the order is held. A clean Threat review counts for the order, since Logic reads what changes later, unless two rounds in a row blocked before it.
 - After two failed reviewers the order is held, with the reason. `fleet order retry <id>` lets Fleet ask again.
 - A review cut by a restart counts if its report was written, and else runs again. That costs no attempt. One whose process outlived Fleet is waited for.
 - No review starts while Fleet is paused.
@@ -470,7 +473,7 @@ Reports stay in `orders/<id>/` of the data directory, and the findings are kept 
 
 ### fleet order retry \<order-id\>
 
-Lets Fleet go on with an order it held after failed reviewers, too many reviews or wakes that brought nothing, once you mended why.
+Lets Fleet go on with an order it held after failed reviewers, too many reviews or wakes that brought nothing, once you mended why. When the order waits because only its agent answered what a review blocks on, it starts that review once more.
 
 ### fleet order suspend and fleet order resume
 
@@ -521,6 +524,37 @@ Changes Fleet's own reactions on one Slack message, with the bot token Fleet rea
 Fleet removes first, then adds, whatever the order on the command line, so `fleet react <url> --remove table_tennis_paddle_and_ball --add white_check_mark` swaps one for the other. It prints `{"channel": ..., "ts": ..., "results": [{"name": ..., "result": ...}]}`, where `result` is `removed`, `absent` (Fleet had not reacted with it), `added` or `present` (already there). Other people's reactions are never touched. The first other Slack error stops the command and names the emoji and the Slack code, such as `missing_scope` without `reactions:write`; the changes made before it stay, and running the same command again is safe. Fleet paces Slack calls one second apart, so the command waits up to five minutes. The token never appears in the output or the log.
 
 It requires `[slack]`. You and any open fleet session may run it: the chief (pane or one-shot), a specialist, a coordinator or worker thread. A caller Fleet cannot verify, or an ended session, is refused.
+
+## Phones
+
+A phone runs Fleet Desktop over SSH, with two keys that open Fleet and never a shell ([ADR 0064](adr/0064-the-phone-runs-fleet-desktop-over-a-confined-ssh-key.md), [terms of the link](spec/phone-link.md)).
+
+### fleet phone pair
+
+Pairs one phone, from the owner's terminal only. It shows a QR code, and the same text to paste, which let one phone in, once, for two minutes. The phone and the terminal then show a number of six digits. Answer `y` when the phone in your hand shows the same one. Any other answer, Ctrl-C or a phone that leaves ends the pairing: run the command again for a new code.
+
+It needs:
+
+- a running daemon;
+- `tailscale`, connected, since the phone joins this host by its tailnet name. Keep Tailscale SSH off: it answers in the place of the SSH server;
+- an SSH server on port 22, from OpenSSH 9.1, with an Ed25519 host key, the only kind that the phone takes;
+- `ssh-keyscan` and `ssh-keygen`.
+
+In `~/.ssh/authorized_keys` it adds one line for the code, which it removes when the pairing ends, then one for each key of the phone. Your own lines keep every byte. It writes nothing when the file or its folder is a link or belongs to another user, or when the file changes at the same time.
+
+sshd starts `fleet` with an environment of its own. If you moved the data folder with `FLEET_DATA_DIR`, give sshd the same value, for example with `SetEnv` in `sshd_config`.
+
+### fleet phone list
+
+Prints the id, the day of the pairing and the name of each phone, and `(revoked)` after those that you ended.
+
+### fleet phone revoke \<phone-id\>
+
+Ends a phone: it opens nothing from then on, its lines leave `authorized_keys` and its SSH connections end.
+
+### fleet phone enroll and fleet phone bridge
+
+Never run them by hand. sshd runs `fleet phone enroll --pairing <pairing-id>` for the key of a code, and `fleet phone bridge --phone <phone-id> --key <everyday|decision>` for those of a phone. For `macbook-work` the bridge uses the SSH alias of [Fleet Desktop](desktop.md), which has to connect here without the SSH agent of your session.
 
 ## Threads, queues and configuration
 

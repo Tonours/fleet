@@ -357,6 +357,17 @@ pub fn process_started_at_ms(pid: i32) -> Option<f64> {
     Some(process_clock()?.started_at_ms(stat.start_ticks))
 }
 
+/// When `pid` started, in ticks since the boot.
+pub fn start_ticks(pid: i32) -> Option<i64> {
+    i64::try_from(read_stat(pid)?.start_ticks).ok()
+}
+
+/// The name of the file that `pid` runs, within the 15 bytes the kernel keeps.
+pub fn process_name(pid: i32) -> Option<String> {
+    let name = fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
+    Some(name.trim_end_matches('\n').to_string())
+}
+
 /// The birth second of `pid` as `ps` prints it: counted from the boot time the
 /// kernel gives now, not from the one Fleet kept.
 pub fn birth_second(pid: i32) -> Option<i64> {

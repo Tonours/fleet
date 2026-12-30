@@ -53,6 +53,10 @@ pub struct Piece {
     pub state: Standing,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
+    /// The blocking objections that its agent alone answered: the owner gives
+    /// this piece, and nobody else.
+    #[serde(skip)]
+    pub contested: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,6 +64,8 @@ pub struct Judgement {
     pub phase: OrderPhase,
     /// What stops the order until the owner acts.
     pub hold: Option<String>,
+    /// The axes whose objections they arbitrate, while that is what stops it.
+    pub contested: Vec<&'static str>,
     /// Why its owner put it aside. Nothing holds it then: it waits for nobody.
     pub suspended: Option<String>,
     pub evidence: Vec<Piece>,
@@ -86,12 +92,13 @@ impl Judgement {
     }
 
     /// The piece to give first: the plan, then a check that did not pass, then
-    /// the others in the recipe's order.
+    /// the others in the recipe's order, and last what the owner arbitrates.
     pub fn first_missing(&self) -> Option<&Piece> {
         let rank = |piece: &&Piece| match piece.name.as_str() {
             PLAN => 0,
             CHECKS if piece.state == Standing::Missing => 1,
-            _ => 2,
+            _ if piece.contested == 0 => 2,
+            _ => 3,
         };
         let missing = self.evidence.iter().filter(|piece| !piece.state.is_given());
         missing.min_by_key(rank)
@@ -186,7 +193,9 @@ fn standing(turn: Turn, pull: &Pull) -> (Standing, Option<String>) {
     match turn {
         Turn::Read => (Standing::Given, None),
         Turn::Declared(said) => (Standing::Declared, Some(said)),
-        Turn::Agent(why) | Turn::Stuck(why) => (Standing::Missing, Some(why)),
+        Turn::Agent(why) | Turn::Stuck(why) | Turn::Contested { why, .. } => {
+            (Standing::Missing, Some(why))
+        }
         Turn::Due { round, .. } => (
             Standing::Waiting,
             Some(if pull.unruled.is_some() {
@@ -207,6 +216,7 @@ fn archived(facts: &[OrderFact]) -> bool {
 
 fn piece(asked: &Evidence, facts: &[OrderFact], pull: Option<&Pull>) -> Piece {
     let no_pr = || (Standing::Missing, Some("the branch has no PR".to_string()));
+    let mut contested = 0;
     let (state, why) = match asked.name.as_str() {
         PLAN if plan_digest(facts).is_some() => (Standing::Given, None),
         PLAN => (
@@ -231,7 +241,13 @@ fn piece(asked: &Evidence, facts: &[OrderFact], pull: Option<&Pull>) -> Piece {
         SPEC => pull.map_or_else(no_pr, |pull| submitted(facts, pull, "/spec")),
         TESTS => pull.map_or_else(no_pr, |pull| standing(attack_tests(facts, pull), pull)),
         name if axis_of(name).is_some() => match (axis_of(name), pull) {
-            (Some(axis), Some(pull)) => standing(turn(axis, asked.each, facts, pull), pull),
+            (Some(axis), Some(pull)) => {
+                let turn = turn(axis, asked.each, facts, pull);
+                if let Turn::Contested { blocking, .. } = turn {
+                    contested = blocking;
+                }
+                standing(turn, pull)
+            }
             _ => no_pr(),
         },
         name if step_of(name).is_some() => pull.map_or_else(no_pr, |pull| {
@@ -258,11 +274,16 @@ fn piece(asked: &Evidence, facts: &[OrderFact], pull: Option<&Pull>) -> Piece {
     };
     Piece {
         name: asked.name.clone(),
-        from: asked.from.clone(),
+        from: if contested > 0 {
+            "owner".into()
+        } else {
+            asked.from.clone()
+        },
         when: asked.when.clone(),
         ask: asked.ask.clone(),
         state,
         why,
+        contested,
     }
 }
 
@@ -280,7 +301,33 @@ fn reserved(pull: &Pull) -> Option<Piece> {
             "it changes {path}, which no order may: put it back as it is on {}, or ask the owner with `fleet question` when the request cannot do without it",
             pull.base
         )),
+        contested: 0,
     })
+}
+
+/// The reviews that wait for the owner, once their decision is all that is left.
+/// The base and the archive of the plan come after it.
+pub fn contested(evidence: &[Piece]) -> Vec<&Piece> {
+    let left = evidence.iter().filter(|piece| !piece.state.is_given());
+    let (owners, others): (Vec<&Piece>, Vec<&Piece>) = left.partition(|piece| piece.contested > 0);
+    let after = |piece: &&Piece| [BASE, ARCHIVE].contains(&piece.name.as_str());
+    if others.iter().all(after) {
+        owners
+    } else {
+        Vec::new()
+    }
+}
+
+/// What the owner is asked about that many objections.
+fn arbitration(blocking: usize) -> String {
+    let objections = if blocking == 1 {
+        "objection"
+    } else {
+        "objections"
+    };
+    format!(
+        "{blocking} blocking {objections} that only its agent answered: `fleet order retry <id>` has the change checked again, or merge its PR on GitHub as it is"
+    )
 }
 
 fn hold(pull: &Pull) -> Option<String> {
@@ -343,8 +390,19 @@ pub fn judge(asked: &[Evidence], facts: &[OrderFact], pull: Option<&Pull>) -> Ju
             _ => None,
         })
     };
-    let hold = outside
-        .or_else(|| pull.and_then(stuck))
+    let other = outside.or_else(|| pull.and_then(stuck));
+    let contested = if other.is_none() && suspended.is_none() {
+        contested(&evidence)
+    } else {
+        Vec::new()
+    };
+    let blocking = contested.iter().map(|piece| piece.contested).sum();
+    let contested: Vec<&str> = contested
+        .iter()
+        .filter_map(|piece| axis_of(&piece.name).map(Axis::as_str))
+        .collect();
+    let hold = other
+        .or_else(|| (blocking > 0).then(|| arbitration(blocking)))
         .or_else(|| stalled(&evidence, facts, pull));
     let phase = match pull.map(|pull| pull.state.as_str()) {
         None if plan_digest(facts).is_some() => OrderPhase::Building,
@@ -359,6 +417,7 @@ pub fn judge(asked: &[Evidence], facts: &[OrderFact], pull: Option<&Pull>) -> Ju
     Judgement {
         phase,
         hold: hold.filter(|_| suspended.is_none()),
+        contested,
         suspended,
         evidence,
         reviewable,

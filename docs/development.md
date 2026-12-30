@@ -91,7 +91,7 @@ cd fleet
 sh scripts/check.sh
 ```
 
-The script runs the commands of CI as CI writes them, cheapest first: the format, the helper scripts, clippy, the desktop interface, its native window and its package, then the whole Rust suite. It downloads the npm dependencies and Playwright's Chromium. It stops at the first failure and prints the command to run alone. The secret scan and the visual comparison stay in CI.
+The script runs the commands of CI as CI writes them, cheapest first: the format, the helper scripts, clippy, the desktop interface, its native window and its package, then the whole Rust suite. It downloads the npm dependencies and Playwright's Chromium. It stops at the first failure and prints the command to run alone. The secret scan, the visual comparison and the Android package stay in CI.
 
 Each system leaves the checks of the other to CI. On Linux it builds the native window when the packages that the [desktop CI job](../.github/workflows/desktop.yml) lists are installed, and reads the package when `dpkg-deb` is there. Its last lines say what it left out. CI runs the desktop checks for every pull request and every push to `main`.
 
@@ -130,7 +130,7 @@ The other workflows:
 
 | Workflow | When | Does |
 | --- | --- | --- |
-| [`desktop.yml`](../.github/workflows/desktop.yml) | Each pull request and each push to `main` | Runs two jobs on Ubuntu and two on macOS. `interface` checks the types, the layout in WKWebView on macOS, and half of the Playwright tests. `native` runs the other half while it lints, tests and packages the desktop window, then reads through a daemon restart. `daemon` compiles on Linux the daemon that the macOS `native` restarts. `desktop` passes when `interface` and `native` passed on both systems. |
+| [`desktop.yml`](../.github/workflows/desktop.yml) | Each pull request and each push to `main` | Runs two jobs on Ubuntu and two on macOS. `interface` checks the types, the layout in WKWebView on macOS, and half of the Playwright tests. `native` runs the other half while it lints, tests and packages the desktop window, then reads through a daemon restart. `daemon` compiles on Linux the daemon that the macOS `native` restarts. `android` builds an APK on Ubuntu, tests its Kotlin code and checks its permissions. `desktop` passes when `android` passed, and `interface` and `native` on both systems. |
 | [`desktop-visual.yml`](../.github/workflows/desktop-visual.yml) | Each pull request | Compares screenshots of the desktop interface before and after the change, and uploads them as an artifact. |
 | [`cli-contract.yml`](../.github/workflows/cli-contract.yml) | Daily and on demand | Checks the harness flags fleet passes, as below. |
 | [`release.yml`](../.github/workflows/release.yml) | A pushed `v1.2.3` tag | Builds the binaries and Fleet Desktop for macOS and Linux, then publishes the GitHub release with them ([Release](#release)). |

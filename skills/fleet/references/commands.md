@@ -45,7 +45,7 @@ Every command, grouped by who may run it, with its flags and rules. `docs/cli.md
 - `fleet answer <ask-id> (--text <text> | --file <path>)`: answer the ask you were started for. Only the first answer counts.
 - `fleet ask thread <thread> (--request <text> | --request-file <path>) [--wait]`: ask a working, blocked or sleeping thread (`<thread>` is an id, `<project>/<slug>` or a slug). From the interlocutor's exchange, the chief's one-shot for the owner's own Slack message or Desktop chat turn, a coordinator for its own workers, a specialist for the threads it started and the code threads on its repos. Fleet types the request once the pane is idle with an empty input box, or wakes a sleeping thread with it; the thread answers with `fleet answer <ask-id>`.
 - `fleet order plan`: the agent of an order hands over the `PLAN.md` at the root of its folder. Fleet answers `go` for one `- Status: READY` line, else says what to fix.
-- `fleet order submit --checks <text> --spec <text> [--findings <text>] [--tests <text>] [--no-threat <reason>] [--step <name>=<text>]...`: the agent of an order hands over the change it pushed. It counts for that change alone. Fleet then has another family review it. `--findings` says what became of each finding of the last review, `--tests` which of the attack tests it lists are in the suite.
+- `fleet order submit --checks <text> --spec <text> [--findings <text>] [--tests <text>] [--no-threat <reason>] [--step <name>=<text>]...`: the agent of an order hands over the change it pushed. It counts for that change alone. Fleet then has another family review it. `--findings` says what became of each finding of the last review: after the second round it closes none, and the owner decides. `--tests` says which of the attack tests it lists are in the suite.
 - `fleet order archive <path>`: the agent of an order hands over the archive of its built plan, before it deletes `PLAN.md`.
 - `fleet order status`: what the caller's order still lacks, and who gives it.
 - `fleet question (--group '<json>' | --group-file <path>)`: link 2 to 10 escalated clarification questions of one live mission, so the owner answers them together, or give one single-choice question two renders. From the owner, the chief (not from a Desktop chat turn) or the coordinator of those workers. First read `fleet context --question <id>` for each question's `seen` token. Only the owner terminal submits the set, in Desktop. The JSON shape is in `docs/cli.md`, Linked questions.
@@ -133,19 +133,21 @@ Accepted from the owner's shell, any open session of `chief-of-staff` (exchange 
 
 Owner's terminal only, outside every Fleet pane; every model session is refused:
 
-- `fleet order start <project> --slug <slug> --task <text>`: one request carried as one change, on a project whose file has `orders: true`. `fleet order retry <order-id>`, `fleet order suspend <order-id> --reason <text>`, `fleet order resume <order-id>` and `fleet order abandon <order-id> --reason <text>` act on the orders it has; `fleet order workflow <project>` shows the line they follow. `fleet order study [--run | --start <improvement-id> | --dismiss <improvement-id>]` shows what a reader found in the traces of the last orders, asks for a study, or decides one improvement.
+- `fleet order start <project> --slug <slug> --task <text>`: one request carried as one change, on a project whose file has `orders: true`. `fleet order retry <order-id>`, `fleet order suspend <order-id> --reason <text>`, `fleet order resume <order-id>` and `fleet order abandon <order-id> --reason <text>` act on the orders it has; `retry` also has an objection that only the agent answered checked once more, which is the owner's to ask. `fleet order workflow <project>` shows the line they follow. `fleet order study [--run | --start <improvement-id> | --dismiss <improvement-id>]` shows what a reader found in the traces of the last orders, asks for a study, or decides one improvement.
 - `fleet run --thread <thread> [--resource <name>] -- <command> [args...]`: run a long command as a daemon child of a working, blocked or sleeping thread; prints `{ job, log }` and wakes the thread with the exit code and the last 10 log lines. The cwd stays inside the thread's folder; a three-hour job is killed. `--resource` serializes jobs that share a bench or a device across threads (`queued` counts the jobs ahead).
 - `fleet schedule edit <id> --revision=<sha256> --changes=<json>`: only the fields the owner asked for; reopen after a conflict or an uncertain save. The daemon refuses any caller but the OS owner (`owner action refused: ...` from the socket, `only the owner can edit schedules` from the handler).
 - `fleet automation acknowledge <event>`: release a `verify-needed` hold once the owner checked the outcome; any other caller gets `only the OS owner can acknowledge an automation`.
 - `fleet mode <name> [--force]`: switch the daemon's launch defaults to that mode's profiles and homes, then restart it; open panes move at their next wake or rotation. Refused while one-shots run, unless `--force`.
+- `fleet phone pair`: let a phone run Fleet Desktop on this host. It shows a code for two minutes, then a number that the owner compares with the one on the phone.
 
 Also yours, with their own enforcement (`slack-and-sources.md`):
 
 - `fleet ahead …`: the handlers accept only the OS owner and refuse every fleet session.
 - `fleet watchdog`: it runs before any daemon check, so keeping it to your terminal is your rule, not Fleet's.
+- `fleet phone list` and `fleet phone revoke <phone-id>`: the same, so that a lost phone can be ended while the daemon is down.
 - `fleet thread steer` is not owner-only: the chief's one-shot for your own Slack message or Desktop chat turn and the specialist or coordinator that controls the thread may steer too.
 
-`fleet hook` is Claude Code's PreToolUse hook, also asked by the `fleet-guard` Pi extension; never run it by hand.
+`fleet hook` is Claude Code's PreToolUse hook, also asked by the `fleet-guard` Pi extension; never run it by hand. The same goes for `fleet phone enroll` and `fleet phone bridge`, which sshd runs for a phone.
 
 ## Decisions
 

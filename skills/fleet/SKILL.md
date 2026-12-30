@@ -71,5 +71,6 @@ Full syntax and rules per caller: `references/commands.md`.
 - Owner-only actions (the owner, the chief, a specialist, a coordinator's open pane): `fleet pause`, `fleet resume`, `fleet fresh`, `fleet restart`, `fleet jump`, `fleet thread resolve`, `fleet schedule show`.
 - Decisions (owner, or the interlocutor and coordinators for the owner): `fleet answer-question`, `fleet approve`, `fleet reject`, `fleet settle`.
 - Sources and steering: `fleet thread follow`, `fleet thread handback`, `fleet thread steer`.
-- Owner's terminal outside Fleet panes only: `fleet order start`, `fleet order show`, `fleet order retry`, `fleet order suspend`, `fleet order resume`, `fleet order abandon`, `fleet order workflow`, `fleet order study`, `fleet run`, `fleet mode <name>`, `fleet automation acknowledge`, `fleet schedule edit`, `fleet ahead list`, `fleet ahead show`, `fleet ahead cancel`, `fleet ahead retry`, `fleet ahead settle`, `fleet ahead publish`, `fleet watchdog`.
-- Never by hand: `fleet hook` (the PreToolUse hook).
+- Owner's terminal outside Fleet panes only: `fleet order start`, `fleet order show`, `fleet order retry`, `fleet order suspend`, `fleet order resume`, `fleet order abandon`, `fleet order workflow`, `fleet order study`, `fleet run`, `fleet mode <name>`, `fleet phone pair`, `fleet automation acknowledge`, `fleet schedule edit`, `fleet ahead list`, `fleet ahead show`, `fleet ahead cancel`, `fleet ahead retry`, `fleet ahead settle`, `fleet ahead publish`, `fleet watchdog`.
+- For the owner, without the daemon: `fleet phone list`, `fleet phone revoke`.
+- Never by hand: `fleet hook` (the PreToolUse hook), `fleet phone enroll` and `fleet phone bridge` (sshd runs them for a phone).

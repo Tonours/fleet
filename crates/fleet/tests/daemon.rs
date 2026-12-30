@@ -245,6 +245,49 @@ fn daemon_recovers_interrupted_automations_before_serving_and_acknowledges_by_so
 }
 
 #[test]
+fn an_order_ready_on_its_agents_word_alone_is_taken_back_before_anything_is_told() {
+    run(async {
+        let setup = Setup::new();
+        fs::create_dir_all(setup.data_dir()).unwrap();
+        let path = setup.data_dir().join("fleet.sqlite");
+        open_storage(&path).unwrap().close().unwrap();
+        common::orders::carry(&path, "o1", "t1", "/nowhere", "feat/x");
+        let recipe = json!({"schema_version": 1, "tiers": {"standard": {"evidence": [
+            {"name": "review.logic", "from": "reviewer"}]}}});
+        let seen = json!({"number": 7, "url": "https://github.com/o/r/pull/7", "state": "OPEN",
+            "draft": false, "open": 1, "base": "main", "head": "h", "behind": false, "change": "c",
+            "raised": null, "checks": [{"name": "test", "app": null, "state": "passed"}]});
+        let raw = rusqlite::Connection::open(&path).unwrap();
+        raw.execute(
+            "UPDATE factory_orders SET phase = 'ready', recipe = ?, seen = ?",
+            [recipe.to_string(), seen.to_string()],
+        )
+        .unwrap();
+        let blocks =
+            json!({"axis": "logic", "status": "complete", "change": "c", "verdict": "BLOCK"});
+        let answers = json!({"change": "c", "findings": "fixed"});
+        let round = [("review_end", &blocks), ("submit", &answers)];
+        for (seq, (kind, body)) in round.iter().chain(&round).enumerate() {
+            raw.execute(
+                "INSERT INTO factory_facts (order_id, source_key, kind, producer, body, observed_at)
+                    VALUES ('o1', ?, ?, 'daemon', ?, '2026-12-01T00:00:00.000Z')",
+                rusqlite::params![format!("o1:{}", seq + 100), kind, body.to_string()],
+            )
+            .unwrap();
+        }
+        drop(raw);
+        let daemon = start_daemon(setup.options()).await.expect("start");
+        let phase: String = sqlite_read(
+            &setup.data_dir(),
+            "SELECT phase FROM factory_orders",
+            |row| row.get(0),
+        );
+        assert_eq!(phase, "reviewing");
+        daemon.stop().await.expect("stop");
+    });
+}
+
+#[test]
 fn stop_traces_its_total_and_records_a_clean_run() {
     run(async {
         let setup = Setup::new();

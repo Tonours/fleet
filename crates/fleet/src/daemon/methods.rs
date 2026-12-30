@@ -1440,6 +1440,16 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
         );
     }
     {
+        let fleet = options.data_dir.join("bin").join("fleet");
+        methods.insert(
+            "phone-pair".into(),
+            sync_method(Access::OwnerTerminal, move |params, _| {
+                no_params(&params, "phone-pair")?;
+                Ok(json!({ "fleet": fleet.to_string_lossy() }))
+            }),
+        );
+    }
+    {
         let core = Rc::clone(&core);
         let restart = Rc::clone(&restart);
         let launchd = options.restart.is_some();

@@ -1,0 +1,4 @@
+{
+  "productName": "Fleet",
+  "bundle": { "android": { "minSdkVersion": 30 } }
+}

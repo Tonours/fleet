@@ -284,6 +284,12 @@ GitHub nothing and moves nothing.
   `missingAtMerge` and its last 200 `facts`. `earlier` counts the facts left out, and `omitted` in a
   review its findings and questions past the first 50 of each. A fact has its
   kind, date and producer, never the text of an agent.
+- `head` in a `pr` is the last commit read, and in a review of the full order the commit it read. A complete
+  `review_end` in `facts` says how many things it found `blocking`. An objection that a later review did not settle is
+  among its `questions` in the words of the first one, with what that review `said` of it, if anything.
+- `answer` in the full order is what its agent last wrote of the findings. It is there only while the order waits for its
+  owner to arbitrate them. Nobody checked it: show it as text, and as the word of the agent. Older daemons give no
+  `answer`, no `blocking` and no `head` in a `pr`.
 - `mark` in a page names what it shows. Pass it as `after`, alone, to follow the orders: the first page comes as soon
   as it changes, or unchanged after 15 seconds. Older daemons give no `mark` and refuse `after`.
 - `threadId` in a row is the agent of the order. `checks` in its `pr` is each required check on the last commit read,
@@ -299,7 +305,7 @@ GitHub nothing and moves nothing.
 - `cost` has the fresh tokens of the order, in `total` and by phase in `steps`. `whole` is false when an agent did not tell
   all it used. It is null before the first count, and older daemons leave it out.
 - `tally` counts what the order took: `ms` in each phase without the time it was suspended, `plans`, `versions` handed over,
-  complete `logic` and `threat` reviews, `failed` ones, `high` findings, `wakes`, `stalls` and
+  complete `logic` and `threat` reviews, `failed` ones, `high` for what blocked in these, `wakes`, `stalls` and
   `retries`. These are counts, not a score. Do not show a rate over so few orders.
 
 `desktop-line` reads the line of one `project`, or replaces what the project asks on top of the
@@ -493,6 +499,7 @@ version. Parameters below are required unless marked optional. Use the
 | `metrics` | `any` | Optional duration string `since` (default `7d`) | Metrics for the time window | `internal` |
 | `mode` | `public` | None | `mode` running (`null` = base), `pending`, `modes`, `modeError`, `stale` (open sessions still to move onto the running mode), `moves` (per other mode, the open sessions a switch to it would move). The `board` snapshot carries the same object as `mode`. | `internal` |
 | `mode-set` | `owner-terminal` | `name`, optional boolean `force`, optional `from` (the mode the caller saw running, `null` for the base config; refused when another runs) | `mode`, `status`: `restarting`, `restart-pending` or `unchanged` | `internal` |
+| `phone-pair` | `owner-terminal` | None | `fleet`, the path of the command that the keys of a phone run | `internal` |
 | `agent-inbox` | `session` | Operation and optional reply | Recipient's message or reply acknowledgement | `internal` |
 | `work-report` | `session` | [Current phase, next step, dependencies and optional result](cli.md#fleet-activity---json-report) | Calling thread and observation time in milliseconds | `internal` |
 | `order-abandon` | `owner-terminal` | `id`, `reason` | Closed order | `internal` |

@@ -39,7 +39,7 @@ export function order(id: string, phase: OrderPhase, now: number, own: Partial<F
 }
 
 /** A list has no why, as in the daemon. */
-const row = ({ steps, reviews, missingAtMerge, facts, earlier, ...row }: FullOrder): OrderRow => ({
+const row = ({ steps, reviews, answer, missingAtMerge, facts, earlier, ...row }: FullOrder): OrderRow => ({
   ...row,
   evidence: row.evidence.map(({ name, state }) => ({ name, state })),
 });

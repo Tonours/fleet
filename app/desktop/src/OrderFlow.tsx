@@ -7,10 +7,12 @@ import { cn } from '#lib/utils';
 import { dateLabel, dated } from './board';
 import type { DiscussionAction } from './Conversation';
 import type { Member } from './desktop';
-import { age, axes, costOf, factText, fails, isGiven, pieceName, say, severity, span, tokens, took, type Check as Required, type FullOrder, type OrderRow, type Piece } from './factory';
-import { asks, cautionOf, flowOf, main, markSays, tell, wayBack, type Flow, type Mark, type Step, type StepPhase } from './flow';
+import { age, axes, costOf, factText, fails, isContested, isGiven, pieceName, say, severity, span, tokens, took, type Check as Required, type FullOrder, type OrderRow, type Piece } from './factory';
+import { asks, cautionOf, flowOf, main, markSays, objections, tell, wayBack, type Flow, type Mark, type Step, type StepPhase } from './flow';
+import { Exactly } from './ProposalDetail';
+import { shortRevision } from './Revision';
 import { useSecond } from './useOrders';
-import { useWebLink } from './WebLink';
+import { useWebLink, WebLink } from './WebLink';
 
 const signs: Partial<Record<Mark, typeof Check>> = { done: Check, bad: X, stopped: Minus };
 
@@ -59,13 +61,14 @@ export function PullButton({ pr, merge, variant = 'outline', short }: { pr: Pick
   );
 }
 
-type Tone = 'done' | 'bad' | 'run' | 'wait' | 'off';
-const rank: Tone[] = ['bad', 'run', 'wait', 'done', 'off'];
+type Tone = 'done' | 'bad' | 'mine' | 'run' | 'wait' | 'off';
+const rank: Tone[] = ['bad', 'mine', 'run', 'wait', 'done', 'off'];
 /** What failed first, then what goes on. */
 const ordered = <T,>(all: T[], tone: (one: T) => Tone) => [...all].sort((a, b) => rank.indexOf(tone(a)) - rank.indexOf(tone(b)));
 const icons: Record<Tone, [typeof Check, string]> = {
   done: [Check, 'text-success'],
   bad: [X, 'text-destructive'],
+  mine: [CircleDot, 'text-attention'],
   run: [CircleDot, ''],
   wait: [Circle, 'text-muted-foreground'],
   off: [Minus, 'text-muted-foreground'],
@@ -76,7 +79,9 @@ const checkTone = (state: Required['state'], { caution }: OrderRow): Tone => (st
 const checkSays: Record<Required['state'], string> = {
   passed: '', failed: 'en échec', skipped: 'sauté', running: 'en cours', missing: 'pas lancé', unread: 'à relire',
 };
-const toneOf = (piece: Piece): Tone => (fails(piece) ? 'bad' : isGiven(piece) ? 'done' : / runs$/.test(piece.why ?? '') ? 'run' : 'wait');
+/** A review that only its agent answered is for its owner to settle, as long as the order waits for them. */
+const toneOf = (piece: Piece, mark: Mark): Tone =>
+  fails(piece) ? 'bad' : isGiven(piece) ? 'done' : mark === 'mine' && isContested(piece) ? 'mine' : / runs$/.test(piece.why ?? '') ? 'run' : 'wait';
 
 /** Inside a tab nothing is a list: its words are its name. */
 function Item({ tone, as: Tag = 'li', children }: { tone: Tone; as?: 'li' | 'span'; children: ReactNode }) {
@@ -119,7 +124,7 @@ function Lines({ step, order, member, skew }: { step: Step; order: OrderRow; mem
   const all: [string, Tone, string][] = checks.length
     ? checks.map(({ name, state }) => [name, checkTone(state, order), checkSays[state]])
     : // The plan is put away last, and says nothing of the review.
-      pieces.filter(({ name }) => name !== 'plan.archived').map((piece) => [shortPiece(piece.name), toneOf(piece), '']);
+      pieces.filter(({ name }) => name !== 'plan.archived').map((piece) => [shortPiece(piece.name), toneOf(piece, mark), '']);
   if (mark === 'next') return <span className="line-clamp-3 text-muted-foreground">{all.map(([name]) => name).join(', ')}</span>;
   const shown = ordered(all, ([, tone]) => tone).slice(0, all.length > 3 ? 2 : 3);
   return (
@@ -137,10 +142,10 @@ function Lines({ step, order, member, skew }: { step: Step; order: OrderRow; mem
   );
 }
 
-function Proof({ piece }: { piece: Piece }) {
+function Proof({ piece, mark }: { piece: Piece; mark: Mark }) {
   const says = piece.state === 'declared' ? 'dit par l’agent' : piece.state === 'unread' ? 'à relire' : undefined;
   return (
-    <Item tone={toneOf(piece)}>
+    <Item tone={toneOf(piece, mark)}>
       <span className="text-foreground">{pieceName(piece.name)}</span>
       {isGiven(piece) && <span className="sr-only"> · acquis</span>}
       {says && <span className="text-muted-foreground"> · {says}</span>}
@@ -173,6 +178,7 @@ const leads: Record<StepPhase, Partial<Record<Mark, string>> & { next: string }>
     done: 'La relecture n’a plus rien contre cette version.',
     now: 'Un agent qui n’a rien écrit du changement le relit.',
     bad: 'La relecture a renvoyé cette version à son agent, avec ce qui suit.',
+    stopped: 'Cette étape n’est pas allée au bout.',
     next: 'Un agent qui n’a rien écrit du changement le relit, quand les contrôles passent.',
   },
   ready: {
@@ -184,16 +190,54 @@ const leads: Record<StepPhase, Partial<Record<Mark, string>> & { next: string }>
 
 type Review = FullOrder['reviews'][number];
 
-function Found({ axis, round: n, findings, questions, notReviewed, omitted, refused }: Review & { refused: boolean }) {
-  const all = [...(findings ?? []), ...(questions ?? [])];
-  const unread = notReviewed ?? [];
-  if (!all.length && !unread.length) return null;
+/** From the version that a review read to the one now proposed. Two dots compare them as they are, also after a rebase. */
+function Changed({ head, pr }: { head?: string; pr?: OrderRow['pr'] }) {
+  if (!head || !pr?.head) return null;
+  if (head === pr.head) return <p className="m-0 text-base text-foreground">Le code n’a pas changé depuis la version {shortRevision(head, [])}.</p>;
   return (
-    <section aria-label={axes[axis] ?? axis} className="grid gap-2">
+    <p className="m-0 text-base">
+      <WebLink
+        href={`${pr.url.replace(/\/pull\/\d+.*$/, '')}/compare/${head}..${pr.head}`}
+        text={`Ce qui a changé depuis, de ${shortRevision(head, [pr.head])} à ${shortRevision(pr.head, [head])}`}
+      />
+    </p>
+  );
+}
+
+/** The words of the agent as it wrote them, read as no page. Any space shows as one, and what would not show is named. */
+function Answer({ text }: { text: string }) {
+  const name = 'Ce que répond son agent, sans vérification';
+  return (
+    <section aria-label={name} className="grid gap-2">
+      <h4 className="m-0 text-sm/5 font-medium">{name}</h4>
+      <p className="m-0 max-w-[64ch] border-l-2 border-border pl-4 text-base whitespace-pre-wrap text-foreground">
+        <Exactly text={text.replace(/[\t\p{Zs}]/gu, ' ')} />
+      </p>
+    </section>
+  );
+}
+
+/**
+ * What a review found. With its `pr`, only what its owner has to settle: what it calls grave, or all that it says when
+ * it refuses, calls nothing so and came whole. Its `rest` is said after.
+ */
+function Found({ axis, round: n, head, findings, questions, notReviewed, omitted, refused, pr, rest }: Review & { refused: boolean; pr?: OrderRow['pr']; rest?: boolean }) {
+  const found = [...(findings ?? []), ...(questions ?? [])];
+  const grave = found.filter(({ severity }) => severity === 'high');
+  const blocks = grave.length || omitted ? grave : found;
+  const all = pr ? blocks : rest ? found.filter((one) => !blocks.includes(one)) : found;
+  const unread = notReviewed ?? [];
+  if (!all.length && !unread.length && !pr) return null;
+  const more = rest ? ', le reste' : '';
+  return (
+    <section aria-label={(axes[axis] ?? axis) + more} className="grid gap-2">
       <h4 className="m-0 text-sm/5 font-medium">
         {axes[axis] ?? axis}
         {n ? `, tour ${n}` : ''}
+        {pr && head && `, sur la version ${shortRevision(head, [pr.head])}`}
+        {more}
       </h4>
+      {pr && !grave.length && !omitted && <p className="m-0 text-base text-foreground">Le relecteur refuse cette version sans dire ce qui est grave.</p>}
       {all.map((one, i) => (
         <p key={i} className="m-0 flex max-w-[64ch] gap-2 text-base whitespace-pre-line text-foreground">
           <X aria-hidden className={cn('mt-1 size-4 shrink-0', refused ? 'text-destructive' : 'text-muted-foreground')} />
@@ -202,7 +246,7 @@ function Found({ axis, round: n, findings, questions, notReviewed, omitted, refu
           </span>
         </p>
       ))}
-      {omitted > 0 && <p className="m-0 text-muted-foreground">{omitted} de plus dans le rapport.</p>}
+      {omitted > 0 && !rest && <p className="m-0 text-muted-foreground">{omitted} de plus dans le rapport.</p>}
       {unread.length > 0 && (
         <p className="m-0 break-words text-muted-foreground">
           Non lu : {unread.slice(0, 20).join(', ')}
@@ -213,16 +257,20 @@ function Found({ axis, round: n, findings, questions, notReviewed, omitted, refu
   );
 }
 
-/** What the chosen step has to show. */
-function Panel({ step, order, work }: { step: Step; order: OrderRow & Partial<FullOrder>; work?: () => void }) {
+/** What the chosen step has to show. What was reviewed, its version and what its agent answered are of one reading, the `full` one. */
+function Panel({ step, order, full, work }: { step: Step; order: OrderRow; full?: FullOrder; work?: () => void }) {
   const { phase, mark, ms, name } = step;
   const checks = phase === 'checking' ? (order.pr?.checks ?? []) : [];
   /** Named one by one, the checks need no sum of them, but for why more of them are waited for. */
   const pieces = checks.length ? step.pieces.filter(({ name, why = '' }) => name !== 'checks.required' || / can still come$/.test(why)) : step.pieces;
   const counts = phase === 'building' ? took(order.tally) : [];
-  const reviews = phase === 'reviewing' ? (order.reviews ?? []) : [];
-  const lead =
-    phase === 'checking' && mark === 'done' && order.caution
+  const reviews = phase === 'reviewing' ? (full?.reviews ?? []) : [];
+  const contested = reviews.filter(({ axis }) => pieces.some((piece) => piece.name === `review.${axis}` && isContested(piece)));
+  /** Nothing else goes on: it waits for its owner, or ended there. */
+  const settles = mark === 'mine' ? objections(order) > 0 : mark === 'stopped' && contested.length > 0;
+  const lead = settles
+    ? 'La relecture s’est arrêtée sur ce qui suit, et seul son agent y a répondu.'
+    : phase === 'checking' && mark === 'done' && order.caution
       ? 'Les contrôles qui ont tourné sur cette version passent.'
       : (leads[phase][mark] ?? (mark === 'mine' || mark === 'stopped' ? leads[phase].now : undefined) ?? leads[phase].next);
   const used = order.cost?.steps[phase];
@@ -245,10 +293,13 @@ function Panel({ step, order, work }: { step: Step; order: OrderRow & Partial<Fu
           ))}
         </ul>
       )}
-      {reviews.map((one) => <Found key={one.axis} {...one} refused={mark === 'bad'} />)}
+      {contested.map((one) => <Found key={one.axis} {...one} notReviewed={null} refused pr={full?.pr} />)}
+      {[...new Set(contested.map(({ head }) => head))].map((head) => <Changed key={head} head={head} pr={full?.pr} />)}
+      {contested.length > 0 && full?.answer && <Answer text={full.answer} />}
+      {reviews.map((one) => <Found key={one.axis} {...one} refused={mark === 'bad'} rest={contested.includes(one)} />)}
       {pieces.length > 0 && (
         <ul aria-label="Preuves" className="m-0 grid list-none gap-1.5 p-0">
-          {pieces.map((piece) => <Proof key={piece.name} piece={piece} />)}
+          {pieces.map((piece) => <Proof key={piece.name} piece={piece} mark={mark} />)}
         </ul>
       )}
       {counts.length > 0 && <p className="m-0 text-muted-foreground">En tout : {counts.join(', ')}.</p>}
@@ -457,7 +508,7 @@ export function OrderFlow({ order, full, member, by, now, skew, offline, work, a
             tabs.current?.querySelector<HTMLElement>('[aria-selected=true]')?.focus();
           }}
         >
-          <Panel step={steps[reading]} order={{ ...full, ...order }} work={work} />
+          <Panel step={steps[reading]} order={order} full={full} work={work} />
         </section>
         {full && <Journal order={full} now={now} />}
       </div>

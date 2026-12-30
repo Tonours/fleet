@@ -47,6 +47,6 @@ export function Entry() {
       </main>
     );
   if (status === undefined) return null;
-  if (status?.paired === false) return <Pairing paired={(name) => enter({ paired: true, name })} />;
+  if (status?.paired === false) return <Pairing paired={(name) => enter({ paired: true, name })} ask={() => void start()} />;
   return <App forgotten={() => enter({ paired: false })} />;
 }

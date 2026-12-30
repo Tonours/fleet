@@ -68,6 +68,17 @@ test('the text of the code is pasted when there is no camera', { tag: '@flow' },
   await expect(heading(page, 'Appairer ce téléphone')).toBeVisible();
 });
 
+test('a phone that is paired already opens Fleet', { tag: '@flow' }, async ({ page }) => {
+  const { answers } = await unpaired(page);
+  answers.phone_status = () => ({ paired: true, name: 'atelier' });
+  answers.phone_pair_start = () => {
+    throw 'invalid';
+  };
+  await button(page, 'Scanner le code').click();
+  await expect(bar(page)).toBeVisible();
+  await expect(page.locator('[data-part=source]')).toHaveText('atelier');
+});
+
 test('a scan that the owner leaves is no failure', { tag: '@flow' }, async ({ page }) => {
   const { answers, calls } = await unpaired(page);
   answers.phone_scan = () => null;

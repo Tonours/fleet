@@ -24,8 +24,8 @@ const failures: Record<string, ReactNode> = {
   locked: 'Téléphone verrouillé. Déverrouille-le, puis recommence.',
 };
 
-/** All that a phone shows until it is paired: a code to read, then a number to compare. */
-export function Pairing({ paired }: { paired: (name: string) => void }) {
+/** All that a phone shows until it is paired: a code to read, then a number to compare. `ask` reads its status again. */
+export function Pairing({ paired, ask }: { paired: (name: string) => void; ask: () => void }) {
   const [step, go] = useState<'start' | 'paste' | 'join' | Check>('start');
   const [said, say] = useState<{ tone?: 'warning'; text: ReactNode }>();
   const [text, write] = useState('');
@@ -67,6 +67,8 @@ export function Pairing({ paired }: { paired: (name: string) => void }) {
       paired((await invoke<{ name: string }>('phone_pair_wait')).name);
     } catch (error) {
       if (mine !== tried.current) return;
+      /** The phone is paired already, or the answer of the computer was unreadable: the status tells which. */
+      if (error === 'invalid') ask();
       /** Another one takes its place. */
       if (error === 'refused' || error === 'timeout') write('');
       say({ tone: 'warning', text: failures[String(error)] ?? <>L’appairage a échoué. Pour recommencer, lance à nouveau {command}.</> });

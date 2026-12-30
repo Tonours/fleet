@@ -720,6 +720,28 @@ impl Storage {
         })
     }
 
+    /// What was answered to the questions that the agent of a thread asked, not to those
+    /// that Fleet asks about it, the first answer first. Those of one moment keep the
+    /// order in which they were written.
+    pub(crate) fn answers_to_thread(
+        &self,
+        thread: &str,
+    ) -> Result<Vec<QuestionRecord>, StorageError> {
+        self.with("read the answers to a thread", |conn| {
+            query_all(
+                conn,
+                "SELECT q.* FROM questions q
+                 WHERE q.from_thread = ?1 AND q.chain = ?1 AND q.status = 'answered'
+                 ORDER BY q.answered_at,
+                   (SELECT max(j.seq) FROM journal j
+                    WHERE j.thread = ?1 AND j.kind = 'question' AND j.subject = q.id),
+                   q.rowid",
+                params![thread],
+                question_row,
+            )
+        })
+    }
+
     pub fn open_questions(
         &self,
         project: Option<&str>,

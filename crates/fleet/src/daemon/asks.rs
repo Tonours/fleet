@@ -40,6 +40,8 @@ pub const RUN_ALONE: &str = "Run each `fleet` command alone in its own shell cal
 
 pub const MAX_ASK_BYTES: usize = 128 * 1024;
 pub const MAX_QUESTION_BYTES: usize = 64 * 1024;
+/// What Fleet writes before a plan that it puts to the owner by itself.
+pub(crate) const PLAN_REVIEW: &str = "Plan review: ";
 const MAX_ESCALATION_BYTES: usize = 2000;
 const MAX_OPTIONS: usize = 10;
 const MAX_OPTION_LABEL: usize = 200;
@@ -1362,7 +1364,7 @@ impl Asks {
             && self.storage.escalate_question(
                 &question.id,
                 &if plan {
-                    format!("Plan review: {}", question.text)
+                    format!("{PLAN_REVIEW}{}", question.text)
                 } else {
                     question.text.clone()
                 },

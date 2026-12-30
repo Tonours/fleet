@@ -32,7 +32,7 @@ Etabli's recipe opens `.claude` to orders, with all that it holds. Each version 
 
 A Linear ticket that you approve can start as an order too, from Linear or from `@fleet fix` in Slack: turn it on for a team in [Linear intake](linear.md#tickets-for-the-factory).
 
-Then leave it. Fleet wakes the agent when something is its to give, asks the reviewers, brings the base in, takes the PR out of draft and tells you. It calls you before that in two cases only: the agent has a question that is yours, or the order is held, with the reason.
+Then leave it. Fleet wakes the agent when something is its to give, asks the reviewers, brings the base in, takes the PR out of draft and tells you. It calls you before that in two cases only: the agent has a question that is yours, or the order is held, with the reason. The reviewers read what you answer to such a question, and nothing of what you write in the conversation of the agent ([ADR 0073](adr/0073-a-reviewer-reads-what-the-owner-answered.md)).
 
 Read the remarks of the reviews before you merge. A defect graded `medium` holds nothing back, and no agent is asked to fix it ([ADR 0072](adr/0072-a-review-blocks-by-what-it-found.md)).
 

@@ -499,6 +499,7 @@ version. Parameters below are required unless marked optional. Use the
 | `metrics` | `any` | Optional duration string `since` (default `7d`) | Metrics for the time window | `internal` |
 | `mode` | `public` | None | `mode` running (`null` = base), `pending`, `modes`, `modeError`, `stale` (open sessions still to move onto the running mode), `moves` (per other mode, the open sessions a switch to it would move). The `board` snapshot carries the same object as `mode`. | `internal` |
 | `mode-set` | `owner-terminal` | `name`, optional boolean `force`, optional `from` (the mode the caller saw running, `null` for the base config; refused when another runs) | `mode`, `status`: `restarting`, `restart-pending` or `unchanged` | `internal` |
+| `phone-pair` | `owner-terminal` | None | `fleet`, the path of the command that the keys of a phone run | `internal` |
 | `agent-inbox` | `session` | Operation and optional reply | Recipient's message or reply acknowledgement | `internal` |
 | `work-report` | `session` | [Current phase, next step, dependencies and optional result](cli.md#fleet-activity---json-report) | Calling thread and observation time in milliseconds | `internal` |
 | `order-abandon` | `owner-terminal` | `id`, `reason` | Closed order | `internal` |

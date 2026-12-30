@@ -138,14 +138,16 @@ Owner's terminal only, outside every Fleet pane; every model session is refused:
 - `fleet schedule edit <id> --revision=<sha256> --changes=<json>`: only the fields the owner asked for; reopen after a conflict or an uncertain save. The daemon refuses any caller but the OS owner (`owner action refused: ...` from the socket, `only the owner can edit schedules` from the handler).
 - `fleet automation acknowledge <event>`: release a `verify-needed` hold once the owner checked the outcome; any other caller gets `only the OS owner can acknowledge an automation`.
 - `fleet mode <name> [--force]`: switch the daemon's launch defaults to that mode's profiles and homes, then restart it; open panes move at their next wake or rotation. Refused while one-shots run, unless `--force`.
+- `fleet phone pair`: let a phone run Fleet Desktop on this host. It shows a code for two minutes, then a number that the owner compares with the one on the phone.
 
 Also yours, with their own enforcement (`slack-and-sources.md`):
 
 - `fleet ahead …`: the handlers accept only the OS owner and refuse every fleet session.
 - `fleet watchdog`: it runs before any daemon check, so keeping it to your terminal is your rule, not Fleet's.
+- `fleet phone list` and `fleet phone revoke <phone-id>`: the same, so that a lost phone can be ended while the daemon is down.
 - `fleet thread steer` is not owner-only: the chief's one-shot for your own Slack message or Desktop chat turn and the specialist or coordinator that controls the thread may steer too.
 
-`fleet hook` is Claude Code's PreToolUse hook, also asked by the `fleet-guard` Pi extension; never run it by hand.
+`fleet hook` is Claude Code's PreToolUse hook, also asked by the `fleet-guard` Pi extension; never run it by hand. The same goes for `fleet phone enroll` and `fleet phone bridge`, which sshd runs for a phone.
 
 ## Decisions
 

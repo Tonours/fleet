@@ -6,6 +6,7 @@
 //! shares a thread with a daemon must run [`run`] off that thread.
 
 use super::logs::{self, Logs, SEE_DAEMON_LOG};
+use super::phone::{self, Key, is_id};
 use super::v8_json;
 use crate::board::json::feed_json;
 use crate::board::render::{needs_text, topic_names, topo_text};
@@ -54,6 +55,11 @@ pub const USAGE: &str = "usage: fleet <command>
   fresh [<agent>]
   restart
   mode [<name>] [--force]
+  phone pair
+  phone list
+  phone revoke <phone-id>
+  phone enroll --pairing <pairing-id>
+  phone bridge --phone <phone-id> --key <everyday|decision>
   jump [<session-id>]
   context [<project>] [--index | --ids <id>[,<id>...] | --thread <thread> | --event <event-id> | --proposal <proposal-id> | --question <question-id> | --memory]
   day [<specialist>] [--since <time>]
@@ -258,6 +264,8 @@ struct Call {
     control: Option<bool>,
     /// `logs`: what it prints, and whether it follows.
     logs: Option<(Logs, bool)>,
+    /// `phone`: what it does without the daemon.
+    phone: Option<phone::Command>,
     /// `topo --json`: the board feed line, always exit 0.
     feed: bool,
     listing: Option<fn(Option<&Value>) -> String>,
@@ -278,6 +286,7 @@ impl Call {
             topo: None,
             control: None,
             logs: None,
+            phone: None,
             feed: false,
             listing: None,
             format: FormatMode::Auto,
@@ -344,6 +353,14 @@ fn command(name: &str) -> Option<Command> {
                 ("project", Kind::Text),
                 ("since", Kind::Text),
                 ("no-follow", Kind::Flag),
+            ],
+        ),
+        "phone" => (
+            (1, 2),
+            &[
+                ("pairing", Kind::Text),
+                ("phone", Kind::Text),
+                ("key", Kind::Text),
             ],
         ),
         "merge" => ((1, 1), NO_OPTIONS),
@@ -1301,6 +1318,7 @@ fn build(name: &str, positionals: &[String], values: &Values) -> Result<Call, Re
         "topo" => Ok(Call::new("board", None).topo(positionals.first().cloned())),
         "control" => Ok(Call::new("board", None).control(values.has("once"))),
         "logs" => logs_call(positionals, values),
+        "phone" => phone_call(positionals, values),
         "merge" => {
             Ok(Call::new("merge", Some(json!({"pr": positionals[0]}))).within(THREAD_TIMEOUT_MS))
         }
@@ -1583,6 +1601,40 @@ fn logs_call(positionals: &[String], values: &Values) -> Result<Call, Refusal> {
     };
     let mut call = Call::new("timeline", None);
     call.logs = Some((what, follow));
+    Ok(call)
+}
+
+/// `phone`: only its pairing asks the daemon, which knows the owner's terminal.
+fn phone_call(positionals: &[String], values: &Values) -> Result<Call, Refusal> {
+    let words: Vec<&str> = positionals.iter().map(String::as_str).collect();
+    let mut given: Vec<&str> = values.0.keys().map(String::as_str).collect();
+    given.sort_unstable();
+    let id = |text: &str| {
+        if is_id(text) {
+            return Ok(text.to_string());
+        }
+        usage_error(format!("{text} is not the id of a phone"))
+    };
+    let command = match (&words[..], &given[..]) {
+        (["pair"], []) => return Ok(Call::new("phone-pair", None)),
+        (["list"], []) => phone::Command::List,
+        (["revoke", phone], []) => phone::Command::Revoke(id(phone)?),
+        (["enroll"], ["pairing"]) => phone::Command::Enroll(id(values.required("pairing")?)?),
+        (["bridge"], ["key", "phone"]) => {
+            let Some(key @ (Key::Everyday | Key::Decision)) = Key::named(values.required("key")?)
+            else {
+                return usage_error("phone bridge --key is everyday or decision");
+            };
+            phone::Command::Bridge(id(values.required("phone")?)?, key)
+        }
+        _ => {
+            return usage_error(
+                "phone expects pair, list, revoke <phone-id>, enroll --pairing <pairing-id> or bridge --phone <phone-id> --key <everyday|decision>",
+            );
+        }
+    };
+    let mut call = Call::new("phone-pair", None);
+    call.phone = Some(command);
     Ok(call)
 }
 
@@ -1941,6 +1993,9 @@ pub fn run(argv: &[String], env: &dyn Fn(&str) -> Option<String>, output: &mut d
             }
         };
     }
+    if let Some(command) = call.phone {
+        return phone::run(command, env, output);
+    }
     let socket = socket_path(env);
     let index_read = call.method == "context"
         && call
@@ -2019,6 +2074,11 @@ pub fn run(argv: &[String], env: &dyn Fn(&str) -> Option<String>, output: &mut d
             return 0;
         }
         let result = reply.get("result");
+        if call.method == "phone-pair" {
+            let fleet = result.and_then(|result| result.get("fleet")?.as_str());
+            let command = phone::Command::Pair(fleet.unwrap_or_default().into());
+            return phone::run(command, env, output);
+        }
         if ids_read
             && !result.and_then(Value::as_object).is_some_and(|object| {
                 object.len() == 2
@@ -2097,6 +2157,39 @@ mod tests {
         fs::write(&file, vec![0; 300 * 1024 + 1]).unwrap();
         assert!(matches!(parse(&args), Err(Refusal::Input(_))));
     }
+    #[test]
+    fn phone_takes_its_five_forms_only() {
+        let parsed = |line: &str| {
+            let argv: Vec<String> = line.split(' ').map(String::from).collect();
+            parse(&argv)
+        };
+        for line in [
+            "phone pair",
+            "phone list",
+            "phone revoke 0123456789ab",
+            "phone enroll --pairing 0123456789ab",
+            "phone bridge --phone 0123456789ab --key everyday",
+            "phone bridge --key decision --phone 0123456789ab",
+        ] {
+            assert!(parsed(line).is_ok(), "{line}");
+        }
+        for line in [
+            "phone",
+            "phone pair now",
+            "phone pair --key everyday",
+            "phone revoke",
+            "phone revoke Pixel",
+            "phone revoke ../../../../",
+            "phone enroll 0123456789ab",
+            "phone enroll --pairing 0123",
+            "phone bridge --phone 0123456789ab",
+            "phone bridge --phone 0123 --key everyday",
+            "phone bridge --phone 0123456789ab --key enrolling",
+        ] {
+            assert!(matches!(parsed(line), Err(Refusal::Usage(_))), "{line}");
+        }
+    }
+
     #[test]
     fn a_call_without_a_reply_names_the_next_step() {
         let socket = Path::new("/run/fleet.sock");

@@ -72,6 +72,17 @@ pub fn process_started_at_ms(pid: i32) -> Option<f64> {
     process_record(pid).map(|buffer| record_birth(&buffer))
 }
 
+/// The name of the file that `pid` runs, within the 32 bytes the kernel keeps.
+pub fn process_name(pid: i32) -> Option<String> {
+    let mut name = [0u8; 2 * libc::MAXCOMLEN];
+    // SAFETY: `name` is a live local of the size given, and the call writes at
+    // most that many bytes into it.
+    let len =
+        unsafe { libc::proc_name(pid, name.as_mut_ptr().cast::<c_void>(), name.len() as u32) };
+    let len = usize::try_from(len).ok().filter(|len| *len > 0)?;
+    Some(String::from_utf8_lossy(name.get(..len)?).into_owned())
+}
+
 fn session_id(pid: i32) -> Option<i32> {
     // SAFETY: getsid only reads kernel state. Never look up the caller's own
     // session via PID 0 when iterating a kernel record.

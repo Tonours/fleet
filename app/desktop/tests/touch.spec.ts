@@ -49,6 +49,7 @@ const factory = (page: Page) =>
       void Object.assign(factory, {
         enabled: true,
         acts: true,
+        expects: true,
         orders: [
           order('export', 'reviewing', now, { title: 'Exporter les factures en CSV', who: 'owner', action: 'answer it' }),
           order('menu', 'ready', now, { title: 'Garder le menu ouvert au clavier', who: 'owner' }),
@@ -263,6 +264,33 @@ for (const [what, reach] of Object.entries(fields)) {
         return el.contains(document.elementFromPoint((left + right) / 2, top + 20));
       }))
       .toBe(true);
+  });
+}
+
+/** A small phone and a large one, once Android has taken the height of its keyboard. */
+for (const high of [456, 590]) {
+  test(`each field of a new order shows over its button in ${high} px, and so does a refusal`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: high });
+    await pocket(page);
+    await bars(page);
+    const { chat } = await factory(page);
+    await space(page, /^Usine/).tap();
+    await page.getByRole('button', { name: 'Nouvel ordre' }).tap();
+    const send = page.getByRole('form').getByRole('button', { name: /^Lancer/ });
+    for (const name of ['Demande', 'Résultat attendu', 'À ne pas changer', 'Nom']) {
+      const field = page.getByRole('form').getByLabel(name);
+      await field.tap();
+      await page.keyboard.insertText('mot');
+      await expect.poll(() => clear(field), name).toBe(true);
+      await expect.poll(() => clear(send), name).toBe(true);
+    }
+    await page.getByRole('form').getByLabel('Demande').tap();
+    chat.factory.refusal = 'order start refused: the disk is full';
+    await send.tap();
+    const refusal = page.getByRole('form').getByRole('alert');
+    await expect(refusal).toHaveText(/./);
+    await expect.poll(() => clear(refusal)).toBe(true);
+    await expect.poll(() => clear(send)).toBe(true);
   });
 }
 

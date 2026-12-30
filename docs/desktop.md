@@ -156,7 +156,7 @@ The phone then opens **Fleet**. The end of its bar has the name of that computer
 - **When the phone does not sign, nothing leaves.** You get back what you were deciding, with your words, and the buttons work again. **Empreinte annulée** means that you left the prompt, or let two minutes go by. After **Téléphone verrouillé**, unlock it. **Les empreintes de ce téléphone ont changé** means that a finger was added there, which ends the key of these decisions: choose **Oublier cet ordinateur**, then pair again. A message that waited its turn starts again with **Reprendre**.
 - **The back button** closes what opened last: a list, a menu, a dialog, a page. Then it goes back through the spaces that you came from. From **Fleet**, it leaves the app.
 - **Return.** When you put the phone away, Fleet stops reading, unless a message waits its turn. It reads again as soon as you come back, or as the phone finds its network. When what shows is more than a minute old, a line under the bar gives its hour until the reading ends: **Relevé de 08:20. Nouvelle lecture en cours…**
-- **Writing.** The keyboard opens when you touch a field, never by itself. The field stays above it, with its button when there is room for both. In a message, Enter starts a line and only the button sends.
+- **Writing.** The keyboard opens when you touch a field, never by itself. The field stays above it, with its button when there is room for both. **Lancer** stays at the bottom of the page while you write a new order. In a message, Enter starts a line and only the button sends.
 - **Shortcuts.** No key is shown, and the menu has no **Raccourcis**.
 
 ## Fleet

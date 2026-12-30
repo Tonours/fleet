@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode, type Ref } from 'react';
 import { Disclosure } from '#components/disclosure';
 import { Rail } from '#components/rail';
 import { StatusLabel } from '#components/status-label';
@@ -37,9 +37,9 @@ const label = 'grid gap-1 text-sm/5';
 const hint = 'text-xs/5 text-muted-foreground';
 const list = new Intl.ListFormat('fr');
 
-export function Problem({ children }: { children?: ReactNode }) {
+export function Problem({ children, ref }: { children?: ReactNode; ref?: Ref<HTMLDivElement> }) {
   return (
-    <div role="alert" className="text-sm/5 empty:hidden">
+    <div ref={ref} role="alert" className="text-sm/5 empty:hidden">
       {children && (
         <StatusLabel as="p" tone="warning" className="m-0 whitespace-pre-line">
           {children}
@@ -207,6 +207,11 @@ export function NewOrder({ scope, projects, expects, offline, started }: { scope
     change({ task: '', expected: undefined, mustNotChange: undefined, slug: undefined });
     if (here.current) started(order);
   });
+  const refused = useRef<HTMLDivElement>(null);
+  /** On a phone the button stays in sight, and its answer can come lower than the page shows. */
+  useEffect(() => {
+    if (problem) refused.current?.scrollIntoView({ block: 'nearest' });
+  }, [problem]);
   const project = form.project && projects.includes(form.project) ? form.project : projects[0];
   const slug = form.slug ?? slugOf(form.task);
   const said = (text = '') => (expects && text.trim()) || undefined;
@@ -284,10 +289,12 @@ export function NewOrder({ scope, projects, expects, offline, started }: { scope
           <span className={hint}>Il nomme la branche et l’espace de travail.</span>
         </label>
       </fieldset>
-      <Problem>{problem}</Problem>
-      <Button type="submit" variant="default" className="justify-self-start" waiting={busy && 'Lancement…'} disabled={!busy && (offline || !form.task.trim())}>
-        Lancer sur {project}
-      </Button>
+      <Problem ref={refused}>{problem}</Problem>
+      <div data-part="sends">
+        <Button type="submit" variant="default" waiting={busy && 'Lancement…'} disabled={!busy && (offline || !form.task.trim())}>
+          Lancer sur {project}
+        </Button>
+      </div>
     </form>
   );
 }

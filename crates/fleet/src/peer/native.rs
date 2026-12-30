@@ -6,7 +6,7 @@
 //! because the `libc` crate lacks the struct.
 //! There is nothing to load, so [`load_native`] cannot fail, and the addon's
 //! argument type checks are the Rust types. `kill`, `detach_session`,
-//! `access_x_ok`, `fd_path`, `open_at`, `unlink_at`, `is_unread` and
+//! `access_x_ok`, `disk_free`, `fd_path`, `open_at`, `unlink_at`, `is_unread` and
 //! `discard_input` are the other system calls the crate needs; they live here
 //! to keep `unsafe` out of the other modules.
 
@@ -15,6 +15,7 @@ use std::ffi::CString;
 use std::fmt;
 use std::fs::File;
 use std::io;
+use std::mem::MaybeUninit;
 use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::CommandExt;
@@ -234,6 +235,22 @@ pub fn access_x_ok(path: impl AsRef<Path>) -> bool {
     };
     // SAFETY: `path` is a NUL-terminated string that outlives the call.
     unsafe { libc::access(path.as_ptr(), libc::X_OK) == 0 }
+}
+
+/// The bytes that a process without privileges can still write on the disk of `path`.
+#[allow(clippy::unnecessary_cast)]
+pub fn disk_free(path: &Path) -> io::Result<u64> {
+    let path = CString::new(path.as_os_str().as_bytes())
+        .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+    let mut stats = MaybeUninit::<libc::statvfs>::uninit();
+    // SAFETY: `path` is a NUL-terminated string that outlives the call, and
+    // `stats` has room for one statvfs.
+    if unsafe { libc::statvfs(path.as_ptr(), stats.as_mut_ptr()) } == -1 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `statvfs` returned 0, so it filled `stats`.
+    let stats = unsafe { stats.assume_init() };
+    Ok((stats.f_bavail as u64).saturating_mul(stats.f_frsize as u64))
 }
 
 fn c_name(name: &str) -> io::Result<CString> {

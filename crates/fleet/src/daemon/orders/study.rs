@@ -7,8 +7,8 @@ use crate::config::schema::ProjectSpec;
 use crate::daemon::asks::{optional_text, record, text};
 use crate::daemon::projects::only;
 use crate::daemon::socket::{CallError, CallResult};
+use crate::daemon::threads::Recorded;
 use crate::harness::run::read_command;
-use crate::peer::caller::Caller;
 use crate::storage::db::{Improvement, ImprovementState, SessionOutcome, Study, StudyStatus};
 use crate::time::parse_ms;
 use serde::{Deserialize, Serialize};
@@ -423,8 +423,9 @@ impl Orders {
     }
 
     /// Starts the work of an improvement: an order where its project takes them, else
-    /// a thread. The rules of the factory always go through a thread.
-    pub(super) async fn improve(&self, id: &str) -> CallResult<Value> {
+    /// a thread. The rules of the factory always go through a thread. `recorded` hears
+    /// that work before its agent starts.
+    pub(super) async fn improve(&self, id: &str, recorded: Recorded<'_>) -> CallResult<Value> {
         let one = self.waiting(id)?;
         let found: Found = serde_json::from_value(one.body)
             .map_err(|error| CallError::other(format!("improvement {id}: {error}")))?;
@@ -446,14 +447,24 @@ impl Orders {
             )));
         };
         self.deciding.borrow_mut().insert(id.to_string());
-        let started = self.carry(&place, &found).await;
+        let decided = |work: &str| {
+            self.storage.decide_improvement(id, Some(work))?;
+            self.deciding.borrow_mut().remove(id);
+            recorded(work)
+        };
+        let started = self.carry(&place, &found, &decided).await;
         self.deciding.borrow_mut().remove(id);
         let work = started?;
         self.storage.decide_improvement(id, Some(&work))?;
         Ok(json!({ "id": work }))
     }
 
-    async fn carry(&self, place: &Place, found: &Found) -> CallResult<String> {
+    async fn carry(
+        &self,
+        place: &Place,
+        found: &Found,
+        recorded: Recorded<'_>,
+    ) -> CallResult<String> {
         let mut task = format!(
             "{}\n\nHow to see that it helps: {}",
             found.request, found.proof
@@ -466,10 +477,10 @@ impl Orders {
             "project": place.project.slug, "slug": found.slug, "task": task, "repo": place.repo,
         });
         if order {
-            let started = self.start(Some(&fields)).await?;
+            let started = self.admit(Some(&fields), false, recorded).await?;
             return Ok(started["id"].as_str().unwrap_or_default().to_string());
         }
-        let started = self.threads.start(&Caller::Owner, Some(&fields)).await?;
+        let started = self.threads.start_told(&fields, recorded).await?;
         Ok(started.thread)
     }
 
@@ -486,7 +497,7 @@ impl Orders {
         match optional_text(&fields, "act")?.as_deref() {
             None => self.studied(),
             Some("run") => self.study_now(),
-            Some("start") => self.improve(&text(&fields, "id")?).await,
+            Some("start") => self.improve(&text(&fields, "id")?, &|_| Ok(())).await,
             Some("dismiss") => self.set_aside(&text(&fields, "id")?),
             Some(other) => Err(CallError::Range(format!("{METHOD} takes no act {other}"))),
         }

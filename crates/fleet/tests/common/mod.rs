@@ -10,6 +10,7 @@ pub mod orders;
 pub mod stub;
 pub mod support;
 
+use serde_json::{Value, json};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -40,6 +41,26 @@ pub fn write_program(path: &Path, text: &str) {
         .status()
         .expect("copy the program");
     assert!(copied.success(), "{copied}");
+}
+
+/// The `google-services.json` of a project with two Android apps, the second one Fleet's.
+pub fn google_services() -> Value {
+    let client = |package: &str, app: &str, key: &str| {
+        json!({
+            "client_info": {
+                "mobilesdk_app_id": app,
+                "android_client_info": {"package_name": package},
+            },
+            "api_key": [{"current_key": key}],
+        })
+    };
+    json!({
+        "project_info": {"project_id": "owner-alerts", "project_number": "123456789012"},
+        "client": [
+            client("com.example.other", "1:123456789012:android:other", "another-key"),
+            client("com.tonours.fleet.desktop", "1:123456789012:android:fleet", "a-key-of-fleet"),
+        ],
+    })
 }
 
 /// `fakeBinary(dir, name)`: an executable `#!/bin/sh` stub.

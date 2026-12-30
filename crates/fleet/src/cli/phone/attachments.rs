@@ -1,8 +1,9 @@
 //! The attachments of a phone, on the disk of the host with those of the desktop, whose limits and names they keep
 //! (`app/desktop/src-tauri/src/attachments.rs`).
 
+use super::Places;
 use super::class::SAVE;
-use super::{Places, private_dir};
+use crate::phones::private_dir;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde::Deserialize;

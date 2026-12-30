@@ -6,8 +6,8 @@
 //! prefix.
 
 use super::schema::{
-    AgentSpec, AutomationSpec, Binaries, FleetConfig, FleetToml, HARNESS_KINDS, HarnessKind,
-    HarnessProfile, Issue, LinearMode, ProjectSpec, harness_value, is_name, js_trim,
+    AgentSpec, AutomationSpec, Binaries, FirebaseConfig, FleetConfig, FleetToml, HARNESS_KINDS,
+    HarnessKind, HarnessProfile, Issue, LinearMode, ProjectSpec, harness_value, is_name, js_trim,
     parse_agent_frontmatter, parse_automation_frontmatter, parse_fleet_toml,
     parse_project_frontmatter,
 };
@@ -15,6 +15,7 @@ use crate::errno;
 use crate::harness::kinds::with_allow;
 use crate::harness::skills::{COUNCIL, LINEAR_WORKER, found, skill_dirs};
 use crate::harness::transcripts::{homedir, resolve_homes};
+use crate::ids::is_opaque;
 use crate::peer::native::access_x_ok;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -26,6 +27,9 @@ use std::sync::Mutex;
 pub type Overlay = HashMap<String, Option<String>>;
 
 pub type LoadResult = Result<FleetConfig, Vec<String>>;
+
+/// The package of Fleet's Android app, `identifier` in `app/desktop/src-tauri/tauri.conf.json`.
+const ANDROID_APP: &str = "com.tonours.fleet.desktop";
 
 fn describe_issues(file: &str, issues: &[Issue]) -> Vec<String> {
     issues
@@ -761,6 +765,47 @@ fn check_linear(
     }
 }
 
+fn load_firebase(toml: &FleetToml, errors: &mut Vec<String>) -> Option<FirebaseConfig> {
+    let table = toml.firebase.as_ref()?;
+    let read = read_google_services(&table.google_services);
+    let [project, sender, app, key] = read
+        .map_err(|why| errors.push(format!("fleet.toml: firebase.google_services: {why}")))
+        .ok()?;
+    Some(FirebaseConfig {
+        project,
+        sender,
+        app,
+        key,
+        keychain: table.keychain.clone(),
+    })
+}
+
+/// The id and the number of the project, the id of Fleet's app in it and its API key. An error quotes none of them.
+fn read_google_services(path: &str) -> Result<[String; 4], String> {
+    let bytes = fs::read(path).map_err(|error| errno::fs_message(&error, "open", path))?;
+    let file: Value = serde_json::from_slice(&bytes).map_err(|_| format!("{path} is not JSON"))?;
+    let package = |client: &&Value| {
+        client["client_info"]["android_client_info"]["package_name"] == ANDROID_APP
+    };
+    let clients = file["client"].as_array();
+    let client = clients
+        .and_then(|clients| clients.iter().find(package))
+        .ok_or_else(|| format!("{path} has no Android app {ANDROID_APP}"))?;
+    let text = |from: &Value, pointer: &str| {
+        from.pointer(pointer)
+            .and_then(Value::as_str)
+            .filter(|text| is_opaque(text, 256))
+            .map(String::from)
+            .ok_or_else(|| format!("{path} has no valid {pointer}"))
+    };
+    Ok([
+        text(&file, "/project_info/project_id")?,
+        text(&file, "/project_info/project_number")?,
+        text(client, "/client_info/mobilesdk_app_id")?,
+        text(client, "/api_key/0/current_key")?,
+    ])
+}
+
 pub fn load_config(config_dir: &Path, overlay: &Overlay) -> LoadResult {
     load_config_in(config_dir, overlay, None)
 }
@@ -770,6 +815,18 @@ pub fn load_config(config_dir: &Path, overlay: &Overlay) -> LoadResult {
 pub fn mode_names(config_dir: &Path) -> Option<Vec<String>> {
     let toml = load_fleet_toml(config_dir, &mut Vec::new(), &Overlay::new())?;
     Some(toml.modes.into_keys().collect())
+}
+
+/// `[firebase]` as `fleet.toml` has it now, read without checking the launch config.
+pub fn firebase(config_dir: &Path) -> Result<Option<FirebaseConfig>, Vec<String>> {
+    let mut errors = Vec::new();
+    let toml = load_fleet_toml(config_dir, &mut errors, &Overlay::new());
+    let firebase = toml.and_then(|toml| load_firebase(&toml, &mut errors));
+    if errors.is_empty() {
+        Ok(firebase)
+    } else {
+        Err(errors)
+    }
 }
 
 /// Merges `[modes.<name>]` over the base: its profiles replace the base ones
@@ -909,6 +966,9 @@ pub fn load_config_in(config_dir: &Path, overlay: &Overlay, mode: Option<&str>) 
         }
     }
 
+    let firebase = toml
+        .as_ref()
+        .and_then(|toml| load_firebase(toml, &mut errors));
     match toml {
         Some(toml) if errors.is_empty() => Ok(FleetConfig {
             timezone: toml.timezone,
@@ -923,6 +983,7 @@ pub fn load_config_in(config_dir: &Path, overlay: &Overlay, mode: Option<&str>) 
             alerts: toml.alerts,
             linear: toml.linear,
             slack: toml.slack,
+            firebase,
             host: toml.host,
             superagent: toml.superagent,
             profiles: toml.profiles,

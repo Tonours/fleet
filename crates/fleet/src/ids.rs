@@ -24,6 +24,12 @@ pub fn random_bytes() -> [u8; 16] {
     bytes
 }
 
+/// Whether `text` can be an identifier that another service gave: up to `longest` printable ASCII characters without a
+/// space, so that it goes as it is in a line, a header or an address.
+pub(crate) fn is_opaque(text: &str, longest: usize) -> bool {
+    (1..=longest).contains(&text.len()) && text.bytes().all(|byte| byte.is_ascii_graphic())
+}
+
 /// A ULID for the instant `now` (ms since the epoch): 10 time characters,
 /// 16 random ones.
 pub fn ulid(now: i64) -> String {

@@ -254,7 +254,7 @@ A thread asks with `fleet question`, like an agent. A top-level thread's questio
 
 ### A question that amends an order
 
-The agent of an order asks to change its request with an option `amend`: `fleet question --text <text> --option amend=<the new requirement> --option no=<what stays>`. Each line `Supersedes: <words of the request>` of the text quotes a whole sentence or line that it replaces ([ADR 0071](adr/0071-a-review-reads-what-the-owner-amended-on-record.md)).
+The agent of an order asks to change its request with an option `amend`: `fleet question --text <text> --option amend=<the new requirement> --option no=<what stays>`. Each line `Supersedes: <words of the request>` of the text quotes a whole sentence or line that it replaces ([ADR 0073](adr/0073-a-review-reads-what-the-owner-amended-on-record.md)).
 
 - Fleet refuses words that the request does not have or only a part of a sentence, such a line without the option `amend`, and a text over 2000 bytes.
 - It is escalated to you at creation, in its own words. Only you answer it: `answer-question refused: question <id> amends the request of an order; only the owner answers it` for anyone else.

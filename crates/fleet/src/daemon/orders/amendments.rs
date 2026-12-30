@@ -1,5 +1,5 @@
 //! What the owner changed of a request after its order started, on record (ADR
-//! 0071). The agent asks with an option `amend`, whose label is the new requirement,
+//! 0073). The agent asks with an option `amend`, whose label is the new requirement,
 //! and quotes the words of the request that it supersedes. Only the owner answers.
 
 use crate::storage::db::{OrderFact, QuestionOption, QuestionRecord, Storage};

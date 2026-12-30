@@ -12,7 +12,7 @@ What the host, the Rust client, the Android shell and the interface agree on ([A
 
 Each line of `authorized_keys` starts with `restrict,command="..."` with the absolute path of `fleet`, and ends with the comment `fleet-phone:<id>:<key>`. The enrolling line also has `expiry-time`. Fleet reads and writes only lines that have both the comment and its own command. It keeps every other byte, writes a new file with the same mode beside the old one, syncs it, then renames it. It refuses a file that is a link, that another user owns, or that changed since it was read. One lock covers every write of Fleet, and the file is compared again right before the rename.
 
-`phones.json`, in the data folder, keeps the state of each phone: `paired` or `revoked`. It is written first. The bridge reads it when it starts and before each request, so a line that stayed behind opens nothing.
+`phones.json`, in the data folder, keeps the state of each phone: `paired` or `revoked`. It is written first. The bridge reads it when it starts and before each request, so a line that stayed behind opens nothing. It also keeps where the [alerts](#alerts) of a phone go.
 
 ## Pairing
 
@@ -28,7 +28,7 @@ Each line of `authorized_keys` starts with `restrict,command="..."` with the abs
 
 The first phone that enrolls takes the pairing: a second one gets `used`. Two equal keys, and a key that `authorized_keys` already has, are `invalid`. The seed never goes in an argument, a log or a file other than the one that `pair` removes when it ends.
 
-`fleet phone list` gives the id, the name and the date of each phone. `fleet phone revoke <id>` marks it revoked, removes its lines, then ends its SSH connections.
+`fleet phone list` gives the id, the name and the date of each phone, and `(alerts)` for one that takes them. `fleet phone revoke <id>` marks it revoked and forgets where its alerts go in one write, removes its lines, then ends its SSH connections.
 
 ## Bridge
 
@@ -36,7 +36,7 @@ The phone runs the command `local` or `macbook-work`: the source to read. Any ot
 
 | Everyday key | Decision key |
 | --- | --- |
-| `hello`, every other method that Fleet Desktop calls, and the two attachment methods | `hello`, `status`, then one of the decisions |
+| `hello`, every other method that Fleet Desktop calls, the two attachment methods and [`phone-push`](#the-phone-asks) | `hello`, `status`, then one of the decisions |
 
 Decisions: `approve`, `desktop-approve-advice`, `desktop-order` with `act` `start`, `improve` or `abandon`, and `desktop-plan` with `action` `approve`, `authorize` or `abandon`. The everyday key keeps the other acts, `retry`, `suspend`, `resume`, `study` and `dismiss`, and the other actions, `propose`, `modify`, `pause` and `resume`. It gets `{"id":...,"ok":false,"code":"decision_key","error":"..."}` for the decisions. A method off the list gets `forbidden` with either key. A test walks the methods, the acts and the actions of the desktop client: a new one without a class fails it, and an act that the bridge does not know is `forbidden`.
 
@@ -52,6 +52,48 @@ A phone has no disk that the host reads, so the bridge takes the attachments, wi
 The bridge puts the id of the phone before `operation`. It never replaces a file: the same operation with the same bytes gives the same reply, with others it is refused. A phone keeps 500 MiB at most.
 
 A request holds 1 MiB at most, and `phone-attachment-save` 42 MiB.
+
+## Alerts
+
+A Firebase project of the owner carries the alerts from the daemon to a paired phone ([ADR 0071](../adr/0071-the-phone-is-alerted-through-the-owners-firebase-project.md)). Two rules shape the rest:
+
+- **A message is a state, never an order.** The app shows a number and opens itself on a tap. It decides nothing, and shows no text that came in a message.
+- **Nothing of that project is in the repository or in the APK.** The host gives its options to the phone over SSH.
+
+### Setup on the host
+
+```toml
+[firebase]
+google_services = "/home/me/.config/fleet/google-services.json"
+keychain = "fleet-firebase"
+```
+
+- `google_services` is the file that the Firebase console gives for the Android app `com.tonours.fleet.desktop`. Fleet reads four values of it: `project_info.project_id`, `project_info.project_number`, and `client_info.mobilesdk_app_id` and `api_key[0].current_key` of the client with that package. A file that lacks one is refused at load.
+- `keychain`, optional, is the keyring item with the JSON key of a service account, as Google gives it: `secret-tool store --label='Fleet Firebase' service fleet-firebase < key.json`. On macOS `security` gives a value of several lines back in hexadecimal, so Fleet also takes the base64 of the file. Its `project_id` has to be the project above, and its `token_uri` `https://oauth2.googleapis.com/token`: Fleet sends nothing to an address that a file gives.
+
+Without the table there is no request to Google and no option for the phone.
+
+The daemon signs a claim with RS256: `iss` the address of the account, `scope` `https://www.googleapis.com/auth/firebase.messaging`, `aud` the token address, one hour. It trades it there for a token, which it keeps in memory until 5 minutes before its end. When it starts, it sends one message with `validate_only` to a topic, so the owner knows that the key, the role and the API are right before any phone is there.
+
+`push` in `fleet status` is `off`, `connecting`, `ready` or `failing: <reason>`. The [reasons](../cli.md#alerts-of-a-phone) are a closed list: they never hold a key, an installation, an address or what Google wrote.
+
+### The phone asks
+
+`phone-push` is for the everyday key and the source `local`, and the bridge answers it itself. It reads `fleet.toml` at each request. An older host answers `forbidden`, and the app then does as without alerts. After any other error the app changes nothing and asks again at its next start.
+
+| The phone sends | Meaning |
+| --- | --- |
+| `{}` | What are the options? |
+| `{"fid":"<id>"}` | Send my alerts here |
+| `{"fid":null}` | Send me nothing: the owner refused the notifications, or the phone has no Google Play services |
+
+The reply is always `{"firebase":null}` or:
+
+```json
+{"firebase":{"project":"<project id>","sender":"<project number>","app":"<app id>","key":"<API key>"}}
+```
+
+`fid` is the Firebase installation id of the app, 1 to 256 printable ASCII characters without a space. Any other key in `params` is refused. The host keeps it with the phone in `phones.json`, for one phone at a time, and drops it when it has no `[firebase]` any more. The app sends it at each start, also when it did not change: this repairs a host that lost it.
 
 ## Rust client
 

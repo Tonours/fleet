@@ -641,9 +641,9 @@ test('The owner sees what no order may change, and is told when the request name
   const { chat, holdRequest } = await factory(page, [], (peer) => { peer.lines.web = migrations; });
   const form = await writing(page);
   const request = form.getByLabel('Demande');
-  await expect(request).toHaveAccessibleDescription(/réservés : \.github, scripts et migrations\..* passe par Etabli, hors d’un ordre\.$/);
+  await expect(request).toHaveAccessibleDescription(/réservés : \.github, scripts et migrations\..* même si la demande l’autorise\. .* hors d’un ordre\.$/);
   await request.pressSequentially('Laisser scripts/ci.sh et db/migrations/1.sql');
-  await expect(form.getByRole('status')).toContainText('Cette demande nomme scripts et migrations.');
+  await expect(form.getByRole('status')).toContainText('Cette demande nomme scripts et migrations. Aucun ordre n’y touche, même si elle l’autorise');
   expect(chat.factory.asked.filter(({ task }) => task).length).toBeLessThan(20);
   await request.fill('Réécrire les scripts, sauf db/migrations/1.sql');
   await expect(form.getByRole('status')).toContainText('Cette demande nomme migrations.');

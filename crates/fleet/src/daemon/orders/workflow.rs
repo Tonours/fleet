@@ -1,7 +1,6 @@
 //! What a project adds to the line of its orders. It can ask for more than
 //! Etabli's recipe, never for less (ADR 0056). An order keeps what it started with.
 
-use super::look::named;
 use super::{Evidence, Orders, WAKES, asked};
 use crate::daemon::asks::{Params, optional_text, record, text};
 use crate::daemon::config_files::replace_file;
@@ -66,6 +65,23 @@ struct Own {
 fn is_name(text: &str) -> bool {
     let known = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
     (1..=32).contains(&text.len()) && text.chars().all(known)
+}
+
+/// Asks a Threat review of each version, whatever its agent says of it.
+pub(super) fn ask_threat(evidence: &mut Vec<Evidence>) {
+    match evidence.iter_mut().find(|one| one.name == THREAT) {
+        Some(threat) => {
+            threat.when = None;
+            threat.each = true;
+        }
+        None => evidence.push(Evidence {
+            name: THREAT.into(),
+            from: "reviewer".into(),
+            when: None,
+            ask: None,
+            each: true,
+        }),
+    }
 }
 
 /// One line of text a person wrote.
@@ -164,21 +180,8 @@ impl Workflow {
             each: true,
         });
         evidence.splice(at..at, steps);
-        if !self.threat_always {
-            return;
-        }
-        match evidence.iter_mut().find(|one| one.name == THREAT) {
-            Some(threat) => {
-                threat.when = None;
-                threat.each = true;
-            }
-            None => evidence.push(Evidence {
-                name: THREAT.into(),
-                from: "reviewer".into(),
-                when: None,
-                ask: None,
-                each: true,
-            }),
+        if self.threat_always {
+            ask_threat(evidence);
         }
     }
 
@@ -410,11 +413,11 @@ impl Orders {
             "revision": own.revision,
             "problem": problem,
             "workflow": added,
-            "recipe": { "evidence": base.evidence, "keep": base.floors, "wakes": WAKES },
+            "recipe": { "evidence": base.evidence, "keep": base.floors.reserved, "wakes": WAKES },
             "families": families.unwrap_or_default(),
         });
         if let Some(task) = task {
-            line["named"] = json!(named(task, &[base.floors, added.keep].concat()));
+            line["named"] = json!(base.floors.keeping(&added.keep).named(task));
         }
         Ok(line)
     }

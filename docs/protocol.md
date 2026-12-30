@@ -506,7 +506,7 @@ version. Parameters below are required unless marked optional. Use the
 | `work-report` | `session` | [Current phase, next step, dependencies and optional result](cli.md#fleet-activity---json-report) | Calling thread and observation time in milliseconds | `internal` |
 | `order-abandon` | `owner-terminal` | `id`, `reason` | Closed order | `internal` |
 | `order-archive` | `session` | `path` of the archive, inside the thread's folder | As `order-status` | `internal` |
-| `order-plan` | `session` | None | `order`, digest of the `plan` and `answer: go` | `internal` |
+| `order-plan` | `session` | None | `order`, digest of the `plan`, `answer: go` and, when the plan names a reserved path, `reserved` | `internal` |
 | `order-show` | `owner` | Optional `id` | `orders` that go on with the `projects` that take some and the `repos` of those that have several, or one order with its `evidence`, `pull`, `hold` and steps | `internal` |
 | `order-retry` | `owner-terminal` | `id` | The order | `internal` |
 | `order-suspend` | `owner-terminal` | `id`, `reason` | The order | `internal` |

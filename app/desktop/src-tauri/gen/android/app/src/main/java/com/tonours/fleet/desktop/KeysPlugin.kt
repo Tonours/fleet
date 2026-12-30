@@ -5,6 +5,7 @@ import android.app.KeyguardManager
 import android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG
 import android.hardware.biometrics.BiometricPrompt
 import android.os.CancellationSignal
+import android.os.Handler
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
@@ -27,6 +28,9 @@ import java.util.concurrent.Executors
 private const val STORE = "AndroidKeyStore"
 private const val EVERYDAY = "everyday"
 private const val DECISION = "decision"
+
+/** Rust gives up two minutes after it starts the login, so a later finger must not sign. */
+private const val PATIENCE_MS = 90_000L
 
 @InvokeArg
 class PublicKeyArgs {
@@ -108,11 +112,12 @@ class KeysPlugin(private val context: Activity) : Plugin(context) {
           .setNegativeButton("Annuler", activity.mainExecutor) { _, _ -> invoke.reject(CANCELED) }
           .build()
           .authenticate(BiometricPrompt.CryptoObject(signature), signal, activity.mainExecutor, answer)
-        giveUp = {
-          giveUp = {}
+        val close = {
           signal.cancel()
           invoke.reject(CANCELED)
         }
+        giveUp = close
+        Handler(context.mainLooper).postDelayed({ if (giveUp === close) close() }, PATIENCE_MS)
       }
     }
   }

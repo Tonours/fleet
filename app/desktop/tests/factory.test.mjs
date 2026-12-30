@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { changes, mistakes, refusal, slugOf, troubleOf, written } from '../src/line.ts';
-import { age, draftOf, factText, fails, isContested, ranked, sameAs, costOf, say, span } from '../src/factory.ts';
+import { age, draftOf, factText, fails, isContested, ranked, readBy, restsOn, sameAs, costOf, say, span, studyState } from '../src/factory.ts';
 import { cautionOf, detailed, doing, flowOf, main, tell, wayBack } from '../src/flow.ts';
 
 const daemon = (file) => readFileSync(new URL('../../../crates/fleet/src/daemon/' + file, import.meta.url), 'utf8');
@@ -334,6 +334,38 @@ test('the cost of an order says when more was used', () => {
   assert.equal(says(2_430_000, false), 'au moins 2,4 M de jetons');
   assert.equal(says(0, false), undefined);
   assert.equal(costOf({}), undefined);
+});
+
+test('a study says what it read, and that the rest is unknown', () => {
+  const told = { orders: 10, projects: { api: 3, web: 7 }, tools: { claude: 6, codex: 3, unknown: 1 }, traces: { none: 2, part: 1, unknown: 1, whole: 6 } };
+  assert.deepEqual(readBy(told), [
+    ['Projet', 'web pour 7 ordres, api pour 3'],
+    ['Agent', 'Claude Code pour 6 ordres, Codex pour 3, inconnu pour 1'],
+    ['Traces', 'lues pour 6 ordres, seulement le journal pour 2, lues en partie pour 1, lecture inconnue pour 1'],
+  ]);
+  assert.equal(readBy({ ...told, tools: { claude: 10, codex: 1 } })[1][1], 'Claude Code pour 10 ordres, Codex pour 1 (un ordre qui change d’agent compte pour chacun)');
+  assert.deepEqual(readBy({ orders: 1, projects: { web: 1 }, tools: { gemini: 1 }, traces: { skimmed: 1 } }).map(([, text]) => text), ['web pour 1 ordre', 'gemini pour 1 ordre', 'skimmed pour 1 ordre']);
+  for (const untold of [undefined, null]) {
+    const rows = readBy({ orders: 10, projects: untold, tools: untold, traces: untold });
+    assert.deepEqual(rows, [['Projet', 'inconnu'], ['Agent', 'inconnu'], ['Traces', 'détail inconnu']]);
+  }
+});
+
+test('an improvement names each order it rests on once, with its project', () => {
+  const quoted = (study, ...orders) => ({ study, evidence: orders.map(([order, project]) => ({ order, project, quote: 'q' })) });
+  const all = { last: { id: 'study-2', orders: 2 }, earlier: [{ id: 'study-1', orders: 10 }] };
+  const twice = [['export', 'web'], ['export', 'api'], ['export', 'web']];
+  assert.equal(restsOn(quoted('study-1', ...twice), all), 'S’appuie sur 2 des 10 ordres lus : export (web), export (api).');
+  assert.equal(restsOn(quoted('study-2', ...twice), all), 'S’appuie sur 2 ordres : export (web), export (api).');
+  assert.equal(restsOn(quoted(undefined, ['export']), { last: { orders: 10 } }), 'S’appuie sur 1 ordre : export.', 'an older daemon names no study: the last one may be another');
+});
+
+test('a study that found nothing says so, whatever an earlier one found', () => {
+  const last = { id: 'study-2', status: 'complete', orders: 10, startedAt: 1, endedAt: 2, reason: null, model: null, partial: 0 };
+  const said = (...improvements) => studyState({ last, improvements }, () => 'hier');
+  assert.equal(said({ study: 'study-1' }), '10 ordres analysés hier. Rien à proposer.');
+  assert.equal(said({ study: 'study-1' }, { study: 'study-2' }), '10 ordres analysés hier.');
+  assert.equal(said({}), '10 ordres analysés hier.');
 });
 
 test('a block holds an order only when it is whole', () => {

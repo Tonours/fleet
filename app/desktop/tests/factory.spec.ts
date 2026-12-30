@@ -891,6 +891,42 @@ test('What the traces show is proposed with its proof, and starts only when the 
   await expect(rows(page).filter({ hasText: 'Ordre fait-i1-1' })).toHaveAttribute('aria-current', 'true');
 });
 
+test('A study says what it read before what it proposes, and an earlier one does the same', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  const ran = { status: 'complete' as const, startedAt: now, endedAt: now, reason: null, model: 'gpt-x' };
+  const found = (id: string, study: string, title: string, ...orders: string[]): Improvement => ({
+    id, study, target: 'web', title, cause: 'Une cause.', request: 'Une demande.', proof: 'Une preuve.',
+    evidence: orders.map((order) => ({ order, project: 'web', quote: 'npm test: missing script' })), state: 'open', work: null,
+  });
+  await factory(page, [over], (peer) => {
+    peer.study = {
+      every: 10, unread: 0,
+      last: { ...ran, id: 'study-2', orders: 10, partial: 3, projects: { api: 3, web: 7 }, tools: { claude: 8, codex: 3 }, traces: { none: 2, part: 1, whole: 7 } },
+      /** Kept from before Fleet wrote down the tools and the traces. */
+      earlier: [{ ...ran, id: 'study-1', orders: 4, partial: 0, projects: { web: 4 }, tools: null, traces: null }],
+      improvements: [found('i2-1', 'study-2', 'Dire comment lancer les tests', 'export', 'menu'), found('i1-1', 'study-1', 'Raccourcir la consigne', 'export')],
+    };
+  });
+  await enter(page);
+  await show(page, 'Améliorer');
+  const study = view(page).getByRole('article', { name: 'Analyse des traces' });
+  await expect(study.getByRole('region', { name: 'Propositions' }).getByRole('button', { name: 'Lancer sur web' })).toHaveCount(2);
+  const read = (await study.innerText()).replace(/\s+/g, ' ');
+  const order = [
+    /10 ordres analysés [^.]*, par gpt-x\./,
+    /Projet web pour 7 ordres, api pour 3 Agent Claude Code pour 8 ordres, Codex pour 3 \(un ordre qui change d’agent compte pour chacun\) Traces lues pour 7 ordres, seulement le journal pour 2, lues en partie pour 1/,
+    /Traces incomplètes pour 3 ordres/,
+    /À décider/,
+    /Dire comment lancer les tests/,
+    /S’appuie sur 2 des 10 ordres lus : export \(web\), menu \(web\)\./,
+    /4 ordres analysés [^.]*, par gpt-x\./,
+    /Projet web pour 4 ordres Agent inconnu Traces détail inconnu/,
+    /Raccourcir la consigne/,
+    /S’appuie sur 1 des 4 ordres lus : export \(web\)\./,
+  ];
+  expect(read).toMatch(new RegExp(order.map(({ source }) => source).join('.*')));
+});
+
 test('A started improvement of the rules stays in progress until its PR is merged', { tag: '@flow' }, async ({ page }) => {
   await page.clock.install({ time: now });
   const one = (id: string, title: string, work: string): Improvement => ({

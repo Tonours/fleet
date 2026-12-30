@@ -117,26 +117,37 @@ export interface Improvement {
   cause: string;
   request: string;
   proof: string;
-  evidence: { order: string; quote: string }[];
+  evidence: { order: string; project?: string; quote: string }[];
+  /** The study that named it. */
+  study?: string;
   state: 'open' | 'started' | 'dismissed';
   /** The order or the thread it became. */
   work: string | null;
+}
+
+export interface StudyRun {
+  id?: string;
+  status: 'running' | 'complete' | 'failed';
+  orders: number;
+  startedAt: number | null;
+  endedAt: number | null;
+  reason: string | null;
+  model: string | null;
+  /** The orders whose traces were not all there. */
+  partial: number | null;
+  /** How many of its orders each project, each tool and each way of reading counts. Unknown when absent. */
+  projects?: Record<string, number> | null;
+  tools?: Record<string, number> | null;
+  traces?: Record<string, number> | null;
 }
 
 export interface Study {
   /** Closed orders that start a study by themselves, and how many no study read. */
   every: number;
   unread: number;
-  last: {
-    status: 'running' | 'complete' | 'failed';
-    orders: number;
-    startedAt: number | null;
-    endedAt: number | null;
-    reason: string | null;
-    model: string | null;
-    /** The orders whose traces were not all there. */
-    partial: number | null;
-  } | null;
+  last: StudyRun | null;
+  /** The other studies that the improvements come from, the last one first. */
+  earlier?: StudyRun[];
   improvements: Improvement[];
 }
 
@@ -176,8 +187,41 @@ export function studyState({ last, improvements }: Study, at: (ms: number) => st
     const why = last.reason === 'Fleet stopped while it ran' ? 'Fleet s’est arrêté pendant ce temps' : last.reason;
     return `L’analyse a échoué${date}${why ? ` : ${why.replace(/\.$/, '')}` : ''}.`;
   }
-  const none = improvements.length ? '' : ' Rien à proposer.';
+  const none = improvements.some(({ study }) => !study || study === last.id) ? '' : ' Rien à proposer.';
   return `${ordersOf(last.orders)} ${last.orders > 1 ? 'analysés' : 'analysé'}${date}${last.model ? `, par ${last.model}` : ''}.${none}`;
+}
+
+const toolNames: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', pi: 'Pi', unknown: 'inconnu' };
+const wayNames: Record<string, string> = { whole: 'lues', part: 'lues en partie', none: 'seulement le journal', unknown: 'lecture inconnue' };
+const shares = (counts: Record<string, number>, names?: Record<string, string>) =>
+  Object.entries(counts)
+    .sort(([, a], [, b]) => b - a)
+    .map(([name, n], i) => `${names?.[name] ?? name} pour ${i ? n : ordersOf(n)}`)
+    .join(', ');
+
+/** What a study read, line by line. */
+export function readBy({ orders, projects, tools, traces }: StudyRun): [string, string][] {
+  const total = Object.values(tools ?? {}).reduce((sum, n) => sum + n, 0);
+  const twice = total > orders ? ' (un ordre qui change d’agent compte pour chacun)' : '';
+  return [
+    ['Projet', projects ? shares(projects) : 'inconnu'],
+    ['Agent', tools ? shares(tools, toolNames) + twice : 'inconnu'],
+    ['Traces', traces ? shares(traces, wayNames) : 'détail inconnu'],
+  ];
+}
+
+/** The orders of two projects can share a name. */
+export const orderName = ({ order, project }: Improvement['evidence'][number]) => (project ? `${order} (${project})` : order);
+
+/** The study that named an improvement, when the daemon says which. */
+export const studyOf = ({ study: id }: Improvement, { last, earlier = [] }: Study) => (id ? [last, ...earlier].find((run) => run?.id === id) : undefined);
+
+/** The orders that an improvement quotes, among all the ones that its study read. */
+export function restsOn(one: Improvement, study: Study): string {
+  const names = [...new Set(one.evidence.map(orderName))];
+  const n = names.length;
+  const read = studyOf(one, study)?.orders ?? n;
+  return `S’appuie sur ${read > n ? `${n} des ${read} ordres lus` : ordersOf(n)} : ${names.join(', ')}.`;
 }
 
 export const phases: Record<OrderPhase, string> = {

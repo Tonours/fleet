@@ -1,9 +1,10 @@
+import { Fragment } from 'react';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { dated } from './board';
 import type { Scope } from './desktop';
-import { ordersOf, studyState, type Improvement, type Study } from './factory';
+import { orderName, ordersOf, readBy, restsOn, studyOf, studyState, type Improvement, type Study, type StudyRun } from './factory';
 import { Problem, useAct } from './FactoryLine';
 
 interface Props {
@@ -20,15 +21,37 @@ interface Props {
   agent: (work: string) => (() => void) | undefined;
 }
 
-function Reason({ one }: { one: Improvement }) {
+/** What a study read. It stands before what the study proposes. */
+function Read({ run }: { run: StudyRun }) {
+  return (
+    <>
+      <dl aria-label="Ce que l’analyse a lu" className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm/5">
+        {readBy(run).map(([name, value]) => (
+          <div key={name} className="contents">
+            <dt className="text-muted-foreground">{name}</dt>
+            <dd className="m-0 wrap-anywhere">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      {!!run.partial && (
+        <p className="m-0 text-muted-foreground">
+          Traces incomplètes pour {ordersOf(run.partial)} : agent autre que Claude Code, trace absente ou trop longue.
+        </p>
+      )}
+    </>
+  );
+}
+
+function Reason({ one, study }: { one: Improvement; study: Study }) {
   return (
     <div>
+      {one.evidence.length > 0 && <p className="m-0 text-sm/5 wrap-anywhere text-muted-foreground">{restsOn(one, study)}</p>}
       <Disclosure summary={`Ce que montrent les traces · ${one.evidence.length} ${one.evidence.length > 1 ? 'extraits' : 'extrait'}`}>
         <ul className="m-0 grid list-none gap-2 p-0 text-sm/5">
-          {one.evidence.map(({ order, quote }, i) => (
+          {one.evidence.map((from, i) => (
             <li key={i} className="grid gap-0.5">
-              <span className="text-xs/5 text-muted-foreground">{order}</span>
-              <span className="break-words whitespace-pre-line">« {quote} »</span>
+              <span className="text-xs/5 text-muted-foreground">{orderName(from)}</span>
+              <span className="break-words whitespace-pre-line">« {from.quote} »</span>
             </li>
           ))}
         </ul>
@@ -44,11 +67,11 @@ function Reason({ one }: { one: Improvement }) {
 /** What a model found in the traces of the last orders. It proposes, and only the owner starts one. */
 export function Studied({ scope, study, now, offline, acted, opens, going, agent }: Props) {
   const { busy, problem, send } = useAct(scope, acted);
-  const { last, unread, every } = study;
+  const { last, unread, every, earlier = [] } = study;
   const running = last?.status === 'running';
   const waiting = study.improvements.filter(({ state }) => state === 'open');
   const decided = study.improvements.filter(({ state }) => state !== 'open');
-  const state = studyState(study, (at) => dated('à', at, now));
+  const state = (run: StudyRun | null) => studyState({ ...study, last: run }, (at) => dated('à', at, now));
   return (
     <article aria-label="Analyse des traces" className="grid content-start gap-6">
       <header className="grid gap-1.5">
@@ -60,14 +83,10 @@ export function Studied({ scope, study, now, offline, acted, opens, going, agent
       <div className="grid justify-items-start gap-2 text-sm/5">
         <div role="status">
           <StatusLabel as="p" tone={last?.status === 'failed' ? 'warning' : undefined} className="m-0">
-            {state}
+            {state(last)}
           </StatusLabel>
         </div>
-        {!!last?.partial && !running && (
-          <p className="m-0 text-muted-foreground">
-            Traces incomplètes pour {ordersOf(last.partial)} : agent autre que Claude Code, trace absente ou trop longue.
-          </p>
-        )}
+        {last?.status === 'complete' && <Read run={last} />}
         {unread > 0 && !running && (
           <>
             <p className="m-0 text-muted-foreground">{ordersOf(unread)} à lire.</p>
@@ -81,23 +100,37 @@ export function Studied({ scope, study, now, offline, acted, opens, going, agent
       {waiting.length > 0 && (
         <section aria-label="Propositions" className="grid gap-3">
           <h4 className="m-0 text-sm/5 font-medium">À décider</h4>
-          <ul className="m-0 grid list-none gap-7 p-0">
-            {waiting.map((one) => (
-              <li key={one.id} className="grid gap-2 text-sm/5">
-                <h5 className="m-0 text-base font-medium text-balance">{one.title}</h5>
-                <p className="m-0 max-w-[70ch] whitespace-pre-line text-foreground">{one.cause}</p>
-                <Reason one={one} />
-                <div className="mt-1 flex flex-wrap gap-2">
-                  <Button variant="default" disabled={offline || busy} onClick={() => void send({ act: 'improve', id: one.id })}>
-                    Lancer sur {one.target}
-                  </Button>
-                  <Button variant="ghost" disabled={offline || busy} onClick={() => void send({ act: 'dismiss', id: one.id })}>
-                    Écarter
-                  </Button>
-                </div>
-              </li>
-            ))}
-          </ul>
+          {[last, ...earlier].map((run) => {
+            const own = waiting.filter((one) => (studyOf(one, study) ?? last) === run);
+            if (!own.length) return null;
+            return (
+              <Fragment key={run?.id ?? 'last'}>
+                {run && run !== last && (
+                  <div className="grid justify-items-start gap-2 text-sm/5 [ul+&]:mt-4">
+                    <p className="m-0">{state(run)}</p>
+                    <Read run={run} />
+                  </div>
+                )}
+                <ul className="m-0 grid list-none gap-7 p-0">
+                  {own.map((one) => (
+                    <li key={one.id} className="grid gap-2 text-sm/5">
+                      <h5 className="m-0 text-base font-medium text-balance">{one.title}</h5>
+                      <p className="m-0 max-w-[70ch] whitespace-pre-line text-foreground">{one.cause}</p>
+                      <Reason one={one} study={study} />
+                      <div className="mt-1 flex flex-wrap gap-2">
+                        <Button variant="default" disabled={offline || busy} onClick={() => void send({ act: 'improve', id: one.id })}>
+                          Lancer sur {one.target}
+                        </Button>
+                        <Button variant="ghost" disabled={offline || busy} onClick={() => void send({ act: 'dismiss', id: one.id })}>
+                          Écarter
+                        </Button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </Fragment>
+            );
+          })}
         </section>
       )}
       {decided.length > 0 && (
@@ -117,7 +150,7 @@ export function Studied({ scope, study, now, offline, acted, opens, going, agent
                     </Button>
                   )}
                   {one.work && !go && !see && <p className="text-sm/5 text-muted-foreground">Agent {one.work}.</p>}
-                  <Reason one={one} />
+                  <Reason one={one} study={study} />
                 </Disclosure>
               );
             })}

@@ -654,7 +654,7 @@ The window uses React, TypeScript and Vite, with a design system on Tailwind CSS
 | Buttons | At most one filled button per space or dialog step. While a decision is pinned, **Envoyer** is outlined. A red word confirms something destructive |
 | Colour | Greys lean to blue by a few levels, which nobody reads as a colour. An orange sign marks a choice that waits, with its words in the text colour. Warnings, failures and successes also carry an icon and words. A colour is never a ground |
 | Shapes | Lines of 1 px divide the window. Corners are 6 px, 4 px for a button or a key. A shadow only under what floats over the page |
-| Text | Three sizes: 24 px on 32 for the title of a page and the question that waits, 16 on 24 for what is read, 14 on 20 for what helps |
+| Text | Geist, and Geist Mono for code. Both come with the app. Three sizes: 24 px on 32 for the title of a page and the question that waits, 16 on 24 for what is read, 14 on 20 for what helps |
 | Distances | 4, 8, 12, 16 or 24 px between two things and around them, in the components, the dialogs, **Mes PR** and **Reviews** |
 | Disabled controls | Say why beside the control and keep the draft editable |
 | Waiting buttons | What was asked is on its way: the button stays full and as wide, takes no other click, and says so in words after 300 ms |

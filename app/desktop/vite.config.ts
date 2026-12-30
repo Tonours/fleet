@@ -7,7 +7,7 @@ const licenses = 'licenses.md';
 
 /**
  * Vite lists the packages whose modules are bundled. The components adapted from
- * shadcn/ui and the styles of Tailwind also ship, without being such modules.
+ * shadcn/ui, the styles of Tailwind and the typeface also ship, without being such modules.
  */
 function copiedLicenses(): Plugin {
   return {
@@ -20,6 +20,7 @@ function copiedLicenses(): Plugin {
         const { version } = JSON.parse(read('node_modules/tailwindcss/package.json')) as { version: string };
         file.source += `\n## shadcn/ui (MIT)\n\n${read('src/components/ui/LICENSE')}\n`;
         file.source += `\n## tailwindcss - ${version} (MIT)\n\n${read('node_modules/tailwindcss/LICENSE')}\n`;
+        file.source += `\n## Geist and Geist Mono (OFL-1.1)\n\n${read('src/fonts/OFL.txt')}\n`;
       },
     },
   };

@@ -1802,7 +1802,7 @@ for (const writing of ['decision', 'conversation']) {
       const focused = writing === 'decision' ? headline(page) : composer(page);
       await expect(focused).toBeFocused();
       await expect(focused).toBeInViewport({ ratio: 1 });
-      await expect(card.getByText(/Préserver les raccourcis/)).toHaveCSS('font-weight', '600');
+      await expect(card.getByText(/Préserver les raccourcis/)).toHaveCSS('font-weight', '560');
       await expect(card.getByText('Sans réponse').first()).toHaveCSS('font-weight', '400');
       await expect(card).toContainText('Ensuite : Navigation.');
       gone = false;

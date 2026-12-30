@@ -326,6 +326,35 @@ test('a scroll right after a move is kept', { tag: '@flow' }, async ({ page }) =
   expect(top).toBe(20);
 });
 
+for (const [width, height] of [[1280, 820], [2560, 1440]] as const) {
+  test(`with columns, the conversation is where it was left as soon as Fleet shows, at ${width} px`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await open(page, undefined, true, true, { prepare: (chat) => seedMessages(chat, 12) });
+    await expect(page.locator('[data-part=message]')).toHaveCount(12);
+    for (const above of [60, 0]) {
+      const { left, shown, settled } = await page.evaluate(async (above) => {
+        const main = document.querySelector('main')!;
+        const frames = async () => {
+          for (let i = 0; i < 10; i++) await new Promise((resolve) => requestAnimationFrame(resolve));
+        };
+        const press = (key: string) =>
+          document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+        main.scrollTop = main.scrollHeight - main.clientHeight - above;
+        await frames();
+        const left = main.scrollTop;
+        press('p');
+        await frames();
+        press('1');
+        const shown = main.scrollTop;
+        await frames();
+        return { left, shown, settled: main.scrollTop };
+      }, above);
+      expect(left).toBeGreaterThan(0);
+      expect({ shown, settled }, `${above} px above its end`).toEqual({ shown: left, settled: left });
+    }
+  });
+}
+
 test('an action drawn while its space was hidden still changes space', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true);
   await page.getByRole('main').focus();

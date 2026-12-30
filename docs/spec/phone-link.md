@@ -36,9 +36,9 @@ The phone runs the command `local` or `macbook-work`: the source to read. Any ot
 
 | Everyday key | Decision key |
 | --- | --- |
-| `hello`, every other method that Fleet Desktop calls, and the two attachment methods | `hello`, then one of the decisions |
+| `hello`, every other method that Fleet Desktop calls, and the two attachment methods | `hello`, `status`, then one of the decisions |
 
-Decisions: `approve`, `desktop-approve-advice`, `desktop-order` with `act` `start`, `improve` or `abandon`, and `desktop-plan` with `action` `approve`, `authorize` or `abandon`. The everyday key gets `{"id":...,"ok":false,"code":"decision_key","error":"..."}` for them. A method off the list gets `forbidden` with either key. A test walks the methods, the acts and the actions of the desktop client: a new one without a class fails it, and an act that the bridge does not know is `forbidden`.
+Decisions: `approve`, `desktop-approve-advice`, `desktop-order` with `act` `start`, `improve` or `abandon`, and `desktop-plan` with `action` `approve`, `authorize` or `abandon`. The everyday key keeps the other acts, `retry`, `suspend`, `resume`, `study` and `dismiss`, and the other actions, `propose`, `modify`, `pause` and `resume`. It gets `{"id":...,"ok":false,"code":"decision_key","error":"..."}` for the decisions. A method off the list gets `forbidden` with either key. A test walks the methods, the acts and the actions of the desktop client: a new one without a class fails it, and an act that the bridge does not know is `forbidden`.
 
 One signature is one decision. A connection opened with the decision key has one bridge: a second one is refused, also at the same time. The bridge takes its slot before it relays the decision, and ends the SSH connection after the reply. A lost reply is read again with the everyday key, as the desktop does.
 
@@ -47,7 +47,7 @@ The everyday key is still the owner. It answers questions, rejects proposals and
 A phone has no disk that the host reads, so the bridge takes the attachments, with the limits and the checks of the desktop (`attachments.rs`), for the source `local` only:
 
 - `phone-attachment-save`: `{"operation":"...","files":[{"name":"...","mime":"...","data":"<base64>"}]}` gives `[{"name","mime","size","path"}]`.
-- `phone-attachment-read`: `{"path":"..."}` gives the data URL of an image, one of the desktop included.
+- `phone-attachment-read`: `{"path":"..."}` gives the data URL of an image. The desktop and every phone have the same owner, so a conversation shows its images on all of them, whichever sent them. The path must stay under the folder of the attachments.
 
 The bridge puts the id of the phone before `operation`. It never replaces a file: the same operation with the same bytes gives the same reply, with others it is refused. A phone keeps 500 MiB at most.
 

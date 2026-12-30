@@ -6,6 +6,7 @@
 //! `undefined`).
 
 use super::exchange::{INTERLOCUTOR, OLDER_NOT_SERVED, actor, actor_label, owner_triggered_chief};
+use super::orders::{amendments, expected};
 use super::proposals::PROPOSER;
 use super::shows::{
     check_shows, option_shows, proposal_shows, question_seen, question_shows, shown,
@@ -1301,6 +1302,10 @@ impl Asks {
                 order.id
             )));
         }
+        let amends = match &asking {
+            Some(thread) => self.amends(thread, &body, &choices)?,
+            None => false,
+        };
         let managed = asking
             .as_ref()
             .map(|t| self.storage.mission_binding(&t.id))
@@ -1308,7 +1313,7 @@ impl Asks {
             .flatten()
             .is_some();
         let coordinator = match asking.as_ref() {
-            _ if plan || managed => false,
+            _ if plan || managed || amends => false,
             Some(thread) => match thread.parent.as_deref() {
                 Some(_) => self.storage.has_open_coordinator(thread)?,
                 None => {
@@ -1320,6 +1325,7 @@ impl Asks {
         };
         let for_owner = managed
             || plan
+            || amends
             || from == QuestionFrom::Agent(INTERLOCUTOR.to_string())
             || asking
                 .as_ref()
@@ -1375,6 +1381,34 @@ impl Asks {
             hook(thread, &question.id)?;
         }
         Ok(with_created(&question, created))
+    }
+
+    /// Whether a question of `thread` asks to amend the request of its order.
+    fn amends(
+        &self,
+        thread: &ThreadRecord,
+        text: &str,
+        options: &[QuestionOption],
+    ) -> CallResult<bool> {
+        let Some(order) = self.storage.open_order_of(&thread.id)? else {
+            return Ok(false);
+        };
+        let kept = expected::kept(&self.storage.order_facts(&order.id)?);
+        let sentences = kept.values().filter_map(Value::as_str);
+        let parts: Vec<&str> = [thread.task.as_str()]
+            .into_iter()
+            .chain(sentences)
+            .collect();
+        amendments::asks(text, options, &parts)
+            .map_err(|why| CallError::refused(format!("question refused: {why}")))
+    }
+
+    /// Whether only the owner settles a question, since it amends an order's request.
+    fn amendment(&self, question: &QuestionRecord) -> CallResult<bool> {
+        let QuestionFrom::Thread(thread) = &question.from else {
+            return Ok(false);
+        };
+        Ok(amendments::proposes(question) && self.storage.open_order_of(thread)?.is_some())
     }
 
     /// `answerWorker`: a coordinator's answer to a question one of its
@@ -1716,6 +1750,11 @@ impl Asks {
         if question.status != QuestionStatus::Open {
             return Err(CallError::other(format!("question {id} is not open")));
         }
+        if self.amendment(&question)? {
+            return Err(CallError::refused(format!(
+                "escalate refused: question {id} amends the request of an order; the owner has it in its own words"
+            )));
+        }
         if recommend.is_some() == recommend_text.is_some() {
             return Err(CallError::range(
                 "escalate needs exactly one of --recommend or --recommend-text",
@@ -1806,6 +1845,11 @@ impl Asks {
             return Err(CallError::refused(
                 "Only the owner can answer a managed mission question.",
             ));
+        }
+        if by != "owner" && self.amendment(&question)? {
+            return Err(CallError::refused(format!(
+                "answer-question refused: question {id} amends the request of an order; only the owner answers it"
+            )));
         }
         if by != "owner" && self.storage.is_plan_question(&id)? {
             return Err(CallError::refused(format!(

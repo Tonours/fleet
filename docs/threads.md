@@ -252,6 +252,15 @@ A thread asks with `fleet question`, like an agent. A top-level thread's questio
 - An answer that could not be typed (a pause, herdr down, a dialog in the pane) is retried every 10 s, also after a restart.
 - A thread takes back a question that no longer matters with `fleet withdraw-question <id>`: it is withdrawn, the thread is `working` again unless another question stays open, and nothing is typed. Only the thread's own live session may (`withdraw-question refused: …` otherwise), and never a breaker question. Asking the same question again reopens it.
 
+### A question that amends an order
+
+The agent of an order asks to change its request with an option `amend`: `fleet question --text <text> --option amend=<the new requirement> --option no=<what stays>`. Each line `Supersedes: <words of the request>` of the text quotes a part that it replaces ([ADR 0071](adr/0071-a-review-reads-what-the-owner-amended-on-record.md)).
+
+- Fleet refuses words that the request does not have, such a line without the option `amend`, and a text over 2000 bytes.
+- It is escalated to you at creation, in its own words. Only you answer it: `answer-question refused: question <id> amends the request of an order; only the owner answers it` for anyone else.
+- Both reviews of the change read what you authorized right after the request, oldest answer first, with the words it supersedes, the question, the time and the plan. A text instead of an option is given to them as your own words.
+- An approval that is only claimed, in a plan or a PR, is named to them as unverified.
+
 ### The plan gate
 
 A thread started with `--plan` (or `start --plan` in [Slack](slack.md#talk-to-fleet)) is told in its handoff to write its plan in its handoff note and ask `fleet question --plan --text <the plan in short> --option go=Go --option change=Change` before it edits any file, then to stop until the answer is typed in its pane.

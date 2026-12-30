@@ -720,6 +720,18 @@ impl Storage {
         })
     }
 
+    /// What the owner answered to the questions of a thread, oldest answer first.
+    pub fn owner_answers_to(&self, thread: &str) -> Result<Vec<QuestionRecord>, StorageError> {
+        self.with("read the owner's answers to a thread", |conn| {
+            query_all(
+                conn,
+                "SELECT * FROM questions WHERE from_thread = ? AND status = 'answered' AND answered_by = 'owner' ORDER BY answered_at, rowid",
+                params![thread],
+                question_row,
+            )
+        })
+    }
+
     pub fn open_questions(
         &self,
         project: Option<&str>,

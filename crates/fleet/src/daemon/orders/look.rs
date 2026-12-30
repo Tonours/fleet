@@ -18,7 +18,7 @@ const TIMEOUT_MS: u64 = 30_000;
 const PAGE: u64 = 100;
 const SHOWN: usize = 5;
 
-const READ: &str = "query($owner:String!,$name:String!,$branch:String!){repository(owner:$owner,name:$name){defaultBranchRef{name rules(first:100){totalCount nodes{type parameters{... on RequiredStatusChecksParameters{requiredStatusChecks{context integrationId}}}}} branchProtectionRule{requiredStatusChecks{context app{databaseId}}} refUpdateRule{requiredStatusCheckContexts}} pullRequests(headRefName:$branch,first:100,orderBy:{field:CREATED_AT,direction:DESC}){totalCount nodes{number url state isDraft isCrossRepository createdAt headRefOid baseRefName mergeCommit{oid} baseRef{target{oid} rules(first:100){totalCount nodes{type parameters{... on RequiredStatusChecksParameters{requiredStatusChecks{context integrationId}}}}} branchProtectionRule{requiredStatusChecks{context app{databaseId}}} refUpdateRule{requiredStatusCheckContexts}} commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){totalCount pageInfo{endCursor} nodes{... on CheckRun{name status conclusion checkSuite{databaseId app{databaseId}}} ... on StatusContext{context state}}}}}}}}}}}";
+const READ: &str = "query($owner:String!,$name:String!,$branch:String!){repository(owner:$owner,name:$name){defaultBranchRef{name rules(first:100){totalCount nodes{type parameters{... on RequiredStatusChecksParameters{requiredStatusChecks{context integrationId}}}}} branchProtectionRule{requiredStatusChecks{context app{databaseId}}} refUpdateRule{requiredStatusCheckContexts}} pullRequests(headRefName:$branch,first:100,orderBy:{field:CREATED_AT,direction:DESC}){totalCount nodes{number url state isDraft isCrossRepository createdAt headRefName headRefOid baseRefName mergeCommit{oid} baseRef{target{oid} rules(first:100){totalCount nodes{type parameters{... on RequiredStatusChecksParameters{requiredStatusChecks{context integrationId}}}}} branchProtectionRule{requiredStatusChecks{context app{databaseId}}} refUpdateRule{requiredStatusCheckContexts}} commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){totalCount pageInfo{endCursor} nodes{... on CheckRun{name status conclusion checkSuite{databaseId app{databaseId}}} ... on StatusContext{context state}}}}}}}}}}}";
 /// The checks of one PR past the first page.
 const MORE: &str = "query($owner:String!,$name:String!,$number:Int!,$after:String!){repository(owner:$owner,name:$name){pullRequest(number:$number){commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100,after:$after){totalCount pageInfo{endCursor} nodes{... on CheckRun{name status conclusion checkSuite{databaseId app{databaseId}}} ... on StatusContext{context state}}}}}}}}}}";
 /// A PR with more pages of checks than this has none that is read.
@@ -120,6 +120,10 @@ pub struct Pull {
     pub draft: bool,
     /// How many open PRs the order's branches have.
     pub open: usize,
+    /// Each of them with its branch, the one that carries the order first, when
+    /// there are several. An earlier Fleet kept their number alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub several: Vec<String>,
     pub base: String,
     pub head: String,
     /// What the base branch asks for, or whatever reported when it asks for nothing.
@@ -471,13 +475,18 @@ fn read(now: &[Value], earlier: &[Value]) -> Result<Option<Read>, String> {
     } else {
         Onto::Tip(text(&base["target"]["oid"])?)
     };
+    let named = all()
+        .filter(is("OPEN"))
+        .map(|pr| Ok(format!("#{} ({})", pr["number"], text(&pr["headRefName"])?)));
+    let named: Vec<String> = named.collect::<Result<_, String>>()?;
     Ok(Some(Read {
         pull: Pull {
             number: pr["number"].as_i64().ok_or("GitHub gave no PR number")?,
             url: text(&pr["url"])?,
             state: text(&pr["state"])?,
             draft: pr["isDraft"] == true,
-            open: all().filter(is("OPEN")).count(),
+            open: named.len(),
+            several: if named.len() > 1 { named } else { Vec::new() },
             base: text(&pr["baseRefName"])?,
             unruled: asked
                 .as_ref()

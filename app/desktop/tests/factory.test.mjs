@@ -119,6 +119,14 @@ test('a sentence inside another one is said in French too', () => {
   assert.equal(say('something new'), 'something new');
 });
 
+test('the open PRs that hold an order are named, with the one that carries it', () => {
+  assert.equal(
+    say('2 open PRs come from its folder: #12 (fleet/a), #15 (fleet/b). Only #12 carries the order. Close any other on GitHub without merging it, since its merge would end the order. Its work can open again from a branch that this folder was never on'),
+    '2 PR ouvertes viennent de son dossier. Les voici : #12 (fleet/a), #15 (fleet/b). L’ordre ne porte que la #12. Ferme toute autre PR sur GitHub sans la fusionner, car sa fusion terminerait l’ordre. Son travail peut repartir d’une branche que ce dossier n’a jamais eue',
+  );
+  assert.equal(say('its branch has 2 open PRs: keep one'), 'Sa branche a 2 PR ouvertes. Gardes-en une seule');
+});
+
 test('a piece that failed is told from one that is only to come', () => {
   const piece = (why, state = 'missing') => ({ name: 'checks.required', state, why });
   assert.ok(fails(piece('build failed')));

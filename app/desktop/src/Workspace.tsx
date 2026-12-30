@@ -595,6 +595,8 @@ export const Workspace = memo(function Workspace(props: Props) {
     setDirect(inside || (recent && to === 'personal'));
     setMoves((n) => n + 1);
     setSpace(to);
+    /** The columns come in the drawing of their space: the conversation has its place back at its own width. */
+    announce(spaces[to]);
   }
 
   /** Under 75rem what is open covers the conversation: going there closes it. */

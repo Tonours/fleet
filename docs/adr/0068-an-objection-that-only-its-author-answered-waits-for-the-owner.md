@@ -9,13 +9,13 @@ affected_components: [crates/fleet/src/daemon, app/desktop]
 
 After the second round of a review, what the agent wrote of each finding stood in for a review ([ADR 0055](0055-an-order-carries-one-change-to-its-merge-on-recorded-evidence.md)). The order was then ready on the word of the author of the change, and its owner read that nothing was missing.
 
-**Two things lift an objection.** A clean review that was told of it, or the owner's merge. Silence does not, and neither does the word of the agent. When the last round blocks and the agent has answered it in words, the order is held for its owner. It stays in `reviewing`, and its PR stays a draft.
+**Two things lift an objection.** A clean review that was told of it, or the owner's merge. Silence does not, and neither does the word of the agent. When the last round blocks and the agent has answered it in words, the order is held for its owner. It stays in `reviewing`, and Fleet leaves its PR as it is, a draft or not.
 
 **The owner comes last.** The hold waits until the agent has given everything else. It does not wait for the archive of the plan, which the agent writes last, nor for the base: it would never come.
 
 **One more check, when the owner asks.** `fleet order retry` starts it, and the record keeps which review and which version it was for. A retry of a failed reviewer starts none. When the check blocks too, the agent answers, then the owner is asked again. Etabli's two rounds stay the limit of what starts by itself.
 
-**A review after a blocking one settles each objection.** It is told them as quoted data, with the first commit that was blocked and the files that changed since, and never what the agent answered. Its report says of each one whether it is answered, and the line of code that shows it. One blocks again in its first words when the report leaves it out, answers it from a line that is not there or was not read, or was asked of a part of it only. This holds for the second round too: it used to be told nothing, so a `GO` that never looked at a finding closed it.
+**A review after a blocking one settles each objection.** It is told them as quoted data, with the first commit that was blocked and the files that changed since, and never what the agent answered. Its report says of each one whether it is answered, and the line of code that shows it. One blocks again in its first words when the report leaves it out, answers it from a line that is not there or of a changed file that was not read, or was asked of a part of it only. A file name that also fits a file that was not read shows nothing. This holds for the second round too: it used to be told nothing, so a `GO` that never looked at a finding closed it.
 
 **A contested Threat review is asked of each later version.** A clean one counts for what changes later, because Logic reads it. Once two rounds in a row blocked, that is not enough.
 

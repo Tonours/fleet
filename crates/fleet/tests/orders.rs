@@ -2961,7 +2961,9 @@ fn a_look_while_a_report_is_read_does_not_end_its_review_twice() {
         while clock.elapsed().as_millis() < 900 {
             made.orders.sweep().await.expect("sweep");
         }
-        assert_eq!(state_of(&made.settled().await, "review.logic"), "given");
+        // The last look can begin before the end of the review, and then counts for nothing.
+        made.settled().await;
+        assert_eq!(state_of(&made.sweep().await, "review.logic"), "given");
         let facts = made.line.env.storage.order_facts(&made.line.id);
         let facts = facts.expect("facts").into_iter();
         let ends = facts.filter(|fact| fact.kind == "review_end" && fact.body["axis"] == "logic");

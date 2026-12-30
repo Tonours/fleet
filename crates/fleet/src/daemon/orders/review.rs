@@ -154,16 +154,22 @@ fn places(text: &str) -> impl Iterator<Item = (&str, usize)> {
     })
 }
 
-/// Whether a text names a line that one of these files has: by its path, by the end
-/// of it, or by where the reviewer had it.
-fn shows(text: &str, files: &[&(String, usize)]) -> bool {
+/// Whether a text names a line that one of these files has and that was read: by its
+/// path, by the end of it, or by where the reviewer had it. An end that several files
+/// share names each of them, and one that was not read is enough to show nothing.
+fn shows(text: &str, files: &[(String, usize)], unread: &[String]) -> bool {
+    let ends = |long: &str, end: &str| {
+        let more = long.strip_suffix(end);
+        more.is_some_and(|more| more.is_empty() || more.ends_with('/') || more.ends_with(MARKS))
+    };
     places(text).any(|(name, line)| {
-        let mut long = (files.iter()).filter(|(_, lines)| (1..=*lines).contains(&line));
-        long.any(|(file, _)| {
-            let more = name.strip_suffix(file.as_str());
-            let more = more.or_else(|| file.strip_suffix(name));
-            more.is_some_and(|more| more.is_empty() || more.ends_with('/') || more.ends_with(MARKS))
-        })
+        let whole = files.iter().map(|(file, _)| file);
+        let whole = whole.filter(|file| ends(name, file));
+        let whole = whole.max_by_key(|file| file.len());
+        let mut named = (files.iter())
+            .filter(|(file, _)| whole.map_or_else(|| ends(file, name), |whole| file == whole));
+        let read = !named.clone().any(|(file, _)| unread.contains(file));
+        read && named.any(|(_, lines)| (1..=*lines).contains(&line))
     })
 }
 
@@ -236,15 +242,13 @@ impl Objections<'_> {
         findings: &mut Vec<Value>,
     ) -> Vec<Value> {
         let rows = settled(answer);
-        let read = files.iter().filter(|(file, _)| !unread.contains(file));
-        let read: Vec<_> = read.collect();
         let all = self.texts.iter().enumerate();
         let stands = all.filter_map(|(at, text)| {
             let mut of = rows.iter().filter(|(number, ..)| *number == at + 1);
             let answers = |(_, state, place): &(usize, &str, &str)| {
                 let state = state.trim_matches(|mark: char| !mark.is_alphabetic());
                 state.eq_ignore_ascii_case("answered")
-                    && shows(place, &read)
+                    && shows(place, files, unread)
                     && !unread.iter().any(|file| names(place, file))
             };
             let mut said: Vec<String> = (of.clone())
@@ -1039,6 +1043,8 @@ impl Orders {
         author: &str,
     ) -> Result<Value, String> {
         let mut intent = self.request(order)?;
+        let facts = self.storage.order_facts(&order.id);
+        let facts = facts.map_err(|error| error.to_string())?;
         let script = self.etabli()?.join("scripts/run-reviewer");
         let tree = self.report_path(&order.id, asked);
         let folder = self.data.join(&order.id);
@@ -1053,8 +1059,7 @@ impl Orders {
             let _alone = self.checkouts.lock().await;
             self.git(&order.repo, &add).await?;
         }
-        let facts = self.storage.order_facts(&order.id);
-        let facts = facts.map_err(|error| error.to_string())?;
+        // From here to its end, nothing returns before the checkout is removed.
         if let Some(told) = told(&facts, asked) {
             let since = self.since(&order.repo, told.head, head).await;
             intent.push_str(&told.ask(kept(asked), &since));
@@ -1105,17 +1110,24 @@ mod tests {
             head: "h",
             texts: vec!["it breaks"],
         };
-        let unread = ["dist/a.js", "dist/b.js"].map(String::from);
+        let unread = ["dist/a.js", "dist/b.js", "app/main.rs", "dist/c.js"].map(String::from);
         let files = [
             "src/a.rs",
+            "main.rs",
+            "app/main.rs",
+            "lib/main.rs",
+            "app/lib.rs",
+            "lib/lib.rs",
             "other-dist/a.js",
             "dist/a.js",
             "dist/b.js",
+            "src/c.js",
             "app/[id]/(b)/a.ts",
             ".ci/a.yml",
             "docs/how to.md",
         ];
-        let files = files.map(|file| (file.to_string(), 20));
+        let mut files = files.map(|file| (file.to_string(), 20)).to_vec();
+        files.extend(["bin/main.rs", "dist/c.js"].map(|file| (file.to_string(), 2)));
         for (rows, settles) in [
             ("| 1 | answered | src/a.rs:12 |", true),
             ("| **#1** | `Answered` | see `src/a.rs`:12-14 |", true),
@@ -1133,8 +1145,17 @@ mod tests {
             ("| 1 | answered | /tmp/logic-2/b.rs:12 |", false),
             ("| 1 | answered | .ci/a.yml:3 |", true),
             ("| 1 | answered | docs/how to.md:3 |", true),
-            ("| 1 | answered | a.js:3 |", true),
+            ("| 1 | answered | a.js:3 |", false),
             ("| 1 | answered | b.js:3 |", false),
+            ("| 1 | answered | c.js:3 |", false),
+            ("| 1 | answered | src/c.js:3 |", true),
+            ("| 1 | answered | other-dist/a.js:3 |", true),
+            ("| 1 | answered | main.rs:3 |", true),
+            ("| 1 | answered | /tmp/logic-2/lib/main.rs:3 |", true),
+            ("| 1 | answered | /tmp/logic-2/app/main.rs:3 |", false),
+            ("| 1 | answered | /tmp/logic-2/bin/main.rs:2 |", true),
+            ("| 1 | answered | /tmp/logic-2/bin/main.rs:3 |", false),
+            ("| 1 | answered | lib.rs:3 |", true),
             ("| 1 | answered | src/a.rs:20 |", true),
             ("| 1 | answered | src/a.rs:21 |", false),
             ("| 1 | answered | note:1 |", false),

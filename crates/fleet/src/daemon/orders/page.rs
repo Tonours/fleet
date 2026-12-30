@@ -81,10 +81,6 @@ fn tally(facts: &[OrderFact], now: i64) -> Value {
         ends.filter(|fact| fact.body["status"] == status && fact.body["axis"] == axis)
             .count()
     };
-    let high = |fact: &&OrderFact| {
-        let found = fact.body["findings"].as_array().into_iter().flatten();
-        found.filter(|found| found["severity"] == "high").count()
-    };
     let ended = facts.iter().filter(|fact| fact.kind == "review_end");
     json!({
         "ms": spent(facts, now),
@@ -93,7 +89,7 @@ fn tally(facts: &[OrderFact], now: i64) -> Value {
         "logic": ends("complete", "logic"),
         "threat": ends("complete", "threat"),
         "failed": ends("void", "logic") + ends("void", "threat"),
-        "high": ended.map(|fact| high(&fact)).sum::<usize>(),
+        "high": ended.map(|fact| review::blocking(&fact.body)).sum::<usize>(),
         "wakes": count("wake"),
         "stalls": count("stalled"),
         "retries": count("retry"),
@@ -111,6 +107,9 @@ fn fact(fact: &OrderFact) -> Value {
         if !fact.body[key].is_null() {
             shown[key] = fact.body[key].clone();
         }
+    }
+    if fact.kind == "review_end" && fact.body["status"] == "complete" {
+        shown["blocking"] = json!(review::blocking(&fact.body));
     }
     shown
 }
@@ -178,6 +177,7 @@ impl Orders {
             "pr": pull.map(|pull| json!({
                 "number": pull.number,
                 "url": pull.url,
+                "head": pull.head,
                 "weakened": pull.weakened,
                 "checks": pull.checks.iter().map(|check| json!({ "name": check.name, "state": check.state })).collect::<Vec<_>>(),
             })),
@@ -260,7 +260,7 @@ impl Orders {
             let order = self.known(&id)?;
             let mut facts = self.storage.order_facts(&id)?;
             facts.retain(|fact| fact.kind != "cost");
-            let (judgement, _) = self.judged(&order)?;
+            let (judgement, pull) = self.judged(&order)?;
             let mut shown = self.row(&order)?;
             let ends = steps(&facts).into_iter();
             shown["steps"] = ends
@@ -285,6 +285,12 @@ impl Orders {
                 review["omitted"] = json!(omitted);
             }
             shown["reviews"] = json!(reviews);
+            // Its owner arbitrates on it: the one text of an agent that a window gets.
+            if let Some(pull) = pull.filter(|_| order.closed_at.is_none())
+                && !judgement.contested.is_empty()
+            {
+                shown["answer"] = json!(review::answer(&facts, &pull).map(|(_, said)| said));
+            }
             shown["missingAtMerge"] =
                 last(&facts, "pull").map_or(Value::Null, |fact| fact.body["missing"].clone());
             let early = facts.len().saturating_sub(FACTS);

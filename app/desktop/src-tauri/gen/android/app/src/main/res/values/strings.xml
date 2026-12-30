@@ -1,4 +1,3 @@
 <resources>
-    <string name="app_name">"Fleet"</string>
-    <string name="main_activity_title">"Fleet"</string>
+    <string name="app_name">Fleet</string>
 </resources>

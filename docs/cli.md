@@ -373,6 +373,8 @@ fleet order abandon o4k2m9x7qa --reason "The plan solves another problem."
 
 `fleet order start` records the order and starts its thread, which writes a plan. The project's file needs `orders: true` ([Configuration](configuration.md#project-files)). The same project, slug, repository and task answer the order already open, with `"created": false`, and start nothing. A task takes at most 64 KiB. The start takes no place in the project's `queue` and does not use its `relay`.
 
+When the task names something the recipe or the project reserves, the answer says what in `reserved`. A name counts as a whole part of a path, such as `skills/fleet/SKILL.md` or `AGENTS.md`, whatever its case, and never as a word of a sentence. The order starts all the same, since the task may only say to leave that file alone. To change it, go through Etabli, outside an order.
+
 The order keeps the text and digest of `workflow/runtime/factory-recipe.json`, read in the Claude home where Etabli installs it. A later recipe does not change an open order. A missing recipe, or one with another `schema_version`, refuses the start.
 
 `fleet order show` lists the open orders: title, phase, thread, and who acts next, with the `projects` that take orders and the `repos` of those that have several. The chief reads it too, and no other session does. With an id it adds each piece of evidence with what it lacks, the PR as last read, and every recorded step.

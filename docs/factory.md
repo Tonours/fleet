@@ -26,6 +26,8 @@ No model decides where an order stands. The daemon reads the plan, the PR, the c
 
 Start one with [`fleet order start`](cli.md#fleet-order-start-fleet-order-show-and-fleet-order-abandon), or with **Nouvel ordre** in [**Usine**](desktop.md#usine). Write the request as you would write a ticket: what must be true once it is done, and what must not change.
 
+Some files and folders are out of reach of an order, such as `.github`: a change to them goes through Etabli, outside an order. **Nouvel ordre** lists them, and both ways to start say when your request names one. Neither holds the start back.
+
 A Linear ticket that you approve can start as an order too, from Linear or from `@fleet fix` in Slack: turn it on for a team in [Linear intake](linear.md#tickets-for-the-factory).
 
 Then leave it. Fleet wakes the agent when something is its to give, asks the reviewers, brings the base in, takes the PR out of draft and tells you. It calls you before that in two cases only: the agent has a question that is yours, or the order is held, with the reason.

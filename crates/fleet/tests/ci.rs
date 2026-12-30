@@ -502,6 +502,20 @@ fn restores_compiled_dependencies_but_never_fleet_itself() {
     );
 }
 
+/// Whether the command of a verdict passes once GitHub gave each expression this value.
+fn passes(command: &str, values: &[(&str, &str)]) -> bool {
+    let mut filled = command.to_string();
+    for (name, value) in values {
+        filled = filled.replace(&format!("${{{{ {name} }}}}"), value);
+    }
+    assert!(!filled.contains("${{"), "{filled}");
+    Command::new("bash")
+        .args(["-e", "-c", &filled])
+        .status()
+        .expect("run the verdict")
+        .success()
+}
+
 #[test]
 fn gives_one_verdict_per_system_from_its_lint_and_every_shard() {
     let workflow = workflow();
@@ -520,19 +534,13 @@ fn gives_one_verdict_per_system_from_its_lint_and_every_shard() {
         }
         let command = steps[0]["run"].as_str().expect("verdict command");
         let passes = |lint: &str, tests: &str, signed: &str| {
-            let filled = command
-                .replace(&format!("${{{{ needs.{system}-lint.result }}}}"), lint)
-                .replace(&format!("${{{{ needs.{system}-tests.result }}}}"), tests)
-                .replace(
-                    &format!("${{{{ join(needs.{system}-tests.outputs.*, ' ') }}}}"),
-                    signed,
-                );
-            assert!(!filled.contains("${{"), "{filled}");
-            Command::new("bash")
-                .args(["-e", "-c", &filled])
-                .status()
-                .expect("run the verdict")
-                .success()
+            let signatures = format!("join(needs.{system}-tests.outputs.*, ' ')");
+            let values = [
+                (&*format!("needs.{system}-lint.result"), lint),
+                (&*format!("needs.{system}-tests.result"), tests),
+                (&*signatures, signed),
+            ];
+            passes(command, &values)
         };
         let shards = shards(&workflow, &format!("{system}-tests"));
         let all = vec!["passed"; shards.len()].join(" ");
@@ -554,6 +562,101 @@ fn gives_one_verdict_per_system_from_its_lint_and_every_shard() {
             assert!(!passes(result, "success", &all), "lint {result}");
             assert!(!passes("success", result, &all), "tests {result}");
         }
+    }
+}
+
+#[test]
+fn gives_one_desktop_verdict_from_both_jobs_on_both_systems() {
+    let desktop = workflow_file("desktop.yml");
+    // With a filter, the check of a pull request that it leaves out waits for ever.
+    assert!(desktop["on"]["pull_request"].is_null());
+    let main = serde_yaml_ng::from_str::<Value>("branches: [main]").expect("trigger");
+    assert_eq!(desktop["on"]["push"], main);
+
+    let verdict = &desktop["jobs"]["desktop"];
+    assert_eq!(verdict["if"].as_str(), Some("${{ always() }}"));
+    assert!(verdict["continue-on-error"].is_null());
+    let jobs = ["interface", "native"];
+    assert_eq!(
+        verdict["needs"],
+        serde_yaml_ng::to_value(jobs).expect("needs")
+    );
+    let step = steps(&desktop, "desktop");
+    assert_eq!(step.len(), 1);
+    for key in ["if", "continue-on-error", "shell"] {
+        assert!(step[0][key].is_null(), "{key} on the verdict");
+    }
+    let command = step[0]["run"].as_str().expect("verdict command");
+    let results = ["success", "failure", "cancelled", "skipped"];
+    // GitHub gives an empty string for a system that signed nothing.
+    let signed = ["passed passed", "passed ", " passed", " "];
+    let mut green = Vec::new();
+    for case in 0..256 {
+        let at = |place: usize| case / 4_usize.pow(u32::try_from(place).expect("place")) % 4;
+        let values = [
+            ("needs.interface.result", results[at(0)]),
+            ("needs.native.result", results[at(1)]),
+            ("join(needs.interface.outputs.*, ' ')", signed[at(2)]),
+            ("join(needs.native.outputs.*, ' ')", signed[at(3)]),
+        ];
+        if passes(command, &values) {
+            green.push(values);
+        }
+    }
+    let all = [
+        ("needs.interface.result", "success"),
+        ("needs.native.result", "success"),
+        ("join(needs.interface.outputs.*, ' ')", "passed passed"),
+        ("join(needs.native.outputs.*, ' ')", "passed passed"),
+    ];
+    assert_eq!(green, [all]);
+
+    for name in jobs {
+        let job = &desktop["jobs"][name];
+        for key in ["if", "continue-on-error"] {
+            assert!(job[key].is_null(), "{key} on {name}");
+        }
+        assert_eq!(job["strategy"]["fail-fast"].as_bool(), Some(false));
+        let steps = steps(&desktop, name);
+        // Both come last: a half of the tests that runs in the background has ended by then.
+        let [before @ .., kept, signature] = steps.as_slice() else {
+            panic!("{name} has no step");
+        };
+        let half = before.iter().find(|step| {
+            let run = step["run"].as_str().unwrap_or_default();
+            run.contains("npm run test:built")
+        });
+        let half = half.expect("a half of the tests");
+        if half["background"].as_bool() == Some(true) {
+            assert!(before.iter().any(|step| step["wait"] == half["id"]));
+        }
+        assert_eq!(kept["if"].as_str(), Some("failure()"));
+        assert_eq!(action(kept), "actions/upload-artifact");
+        assert_eq!(
+            kept["with"]["path"].as_str(),
+            Some("app/desktop/test-results")
+        );
+        for key in ["if", "continue-on-error", "shell"] {
+            assert!(signature[key].is_null(), "{key} on the signature");
+        }
+        let id = signature["id"].as_str().expect("id");
+        for (system, output) in pairs(&job["outputs"]) {
+            assert_eq!(output, format!("${{{{ steps.{id}.outputs.{system} }}}}"));
+            let written = Command::new("bash")
+                .args(["-e", "-c", signature["run"].as_str().expect("signature")])
+                .envs([("RUNNER_OS", system), ("GITHUB_OUTPUT", "/dev/stdout")])
+                .output()
+                .expect("sign");
+            assert_eq!(
+                String::from_utf8_lossy(&written.stdout),
+                format!("{system}=passed\n")
+            );
+        }
+        let systems: Vec<&str> = pairs(&job["outputs"])
+            .iter()
+            .map(|(name, _)| *name)
+            .collect();
+        assert_eq!(systems, ["Linux", "macOS"]);
     }
 }
 

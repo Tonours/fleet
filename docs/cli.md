@@ -573,7 +573,7 @@ Ends a phone: it opens nothing from then on, its lines leave `authorized_keys` a
 
 ### Alerts of a phone
 
-[`[firebase]`](configuration.md#linear-slack-and-phones) names the Firebase project that carries the alerts to your phones ([ADR 0071](adr/0071-the-phone-is-alerted-through-the-owners-firebase-project.md), [terms](spec/phone-link.md#alerts)). The daemon tries it when it starts, and `push` in `fleet status` says what came of it: `off` without `[firebase]`, `connecting`, `ready`, or `failing:` and one of these reasons. The log has one line when a failure starts and one when it ends.
+With [`[firebase]`](configuration.md#linear-slack-and-phones), a paired phone rings when a request waits for you ([ADR 0071](adr/0071-the-phone-is-alerted-through-the-owners-firebase-project.md), [terms](spec/phone-link.md#alerts)). `push` in `fleet status` says how the alerts go: `off` without `[firebase]`, `connecting`, `ready`, or `failing:` and one of these reasons. The log has one line when a failure starts and one when it ends.
 
 | Reason | What to look at |
 | --- | --- |
@@ -585,6 +585,7 @@ Ends a phone: it opens nothing from then on, its lines leave `authorized_keys` a
 | `Google cannot be reached` | The network of this computer. |
 | `Google asks to wait`, `Google is down` | Nothing: Fleet tries again. |
 | `Google refuses the message`, `Google gave an unexpected answer` | Update Fleet. |
+| `phones.json cannot be written` | The data folder. |
 
 After a failure Fleet tries again when Google says, else after 1 minute, then twice as long each time, up to 1 hour. While Google cannot be reached it tries every minute. A change in the keyring needs no restart, a change in `fleet.toml` does.
 

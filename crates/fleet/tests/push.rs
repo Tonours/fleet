@@ -1,5 +1,5 @@
-//! The Firebase project of the owner. A program in the place of `curl` is Google: it keeps each request and answers what
-//! its scripts say.
+//! What the owner's phones are told through Firebase. A program in the place of `curl` is Google: it keeps each request
+//! and answers what its scripts say.
 
 mod common;
 #[path = "common/fixtures.rs"]
@@ -15,15 +15,16 @@ use common::{FleetFixture, google_services, temp_dir, write_fleet, write_program
 use fixtures::bound_herdr;
 use fleet::config::schema::FirebaseConfig;
 use fleet::daemon::daemon::{Daemon, start_daemon};
+use fleet::daemon::interruptions::waiting_for_owner;
 use fleet::daemon::push::{Push, PushOptions};
 use fleet::health::Recorder;
-use fleet::storage::db::{NewQuestion, QuestionFrom, Storage};
+use fleet::storage::db::{NewQuestion, QuestionAnswer, QuestionFrom, Storage};
 use fleet::time::{iso_string, now_ms, skew_clock};
 use platform::{fake_herdr, is_alive, wait_for};
 use ring::rsa::KeyPair;
 use ring::signature::{RSA_PKCS1_2048_8192_SHA256, UnparsedPublicKey};
 use serde_json::{Value, json};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -36,12 +37,15 @@ const SECOND: i64 = 1_000;
 const MINUTE: i64 = 60 * SECOND;
 const HOUR: i64 = 60 * MINUTE;
 
+const PIXEL: &str = "0123456789ab";
+const TABLET: &str = "ba9876543210";
 const PROJECT: &str = "owner-alerts";
 const EMAIL: &str = "sender@owner-alerts.example.com";
 const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 const SEND_URL: &str = "https://fcm.googleapis.com/v1/projects/owner-alerts/messages:send";
 
 /// `token` and `send` hold one answer a line, `<status> [<error code>] [<seconds to wait>]`, and the last one stays.
+/// `during.token` and `during.send` become `phones.json` while Google takes its time.
 const CURL: &str = r#"#!/usr/bin/perl
 use strict;
 my ($dir) = $0 =~ m{^(.*)/};
@@ -54,6 +58,7 @@ put('>>', "$asked.calls", "$call\0");
 open my $script, '<', "$dir/$asked" or die "$asked: $!";
 my ($answer, @rest) = <$script>;
 put('>', $asked, join '', @rest) if @rest;
+rename "$dir/during.$asked", "$dir/phones.json";
 my ($status, $error, $wait) = split ' ', $answer;
 exec '/bin/sleep', '60' if $status eq 'hangs';
 exit 6 if $status eq 'unreachable';
@@ -100,7 +105,11 @@ fn account() -> Value {
     })
 }
 
-/// Google and the keyring, in one place.
+fn phone(id: &str, state: &str, fid: &str) -> Value {
+    json!({"id": id, "name": format!("Phone {id}"), "state": state, "at": "2026-12-30T10:00:00.000Z", "fid": fid})
+}
+
+/// Google, the keyring and the data folder, in one place.
 struct World {
     dir: TempDir,
 }
@@ -131,9 +140,29 @@ impl World {
         fs::read_to_string(self.path(name)).unwrap_or_default()
     }
 
+    fn phones(&self, phones: &[Value]) {
+        self.put("phones.json", &json!(phones).to_string());
+    }
+
+    fn fids(&self) -> Vec<Value> {
+        let phones: Vec<Value> = serde_json::from_str(&self.read("phones.json")).expect("phones");
+        phones.iter().map(|phone| phone["fid"].clone()).collect()
+    }
+
     fn calls(&self, asked: &str) -> Vec<Request> {
         let calls = self.read(&format!("{asked}.calls"));
         calls.split_terminator('\0').map(Request::parse).collect()
+    }
+
+    /// The messages that went to a phone, whatever Google answered.
+    fn messages(&self) -> Vec<Value> {
+        let bodies = self.calls("send").into_iter().map(|call| {
+            assert_eq!(call.url, SEND_URL);
+            serde_json::from_str::<Value>(&call.data).expect("JSON")
+        });
+        bodies
+            .filter(|body| body["validate_only"] != true)
+            .collect()
     }
 
     fn toml(&self, herdr: &Path, section: &str) -> String {
@@ -181,7 +210,15 @@ impl Request {
 /// `said` is what Fleet shows to whoever looks: its arguments, its log and its answers.
 fn assert_nothing_secret(said: &str) {
     let key = PEM.lines().nth(1).expect("a line of the key");
-    for secret in [key, EMAIL, "private", "Bearer", "a-key-of-fleet", "https:"] {
+    for secret in [
+        key,
+        EMAIL,
+        "private",
+        "fid-of",
+        "Bearer",
+        "a-key-of-fleet",
+        "https:",
+    ] {
         assert!(!said.contains(secret), "{secret}: {said}");
     }
 }
@@ -205,9 +242,10 @@ fn ask(storage: &Storage, id: &str) {
     assert!(escalated.expect("escalate"));
 }
 
-/// A whole daemon.
+/// A whole daemon, and its database beside it.
 struct Host {
     setup: Setup,
+    side: Storage,
     daemon: Daemon,
 }
 
@@ -217,10 +255,15 @@ impl Host {
             toml: Some(world.toml(Path::new("/usr/bin/true"), section)),
             ..FleetFixture::default()
         }));
+        let side = open_storage(setup.data_dir().join("fleet.sqlite")).expect("open");
         let mut options = setup.options();
         options.interrupt_sweep_ms = Some(50);
         let daemon = start_daemon(options).await.expect("start");
-        Self { setup, daemon }
+        Self {
+            setup,
+            side,
+            daemon,
+        }
     }
 
     async fn ask(&self, method: &str) -> Value {
@@ -230,21 +273,35 @@ impl Host {
 
 struct Rig {
     world: World,
+    storage: Rc<Storage>,
     lines: Rc<RefCell<Vec<String>>>,
     push: Rc<Push>,
+    /// How many messages [`Rig::told`] gave.
+    seen: Cell<usize>,
 }
 
 impl Rig {
     fn new() -> Self {
         let world = World::new();
+        let storage = open_storage(world.path("fleet.sqlite")).expect("open");
+        storage.begin_run(1).expect("run");
+        let storage = Rc::new(storage);
         let lines = Rc::default();
-        let push = Self::push(&world, &lines);
-        Self { world, lines, push }
+        let push = Self::push(&world, &storage, &lines);
+        Self {
+            world,
+            storage,
+            lines,
+            push,
+            seen: Cell::default(),
+        }
     }
 
-    fn push(world: &World, lines: &Rc<RefCell<Vec<String>>>) -> Rc<Push> {
+    fn push(world: &World, storage: &Rc<Storage>, lines: &Rc<RefCell<Vec<String>>>) -> Rc<Push> {
         let lines = Rc::clone(lines);
         Push::new(PushOptions {
+            storage: Rc::clone(storage),
+            data_dir: world.dir.path().to_path_buf(),
             config: FirebaseConfig {
                 project: PROJECT.into(),
                 sender: "123456789012".into(),
@@ -256,17 +313,18 @@ impl Rig {
             security: common::text(&world.path("security")),
             health: Recorder::new(Rc::new(|_| {}), Rc::new(|| 0)),
             log: Rc::new(move |line| lines.borrow_mut().push(line.to_string())),
+            on_fatal: Rc::new(|error| panic!("fatal: {}", error.message())),
             look_ms: Some(20),
         })
     }
 
     /// Loses everything that the daemon had in memory.
     fn restart(&mut self) {
-        self.push = Self::push(&self.world, &self.lines);
+        self.push = Self::push(&self.world, &self.storage, &self.lines);
     }
 
     async fn look(&self) {
-        self.push.look().await;
+        self.push.look().await.expect("look");
     }
 
     async fn look_after(&self, ms: i64) {
@@ -274,9 +332,61 @@ impl Rig {
         self.look().await;
     }
 
+    fn ask(&self, id: &str) {
+        ask(&self.storage, id);
+        skew_clock(SECOND);
+    }
+
+    fn answer(&self, id: &str) {
+        let answer = QuestionAnswer {
+            key: None,
+            text: Some("yes".to_string()),
+            at: iso_string(now_ms()),
+        };
+        let answered = self.storage.answer_question_by(id, &answer, "owner");
+        assert!(answered.expect("answer"));
+    }
+
+    fn waiting(&self) -> String {
+        let waiting = waiting_for_owner(&self.storage, now_ms());
+        waiting.expect("waiting").join(" ")
+    }
+
+    /// The priority and the state of each message since the last time.
+    fn told(&self) -> Vec<(String, String)> {
+        let messages = self.world.messages();
+        let told = messages[self.seen.replace(messages.len())..].iter();
+        told.map(|body| {
+            let text = |pointer: &str| body.pointer(pointer).and_then(Value::as_str);
+            assert_eq!(text("/message/android/collapse_key"), Some("waiting"));
+            let priority = text("/message/android/priority").expect("priority");
+            let waiting = text("/message/data/waiting").expect("waiting");
+            (priority.to_string(), waiting.to_string())
+        })
+        .collect()
+    }
+
+    /// A phone takes the alerts, and was told that nothing waits.
+    async fn settled() -> Self {
+        let rig = Self::new();
+        rig.world.phones(&[phone(PIXEL, "paired", "fid-of-pixel")]);
+        rig.look().await;
+        assert_eq!(rig.told(), [told("normal", "")]);
+        assert_eq!(rig.push.status(), "ready");
+        rig
+    }
+
     fn log(&self) -> Vec<String> {
         self.lines.borrow().clone()
     }
+}
+
+fn told(priority: &str, waiting: &str) -> (String, String) {
+    (priority.to_string(), waiting.to_string())
+}
+
+fn ids(waiting: &str) -> Vec<&str> {
+    waiting.split_whitespace().collect()
 }
 
 #[test]
@@ -668,6 +778,357 @@ fn the_daemon_asks_google_only_with_a_project_of_the_owner() {
                 let ready = tokio::time::timeout(Duration::from_secs(20), ready).await;
                 ready.expect("ready");
                 assert_eq!(world.calls("send").len(), 1);
+            }
+            host.daemon.stop().await.expect("stop");
+        }
+    });
+}
+
+#[test]
+fn a_new_request_goes_at_once_and_the_rest_waits_three_minutes() {
+    run(async {
+        let rig = Rig::settled().await;
+        rig.look().await;
+        assert!(rig.told().is_empty(), "nothing changed");
+
+        rig.ask("a");
+        rig.look().await;
+        let first = rig.waiting();
+        assert_eq!(ids(&first).len(), 1);
+        assert_eq!(rig.told(), [told("high", &first)]);
+
+        rig.ask("b");
+        rig.ask("c");
+        rig.look().await;
+        let three = rig.waiting();
+        assert_eq!(ids(&three)[0], first, "the oldest is first");
+        assert_eq!(ids(&three).len(), 3);
+        assert_eq!(rig.told(), [told("high", &three)], "several go together");
+
+        rig.answer("a");
+        rig.look_after(3 * MINUTE - 30 * SECOND).await;
+        assert!(rig.told().is_empty());
+        rig.look_after(30 * SECOND).await;
+        let two = rig.waiting();
+        assert_eq!(rig.told(), [told("normal", &two)]);
+
+        rig.answer("b");
+        rig.look().await;
+        assert!(rig.told().is_empty());
+        rig.ask("d");
+        rig.look().await;
+        let now = rig.waiting();
+        assert_eq!(ids(&now).len(), 2);
+        assert_eq!(rig.told(), [told("high", &now)], "with the state of now");
+
+        rig.answer("c");
+        rig.answer("d");
+        rig.look_after(3 * MINUTE).await;
+        assert_eq!(rig.told(), [told("normal", "")]);
+        assert!(rig.log().is_empty());
+    });
+}
+
+#[test]
+fn a_message_holds_ids_and_nothing_of_a_request() {
+    run(async {
+        let rig = Rig::settled().await;
+        rig.ask("a");
+        rig.look().await;
+        let known = rig.waiting();
+        skew_clock(-HOUR);
+        rig.answer("a");
+        rig.look().await;
+        let messages = rig.world.messages();
+        let at = |index: usize| {
+            let at = messages[index]["message"]["data"]["at"].as_str();
+            at.expect("a string").parse::<i64>().expect("milliseconds")
+        };
+        assert!((now_ms() + HOUR - at(1)).abs() < MINUTE);
+        assert!(at(0) < at(1), "each one is later than the one before");
+        assert!(at(1) < at(2), "also when the clock goes back");
+        let expected = |priority: &str, name: &str, value: &str, at: i64| {
+            let mut data = json!({"v": "1", "phone": PIXEL, "at": at.to_string()});
+            data[name] = json!(value);
+            let android = json!({"priority": priority, "collapse_key": name});
+            json!({"message": {"fid": "fid-of-pixel", "android": android, "data": data}})
+        };
+        assert_eq!(
+            messages,
+            [
+                expected("normal", "waiting", "", at(0)),
+                expected("high", "waiting", &known, at(1)),
+                expected("normal", "waiting", "", at(2)),
+            ]
+        );
+    });
+}
+
+#[test]
+fn a_request_that_comes_back_does_not_wake_the_phone_again() {
+    run(async {
+        let rig = Rig::settled().await;
+        rig.ask("a");
+        rig.look().await;
+        let known = rig.waiting();
+        assert_eq!(rig.told(), [told("high", &known)]);
+        rig.storage.set_desktop_quiet(true).expect("quiet");
+        rig.look_after(3 * MINUTE).await;
+        assert_eq!(rig.told(), [told("normal", "")]);
+        rig.storage.set_desktop_quiet(false).expect("not quiet");
+        rig.look().await;
+        assert!(rig.told().is_empty());
+        rig.look_after(3 * MINUTE).await;
+        assert_eq!(rig.told(), [told("normal", &known)]);
+
+        rig.storage.set_desktop_quiet(true).expect("quiet");
+        rig.look().await;
+        rig.storage.set_desktop_quiet(false).expect("not quiet");
+        rig.look_after(3 * MINUTE).await;
+        assert!(rig.told().is_empty(), "it came back before anything went");
+    });
+}
+
+#[test]
+fn a_start_tells_the_state_whatever_it_is() {
+    run(async {
+        let mut rig = Rig::settled().await;
+        rig.ask("a");
+        rig.look().await;
+        let known = rig.waiting();
+        assert_eq!(rig.told(), [told("high", &known)]);
+        rig.restart();
+        assert_eq!(rig.push.status(), "connecting");
+        rig.look().await;
+        assert_eq!(rig.told(), [told("high", &known)]);
+        rig.answer("a");
+        rig.restart();
+        rig.look().await;
+        assert_eq!(rig.told(), [told("normal", "")]);
+    });
+}
+
+#[test]
+fn a_message_that_google_takes_proves_the_setup() {
+    run(async {
+        let rig = Rig::new();
+        rig.world.phones(&[phone(PIXEL, "paired", "fid-of-pixel")]);
+        rig.world.put("send", "503\n200");
+        rig.look().await;
+        assert_eq!(rig.told(), [told("normal", "")]);
+        assert_eq!(rig.push.status(), "ready");
+        rig.look_after(MINUTE).await;
+        assert_eq!(rig.world.calls("send").len(), 2, "no other trial");
+    });
+}
+
+#[test]
+fn a_failure_ends_with_the_state_of_then() {
+    run(async {
+        let rig = Rig::settled().await;
+        rig.world.put("send", "503 UNAVAILABLE");
+        rig.ask("a");
+        rig.look().await;
+        assert_eq!(rig.push.status(), "failing: Google is down");
+        assert_eq!(rig.told().len(), 1);
+        rig.ask("b");
+        rig.look_after(30 * SECOND).await;
+        assert!(rig.told().is_empty(), "a new request waits too");
+        rig.look_after(30 * SECOND).await;
+        assert_eq!(rig.told().len(), 1);
+        rig.answer("a");
+        rig.world.put("send", "200");
+        rig.look_after(2 * MINUTE).await;
+        assert_eq!(rig.told(), [told("high", &rig.waiting())]);
+        assert_eq!(rig.push.status(), "ready");
+        assert_eq!(rig.log().len(), 2);
+
+        rig.world.put("send", "500");
+        rig.ask("c");
+        rig.look().await;
+        rig.look_after(MINUTE).await;
+        assert_eq!(rig.told().len(), 2, "it counts from one minute again");
+    });
+}
+
+#[test]
+fn a_clock_that_goes_back_keeps_a_phone_up_to_date() {
+    run(async {
+        let rig = Rig::settled().await;
+        rig.ask("a");
+        rig.look().await;
+        rig.told();
+        rig.answer("a");
+        rig.look_after(-26 * HOUR).await;
+        assert_eq!(rig.told(), [told("normal", "")]);
+    });
+}
+
+#[test]
+fn an_address_that_google_does_not_know_goes_away() {
+    run(async {
+        for answer in ["404 UNREGISTERED", "403 SENDER_ID_MISMATCH"] {
+            let rig = Rig::settled().await;
+            let tablet = phone(TABLET, "paired", "fid-of-tablet");
+            rig.world
+                .phones(&[phone(PIXEL, "paired", "fid-of-pixel"), tablet.clone()]);
+            rig.ask("a");
+            rig.world.put("send", &format!("{answer}\n200"));
+            rig.look().await;
+            assert_eq!(rig.world.fids(), [Value::Null, json!("fid-of-tablet")]);
+            assert_eq!(rig.told().len(), 2);
+            assert_eq!(rig.push.status(), "ready");
+            assert!(rig.log().is_empty(), "nothing fails");
+            rig.look_after(HOUR).await;
+            assert!(rig.told().is_empty());
+
+            rig.world
+                .phones(&[phone(PIXEL, "paired", "fid-after-that"), tablet]);
+            rig.look().await;
+            assert_eq!(rig.told(), [told("high", &rig.waiting())], "afresh");
+            rig.world.put("send", &format!("{answer}\n200"));
+            let later = [phone(PIXEL, "paired", "fid-given-meanwhile")];
+            rig.world.put("during.send", &json!(later).to_string());
+            rig.ask("b");
+            rig.look().await;
+            assert_eq!(rig.world.fids(), ["fid-given-meanwhile"], "{answer}");
+        }
+    });
+}
+
+#[test]
+fn an_address_stays_after_any_other_answer() {
+    run(async {
+        for answer in [
+            "400 INVALID_ARGUMENT",
+            "401 UNREGISTERED",
+            "403 PERMISSION_DENIED",
+            "404 NOT_FOUND",
+            "500 UNREGISTERED",
+        ] {
+            let rig = Rig::settled().await;
+            rig.world.put("send", answer);
+            rig.ask("a");
+            rig.look().await;
+            assert_eq!(rig.world.fids(), ["fid-of-pixel"], "{answer}");
+            assert!(rig.push.status().starts_with("failing: "), "{answer}");
+        }
+    });
+}
+
+#[test]
+fn an_address_that_cannot_be_taken_away_is_not_tried_at_each_look() {
+    run(async {
+        let rig = Rig::settled().await;
+        fs::create_dir(rig.world.path("phone")).expect("the folder of the link");
+        let link = fs::File::open(rig.world.path("phone")).expect("the folder");
+        link.lock().expect("another process writes");
+        rig.world.put("send", "404 UNREGISTERED");
+        rig.ask("a");
+        rig.look().await;
+        assert_eq!(rig.push.status(), "failing: phones.json cannot be written");
+        assert_eq!(rig.world.fids(), ["fid-of-pixel"]);
+        rig.told();
+        rig.look().await;
+        assert!(rig.told().is_empty());
+        link.unlock().expect("unlock");
+        rig.look_after(MINUTE).await;
+        assert_eq!(rig.world.fids(), [Value::Null]);
+        rig.look().await;
+        assert_eq!(rig.push.status(), "ready");
+    });
+}
+
+#[test]
+fn a_phone_that_the_owner_ends_gets_nothing_more() {
+    run(async {
+        let revoked = phone(PIXEL, "revoked", "fid-of-pixel");
+        let rig = Rig::settled().await;
+        rig.world.phones(std::slice::from_ref(&revoked));
+        rig.ask("a");
+        rig.look().await;
+        assert!(rig.told().is_empty());
+
+        let rig = Rig::settled().await;
+        rig.ask("a");
+        rig.world.put("during.token", &json!([revoked]).to_string());
+        rig.look_after(HOUR).await;
+        assert_eq!(rig.world.calls("token").len(), 2);
+        assert!(rig.told().is_empty(), "between the look and the send");
+    });
+}
+
+#[test]
+fn a_phone_that_google_refuses_does_not_hold_the_other_one() {
+    run(async {
+        let rig = Rig::settled().await;
+        let pixel = phone(PIXEL, "paired", "fid-of-pixel");
+        let tablet = phone(TABLET, "paired", "fid-of-tablet");
+        rig.world.phones(&[pixel.clone(), tablet]);
+        rig.look().await;
+        rig.told();
+        rig.world.put("send", "400\n200");
+        rig.ask("a");
+        rig.look().await;
+        assert_eq!(rig.told().len(), 2);
+        assert_eq!(rig.push.status(), "failing: Google refuses the message");
+        rig.ask("b");
+        rig.look().await;
+        let last = rig.world.messages().pop().expect("a message");
+        assert_eq!(last["message"]["fid"], "fid-of-tablet");
+        assert_eq!(rig.told().len(), 1);
+        assert_eq!(rig.push.status(), "failing: Google refuses the message");
+        rig.look_after(MINUTE).await;
+        assert_eq!(rig.told(), [told("high", &rig.waiting())]);
+        assert_eq!(rig.push.status(), "ready");
+        assert_eq!(rig.log().len(), 2);
+    });
+}
+
+#[test]
+fn a_failure_with_nothing_left_to_say_ends_with_a_trial() {
+    run(async {
+        let rig = Rig::settled().await;
+        rig.world.put("send", "unreachable");
+        rig.ask("a");
+        rig.look().await;
+        rig.answer("a");
+        rig.look_after(MINUTE).await;
+        rig.look().await;
+        assert_eq!(rig.push.status(), "failing: Google cannot be reached");
+        assert_eq!(rig.log().len(), 1);
+        rig.world.put("send", "200");
+        rig.look_after(HOUR).await;
+        assert_eq!(rig.push.status(), "ready");
+        assert_eq!(rig.log().len(), 2);
+        assert_eq!(rig.told().len(), 1, "the phone was told nothing more");
+    });
+}
+
+#[test]
+fn the_daemon_tells_a_phone_what_waits() {
+    run(async {
+        let world = World::new();
+        for section in [String::new(), world.section()] {
+            let host = Host::start(&world, &section).await;
+            world.phones(&[phone(PIXEL, "paired", "fid-of-pixel")]);
+            let phones = host.setup.data_dir().join("phones.json");
+            fs::copy(world.path("phones.json"), phones).expect("phones");
+            ask(&host.side, "a");
+            let waiting = waiting_for_owner(&host.side, now_ms()).expect("waiting");
+            let waiting = json!(waiting.join(" "));
+            if section.is_empty() {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                assert_eq!(world.read("args"), "", "nothing left this host");
+            } else {
+                let is_told = || {
+                    let messages = world.messages();
+                    let mut states = messages
+                        .iter()
+                        .map(|body| &body["message"]["data"]["waiting"]);
+                    states.any(|state| *state == waiting)
+                };
+                wait_for(is_told, 20_000).await;
             }
             host.daemon.stop().await.expect("stop");
         }

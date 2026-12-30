@@ -59,6 +59,7 @@ command -v dpkg-deb >/dev/null 2>&1 || debian=false
 if [ "$window" = true ]; then
 	step ./app/desktop/src-tauri 'cargo clippy --locked --all-targets -- -D warnings'
 	step ./app/desktop/src-tauri 'cargo test --locked'
+	step ./app/desktop/src-tauri 'cargo test --locked --no-default-features --features phone --lib --test phone'
 	step ./app/desktop 'cargo build --manifest-path ../../Cargo.toml --locked --bin fleet-daemon --bin fleet'
 	step ./app/desktop 'node package.mjs'
 	[ "$debian" = false ] || step ./app/desktop 'sh tests/deb.sh'

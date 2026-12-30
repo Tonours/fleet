@@ -30,7 +30,7 @@ A Linear ticket that you approve can start as an order too, from Linear or from 
 
 Then leave it. Fleet wakes the agent when something is its to give, asks the reviewers, brings the base in, takes the PR out of draft and tells you. It calls you before that in two cases only: the agent has a question that is yours, or the order is held, with the reason.
 
-Put one aside with **Suspendre…**, or [`fleet order suspend`](cli.md#fleet-order-suspend-and-fleet-order-resume): it costs nothing more until you take it up again.
+Put one aside with **Suspendre…**, or [`fleet order suspend`](cli.md#fleet-order-suspend-and-fleet-order-resume): Fleet starts nothing more for it until you take it up again. A turn or a review that already runs goes to its end, and its tokens count.
 
 ## When the base requires no check
 
@@ -73,5 +73,6 @@ Every ten closed orders, a model also reads what their agents did and proposes t
 
 - It takes one kind of change, at Etabli's `standard` tier. A change that needs a higher one stops.
 - It deploys nothing.
+- It deletes no order. Operations says [what is kept](operations.md#what-is-kept-of-an-order) and [what model providers receive](operations.md#what-an-order-sends-to-model-providers).
 - Steps marked `declared` are the agent's word, which never lifts what a review blocks on. A demand that a machine can check belongs in the CI of the project.
-- The first orders are a trial. ADR 0055 says when to judge it.
+- The first orders are a trial. ADR 0055 says when to judge it, and [ADR 0066](adr/0066-two-failed-plans-reopen-the-choice-to-build-without-approval.md) which failed plans count. You keep that count by hand.

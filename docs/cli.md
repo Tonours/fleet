@@ -15,7 +15,7 @@ The socket is `FLEET_SOCKET`, else `$FLEET_DATA_DIR/fleet.sock`, else `~/Library
 | 1 | The daemon refused, cannot be reached, or an input file cannot be read, is not JSON (`propose`) or is out of bounds. The reason is on stderr. |
 | 2 | Usage error. The usage of that command follows, or the whole list when no command is given. |
 
-Results are JSON, except these, which print text: `topo`, `control`, `logs`, `queue`, `phone`, `followup list`, a `thread handover` that waits or is cancelled, `watchdog --print-plist` (a launchd plist, on macOS), and help. JSON is indented on a terminal, and on one line in a session (`FLEET_SESSION_ID` is set), when stdout is not a terminal, or with `context --index`. `--compact` or `--pretty` forces one of the two.
+Results are JSON, except these, which print text: `topo`, `control`, `logs`, `queue`, `phone pair`, `phone list`, `phone revoke`, `followup list`, a `thread handover` that waits or is cancelled, `watchdog --print-plist` (a launchd plist, on macOS), and help. JSON is indented on a terminal, and on one line in a session (`FLEET_SESSION_ID` is set), when stdout is not a terminal, or with `context --index`. `--compact` or `--pretty` forces one of the two.
 
 An error says the cause first, then the next step when one holds for the caller: ``fleet: unknown thread t9; `fleet context` lists the live threads``. A session reads ``; `fleet context`, if you may run it, lists the live threads``: what it may run depends on its harness and its `allow` list. These pages quote only the cause.
 

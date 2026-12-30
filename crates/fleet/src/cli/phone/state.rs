@@ -102,7 +102,8 @@ impl Connection {
 }
 
 /// Records a connection of a phone, for [`cut`]. With the decision key it is `false` the second time: the first
-/// bridge took the one place that the connection has.
+/// bridge took the one place that the connection has. Ask [`is_paired`] after it: a revocation then either finds the
+/// connection or is read.
 pub(super) fn enter(
     places: &Places,
     id: &str,

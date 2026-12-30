@@ -68,13 +68,13 @@ pub(super) fn run(
     let Some(connection) = Connection::current() else {
         return refuse("only sshd starts the bridge of a phone");
     };
-    if !state::is_paired(places, phone) {
-        return refuse(UNPAIRED);
-    }
     match state::enter(places, phone, key, connection) {
         Ok(true) => {}
         Ok(false) => return refuse("this connection has already had its decision"),
         Err(error) => return refuse(&format!("the connection cannot be recorded: {error}")),
+    }
+    if !state::is_paired(places, phone) {
+        return refuse(UNPAIRED);
     }
     let bridge = Bridge {
         places,

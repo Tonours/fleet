@@ -22,4 +22,9 @@ class MainActivity : TauriActivity() {
     super.onConfigurationChanged(newConfig)
     enableEdgeToEdge()
   }
+
+  /** Back ends here with nothing open. Closing would stop the process, and a quick return with it. */
+  override fun finishAfterTransition() {
+    moveTaskToBack(true)
+  }
 }

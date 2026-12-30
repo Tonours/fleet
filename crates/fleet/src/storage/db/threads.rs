@@ -1,6 +1,15 @@
 //! Threads: records, state, branches, handovers, specialists and the prune pass.
 use super::*;
 
+/// What a thread has to do with a start sent between machines.
+#[derive(Clone, Copy)]
+pub(crate) enum DispatchLink<'a> {
+    /// Another machine asked for it.
+    Receipt(&'a str),
+    /// It replaces the start this hub had sent.
+    TakeOver(&'a str),
+}
+
 impl Storage {
     pub(crate) fn watchdog_ids(&self) -> Result<Vec<String>, StorageError> {
         self.with("read watchdog candidates",|conn|query_all(conn,"SELECT id FROM threads WHERE state IN ('working','failed') ORDER BY created_at,rowid",[],|row|row.get(0)))
@@ -26,7 +35,7 @@ impl Storage {
         thread: &NewThread,
         slack: Option<&SlackStart>,
     ) -> Result<ThreadRecord, StorageError> {
-        self.record_thread_for(thread, slack, None, None, None, None, None)
+        self.record_thread_for(thread, slack, None, None, None, None, None, None)
     }
 
     /// Records the thread queued start `item` becomes and sets the item
@@ -37,7 +46,7 @@ impl Storage {
         thread: &NewThread,
         item: &str,
     ) -> Result<ThreadRecord, StorageError> {
-        self.record_thread_for(thread, None, Some(item), None, None, None, None)
+        self.record_thread_for(thread, None, Some(item), None, None, None, None, None)
     }
 
     /// Records the thread of `order` and admits the order with it, in one transaction.
@@ -46,7 +55,45 @@ impl Storage {
         thread: &NewThread,
         order: &NewOrder,
     ) -> Result<ThreadRecord, StorageError> {
-        self.record_thread_for(thread, None, None, None, None, None, Some(order))
+        self.record_thread_for(thread, None, None, None, None, None, Some(order), None)
+    }
+
+    /// Records the thread that this hub starts itself in place of its own
+    /// unconfirmed `dispatch`, which it closes in the same transaction.
+    pub fn record_taken_over_thread(
+        &self,
+        thread: &NewThread,
+        dispatch: &str,
+    ) -> Result<ThreadRecord, StorageError> {
+        self.record_thread_for(
+            thread,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(DispatchLink::TakeOver(dispatch)),
+        )
+    }
+
+    /// Records the thread that another machine's `dispatch` asked for, with
+    /// its receipt, in one transaction. Refused once the dispatch is settled.
+    pub fn record_dispatched_thread(
+        &self,
+        thread: &NewThread,
+        dispatch: &str,
+    ) -> Result<ThreadRecord, StorageError> {
+        self.record_thread_for(
+            thread,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(DispatchLink::Receipt(dispatch)),
+        )
     }
 
     /// Recheck the original specialist event and bind its worker in the admission transaction.
@@ -66,7 +113,16 @@ impl Storage {
         guard: Option<&SpecialistStart>,
     ) -> Result<ThreadRecord, StorageError> {
         let url = format!("https://github.com/{repo}/pull/{number}");
-        self.record_thread_for(thread, None, None, guard, Some((number, &url)), None, None)
+        self.record_thread_for(
+            thread,
+            None,
+            None,
+            guard,
+            Some((number, &url)),
+            None,
+            None,
+            None,
+        )
     }
 
     pub fn thread_pr_target(&self, thread: &str) -> Result<Option<String>, StorageError> {
@@ -89,8 +145,9 @@ impl Storage {
         target: Option<(i64, &str)>,
         mission: Option<(&MissionBinding, Option<&str>)>,
         order: Option<&NewOrder>,
+        dispatch: Option<DispatchLink>,
     ) -> Result<ThreadRecord, StorageError> {
-        self.with("record thread", |conn| transaction(conn, guard.is_some() || mission.is_some() || order.is_some(), || {
+        self.with("record thread", |conn| transaction(conn, true, || {
             if let Some(guard) = guard {
                 let status = guard.status_on(conn, true)?;
                 if status == Followup::Busy {
@@ -103,6 +160,14 @@ impl Storage {
             }
             if matches!(slack, Some(SlackStart::Review(review) | SlackStart::ReviewAgain(review) | SlackStart::ReviewRetry { review, .. }) if review.thread != thread.id || thread.kind != Some(ThreadKind::Discussion)) {
                 return Err(Failure::Message("a Slack review must bind its admitted discussion".into()));
+            }
+            if let Some(DispatchLink::TakeOver(dispatch)) = dispatch {
+                dispatches::take_over_on(conn, dispatch, thread)?;
+            }
+            dispatches::slug_free_on(conn, &thread.project, &thread.slug)?;
+            dispatches::replace_failed_on(conn, &thread.project, &thread.slug)?;
+            if dispatch.is_some() {
+                dispatches::no_thread_on(conn, &thread.project, &thread.slug)?;
             }
             let at = now();
             execute(
@@ -127,6 +192,9 @@ impl Storage {
                     thread.done_when,
                 ],
             )?;
+            if let Some(DispatchLink::Receipt(dispatch)) = dispatch {
+                dispatches::insert_receipt_on(conn, dispatch, &thread.id, &at)?;
+            }
             if let Some((link, request)) = mission {
                 if let Some(key) = request
                     && execute(conn,
@@ -188,6 +256,19 @@ impl Storage {
             }
             thread_by_id(conn, &thread.id)
         }))
+    }
+
+    /// Threads whose agent is at work or waits for an answer, workers
+    /// included.
+    pub fn running_threads(&self) -> Result<u64, StorageError> {
+        self.with("count running threads", |conn| {
+            Ok(query_value::<i64>(
+                conn,
+                "SELECT count(*) FROM threads WHERE state IN ('starting', 'working', 'blocked')",
+                [],
+            )?
+            .map_or(0, i64::unsigned_abs))
+        })
     }
 
     pub fn set_thread_plan(&self, id: &str) -> Result<(), StorageError> {

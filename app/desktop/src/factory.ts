@@ -46,6 +46,8 @@ export interface OrderRow {
   phase: OrderPhase;
   who: 'agent' | 'owner' | 'fleet' | 'github' | 'nobody';
   action: string;
+  /** Since when it waits for its owner, when something dates it. Older daemons leave it out. */
+  waitsSince?: number;
   hold: string | null;
   /** Why its owner put it aside. */
   suspended?: string | null;
@@ -409,8 +411,14 @@ export function took({ plans, versions, logic, threat, failed, high, wakes, stal
   return counts.filter(([n]) => n > 0).map(([n, one, many]) => plural(n, one, many));
 }
 
-/** What waits for the owner comes first. */
-export const ranked = (orders: OrderRow[]) => [...orders].sort((a, b) => Number(b.who === 'owner') - Number(a.who === 'owner'));
+/** Since when an order waits for the owner, else when it last moved. */
+export const sinceOf = ({ waitsSince, movedAt, createdAt }: OrderRow) => waitsSince ?? movedAt ?? createdAt;
+
+/** What waits for the owner comes first, the one that has waited longest before the others. */
+export function ranked(orders: OrderRow[]): OrderRow[] {
+  const rank = (order: OrderRow) => (order.who === 'owner' ? sinceOf(order) : Number.MAX_SAFE_INTEGER);
+  return [...orders].sort((a, b) => rank(a) - rank(b));
+}
 
 /** An improvement that goes on outside of any order: its agent is at it, or its PR is open. */
 export interface Improving {

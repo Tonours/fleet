@@ -1,11 +1,13 @@
 //! What a window shows of the orders: the ones that go on, the last ones that
 //! closed, and one of them in full with what its steps cost.
 
-use super::{Orders, last, review};
+use super::judge::{Judgement, judge};
+use super::look::Pull;
+use super::{Asked, Orders, asked, last, review};
 use crate::daemon::asks::{optional_text, record, text};
 use crate::daemon::projects::only;
 use crate::daemon::socket::{CallError, CallResult};
-use crate::storage::db::{Order, OrderFact, OrderPhase};
+use crate::storage::db::{Order, OrderFact, OrderPhase, ThreadState};
 use crate::time::{iso_string, now_ms, parse_ms};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -51,6 +53,35 @@ fn asides(facts: &[OrderFact], now: i64) -> Vec<(i64, i64)> {
     }
     asides.extend(since.map(|from| (from, now)));
     asides
+}
+
+/// Since when an order is held: the first of its last facts that each leave it so.
+fn held_since(asked: &Asked, facts: &[OrderFact]) -> Option<i64> {
+    let held = |facts: &[OrderFact]| {
+        let pull = last(facts, "pull").map(|fact| fact.body["pull"].clone());
+        let pull = pull.and_then(|pull| serde_json::from_value::<Pull>(pull).ok());
+        judge(&asked.owed(pull.as_ref()), facts, pull.as_ref())
+            .hold
+            .is_some()
+    };
+    let all = (0..facts.len()).rev();
+    let first = all.take_while(|at| held(&facts[..=*at])).last()?;
+    parse_ms(&facts[first].observed_at)
+}
+
+/// Since when a ready order can be merged: the first time this very change was ready,
+/// out of draft and not put aside. A base that Fleet brings in is no other change.
+fn ready_since(facts: &[OrderFact]) -> Option<i64> {
+    let ready = |fact: &&OrderFact| fact.body["phase"] == "ready";
+    let this = &facts.iter().rfind(ready)?.body["pull"]["change"];
+    let same = |fact: &OrderFact| fact.body["pull"]["change"] == *this;
+    let first = facts.iter().position(|fact| ready(&fact) && same(fact))?;
+    let mut then = facts[first..].iter();
+    let out = then.find(|fact| fact.body["pull"]["draft"] == false);
+    let out = last(facts, "opened").or(out);
+    let since = [Some(&facts[first]), out, last(facts, "resume")];
+    let since = since.into_iter().flatten();
+    since.filter_map(|fact| parse_ms(&fact.observed_at)).max()
 }
 
 /// How long the order stayed in each phase, in milliseconds, without the time it
@@ -143,11 +174,44 @@ impl Orders {
             .collect()
     }
 
+    /// Since when an order that waits for its owner does, when something dates it.
+    fn waits_since(
+        &self,
+        order: &Order,
+        judgement: &Judgement,
+        facts: &[OrderFact],
+    ) -> CallResult<Option<i64>> {
+        if judgement.hold.is_some() {
+            let asked = asked(&order.recipe).map_err(CallError::other)?;
+            return Ok(held_since(&asked, facts));
+        }
+        if order.phase == OrderPhase::Ready {
+            return Ok(ready_since(facts));
+        }
+        let Some(thread) = self.storage.thread(&order.thread)? else {
+            return Ok(None);
+        };
+        let turned = thread.resolved_at.unwrap_or(thread.updated_at);
+        let at = match thread.state {
+            ThreadState::Blocked => {
+                let open = self.storage.open_thread_question(&thread.id)?;
+                let open = open.map(|id| self.storage.question(&id)).transpose()?;
+                open.flatten().map_or(turned, |asked| asked.created_at)
+            }
+            ThreadState::Starting | ThreadState::Sleeping => {
+                turned.max(self.storage.paused_since()?.unwrap_or_default())
+            }
+            _ => turned,
+        };
+        Ok(parse_ms(&at))
+    }
+
     fn row(&self, order: &Order) -> CallResult<Value> {
         let shown = self.summary(order)?;
         let (judgement, pull) = self.judged(order)?;
         let facts = self.storage.order_facts(&order.id)?;
         let closed = order.closed_at.is_some();
+        let waits = shown["next"]["who"] == "owner";
         let asked = self.storage.order_slug_asked(&order.id)?;
         // A window offers what this daemon can do, and no more.
         let acts = match (closed, &judgement.suspended) {
@@ -167,6 +231,7 @@ impl Orders {
             "phase": order.phase,
             "who": shown["next"]["who"],
             "action": shown["next"]["action"],
+            "waitsSince": if waits { self.waits_since(order, &judgement, &facts)? } else { None },
             "hold": if closed { Value::Null } else { shown["hold"].clone() },
             "suspended": if closed { Value::Null } else { shown["suspended"].clone() },
             "caution": shown["caution"],

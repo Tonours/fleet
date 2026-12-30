@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { changes, mistakes, refusal, slugOf, troubleOf, written } from '../src/line.ts';
-import { age, draftOf, factText, fails, isContested, sameAs, costOf, say, span } from '../src/factory.ts';
+import { age, draftOf, factText, fails, isContested, ranked, sameAs, costOf, say, span } from '../src/factory.ts';
 import { cautionOf, detailed, doing, flowOf, main, tell, wayBack } from '../src/flow.ts';
 
 const daemon = (file) => readFileSync(new URL('../../../crates/fleet/src/daemon/' + file, import.meta.url), 'utf8');
@@ -190,6 +190,14 @@ test('an order whose base requires no check says that its proof is weaker', () =
     assert.match(cautionOf(order('ready', { ...other, caution, pr })), /change sa CI/);
   // An older daemon holds every order of such a branch.
   assert.match(say('main requires no status check, so nothing proves the change: add a rule on GitHub'), /^main n’exige aucun contrôle/);
+});
+
+test('of what waits for the owner the oldest comes first, and the others stay in their order', () => {
+  const row = (id, who, movedAt, waitsSince) => ({ id, who, createdAt: 0, movedAt, waitsSince });
+  const orders = [
+    row('its agent', 'agent', 9), row('new', 'owner', 1, 8), row('its reviewer', 'fleet', 5), row('old', 'owner', 9, 2), row('of an older daemon', 'owner', 4),
+  ];
+  assert.deepEqual(ranked(orders).map(({ id }) => id), ['old', 'of an older daemon', 'new', 'its agent', 'its reviewer']);
 });
 
 test('lengths and facts are said in words', () => {

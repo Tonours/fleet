@@ -7,7 +7,7 @@ import { useBack } from './back';
 import { dateLabel, dated } from './board';
 import type { Member, Scope } from './desktop';
 import { providerLabel, type DiscussionAction } from './Conversation';
-import { improvementsOf, improvingOf, ordersOf, ranked, waitingIn, type OrderRow } from './factory';
+import { improvementsOf, improvingOf, ordersOf, ranked, sinceOf, waitingIn, type OrderRow } from './factory';
 import { Improvements } from './FactoryImproving';
 import { Acts, LineEditor, NewOrder } from './FactoryLine';
 import { Studied } from './FactoryStudy';
@@ -90,12 +90,13 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
   /** What a view shows can leave while it is open. */
   const there = { open: true, closed: past.rows.length > 0, study: !!studied, lines: own, new: own };
   const view = !page || there[chosen] ? chosen : 'open';
-  const open = page?.open ?? [];
+  const open = ranked(page?.open ?? []);
+  const oldest = open.find(({ who }) => who === 'owner');
   const members = scope.board.desktop.missions.flatMap((mission) => mission.members);
   const improving = improvingOf(page, scope.board);
   const waiting = waitingIn(page, scope.board);
   /** The one being read stays when it closes, until the owner goes elsewhere. */
-  const had = view === 'closed' ? past.rows : [...ranked(open), ...past.rows.filter(({ id }) => id === picked)];
+  const had = view === 'closed' ? past.rows : [...open, ...past.rows.filter(({ id }) => id === picked)];
   const listed = view === 'open' || view === 'closed';
   const first = had.find(({ id }) => id === picked) ?? had[0];
   /** An older one, that a link leads to: its own reading gives its line. */
@@ -254,7 +255,12 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
                   {one.closedAt !== null ? (
                     <span className="shrink-0 text-muted-foreground tabular-nums">{dateLabel(one.closedAt, now)}</span>
                   ) : (
-                    !offline && <Since at={one.movedAt} skew={skew} />
+                    !offline && (
+                      <span className="shrink-0 text-muted-foreground">
+                        {mine && <span className="phone:sr-only">depuis </span>}
+                        <Since at={sinceOf(one)} skew={skew} />
+                      </span>
+                    )
                   )}
                 </span>
               </li>
@@ -368,6 +374,11 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
             ? 'Usine'
             : [open.length && ordersOf(open.length), improving.length && improvementsOf(improving.length)].filter(Boolean).join(' et ') || 'Rien en cours'}
           {waiting > 0 && `, ${waiting} pour toi`}
+          {oldest && !offline && (
+            <span className="font-normal text-muted-foreground">
+              {waiting > 1 && ', le premier'} depuis <Since at={sinceOf(oldest)} skew={skew} />
+            </span>
+          )}
         </h1>
         {views.length > 1 && (
           <nav aria-label="Vues de l’usine" className="flex flex-wrap gap-1">

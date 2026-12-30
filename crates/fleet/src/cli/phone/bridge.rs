@@ -484,6 +484,7 @@ mod tests {
             (plain("restart"), "forbidden", "forbidden"),
             (plain("mode-set"), "forbidden", "forbidden"),
             (plain("phone-pair"), "forbidden", "forbidden"),
+            (plain("phone-test"), "forbidden", "forbidden"),
             (plain("phone-push"), "error", "forbidden"),
             (
                 with("phone-attachment-read", json!({"path": "/etc/hosts"})),

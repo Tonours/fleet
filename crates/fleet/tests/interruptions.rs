@@ -20,7 +20,7 @@ use fixtures::{bound_herdr, raw_rows, storage_error};
 use fleet::config::schema::{HarnessKind, HarnessProfile};
 use fleet::daemon::daemon::{DaemonOneShotResult, OneShotRequest, start_daemon};
 use fleet::daemon::interruptions::{
-    Interruptions, InterruptionsOptions, SpendOptions, create_interruptions,
+    Interruptions, InterruptionsOptions, SpendOptions, create_interruptions, waiting_for_owner,
 };
 use fleet::daemon::panes::{PanePromptResult, PaneRequest, PaneStartResult, PaneStatus};
 use fleet::daemon::socket::CallError;
@@ -30,14 +30,15 @@ use fleet::runtime::AgentStatus;
 use fleet::runtime::herdr::{HerdrOptions, create_herdr};
 use fleet::storage::db::{
     EventChanges, EventKind, NewAsk, NewEvent, NewProposal, NewQuestion, NewReview, NewThread,
-    NewTicket, PaneFields, PrState, ProposalDecision, ProposalStatus, QuestionFrom, RejectReason,
-    ReviewState, Storage, ThreadFields, ThreadPr, ThreadState, TicketPatch, TicketState,
+    NewTicket, PaneFields, PrState, ProposalDecision, ProposalStatus, QuestionAnswer, QuestionFrom,
+    RejectReason, ReviewState, Storage, ThreadFields, ThreadPr, ThreadState, TicketPatch,
+    TicketState,
 };
 use fleet::time::iso_string;
 use platform::{fake_herdr, install_fake_harness, wait_for};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -2681,4 +2682,270 @@ fn mute_during_delivery(operational: bool, expected: &str) {
         });
         assert_eq!(rig.lines(), vec![expected]);
     });
+}
+
+fn waiting(storage: &Storage) -> Vec<String> {
+    waiting_for_owner(storage, now()).expect("waiting")
+}
+
+fn ids(storage: &Storage) -> BTreeSet<String> {
+    waiting(storage).into_iter().collect()
+}
+
+fn answer(storage: &Storage, id: &str) {
+    let answer = QuestionAnswer {
+        key: None,
+        text: Some("yes".to_string()),
+        at: iso(now()),
+    };
+    assert!(storage.answer_question(id, &answer).expect("answer"));
+}
+
+fn left_to_the_owner(storage: &Storage, proposal: &str) {
+    storage
+        .mark_decider(&[], &[proposal.to_string()], &[], &iso(now()))
+        .expect("the decider leaves it");
+}
+
+/// Nobody knows whether an approved proposal was done.
+fn lose(storage: &Storage, proposal: &str) {
+    storage.begin_effect(proposal).expect("begin effect");
+    let lost = fleet::storage::db::EffectEnd::Unknown;
+    storage
+        .end_effect(proposal, lost, &Default::default(), &iso(now()))
+        .expect("end effect");
+}
+
+fn settle(storage: &Storage, proposal: &str) {
+    let settled = storage.settle_proposal(proposal, ProposalStatus::Done, &iso(now()), "cli");
+    assert!(settled.expect("settle"));
+}
+
+fn event(kind: EventKind, subject: &str, body: Value) -> NewEvent {
+    NewEvent {
+        kind,
+        subject: subject.to_string(),
+        body,
+        thread: None,
+    }
+}
+
+/// Tells that an order waits for its owner, in the place of what was told of it before.
+fn hold_order(storage: &Storage, why: Option<&str>) {
+    let told = storage.open_events().expect("events").into_iter();
+    let body = |why| json!({"why": "order", "slug": "sum", "project": "p1", "error": why});
+    let changes = EventChanges {
+        closes: told
+            .filter(|event| event.subject == "order:o1")
+            .map(|event| (event.id, "Order goes on".to_string()))
+            .collect(),
+        events: Vec::from_iter(why.map(|why| event(EventKind::Thread, "order:o1", body(why)))),
+        ..EventChanges::default()
+    };
+    storage.apply_events(&changes, &iso(now())).expect("events");
+}
+
+type Step = fn(&Storage);
+
+/// Each kind of request that waits for the owner, and what settles it.
+const REQUESTS: [(&str, Step, Step); 5] = [
+    (
+        "an escalated question",
+        |db| ask_escalated(db, &asked("Q1", Some("ex"), now()), "really?"),
+        |db| answer(db, "Q1"),
+    ),
+    (
+        "a question open for 15 minutes",
+        |db| {
+            let old = asked("Q2", Some("ex"), now() - 15 * MINUTE);
+            db.record_question(&old).expect("question");
+        },
+        |db| answer(db, "Q2"),
+    ),
+    (
+        "a proposal left to the owner",
+        |db| {
+            db.record_proposal(&proposal("P1")).expect("proposal");
+            left_to_the_owner(db, "P1");
+        },
+        |db| {
+            let rejected = decision(Some(RejectReason::Wrong));
+            db.decide_proposal("P1", ProposalStatus::Rejected, &rejected)
+                .expect("reject");
+        },
+    ),
+    (
+        "an effect whose outcome is unknown",
+        |db| {
+            ended(db, "U1", "unknown");
+            left_to_the_owner(db, "U1");
+        },
+        |db| settle(db, "U1"),
+    ),
+    (
+        "an order held for the owner",
+        |db| hold_order(db, Some("its PR is closed")),
+        |db| hold_order(db, None),
+    ),
+];
+
+#[test]
+fn a_phone_hears_of_what_the_owner_can_settle_and_of_nothing_else() {
+    let seeded = seeded();
+    let storage = &*seeded.storage;
+    storage
+        .record_question(&asked("young", Some("ex"), now() - 14 * MINUTE))
+        .expect("question");
+    ask_escalated(storage, &asked("answered", Some("ex"), now()), "really?");
+    answer(storage, "answered");
+    storage
+        .record_proposal(&proposal("with the decider"))
+        .expect("proposal");
+    ended(storage, "lost, with the decider", "unknown");
+    let pr = json!({"repo": "o/r", "number": 7, "url": "https://github.com/o/r/pull/7", "title": "Fix it"});
+    let news = EventChanges {
+        events: vec![
+            event(EventKind::Red, "o/r#7", pr.clone()),
+            event(EventKind::Ready, "o/r#8", pr),
+            event(EventKind::Report, "report:day", json!({"text": "done"})),
+            event(EventKind::Thread, "thread:t1", json!({"why": "failed"})),
+        ],
+        ..EventChanges::default()
+    };
+    let told = storage.apply_events(&news, &iso(now())).expect("events");
+    assert_eq!(told.len(), 4);
+    assert_eq!(waiting(storage), Vec::<String>::new());
+
+    let mut known = BTreeSet::new();
+    for (what, ask, _) in REQUESTS {
+        ask(storage);
+        let all = ids(storage);
+        assert_eq!(all.len(), known.len() + 1, "{what}");
+        assert!(all.is_superset(&known), "{what} changes no other id");
+        known = all;
+    }
+    for id in &known {
+        let is_opaque = id.len() == 16 && id.bytes().all(|b| b"0123456789abcdef".contains(&b));
+        assert!(is_opaque, "{id}");
+    }
+    for (what, _, settle) in REQUESTS {
+        settle(storage);
+        let rest = ids(storage);
+        assert_eq!(rest.len(), known.len() - 1, "{what}");
+        assert!(rest.is_subset(&known), "{what} changes no other id");
+        known = rest;
+    }
+}
+
+#[test]
+fn silence_leaves_a_phone_an_incident_and_an_unknown_outcome() {
+    let seeded = seeded();
+    let storage = &*seeded.storage;
+    for (_, ask, _) in REQUESTS {
+        ask(storage);
+    }
+    let incident = NewQuestion {
+        chain: "review-failed".to_string(),
+        ..asked("I1", Some("ex"), now())
+    };
+    ask_escalated(storage, &incident, "the review failed");
+    let all = ids(storage);
+    storage.set_desktop_quiet(true).expect("silence");
+    assert_eq!(ids(storage).len(), 2);
+    answer(storage, "I1");
+    assert_eq!(ids(storage).len(), 1);
+    settle(storage, "U1");
+    assert_eq!(ids(storage).len(), 0);
+    storage.set_desktop_quiet(false).expect("no silence");
+    let back = ids(storage);
+    assert_eq!(back.len(), all.len() - 2);
+    assert!(back.is_subset(&all), "what waited keeps its id");
+}
+
+#[test]
+fn an_id_changes_when_the_owner_has_to_be_told_again() {
+    let seeded = seeded();
+    let storage = &*seeded.storage;
+    let only = || {
+        let ids = waiting(storage);
+        assert_eq!(ids.len(), 1);
+        ids[0].clone()
+    };
+    ask_escalated(storage, &asked("Q1", Some("ex"), now()), "first");
+    let asked_once = only();
+    let later = waiting_for_owner(storage, now() + 48 * HOUR).expect("waiting");
+    assert_eq!(later, std::slice::from_ref(&asked_once), "it still waits");
+    assert!(storage.withdraw_question("Q1").expect("withdraw"));
+    assert_eq!(waiting(storage), Vec::<String>::new());
+    storage
+        .ask_question(&asked("Q1", Some("ex"), now()), false, false)
+        .expect("ask again");
+    escalate(storage, "Q1", "second");
+    assert_ne!(only(), asked_once);
+    answer(storage, "Q1");
+
+    storage.record_proposal(&proposal("P1")).expect("proposal");
+    left_to_the_owner(storage, "P1");
+    let proposed = only();
+    storage
+        .decide_proposal("P1", ProposalStatus::Approved, &decision(None))
+        .expect("approve");
+    assert_eq!(waiting(storage), Vec::<String>::new());
+    lose(storage, "P1");
+    assert_ne!(only(), proposed);
+    settle(storage, "P1");
+
+    hold_order(storage, Some("its PR is closed"));
+    let held = only();
+    hold_order(storage, Some("no review can run"));
+    assert_ne!(only(), held);
+}
+
+/// All of them are a day old. They reach the owner one after the other.
+#[test]
+fn a_phone_hears_of_the_hundred_newest_requests_in_their_order() {
+    let seeded = seeded();
+    let storage = &*seeded.storage;
+    storage.record_proposal(&proposal("P1")).expect("proposal");
+    storage
+        .mark_decider(&[], &["P1".to_string()], &[], &iso(now() - 3 * HOUR))
+        .expect("the decider leaves it");
+    let oldest = waiting(storage);
+    for minutes in 1..=100 {
+        let question = asked(&format!("Q{minutes}"), Some("ex"), now() - DAY);
+        storage.record_question(&question).expect("question");
+        let at = iso(now() - minutes * MINUTE);
+        let left = storage.escalate_question(&question.id, "really?", None, &at);
+        assert!(left.expect("escalate"));
+    }
+    let first = waiting(storage);
+    assert_eq!(first.len(), 100);
+    assert!(!first.contains(&oldest[0]), "a proposal left hours ago");
+
+    storage.record_proposal(&proposal("P2")).expect("proposal");
+    left_to_the_owner(storage, "P2");
+    let next = waiting(storage);
+    assert_eq!(next.len(), 100);
+    assert_eq!(next[..99], first[1..], "the oldest leaves");
+    assert!(!first.contains(&next[99]), "the newest comes in last");
+
+    storage
+        .decide_proposal(
+            "P2",
+            ProposalStatus::Rejected,
+            &decision(Some(RejectReason::Wrong)),
+        )
+        .expect("reject");
+    answer(storage, "Q50");
+    let last = waiting(storage);
+    assert_eq!(last.len(), 100);
+    assert_eq!(last[0], oldest[0], "it comes back once there is room");
+
+    storage
+        .decide_proposal("P1", ProposalStatus::Approved, &decision(None))
+        .expect("approve");
+    lose(storage, "P1");
+    let lost = waiting(storage);
+    assert_eq!(lost[..99], last[1..]);
+    assert!(!last.contains(&lost[99]), "its effect got lost just now");
 }

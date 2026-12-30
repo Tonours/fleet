@@ -2229,11 +2229,14 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
     });
     let push = config.firebase.clone().map(|firebase| {
         super::push::Push::new(super::push::PushOptions {
+            storage: Rc::clone(&storage),
+            data_dir: options.data_dir.clone(),
             config: firebase,
             curl: config.binaries.curl().to_string(),
             security: config.binaries.security().to_string(),
             health: health.clone(),
             log: Rc::clone(&log),
+            on_fatal: Rc::clone(&on_fatal),
             look_ms: options.interrupt_sweep_ms,
         })
     });

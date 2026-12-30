@@ -432,6 +432,7 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
     {
         let storage = Rc::clone(&storage);
         let slack = Rc::clone(&slack_slot);
+        let push = push.clone();
         let run_id = run.id;
         let mode = config.mode.clone();
         methods.insert(
@@ -1452,6 +1453,19 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
             }),
         );
     }
+    methods.insert(
+        "phone-test".into(),
+        async_method(Access::OwnerTerminal, move |params, _| {
+            let push = push.clone();
+            async move {
+                let phone = optional_text(&record(params.as_ref())?, "phone")?;
+                let push = push.ok_or_else(|| {
+                    CallError::refused("fleet.toml has no [firebase], so no alert goes to a phone")
+                })?;
+                push.test(phone.as_deref()).await
+            }
+        }),
+    );
     {
         let core = Rc::clone(&core);
         let restart = Rc::clone(&restart);

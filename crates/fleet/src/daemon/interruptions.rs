@@ -9,11 +9,12 @@ use super::socket::CallError;
 use super::tasks::{Done, spawn_eager};
 use super::threads::cost::{DaySpend, day_spend};
 use crate::harness::transcripts::{Budget, Homes};
+use crate::json::sha256_hex;
 use crate::runtime::{AgentStatus, PaneRuntime, Sound};
 use crate::storage::db::{
-    EventChanges, EventKind, NewEvent, ORDER_SUBJECT, OwnerEvent, QuestionFrom, QuestionRecord,
-    ROUTINE_SUBJECT, SessionKind, SessionRecord, Storage, StorageError, ThreadKind, ThreadRecord,
-    ThreadState, TicketRecord,
+    EventChanges, EventKind, NewEvent, ORDER_SUBJECT, OwnerEvent, ProposalStatus, QuestionFrom,
+    QuestionRecord, ROUTINE_SUBJECT, SessionKind, SessionRecord, Storage, StorageError, ThreadKind,
+    ThreadRecord, ThreadState, TicketRecord,
 };
 use crate::time::{iso_string, now_ms};
 use regex::Regex;
@@ -39,6 +40,8 @@ const IDLE_MS: i64 = 30 * 60_000;
 const STARTING_MS: i64 = 10 * 60_000;
 const BUDGET_MS: i64 = 4 * 60 * 60_000;
 const SPEND_EVERY_MS: i64 = 10 * 60_000;
+/// How many of the requests that wait a phone hears of: the newest, so that a new one always rings.
+const MAX_WAITING: usize = 100;
 
 static BLANKS: LazyLock<Regex> = LazyLock::new(|| {
     // The pattern is a constant, valid by construction.
@@ -223,6 +226,44 @@ pub fn select(storage: &Storage, now: i64) -> Result<Selection, StorageError> {
             .collect(),
         routine_reports: storage.routine_reports_to_post()?,
     })
+}
+
+/// The requests that wait for the owner, by the rules of Slack for each kind and with the coordinated silence: the
+/// questions, the proposals left to them, the effects whose outcome is unknown and the orders held for them. They come
+/// in the order in which they reached the owner: an old question can have waited for the decider until now.
+///
+/// Each one is an id of 16 hexadecimal digits that says nothing of the request. It stays the same while the request
+/// waits, and changes when the owner has to be told again: a question asked again, an effect that got lost, an order
+/// held for another reason.
+pub fn waiting_for_owner(storage: &Storage, now: i64) -> Result<Vec<String>, StorageError> {
+    let selection = select(storage, now)?;
+    let quiet = storage.desktop_quiet()?;
+    let mut waiting: Vec<(String, String)> = Vec::new();
+    for question in selection.questions {
+        let key = format!("question:{}:{}", question.id, question.opened);
+        waiting.push((question.escalated_at.unwrap_or(question.created_at), key));
+    }
+    for proposal in storage.owner_proposals()? {
+        let decided = proposal.decision.map(|decision| decision.at);
+        let reached = proposal.decider_at.max(decided);
+        let at = reached.unwrap_or(proposal.created_at);
+        if proposal.status == ProposalStatus::Unknown {
+            waiting.push((at, format!("unknown:{}", proposal.id)));
+        } else if !quiet {
+            waiting.push((at, format!("proposal:{}", proposal.id)));
+        }
+    }
+    for event in selection.events {
+        if event.kind == EventKind::Thread && event.subject.starts_with(ORDER_SUBJECT) {
+            waiting.push((event.created_at, format!("event:{}", event.id)));
+        }
+    }
+    waiting.sort_unstable();
+    waiting.drain(..waiting.len().saturating_sub(MAX_WAITING));
+    Ok(waiting
+        .into_iter()
+        .map(|(_, key)| sha256_hex(&key)[..16].to_string())
+        .collect())
 }
 
 /// A report the routines' incident rule recorded.

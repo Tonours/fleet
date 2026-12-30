@@ -57,6 +57,7 @@ pub const USAGE: &str = "usage: fleet <command>
   mode [<name>] [--force]
   phone pair
   phone list
+  phone test [<phone-id>]
   phone revoke <phone-id>
   phone enroll --pairing <pairing-id>
   phone bridge --phone <phone-id> --key <everyday|decision>
@@ -1619,7 +1620,7 @@ fn logs_call(positionals: &[String], values: &Values) -> Result<Call, Refusal> {
     Ok(call)
 }
 
-/// `phone`: only its pairing asks the daemon, which knows the owner's terminal.
+/// `phone`: only its pairing and its test ask the daemon, which knows the owner's terminal.
 fn phone_call(positionals: &[String], values: &Values) -> Result<Call, Refusal> {
     let words: Vec<&str> = positionals.iter().map(String::as_str).collect();
     let mut given: Vec<&str> = values.0.keys().map(String::as_str).collect();
@@ -1632,6 +1633,8 @@ fn phone_call(positionals: &[String], values: &Values) -> Result<Call, Refusal> 
     };
     let command = match (&words[..], &given[..]) {
         (["pair"], []) => return Ok(Call::new("phone-pair", None)),
+        (["test"], []) => return Ok(phone_test(None)),
+        (["test", phone], []) => return Ok(phone_test(Some(json!({ "phone": id(phone)? })))),
         (["list"], []) => phone::Command::List,
         (["revoke", phone], []) => phone::Command::Revoke(id(phone)?),
         (["enroll"], ["pairing"]) => phone::Command::Enroll(id(values.required("pairing")?)?),
@@ -1644,13 +1647,28 @@ fn phone_call(positionals: &[String], values: &Values) -> Result<Call, Refusal> 
         }
         _ => {
             return usage_error(
-                "phone expects pair, list, revoke <phone-id>, enroll --pairing <pairing-id> or bridge --phone <phone-id> --key <everyday|decision>",
+                "phone expects pair, list, test [<phone-id>], revoke <phone-id>, enroll --pairing <pairing-id> or bridge --phone <phone-id> --key <everyday|decision>",
             );
         }
     };
     let mut call = Call::new("phone-pair", None);
     call.phone = Some(command);
     Ok(call)
+}
+
+fn phone_test(params: Option<Value>) -> Call {
+    let answers = |result: Option<&Value>| {
+        let answers = result.and_then(Value::as_array).into_iter().flatten();
+        answers
+            .map(|answer| {
+                let field = |name: &str| answer[name].as_str().unwrap_or_default();
+                format!("{}  {}: {}\n", field("id"), field("name"), field("answer"))
+            })
+            .collect()
+    };
+    Call::new("phone-test", params)
+        .listing(answers)
+        .within(WAIT_TIMEOUT_MS)
 }
 
 /// `fleet control`: the cockpit on its own current-thread runtime, or one
@@ -2173,7 +2191,7 @@ mod tests {
         assert!(matches!(parse(&args), Err(Refusal::Input(_))));
     }
     #[test]
-    fn phone_takes_its_five_forms_only() {
+    fn phone_takes_its_own_forms_only() {
         let parsed = |line: &str| {
             let argv: Vec<String> = line.split(' ').map(String::from).collect();
             parse(&argv)
@@ -2181,6 +2199,8 @@ mod tests {
         for line in [
             "phone pair",
             "phone list",
+            "phone test",
+            "phone test 0123456789ab",
             "phone revoke 0123456789ab",
             "phone enroll --pairing 0123456789ab",
             "phone bridge --phone 0123456789ab --key everyday",
@@ -2192,6 +2212,8 @@ mod tests {
             "phone",
             "phone pair now",
             "phone pair --key everyday",
+            "phone test Pixel",
+            "phone test 0123456789ab 0123456789ab",
             "phone revoke",
             "phone revoke Pixel",
             "phone revoke ../../../../",
@@ -2203,6 +2225,22 @@ mod tests {
         ] {
             assert!(matches!(parsed(line), Err(Refusal::Usage(_))), "{line}");
         }
+    }
+
+    #[test]
+    fn a_test_of_the_alerts_has_one_line_for_each_phone() {
+        let args = ["phone", "test", "0123456789ab"].map(String::from);
+        let call = parse(&args).unwrap_or_else(|_| panic!("expected phone test"));
+        assert_eq!(call.method, "phone-test");
+        assert_eq!(call.params, Some(json!({"phone": "0123456789ab"})));
+        let answers = json!([
+            {"id": "0123456789ab", "name": "Pixel 9", "answer": "sent"},
+            {"id": "ba9876543210", "name": "Tab", "answer": "not sent: Google is down"},
+        ]);
+        assert_eq!(
+            call.listing.expect("lines")(Some(&answers)),
+            "0123456789ab  Pixel 9: sent\nba9876543210  Tab: not sent: Google is down\n"
+        );
     }
 
     #[test]

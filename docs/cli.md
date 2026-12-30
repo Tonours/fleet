@@ -15,7 +15,7 @@ The socket is `FLEET_SOCKET`, else `$FLEET_DATA_DIR/fleet.sock`, else `~/Library
 | 1 | The daemon refused, cannot be reached, or an input file cannot be read, is not JSON (`propose`) or is out of bounds. The reason is on stderr. |
 | 2 | Usage error. The usage of that command follows, or the whole list when no command is given. |
 
-Results are JSON, except these, which print text: `topo`, `control`, `logs`, `queue`, `phone pair`, `phone list`, `phone revoke`, `followup list`, a `thread handover` that waits or is cancelled, `watchdog --print-plist` (a launchd plist, on macOS), and help. JSON is indented on a terminal, and on one line in a session (`FLEET_SESSION_ID` is set), when stdout is not a terminal, or with `context --index`. `--compact` or `--pretty` forces one of the two.
+Results are JSON, except these, which print text: `topo`, `control`, `logs`, `queue`, `phone pair`, `phone list`, `phone test`, `phone revoke`, `followup list`, a `thread handover` that waits or is cancelled, `watchdog --print-plist` (a launchd plist, on macOS), and help. JSON is indented on a terminal, and on one line in a session (`FLEET_SESSION_ID` is set), when stdout is not a terminal, or with `context --index`. `--compact` or `--pretty` forces one of the two.
 
 An error says the cause first, then the next step when one holds for the caller: ``fleet: unknown thread t9; `fleet context` lists the live threads``. A session reads ``; `fleet context`, if you may run it, lists the live threads``: what it may run depends on its harness and its `allow` list. These pages quote only the cause.
 
@@ -44,7 +44,7 @@ The daemon identifies the caller from its process, never from an argument. Anyth
 | Owner or the interlocutor's exchange pane | `review`, `thread prune`, `order show` |
 | Owner, the chief acting on your own request (below), and the specialist or coordinator that controls the thread | `thread steer` |
 | Owner or any open session | `react`, `topo`, `control`, `logs`, `metrics`, `day`, `schedule list <after-routine-name>`; the `board`, `series` and `timeline` methods behind them. An ended session or an unverified caller is refused. Sessions get the board view; opening an item (a question, a proposal or an unknown effect) goes through `item` and stays with the owner and the interlocutor. |
-| OS owner outside Fleet panes | `order start`, `order abandon`, `order suspend`, `order resume`, `run`, `mode <name>`, `phone pair`, `schedule edit`, `automation acknowledge`, `ahead list`, `ahead show`, `ahead cancel`, `ahead retry`, `ahead settle`, `ahead publish`; the independent `watchdog` process uses owner-only observation methods |
+| OS owner outside Fleet panes | `order start`, `order abandon`, `order suspend`, `order resume`, `run`, `mode <name>`, `phone pair`, `phone test`, `schedule edit`, `automation acknowledge`, `ahead list`, `ahead show`, `ahead cancel`, `ahead retry`, `ahead settle`, `ahead publish`; the independent `watchdog` process uses owner-only observation methods |
 | Sessions | `proof`, `ask`, `answer`, `question`, `withdraw-question`, `note`, `activity`, `inbox`, `answer-worker`, `propose`, `remember`, `ask thread`, `thread done`, `order plan`, `order submit`, `order archive`, `order status`; `hook` is for the harness |
 
 Details:
@@ -567,26 +567,31 @@ sshd starts `fleet` with an environment of its own. If you moved the data folder
 
 Prints the id, the day of the pairing and the name of each phone, `(revoked)` after those that you ended, and `(alerts)` after those that take [alerts](spec/phone-link.md#alerts).
 
+### fleet phone test [\<phone-id\>]
+
+From the owner's terminal only, sends one message that only says that alerts work, to that phone or to each one that takes them. Prints one line for each: `sent`, or `not sent:` and why. `sent` means that Google took the message, so look at the phone too. A test changes nothing of what the phone was told, and goes at once, also while Fleet waits after a [failure](#alerts-of-a-phone).
+
 ### fleet phone revoke \<phone-id\>
 
 Ends a phone: it opens nothing from then on, its lines leave `authorized_keys` and its SSH connections end.
 
 ### Alerts of a phone
 
-[`[firebase]`](configuration.md#linear-slack-and-phones) names the Firebase project that carries the alerts to your phones ([ADR 0071](adr/0071-the-phone-is-alerted-through-the-owners-firebase-project.md), [terms](spec/phone-link.md#alerts)). The daemon tries it when it starts, and `push` in `fleet status` says what came of it: `off` without `[firebase]`, `connecting`, `ready`, or `failing:` and one of these reasons. The log has one line when a failure starts and one when it ends.
+With [`[firebase]`](configuration.md#linear-slack-and-phones), a paired phone rings when a request waits for you ([ADR 0071](adr/0071-the-phone-is-alerted-through-the-owners-firebase-project.md), [terms](spec/phone-link.md#alerts)). `push` in `fleet status` says how the alerts go: `off` without `[firebase]`, `connecting`, `ready`, or `failing:` and one of these reasons. The log has one line when a failure starts and one when it ends.
 
 | Reason | What to look at |
 | --- | --- |
 | `no key in the keyring` | The item `fleet-firebase` is missing, or the keyring is locked. |
-| `the key in the keyring is not the JSON key of a service account` | Store the file again, as Google gives it or in base64. |
+| `the key in the keyring is not the JSON key of a service account` | Store the file again: as Google gives it on Linux, in base64 on macOS. |
 | `the key in the keyring is for another project` | The key and `google-services.json` have to come from one project. |
 | `Google refuses the key, or the clock of this computer is wrong` | The key was deleted in the Google Cloud console, or the time here is off by some minutes. |
 | `the service account may not send, or the API is off` | Its role, *Firebase Cloud Messaging API Admin*, and the *Firebase Cloud Messaging API* of the project. |
 | `Google cannot be reached` | The network of this computer. |
 | `Google asks to wait`, `Google is down` | Nothing: Fleet tries again. |
 | `Google refuses the message`, `Google gave an unexpected answer` | Update Fleet. |
+| `phones.json cannot be written` | The data folder. |
 
-After a failure Fleet tries again when Google says, else after 1 minute, then twice as long each time, up to 1 hour. While Google cannot be reached it tries every minute. A change in the keyring needs no restart, a change in `fleet.toml` does.
+After a failure Fleet tries again when Google says, else after 1 minute, then twice as long each time, up to 1 hour. While Google cannot be reached it tries every minute. It keeps the key in memory, so a locked keyring stops nothing, and reads the keyring again once Google refuses that key. Another key needs no restart, a change in `fleet.toml` does.
 
 ### fleet phone enroll and fleet phone bridge
 

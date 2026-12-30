@@ -55,7 +55,7 @@ A request holds 1 MiB at most, and `phone-attachment-save` 42 MiB.
 
 ## Alerts
 
-A Firebase project of the owner carries the alerts from the daemon to a paired phone ([ADR 0071](../adr/0071-the-phone-is-alerted-through-the-owners-firebase-project.md)). Two rules shape the rest:
+The daemon tells a paired phone how many requests wait for the owner, through a Firebase project of the owner ([ADR 0071](../adr/0071-the-phone-is-alerted-through-the-owners-firebase-project.md)). Two rules shape the rest:
 
 - **A message is a state, never an order.** The app shows a number and opens itself on a tap. It decides nothing, and shows no text that came in a message.
 - **Nothing of that project is in the repository or in the APK.** The host gives its options to the phone over SSH.
@@ -94,6 +94,47 @@ The reply is always `{"firebase":null}` or:
 ```
 
 `fid` is the Firebase installation id of the app, 1 to 256 printable ASCII characters without a space. Any other key in `params` is refused. The host keeps it with the phone in `phones.json`, for one phone at a time, and drops it when it has no `[firebase]` any more. The app sends it at each start, also when it did not change: this repairs a host that lost it.
+
+### What the daemon sends
+
+```json
+{"message":{"fid":"<id>",
+  "android":{"priority":"HIGH","collapse_key":"waiting"},
+  "data":{"v":"1","phone":"<id of the pairing>","at":"1798646400000","waiting":"6f1c0b52a94e7d38 c07e1f7a5b2d9044"}}}
+```
+
+- `waiting` has one opaque id for each request that waits for the owner, the oldest first, separated by a space, and is empty when none waits. These are the questions, the proposals left to the owner, the effects whose outcome is unknown and the orders held for them, by the rules of [Slack](../slack.md#quiet-mute-and-digest) for each, the coordinated silence included. Above 100, the 100 newest go, so that a new request always rings.
+- An id stays the same as long as its request waits. It can go away for a while and come back, at the end of a silence or of a pause. A request asked again has another one, and so has an order held for another reason.
+- `at` is the time of the state in milliseconds, always more than the one before.
+- `phone` is the id that the pairing gave. A phone that was paired again, or with another host, ignores what the former one still sends.
+- A test has `"test":"1"` in the place of `waiting`, and the collapse key `test`.
+- Every value is a string, as Google wants, and none is a text, a title, a project, a repository or the name of the host.
+
+The daemon looks at what waits every 10 seconds, only while a paired phone takes alerts. For each phone it keeps in memory the last state that Google took and the last 500 ids that went there:
+
+| Change | Sent | Priority |
+| --- | --- | --- |
+| An id that this phone was not sent yet | At once | `HIGH`: it wakes a phone at rest |
+| Any other change | Once the last message is 3 minutes old | `NORMAL`: it only tidies |
+| No change | Nothing | |
+
+What goes is the state of that moment, never a queue of the former ones. The first state after a start of the daemon goes whatever it is: the phone knows the ids that it has seen, and does not ring twice.
+
+| Answer of Google | The daemon |
+| --- | --- |
+| 200 | Keeps the state as sent, and is `ready` |
+| 404 `UNREGISTERED`, 403 `SENDER_ID_MISMATCH` | Takes `fid` away from `phones.json`, if it is still that one. The app gives a new one when it opens |
+| 401 | Gets a new token, once, then does as below |
+| Any other | Is `failing: <reason>`, and tries again after `Retry-After`, else after 1 minute, then twice as long, 1 hour at most, with the state of then |
+| None: no network | Is `failing: Google cannot be reached`, and tries again every minute, with the state of then |
+
+A failure delays no local notice, no Slack message, no request on the socket and not the end of the daemon.
+
+### What each one can do with it
+
+- **Google** learns the project, the installation, when a message goes, how many requests wait and since when.
+- **Whoever takes the key of the service account** can ring the phone and clear its notification, nothing else. The account has one role, *Firebase Cloud Messaging API Admin*, in a project that holds nothing else.
+- **A process of the same Unix user on the host** can read the keyring, as for the tokens of Slack.
 
 ## Rust client
 
@@ -137,6 +178,26 @@ Tauri commands, on every platform:
 
 They fail with the strings of `Failure`. The six commands of the desktop and `open_web_link` keep their names and their shapes.
 
+### Alerts in the app
+
+The library is `com.google.firebase:firebase-messaging`, alone: no Analytics, no Google plugin for Gradle and no `google-services.json`. The app starts Firebase with the options that the host gave. Once for each process, after the first reply of the host and after a pairing, in the background:
+
+1. It asks `phone-push {}`. Without options, or with `forbidden`, it unregisters if it was registered, and ends.
+2. On Android 13 and later it asks for the right to notify, if the owner was not asked yet.
+3. With that right it registers, waits for its installation id and sends `phone-push {"fid":"..."}`. Without it, or without Google Play services, it unregisters and sends `phone-push {"fid":null}`.
+
+`phone_forget` deletes the installation, so the former host gets `UNREGISTERED`, and removes the options, the ids and the notification.
+
+| The message | The phone |
+| --- | --- |
+| Another `v`, another `phone`, an `at` that is not after the last one, or another shape | Nothing. An `at` more than 10 minutes behind is taken: the clock of the host went back |
+| An id that the phone has not seen. It keeps the last 500 | Rings once: `1 demande t’attend` or `3 demandes t’attendent`, title `Fleet · <host>` |
+| No new id | The same notification with the new number, in silence, if it is still there |
+| Empty | The notification goes away |
+| `test` | Rings: `Les alertes arrivent sur ce téléphone.` It changes neither the ids nor the other notification |
+
+While Fleet is on the screen the phone shows nothing but a test, and the ids count as seen. Opening Fleet takes the notification away. The name of the host comes from the pairing, never from a message.
+
 ## Interface
 
 `phone_status` decides, not the user agent. Unpaired, the app shows the pairing alone. Paired, it is Fleet Desktop: the same pages, with 44 px targets, the safe areas of the screen, and the Android back button that closes what is open before it leaves. `canceled` gives the owner back what they were deciding, and `invalidated` says to pair again.
@@ -147,3 +208,6 @@ They fail with the strings of `Failure`. The six commands of the desktop and `op
 - A phone taken over while it is unlocked can show one decision and sign another.
 - A hostile process of the same Unix user on the host can add its own key.
 - Somebody who photographs the code can take the pairing first. The numbers then differ, and the owner starts again.
+- An alert needs the host awake and on the internet, and the phone on the internet. Only the host that the phone is paired with sends, not its second source.
+- After a restart of the phone no alert comes before the first unlock, and after "Force stop" none comes before Fleet is opened. Android lowers the priority of an app whose messages show nothing.
+- Google keeps the last state up to four weeks for a phone that is off.

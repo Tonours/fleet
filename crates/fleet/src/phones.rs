@@ -1,4 +1,5 @@
-//! `phones.json`, which says who is paired and where the alerts of each phone go (`docs/spec/phone-link.md`).
+//! `phones.json`, which says who is paired and where the alerts of each phone go. `fleet phone`, its bridge and the
+//! daemon share it (`docs/spec/phone-link.md`).
 
 use crate::errno::{fs_message, is_not_found};
 use serde::{Deserialize, Serialize};
@@ -55,6 +56,13 @@ pub(crate) fn is_paired(data: &Path, id: &str) -> bool {
     })
 }
 
+/// The paired phones that take alerts. A file that cannot be read has none.
+pub(crate) fn alerted(data: &Path) -> Vec<Phone> {
+    let mut phones = read(data).unwrap_or_default();
+    phones.retain(|phone| phone.state == State::Paired && phone.fid.is_some());
+    phones
+}
+
 /// Sends the alerts of a paired phone to `fid`, or nowhere. An installation takes the alerts of one pairing: with those
 /// of a former one, Firebase would put a message in the place of the other. A phone that the owner ends meanwhile
 /// changes nothing.
@@ -67,6 +75,17 @@ pub(crate) fn send_alerts(data: &Path, id: &str, fid: Option<&str>) -> Result<()
         if phone.id == id {
             phone.fid = fid.map(String::from);
         } else if phone.fid.as_deref() == fid {
+            phone.fid = None;
+        }
+    })
+}
+
+/// Takes `fid` away from the phone that has it, if it is still there. The daemon calls it, so it does not wait for the
+/// lock: it fails when another process holds it.
+pub(crate) fn forget(data: &Path, fid: &str) -> Result<(), String> {
+    let _held = locked(data, |held| Ok(held.try_lock()?))?;
+    change(data, |phone| {
+        if phone.fid.as_deref() == Some(fid) {
             phone.fid = None;
         }
     })
@@ -89,10 +108,14 @@ pub(crate) fn folder(data: &Path) -> PathBuf {
 }
 
 pub(crate) fn lock(data: &Path) -> Result<File, String> {
+    locked(data, File::lock)
+}
+
+fn locked(data: &Path, take: impl FnOnce(&File) -> io::Result<()>) -> Result<File, String> {
     let folder = folder(data);
     private_dir(&folder)
         .and_then(|()| File::open(&folder))
-        .and_then(|held| held.lock().map(|()| held))
+        .and_then(|held| take(&held).map(|()| held))
         .map_err(|error| fs_message(&error, "lock", &folder.to_string_lossy()))
 }
 
@@ -168,6 +191,7 @@ mod tests {
             read(data).is_err(),
             "and the owner learns that it is broken"
         );
+        assert!(alerted(data).is_empty());
         assert!(send_alerts(data, PIXEL, None).is_err());
         assert_eq!(fs::read(file(data)).expect("phones"), b"");
     }
@@ -210,17 +234,38 @@ mod tests {
         assert_eq!(written(), before, "nothing changed, so nothing is written");
         send_alerts(data, PIXEL, Some("new")).expect("sent");
         assert_eq!(addresses(data), [None, Some("new".into())]);
+        assert_eq!(alerted(data).len(), 1);
     }
 
     #[test]
     fn a_revoked_phone_takes_no_alert() {
         let dir = kept(&[
-            (PIXEL, State::Revoked, None),
+            (PIXEL, State::Revoked, Some("left")),
             (TABLET, State::Paired, Some("a")),
         ]);
         for fid in [Some("a"), Some("b"), None] {
             assert!(send_alerts(dir.path(), PIXEL, fid).is_err(), "{fid:?}");
         }
-        assert_eq!(addresses(dir.path()), [None, Some("a".into())]);
+        let kept = [Some("left".into()), Some("a".into())];
+        assert_eq!(addresses(dir.path()), kept);
+        let alerted = alerted(dir.path());
+        assert_eq!(alerted.len(), 1);
+        assert_eq!(alerted[0].id, TABLET);
+    }
+
+    #[test]
+    fn an_address_is_taken_away_once_and_only_that_one() {
+        let dir = kept(&[
+            (PIXEL, State::Paired, Some("new")),
+            (TABLET, State::Paired, Some("gone")),
+        ]);
+        let data = dir.path();
+        forget(data, "old").expect("no failure");
+        assert_eq!(addresses(data), [Some("new".into()), Some("gone".into())]);
+        let held = lock(data).expect("lock");
+        assert!(forget(data, "gone").is_err(), "it does not wait");
+        drop(held);
+        forget(data, "gone").expect("taken away");
+        assert_eq!(addresses(data), [Some("new".into()), None]);
     }
 }

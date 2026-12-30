@@ -2,7 +2,8 @@
  * The way that an order takes, drawn: five steps, the one where it is now, and the one that sent it back.
  * The daemon says the phase and who acts next, this file says what that means for the change.
  */
-import { fails, isContested, isGiven, line, objectionsOf, phases, remarksOf, say, type OrderPhase, type OrderRow, type Piece } from './factory.ts';
+import type { Tone } from '#components/status-label';
+import { contestedIn, fails, isContested, isGiven, line, objectionsOf, remarksOf, say, type OrderPhase, type OrderRow, type Piece } from './factory.ts';
 
 /** `bad` sent the change back. `again` was done on a version that is being replaced. */
 export type Mark = 'done' | 'now' | 'mine' | 'bad' | 'again' | 'next' | 'stopped';
@@ -48,13 +49,25 @@ export function cautionOf(order: OrderRow): string | undefined {
   return [`${say(order.caution)}.`, changed.length > 0 && `Cette PR change sa CI : ${changed.join(', ').replaceAll(' (CI)', '')}.`].filter(Boolean).join(' ');
 }
 
+/** The piece that the order waits for now, and why it is not there. */
+const awaited = ({ action }: OrderRow) => /^(?:sleeps until Fleet wakes it for )?([\w.-]+): (.+?)(?:; its PR was not read: .*)?$/s.exec(action)?.slice(1) ?? [];
 /**
  * The evidence, with why the piece that the order waits for is not there: a list says it in the `action` alone, and
- * only the reading of one order has the why of each piece.
+ * only the reading of one order, which can be older, has the why of each piece.
  */
-function evidenceOf({ action, evidence }: OrderRow): Piece[] {
-  const [, name, why] = /^(?:sleeps until Fleet wakes it for )?([\w.-]+): (.+?)(?:; its PR was not read: .*)?$/s.exec(action) ?? [];
-  return evidence.map((piece) => (piece.name === name ? { ...piece, why: piece.why ?? why } : piece));
+function evidenceOf(order: OrderRow): Piece[] {
+  const [name, why] = awaited(order);
+  return order.evidence.map((piece) => (piece.name === name ? { ...piece, why } : piece));
+}
+
+/** What the reviews of this version still owe. `unsure` where nothing says why one is missing: it is to give or to settle. */
+export function owedOf(order: OrderRow): 'nothing' | 'review' | 'decision' | 'unsure' {
+  const open = evidenceOf(order).filter((piece) => !isGiven(piece));
+  if (!open.some(({ name }) => name.startsWith('review.'))) return 'nothing';
+  /** As the daemon decides it: the base and the archive of the plan come after the decision. */
+  const after = [awaited(order)[0], 'base.current', 'plan.archived'];
+  if (open.some(isContested) && open.every((piece) => isContested(piece) || after.includes(piece.name))) return 'decision';
+  return open.some((piece) => lacking(piece) && !isContested(piece) && (piece.state === 'waiting' || piece.why)) ? 'review' : 'unsure';
 }
 
 /** The line of an order with the why of each piece, from its own reading. A piece that moved since keeps its new state. */
@@ -115,21 +128,6 @@ export function round({ steps }: Flow): { n: number; blocking: number } | undefi
 }
 const points = (n: number) => `${n} ${n > 1 ? 'points bloquants' : 'point bloquant'}`;
 
-/** What goes on, in two or three words, for the line of an order. A count and what it counts stay on one line. */
-export function doing(order: OrderRow, { at, from }: Flow): string {
-  if (order.closedAt !== null) return phases[order.phase];
-  if (aside(order)) return 'Suspendu';
-  if (order.who === 'owner') {
-    const left = objections(order);
-    return at === 4 ? 'Prêt à fusionner' : asks(order) ? 'Pose une question' : left ? `À arbitrer · ${objectionsOf(left).replace(' ', '\u00a0')}` : 'À débloquer';
-  }
-  if (order.who === 'github') return 'Contrôles en cours';
-  if (order.who === 'fleet') return /^reads the PR again/.test(order.action) ? 'Relit la PR' : at === 3 ? 'Relecture en cours' : 'Fleet s’en occupe';
-  if (sleeps(order)) return 'En veille';
-  if (from) return from === 'checking' ? 'Répare les contrôles' : 'Corrige un défaut';
-  return at === 0 ? 'Écrit le plan' : order.phase === 'building' ? 'Écrit le code' : 'Complète la PR';
-}
-
 /** What became of the checks that nothing requires, for who merges or merged. Nothing when all of them passed. */
 export function optionalOf({ phase, who, pr }: OrderRow): { tone?: 'attention' | 'warning'; words: string } | undefined {
   const merged = phase === 'delivered';
@@ -159,38 +157,100 @@ const ahead = [
   '',
 ];
 
-/** Where the order is and what comes next, in two sentences. `by` is its agent. */
-export function tell(order: OrderRow, flow: Flow, by: string): [now: string, then: string] {
-  const { at, from } = flow;
-  if (order.phase === 'delivered') return ['Cet ordre est fusionné.', 'Fleet s’arrête là et ne déploie rien.'];
-  if (order.closedAt !== null) return ['Cet ordre est abandonné.', 'Fleet ne le suit plus. Sa branche et sa PR sont restées comme elles étaient.'];
-  if (aside(order)) return ['Cet ordre est suspendu.', `Pourquoi : ${order.suspended!.replace(/[.\s]+$/, '')}. Fleet ne réveille plus son agent et ne lance plus de relecture.`];
-  const next = `${ahead[at]} ${calm}`.trim();
-  if (asks(order)) return [`${by} attend ta réponse.`, 'Le travail reprend dès que tu as répondu.'];
-  if (merges(order)) {
-    const touched = order.pr?.weakened ?? [];
-    return [
-      'Il ne manque que ta fusion.',
-      touched.length
-        ? `Elle touche ${ownChecks(order).length ? 'à ce qui la vérifie' : 'à des tests'}, regarde d’abord ${touched.join(', ')}.`
-        : `Le plan, les contrôles${order.caution ? '' : ' exigés'} et la relecture sont acquis sur cette version de la PR.`,
-    ];
+/** Where an order stands, said once for each place that shows it: its line, its page, a screen reader. */
+export interface State {
+  /** Two or three words, which hold on one line. */
+  word: string;
+  mark: Tone;
+  /** What its owner does of it. */
+  act?: 'Répondre' | 'Trancher' | 'Fusionner' | 'Débloquer';
+  /** The same in a sentence, then what comes next. */
+  now: string;
+  then: string;
+}
+
+/** A count that stays short however far it goes. */
+const few = (n: number, one: string, many: string) => `${['', 'Une', 'Deux'][n] ?? (n < 100 ? n : 'Des')} ${n > 1 ? many : one}`;
+
+/** What holds an order, by how the daemon says it. Its owner frees it, but for the last two: they do nothing of the order itself. */
+const stops: [RegExp, Partial<State>][] = [
+  [/^PR #\d+ is closed: /, { word: 'PR fermée' }],
+  [/^no check ran on PR |^\S+ requires no status check, so /, { word: 'Sans contrôle' }],
+  [/^the .+\. Mend it, then `fleet order retry /s, { word: 'Relecture en panne' }],
+  [/^its agent was woken /, { word: 'Bloqué' }],
+  [/^Fleet's own command does not run, /, { word: 'À l’arrêt', mark: 'muted' }],
+  [/^its thread (?:is gone|is resolved|failed): /, { word: 'Agent perdu' }],
+  [/^its agent is blocked: /, { word: 'Au terminal' }],
+  [/^Fleet is paused: /, { word: 'En pause', mark: 'resting', act: undefined }],
+  [/^its agent is starting; /, { word: 'Démarre', mark: 'running', act: undefined }],
+];
+
+/** The state of an order, `by` its agent. Who acts next comes before what sent the change back. */
+export function stateOf(order: OrderRow, by: string): State {
+  if (order.phase === 'delivered') return { word: 'Fusionné', mark: 'success', now: 'Cet ordre est fusionné.', then: 'Fleet s’arrête là et ne déploie rien.' };
+  if (order.closedAt !== null)
+    return { word: 'Abandonné', mark: 'muted', now: 'Cet ordre est abandonné.', then: 'Fleet ne le suit plus. Sa branche et sa PR sont restées comme elles étaient.' };
+  if (aside(order)) {
+    const why = order.suspended!.replace(/[.\s]+$/, '');
+    return { word: 'Suspendu', mark: 'muted', now: 'Cet ordre est suspendu.', then: `Pourquoi : ${why}. Fleet ne réveille plus son agent et ne lance plus de relecture.` };
   }
-  if (from === 'checking' && !sleeps(order)) return [`Des contrôles ont échoué. ${by} les répare.`, `Ensuite : nouveaux contrôles, puis la relecture. ${calm}`];
-  if (from && !sleeps(order)) {
-    const n = round(flow)?.blocking ?? 1;
-    return [
-      `La relecture a trouvé ${points(n)}. ${by} ${n > 1 ? 'les corrige' : 'le corrige'}.`,
-      `Ensuite : nouveaux contrôles, puis une autre relecture. ${calm}`,
-    ];
-  }
-  if (order.who === 'agent' && order.phase === 'building' && /^its agent builds/.test(order.action)) return [`${by} écrit le code.`, next];
-  if (order.who === 'agent' && at === 0 && /^its agent writes/.test(order.action)) return [`${by} écrit le plan.`, next];
-  if (order.who === 'github') return ['GitHub vérifie le changement.', next];
-  if (order.who === 'fleet' && at === 3 && /^review\.\w+: round \d+ runs/.test(order.action)) return ['Un autre agent relit le changement.', next];
   const [first, ...rest] = say(order.action).split(/\. (?=[A-ZÀ-Ý])/);
-  const more = rest.join('. ');
-  return [`${first}.`, order.who === 'owner' ? (more ? `${more}.` : '') : [more && `${more}.`, next].filter(Boolean).join(' ')];
+  const now = `${first}.`;
+  const more = rest.length ? `${rest.join('. ')}.` : '';
+  if (order.who === 'owner') {
+    if (asks(order)) return { word: 'Une question', mark: 'attention', act: 'Répondre', now: `${by} attend ta réponse.`, then: 'Le travail reprend dès que tu as répondu.' };
+    if (merges(order)) {
+      const touched = order.pr?.weakened ?? [];
+      const then = touched.length
+        ? `Elle touche ${ownChecks(order).length ? 'à ce qui la vérifie' : 'à des tests'}, regarde d’abord ${touched.join(', ')}.`
+        : `Le plan, les contrôles${order.caution ? '' : ' exigés'} et la relecture sont acquis sur cette version de la PR.`;
+      const doubt = touched.length > 0 || !!optionalOf(order)?.tone;
+      return { word: doubt ? 'Prêt, à regarder' : 'Prêt à fusionner', mark: doubt ? 'warning' : 'attention', act: 'Fusionner', now: 'Il ne manque que ta fusion.', then };
+    }
+    const left = objections(order);
+    if (left) return { word: few(left, 'objection', 'objections'), mark: 'attention', act: 'Trancher', now, then: more };
+    const pulls = Number(/^(?:its branch has )?(\d+) open PRs/.exec(order.action)?.[1] ?? 0);
+    const stop = pulls ? { word: few(pulls, 'PR ouverte', 'PR ouvertes') } : stops.find(([says]) => says.test(order.action))?.[1];
+    return { word: 'À débloquer', mark: 'destructive', act: 'Débloquer', now, then: more, ...stop };
+  }
+
+  const flow = flowOf(order);
+  const { at, from } = flow;
+  const reviews = flow.steps[3].pieces;
+  const left = reviews.reduce((n, piece) => n + contestedIn(piece), 0);
+  const owed = owedOf(order);
+  const decision = owed === 'decision' && `ta décision sur ${left > 1 ? 'les objections' : 'l’objection'}`;
+  const next = [
+    left > 0 && `Seul ${by === 'Son agent' ? 'son agent' : by} a répondu à ${objectionsOf(left)}.`,
+    decision ? `Ensuite : ${decision}.` : at === 2 && owed === 'unsure' ? 'Ensuite : la relecture.' : ahead[at === 2 && owed === 'nothing' ? 3 : at],
+    calm,
+  ].filter(Boolean).join(' ');
+  /** What the daemon says of it, unless this window says it better. */
+  const goes = { mark: 'running', now, then: [more, next].filter(Boolean).join(' ') } as const;
+  const better = (now: string) => ({ ...goes, now, then: next });
+  if (order.who === 'github') return { ...better('GitHub vérifie le changement.'), word: 'Contrôles', mark: 'resting' };
+  if (order.who === 'fleet') {
+    if (/^reads the PR again/.test(order.action)) return { ...goes, word: 'Relit la PR' };
+    if (at !== 3) return { ...goes, word: 'Fleet s’en occupe' };
+    return { ...(/^review\.\w+: round \d+ runs/.test(order.action) ? better('Un autre agent relit le changement.') : goes), word: 'En relecture' };
+  }
+  if (sleeps(order)) return { ...goes, word: 'En veille', mark: 'resting' };
+  if (from === 'checking')
+    return { word: 'Répare un échec', mark: 'running', now: `Des contrôles ont échoué. ${by} les répare.`, then: `Ensuite : nouveaux contrôles, puis ${decision || 'la relecture'}. ${calm}` };
+  if (from) {
+    const n = round(flow)?.blocking ?? 1;
+    /** No reviewer reads what answers the last round: its owner does. */
+    const last = reviews.some(({ why = '' }) => /, which gives for each a test /.test(why)) && !reviews.some(({ state }) => state === 'waiting');
+    return {
+      word: 'Corrige un défaut',
+      mark: 'running',
+      now: `La relecture a trouvé ${points(n)}. ${by} ${n > 1 ? 'les corrige' : 'le corrige'}.`,
+      then: `Ensuite : nouveaux contrôles, puis ${last ? 'ta décision' : 'une autre relecture'}. ${calm}`,
+    };
+  }
+  if (at === 0) return { ...(/^its agent writes/.test(order.action) ? better(`${by} écrit le plan.`) : goes), word: 'Écrit le plan' };
+  if (order.phase === 'building') return { ...(/^its agent builds/.test(order.action) ? better(`${by} écrit le code.`) : goes), word: 'Écrit le code' };
+  return { ...goes, word: 'Complète la PR' };
 }
 
 /** The words on the way back from a step to the code, and whether the change is on it now. */

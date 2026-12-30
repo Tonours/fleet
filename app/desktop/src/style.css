@@ -561,7 +561,7 @@
   .order-row {
     position: relative;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 24rem 15rem;
+    grid-template-columns: minmax(0, 1fr) 24rem 17rem;
     align-items: center;
     gap: 1rem;
     min-height: 2.625rem;
@@ -595,11 +595,13 @@
   .order-optional { grid-area: 2 / 1 / auto / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
   .order-optional + .order-optional { grid-row: 3 }
   .order-row:has(> .order-optional) { row-gap: 0.25rem; padding-block: 0.625rem }
+  /* Without room for both, the time goes under the state, which stays whole. */
   .order-doing {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 0.625rem;
+    gap: 0 0.625rem;
     min-width: 0;
     > button { position: relative; z-index: 1 }
   }
@@ -708,7 +710,7 @@
     .order-way, .order-flow { --gap: 1.375rem }
     .order-step { padding: 0.625rem 0.75rem }
     .order-link { margin-inline: 0.15rem }
-    .order-row { grid-template-columns: minmax(0, 1fr) 22.5rem 14rem; gap: 0.75rem }
+    .order-row { grid-template-columns: minmax(0, 1fr) 22rem 17rem; gap: 0.75rem }
   }
   /* The name of a step comes before its time, which the line of the order says too. */
   @container factory (width < 60rem) {

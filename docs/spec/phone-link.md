@@ -125,7 +125,8 @@ What goes is the state of that moment, never a queue of the former ones. The fir
 | 200 | Keeps the state as sent, and is `ready` |
 | 404 `UNREGISTERED`, 403 `SENDER_ID_MISMATCH` | Takes `fid` away from `phones.json`, if it is still that one. The app gives a new one when it opens |
 | 401 | Gets a new token, once, then does as below |
-| Any other, and no network | Is `failing: <reason>`, and tries again after `Retry-After`, else after 1 minute, then twice as long, 1 hour at most, with the state of then |
+| Any other | Is `failing: <reason>`, and tries again after `Retry-After`, else after 1 minute, then twice as long, 1 hour at most, with the state of then |
+| None: no network | Is `failing: Google cannot be reached`, and tries again every minute, with the state of then |
 
 A failure delays no local notice, no Slack message, no request on the socket and not the end of the daemon.
 

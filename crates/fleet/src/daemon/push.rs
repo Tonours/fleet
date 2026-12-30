@@ -7,7 +7,9 @@ mod google;
 
 use super::call_guard::named_loop;
 use super::interruptions::waiting_for_owner;
+use super::socket::{CallError, CallResult};
 use crate::config::schema::FirebaseConfig;
+use crate::harness::run::AbortSignal;
 use crate::health::Recorder;
 use crate::phones::{self, Phone};
 use crate::storage::db::{Storage, StorageError};
@@ -51,6 +53,7 @@ pub struct Push {
     /// The `at` of the last message. The next one is later, also when the clock goes back.
     last_at: Cell<i64>,
     task: RefCell<Option<JoinHandle<()>>>,
+    stopping: AbortSignal,
 }
 
 #[derive(Default)]
@@ -175,6 +178,7 @@ impl Push {
             memory: RefCell::default(),
             last_at: Cell::default(),
             task: RefCell::default(),
+            stopping: AbortSignal::default(),
         })
     }
 
@@ -201,6 +205,7 @@ impl Push {
 
     /// Leaves a request on its way unfinished: the next start tells each phone the state of then.
     pub async fn stop(&self) {
+        self.stopping.abort();
         let task = self.task.borrow_mut().take();
         if let Some(task) = task {
             task.abort();
@@ -250,6 +255,44 @@ impl Push {
             }
         }
         Ok(())
+    }
+
+    /// Sends a message that only says that alerts work, to one phone or to each one that takes them, and says what came
+    /// of it. What the phones are told of the requests stays as it is.
+    pub async fn test(&self, id: Option<&str>) -> CallResult<Value> {
+        let mut phones = phones::alerted(&self.data_dir);
+        phones.retain(|phone| id.is_none_or(|id| phone.id == id));
+        if phones.is_empty() {
+            return Err(CallError::refused(match id {
+                Some(id) => format!("{id} is not a phone that takes alerts"),
+                None => "no phone takes alerts".into(),
+            }));
+        }
+        let mut answers = Vec::new();
+        for phone in &phones {
+            let message = || Ok(Some(((), self.message(phone, "high", "test", "1"))));
+            let sent = tokio::select! {
+                sent = self.deliver(phone, message) => sent,
+                () = self.stopping.wait_aborted() => return Err(CallError::other("the daemon stops")),
+            };
+            let answer = match sent {
+                Ok(Some(())) => {
+                    self.note(|memory| {
+                        memory.prove();
+                        memory.of(phone).wait = None;
+                    });
+                    "sent".into()
+                }
+                Ok(None) => "not sent: it takes no alert any more".into(),
+                Err(Miss::Gone) => {
+                    "not sent: Google does not know it any more. Open Fleet on it".into()
+                }
+                Err(Miss::Failed(failure)) => format!("not sent: {}", failure.reason),
+                Err(Miss::Storage(error)) => return Err(error.into()),
+            };
+            answers.push(json!({"id": phone.id, "name": phone.name, "answer": answer}));
+        }
+        Ok(Value::Array(answers))
     }
 
     fn is_trial_due(&self) -> bool {

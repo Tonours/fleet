@@ -835,10 +835,8 @@ fn a_message_holds_ids_and_nothing_of_a_request() {
         let rig = Rig::settled().await;
         rig.ask("a");
         rig.look().await;
-        let known = rig.waiting();
         skew_clock(-HOUR);
-        rig.answer("a");
-        rig.look().await;
+        assert!(rig.push.test(None).await.is_ok());
         let messages = rig.world.messages();
         let at = |index: usize| {
             let at = messages[index]["message"]["data"]["at"].as_str();
@@ -857,8 +855,8 @@ fn a_message_holds_ids_and_nothing_of_a_request() {
             messages,
             [
                 expected("normal", "waiting", "", at(0)),
-                expected("high", "waiting", &known, at(1)),
-                expected("normal", "waiting", "", at(2)),
+                expected("high", "waiting", &rig.waiting(), at(1)),
+                expected("high", "test", "1", at(2)),
             ]
         );
     });
@@ -1106,6 +1104,105 @@ fn a_failure_with_nothing_left_to_say_ends_with_a_trial() {
 }
 
 #[test]
+fn a_test_says_what_google_answered_and_changes_nothing_else() {
+    run(async {
+        let rig = Rig::settled().await;
+        let refusal = async |id: Option<&str>| {
+            let refused = rig.push.test(id).await;
+            refused.expect_err("a refusal").to_string()
+        };
+        assert_eq!(
+            refusal(Some(TABLET)).await,
+            "ba9876543210 is not a phone that takes alerts"
+        );
+        let answer = |id: &str, answer: &str| json!({"id": id, "name": format!("Phone {id}"), "answer": answer});
+        let tests = |rig: &Rig| {
+            let messages = rig.world.messages();
+            let tests = messages
+                .iter()
+                .filter(|body| body["message"]["data"]["test"] == "1");
+            tests.count()
+        };
+        let only = async |id: Option<&str>| rig.push.test(id).await.expect("answers");
+        let sent = json!([answer(PIXEL, "sent")]);
+        assert_eq!(only(None).await, sent);
+        assert_eq!(only(Some(PIXEL)).await, sent);
+        assert_eq!(tests(&rig), 2);
+        rig.seen.set(rig.world.messages().len());
+        rig.look().await;
+        assert!(rig.told().is_empty());
+
+        rig.world.put("send", "503");
+        rig.ask("a");
+        rig.look().await;
+        assert_eq!(rig.told().len(), 1);
+        let down = json!([answer(PIXEL, "not sent: Google is down")]);
+        assert_eq!(only(None).await, down);
+        rig.world.put("send", "200");
+        assert_eq!(rig.push.status(), "failing: Google is down");
+        assert_eq!(only(None).await, sent, "it does not wait");
+        assert_eq!(rig.push.status(), "ready");
+        rig.seen.set(rig.world.messages().len());
+        rig.look().await;
+        assert_eq!(rig.told(), [told("high", &rig.waiting())]);
+
+        let tablet = phone(TABLET, "paired", "fid-of-tablet");
+        rig.world
+            .phones(&[phone(PIXEL, "paired", "fid-of-pixel"), tablet]);
+        rig.world.put("send", "404 UNREGISTERED\n200");
+        let gone = "not sent: Google does not know it any more. Open Fleet on it";
+        let both = json!([answer(PIXEL, gone), answer(TABLET, "sent")]);
+        assert_eq!(only(None).await, both);
+        assert_eq!(rig.world.fids(), [Value::Null, json!("fid-of-tablet")]);
+        rig.world.phones(&[phone(PIXEL, "revoked", "fid-of-pixel")]);
+        assert_eq!(refusal(None).await, "no phone takes alerts");
+    });
+}
+
+#[test]
+fn nothing_secret_is_said_of_a_phone() {
+    run(async {
+        let rig = Rig::settled().await;
+        let mut said = Vec::new();
+        for answer in [
+            "200",
+            "400 INVALID_ARGUMENT",
+            "401",
+            "unreachable",
+            "404 UNREGISTERED",
+        ] {
+            rig.world.put("send", answer);
+            rig.ask(answer);
+            skew_clock(HOUR);
+            said.push(rig.push.test(None).await.expect("a test").to_string());
+            rig.look().await;
+            said.push(rig.push.status());
+        }
+        said.extend(rig.log());
+        said.push(rig.world.read("args"));
+        assert_nothing_secret(&said.join("\n"));
+    });
+}
+
+#[test]
+fn a_test_does_not_hold_the_stop() {
+    run(async {
+        let rig = Rig::settled().await;
+        rig.world.put("send", "hangs");
+        let before = rig.world.pids().len();
+        let push = Rc::clone(&rig.push);
+        let test = tokio::task::spawn_local(async move { push.test(None).await });
+        wait_for(|| rig.world.pids().len() > before, 10_000).await;
+        let stopping = Instant::now();
+        rig.push.stop().await;
+        assert!(test.await.expect("the test").is_err());
+        assert!(stopping.elapsed() < Duration::from_secs(2));
+        let pid = rig.world.pids()[before];
+        wait_for(|| !is_alive(pid), 5_000).await;
+    });
+}
+
+#[test]
 fn the_daemon_tells_a_phone_what_waits() {
     run(async {
         let world = World::new();
@@ -1119,6 +1216,7 @@ fn the_daemon_tells_a_phone_what_waits() {
             let waiting = json!(waiting.join(" "));
             if section.is_empty() {
                 tokio::time::sleep(Duration::from_millis(300)).await;
+                assert_eq!(host.ask("phone-test").await["code"], "refused");
                 assert_eq!(world.read("args"), "", "nothing left this host");
             } else {
                 let is_told = || {
@@ -1129,6 +1227,8 @@ fn the_daemon_tells_a_phone_what_waits() {
                     states.any(|state| *state == waiting)
                 };
                 wait_for(is_told, 20_000).await;
+                let tested = host.ask("phone-test").await;
+                assert_eq!(tested["result"][0]["answer"], "sent", "{tested}");
             }
             host.daemon.stop().await.expect("stop");
         }

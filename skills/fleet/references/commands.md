@@ -139,6 +139,7 @@ Owner's terminal only, outside every Fleet pane; every model session is refused:
 - `fleet automation acknowledge <event>`: release a `verify-needed` hold once the owner checked the outcome; any other caller gets `only the OS owner can acknowledge an automation`.
 - `fleet mode <name> [--force]`: switch the daemon's launch defaults to that mode's profiles and homes, then restart it; open panes move at their next wake or rotation. Refused while one-shots run, unless `--force`.
 - `fleet phone pair`: let a phone run Fleet Desktop on this host. It shows a code for two minutes, then a number that the owner compares with the one on the phone.
+- `fleet phone test [<phone-id>]`: send a test alert to one phone, or to each one that takes alerts, and print what Google answered.
 
 Also yours, with their own enforcement (`slack-and-sources.md`):
 

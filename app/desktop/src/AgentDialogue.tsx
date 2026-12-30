@@ -15,10 +15,11 @@ import {
   cachePrefix, exchange, memory, operationId, submitsMessage,
   type AgentMessage, type AgentLine, type AgentTarget,
 } from './dialogue';
+import { draftAt } from './draft';
 import { away, onReturn, onToField } from './phone';
 import type { Entry } from './session';
 import {
-  delivered, inField, keepWriting, letter, propose, putAway, readWriting, sending as onItsWay, surplus, toSend, typed, uncovered,
+  delivered, goingOn, inField, keepWriting, letter, propose, putAway, readWriting, sending as onItsWay, surplus, toSend, typed, uncovered,
   type ChatReference, type Writing,
 } from './writing';
 
@@ -137,9 +138,13 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
   const [sendingText, setSendingText] = useState('');
   const about = writing.proposals.at(-1);
   const text = inField(writing);
-  const extra = surplus(about, text);
-  const ready = !!toSend(writing).trim() && !extra;
   const [pending, remember] = useState(() => (target ? pendingOperation(receipt) : null));
+  /** What the owner writes while a message leaves. It joins the field once the receipt says what stays there. */
+  const next = draftAt<string>(key + ':next:draft');
+  const ahead = next.use() ?? '';
+  const leaves = call === 'send';
+  const extra = leaves ? surplus(undefined, ahead) : surplus(about, text);
+  const ready = !!toSend(writing).trim() && !extra;
   const [missing, markMissing] = useState(false);
   const [unsaved, markUnsaved] = useState(() => memory.has(key));
   const [seen, see] = useState(shown);
@@ -268,12 +273,18 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
       markUnsaved(true);
     }
   }
-  /** A message to verify keeps the field: sent again, it is the same. */
   useLayoutEffect(() => {
-    if (!reference || !target || pending) return;
+    if (!ahead || busy || pending) return;
+    /** Gone first: a device that is full has the room for them once. */
+    next.set(null);
+    write(typed(writing, goingOn(text, ahead)));
+  }, [ahead, busy, pending]);
+  /** A message to verify keeps the field: sent again, it is the same. What is typed ahead goes under the reference. */
+  useLayoutEffect(() => {
+    if (!reference || !target || pending || ahead) return;
     write(propose(waiting(key), reference, []));
     onReferenced();
-  }, [reference, pending]);
+  }, [reference, pending, ahead]);
   function settle({ operation, message }: AgentMessage) {
     const kept = waiting(key);
     if (pendingOperation(receipt) === operation) write(delivered(kept, message));
@@ -366,7 +377,7 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
       ? [{ key: 'reply' + m.seq, time: m.answered, kind: 'reply', body: m.reply } as const]
       : []),
   ]);
-  if (call === 'send')
+  if (leaves)
     entries.push({ key: 'request' + pending, time: Infinity, kind: 'mine', body: sendingText, status: 'Envoi…' });
   const kinds = { task: 'brief', terminal: 'step', agent: 'said', outgoing: 'peer', incoming: 'peer' } as const;
   for (const { id, at, source, peer, text } of extended ? stream : []) {
@@ -414,12 +425,14 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
     /** What waits here, even under a text that they emptied. */
     kept: inField(uncovered(writing)).trim(),
     edit(value: string) {
+      if (leaves) return next.set(value);
       write(typed(writing, value));
       warn('');
     },
     /** A message on its way is in the discussion. It comes back here when it could not leave. */
-    written: call === 'send' ? '' : text,
-    proposals: call === 'send' ? [] : writing.proposals,
+    written: leaves ? ahead : pending ? text : goingOn(text, ahead),
+    proposals: leaves ? [] : writing.proposals,
+    leaves,
     putAway() {
       write(putAway(writing));
       warn('');
@@ -460,7 +473,7 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
     pending,
     missing,
     error,
-    unsaved,
+    unsaved: unsaved || next.refused(),
     readFailed,
     locked,
     /** The work has ended, or nothing can be written to it. */
@@ -531,8 +544,8 @@ export function AgentField({ dialogue, name, field, line, write }: {
   /** The owner writes here from now on. */
   write: () => void;
 }) {
-  const { extra, ready, written, proposals, putAway, edit, send, pending, unsaved, locked, closed, offered, loading, call } = dialogue;
-  const still = !!call || !!pending || closed || !offered;
+  const { extra, ready, written, proposals, putAway, edit, send, pending, unsaved, locked, closed, offered, loading, leaves } = dialogue;
+  const still = (!!pending && !leaves) || closed || !offered;
   const completion = useCompletion({ scope: dialogue.scope, field, text: written, write: edit, harness: dialogue.harness, disabled: still });
   const about = useId();
   useItsEnd(field, proposals.at(-1));
@@ -568,7 +581,7 @@ export function AgentField({ dialogue, name, field, line, write }: {
           onFocus={write}
           onKeyDown={(e) => {
             if (completion.key(e)) return;
-            if (submitsMessage(e.nativeEvent) && !pending && !unsaved) {
+            if (submitsMessage(e.nativeEvent) && (!pending || leaves) && !unsaved) {
               e.preventDefault();
               /** Held on the title of its page, the key leads here and goes on. */
               if (!e.repeat) void send(false);

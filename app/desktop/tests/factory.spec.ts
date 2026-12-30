@@ -946,6 +946,67 @@ test('A line that changed elsewhere is never written over unseen, and a draft ou
   await expect(editor(page).getByLabel('Fichiers et dossiers réservés')).toHaveValue('');
 });
 
+test('What is taken back from a line does not undo what the line becomes', { tag: '@flow' }, async ({ page }) => {
+  const { chat } = await factory(page, []);
+  await edit(page);
+  await editor(page).getByLabel('Fichiers et dossiers réservés').fill('migrations');
+  await editor(page).getByLabel('Fichiers et dossiers réservés').fill('');
+  chat.factory.lines.web = { revision: 'r9', workflow: { ...plain, guidance: ['Utilise pnpm.'] } };
+  await page.reload();
+  await edit(page);
+  await expect(editor(page).getByLabel('Consignes pour l’agent')).toHaveValue('Utilise pnpm.');
+  await expect(editor(page).getByRole('button', { name: /Revoir/ })).toHaveCount(0);
+});
+
+test('A line saved by an editor that was left leaves the next one open to write', { tag: '@flow' }, async ({ page }) => {
+  const { chat } = await factory(page, []);
+  const { handle } = chat;
+  let save: (() => void) | undefined;
+  chat.handle = (q) => (q.line?.workflow ? new Promise<never>((done) => (save = () => done(handle(q) as never))) as never : handle(q));
+  await edit(page);
+  const guidance = editor(page).getByLabel('Consignes pour l’agent');
+  const review = editor(page).getByRole('button', { name: 'Revoir le changement' });
+  await guidance.fill('Utilise pnpm.');
+  await review.click();
+  await editor(page).getByRole('button', { name: 'Enregistrer' }).click();
+  await expect.poll(() => !!save).toBe(true);
+  await show(page, 'En cours');
+  await show(page, /^Lignes/);
+  await review.click();
+  await expect(guidance).toHaveCount(0);
+  save!();
+  await expect(guidance).toHaveValue('');
+  await guidance.pressSequentially('Utilise npm.');
+  await expect(guidance).toHaveValue('Utilise npm.');
+});
+
+test('A line that was saved without an answer does not undo what the line becomes', { tag: '@flow' }, async ({ page }) => {
+  const { chat } = await factory(page, []);
+  const { handle } = chat;
+  chat.handle = (q) => (q.line?.workflow ? (handle(q), 'timeout') : handle(q));
+  await edit(page);
+  await editor(page).getByLabel('Consignes pour l’agent').fill('Utilise pnpm.');
+  await editor(page).getByRole('button', { name: 'Revoir le changement' }).click();
+  await editor(page).getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(editor(page).getByRole('alert')).toBeVisible();
+  for (const guidance of ['Utilise pnpm.', 'Utilise npm.']) {
+    chat.factory.lines.web = { revision: 'r9', workflow: { ...plain, guidance: [guidance] } };
+    await page.reload();
+    await edit(page);
+    await expect(editor(page).getByLabel('Consignes pour l’agent')).toHaveValue(guidance);
+    await expect(editor(page).getByRole('button', { name: /Revoir/ })).toHaveCount(0);
+  }
+});
+
+test('A line that cannot be read is mended as it shows', { tag: '@flow' }, async ({ page }) => {
+  const { chat } = await factory(page, [], (peer) => { peer.lines.web = { revision: 'r1', workflow: plain, problem: 'its file is damaged' }; });
+  await edit(page);
+  await editor(page).getByRole('button', { name: 'Revoir le changement' }).click();
+  await editor(page).getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(editor(page).getByRole('status')).toContainText('Enregistré');
+  expect(chat.factory.lines.web).toMatchObject({ revision: 'r2', workflow: plain });
+});
+
 test('The owner starts an order here, and a refusal keeps what was typed', { tag: '@flow' }, async ({ page }) => {
   const { chat } = await factory(page, [], (peer) => { peer.follows = true; });
   await enter(page);

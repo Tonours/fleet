@@ -3,6 +3,9 @@ import { cn } from '#lib/utils';
 import { grow } from '../../growth';
 import { actKey, field as outline } from './input';
 
+/** Where the owner was in each text whose field has left, and what showed of it. */
+const left = new Map<string, [start: number, end: number, top: number]>();
+
 /**
  * Every text of the owner is written in this field, whatever draws it. It is as high as its text, up to the limit of
  * its style. Enter starts a line, and Ctrl or Cmd with it presses the act beside. A message, which Enter sends, takes
@@ -34,6 +37,15 @@ export function Field({
     if (taller && typing.current && shows) shows.scrollIntoView({ block: 'nearest' });
     typing.current = false;
   }, [props.value]);
+  // They come back where they were in it, or at its end: they go on with it.
+  useLayoutEffect(() => {
+    const el = field.current!;
+    const [start, end, top] = left.get(el.value) ?? [el.textLength, el.textLength, el.scrollHeight];
+    left.delete(el.value);
+    el.setSelectionRange(start, end);
+    el.scrollTop = top;
+    return () => void left.set(el.value, [el.selectionStart, el.selectionEnd, el.scrollTop]);
+  }, []);
   return (
     <>
       <textarea

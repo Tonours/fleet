@@ -13,6 +13,7 @@ import { Back } from './back';
 import { dateLabel, unsent } from './board';
 import { exchange, operationId } from './dialogue';
 import type { Scope } from './desktop';
+import { Unkept } from './draft';
 import { visibility, type Pull, type ResultView } from './proofs';
 import { ActivityLog, Followup, type Activity, type ReviewWatch } from './Followup';
 import { mark, requestKeys } from './requests';
@@ -786,11 +787,7 @@ export function ReviewRequest({
               Sans barre oblique ni barre inversée. Écris par exemple « avant et après ». Évite les mentions
               et les liens. Fleet ajoute les deux liens GitHub, et envoie le tout sur une ligne.
             </small>
-            {quota && (
-              <StatusLabel as="p" tone="warning">
-                Brouillon non sauvegardé sur ce poste.
-              </StatusLabel>
-            )}
+            {quota && <Unkept className="mt-3" />}
             <div className={actions}>
               <Button
                 variant={lead}

@@ -86,6 +86,9 @@ export function keepWriting(key: string, { own, proposals }: Writing) {
   }
 }
 
+/** What was typed while a message left goes on from what stays in its field. */
+export const goingOn = (stays: string, ahead: string) => [stays, ahead].filter(Boolean).join('\n\n');
+
 /** The keys that were pressed go to the text in the field, and to no other. */
 export function typed({ own, proposals }: Writing, text: string): Writing {
   const last = proposals.at(-1);

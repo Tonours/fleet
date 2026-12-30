@@ -6,6 +6,7 @@ import {
   afterWorkspaceResize,
   appWindow,
   attention,
+  caretAt,
   faint,
   filled,
   headline,
@@ -716,6 +717,31 @@ for (const kind of ['of the owner', 'about a check'])
     await expect(composer(page)).toHaveValue(newer);
     expect(await page.evaluate((key) => localStorage.getItem(key), draft)).toBe(newer);
   });
+
+test('What is typed while a message about a check leaves is about nothing yet, and keeps its caret', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, (board) => {
+    board.needsYou.questions = { items: [], more: 0 };
+    board.needsYou.unknown = { items: [{ agent: 'slack', summary: 'Envoi Slack incertain' }], more: 0 };
+  }, true, true);
+  await openCheck(page);
+  await request(page).getByRole('button', { name: 'M’en parler' }).click();
+  await expect(about(page)).toHaveCount(1);
+  const { handle } = rig.chat;
+  let answer = () => {};
+  const answered = new Promise<void>((done) => (answer = done));
+  rig.chat.handle = ((q) => (q.message ? answered.then(() => handle(q)) : handle(q))) as typeof handle;
+  await composer(page).press('Enter');
+  await expect(composer(page)).toHaveValue('');
+  await expect(about(page)).toHaveCount(0);
+  await composer(page).fill('a'.repeat(8192));
+  await expect(composer(page)).not.toHaveAttribute('aria-invalid');
+  await composer(page).fill('suite');
+  await caretAt(composer(page), 0);
+  answer();
+  await expect(page.getByText('Envoi…')).toHaveCount(0);
+  await page.keyboard.type('La ');
+  await expect(composer(page)).toHaveValue('La suite');
+});
 
 test('What an older app sent about something leaves its one draft with the receipt', { tag: '@flow' }, async ({ page }) => {
   const rig = await open(page, (board) => { board.needsYou.questions = { items: [], more: 0 }; }, true, true, {

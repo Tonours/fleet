@@ -487,6 +487,10 @@ export async function secondClick(page: Page, button: Locator) {
   await page.waitForTimeout(200);
 }
 
+/** Puts the caret there. On a Mac, Home and End can scroll the page in its place. */
+export const caretAt = (field: Locator, at: number) =>
+  field.evaluate((el: HTMLTextAreaElement, at) => el.setSelectionRange(at, at), at);
+
 /** Every request sent to the private daemon methods, in order. */
 export function journal(chat: ReturnType<typeof dialogue>) {
   const calls: Parameters<typeof chat.handle>[0][] = [];

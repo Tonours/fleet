@@ -7,7 +7,7 @@ import type { Reading, Scope } from './desktop';
 import type { Detail } from './decisions';
 import { exchange } from './dialogue';
 import { shortName, wholeName } from './names';
-import { ProposalDetail } from './ProposalDetail';
+import { ProposalDetail, refusing } from './ProposalDetail';
 import { outcomeOf, restarts, type Proposal, type Verdict } from './proposals';
 import { continuesQueue, type QueueKind, type QueuePage, type QueueRow, type QueueSelection } from './queue';
 import { ended, useTraversal } from './traversal';
@@ -241,6 +241,7 @@ export function Queue({ scope, connection, sending, blocked, trust, decide, open
     const became = outcomeOf(verdict.act, after, reply);
     // A verdict without a reply may still arrive: another one waits for a new reading.
     if (after.status === 'pending') return reply === 'lost' ? erase(became.text) : hold(became.text);
+    refusing(scope, id).set(null);
     erase();
     setOutcome(became);
     if (!restarts(after)) await first();
@@ -338,6 +339,7 @@ export function Queue({ scope, connection, sending, blocked, trust, decide, open
       </div>
       {exact?.proposal ? (
         <ProposalDetail
+          scope={scope}
           proposal={exact.proposal}
           at={exact.at}
           busy={busy}

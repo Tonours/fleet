@@ -898,6 +898,16 @@
     /* The keyboard leaves half of the window. The field stays over it while the owner writes there. */
     @media (height >= 20rem) {
       .foot:focus-within { position: sticky; bottom: 0; z-index: 10 }
+      /* So does what sends a form longer than that. Each field comes into view over it, and so does its answer. */
+      form:focus-within > [data-part=sends] {
+        position: sticky;
+        bottom: 0;
+        z-index: 10;
+        margin-inline: calc(-1 * var(--inset));
+        padding: 0.5rem var(--inset);
+        background: var(--background);
+      }
+      form:has(> [data-part=sends]) :is(input, select, textarea, [role=alert]) { scroll-margin-block: 0.5rem 4.25rem }
     }
     @media (height < 30rem) { textarea { max-height: 7rem } }
     @media (height < 20rem) { textarea { max-height: 3.5rem } }

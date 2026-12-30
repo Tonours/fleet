@@ -93,7 +93,7 @@ import {
   unavailableReasonCopy,
   verifyTurnReceipt,
 } from './dialogueState';
-import { dateLabel, momentLabel } from './board';
+import { dateLabel, momentLabel, unsent } from './board';
 import { host } from './phone';
 import { linearTicket } from './planning';
 import type { Cursor, Reading, Scope } from './desktop';
@@ -1431,8 +1431,8 @@ export function Conversation({
       const next = !!draft.own || draft.proposals.length > 0 || held.current.length > 0 || reads.current.size > 0;
       if (text && turn && stoppedByOwner(turn) && !turn.reply && !turn.steps?.length && !next) write(typed(draft, text));
       reload((n) => n + 1);
-    } catch {
-      if (alive.current) setFeedback('Arrêt non confirmé. Réessaie.');
+    } catch (reason) {
+      if (alive.current) setFeedback(unsent(reason) ?? 'Arrêt non confirmé. Réessaie.');
     } finally {
       if (alive.current) {
         setHalting(false);
@@ -1460,9 +1460,10 @@ export function Conversation({
     } catch (reason) {
       if (alive.current)
         setFeedback(
-          reason === 'rejected'
-            ? 'Nouvelle conversation impossible pendant une réponse ou une pause.'
-            : 'Nouvelle conversation non confirmée. Réessaie.',
+          unsent(reason) ??
+            (reason === 'rejected'
+              ? 'Nouvelle conversation impossible pendant une réponse ou une pause.'
+              : 'Nouvelle conversation non confirmée. Réessaie.'),
         );
     } finally {
       if (alive.current) setBusy(false);
@@ -1649,11 +1650,12 @@ export function Conversation({
         if (alive.current) {
           setBusy(false);
           setFeedback(
-            reason === 'refused'
-              ? `Les pièces jointes sont disponibles uniquement ${host ? 'pour ' + host : 'en local (« Ce poste »)'}.`
-              : reason === 'tooLarge'
-                ? 'Pièce jointe trop volumineuse (15 Mo max par fichier).'
-                : 'Impossible d’enregistrer les pièces jointes.',
+            unsent(reason) ??
+              (reason === 'refused'
+                ? `Les pièces jointes sont disponibles uniquement ${host ? 'pour ' + host : 'en local (« Ce poste »)'}.`
+                : reason === 'tooLarge'
+                  ? 'Pièce jointe trop volumineuse (15 Mo max par fichier).'
+                  : 'Impossible d’enregistrer les pièces jointes.'),
           );
         }
         return;
@@ -1723,12 +1725,13 @@ export function Conversation({
       reload((n) => n + 1);
     } catch (reason) {
       if (alive.current) leave(undefined);
-      if (reason === 'rejected' || reason === 'refused') {
+      const kept = unsent(reason);
+      if (kept || reason === 'rejected' || reason === 'refused') {
         if (localStorage.getItem(key + ':pending') === pendingJson)
           localStore.removeItem(key + ':pending');
         pendingAttachmentIds.current = undefined;
-        if (alive.current && reason === 'rejected')
-          setFeedback('Envoi refusé. Vérifie la dernière réponse avant de réessayer.');
+        if (alive.current && reason !== 'refused')
+          setFeedback(kept ?? 'Envoi refusé. Vérifie la dernière réponse avant de réessayer.');
       } else if (alive.current) {
         setUncertain(true);
         if (reason === 'mismatch') {
@@ -1751,9 +1754,10 @@ export function Conversation({
     } catch (reason) {
       if (!alive.current || reason === 'refused') return;
       setFeedback(
-        reason === 'rejected'
-          ? 'Suivi refusé. Vérifie la mission et l’échéance.'
-          : 'Modification à vérifier. Relis le suivi avant de réessayer.',
+        unsent(reason) ??
+          (reason === 'rejected'
+            ? 'Suivi refusé. Vérifie la mission et l’échéance.'
+            : 'Modification à vérifier. Relis le suivi avant de réessayer.'),
       );
     } finally {
       if (alive.current) setBusy(false);

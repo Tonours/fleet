@@ -93,7 +93,7 @@ export function useSnapshot() {
       }
       if (!active || sequence !== revision) return;
 
-      const terminal = error === 'refused' || error === 'incompatible';
+      const terminal = error === 'refused' || error === 'incompatible' || error === 'invalidated';
       // Local dates can change at midnight or when the system timezone changes.
       const payload = next && JSON.stringify({ ...next, at: [new Date(next.at).toDateString(), Intl.DateTimeFormat().resolvedOptions().timeZone] });
       const unchanged = next && payload === fingerprint && !next.desktop?.feed.reset && !lastFailure && !manual;
@@ -147,7 +147,7 @@ export function useSnapshot() {
 
       if (terminal) { stopped = true; return; }
       if (error) {
-        const kind = error === 'unavailable' ? 'busy' : 'connection';
+        const kind = error === 'unavailable' || error === 'locked' ? 'busy' : 'connection';
         const initial = kind === 'busy' ? 1000 : 10000;
         delay = kind === lastFailure ? Math.min(delay * 2, 30000) : initial;
         lastFailure = kind;

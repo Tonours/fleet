@@ -1,0 +1,298 @@
+import { expect, test, type Page } from '@playwright/test';
+import { beside, day, morning } from './beside';
+import { order } from './factory';
+import { entries } from './queue';
+import { confirm, find, invitation, journal, open, request, result, seedMessages } from './rig';
+import { pocket, small } from './phone';
+
+const now = Date.parse('2026-12-15T10:00:00Z');
+const tab = (page: Page, name: RegExp) => page.getByRole('navigation', { name: 'Espaces' }).getByRole('button', { name });
+const field = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
+const notes = { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('À relire') };
+
+const words = {
+  locked: 'Téléphone verrouillé, rien n’est parti. Déverrouille-le, puis recommence.',
+  canceled: 'Empreinte annulée, rien n’est parti.',
+  invalidated:
+    'Les empreintes de ce téléphone ont changé, rien n’est parti. Pour l’appairer à nouveau, choisis « Oublier cet ordinateur » dans le menu.',
+};
+
+type Rig = Awaited<ReturnType<typeof open>>;
+interface Sending {
+  rig: Rig;
+  /** The request that a key of the phone signs. */
+  request: string;
+  /** With clicks: the app drops the second one of two taps as quick as these. */
+  send: () => Promise<unknown>;
+  /** What the owner was deciding is still there. */
+  kept: () => Promise<unknown>;
+  done: () => Promise<unknown>;
+}
+
+async function proposal(page: Page) {
+  const rig = await open(page, undefined, true, true, {
+    now,
+    eligible: false,
+    prepare: ({ queue }) => {
+      queue.enabled = true;
+      queue.items = entries('proposal', 3, now, 'p');
+      queue.proposals = {
+        p0: {
+          ...{ id: 'p0', agent: 'ops', project: 'portail', tool: 'github.comment', summary: 'Répondre à la review' },
+          ...{ args: { body: 'Une ligne\n'.repeat(60) }, preconditions: [], status: 'pending' },
+          ...{ createdAt: new Date(now - 60_000).toISOString(), expiresAt: new Date(now + 3_600_000).toISOString() },
+        },
+      };
+    },
+  });
+  await find(page, 'Toutes les demandes');
+  const list = page.getByRole('dialog', { name: 'Toutes les demandes' });
+  await list.locator('[data-reference]').first().tap();
+  await expect(list.getByRole('button', { name: 'Approuver…' })).toBeVisible();
+  return { rig, list, question: page.getByRole('alertdialog') };
+}
+
+const orders = (page: Page) =>
+  open(page, undefined, true, true, {
+    now,
+    prepare: ({ factory }) =>
+      void Object.assign(factory, { enabled: true, acts: true, orders: [order('export', 'reviewing', now, { title: 'Exporter' })] }),
+  });
+
+async function factory(page: Page) {
+  const rig = await orders(page);
+  await tab(page, /^Usine/).tap();
+  return { rig, view: page.getByRole('region', { name: 'Usine', exact: true }) };
+}
+
+const senders: Record<string, (page: Page) => Promise<Sending>> = {
+  async 'an approval'(page) {
+    const { rig, list } = await proposal(page);
+    const approve = list.getByRole('button', { name: 'Approuver…' });
+    return {
+      ...{ rig, request: 'proposal' },
+      async send() {
+        await approve.tap();
+        await confirm(page, 'Approuver');
+      },
+      async kept() {
+        await expect(approve).toBeInViewport();
+        await expect(approve).not.toHaveAttribute('aria-disabled', 'true');
+      },
+      done: () => expect(list.getByText('Proposition approuvée. Son action attend que Fleet l’exécute.')).toBeVisible(),
+    };
+  },
+  async 'a refusal and its reason'(page) {
+    const { rig, list, question } = await proposal(page);
+    const refuse = () => list.getByRole('button', { name: 'Refuser…' }).tap();
+    await refuse();
+    await question.getByRole('combobox', { name: 'Raison' }).selectOption('unneeded');
+    await question.getByRole('textbox').fill('Déjà fait');
+    await confirm(page, 'Annuler');
+    return {
+      ...{ rig, request: 'proposal' },
+      async send() {
+        await refuse();
+        await confirm(page, 'Refuser');
+      },
+      async kept() {
+        await refuse();
+        await expect(question.getByRole('combobox', { name: 'Raison' })).toHaveValue('unneeded');
+        await expect(question.getByRole('textbox')).toHaveValue('Déjà fait');
+        await confirm(page, 'Annuler');
+      },
+      done: () => expect(list.getByText('Proposition refusée.')).toBeVisible(),
+    };
+  },
+  async 'an answer'(page) {
+    const rig = await day(page, morning());
+    const choice = request(page).getByRole('radio', { name: /^Retirer le test/ });
+    await choice.tap();
+    return {
+      ...{ rig, request: 'answer' },
+      send: () => request(page).getByRole('button', { name: 'Envoyer la réponse' }).click(),
+      kept: () => expect(choice).toBeChecked(),
+      done: () => expect(page.locator('[data-part=answered]')).toHaveCount(1),
+    };
+  },
+  async 'a message to Fleet'(page) {
+    const rig = await open(page, undefined, true, true);
+    await field(page).fill('Relance la CI');
+    return {
+      ...{ rig, request: 'message' },
+      send: () => page.getByRole('button', { name: 'Envoyer', exact: true }).click(),
+      kept: () => expect(field(page)).toHaveValue('Relance la CI'),
+      done: () => expect(page.locator('[data-part=message]').last()).toContainText('Relance la CI'),
+    };
+  },
+  async 'a message and its file'(page) {
+    const rig = await open(page, undefined, true, true);
+    await field(page).fill('À relire');
+    await page.locator('input[type=file]').first().setInputFiles(notes);
+    return {
+      ...{ rig, request: 'save_attachments' },
+      send: () => page.getByRole('button', { name: 'Envoyer', exact: true }).click(),
+      async kept() {
+        await expect(field(page)).toHaveValue('À relire');
+        await expect(page.locator('[data-part=composer]').getByText('notes.txt')).toBeVisible();
+      },
+      done: () => expect.poll(() => rig.attachmentsSaved.length).toBe(1),
+    };
+  },
+  async 'a message to an agent'(page) {
+    const rig = await day(page, morning());
+    await find(page, 'Nora');
+    const box = beside(page).getByRole('textbox', { name: 'Message direct à Nora' });
+    await box.fill('Quel test échoue ?');
+    return {
+      ...{ rig, request: 'agent-message' },
+      send: () => beside(page).getByRole('button', { name: 'Envoyer' }).click(),
+      kept: () => expect(box).toHaveValue('Quel test échoue ?'),
+      done: () => expect(box).toHaveValue(''),
+    };
+  },
+  async 'a new order'(page) {
+    const { rig, view } = await factory(page);
+    await view.getByRole('button', { name: 'Nouvel ordre' }).tap();
+    const text = view.getByLabel('Demande');
+    await text.fill('Réparer la redirection');
+    return {
+      ...{ rig, request: 'order' },
+      send: () => view.getByRole('button', { name: 'Lancer sur web' }).click(),
+      kept: () => expect(text).toHaveValue('Réparer la redirection'),
+      done: () => expect(view.locator('[data-item]').filter({ hasText: 'Réparer la redirection' })).toBeVisible(),
+    };
+  },
+  async 'the end of an order and its reason'(page) {
+    const { rig, view } = await factory(page);
+    const end = view.getByRole('button', { name: 'Abandonner…' });
+    const question = page.getByRole('alertdialog');
+    await end.tap();
+    await question.getByLabel('Pourquoi').fill('Plus utile');
+    await confirm(page, 'Annuler');
+    return {
+      ...{ rig, request: 'order' },
+      async send() {
+        await end.tap();
+        await confirm(page, 'Abandonner');
+      },
+      async kept() {
+        await end.tap();
+        await expect(question.getByLabel('Pourquoi')).toHaveValue('Plus utile');
+        await confirm(page, 'Annuler');
+      },
+      done: () => expect(end).toHaveCount(0),
+    };
+  },
+  async 'the line of a project'(page) {
+    const { rig, view } = await factory(page);
+    await view.getByRole('navigation', { name: 'Vues de l’usine' }).getByRole('button', { name: /^Lignes/ }).tap();
+    const text = view.getByLabel('Consignes pour l’agent');
+    await text.fill('Utilise npm.');
+    await view.getByRole('button', { name: 'Revoir le changement' }).tap();
+    return {
+      ...{ rig, request: 'line' },
+      send: () => view.getByRole('button', { name: 'Enregistrer' }).click(),
+      kept: () => expect(view.getByLabel('Changements')).toContainText('Utilise npm.'),
+      done: () => expect(view.getByText(/Les prochains ordres suivront cette ligne/)).toBeVisible(),
+    };
+  },
+  async 'a correction'(page) {
+    const { dialog, ...rig } = await result(page);
+    await dialog.getByText('Demander une correction').tap();
+    const text = dialog.getByRole('textbox', { name: 'Ce qui doit changer' });
+    await text.fill('Garde le filtre');
+    return {
+      ...{ rig, request: 'proof' },
+      send: () => dialog.getByRole('button', { name: 'Envoyer à l’agent' }).click(),
+      kept: () => expect(text).toHaveValue('Garde le filtre'),
+      done: () => expect(text).toHaveCount(0),
+    };
+  },
+  async 'a request for a review'(page) {
+    const { panel, send, ...rig } = await invitation(page);
+    return {
+      ...{ rig, request: 'review' },
+      async send() {
+        await send.click();
+        await confirm(page, 'Envoyer la demande');
+      },
+      kept: () => expect(panel.getByText('Peux-tu vérifier les droits ?')).toBeVisible(),
+      done: () => expect(panel.getByText('Retirer le suivi')).toBeVisible(),
+    };
+  },
+};
+
+test.describe('a phone', () => {
+  test.use({ ...small, timezoneId: 'Europe/Paris' });
+
+  for (const [what, prepare] of Object.entries(senders))
+    test(`${what} stays with the owner until the phone signs it, then leaves once`, { tag: '@flow' }, async ({ page }) => {
+      await pocket(page);
+      const { rig, request, send, kept, done } = await prepare(page);
+      const calls = journal(rig.chat);
+      const sent = () => calls.flatMap((call) => Object.entries(call)).filter(([name]) => name === request);
+      for (const [failure, text] of Object.entries(words)) {
+        const held = rig.holdRequest(request);
+        await send();
+        await expect.poll(held.waiting).toBe(true);
+        held.release(failure);
+        await expect(page.getByText(text, { exact: true })).toBeInViewport({ ratio: 1 });
+        await kept();
+        expect(held.calls()).toBe(1);
+      }
+      expect(sent()).toEqual([]);
+      await send();
+      await done();
+      /** What is read again after it has another action. */
+      const actions = sent().map(([, asked]) => Object(asked).action);
+      expect(actions.filter((action) => action === actions[0]).length).toBeLessThanOrEqual(1);
+    });
+
+  test('a message that waits for its turn stops with the reason, and goes on when the owner says so', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    const rig = await open(page, undefined, true, true, {
+      prepare: (chat) => {
+        seedMessages(chat, 1);
+        Object.assign(chat.turns[0], { state: 'pending', reply: null, finished: null });
+      },
+    });
+    const queue = page.getByRole('region', { name: 'Messages en file' });
+    await field(page).fill('Puis les tests');
+    await page.getByRole('button', { name: 'Mettre en file' }).click();
+    await expect(queue).toBeVisible();
+    const held = rig.holdRequest('message');
+    Object.assign(rig.chat.turns[0], { state: 'answered', reply: 'Terminé', finished: Date.now() });
+    await expect.poll(held.waiting, { timeout: 15_000 }).toBe(true);
+    held.release('locked');
+    await expect(page.getByText(words.locked)).toBeVisible();
+    expect(rig.chat.turns).toHaveLength(1);
+    await page.getByRole('button', { name: 'Reprendre' }).click();
+    await expect.poll(() => rig.chat.turns.map(({ message }) => message)).toEqual(['Tour 0', 'Puis les tests']);
+  });
+
+  for (const [failure, title, says] of [
+    ['offline', 'Hors connexion', 'atelier doit être allumé, et Tailscale actif sur ce téléphone.'],
+    ['locked', 'Téléphone verrouillé', 'Déverrouille-le. Nouvelle tentative automatique.'],
+    ['refused', 'Accès refusé par Fleet', 'atelier n’accepte plus ce téléphone. S’il y a été révoqué, choisis « Oublier cet ordinateur »'],
+    ['invalidated', 'Appairage à refaire', 'Les empreintes de ce téléphone ont changé. Oublie cet ordinateur, puis appaire-le à nouveau.'],
+  ] as const)
+    test(`a phone that reads nothing says what to do: ${failure}`, { tag: '@flow' }, async ({ page }) => {
+      await pocket(page, { phone_forget: () => null });
+      const { options } = await open(page, undefined, true, true);
+      options.failure = failure;
+      await page.reload();
+      const main = page.getByRole('main');
+      await expect(main.getByRole('heading', { name: title })).toBeVisible();
+      await expect(main).toContainText(says);
+      if (failure === 'invalidated') {
+        await main.getByRole('button', { name: 'Oublier cet ordinateur' }).tap();
+        await confirm(page, 'Oublier');
+        await expect(page.getByRole('heading', { name: 'Appairer ce téléphone' })).toBeVisible();
+        return;
+      }
+      options.failure = '';
+      if (failure !== 'locked') await main.getByRole('button', { name: 'Réessayer' }).tap();
+      await expect(tab(page, /^Fleet/)).toBeVisible();
+    });
+});

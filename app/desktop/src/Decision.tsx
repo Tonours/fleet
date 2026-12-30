@@ -2,7 +2,7 @@ import { localStore } from './localKeys';
 import { usePoll } from './pollClock';
 import { QuestionHeading } from './Titles';
 import { OptionPreview, pictured, previewHeight, useOptionImages } from './OptionPreview';
-import { compareQuestions, dateLabel } from './board';
+import { compareQuestions, dateLabel, unsent } from './board';
 import { Check, Plus } from 'lucide-react';
 import {
   useContext,
@@ -958,9 +958,10 @@ export function Decision({
       if (!live.current) return;
       const at = document.activeElement;
       moveFocus.current = held && (at === document.body || !!cardRef.current?.contains(at));
-      if (error === 'rejected') {
+      const kept = unsent(error);
+      if (kept || error === 'rejected') {
         forget(op);
-        setRefused('Envoi refusé. Vérifie la taille des réponses et l’état de Fleet.');
+        setRefused(kept ?? 'Envoi refusé. Vérifie la taille des réponses et l’état de Fleet.');
       } else setProblem('Réception à vérifier. Aucun renvoi automatique.');
     } finally {
       sending.current = false;

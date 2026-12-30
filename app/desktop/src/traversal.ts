@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { failureOf, failures } from './board';
+import { failureOf, failures, unsent } from './board';
 
 type Row = { reference: string };
 
@@ -57,8 +57,10 @@ export function useTraversal<List extends { rows: Row[] }, Selection extends { r
       const reply = await read();
       if (mine === request.current) return reply;
     } catch (error) {
-      if (mine === request.current)
-        erase(`${error === 'rejected' ? 'Lecture refusée par Fleet' : failures[failureOf(error)]}. La liste est effacée.`);
+      if (mine !== request.current) return undefined;
+      const kept = unsent(error);
+      if (kept) hold(kept);
+      else erase(`${error === 'rejected' ? 'Lecture refusée par Fleet' : failures[failureOf(error)]}. La liste est effacée.`);
     }
     return undefined;
   }

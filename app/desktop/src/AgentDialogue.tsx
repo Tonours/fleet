@@ -8,7 +8,7 @@ import { FootLine } from '#components/foot-line';
 import { Stopped } from '#components/stopped';
 import { Button, firstClick } from '#components/ui/button';
 import type { AgentExactRef } from './agents';
-import { dateLabel } from './board';
+import { dateLabel, unsent } from './board';
 import { useCompletion } from './Completion';
 import { agentFinished } from './correction';
 import { hears, type Member, type Mission, type Scope } from './desktop';
@@ -399,14 +399,16 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
       if (!check) onSent();
       show((items) => [...items.filter((m) => m.seq !== message.seq), message].sort((a, b) => a.seq - b.seq));
     } catch (reason) {
-      if (reason === 'rejected' && !check && !pending && saved(receipt) === operation) {
-        warn('Envoi refusé. Vérifie le destinataire.');
+      const kept = unsent(reason);
+      if ((kept || reason === 'rejected') && !check && !pending && saved(receipt) === operation) {
+        warn(kept ?? 'Envoi refusé. Vérifie le destinataire.');
         try {
           forget(operation);
         } catch {
           warn('Envoi refusé. Reçu local indisponible.');
         }
-      } else if (reason === 'rejected' && !check) {
+      } else if (kept) warn(kept);
+      else if (reason === 'rejected' && !check) {
         warn('Nouvel essai refusé. Vérifie le reçu du premier envoi.');
       } else if (check) warn('Confirmation indisponible.');
     } finally {

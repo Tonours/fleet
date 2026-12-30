@@ -12,7 +12,7 @@ import { NativeSelect } from '#components/ui/native-select';
 import { Textarea } from '#components/ui/textarea';
 import { actions, ReviewRequest, shown as text, type Offer } from './ReviewRequest';
 import { read, useProofReceipts } from './useProofReceipts';
-import { dateLabel } from './board';
+import { dateLabel, unsent } from './board';
 import { cachePrefix, exchange, operationId } from './dialogue';
 import type { Scope } from './desktop';
 import { pullState } from './facts';
@@ -394,17 +394,15 @@ export function ResultDialog({
         if (started !== era.current) return;
         stand('stale');
       }
-      if (
-        (error === 'rejected' || error === 'refused') &&
-        stored &&
-        !deferred &&
-        !pending.some((p) => p.operation === stored?.operation)
-      )
-        settle('rejected', stored);
+      const kept = reading ? undefined : unsent(error);
+      const again = pending.some((p) => p.operation === stored?.operation);
+      if (stored && !deferred && (kept || (!again && (error === 'rejected' || error === 'refused'))))
+        settle(again ? 'absent' : 'rejected', stored);
       notify(
-        stored && error !== 'rejected'
-          ? message('unknown')
-          : [note, message(String(error))].filter(Boolean).join(' · '),
+        kept ??
+          (stored && error !== 'rejected'
+            ? message('unknown')
+            : [note, message(String(error))].filter(Boolean).join(' · ')),
       );
     } finally {
       // Carry a write receipt across the scheduled reread, never a stale read error.

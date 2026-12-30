@@ -42,6 +42,10 @@ function guidance(error: Failure, target: Target) {
       return host
         ? `${host} n’accepte plus ce téléphone. S’il y a été révoqué, choisis « Oublier cet ordinateur » dans le menu, puis appaire-le à nouveau.`
         : 'Fleet n’autorise pas cette lecture. Vérifie les droits du client.';
+    case 'invalidated':
+      return 'Les empreintes de ce téléphone ont changé. Oublie cet ordinateur, puis appaire-le à nouveau.';
+    case 'locked':
+      return 'Déverrouille-le. Nouvelle tentative automatique.';
     case 'incompatible':
       return 'Le daemon doit prendre en charge le protocole 1 et la lecture du tableau.';
     case 'unavailable':
@@ -476,9 +480,15 @@ export default function App({ forgotten }: {
                   <>
                     <p>Source · {names[target]}</p>
                     <p className="mt-2">{guidance(error, target)}</p>
-                    <Button variant="default" className="mt-4" aria-disabled={loading} onClick={retry}>
-                      Réessayer
-                    </Button>
+                    {error === 'invalidated' ? (
+                      <Button variant="default" className="mt-4" onClick={() => askToLeave(true)}>
+                        Oublier cet ordinateur
+                      </Button>
+                    ) : (
+                      <Button variant="default" className="mt-4" aria-disabled={loading} onClick={retry}>
+                        Réessayer
+                      </Button>
+                    )}
                   </>
                 ) : (
                   <p>Si l’attente dure, choisis une autre source dans le menu.</p>

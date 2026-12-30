@@ -8,7 +8,7 @@ import { AlertDialog } from '#components/ui/alert-dialog';
 import { Button } from '#components/ui/button';
 import { Input } from '#components/ui/input';
 import { NativeSelect } from '#components/ui/native-select';
-import { dateLabel } from './board';
+import { dateLabel, unsent } from './board';
 import { exchange, operationId } from './dialogue';
 import type { Scope } from './desktop';
 import { visibility, type Pull, type ResultView } from './proofs';
@@ -546,8 +546,12 @@ export function ReviewRequest({
       }
     } catch (error) {
       if (!alive.current) return;
+      const kept = unsent(error);
       if (settled) notify(settled + ' Actualisation impossible.');
-      else if (error === 'rejected')
+      else if (kept) {
+        if (outstanding && cmd.action === 'confirm') settle(outstanding, 'rejected');
+        notify(kept);
+      } else if (error === 'rejected')
         notify('Demande refusée. Vérifie les informations et actualise la demande.');
       else if (cmd.action === 'retire') notify(verifyRetirement);
       else if (cmd.action === 'operation') notify('Lecture du reçu impossible. Réessaie de le consulter.');

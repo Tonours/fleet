@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { StatusLabel, type Tone } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { Dialog } from '#components/ui/dialog';
-import { dated, dateLabel, hostOf, verificationRecourse } from './board';
+import { dated, dateLabel, hostOf, unsent, verificationRecourse } from './board';
 import type { Reading, Scope } from './desktop';
 import type { Detail } from './decisions';
 import { exchange } from './dialogue';
@@ -231,7 +231,7 @@ export function Queue({ scope, connection, sending, blocked, trust, decide, open
       try {
         return await exchange(scope, 'proposal', { id, ...verdict });
       } catch (error) {
-        if (error === 'refused') throw error;
+        if (error === 'refused' || unsent(error)) throw error;
         reply = error === 'rejected' ? 'refused' : 'lost';
         return exchange(scope, 'proposal', { act: 'read', id }).catch(() => null);
       }
@@ -314,7 +314,10 @@ export function Queue({ scope, connection, sending, blocked, trust, decide, open
         )
       }
     >
-      <div role="status" className="text-sm/5 empty:hidden">
+      <div
+        role="status"
+        className="text-sm/5 empty:hidden pointer-coarse:sticky pointer-coarse:-top-4 pointer-coarse:z-10 pointer-coarse:-mt-4 pointer-coarse:bg-popover pointer-coarse:pt-4"
+      >
         {outcome && (
           <p ref={told} tabIndex={-1} className="mt-0 mb-3">
             <StatusLabel tone={outcome.tone}>{outcome.text}</StatusLabel>

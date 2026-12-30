@@ -1,6 +1,7 @@
 import { localStore } from './localKeys';
 import { Reply } from './Markdown';
 import { missionTitle } from './names';
+import { unsent } from './board';
 import { useEffect, useRef, useState } from 'react';
 import { MessageCircle } from 'lucide-react';
 import { Button, firstClick } from '#components/ui/button';
@@ -179,17 +180,21 @@ export function MissionAdvice({ scope, mission, root }: { scope: Scope; mission:
       show(reading);
       if (next.attempt || previous) keep(id);
     } catch (reason) {
-      if (reason === 'rejected' && (action === 'ask' || action === 'retry') && previous) {
+      const kept = unsent(reason);
+      const refused = kept || reason === 'rejected';
+      if (refused && (action === 'ask' || action === 'retry') && previous) {
         show(result?.turn?.operation === previous ? result : undefined);
-        inform('Nouvelle demande refusée. Conseil précédent conservé.');
+        inform(kept ?? 'Nouvelle demande refusée. Conseil précédent conservé.');
         keep(previous);
-      } else if (reason === 'rejected' && action === 'retry') {
+      } else if (kept && action === 'approve') inform(kept);
+      else if (kept && action !== 'ask') warn(kept);
+      else if (reason === 'rejected' && action === 'retry') {
         warn('Nouvel essai refusé. Vérifie le reçu de la première demande.');
       } else if (reason === 'rejected' && action === 'approve') {
         markDeclined(true);
         warn('Approbation refusée. Vérifie le reçu ou demande un nouveau conseil.');
-      } else if (reason === 'rejected') {
-        warn('La mission a changé ou Fleet est indisponible. Demande un nouveau conseil.');
+      } else if (refused) {
+        warn(kept ?? 'La mission a changé ou Fleet est indisponible. Demande un nouveau conseil.');
         keep('');
       } else {
         warn('État inconnu. Vérifie le reçu avant de poursuivre.');

@@ -3,7 +3,10 @@ import { point, shortName } from './names.ts';
 import { host } from './phone.ts';
 
 export type Target = 'local' | 'macbook-work';
-export type Failure = 'refused' | 'incompatible' | 'invalid' | 'offline' | 'timeout' | 'unavailable' | 'tooLarge';
+export type Failure =
+  | 'refused' | 'incompatible' | 'invalid' | 'offline' | 'timeout' | 'unavailable' | 'tooLarge'
+  /** Only on a phone: its keys did not sign. */
+  | 'locked' | 'canceled' | 'invalidated';
 
 interface Page<T> {
   items: T[];
@@ -74,7 +77,19 @@ export const failures: Record<Failure, string> = {
   incompatible: 'Version de Fleet incompatible',
   invalid: 'Réponse de Fleet illisible',
   refused: 'Accès refusé par Fleet',
+  locked: 'Téléphone verrouillé',
+  canceled: 'Empreinte annulée',
+  invalidated: 'Appairage à refaire',
 };
+
+const unsigned = new Map<unknown, string>([
+  ['locked', 'Téléphone verrouillé, rien n’est parti. Déverrouille-le, puis recommence.'],
+  ['canceled', 'Empreinte annulée, rien n’est parti.'],
+  ['invalidated', 'Les empreintes de ce téléphone ont changé, rien n’est parti. Pour l’appairer à nouveau, choisis « Oublier cet ordinateur » dans le menu.'],
+]);
+
+/** Why nothing left the phone, when its keys did not sign. The owner is given back what they were sending. */
+export const unsent = (error: unknown) => unsigned.get(error);
 
 /** After a comma: « Ce poste, hors connexion ». */
 export const inSentence = (text: string) => (text.startsWith('Fleet') ? text : text[0].toLowerCase() + text.slice(1));

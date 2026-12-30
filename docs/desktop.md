@@ -75,7 +75,7 @@ Take `fleet-android-arm64.apk` with a browser, since `gh run download` unpacks i
 
 Until the owner has made [the key of Fleet](development.md#sign-the-android-app), a release has no APK and `main` uses a lost key too: the summary of its run says so.
 
-- **Update.** Install the next APK over the one you have: the pairing and the drafts stay. Take it from `main` or from a release, as you like. Android refuses one whose commit is older.
+- **Update.** Install the next APK over the one you have: the pairing and the drafts stay. Take it from `main` or from a release, as you like. Android refuses one whose commit is older by a minute or more.
 - **Another key.** Android refuses it too. Uninstall Fleet first, which erases the keys of the phone and its drafts. On the computer, find that phone with `fleet phone list` and end it with `fleet phone revoke <id>`. Then install the APK and [pair the phone](#pair-it) again.
 
 ### Build for Android

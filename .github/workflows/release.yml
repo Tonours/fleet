@@ -209,19 +209,18 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # The APK of a phone, without the key of the owner.
-  android:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
+  # Without this file, the release has no APK and builds none. With it, no release comes out without its APK:
+  # the code of a dependency could withhold what its own job says, so it never runs in this one.
+  owner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       certificate: ${{ steps.owner.outputs.certificate }}
-      files: ${{ steps.files.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      # Before any code of a dependency runs. Without this file, the release has no APK.
       - name: Read the certificate of the owner
         id: owner
         run: |
@@ -230,6 +229,20 @@ jobs:
             certificate="$(grep -xE '[0-9a-f]{64}' "$file")"
             echo "certificate=$certificate" >> "$GITHUB_OUTPUT"
           fi
+
+  # The APK of a phone, without the key of the owner.
+  android:
+    needs: owner
+    if: ${{ needs.owner.outputs.certificate != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      files: ${{ steps.files.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
@@ -253,8 +266,7 @@ jobs:
 
   # The same signature as in desktop.yml, by a job that runs nothing of this repository nor of its dependencies.
   android-signed:
-    needs: android
-    if: ${{ needs.android.outputs.certificate != '' }}
+    needs: [owner, android]
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     permissions:
@@ -321,7 +333,7 @@ jobs:
           path: ${{ runner.temp }}
       - name: Sign the APK with the key of the owner
         env:
-          CERTIFICATE: ${{ needs.android.outputs.certificate }}
+          CERTIFICATE: ${{ needs.owner.outputs.certificate }}
           KEY: ${{ secrets.ANDROID_KEY }}
           PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
@@ -345,8 +357,8 @@ jobs:
           retention-days: 7
 
   publish:
-    needs: [macos, linux, desktop-linux, desktop-macos, android, android-signed]
-    # The signature is skipped until the owner has a key. Anything else that did not pass publishes nothing.
+    needs: [macos, linux, desktop-linux, desktop-macos, owner, android, android-signed]
+    # The APK is skipped until the owner has a key. Anything else that did not pass publishes nothing.
     if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -375,13 +387,13 @@ jobs:
           artifact-ids: ${{ needs.desktop-linux.outputs.files }}
           path: ${{ runner.temp }}/desktop-linux
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: ${{ needs.android.outputs.certificate != '' }}
+        if: ${{ needs.owner.outputs.certificate != '' }}
         with:
           artifact-ids: ${{ needs.android-signed.outputs.files }}
           path: ${{ runner.temp }}/android-signed
       - name: Gather the files of the release
         env:
-          CERTIFICATE: ${{ needs.android.outputs.certificate }}
+          CERTIFICATE: ${{ needs.owner.outputs.certificate }}
         run: |
           cd "$RUNNER_TEMP"
           mkdir release

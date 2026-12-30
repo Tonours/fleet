@@ -724,23 +724,30 @@ fn releases_only_a_commit_whose_main_ci_run_passed() {
         .keys()
         .map(|name| name.as_str().expect("job name"))
         .collect();
-    let builds = [
+    let before = [
         "macos",
         "linux",
         "desktop-linux",
         "desktop-macos",
+        "owner",
         "android",
+        "android-signed",
     ];
-    let before = [&builds[..], &["android-signed"]].concat();
     assert_eq!(jobs, [&before[..], &["publish"]].concat());
     let publish = &release["jobs"]["publish"];
     assert_eq!(
         publish["needs"],
-        serde_yaml_ng::to_value(&before).expect("needs"),
+        serde_yaml_ng::to_value(before).expect("needs"),
         "a release gets every file or none"
     );
-    let publishes = |job: &str, result: &str, cancelled: bool| {
-        let result = |name: &&str| if *name == job { result } else { "success" };
+    let publishes = |jobs: &[&str], result: &str, cancelled: bool| {
+        let result = |name| {
+            if jobs.contains(name) {
+                result
+            } else {
+                "success"
+            }
+        };
         let needs: serde_json::Map<_, _> = before
             .iter()
             .map(|name| (name.to_string(), json!({ "result": result(name) })))
@@ -748,16 +755,16 @@ fn releases_only_a_commit_whose_main_ci_run_passed() {
         let contexts = json!({ "needs": needs, "cancelled": cancelled });
         evaluate_in(publish["if"].as_str().expect("condition"), &contexts)
     };
-    assert_eq!(publishes("", "", false), json!(true));
-    assert_eq!(publishes("", "", true), json!(false));
+    assert_eq!(publishes(&[], "", false), json!(true));
+    assert_eq!(publishes(&[], "", true), json!(false));
     assert_eq!(
-        publishes("android-signed", "skipped", false),
+        publishes(&["android", "android-signed"], "skipped", false),
         json!(true),
         "the owner has no key yet"
     );
-    for job in &before {
+    for job in before {
         for result in ["failure", "cancelled"] {
-            assert_eq!(publishes(job, result, false), json!(false), "{job}");
+            assert_eq!(publishes(&[job], result, false), json!(false), "{job}");
         }
     }
     assert_eq!(publish["runs-on"].as_str(), Some("ubuntu-latest"));
@@ -776,19 +783,17 @@ fn releases_only_a_commit_whose_main_ci_run_passed() {
         for key in ["continue-on-error", "env"] {
             assert!(release["jobs"][name][key].is_null(), "{key} on {name}");
         }
-        assert_eq!(
-            builds.contains(&name),
-            release["jobs"][name]["if"].is_null()
-        );
+        let optional = ["android", "publish"].contains(&name);
+        assert_ne!(release["jobs"][name]["if"].is_null(), optional, "{name}");
     }
-    let all = builds.iter().flat_map(|name| steps(&release, name));
+    let all = before.iter().flat_map(|name| steps(&release, name));
     let apk = "${{ needs.android-signed.outputs.files }}";
     for step in all.chain(publish_steps.clone()) {
         for key in ["continue-on-error", "shell", "working-directory"] {
             assert!(step[key].is_null(), "{key} on {step:?}");
         }
         let signed = step["with"]["artifact-ids"].as_str() == Some(apk);
-        let condition = signed.then_some("${{ needs.android.outputs.certificate != '' }}");
+        let condition = signed.then_some("${{ needs.owner.outputs.certificate != '' }}");
         assert_eq!(step["if"].as_str(), condition, "{step:?}");
         assert!(is_pinned(&step), "{step:?}");
         assert!(
@@ -918,7 +923,7 @@ fn releases_only_a_commit_whose_main_ci_run_passed() {
             [("artifact-ids", files.as_str()), ("path", path.as_str())]
         );
     }
-    let certificate = "${{ needs.android.outputs.certificate }}";
+    let certificate = "${{ needs.owner.outputs.certificate }}";
     assert_eq!(pairs(&gather["env"]), [("CERTIFICATE", certificate)]);
     assert_eq!(attest["id"].as_str(), Some("provenance"));
     assert_eq!(
@@ -1195,11 +1200,15 @@ fn signs_the_apk_without_running_anything_of_the_repository() {
             }
         }
     }
-    let main = steps(&desktop, "android-signed");
+    let mut main = steps(&desktop, "android-signed");
     let tagged = steps(&release, "android-signed");
     let signature = ["actions/download-artifact", SIGN, "actions/upload-artifact"];
     assert_eq!(kinds(&main), signature);
     assert_eq!(kinds(&tagged), [&[GATE], &signature[..]].concat());
+    let certificate = |job: &str| format!("${{{{ needs.{job}.outputs.certificate }}}}");
+    let read = main[1]["env"]["CERTIFICATE"].as_str();
+    assert_eq!(read, Some(certificate("android").as_str()));
+    main[1]["env"]["CERTIFICATE"] = certificate("owner").into();
     assert_eq!(main[..2], tagged[1..3], "the same signature");
     assert_eq!(
         pairs(&main[0]["with"]),
@@ -1246,20 +1255,28 @@ fn lets_no_pull_request_reach_the_key_of_the_owner() {
     }
 
     let [desktop, release] = signers();
-    let signs = |workflow: &Value, event: &str, certificate: &str| {
+    for workflow in [&desktop, &release] {
         let job = &workflow["jobs"]["android-signed"];
         assert_eq!(job["environment"]["name"].as_str(), Some("android-signing"));
+    }
+    let runs = |workflow: &Value, job: &str, event: &str, certificate: &str| {
+        let outputs = json!({"outputs": {"certificate": certificate}});
         let contexts = json!({
             "github": {"event_name": event},
-            "needs": {"android": {"outputs": {"certificate": certificate}}}
+            "needs": {"android": outputs, "owner": outputs}
         });
-        evaluate_in(job["if"].as_str().expect("condition"), &contexts)
+        let condition = workflow["jobs"][job]["if"].as_str().expect("condition");
+        evaluate_in(condition, &contexts)
     };
-    assert_eq!(signs(&desktop, "pull_request", "c0ffee"), json!(false));
-    for workflow in [&desktop, &release] {
-        assert_eq!(signs(workflow, "push", "c0ffee"), json!(true));
-        assert_eq!(signs(workflow, "push", ""), json!(false), "no key yet");
+    let pull_request = runs(&desktop, "android-signed", "pull_request", "c0ffee");
+    assert_eq!(pull_request, json!(false));
+    // A release without a key builds no APK, so its signature is skipped too.
+    for (workflow, job) in [(&desktop, "android-signed"), (&release, "android")] {
+        assert_eq!(runs(workflow, job, "push", "c0ffee"), json!(true));
+        assert_eq!(runs(workflow, job, "push", ""), json!(false), "no key yet");
     }
+    let built = serde_yaml_ng::to_value(["owner", "android"]).expect("needs");
+    assert_eq!(release["jobs"]["android-signed"]["needs"], built);
     // What this key does not sign can still be installed.
     let builds = steps(&desktop, "android");
     let throwaway = builds
@@ -1288,16 +1305,19 @@ fn lets_no_pull_request_reach_the_key_of_the_owner() {
 #[test]
 fn reads_the_certificate_before_the_code_of_any_dependency_runs() {
     let [desktop, release] = signers();
-    let [main, tagged] = [&desktop, &release].map(|workflow| steps(workflow, "android"));
-    for (workflow, steps) in [(&desktop, &main), (&release, &tagged)] {
+    let [main, tagged] = [(&desktop, "android"), (&release, "owner")].map(|(workflow, job)| {
+        let steps = steps(workflow, job);
         assert_eq!(action(&steps[0]), "actions/checkout");
         assert_eq!(steps[1]["id"].as_str(), Some("owner"));
         assert_eq!(
-            workflow["jobs"]["android"]["outputs"]["certificate"].as_str(),
+            workflow["jobs"][job]["outputs"]["certificate"].as_str(),
             Some("${{ steps.owner.outputs.certificate }}")
         );
-    }
+        steps
+    });
     assert_eq!(main[1], tagged[1]);
+    // GitHub drops an output that a later step has masked: in a release, nothing follows.
+    assert_eq!(tagged.len(), 2);
     let read = |text: Option<&str>| {
         let workspace = tempfile::tempdir().expect("tempdir");
         fs::create_dir(workspace.path().join(".github")).expect(".github");

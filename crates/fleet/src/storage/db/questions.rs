@@ -66,77 +66,41 @@ impl Storage {
     ) -> Result<(QuestionRecord, bool), StorageError> {
         self.with("ask question", |conn| {
             transaction(conn, false, || {
-                let (mut record, created) = record_question_in(conn, question)?;
-                if created && plan {
-                    execute(
-                        conn,
-                        "UPDATE questions SET plan = 1 WHERE id = ?",
-                        params![record.id],
-                    )?;
-                }
-                let reopened = !created
-                    && record.status == QuestionStatus::Withdrawn
-                    && execute(
-                        conn,
-                        "UPDATE questions SET status = 'open', session_id = ?, coordinator = ?, answer_key = NULL, answer_text = NULL, answered_at = NULL, delivered_at = NULL, escalated_at = NULL, reminded_at = NULL, escalation = NULL, recommended = NULL, recommended_text = NULL, answered_by = NULL, decider_at = NULL, tick = NULL, opened = opened + 1 WHERE id = ? AND status = 'withdrawn'",
-                        params![question.session_id, coordinator, record.id],
-                    )? == 1;
-                if !created && !reopened {
-                    execute(
-                        conn,
-                        "UPDATE questions SET session_id = ? WHERE id = ? AND status = 'open'",
-                        params![question.session_id, record.id],
-                    )?;
-                    return Ok((record, false));
-                }
-                if reopened {
-                    record.status = QuestionStatus::Open;
-                    record.answer = None;
-                    record.coordinator = coordinator;
-                    record.escalated_at = None;
-                    record.escalation = None;
-                    record.recommended = None;
-                    record.recommended_text = None;
-                    record.answered_by = None;
-                    record.decider_at = None;
-                    record.opened += 1;
-                    journal::journal_in(
-                        conn,
-                        "question",
-                        match &question.from {
-                            QuestionFrom::Thread(thread) => Some(thread.as_str()),
-                            QuestionFrom::Agent(_) => None,
-                        },
-                        &record.id,
-                        &format!("asked again {} ({})", question.chain, record.opened),
-                    )?;
-                    // The reopened question is notified again.
-                    execute(
-                        conn,
-                        "DELETE FROM interruptions WHERE key = ?",
-                        params![format!("question:{}", record.id)],
-                    )?;
-                }
-                if coordinator {
-                    execute(
-                        conn,
-                        "UPDATE questions SET coordinator = 1 WHERE id = ?",
-                        params![record.id],
-                    )?;
-                }
-                record.coordinator = coordinator;
-                if let QuestionFrom::Thread(thread) = &question.from {
-                    execute(
-                        conn,
-                        "UPDATE questions SET status = 'withdrawn' WHERE from_thread = ? AND chain = ? AND status = 'open' AND session_id IS NOT ?",
-                        params![thread, question.chain, question.session_id],
-                    )?;
-                }
-                if reopened {
-                    return Ok((record, false));
-                }
-                Ok((record, true))
+                ask_question_in(conn, question, coordinator, plan)
             })
+        })
+    }
+
+    /// As [`Storage::ask_question`], for one that asks to amend the request of
+    /// `order`. The order's record says so from its creation on: an option of the same
+    /// name on any other question amends nothing.
+    pub fn ask_to_amend(
+        &self,
+        question: &NewQuestion,
+        order: &str,
+    ) -> Result<(QuestionRecord, bool), StorageError> {
+        self.with("ask to amend an order", |conn| {
+            transaction(conn, false, || {
+                let asked = ask_question_in(conn, question, false, false)?;
+                let id = &asked.0.id;
+                execute(
+                    conn,
+                    "INSERT OR IGNORE INTO factory_facts (order_id, source_key, kind, producer, body, observed_at) VALUES (?1, 'amend:' || ?2, 'amend', 'agent', json_object('question', ?2), ?3)",
+                    params![order, id, question.created_at],
+                )?;
+                Ok(asked)
+            })
+        })
+    }
+
+    /// The order whose request a question was asked to amend.
+    pub fn order_amended_by(&self, question: &str) -> Result<Option<String>, StorageError> {
+        self.with("read the order a question amends", |conn| {
+            query_value(
+                conn,
+                "SELECT order_id FROM factory_facts WHERE source_key = 'amend:' || ?",
+                params![question],
+            )
         })
     }
 
@@ -720,18 +684,6 @@ impl Storage {
         })
     }
 
-    /// What the owner answered to the questions of a thread, oldest answer first.
-    pub fn owner_answers_to(&self, thread: &str) -> Result<Vec<QuestionRecord>, StorageError> {
-        self.with("read the owner's answers to a thread", |conn| {
-            query_all(
-                conn,
-                "SELECT * FROM questions WHERE from_thread = ? AND status = 'answered' AND answered_by = 'owner' ORDER BY answered_at, rowid",
-                params![thread],
-                question_row,
-            )
-        })
-    }
-
     pub fn open_questions(
         &self,
         project: Option<&str>,
@@ -1025,4 +977,82 @@ impl Storage {
             )
         })
     }
+}
+
+fn ask_question_in(
+    conn: &Connection,
+    question: &NewQuestion,
+    coordinator: bool,
+    plan: bool,
+) -> Res<(QuestionRecord, bool)> {
+    let (mut record, created) = record_question_in(conn, question)?;
+    if created && plan {
+        execute(
+            conn,
+            "UPDATE questions SET plan = 1 WHERE id = ?",
+            params![record.id],
+        )?;
+    }
+    let reopened = !created
+        && record.status == QuestionStatus::Withdrawn
+        && execute(
+            conn,
+            "UPDATE questions SET status = 'open', session_id = ?, coordinator = ?, answer_key = NULL, answer_text = NULL, answered_at = NULL, delivered_at = NULL, escalated_at = NULL, reminded_at = NULL, escalation = NULL, recommended = NULL, recommended_text = NULL, answered_by = NULL, decider_at = NULL, tick = NULL, opened = opened + 1 WHERE id = ? AND status = 'withdrawn'",
+            params![question.session_id, coordinator, record.id],
+        )? == 1;
+    if !created && !reopened {
+        execute(
+            conn,
+            "UPDATE questions SET session_id = ? WHERE id = ? AND status = 'open'",
+            params![question.session_id, record.id],
+        )?;
+        return Ok((record, false));
+    }
+    if reopened {
+        record.status = QuestionStatus::Open;
+        record.answer = None;
+        record.coordinator = coordinator;
+        record.escalated_at = None;
+        record.escalation = None;
+        record.recommended = None;
+        record.recommended_text = None;
+        record.answered_by = None;
+        record.decider_at = None;
+        record.opened += 1;
+        journal::journal_in(
+            conn,
+            "question",
+            match &question.from {
+                QuestionFrom::Thread(thread) => Some(thread.as_str()),
+                QuestionFrom::Agent(_) => None,
+            },
+            &record.id,
+            &format!("asked again {} ({})", question.chain, record.opened),
+        )?;
+        // The reopened question is notified again.
+        execute(
+            conn,
+            "DELETE FROM interruptions WHERE key = ?",
+            params![format!("question:{}", record.id)],
+        )?;
+    }
+    if coordinator {
+        execute(
+            conn,
+            "UPDATE questions SET coordinator = 1 WHERE id = ?",
+            params![record.id],
+        )?;
+    }
+    record.coordinator = coordinator;
+    if let QuestionFrom::Thread(thread) = &question.from {
+        execute(
+            conn,
+            "UPDATE questions SET status = 'withdrawn' WHERE from_thread = ? AND chain = ? AND status = 'open' AND session_id IS NOT ?",
+            params![thread, question.chain, question.session_id],
+        )?;
+    }
+    if reopened {
+        return Ok((record, false));
+    }
+    Ok((record, true))
 }

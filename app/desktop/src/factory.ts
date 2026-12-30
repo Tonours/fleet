@@ -429,6 +429,8 @@ const kinds: Record<string, string> = {
   plan: 'Plan remis',
   submit: 'Version remise',
   archive: 'Plan archivé',
+  amend: 'Changement de la demande proposé',
+  amended: 'Réponse au changement proposé',
   retry: 'Relancé par toi',
   suspend: 'Suspendu par toi',
   resume: 'Repris par toi',

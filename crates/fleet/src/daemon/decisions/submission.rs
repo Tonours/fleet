@@ -1,4 +1,5 @@
 use super::*;
+use crate::daemon::orders::amendments;
 use crate::storage::db::QuestionAnswer;
 use serde::Serialize;
 
@@ -288,6 +289,9 @@ pub fn submit(
             if !db.answer_member(id, &answer)? {
                 return Err(CallError::other(CHANGED));
             }
+        }
+        for (_, q) in &rows {
+            amendments::fits(db, &q.id).map_err(CallError::range)?;
         }
         db.record_receipt(&req.operation, &digest, &req.id, &json!(req.answers), &at)?;
         for (thread, batch) in deliveries {

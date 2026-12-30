@@ -2124,6 +2124,16 @@ fn write_answer(
             text.push_str(by);
         }
         journal::journal_in(conn, "question", thread.as_deref(), id, &text)?;
+        // Its place in the order's record is the order of the answers: two of them can
+        // have one time.
+        execute(
+            conn,
+            "INSERT INTO factory_facts (order_id, source_key, kind, producer, body, observed_at)
+             SELECT f.order_id, 'amended:' || ?1, 'amended', ?2, f.body, ?3
+             FROM factory_facts f JOIN factory_orders o ON o.id = f.order_id
+             WHERE f.source_key = 'amend:' || ?1 AND o.closed_at IS NULL",
+            params![id, by.unwrap_or("daemon"), answer.at],
+        )?;
     }
     Ok(answered)
 }

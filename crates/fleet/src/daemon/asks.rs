@@ -1304,7 +1304,7 @@ impl Asks {
         }
         let amends = match &asking {
             Some(thread) => self.amends(thread, &body, &choices)?,
-            None => false,
+            None => None,
         };
         let managed = asking
             .as_ref()
@@ -1313,7 +1313,7 @@ impl Asks {
             .flatten()
             .is_some();
         let coordinator = match asking.as_ref() {
-            _ if plan || managed || amends => false,
+            _ if plan || managed || amends.is_some() => false,
             Some(thread) => match thread.parent.as_deref() {
                 Some(_) => self.storage.has_open_coordinator(thread)?,
                 None => {
@@ -1325,7 +1325,7 @@ impl Asks {
         };
         let for_owner = managed
             || plan
-            || amends
+            || amends.is_some()
             || from == QuestionFrom::Agent(INTERLOCUTOR.to_string())
             || asking
                 .as_ref()
@@ -1342,22 +1342,28 @@ impl Asks {
         if plan {
             digested["plan"] = Value::Bool(true);
         }
+        if let Some((order, since)) = &amends {
+            digested["amends"] = json!(order);
+            if let Some(since) = since {
+                digested["since"] = json!(since);
+            }
+        }
         let digest = sha256_hex(&js_stringify(&digested));
-        let (question, created) = self.storage.ask_question(
-            &NewQuestion {
-                id: ulid((self.now)()),
-                from,
-                project,
-                chain,
-                digest,
-                session_id: Some(session_id.to_string()),
-                text: body,
-                options: choices,
-                created_at: self.iso_now(),
-            },
-            coordinator,
-            plan,
-        )?;
+        let asked = NewQuestion {
+            id: ulid((self.now)()),
+            from,
+            project,
+            chain,
+            digest,
+            session_id: Some(session_id.to_string()),
+            text: body,
+            options: choices,
+            created_at: self.iso_now(),
+        };
+        let (question, created) = match &amends {
+            Some((order, _)) => self.storage.ask_to_amend(&asked, order)?,
+            None => self.storage.ask_question(&asked, coordinator, plan)?,
+        };
         let question = if for_owner
             && question.status == QuestionStatus::Open
             && question.escalated_at.is_none()
@@ -1383,32 +1389,49 @@ impl Asks {
         Ok(with_created(&question, created))
     }
 
-    /// Whether a question of `thread` asks to amend the request of its order.
+    /// The order whose request a question of `thread` asks to amend, and the
+    /// amendment since which the same one is asked again.
     fn amends(
         &self,
         thread: &ThreadRecord,
         text: &str,
         options: &[QuestionOption],
-    ) -> CallResult<bool> {
+    ) -> CallResult<Option<(String, Option<String>)>> {
         let Some(order) = self.storage.open_order_of(&thread.id)? else {
-            return Ok(false);
+            return Ok(None);
         };
-        let kept = expected::kept(&self.storage.order_facts(&order.id)?);
+        let facts = self.storage.order_facts(&order.id)?;
+        let kept = expected::kept(&facts);
         let sentences = kept.values().filter_map(Value::as_str);
         let parts: Vec<&str> = [thread.task.as_str()]
             .into_iter()
             .chain(sentences)
             .collect();
-        amendments::asks(text, options, &parts)
-            .map_err(|why| CallError::refused(format!("question refused: {why}")))
+        let refused = |why: String| CallError::refused(format!("question refused: {why}"));
+        if !amendments::asks(text, options, &parts).map_err(refused)? {
+            return Ok(None);
+        }
+        let since = amendments::since(&self.storage, &facts, text, options).map_err(refused)?;
+        Ok(Some((order.id, since)))
     }
 
     /// Whether only the owner settles a question, since it amends an order's request.
-    fn amendment(&self, question: &QuestionRecord) -> CallResult<bool> {
-        let QuestionFrom::Thread(thread) = &question.from else {
-            return Ok(false);
-        };
-        Ok(amendments::proposes(question) && self.storage.open_order_of(thread)?.is_some())
+    fn amendment(&self, question: &str) -> CallResult<bool> {
+        Ok(self.storage.order_amended_by(question)?.is_some())
+    }
+
+    /// Records the answer to an open question, whether it still was. One that would
+    /// leave reviewers more to read than they are given is not taken.
+    fn write_answer(&self, id: &str, answer: &QuestionAnswer, by: &str) -> CallResult<bool> {
+        if by != "owner" || !self.amendment(id)? {
+            return Ok(self.storage.answer_question_by(id, answer, by)?);
+        }
+        self.storage.snapshot(true, || {
+            let written = self.storage.answer_member(id, answer)?;
+            amendments::fits(&self.storage, id)
+                .map_err(|why| CallError::range(format!("answer-question refused: {why}")))?;
+            Ok(written)
+        })
     }
 
     /// `answerWorker`: a coordinator's answer to a question one of its
@@ -1750,7 +1773,7 @@ impl Asks {
         if question.status != QuestionStatus::Open {
             return Err(CallError::other(format!("question {id} is not open")));
         }
-        if self.amendment(&question)? {
+        if self.amendment(&id)? {
             return Err(CallError::refused(format!(
                 "escalate refused: question {id} amends the request of an order; the owner has it in its own words"
             )));
@@ -1846,7 +1869,7 @@ impl Asks {
                 "Only the owner can answer a managed mission question.",
             ));
         }
-        if by != "owner" && self.amendment(&question)? {
+        if by != "owner" && self.amendment(&id)? {
             return Err(CallError::refused(format!(
                 "answer-question refused: question {id} amends the request of an order; only the owner answers it"
             )));
@@ -1901,7 +1924,7 @@ impl Asks {
             text: answer_text,
             at: self.iso_now(),
         };
-        if !self.storage.answer_question_by(&id, &answer, by)? {
+        if !self.write_answer(&id, &answer, by)? {
             let status = self.storage.question(&id)?.map_or_else(
                 || "gone".to_string(),
                 |question| question.status.to_string(),

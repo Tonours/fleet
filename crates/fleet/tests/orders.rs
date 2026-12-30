@@ -13,10 +13,11 @@ use fleet::daemon::exchange::INTERLOCUTOR;
 use fleet::daemon::orders::{OrderTools, Orders, started_thread};
 use fleet::daemon::socket::CallError;
 use fleet::harness::transcripts::Homes;
+use fleet::peer::caller::Caller;
 use fleet::storage::db::{
     NewOrder, NewQuestion, NewThread, NewWake, OrderPhase, PaneFields, PrState, QuestionAnswer,
-    QuestionFrom, Resolved, ThreadFields, ThreadPr, ThreadRecord, ThreadResolution, ThreadState,
-    WakeRuleName,
+    QuestionFrom, QuestionOption, QuestionStatus, Resolved, ThreadFields, ThreadPr, ThreadRecord,
+    ThreadResolution, ThreadState, WakeRuleName,
 };
 use fleet::time::{now_ms, parse_ms, skew_clock};
 use rusqlite::Connection;
@@ -5621,6 +5622,35 @@ impl Amended {
         self.asks.answer_question(Some(&asked)).expect("answered");
     }
 
+    /// The owner answers a group of questions at once from the Desktop.
+    fn group(&self, ids: &[&str], mode: &str, said: &[Value]) -> Result<Value, String> {
+        use fleet::daemon::decisions::{read, register, submit};
+        let db = &self.made.line.env.storage;
+        let bound = (mode == "multiple").then_some(1);
+        let members: Vec<Value> = ids
+            .iter()
+            .map(|id| {
+                let question = db.question(id).expect("read").expect("question");
+                let seen = fleet::daemon::shows::question_seen(&question);
+                json!({"id": id, "seen": seen, "mode": mode, "min": bound, "max": bound})
+            })
+            .collect();
+        let group = json!({"request": ids.concat(), "title": "Scope", "members": members});
+        let why = |error: CallError| error.message().to_string();
+        let group = register(db, &Caller::Owner, Some(group)).map_err(why)?;
+        let epoch = db.journal_epoch().expect("epoch");
+        let asked = json!({"epoch": epoch, "id": group["id"]});
+        let shown = read(db, Some(asked)).map_err(why)?;
+        let answers = ids.iter().zip(said).map(|(id, said)| {
+            let mut said = said.clone();
+            said["id"] = json!(id);
+            said
+        });
+        let sent = json!({"operation": ids.concat(), "id": group["id"], "epoch": epoch,
+            "revision": shown["revision"], "answers": answers.collect::<Vec<_>>()});
+        submit(db, Some(sent), |_, _| Ok(())).map_err(why)
+    }
+
     /// What both reviewers of the change of now are asked.
     async fn briefs(&self) -> [String; 2] {
         self.made.submit(&json!({})).await.expect("handed over");
@@ -5734,7 +5764,7 @@ fn only_what_the_owner_granted_amends_a_request_in_the_order_they_answered() {
         for brief in order.briefs().await {
             assert!(brief.contains("\n1. The owner authorized: \"Second asked\". It names no words of the request that it supersedes"), "{brief}");
             assert!(brief.contains(r#"
-2. Asked for "First asked", the owner answered in their own words: "Yes, but \"only\" on the page". It holds only as far as these words grant it."#), "{brief}");
+2. Asked for "First asked", the owner picked no option and answered in their own words: "Yes, but \"only\" on the page". Read from these words alone whether they grant it"#), "{brief}");
             assert!(!brief.contains("\n3. "), "{brief}");
             for left in [
                 "\"Refused\"",
@@ -5761,6 +5791,25 @@ fn only_the_owner_answers_what_amends_a_request_and_in_its_own_words() {
         let other = why("Supersedes: Do not add a `phone` field.", &amend);
         assert!(other.contains("the exact words of the request"), "{other}");
         assert!(why("Supersedes:", &amend).contains("the exact words"));
+        for part in [
+            "Do not",
+            "optional",
+            "add the optional `nickname` field.",
+            "Do not add the",
+        ] {
+            let part = why(&format!("Supersedes: {part}"), &amend);
+            assert!(part.contains("whole sentences or lines"), "{part}");
+        }
+        for (at, whole) in [
+            "Keep the login as it is",
+            "Add an address to the profile. Do not add the optional `nickname` field.",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let asked = order.ask(&format!("{at}?\nSupersedes: {whole}"), &amend);
+            asked.expect("whole sentences, with or without their last mark");
+        }
         let bare = why(&format!("Supersedes: {EXCLUSION}"), &[("yes", "Yes")]);
         assert!(bare.contains("goes with an option `amend="), "{bare}");
         assert!(why(&"long ".repeat(500), &amend).contains("at most 2000 bytes"));
@@ -5791,6 +5840,16 @@ fn only_the_owner_answers_what_amends_a_request_and_in_its_own_words() {
         let refused = refused.expect_err("refused");
         let why = refused.message();
         assert!(why.contains("only the owner answers it"), "{why}");
+        let spoofed = json!({"id": id, "key": "amend", "by": "owner"});
+        for session in ["asks", "chief"] {
+            let refused = order
+                .asks
+                .answer_by(&support::as_session(session), Some(&spoofed));
+            refused.expect_err("a caller does not say who it is");
+        }
+        let worker = json!({"id": id, "key": "amend"});
+        let refused = order.asks.answer_worker("chief", Some(&worker));
+        refused.expect_err("no coordinator has it");
         let asked = storage.question(&id).expect("read").expect("question");
         assert!(asked.answer.is_none());
     });
@@ -5832,10 +5891,17 @@ fn an_amendment_lifts_no_objection_and_adds_no_round() {
 fn amendments_too_long_for_a_reviewer_are_not_dropped_in_silence() {
     run(async {
         let order = Amended::new().await;
+        let storage = &order.made.line.env.storage;
         for at in 0..8 {
             let label = format!("Part {at}");
             let id = order.ask(&label, &[("amend", &label)]).expect("asked");
-            order.owner(&id, &json!({"key": "amend", "text": "x".repeat(4_000)}));
+            let answer = QuestionAnswer {
+                key: Some("amend".into()),
+                text: Some("x".repeat(4_000)),
+                at: "2026-01-01T00:00:00.000Z".into(),
+            };
+            let written = storage.answer_question_by(&id, &answer, "owner");
+            assert!(written.expect("answered"));
         }
         order
             .made
@@ -5851,6 +5917,213 @@ fn amendments_too_long_for_a_reviewer_are_not_dropped_in_silence() {
         let facts = shown["facts"].to_string();
         assert!(facts.contains("more than a reviewer is given"), "{facts}");
         assert_ne!(shown["phase"], "ready");
+    });
+}
+
+#[test]
+fn an_answer_that_reviewers_could_not_read_is_refused_while_it_can_be_shortened() {
+    run(async {
+        let order = Amended::new().await;
+        let storage = &order.made.line.env.storage;
+        let long = "x".repeat(4_000);
+        let ask = |at: usize| {
+            let label = format!("Part {at}");
+            order.ask(&label, &[("amend", &label)]).expect("asked")
+        };
+        for at in 0..5 {
+            order.owner(&ask(at), &json!({"key": "amend", "text": long}));
+        }
+        let [alone, grouped] = [5, 6].map(ask);
+        let refused = order
+            .asks
+            .answer_question(Some(&json!({"id": alone, "key": "amend", "text": long})))
+            .expect_err("refused");
+        assert!(refused.message().contains("shorten the answer"));
+        let refused = order
+            .group(
+                &[&alone, &grouped],
+                "single",
+                &[
+                    json!({"keys": ["amend"], "text": "x".repeat(2_000)}),
+                    json!({"keys": ["amend"], "text": "x".repeat(2_000)}),
+                ],
+            )
+            .expect_err("refused");
+        assert!(refused.contains("shorten the answer"), "{refused}");
+        for id in [&alone, &grouped] {
+            let question = storage.question(id).expect("read").expect("question");
+            assert_eq!(question.status, QuestionStatus::Open);
+            assert!(question.answer.is_none());
+            order.owner(id, &json!({"key": "amend"}));
+        }
+        for brief in order.briefs().await {
+            assert!(brief.contains("\n7. The owner authorized: \"Part 6\"."));
+        }
+    });
+}
+
+#[test]
+fn a_question_that_was_not_asked_to_amend_an_order_never_does() {
+    run(async {
+        let order = Amended::new().await;
+        let storage = &order.made.line.env.storage;
+        let options = [("amend", "Revise the plan"), ("no", "Leave it")];
+        let earlier = NewQuestion {
+            id: "earlier".into(),
+            from: QuestionFrom::Thread(order.made.line.thread().id),
+            project: Some("p1".into()),
+            chain: order.made.line.thread().id,
+            digest: "of an earlier Fleet".into(),
+            session_id: Some("asks".into()),
+            text: "Is the plan fine?".into(),
+            options: options
+                .map(|(key, label)| QuestionOption {
+                    key: key.into(),
+                    label: label.into(),
+                })
+                .into(),
+            created_at: "2026-01-01T00:00:00.000Z".into(),
+        };
+        storage
+            .ask_question(&earlier, false, false)
+            .expect("asked by an earlier Fleet");
+        order.owner("earlier", &json!({"key": "amend"}));
+        let again = order.ask("Is the plan fine?", &options).expect("asked");
+        assert_ne!(again, "earlier", "its answer is no amendment");
+        for brief in order.briefs().await {
+            assert!(brief.contains(NO_RECORD), "{brief}");
+            assert!(!brief.contains("Revise the plan"), "{brief}");
+        }
+    });
+}
+
+#[test]
+fn answers_given_at_once_amend_a_request_in_the_order_they_were_taken() {
+    run(async {
+        let order = Amended::new().await;
+        let ask = |label: &str| {
+            let options = [("amend", label), ("no", "No")];
+            order.ask(label, &options).expect("asked")
+        };
+        let [first, second, third] = ["Asked first", "Asked second", "Asked third"].map(ask);
+        let yes = json!({"keys": ["amend"]});
+        order
+            .group(
+                &[&third, &second, &first],
+                "single",
+                &[json!({"keys": ["no"]}), yes.clone(), yes],
+            )
+            .expect("answered");
+        let storage = &order.made.line.env.storage;
+        let at = |id: &str| {
+            let question = storage.question(id).expect("read").expect("question");
+            question.answer.expect("an answer").at
+        };
+        assert_eq!(at(&first), at(&second));
+        for brief in order.briefs().await {
+            assert!(brief.contains("\n1. The owner authorized: \"Asked second\"."));
+            assert!(brief.contains("\n2. The owner authorized: \"Asked first\"."));
+            assert!(!brief.contains("Asked third"), "{brief}");
+        }
+    });
+}
+
+#[test]
+fn an_answer_that_lists_options_is_none_to_an_amendment() {
+    run(async {
+        let order = Amended::new().await;
+        let field = order.asks_for_the_field();
+        let options = [("amend", "Another"), ("no", "No")];
+        let other = order.ask("Another?", &options).expect("asked");
+        let no = json!({"keys": ["no"]});
+        let many = order.group(&[&field, &other], "multiple", &[no.clone(), no]);
+        let many = many.expect_err("no list of options");
+        assert!(many.contains("takes one answer"), "{many}");
+    });
+}
+
+#[test]
+fn a_refusal_in_words_supersedes_nothing() {
+    run(async {
+        let order = Amended::new().await;
+        let id = order.asks_for_the_field();
+        order.owner(&id, &json!({"text": "No"}));
+        for brief in order.briefs().await {
+            assert!(
+                brief.contains("answered in their own words: \"No\"."),
+                "{brief}"
+            );
+            assert!(brief.contains("leaves the request as it is"), "{brief}");
+            assert!(!brief.contains("The owner authorized"), "{brief}");
+            assert!(!brief.contains("It supersedes"), "{brief}");
+        }
+    });
+}
+
+#[test]
+fn an_amendment_asked_again_after_another_one_is_the_owners_to_grant_again() {
+    run(async {
+        let order = Amended::new().await;
+        let ask = |label: &str| {
+            let options = [("amend", label), ("no", "No")];
+            order.ask(label, &options).expect("asked")
+        };
+        let yes = json!({"key": "amend"});
+        let blue = ask("Blue");
+        order.owner(&blue, &yes);
+        assert_eq!(ask("Blue"), blue, "nothing came since");
+        order.owner(&ask("Red"), &yes);
+        let again = ask("Blue");
+        assert_ne!(again, blue);
+        assert_eq!(ask("Blue"), again, "asked twice, it is one");
+        order.owner(&again, &yes);
+        assert_eq!(ask("Blue"), again, "answered, it still is");
+        for brief in order.briefs().await {
+            for entry in [
+                "1. The owner authorized: \"Blue\"",
+                "2. The owner authorized: \"Red\"",
+                "3. The owner authorized: \"Blue\"",
+            ] {
+                assert!(brief.contains(entry), "{entry} is not in {brief}");
+            }
+        }
+    });
+}
+
+#[test]
+fn a_brief_dates_the_plan_from_before_its_change_was_handed_over() {
+    run(async {
+        let order = Amended::new().await;
+        let made = &order.made;
+        let red = made
+            .line
+            .pull(|pull| set_runs(pull, runs(&[("test", 15, "FAILURE")])));
+        made.line.answer(&[red]);
+        let said = json!({"checks": "c", "spec": "s", "noThreat": "none"});
+        let submitted = made.orders.submit(&made.line.thread(), Some(&said)).await;
+        submitted.expect("handed over");
+        let plan = std::fs::read_to_string(Path::new(&made.line.dir).join("PLAN.md"));
+        let plan = plan.expect("the plan");
+        order.plan_again("- Status: READY\nAnother plan.\n");
+        let id = order.asks_for_the_field();
+        order.owner(&id, &json!({"key": "amend"}));
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        order.plan_again(&plan);
+        let plans = made.line.env.storage.order_facts(&made.line.id);
+        let plans: Vec<_> = plans
+            .expect("facts")
+            .into_iter()
+            .filter(|fact| fact.kind == "plan")
+            .collect();
+        assert_eq!(plans.len(), 3);
+        assert_eq!(plans[0].body["digest"], plans[2].body["digest"]);
+        assert_ne!(plans[0].observed_at, plans[2].observed_at);
+        made.line.answer(&[made.line.pull(|_| {})]);
+        made.asleep(|_| !made.calls().is_empty()).await;
+        made.settled().await;
+        let brief = made.intent("logic");
+        let at = format!("recorded at {}:", plans[0].observed_at);
+        assert!(brief.contains(&at), "{at} is not in {brief}");
     });
 }
 

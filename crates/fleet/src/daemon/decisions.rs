@@ -200,6 +200,12 @@ pub fn register(db: &Storage, caller: &Caller, input: Option<Value>) -> CallResu
             if question_seen(&q) != m.seen || mission.get_or_insert(root.clone()) != &root {
                 return Err(invalid());
             }
+            // The option picked says whether the owner granted it: a list of them does not.
+            if m.mode == "multiple" && db.order_amended_by(&m.id)?.is_some() {
+                return Err(CallError::refused(
+                    "a question that amends an order takes one answer: group it as single",
+                ));
+            }
             if let Some(pair) = &m.renders {
                 if m.mode != "single" || q.options.len() != 2 || pair[0].key == pair[1].key {
                     return Err(invalid());

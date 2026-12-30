@@ -254,11 +254,14 @@ A thread asks with `fleet question`, like an agent. A top-level thread's questio
 
 ### A question that amends an order
 
-The agent of an order asks to change its request with an option `amend`: `fleet question --text <text> --option amend=<the new requirement> --option no=<what stays>`. Each line `Supersedes: <words of the request>` of the text quotes a part that it replaces ([ADR 0071](adr/0071-a-review-reads-what-the-owner-amended-on-record.md)).
+The agent of an order asks to change its request with an option `amend`: `fleet question --text <text> --option amend=<the new requirement> --option no=<what stays>`. Each line `Supersedes: <words of the request>` of the text quotes a whole sentence or line that it replaces ([ADR 0071](adr/0071-a-review-reads-what-the-owner-amended-on-record.md)).
 
-- Fleet refuses words that the request does not have, such a line without the option `amend`, and a text over 2000 bytes.
+- Fleet refuses words that the request does not have or only a part of a sentence, such a line without the option `amend`, and a text over 2000 bytes.
 - It is escalated to you at creation, in its own words. Only you answer it: `answer-question refused: question <id> amends the request of an order; only the owner answers it` for anyone else.
-- Both reviews of the change read what you authorized right after the request, oldest answer first, with the words it supersedes, the question, the time and the plan. A text instead of an option is given to them as your own words.
+- Both reviews of the change read what you authorized right after the request, oldest answer first, with the words it supersedes, the question, the time and the plan. A text instead of an option is given to them as your own words, and they read from it whether you granted the change.
+- An answer that would bring the amendments of the order over 23 KiB is refused while the question is still open: shorten it.
+- Asked again after another amendment, the same one is a new question: your later answer holds.
+- In a Desktop group it takes one answer: `single`, never `multiple`.
 - An approval that is only claimed, in a plan or a PR, is named to them as unverified.
 
 ### The plan gate

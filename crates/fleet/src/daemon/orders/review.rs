@@ -984,9 +984,7 @@ impl Orders {
         };
         let facts = self.storage.order_facts(&order.id);
         let facts = facts.map_err(|error| error.to_string())?;
-        let answered = self.storage.owner_answers_to(&order.thread);
-        let answered = answered.map_err(|error| error.to_string())?;
-        let amended = amendments::told(&answered, &facts)?;
+        let amended = amendments::told(&self.storage, &facts)?;
         let request = request + &expected::judged(&facts) + &amended;
         let rule = amendments::rule(&amended);
         let pull = super::seen(order);

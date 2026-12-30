@@ -1,7 +1,7 @@
 //! What keeps an order moving: its agent, once at rest, is woken with what is
 //! left for it to give. No model decides it, and it ends by itself.
 
-use super::judge::{CHECKS, PLAN, Piece, RESERVED, Standing};
+use super::judge::{BASE, CHECKS, PLAN, Piece, RESERVED, Standing};
 use super::look::{CheckState, Pull};
 use super::review::{Axis, cut, unended};
 use super::{Orders, WAKES, asked};
@@ -67,10 +67,17 @@ pub fn refused(facts: &[OrderFact]) -> Option<&OrderFact> {
     (last.kind == LOST).then_some(last)
 }
 
-/// Why the order waits for its owner, when it lacks something of such an agent.
-pub fn lost(evidence: &[Piece], facts: &[OrderFact], pull: Option<&Pull>) -> Option<String> {
+/// Why the order waits for its owner, when it lacks something of such an agent. A base
+/// that moved is such a thing only once Fleet could not bring it in: `tried` in vain.
+pub fn lost(
+    evidence: &[Piece],
+    facts: &[OrderFact],
+    pull: Option<&Pull>,
+    tried: bool,
+) -> Option<String> {
     let why = refused(facts)?.body["why"].as_str().unwrap_or_default();
-    (!owed(evidence, pull).is_empty()).then(|| {
+    let mut owed = owed(evidence, pull).into_iter();
+    owed.any(|(name, _)| tried || name != BASE).then(|| {
         format!(
             "Fleet's own command does not run, so every command of its agent is refused: {why}. Once it runs again, Fleet goes on by itself"
         )

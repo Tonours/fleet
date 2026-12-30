@@ -4109,6 +4109,18 @@ fn an_agent_whose_commands_are_all_refused_is_left_alone_until_fleets_own_is_bac
             .expect("handed over");
         assert_eq!(made.settled().await["phase"], "ready");
         assert_eq!(made.sweep().await["phase"], "ready");
+
+        // Nor does one whose base moved, which Fleet brings in by itself.
+        let line = &made.line;
+        line.made.commit("other");
+        let update = json!({"argv": ["api", "-X", "PUT"], "stdout": "{}", "exit": 0});
+        github(line, line.pull(|_| {}), &[update]);
+        line.gh.forget_calls();
+        let shown = made.sweep().await;
+        assert!(!held(&shown), "{shown}");
+        assert!(told(env).is_empty(), "{:?}", told(env));
+        assert_eq!(writes(line).len(), 1, "{:?}", writes(line));
+        assert!(writes(line)[0].contains("update-branch"));
     });
 }
 
@@ -4630,6 +4642,38 @@ fn a_base_that_conflicts_goes_back_to_the_agent() {
         assert!(wakes(&line.env)[0].contains("base.current: main moved"));
         orders.sweep().await.expect("sweep");
         assert_eq!(writes(&line).len(), 1, "once per commit");
+    });
+}
+
+/// Its agent alone can merge such a base, and it can run nothing.
+#[test]
+fn a_base_that_conflicts_while_fleets_own_command_is_gone_is_told_to_the_owner() {
+    run(async {
+        let line = Line::new(PROVEN).await;
+        line.hand_plan();
+        let orders = line.orders();
+        line.made.commit("other");
+        let refused = json!({"argv": ["api", "-X", "PUT"], "stderr": "merge conflict", "exit": 1});
+        github(&line, line.pull(|_| {}), &[refused]);
+        let fleet = ["bin/fleet", "app/fleet"].map(|file| Path::new(&line.env.dir).join(file));
+        std::fs::remove_file(&fleet[1]).expect("gone");
+        for _ in 0..4 {
+            assert!(line.sleeps(300));
+            orders.sweep().await.expect("sweep");
+        }
+        assert!(wakes(&line.env).is_empty(), "nobody could answer");
+        let hold = show(&orders, &line.id)["hold"].to_string();
+        assert!(hold.contains("is gone"), "{hold}");
+        assert_eq!(told(&line.env).len(), 1, "{:?}", told(&line.env));
+        assert_eq!(writes(&line).len(), 1, "once per commit");
+
+        answers(&fleet);
+        for _ in 0..2 {
+            assert!(line.sleeps(300));
+            orders.sweep().await.expect("sweep");
+        }
+        assert!(wakes(&line.env)[0].contains("base.current: main moved"));
+        assert!(told(&line.env).is_empty());
     });
 }
 

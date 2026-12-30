@@ -2,6 +2,7 @@
 //! opens the PR for its owner's merge, and tells them when an order waits.
 
 use super::judge::BASE;
+use super::look::Pull;
 use super::{Orders, drive};
 use crate::daemon::socket::CallResult;
 use crate::daemon::threads::env_with_gh;
@@ -24,7 +25,27 @@ pub(super) struct Asked {
     at: Instant,
 }
 
+impl Asked {
+    /// Whether it was about this very commit.
+    fn of(&self, pull: &Pull) -> bool {
+        (self.number, &self.head) == (pull.number, &pull.head)
+    }
+
+    /// GitHub shows the updated branch a moment after it took the call.
+    fn shows_soon(&self) -> bool {
+        self.done && self.at.elapsed() < SHOWN_IN
+    }
+}
+
 impl Orders {
+    /// Whether Fleet asked GitHub to bring the base of this very commit in, and
+    /// nothing came of it: only the agent can merge it now.
+    pub(super) fn tried_base(&self, id: &str, pull: &Pull) -> bool {
+        let finished = self.finished.borrow();
+        let known = finished.get(&(id.to_string(), false));
+        known.is_some_and(|known| known.of(pull) && !known.shows_soon())
+    }
+
     /// Does what is left once the agent gave its part. Whether the order now
     /// waits for GitHub to show it.
     pub(super) async fn finish(&self, id: &str) -> CallResult<bool> {
@@ -75,11 +96,10 @@ impl Orders {
         // PR put back in draft is its owner's choice.
         let step = (id.to_string(), ready);
         if let Some(known) = self.finished.borrow().get(&step)
-            && (known.number, &known.head) == (pull.number, &pull.head)
+            && known.of(&pull)
             && (known.done || !ready)
         {
-            // GitHub shows the updated branch a moment after it took the call.
-            return Ok(known.done && !ready && known.at.elapsed() < SHOWN_IN);
+            return Ok(!ready && known.shows_soon());
         }
         // The owner can have paused Fleet since the sweep began.
         if self.storage.paused()? || (self.stopping)() {

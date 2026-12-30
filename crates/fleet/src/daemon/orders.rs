@@ -447,7 +447,10 @@ impl Orders {
         })?;
         let facts = self.storage.order_facts(&order.id)?;
         let pull = seen(order);
-        let mut judgement = judge(&asked.owed(pull.as_ref()), &facts, pull.as_ref());
+        let tried = pull
+            .as_ref()
+            .is_some_and(|pull| self.tried_base(&order.id, pull));
+        let mut judgement = judge(&asked.owed(pull.as_ref()), &facts, pull.as_ref(), tried);
         judgement.hold = judgement.hold.map(|why| why.replace("<id>", &order.id));
         if self.stale(order) {
             judgement.doubt();
@@ -566,7 +569,7 @@ impl Orders {
     /// Records what was read of an order, and how far that brings it.
     fn settle(&self, order: &Order, asked: &Asked, pull: Option<Pull>) -> Result<bool, Look> {
         let facts = self.storage.order_facts(&order.id)?;
-        let judgement = judge(&asked.owed(pull.as_ref()), &facts, pull.as_ref());
+        let judgement = judge(&asked.owed(pull.as_ref()), &facts, pull.as_ref(), false);
         let pull = pull.map(|pull| pull.kept(merges(judgement.phase, &judgement)));
         let seen = pull.as_ref().map(|pull| json!(pull).to_string());
         if seen == order.seen && judgement.phase == order.phase {

@@ -7,7 +7,7 @@ The factory takes one request and carries it to a PR you only have to merge. Fle
 | **Plan** | the agent | A plan that is `READY` in Etabli's format. You are not asked to approve it |
 | **Code** | the agent | A draft PR, what it ran, and how the change answers the plan |
 | **Checks** | GitHub | The checks that the base branch requires, on the last commit. [When it requires none](#when-the-base-requires-no-check), every one that reported |
-| **Review** | another model family | One Logic review and, when the change needs it, one Threat review. Two rounds at most |
+| **Review** | another model family | One Logic review and, when the change needs it, one Threat review. Two rounds at most, then you decide |
 | **Merge** | you | On GitHub. Fleet never merges the PR of an order |
 
 No model decides where an order stands. The daemon reads the plan, the PR, the checks and the reports itself, and keeps every step ([ADR 0055](adr/0055-an-order-carries-one-change-to-its-merge-on-recorded-evidence.md)).
@@ -57,6 +57,7 @@ Fleet counts the tokens of an order that no cache gave, in the whole and in each
 | Its agent asks for a reserved path, such as `.github` | Do that part yourself, or abandon the order |
 | No check ran, and the base branch requires none | Take the PR out of draft if its CI skips drafts, start a workflow on its branch, or add one to the base branch and merge that branch into the PR. The order then goes on by itself |
 | Two reviewers failed | Mend why, such as an expired login, then `fleet order retry` |
+| The second round of a review blocks, and only the agent answered it | Read the objection and the answer, which nobody checked. `fleet order retry` has the change checked once more, or merge the PR on GitHub as it is ([ADR 0068](adr/0068-an-objection-that-only-its-author-answered-waits-for-the-owner.md)) |
 | Three wakes brought nothing | Look at the thread, then `fleet order retry` |
 | The PR was closed, or the branch has several | Reopen or close the right one, or abandon the order |
 
@@ -72,5 +73,5 @@ Every ten closed orders, a model also reads what their agents did and proposes t
 
 - It takes one kind of change, at Etabli's `standard` tier. A change that needs a higher one stops.
 - It deploys nothing.
-- Steps marked `declared` are the agent's word. A demand that a machine can check belongs in the CI of the project.
+- Steps marked `declared` are the agent's word, which never lifts what a review blocks on. A demand that a machine can check belongs in the CI of the project.
 - The first orders are a trial. ADR 0055 says when to judge it.

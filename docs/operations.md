@@ -160,6 +160,8 @@ For the optional Fleet Desktop window, follow the [recovery sequence](desktop-re
 
 **The watchdog reads the database too**, and accepts only its own schema version. If you update only the daemon, an older enabled watchdog logs the refusal to its `watchdog.log` (`~/Library/Logs/fleet` on macOS, `~/.local/state/fleet` on Linux) and exits with code 3, and the service manager relaunches it (every 10 s by default) until the installed binary matches. A transient open failure is retried in place.
 
+**Orders across versions.** The daemon judges an order by its own rules, from the same record. A version from before [ADR 0068](adr/0068-an-objection-that-only-its-author-answered-waits-for-the-owner.md) takes the word of an agent for an answer to the last round of a review: an order that waited for you to arbitrate becomes `ready`, its PR leaves draft and you are told to merge it. Put these orders aside first with [`fleet order suspend`](cli.md#fleet-order-suspend-and-fleet-order-resume). Updating does the reverse: an order that was `ready` that way is held for you, and its PR stays out of draft.
+
 Inventory and retain these as one rollback generation, recording the resolved paths, hashes or commit and which jobs were enabled:
 
 | Artifact | Locate and retain |

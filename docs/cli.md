@@ -394,7 +394,7 @@ About once a minute, the daemon reads the PRs of the order's branches on GitHub 
 - The required checks are those of the base branch's rules or protection, matched by name and by the app the rule names. A skipped or neutral check is no pass, and neither is one Fleet could not read.
 - When the base branch requires none, [every check that reported](factory.md#when-the-base-requires-no-check) on the last commit counts instead. From its start, `caution` says that such an order proves less.
 - The branch must hold the last commit of its base before the order is `ready`. A new base takes `ready` back, and so does a new push until its own evidence is in.
-- An order is held for you, with the reason in `hold`, when its PR is closed, when its branch has several open PRs, when no check ran and the base branch requires none, or when two reviewers failed.
+- An order is held for you, with the reason in `hold`, when its PR is closed, when its branch has several open PRs, when no check ran and the base branch requires none, when two reviewers failed, or when only its agent answered what the [last round of a review](#reviews-of-an-order) blocks on.
 - A change that touches a path the recipe or the project reserves shows `paths.reserved`, and gets no review. Its agent is told these names when it starts. It puts the file back, or asks you.
 - When GitHub or git cannot be read, the order stays as it was. Once a PR was read, `stale` is then true, `next` says why, and the evidence taken from that read is `unread` until the next one.
 
@@ -414,7 +414,7 @@ The agent of an order hands over the change it pushed: `--checks` says which che
 
 Fleet reads the change itself and records it with the two texts. They stand for `checks.local` and `review.spec`, shown as `declared`: Fleet did not check them. They count for that change alone, and `--spec` for the plan last handed over, so another push that changes a file asks for them again. A merge of the base that changes none of the same files does not, and neither does a Markdown file added under `docs/plan/`, where the plan's archive goes.
 
-`--findings` says what became of each finding, and is asked for once a review has ended. `--tests` says which of the attack tests listed by the Threat review are in the suite, at each version handed over. `--no-threat` says why the change has nothing for a Threat review to read; it only counts before the first one.
+`--findings` says what became of each finding, and is asked for once a review has ended. After the last round, it gives for each one that blocks a test that failed on the commit reviewed and passes now, or what was tried. You read it, no reviewer does. `--tests` says which of the attack tests listed by the Threat review are in the suite, at each version handed over. `--no-threat` says why the change has nothing for a Threat review to read; it only counts before the first one.
 
 `--step` says what came of one step the project asks on top of the recipe, and is given once for each of them. Fleet refuses a version that leaves one out, and `--no-threat` when the project asks for a Threat review of every change.
 
@@ -426,7 +426,7 @@ Shows the line of a project: the evidence and the floors of Etabli's recipe, and
 |---|---|---|
 | `steps` | One thing the agent does and reports at each version, as `{"name", "ask"}`. It becomes the evidence `step.<name>`, shown as `declared` | 5 |
 | `keep` | Names of files and folders, at any depth, that no order may change. They add to the recipe's | 20 |
-| `threatAlways` | A Threat review of each version handed over, whatever its agent says. When the second round still blocks, the order waits for you: `fleet order retry` asks for one more | |
+| `threatAlways` | A Threat review of each version handed over, whatever its agent says | |
 | `reviewers` | The families to ask first, among those that did not write the change | 10 |
 | `wakes` | Wakes that bring nothing before you are told | 1 to 3 |
 | `guidance` | Lines the agent reads with its task | 10 |
@@ -459,8 +459,10 @@ The script is `scripts/factory-study` of the Etabli checkout that the installed 
 Once the change is handed over and its required checks pass, Fleet runs Etabli's `scripts/run-reviewer` on it: one Logic review and, unless `--no-threat` was given, one Threat review, side by side. Each reads a clean checkout of the pushed commit, removed afterwards. The reviewer is the first of Etabli's pool (`workflow/runtime/adversary-model-policy.json`) whose family wrote none of the change. When a model of a family Etabli does not name wrote part of it, no reviewer is asked. The script comes from the checkout that the installed workflow links to, never from the branch under review.
 
 - Fleet records each review before it starts and reads its report itself. A report that is incomplete, or about another commit, base or family, is no review.
-- A finding or an open question blocks when it is `high`, and so does a `BLOCK` verdict. The agent fixes or refutes it and submits again, and a second round reads the change. After the second round, the agent's `--findings` stands as `declared`.
-- A clean Logic review counts for its change alone: what changes later is read again, in rounds of its own. After five Logic reviews the order is held. A clean Threat review counts for the order: Logic reads what changes later.
+- A finding or an open question blocks when it is `high`, and so does a `BLOCK` verdict. The agent fixes or refutes it and submits again, and a second round reads the change.
+- When the second round blocks too, no review starts by itself and the agent's `--findings` lifts nothing. Once the agent has answered and given the rest, the order waits for you, with the number of objections in `hold`. `fleet order retry <id>` has the change checked once more, or merge its PR on GitHub as it is. A new version waits for its agent, then for you again ([ADR 0068](adr/0068-an-objection-that-only-its-author-answered-waits-for-the-owner.md)).
+- A review that follows a blocking one is told each objection, the commit it was raised on and the files that changed since, never what the agent answered. It has to say of each one that it is answered, and where the code shows it, else that one blocks again.
+- A clean Logic review counts for its change alone: what changes later is read again, in rounds of its own. After five Logic reviews the order is held. A clean Threat review counts for the order, since Logic reads what changes later, unless two rounds in a row blocked before it.
 - After two failed reviewers the order is held, with the reason. `fleet order retry <id>` lets Fleet ask again.
 - A review cut by a restart counts if its report was written, and else runs again. That costs no attempt. One whose process outlived Fleet is waited for.
 - No review starts while Fleet is paused.
@@ -470,7 +472,7 @@ Reports stay in `orders/<id>/` of the data directory, and the findings are kept 
 
 ### fleet order retry \<order-id\>
 
-Lets Fleet go on with an order it held after failed reviewers, too many reviews or wakes that brought nothing, once you mended why.
+Lets Fleet go on with an order it held after failed reviewers, too many reviews or wakes that brought nothing, once you mended why. When the order waits because only its agent answered what a review blocks on, it starts that review once more.
 
 ### fleet order suspend and fleet order resume
 

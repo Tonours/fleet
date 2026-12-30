@@ -660,7 +660,9 @@ impl Slack {
         let Some(token) = self.bot_token().await else {
             return;
         };
-        if status == "active" && self.thread_running(channel, thread) {
+        if status == "active"
+            && (self.says_later(channel, thread) || self.thread_running(channel, thread))
+        {
             return;
         }
         let body = json!({ "channel_id": channel, "thread_ts": thread, "status": status });
@@ -672,6 +674,13 @@ impl Slack {
             let line = format!("slack: status failed: {error}");
             self.once(&line, &line);
         }
+    }
+
+    /// Another status of this thread waits behind the one that goes: Slack is slower than the chief.
+    fn says_later(&self, channel: &str, thread: &str) -> bool {
+        let sessions = self.sessions.borrow();
+        let mut waiting = sessions.iter();
+        waiting.any(|(at, of, _)| at == channel && of == thread)
     }
 
     fn thread_running(&self, channel: &str, thread: &str) -> bool {

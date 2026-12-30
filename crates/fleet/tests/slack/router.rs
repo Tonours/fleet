@@ -10760,10 +10760,20 @@ impl Rig {
 #[test]
 fn agent_mode_sets_the_session_status_around_a_dm_run() {
     run(async {
-        let (rig, chief) = chief_rig_on(Some(interlocutor()), says("done"), true, None);
+        let is_shown = Rc::new(Cell::new(false));
+        let shown = Rc::clone(&is_shown);
+        let act: Act = Rc::new(move |_, _| {
+            let shown = Rc::clone(&shown);
+            Box::pin(async move {
+                wait_for(|| shown.get()).await;
+                ended(OneShotOutcome::Ok, Some("done"))
+            })
+        });
+        let (rig, chief) = chief_rig_on(Some(interlocutor()), act, true, None);
+        queue(&rig, "8.1", None, "what needs me?");
         rig.slack.start();
-        rig.send(message("U0OWNER", "8.1", "what needs me?", json!({})))
-            .await;
+        wait_for(|| !rig.statuses().is_empty()).await;
+        is_shown.set(true);
         rig.settled().await;
         assert_eq!(
             chief.requests.borrow()[0].agent.as_deref(),
@@ -11172,22 +11182,29 @@ fn a_pause_during_a_container_run_says_so_and_goes_active() {
 #[test]
 fn a_thread_with_queued_messages_stays_processing() {
     run(async {
-        let (rig, chief) = chief_rig_on(Some(interlocutor()), says("done"), true, None);
-        queue(&rig, "8.0", None, "first");
-        queue(&rig, "8.1", Some("8.0"), "second");
-        queue(&rig, "8.2", Some("8.0"), "third");
-        rig.slack.start();
-        rig.settled().await;
-        assert_eq!(chief.requests.borrow().len(), 3);
-        let statuses = rig.statuses();
-        let active: Vec<_> = statuses
-            .iter()
-            .filter(|status| status.2 == "active")
-            .collect();
-        assert_eq!(active.len(), 1);
-        assert_eq!(statuses.last().unwrap().2, "active");
-        assert!(statuses.iter().all(|status| status.1 == "8.0"));
-        rig.slack.stop().await;
+        for is_slow in [false, true] {
+            let (rig, chief) = chief_rig_on(Some(interlocutor()), says("done"), true, None);
+            let hold = rig.fake.path("hold.agents.sessions.setStatus");
+            if is_slow {
+                fs::write(&hold, "").unwrap();
+            }
+            queue(&rig, "8.0", None, "first");
+            queue(&rig, "8.1", Some("8.0"), "second");
+            queue(&rig, "8.2", Some("8.0"), "third");
+            rig.slack.start();
+            wait_for(|| rig.thread_replies().len() == 3).await;
+            if is_slow {
+                fs::remove_file(&hold).unwrap();
+            }
+            rig.settled().await;
+            assert_eq!(chief.requests.borrow().len(), 3);
+            let statuses = rig.statuses();
+            assert!(statuses.iter().all(|status| status.1 == "8.0"));
+            let said: Vec<_> = statuses.iter().map(|status| &status.2[..]).collect();
+            let expected = ["processing", "processing", "processing", "active"];
+            assert_eq!(said, expected, "slow: {is_slow}");
+            rig.slack.stop().await;
+        }
     });
 }
 

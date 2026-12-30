@@ -582,7 +582,7 @@ With [`[firebase]`](configuration.md#linear-slack-and-phones), a paired phone ri
 | Reason | What to look at |
 | --- | --- |
 | `no key in the keyring` | The item `fleet-firebase` is missing, or the keyring is locked. |
-| `the key in the keyring is not the JSON key of a service account` | Store the file again, as Google gives it or in base64. |
+| `the key in the keyring is not the JSON key of a service account` | Store the file again: as Google gives it on Linux, in base64 on macOS. |
 | `the key in the keyring is for another project` | The key and `google-services.json` have to come from one project. |
 | `Google refuses the key, or the clock of this computer is wrong` | The key was deleted in the Google Cloud console, or the time here is off by some minutes. |
 | `the service account may not send, or the API is off` | Its role, *Firebase Cloud Messaging API Admin*, and the *Firebase Cloud Messaging API* of the project. |
@@ -591,7 +591,7 @@ With [`[firebase]`](configuration.md#linear-slack-and-phones), a paired phone ri
 | `Google refuses the message`, `Google gave an unexpected answer` | Update Fleet. |
 | `phones.json cannot be written` | The data folder. |
 
-After a failure Fleet tries again when Google says, else after 1 minute, then twice as long each time, up to 1 hour. While Google cannot be reached it tries every minute. A change in the keyring needs no restart, a change in `fleet.toml` does.
+After a failure Fleet tries again when Google says, else after 1 minute, then twice as long each time, up to 1 hour. While Google cannot be reached it tries every minute. It keeps the key in memory, so a locked keyring stops nothing, and reads the keyring again once Google refuses that key. Another key needs no restart, a change in `fleet.toml` does.
 
 ### fleet phone enroll and fleet phone bridge
 

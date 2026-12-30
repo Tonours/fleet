@@ -60,7 +60,7 @@ fn held_since(asked: &Asked, facts: &[OrderFact]) -> Option<i64> {
     let held = |facts: &[OrderFact]| {
         let pull = last(facts, "pull").map(|fact| fact.body["pull"].clone());
         let pull = pull.and_then(|pull| serde_json::from_value::<Pull>(pull).ok());
-        judge(&asked.owed(pull.as_ref()), facts, pull.as_ref())
+        judge(&asked.owed(pull.as_ref()), facts, pull.as_ref(), false)
             .hold
             .is_some()
     };

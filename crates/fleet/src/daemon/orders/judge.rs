@@ -358,7 +358,13 @@ fn hold(pull: &Pull) -> Option<String> {
     })
 }
 
-pub fn judge(asked: &[Evidence], facts: &[OrderFact], pull: Option<&Pull>) -> Judgement {
+/// `tried` says that Fleet could not bring the base in by itself.
+pub fn judge(
+    asked: &[Evidence],
+    facts: &[OrderFact],
+    pull: Option<&Pull>,
+    tried: bool,
+) -> Judgement {
     // Asked of every order, whatever the recipe says (ADR 0055).
     let always = [CHECKS, BASE].map(|name| Evidence {
         name: name.into(),
@@ -411,7 +417,7 @@ pub fn judge(asked: &[Evidence], facts: &[OrderFact], pull: Option<&Pull>) -> Ju
         .collect();
     let hold = other
         .or_else(|| (blocking > 0).then(|| arbitration(blocking)))
-        .or_else(|| lost(&evidence, facts, pull))
+        .or_else(|| lost(&evidence, facts, pull, tried))
         .or_else(|| stalled(&evidence, facts, pull));
     let phase = match pull.map(|pull| pull.state.as_str()) {
         None if plan_digest(facts).is_some() => OrderPhase::Building,

@@ -68,11 +68,16 @@ pub fn refused(facts: &[OrderFact]) -> Option<&OrderFact> {
 }
 
 /// Why the order waits for its owner, when it lacks something of such an agent. A base
-/// that moved is no such thing: Fleet brings it in by itself.
-pub fn lost(evidence: &[Piece], facts: &[OrderFact], pull: Option<&Pull>) -> Option<String> {
+/// that moved is such a thing only once Fleet could not bring it in: `tried` in vain.
+pub fn lost(
+    evidence: &[Piece],
+    facts: &[OrderFact],
+    pull: Option<&Pull>,
+    tried: bool,
+) -> Option<String> {
     let why = refused(facts)?.body["why"].as_str().unwrap_or_default();
     let mut owed = owed(evidence, pull).into_iter();
-    owed.any(|(name, _)| name != BASE).then(|| {
+    owed.any(|(name, _)| tried || name != BASE).then(|| {
         format!(
             "Fleet's own command does not run, so every command of its agent is refused: {why}. Once it runs again, Fleet goes on by itself"
         )

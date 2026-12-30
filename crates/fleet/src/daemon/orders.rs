@@ -173,7 +173,9 @@ pub(super) fn told(recipe: &str) -> Vec<String> {
             "An order may change what is at or under {}, when the request asks for it. Each version then gets a Threat review: `--no-threat` is refused.",
             open.join(", ")
         );
-        if let Some(other) = reserved.first() {
+        let lower: Vec<String> = kept.iter().map(|name| name.to_lowercase()).collect();
+        let free = |name: &&String| !lower.contains(&name.to_lowercase());
+        if let Some(other) = reserved.iter().find(free) {
             line += &format!(
                 " Of these names, the first one of a path decides: `{name}/{other}/a` may change, `{other}/{name}/a` may not."
             );

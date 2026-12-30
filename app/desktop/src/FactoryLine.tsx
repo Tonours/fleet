@@ -24,6 +24,7 @@ import {
   taught,
   troubleOf,
   written,
+  opens,
   type Act,
   type Draft,
   type Lesson,
@@ -211,6 +212,7 @@ export function NewOrder({ scope, projects, expects, offline, started }: { scope
   const said = (text = '') => (expects && text.trim()) || undefined;
   const line = useLine(scope, offline, project);
   const kept = line && [...new Set([...line.recipe.keep, ...line.workflow.keep])];
+  const open = line ? opens(line) : [];
   const id = useId();
   return (
     <form
@@ -251,6 +253,7 @@ export function NewOrder({ scope, projects, expects, offline, started }: { scope
           />
           <span id={id} className={`${hint} empty:hidden`}>
             {!!kept?.length && `Fichiers et dossiers réservés : ${list.format(kept)}. Un ordre n’y touche pas, même si la demande l’autorise. Fais-les changer hors d’un ordre.`}
+            {!!open.length && ` Exception : sous ${list.format(open)}, un ordre change ce que la demande dit. Chaque version reçoit alors une relecture de sécurité.`}
           </span>
         </label>
         <Named scope={scope} offline={offline} project={project} task={form.task} />
@@ -458,6 +461,7 @@ export function LineEditor({ scope, project, offline }: { scope: Scope; project:
           />
           <span id={id + 'keep'} className={hint}>
             Un nom par ligne. Un ordre qui y touche s’arrête. Etabli réserve déjà {read.recipe.keep.join(', ')}.
+            {!!read.recipe.open?.length && ` Il ouvre ${list.format(read.recipe.open)}, avec une relecture de sécurité à chaque version : écris ce nom ici pour le fermer.`}
           </span>
         </label>
         <label className={label}>

@@ -60,6 +60,8 @@ export function factoryPeer(now: number) {
     follows: false,
     /** Whether a start takes what the owner expects. */
     expects: false,
+    /** What Etabli's recipe opens. An older daemon does not say it. */
+    opens: undefined as string[] | undefined,
     /** Whether the owner may act here, and what each project asks on top of the recipe. */
     acts: false,
     lines: {} as Record<string, { revision: string | null; workflow: Workflow; problem?: string }>,
@@ -121,7 +123,7 @@ export function factoryPeer(now: number) {
         evidence: names.filter((name) => name !== 'base.current').map((name) => ({
           name, when: { 'review.threat': 'threat-trigger', 'review.attack_tests': 'threat-lists-tests' }[name] ?? null,
         })),
-        keep, wakes: 3,
+        keep, open: peer.opens, wakes: 3,
       },
     };
   }

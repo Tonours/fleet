@@ -748,6 +748,23 @@ test('The owner sees what no order may change, and is told when the request name
   await expect(rows(page).filter({ hasText: 'Laisser README.md' })).toHaveAttribute('aria-current', 'true');
 });
 
+test('The owner reads what an order may change although other names are reserved', { tag: '@flow' }, async ({ page }) => {
+  await factory(page, [], (peer) => {
+    peer.opens = ['.claude'];
+    peer.projects = ['web', 'api'];
+    peer.lines.api = { revision: 'r1', workflow: { ...plain, keep: ['.Claude'] } };
+  });
+  const form = await writing(page);
+  const request = form.getByLabel('Demande');
+  await expect(request).toHaveAccessibleDescription(
+    /hors d’un ordre\. Exception : sous \.claude, un ordre change ce que la demande dit\. Chaque version reçoit alors une relecture de sécurité\.$/,
+  );
+  await form.getByLabel('Projet').selectOption('api');
+  await expect(request).toHaveAccessibleDescription(/ : \.github, scripts et \.Claude\..* hors d’un ordre\.$/);
+  await edit(page);
+  await expect(editor(page).getByLabel('Fichiers et dossiers réservés')).toHaveAccessibleDescription(/ Il ouvre \.claude, .* écris ce nom ici pour le fermer\.$/);
+});
+
 test('Another project says its own reserved names, and never those of the one before', { tag: '@flow' }, async ({ page }) => {
   const { chat, holdRequest } = await factory(page, [], (peer) => {
     peer.projects = ['web', 'api'];

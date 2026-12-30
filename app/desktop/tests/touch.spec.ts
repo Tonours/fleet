@@ -73,8 +73,12 @@ async function requests(page: Page) {
   return { ...rig, list };
 }
 
+/** As wide as the small phone, and high enough for three answers to show whole: one press sends them, as `tour` does. */
+const tall = { ...small.viewport, height: 1200 };
+
 test('every step of the app fits a phone and a finger', { tag: '@flow' }, async ({ page }) => {
   test.slow();
+  await page.setViewportSize(tall);
   await pocket(page);
   await tour(page, (name) => fits(page, name));
 });

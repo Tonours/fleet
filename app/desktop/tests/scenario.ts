@@ -1103,6 +1103,8 @@ function proofPeer(clock: () => number) {
   const stamp = () => new Date(clock()).toISOString();
   const flags = {
     rejectedPatch: false,
+    /** GitHub shows a publication that nobody had seen arrive. */
+    late: false,
     verified: false,
     failRefresh: false,
     offline: false,
@@ -1427,6 +1429,7 @@ function proofPeer(clock: () => number) {
         publication,
       };
     const op = q.operation ?? '';
+    if (flags.late) publication = { operation: op, state: 'unknown', head };
     if (publication?.operation === op && publication.state === 'unknown') {
       if (q.action === 'operation')
         return { ...base, state: 'notObserved', operation: op, preview: 'release' };

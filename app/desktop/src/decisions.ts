@@ -1,6 +1,7 @@
 import { keySelection } from './localKeys';
 import type { Scope } from './desktop';
 import { cachePrefix } from './dialogue';
+import { excess } from './writing';
 
 export interface Answer {
   id: string;
@@ -96,7 +97,13 @@ export function hasDecisionDraft(scope: Scope, memory: Map<string, Draft>) {
   return [...memory.values()].some(edited) || draftKeys(prefix(scope)).some((id) => edited(peek(scope, id, memory)));
 }
 
+/** How many characters of a text do not fit, after the choices that the daemon writes before it. */
+export function extra(q: Prompt, { keys, text }: Answer) {
+  const chosen = keys.map((k) => `[${k}] ${q.options.find((o) => o.key === k)?.label}\n`).join('');
+  return excess(text ?? '', { characters: 4096 - Array.from(chosen).length });
+}
 export function ready(q: Prompt, a: Answer) {
+  if (extra(q, a)) return false;
   const n = a.keys.length;
   if (q.mode === 'multiple') return n >= (q.min ?? 1) && n <= (q.max ?? q.options.length);
   return n === 1 || !!a.text?.trim();

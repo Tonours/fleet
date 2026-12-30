@@ -214,26 +214,45 @@ export function remaining(
   };
 }
 
+const encoder = new TextEncoder();
+
+/** How many characters at the end of a text do not fit. The daemon counts some texts in characters, others in bytes. */
+export const excess = (text: string, most: { characters: number } | { bytes: number }) =>
+  'bytes' in most
+    ? Array.from(text.slice(encoder.encodeInto(text, new Uint8Array(Math.max(0, most.bytes))).read)).length
+    : Math.max(0, Array.from(text).length - most.characters);
+
+/** What the daemon takes on one line, from a field where the owner can start several. */
+export const inOne = (text: string) => text.trim().replace(/\s+/g, (blank) => (/[\n\r\t\u2028\u2029]/.test(blank) ? ' ' : blank));
+
 /** The most that a message holds, for the Chief as for an agent. */
 const bytes = 8192;
-/** A subject told in fewer characters is never cut. */
-const least = 200;
+const weight = (text: string) => encoder.encode(text).length;
+/** The least that is told of a subject: its first 200 characters, or all of it when that is no longer. */
+function least(canonical: string) {
+  const id = /^(?:question:\S+|check:[^\s:]+:\S+|thread:\S+|order:\S+) /.exec(canonical)?.[0].length ?? 0;
+  const cut = canonical.slice(0, Math.max(200, id + 20)) + '…';
+  return weight(cut) < weight(canonical) ? cut : canonical;
+}
 
 /**
  * What leaves: what it is about on a line of its own, then the words and the files. When they do not fit together
  * the end of a long subject gives way, and « … » shows it. Null when it is too long all the same.
  */
 export function letter(about: Pick<Proposal, 'canonical'> | undefined, ...parts: string[]) {
-  const encoder = new TextEncoder();
   const told = (subject = '') => [subject && `Réf : ${subject}`, ...parts].filter(Boolean).join('\n\n');
-  const room = (body: string) => bytes - encoder.encode(body).length;
-  const whole = told(about?.canonical);
-  if (room(whole) >= 0) return whole;
+  const room = (body: string) => bytes - weight(body);
   const { canonical = '' } = about ?? {};
-  const prefix = /^(?:question:\S+|check:[^\s:]+:\S+|thread:\S+|order:\S+) /.exec(canonical)?.[0] ?? '';
+  if (room(told(canonical)) >= 0) return told(canonical);
+  if (room(told(least(canonical))) < 0) return null;
   // TextEncoder.encodeInto().read counts UTF-16 code units (matching String.slice), not UTF-8 bytes.
-  const { read } = encoder.encodeInto(canonical, new Uint8Array(Math.max(0, room(told('…')))));
-  return read < Math.max(least, prefix.length + 20) ? null : told(canonical.slice(0, read) + '…');
+  const { read } = encoder.encodeInto(canonical, new Uint8Array(room(told('…'))));
+  return told(canonical.slice(0, read) + '…');
+}
+
+/** How many characters the owner wrote too many for a letter, once its subject has given all the way it can. */
+export function surplus(about: Pick<Proposal, 'canonical'> | undefined, words: string) {
+  return excess(words, { bytes: bytes - weight(about ? `Réf : ${least(about.canonical)}\n\n` : '') });
 }
 
 /** An agent has a message, and its receipt holds nothing else: the text that made it has left. */

@@ -1,4 +1,5 @@
 import { expectationNames } from './factory.ts';
+import { inOne } from './writing.ts';
 
 /**
  * The line of a project, as `desktop-line` of `docs/protocol.md` gives it: Etabli's recipe, which
@@ -95,7 +96,7 @@ export const written = (draft: Draft, dismissed: string[]): Workflow => ({
   keep: lines(draft.keep),
   reviewers: draft.reviewers,
   wakes: draft.wakes,
-  steps: draft.steps.map(({ name, ask }) => ({ name: name.trim(), ask: ask.trim() })).filter(({ name, ask }) => name || ask),
+  steps: draft.steps.map(({ name, ask }) => ({ name: name.trim(), ask: inOne(ask) })).filter(({ name, ask }) => name || ask),
   guidance: lines(draft.guidance),
   dismissed,
 });

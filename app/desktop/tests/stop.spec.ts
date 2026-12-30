@@ -38,6 +38,8 @@ test('A message stopped before any answer goes back to its field', { tag: '@flow
   await composer(page).fill('Relance la CI de login');
   await composer(page).press('Enter');
   await expect(stop(page)).toBeVisible();
+  await composer(page).dispatchEvent('keydown', { key: '.', ctrlKey: true, keyCode: 229 });
+  await expect(stop(page), 'the key of an input method stops nothing').toBeEnabled();
   await page.keyboard.press('Control+.');
   await expect(last(page)).toContainText('Réponse arrêtée.');
   await expect(composer(page)).toHaveValue('Relance la CI de login');

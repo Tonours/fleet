@@ -23,8 +23,7 @@ import { Dialog } from '#components/ui/dialog';
 import { Kbd } from '#components/ui/kbd';
 import { Textarea } from '#components/ui/textarea';
 import { cn } from '#lib/utils';
-import { exchange, operationId } from './dialogue';
-import { grow } from './growth';
+import { composing, exchange, operationId } from './dialogue';
 import { bringBack, broughtBack, holds, questionsOf } from './inView';
 import { ThreadLinks } from './Markdown';
 import { takeFirstDecision } from './firstDecision';
@@ -34,6 +33,7 @@ import {
   compare,
   compatibleImages,
   display,
+  extra,
   nature,
   peek,
   ready,
@@ -139,9 +139,6 @@ function Question({
     if (refocus.current === 'line') groupRef.current?.querySelector<HTMLElement>('[data-option-other]')?.focus();
     refocus.current = undefined;
   }, [open]);
-  useLayoutEffect(() => {
-    if (field.current) grow(field.current);
-  }, [answer.text, open]);
 
   function toggleOption(key: string) {
     if (frozen) return;
@@ -163,7 +160,7 @@ function Question({
   function handleKeyDown(e: KeyboardEvent<HTMLElement>) {
     if (
       frozen ||
-      e.nativeEvent.isComposing ||
+      composing(e.nativeEvent) ||
       e.defaultPrevented ||
       e.metaKey ||
       e.ctrlKey ||
@@ -232,15 +229,15 @@ function Question({
           ref={field}
           aria-label={added ? 'Précision (facultative)' : kind}
           placeholder={added ? undefined : 'Ta réponse…'}
-          maxLength={4096}
+          excess={extra(q, answer)}
           rows={1}
           readOnly={frozen}
-          className="max-h-36 resize-none rounded-none border-0 bg-transparent p-0 text-base"
+          className="max-h-36 rounded-none border-0 bg-transparent p-0 text-base"
           value={answer.text ?? ''}
           onFocus={() => write(true)}
           onChange={(e) => change({ ...answer, text: e.currentTarget.value })}
           onKeyDown={(e) => {
-            if (e.key !== 'Escape' || e.nativeEvent.isComposing || answer.text || !ordered.length) return;
+            if (e.key !== 'Escape' || composing(e.nativeEvent) || answer.text || !ordered.length) return;
             e.preventDefault();
             e.stopPropagation();
             refocus.current = 'line';

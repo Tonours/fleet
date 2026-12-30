@@ -386,13 +386,19 @@ export function readAttachmentPreview(path: string): Promise<string> {
 
 export const operationId = () => crypto.getRandomValues(new Uint32Array(4)).join('-');
 
+/**
+ * A key that belongs to an input method, whatever it means elsewhere. WebKit can finish the composition just before
+ * the key that accepts or drops a candidate: only this code is left on it.
+ */
+export const composing = (event: KeyboardEvent) => event.isComposing || event.keyCode === 229;
+
+const enter = (event: KeyboardEvent) => event.key === 'Enter' && !event.shiftKey && !event.altKey && !composing(event);
+
 /** The keyboard of a phone has no Shift with Enter: there it always starts a line, and the button sends. */
-export function submitsMessage(event: KeyboardEvent) {
-  if (host) return false;
-  // WebKit can finish composition just before the Enter keydown, retaining
-  // only the IME key code on the event that accepts the candidate.
-  return event.key === 'Enter' && !event.shiftKey && !event.altKey && !event.isComposing && event.keyCode !== 229;
-}
+export const submitsMessage = (event: KeyboardEvent) => !host && enter(event);
+
+/** The keys that send or launch from any field, on a computer and on the keyboard that a phone is given. */
+export const launches = (event: KeyboardEvent) => enter(event) && (event.ctrlKey || event.metaKey);
 
 export const cachePrefix = (scope: Pick<Scope, 'target' | 'board'>) =>
   'fleet:dialogue:' + scope.target + ':' + scope.board.desktop.feed.cursor.epoch + ':';

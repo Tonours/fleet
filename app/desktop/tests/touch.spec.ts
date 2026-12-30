@@ -345,7 +345,7 @@ test('the keyboard opens for the owner who writes, never for the one who reads',
   await expect(field).not.toBeFocused();
 });
 
-test('Enter starts a line, the button sends, and no key is offered', { tag: '@flow' }, async ({ page }) => {
+test('Enter starts a line, the button sends, so does Ctrl Enter, and no key is offered', { tag: '@flow' }, async ({ page }) => {
   await pocket(page);
   const { chat } = await open(page, undefined, true, true);
   const calls = journal(chat);
@@ -355,7 +355,13 @@ test('Enter starts a line, the button sends, and no key is offered', { tag: '@fl
   await field.pressSequentially('Une autre');
   await expect(field).toHaveValue('Une ligne\nUne autre');
   await page.getByRole('button', { name: 'Envoyer', exact: true }).tap();
-  await expect.poll(() => calls.flatMap((q) => q.message?.message ?? [])).toEqual(['Une ligne\nUne autre']);
+  const sent = expect.poll(() => calls.flatMap((q) => q.message?.message ?? []));
+  await sent.toEqual(['Une ligne\nUne autre']);
+  await expect(field).toHaveValue('');
+  await field.fill('Au clavier');
+  await expect(page.getByRole('button', { name: 'Envoyer', exact: true })).toBeEnabled();
+  await field.press('Control+Enter');
+  await sent.toEqual(['Une ligne\nUne autre', 'Au clavier']);
 
   const keys = page.locator('kbd:visible');
   await page.getByRole('radio').first().tap();

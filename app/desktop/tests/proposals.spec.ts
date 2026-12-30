@@ -143,7 +143,7 @@ test('a note is counted in characters, as the daemon counts it', { tag: '@flow' 
   const confirm = ask(page).getByRole('button', { name: 'Refuser' });
   await ask(page).getByRole('combobox', { name: 'Raison' }).selectOption('other');
   await ask(page).getByRole('textbox').fill('🙂'.repeat(1001));
-  await expect(ask(page).getByText('La précision dépasse 1 000 caractères.')).toBeVisible();
+  await expect(ask(page).getByText('1 caractère de trop.')).toBeVisible();
   await expect(confirm).toBeDisabled();
   await ask(page).getByRole('textbox').fill('🙂'.repeat(1000));
   await confirm.click();

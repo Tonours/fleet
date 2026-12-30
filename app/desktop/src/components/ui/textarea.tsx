@@ -1,7 +1,70 @@
-import type { ComponentProps } from 'react';
+import { useId, useLayoutEffect, useRef, type ComponentProps, type RefObject } from 'react';
 import { cn } from '#lib/utils';
-import { field } from './input';
+import { grow } from '../../growth';
+import { actKey, field as outline } from './input';
 
-export function Textarea({ className, ...props }: ComponentProps<'textarea'>) {
-  return <textarea spellCheck={false} autoCorrect="off" className={cn(field, 'resize-y', className)} {...props} />;
+/**
+ * Every text of the owner is written in this field, whatever draws it. It is as high as its text, up to the limit of
+ * its style. Enter starts a line, and Ctrl or Cmd with it presses the act beside. A message, which Enter sends, takes
+ * the key first. The last `excess` characters do not fit: they stay, the field counts them, and its act waits. What
+ * is only read aloud keeps to the top of what holds the field: beside the text, it would lengthen a dialog that scrolls.
+ */
+export function Field({
+  ref,
+  excess = 0,
+  onChange,
+  onKeyDown,
+  'aria-describedby': described,
+  ...props
+}: Omit<ComponentProps<'textarea'>, 'maxLength' | 'ref' | 'value'> & {
+  ref?: RefObject<HTMLTextAreaElement | null>;
+  value: string;
+  excess?: number;
+}) {
+  const own = useRef<HTMLTextAreaElement>(null);
+  const field = ref ?? own;
+  const typing = useRef(false);
+  const id = useId();
+  useLayoutEffect(() => {
+    const el = field.current!;
+    const taller = grow(el);
+    // A line typed can push the button of a message below the fold, or the end of a text: they come back. The app also
+    // empties a text, or gives it back: only what the owner types moves the page.
+    const shows = el.closest('.composer-box') ?? (el.selectionEnd === el.textLength && el);
+    if (taller && typing.current && shows) shows.scrollIntoView({ block: 'nearest' });
+    typing.current = false;
+  }, [props.value]);
+  return (
+    <>
+      <textarea
+        spellCheck={false}
+        autoCorrect="off"
+        {...props}
+        ref={field}
+        aria-invalid={excess > 0 || undefined}
+        aria-describedby={[described, excess > 0 && id].filter(Boolean).join(' ') || undefined}
+        onChange={(e) => {
+          typing.current = true;
+          onChange?.(e);
+        }}
+        onKeyDown={(e) => {
+          onKeyDown?.(e);
+          actKey(e);
+        }}
+      />
+      {excess > 0 && (
+        <small id={id} aria-hidden className="block text-xs/5 text-warning">
+          {excess} {excess > 1 ? 'caractères' : 'caractère'} de trop.
+        </small>
+      )}
+      <span aria-live="polite" className="sr-only top-0">
+        {excess > 0 && 'Texte trop long.'}
+      </span>
+    </>
+  );
+}
+
+/** The same with the outline of the other controls. `rows` is the least that it shows. */
+export function Textarea({ className, ...props }: ComponentProps<typeof Field>) {
+  return <Field className={cn(outline, 'resize-none', className)} {...props} />;
 }

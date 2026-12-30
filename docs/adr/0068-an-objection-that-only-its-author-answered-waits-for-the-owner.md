@@ -15,7 +15,7 @@ After the second round of a review, what the agent wrote of each finding stood i
 
 **One more check, when the owner asks.** `fleet order retry` starts it, and the record keeps which review and which version it was for. A retry of a failed reviewer starts none. When the check blocks too, the agent answers, then the owner is asked again. Etabli's two rounds stay the limit of what starts by itself.
 
-**A review after a blocking one settles each objection.** It is told them as quoted data, with the commit they were raised on and the files that changed since, and never what the agent answered. Its report says of each one whether it is answered, and the line of code that shows it. One that it leaves out, or answers from a file it did not read, blocks again in its first words. This holds for the second round too: it used to be told nothing, so a `GO` that never looked at a finding closed it.
+**A review after a blocking one settles each objection.** It is told them as quoted data, with the first commit that was blocked and the files that changed since, and never what the agent answered. Its report says of each one whether it is answered, and the line of code that shows it. One that it leaves out, or answers from a file that is not there or that it did not read, blocks again in its first words. This holds for the second round too: it used to be told nothing, so a `GO` that never looked at a finding closed it.
 
 **A contested Threat review is asked of each later version.** A clean one counts for what changes later, because Logic reads it. Once two rounds in a row blocked, that is not enough.
 
@@ -28,7 +28,7 @@ After the second round of a review, what the agent wrote of each finding stood i
 ## Consequences
 
 - The owner is asked more often: once for each version handed over after the last round.
-- A reviewer that does not write its table blocks a sound change, and the owner decides. In 31 real reviews by two reviewers, none left it out and none closed an objection that stood. One said that an answered objection stood.
+- A reviewer that does not write its table blocks a sound change, and the owner decides. Two reviewers were tried on a small repository, on changes that answer an objection and on changes that do not: the 34 reviews that ended all had the table, and judged the 51 objections right.
 - What a reviewer wrote reaches the next one. It could already, through the code that it quotes.
-- At the update, an order that was ready on its agent's word is held, and its PR stays out of draft. A second round that ended clean before stays clean.
+- At the update, an order that was ready on its agent's word is held, and its PR stays out of draft. A second round that ended clean before stays clean, and one that runs meanwhile is judged as it was asked.
 - An earlier Fleet put back on the same database applies its own rule: a contested order is ready again and its PR leaves draft ([Orders across versions](../operations.md#database-upgrades-and-rollback)).

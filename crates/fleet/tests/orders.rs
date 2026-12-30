@@ -1416,7 +1416,7 @@ fn an_order_held_by_an_older_fleet_goes_on_without_a_new_build() {
         let facts = shown["facts"].as_array().expect("facts");
         let handed = facts.iter().filter(|fact| fact["kind"] == "submit");
         assert_eq!(handed.count(), 1, "its agent did nothing more");
-        let intent = std::fs::read_to_string(made.scripts.join("intent")).expect("intent");
+        let intent = made.intent("logic");
         assert!(
             intent.contains("main requires no check on GitHub"),
             "{intent}"
@@ -2909,6 +2909,32 @@ fn a_look_while_a_report_is_read_does_not_end_its_review_twice() {
         let facts = facts.expect("facts").into_iter();
         let ends = facts.filter(|fact| fact.kind == "review_end" && fact.body["axis"] == "logic");
         assert_eq!(ends.count(), 3);
+    });
+}
+
+#[test]
+fn an_order_to_arbitrate_says_too_that_its_base_requires_no_check() {
+    run(async {
+        let made = Reviewed::new().await;
+        let held = made.contest(&["logic"]).await;
+        let green = made.line.pull(|pull| {
+            unruled(pull);
+            set_runs(pull, jobs(&[("test", 1, "SUCCESS")]));
+        });
+        made.line.shows(green, &[suite(1, 1, "SUCCESS")]);
+        let shown = made.sweep().await;
+        assert!(shown["hold"].is_null(), "a check can still come: {shown}");
+        made.line.ages(180 * SECOND);
+        let shown = made.sweep().await;
+        assert_eq!(shown["hold"], held["hold"]);
+        let bare = "main requires no check on GitHub";
+        assert!(shown["caution"].as_str().expect("caution").contains(bare));
+        made.reports("logic", Some(&settles(&["answered"])));
+        let shown = made.retry().await;
+        assert_eq!(state_of(&shown, "review.logic"), "given", "{shown}");
+        for part in [bare, "| Objection | State | Where |"] {
+            assert!(made.intent("logic").contains(part), "{part}");
+        }
     });
 }
 

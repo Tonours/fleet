@@ -49,6 +49,8 @@ export interface ProjectLine {
   families: string[];
   lessons: Lesson[];
   effects: Effect[];
+  /** The reserved names that the `task` asked about writes as a path. */
+  named: string[];
 }
 
 export type Act =
@@ -60,7 +62,7 @@ export type Act =
   | { act: 'improve' | 'dismiss'; id: string };
 
 export type LineAPI = {
-  line: [{ project: string; revision?: string; workflow?: Workflow }, ProjectLine];
+  line: [{ project: string; revision?: string; workflow?: Workflow; task?: string }, ProjectLine];
   order: [Act, { version: 1; order: string | null; refused: string | null }];
 };
 

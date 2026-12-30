@@ -630,6 +630,62 @@ test('The owner starts an order here, and a refusal keeps what was typed', { tag
   expect(chat.factory.acted.at(-1)).toMatchObject({ act: 'start', project: 'web', slug: 'reparer-la-redirection-apres' });
 });
 
+const writing = async (page: Page) => {
+  await enter(page);
+  await view(page).getByRole('button', { name: 'Nouvel ordre' }).click();
+  return view(page).getByRole('form', { name: 'Nouvel ordre' });
+};
+const migrations = { revision: 'r1', workflow: { ...plain, keep: ['migrations'] } };
+
+test('The owner sees what no order may change, and is told when the request names some of it', { tag: '@flow' }, async ({ page }) => {
+  const { chat, holdRequest } = await factory(page, [], (peer) => { peer.lines.web = migrations; });
+  const form = await writing(page);
+  const request = form.getByLabel('Demande');
+  await expect(request).toHaveAccessibleDescription(/réservés : \.github, scripts et migrations\..* passe par Etabli, hors d’un ordre\.$/);
+  await request.pressSequentially('Laisser scripts/ci.sh et db/migrations/1.sql');
+  await expect(form.getByRole('status')).toContainText('Cette demande nomme scripts et migrations.');
+  expect(chat.factory.asked.filter(({ task }) => task).length).toBeLessThan(5);
+  await request.fill('Réécrire les scripts');
+  await expect(form.getByRole('status')).toBeHidden();
+  const held = holdRequest('line');
+  await request.fill('Laisser scripts/ci.sh');
+  await expect.poll(held.waiting).toBe(true);
+  await form.getByRole('button', { name: 'Lancer sur web' }).click();
+  await expect(rows(page).filter({ hasText: 'Laisser scripts/ci.sh' })).toHaveAttribute('aria-current', 'true');
+});
+
+test('Another project says its own reserved names, and never those of the one before', { tag: '@flow' }, async ({ page }) => {
+  const { chat, holdRequest } = await factory(page, [], (peer) => {
+    peer.projects = ['web', 'api'];
+    peer.lines.web = migrations;
+  });
+  const form = await writing(page);
+  const request = form.getByLabel('Demande');
+  const task = 'Laisser scripts/ci.sh et db/migrations/1.sql';
+  await request.fill(task);
+  await expect(form.getByRole('status')).toContainText('nomme scripts et migrations.');
+  const held = holdRequest('line');
+  await form.getByLabel('Projet').selectOption('api');
+  await expect.poll(held.calls).toBe(2);
+  await expect(request).toHaveAccessibleDescription('');
+  await expect(form.getByRole('status')).toBeHidden();
+  held.release(chat.factory.line({ project: 'api', task }));
+  await expect(request).toHaveAccessibleDescription(/réservés : \.github et scripts\./);
+  await expect(form.getByRole('status')).toContainText('nomme scripts.');
+});
+
+test('A daemon that does not read a request still says what is reserved, and starts it', { tag: '@flow' }, async ({ page }) => {
+  const { chat } = await factory(page, [], (peer) => { peer.older = true; });
+  const form = await writing(page);
+  const request = form.getByLabel('Demande');
+  await request.fill('Laisser scripts/ci.sh');
+  await expect.poll(() => chat.factory.asked.some(({ task }) => task)).toBe(true);
+  await expect(request).toHaveAccessibleDescription(/réservés : \.github et scripts\./);
+  await expect(form.getByRole('alert')).toBeHidden();
+  await form.getByRole('button', { name: 'Lancer sur web' }).click();
+  await expect(rows(page).filter({ hasText: 'Laisser scripts/ci.sh' })).toHaveAttribute('aria-current', 'true');
+});
+
 test('An order that starts late leaves what was typed since', { tag: '@flow' }, async ({ page }) => {
   const { holdRequest } = await factory(page, []);
   const form = view(page).getByRole('form', { name: 'Nouvel ordre' });
@@ -996,6 +1052,14 @@ test('The Chief writes an order and only the owner starts it, once', { tag: '@fl
   await ask.getByLabel('Pourquoi').fill('Mauvaise demande');
   await ask.getByRole('button', { name: 'Abandonner' }).click();
   await expect(draft(page).getByRole('button', { name: 'Lancer sur web' })).toBeVisible();
+});
+
+test('A draft that names something reserved says so before it starts', { tag: '@flow' }, async ({ page }) => {
+  await answered(page, written.replace('à la souris.', 'à la souris. Range aussi scripts/menu.sh.'), []);
+  await expect(draft(page).getByRole('status')).toContainText('Cette demande nomme scripts.');
+  await draft(page).getByRole('button', { name: 'Lancer sur web' }).click();
+  await expect(draft(page)).toContainText('Ordre lancé');
+  await expect(draft(page).getByRole('status')).toHaveCount(0);
 });
 
 test('A draft that cannot start offers nothing to press', { tag: '@flow' }, async ({ page }) => {

@@ -647,7 +647,7 @@ Every write that returns a receipt carries an operation id. The window saves it 
 
 ### Interface rules
 
-The window uses React, TypeScript and Vite, with a design system on Tailwind CSS v4 and Base UI ([ADR 0046](adr/0046-fleet-desktop-owns-a-tailwind-and-shadcn-design-system.md)). Tokens and sizes live in `app/desktop/src/style.css`, components in `src/components/`. The desktop has its own Cargo workspace and lockfile, so the CLI builds without the windowing stack. `npm run build` writes the licences of bundled packages to `dist/licenses.md`.
+The window uses React, TypeScript and Vite, with a design system on Tailwind CSS v4 and Base UI ([ADR 0046](adr/0046-fleet-desktop-owns-a-tailwind-and-shadcn-design-system.md)). Tokens and sizes live in `app/desktop/src/style.css`, components in `src/components/`. What the window becomes is in [Desktop design](desktop-design.md). The desktop has its own Cargo workspace and lockfile, so the CLI builds without the windowing stack. `npm run build` writes the licences of bundled packages to `dist/licenses.md`.
 
 | Element | Rule to preserve |
 | --- | --- |

@@ -52,3 +52,7 @@ Desktop also decides pending proposals. The owner had to leave the window for a 
 - An active Desktop turn may call `review`, as the exchange pane does. The Chief is told that `fleet review` is the only review route, so refusing it here left it no way to answer the owner.
 - What stays gated: asking a person to review a PR of the owner, merges, configuration and Slack posts.
 - A run started from Slack still cannot. It reads the text of colleagues, and the request runs as the owner.
+
+## Amendment: the spaces leave (2026-12-30)
+
+[ADR 0069](0069-fleet-desktop-shows-one-sheet-for-each-work.md) puts one sheet for each work in place of the spaces, of the columns and of the line between them. The authority of the Chief, the guards of an answer and who may read what do not change.

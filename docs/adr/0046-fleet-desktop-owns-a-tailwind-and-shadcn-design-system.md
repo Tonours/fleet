@@ -62,3 +62,7 @@ In the dark a dialog had the grey of the page and a veil of 16 %, so nothing tol
 - The list of **Mes PR** and **Reviews** has the ground of the lists of Fleet, `--surface-subtle`.
 - On that ground the row in use is `--rail` and the one that has the keyboard `--rail-strong`: the usual tint was 1.04:1 there.
 - Tabs have the line of the spaces, and their words start where the title starts.
+
+## Amendment: one sheet for each work (2026-12-30)
+
+[ADR 0069](0069-fleet-desktop-shows-one-sheet-for-each-work.md) changes the greys, the sizes of text, the corners, the focus and the longer of the two durations. What it does not name stays as it is above.

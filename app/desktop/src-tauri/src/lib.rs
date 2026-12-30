@@ -14,6 +14,8 @@ pub mod line;
 pub mod missions;
 pub mod orders;
 pub mod personal;
+#[cfg(feature = "phone")]
+pub mod phone;
 pub mod proofs;
 pub mod proposals;
 pub mod review_request;
@@ -65,6 +67,12 @@ pub enum Failure {
     Refused,
     Invalid,
     Rejected,
+    /// The phone is locked, so its keys do not sign.
+    Locked,
+    /// The owner went back before the fingerprint.
+    Canceled,
+    /// The decision key ended, as a new fingerprint does: pair again.
+    Invalidated,
 }
 
 impl From<std::io::Error> for Failure {

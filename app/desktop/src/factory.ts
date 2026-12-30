@@ -117,7 +117,7 @@ export interface Improvement {
   cause: string;
   request: string;
   proof: string;
-  evidence: { order: string; project?: string; quote: string }[];
+  evidence: { id?: string; order: string; project?: string; quote: string }[];
   /** The study that named it. */
   study?: string;
   state: 'open' | 'started' | 'dismissed';
@@ -218,7 +218,7 @@ export const studyOf = ({ study: id }: Improvement, { last, earlier = [] }: Stud
 
 /** The orders that an improvement quotes, among all the ones that its study read. */
 export function restsOn(one: Improvement, study: Study): string {
-  const names = [...new Set(one.evidence.map(orderName))];
+  const names = [...new Map(one.evidence.map((from) => [from.id ?? orderName(from), orderName(from)])).values()];
   const n = names.length;
   const read = studyOf(one, study)?.orders ?? n;
   return `S’appuie sur ${read > n ? `${n} des ${read} ordres lus` : ordersOf(n)} : ${names.join(', ')}.`;

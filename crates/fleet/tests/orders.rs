@@ -5263,6 +5263,7 @@ fn a_study_says_what_it_read_before_what_it_proposes() {
         );
         let one = &shown["improvements"][0];
         assert_eq!(one["study"], last["id"]);
+        assert_eq!(one["evidence"][0]["id"], "o-n0");
         assert_eq!(one["evidence"][0]["order"], "n0");
         assert_eq!(one["evidence"][0]["project"], "p1");
         let page = made.orders.page(Some(&json!({}))).expect("page");
@@ -5363,8 +5364,11 @@ fn a_study_that_fails_waits_for_another_order_or_for_the_owner() {
         db(&made.env)
             .execute_batch("INSERT INTO factory_studies (orders, status, started_at) VALUES ('[\"o-new\"]', 'running', '2026-12-03T00:00:00.000Z')")
             .expect("left");
+        let input = Path::new(&made.env.dir).join("orders/studies/4");
+        std::fs::create_dir_all(&input).expect("what it was given");
         let shown = made.sweep().await;
         assert_eq!(shown["last"]["reason"], "Fleet stopped while it ran");
+        assert!(!input.exists(), "its copy of the requests is gone too");
         made.sweep().await;
         assert_eq!(made.runs(), 3);
     });

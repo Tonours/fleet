@@ -260,6 +260,8 @@ struct StudyRun {
 
 #[derive(Debug, Serialize, Deserialize)]
 struct Quote {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
     order: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     project: Option<String>,
@@ -521,6 +523,7 @@ mod tests {
         told["study"]["last"] = last;
         told["study"]["earlier"] = json!([earlier]);
         told["study"]["improvements"][0]["study"] = json!("study-1");
+        told["study"]["improvements"][0]["evidence"][0]["id"] = json!("o-1");
         told["study"]["improvements"][0]["evidence"][0]["project"] = json!("web");
         assert_eq!(crossed(&told), told["study"]);
 

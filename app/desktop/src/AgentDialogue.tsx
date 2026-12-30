@@ -10,7 +10,7 @@ import type { AgentExactRef } from './agents';
 import { unsent } from './board';
 import { useCompletion } from './Completion';
 import { agentFinished } from './correction';
-import { hears, type Member, type Mission, type Scope } from './desktop';
+import { hears, type Scope } from './desktop';
 import {
   cachePrefix, exchange, memory, operationId, submitsMessage,
   type AgentMessage, type AgentLine, type AgentTarget,
@@ -21,9 +21,6 @@ import {
   delivered, inField, keepWriting, letter, propose, putAway, readWriting, sending as onItsWay, toSend, typed, uncovered,
   type ChatReference, type Writing,
 } from './writing';
-
-export type AgentContact = { target: AgentTarget; name: string; mission: string };
-export type WriteAgent = (mission: Mission, member: Member) => void;
 
 function saved(key: string) {
   try {

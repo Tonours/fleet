@@ -1,17 +1,8 @@
 import type { Ref } from 'react';
-import { listedPull, memberPull, type Mission, type Personal, type Reading } from './desktop';
-
-import { identity } from './requests';
-import { missionTitle, pullHeading, shortName } from './names';
+import type { Reading } from './desktop';
+import { pullHeading, shortName } from './names';
 import { questionAlone, restOf, watchdog } from './question';
-export { missionTitle, watchdog };
-
-/** Find a personal PR linked to any member of a mission. */
-export function linkedPr(mission: Mission, board: Reading): Personal | undefined {
-  const pulls = mission.members.map(memberPull).filter((pull) => pull !== null);
-  if (new Set(pulls.map(identity)).size !== 1) return undefined;
-  return listedPull(pulls[0], board)?.row;
-}
+export { watchdog };
 
 export function PullTitle({ text, detail = false }: { text: string; detail?: boolean }) {
   const { subject, context } = pullHeading(text);

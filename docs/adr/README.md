@@ -73,3 +73,4 @@ Decisions live in this directory. Run `/adr` to record one.
 - [0070](0070-an-order-may-change-claude-for-a-threat-review.md) — An order may change .claude for a Threat review [accepted]
 - [0071](0071-the-phone-is-alerted-through-the-owners-firebase-project.md) — The phone is alerted through the owner's Firebase project [accepted]
 - [0072](0072-a-review-blocks-by-what-it-found.md) — A review blocks by what it found, not by its verdict [accepted]
+- [0073](0073-a-reviewer-reads-what-the-owner-answered.md) — A reviewer reads what the owner answered [accepted]

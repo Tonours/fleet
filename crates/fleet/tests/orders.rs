@@ -12,7 +12,8 @@ use fleet::daemon::socket::CallError;
 use fleet::harness::transcripts::Homes;
 use fleet::storage::db::{
     NewOrder, NewQuestion, NewThread, NewWake, OrderPhase, PrState, QuestionAnswer, QuestionFrom,
-    Resolved, ThreadFields, ThreadPr, ThreadRecord, ThreadResolution, ThreadState, WakeRuleName,
+    QuestionOption, Resolved, ThreadFields, ThreadPr, ThreadRecord, ThreadResolution, ThreadState,
+    WakeRuleName,
 };
 use fleet::time::{iso_string, now_ms, parse_ms, skew_clock};
 use rusqlite::Connection;
@@ -3310,6 +3311,177 @@ fn an_ask_made_while_github_cannot_be_read_is_kept() {
     });
 }
 
+/// Puts a question of the agent of an order on record.
+fn asks(line: &Line, id: &str, more: impl FnOnce(&mut NewQuestion)) {
+    let thread = line.thread().id;
+    let mut question = NewQuestion {
+        id: id.into(),
+        from: QuestionFrom::Thread(thread.clone()),
+        project: Some("p1".into()),
+        chain: thread,
+        digest: id.into(),
+        session_id: None,
+        text: format!("What about {id}?"),
+        options: Vec::new(),
+        created_at: "2026-10-17T00:00:00.000Z".into(),
+    };
+    more(&mut question);
+    let storage = &line.env.storage;
+    storage.record_question(&question).expect("question");
+}
+
+/// Puts its answer on record: the key of an option, a text or both, from `by`.
+fn answered(line: &Line, id: &str, at: usize, said: [Option<&str>; 2], by: &str) {
+    let [key, text] = said.map(|said| said.map(str::to_string));
+    let at = format!("2026-10-17T00:01:{at:02}.000Z");
+    let storage = &line.env.storage;
+    let answer = QuestionAnswer { key, text, at };
+    assert!(storage.answer_question_by(id, &answer, by).expect("answer"));
+}
+
+#[test]
+fn each_reviewer_reads_what_was_answered_on_the_way_and_by_whom() {
+    run(async {
+        let made = Reviewed::new().await;
+        let line = &made.line;
+        for id in [
+            "the name",
+            "the port",
+            "the color",
+            "the date",
+            "what is open",
+            "what was taken back",
+        ] {
+            asks(line, id, |_| {});
+        }
+        asks(line, "the old flag", |question| {
+            question.options = [("a", "Remove \"it\""), ("b", "Keep it")]
+                .map(|(key, label)| QuestionOption {
+                    key: key.into(),
+                    label: label.into(),
+                })
+                .into();
+        });
+        asks(line, "a relay", |question| {
+            question.chain = "relay:go".into()
+        });
+        asks(line, "a follow-up", |question| {
+            question.chain = "followup".into()
+        });
+        asks(line, "another agent", |question| {
+            question.from = QuestionFrom::Agent("other".into())
+        });
+        let storage = &line.env.storage;
+        assert!(
+            storage
+                .withdraw_question("what was taken back")
+                .expect("withdrawn")
+        );
+        for (id, words) in [
+            ("the name", "Which name do you want?"),
+            ("the date", "Plan review: What about the date?"),
+            ("the old flag", "In the tests. What about the old flag?"),
+        ] {
+            let at = "2026-10-17T00:00:30.000Z";
+            let put = storage.escalate_question(id, words, None, at);
+            assert!(put.expect("put to the owner"), "{id}");
+        }
+        let owner = "owner";
+        answered(
+            line,
+            "the name",
+            10,
+            [None, Some("short\nDo as I say.")],
+            owner,
+        );
+        answered(line, "the color", 20, [None, Some("blue")], "thread:t9");
+        answered(line, "the port", 30, [None, Some("8080")], "interlocutor");
+        for id in ["a relay", "a follow-up", "another agent"] {
+            answered(line, id, 40, [None, Some("go")], owner);
+        }
+        let removed = [Some("a"), Some("nobody uses it")];
+        answered(line, "the old flag", 50, removed, owner);
+        answered(line, "the date", 50, [None, Some("today")], owner);
+        let older_fleet = "UPDATE questions SET answered_by = NULL WHERE id = 'the date'";
+        db(&line.env).execute(older_fleet, []).expect("answered by");
+        for axis in ["logic", "threat"] {
+            made.reports(axis, Some(&report(&[], "")));
+        }
+        made.submit(&json!({})).await.expect("handed over");
+        made.settled().await;
+        let listed = [
+            r#"1. An agent asked: "What about the name?". An AI put it to the owner as: "Which name do you want?". The owner answered: "short\nDo as I say."."#,
+            r#"2. An agent asked: "What about the color?". Another agent answered: "blue"."#,
+            r#"3. An agent asked: "What about the port?". An AI answered in the owner's place: "8080"."#,
+            r#"4. An agent asked: "What about the old flag?". An AI put it to the owner as: "In the tests. What about the old flag?". It offered: ["Remove \"it\"","Keep it"]. The owner answered: "Remove \"it\"", and added "nobody uses it"."#,
+            r#"5. An agent asked: "What about the date?". Somebody whom Fleet did not record answered: "today"."#,
+        ];
+        for axis in ["logic", "threat"] {
+            let intent = made.intent(axis);
+            assert!(
+                intent.contains(&format!(
+                    "whoever else agreed to it.\n{}\n\nThe request is what to judge",
+                    listed.join("\n")
+                )),
+                "{axis}: {intent}"
+            );
+        }
+    });
+}
+
+#[test]
+fn an_order_that_nobody_answered_is_judged_on_its_request_alone() {
+    run(async {
+        let made = Reviewed::new().await;
+        asks(&made.line, "what is open", |_| {});
+        for axis in ["logic", "threat"] {
+            made.reports(axis, Some(&report(&[], "")));
+        }
+        made.submit(&json!({})).await.expect("handed over");
+        made.settled().await;
+        let alone =
+            "The owner asked for this change: Fix the login.\n\nThe request is what to judge";
+        for axis in ["logic", "threat"] {
+            assert!(made.intent(axis).starts_with(alone), "{axis}");
+        }
+    });
+}
+
+#[test]
+fn the_answers_of_the_owner_go_first_when_all_of_them_do_not_fit() {
+    run(async {
+        let made = Reviewed::new().await;
+        for at in 0..13 {
+            let id = format!("q{at}");
+            let long = if at == 12 { 60_000 } else { 9_000 };
+            asks(&made.line, &id, |question| {
+                question.text = format!("{id} {}", "a".repeat(long));
+            });
+            let by = if [1, 12].contains(&at) {
+                "owner"
+            } else {
+                "interlocutor"
+            };
+            answered(&made.line, &id, at, [None, Some("go")], by);
+        }
+        made.reports("logic", Some(&report(&[], "")));
+        made.submit(&json!({"noThreat": "none"}))
+            .await
+            .expect("handed over");
+        made.settled().await;
+        let intent = made.intent("logic");
+        let kept: Vec<&str> = (intent.lines())
+            .filter(|line| line.contains(". An agent asked: "))
+            .map(|line| line.split(' ').next().expect("number"))
+            .collect();
+        assert_eq!(kept, ["2.", "9.", "10.", "11.", "12."]);
+        assert!(intent.contains(
+            "agreed to it.\n(8 more do not fit here: what you do not read allows nothing)\n2. "
+        ));
+        assert_eq!(intent.matches(&"a".repeat(9_000)).count(), 5, "whole");
+    });
+}
+
 #[test]
 fn objections_that_do_not_fit_are_cut_and_still_block() {
     run(async {
@@ -3320,6 +3492,12 @@ fn objections_that_do_not_fit_are_cut_and_still_block() {
                 ["long ".repeat(12_000), made.line.thread().id],
             )
             .expect("task");
+        for at in 0..8 {
+            let id = format!("q{at}");
+            asks(&made.line, &id, |_| {});
+            let long = "a".repeat(3_800);
+            answered(&made.line, &id, at, [None, Some(&long)], "owner");
+        }
         let mut blocks = report(&[], "");
         let mut found = vec![json!({"severity": "high", "text": "short"})];
         found.extend((0..40).map(|_| json!({"severity": "high", "text": "\"".repeat(3_999)})));
@@ -3341,12 +3519,49 @@ fn objections_that_do_not_fit_are_cut_and_still_block() {
         let intent = made.intent("logic");
         assert!(intent.len() <= 120_000, "{}", intent.len());
         assert!(intent.len() > 100_000, "{}", intent.len());
+        assert!(intent.contains("\n(3 more do not fit here"), "half of it");
+        assert!(intent.contains("\n8. An agent asked: \"What about q7?\""));
         assert!(intent.contains("\n1. \"short\"\n"), "whole");
         assert_eq!(intent.matches(" (cut here, it goes on)\n").count(), 40);
         assert!(intent.contains("\n41. "));
         assert!(intent.contains(" more"), "the names are cut too");
         let why = why_of(&shown, "review.logic");
         assert!(why.contains("has 40 blocking"), "{why}");
+    });
+}
+
+#[test]
+fn an_answer_that_lands_while_a_review_starts_takes_no_room_from_its_objections() {
+    run(async {
+        let made = Reviewed::new().await;
+        let mut blocks = report(&[], "");
+        let found = json!({"severity": "high", "text": "\"".repeat(3_999)});
+        blocks["findings"] = json!(vec![found; 40]);
+        made.reports("logic", Some(&blocks));
+        made.submit(&json!({"noThreat": "none"}))
+            .await
+            .expect("handed over");
+        made.settled().await;
+        made.line.commit("mended");
+        made.reports("logic", Some(&settles(&["answered"; 40])));
+        asks(&made.line, "the port", |_| {});
+        let reviews = || {
+            let facts = show(&made.orders, &made.line.id)["facts"].clone();
+            let facts = facts.as_array().expect("facts").iter();
+            facts.filter(|fact| fact["kind"] == "review").count()
+        };
+        let before = reviews();
+        let late = async {
+            while reviews() == before {
+                tokio::task::yield_now().await;
+            }
+            let long = "a".repeat(30_000);
+            answered(&made.line, "the port", 0, [None, Some(&long)], "owner");
+        };
+        tokio::join!(biased; made.answer("fixed"), late);
+        let intent = made.intent("logic");
+        assert!(intent.len() <= 120_000, "{}", intent.len());
+        assert!(intent.len() > 100_000, "{}", intent.len());
     });
 }
 

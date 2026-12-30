@@ -456,6 +456,16 @@ Shows what a reader found in the traces of the last orders: the last study, how 
 - `--start` starts an improvement that waits: an order when its project takes them, else a thread that opens a PR. One that changes Etabli is always a thread. You merge it.
 - `--dismiss` sets it aside. The next studies are told so.
 
+Each study says what it read, in numbers of orders. Look at it before the advice: what comes from one project or one tool may not hold for the others.
+
+| Count | What it says |
+| --- | --- |
+| `projects` | The orders of each project |
+| `tools` | The orders that each tool worked on before they closed: `claude`, `codex`, `pi`. One that changed tool counts for each. `unknown`: none of its sessions is on record any more |
+| `traces` | `whole`: every transcript was read, condensed. `part`: some was left out, because it was too long, missing or from another tool than Claude Code. `none`: only the record of the order was read. `unknown`: the script did not say |
+
+An improvement names its `study`, and each quote the `order` and `project` it comes from. `earlier` has the studies of the improvements that do not come from the `last` one. `tools` and `traces` are `null` for a study that runs, failed, or is older than these counts: unknown, not zero.
+
 The script is `scripts/factory-study` of the Etabli checkout that the installed workflow links to. Improvements go to Etabli, to Fleet or to a repo the orders changed, when one of your projects holds it. The files of a study are removed once it is read. Nothing starts by itself ([ADR 0058](adr/0058-a-model-reads-the-traces-of-orders-and-its-owner-picks.md)).
 
 ### Reviews of an order

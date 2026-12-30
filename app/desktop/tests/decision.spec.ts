@@ -121,7 +121,11 @@ test(
     const look = (i: number) =>
       option.nth(i).evaluate((el) => {
         const s = getComputedStyle(el);
-        return { ink: s.color === getComputedStyle(document.body).color, edge: s.borderColor === s.color };
+        const probe = document.body.appendChild(document.createElement('i'));
+        probe.style.color = 'var(--primary)';
+        const chosen = getComputedStyle(probe).color;
+        probe.remove();
+        return { ink: s.color === getComputedStyle(document.body).color, edge: s.borderColor === chosen };
       });
     expect(await look(0)).toEqual({ ink: true, edge: false });
     expect(await look(1)).toEqual({ ink: true, edge: true });

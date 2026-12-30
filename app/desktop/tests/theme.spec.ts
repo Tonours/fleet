@@ -100,7 +100,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
         );
       },
     });
-    const tint = colorScheme === 'dark' ? 'rgb(50, 50, 50)' : 'rgb(233, 233, 233)';
+    const tint = colorScheme === 'dark' ? 'rgb(48, 48, 53)' : 'rgb(230, 230, 234)';
     await page.getByRole('combobox', { name: 'Choisir le profil et le modèle' }).click();
     const lines = page.getByRole('listbox', { name: 'Profils Fleet' }).getByRole('option');
     await lines.last().hover();
@@ -179,7 +179,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await remove.hover();
     await remove.focus();
     // Both colours are on their way at the same pace.
-    await expect(remove).toHaveCSS('background-color', colorScheme === 'dark' ? 'rgb(50, 50, 50)' : 'rgb(233, 233, 233)');
+    await expect(remove).toHaveCSS('background-color', colorScheme === 'dark' ? 'rgb(48, 48, 53)' : 'rgb(230, 230, 234)');
     expect((await levels(remove)).ink, 'the cross').toBeGreaterThanOrEqual(120);
   });
 }
@@ -226,7 +226,7 @@ test(
     };
     await clean();
     const composer = '[data-part=composer] form';
-    expect(await fault(`${composer} { background: #fffdf9 !important }`, tinted)).toHaveLength(1);
+    expect(await fault(`${composer} { background: #fff4e4 !important }`, tinted)).toHaveLength(1);
     expect(await fault(`${composer} textarea { font-size: 13px !important }`, shapes)).toEqual([
       expect.stringContaining('texte 13px'),
     ]);
@@ -237,7 +237,7 @@ test(
       expect.stringContaining('ombre'),
     ]);
     const search = '[aria-label=Rechercher]:focus-visible';
-    expect(await fault(`${search} { background: none !important }`, unmarked)).toEqual([
+    expect(await fault(`${search} { background: var(--background) !important }`, unmarked)).toEqual([
       'Rechercher · rien ne change',
     ]);
     expect(await fault(`${search} { outline: 2px solid currentColor !important }`, unmarked)).toEqual([

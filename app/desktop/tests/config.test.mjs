@@ -62,7 +62,7 @@ test('G2 · texts and signs read on every ground they can meet', () => {
   const themes = [...readFileSync(new URL('style.css', sources), 'utf8').matchAll(/:root \{([^}]*)\}/g)]
     .map(([, block]) => Object.fromEntries([...block.matchAll(/--([\w-]+): (#[0-9a-f]{6})/g)].map(([, name, hex]) => [name, hex])))
     .filter((theme) => theme.background);
-  assert.deepEqual(themes.map((theme) => theme.background), ['#ffffff', '#181818']);
+  assert.deepEqual(themes.map((theme) => theme.background), ['#ffffff', '#151518']);
   const [light, dark] = themes;
   const luminance = (hex) =>
     [1, 3, 5]

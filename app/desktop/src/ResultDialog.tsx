@@ -658,7 +658,7 @@ export function ResultDialog({
   return (
     <Dialog
       label={proofs ? 'Résultat de la PR' : 'Demande de review'}
-      className="h-[min(92vh,48rem)] w-[min(94vw,48rem)]"
+      className="h-[min(92vh-var(--above)-var(--below),48rem)] w-[min(94vw,48rem)]"
       focus={title}
       body={body}
       close={close}
@@ -732,7 +732,7 @@ export function ResultDialog({
       )}
       {busy && <p role="status">Vérification en cours…</p>}
       {proofs && (home || requesting) && (shown || standing) && (
-        <p data-part="tally" className="my-2 flex flex-wrap gap-2 text-sm font-medium text-foreground">
+        <p data-part="tally" className="my-2 flex flex-wrap gap-2 pointer-coarse:items-center text-sm font-medium text-foreground">
           {shown
             ? parts(shown).map((part, i) => (
                 <Fragment key={part.text}>

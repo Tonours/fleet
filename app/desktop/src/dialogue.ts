@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import type { Delivery } from './decisions';
 import type { Scope, Space, Cursor } from './desktop';
 import type { MessageCapability, ProfileIdentity } from './dialogueState';
+import { host } from './phone.ts';
 import type { Writing } from './writing';
 export type Subject = { id: string; label: string; thread?: string; root?: string; saved?: string };
 export type LiveStep = {
@@ -385,7 +386,9 @@ export function readAttachmentPreview(path: string): Promise<string> {
 
 export const operationId = () => crypto.getRandomValues(new Uint32Array(4)).join('-');
 
+/** The keyboard of a phone has no Shift with Enter: there it always starts a line, and the button sends. */
 export function submitsMessage(event: KeyboardEvent) {
+  if (host) return false;
   // WebKit can finish composition just before the Enter keydown, retaining
   // only the IME key code on the event that accepts the candidate.
   return event.key === 'Enter' && !event.shiftKey && !event.altKey && !event.isComposing && event.keyCode !== 229;

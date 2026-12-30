@@ -21,6 +21,29 @@ export function statusOf(reply: unknown): Status {
 export const away = () => !!host && document.hidden;
 
 /**
+ * The keyboard leaves half of the screen to the app. The field being written in stays in what is left, and so does
+ * the button that sends it, when there is room for both. By the second frame the page has found its own place.
+ */
+export function keepFieldInView() {
+  requestAnimationFrame(() =>
+    requestAnimationFrame(() => {
+      const field = document.activeElement;
+      if (!field?.matches('input, textarea')) return;
+      const around = field.closest('.composer-box, [data-part=ask-decision], [role=dialog], [role=alertdialog], form');
+      for (const part of [around?.querySelector('[data-variant=default]'), field]) part?.scrollIntoView({ block: 'nearest' });
+    }),
+  );
+}
+
+/**
+ * The focus goes on from a button that leaves to the field beside it. On a phone that would open the keyboard over
+ * what the owner reads: they touch the field when they want to write.
+ */
+export function onToField(field: HTMLElement | null) {
+  if (!host) field?.focus({ preventScroll: true });
+}
+
+/**
  * Calls when the owner comes back to Fleet on their phone, or the phone to its network. What was being read by then
  * can wait for its deadline on a link that is gone. On a computer nothing calls.
  */

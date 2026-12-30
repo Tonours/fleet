@@ -4,7 +4,7 @@ import { Button } from '#components/ui/button';
 import App from './App';
 import { listenToBack } from './back';
 import { Pairing } from './Pairing';
-import { pairWith, statusOf, type Status } from './phone';
+import { keepFieldInView, pairWith, statusOf, type Status } from './phone';
 
 /** Asks once what Fleet runs on. A computer gets the app, and so does a phone once it is paired with one. */
 export function Entry() {
@@ -13,7 +13,10 @@ export function Entry() {
   const [failed, fail] = useState(false);
 
   function enter(next: Status) {
-    if (next) listenToBack();
+    if (next) {
+      listenToBack();
+      for (const change of ['resize', 'input']) window.addEventListener(change, keepFieldInView);
+    }
     pairWith(next?.paired ? next.name : undefined);
     /** This early reading failed, or belongs to the computer that was forgotten. */
     if (next && !next.paired) delete window.firstRead;

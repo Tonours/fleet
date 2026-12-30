@@ -1,6 +1,7 @@
 import { Menu } from '@base-ui/react/menu';
 import { createContext, useContext, useRef, type ReactElement, type ReactNode } from 'react';
 import { Back } from '../back';
+import { phone } from '../media';
 import { Kbd } from './ui/kbd';
 
 /** One tool of a menu. The search lists the ones of the bar too. */
@@ -27,7 +28,7 @@ const Choose = createContext<(tool: Tool) => void>(() => {});
 export function ToolLine({ tool }: { tool: Tool }) {
   const choose = useContext(Choose);
   // Only read when the menu opens.
-  if (tool.shortcut !== undefined && matchMedia('(max-width: 32.5rem)').matches) return null;
+  if (tool.shortcut !== undefined && matchMedia(phone).matches) return null;
   return (
     <Menu.Item
       className={menuRow}

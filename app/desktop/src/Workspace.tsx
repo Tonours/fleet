@@ -53,6 +53,7 @@ import { threadOf, type Asking } from './beside';
 import { columns, useMedia } from './media';
 import { behindModal, focusTitle, modalOpen, ReturnFocus } from './modal';
 import { wholeName } from './names';
+import { host } from './phone';
 import { headline, type Opens } from './opening';
 import { createPlace, type Place, type Unseen } from './place';
 import { Palette, type Goal, type Loaded } from './Palette';
@@ -390,7 +391,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       { label: 'Tous les sujets', open: () => acts.current.openList({ kind: 'every' }) },
       ...(blockages ? [{ label: 'Agents bloqués', open: () => setDialog('blockages'), disabled: props.disabled }] : []),
       ...(checks ? [{ label: 'Accès par dépôt', open: () => setDialog('access'), disabled: props.disabled }] : []),
-      { label: 'Raccourcis', open: () => setDialog('help'), shortcut: letters ? '?' : '' },
+      ...(host ? [] : [{ label: 'Raccourcis', open: () => setDialog('help'), shortcut: letters ? '?' : '' }]),
     ],
     [blockages, checks, props.disabled, letters],
   );

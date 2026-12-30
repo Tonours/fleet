@@ -95,7 +95,7 @@ import {
 } from './dialogueState';
 import { Back } from './back';
 import { dateLabel, momentLabel, unsent } from './board';
-import { host } from './phone';
+import { host, onToField } from './phone';
 import { linearTicket } from './planning';
 import type { Cursor, Reading, Scope } from './desktop';
 import { doubtful, Followup } from './Followup';
@@ -1440,7 +1440,7 @@ export function Conversation({
     } finally {
       if (alive.current) {
         setHalting(false);
-        composerInput.current?.focus({ preventScroll: true });
+        onToField(composerInput.current);
       }
     }
   }
@@ -2075,7 +2075,7 @@ export function Conversation({
             className="absolute -top-10 right-[max(0.25rem,calc(var(--inset)-2.75rem))] flex size-8 cursor-pointer items-center justify-center rounded-sm bg-popover text-foreground shadow-overlay hover:bg-surface-strong"
             onClick={() => {
               place.follow();
-              (atRest.current ?? composerInput.current)?.focus({ preventScroll: true });
+              onToField(atRest.current ?? composerInput.current);
             }}
           >
             <ArrowDown aria-hidden className="size-4" />
@@ -2203,7 +2203,7 @@ export function Conversation({
                         type="button"
                         aria-label={`Retirer ${item.name}`}
                         onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== item.id))}
-                        className="absolute top-1 right-1 inline-flex size-4 items-center justify-center rounded-sm bg-background/90 text-foreground transition-colors hover:bg-surface-strong"
+                        className="absolute top-1 right-1 inline-flex size-4 items-center justify-center rounded-sm bg-background/90 text-foreground transition-colors hover:bg-surface-strong pointer-coarse:top-0 pointer-coarse:right-0 pointer-coarse:size-11 pointer-coarse:bg-clip-content pointer-coarse:pt-1 pointer-coarse:pr-1 pointer-coarse:pb-5 pointer-coarse:pl-5"
                       >
                         <X aria-hidden className="size-2.5" />
                       </button>
@@ -2223,7 +2223,7 @@ export function Conversation({
                         type="button"
                         aria-label={`Retirer ${item.name}`}
                         onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== item.id))}
-                        className="inline-flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                        className="inline-flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground pointer-coarse:-my-1 pointer-coarse:-mr-2.5 pointer-coarse:size-11"
                       >
                         <X aria-hidden className="size-3" />
                       </button>

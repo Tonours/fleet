@@ -1,8 +1,8 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { beside, day, morning } from './beside';
 import { order } from './factory';
 import { entries } from './queue';
-import { confirm, find, hide, invitation, journal, open, request, result, seedMessages, source } from './rig';
+import { confirm, find, hide, invitation, journal, menu, open, request, result, seedMessages, source } from './rig';
 import { pocket, small } from './phone';
 import type { Reading } from '../src/desktop';
 
@@ -337,4 +337,47 @@ test.describe('a phone', () => {
     /** The last reading was a moment ago: nothing on screen is old. */
     await expect(page.locator('[data-part=late]')).toBeEmpty();
   });
+});
+
+test.describe('a computer', () => {
+  test('has nothing of the phone', { tag: '@flow' }, async ({ page }) => {
+    const { chat } = await open(page, undefined, true, true);
+    const calls = journal(chat);
+    const past = () => page.evaluate(() => [history.length, history.state]);
+    const before = await past();
+    await expect(source(page)).toHaveAccessibleName(/^Source Fleet : Ce poste, /);
+    const tools = await menu(page);
+    await expect(tools.getByRole('menuitem', { name: 'Raccourcis' })).toBeVisible();
+    await expect(tools.getByRole('menuitem', { name: 'Oublier cet ordinateur' })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await tab(page, /^Mes PR/).click();
+    await page.keyboard.press('Control+k');
+    await expect(page.getByRole('dialog').getByText('Entrée')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await tab(page, /^Fleet/).click();
+    expect(await past()).toEqual(before);
+
+    await field(page).fill('Relance la CI');
+    await field(page).press('Enter');
+    await expect.poll(() => calls.flatMap((call) => call.message?.message ?? [])).toEqual(['Relance la CI']);
+  });
+
+  for (const [width, send, search, writes] of [
+    [1280, [32, 32], [240, 32], ['16px', 40]],
+    [360, [44, 44], [44, 44], ['16px', 48]],
+  ] as const)
+    test(`keeps the size of its controls and texts, ${width} px`, { tag: '@component' }, async ({ page }) => {
+      await page.setViewportSize({ width, height: 820 });
+      await open(page, undefined, true, true);
+      const size = async (part: Locator) => {
+        const box = (await part.boundingBox())!;
+        return [Math.round(box.width), Math.round(box.height)];
+      };
+      expect(await size(page.getByRole('button', { name: 'Envoyer', exact: true }))).toEqual(send);
+      expect(await size(page.getByRole('button', { name: 'Rechercher', exact: true }))).toEqual(search);
+      /** A finger gets 44 px of it, in a window of any width. */
+      expect((await size(request(page).locator('summary')))[1]).toBe(36);
+      expect([await field(page).evaluate((el) => getComputedStyle(el).fontSize), (await size(field(page)))[1]]).toEqual(writes);
+      await expect(page.locator('#app')).toHaveCSS('padding', '0px');
+    });
 });

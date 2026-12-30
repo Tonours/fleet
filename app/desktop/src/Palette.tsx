@@ -11,6 +11,7 @@ import { observedAgents, type AgentExactRef } from './agents';
 import { present, type Question, type Target } from './board';
 import { keyOf, pullKey, spaces, spacesOf, type Reading, type Space } from './desktop';
 import { pullHeading, shortName, wholeName } from './names';
+import { host } from './phone';
 import { useSingleKeys } from './singleKeys';
 import { waitingList } from './waiting';
 
@@ -269,17 +270,19 @@ export function Palette({
       focus={input}
       className="mt-[min(14vh,8rem)] mb-auto max-h-[min(72vh,34rem)] w-[min(94vw,36rem)]"
       footer={
-        <p aria-hidden className="m-0 mr-auto flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-          <span>
-            <Kbd>↑</Kbd> <Kbd>↓</Kbd> Choisir
-          </span>
-          <span>
-            <Kbd>Entrée</Kbd> Ouvrir
-          </span>
-          <span>
-            <Kbd>Échap</Kbd> Fermer
-          </span>
-        </p>
+        !host && (
+          <p aria-hidden className="m-0 mr-auto flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+            <span>
+              <Kbd>↑</Kbd> <Kbd>↓</Kbd> Choisir
+            </span>
+            <span>
+              <Kbd>Entrée</Kbd> Ouvrir
+            </span>
+            <span>
+              <Kbd>Échap</Kbd> Fermer
+            </span>
+          </p>
+        )
       }
     >
       <Command label="Destinations" shouldFilter={false} loop vimBindings={false}>
@@ -333,7 +336,7 @@ export function Palette({
                       {[entry.detail, entry.leads].filter(Boolean).join(' · ')}
                     </span>
                   )}
-                  {entry.id === entry.space && letters && <Kbd aria-hidden>{keyOf(entry.space, spacesOf(board.desktop))}</Kbd>}
+                  {entry.id === entry.space && letters && !host && <Kbd aria-hidden>{keyOf(entry.space, spacesOf(board.desktop))}</Kbd>}
                 </Command.Item>
               ))}
             </Command.Group>

@@ -1,7 +1,8 @@
 import type { Page } from '@playwright/test';
 
-/** The phone that the interface is checked on. */
+/** The two phones that the interface is checked on. */
 export const small = { viewport: { width: 360, height: 780 }, isMobile: true, hasTouch: true };
+export const large = { viewport: { width: 412, height: 915 }, isMobile: true, hasTouch: true };
 
 type Commands = Record<string, (query: { code?: string }) => unknown>;
 type Reply = { value: unknown } | { failure: string };
@@ -49,3 +50,42 @@ export async function goBack(page: Page) {
     await moved;
   });
 }
+
+/** The bars that Android draws over the page, in pixels. Before `open`. */
+export async function bars(page: Page, insets = { top: 32, bottom: 24 }) {
+  const session = await page.context().newCDPSession(page);
+  await session.send('Emulation.setSafeAreaInsetsOverride', { insets });
+}
+
+/**
+ * What a finger would miss in the surface on top, the fields that the phone would zoom on, and what goes past the
+ * window outside of a box that scrolls for it. A name in a sentence is as high as its line.
+ */
+export const unfit = (page: Page) =>
+  page.evaluate(() => {
+    const layers = document.querySelectorAll('[role=dialog], [role=alertdialog]');
+    const top = layers[layers.length - 1] ?? document.body;
+    const shown = (within: ParentNode, parts: string) =>
+      [...within.querySelectorAll(parts)].filter(
+        (el) => el.checkVisibility({ visibilityProperty: true }) && el.getBoundingClientRect().width > 1,
+      );
+    const controls = shown(top, 'button, a, summary, input, select, textarea, [role=option], [role^=menuitem]');
+    const small = controls.filter((el) => {
+      const { width, height } = (el.closest('label, .order-row') ?? el).getBoundingClientRect();
+      return Math.min(width, height) < 43.5 && !el.matches('[data-part=door], [data-part=web-link]');
+    });
+    const fields = shown(document, 'input:not([type=checkbox], [type=radio]), select, textarea');
+    const zooms = fields.filter((el) => parseFloat(getComputedStyle(el).fontSize) < 16);
+    const past = controls.filter((el) => {
+      const { left, right } = el.getBoundingClientRect();
+      return (left < -1 || right > innerWidth + 1) && !el.closest('nav');
+    });
+    const slides = shown(document, '*').filter(
+      (el) =>
+        el.scrollWidth > el.clientWidth + 1 &&
+        /auto|scroll/.test(getComputedStyle(el).overflowX) &&
+        !el.matches('pre, nav, textarea, :has(> table)'),
+    );
+    const name = (el: Element) => `${el.tagName.toLowerCase()} ${el.ariaLabel || el.textContent?.trim().slice(0, 40)}`;
+    return Object.entries({ small, zooms, past, slides }).flatMap(([what, all]) => all.map((el) => `${what}: ${name(el)}`));
+  });

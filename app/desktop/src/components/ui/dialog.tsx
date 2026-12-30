@@ -77,7 +77,7 @@ export function Dialog({
           className={cn(
             // Its parts follow its width in rem. A media query would ignore the size of the text.
             // The clear border shows in forced colours, where nothing draws the shadow.
-            'arrive layer @container fixed inset-0 z-40 m-auto flex h-fit max-h-[min(94vh,48rem)] w-[min(94vw,30rem)] flex-col rounded-md border border-transparent wrap-anywhere shadow-overlay text-foreground',
+            'arrive layer @container fixed inset-x-0 top-(--above) bottom-(--below) z-40 m-auto flex h-fit max-h-[min(94vh-var(--above)-var(--below),48rem)] w-[min(94vw,30rem)] flex-col rounded-md border border-transparent wrap-anywhere shadow-overlay text-foreground',
             whole ? 'overflow-y-auto overscroll-contain' : 'overflow-hidden',
             className,
           )}

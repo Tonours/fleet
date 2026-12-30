@@ -226,7 +226,7 @@ function Question({
   const free = open ? (
     <div data-part="option-other" className={cn(row, ordered.length ? 'grid-cols-[1rem_minmax(0,1fr)]' : 'grid-cols-1')}>
       {ordered.length > 0 && sign}
-      <label className="min-w-0 cursor-text scroll-my-3">
+      <label className="min-w-0 cursor-text scroll-my-3 pointer-coarse:-my-2.75 pointer-coarse:py-2.75">
         {added && <span className="block text-sm/6">Précision (facultative)</span>}
         <Textarea
           ref={field}
@@ -1274,7 +1274,7 @@ export function Decision({
       close={() => close({ id, draft, conflict, refused })}
       focus={heading}
       body={body}
-      className="h-[min(88vh,38rem)] max-h-none w-[min(94vw,34rem)]"
+      className="h-[min(88vh-var(--above)-var(--below),38rem)] max-h-none w-[min(94vw,34rem)]"
       header={
         <strong
           ref={heading}

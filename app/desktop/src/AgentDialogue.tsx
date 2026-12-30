@@ -16,7 +16,7 @@ import {
   cachePrefix, exchange, memory, operationId, submitsMessage,
   type AgentMessage, type AgentLine, type AgentTarget, type AgentThread,
 } from './dialogue';
-import { away, onReturn } from './phone';
+import { away, onReturn, onToField } from './phone';
 import type { Entry } from './session';
 import {
   delivered, inField, keepWriting, letter, propose, putAway, readWriting, sending as onItsWay, toSend, typed, uncovered,
@@ -614,7 +614,7 @@ export function AgentField({ dialogue, name, field, line, write }: {
   return (
     <>
       <FootLine>
-        {halts(dialogue, () => field.current?.focus({ preventScroll: true }))}
+        {halts(dialogue, () => onToField(field.current))}
         {line}
       </FootLine>
       <div className="composer-box relative flex flex-wrap items-end gap-2">

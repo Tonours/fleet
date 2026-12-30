@@ -586,7 +586,7 @@ Ends a phone: it opens nothing from then on, its lines leave `authorized_keys` a
 | `Google asks to wait`, `Google is down` | Nothing: Fleet tries again. |
 | `Google refuses the message`, `Google gave an unexpected answer` | Update Fleet. |
 
-After a failure Fleet tries again when Google says, else after 1 minute, then twice as long each time, up to 1 hour. A change in the keyring needs no restart, a change in `fleet.toml` does.
+After a failure Fleet tries again when Google says, else after 1 minute, then twice as long each time, up to 1 hour. While Google cannot be reached it tries every minute. A change in the keyring needs no restart, a change in `fleet.toml` does.
 
 ### fleet phone enroll and fleet phone bridge
 

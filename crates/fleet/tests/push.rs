@@ -284,12 +284,12 @@ fn the_setup_is_tried_until_google_takes_it() {
     run(async {
         let rig = Rig::new();
         assert_eq!(rig.push.status(), "connecting");
-        rig.world.put("send", "403 PERMISSION_DENIED\n200");
+        rig.world.put("send", "503 UNAVAILABLE\n200");
         rig.look().await;
-        let refused = "failing: the service account may not send, or the API is off";
-        assert_eq!(rig.push.status(), refused);
+        let down = "failing: Google is down";
+        assert_eq!(rig.push.status(), down);
         rig.look_after(30 * SECOND).await;
-        assert_eq!(rig.push.status(), refused);
+        assert_eq!(rig.push.status(), down);
         rig.look_after(30 * SECOND).await;
         assert_eq!(rig.push.status(), "ready");
         rig.look_after(HOUR).await;
@@ -308,7 +308,7 @@ fn the_setup_is_tried_until_google_takes_it() {
             let message = json!({"topic": "fleet", "data": {"v": "1"}});
             assert_eq!(body, json!({"validate_only": true, "message": message}));
         }
-        let lines = [refused, "ready"].map(|status| format!("push: {status}"));
+        let lines = [down, "ready"].map(|status| format!("push: {status}"));
         assert_eq!(rig.log(), lines);
     });
 }
@@ -410,24 +410,38 @@ fn a_key_that_is_not_the_right_one_sends_nothing() {
 fn a_key_that_google_refuses_is_read_again() {
     run(async {
         let refused = "failing: Google refuses the key, or the clock of this computer is wrong";
-        for (answer, status) in [
-            ("400", refused),
-            ("401", refused),
-            ("429 - 30", "failing: Google asks to wait"),
-            ("503", "failing: Google is down"),
-            ("page", "failing: Google gave an unexpected answer"),
-            ("unreachable", "failing: Google cannot be reached"),
+        let not_allowed = "failing: the service account may not send, or the API is off";
+        for (asked, answer, status, reads) in [
+            ("token", "400", refused, 2),
+            ("token", "401", refused, 2),
+            ("token", "429 - 30", "failing: Google asks to wait", 1),
+            ("token", "503", "failing: Google is down", 1),
+            (
+                "token",
+                "page",
+                "failing: Google gave an unexpected answer",
+                1,
+            ),
+            (
+                "token",
+                "unreachable",
+                "failing: Google cannot be reached",
+                1,
+            ),
+            ("send", "401", refused, 2),
+            ("send", "403 PERMISSION_DENIED", not_allowed, 2),
+            ("send", "503", "failing: Google is down", 1),
         ] {
             let rig = Rig::new();
-            rig.world.put("token", answer);
+            rig.world.put(asked, answer);
             rig.look().await;
-            assert_eq!(rig.push.status(), status, "{answer}");
-            assert!(rig.world.calls("send").is_empty());
-            rig.world.put("token", "200");
+            assert_eq!(rig.push.status(), status, "{asked} {answer}");
+            assert_eq!(rig.world.calls("send").is_empty(), asked == "token");
+            rig.world.put(asked, "200");
             rig.look_after(MINUTE).await;
-            assert_eq!(rig.push.status(), "ready", "{answer}");
-            let reads = rig.world.read("keyring").lines().count();
-            assert_eq!(reads, if status == refused { 2 } else { 1 }, "{answer}");
+            assert_eq!(rig.push.status(), "ready", "{asked} {answer}");
+            let read = rig.world.read("keyring").lines().count();
+            assert_eq!(read, reads, "{asked} {answer}");
         }
     });
 }
@@ -501,6 +515,24 @@ fn a_failure_is_tried_again_less_and_less() {
         rig.look_after(HOUR).await;
         assert_eq!(rig.push.status(), "ready");
         assert_eq!(rig.log().len(), 2);
+    });
+}
+
+#[test]
+fn without_a_network_fleet_tries_every_minute() {
+    run(async {
+        let rig = Rig::new();
+        rig.world.put("send", "503\n503\nunreachable");
+        rig.look().await;
+        rig.look_after(MINUTE).await;
+        rig.look_after(2 * MINUTE).await;
+        for tries in 3..12 {
+            assert_eq!(rig.push.status(), "failing: Google cannot be reached");
+            rig.look_after(30 * SECOND).await;
+            assert_eq!(rig.world.calls("send").len(), tries);
+            rig.look_after(30 * SECOND).await;
+            assert_eq!(rig.world.calls("send").len(), tries + 1);
+        }
     });
 }
 

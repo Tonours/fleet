@@ -56,11 +56,15 @@ pub(crate) fn is_paired(data: &Path, id: &str) -> bool {
 }
 
 /// Sends the alerts of a paired phone to `fid`, or nowhere. An installation takes the alerts of one pairing: with those
-/// of a former one, Firebase would put a message in the place of the other.
+/// of a former one, Firebase would put a message in the place of the other. A phone that the owner ends meanwhile
+/// changes nothing.
 pub(crate) fn send_alerts(data: &Path, id: &str, fid: Option<&str>) -> Result<(), String> {
     let _held = lock(data)?;
+    if !is_paired(data, id) {
+        return Err(format!("the phone {id} is not paired"));
+    }
     change(data, |phone| {
-        if phone.id == id && phone.state == State::Paired {
+        if phone.id == id {
             phone.fid = fid.map(String::from);
         } else if phone.fid.as_deref() == fid {
             phone.fid = None;
@@ -212,9 +216,11 @@ mod tests {
     fn a_revoked_phone_takes_no_alert() {
         let dir = kept(&[
             (PIXEL, State::Revoked, None),
-            (TABLET, State::Revoked, Some("left")),
+            (TABLET, State::Paired, Some("a")),
         ]);
-        send_alerts(dir.path(), PIXEL, Some("a")).expect("no failure");
-        assert_eq!(addresses(dir.path()), [None, Some("left".into())]);
+        for fid in [Some("a"), Some("b"), None] {
+            assert!(send_alerts(dir.path(), PIXEL, fid).is_err(), "{fid:?}");
+        }
+        assert_eq!(addresses(dir.path()), [None, Some("a".into())]);
     }
 }

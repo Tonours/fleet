@@ -126,21 +126,25 @@ impl Google {
         loop {
             let token = self.token().await?;
             let reply = self.post(&token, body).await?;
-            if reply.code == 401 {
+            if reply.code == 401 && !is_retried {
+                is_retried = true;
                 self.session.borrow_mut().token = None;
-                if !is_retried {
-                    is_retried = true;
-                    continue;
-                }
+                continue;
             }
             return match reply.code {
                 200 => Ok(()),
                 400 => Err(reply.failure(Reason::MessageRefused)),
-                401 => Err(reply.failure(Reason::KeyRefused)),
-                403 => Err(reply.failure(Reason::NotAllowed)),
+                401 => Err(self.refused(&reply, Reason::KeyRefused)),
+                403 => Err(self.refused(&reply, Reason::NotAllowed)),
                 _ => Err(reply.failure(Reason::Unexpected)),
             };
         }
+    }
+
+    /// Google refuses the account. The next try reads the keyring again, where the owner may have put another key.
+    fn refused(&self, reply: &Reply, reason: Reason) -> Failure {
+        self.session.take();
+        reply.failure(reason)
     }
 
     async fn post(&self, token: &str, body: &Value) -> Result<Reply, Failure> {
@@ -175,8 +179,7 @@ impl Google {
             ))
             .await?;
         if matches!(reply.code, 400 | 401 | 403) {
-            self.session.borrow_mut().account = None;
-            return Err(reply.failure(Reason::KeyRefused));
+            return Err(self.refused(&reply, Reason::KeyRefused));
         }
         let text = reply.body["access_token"].as_str();
         let text = text.filter(|text| reply.code == 200 && is_opaque(text, 4096));

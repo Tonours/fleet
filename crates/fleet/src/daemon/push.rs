@@ -63,8 +63,13 @@ struct Wait {
 }
 
 impl Wait {
+    /// Google is asked less and less often. Without a network nobody is asked, so Fleet tries every minute: what waits
+    /// goes as soon as the network is back.
     fn after(before: Option<Self>, failure: Failure) -> Self {
-        let tries = before.map_or(0, |wait| wait.tries + 1);
+        let tries = match before {
+            Some(wait) if failure.reason != Reason::Unreachable => wait.tries + 1,
+            _ => 0,
+        };
         let pause = failure
             .retry_after_ms
             .unwrap_or(MINUTE_MS << tries.min(6))

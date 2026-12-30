@@ -1049,13 +1049,8 @@ fn the_agent_of_an_order_is_woken_by_failed_checks_alone() {
     run(async {
         let t = setup();
         t.sleeping();
-        common::orders::carry(
-            &std::path::Path::new(&t.env.dir).join("fleet.sqlite"),
-            "o1",
-            "t1",
-            &t.dir,
-            BRANCH,
-        );
+        let database = std::path::Path::new(&t.env.dir).join("fleet.sqlite");
+        common::orders::carry(&database, "o1", "t1", &t.dir, BRANCH);
         follow_review_pr(&t);
         assert!(
             t.env
@@ -1098,6 +1093,13 @@ fn the_agent_of_an_order_is_woken_by_failed_checks_alone() {
         assert!(t.woken().is_empty(), "{:?}", t.woken());
         assert_eq!(t.pending_count(), 0);
         t.gh.set(&with("FAILURE"));
+        // Nobody wakes for them while every command of the agent is refused.
+        common::orders::note(&database, "o1", "lost");
+        common::orders::note(&database, "o1", "review");
+        t.pr_sweep().await;
+        assert!(t.woken().is_empty(), "{:?}", t.woken());
+        assert_eq!(t.pending_count(), 0);
+        common::orders::note(&database, "o1", "back");
         t.pr_sweep().await;
         assert_eq!(t.woken(), vec!["thread t1 woken: checks-failed"]);
         assert!(t.text(0).contains(": build"), "{}", t.text(0));

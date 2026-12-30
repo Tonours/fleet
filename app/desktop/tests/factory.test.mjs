@@ -27,7 +27,7 @@ test('every sentence of the daemon about an order has its French words', () => {
     ...sentences(part('orders.rs', '\nfn next(', '\n}\n')),
     ...sentences(part('orders/judge.rs', '\nfn checks(', '\npub fn judge(')),
     ...sentences(part('orders/review.rs', '\npub fn turn(', '\n/// What the last review of each axis')),
-    ...sentences(part('orders/drive.rs', '\npub fn stalled(', '\n}\n')),
+    ...sentences(part('orders/drive.rs', '\npub fn lost(', '/// Whether a wake asked for')),
     ...sentences(part('orders/look.rs', '    pub fn told(', '\n    }\n')),
   ];
   // They only join others, or stand inside one.
@@ -116,6 +116,11 @@ test('a sentence inside another one is said in French too', () => {
     'Écrit le plan. Sa PR n’a pas pu être lue : gh: HTTP 502',
   );
   assert.match(say('its agent was woken once and brought nothing new: look at its thread, then `fleet order retry x`'), /réveillé une fois/);
+  const english = (why) => `Fleet's own command does not run, so every command of its agent is refused: ${why}. Once it runs again, Fleet goes on by itself`;
+  const refused = (why) => say(english(why));
+  assert.match(refused('/a.b/app/fleet is gone'), /^La commande de Fleet ne se lance plus\. .+ Remets ce fichier en place, l’ordre repartira seul : \/a\.b\/app\/fleet$/);
+  assert.match(refused('fleet timed out after 10000 ms'), /^La commande de Fleet ne se lance plus\. .+ L’ordre repartira seul dès qu’elle marchera : fleet timed out after 10000 ms$/);
+  assert.match(say(`${english('/a/fleet is gone')}; its PR was not read: gh: HTTP 502`), /seul : \/a\/fleet\. Sa PR n’a pas pu être lue : gh: HTTP 502$/);
   assert.equal(say('something new'), 'something new');
 });
 

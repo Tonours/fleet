@@ -59,6 +59,10 @@ fn orders_reading(
     gh: Option<&FakeGh>,
 ) -> Rc<Orders> {
     std::fs::create_dir_all(Path::new(&env.dir).join("config")).expect("config");
+    let fleet = ["bin/fleet", "app/fleet"].map(|file| Path::new(&env.dir).join(file));
+    if !fleet[0].exists() {
+        answers(&fleet);
+    }
     // A test can put its own git there.
     let git = Path::new(&env.dir).join("git");
     Rc::new(Orders::new(
@@ -83,8 +87,22 @@ fn orders_reading(
                 pi: format!("{}/pi", env.dir),
             },
             reading: Rc::default(),
+            fleet,
         },
     ))
+}
+
+/// Puts Fleet's own command in place, and the script that starts it.
+fn answers(fleet: &[std::path::PathBuf; 2]) {
+    let [start, app] = fleet;
+    let starts = format!("#!/bin/sh\nexec '{}' \"$@\"\n", app.display());
+    let runs = format!("#!/bin/sh\nexec '{}' \"$@\"\n", env!("CARGO_BIN_EXE_fleet"));
+    for (file, text) in [(start, starts), (app, runs)] {
+        std::fs::create_dir_all(file.parent().expect("a folder")).expect("folder");
+        std::fs::write(file, text).expect("script");
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+        std::fs::set_permissions(file, mode).expect("mode");
+    }
 }
 
 fn db(env: &Env) -> Connection {
@@ -3610,6 +3628,104 @@ fn an_agent_that_sleeps_is_woken_as_rarely_as_one_at_rest() {
         assert!(after(26).await["hold"].is_null(), "it can still answer");
         assert!(!after(27).await["hold"].is_null());
         assert_eq!(wakes(&made.line.env).len(), 3);
+    });
+}
+
+/// A security tool can take Fleet's command away. The guard of the agent then
+/// refuses all it runs, and no wake can change that.
+#[test]
+fn an_agent_whose_commands_are_all_refused_is_left_alone_until_fleets_own_is_back() {
+    // Under an allow list Fleet's command refuses any tool, and each guard drops the inherited one.
+    if std::env::var_os("FLEET_ALLOW").is_none() {
+        let name = "an_agent_whose_commands_are_all_refused_is_left_alone_until_fleets_own_is_back";
+        let status = std::process::Command::new(std::env::current_exe().expect("test binary"))
+            .args(common::again::only(module_path!(), name))
+            .arg("--nocapture")
+            .env("FLEET_ALLOW", "[]")
+            .status()
+            .expect("child test");
+        assert!(status.success());
+        return;
+    }
+    run(async {
+        let made = Reviewed::new().await;
+        let env = &made.line.env;
+        made.reports("logic", Some(&report(&["high"], "")));
+        made.submit(&json!({"noThreat": "none"}))
+            .await
+            .expect("handed over");
+        made.settled().await;
+        made.asleep(|_| wakes(env).len() == 1).await;
+
+        let fleet = ["bin/fleet", "app/fleet"].map(|file| Path::new(&env.dir).join(file));
+        let held = |shown: &Value| !shown["hold"].is_null();
+        let lost = || {
+            let shown = show(&made.orders, &made.line.id);
+            let facts = shown["facts"].as_array().expect("facts");
+            facts.iter().filter(|fact| fact["kind"] == "lost").count()
+        };
+        let gone = async |file: &Path| {
+            std::fs::remove_file(file).expect("gone");
+            let named = format!("is refused: {} is gone.", file.display());
+            let says = |shown: &Value| shown["hold"].to_string().contains(&named);
+            for _ in 0..3 {
+                let shown = made.asleep(says).await;
+                assert_eq!(shown["next"]["who"], "owner");
+                assert_eq!(told(env), [shown["hold"].as_str().expect("hold")], "once");
+            }
+        };
+        gone(&fleet[1]).await;
+        gone(&fleet[0]).await;
+        assert_eq!(lost(), 2, "each of the two files, once");
+        assert_eq!(wakes(env).len(), 1, "nobody could answer");
+
+        // It goes on by itself, even with an agent that had its three wakes.
+        answers(&fleet);
+        let shown = made.asleep(|_| wakes(env).len() == 2).await;
+        assert!(!held(&shown), "{shown}");
+        assert!(wakes(env)[1].contains("it is back"), "{}", wakes(env)[1]);
+        made.asleep(|_| wakes(env).len() == 3).await;
+        assert!(!wakes(env)[2].contains("it is back"));
+        gone(&fleet[1]).await;
+        answers(&fleet);
+        made.asleep(|_| wakes(env).len() == 4).await;
+        let shown = made.asleep(held).await;
+        let hold = shown["hold"].as_str().expect("hold");
+        assert!(hold.contains("woken 4 times"), "{hold}");
+
+        // One that is there and fails is told once, in its own words, whatever else
+        // the order lacks since.
+        let asked = json!({"id": made.line.id});
+        made.orders.retry(Some(&asked)).await.expect("asked");
+        for (times, fails) in [(4, ">&2; exit 3"), (5, "")] {
+            let script = format!("#!/bin/sh\necho \"no licence for $$\" {fails}\n");
+            std::fs::write(&fleet[1], script).expect("script");
+            let first = made.asleep(held).await["hold"].clone();
+            assert!(first.to_string().contains("no licence"), "{first}");
+            for ended in ["FAILURE", "SUCCESS"] {
+                let read = made
+                    .line
+                    .pull(|pull| set_runs(pull, runs(&[("test", 15, ended)])));
+                made.line.answer(&[read]);
+                assert_eq!(made.asleep(held).await["hold"], first);
+                // To ask for a retry does not bring it back.
+                let shown = made.orders.retry(Some(&asked)).await.expect("asked");
+                assert_eq!(shown["hold"], first);
+            }
+            assert_eq!(lost(), times);
+            let woken = wakes(env).len();
+            answers(&fleet);
+            made.asleep(|_| wakes(env).len() > woken).await;
+        }
+
+        // An order that lacks nothing of its agent does not need it.
+        gone(&fleet[1]).await;
+        made.reports("logic", Some(&settles(&["answered"])));
+        made.submit(&json!({"noThreat": "none", "findings": "fixed"}))
+            .await
+            .expect("handed over");
+        assert_eq!(made.settled().await["phase"], "ready");
+        assert_eq!(made.sweep().await["phase"], "ready");
     });
 }
 

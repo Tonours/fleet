@@ -15,6 +15,18 @@ pub fn carry(database: &Path, id: &str, thread: &str, repo: &str, branch: &str) 
         .expect("order");
 }
 
+/// Notes a fact of order `id`.
+pub fn note(database: &Path, id: &str, kind: &str) {
+    Connection::open(database)
+        .expect("database")
+        .execute(
+            "INSERT INTO factory_facts (order_id, source_key, kind, producer, body, observed_at)
+             VALUES (?1, ?1 || ?2, ?2, 'daemon', '{}', '2026-01-01T00:00:00.000Z')",
+            [id, kind],
+        )
+        .expect("fact");
+}
+
 /// Moves order `id` to `phase`, judged on commit `head` of PR `number`.
 pub fn reach(database: &Path, id: &str, phase: &str, number: i64, head: &str) {
     let seen = serde_json::json!({ "number": number, "head": head }).to_string();

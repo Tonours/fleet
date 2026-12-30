@@ -207,6 +207,9 @@ pub struct OrderTools {
     pub homes: Homes,
     /// Held while transcripts are read for their tokens.
     pub reading: Rc<tokio::sync::Mutex<()>>,
+    /// The command that the guard of every agent asks, and what that one starts.
+    /// When it does not run, each command of theirs is refused.
+    pub fleet: [PathBuf; 2],
 }
 
 pub struct Orders {
@@ -243,6 +246,7 @@ pub struct Orders {
     deciding: RefCell<HashSet<String>>,
     homes: Homes,
     reading: Rc<tokio::sync::Mutex<()>>,
+    fleet: [PathBuf; 2],
     /// What each open order cost so far, and when it was counted.
     costs: RefCell<HashMap<String, (i64, Value)>>,
 }
@@ -276,6 +280,7 @@ impl Orders {
             deciding: RefCell::default(),
             homes: tools.homes,
             reading: tools.reading,
+            fleet: tools.fleet,
             costs: RefCell::default(),
             storage,
             threads,

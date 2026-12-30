@@ -908,21 +908,22 @@ fn make_private_dir(path: &Path) -> Result<(), String> {
         .map_err(|error| fs_text(&error, "chmod", path))
 }
 
-fn cli_path(option: &Option<PathBuf>) -> PathBuf {
+pub(super) fn cli_path(option: &Option<PathBuf>) -> PathBuf {
     if let Some(cli) = option {
         return cli.clone();
     }
     let here = std::env::current_exe().unwrap_or_default();
-    let beside = here.parent().map(|dir| dir.join("fleet"));
-    let above = here
-        .parent()
-        .and_then(Path::parent)
-        .map(|dir| dir.join("fleet"));
-    [beside, above]
-        .into_iter()
-        .flatten()
-        .find(|candidate| candidate.exists())
-        .unwrap_or_else(|| PathBuf::from("fleet"))
+    cli_near(here.parent().unwrap_or(Path::new("")))
+}
+
+/// The CLI installed with the daemon of this folder. When it is nowhere, it can still
+/// be put back beside the daemon.
+fn cli_near(dir: &Path) -> PathBuf {
+    let beside = dir.join("fleet");
+    let above = dir.parent().map(|dir| dir.join("fleet"));
+    above
+        .filter(|above| !beside.exists() && above.exists())
+        .unwrap_or(beside)
 }
 
 fn write_wrapper(bin_dir: &Path, cli: &Path) -> Result<(), String> {
@@ -4081,6 +4082,19 @@ pub(crate) fn exchange_agent_profile(
 mod tests {
     use super::*;
     use crate::database::open_storage;
+
+    #[test]
+    fn the_cli_of_a_daemon_has_its_place_even_while_it_is_gone() {
+        let root = tempfile::tempdir().expect("folder");
+        let dir = root.path().join("bin");
+        std::fs::create_dir(&dir).expect("bin");
+        assert_eq!(cli_near(&dir), dir.join("fleet"), "it can be put back");
+        let above = root.path().join("fleet");
+        std::fs::write(&above, "").expect("a build of the tests");
+        assert_eq!(cli_near(&dir), above);
+        std::fs::write(dir.join("fleet"), "").expect("installed");
+        assert_eq!(cli_near(&dir), dir.join("fleet"));
+    }
 
     #[test]
     fn exchange_uses_the_pane_profile_for_argv_and_rotation() {

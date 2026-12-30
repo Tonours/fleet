@@ -59,7 +59,7 @@ pub(super) fn is_paired(places: &Places, id: &str) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Connection {
     pid: i32,
-    started_at_ms: i64,
+    born: i64,
 }
 
 impl Connection {
@@ -85,7 +85,7 @@ impl Connection {
         }
         Some(Self {
             pid,
-            started_at_ms: native::process_started_at_ms(pid)? as i64,
+            born: native::birth_mark(pid)?,
         })
     }
 
@@ -116,8 +116,8 @@ pub(super) fn enter(
             let _ = fs::remove_file(path);
         }
     }
-    let Connection { pid, started_at_ms } = connection;
-    let place = folder.join(format!("{}-{pid}-{started_at_ms}", key.name()));
+    let Connection { pid, born } = connection;
+    let place = folder.join(format!("{}-{pid}-{born}", key.name()));
     match OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -133,11 +133,11 @@ pub(super) fn enter(
 fn entered(folder: &Path) -> Vec<(PathBuf, Connection)> {
     let read = |path: PathBuf| {
         let name = path.file_name()?.to_str()?;
-        let (rest, started_at_ms) = name.rsplit_once('-')?;
+        let (rest, born) = name.rsplit_once('-')?;
         let (_, pid) = rest.rsplit_once('-')?;
         let connection = Connection {
             pid: pid.parse().ok()?,
-            started_at_ms: started_at_ms.parse().ok()?,
+            born: born.parse().ok()?,
         };
         Some((path, connection))
     };

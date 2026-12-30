@@ -186,6 +186,9 @@ impl Bridge<'_> {
                 Some(open) => open,
                 None => Link::open(self.source, self.places).await?,
             };
+            if !state::is_paired(self.places, self.phone) {
+                return replies.write_all(refusal(id.as_ref(), "forbidden", UNPAIRED).as_bytes());
+            }
             let line = request.line();
             let reply = tokio::select! {
                 reply = open.ask(&line) => reply?,

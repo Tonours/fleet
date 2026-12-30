@@ -135,6 +135,15 @@ pub fn birth_second(pid: i32) -> Option<i64> {
     process_started_at_ms(pid).map(|ms| (ms / 1000.0).floor() as i64)
 }
 
+/// A number that tells `pid` from a later process under its number. Unlike a time, it stays the same when the clock
+/// is set.
+pub fn birth_mark(pid: i32) -> Option<i64> {
+    #[cfg(target_os = "linux")]
+    return linux::start_ticks(pid);
+    #[cfg(not(target_os = "linux"))]
+    process_started_at_ms(pid).map(|ms| ms as i64)
+}
+
 /// The real process table and peer lookup.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct LibcNative;

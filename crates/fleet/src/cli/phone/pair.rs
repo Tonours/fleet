@@ -474,9 +474,6 @@ impl Pairing<'_> {
             },
             _ = phone.read_u8() => return Err(gone()),
         }
-        if now_ms() >= self.until {
-            return Err(expired());
-        }
         self.admit(&name, &said)?;
         Ok(name)
     }
@@ -500,6 +497,9 @@ impl Pairing<'_> {
     /// Writes the state of the phone, then its two lines in the place of the line of the code.
     fn admit(&self, name: &str, phone: &Enrollment) -> Result<(), End> {
         let _held = self.places.lock().map_err(refused)?;
+        if now_ms() >= self.until {
+            return Err(expired());
+        }
         let before = state::phones(self.places).map_err(refused)?;
         let mut phones = before.clone();
         phones.push(Phone {
@@ -508,17 +508,18 @@ impl Pairing<'_> {
             state: State::Paired,
             at: iso_string(now_ms()),
         });
-        state::keep(self.places, &phones).map_err(refused)?;
-        let admitted = lines::edit(&self.places.ssh, |old| {
-            if phone.is_in(old) {
-                return Err(KNOWN.into());
-            }
-            Ok([
-                self.line(Key::Everyday, None, &phone.everyday).into_bytes(),
-                self.line(Key::Decision, None, &phone.decision).into_bytes(),
-                lines::without(old, |mark| mark.id == self.id),
-            ]
-            .concat())
+        let admitted = state::keep(self.places, &phones).and_then(|()| {
+            lines::edit(&self.places.ssh, |old| {
+                if phone.is_in(old) {
+                    return Err(KNOWN.into());
+                }
+                Ok([
+                    self.line(Key::Everyday, None, &phone.everyday).into_bytes(),
+                    self.line(Key::Decision, None, &phone.decision).into_bytes(),
+                    lines::without(old, |mark| mark.id == self.id),
+                ]
+                .concat())
+            })
         });
         admitted.map_err(|why| {
             let _ = state::keep(self.places, &before);
@@ -741,6 +742,26 @@ mod tests {
             failed(&places, &pairing(&places), &line, late).await.0,
             "expired"
         );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_yes_that_waits_for_the_lock_past_the_end_pairs_nobody() {
+        let (_dir, places) = host();
+        own(&places, OWNERS);
+        let line = enrollment("a", &phone_key(1), &phone_key(2));
+        let short = Pairing {
+            until: now_ms() + 300,
+            ..pairing(&places)
+        };
+        let busy = async |_: &str, _: &str| {
+            let held = places.lock().expect("lock");
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(600));
+                drop(held);
+            });
+            true
+        };
+        assert_eq!(failed(&places, &short, &line, busy).await.0, "expired");
     }
 
     #[tokio::test(flavor = "current_thread")]

@@ -21,6 +21,7 @@ use fleet::storage::db::{
     DeferredHandoverState, NewDeferredHandover, NewQueuedStart, QueuedStartState,
 };
 use fleet::storage::db::{FixGrant, NewTicket};
+use fleet::storage::db::{PR_FOLLOWUPS, THREADS_OVER_BUDGET};
 use rusqlite::Connection;
 use serde_json::json;
 use std::fs;
@@ -12674,4 +12675,100 @@ fn upgrade_from_v97_keeps_pending_ticket_rows_plain() {
     assert!(!row.open_since("2026-12-18T11:00:00.000Z"));
     storage.close().unwrap();
     assert_eq!(user_version(&raw(&path)), SCHEMA_VERSION);
+}
+
+fn plan_of(db: &Connection, sql: &str) -> String {
+    let mut statement = db.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+    let mut rows = statement.raw_query();
+    let mut steps = Vec::new();
+    while let Some(row) = rows.next().unwrap() {
+        steps.push(row.get::<_, String>(3).unwrap());
+    }
+    steps.join(" / ")
+}
+
+#[test]
+fn a_read_per_thread_or_per_pr_starts_from_that_key_and_not_from_a_kind() {
+    let dir = temp_dir();
+    let path = db_path(&dir);
+    let storage = open(&path);
+    let db = raw(&path);
+    for (sql, key, broad) in [
+        (
+            THREADS_OVER_BUDGET,
+            "SEARCH s USING INDEX sessions_thread (thread=?)",
+            "SEARCH s USING INDEX sessions_one_shot",
+        ),
+        (
+            PR_FOLLOWUPS,
+            "SEARCH e USING INDEX idx_owner_events_subject_nocase (subject=?",
+            "SEARCH e USING INDEX idx_owner_events_kind_subject",
+        ),
+    ] {
+        let plan = plan_of(&db, sql);
+        assert!(plan.contains(key) && !plan.contains(broad), "{plan}");
+    }
+    storage.close().unwrap();
+}
+
+#[test]
+fn threads_over_budget_count_only_their_own_pane_time_since_their_budget_start() {
+    let dir = temp_dir();
+    let path = db_path(&dir);
+    let storage = open(&path);
+    let (run, _) = storage.begin_run(1).unwrap();
+    let db = raw(&path);
+    let thread = |id: &str, state: &str, kind: &str, budget_from: Option<&str>| {
+        storage.record_thread(&new_thread(id)).unwrap();
+        db.execute(
+            "UPDATE threads SET state = ?2, kind = ?3, budget_from = ?4, created_at = '2026-12-30T00:00:00.000Z' WHERE id = ?1",
+            (id, state, kind, budget_from),
+        )
+        .unwrap();
+    };
+    let session = |thread: &str, kind: &str, from: &str, to: Option<&str>| {
+        db.execute(
+            "INSERT INTO sessions (id, run_id, kind, harness, thread, started_at, ended_at) VALUES (?1, ?2, ?3, 'claude', ?4, ?5, ?6)",
+            (
+                format!("{thread}-{kind}-{from}"),
+                run.id,
+                kind,
+                thread,
+                format!("2026-12-30T{from}:00.000Z"),
+                to.map(|to| format!("2026-12-30T{to}:00.000Z")),
+            ),
+        )
+        .unwrap();
+    };
+    thread("no-session", "working", "thread", None);
+    thread("open", "working", "thread", None);
+    session("open", "pane", "08:00", None);
+    thread("open-short", "working", "thread", None);
+    session("open-short", "pane", "08:01", None);
+    thread("two-ended", "sleeping", "thread", None);
+    session("two-ended", "pane", "01:00", Some("03:00"));
+    session("two-ended", "pane", "05:00", Some("07:00"));
+    thread("one-shots", "working", "thread", None);
+    session("one-shots", "one-shot", "01:00", Some("11:00"));
+    session("one-shots", "pane", "01:00", Some("02:00"));
+    let extended = Some("2026-12-30T08:00:00.000Z");
+    thread("extended", "working", "thread", extended);
+    session("extended", "pane", "01:00", Some("11:59"));
+    thread("extended-again", "working", "thread", extended);
+    session("extended-again", "pane", "01:00", None);
+    thread("ended-before-budget", "working", "thread", extended);
+    session("ended-before-budget", "pane", "01:00", Some("07:00"));
+    for (id, state, kind) in [
+        ("resolved", "resolved", "thread"),
+        ("failed", "failed", "thread"),
+        ("discussion", "working", "discussion"),
+    ] {
+        thread(id, state, kind, None);
+        session(id, "pane", "01:00", None);
+    }
+    let over = storage
+        .threads_over_budget("2026-12-30T12:00:00.000Z", 4 * 3_600_000)
+        .unwrap();
+    assert_eq!(thread_ids(&over), ["open", "two-ended", "extended-again"]);
+    storage.close().unwrap();
 }

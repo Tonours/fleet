@@ -1,6 +1,13 @@
 //! Owner PRs and events, with the ticks they admit.
 use super::*;
 
+/// The live threads, discussions aside, whose panes ran for `?2` milliseconds or more
+/// at `?1`, counted from the start of their budget.
+/// The `+` keeps `kind` from choosing the index: without statistics SQLite
+/// would read every pane session once per live thread.
+#[doc(hidden)]
+pub const THREADS_OVER_BUDGET: &str = "SELECT * FROM threads t WHERE t.state NOT IN ('resolved', 'failed') AND t.kind != 'discussion' AND (SELECT COALESCE(SUM(MAX(0, CAST(ROUND((MIN(julianday(COALESCE(s.ended_at, ?1)), julianday(?1)) - MAX(julianday(s.started_at), julianday(COALESCE(t.budget_from, t.created_at)))) * 86400000) AS INTEGER))), 0) FROM sessions s WHERE s.thread = t.id AND +s.kind = 'pane') >= ?2 ORDER BY t.created_at, t.rowid";
+
 impl Storage {
     pub fn owner_prs(&self) -> Result<Vec<OwnerPr>, StorageError> {
         self.with("read owner prs", |conn| {
@@ -527,7 +534,7 @@ impl Storage {
         self.with("read threads over budget", |conn| {
             query_all(
                 conn,
-                "SELECT * FROM threads t WHERE t.state NOT IN ('resolved', 'failed') AND t.kind != 'discussion' AND (SELECT COALESCE(SUM(MAX(0, CAST(ROUND((MIN(julianday(COALESCE(s.ended_at, ?1)), julianday(?1)) - MAX(julianday(s.started_at), julianday(COALESCE(t.budget_from, t.created_at)))) * 86400000) AS INTEGER))), 0) FROM sessions s WHERE s.thread = t.id AND s.kind = 'pane') >= ?2 ORDER BY t.created_at, t.rowid",
+                THREADS_OVER_BUDGET,
                 params![now, budget_ms],
                 thread_row,
             )

@@ -63,8 +63,8 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false) {
       return;
     }
     if (follows.current && !rolls.carries(up) && up >= 48 && left() >= 48) follows.current = false;
-    /** They came back to the end as it was, and that event is still to come. */
-    if (follows.current === false && up < 0 && Math.min(ended, end()) - el.scrollTop < 48) follows.current = true;
+    /** They came back to the end, as it was or as it is, and that event is still to come. */
+    if (follows.current === false && up < 0 && (left() < 48 || Math.abs(ended - el.scrollTop) < 48)) follows.current = true;
     /** What got shorter was not scrolled. */
     if (left() > 1) rolls.scrolled(up);
     if (follows.current) el.scrollTop = el.scrollHeight;

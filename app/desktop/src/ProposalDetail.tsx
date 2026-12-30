@@ -10,7 +10,7 @@ import { argumentsOf, effectOf, pieces, reasons, type Proposal, type RejectReaso
 const block = 'm-0 rounded-md bg-secondary px-3 py-2 text-sm/5 whitespace-pre-wrap wrap-anywhere';
 
 /** The text as it is, with a name in place of each character that would not show. */
-function Exactly({ text }: { text: string }) {
+export function Exactly({ text }: { text: string }) {
   return pieces(text).map((piece, i) =>
     piece.named ? (
       <span key={i} data-part="invisible" className="mx-0.5 rounded-sm border border-warning px-1 text-xs text-warning">

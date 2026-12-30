@@ -2,7 +2,7 @@
  * The way that an order takes, drawn: five steps, the one where it is now, and the one that sent it back.
  * The daemon says the phase and who acts next, this file says what that means for the change.
  */
-import { fails, isGiven, line, phases, say, type OrderPhase, type OrderRow, type Piece } from './factory.ts';
+import { fails, isContested, isGiven, line, objectionsOf, phases, say, type OrderPhase, type OrderRow, type Piece } from './factory.ts';
 
 /** `bad` sent the change back. `again` was done on a version that is being replaced. */
 export type Mark = 'done' | 'now' | 'mine' | 'bad' | 'again' | 'next' | 'stopped';
@@ -31,6 +31,8 @@ const sleeps = ({ action }: OrderRow) => /^sleeps until/.test(action);
 /** Its owner put it aside: nothing goes on. */
 const aside = ({ suspended, closedAt }: OrderRow) => closedAt === null && typeof suspended === 'string';
 export const asks = ({ who, action }: OrderRow) => who === 'owner' && /^answer its question/.test(action);
+/** How many objections only its agent answered, while its owner has to settle them. */
+export const objections = ({ hold }: OrderRow) => Number(/^(\d+) blocking objections? that only its agent answered: /.exec(hold ?? '')?.[1] ?? 0);
 /** The files of its CI that the PR changes, as the daemon marks them when no check is required. */
 const ownChecks = ({ pr }: OrderRow) => (pr?.weakened ?? []).filter((what) => what.endsWith(' (CI)'));
 
@@ -79,7 +81,7 @@ export function flowOf(order: OrderRow): Flow {
   const from = back ? failed : undefined;
   const at = back ? 1 : reached;
   const mark = ({ phase, pieces }: (typeof steps)[number], i: number): Mark => {
-    if (i < at) return 'done';
+    if (i < at) return pieces.some(isContested) ? 'stopped' : 'done';
     if (i === at) return !open || aside(order) ? 'stopped' : order.who === 'owner' ? 'mine' : 'now';
     if (phase === from) return 'bad';
     if (from === 'reviewing' && phase === 'checking') return 'again';
@@ -111,13 +113,16 @@ export function round({ steps }: Flow): { n: number; blocking: number } | undefi
 }
 const points = (n: number) => `${n} ${n > 1 ? 'points bloquants' : 'point bloquant'}`;
 
-/** What goes on, in two or three words, for the line of an order. */
+/** What goes on, in two or three words, for the line of an order. A count and what it counts stay on one line. */
 export function doing(order: OrderRow, { at, from }: Flow): string {
   if (order.closedAt !== null) return phases[order.phase];
   if (aside(order)) return 'Suspendu';
-  if (order.who === 'owner') return at === 4 ? 'Prêt à fusionner' : asks(order) ? 'Pose une question' : 'À débloquer';
+  if (order.who === 'owner') {
+    const left = objections(order);
+    return at === 4 ? 'Prêt à fusionner' : asks(order) ? 'Pose une question' : left ? `À arbitrer · ${objectionsOf(left).replace(' ', '\u00a0')}` : 'À débloquer';
+  }
   if (order.who === 'github') return 'Contrôles en cours';
-  if (order.who === 'fleet') return at === 3 ? 'Relecture en cours' : 'Fleet s’en occupe';
+  if (order.who === 'fleet') return /^reads the PR again/.test(order.action) ? 'Relit la PR' : at === 3 ? 'Relecture en cours' : 'Fleet s’en occupe';
   if (sleeps(order)) return 'En veille';
   if (from) return from === 'checking' ? 'Répare les contrôles' : 'Corrige un défaut';
   return at === 0 ? 'Écrit le plan' : order.phase === 'building' ? 'Écrit le code' : 'Complète la PR';
@@ -168,9 +173,10 @@ export function tell(order: OrderRow, flow: Flow, by: string): [now: string, the
 
 /** The words on the way back from a step to the code, and whether the change is on it now. */
 export function wayBack(flow: Flow, by: string): { words: string; from: 'checking' | 'reviewing'; on: boolean } {
-  const { at, from } = flow;
+  const { at, from, steps } = flow;
   const last = round(flow);
   if (from === 'checking') return { words: 'Contrôles à réparer', from, on: true };
   if (from) return { words: `Tour ${last?.n ?? 1} : ${points(last?.blocking ?? 1)}, renvoyé à ${by === 'Son agent' ? 'son agent' : by}`, from, on: true };
-  return { words: at === 3 && last && last.n > 1 ? `Tour ${last.n}, après correction` : 'Un défaut renvoie au code', from: 'reviewing', on: false };
+  const then = steps[3].pieces.some(isContested) ? 'réponse à vérifier' : 'après correction';
+  return { words: at === 3 && last && last.n > 1 ? `Tour ${last.n}, ${then}` : 'Un défaut renvoie au code', from: 'reviewing', on: false };
 }

@@ -73,6 +73,9 @@ struct Piece {
 struct Pull {
     number: i64,
     url: String,
+    /// The commit now proposed. An older daemon does not say it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    head: Option<String>,
     weakened: Vec<String>,
     /// Each required check on the last commit, or each one that reported when none is
     /// required. An older daemon gives none.
@@ -179,6 +182,9 @@ struct Finding {
 struct Review {
     axis: String,
     round: Option<u64>,
+    /// The commit it read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    head: Option<String>,
     findings: Option<Vec<Finding>>,
     questions: Option<Vec<Finding>>,
     not_reviewed: Option<Vec<String>>,
@@ -199,6 +205,9 @@ struct Fact {
     round: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     status: Option<String>,
+    /// How much of what a review found stands in the way. An older daemon does not say it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    blocking: Option<u64>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -208,6 +217,9 @@ pub struct Full {
     row: Row,
     steps: Vec<Step>,
     reviews: Vec<Review>,
+    /// What its agent wrote of the objections that only it answered. Fleet did not check it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    answer: Option<String>,
     missing_at_merge: Option<Vec<String>>,
     facts: Vec<Fact>,
     earlier: u64,
@@ -424,7 +436,7 @@ mod tests {
             shown["order"]["reviews"][0]["findings"][0]["severity"],
             "high"
         );
-        assert_eq!(shown["order"]["reviews"][0]["head"], json!(null));
+        assert_eq!(shown["order"]["reviews"][0]["attackTests"], json!(null));
         let mut older = page();
         older.as_object_mut().unwrap().remove("study");
         older.as_object_mut().unwrap().remove("mark");
@@ -441,6 +453,34 @@ mod tests {
         assert!(reading(&asked(json!({"order":"web-2"})), one()).is_err());
         // The open ones are on the first page alone.
         assert!(reading(&asked(json!({"before":"web-2"})), page()).is_err());
+    }
+
+    #[test]
+    fn what_a_contested_order_adds_crosses_or_is_left_out() {
+        for (path, value) in [
+            ("/open/0/pr/head", json!("def")),
+            ("/order/pr/head", json!("def")),
+            ("/order/reviews/0/head", json!("abc")),
+            ("/order/facts/0/blocking", json!(0)),
+            ("/order/answer", json!("**Mended**")),
+        ] {
+            let (request, whole) = if path.starts_with("/open") {
+                (json!({}), page())
+            } else {
+                (json!({"order":"web-1"}), one())
+            };
+            let (place, key) = path.rsplit_once('/').unwrap();
+            for sent in [None, Some(json!(null)), Some(value)] {
+                let mut reply = whole.clone();
+                let fields = reply.pointer_mut(place).unwrap().as_object_mut().unwrap();
+                fields.remove(key);
+                fields.extend(sent.clone().map(|value| (key.to_string(), value)));
+                let read = reading(&asked(request.clone()), reply).unwrap();
+                let shown = serde_json::to_value(read).unwrap();
+                let crossed = shown.pointer(path).cloned();
+                assert_eq!(crossed, sent.filter(|value| !value.is_null()), "{path}");
+            }
+        }
     }
 
     #[test]

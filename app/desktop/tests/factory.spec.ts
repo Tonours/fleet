@@ -129,6 +129,227 @@ test('A review that refuses a change sends it back to the code', { tag: '@flow' 
   await expect(steps(page).nth(3)).toHaveAttribute('aria-selected', 'true');
 });
 
+const [first, second, proposed, later] = ['a1', 'b2', 'c3', 'd4'].map((two) => two.repeat(20));
+const settle = (n: number) =>
+  `${n} blocking ${n > 1 ? 'objections' : 'objection'} that only its agent answered: \`fleet order retry tva\` has the change checked again, or merge its PR on GitHub as it is`;
+const only = (axis: string, n = 1) => ({ state: 'missing' as const, why: `round 2 of the ${axis} review has ${n} blocking, which only its agent answered` });
+/** Its second round still blocks, and only its agent answered. */
+const contested = order('tva', 'reviewing', now, {
+  title: 'Arrondir la TVA', who: 'owner', hold: settle(1), action: settle(1), pr: { ...pull, number: 12, head: proposed },
+  evidence: evidence({
+    'review.logic': only('logic'),
+    'review.attack_tests': { state: 'declared' },
+    'plan.archived': { state: 'missing', why: 'the plan is not archived with `fleet order archive <path>`' },
+  }),
+  reviews: [
+    {
+      ...{ axis: 'logic', round: 2, head: second, omitted: 0, notReviewed: ['package-lock.json'] },
+      findings: [{ severity: 'medium', text: 'The total is rounded twice.' }],
+      questions: [{ severity: 'high', text: 'A refund of half a cent is rounded up.' }],
+    },
+    { axis: 'threat', round: 1, head: first, findings: [{ severity: 'low', text: 'The rate is not logged.' }], questions: [], notReviewed: [], omitted: 0 },
+  ],
+  answer: '# Corrigé\u202f: oui\n<img src="x" onerror="alert(1)"> **fait**, voir [la PR](https://example.org) et https://example.com/x\u202e',
+});
+const arbiter = (page: Page) => panel(page).getByRole('region', { name: 'Ce que répond son agent, sans vérification' });
+const review = (page: Page, name: string) => panel(page).getByRole('region', { name, exact: true });
+const changed = (page: Page) => panel(page).getByRole('link', { name: /^Ce qui a changé depuis/ });
+/** The review that only its agent answered, among the evidence. */
+const disputed = (page: Page) => panel(page).getByRole('listitem').filter({ hasText: 'Relecture de la logique' });
+/** The pages that the window asked the system to open. */
+async function links(page: Page) {
+  await page.evaluate(() => {
+    const host = window as unknown as { opened: string[]; __TAURI_INTERNALS__: { invoke(name: string, args: { url: string }): Promise<unknown> } };
+    const { invoke } = host.__TAURI_INTERNALS__;
+    host.opened = [];
+    host.__TAURI_INTERNALS__.invoke = async (name, args) => (name === 'open_web_link' ? host.opened.push(args.url) : invoke(name, args));
+  });
+  return () => page.evaluate(() => (window as unknown as { opened: string[] }).opened);
+}
+
+test('An order to arbitrate shows what its owner needs, then has its version checked once more', { tag: '@flow' }, async ({ page }) => {
+  const { chat } = await factory(page, [reading, contested]);
+  const opened = await links(page);
+  await expect(tab(page, 'Usine 1 pour toi')).toBeVisible();
+  await enter(page);
+  await expect(list(page).locator('[data-order=tva]')).toContainText('À arbitrer · 1 objection grave');
+  await expect(view(page).getByRole('heading', { level: 2 })).toHaveText('Seul son agent a répondu à 1 objection grave.');
+  await expect(view(page)).toContainText('Fais vérifier sa réponse, ou fusionne la PR sur GitHub telle quelle.');
+  await expect(view(page).getByText('Tour 2, réponse à vérifier')).toBeVisible();
+  await expect(steps(page).nth(3)).toHaveAccessibleName('Relecture, à toi');
+  await expect(steps(page).nth(3)).toHaveAttribute('aria-selected', 'true');
+
+  await expect(arbiter(page)).toBeVisible();
+  const told = await panel(page).innerText();
+  const places = [
+    'La relecture s’est arrêtée sur ce qui suit, et seul son agent y a répondu.', 'Logique, tour 2, sur la version b2b2b2b2', 'Grave · A refund of half a cent',
+    'Ce qui a changé depuis, de b2b2b2b2 à c3c3c3c3', 'Ce que répond son agent, sans vérification', '# Corrigé',
+    'Logique, tour 2, le reste', 'Moyen · The total is rounded twice', 'Non lu : package-lock.json', 'Sécurité, tour 1',
+    'Le tour 2 de la relecture de la logique a 1 objection grave, et seul son agent y a répondu', 'L’agent n’a pas encore archivé le plan',
+  ].map((words) => told.indexOf(words));
+  expect(places).not.toContain(-1);
+  expect(places, 'the order of the panel').toEqual([...places].sort((a, b) => a - b));
+  await expect(panel(page)).not.toContainText('Un agent qui n’a rien écrit du changement le relit');
+  await expect(review(page, 'Sécurité'), 'nothing to settle there').not.toContainText('a1a1a1a1');
+  await expect(disputed(page)).not.toContainText('acquis');
+  await expect(disputed(page).locator('.text-success')).toHaveCount(0);
+  await expect(disputed(page).locator('.text-attention')).toHaveCount(1);
+  await expect(review(page, 'Logique').locator('.text-success')).toHaveCount(0);
+  await expect(review(page, 'Logique').locator('.text-destructive'), 'what blocks').toHaveCount(1);
+  await expect(review(page, 'Logique, le reste').locator('.text-destructive'), 'what does not').toHaveCount(0);
+
+  await changed(page).click();
+  expect(await opened()).toEqual([`https://github.com/acme/web/compare/${second}..${proposed}`]);
+
+  const check = view(page).getByRole('button', { name: 'Faire vérifier' });
+  await expect(check).toHaveAccessibleDescription(/une relecture de plus, sur la version actuelle, par un autre modèle que celui de son agent/);
+  const buttons = view(page).getByRole('article').locator('button:not([role=tab])');
+  expect((await buttons.allInnerTexts()).slice(0, 3)).toEqual(['En parler à Fleet', 'Faire vérifier', 'Ouvrir #12']);
+  await expect(view(page).getByRole('button', { name: 'Relancer' })).toHaveCount(0);
+  await check.click();
+  await expect(view(page).getByRole('heading', { level: 2 })).toHaveText('Un autre agent relit le changement.');
+  await expect(view(page).getByRole('button', { name: 'Faire vérifier' })).toHaveCount(0);
+  expect(chat.factory.acted).toEqual([{ act: 'retry', id: 'tva' }]);
+});
+
+test('The line of an order to arbitrate gives its count whole, beside the marks', { tag: '@flow' }, async ({ page }) => {
+  await start(page, [{ ...contested, hold: settle(3), action: settle(3), movedAt: now - 95 * 60_000 }, reading]);
+  await enter(page);
+  const marksOf = (id: string) => list(page).locator(`[data-order=${id}] .order-marks`).boundingBox();
+  const words = list(page).getByText('À arbitrer · 3 objections graves');
+  for (const width of [350, 390, 1280, 1512]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(words).toBeVisible();
+    expect(await words.evaluate((el) => [el.scrollWidth - el.clientWidth, el.scrollHeight - el.clientHeight]), `cut at ${width} px`).toEqual([0, 0]);
+    const [marks, said] = [await marksOf('tva'), await words.boundingBox()];
+    expect(said!.x, `over the marks at ${width} px`).toBeGreaterThanOrEqual(marks!.x + marks!.width);
+    expect((await marksOf('export'))!.width, `marks of one width at ${width} px`).toBe(marks!.width);
+  }
+});
+
+test('An order to arbitrate says as well that its base requires no check', { tag: '@flow' }, async ({ page }) => {
+  await start(page, [{
+    ...contested, caution,
+    pr: { ...contested.pr!, weakened: ['.github/workflows/ci.yml (CI)'], checks: [{ name: 'Deploy', state: 'skipped' }, { name: 'Tests', state: 'passed' }] },
+  }]);
+  await enter(page);
+  await expect(view(page).getByRole('heading', { level: 2 })).toHaveText('Seul son agent a répondu à 1 objection grave.');
+  await expect(view(page).getByText('Preuve plus faible : main n’exige aucun contrôle sur GitHub.')).toContainText('Cette PR change sa CI : .github/workflows/ci.yml.');
+  await expect(panel(page)).toContainText('La relecture s’est arrêtée sur ce qui suit, et seul son agent y a répondu.');
+  await steps(page).nth(2).click();
+  await expect(panel(page)).toContainText('Les contrôles qui ont tourné sur cette version passent.');
+  await expect(panel(page).getByRole('list', { name: 'Contrôles de la PR' }).getByRole('listitem')).toHaveText(['Tests', 'Deploy · sauté']);
+});
+
+test('What the agent of a contested order answers is shown as it is written', { tag: '@flow' }, async ({ page }) => {
+  await start(page, [contested]);
+  await enter(page);
+  await expect(arbiter(page).getByRole('paragraph')).toHaveText(
+    '# Corrigé : oui\n<img src="x" onerror="alert(1)"> **fait**, voir [la PR](https://example.org) et https://example.com/xU+202E', { useInnerText: true },
+  );
+  await expect(arbiter(page).locator('[data-part=invisible]')).toHaveText(['U+202E']);
+  await expect(arbiter(page).locator('img, a, button, [role=link], h1, strong, code')).toHaveCount(0);
+  await expect(list(page)).not.toContainText('Corrigé');
+  await expect(view(page).getByRole('region', { name: 'Journal de l’ordre' })).not.toContainText('Corrigé');
+  await steps(page).nth(1).click();
+  await expect(steps(page).nth(1)).toHaveAttribute('aria-selected', 'true');
+  await expect(arbiter(page), 'on another step').toHaveCount(0);
+});
+
+test('Two reviews that refuse without a grave word are settled together', { tag: '@flow' }, async ({ page }) => {
+  const [logic, threat] = contested.reviews;
+  await start(page, [{
+    ...contested, hold: settle(2), action: settle(2), pr: { ...contested.pr!, head: second },
+    evidence: evidence({ 'review.logic': only('logic'), 'review.threat': only('threat') }),
+    reviews: [{ ...logic, findings: [], questions: [] }, { ...threat, round: 2 }],
+  }]);
+  await enter(page);
+  await expect(list(page)).toContainText('À arbitrer · 2 objections graves');
+  const [one, other] = ['Logique', 'Sécurité'].map((name) => review(page, name));
+  for (const each of [one, other]) await expect(each).toContainText('Le relecteur refuse cette version sans dire ce qui est grave.');
+  await expect(other).toContainText('Sécurité, tour 2, sur la version a1a1a1a1');
+  await expect(other).toContainText('Mineur · The rate is not logged.');
+  await expect(review(page, 'Logique, le reste')).toContainText('Non lu : package-lock.json');
+  await expect(review(page, 'Sécurité, le reste')).toHaveCount(0);
+  await expect(changed(page)).toHaveText([/^Ce qui a changé depuis, de a1a1a1a1 à b2b2b2b2/]);
+  const told = await panel(page).innerText();
+  const places = ['Logique, tour 2', 'Sécurité, tour 2', 'Le code n’a pas changé depuis la version b2b2b2b2.', 'Ce qui a changé depuis, de a1a1a1a1', 'Ce que répond son agent'].map((words) => told.indexOf(words));
+  expect(places).not.toContain(-1);
+  expect(places, 'both objections, then what changed').toEqual([...places].sort((a, b) => a - b));
+  expect(told.match(/Ce que répond son agent/g)).toHaveLength(1);
+});
+
+test('What two reviews of one version object to is compared once, and a cut report says so', { tag: '@flow' }, async ({ page }) => {
+  const [logic, threat] = contested.reviews;
+  await start(page, [{
+    ...contested, hold: settle(2), action: settle(2),
+    evidence: evidence({ 'review.logic': only('logic'), 'review.threat': only('threat') }),
+    reviews: [{ ...logic, questions: [], omitted: 1 }, { ...threat, round: 2, head: second }],
+  }]);
+  await enter(page);
+  await expect(changed(page)).toHaveCount(1);
+  await expect(review(page, 'Logique')).toContainText('1 de plus dans le rapport.');
+  await expect(review(page, 'Logique')).not.toContainText('sans dire ce qui est grave');
+  await expect(review(page, 'Logique, le reste')).toContainText('Moyen · The total is rounded twice.');
+  await expect(review(page, 'Logique, le reste')).not.toContainText('de plus dans le rapport');
+});
+
+test('A review that only its agent answered asks for nothing while the other one goes on', { tag: '@flow' }, async ({ page }) => {
+  await factory(page, [{
+    ...contested, who: 'fleet', hold: null, action: 'review.threat: round 2 runs', answer: undefined,
+    evidence: evidence({ 'review.logic': only('logic'), 'review.threat': { state: 'waiting', why: 'round 2 runs' } }),
+  }]);
+  await enter(page);
+  await expect(list(page)).toContainText('Relecture en cours');
+  await expect(panel(page)).toContainText('Un agent qui n’a rien écrit du changement le relit.');
+  await expect(panel(page)).not.toContainText('La relecture s’est arrêtée');
+  await expect(review(page, 'Logique')).toContainText('A refund of half a cent is rounded up.');
+  await expect(disputed(page).locator('.text-success, .text-attention')).toHaveCount(0);
+  await expect(view(page).getByRole('button', { name: 'Faire vérifier' })).toHaveCount(0);
+});
+
+test('A change merged on the word of its agent alone goes on saying so', { tag: '@flow' }, async ({ page }) => {
+  const { reviews, evidence } = contested;
+  await start(page, [order('tva', 'delivered', now, { title: 'Arrondir la TVA', pr: contested.pr, reviews, evidence, missingAtMerge: ['review.logic'] })]);
+  await enter(page);
+  await show(page, 'Terminés');
+  await expect(view(page)).toContainText('il manquait encore ceci : relecture de la logique');
+  await expect(steps(page).nth(3)).toHaveAccessibleName('Relecture, arrêté ici');
+  await steps(page).nth(3).click();
+  await expect(panel(page)).toContainText('La relecture s’est arrêtée sur ce qui suit, et seul son agent y a répondu.');
+  await expect(panel(page)).toContainText('A refund of half a cent is rounded up.');
+  await expect(panel(page)).not.toContainText('n’a plus rien contre cette version');
+  await expect(disputed(page)).toHaveCount(1);
+  await expect(disputed(page).locator('.text-success, .text-attention'), 'neither given nor waited for').toHaveCount(0);
+  await expect(view(page).getByRole('button', { name: 'Faire vérifier' })).toHaveCount(0);
+});
+
+test('What the owner settles comes from one reading of the order, and never green before it', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  const { chat } = await factory(page, [contested]);
+  chat.factory.lost = contested.id;
+  await enter(page);
+  await expect(view(page).getByRole('button', { name: 'Faire vérifier' })).toBeVisible();
+  await expect(panel(page)).toContainText('seul son agent y a répondu');
+  await expect(disputed(page)).toHaveCount(1);
+  await expect(disputed(page).locator('.text-success')).toHaveCount(0);
+
+  chat.factory.lost = undefined;
+  await page.clock.runFor(21_000);
+  await expect(arbiter(page)).toBeVisible();
+  chat.factory.lost = contested.id;
+  chat.factory.orders = [{ ...contested, movedAt: now, pr: { ...contested.pr!, head: later }, answer: 'Corrigé autrement.' }];
+  await page.clock.runFor(41_000);
+  await expect(view(page)).toContainText('Le journal et les remarques datent de');
+  await expect(arbiter(page)).toContainText('# Corrigé');
+  await expect(changed(page)).toHaveText(/^Ce qui a changé depuis, de b2b2b2b2 à c3c3c3c3/);
+
+  chat.factory.lost = undefined;
+  await page.clock.runFor(21_000);
+  await expect(arbiter(page)).toContainText('Corrigé autrement.');
+  await expect(changed(page)).toHaveText(/^Ce qui a changé depuis, de b2b2b2b2 à d4d4d4d4/);
+});
+
 test('The keyboard goes from the orders to the steps, to what they show, and back', { tag: '@flow' }, async ({ page }) => {
   await start(page, [reading, merge]);
   await expect(tab(page, 'Usine 1 pour toi')).toBeVisible();
@@ -425,6 +646,7 @@ test('An order that stopped is started again or given up, with its reason', { ta
   const why = 'the logic review failed 2 times: no login. Mend it, then `fleet order retry export`';
   const { chat } = await factory(page, [order('export', 'reviewing', now, { title: 'Exporter', who: 'owner', hold: why, action: why })]);
   await enter(page);
+  await expect(view(page)).not.toContainText(/Faire vérifier|seul son agent/);
   await view(page).getByRole('button', { name: 'Relancer' }).click();
   await expect(view(page).getByRole('heading', { level: 2, name: 'Un autre agent relit le changement.' })).toBeVisible();
   await expect(view(page).getByRole('button', { name: 'Relancer' })).toHaveCount(0);

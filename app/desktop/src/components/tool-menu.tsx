@@ -1,5 +1,6 @@
 import { Menu } from '@base-ui/react/menu';
 import { createContext, useContext, useRef, type ReactElement, type ReactNode } from 'react';
+import { Back } from '../back';
 import { Kbd } from './ui/kbd';
 
 /** One tool of a menu. The search lists the ones of the bar too. */
@@ -57,11 +58,13 @@ export function ToolMenu({
 }) {
   const button = useRef<HTMLButtonElement>(null);
   const popup = useRef<HTMLDivElement>(null);
+  const root = useRef<Menu.Root.Actions>(null);
   const chosen = useRef<Tool>(undefined);
   /** The menu leaves a frame after it closes: a click or a key can have given the focus to something else by then. */
   const elsewhere = () => document.activeElement !== document.body && !popup.current?.contains(document.activeElement);
   return (
     <Menu.Root
+      actionsRef={root}
       modal={false}
       onOpenChange={toggled}
       // The line leaves with its menu. A dialog opened before that would give the focus back to
@@ -78,6 +81,7 @@ export function ToolMenu({
       <Menu.Portal>
         <Menu.Positioner side={side} align={align} sideOffset={4} className="z-30">
           <Menu.Popup ref={popup} finalFocus={() => !chosen.current && !elsewhere()} className="picker-list arrive w-60">
+            <Back close={() => root.current?.close()} />
             <Choose value={(tool) => (chosen.current = tool)}>{children}</Choose>
           </Menu.Popup>
         </Menu.Positioner>

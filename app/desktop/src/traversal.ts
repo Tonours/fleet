@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
+import { useBack } from './back';
 import { failureOf, failures, unsent } from './board';
 
 type Row = { reference: string };
@@ -91,6 +92,7 @@ export function useTraversal<List extends { rows: Row[] }, Selection extends { r
     if (exact) focus.current = `[data-reference="${exact.row.reference}"]`;
     setExact(undefined);
   }
+  useBack(!!exact, back);
 
   // Opening the window is the gesture that asks for the first page.
   useLayoutEffect(() => first(), []);

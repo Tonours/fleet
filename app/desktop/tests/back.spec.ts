@@ -1,0 +1,161 @@
+import { expect, test, type Page } from '@playwright/test';
+import { afternoon, day, every, name, subjects } from './beside';
+import { order } from './factory';
+import { entries } from './queue';
+import { confirm, find, menu, open, result, seedMessages } from './rig';
+import { goBack, pocket, small } from './phone';
+
+test.use({ ...small, timezoneId: 'Europe/Paris' });
+
+const now = Date.parse('2026-12-15T10:00:00Z');
+const tab = (page: Page, name: RegExp) => page.getByRole('navigation', { name: 'Espaces' }).getByRole('button', { name });
+const here = (page: Page) => page.locator('nav [aria-current=page]');
+/** From its home, nothing of Fleet is left in the history: the phone leaves the app. */
+async function leaves(page: Page) {
+  await expect(async () => expect(await page.evaluate(() => history.state?.entries ?? 0)).toBe(0)).toPass();
+  await page.goBack();
+  expect(page.url()).toBe('about:blank');
+}
+
+test('the back button closes what is open, the last one first, then leaves the app', { tag: '@flow' }, async ({ page }) => {
+  await pocket(page);
+  await open(page, undefined, true, true, {
+    now,
+    eligible: false,
+    prepare: ({ queue }) => {
+      queue.enabled = true;
+      queue.items = entries('proposal', 3, now, 'p');
+      queue.proposals = {
+        p0: {
+          ...{ id: 'p0', agent: 'ops', project: 'portail', tool: 'github.comment', args: { number: 42 }, summary: 'Répondre' },
+          ...{ preconditions: [], status: 'pending', createdAt: new Date(now - 60_000).toISOString() },
+          expiresAt: new Date(now + 3_600_000).toISOString(),
+        },
+      };
+    },
+  });
+  await menu(page);
+  await goBack(page);
+  await expect(page.getByRole('menu')).toHaveCount(0);
+
+  await find(page, 'Toutes les demandes');
+  const list = page.getByRole('dialog', { name: 'Toutes les demandes' });
+  await list.locator('[data-reference]').first().tap();
+  await list.getByRole('button', { name: 'Refuser…' }).tap();
+  const question = page.getByRole('alertdialog');
+  await question.getByRole('combobox', { name: 'Raison' }).selectOption('unneeded');
+  await goBack(page);
+  await expect(question).toHaveCount(0);
+  await expect(list.getByRole('region', { name: 'Proposition' })).toBeVisible();
+  await goBack(page);
+  await expect(list.getByRole('region', { name: 'Proposition' })).toHaveCount(0);
+  await expect(list.locator('[data-reference]')).toHaveCount(3);
+  await goBack(page);
+  await expect(list).toHaveCount(0);
+  await leaves(page);
+});
+
+test('the back button goes back from page to page, and leaves the app from its home', { tag: '@flow' }, async ({ page }) => {
+  await pocket(page);
+  await day(page, afternoon());
+  await every(page);
+  await subjects(page).getByRole('listitem').getByRole('button').first().tap();
+  await expect(name(page)).toBeVisible();
+  await goBack(page);
+  await expect(name(page)).toHaveCount(0);
+  await expect(subjects(page)).toBeVisible();
+  await goBack(page);
+  await expect(subjects(page)).toBeHidden();
+
+  await tab(page, /^Mes PR/).tap();
+  await tab(page, /^Reviews/).tap();
+  await expect(here(page)).toHaveText(/Reviews/);
+  await goBack(page);
+  await expect(here(page)).toHaveText(/Mes PR/);
+  await goBack(page);
+  await expect(here(page)).toHaveText(/Fleet/);
+  await leaves(page);
+});
+
+test('a page opened from another space goes back to it', { tag: '@flow' }, async ({ page }) => {
+  await pocket(page);
+  await day(page, afternoon());
+  await tab(page, /^Reviews/).tap();
+  await page.getByRole('button', { name: 'Rechercher' }).tap();
+  await page.getByRole('searchbox').fill('Nora');
+  await page.getByRole('option').first().tap();
+  await expect(name(page)).toHaveText('Nora');
+  await goBack(page);
+  await expect(name(page)).toHaveCount(0);
+  await expect(here(page)).toHaveText(/Reviews/);
+  await goBack(page);
+  await expect(here(page)).toHaveText(/Fleet/);
+  await leaves(page);
+});
+
+test('the back button goes back in a result before it closes it', { tag: '@flow' }, async ({ page }) => {
+  await pocket(page);
+  const { dialog } = await result(page);
+  const field = dialog.getByRole('textbox', { name: 'Ce qui doit changer' });
+  await dialog.getByText('Demander une correction').tap();
+  await field.fill('Garde le filtre');
+  await goBack(page);
+  await expect(field).toHaveCount(0);
+  await expect(dialog.getByText('Exporter un contact sans permission')).toBeVisible();
+  await dialog.getByText('Demander une correction').tap();
+  await expect(field).toHaveValue('Garde le filtre');
+  await goBack(page);
+  await goBack(page);
+  await expect(dialog).toHaveCount(0);
+  await expect(here(page)).toHaveText(/Mes PR/);
+});
+
+test('the back button goes back from a new order to the orders, with what was typed', { tag: '@flow' }, async ({ page }) => {
+  await pocket(page);
+  await open(page, undefined, true, true, {
+    now,
+    prepare: ({ factory }) =>
+      void Object.assign(factory, { enabled: true, acts: true, orders: [order('export', 'reviewing', now, { title: 'Exporter' })] }),
+  });
+  await tab(page, /^Usine/).tap();
+  const form = page.getByRole('form', { name: 'Nouvel ordre' });
+  await page.getByRole('button', { name: 'Nouvel ordre' }).tap();
+  await form.getByLabel('Demande').fill('Réparer la redirection');
+  await goBack(page);
+  await expect(form).toHaveCount(0);
+  await expect(page.getByRole('list', { name: 'Ordres' })).toBeVisible();
+  await page.getByRole('button', { name: 'Nouvel ordre' }).tap();
+  await expect(form.getByLabel('Demande')).toHaveValue('Réparer la redirection');
+  await goBack(page);
+  await goBack(page);
+  await expect(here(page)).toHaveText(/Fleet/);
+});
+
+test('the back button closes the lists of the field, and keeps its text', { tag: '@flow' }, async ({ page }) => {
+  await pocket(page);
+  await open(page, undefined, true, false, { prepare: (chat) => seedMessages(chat, 2) });
+  const field = page.getByRole('textbox', { name: 'Message à Fleet' });
+  await page.getByRole('combobox', { name: 'Choisir le profil et le modèle' }).tap();
+  await expect(page.getByRole('option').first()).toBeVisible();
+  await goBack(page);
+  await expect(page.getByRole('option')).toHaveCount(0);
+  await field.tap();
+  await page.keyboard.type('/');
+  await expect(page.getByRole('option').first()).toBeVisible();
+  await goBack(page);
+  await expect(page.getByRole('option')).toHaveCount(0);
+  await expect(field).toHaveValue('/');
+  await leaves(page);
+});
+
+test('what closes by its own button leaves nothing to go back to', { tag: '@flow' }, async ({ page }) => {
+  await pocket(page);
+  await open(page, undefined, true, true);
+  await page.getByRole('button', { name: 'Rechercher' }).tap();
+  await page.getByRole('dialog').getByRole('button', { name: 'Fermer' }).tap();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await (await menu(page)).getByRole('menuitem', { name: 'Oublier cet ordinateur' }).tap();
+  await confirm(page, 'Annuler');
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await leaves(page);
+});

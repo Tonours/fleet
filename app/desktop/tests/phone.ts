@@ -39,3 +39,13 @@ export async function pocket(page: Page, commands: Commands = {}) {
   });
   return { calls, answers };
 }
+
+/** The back button of the phone, once the page has told the history where it is: its own timer is due before this one. */
+export async function goBack(page: Page) {
+  await page.evaluate(async () => {
+    await new Promise((told) => setTimeout(told, 250));
+    const moved = new Promise((heard) => addEventListener('popstate', heard, { once: true }));
+    history.back();
+    await moved;
+  });
+}

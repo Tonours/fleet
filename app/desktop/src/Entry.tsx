@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { useLayoutEffect, useState } from 'react';
 import { Button } from '#components/ui/button';
 import App from './App';
+import { listenToBack } from './back';
 import { Pairing } from './Pairing';
 import { pairWith, statusOf, type Status } from './phone';
 
@@ -12,6 +13,7 @@ export function Entry() {
   const [failed, fail] = useState(false);
 
   function enter(next: Status) {
+    if (next) listenToBack();
     pairWith(next?.paired ? next.name : undefined);
     /** This early reading failed, or belongs to the computer that was forgotten. */
     if (next && !next.paired) delete window.firstRead;

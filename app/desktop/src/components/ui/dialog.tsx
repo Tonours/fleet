@@ -1,6 +1,7 @@
 import { Dialog as Base } from '@base-ui/react/dialog';
 import { useLayoutEffect, useState, type ReactNode, type RefObject } from 'react';
 import { cn } from '#lib/utils';
+import { useBack } from '../../back';
 import { useReturnFocus } from '../../modal';
 import { Button } from './button';
 
@@ -43,6 +44,7 @@ export function Dialog({
   children: ReactNode;
 }) {
   useReturnFocus();
+  useBack(true, close);
   const [popup, setPopup] = useState<HTMLDivElement | null>(null);
   const [whole, setWhole] = useState(false);
   const hasHeader = header != null;

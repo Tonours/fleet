@@ -12,6 +12,7 @@ import { NativeSelect } from '#components/ui/native-select';
 import { Textarea } from '#components/ui/textarea';
 import { actions, ReviewRequest, shown as text, type Offer } from './ReviewRequest';
 import { read, useProofReceipts } from './useProofReceipts';
+import { useBack } from './back';
 import { dateLabel, unsent } from './board';
 import { cachePrefix, exchange, operationId } from './dialogue';
 import type { Scope } from './desktop';
@@ -650,6 +651,9 @@ export function ResultDialog({
       </>
     )
   );
+  /** What covers the result, one over the other. Closing it is all that is left while something is on its way. */
+  const inner = [preview && (() => review(undefined)), editor && (() => edit(undefined)), proofs && reviewRequest && asking && (() => ask(false))].filter((back) => !!back);
+  useBack(busy ? 0 : inner.length, () => inner[0]());
   const known = local?.title ? ' · ' + local.title : '';
   return (
     <Dialog

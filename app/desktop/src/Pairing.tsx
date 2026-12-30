@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { Textarea } from '#components/ui/textarea';
+import { useBack } from './back';
 
 /** What both screens show, to compare. */
 interface Check {
@@ -40,6 +41,7 @@ export function Pairing({ paired }: { paired: (name: string) => void }) {
     if (seen.current !== step) title.current?.focus();
     seen.current = step;
   }, [step]);
+  useBack(step !== 'start', () => (joins ? cancel() : leave()));
 
   function leave() {
     say(undefined);

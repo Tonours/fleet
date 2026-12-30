@@ -93,6 +93,7 @@ import {
   unavailableReasonCopy,
   verifyTurnReceipt,
 } from './dialogueState';
+import { Back } from './back';
 import { dateLabel, momentLabel, unsent } from './board';
 import { host } from './phone';
 import { linearTicket } from './planning';
@@ -350,6 +351,7 @@ function ProfilePicker({
   onClearSelection: () => void;
   disabled: boolean;
 }) {
+  const root = useRef<Select.Root.Actions>(null);
   if (!profiles.length && !staleProfileId) return null;
   const groups: Array<{ provider: string; items: ProfileOption[] }> = [];
   for (const item of profiles) {
@@ -369,6 +371,7 @@ function ProfilePicker({
 
   return (
     <Select.Root
+      actionsRef={root}
       disabled={disabled}
       value={selected?.id ?? null}
       onValueChange={(id) => {
@@ -403,6 +406,7 @@ function ProfilePicker({
             aria-label="Profils Fleet"
             className="picker-list arrive w-[23rem]"
           >
+            <Back close={() => root.current?.close()} />
             {staleProfileId && (
               <Select.Item value="" className="cursor-pointer rounded-sm px-2.5 py-2 text-xs font-medium">
                 {resetLabel}

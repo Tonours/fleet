@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { confirm, menu, open } from './rig';
-import { pocket, small } from './phone';
+import { goBack, pocket, small } from './phone';
 
 test.use(small);
 
@@ -64,7 +64,7 @@ test('the text of the code is pasted when there is no camera', { tag: '@flow' },
   await button(page, 'Continuer').click();
   await expect(page.getByRole('status')).toContainText('Ce code a expiré.');
   await expect(field).toHaveValue('');
-  await button(page, 'Retour').click();
+  await goBack(page);
   await expect(heading(page, 'Appairer ce téléphone')).toBeVisible();
 });
 
@@ -105,18 +105,20 @@ test('a refusal in the terminal ends the pairing', { tag: '@flow' }, async ({ pa
   await expect(button(page, 'Scanner le code')).toBeVisible();
 });
 
-test('leaving the pairing cancels it', { tag: '@flow' }, async ({ page }) => {
+test('leaving the pairing cancels it, by its button and by the back button', { tag: '@flow' }, async ({ page }) => {
   const { calls, answer } = await unpaired(page);
-  calls.length = 0;
-  await button(page, 'Scanner le code').click();
-  await expect(page.locator('[data-part=check]')).toBeVisible();
-  await button(page, 'Annuler').click();
-  await expect(page.getByRole('status')).toHaveText('Appairage annulé. Il faudra un nouveau code.');
-  await expect(button(page, 'Scanner le code')).toBeVisible();
-  await expect.poll(() => calls).toEqual(['phone_scan', 'phone_pair_start', 'phone_pair_wait', 'phone_pair_cancel']);
-  /** What comes of the pairing that was left says nothing any more. */
-  answer().no('canceled');
-  await expect(page.locator('[data-tone=warning]')).toHaveCount(0);
+  for (const leave of [() => button(page, 'Annuler').click(), () => goBack(page)]) {
+    calls.length = 0;
+    await button(page, 'Scanner le code').click();
+    await expect(page.locator('[data-part=check]')).toBeVisible();
+    await leave();
+    await expect(page.getByRole('status')).toHaveText('Appairage annulé. Il faudra un nouveau code.');
+    await expect(button(page, 'Scanner le code')).toBeVisible();
+    await expect.poll(() => calls).toEqual(['phone_scan', 'phone_pair_start', 'phone_pair_wait', 'phone_pair_cancel']);
+    /** What comes of the pairing that was left says nothing any more. */
+    answer().no('canceled');
+    await expect(page.locator('[data-tone=warning]')).toHaveCount(0);
+  }
 });
 
 test('a phone that cannot tell what it is says so, and is never taken for a computer', { tag: '@flow' }, async ({ page }) => {

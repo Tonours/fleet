@@ -3,6 +3,7 @@ import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { NativeSelect } from '#components/ui/native-select';
 import { cn } from '#lib/utils';
+import { useBack } from './back';
 import { dateLabel, dated } from './board';
 import type { Member, Scope } from './desktop';
 import { providerLabel, type DiscussionAction } from './Conversation';
@@ -120,6 +121,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
     pick(id);
     setCame(undefined);
   };
+  useBack(shown && view === 'new', () => show('open'));
   const toRow = () => list.current?.querySelector<HTMLElement>('[aria-current=true]')?.focus();
 
   function key(e: KeyboardEvent) {

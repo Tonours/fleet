@@ -1437,6 +1437,16 @@ fn cancels_superseded_prs_without_dropping_other_main_commits() {
     assert_eq!(evaluate(cancel, &second), json!(true));
 }
 
+/// Each action keeps the code that was read, and the checkout leaves no credentials to the others.
+fn trusts_no_action(steps: &[Value]) {
+    for step in steps {
+        assert!(is_pinned(step), "{step:?}");
+        if action(step) == "actions/checkout" {
+            assert_eq!(step["with"]["persist-credentials"].as_bool(), Some(false));
+        }
+    }
+}
+
 #[test]
 fn checks_the_harness_cli_contract_daily_without_a_secret() {
     let text = fs::read_to_string(
@@ -1457,22 +1467,37 @@ fn checks_the_harness_cli_contract_daily_without_a_secret() {
         contract["jobs"]["contract"]["runs-on"].as_str(),
         Some("ubuntu-latest")
     );
-    for step in steps(&contract, "contract") {
-        if let Some(uses) = step["uses"].as_str() {
-            let (_, version) = uses.split_once('@').expect("pinned action");
-            assert!(
-                version.len() == 40 && version.bytes().all(|byte| byte.is_ascii_hexdigit()),
-                "{uses} is pinned to a commit SHA"
-            );
-        }
-        if step["uses"]
-            .as_str()
-            .is_some_and(|uses| uses.starts_with("actions/checkout@"))
-        {
-            assert_eq!(step["with"]["persist-credentials"].as_bool(), Some(false));
-        }
-    }
+    trusts_no_action(&steps(&contract, "contract"));
     assert!(text.contains("harness-cli-flags.txt"));
+}
+
+/// It runs the scripts of a pull request, so it holds nothing worth taking.
+#[test]
+fn runs_the_android_app_against_fleet_when_their_link_changes() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let android = workflow_file("android.yml");
+    assert_eq!(pairs(&android["permissions"]), [("contents", "read")]);
+
+    let paths = &android["on"]["pull_request"]["paths"];
+    assert_eq!(&android["on"]["push"]["paths"], paths);
+    for path in paths.as_sequence().expect("paths") {
+        let path = path.as_str().expect("path");
+        assert!(
+            root.join(path.trim_end_matches("/**")).exists(),
+            "{path} has moved, and starts no run any more"
+        );
+    }
+
+    for job in ["apk", "host", "link"] {
+        trusts_no_action(&steps(&android, job));
+    }
+    let link = &android["jobs"]["link"];
+    let images = serde_yaml_ng::to_value(["android-30", "android-36"]).expect("images");
+    assert_eq!(link["strategy"]["matrix"]["image"], images);
+    let steps = steps(&android, "link");
+    let kept = steps.last().expect("a step");
+    assert_eq!(action(kept), "actions/upload-artifact");
+    assert_eq!(kept["if"].as_str(), Some("failure()"));
 }
 
 /// The groups of `scripts/test-crates.mjs` ignore the settings of a declared test, and would never

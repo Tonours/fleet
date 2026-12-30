@@ -8,7 +8,7 @@ import { dateLabel, dated } from './board';
 import type { DiscussionAction } from './Conversation';
 import type { Member } from './desktop';
 import { age, axes, costOf, factText, fails, isContested, isGiven, pieceName, say, severity, sinceOf, span, tokens, took, type Check as Required, type FullOrder, type OrderRow, type Piece } from './factory';
-import { asks, cautionOf, flowOf, main, markSays, objections, tell, wayBack, type Flow, type Mark, type Step, type StepPhase } from './flow';
+import { asks, cautionOf, flowOf, main, markSays, objections, optionalOf, tell, wayBack, type Flow, type Mark, type Step, type StepPhase } from './flow';
 import { Exactly } from './ProposalDetail';
 import { shortRevision } from './Revision';
 import { useSecond } from './useOrders';
@@ -382,6 +382,7 @@ export function OrderFlow({ order, full, member, by, now, skew, offline, work, a
   const caution = cautionOf(order);
   const title = order.title ?? order.slug;
   const cost = costOf(order);
+  const optional = optionalOf(order);
 
   /** Back at the code, the step says what it is for. */
   const called = (i: number) => (i === 1 && at === 1 && order.closedAt === null && flow.from ? 'Correction' : steps[i].name);
@@ -413,6 +414,11 @@ export function OrderFlow({ order, full, member, by, now, skew, offline, work, a
             <p className="mt-1 mb-0 text-muted-foreground tabular-nums">
               {order.closedAt === null ? `${cost} jusqu’ici` : [`${order.phase === 'delivered' ? 'Fusionné' : 'Abandonné'} ${dated('à', order.closedAt, now)}`, cost].filter(Boolean).join(' · ')}
             </p>
+          )}
+          {optional && (
+            <StatusLabel as="p" tone={optional.tone} className={cn('mt-1 mb-0 max-w-[75ch] break-words', order.closedAt === null && 'text-base', !optional.tone && 'text-muted-foreground')}>
+              {optional.words}.
+            </StatusLabel>
           )}
         </div>
         <div className="flex flex-wrap items-start gap-2">

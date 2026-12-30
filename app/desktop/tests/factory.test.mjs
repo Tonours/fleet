@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { changes, mistakes, refusal, slugOf, troubleOf, written } from '../src/line.ts';
 import { age, draftOf, factText, fails, isContested, ranked, readBy, restsOn, sameAs, costOf, say, span, studyState } from '../src/factory.ts';
-import { cautionOf, detailed, doing, flowOf, main, tell, wayBack } from '../src/flow.ts';
+import { cautionOf, detailed, doing, flowOf, main, optionalOf, tell, wayBack } from '../src/flow.ts';
 
 const daemon = (file) => readFileSync(new URL('../../../crates/fleet/src/daemon/' + file, import.meta.url), 'utf8');
 /** The part of a file from one item to the next one. */
@@ -28,13 +28,15 @@ test('every sentence of the daemon about an order has its French words', () => {
     ...sentences(part('orders/judge.rs', '\nfn checks(', '\npub fn judge(')),
     ...sentences(part('orders/review.rs', '\npub fn turn(', '\n/// What the last review of each axis')),
     ...sentences(part('orders/drive.rs', '\npub fn stalled(', '\n}\n')),
+    ...sentences(part('orders/look.rs', '    pub fn told(', '\n    }\n')),
   ];
   // They only join others, or stand inside one.
-  const pieces = [', ', '{woken} times', '{}: {}', '{}: {why}', '{action}; its PR was not read: {why}', 'no reason given', '; look first at {}', '{} {says}', '`fleet order abandon {} --reason <text>`, then start it again', '{why}. Mend it, then `fleet order retry <id>`', ', which gives for each a test that failed on the commit reviewed and passes now, or what was tried'];
+  const pieces = [', ', '{woken} times', '{}: {}', '{}: {why}', '{action}; its PR was not read: {why}', 'no reason given', '; look first at {}', ' and {} more', '{} {says}', '`fleet order abandon {} --reason <text>`, then start it again', '{why}. Mend it, then `fleet order retry <id>`', ', which gives for each a test that failed on the commit reviewed and passes now, or what was tried'];
   // What stands in the place of each value.
   const filled = (text) =>
     text
-      .replace('merge {} on GitHub{look}', 'merge https://github.com/acme/web/pull/7 on GitHub')
+      .replace('merge {} on GitHub{look}{others}', 'merge https://github.com/acme/web/pull/7 on GitHub')
+      .replace(/^(; .*?)(: )?$/, (_, tail, names) => `merge x on GitHub${tail}${names ? ': lint' : ''}`)
       .replace('woken {times}', 'woken 3 times')
       .replace('blocking {objections}', 'blocking objections')
       .replace('takes {}', 'takes https://github.com/acme/web/pull/7')
@@ -185,6 +187,8 @@ test('an order whose base requires no check says that its proof is weaker', () =
   const ready = order('ready', { who: 'owner', action: 'merge x on GitHub', caution, pr });
   assert.doesNotMatch(cautionOf(ready), /change sa CI/);
   assert.equal(tell(ready, flowOf(ready), 'Claude')[1], 'Elle touche à ce qui la vérifie, regarde d’abord a.test.ts, .github/workflows/ci.yml (CI).');
+  const proven = order('ready', { who: 'owner', action: 'merge x on GitHub', caution, pr: { weakened: [] } });
+  assert.equal(tell(proven, flowOf(proven), 'Claude')[1], 'Le plan, les contrôles et la relecture sont acquis sur cette version de la PR.');
   // Before Fleet takes it out of draft, or put aside, nothing else does.
   for (const other of [{ who: 'fleet', action: 'takes https://github.com/acme/web/pull/7 out of draft' }, { who: 'owner', action: 'merge x on GitHub', suspended: 'later' }])
     assert.match(cautionOf(order('ready', { ...other, caution, pr })), /change sa CI/);
@@ -198,6 +202,32 @@ test('of what waits for the owner the oldest comes first, and the others stay in
     row('its agent', 'agent', 9), row('new', 'owner', 1, 8), row('its reviewer', 'fleet', 5), row('old', 'owner', 9, 2), row('of an older daemon', 'owner', 4),
   ];
   assert.deepEqual(ranked(orders).map(({ id }) => id), ['old', 'of an older daemon', 'new', 'its agent', 'its reviewer']);
+});
+
+test('the checks that nothing requires are told beside the merge, and nowhere else', () => {
+  const read = (own) => ({ failed: [], more: 0, running: false, whole: true, ...own });
+  const merge = (optional, more = {}) => order('ready', { who: 'owner', action: 'merge x on GitHub', pr: { weakened: [], optional }, ...more });
+  const says = (optional, more) => optionalOf(merge(optional, more));
+  assert.equal(says(undefined), undefined, 'an older daemon');
+  assert.equal(says(read()), undefined);
+  assert.deepEqual(says(read({ failed: ['compare'] })), { tone: 'attention', words: 'Contrôle facultatif en échec : compare' });
+  assert.deepEqual(says(read({ failed: ['a', 'b', 'c', 'd', 'e'], more: 2, running: true })), {
+    tone: 'attention', words: 'Contrôles facultatifs en échec : a, b, c, d, e et 2 de plus. Des contrôles facultatifs sont encore en cours',
+  });
+  assert.deepEqual(says(read({ running: true })), { tone: undefined, words: 'Des contrôles facultatifs sont encore en cours' });
+  assert.deepEqual(says(read({ whole: false })), { tone: 'attention', words: 'Ses contrôles facultatifs n’ont pas tous été lus' });
+  const merged = { phase: 'delivered', who: 'nobody', closedAt: 1 };
+  assert.deepEqual(says(read({ failed: ['compare'], running: true, whole: false }), merged), {
+    tone: 'warning',
+    words: 'Contrôle facultatif en échec : compare. Ses contrôles facultatifs n’ont pas tous été lus. Des contrôles facultatifs étaient encore en cours',
+  });
+  for (const more of [{ who: 'fleet', action: 'reads the PR again after its start' }, { phase: 'abandoned', who: 'nobody', closedAt: 1 }])
+    assert.equal(says(read({ failed: ['compare'] }), more), undefined, more.who);
+  assert.match(tell(merge(read()), flowOf(merge(read())), 'Claude')[1], /les contrôles exigés et la relecture sont acquis/);
+  assert.equal(
+    say('merge x on GitHub; look first at a.test.ts; look first at its optional checks that failed: compare, lint and 2 more; others still run'),
+    'Fusionne la PR sur GitHub. Regarde d’abord a.test.ts. Contrôles facultatifs en échec : compare, lint et 2 de plus. Des contrôles facultatifs sont encore en cours',
+  );
 });
 
 test('lengths and facts are said in words', () => {
@@ -298,6 +328,15 @@ test('an order to arbitrate waits at the review, and counts what both reviews ob
   assert.equal(marks(aside), 'done done done stopped next');
   assert.equal(doing(aside, flowOf(aside)), 'Suspendu');
   assert.ok(flowOf(aside).steps[3].pieces.every(isContested), 'nothing is lifted while it is put aside');
+});
+
+test('an order to arbitrate names the checks that nothing requires beside what it asks, once', () => {
+  const held = contested(1, [answered()]);
+  const optional = { failed: ['compare'], more: 0, running: false, whole: true };
+  const one = { ...held, action: `${held.hold}; look first at its optional checks that failed: compare`, pr: { weakened: [], optional } };
+  assert.deepEqual(optionalOf(one), { tone: 'attention', words: 'Contrôle facultatif en échec : compare' });
+  assert.deepEqual(tell(one, flowOf(one), 'Claude'), tell(held, flowOf(held), 'Claude'));
+  assert.equal(doing(one, flowOf(one)), doing(held, flowOf(held)));
 });
 
 test('an order merged before its review was given says so, in the list as on its page', () => {

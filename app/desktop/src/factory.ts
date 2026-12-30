@@ -34,6 +34,15 @@ export interface Check {
   state: 'passed' | 'running' | 'failed' | 'skipped' | 'missing' | 'unread';
 }
 
+/** The checks on that commit that nothing requires: five names at most, and how many more failed. */
+export interface Optional {
+  failed: string[];
+  more: number;
+  running: boolean;
+  /** Whether Fleet read all of them, and which ones are required. */
+  whole: boolean;
+}
+
 export interface OrderRow {
   id: string;
   project: string;
@@ -60,8 +69,11 @@ export interface OrderRow {
   thread: string | null;
   /** Its agent, for what it does now. Older daemons leave it out, as they do the checks. */
   threadId?: string;
-  /** Its `head` is the commit now proposed, which an older daemon does not say. */
-  pr: { number: number; url: string; weakened: string[]; checks?: Check[]; head?: string } | null;
+  /**
+   * Its `head` is the commit now proposed. The checks that the base does not ask for come once the owner can merge or
+   * merged, when it asks for others. Older daemons leave both out.
+   */
+  pr: { number: number; url: string; weakened: string[]; checks?: Check[]; optional?: Optional; head?: string } | null;
   evidence: Piece[];
   createdAt: number;
   closedAt: number | null;
@@ -322,6 +334,12 @@ const said: [RegExp, (...values: string[]) => string][] = [
   ],
   // Who acts next, and on what.
   [/^(.+); its PR was not read: (.+)$/s, (work, why) => `${say(work)}. Sa PR n’a pas pu être lue : ${why}`],
+  [/^(.+); its optional checks could not all be read$/s, (work) => `${say(work)}. Ses contrôles facultatifs n’ont pas tous été lus`],
+  [/^(.+); (?:others|its optional checks) still run$/s, (work) => `${say(work)}. Des contrôles facultatifs sont encore en cours`],
+  [
+    /^(.+); look first at its optional checks that failed: (.+?)(?: and (\d+) more)?$/s,
+    (work, names, more) => `${say(work)}. Contrôles facultatifs en échec : ${names}${more ? ` et ${more} de plus` : ''}`,
+  ],
   [
     /^merge (\S+) on GitHub(?:; look first at (.+))?$/s,
     (_, tests) => `Fusionne la PR sur GitHub${tests ? `. Regarde d’abord ${tests}` : ''}`,

@@ -130,6 +130,22 @@ export function doing(order: OrderRow, { at, from }: Flow): string {
   return at === 0 ? 'Écrit le plan' : order.phase === 'building' ? 'Écrit le code' : 'Complète la PR';
 }
 
+/** What became of the checks that nothing requires, for who merges or merged. Nothing when all of them passed. */
+export function optionalOf({ phase, who, pr }: OrderRow): { tone?: 'attention' | 'warning'; words: string } | undefined {
+  const merged = phase === 'delivered';
+  if (!pr?.optional || !(merged || who === 'owner')) return;
+  const { failed, more, running, whole } = pr.optional;
+  const red = failed.length + more;
+  const s = red > 1 ? 's' : '';
+  const says = [
+    red && `Contrôle${s} facultatif${s} en échec : ${failed.join(', ')}${more ? ` et ${more} de plus` : ''}`,
+    !whole && 'Ses contrôles facultatifs n’ont pas tous été lus',
+    running && `Des contrôles facultatifs ${merged ? 'étaient' : 'sont'} encore en cours`,
+  ].filter(Boolean);
+  if (!says.length) return;
+  return { tone: red || !whole ? (merged ? 'warning' : 'attention') : undefined, words: says.join('. ') };
+}
+
 const calm = 'Tu n’as rien à faire.';
 const ahead = [
   'Ensuite : le code, les contrôles de GitHub, puis la relecture.',
@@ -153,7 +169,7 @@ export function tell(order: OrderRow, flow: Flow, by: string): [now: string, the
       'Il ne manque que ta fusion.',
       touched.length
         ? `Elle touche ${ownChecks(order).length ? 'à ce qui la vérifie' : 'à des tests'}, regarde d’abord ${touched.join(', ')}.`
-        : 'Le plan, les contrôles et la relecture sont acquis sur cette version de la PR.',
+        : `Le plan, les contrôles${order.caution ? '' : ' exigés'} et la relecture sont acquis sur cette version de la PR.`,
     ];
   }
   if (from === 'checking' && !sleeps(order)) return [`Des contrôles ont échoué. ${by} les répare.`, `Ensuite : nouveaux contrôles, puis la relecture. ${calm}`];

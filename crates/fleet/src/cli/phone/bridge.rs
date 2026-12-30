@@ -1,9 +1,9 @@
 //! What sshd runs for the two keys of a paired phone: it judges each request, then relays it to the daemon of one
-//! source or keeps an attachment.
+//! source, keeps an attachment or says where the alerts go.
 
-use super::class::{Class, Request, SAVE};
+use super::class::{Class, PUSH, Request, SAVE};
 use super::connections::{self, Connection};
-use super::{Key, Places, attachments};
+use super::{Key, Places, attachments, push};
 use crate::control::run::on_local_runtime;
 use crate::daemon::socket::MAX_LINE_BYTES;
 use crate::exec::spawn;
@@ -172,9 +172,12 @@ impl Bridge<'_> {
                     continue;
                 }
             };
-            if class == Class::Attachment {
-                let params = request.params.unwrap_or_default();
-                let answer = attachments::answer(self.places, self.phone, &request.method, params);
+            if class == Class::Own {
+                let params = request.params.unwrap_or_else(|| json!({}));
+                let answer = match request.method.as_str() {
+                    PUSH => push::answer(self.places, self.phone, params),
+                    method => attachments::answer(self.places, self.phone, method, params),
+                };
                 let reply = match answer {
                     Ok(result) => format!("{}\n", json!({"id": id, "ok": true, "result": result})),
                     Err((code, why)) => refusal(id.as_ref(), code, &why),
@@ -216,11 +219,8 @@ impl Bridge<'_> {
             (Key::Everyday, Class::Decision) => {
                 Err(("decision_key", "this takes the decision key"))
             }
-            (Key::Everyday, Class::Attachment) if self.source == Source::Local => Ok(class),
-            (_, Class::Attachment) => Err((
-                "forbidden",
-                "attachments go to local, with the everyday key",
-            )),
+            (Key::Everyday, Class::Own) if self.source == Source::Local => Ok(class),
+            (_, Class::Own) => Err(("forbidden", "this goes to local, with the everyday key")),
             _ => Err(("forbidden", "the decision key takes one decision")),
         }
     }
@@ -367,6 +367,7 @@ mod tests {
             name: "Pixel 9".into(),
             state,
             at: "2026-01-02T03:04:05.000Z".into(),
+            fid: None,
         }
     }
 
@@ -483,6 +484,7 @@ mod tests {
             (plain("restart"), "forbidden", "forbidden"),
             (plain("mode-set"), "forbidden", "forbidden"),
             (plain("phone-pair"), "forbidden", "forbidden"),
+            (plain("phone-push"), "error", "forbidden"),
             (
                 with("phone-attachment-read", json!({"path": "/etc/hosts"})),
                 "refused",
@@ -508,10 +510,11 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn attachments_stay_on_this_host() {
+    async fn attachments_and_alerts_stay_on_this_host() {
         let read = r#"{"id":1,"method":"phone-attachment-read","params":{"path":"/a.png"}}"#;
         let save = r#"{"id":1,"method":"phone-attachment-save","params":{}}"#;
-        for request in [read, save] {
+        let push = r#"{"id":1,"method":"phone-push","params":{"fid":"a"}}"#;
+        for request in [read, save, push] {
             let (replies, _) = answers(Key::Everyday, Source::MacbookWork, request).await;
             assert!(
                 replies.is_empty(),
@@ -521,6 +524,15 @@ mod tests {
             let (replies, _) = answers(Key::Everyday, Source::MacbookWork, &request).await;
             assert_eq!(replies[0]["code"], "forbidden", "{request}");
         }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_fleet_toml_that_cannot_be_read_costs_one_request() {
+        let requests = "{\"id\":1,\"method\":\"phone-push\"}\n{\"id\":2,\"method\":\"status\"}\n";
+        let (replies, asked) = answers(Key::Everyday, Source::Local, requests).await;
+        assert_eq!(replies[0]["code"], "error");
+        assert_eq!(replies[1], json!({"id": 2, "ok": true, "result": "status"}));
+        assert_eq!(asked.len(), 1);
     }
 
     #[tokio::test(flavor = "current_thread")]

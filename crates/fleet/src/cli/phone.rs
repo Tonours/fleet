@@ -7,6 +7,7 @@ mod class;
 mod connections;
 mod lines;
 mod pair;
+mod push;
 
 use super::run::Output;
 use crate::paths::{absolute, socket_path};
@@ -67,6 +68,7 @@ pub(super) fn is_id(text: &str) -> bool {
 
 struct Places {
     socket: PathBuf,
+    config: PathBuf,
     data: PathBuf,
     ssh: PathBuf,
 }
@@ -77,7 +79,9 @@ impl Places {
             .filter(|home| !home.is_empty())
             .ok_or("HOME is not set")?;
         let socket = absolute(socket_path(env));
+        let config = env("FLEET_CONFIG_DIR").filter(|dir| !dir.is_empty());
         Ok(Self {
+            config: config.map_or_else(|| Path::new(&home).join(".config/fleet"), PathBuf::from),
             data: socket.parent().unwrap_or(Path::new("/")).to_path_buf(),
             ssh: Path::new(&home).join(".ssh"),
             socket,
@@ -135,7 +139,8 @@ fn list(phones: &[Phone]) -> String {
                 State::Paired => "",
                 State::Revoked => " (revoked)",
             };
-            format!("{}  {day}  {}{revoked}\n", phone.id, phone.name)
+            let alerts = if phone.fid.is_some() { " (alerts)" } else { "" };
+            format!("{}  {day}  {}{revoked}{alerts}\n", phone.id, phone.name)
         })
         .collect()
 }
@@ -149,6 +154,7 @@ fn revoke(places: &Places, id: &str) -> Result<String, String> {
         .find(|phone| phone.id == id)
         .ok_or_else(|| format!("unknown phone {id}; `fleet phone list` lists them"))?;
     phone.state = State::Revoked;
+    phone.fid = None;
     let name = phone.name.clone();
     phones::keep(&places.data, &phones)?;
     let removed = lines::edit(&places.ssh, |old| {
@@ -246,6 +252,7 @@ mod tests {
             name: name.into(),
             state: State::Paired,
             at: format!("{day}T03:04:05.000Z"),
+            fid: Some(format!("fid-of-{id}")),
         };
         assert_eq!(list(&[]), "no phone is paired\n");
         let phones = [
@@ -253,6 +260,10 @@ mod tests {
             phone(OTHER, "Tab", "2026-01-03"),
         ];
         phones::keep(&places.data, &phones).expect("phones");
+        assert_eq!(
+            list(&phones),
+            "0123456789ab  2026-01-02  Pixel 9 (alerts)\nba9876543210  2026-01-03  Tab (alerts)\n"
+        );
         let of = |id, key, fill| {
             line(
                 "/opt/fleet",
@@ -285,7 +296,7 @@ mod tests {
         assert!(phones::is_paired(&places.data, OTHER));
         assert_eq!(
             list(&phones::read(&places.data).expect("phones")),
-            "0123456789ab  2026-01-02  Pixel 9 (revoked)\nba9876543210  2026-01-03  Tab\n"
+            "0123456789ab  2026-01-02  Pixel 9 (revoked)\nba9876543210  2026-01-03  Tab (alerts)\n"
         );
         assert!(revoke(&places, ID).is_ok(), "a second time does no harm");
         assert!(revoke(&places, "000000000000").is_err());
@@ -299,6 +310,7 @@ mod tests {
             name: "Pixel 9".into(),
             state: State::Paired,
             at: String::new(),
+            fid: None,
         };
         phones::keep(&places.data, &[phone]).expect("phones");
         let mark = Mark {
@@ -318,6 +330,22 @@ mod tests {
         );
         assert!(!phones::is_paired(&places.data, ID));
         assert_eq!(fs::read_to_string(&elsewhere).expect("file"), kept);
+    }
+
+    #[test]
+    fn the_configuration_is_where_the_owner_moved_it() {
+        for (moved, expected) in [
+            (None, "/home/me/.config/fleet"),
+            (Some(""), "/home/me/.config/fleet"),
+            (Some("/etc/fleet"), "/etc/fleet"),
+        ] {
+            let places = Places::of(&|name| match name {
+                "HOME" => Some("/home/me".into()),
+                "FLEET_CONFIG_DIR" => moved.map(String::from),
+                _ => None,
+            });
+            assert_eq!(places.expect("places").config, Path::new(expected));
+        }
     }
 
     #[test]

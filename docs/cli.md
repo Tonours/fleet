@@ -561,11 +561,11 @@ It needs:
 
 In `~/.ssh/authorized_keys` it adds one line for the code, which it removes when the pairing ends, then one for each key of the phone. Your own lines keep every byte. It writes nothing when the file or its folder is a link or belongs to another user, or when the file changes at the same time.
 
-sshd starts `fleet` with an environment of its own. If you moved the data folder with `FLEET_DATA_DIR`, give sshd the same value, for example with `SetEnv` in `sshd_config`.
+sshd starts `fleet` with an environment of its own. If you moved the data folder with `FLEET_DATA_DIR`, or the configuration with `FLEET_CONFIG_DIR`, give sshd the same value, for example with `SetEnv` in `sshd_config`.
 
 ### fleet phone list
 
-Prints the id, the day of the pairing and the name of each phone, and `(revoked)` after those that you ended.
+Prints the id, the day of the pairing and the name of each phone, `(revoked)` after those that you ended, and `(alerts)` after those that take [alerts](spec/phone-link.md#alerts).
 
 ### fleet phone revoke \<phone-id\>
 

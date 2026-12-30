@@ -1,4 +1,4 @@
-//! `phones.json`, which says who is paired (`docs/spec/phone-link.md`).
+//! `phones.json`, which says who is paired and where the alerts of each phone go (`docs/spec/phone-link.md`).
 
 use crate::errno::{fs_message, is_not_found};
 use serde::{Deserialize, Serialize};
@@ -21,6 +21,9 @@ pub(crate) struct Phone {
     pub state: State,
     /// When it was paired.
     pub at: String,
+    /// The Firebase installation that takes its alerts, if it takes them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fid: Option<String>,
 }
 
 fn file(data: &Path) -> PathBuf {
@@ -50,6 +53,30 @@ pub(crate) fn is_paired(data: &Path, id: &str) -> bool {
             .iter()
             .any(|phone| phone.id == id && phone.state == State::Paired)
     })
+}
+
+/// Sends the alerts of a paired phone to `fid`, or nowhere. An installation takes the alerts of one pairing: with those
+/// of a former one, Firebase would put a message in the place of the other.
+pub(crate) fn send_alerts(data: &Path, id: &str, fid: Option<&str>) -> Result<(), String> {
+    let _held = lock(data)?;
+    change(data, |phone| {
+        if phone.id == id && phone.state == State::Paired {
+            phone.fid = fid.map(String::from);
+        } else if phone.fid.as_deref() == fid {
+            phone.fid = None;
+        }
+    })
+}
+
+/// The caller holds the lock of the link.
+fn change(data: &Path, change: impl FnMut(&mut Phone)) -> Result<(), String> {
+    let before = read(data)?;
+    let mut after = before.clone();
+    after.iter_mut().for_each(change);
+    if after == before {
+        return Ok(());
+    }
+    keep(data, &after)
 }
 
 /// The pairings under way and the open connections. Its lock covers every write of the link.
@@ -109,6 +136,7 @@ pub(crate) fn replace(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::MetadataExt;
 
     const PIXEL: &str = "0123456789ab";
     const TABLET: &str = "ba9876543210";
@@ -118,8 +146,9 @@ mod tests {
         let dir = tempfile::tempdir().expect("folder");
         let data = dir.path();
         assert!(!is_paired(data, PIXEL));
-        let line =
-            |state: &str| format!(r#"[{{"id":"{PIXEL}","name":"a","state":"{state}","at":""}}]"#);
+        let line = |state: &str| {
+            format!(r#"[{{"id":"{PIXEL}","name":"a","state":"{state}","at":"","fid":"a"}}]"#)
+        };
         for (text, expected) in [
             (line("paired"), true),
             (line("revoked"), false),
@@ -135,5 +164,57 @@ mod tests {
             read(data).is_err(),
             "and the owner learns that it is broken"
         );
+        assert!(send_alerts(data, PIXEL, None).is_err());
+        assert_eq!(fs::read(file(data)).expect("phones"), b"");
+    }
+
+    /// `phones.json` with the phones of `states`, whose alerts go to the address beside each.
+    fn kept(states: &[(&str, State, Option<&str>)]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().expect("folder");
+        let phones: Vec<Phone> = states
+            .iter()
+            .map(|(id, state, fid)| Phone {
+                id: (*id).into(),
+                name: "a".into(),
+                state: *state,
+                at: String::new(),
+                fid: fid.map(String::from),
+            })
+            .collect();
+        keep(dir.path(), &phones).expect("phones");
+        dir
+    }
+
+    fn addresses(data: &Path) -> Vec<Option<String>> {
+        let phones = read(data).expect("phones");
+        phones.into_iter().map(|phone| phone.fid).collect()
+    }
+
+    #[test]
+    fn an_installation_takes_the_alerts_of_one_pairing() {
+        let dir = kept(&[
+            (TABLET, State::Paired, Some("old")),
+            (PIXEL, State::Paired, None),
+        ]);
+        let data = dir.path();
+        send_alerts(data, PIXEL, Some("old")).expect("sent");
+        assert_eq!(addresses(data), [None, Some("old".into())]);
+        let written = || fs::metadata(file(data)).expect("phones").ino();
+        let before = written();
+        send_alerts(data, PIXEL, Some("old")).expect("sent");
+        send_alerts(data, TABLET, None).expect("sent");
+        assert_eq!(written(), before, "nothing changed, so nothing is written");
+        send_alerts(data, PIXEL, Some("new")).expect("sent");
+        assert_eq!(addresses(data), [None, Some("new".into())]);
+    }
+
+    #[test]
+    fn a_revoked_phone_takes_no_alert() {
+        let dir = kept(&[
+            (PIXEL, State::Revoked, None),
+            (TABLET, State::Revoked, Some("left")),
+        ]);
+        send_alerts(dir.path(), PIXEL, Some("a")).expect("no failure");
+        assert_eq!(addresses(dir.path()), [None, Some("left".into())]);
     }
 }

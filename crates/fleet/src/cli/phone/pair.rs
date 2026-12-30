@@ -507,6 +507,7 @@ impl Pairing<'_> {
             name: name.into(),
             state: State::Paired,
             at: iso_string(now_ms()),
+            fid: None,
         });
         let admitted = phones::keep(&self.places.data, &phones).and_then(|()| {
             lines::edit(&self.places.ssh, |old| {

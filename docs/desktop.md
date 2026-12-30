@@ -13,7 +13,7 @@ The window has three spaces ([ADR 0047](adr/0047-fleet-desktop-centers-on-an-act
 | **Mes PR** | `3` | Which of my pull requests can move, and what blocks the others? |
 | **Reviews** | `4` | Which pull requests of colleagues wait for me, and what did Fleet do about them? |
 
-On this page: [run it](#run), [the window](#the-window), [keyboard](#keyboard-shortcuts), [Fleet](#fleet), [decisions](#decisions), [Usine](#usine), [agents](#observed-agents), [Mes PR](#mes-pr), [Reviews](#reviews), [PR results](#pr-results), [review requests](#first-review-request), [security](#security-and-privacy), [recovery](#recovery), [internals](#internals), [checks for contributors](#verify-r01-through-r16).
+On this page: [run it](#run), [the window](#the-window), [keyboard](#keyboard-shortcuts), [on a phone](#on-a-phone), [Fleet](#fleet), [decisions](#decisions), [Usine](#usine), [agents](#observed-agents), [Mes PR](#mes-pr), [Reviews](#reviews), [PR results](#pr-results), [review requests](#first-review-request), [security](#security-and-privacy), [recovery](#recovery), [internals](#internals), [checks for contributors](#verify-r01-through-r16).
 
 ## Run
 
@@ -116,6 +116,38 @@ The button at the end of the bar names the source. Its menu holds **Tous les suj
 Single-key shortcuts stay off in text fields, inside the answers and while a dialog is open. The headline and the question are the exception, and so is the page that shows its text beside the answers: a digit picks an answer from there and a letter keeps its meaning. The answer it picks comes back into view, and it leaves with Enter or the button only. From any other control, and from the name of anything else, a digit never answers. The arrows go on from an empty field, never from one that has words. What scrolls and has the focus keeps the arrows that scroll it: the text of an agent takes Up and Down, the changes of a file take all four. No letter and no arrow closes a page. The window opens on the headline, and **Continuer** leads to the question. Enter or Space on a control scrolled out of view only shows that control again.
 
 If you dictate or press keys by accident, clear **Raccourcis à une touche** at the bottom of help. It turns off `1`, `F`, `2`, `P`, `3`, `R`, `J`, `K`, `/`, `H` and `?` on this machine. A digit then picks nothing from the headline, the question or the page that shows its text. The keys of the answers, the arrows, Escape and Ctrl or Command K stay active, and **Raccourcis** in the menu of the source still opens help.
+
+## On a phone
+
+The Android app is this window on one page. It reads Fleet through the one computer that it is paired with, over SSH and Tailscale ([ADR 0064](adr/0064-the-phone-runs-fleet-desktop-over-a-confined-ssh-key.md), [their link](spec/phone-link.md)). The rest of this page holds there too, except for what follows.
+
+### Pair it
+
+Until it is paired, the app shows this alone:
+
+1. Run `fleet phone pair` in a terminal of the computer that runs Fleet. It shows a code that serves once, within two minutes.
+2. Choose **Scanner le code**. Without the camera, **Coller le texte du code** takes the text that the terminal shows under it.
+3. Both screens show six digits. Compare them, then answer in the terminal. If they differ, answer no.
+
+The phone then opens **Fleet**. The end of its bar has the name of that computer in the place of **Ce poste**. **Annuler** and the back button end a pairing: the next one needs a new code.
+
+| What you see | What to do |
+| --- | --- |
+| **Appairage refusé, ou code déjà utilisé ou trop ancien**, or **Ce code a expiré** | Run `fleet phone pair` again. The computer does not say which of the three it was |
+| **Ce code n’est pas valable** | Take the whole code of `fleet phone pair`, and no other one |
+| **Ordinateur injoignable** | Turn the computer on, and Tailscale on the phone |
+| **Il faut une empreinte digitale enregistrée** | Enroll one in the settings of Android, then start again |
+
+**Oublier cet ordinateur**, at the end of the menu of the source, erases the keys of the phone after a confirmation. The computer keeps its side until you run `fleet phone list` there, then `fleet phone revoke` with the id of the phone. For a phone that you lost, that is the step that counts. Your drafts stay on the phone, and come back when you pair it with the same computer again.
+
+### What changes there
+
+- **Your fingerprint.** The phone asks for it when you approve a proposal, and when you start or abandon an order, one of **Améliorer** included. Everything else leaves as soon as the phone is unlocked.
+- **When the phone does not sign, nothing leaves.** You get back what you were deciding, with your words, and the buttons work again. **Empreinte annulée** means that you left the prompt, or let two minutes go by. After **Téléphone verrouillé**, unlock it. **Les empreintes de ce téléphone ont changé** means that a finger was added there, which ends the key of these decisions: choose **Oublier cet ordinateur**, then pair again. A message that waited its turn starts again with **Reprendre**.
+- **The back button** closes what opened last: a list, a menu, a dialog, a page. Then it goes back through the spaces that you came from. From **Fleet**, it leaves the app.
+- **Return.** A phone that sleeps reads nothing. Fleet reads again as soon as you come back, or as the phone finds its network. When what shows is more than a minute old, a line under the bar gives its hour until the reading ends: **Relevé de 08:20. Nouvelle lecture en cours…**
+- **Writing.** The keyboard opens when you touch a field, never by itself. The field stays above it, with its button when there is room for both. In a message, Enter starts a line and only the button sends.
+- **Shortcuts.** No key is shown, and the menu has no **Raccourcis**.
 
 ## Fleet
 
@@ -562,6 +594,9 @@ The window uses React, TypeScript and Vite, with a design system on Tailwind CSS
 | Dialogs | Title and actions stay in place while the body scrolls. In a short window, the whole dialog scrolls. The second click of a double click never sends what just appeared |
 | Reading place | Refreshes, new replies and older pages never move the reader |
 | Text fields | Spell checking and automatic correction are off, in this app alone, whatever the setting of the Mac |
+| Touch | Under a finger (`pointer: coarse`), a control has 44 px each way and a field its text of 16 px, or the phone zooms on it. A name in a sentence keeps the height of its line. `phone` in the styles means a narrow window or a finger. What only a phone needs waits for the finger, or for `host` in `src/phone.ts`, so that no window of a computer moves |
+| Back button | What closes with Escape or **×** goes through `useBack` in `src/back.ts`, the one place that writes in the history |
+| Screen edges | The page and what floats stay between the bars of Android, `--above` and `--below`. The digits of the pairing are larger than the three sizes, 40 px on 48 |
 
 The tests of [the four journeys](../app/desktop/tests/journeys.spec.ts) cover the WCAG AA criteria they name, such as single-key shortcuts, visible focus and status messages. They are not a certification.
 
@@ -627,11 +662,12 @@ node tests/restart.mjs
 | [Decisions](../app/desktop/tests/decision.spec.ts), [conversation](../app/desktop/tests/talk.spec.ts), [queue](../app/desktop/tests/queue.spec.ts), [stop](../app/desktop/tests/stop.spec.ts), [what waits](../app/desktop/tests/waiting.spec.ts), [what moved](../app/desktop/tests/moved.spec.ts), [return](../app/desktop/tests/return.spec.ts), [watches](../app/desktop/tests/tracking.spec.ts) | Answers and conflicts, lost acknowledgements, reading place, alerts |
 | [Agents](../app/desktop/tests/agents.spec.ts), [PRs and reviews](../app/desktop/tests/work.spec.ts), [results](../app/desktop/tests/result.spec.ts), [review requests](../app/desktop/tests/request.spec.ts) | Discussion, groups, evidence, sharing and requests |
 | [Beside](../app/desktop/tests/beside.spec.ts), [its pull request](../app/desktop/tests/pull.spec.ts), [its page and the lists](../app/desktop/tests/pages.spec.ts), [columns](../app/desktop/tests/columns.spec.ts), [their widths](../app/desktop/tests/split.spec.ts) | The thread beside its question, the PR under its words, one live field, each draft to its own thread, the keys from one thread to the next, what a window that changes size keeps |
+| [Pairing](../app/desktop/tests/pairing.spec.ts), [phone](../app/desktop/tests/phone.spec.ts), [touch](../app/desktop/tests/touch.spec.ts), [back button](../app/desktop/tests/back.spec.ts) | On two sizes of phone: what a failed pairing says, what you keep when the phone does not sign, the return from sleep, targets, bars and keyboard, the history behind the button, and a computer that has none of it |
 | [Correction](../app/desktop/tests/correction.spec.ts) | A decision taken back: who gets the message, what it says, and the drafts that wait under it |
 | [Restart](../app/desktop/tests/restart.mjs) | A real daemon, a stopped socket, receipt recovery and the CLI fallback for linked questions |
 | [Demo](../app/desktop/tests/demo.mjs) | The native window and a real local transport against a simulated daemon |
 
-Browser tests use simulated replies in Chromium. Record checks in the native WebKit window apart.
+Browser tests use simulated replies in Chromium. Record checks in the native WebKit window and on a real phone apart.
 
 ### Rehearse with the demo
 

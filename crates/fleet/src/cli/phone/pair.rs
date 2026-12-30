@@ -3,13 +3,13 @@
 
 use super::bridge::{Line, Lines, left};
 use super::lines::{self, Mark};
-use super::state::{self, Phone, State};
-use super::{Key, Output, Places, private_dir};
+use super::{Key, Output, Places};
 use crate::control::run::on_local_runtime;
 use crate::errno::fs_message;
 use crate::exec::{ExecError, ExecOptions, exec_file};
 use crate::ids::random_bytes;
 use crate::peer::native::{discard_input, is_unread};
+use crate::phones::{self, Phone, State, private_dir};
 use crate::time::{iso_string, now_ms};
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE_NO_PAD};
@@ -500,7 +500,7 @@ impl Pairing<'_> {
         if now_ms() >= self.until {
             return Err(expired());
         }
-        let before = state::phones(self.places).map_err(refused)?;
+        let before = phones::read(&self.places.data).map_err(refused)?;
         let mut phones = before.clone();
         phones.push(Phone {
             id: self.id.into(),
@@ -508,7 +508,7 @@ impl Pairing<'_> {
             state: State::Paired,
             at: iso_string(now_ms()),
         });
-        let admitted = state::keep(self.places, &phones).and_then(|()| {
+        let admitted = phones::keep(&self.places.data, &phones).and_then(|()| {
             lines::edit(&self.places.ssh, |old| {
                 if phone.is_in(old) {
                     return Err(KNOWN.into());
@@ -522,7 +522,7 @@ impl Pairing<'_> {
             })
         });
         admitted.map_err(|why| {
-            let _ = state::keep(self.places, &before);
+            let _ = phones::keep(&self.places.data, &before);
             (if why == KNOWN { "invalid" } else { "refused" }, why)
         })
     }
@@ -544,8 +544,8 @@ pub(super) fn enroll(places: &Places, id: &str) -> Result<String, String> {
             return failure("invalid");
         };
         let Ok(mut pairing) = UnixStream::connect(places.pairing(id)).await else {
-            let is_used =
-                state::phones(places).is_ok_and(|phones| phones.iter().any(|phone| phone.id == id));
+            let is_used = phones::read(&places.data)
+                .is_ok_and(|phones| phones.iter().any(|phone| phone.id == id));
             return failure(if is_used { "used" } else { "expired" });
         };
         line.push(b'\n');
@@ -631,7 +631,7 @@ mod tests {
         let ask = async |name: &str, check: &str| {
             assert_eq!((name, check), ("Pixel2J 9", number.as_str()));
             assert!(
-                state::phones(&places).expect("phones").is_empty(),
+                phones::read(&places.data).expect("phones").is_empty(),
                 "nothing before the answer"
             );
             assert_eq!(say(&places, &line).await, failure("used"), "a second phone");
@@ -650,7 +650,7 @@ mod tests {
         );
         let expected = [lines.as_bytes(), OWNERS].concat();
         assert_eq!(fs::read(&file).expect("file"), expected);
-        assert!(state::is_paired(&places, ID));
+        assert!(phones::is_paired(&places.data, ID));
         drop(listener);
         pairing.close().expect("close");
         assert_eq!(fs::read(&file).expect("file"), expected);
@@ -668,7 +668,7 @@ mod tests {
         let listener = pairing.open(CODE).expect("open");
         let (ended, replies) = tokio::join!(pairing.serve(&listener, ask), say(places, line));
         pairing.close().expect("close");
-        assert!(state::phones(places).expect("phones").is_empty());
+        assert!(phones::read(&places.data).expect("phones").is_empty());
         assert!(!places.pairing(ID).exists());
         assert_eq!(lines::current(&places.ssh).expect("file"), before);
         let last = replies.lines().last().expect("a reply");
@@ -787,7 +787,7 @@ mod tests {
             let (ended, replies) = tokio::join!(pairing.serve(&listener, ask), say(&places, &line));
             assert!(ended.is_err());
             assert!(replies.ends_with(&failure(code)), "{replies}");
-            assert!(state::phones(&places).expect("phones").is_empty());
+            assert!(phones::read(&places.data).expect("phones").is_empty());
         }
     }
 

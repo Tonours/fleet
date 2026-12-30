@@ -4,16 +4,14 @@
 mod attachments;
 mod bridge;
 mod class;
+mod connections;
 mod lines;
 mod pair;
-mod state;
 
 use super::run::Output;
-use crate::errno::fs_message;
 use crate::paths::{absolute, socket_path};
-use std::fs::{self, DirBuilder, File, OpenOptions, Permissions};
-use std::io::{self, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use crate::phones::{self, Phone, State};
+use std::fs::File;
 use std::path::{Path, PathBuf};
 
 pub(super) enum Command {
@@ -86,9 +84,8 @@ impl Places {
         })
     }
 
-    /// The pairings under way and the open connections. Its lock covers every write of the link.
     fn folder(&self) -> PathBuf {
-        self.data.join("phone")
+        phones::folder(&self.data)
     }
 
     fn pairing(&self, id: &str) -> PathBuf {
@@ -96,53 +93,8 @@ impl Places {
     }
 
     fn lock(&self) -> Result<File, String> {
-        let folder = self.folder();
-        private_dir(&folder)
-            .and_then(|()| File::open(&folder))
-            .and_then(|held| held.lock().map(|()| held))
-            .map_err(|error| fs_message(&error, "lock", &folder.to_string_lossy()))
+        phones::lock(&self.data)
     }
-}
-
-fn private_dir(path: &Path) -> io::Result<()> {
-    DirBuilder::new().recursive(true).mode(0o700).create(path)
-}
-
-/// Puts `bytes` in the place of `path` in one step, once they are on the disk and `ready` agrees.
-fn replace(
-    path: &Path,
-    bytes: &[u8],
-    mode: u32,
-    ready: impl FnOnce() -> Result<(), String>,
-) -> Result<(), String> {
-    let folder = path.parent().unwrap_or(Path::new("/"));
-    let draft = folder.join(format!(".fleet-{}", std::process::id()));
-    let failed =
-        |call: &'static str| move |error| fs_message(&error, call, &path.to_string_lossy());
-    let write = || {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&draft)?;
-        file.write_all(bytes)?;
-        file.set_permissions(Permissions::from_mode(mode))?;
-        file.sync_all()
-    };
-    let _ = fs::remove_file(&draft);
-    let done = write()
-        .map_err(failed("write"))
-        .and_then(|()| ready())
-        .and_then(|()| fs::rename(&draft, path).map_err(failed("rename")))
-        .and_then(|()| {
-            File::open(folder)
-                .and_then(|folder| folder.sync_all())
-                .map_err(failed("sync"))
-        });
-    if done.is_err() {
-        let _ = fs::remove_file(&draft);
-    }
-    done
 }
 
 pub(super) fn run(
@@ -152,7 +104,7 @@ pub(super) fn run(
 ) -> i32 {
     let done = Places::of(env).and_then(|places| match command {
         Command::Pair(fleet) => pair::pair(&places, &fleet, output),
-        Command::List => state::phones(&places).map(|phones| list(&phones)),
+        Command::List => phones::read(&places.data).map(|phones| list(&phones)),
         Command::Revoke(id) => revoke(&places, &id),
         Command::Enroll(id) => pair::enroll(&places, &id),
         Command::Bridge(id, key) => {
@@ -171,7 +123,7 @@ pub(super) fn run(
     }
 }
 
-fn list(phones: &[state::Phone]) -> String {
+fn list(phones: &[Phone]) -> String {
     if phones.is_empty() {
         return "no phone is paired\n".into();
     }
@@ -180,8 +132,8 @@ fn list(phones: &[state::Phone]) -> String {
         .map(|phone| {
             let day = phone.at.get(..10).unwrap_or(&phone.at);
             let revoked = match phone.state {
-                state::State::Paired => "",
-                state::State::Revoked => " (revoked)",
+                State::Paired => "",
+                State::Revoked => " (revoked)",
             };
             format!("{}  {day}  {}{revoked}\n", phone.id, phone.name)
         })
@@ -191,19 +143,19 @@ fn list(phones: &[state::Phone]) -> String {
 /// The state is first: from then on, a line or a connection that stays opens nothing.
 fn revoke(places: &Places, id: &str) -> Result<String, String> {
     let held = places.lock()?;
-    let mut phones = state::phones(places)?;
+    let mut phones = phones::read(&places.data)?;
     let phone = phones
         .iter_mut()
         .find(|phone| phone.id == id)
         .ok_or_else(|| format!("unknown phone {id}; `fleet phone list` lists them"))?;
-    phone.state = state::State::Revoked;
+    phone.state = State::Revoked;
     let name = phone.name.clone();
-    state::keep(places, &phones)?;
+    phones::keep(&places.data, &phones)?;
     let removed = lines::edit(&places.ssh, |old| {
         Ok(lines::without(old, |mark| mark.id == id))
     });
     drop(held);
-    state::cut(places, id);
+    connections::cut(places, id);
     removed.map_err(|why| format!("{name} is revoked, but its lines are still there: {why}"))?;
     Ok(format!("{name} is revoked\n"))
 }
@@ -211,10 +163,11 @@ fn revoke(places: &Places, id: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::lines::{Mark, line};
-    use super::state::{Phone, State};
     use super::*;
+    use crate::phones::private_dir;
     use base64::Engine;
     use base64::engine::general_purpose::STANDARD;
+    use std::fs;
     use std::os::unix::fs::symlink;
 
     pub(super) const ID: &str = "0123456789ab";
@@ -299,7 +252,7 @@ mod tests {
             phone(ID, "Pixel 9", "2026-01-02"),
             phone(OTHER, "Tab", "2026-01-03"),
         ];
-        state::keep(&places, &phones).expect("phones");
+        phones::keep(&places.data, &phones).expect("phones");
         let of = |id, key, fill| {
             line(
                 "/opt/fleet",
@@ -328,10 +281,10 @@ mod tests {
         );
         assert_eq!(revoke(&places, ID).as_deref(), Ok("Pixel 9 is revoked\n"));
         assert_eq!(fs::read_to_string(&file).expect("file"), rest.concat());
-        assert!(!state::is_paired(&places, ID));
-        assert!(state::is_paired(&places, OTHER));
+        assert!(!phones::is_paired(&places.data, ID));
+        assert!(phones::is_paired(&places.data, OTHER));
         assert_eq!(
-            list(&state::phones(&places).expect("phones")),
+            list(&phones::read(&places.data).expect("phones")),
             "0123456789ab  2026-01-02  Pixel 9 (revoked)\nba9876543210  2026-01-03  Tab\n"
         );
         assert!(revoke(&places, ID).is_ok(), "a second time does no harm");
@@ -347,7 +300,7 @@ mod tests {
             state: State::Paired,
             at: String::new(),
         };
-        state::keep(&places, &[phone]).expect("phones");
+        phones::keep(&places.data, &[phone]).expect("phones");
         let mark = Mark {
             id: ID,
             key: Key::Everyday,
@@ -363,7 +316,7 @@ mod tests {
             why.starts_with("Pixel 9 is revoked, but its lines are still there"),
             "{why}"
         );
-        assert!(!state::is_paired(&places, ID));
+        assert!(!phones::is_paired(&places.data, ID));
         assert_eq!(fs::read_to_string(&elsewhere).expect("file"), kept);
     }
 

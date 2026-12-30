@@ -2,12 +2,13 @@
 //! source or keeps an attachment.
 
 use super::class::{Class, Request, SAVE};
-use super::state::{self, Connection};
+use super::connections::{self, Connection};
 use super::{Key, Places, attachments};
 use crate::control::run::on_local_runtime;
 use crate::daemon::socket::MAX_LINE_BYTES;
 use crate::exec::spawn;
 use crate::peer::native::is_unread;
+use crate::phones;
 use serde_json::{Value, json};
 use std::io::{self, Write};
 use std::path::Path;
@@ -68,12 +69,12 @@ pub(super) fn run(
     let Some(connection) = Connection::current() else {
         return refuse("only sshd starts the bridge of a phone");
     };
-    match state::enter(places, phone, key, connection) {
+    match connections::enter(places, phone, key, connection) {
         Ok(true) => {}
         Ok(false) => return refuse("this connection has already had its decision"),
         Err(error) => return refuse(&format!("the connection cannot be recorded: {error}")),
     }
-    if !state::is_paired(places, phone) {
+    if !phones::is_paired(&places.data, phone) {
         return refuse(UNPAIRED);
     }
     let bridge = Bridge {
@@ -160,7 +161,7 @@ impl Bridge<'_> {
                 }
             };
             let id = request.id.clone();
-            if !state::is_paired(self.places, self.phone) {
+            if !phones::is_paired(&self.places.data, self.phone) {
                 return replies.write_all(refusal(id.as_ref(), "forbidden", UNPAIRED).as_bytes());
             }
             let class = match self.judge(&request) {
@@ -186,7 +187,7 @@ impl Bridge<'_> {
                 Some(open) => open,
                 None => Link::open(self.source, self.places).await?,
             };
-            if !state::is_paired(self.places, self.phone) {
+            if !phones::is_paired(&self.places.data, self.phone) {
                 return replies.write_all(refusal(id.as_ref(), "forbidden", UNPAIRED).as_bytes());
             }
             let line = request.line();
@@ -353,9 +354,9 @@ fn ssh_args(folder: &Path) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::state::{Phone, State, keep};
     use super::super::tests::{ID, desktop, host};
     use super::*;
+    use crate::phones::{Phone, State, keep};
     use std::cell::{Cell, RefCell};
     use std::convert::Infallible;
     use tokio::net::UnixListener;
@@ -371,7 +372,7 @@ mod tests {
 
     fn paired() -> (tempfile::TempDir, Places) {
         let (dir, places) = host();
-        keep(&places, &[phone(State::Paired)]).expect("phones");
+        keep(&places.data, &[phone(State::Paired)]).expect("phones");
         (dir, places)
     }
 
@@ -594,7 +595,7 @@ mod tests {
         let requests = "{\"id\":1,\"method\":\"status\"}\n".repeat(3);
         let mut replies = Vec::new();
         let revoke = |request: &Value| {
-            keep(&places, &[phone(State::Revoked)]).expect("phones");
+            keep(&places.data, &[phone(State::Revoked)]).expect("phones");
             agree(request)
         };
         tokio::select! {

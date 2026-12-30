@@ -8,9 +8,11 @@ use russh::keys::ssh_encoding::Encode;
 use russh::keys::ssh_key::private::Ed25519Keypair;
 use russh::keys::ssh_key::public::{EcdsaPublicKey, KeyData};
 use russh::keys::{HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate};
+use std::net::Shutdown;
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 use tokio::io::{DuplexStream, copy, duplex, split};
+use tokio::net::TcpStream;
 use tokio::sync::Mutex;
 use tokio::time::timeout;
 
@@ -111,16 +113,36 @@ pub(super) async fn public(keys: &dyn Keys, key: Key) -> Result<PublicKey, Failu
     }
 }
 
+/// `russh` goes on alone with a handshake that nobody waits for any more, so its
+/// socket is closed under it.
+struct Handshake(Option<std::net::TcpStream>);
+
+impl Drop for Handshake {
+    fn drop(&mut self) {
+        if let Some(socket) = &self.0 {
+            let _ = socket.shutdown(Shutdown::Both);
+        }
+    }
+}
+
 /// Connects, then asks as often as the desktop whether the host is still there.
 async fn reach(at: &Address) -> Result<Link, Failure> {
     let config = client::Config {
         keepalive_interval: Some(Duration::from_secs(5)),
         keepalive_max: 2,
-        nodelay: true,
         ..Default::default()
     };
-    let address = (at.host.as_str(), at.port);
-    let ssh = client::connect(Arc::new(config), address, Pinned(at.host_keys.clone()));
+    let ssh = async {
+        let socket = TcpStream::connect((at.host.as_str(), at.port)).await?;
+        socket.set_nodelay(true)?;
+        let socket = socket.into_std()?;
+        let mut handshake = Handshake(Some(socket.try_clone()?));
+        let socket = TcpStream::from_std(socket)?;
+        let pinned = Pinned(at.host_keys.clone());
+        let ssh = client::connect_stream(Arc::new(config), socket, pinned).await?;
+        handshake.0 = None;
+        Ok(ssh)
+    };
     match timeout(SETUP, ssh).await {
         Ok(Ok(ssh)) => Ok(ssh),
         Ok(Err(russh::Error::UnknownKey)) => Err(Failure::Refused),

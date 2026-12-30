@@ -7,8 +7,12 @@ use russh::keys::ssh_key::sha2::{Digest, Sha256};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, DuplexStream};
 use tokio::time::timeout;
+
+/// The life of a code, so the longest that the owner can take to confirm.
+const CONFIRM: Duration = Duration::from_secs(120);
 
 /// The number to compare with the one that the host shows.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -110,8 +114,11 @@ pub async fn pair_wait() -> Result<Host, Failure> {
     let canceled = here.canceled.notified();
     let mut pending = here.pending().take().ok_or(Failure::Canceled)?;
     let reply = tokio::select! {
-        reply = told(&mut pending.host, "paired") => reply?,
+        biased;
         () = canceled => return Err(Failure::Canceled),
+        reply = timeout(CONFIRM, told(&mut pending.host, "paired")) => {
+            reply.map_err(|_| Failure::Timeout)??
+        }
     };
     let phone = reply["phone"].as_str().ok_or(Failure::Invalid)?.to_owned();
     here.keep(Paired {

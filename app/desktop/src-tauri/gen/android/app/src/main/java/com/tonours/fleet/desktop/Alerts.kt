@@ -58,7 +58,7 @@ object Alerts {
   @Synchronized
   fun forget(context: Context) {
     manager(context).cancelAll()
-    kept(context).edit().clear().commit()
+    kept(context).edit().remove(AT).remove(IDS).commit()
   }
 
   /** Shows first: a process that ends in between rings twice, and never keeps a request to itself. */

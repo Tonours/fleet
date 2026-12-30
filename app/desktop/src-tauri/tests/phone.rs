@@ -706,6 +706,38 @@ async fn the_host_learns_once_where_its_alerts_go() {
     }
 }
 
+/// The owner pairs with another host while Android still registers.
+struct PairsMeanwhile<'a>(&'a Host);
+
+impl Alerts for PairsMeanwhile<'_> {
+    fn register(&self, _: Firebase) -> BoxFuture<'_, Result<Option<String>, Failure>> {
+        Box::pin(async {
+            self.0.prove();
+            self.0.pair().await;
+            Ok(Some("fid-1".to_owned()))
+        })
+    }
+
+    fn unregister(&self) -> BoxFuture<'_, Result<(), Failure>> {
+        unreachable!()
+    }
+}
+
+#[tokio::test]
+async fn an_id_does_not_go_to_a_host_paired_meanwhile() {
+    let Some(host) = Host::paired().await else {
+        return;
+    };
+    let firebase = json!({"project":"p-1","sender":"123","app":"1:123:android:ab","key":"k-1"});
+    let result = json!({"firebase":firebase});
+    host.reply("local", "phone-push", json!({"ok":true,"result":result}));
+    let sent = phone::alerts(&PairsMeanwhile(&host)).await;
+    assert_eq!(sent, Err(Failure::Refused), "it no longer proves itself");
+    let asked = host.asked();
+    assert_eq!(methods(&asked), ["phone-push"]);
+    assert_eq!(asked[0].request["params"], json!({}));
+}
+
 #[tokio::test]
 async fn without_alerts_of_the_host_the_phone_leaves_google() {
     let Some(host) = Host::paired().await else {

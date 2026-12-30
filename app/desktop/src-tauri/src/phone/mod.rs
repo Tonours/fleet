@@ -210,9 +210,12 @@ impl Session {
     }
 }
 
-/// One question that the bridge of the paired host answers itself.
-async fn ask(method: &str, params: Value) -> Result<Value, Failure> {
-    let (host, source) = source(Target::Local)?;
+/// One question that the bridge of `host` answers itself.
+async fn ask(
+    (host, source): (Paired, &'static str),
+    method: &str,
+    params: Value,
+) -> Result<Value, Failure> {
     let mut session = Session::everyday(host, source).await?;
     let (reader, writer) = (&mut session.reader, &mut session.writer);
     crate::request(reader, writer, method, Some(params), 0).await
@@ -229,7 +232,7 @@ pub(crate) fn attachment<T: DeserializeOwned>(
         .ok()
         .filter(|runtime| runtime.runtime_flavor() == RuntimeFlavor::MultiThread)
         .ok_or(Failure::Unavailable)?;
-    let asked = timeout(budget, ask(method, params));
+    let asked = timeout(budget, ask(source(Target::Local)?, method, params));
     let result = block_in_place(|| runtime.block_on(asked)).map_err(|_| Failure::Timeout)??;
     serde_json::from_value(result).map_err(|_| Failure::Invalid)
 }

@@ -60,26 +60,25 @@ class AlertsPlugin(private val context: Activity) : Plugin(context) {
     invoke.resolve()
   }
 
-  /** The id that the former computer sends to ends at Google when the network allows: nobody waits for it. */
+  /** Nobody waits for Google. A registration that is still under way ends first, so nothing of it stays. */
   @Command
   fun forget(invoke: Invoke) {
-    val firebase = kept.getString(FIREBASE, null)
     Alerts.forget(context)
     invoke.resolve()
-    if (firebase == null) return
     worker.execute {
-      attempt {
-        start(firebase)
-        await(FirebaseInstallations.getInstance().delete())
-      }
+      leave()
+      kept.edit().remove(FIREBASE).commit()
     }
   }
 
-  /** Google hears nothing of a phone that never registered. A failure leaves it for the next start of Fleet. */
+  /**
+   * Ends the id that a computer sends to. Google hears nothing of a phone that never registered. A failure leaves it for
+   * the next start of Fleet.
+   */
   private fun leave() = attempt {
     val firebase = kept.getString(FIREBASE, null) ?: return@attempt
     start(firebase)
-    await(FirebaseMessaging.getInstance().unregister())
+    await(FirebaseInstallations.getInstance().delete())
     kept.edit().remove(FIREBASE).commit()
   }
 

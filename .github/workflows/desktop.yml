@@ -139,9 +139,9 @@ jobs:
           mv src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk fleet-android-unsigned.apk
           analyzer="$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"
           test "$("$analyzer" manifest debuggable fleet-android-unsigned.apk)" = false
-          "$analyzer" manifest permissions fleet-android-unsigned.apk | grep -v '^com\.tonours\.' | sort |
+          "$analyzer" manifest permissions fleet-android-unsigned.apk | sort |
             diff - <(printf '%s\n' android.permission.{ACCESS_NETWORK_STATE,CAMERA,INTERNET,POST_NOTIFICATIONS,USE_BIOMETRIC,WAKE_LOCK} \
-              com.google.android.c2dm.permission.RECEIVE)
+              com.google.android.c2dm.permission.RECEIVE com.tonours.fleet.desktop.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION)
           "$analyzer" manifest print fleet-android-unsigned.apk | tr -s '[:space:]' ' ' | grep -o '<[^>]* android:exported="true"[^>]*>' |
             grep -oE '^<[a-z-]+|android:(name|permission)="[^"]*"' |
             diff - <(printf '%s\n' '<activity' 'android:name="com.tonours.fleet.desktop.MainActivity"' \

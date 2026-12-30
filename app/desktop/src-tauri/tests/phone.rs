@@ -17,6 +17,7 @@ use std::process::Command;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::process::Child;
 use tokio::spawn;
@@ -213,6 +214,10 @@ impl Host {
 
     /// What `fleet phone pair` shows. `limits` go on the line of its key.
     fn code(&self, limits: &str) -> String {
+        self.code_at(self.port, limits)
+    }
+
+    fn code_at(&self, port: u16, limits: &str) -> String {
         let mut seed = [0; 32];
         SystemRandom::new().fill(&mut seed).unwrap();
         let key = PrivateKey::from(Ed25519Keypair::from_seed(&seed));
@@ -227,7 +232,7 @@ impl Host {
         let fingerprint = self.fingerprint();
         self.write("pairing", &format!("p-1\n{fingerprint}"));
         let code = json!({"v":1,"pairing":"p-1","name":"tower","host":"127.0.0.1",
-            "port":self.port,"user":sh("id -un"),"hostKeys":[fingerprint],"seed":base64(&seed)});
+            "port":port,"user":sh("id -un"),"hostKeys":[fingerprint],"seed":base64(&seed)});
         let text = base64(code.to_string().as_bytes());
         let text = text.replace('+', "-").replace('/', "_").replace('=', "");
         format!("fleet-phone:1:{text}")
@@ -432,6 +437,25 @@ async fn a_code_that_does_not_hold_pairs_nothing() {
     assert_eq!(left, Err(Failure::Canceled));
     assert_eq!(phone::status(), None);
     assert_eq!(host.keys.signed(), [], "the enrolling key signs alone");
+}
+
+#[tokio::test]
+async fn a_host_that_stops_in_the_handshake_keeps_no_connection() {
+    let Some(host) = Host::new().await else {
+        return;
+    };
+    let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let code = host.code_at(silent.local_addr().unwrap().port(), "");
+    let stopped = async {
+        let (mut socket, _) = silent.accept().await.unwrap();
+        socket.write_all(b"SSH-2.0-silent\r\n").await.unwrap();
+        let mut sent = Vec::new();
+        let closed = socket.read_to_end(&mut sent);
+        tokio::time::timeout(Duration::from_secs(8), closed).await
+    };
+    let (start, stopped) = tokio::join!(phone::pair_start(code, "Pixel".into()), stopped);
+    assert_eq!(start, Err(Failure::Offline));
+    assert!(stopped.is_ok(), "the socket is still open");
 }
 
 #[tokio::test]

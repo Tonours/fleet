@@ -58,6 +58,8 @@ fn orders_reading(
     gh: Option<&FakeGh>,
 ) -> Rc<Orders> {
     std::fs::create_dir_all(Path::new(&env.dir).join("config")).expect("config");
+    // A test can put its own git there.
+    let git = Path::new(&env.dir).join("git");
     Rc::new(Orders::new(
         Rc::clone(&env.storage),
         Rc::clone(&env.threads),
@@ -65,7 +67,11 @@ fn orders_reading(
         &format!("{}/claude", env.dir),
         OrderTools {
             gh: gh.map(|gh| gh.binary.display().to_string()),
-            git: git_path().into(),
+            git: if git.exists() {
+                git.display().to_string()
+            } else {
+                git_path().into()
+            },
             log: Rc::new(|_| {}),
             stopping: Rc::new(|| false),
             data: Path::new(&env.dir).join("orders"),
@@ -1983,7 +1989,7 @@ fn report(findings: &[&str], answer: &str) -> Value {
 /// What a reviewer reports of the objections it was told, a state for each.
 fn settles(states: &[&str]) -> Value {
     let rows: Vec<String> = (states.iter().enumerate())
-        .map(|(at, state)| format!("| {} | {state} | a.rs:{} |", at + 1, at + 10))
+        .map(|(at, state)| format!("| {} | {state} | change.txt:{} |", at + 1, at + 10))
         .collect();
     let table = "| Objection | State | Where |\n| --- | --- | --- |";
     report(&[], &format!("{table}\n{}\n\nVerdict: GO", rows.join("\n")))
@@ -2802,6 +2808,8 @@ fn an_objection_that_a_review_does_not_settle_blocks_again_in_its_first_words() 
         silent["verdict"] = json!("BLOCK");
         made.reports("threat", Some(&silent));
         made.answer("none").await;
+        let blocked = made.line.head();
+        made.line.commit("fix.txt");
         made.reports("logic", Some(&report(&[], "")));
         let mut stands = settles(&["stands"]);
         let again = "high / a.rs / 10 / Objection 1: it still breaks";
@@ -2820,7 +2828,7 @@ fn an_objection_that_a_review_does_not_settle_blocks_again_in_its_first_words() 
         let first = json!({"severity": "high", "text": "medium: a.rs breaks"});
         assert_eq!(logic["questions"], json!([first]));
         assert_eq!(threat["findings"], json!([]), "the same one, counted once");
-        let said = format!("stands: a.rs:10\n{again}");
+        let said = format!("stands: change.txt:10\n{again}");
         assert_eq!(threat["questions"][0]["said"], said);
         assert_eq!(threat["attackTests"], json!(["| a | b |"]));
         for axis in ["logic", "threat"] {
@@ -2837,10 +2845,92 @@ fn an_objection_that_a_review_does_not_settle_blocks_again_in_its_first_words() 
         );
         made.reports("logic", Some(&settles(&["answered"])));
         made.retry().await;
-        assert!(
-            made.intent("logic").contains(r#"1. "medium: a.rs breaks""#),
-            "the same text"
+        // The same text, and what changed since it was first said.
+        for part in [r#"1. "medium: a.rs breaks""#, &blocked, r#": "fix.txt"."#] {
+            assert!(made.intent("logic").contains(part), "{part}");
+        }
+    });
+}
+
+#[test]
+fn an_objection_is_answered_from_a_file_that_a_reviewer_could_open() {
+    run(async {
+        let made = Reviewed::new().await;
+        let texts = ["was deleted", "is there", "never was", "is no file"];
+        let objects = texts.map(|text| json!({"severity": "high", "text": text}));
+        let mut blocks = report(&[], "");
+        blocks["findings"] = json!(objects);
+        made.reports("logic", Some(&blocks));
+        made.reports("threat", Some(&report(&[], "")));
+        made.answer("none").await;
+        made.line.commit("src/later.txt");
+        git(&made.line.dir, &["rm", "--quiet", "change.txt"]);
+        git(&made.line.dir, &["commit", "--quiet", "-m", "gone"]);
+        let rows = "| 1 | answered | change.txt:1 |\n| 2 | answered | see `later.txt`:1 |\n| 3 | answered | src/never.txt:1 |\n| 4 | answered | note:1 |";
+        let table = "| Objection | State | Where |\n| --- | --- | --- |";
+        let clean = report(&[], &format!("{table}\n{rows}\n\nVerdict: GO"));
+        made.reports("logic", Some(&clean));
+        let shown = made.answer("fixed").await;
+        assert!(why_of(&shown, "review.logic").contains("has 2 blocking"));
+        let status = made.orders.status(&made.line.thread()).expect("status");
+        let left = status["reviews"][0]["questions"].as_array().expect("left");
+        let left: Vec<&Value> = left.iter().map(|one| &one["text"]).collect();
+        assert_eq!(left, ["never was", "is no file"]);
+    });
+}
+
+#[test]
+fn a_look_while_a_report_is_read_does_not_end_its_review_twice() {
+    run(async {
+        let made = Reviewed::new().await;
+        made.contest(&["logic"]).await;
+        let slow = format!(
+            "#!/bin/sh\ncase \" $* \" in *\" ls-tree \"*) sleep 0.2;; esac\nexec {} \"$@\"\n",
+            git_path()
         );
+        let git = Path::new(&made.line.env.dir).join("git");
+        std::fs::write(&git, slow).expect("git");
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+        std::fs::set_permissions(&git, mode).expect("mode");
+        let made = Reviewed {
+            orders: made.line.orders(),
+            ..made
+        };
+        made.sweep().await;
+        made.reports("logic", Some(&settles(&["answered"])));
+        let asked = json!({"id": made.line.id});
+        made.orders.retry(Some(&asked)).await.expect("asked");
+        let clock = std::time::Instant::now();
+        while clock.elapsed().as_millis() < 900 {
+            made.orders.sweep().await.expect("sweep");
+        }
+        assert_eq!(state_of(&made.settled().await, "review.logic"), "given");
+        let facts = made.line.env.storage.order_facts(&made.line.id);
+        let facts = facts.expect("facts").into_iter();
+        let ends = facts.filter(|fact| fact.kind == "review_end" && fact.body["axis"] == "logic");
+        assert_eq!(ends.count(), 3);
+    });
+}
+
+#[test]
+fn an_ask_made_while_github_cannot_be_read_is_kept() {
+    run(async {
+        let made = Reviewed::new().await;
+        let held = made.contest(&["logic"]).await;
+        made.reports("logic", Some(&settles(&["answered"])));
+        let down = json!({"stderr": "gh: HTTP 502", "exit": 1});
+        made.line.gh.set(&down);
+        let shown = made.sweep().await;
+        assert_eq!(
+            (&shown["stale"], &shown["hold"]),
+            (&json!(true), &held["hold"])
+        );
+        made.retry().await;
+        assert_eq!(made.read("logic"), 2, "nobody knows the version of now");
+        made.line.answer(&[made.line.pull(|_| {})]);
+        let shown = made.sweep().await;
+        assert_eq!(made.read("logic"), 3);
+        assert_eq!(state_of(&shown, "review.logic"), "given", "{shown}");
     });
 }
 

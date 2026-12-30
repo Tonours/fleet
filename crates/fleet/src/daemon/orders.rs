@@ -513,7 +513,7 @@ impl Orders {
             if let (Ok(asked), Some(pull)) = (asked(&order.recipe), seen(&order))
                 && let Err(Look::Storage(error)) = self.settle(&order, &asked, Some(pull))
             {
-                return Err(error);
+                (self.log)(&format!("orders: {}: {}", order.id, error.message()));
             }
         }
         Ok(())

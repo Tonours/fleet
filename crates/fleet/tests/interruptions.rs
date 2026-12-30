@@ -2707,6 +2707,15 @@ fn left_to_the_owner(storage: &Storage, proposal: &str) {
         .expect("the decider leaves it");
 }
 
+/// Nobody knows whether an approved proposal was done.
+fn lose(storage: &Storage, proposal: &str) {
+    storage.begin_effect(proposal).expect("begin effect");
+    let lost = fleet::storage::db::EffectEnd::Unknown;
+    storage
+        .end_effect(proposal, lost, &Default::default(), &iso(now()))
+        .expect("end effect");
+}
+
 fn settle(storage: &Storage, proposal: &str) {
     let settled = storage.settle_proposal(proposal, ProposalStatus::Done, &iso(now()), "cli");
     assert!(settled.expect("settle"));
@@ -2882,11 +2891,7 @@ fn an_id_changes_when_the_owner_has_to_be_told_again() {
         .decide_proposal("P1", ProposalStatus::Approved, &decision(None))
         .expect("approve");
     assert_eq!(waiting(storage), Vec::<String>::new());
-    storage.begin_effect("P1").expect("begin effect");
-    let lost = fleet::storage::db::EffectEnd::Unknown;
-    storage
-        .end_effect("P1", lost, &Default::default(), &iso(now()))
-        .expect("end effect");
+    lose(storage, "P1");
     assert_ne!(only(), proposed);
     settle(storage, "P1");
 
@@ -2896,29 +2901,51 @@ fn an_id_changes_when_the_owner_has_to_be_told_again() {
     assert_ne!(only(), held);
 }
 
+/// All of them are a day old. They reach the owner one after the other.
 #[test]
 fn a_phone_hears_of_the_hundred_newest_requests_in_their_order() {
     let seeded = seeded();
     let storage = &*seeded.storage;
     storage.record_proposal(&proposal("P1")).expect("proposal");
-    left_to_the_owner(storage, "P1");
+    storage
+        .mark_decider(&[], &["P1".to_string()], &[], &iso(now() - 3 * HOUR))
+        .expect("the decider leaves it");
     let oldest = waiting(storage);
-    let ask = |minutes: i64| {
-        let question = asked(&format!("Q{minutes}"), Some("ex"), now() - minutes * MINUTE);
-        ask_escalated(storage, &question, "really?");
-    };
-    (1..=100).for_each(ask);
+    for minutes in 1..=100 {
+        let question = asked(&format!("Q{minutes}"), Some("ex"), now() - DAY);
+        storage.record_question(&question).expect("question");
+        let at = iso(now() - minutes * MINUTE);
+        let left = storage.escalate_question(&question.id, "really?", None, &at);
+        assert!(left.expect("escalate"));
+    }
     let first = waiting(storage);
     assert_eq!(first.len(), 100);
-    assert!(!first.contains(&oldest[0]), "a proposal of the day before");
-    ask(0);
+    assert!(!first.contains(&oldest[0]), "a proposal left hours ago");
+
+    storage.record_proposal(&proposal("P2")).expect("proposal");
+    left_to_the_owner(storage, "P2");
     let next = waiting(storage);
     assert_eq!(next.len(), 100);
     assert_eq!(next[..99], first[1..], "the oldest leaves");
     assert!(!first.contains(&next[99]), "the newest comes in last");
-    answer(storage, "Q0");
+
+    storage
+        .decide_proposal(
+            "P2",
+            ProposalStatus::Rejected,
+            &decision(Some(RejectReason::Wrong)),
+        )
+        .expect("reject");
     answer(storage, "Q50");
     let last = waiting(storage);
     assert_eq!(last.len(), 100);
     assert_eq!(last[0], oldest[0], "it comes back once there is room");
+
+    storage
+        .decide_proposal("P1", ProposalStatus::Approved, &decision(None))
+        .expect("approve");
+    lose(storage, "P1");
+    let lost = waiting(storage);
+    assert_eq!(lost[..99], last[1..]);
+    assert!(!last.contains(&lost[99]), "its effect got lost just now");
 }

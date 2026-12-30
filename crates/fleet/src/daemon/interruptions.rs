@@ -229,8 +229,8 @@ pub fn select(storage: &Storage, now: i64) -> Result<Selection, StorageError> {
 }
 
 /// The requests that wait for the owner, by the rules of Slack for each kind and with the coordinated silence: the
-/// questions, the proposals left to them, the effects whose outcome is unknown and the orders held for them. The
-/// oldest is first.
+/// questions, the proposals left to them, the effects whose outcome is unknown and the orders held for them. They come
+/// in the order in which they reached the owner: an old question can have waited for the decider until now.
 ///
 /// Each one is an id of 16 hexadecimal digits that says nothing of the request. It stays the same while the request
 /// waits, and changes when the owner has to be told again: a question asked again, an effect that got lost, an order
@@ -241,13 +241,16 @@ pub fn waiting_for_owner(storage: &Storage, now: i64) -> Result<Vec<String>, Sto
     let mut waiting: Vec<(String, String)> = Vec::new();
     for question in selection.questions {
         let key = format!("question:{}:{}", question.id, question.opened);
-        waiting.push((question.created_at, key));
+        waiting.push((question.escalated_at.unwrap_or(question.created_at), key));
     }
     for proposal in storage.owner_proposals()? {
+        let decided = proposal.decision.map(|decision| decision.at);
+        let reached = proposal.decider_at.max(decided);
+        let at = reached.unwrap_or(proposal.created_at);
         if proposal.status == ProposalStatus::Unknown {
-            waiting.push((proposal.created_at, format!("unknown:{}", proposal.id)));
+            waiting.push((at, format!("unknown:{}", proposal.id)));
         } else if !quiet {
-            waiting.push((proposal.created_at, format!("proposal:{}", proposal.id)));
+            waiting.push((at, format!("proposal:{}", proposal.id)));
         }
     }
     for event in selection.events {

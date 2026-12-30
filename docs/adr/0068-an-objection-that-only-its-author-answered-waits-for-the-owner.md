@@ -32,3 +32,4 @@ After the second round of a review, what the agent wrote of each finding stood i
 - What a reviewer wrote reaches the next one. It could already, through the code that it quotes.
 - At the update, an order that was ready on its agent's word is held, and its PR stays out of draft. A second round that ended clean before stays clean, and one that runs meanwhile is judged as it was asked.
 - An earlier Fleet put back on the same database applies its own rule: a contested order can be ready again, and its PR leave draft ([Orders across versions](../operations.md#database-upgrades-and-rollback)).
+- Amended by [ADR 0072](0072-a-review-blocks-by-what-it-found.md): a review blocks on what it grades `high`, and no longer because its verdict says `BLOCK`.

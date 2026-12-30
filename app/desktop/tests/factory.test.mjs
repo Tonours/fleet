@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { changes, mistakes, refusal, slugOf, troubleOf, written } from '../src/line.ts';
 import { age, draftOf, factText, fails, isContested, ranked, readBy, restsOn, sameAs, costOf, say, span, studyState } from '../src/factory.ts';
-import { cautionOf, detailed, doing, flowOf, main, optionalOf, tell, wayBack } from '../src/flow.ts';
+import { cautionOf, detailed, doing, flowOf, main, optionalOf, remarksLeft, tell, wayBack } from '../src/flow.ts';
 
 const daemon = (file) => readFileSync(new URL('../../../crates/fleet/src/daemon/' + file, import.meta.url), 'utf8');
 /** The part of a file from one item to the next one. */
@@ -189,6 +189,15 @@ test('what waits for the owner is one sentence, then what to do', () => {
   assert.match(tell(order('building'), flowOf(order('building')), 'Codex').join(' '), /^Codex écrit le code\. Ensuite : .* Tu n’as rien à faire\.$/);
 });
 
+test('the remarks that the reviews leave are told wherever the owner can merge, and nowhere else', () => {
+  const says = (own) => remarksLeft(order('ready', { who: 'owner', action: 'merge x on GitHub', remarks: 3, ...own }));
+  assert.equal(says(), '3 remarques à lire dans Relecture');
+  assert.equal(says({ remarks: 1 }), '1 remarque à lire dans Relecture');
+  assert.equal(says({ phase: 'reviewing', hold: '1 blocking objection that only its agent answered: `fleet order retry x` has the change checked again' }), '3 remarques à lire dans Relecture');
+  for (const own of [{ remarks: 0 }, { remarks: undefined }, { who: 'fleet' }, { phase: 'reviewing' }, { phase: 'delivered', who: 'nobody', closedAt: 1 }])
+    assert.equal(says(own), undefined, JSON.stringify(own));
+});
+
 test('an order whose base requires no check says that its proof is weaker', () => {
   const caution = 'main requires no check on GitHub, so every one that reports on the PR counts instead. This proves less: one that the change removes or turns off would not be missed';
   const pr = { weakened: ['a.test.ts', '.github/workflows/ci.yml (CI)'] };
@@ -255,7 +264,16 @@ test('lengths and facts are said in words', () => {
   assert.equal(factText({ kind: 'review_end', by: 'daemon', at: 0, axis: 'threat', round: 2, status: 'void' }), 'Relecture de sécurité sans résultat, tour 2');
   assert.equal(factText({ kind: 'plan', by: 'daemon', at: 0, phase: 'building' }), 'Plan remis · Code');
   assert.equal(factText({ kind: 'review_end', by: 'daemon', at: 0, axis: 'logic', round: 1, status: 'complete' }), 'Relecture de la logique rendue, tour 1', 'an older daemon');
-  assert.equal(factText({ kind: 'review_end', by: 'daemon', at: 0, axis: 'threat', round: 2, status: 'complete', blocking: 2 }), 'Relecture de sécurité rendue, tour 2 : 2 objections graves');
+  const ended = (blocking, remarks) => factText({ kind: 'review_end', by: 'daemon', at: 0, axis: 'threat', round: 2, status: 'complete', blocking, remarks });
+  for (const [blocking, remarks, says] of [
+    [2, undefined, '2 objections graves'],
+    [2, 0, '2 objections graves'],
+    [1, 2, '1 objection grave, 2 remarques'],
+    [0, 0, 'rien de bloquant'],
+    [0, 1, 'rien de bloquant, 1 remarque'],
+    [0, 3, 'rien de bloquant, 3 remarques'],
+  ])
+    assert.equal(ended(blocking, remarks), `Relecture de sécurité rendue, tour 2 : ${says}`);
 });
 
 test('a list, which gives no why, still tells which step sent the change back', () => {

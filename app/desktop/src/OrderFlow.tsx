@@ -8,7 +8,7 @@ import { dateLabel, dated } from './board';
 import type { DiscussionAction } from './Conversation';
 import type { Member } from './desktop';
 import { age, axes, costOf, expectationNames, factText, fails, isContested, isGiven, pieceName, say, severity, sinceOf, span, tokens, took, type Check as Required, type Expectation, type FullOrder, type OrderRow, type Piece } from './factory';
-import { asks, cautionOf, flowOf, main, markSays, objections, optionalOf, tell, wayBack, type Flow, type Mark, type Step, type StepPhase } from './flow';
+import { asks, cautionOf, flowOf, main, markSays, objections, optionalOf, remarksLeft, tell, wayBack, type Flow, type Mark, type Step, type StepPhase } from './flow';
 import { Exactly } from './ProposalDetail';
 import { shortRevision } from './Revision';
 import { useSecond } from './useOrders';
@@ -202,7 +202,7 @@ const leads: Record<StepPhase, Partial<Record<Mark, string>> & { next: string }>
     next: 'GitHub les lance quand une version est remise.',
   },
   reviewing: {
-    done: 'La relecture n’a plus rien contre cette version.',
+    done: 'La relecture n’a plus rien de bloquant contre cette version.',
     now: 'Un agent qui n’a rien écrit du changement le relit.',
     bad: 'La relecture a renvoyé cette version à son agent, avec ce qui suit.',
     stopped: 'Cette étape n’est pas allée au bout.',
@@ -411,6 +411,7 @@ export function OrderFlow({ order, full, member, by, now, skew, offline, work, a
   const title = order.title ?? order.slug;
   const cost = costOf(order);
   const optional = optionalOf(order);
+  const left = remarksLeft(order);
 
   /** Back at the code, the step says what it is for. */
   const called = (i: number) => (i === 1 && at === 1 && order.closedAt === null && flow.from ? 'Correction' : steps[i].name);
@@ -448,6 +449,7 @@ export function OrderFlow({ order, full, member, by, now, skew, offline, work, a
               {optional.words}.
             </StatusLabel>
           )}
+          {left && <p className="mt-1 mb-0 text-base text-muted-foreground">{left}.</p>}
         </div>
         <div className="flex flex-wrap items-start gap-2">
           {talk && (

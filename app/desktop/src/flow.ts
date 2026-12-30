@@ -2,7 +2,7 @@
  * The way that an order takes, drawn: five steps, the one where it is now, and the one that sent it back.
  * The daemon says the phase and who acts next, this file says what that means for the change.
  */
-import { fails, isContested, isGiven, line, objectionsOf, phases, say, type OrderPhase, type OrderRow, type Piece } from './factory.ts';
+import { fails, isContested, isGiven, line, objectionsOf, phases, remarksOf, say, type OrderPhase, type OrderRow, type Piece } from './factory.ts';
 
 /** `bad` sent the change back. `again` was done on a version that is being replaced. */
 export type Mark = 'done' | 'now' | 'mine' | 'bad' | 'again' | 'next' | 'stopped';
@@ -145,6 +145,10 @@ export function optionalOf({ phase, who, pr }: OrderRow): { tone?: 'attention' |
   if (!says.length) return;
   return { tone: red || !whole ? (merged ? 'warning' : 'attention') : undefined, words: says.join('. ') };
 }
+
+/** What the last reviews leave to read, wherever the owner can merge: a remark holds nothing back. */
+export const remarksLeft = (order: OrderRow) =>
+  order.remarks && order.who === 'owner' && (order.phase === 'ready' || objections(order)) ? `${remarksOf(order.remarks)} à lire dans Relecture` : undefined;
 
 const calm = 'Tu n’as rien à faire.';
 const ahead = [

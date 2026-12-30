@@ -11,7 +11,7 @@ import { improvementsOf, improvingOf, ordersOf, ranked, sinceOf, waitingIn, type
 import { Improvements } from './FactoryImproving';
 import { Acts, LineEditor, NewOrder } from './FactoryLine';
 import { Studied } from './FactoryStudy';
-import { asks, detailed, doing, flowOf, markSays, optionalOf, tell, type StepPhase } from './flow';
+import { asks, detailed, doing, flowOf, markSays, optionalOf, remarksLeft, tell, type StepPhase } from './flow';
 import { Marks, OrderFlow, PullButton, Since } from './OrderFlow';
 import { useOrder, type Orders } from './useOrders';
 
@@ -222,6 +222,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
             const step = flow.steps[Math.min(flow.at, 4)];
             const reach = mine && asks(one) ? answer(one.threadId) : undefined;
             const optional = optionalOf(one);
+            const left = remarksLeft(one);
             return (
               <li key={one.id} data-order={one.id} data-chosen={on || undefined} className="order-row">
                 <button
@@ -246,6 +247,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
                     {optional.words}
                   </StatusLabel>
                 )}
+                {left && <span className="order-optional text-muted-foreground">{left}</span>}
                 <Marks flow={flow} ask={asks(one)} />
                 <span className="order-doing">
                   {/* What the owner can do at once says more than the state. */}

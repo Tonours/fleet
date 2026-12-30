@@ -2499,7 +2499,7 @@ fn a_blocking_finding_takes_a_second_round_then_waits_for_the_owner() {
         let made = Reviewed::new().await;
         made.reports("logic", Some(&report(&["high", "low"], "")));
         let mut threat = report(&[], "");
-        threat["open_questions"] = json!([{"severity": "medium", "text": "who checks this?"}]);
+        threat["open_questions"] = json!([{"severity": "high", "text": "who checks this?"}]);
         threat["verdict"] = json!("BLOCK");
         made.reports("threat", Some(&threat));
         made.submit(&json!({})).await.expect("handed over");
@@ -2544,6 +2544,177 @@ fn a_blocking_finding_takes_a_second_round_then_waits_for_the_owner() {
             shown["next"],
             json!({"who": "owner", "action": shown["hold"]})
         );
+    });
+}
+
+#[test]
+fn a_review_that_calls_nothing_high_goes_on_whatever_its_verdict() {
+    run(async {
+        let made = Reviewed::new().await;
+        for (axis, found) in [("logic", &["medium", "low"][..]), ("threat", &["low"])] {
+            let mut notes = report(found, "");
+            notes["open_questions"] = json!([{"severity": "medium", "text": "who reads it?"}]);
+            notes["verdict"] = json!("BLOCK");
+            made.reports(axis, Some(&notes));
+        }
+        made.submit(&json!({})).await.expect("handed over");
+        assert_eq!(made.settled().await["phase"], "ready");
+        assert_eq!(made.calls().len(), 2, "it takes no round");
+        let asked = json!({"order": made.line.id});
+        let order = made.orders.page(Some(&asked)).expect("order")["order"].clone();
+        let status = made.orders.status(&made.line.thread()).expect("status");
+        let line = made.orders.page(None).expect("page")["open"][0].clone();
+        assert_eq!(line["remarks"], 5, "it can be merged from its line");
+        for (at, axis, left) in [(0, "logic", 3), (1, "threat", 2)] {
+            let mut facts = order["facts"].as_array().expect("facts").iter();
+            let ended = facts.find(|fact| fact["kind"] == "review_end" && fact["axis"] == axis);
+            let ended = ended.expect(axis);
+            let counts = (&ended["blocking"], &ended["remarks"]);
+            assert_eq!(counts, (&json!(0), &json!(left)), "{axis}");
+            for shown in [&order, &status] {
+                let of = |key: &str| shown["reviews"][at][key].as_array().expect(key).len();
+                assert_eq!(of("findings") + of("questions"), left, "{axis}");
+            }
+        }
+
+        made.line.commit("later.txt");
+        let shown = made.answer("left the notes").await;
+        assert_eq!(shown["phase"], "ready", "{shown}");
+        assert_eq!((made.read("logic"), made.read("threat")), (2, 1));
+        assert!(!made.intent("logic").contains("| Objection |"));
+    });
+}
+
+#[test]
+fn each_reviewer_knows_what_its_grades_do() {
+    run(async {
+        let made = Reviewed::new().await;
+        made.submit(&json!({})).await.expect("handed over");
+        made.settled().await;
+        for axis in ["logic", "threat"] {
+            let intent = made.intent(axis);
+            for part in [
+                "Only a finding or an open question graded `high` holds this change back, whatever your verdict",
+                "a part of the request that is not done, or something changed that the request says to leave",
+            ] {
+                assert!(intent.contains(part), "{part} is not in {intent}");
+            }
+        }
+    });
+}
+
+#[test]
+fn a_grade_that_fleet_does_not_know_counts_as_high() {
+    run(async {
+        let made = Reviewed::new().await;
+        made.reports("logic", Some(&report(&["critical", "low"], "")));
+        made.submit(&json!({})).await.expect("handed over");
+        let shown = made.settled().await;
+        let why = why_of(&shown, "review.logic");
+        assert!(
+            why.contains("round 1 of the logic review has 1 blocking"),
+            "{why}"
+        );
+        let status = made.orders.status(&made.line.thread()).expect("status");
+        let found = &status["reviews"][0]["findings"];
+        assert_eq!(found[0]["severity"], "high", "{found}");
+        assert_eq!(found[1]["severity"], "low", "{found}");
+    });
+}
+
+/// Puts a review on record as the Fleet before ADR 0072 did: its verdict holds the change,
+/// whatever the grade of what it found.
+fn blocked_before(made: &Reviewed, round: usize, severity: &str) {
+    let storage = &made.line.env.storage;
+    let order = storage.order(&made.line.id).expect("read").expect("order");
+    let seen = show(&made.orders, &made.line.id)["pull"].clone();
+    let end = json!({"axis": "logic", "status": "complete", "round": round, "run": round,
+        "head": seen["head"], "change": seen["change"], "family": "openai", "verdict": "BLOCK",
+        "findings": [{"severity": severity, "text": "it is slow"}], "questions": []});
+    let step = storage.step_order(&order, order.phase, "review_end", "daemon", &end);
+    assert!(step.expect("step"));
+}
+
+#[test]
+fn an_order_held_on_a_verdict_alone_goes_on_at_the_update() {
+    run(async {
+        for last in ["medium", "high", "critical"] {
+            let made = Reviewed::new().await;
+            made.reports("threat", Some(&report(&[], "")));
+            made.line.env.storage.set_paused(true).expect("paused");
+            made.submit(&json!({})).await.expect("handed over");
+            for (round, severity) in [(1, "medium"), (2, last)] {
+                blocked_before(&made, round, severity);
+                let said = json!({"findings": "it is not"});
+                made.submit(&said).await.expect("answered");
+            }
+            made.line.env.storage.set_paused(false).expect("resumed");
+            let shown = made.sweep().await;
+            assert_eq!((made.read("logic"), made.read("threat")), (0, 1), "{last}");
+            if last == "medium" {
+                assert_eq!(shown["phase"], "ready", "{shown}");
+                assert!(shown["hold"].is_null());
+            } else {
+                assert_eq!(shown["hold"], made.arbitration("1 blocking objection"));
+            }
+        }
+    });
+}
+
+#[test]
+fn a_review_that_an_earlier_fleet_told_more_is_read_as_it_is() {
+    run(async {
+        let again = "Objection 1: it is slow";
+        for (state, found, blocking, remarks) in [
+            ("answered", None, 0, 0),
+            ("stands", Some("medium"), 0, 1),
+            ("stands", Some("high"), 1, 0),
+        ] {
+            let made = Reviewed::new().await;
+            made.reports("threat", Some(&report(&[], "")));
+            let storage = &made.line.env.storage;
+            storage.set_paused(true).expect("paused");
+            made.submit(&json!({})).await.expect("handed over");
+            blocked_before(&made, 1, "medium");
+            made.submit(&json!({"findings": "it is not"}))
+                .await
+                .expect("answered");
+            let order = storage.order(&made.line.id).expect("read").expect("order");
+            let seen = show(&made.orders, &made.line.id)["pull"].clone();
+            let started = json!({"axis": "logic", "round": 2, "run": 2, "head": seen["head"],
+                "base": seen["fork"], "change": seen["change"], "family": "openai",
+                "runner": "codex", "asked": "m", "objections": 1});
+            let step = storage.step_order(&order, order.phase, "review", "daemon", &started);
+            assert!(step.expect("step"));
+            let mut done = settles(&[state]);
+            if let Some(severity) = found {
+                done["findings"] = json!([{"severity": severity, "text": again}]);
+                done["verdict"] = json!("BLOCK");
+            }
+            for (key, of) in [("base", "fork"), ("head", "head")] {
+                done[key] = seen[of].clone();
+            }
+            (done["axis"], done["reviewer_family"]) = (json!("logic"), json!("openai"));
+            let folder = format!("{}/orders/{}", made.line.env.dir, made.line.id);
+            std::fs::create_dir_all(&folder).expect("folder");
+            std::fs::write(format!("{folder}/logic-2.json"), done.to_string()).expect("report");
+            storage.set_paused(false).expect("resumed");
+            let later = Reviewed {
+                orders: made.line.orders(),
+                scripts: made.scripts.clone(),
+                line: made.line,
+            };
+            let shown = later.sweep().await;
+            assert_eq!(shown["phase"] == "ready", blocking == 0, "{state}: {shown}");
+            assert_eq!(later.read("logic"), 0, "{state}: its report was there");
+            let asked = json!({"order": later.line.id});
+            let order = later.orders.page(Some(&asked)).expect("order")["order"].clone();
+            let mut facts = order["facts"].as_array().expect("facts").iter();
+            let ended = facts.rfind(|fact| fact["kind"] == "review_end" && fact["axis"] == "logic");
+            let ended = ended.expect("its end");
+            let counts = (&ended["blocking"], &ended["remarks"]);
+            assert_eq!(counts, (&json!(blocking), &json!(remarks)), "{state}");
+        }
     });
 }
 
@@ -2923,10 +3094,7 @@ fn a_review_after_a_blocking_one_is_told_what_it_objected_to_and_no_answer() {
 fn an_objection_that_a_review_does_not_settle_blocks_again_in_its_first_words() {
     run(async {
         let made = Reviewed::new().await;
-        // It blocks, and grades or names nothing that does.
-        let mut blocks = report(&["medium"], "");
-        blocks["verdict"] = json!("BLOCK");
-        made.reports("logic", Some(&blocks));
+        made.reports("logic", Some(&report(&["high"], "")));
         let mut silent = report(&[], "");
         silent["verdict"] = json!("BLOCK");
         made.reports("threat", Some(&silent));
@@ -2943,12 +3111,12 @@ fn an_objection_that_a_review_does_not_settle_blocks_again_in_its_first_words() 
         stands["answer"] = json!(format!("{tests}\n\n{table}"));
         made.reports("threat", Some(&stands));
         let shown = made.answer("fixed").await;
-        assert!(made.intent("logic").contains(r#"1. "medium: a.rs breaks""#));
+        assert!(made.intent("logic").contains(r#"1. "high: a.rs breaks""#));
         assert!(made.intent("threat").contains("names nothing"));
         let status = made.orders.status(&made.line.thread()).expect("status");
         let [logic, threat] = [0, 1].map(|at| status["reviews"][at].clone());
         assert_eq!(logic["findings"], json!([]), "one that is new only");
-        let first = json!({"severity": "high", "text": "medium: a.rs breaks"});
+        let first = json!({"severity": "high", "text": "high: a.rs breaks"});
         assert_eq!(logic["questions"], json!([first]));
         assert_eq!(threat["findings"], json!([]), "the same one, counted once");
         let said = format!("stands: change.txt:1\n{again}");
@@ -2969,7 +3137,7 @@ fn an_objection_that_a_review_does_not_settle_blocks_again_in_its_first_words() 
         made.reports("logic", Some(&settles(&["answered"])));
         made.retry().await;
         // The same text, and what changed since it was first said.
-        for part in [r#"1. "medium: a.rs breaks""#, &blocked, r#": "fix.txt"."#] {
+        for part in [r#"1. "high: a.rs breaks""#, &blocked, r#": "fix.txt"."#] {
             assert!(made.intent("logic").contains(part), "{part}");
         }
     });
@@ -4923,9 +5091,7 @@ fn a_window_gets_the_words_of_an_agent_for_the_owner_to_arbitrate_and_no_other_t
         let asked = json!({"order": made.line.id});
         let full = || made.orders.page(Some(&asked)).expect("order")["order"].clone();
         let mine = "<b>MINE</b> [x](javascript:1)";
-        let mut blocks = report(&["low"], "");
-        blocks["verdict"] = json!("BLOCK");
-        made.reports("logic", Some(&blocks));
+        made.reports("logic", Some(&report(&["high", "low"], "")));
         made.answer(mine).await;
         assert!(full()["answer"].is_null(), "its agent has to answer");
         let read = made.line.head();
@@ -4951,16 +5117,16 @@ fn a_window_gets_the_words_of_an_agent_for_the_owner_to_arbitrate_and_no_other_t
         let ends = order["facts"].as_array().expect("facts").iter();
         let ends = ends.filter(|fact| fact["kind"] == "review_end");
         let mut ends: Vec<Value> = ends
-            .map(|end| json!([end["axis"], end["status"], end["blocking"]]))
+            .map(|end| json!([end["axis"], end["status"], end["blocking"], end["remarks"]]))
             .collect();
         ends.sort_by_key(ToString::to_string);
         assert_eq!(
             ends,
             [
-                json!(["logic", "complete", 1]),
-                json!(["logic", "complete", 1]),
-                json!(["threat", "complete", 0]),
-                json!(["threat", "void", null])
+                json!(["logic", "complete", 1, 0]),
+                json!(["logic", "complete", 1, 1]),
+                json!(["threat", "complete", 0, 0]),
+                json!(["threat", "void", null, null])
             ]
         );
         assert_eq!(page["open"][0]["tally"]["high"], 2);

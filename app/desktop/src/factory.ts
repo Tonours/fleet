@@ -84,6 +84,8 @@ export interface OrderRow {
    */
   pr: { number: number; url: string; weakened: string[]; checks?: Check[]; optional?: Optional; head?: string } | null;
   evidence: Piece[];
+  /** How much its last reviews found that holds nothing back. Older daemons leave it out. */
+  remarks?: number;
   /** Left out when its owner said nothing at the start. */
   expectations?: Expectation[];
   createdAt: number;
@@ -107,8 +109,9 @@ export interface OrderFact {
   axis?: string;
   round?: number;
   status?: string;
-  /** How much of what a review found stands in the way. An older daemon does not say it. */
+  /** How much of what a review found stands in the way, and how much does not. An older daemon does not say it. */
   blocking?: number;
+  remarks?: number;
 }
 
 export interface FullOrder extends OrderRow {
@@ -201,6 +204,7 @@ export type OrderAPI = {
 export const ordersOf = (n: number) => `${n} ${n > 1 ? 'ordres' : 'ordre'}`;
 export const improvementsOf = (n: number) => `${n} ${n > 1 ? 'améliorations' : 'amélioration'}`;
 export const objectionsOf = (n: number) => `${n} ${n > 1 ? 'objections graves' : 'objection grave'}`;
+export const remarksOf = (n: number) => `${n} ${n > 1 ? 'remarques' : 'remarque'}`;
 
 /** Where the study of the traces is, in one sentence. */
 export function studyState({ last, improvements }: Study, at: (ms: number) => string): string {
@@ -465,11 +469,11 @@ const reached: Record<OrderPhase, string> = {
 };
 
 /** One line of the journal. */
-export function factText({ kind, phase, axis: read, round, status, blocking }: OrderFact): string {
+export function factText({ kind, phase, axis: read, round, status, blocking, remarks }: OrderFact): string {
   const review = `Relecture ${axis(read ?? '')}`;
   if (kind === 'review') return `${review} lancée${round ? `, tour ${round}` : ''}`;
   if (kind === 'review_end') {
-    const found = blocking === undefined ? '' : ` : ${blocking ? objectionsOf(blocking) : 'rien de bloquant'}`;
+    const found = blocking === undefined ? '' : ` : ${blocking ? objectionsOf(blocking) : 'rien de bloquant'}${remarks ? `, ${remarksOf(remarks)}` : ''}`;
     return `${review} ${status === 'complete' ? 'rendue' : 'sans résultat'}${round ? `, tour ${round}` : ''}${found}`;
   }
   if (phase) return kind === 'phase' || kind === 'pull' ? reached[phase] : `${kinds[kind] ?? kind} · ${phases[phase]}`;

@@ -190,6 +190,9 @@ pub struct Row {
     thread_id: Option<String>,
     pr: Option<Pull>,
     evidence: Vec<Piece>,
+    /// How much its last reviews found that holds nothing back. An older daemon does not say it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    remarks: Option<u64>,
     /// None when its owner said nothing, and from an older daemon.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     expectations: Option<Vec<Expectation>>,
@@ -245,6 +248,9 @@ struct Fact {
     /// How much of what a review found stands in the way. An older daemon does not say it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     blocking: Option<u64>,
+    /// How much of it does not. An older daemon does not say it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    remarks: Option<u64>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -529,9 +535,11 @@ mod tests {
     fn what_a_contested_order_adds_crosses_or_is_left_out() {
         for (path, value) in [
             ("/open/0/pr/head", json!("def")),
+            ("/open/0/remarks", json!(3)),
             ("/order/pr/head", json!("def")),
             ("/order/reviews/0/head", json!("abc")),
             ("/order/facts/0/blocking", json!(0)),
+            ("/order/facts/0/remarks", json!(3)),
             ("/order/answer", json!("**Mended**")),
         ] {
             let (request, whole) = if path.starts_with("/open") {

@@ -287,8 +287,9 @@ GitHub nothing and moves nothing.
 - `mark` in a page names what it shows. Pass it as `after`, alone, to follow the orders: the first page comes as soon
   as it changes, or unchanged after 15 seconds. Older daemons give no `mark` and refuse `after`.
 - `threadId` in a row is the agent of the order. `checks` in its `pr` is each required check on the last commit read,
-  `passed`, `running`, `failed`, `skipped`, `missing` or `unread`. The daemon reads the PR of an order every minute,
-  and every 20 seconds while that order is `checking` or `ready`.
+  `passed`, `running`, `failed`, `skipped`, `missing` or `unread`. When the base branch requires none, it is each check
+  that reported, and `caution` says that they prove less. Otherwise `caution` is null, and older daemons leave it out.
+  The daemon reads the PR of an order every minute, and every 20 seconds while that order is `checking` or `ready`.
 - `lessons` in a page gives, for each project that has some, how many proposals its line waits on.
 - `study` in a page without `before` is what the last study of the traces found: `unread` closed orders out of `every`,
   the `last` one or null, and its `improvements`, each `open`, `started` with its `work`, or `dismissed`. Older daemons leave it out.

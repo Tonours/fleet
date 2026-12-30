@@ -6,7 +6,7 @@ The factory takes one request and carries it to a PR you only have to merge. Fle
 | --- | --- | --- |
 | **Plan** | the agent | A plan that is `READY` in Etabli's format. You are not asked to approve it |
 | **Code** | the agent | A draft PR, what it ran, and how the change answers the plan |
-| **Checks** | GitHub | The checks that the base branch requires, on the last commit |
+| **Checks** | GitHub | The checks that the base branch requires, on the last commit. [When it requires none](#when-the-base-requires-no-check), every one that reported |
 | **Review** | another model family | One Logic review and, when the change needs it, one Threat review. Two rounds at most |
 | **Merge** | you | On GitHub. Fleet never merges the PR of an order |
 
@@ -16,7 +16,7 @@ No model decides where an order stands. The daemon reads the plan, the PR, the c
 
 1. Install Etabli's workflow in the Claude home, as `workflow/`. Orders read `workflow/runtime/factory-recipe.json` there, and reviews run `scripts/run-reviewer` beside it.
 2. Log in at least two of the reviewers of Etabli's pool, such as Claude Code and Codex. The one that reviews is never of a family that wrote the change.
-3. On GitHub, have a rule on the default branch require at least one check. Without one, Fleet holds the order: nothing would prove the change. You need not administer the repository: GitHub gives the names of these checks to anyone who may write to it
+3. On GitHub, have a rule on the default branch require its checks, when you may add one. [Without it](#when-the-base-requires-no-check) an order proves less. To follow the rule Fleet needs write access alone: GitHub gives the names of these checks to anyone who may write to the repository.
 4. Add `orders: true` to the project's file ([Configuration](configuration.md#projects)), then restart the daemon.
 5. On the first order, look at the agent's pane: Claude Code asks once whether you trust the repository, and the agent starts after your answer.
 
@@ -32,6 +32,15 @@ Then leave it. Fleet wakes the agent when something is its to give, asks the rev
 
 Put one aside with **Suspendre…**, or [`fleet order suspend`](cli.md#fleet-order-suspend-and-fleet-order-resume): it costs nothing more until you take it up again.
 
+## When the base requires no check
+
+Adding the rule takes an administrator. Without it, every check and status that reported on the last commit of the PR counts instead ([ADR 0067](adr/0067-without-a-required-check-every-check-that-reported-counts.md)).
+
+- They passed when all are over, none failed and one at least passed. A skipped one counts for nothing.
+- GitHub never says how many checks will come. So Fleet waits while a workflow runs, then until nothing changed for a minute, and three minutes at least. A check that comes later still counts, until the merge.
+- The order says from its start that this proves less: a check that the PR removes or turns off would not be missed. When the PR changes files of the CI, the order names them. Read them before you merge.
+- When no check came after ten minutes, the order is held.
+
 ## What an order costs
 
 Fleet counts the tokens of an order that no cache gave, in the whole and in each step: those of its agent, from its transcripts, and those of its reviewers, from their reports ([ADR 0063](adr/0063-an-order-counts-the-tokens-it-used.md)). [**Usine**](desktop.md#usine) shows them, and `cost` in `fleet order show <id>`. The count of an open order is renewed every five minutes. Once the order closes, it stays on record.
@@ -46,7 +55,7 @@ Fleet counts the tokens of an order that no cache gave, in the whole and in each
 | Reason | What to do |
 | --- | --- |
 | Its agent asks for a reserved path, such as `.github` | Do that part yourself, or abandon the order |
-| No required check on the base branch | Add the rule on GitHub |
+| No check ran, and the base branch requires none | Take the PR out of draft if its CI skips drafts, start a workflow on its branch, or add one to the base branch and merge that branch into the PR. The order then goes on by itself |
 | Two reviewers failed | Mend why, such as an expired login, then `fleet order retry` |
 | Three wakes brought nothing | Look at the thread, then `fleet order retry` |
 | The PR was closed, or the branch has several | Reopen or close the right one, or abandon the order |

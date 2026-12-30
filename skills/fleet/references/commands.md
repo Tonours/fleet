@@ -129,7 +129,7 @@ Accepted from the owner's shell, any open session of `chief-of-staff` (exchange 
 - `fleet schedule show <id>`: a routine's recent runs; its editable fields and revision only for the OS owner.
 - `fleet thread prune [--older-than 1d] [--dry-run] [--force] [--after <thread-id>]`: you or the chief's exchange pane only (`thread prune refused: only the owner or chief-of-staff prunes threads`); its one-shot, a specialist, a coordinator and a worker are refused. Forget old resolved thread metadata and unreferenced ended sessions; files, worktrees and branches stay. Dry-run first. `--force` forgets metadata only and never overrides age, live sessions, pending work, open tickets or children.
 
-- `fleet order show [<order-id>]`: you, the chief's exchange pane or its Desktop turn. The orders that go on and the `projects` that take some, or one order with its evidence and steps. It only reads.
+- `fleet order show [<order-id>]`: you, the chief's exchange pane or its Desktop turn. The orders that go on and the `projects` that take some, or one order with its evidence and steps. `caution` says that its proof is weaker: its base branch requires no check on GitHub. It only reads.
 
 Owner's terminal only, outside every Fleet pane; every model session is refused:
 

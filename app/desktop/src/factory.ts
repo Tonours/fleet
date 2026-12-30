@@ -28,7 +28,7 @@ export interface Tally {
   retries: number;
 }
 
-/** A required check on the last commit of a PR. */
+/** A check on the last commit of a PR: a required one, or any that reported when none is required. */
 export interface Check {
   name: string;
   state: 'passed' | 'running' | 'failed' | 'skipped' | 'missing' | 'unread';
@@ -49,6 +49,8 @@ export interface OrderRow {
   hold: string | null;
   /** Why its owner put it aside. */
   suspended?: string | null;
+  /** What makes its proof weaker than a rule on GitHub would. Older daemons leave it out. */
+  caution?: string | null;
   /** What the daemon can do of it now. Older ones leave it out. */
   acts?: string[];
   /** The PR was not read again since the daemon started, or could not be. */
@@ -232,9 +234,20 @@ const said: [RegExp, (...values: string[]) => string][] = [
   [/^PR #(\d+) is closed: reopen it or abandon the order$/, (n) => `La PR #${n} est fermée. Rouvre-la ou abandonne l’ordre`],
   [/^its branch has (\d+) open PRs: keep one$/, (n) => `Sa branche a ${n} PR ouvertes. Gardes-en une seule`],
   [/^it changes (.+), which no order may: put it back .+$/, (path) => `Il touche ${path}, réservé. Son agent doit le remettre comme il était, ou te demander`],
+  // An older daemon holds every order of such a branch.
   [
     /^(.+) requires no status check, so nothing proves the change: add a rule on GitHub$/,
     (base) => `${base} n’exige aucun contrôle, rien ne prouve donc le changement. Ajoute une règle sur GitHub`,
+  ],
+  [
+    /^no check ran on PR #(\d+) and (.+) requires none, so nothing proves the change\. .+$/s,
+    (n, base) =>
+      `Aucun contrôle n’a tourné sur la PR #${n}, et ${base} n’en exige aucun. Rien ne prouve donc le changement. Sans être administrateur, tu peux sortir la PR du brouillon si sa CI ignore les brouillons, lancer un workflow sur sa branche, ou en ajouter un à ${base} puis reprendre ${base} dans la branche. L’ordre repart seul dès qu’un contrôle apparaît`,
+  ],
+  [
+    /^(.+) requires no check on GitHub, so every one that reports on the PR counts instead\. .+$/s,
+    (base) =>
+      `Preuve plus faible : ${base} n’exige aucun contrôle sur GitHub. Fleet compte tous ceux qui tournent sur la PR, mais ne verrait pas qu’elle en retire ou en désactive un`,
   ],
   [
     /^its agent was woken once and .+$/,
@@ -278,10 +291,14 @@ const said: [RegExp, (...values: string[]) => string][] = [
   [/^(.+) moved: merge it into the branch$/, (base) => `${base} a avancé, la branche doit la reprendre`],
   [/^this version of Fleet does not record it yet$/, () => 'Cette version de Fleet ne sait pas encore le vérifier'],
   [/^no check (.+) requires is known$/, (base) => `Aucun contrôle exigé par ${base} n’est connu`],
+  [/^no check has run yet$/, () => 'Aucun contrôle n’a encore tourné'],
+  [/^no check ran on this commit$/, () => 'Aucun contrôle n’a tourné sur ce commit'],
+  [/^(.+) requires no check: (\d+) passed on this commit$/, (base, n) => `${base} n’exige aucun contrôle, ${plural(n, 'est passé', 'sont passés')} sur ce commit`],
+  [/^(\d+) passed, and another can still come$/, (n) => `${plural(n, 'contrôle passé', 'contrôles passés')}, un autre peut encore arriver`],
   [/^(.+) was skipped, which is no pass$/, (names) => `${names} a été sauté, ce qui ne prouve rien`],
   [/^(.+) is among too many checks to read$/, (names) => `${names} se perd parmi trop de contrôles`],
   [/^(.+) has not run on this commit$/, (names) => `${names} n’a pas tourné sur ce commit`],
-  [/^round (\d+) starts once the required checks pass$/, (n) => `Le tour ${n} commence quand les contrôles passent`],
+  [/^round (\d+) starts once the (?:required )?checks pass$/, (n) => `Le tour ${n} commence quand les contrôles passent`],
   [/^round (\d+) runs$/, (n) => `Tour ${n} en cours`],
   [/^the review starts once this version .+$/, () => 'Commence quand l’agent remet cette version'],
   [

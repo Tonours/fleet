@@ -170,6 +170,7 @@ impl Orders {
             "action": shown["next"]["action"],
             "hold": if closed { Value::Null } else { shown["hold"].clone() },
             "suspended": if closed { Value::Null } else { shown["suspended"].clone() },
+            "caution": shown["caution"],
             "acts": acts,
             "stale": shown["stale"],
             "thread": shown["thread"]["state"],

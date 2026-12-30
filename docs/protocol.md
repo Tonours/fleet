@@ -440,7 +440,7 @@ version. Parameters below are required unless marked optional. Use the
 | `ask-thread` | `session` | `thread`, `request`, optional boolean `wait` | Ask record with its current status | `internal` |
 | `automation-acknowledge` | `owner` | `event` | `event`, `outcome` | `internal` |
 | `automation-list` | `owner` | None | `automations`, `orphanRuns` | `internal` |
-| `board` | `any` | None | Daemon board snapshot read by `fleet topo`, `fleet topo --json` and the herdr app mod; the handler refuses an ended session and an unverified caller | `internal` |
+| `board` | `any` | None | Daemon board snapshot read by `fleet topo`, `fleet topo --json` and the herdr app mod; the handler refuses an ended session and an unverified caller. `args` of a proposal is `null` for a session that may neither decide nor recall it | `internal` |
 | `config-put` | `any` | `file`, `content` | Configuration change or proposed change | `internal` |
 | `config-remove` | `any` | `file` | Configuration removal or proposed change | `internal` |
 | `config-show` | `owner` | `file` | `file`, `content`; the handler further limits reads to the owner and chief-of-staff | `internal` |

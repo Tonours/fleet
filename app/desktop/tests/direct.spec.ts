@@ -211,6 +211,26 @@ for (const width of [1512, 900])
     expect(stays.top).toBe(stays.before);
     await view(1e6);
     expect((await more('Je pousse.')).left).toBeLessThan(2);
+
+    /** A busy window tells that they are back there after the agent went on. */
+    await view((await view()).top - 300);
+    await talk(page).evaluate((el) => {
+      addEventListener('scroll', (event) => event.stopImmediatePropagation(), { capture: true, once: true });
+      el.scrollTop = el.scrollHeight;
+    });
+    await more('Je relis.');
+    await talk(page).dispatchEvent('scroll');
+    expect((await view()).left).toBeLessThan(2);
+
+    /** Past the end as it was, and still far from the new one, they read. */
+    const { top: ended } = await view();
+    await view(ended - 300);
+    await talk(page).evaluate((el, to) => {
+      addEventListener('scroll', (event) => event.stopImmediatePropagation(), { capture: true, once: true });
+      (el.firstElementChild as HTMLElement).style.minHeight = `${el.scrollHeight + 4000}px`;
+      el.scrollTop = to;
+    }, ended + 1000);
+    expect((await view()).top).toBe(ended + 1000);
   });
 
 test('A message that cannot leave stays in the field, under the reason, until it is written again', { tag: '@flow' }, async ({ page }) => {

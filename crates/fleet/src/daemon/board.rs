@@ -17,6 +17,7 @@ use crate::exec::join_all;
 use crate::harness::transcripts::{Homes, TurnCache};
 use crate::harness::trust::{TrustReader, create_trust_reader};
 use crate::health::{Outcome, Recorder, Span};
+use crate::peer::caller::Caller;
 use crate::runtime::AgentStatus;
 use crate::sources::review_watch::ReviewWatch;
 use crate::sources::routines::Routines;
@@ -542,6 +543,48 @@ fn next_phase(current: &mut Option<Span>, health: Option<&Recorder>, name: &str)
 
 pub async fn board_snapshot(deps: &BoardDeps) -> CallResult<Value> {
     snapshot_with_window(deps, None).await
+}
+
+/// The snapshot as `caller` may read it.
+pub async fn board_for(deps: &BoardDeps, caller: &Caller) -> CallResult<Value> {
+    let mut snapshot = board_snapshot(deps).await?;
+    withhold_arguments(&deps.storage, caller, &mut snapshot)?;
+    Ok(snapshot)
+}
+
+/// What a proposal holds goes only to who may see it (`sees_arguments`).
+pub fn withhold_arguments(
+    storage: &Storage,
+    caller: &Caller,
+    snapshot: &mut Value,
+) -> CallResult<()> {
+    if matches!(caller, Caller::Owner) {
+        return Ok(());
+    }
+    for list in ["unknown", "proposals"] {
+        let Some(rows) = snapshot["needsYou"][list]["items"].as_array_mut() else {
+            continue;
+        };
+        for row in rows {
+            let id = row["id"].as_str().unwrap_or_default();
+            // The snapshot may be older than the record: once it is pruned, nobody is known to see it.
+            let proposal = storage.proposal(id)?;
+            if let Some(proposal) = &proposal
+                && super::routing::sees_arguments(storage, caller, proposal)?
+            {
+                continue;
+            }
+            if row.get("args").is_some() {
+                row["args"] = Value::Null;
+            }
+            row["summary"] = json!(
+                proposal
+                    .as_ref()
+                    .map_or(String::new(), super::proposals::bare_summary)
+            );
+        }
+    }
+    Ok(())
 }
 
 pub(super) async fn snapshot_with_window(

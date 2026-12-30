@@ -2236,6 +2236,19 @@ mod tests {
 }
 
 #[test]
+fn escalation_text_reaches_the_daemon_as_typed() {
+    for typed in ["It's ready.", "L’été est là.", r"JSON writes ' as \u0027"] {
+        let args = ["escalate", "q1", "--text", typed, "--recommend-text", typed];
+        let params = parse(&args.map(String::from))
+            .ok()
+            .and_then(|call| call.params)
+            .expect("escalation");
+        assert_eq!(params["text"], typed);
+        assert_eq!(params["recommendText"], typed);
+    }
+}
+
+#[test]
 fn group_questions_needs_only_one_inline_command() {
     let parse_group =
         |args: &[&str]| parse(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>());

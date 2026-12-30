@@ -1,0 +1,4 @@
+<resources>
+    <!-- What the page itself draws behind the bars: surface-subtle in style.css. -->
+    <color name="bars">#fafafa</color>
+</resources>

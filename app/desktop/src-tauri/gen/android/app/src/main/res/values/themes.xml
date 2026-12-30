@@ -1,3 +1,5 @@
 <resources>
-    <style name="Theme.fleet_desktop" parent="Theme.Material3.DayNight.NoActionBar" />
+    <style name="Theme.fleet_desktop" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:windowBackground">@color/bars</item>
+    </style>
 </resources>

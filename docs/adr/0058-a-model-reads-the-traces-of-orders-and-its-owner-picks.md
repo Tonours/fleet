@@ -9,7 +9,7 @@ affected_components: [crates/fleet/src/daemon/orders/study.rs, crates/fleet/src/
 
 Fleet counts the troubles it has a rule for ([ADR 0057](0057-a-line-learns-only-by-its-owner.md)). It does not see an agent that looks for the same command in five orders, a brief that misleads each reader, or a test that everyone runs twice. That is in the traces of the agents, which nobody reads. The owner wants the factory to improve from them, and to keep the decision.
 
-**A model reads, once for ten orders.** When ten closed orders were read by no study, Fleet runs Etabli's `scripts/factory-study` on them. The owner can ask for one before. The script condenses the traces on this machine, takes known secrets and personal names out, and asks one reviewer of Etabli's pool. A study that fails is not asked for again before another order closes.
+**A model reads, once for ten orders.** When ten closed orders were read by no study, Fleet runs Etabli's `scripts/factory-study` on them. The owner can ask for one before. The script condenses the traces on this machine, takes known secrets, e-mail addresses and the login of this machine out, and asks the model that Etabli names for it. The names of other people can stay. A study that fails is not asked for again before another order closes.
 
 **It names three improvements at most, each with its proof.** An improvement has a cause, a request ready to give to an agent, a way to see that it helped, and quotes. The script drops the ones whose quotes are not in the traces.
 

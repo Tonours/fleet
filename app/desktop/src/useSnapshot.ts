@@ -8,6 +8,7 @@ import { drawWithFirstDecision } from './firstDecision';
 import { invoke } from '@tauri-apps/api/core';
 import { failureOf, type Failure, type Snapshot, type Target } from './board';
 import { onReturn } from './phone';
+import { presses } from './presses';
 
 interface Reading {
   board: Snapshot | null;
@@ -43,7 +44,7 @@ export function useSnapshot() {
   const actions = useMemo(() => ({
     denyPrivate: () => {},
     stop: (_reason: Failure) => {},
-    refresh: () => {},
+    refresh: async () => {},
   }), [target]);
 
   useLayoutEffect(() => {
@@ -62,6 +63,7 @@ export function useSnapshot() {
     let lastFailure: 'busy' | 'connection' | null = null;
     let readAt = Date.now();
     let slow: ReturnType<typeof setTimeout>;
+    const asked = presses();
     const started = takeFirstRead();
     let drawn = false;
     let first = target === 'local' && !document.hidden ? started : undefined;
@@ -103,7 +105,7 @@ export function useSnapshot() {
       const terminal = error === 'refused' || error === 'incompatible' || error === 'invalidated';
       // Local dates can change at midnight or when the system timezone changes.
       const payload = next && JSON.stringify({ ...next, at: [new Date(next.at).toDateString(), Intl.DateTimeFormat().resolvedOptions().timeZone] });
-      const unchanged = next && payload === fingerprint && !next.desktop?.feed.reset && !lastFailure && !manual;
+      const unchanged = next && payload === fingerprint && !next.desktop?.feed.reset && !lastFailure && !asked.some;
       if (next && unchanged && main.scrollTop === 0) {
         clock.publish(next.at);
         pending = false;
@@ -151,6 +153,7 @@ export function useSnapshot() {
         main.scrollTop += anchor.getBoundingClientRect().top - offset;
       }
       pending = false;
+      asked.end();
 
       if (terminal) { stopped = true; return; }
       if (error) {
@@ -177,8 +180,13 @@ export function useSnapshot() {
       context.current = {};
       setLoading(false);
       setReading({ board: null, error: reason });
+      asked.end();
     };
-    actions.refresh = () => void read(true);
+    actions.refresh = () => {
+      const over = asked.wait();
+      void read(true);
+      return over;
+    };
     function visibility() {
       clearTimeout(timer);
       if (!document.hidden) void read();
@@ -197,7 +205,9 @@ export function useSnapshot() {
       document.removeEventListener('visibilitychange', visibility);
       active = false;
       main.scrollTop = 0;
-      actions.stop = actions.refresh = () => {};
+      actions.stop = () => {};
+      actions.refresh = async () => {};
+      asked.end();
       clearTimeout(timer);
       clearTimeout(slow);
     };

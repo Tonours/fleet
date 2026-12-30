@@ -250,6 +250,8 @@ test('The button that sends stays full and as wide, and what follows the card mo
   const before = await shown();
   await send.click();
   await expect(send).toHaveText(/Envoi…/);
+  await expect(send.locator('[data-part=turning]')).toBeVisible();
+  await expect(send).toBeFocused();
   expect(await shown()).toEqual(before);
   await send.click({ force: true });
   expect(answer.calls()).toBe(1);

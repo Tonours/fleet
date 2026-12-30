@@ -245,6 +245,7 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
     return () => {
       active = false;
       window.clearTimeout(timer);
+      setLoading(false);
     };
   }, [due, older, often, moved, extended, attempt]);
 
@@ -477,10 +478,10 @@ export type Dialogue = ReturnType<typeof useAgentDialogue>;
  */
 export function halts(dialogue: Dialogue, focus: () => void): ReactNode {
   const { text, ready, kept, send, forget, warn, call, pending, missing, error, unsaved, readFailed, locked, closed, offered, retry } = dialogue;
-  const way = (label: string, act: () => void, off = false) => (
+  const way = (label: string, act: () => unknown, off = false) => (
     <Button variant="link" className="border-0 p-0 text-foreground phone:min-h-11" disabled={off} onClick={firstClick(() => {
       focus();
-      act();
+      return act();
     })}>
       {label}
     </Button>
@@ -494,8 +495,8 @@ export function halts(dialogue: Dialogue, focus: () => void): ReactNode {
         ...(why ? [why, 'Un envoi en cours peut encore arriver.'] : []),
       ].join(' ')}>
         <div className="flex flex-wrap gap-x-4">
-          {way('Vérifier le reçu', () => void send(true), !!call)}
-          {missing && text && way('Réessayer le même envoi', () => void send(false), locked || !ready)}
+          {way('Vérifier le reçu', () => send(true), !!call)}
+          {missing && text && way('Réessayer le même envoi', () => send(false), locked || !ready)}
           {why && way('Quitter la vérification', () => {
             try {
               forget(pending);

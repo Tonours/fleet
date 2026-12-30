@@ -33,7 +33,7 @@ function outcome({ source, counts: { checked, notTrusted, unresolved } }: Access
   return `Claude Code fait confiance ${checked > 1 ? `aux ${checked} accès vérifiés` : 'au seul accès vérifié'}.`;
 }
 
-function Entry({ row, read, busy, open }: { row: AccessRow; read: string; busy: boolean; open: () => void }) {
+function Entry({ row, read, busy, open }: { row: AccessRow; read: string; busy: boolean; open: () => unknown }) {
   return (
     <li className="border-t border-border first:border-t-0">
       <Button variant="ghost" size="row" className="scroll-my-1 py-3 focus:bg-accent" data-reference={row.reference} aria-disabled={busy} onClick={open}>
@@ -210,12 +210,13 @@ export function Access({ scope, connection, openQueue, close }: Props) {
               variant="outline"
               data-part="reload"
               aria-disabled={busy || !connection}
-              onClick={() => void first()}
+              during="Vérification…"
+              onClick={first}
             >
               Vérifier à nouveau
             </Button>
             {list?.next && (
-              <Button variant="outline" aria-disabled={busy} onClick={() => void next()}>
+              <Button variant="outline" aria-disabled={busy} during="Lecture…" onClick={next}>
                 Afficher la suite
               </Button>
             )}
@@ -249,7 +250,7 @@ export function Access({ scope, connection, openQueue, close }: Props) {
           {shown > 0 && (
             <ul aria-label="Accès sans confiance" aria-busy={busy} className="m-0 list-none p-0">
               {list.rows.map((row) => (
-                <Entry key={row.reference} row={row} read={read} busy={busy} open={() => void activate(row)} />
+                <Entry key={row.reference} row={row} read={read} busy={busy} open={() => activate(row)} />
               ))}
             </ul>
           )}

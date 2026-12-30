@@ -170,12 +170,13 @@ export function Blockages({ scope, connection, openQueue, close }: Props) {
             variant="outline"
             data-part="reload"
             aria-disabled={busy || !connection}
-            onClick={() => void first()}
+            during="Relevé…"
+            onClick={first}
           >
             Relever à nouveau
           </Button>
           {list?.next && (
-            <Button variant="outline" aria-disabled={busy} onClick={() => void next()}>
+            <Button variant="outline" aria-disabled={busy} during="Lecture…" onClick={next}>
               Afficher la suite
             </Button>
           )}

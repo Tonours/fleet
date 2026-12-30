@@ -298,6 +298,40 @@ test('G8 · distinguish and copy colliding tested and historical heads', { tag: 
   await expect(dialog.getByText('Révision ' + other.slice(0, 12), { exact: true })).toBeVisible();
 });
 
+test('lifting the block of a lost publication waits on its button', { tag: '@flow' }, async ({ page }) => {
+  const { dialog, peer, holdRequest } = await result(page);
+  peer.flags.rejectedPatch = true;
+  await dialog.getByText('Préparer la section Vérifications').click();
+  await dialog.getByRole('button', { name: 'Publier sur la PR' }).click();
+  await dialog.getByRole('button', { name: 'Vérifier la publication' }).click();
+  const held = holdRequest('proof');
+  await dialog.getByRole('button', { name: 'Relire la PR et lever le blocage' }).click();
+  const waits = dialog.locator('button[data-waiting]');
+  await expect(waits).toHaveAccessibleName('Lecture…');
+  await expect(waits).toBeFocused();
+  held.pass();
+  await expect(dialog.getByRole('heading', { name: 'Publication non retrouvée' })).toHaveCount(0);
+  await expect(dialog.getByText('Préparer la section Vérifications')).toBeVisible();
+});
+
+test('the wait of a publication ends with its button', { tag: '@flow' }, async ({ page }) => {
+  const { dialog, holdRequest } = await result(page);
+  await dialog.getByText('Préparer la section Vérifications').click();
+  const sent = holdRequest('proof');
+  await dialog.getByRole('button', { name: 'Publier sur la PR' }).press('Enter');
+  const waits = dialog.locator('button[data-waiting]');
+  await expect(waits).toHaveAccessibleName('Publication…');
+  await expect(waits).toBeFocused();
+  sent.pass();
+  const read = holdRequest('proof');
+  await expect.poll(read.waiting).toBe(true);
+  await expect(dialog.getByRole('button', { name: 'Préparer la section Vérifications' })).toBeVisible();
+  await expect(waits).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest('[role=dialog]'))).toBe(true);
+  read.pass();
+  await expect(dialog.getByRole('button', { name: 'Préparer la section Vérifications' })).toBeEnabled();
+});
+
 test('G8 · reconnecting cannot restore consent to publish', { tag: '@flow' }, async ({ page }) => {
   await page.clock.install();
   const { dialog, chat, state } = await result(page);

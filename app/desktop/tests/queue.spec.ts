@@ -290,6 +290,22 @@ test('G5a · a restart on the same database erases the list', { tag: '@flow' }, 
   expect(queue.calls).toHaveLength(1);
 });
 
+test('G5a · a restart ends the wait of a list asked for again', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  const { queue, holdRequest } = await start(page);
+  await consult(page);
+  const held = holdRequest('attention');
+  await reload(page).click();
+  const waits = view(page).locator('button[data-waiting]');
+  await expect(waits).toHaveCount(1);
+  queue.restart();
+  await page.clock.runFor(6_000);
+  await expect(view(page).getByText(/Fleet a redémarré ou la connexion a changé/)).toBeVisible();
+  await expect(waits).toHaveCount(0);
+  await reload(page).click();
+  await expect.poll(held.calls).toBe(2);
+});
+
 test('G5a · a restart the board has not shown yet refuses every old row', { tag: '@flow' }, async ({ page }) => {
   const { queue } = await start(page);
   await consult(page);

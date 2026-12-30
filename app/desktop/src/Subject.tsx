@@ -382,7 +382,7 @@ function Exchange({
               className="mb-1 grid min-w-0 gap-3 text-sm text-muted-foreground empty:hidden [&_.reading-copy]:text-sm [&_.reading-copy]:text-muted-foreground"
             >
               {earlier && (
-                <Button variant="outline" className="w-fit" disabled={dialogue.loading || !!call || !reads} onClick={dialogue.before}>
+                <Button variant="outline" className="w-fit" disabled={!!call || !reads} waiting={dialogue.loading && 'Lecture…'} onClick={dialogue.before}>
                   Messages précédents
                 </Button>
               )}

@@ -26,6 +26,7 @@ import { cn } from '#lib/utils';
 import { composing, exchange, operationId } from './dialogue';
 import { bringBack, broughtBack, holds, questionsOf } from './inView';
 import { ThreadLinks } from './Markdown';
+import { presses } from './presses';
 import { takeFirstDecision } from './firstDecision';
 import { singleKeys, useSingleKeys } from './singleKeys';
 import { agentOf, type Waiting } from './waiting';
@@ -467,7 +468,7 @@ function Conflict({
 }: {
   view: Detail;
   old?: Draft['previous'];
-  open: (id: string) => void;
+  open: (id: string) => unknown;
   headingLevel?: 'h1' | 'h2';
   headingRef?: Ref<HTMLHeadingElement>;
 }) {
@@ -485,7 +486,7 @@ function Conflict({
           .filter((q) => q.status === 'open' && q.canReview !== false)
           .map((q) => (
             <div key={q.id}>
-              <Button variant="outline" className="text-left wrap-anywhere" onClick={() => open(q.id)}>
+              <Button variant="outline" className="text-left wrap-anywhere" during="Ouverture…" onClick={() => open(q.id)}>
                 Revoir · {q.text}
               </Button>
             </div>
@@ -641,6 +642,7 @@ export function Decision({
   const loading = useRef(false);
   const sending = useRef(false);
   const reading = useRef(0);
+  const [asked] = useState(presses);
   /** The owner waits: for what shows first, for a reading that they asked for, or for a send. */
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
@@ -691,7 +693,7 @@ export function Decision({
 
   function open(nextId: string) {
     if (close) close({ id, draft, conflict, refused }, nextId);
-    else if (conflict) void load(nextId);
+    else if (conflict) return press(nextId);
     else show(nextId);
   }
 
@@ -748,20 +750,19 @@ export function Decision({
     setReceipt(r);
     onAnswered?.(r, answered?.detail.id === id ? answered : undefined, sent);
   }
-  /** The reading on its way is of no use any more. */
+  /** The reading on its way is of no use any more: whoever pressed for it waits no longer. */
   function dropReading() {
     reading.current++;
     loading.current = false;
+    asked.end();
   }
+  const press = (follow?: string) => Promise.race([load(follow), asked.wait()]);
   /** One that comes with a poll is quiet: what shows stays as it is until the reply. One that the owner asks for takes its place. */
   async function load(follow?: string, quiet = false) {
     if (idle || (quiet && loading.current) || sending.current || scope.disabled) return;
     const request = ++reading.current;
     loading.current = true;
-    if (!quiet || !context) {
-      setBusy(true);
-      setProblem('');
-    }
+    if (!quiet || !context) setBusy(true);
     try {
       const op = operation ?? receipt?.operation;
       const verified = initial.current;
@@ -775,6 +776,7 @@ export function Decision({
           target.id !== follow ||
           (target.state === 'open' && !target.questions.length)
         ) throw new Error('Unexpected successor');
+        setProblem('');
         show(follow, target);
         return;
       }
@@ -1006,7 +1008,7 @@ export function Decision({
   );
 
   const retryButton = (problem || operation) && !inFlight && !scope.disabled && (
-    <Button variant="outline" disabled={busy} onClick={() => void load()}>
+    <Button variant="outline" disabled={busy} during={operation ? 'Vérification…' : 'Lecture…'} onClick={() => press()}>
       {operation ? 'Vérifier l’envoi' : 'Recharger'}
     </Button>
   );
@@ -1093,12 +1095,12 @@ export function Decision({
               headingRef={inlineHeading}
               view={conflict}
               old={draft && { questions: draft.detail.questions, answers: draft.answers }}
-              open={(target) => (target === id ? void load() : open(target))}
+              open={(target) => (target === id ? press() : open(target))}
             />
             <div className="flex flex-wrap items-center gap-2">
               {retryButton}
               {conflict.successor && (
-                <Button variant="default" disabled={busy || scope.disabled} onClick={() => open(conflict.successor!)}>
+                <Button variant="default" disabled={busy || scope.disabled} during="Ouverture…" onClick={() => open(conflict.successor!)}>
                   Ouvrir la version actuelle
                 </Button>
               )}
@@ -1210,10 +1212,10 @@ export function Decision({
             <p role="status" className={limit}>
               {operation
                 ? 'Vérification de l’envoi…'
-                : busy
-                  ? 'Lecture en cours…'
-                  : problem
-                    ? ''
+                : problem
+                  ? ''
+                  : busy
+                    ? 'Lecture en cours…'
                     : 'Décision en attente de chargement.'}
             </p>
             {retryButton}
@@ -1356,7 +1358,7 @@ export function Decision({
           <Conflict
             view={conflict}
             old={draft && { questions: draft.detail.questions, answers: draft.answers }}
-            open={(target) => (target === id ? void load() : open(target))}
+            open={(target) => (target === id ? press() : open(target))}
           />
         ) : scope.disabled && (operation || !view) ? (
           <Offline sent={!!operation} draft={peek(scope, id, memory)} />

@@ -280,7 +280,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
           })}
         </ul>
         {view === 'closed' && past.next && (
-          <Button variant="ghost" className="mt-1 -ml-3" aria-disabled={orders.busy || offline} onClick={() => void orders.more()}>
+          <Button variant="ghost" className="mt-1 -ml-3" aria-disabled={orders.busy || offline} during="Lecture…" onClick={orders.more}>
             Plus anciens
           </Button>
         )}
@@ -373,7 +373,13 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
     );
 
   return (
-    <section aria-label="Usine" data-part="factory" className="column scroller h-full min-w-0 wrap-anywhere [overflow-anchor:none]">
+    <section
+      aria-label="Usine"
+      data-part="factory"
+      // Without a connection, nothing says that it still goes on.
+      data-offline={offline || undefined}
+      className="column scroller h-full min-w-0 wrap-anywhere [overflow-anchor:none] data-offline:**:data-[part=turning]:animate-none"
+    >
       <header data-part="factory-head">
         <h1
           tabIndex={-1}

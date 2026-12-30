@@ -33,7 +33,7 @@ export function ProposalDetail({
   proposal: Proposal;
   at: number;
   busy: boolean;
-  decide: (verdict: Verdict) => void;
+  decide: (verdict: Verdict) => unknown;
 }) {
   const [reason, setReason] = useState<RejectReason | ''>('');
   const [note, setNote] = useState('');
@@ -103,24 +103,26 @@ export function ProposalDetail({
       )}
       <div className="flex flex-wrap gap-2 border-t border-border pt-4">
         <AlertDialog
-          trigger={<Button variant="default" aria-disabled={busy}>Approuver…</Button>}
+          trigger={<Button variant="default" disabled={busy}>Approuver…</Button>}
           title="Approuver cette proposition ?"
           action="Approuver"
           variant="default"
           disabled={busy}
+          during="Envoi…"
           confirm={() => decide({ act: 'approve' })}
         >
           <p className="m-0 text-muted-foreground">{effectOf(proposal.tool)}</p>
         </AlertDialog>
         <AlertDialog
           trigger={
-            <Button variant="outline" aria-disabled={busy}>
+            <Button variant="outline" disabled={busy}>
               Refuser…
             </Button>
           }
           title="Refuser cette proposition ?"
           action="Refuser"
           disabled={busy || !reason || !!extra}
+          during="Envoi…"
           confirm={() => reason && decide({ act: 'reject', reason, ...(note.trim() && { note: note.trim() }) })}
         >
           <p className="m-0 text-muted-foreground">Fleet n’exécute rien et garde ta raison.</p>

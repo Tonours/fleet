@@ -242,9 +242,10 @@ export function PersonalDetail({
               variant="ghost"
               className="-mr-3 shrink-0"
               disabled={busy || stale}
+              during="Lecture…"
               onClick={() => {
                 setCommentHead(undefined);
-                void load('detail');
+                return load('detail');
               }}
             >
               <RefreshCw aria-hidden className="size-3.5" />
@@ -460,7 +461,7 @@ export function PersonalDetail({
                     )}
                   </p>
                 )}
-                <Button variant="outline" disabled={blocked} onClick={() => void load('demo')}>
+                <Button variant="outline" disabled={blocked} during="Recherche…" onClick={() => load('demo')}>
                   Chercher une démo
                 </Button>
               </>
@@ -487,7 +488,7 @@ export function PersonalDetail({
                   </Disclosure>
                 ))}
                 {files.length < detail.changed && (
-                  <NextFiles read={files.length} disabled={blocked} onClick={() => void load('files')} />
+                  <NextFiles read={files.length} disabled={blocked} during="Lecture…" onClick={() => load('files')} />
                 )}
               </>
             )}

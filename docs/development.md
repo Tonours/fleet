@@ -316,7 +316,7 @@ tar -xzf fleet-macos-arm64.tar.gz
 
 The manual `sh scripts/publish-dist.sh <commit>` command supplies the plugin's `dist` channel when needed. The plugin fetches that channel and requires a matching checkout SHA ([Operations](operations.md#prebuilt-from-the-dist-branch)).
 
-It publishes only a commit whose newest push CI run on `main` succeeded with its `macos` job. `scripts/main-ci-green.sh` checks that before the build and again right before the push, waits for a run still in progress, and needs an authenticated `gh`. It refuses a cancelled run, and a run whose latest attempt did not run `macos` again. Re-run all the jobs of that run: re-running only the failed ones leaves `macos` out unless a macOS job was among them.
+It publishes only a commit whose newest push CI run on `main` succeeded with its `macos` job. `scripts/main-ci-green.sh` checks that before the build and again right before the push, waits for a run still in progress, and needs an authenticated `gh`. It refuses a cancelled run, and a run without a `macos` job that passed. To mend a red run, re-run its failed jobs: the new attempt keeps the result of the jobs that passed.
 
 ### Sign the Android app
 

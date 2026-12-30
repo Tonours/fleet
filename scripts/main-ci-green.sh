@@ -25,7 +25,7 @@ if [ -z "$run" ]; then
 	exit 1
 fi
 if ! gh run watch --repo "$repo" "$run" --exit-status --interval 30; then
-	echo "main-ci-green: CI run $run for $commit did not succeed. Fix it, or re-run all its jobs." >&2
+	echo "main-ci-green: CI run $run for $commit did not succeed. Fix it, or re-run its failed jobs." >&2
 	exit 1
 fi
 attempt=$(gh run view --repo "$repo" "$run" --json attempt --jq .attempt)
@@ -33,7 +33,7 @@ verdict=$(gh run view --repo "$repo" "$run" --attempt "$attempt" --json conclusi
 latest=$(gh run view --repo "$repo" "$run" --json attempt --jq .attempt)
 newest=$(find_run)
 if [ "$verdict" != "success success" ] || [ "$latest" != "$attempt" ] || [ "$newest" != "$run" ]; then
-	echo "main-ci-green: CI run $run attempt $attempt: run and macos job $verdict, latest attempt $latest, newest run $newest. Re-run all jobs of the newest CI run." >&2
+	echo "main-ci-green: CI run $run attempt $attempt: run and macos job $verdict, latest attempt $latest, newest run $newest. Re-run the failed jobs of the newest CI run." >&2
 	exit 1
 fi
 echo "main-ci-green: CI run $run passed for $commit, macos job included"

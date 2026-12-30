@@ -310,7 +310,7 @@ impl Orders {
             self.storage.open_order_for(&request)?
         };
         if let Some(order) = known {
-            return self.started(&order, false);
+            return self.started(&order, &task, false);
         }
         if once {
             let before = self.storage.abandoned_orders_for(&request)?;
@@ -339,7 +339,7 @@ impl Orders {
         let launched = self.threads.start_order(fields, order).await;
         match (self.storage.open_order_for(&request)?, launched) {
             // Another call admitted the same request while this one prepared.
-            (Some(order), _) if order.id != id => self.started(&order, false),
+            (Some(order), _) if order.id != id => self.started(&order, &task, false),
             (Some(order), Ok(outcome)) => {
                 // What its base does not require is told now, not once the change is
                 // built. When GitHub does not answer, the next look tells it.
@@ -349,7 +349,7 @@ impl Orders {
                 {
                     self.looked(&order.id, held);
                 }
-                let mut shown = self.started(&order, true)?;
+                let mut shown = self.started(&order, &task, true)?;
                 shown["outcome"] = json!(outcome.as_str());
                 Ok(shown)
             }
@@ -362,9 +362,18 @@ impl Orders {
         }
     }
 
-    fn started(&self, order: &Order, created: bool) -> CallResult<Value> {
+    /// The answer to a request, with what it names that no order may change.
+    fn started(&self, order: &Order, task: &str, created: bool) -> CallResult<Value> {
         let mut shown = self.summary(order)?;
         shown["created"] = Value::Bool(created);
+        let floors = asked(&order.recipe).map_or_else(|_| Vec::new(), |asked| asked.floors);
+        let named = look::named(task, &floors);
+        if !named.is_empty() {
+            shown["reserved"] = json!(format!(
+                "the request names {}, which no order may change: such a change goes through Etabli, outside an order",
+                named.join(", ")
+            ));
+        }
         Ok(shown)
     }
 

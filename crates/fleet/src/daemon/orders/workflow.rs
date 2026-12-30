@@ -1,8 +1,9 @@
 //! What a project adds to the line of its orders. It can ask for more than
 //! Etabli's recipe, never for less (ADR 0056). An order keeps what it started with.
 
+use super::look::named;
 use super::{Evidence, Orders, WAKES, asked};
-use crate::daemon::asks::{Params, record, text};
+use crate::daemon::asks::{Params, optional_text, record, text};
 use crate::daemon::config_files::replace_file;
 use crate::daemon::projects::{fs_error, only};
 use crate::daemon::socket::{CallError, CallResult};
@@ -379,10 +380,11 @@ impl Orders {
     pub fn workflow(&self, params: Option<&Value>) -> CallResult<Value> {
         let fields = record(params)?;
         only(&fields, &["project"], READ)?;
-        self.line_of(&text(&fields, "project")?)
+        self.line_of(&text(&fields, "project")?, None)
     }
 
-    fn line_of(&self, project: &str) -> CallResult<Value> {
+    /// With the reserved names that `task` writes as a path, when a request is given.
+    fn line_of(&self, project: &str, task: Option<&str>) -> CallResult<Value> {
         let own = self.own(project)?;
         let recipe = self.installed_recipe("order workflow")?;
         let base = asked(&recipe).map_err(CallError::other)?;
@@ -399,7 +401,7 @@ impl Orders {
         if let Ok(families) = &families {
             added.reviewers.retain(|name| families.contains(name));
         }
-        Ok(json!({
+        let mut line = json!({
             "version": 1,
             "project": project,
             "lessons": lessons,
@@ -410,18 +412,28 @@ impl Orders {
             "workflow": added,
             "recipe": { "evidence": base.evidence, "keep": base.floors, "wakes": WAKES },
             "families": families.unwrap_or_default(),
-        }))
+        });
+        if let Some(task) = task {
+            line["named"] = json!(named(task, &[base.floors, added.keep].concat()));
+        }
+        Ok(line)
     }
 
     /// The line of a project for a window, which may send it back changed. A refusal
     /// comes with the line as it is.
     pub fn window_line(&self, params: Option<&Value>) -> CallResult<Value> {
         let fields = record(params)?;
-        only(&fields, &["project", "revision", "workflow"], WINDOW)?;
+        only(
+            &fields,
+            &["project", "revision", "task", "workflow"],
+            WINDOW,
+        )?;
         let project = text(&fields, "project")?;
+        let task = optional_text(&fields, "task")?;
         // A window takes an error `refused` for a lost right.
         let shown = || {
-            self.line_of(&project).map_err(|error| match error {
+            let line = self.line_of(&project, task.as_deref());
+            line.map_err(|error| match error {
                 CallError::Refused(why) => CallError::Other(why),
                 other => other,
             })

@@ -11,7 +11,7 @@ use crate::time::{now_ms, parse_ms};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::LazyLock;
 
 const TIMEOUT_MS: u64 = 30_000;
@@ -553,6 +553,26 @@ fn raised(raw: &str, floors: &[String]) -> Option<String> {
         .map(str::to_string)
 }
 
+/// The names of `floors` that a request writes as a path: what `raised` looks for, in a
+/// text. Such a name is a whole part, with a `/` beside it or a dot of its own. Alone,
+/// `workflow` is a word of a sentence.
+pub(super) fn named(request: &str, floors: &[String]) -> Vec<String> {
+    let request = request.to_lowercase();
+    let goes_on = |c: char| c.is_alphanumeric() || ".-_".contains(c);
+    let mut seen = HashSet::new();
+    let written = |floor: &&String| {
+        let floor = floor.to_lowercase();
+        let found = request.match_indices(&floor).any(|(at, _)| {
+            let (before, after) = (&request[..at], &request[at + floor.len()..]);
+            let whole =
+                !before.ends_with(goes_on) && !after.trim_start_matches('.').starts_with(goes_on);
+            whole && (floor.contains('.') || before.ends_with('/') || after.starts_with('/'))
+        });
+        found && seen.insert(floor)
+    };
+    floors.iter().filter(written).cloned().collect()
+}
+
 impl Orders {
     pub(super) async fn git(&self, repo: &str, args: &[&str]) -> Result<String, String> {
         let args: Vec<String> = ["-C", repo]
@@ -785,7 +805,7 @@ impl Orders {
 
 #[cfg(test)]
 mod tests {
-    use super::weakened;
+    use super::{named, raised, weakened};
 
     #[test]
     fn a_test_removed_or_kept_from_running_is_named() {
@@ -801,5 +821,49 @@ mod tests {
                 "web/a.test.ts (adds `test.skip`)"
             ]
         );
+    }
+
+    #[test]
+    fn a_request_names_what_it_writes_as_a_path() {
+        let floors = ".github agents.md scripts sécurité workflow Scripts";
+        let floors: Vec<String> = floors.split(' ').map(String::from).collect();
+        let none: &[&str] = &[];
+        for (request, names) in [
+            ("Range `scripts/run.sh` ailleurs.", &["scripts"][..]),
+            (
+                "Tout crates/x/Scripts, puis ./workflow.",
+                &["scripts", "workflow"],
+            ),
+            ("Relis AGENTS.md et .github", &[".github", "agents.md"]),
+            ("(scripts/**) et SÉCURITÉ/a", &["scripts", "sécurité"]),
+            ("Le workflow de release et ses scripts.", none),
+            ("Un `workflow` : test, scripts / build", none),
+            ("GitHub, agents, mon-agents.md, agents.md.bak", none),
+        ] {
+            assert_eq!(named(request, &floors), names, "{request}");
+        }
+    }
+
+    #[test]
+    fn a_path_is_named_when_an_order_may_not_change_it() {
+        let floors = [".github", "agents.md", "Scripts"].map(String::from);
+        for (path, held) in [
+            ("scripts/run.sh", true),
+            ("crates/x/SCRIPTS/run.sh", true),
+            ("docs/AGENTS.md", true),
+            ("a/.github/ci.yml", true),
+            ("AGENTS.md", true),
+            ("my-scripts/run.sh", false),
+            ("my_scripts/run.sh", false),
+            (".scripts/run.sh", false),
+            ("src/scripts.ts", false),
+            ("src/scripts_old", false),
+            ("a.github/ci.yml", false),
+        ] {
+            let raw = format!(":100644 100644 a b M\0{path}\0");
+            assert_eq!(raised(&raw, &floors).is_some(), held, "{path}");
+            let request = format!("Change {path}.");
+            assert_eq!(!named(&request, &floors).is_empty(), held, "{path}");
+        }
     }
 }

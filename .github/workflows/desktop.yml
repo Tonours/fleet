@@ -179,7 +179,9 @@ jobs:
         id: shell
         background: true
         working-directory: app/desktop/src-tauri
-        run: cargo test --locked
+        run: |
+          cargo test --locked
+          cargo test --locked --no-default-features --features phone --lib --test phone
       - wait: daemon
       - name: Build the daemon
         if: steps.daemon.outcome != 'success'

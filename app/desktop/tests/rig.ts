@@ -540,10 +540,10 @@ export async function filled(page: Page) {
     const dialogs = document.querySelectorAll('[role=dialog], [role=alertdialog]');
     const probe = document.body.appendChild(document.createElement('i'));
     probe.style.color = 'var(--primary)';
-    const full = getComputedStyle(probe).color;
+    const full = [getComputedStyle(probe).color, getComputedStyle(document.body).color];
     probe.remove();
     return [...(dialogs[dialogs.length - 1] ?? document.querySelector('[data-part=split]')!).querySelectorAll('button')]
-      .filter((b) => b.checkVisibility({ visibilityProperty: true }) && getComputedStyle(b).backgroundColor === full)
+      .filter((b) => b.checkVisibility({ visibilityProperty: true }) && full.includes(getComputedStyle(b).backgroundColor))
       .map((b) => b.getAttribute('aria-label') ?? b.textContent);
   });
 }
@@ -892,7 +892,7 @@ export function raw(page: Page, whole = '') {
 /**
  * Visible elements whose ground has a hue. A colour is a sign, a word or a line of code, never
  * what stands behind them: only a mark without a word, 12 px at most, is painted with one. The
- * greys lean to blue by a few levels out of 255, which nobody reads as a colour.
+ * greys lean to blue by 8 levels of 255 at most, and to nothing else.
  */
 export function tinted(page: Page) {
   return page.evaluate(() => {
@@ -905,7 +905,7 @@ export function tinted(page: Page) {
       canvas.fillStyle = color;
       canvas.fillRect(0, 0, 1, 1);
       const [r, g, b] = canvas.getImageData(0, 0, 1, 1).data;
-      return Math.max(r, g, b) - Math.min(r, g, b) > 8;
+      return b < Math.max(r, g) || b - Math.min(r, g) > 8;
     }
     return [...document.querySelectorAll<HTMLElement>('body, body *')]
       .filter((el) => el.checkVisibility() && !el.closest('svg'))

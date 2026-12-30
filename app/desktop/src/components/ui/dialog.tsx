@@ -1,5 +1,6 @@
 import { Dialog as Base } from '@base-ui/react/dialog';
 import { useLayoutEffect, useState, type ReactNode, type RefObject } from 'react';
+import { flushSync } from 'react-dom';
 import { cn } from '#lib/utils';
 import { useBack } from '../../back';
 import { useReturnFocus } from '../../modal';
@@ -59,7 +60,8 @@ export function Dialog({
       const minimum = parseFloat(getComputedStyle(content).minHeight);
       setWhole(popup.clientHeight + 1 < bars + minimum);
     };
-    const observer = new ResizeObserver(measure);
+    /** Drawn in the same frame: in the next one a field comes into view over the keyboard, where it then stays. */
+    const observer = new ResizeObserver(() => flushSync(measure));
     observer.observe(popup);
     for (const el of controls) observer.observe(el);
     measure();

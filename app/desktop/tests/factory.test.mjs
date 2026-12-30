@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { changes, mistakes, refusal, slugOf, troubleOf, written } from '../src/line.ts';
-import { age, draftOf, factText, fails, sameAs, costOf, say, span } from '../src/factory.ts';
+import { age, draftOf, factText, fails, isContested, sameAs, costOf, say, span } from '../src/factory.ts';
 import { cautionOf, detailed, doing, flowOf, main, tell, wayBack } from '../src/flow.ts';
 
 const daemon = (file) => readFileSync(new URL('../../../crates/fleet/src/daemon/' + file, import.meta.url), 'utf8');
@@ -30,12 +30,13 @@ test('every sentence of the daemon about an order has its French words', () => {
     ...sentences(part('orders/drive.rs', '\npub fn stalled(', '\n}\n')),
   ];
   // They only join others, or stand inside one.
-  const pieces = [', ', '{woken} times', '{}: {}', '{}: {why}', '{action}; its PR was not read: {why}', 'no reason given', '; look first at {}', '{} {says}', '`fleet order abandon {} --reason <text>`, then start it again', '{why}. Mend it, then `fleet order retry <id>`'];
+  const pieces = [', ', '{woken} times', '{}: {}', '{}: {why}', '{action}; its PR was not read: {why}', 'no reason given', '; look first at {}', '{} {says}', '`fleet order abandon {} --reason <text>`, then start it again', '{why}. Mend it, then `fleet order retry <id>`', ', which gives for each a test that failed on the commit reviewed and passes now, or what was tried'];
   // What stands in the place of each value.
   const filled = (text) =>
     text
       .replace('merge {} on GitHub{look}', 'merge https://github.com/acme/web/pull/7 on GitHub')
       .replace('woken {times}', 'woken 3 times')
+      .replace('blocking {objections}', 'blocking objections')
       .replace('takes {}', 'takes https://github.com/acme/web/pull/7')
       .replace(/the (?:\{\}) (?=review)|(?<=\{\} |last )\{\}(?= review)/g, (found) => (found.startsWith('the') ? 'the logic ' : 'logic'))
       .replace(/: \{(?:work|abandon|why)?\}$/, ': checks.required: missing')
@@ -193,6 +194,8 @@ test('lengths and facts are said in words', () => {
   assert.deepEqual([age(-5), age(4_200), age(120_000)], ['0 s', '4 s', '2 min']);
   assert.equal(factText({ kind: 'review_end', by: 'daemon', at: 0, axis: 'threat', round: 2, status: 'void' }), 'Relecture de sécurité sans résultat, tour 2');
   assert.equal(factText({ kind: 'plan', by: 'daemon', at: 0, phase: 'building' }), 'Plan remis · Code');
+  assert.equal(factText({ kind: 'review_end', by: 'daemon', at: 0, axis: 'logic', round: 1, status: 'complete' }), 'Relecture de la logique rendue, tour 1', 'an older daemon');
+  assert.equal(factText({ kind: 'review_end', by: 'daemon', at: 0, axis: 'threat', round: 2, status: 'complete', blocking: 2 }), 'Relecture de sécurité rendue, tour 2 : 2 objections graves');
 });
 
 test('a list, which gives no why, still tells which step sent the change back', () => {
@@ -210,6 +213,103 @@ test('a list, which gives no why, still tells which step sent the change back', 
   assert.equal(flowOf(step).steps[1].pieces[0].why, 'this version was not handed over');
   const mended = { ...row, evidence: row.evidence.map(({ name }) => ({ name, state: 'given' })) };
   assert.deepEqual(detailed(mended, whole).evidence.map(({ state }) => state), ['given', 'given']);
+});
+
+const answered = (axis = 'logic', n = 1) => ({ name: `review.${axis}`, state: 'missing', why: `round 2 of the ${axis} review has ${n} blocking, which only its agent answered` });
+const contested = (n, evidence) => {
+  const hold = `${n} blocking objection${n > 1 ? 's' : ''} that only its agent answered: \`fleet order retry web-1\` has the change checked again, or merge its PR on GitHub as it is`;
+  return order('reviewing', { who: 'owner', hold, action: hold, evidence });
+};
+
+/** The line of a list, as `page.rs` writes it: a piece is its name and its state alone. */
+const listed = (one) => ({ ...one, evidence: one.evidence.map(({ name, state }) => ({ name, state })) });
+
+test('what a review left is one of four things, the same in the list, the sentences, the evidence and the journal', () => {
+  const review = (state, why) => [{ name: 'review.logic', state, why }];
+  const ended = (round, blocking) => ({ kind: 'review_end', by: 'daemon', at: 0, axis: 'logic', round, status: 'complete', blocking });
+  const failed = 'the logic review failed 2 times: no login';
+  const wrong = 'round 2 of the logic review has 1 blocking: fix or refute each, then `fleet order submit` with `--findings`';
+  for (const [name, one, list, now, then, why, fact, journal] of [
+    [
+      'favourable', order('ready', { who: 'owner', action: 'merge https://github.com/acme/web/pull/7 on GitHub', evidence: review('given') }),
+      'Prêt à fusionner', 'Il ne manque que ta fusion.', / et la relecture sont acquis sur cette version de la PR\.$/, undefined,
+      ended(1, 0), 'Relecture de la logique rendue, tour 1 : rien de bloquant',
+    ],
+    [
+      'answered', contested(1, [answered()]),
+      'À arbitrer · 1\u00a0objection grave', 'Seul son agent a répondu à 1 objection grave.', /^Fais vérifier sa réponse, ou fusionne la PR sur GitHub telle quelle\.$/,
+      'Le tour 2 de la relecture de la logique a 1 objection grave, et seul son agent y a répondu',
+      ended(2, 1), 'Relecture de la logique rendue, tour 2 : 1 objection grave',
+    ],
+    [
+      'PR not read', order('reviewing', { who: 'fleet', action: 'reads the PR again after its start', evidence: review('unread') }),
+      'Relit la PR', 'Relit la PR après son démarrage.', /Tu n’as rien à faire\.$/, undefined,
+      { ...ended(2), status: 'void' }, 'Relecture de la logique sans résultat, tour 2',
+    ],
+    [
+      'no reviewer', order('reviewing', { who: 'owner', action: `${failed}. Mend it, then \`fleet order retry web-1\``, evidence: review('missing', failed) }),
+      'À débloquer', 'La relecture de la logique a échoué 2 fois : no login.', /^Corrige la cause/, 'La relecture de la logique a échoué 2 fois : no login',
+      { ...ended(2), status: 'void' }, 'Relecture de la logique sans résultat, tour 2',
+    ],
+    [
+      'new version', order('reviewing', { action: `review.logic: ${wrong}`, evidence: review('missing', wrong) }),
+      'Corrige un défaut', 'La relecture a trouvé 1 point bloquant. Claude le corrige.', /^Ensuite : nouveaux contrôles/,
+      'Le tour 2 de la relecture de la logique a 1 point bloquant à corriger ou à réfuter',
+      { kind: 'submit', by: 'agent', at: 0 }, 'Version remise',
+    ],
+  ]) {
+    const flow = flowOf(one);
+    assert.equal(doing(one, flow), list, name);
+    const said = tell(one, flow, 'Claude');
+    assert.equal(said[0], now, name);
+    assert.match(said[1], then, name);
+    const piece = flow.steps[3].pieces[0];
+    assert.equal(piece.why && say(piece.why), why, name);
+    assert.equal(isContested(piece), name === 'answered', name);
+    assert.equal(factText(fact), journal, name);
+  }
+});
+
+test('an order to arbitrate waits at the review, and counts what both reviews object to', () => {
+  const both = contested(3, [answered(), answered('threat', 2)]);
+  assert.equal(marks(both), 'done done done mine next');
+  assert.equal(main(flowOf(both)), 'reviewing');
+  assert.equal(doing(both, flowOf(both)), 'À arbitrer · 3\u00a0objections graves');
+  assert.equal(tell(both, flowOf(both), 'Claude')[0], 'Seul son agent a répondu à 3 objections graves.');
+  assert.equal(say(answered('threat', 2).why), 'Le tour 2 de la relecture de sécurité a 2 objections graves, et seul son agent y a répondu');
+  assert.deepEqual(wayBack(flowOf(both), 'Claude'), { words: 'Tour 2, réponse à vérifier', from: 'reviewing', on: false });
+  assert.equal(marks(listed(both)), marks(both), 'a list, which gives no why');
+  assert.equal(doing(listed(both), flowOf(listed(both))), doing(both, flowOf(both)), 'a list, which gives no why');
+  const aside = { ...both, who: 'nobody', hold: null, suspended: 'Plus tard.', action: 'suspended' };
+  assert.equal(marks(aside), 'done done done stopped next');
+  assert.equal(doing(aside, flowOf(aside)), 'Suspendu');
+  assert.ok(flowOf(aside).steps[3].pieces.every(isContested), 'nothing is lifted while it is put aside');
+});
+
+test('an order merged before its review was given says so, in the list as on its page', () => {
+  const logic = (state, why) => ({ name: 'review.logic', state, why });
+  for (const [review, mark] of [
+    [answered(), 'stopped'],
+    [answered('threat'), 'stopped'],
+    [logic('missing', 'round 1 of the logic review has 2 blocking: fix or refute each, then `fleet order submit` with `--findings`'), 'stopped'],
+    [logic('waiting', 'round 1 starts once the required checks pass'), 'stopped'],
+    [logic('given'), 'done'],
+    [logic('declared'), 'done'],
+  ]) {
+    const plan = { name: 'plan.archived', state: 'missing', why: 'the plan is not archived with `fleet order archive <path>`' };
+    const merged = order('delivered', { who: 'nobody', evidence: [review, plan] });
+    for (const one of [merged, listed(merged)]) assert.equal(marks(one), `done done done ${mark} done`, `${review.name} ${review.state}`);
+  }
+  const ready = order('ready', { who: 'fleet', action: 'reads the PR again after its start', evidence: [logic('unread')] });
+  assert.equal(marks(listed(ready)), 'done done done done now', 'given, for the PR as last read');
+});
+
+test('the list says when Fleet reads the PR again, and not that a review goes on', () => {
+  const says = (phase, action) => doing(order(phase, { who: 'fleet', action }), flowOf(order(phase, { who: 'fleet', action })));
+  assert.equal(says('ready', 'reads the PR again after its start'), 'Relit la PR');
+  assert.equal(says('reviewing', 'reads the PR again; the last try failed: gh: HTTP 502'), 'Relit la PR');
+  assert.equal(says('reviewing', 'review.logic: round 3 runs'), 'Relecture en cours');
+  assert.equal(says('ready', 'takes https://github.com/acme/web/pull/7 out of draft'), 'Fleet s’en occupe');
 });
 
 test('the cost of an order says when more was used', () => {

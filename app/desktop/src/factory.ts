@@ -58,7 +58,8 @@ export interface OrderRow {
   thread: string | null;
   /** Its agent, for what it does now. Older daemons leave it out, as they do the checks. */
   threadId?: string;
-  pr: { number: number; url: string; weakened: string[]; checks?: Check[] } | null;
+  /** Its `head` is the commit now proposed, which an older daemon does not say. */
+  pr: { number: number; url: string; weakened: string[]; checks?: Check[]; head?: string } | null;
   evidence: Piece[];
   createdAt: number;
   closedAt: number | null;
@@ -81,6 +82,8 @@ export interface OrderFact {
   axis?: string;
   round?: number;
   status?: string;
+  /** How much of what a review found stands in the way. An older daemon does not say it. */
+  blocking?: number;
 }
 
 export interface FullOrder extends OrderRow {
@@ -88,12 +91,16 @@ export interface FullOrder extends OrderRow {
   reviews: {
     axis: string;
     round: number | null;
+    /** The commit it read. */
+    head?: string;
     findings: Finding[] | null;
     questions: Finding[] | null;
     notReviewed: string[] | null;
     /** Findings and questions that the daemon left out. */
     omitted: number;
   }[];
+  /** What its agent wrote of the objections that only it answered. Nobody checked it. */
+  answer?: string;
   missingAtMerge: string[] | null;
   facts: OrderFact[];
   earlier: number;
@@ -155,6 +162,7 @@ export type OrderAPI = {
 
 export const ordersOf = (n: number) => `${n} ${n > 1 ? 'ordres' : 'ordre'}`;
 export const improvementsOf = (n: number) => `${n} ${n > 1 ? 'améliorations' : 'amélioration'}`;
+export const objectionsOf = (n: number) => `${n} ${n > 1 ? 'objections graves' : 'objection grave'}`;
 
 /** Where the study of the traces is, in one sentence. */
 export function studyState({ last, improvements }: Study, at: (ms: number) => string): string {
@@ -197,6 +205,8 @@ export const isGiven = ({ state }: Piece) => state === 'given' || state === 'dec
 /** Something went wrong, against what is only yet to come. */
 export const fails = ({ state, why = '' }: Piece) =>
   state === 'missing' && (/ (?:failed|was skipped, which is no pass)$/.test(why) || / has \d+ blocking: |, which no order may: /.test(why));
+/** What this review objects to was answered by the agent alone: nobody else says that it is mended. */
+export const isContested = ({ why = '' }: Piece) => / has \d+ blocking, which only its agent answered$/.test(why);
 /** A step of the project's own goes by the name its owner gave it. */
 export const pieceName = (name: string) => pieces[name] ?? name.replace(/^step\.(.+)$/, 'Étape « $1 »');
 
@@ -260,6 +270,10 @@ const said: [RegExp, (...values: string[]) => string][] = [
   [/^the change still moves after (\d+) (\w+) reviews$/, (n, one) => `Le changement bouge encore après ${n} relectures ${axis(one)}`],
   [/^the (\w+) review still blocks after (\d+) rounds$/, (one, n) => `La relecture ${axis(one)} bloque encore après ${n} tours`],
   [/^the (\w+) review failed (\d+) times: (.+)$/s, (one, n, why) => `La relecture ${axis(one)} a échoué ${n} fois : ${why}`],
+  [
+    /^(\d+) blocking objections? that only its agent answered: .+$/s,
+    (n) => `Seul son agent a répondu à ${objectionsOf(Number(n))}. Fais vérifier sa réponse, ou fusionne la PR sur GitHub telle quelle`,
+  ],
   // Who acts next, and on what.
   [/^(.+); its PR was not read: (.+)$/s, (work, why) => `${say(work)}. Sa PR n’a pas pu être lue : ${why}`],
   [
@@ -304,6 +318,10 @@ const said: [RegExp, (...values: string[]) => string][] = [
   [
     /^round (\d+) of the (\w+) review has (\d+) blocking: .+$/,
     (n, one, count) => `Le tour ${n} de la relecture ${axis(one)} a ${plural(count, 'point bloquant', 'points bloquants')} à corriger ou à réfuter`,
+  ],
+  [
+    /^round (\d+) of the (\w+) review has (\d+) blocking, which only its agent answered$/,
+    (n, one, count) => `Le tour ${n} de la relecture ${axis(one)} a ${objectionsOf(Number(count))}, et seul son agent y a répondu`,
   ],
   [/^the change moved since the last (\w+) review: .+$/, (one) => `Le changement a bougé depuis la relecture ${axis(one)}`],
   [
@@ -355,10 +373,13 @@ const reached: Record<OrderPhase, string> = {
 };
 
 /** One line of the journal. */
-export function factText({ kind, phase, axis: read, round, status }: OrderFact): string {
+export function factText({ kind, phase, axis: read, round, status, blocking }: OrderFact): string {
   const review = `Relecture ${axis(read ?? '')}`;
   if (kind === 'review') return `${review} lancée${round ? `, tour ${round}` : ''}`;
-  if (kind === 'review_end') return `${review} ${status === 'complete' ? 'rendue' : 'sans résultat'}${round ? `, tour ${round}` : ''}`;
+  if (kind === 'review_end') {
+    const found = blocking === undefined ? '' : ` : ${blocking ? objectionsOf(blocking) : 'rien de bloquant'}`;
+    return `${review} ${status === 'complete' ? 'rendue' : 'sans résultat'}${round ? `, tour ${round}` : ''}${found}`;
+  }
   if (phase) return kind === 'phase' || kind === 'pull' ? reached[phase] : `${kinds[kind] ?? kind} · ${phases[phase]}`;
   return kinds[kind] ?? kind;
 }

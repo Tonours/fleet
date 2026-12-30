@@ -247,7 +247,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
                       Répondre
                     </Button>
                   ) : (
-                    <span className={cn('truncate', mine && 'font-medium')}>{doing(one, flow)}</span>
+                    <span className={cn('min-w-0', mine && 'font-medium')}>{doing(one, flow)}</span>
                   )}
                   {one.closedAt !== null ? (
                     <span className="shrink-0 text-muted-foreground tabular-nums">{dateLabel(one.closedAt, now)}</span>

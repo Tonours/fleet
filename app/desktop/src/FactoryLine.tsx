@@ -11,6 +11,7 @@ import { failureOf, failures } from './board';
 import type { Scope } from './desktop';
 import { exchange } from './dialogue';
 import { line as stations, pieceName, type OrderRow } from './factory';
+import { objections } from './flow';
 import {
   adds,
   cameOf,
@@ -99,15 +100,19 @@ export function Acts({ scope, order, offline, acted, children }: { scope: Scope;
   const { busy, problem, send } = useAct(scope, acted);
   const can = (act: string) => !!order.acts?.includes(act);
   const stopped = !!order.hold?.includes('`fleet order retry ');
+  const contested = objections(order) > 0;
+  const id = useId();
+  const retry = stopped && (
+    <Button variant="default" disabled={offline || busy} aria-describedby={contested ? id : undefined} onClick={() => void send({ act: 'retry', id: order.id })}>
+      {contested ? 'Faire vérifier' : 'Relancer'}
+    </Button>
+  );
   return (
     <div className="grid gap-2">
       <div className="flex flex-wrap gap-2">
+        {contested && retry}
         {children}
-        {stopped && (
-          <Button variant="default" disabled={offline || busy} onClick={() => void send({ act: 'retry', id: order.id })}>
-            Relancer
-          </Button>
-        )}
+        {!contested && retry}
         {can('resume') && (
           <Button variant="default" disabled={offline || busy} onClick={() => void send({ act: 'resume', id: order.id })}>
             Reprendre
@@ -122,6 +127,11 @@ export function Acts({ scope, order, offline, acted, children }: { scope: Scope;
           Fleet cesse de le suivre. Son agent, sa branche et sa PR restent comme ils sont.
         </Ends>
       </div>
+      {contested && (
+        <p id={id} className="m-0 max-w-[62ch] text-muted-foreground">
+          Faire vérifier lance une relecture de plus, sur la version actuelle, par un autre modèle que celui de son agent.
+        </p>
+      )}
       <Problem>{problem}</Problem>
     </div>
   );

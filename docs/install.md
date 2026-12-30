@@ -295,6 +295,14 @@ shasum -a 256 --check --ignore-missing SHA256SUMS
 
 On Linux, use `sha256sum` in place of `shasum -a 256`.
 
+That says the download is whole. To know where the file comes from, ask GitHub, with [`gh`](https://cli.github.com) 2.97 or later:
+
+```sh
+gh attestation verify fleet-desktop-linux-amd64.deb --repo Tonours/fleet --signer-workflow Tonours/fleet/.github/workflows/release.yml
+```
+
+It accepts only a file that the release workflow of this repository made. Add `--source-ref refs/tags/v1.2.3` to ask for one version. It does not judge the code, and it refuses the files of v0.1.1, which was released before they were signed.
+
 ### Update or remove the window
 
 The window does not update itself. Quit it, then:

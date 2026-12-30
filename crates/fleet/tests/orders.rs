@@ -1234,6 +1234,12 @@ fn a_workflow_counts_until_it_is_over_and_by_its_last_run() {
                 "2 passed, and another can still come",
             ),
             (
+                "a run that failed lists no job that did: which one is not known",
+                with(&[("lint", 1, "SUCCESS")]),
+                vec![suite(1, 1, "FAILURE"), done()],
+                "ci failed",
+            ),
+            (
                 "its next job is not listed yet: nothing replaced it",
                 jobs(&[("lint", 2, "SUCCESS"), ("test", 1, "FAILURE")]),
                 vec![suite(1, 1, "FAILURE"), suite(2, 2, "")],
@@ -1521,10 +1527,15 @@ fn a_commit_with_more_checks_than_fleet_reads_is_not_read() {
 #[test]
 fn a_merge_on_a_base_that_requires_nothing_counts_what_had_reported() {
     run(async {
-        for (jobs, missing) in [
-            (jobs(&[("test", 1, "SUCCESS")]), json!([])),
-            (jobs(&[]), json!(["checks.required"])),
-            (jobs(&[("test", 1, "")]), json!(["checks.required"])),
+        let again = jobs(&[("test", 1, ""), ("test", 2, "SUCCESS")]);
+        let both = |first| vec![suite(1, 1, first), suite(2, 2, "SUCCESS")];
+        for (jobs, suites, missing) in [
+            (jobs(&[("test", 1, "SUCCESS")]), vec![], json!([])),
+            (jobs(&[]), vec![], json!(["checks.required"])),
+            (jobs(&[("test", 1, "")]), vec![], json!(["checks.required"])),
+            // An older run was not over, whatever the newer one did again.
+            (again.clone(), both(""), json!(["checks.required"])),
+            (again, both("CANCELLED"), json!([])),
         ] {
             let line = Line::new(PROVEN).await;
             line.hand_plan();
@@ -1535,7 +1546,7 @@ fn a_merge_on_a_base_that_requires_nothing_counts_what_had_reported() {
                 pull["mergeCommit"] = json!({"oid": merge});
                 set_runs(pull, jobs);
             });
-            line.shows(merged, &[]);
+            line.shows(merged, &suites);
             let orders = line.orders();
             orders.sweep().await.expect("sweep");
             let shown = show(&orders, &line.id);

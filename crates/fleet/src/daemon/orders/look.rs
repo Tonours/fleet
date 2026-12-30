@@ -288,10 +288,10 @@ fn every(runs: &[Value], suites: &[Value]) -> Result<(Vec<Check>, bool), String>
         } else {
             CheckState::Running
         };
-        // Until it is over, a run can list a job that the newer one skipped.
+        // A run can have done, or still list, a job that the newer one skipped.
         let counts = match state {
             CheckState::Running => true,
-            CheckState::Failed => !replaced(suite, None),
+            CheckState::Failed => suite["conclusion"] != "CANCELLED" || !replaced(suite, None),
             _ => false,
         };
         let said = |run: &Value| {
@@ -330,7 +330,7 @@ fn unruled(seen: Option<Pull>, pull: &Pull, running: bool, now: i64) -> Unruled 
     Unruled {
         head,
         since,
-        waits: pull.state == "OPEN" && (running || early),
+        waits: running || (pull.state == "OPEN" && early),
     }
 }
 

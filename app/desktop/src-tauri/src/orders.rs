@@ -139,6 +139,9 @@ pub struct Row {
     phase: Phase,
     who: Who,
     action: String,
+    /// Since when it waits for its owner. An older daemon does not say it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    waits_since: Option<i64>,
     hold: Option<String>,
     /// Why its owner put it aside.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -389,7 +392,7 @@ mod tests {
             "who":"agent", "action":"review.logic: round 1", "hold":null, "suspended":"later", "caution":"main requires no check", "acts":["resume"], "stale":false,
             "thread":"working", "threadId":"t1", "pr":{"number":7,"url":"https://github.com/acme/web/pull/7","weakened":[],"checks":[{"name":"Tests","state":"running"}]},
             "evidence":[{"name":"plan.ready","state":"given"}], "createdAt":1,
-            "closedAt":closed.then_some(9), "movedAt":2,
+            "closedAt":closed.then_some(9), "movedAt":2, "waitsSince":1,
             "tally":{"ms":{"planning":4},"plans":1,"versions":1,"logic":1,"threat":0,"failed":0,
                 "high":0,"wakes":0,"stalls":0,"retries":0}
         })
@@ -440,7 +443,7 @@ mod tests {
         let mut older = page();
         older.as_object_mut().unwrap().remove("study");
         older.as_object_mut().unwrap().remove("mark");
-        for new in ["threadId", "caution"] {
+        for new in ["threadId", "caution", "waitsSince"] {
             older["open"][0].as_object_mut().unwrap().remove(new);
         }
         let pull = older["open"][0]["pr"].as_object_mut().unwrap();

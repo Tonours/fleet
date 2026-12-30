@@ -1,6 +1,16 @@
 //! Runs, sessions and the pause flag.
 use super::*;
 
+/// A second pause keeps the date of the first.
+fn set_paused(conn: &Connection, paused: bool) -> Res<()> {
+    execute(
+        conn,
+        "UPDATE fleet_state SET paused = ?1, changed_at = ?2 WHERE id = 1 AND paused <> ?1",
+        params![i64::from(paused), now()],
+    )?;
+    Ok(())
+}
+
 impl Storage {
     pub fn settings(&self) -> Result<StorageSettings, StorageError> {
         self.with("read settings", |conn| {
@@ -383,15 +393,20 @@ impl Storage {
         })
     }
 
-    pub fn set_paused(&self, paused: bool) -> Result<(), StorageError> {
-        self.with("set paused", |conn| {
-            execute(
+    /// Since when Fleet is paused, none while it runs. The hold of a mode that
+    /// cannot load has no date.
+    pub fn paused_since(&self) -> Result<Option<String>, StorageError> {
+        self.with("read the pause", |conn| {
+            query_value(
                 conn,
-                "UPDATE fleet_state SET paused = ?, changed_at = ? WHERE id = 1",
-                params![i64::from(paused), now()],
-            )?;
-            Ok(())
+                "SELECT changed_at FROM fleet_state WHERE id = 1 AND paused = 1",
+                [],
+            )
         })
+    }
+
+    pub fn set_paused(&self, paused: bool) -> Result<(), StorageError> {
+        self.with("set paused", |conn| set_paused(conn, paused))
     }
 
     /// Atomically sets the daemon paused flag and revokes any pending desktop turns
@@ -399,11 +414,7 @@ impl Storage {
     pub(crate) fn pause_and_revoke_turns(&self) -> Result<(), StorageError> {
         self.with("pause and revoke desktop operations", |conn| {
             transaction(conn, false, || {
-                execute(
-                    conn,
-                    "UPDATE fleet_state SET paused = 1, changed_at = ? WHERE id = 1",
-                    params![now()],
-                )?;
+                set_paused(conn, true)?;
                 conn.execute(
                     "UPDATE desktop_turns SET state='interrupted',finished=? WHERE state='pending'",
                     [now_ms()],

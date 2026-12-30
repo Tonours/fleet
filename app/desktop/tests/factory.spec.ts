@@ -49,7 +49,7 @@ test('The factory opens on what waits for the owner and shows the way of an orde
   await expect(tab(page, 'Usine 1 pour toi')).toBeVisible();
   await enter(page);
   await expect(rows(page)).toHaveText([/Corriger la redirection/, /Exporter les factures/]);
-  await expect(view(page).getByRole('heading', { level: 1 })).toHaveText('2 ordres, 1 pour toi');
+  await expect(view(page).getByRole('heading', { level: 1 })).toHaveText('2 ordres, 1 pour toi depuis 20 min');
   await expect(view(page).getByRole('heading', { level: 2, name: 'Il ne manque que ta fusion.' })).toBeVisible();
   await expect(view(page)).toContainText('regarde d’abord tests/login.test.ts (deleted).');
   await expect(steps(page)).toHaveCount(5);
@@ -69,6 +69,42 @@ test('The factory opens on what waits for the owner and shows the way of an orde
   await show(page, 'Terminés');
   await expect(rows(page)).toHaveText([/Garder le menu/]);
   await expect(view(page)).toContainText('il manquait encore ceci : relecture de la logique');
+});
+
+test('What has waited longest for the owner comes first, and says since when', { tag: '@flow' }, async ({ page }) => {
+  const hour = 60 * 60_000;
+  const asks = order('tarifs', 'building', now, {
+    title: 'Arrondir les tarifs', who: 'owner', thread: 'blocked', action: 'answer its question: `fleet context --question q7`', waitsSince: now - 2 * hour,
+  });
+  const line = (id: string) => list(page).locator(`[data-order=${id}]`);
+  await page.clock.install({ time: now });
+  // Its PR was read again a minute ago, which is not when it began to wait.
+  const { state } = await start(page, [reading, asks, { ...merge, movedAt: now - 60_000, waitsSince: now - 26 * hour }]);
+  await enter(page);
+  await expect(rows(page)).toHaveText([/Corriger la redirection/, /Arrondir les tarifs/, /Exporter/]);
+  const title = view(page).getByRole('heading', { level: 1 });
+  await expect(title).toHaveText('3 ordres, 2 pour toi, le premier depuis 1 j 2 h');
+  await expect(line('connexion')).toContainText('depuis 1 j 2 h');
+  await expect(line('tarifs')).toContainText('depuis 2 h');
+  await expect(line('export')).toContainText('20 min');
+  await expect(line('export')).not.toContainText('depuis');
+  await expect(steps(page).last()).toContainText('1 j 2 h');
+
+  // On one line, then on a phone.
+  for (const width of [1100, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    const { mark, button, time, end } = await line('connexion').evaluate((row) => {
+      const [mark, doing] = [row.querySelector('.step-mark:last-child')!, row.querySelector('.order-doing')!];
+      const box = (one: Element) => one.getBoundingClientRect();
+      return { mark: box(mark).right, button: box(doing.firstElementChild!).left, time: box(doing.lastElementChild!).right, end: box(doing).right };
+    });
+    expect(mark, `the button leaves the marks in view at ${width}`).toBeLessThanOrEqual(button);
+    expect(Math.round(time), `the time stays in the line at ${width}`).toBeLessThanOrEqual(Math.round(end));
+  }
+
+  state.offline = true;
+  await page.clock.runFor(61_000);
+  await expect(title).toHaveText('3 ordres, 2 pour toi');
 });
 
 const refused = order('tva', 'reviewing', now, {

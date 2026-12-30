@@ -303,6 +303,10 @@ GitHub nothing and moves nothing.
 - A row says `who` acts next (`agent`, `owner`, `fleet`, `github`, or `nobody` when it is closed or suspended) and on what in
   `action`. `hold` says why an order waits for its owner, `suspended` why its owner put it aside. `acts` has what this
   daemon can do of the order now, `suspend` or `resume`. Older daemons leave both out: offer neither.
+- `waitsSince` in a row dates the wait for the owner: the question, the agent that stopped, the pause of Fleet, what holds the
+  order, or the first time this very change was ready. A new base that Fleet brings in does not start it again, taking up a
+  suspended order does. It is null when somebody else acts next or when nothing dates it. Older daemons leave it out: take
+  `movedAt`, the date of the last fact.
 - `cost` has the fresh tokens of the order, in `total` and by phase in `steps`. `whole` is false when an agent did not tell
   all it used. It is null before the first count, and older daemons leave it out.
 - `tally` counts what the order took: `ms` in each phase without the time it was suspended, `plans`, `versions` handed over,

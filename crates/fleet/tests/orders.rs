@@ -14,6 +14,7 @@ use fleet::storage::db::{
     NewOrder, NewQuestion, NewThread, NewWake, OrderPhase, PrState, QuestionAnswer, QuestionFrom,
     Resolved, ThreadFields, ThreadPr, ThreadRecord, ThreadResolution, ThreadState, WakeRuleName,
 };
+use fleet::time::{now_ms, parse_ms, skew_clock};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -470,6 +471,7 @@ fn an_order_outlives_a_restart_and_the_prune_of_its_thread() {
         assert_eq!(after["phase"], "planning");
         assert_eq!(after["thread"]["state"], Value::Null);
         assert_eq!(after["next"]["who"], "owner");
+        assert_eq!(waits_since(&orders), Value::Null, "nothing dates it");
         let again = start(&orders).await.expect("same request");
         let refused = started_thread(&again).expect_err("nobody works on it");
         assert!(
@@ -4035,6 +4037,153 @@ fn an_order_that_waits_for_its_owner_tells_them_until_it_goes_on() {
         line.answer(&[line.pull(|_| {})]);
         orders.sweep().await.expect("sweep");
         assert!(told(&line.env).is_empty());
+    });
+}
+
+/// Since when the only open order waits for its owner, as a window reads it.
+fn waits_since(orders: &Orders) -> Value {
+    orders.page(None).expect("page")["open"][0]["waitsSince"].clone()
+}
+
+#[test]
+fn an_order_waits_since_its_record_left_it_to_its_owner() {
+    run(async {
+        let line = Line::new(PROVEN).await;
+        line.hand_plan();
+        let orders = line.orders();
+        let last = |kind: &str| {
+            let facts = line.env.storage.order_facts(&line.id).expect("facts");
+            let last = facts.iter().rfind(|fact| fact.kind == kind).expect("fact");
+            json!(parse_ms(&last.observed_at).expect("a date"))
+        };
+        // Each look comes a minute after the last one.
+        let look = async |pull: Value, opens: u8| {
+            skew_clock(60_000);
+            let update = json!({"argv": ["api", "-X", "PUT"], "stdout": "{}"});
+            let opened = json!({"argv": ["pr", "ready"], "stdout": "", "exit": opens});
+            github(&line, pull, &[update, opened]);
+            orders.sweep().await.expect("sweep");
+            waits_since(&orders)
+        };
+        let checked = |pull: &mut Value| set_runs(pull, runs(&[("test", 15, "")]));
+        let nobody = json!(null);
+        assert_eq!(look(line.pull(checked), 0).await, nobody);
+
+        let closed = |pull: &mut Value| pull["state"] = json!("CLOSED");
+        let open = |pull: &mut Value| pull["isDraft"] = json!(false);
+        assert_eq!(look(line.pull(closed), 0).await, last("pull"));
+        let held = last("pull");
+        let read_again = line.pull(|pull| {
+            closed(pull);
+            open(pull);
+        });
+        assert_eq!(look(read_again, 0).await, held);
+        assert_ne!(last("pull"), held, "it was read again");
+
+        assert_eq!(look(line.pull(|_| {}), 1).await, nobody, "still in draft");
+        assert_eq!(look(line.pull(open), 0).await, last("pull"), "by hand");
+        line.commit("other.txt");
+        assert_eq!(look(line.pull(checked), 0).await, nobody);
+        assert_eq!(look(line.pull(|_| {}), 0).await, last("opened"));
+        let ready = last("opened");
+        // Fleet brings the new base in, and the change is the same.
+        let base = line.made.commit("base.txt");
+        assert_eq!(look(line.pull(|_| {}), 0).await, nobody);
+        git(&line.dir, &["merge", "--quiet", "--no-edit", &base]);
+        assert_eq!(look(line.pull(checked), 0).await, nobody);
+        assert_eq!(look(line.pull(open), 0).await, ready);
+
+        let aside = json!({"id": line.id, "reason": "later"});
+        orders.suspend(Some(&aside)).expect("suspended");
+        assert_eq!(waits_since(&orders), nobody);
+        skew_clock(60_000);
+        let id = json!({"id": line.id});
+        orders.resume(Some(&id)).await.expect("taken up");
+        assert_eq!(waits_since(&orders), last("resume"));
+
+        line.commit("more.txt");
+        assert_eq!(look(line.pull(checked), 0).await, nobody);
+        assert_eq!(look(line.pull(open), 0).await, last("pull"), "another one");
+        // A daemon that has just started sends nobody before its own look.
+        let restarted = line.orders();
+        assert_eq!(waits_since(&restarted), nobody);
+        restarted.sweep().await.expect("sweep");
+        assert_eq!(waits_since(&restarted), last("pull"));
+    });
+}
+
+#[test]
+fn an_order_waits_since_the_review_that_its_change_alone_asks_for_stopped() {
+    run(async {
+        let made = Reviewed::on(&opened(), None).await;
+        made.reports("logic", Some(&report(&[], "")));
+        made.reports("threat", Some(&report(&[], "")));
+        made.submit(&json!({})).await.expect("handed over");
+        assert_eq!(made.settled().await["phase"], "ready");
+        made.line.commit(".claude/skills/verify/SKILL.md");
+        made.reports("threat", None);
+        made.answer("none").await;
+        let shown = made.sweep().await;
+        let hold = shown["hold"].as_str().expect("held");
+        assert!(hold.contains("threat review failed"), "{hold}");
+        assert_ne!(waits_since(&made.orders), json!(null));
+    });
+}
+
+#[test]
+fn an_order_waits_since_its_agent_needs_its_owner() {
+    run(async {
+        let made = repos();
+        let env = setup(vec![spec(&made.clone)]);
+        recipe(&env, RECIPE);
+        let orders = orders(&env, spec(&made.clone));
+        let started = start(&orders).await.expect("start");
+        let thread = started["thread"]["id"].as_str().expect("thread");
+        // Each state comes a minute after the last one.
+        let turned = |state: ThreadState| {
+            skew_clock(60_000);
+            let set = env
+                .storage
+                .set_thread_state(thread, state, &ThreadFields::default());
+            json!(parse_ms(&set.expect("state").updated_at).expect("a date"))
+        };
+        turned(ThreadState::Working);
+        assert_eq!(waits_since(&orders), json!(null));
+        for state in [ThreadState::Failed, ThreadState::Blocked] {
+            assert_eq!(turned(state), waits_since(&orders), "{state}");
+        }
+        db(&env)
+            .execute(
+                "INSERT INTO questions (id, chain, digest, text, options, status, created_at, from_thread) VALUES ('q7', ?, 'd', 'Go?', '[]', 'open', '2026-01-01T00:00:00.000Z', ?)",
+                [format!("thread:{thread}").as_str(), thread],
+            )
+            .expect("question");
+        let asked = json!(parse_ms("2026-01-01T00:00:00.000Z").expect("a date"));
+        assert_eq!(waits_since(&orders), asked);
+
+        turned(ThreadState::Sleeping);
+        assert_eq!(waits_since(&orders), json!(null));
+        skew_clock(60_000);
+        let before = now_ms();
+        env.storage.set_paused(true).expect("pause");
+        let paused = waits_since(&orders);
+        assert!((before..=now_ms()).contains(&paused.as_i64().expect("a date")));
+        skew_clock(60_000);
+        env.storage.set_paused(true).expect("the same pause");
+        assert_eq!(waits_since(&orders), paused);
+        assert_eq!(turned(ThreadState::Starting), waits_since(&orders));
+
+        turned(ThreadState::Working);
+        let over = Resolved {
+            resolution: ThreadResolution::Owner,
+            head: None,
+            kept: Some("its files".into()),
+        };
+        let over = env.storage.resolve_thread(thread, &over).expect("resolve");
+        skew_clock(60_000);
+        env.storage.set_thread_kept(thread, None).expect("cleaned");
+        let resolved = over.and_then(|over| parse_ms(&over.resolved_at?));
+        assert_eq!(waits_since(&orders), json!(resolved.expect("a date")));
     });
 }
 

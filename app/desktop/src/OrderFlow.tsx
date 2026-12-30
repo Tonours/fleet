@@ -7,7 +7,7 @@ import { cn } from '#lib/utils';
 import { dateLabel, dated } from './board';
 import type { DiscussionAction } from './Conversation';
 import type { Member } from './desktop';
-import { age, axes, costOf, factText, fails, isContested, isGiven, pieceName, say, severity, span, tokens, took, type Check as Required, type FullOrder, type OrderRow, type Piece } from './factory';
+import { age, axes, costOf, factText, fails, isContested, isGiven, pieceName, say, severity, sinceOf, span, tokens, took, type Check as Required, type FullOrder, type OrderRow, type Piece } from './factory';
 import { asks, cautionOf, flowOf, main, markSays, objections, tell, wayBack, type Flow, type Mark, type Step, type StepPhase } from './flow';
 import { Exactly } from './ProposalDetail';
 import { shortRevision } from './Revision';
@@ -479,7 +479,7 @@ export function OrderFlow({ order, full, member, by, now, skew, offline, work, a
                   <span className="min-w-0 truncate" data-part="step-name">{name}</span>
                   {here && !offline && (
                     <span data-part="step-time" className="ml-auto text-sm/5 font-normal whitespace-nowrap">
-                      <Since at={order.movedAt} skew={skew} />
+                      <Since at={sinceOf(order)} skew={skew} />
                     </span>
                   )}
                 </span>

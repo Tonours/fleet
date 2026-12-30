@@ -411,7 +411,7 @@ export function OrderFlow({ order, full, member, by, now, skew, offline, work, a
           </p>
           {(order.closedAt !== null || cost) && (
             <p className="mt-1 mb-0 text-muted-foreground tabular-nums">
-              {order.closedAt === null ? `${cost} jusqu’ici` : [`${order.phase === 'delivered' ? 'Livré' : 'Abandonné'} ${dated('à', order.closedAt, now)}`, cost].filter(Boolean).join(' · ')}
+              {order.closedAt === null ? `${cost} jusqu’ici` : [`${order.phase === 'delivered' ? 'Fusionné' : 'Abandonné'} ${dated('à', order.closedAt, now)}`, cost].filter(Boolean).join(' · ')}
             </p>
           )}
         </div>

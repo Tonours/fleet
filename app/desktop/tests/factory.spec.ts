@@ -445,7 +445,7 @@ test('An order that closes stays until the owner goes elsewhere', { tag: '@flow'
   await rows(page).filter({ hasText: 'redirection' }).click();
   chat.factory.orders = [reading, order('connexion', 'delivered', now, { title: merge.title })];
   await page.clock.runFor(21_000);
-  await expect(view(page).getByRole('heading', { level: 2, name: 'Cet ordre est livré.' })).toBeVisible();
+  await expect(view(page).getByRole('heading', { level: 2, name: 'Cet ordre est fusionné.' })).toBeVisible();
   await rows(page).filter({ hasText: 'Exporter' }).click();
   await expect(rows(page)).toHaveCount(1);
 });
@@ -938,7 +938,7 @@ test('An order says what it cost, and each step its own', { tag: '@flow' }, asyn
   await steps(page).nth(2).click();
   await expect(panel).not.toContainText('jetons');
   chat.factory.orders = [order('export', 'delivered', now, { title: 'Exporter les factures', cost: { ...cost, whole: false } })];
-  await expect(view(page)).toContainText(/Livré à .* · au moins 1,2\sM de jetons/, { timeout: 25_000 });
+  await expect(view(page)).toContainText(/Fusionné à .* · au moins 1,2\sM de jetons/, { timeout: 25_000 });
 });
 
 test('An older order asked for offline waits for the connection', { tag: '@flow' }, async ({ page }) => {

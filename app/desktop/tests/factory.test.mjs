@@ -139,6 +139,12 @@ test('the way shows where an order is, was stopped or ended', () => {
   assert.equal(flowOf(order('planning')).steps[3].pieces[0].name, 'review.new');
 });
 
+test('an order whose PR is merged says merged, and that nothing is deployed', () => {
+  const merged = order('delivered', { who: 'nobody' });
+  assert.equal(doing(merged, flowOf(merged)), 'Fusionné');
+  assert.deepEqual(tell(merged, flowOf(merged), 'Claude'), ['Cet ordre est fusionné.', 'Fleet s’arrête là et ne déploie rien.']);
+});
+
 test('a change that is refused is back at the code, and the step that refused it is read first', () => {
   const review = order('reviewing', { evidence: [{ name: 'checks.required', state: 'given' }, refused], action: `review.logic: ${refused.why}` });
   assert.equal(marks(review), 'done now again bad next');

@@ -185,7 +185,7 @@ export const phases: Record<OrderPhase, string> = {
   checking: 'Contrôles',
   reviewing: 'Relecture',
   ready: 'À fusionner',
-  delivered: 'Livré',
+  delivered: 'Fusionné',
   abandoned: 'Abandonné',
 };
 

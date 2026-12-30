@@ -284,6 +284,7 @@ GitHub nothing and moves nothing.
   `missingAtMerge` and its last 200 `facts`. `earlier` counts the facts left out, and `omitted` in a
   review its findings and questions past the first 50 of each. A fact has its
   kind, date and producer, never the text of an agent.
+- `phase` in a row is how far the order is. `delivered` means that its PR is merged, not that anything is deployed.
 - `head` in a `pr` is the last commit read, and in a review of the full order the commit it read. A complete
   `review_end` in `facts` says how many things it found `blocking`. An objection that a later review did not settle is
   among its `questions` in the words of the first one, with what that review `said` of it, if anything.

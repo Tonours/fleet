@@ -142,7 +142,7 @@ const ahead = [
 /** Where the order is and what comes next, in two sentences. `by` is its agent. */
 export function tell(order: OrderRow, flow: Flow, by: string): [now: string, then: string] {
   const { at, from } = flow;
-  if (order.phase === 'delivered') return ['Cet ordre est livré.', 'Sa PR est fusionnée, il n’y a plus rien à faire.'];
+  if (order.phase === 'delivered') return ['Cet ordre est fusionné.', 'Fleet s’arrête là et ne déploie rien.'];
   if (order.closedAt !== null) return ['Cet ordre est abandonné.', 'Fleet ne le suit plus. Sa branche et sa PR sont restées comme elles étaient.'];
   if (aside(order)) return ['Cet ordre est suspendu.', `Pourquoi : ${order.suspended!.replace(/[.\s]+$/, '')}. Fleet ne réveille plus son agent et ne lance plus de relecture.`];
   const next = `${ahead[at]} ${calm}`.trim();

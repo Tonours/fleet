@@ -267,7 +267,7 @@ A daemon that does not give all of `item`, `approve` and `reject` to the owner s
 - **En parler à Fleet** puts the order and the step you read over the message field. The Chief gets them with your words, and reads the evidence itself.
 - Beside the time that a step took, and over the steps for the whole order, the [tokens](factory.md#what-an-order-costs) it used. **au moins** says that an agent did not tell all of them.
 - **Journal de l’ordre** has what happened, the latest first, and how many serious objections each review left.
-- **Terminés** has the orders that ended. One merged before its review was given keeps a dash at **Relecture**. **Plus anciens** reads 25 more.
+- **Terminés** has the orders that ended, **Fusionné** when the PR is merged, else **Abandonné**. One merged before its review was given keeps a dash at **Relecture**. **Plus anciens** reads 25 more.
 
 The orders are read from any space. A daemon that can tell of a change does it at once, an older one is asked every 20 seconds. When a reading fails, the last one stays, with its hour. **Relit la PR** on a line says that Fleet has to read that PR on GitHub again before it knows more. You merge on GitHub, never here.
 

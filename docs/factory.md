@@ -72,7 +72,7 @@ Every ten closed orders, a model also reads what their agents did and proposes t
 ## What it does not do
 
 - It takes one kind of change, at Etabli's `standard` tier. A change that needs a higher one stops.
-- It deploys nothing.
+- It deploys nothing. An order ends when its PR is merged, and **Usine** then says **Fusionné**.
 - It deletes no order. Operations says [what is kept](operations.md#what-is-kept-of-an-order) and [what model providers receive](operations.md#what-an-order-sends-to-model-providers).
 - Steps marked `declared` are the agent's word, which never lifts what a review blocks on. A demand that a machine can check belongs in the CI of the project.
 - The first orders are a trial. ADR 0055 says when to judge it, and [ADR 0066](adr/0066-two-failed-plans-reopen-the-choice-to-build-without-approval.md) which failed plans count. You keep that count by hand.

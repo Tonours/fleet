@@ -186,6 +186,26 @@ test('Names that never come leave Enter to the text, and late ones never hide th
   await expect(composer(page)).toHaveValue('puis /plan-implement ');
 });
 
+test('What a daemon said late, before another took its place, hides none of the names of that one', { tag: '@flow' }, async ({ page }) => {
+  let able = false;
+  const rig = await open(page, (board) => { board.desktop.skills = able; }, true, true);
+  const late = rig.holdRequest('skills');
+  able = true;
+  await rig.refresh();
+  await expect.poll(late.waiting).toBe(true);
+  able = false;
+  await rig.refresh();
+  const since = rig.holdRequest('skills');
+  able = true;
+  await rig.refresh();
+  await expect.poll(since.waiting).toBe(true);
+  late.release({ version: 1, skills: { claude: [] } });
+  since.pass();
+  rig.holdRequest('skills');
+  await composer(page).pressSequentially('/pla');
+  await expect(active(page)).toContainText('/plan-implement');
+});
+
 test('An older daemon offers the commands alone, and is asked for nothing', { tag: '@component' }, async ({ page }) => {
   const rig = await start(page, false);
   await composer(page).pressSequentially('/');

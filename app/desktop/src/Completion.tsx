@@ -35,10 +35,14 @@ export function useCompletion({ scope, field, text, write, harness, commands = [
   /** Read as the field opens: the first name would wait for them, and leave as it is typed. */
   useEffect(() => {
     if (!known) return;
+    let alive = true;
     exchange(latest.current, 'skills', {}).then(
-      (reply) => setSkills((newer) => newer ?? reply.skills),
+      (reply) => alive && setSkills((newer) => newer ?? reply.skills),
       () => {},
     );
+    return () => {
+      alive = false;
+    };
   }, [known]);
   useEffect(() => {
     if (!wanted) return;

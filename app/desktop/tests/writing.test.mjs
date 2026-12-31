@@ -333,7 +333,7 @@ test('a text that is too long says by how many characters, as the daemon counts 
   const full = 'a'.repeat(7978);
   assert.deepEqual([letter({ canonical: split }, full), surplus({ canonical: split }, full).past], [null, 'a'], 'that one keeps 200 characters too');
   const endless = { canonical: `question:${'a'.repeat(9000)} Trop` };
-  assert.deepEqual([surplus(endless, 'un mot').past, surplus(endless, '').says], ['un mot', 'Encore 0 caractère'], 'its subject leaves no room');
+  assert.deepEqual([surplus(endless, 'un mot').past, surplus(endless, '').says], ['un mot', 'Encore 0 octet'], 'its subject leaves no room');
   for (const canonical of [undefined, 'check:unknown Page des tarifs', 'question:q1 ' + 'é'.repeat(3000), barely, split])
     for (const files of ['', '[Pièce jointe : notes.txt]\n[Pièce jointe : été.png]']) {
       const about = canonical && { canonical };
@@ -341,7 +341,7 @@ test('a text that is too long says by how many characters, as the daemon counts 
       const left = words.length - surplus(about, words, files).past.length;
       assert.notEqual(letter(about, words.slice(0, left), files), null);
       assert.equal(letter(about, words.slice(0, left + 1), files), null);
-      assert.deepEqual(surplus(about, words.slice(0, left), files), { past: '', says: 'Encore 0 caractère' });
+      assert.deepEqual(surplus(about, words.slice(0, left), files), { past: '', says: 'Encore 0 octet' });
     }
 });
 
@@ -359,7 +359,9 @@ test('a text says what is left near its limit, then what is too long and how muc
     [65537, { bytes: 65536 }, '1 caractère de trop, 64 Ko au plus'],
   ];
   for (const [length, most, said] of cases) assert.equal(says(length, most), said, `${length}`);
-  assert.equal(says(7900, { bytes: 8192 }, 100), 'Encore 192 caractères', 'with what goes beside it');
+  assert.equal(says(7900, { bytes: 8192 }, 100), 'Encore 192 octets', 'with what goes beside it');
+  assert.equal(limited('é'.repeat(599), { bytes: 1200 }).says, 'Encore 2 octets', 'two characters, only when they are as light');
+  assert.equal(limited('é'.repeat(599), { characters: 600 }).says, 'Encore 1 caractère');
 });
 
 test('what the daemon takes on one line keeps its words', () => {

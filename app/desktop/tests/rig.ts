@@ -1098,12 +1098,14 @@ export function shapes(page: Page) {
         const allowed = (mark ? [] : [0, 5, 6, 8, 9]).map((radius) => radius * root + 'px');
         const round = (radius: string) =>
           (mark || el.matches('[type=radio]')) && parseFloat(radius) >= (radius.endsWith('%') ? 50 : long / 2);
+        /** A ground that stops at the clear edge of its button is less round than it. */
+        const seen = (radius: string) => (style.backgroundClip === 'padding-box' && style.borderLeftColor === 'rgba(0, 0, 0, 0)' ? parseFloat(radius) - parseFloat(style.borderLeftWidth) + 'px' : radius);
         const corner = [
           style.borderTopLeftRadius,
           style.borderTopRightRadius,
           style.borderBottomRightRadius,
           style.borderBottomLeftRadius,
-        ].find((radius) => !allowed.includes(radius) && !round(radius));
+        ].find((radius) => !allowed.includes(seen(radius)) && !round(radius));
         // Each shadow reads « colour x y blur spread », with `inset` at its end when it is one.
         const cast = style.boxShadow
           .split(/,(?![^(]*\))/)

@@ -283,15 +283,39 @@ test('Answers that leave for one agent say how much is too long, and wait', { ta
   await second.fill('b'.repeat(4000 - 299));
   await next.click();
   await card(page).getByRole('checkbox', { name: 'Contacts' }).check();
+  const choice = card(page).getByText('19 caractères de trop avec tes autres réponses');
+  await expect(choice, 'a choice alone takes its room too').toBeVisible();
+  await expect(next).toBeDisabled();
+  await card(page).getByRole('button', { name: 'Retour' }).click();
+  await second.fill('b'.repeat(4000 - 299 - 19));
   await next.click();
+  await expect(card(page).getByRole('checkbox', { name: 'Contacts' })).toBeChecked();
+  await expect(choice).toBeHidden();
+  await next.click();
+  await card(page).getByRole('button', { name: 'Modifier la réponse 1' }).click();
+  await card(page).getByRole('textbox').fill('a'.repeat(4001));
+  const review = card(page).getByRole('button', { name: 'Revenir à la relecture' });
+  await expect(review).toBeDisabled();
+  await card(page).getByRole('textbox').fill('a'.repeat(4000));
+  await review.click();
+  await expect(card(page).getByText('Relis tes réponses')).toBeVisible();
+});
+
+test('Answers kept from before, too long to leave together, say so when they are sent', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, undefined, true, true, { prepare: (chat) => rewrite(chat, (detail) => { detail.questions[2].thread = 't0'; }) });
+  await reviewChoices(page);
+  await page.evaluate(() => {
+    const key = Object.keys(localStorage).find((name) => name.includes(':decision:') && name.endsWith(':draft'))!;
+    const draft = JSON.parse(localStorage[key]);
+    draft.answers[0].text = 'a'.repeat(4000);
+    draft.answers[1].text = 'b'.repeat(4000);
+    localStorage[key] = JSON.stringify(draft);
+  });
+  await page.reload();
   await card(page).getByRole('button', { name: 'Envoyer les 3 réponses' }).click();
   await expect(card(page).getByText('Question 1 sur 3')).toBeVisible();
-  await expect(card(page).getByText('19 caractères de trop avec tes autres réponses')).toBeVisible();
+  await expect(card(page).getByText(/^\d+ caractères de trop avec tes autres réponses$/)).toBeVisible();
   expect(rig.chat.decisions.calls).toEqual([]);
-  const review = card(page).getByRole('button', { name: 'Revenir à la relecture' });
-  await expect(review).toBeHidden();
-  await card(page).getByRole('textbox').fill('a'.repeat(4000 - 19));
-  await expect(review).toBeEnabled();
 });
 
 test('9A-1 · a double click on `Relire` never sends', { tag: '@flow' }, async ({ page }) => {

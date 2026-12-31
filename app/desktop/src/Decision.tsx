@@ -117,7 +117,7 @@ function Question({
 }: {
   q: Prompt;
   answer: Answer;
-  /** Where the text stands to its limits. */
+  /** Where the answer stands to its limits. */
   room: Limit;
   change: (a: Answer) => void;
   /** Nothing changes while the answer is on its way. */
@@ -377,6 +377,11 @@ function Question({
         </div>
       ) : (
         free
+      )}
+      {!open && room.past && (
+        <p role="status" className="m-0 text-sm/5 text-destructive">
+          {room.says}
+        </p>
       )}
       {q.comparison && (
         <Disclosure className="border-0" summary={<><span>Comparer les options</span> et leurs contraintes</>}>

@@ -53,7 +53,7 @@ export function hand() {
     if (anew || step > 3 * peak) {
       acts();
       /** Whatever they sent before it. */
-      risen = Math.max(performance.now() - moved < pause ? ahead : 0, risen);
+      risen = Math.max(timeStamp - moved < pause ? ahead : 0, risen);
     }
     ahead = 0;
     made = timeStamp;

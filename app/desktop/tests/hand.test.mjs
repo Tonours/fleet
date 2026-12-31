@@ -184,6 +184,7 @@ for (const [what, goes, does] of [
   ['stops, and they start again', true, ({ turn, wait }) => (wait(500), turn(60))],
   ['stops, and they start again slowly, a moment later', true, ({ turn, wait }) => (wait(200), turn(4), wait(200), turn(4))],
   ['stops, and they do on a page that Safari moves before it tells of the wheel', true, ({ one, step, wait }) => (wait(200), one.went(4), step(-4), wait(200), one.went(4))],
+  ['stops, and they do on one that is busy before it tells of the wheel', true, ({ one, step, wait }) => (wait(200), one.went(4), wait(200), step(-4, 220), wait(200), one.went(4))],
   ['stops, and that wheel turns by one notch', false, ({ one, step, wait }) => (wait(200), one.went(4), step(-4))],
   ['goes on, then stops, and their next wheel turns by one notch', false, ({ turn, wait }) => (turn(54), wait(200), turn(4))],
 ])

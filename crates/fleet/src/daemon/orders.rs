@@ -984,15 +984,18 @@ impl Orders {
         Ok(answer)
     }
 
-    /// The same with the other live work that crosses the order. What this answer names
-    /// is news no more.
+    /// The same with the other live work that crosses the order. What the answer to a new
+    /// plan names is news no more. A plan run again leaves it to the next wake.
     pub async fn plan_beside_others(&self, thread: &ThreadRecord) -> CallResult<Value> {
-        let mut answer = self.plan(thread)?;
         let order = self.carried(thread, "order plan")?;
+        let known = self.storage.order_facts(&order.id)?;
+        let mut answer = self.plan(thread)?;
         let overlaps = self.overlaps(&order).await;
         self.still_carries(thread, &order, "order plan")?;
         overlaps.put(&mut answer);
-        self.note_told(&order.id, &overlaps.keys());
+        if plan_digest(&known) != answer["plan"].as_str() {
+            self.note_told(&order.id, &overlaps.marks());
+        }
         Ok(answer)
     }
 
@@ -1063,7 +1066,7 @@ impl Orders {
                 "this project asks a Threat review of every change: leave `--no-threat` out".into(),
             ));
         }
-        self.ask_open_of(&order.repo);
+        self.ask_open_of(&order.repo).await;
         for _ in 0..3 {
             // The order as it was before the read: a step taken meanwhile voids it.
             let order = self.carried(thread, "order submit")?;
@@ -1366,7 +1369,7 @@ impl Orders {
                 let news = orders.upgrade()?.news(&thread).await?;
                 let typed: Box<dyn FnOnce()> = Box::new(move || {
                     if let Some(orders) = orders.upgrade() {
-                        orders.note_told(&news.order, &news.keys);
+                        orders.note_told(&news.order, &news.marks);
                     }
                 });
                 Some((news.said, typed))

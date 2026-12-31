@@ -430,9 +430,11 @@ The answer also has `overlaps`, the other live threads and open PRs of the repos
 
 - `overlaps` has ten entries at most, of twenty files each. `overlapsOmitted` counts the other entries, `moreFiles` the other files.
 - An empty list means that there is none. When something could not be read, `overlapsUnknown` says what, with a count and no name of a thread or a PR, and `overlaps` is `null` if nothing was found besides.
+- A thread shows its PR when that PR itself changes one of the files. What is only in its folder is the thread's own.
+- Reading the live threads stops after five seconds. What was read by then is listed, and the threads left are counted in `overlapsUnknown`.
 - A PR that goes into a branch of the order counts for the files that this branch changes, not for those that `PLAN.md` names.
 - The open PRs are those of the last look at the PR of an order, each minute. `fleet order submit` asks for them again.
-- An overlap that comes after the plan was taken is named once in the next wake of the agent, whatever that wake is for. A wake names ten and counts the others, which the next one names. It wakes nobody by itself.
+- An overlap that comes after the plan was taken is named once in the next wake of the agent, whatever that wake is for. The answer to a new plan names it already, a plan run again does not count. The PR that a named thread opens is the same work, and a second one is named. A wake names ten and counts the others, which the next one names. It wakes nobody by itself.
 
 ### fleet order submit --checks \<text\> --spec \<text\> [--findings \<text\>] [--tests \<text\>] [--no-threat \<reason\>] [--step \<name\>=\<text\>]...
 

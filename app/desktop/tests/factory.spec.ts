@@ -686,6 +686,28 @@ test('An order names the other work on its files, and says when it could not rea
   await expect(others).toHaveCount(0);
 });
 
+test('Other work that is over leaves an order that cannot be read again', { tag: '@flow' }, async ({ page }) => {
+  const crossed = order('crossed', 'building', now, {
+    title: 'Arrondir la TVA', action: 'its agent builds the change',
+    overlaps: [{ kind: 'pr', number: 8, url: 'https://github.com/acme/web/pull/8', title: 'Refaire la TVA', files: ['src/tax.ts'] }],
+  });
+  await page.clock.install({ time: now });
+  const { chat } = await factory(page, [crossed]);
+  await enter(page);
+  const others = view(page).getByRole('region', { name: 'Travaux voisins' });
+  await expect(others.getByRole('listitem')).toHaveText(['Refaire la TVA · PR #8 : src/tax.ts']);
+
+  chat.factory.lost = crossed.id;
+  chat.factory.orders = [{ ...crossed, overlaps: [] }];
+  await page.clock.runFor(41_000);
+  await expect(view(page)).toContainText('Le journal et les remarques datent de');
+  await expect(others).toHaveCount(0);
+
+  chat.factory.orders = [{ ...crossed, overlaps: null, overlapsUnknown: ['the open PRs of the repository'] }];
+  await page.clock.runFor(21_000);
+  await expect(others).toHaveText('Fleet n’a pas pu lire tous les autres travaux du dépôt.');
+});
+
 test('A review that refuses a change sends it back to the code', { tag: '@flow' }, async ({ page }) => {
   await start(page, [refused]);
   await enter(page);

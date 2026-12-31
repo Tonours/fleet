@@ -380,6 +380,8 @@ interface Props {
   order: OrderRow;
   /** What only its own reading has. */
   full?: FullOrder;
+  /** The later reading of it, which tells the other work on its files. */
+  crossed: OrderRow;
   /** The same as on its line. */
   state: State;
   /** Its agent, when Fleet sees it. */
@@ -404,7 +406,7 @@ interface Props {
 }
 
 /** One order: where it is, what comes next, its way in five steps, and what the chosen step has to show. */
-export function OrderFlow({ order, full, state: { mark, now: head, then }, member, by, now, skew, offline, work, acts, up, aim, looked, arrived, talk }: Props) {
+export function OrderFlow({ order, full, crossed, state: { mark, now: head, then }, member, by, now, skew, offline, work, acts, up, aim, looked, arrived, talk }: Props) {
   const flow = flowOf(order);
   const [first] = useState(head);
   /** The step that the owner chose to read. Without one, the panel follows the order. */
@@ -432,7 +434,7 @@ export function OrderFlow({ order, full, state: { mark, now: head, then }, membe
   const who = [by, by, 'GitHub', 'Un autre agent', 'Toi, sur GitHub'];
   const missing = order.phase === 'delivered' ? (full?.missingAtMerge ?? []) : [];
   const caution = cautionOf(order);
-  const crossings = crossingsOf(order.closedAt === null && full ? full : order);
+  const crossings = crossingsOf(crossed);
   const title = order.title || order.slug;
   const cost = costOf(order);
   const optional = optionalOf(order);

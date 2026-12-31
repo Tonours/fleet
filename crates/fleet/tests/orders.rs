@@ -739,6 +739,13 @@ fn named_origin(made: &Repos) -> String {
     named
 }
 
+/// Gives a clone the origin `url`, which git fetches from the folder `named`.
+fn reads_as(clone: &str, url: &str, named: &str) {
+    git(clone, &["remote", "set-url", "origin", url]);
+    let instead = format!("url.{named}.insteadOf");
+    git(clone, &["config", "--add", &instead, url]);
+}
+
 /// An order whose branch holds one commit, on an origin that reads as `acme/web`.
 struct Line {
     made: Repos,
@@ -763,7 +770,7 @@ impl Line {
     async fn asking(recipe_text: &str, added: Option<&Value>, more: &[(&str, Value)]) -> Self {
         let made = repos();
         let named = named_origin(&made);
-        git(&made.clone, &["remote", "set-url", "origin", &named]);
+        reads_as(&made.clone, "https://github.com/acme/web.git", &named);
         let env = setup(vec![spec(&made.clone)]);
         recipe(&env, recipe_text);
         if let Some(added) = added {
@@ -8209,20 +8216,18 @@ fn an_overlap_shows_no_thread_of_the_past_and_moves_no_order() {
     run(async {
         let line = Line::new(PROVEN).await;
         let orders = line.orders();
+        orders.tell_wakes();
         line.plans("1. Change `one`.");
         line.hosts(&[], &[]);
         orders.sweep().await.expect("sweep");
-        let answer = async || {
-            let answer = orders.plan_beside_others(&line.thread()).await;
-            answer.expect("go")
-        };
-        answer().await;
+        orders.plan_beside_others(&line.thread()).await.expect("go");
         line.beside("hist-42", "origin/main");
         line.stands("hist-42", ThreadState::Resolved);
         line.hosts(&[], &[open_pr(8, "fleet/hist-42", &["one"])]);
         orders.sweep().await.expect("sweep");
         let before = line.env.storage.order(&line.id).expect("read");
-        assert_eq!(answer().await["overlaps"][0]["number"], 8);
+        let text = line.wakes_with("job-a").await;
+        assert!(text.contains("/pull/8 (one)"), "{text}");
         let after = line.env.storage.order(&line.id).expect("read");
         assert_eq!(after, before, "a read of its PR meanwhile still counts");
         let told = line.env.storage.order_told(&line.id).expect("told");
@@ -8460,6 +8465,210 @@ fn the_overlaps_that_an_owner_opens_are_read_then_and_keep_nothing_of_the_last_o
         assert_eq!(shown["overlaps"], json!([]));
         for key in ["overlapsOmitted", "overlapsUnknown", "overlapsAdvice"] {
             assert!(shown[key].is_null(), "{key}");
+        }
+    });
+}
+
+/// A git that takes longer than an answer may, once a call names `slow`.
+fn slow_git(line: &Line, slow: &str) {
+    let script = format!(
+        "#!/bin/sh\ncase \"$*\" in *'{slow}'*) exec sleep 20;; esac\nexec {} \"$@\"\n",
+        git_path()
+    );
+    let git = Path::new(&line.env.dir).join("git");
+    std::fs::write(&git, script).expect("git");
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    std::fs::set_permissions(&git, mode).expect("mode");
+}
+
+#[test]
+fn the_overlap_of_stacked_work_that_undoes_the_order_is_listed() {
+    run(async {
+        let line = Line::new(PROVEN).await;
+        let orders = line.orders();
+        line.hosts(&[], &[]);
+        orders.sweep().await.expect("sweep");
+        let dir = line.beside("above", &line.head());
+        assert_eq!(line.crossed(&orders).await["overlaps"], json!([]));
+        git(&dir, &["rm", "--quiet", "change.txt"]);
+        git(&dir, &["commit", "--quiet", "-m", "undo"]);
+        let shown = line.crossed(&orders).await;
+        assert_eq!(shown["overlaps"][0]["thread"], "above", "{shown}");
+        assert_eq!(shown["overlaps"][0]["files"], json!(["change.txt"]));
+    });
+}
+
+#[test]
+fn an_overlap_that_a_plan_run_again_shows_is_still_named_by_the_next_wake() {
+    run(async {
+        let line = Line::new(PROVEN).await;
+        let orders = line.orders();
+        orders.tell_wakes();
+        line.hosts(&[], &[]);
+        orders.sweep().await.expect("sweep");
+        line.plans("1. Change `one`.");
+        work(&line.beside("first", "origin/main"), "one", true);
+        let plan = async || {
+            let answer = orders.plan_beside_others(&line.thread()).await;
+            let answer = answer.expect("go")["overlaps"].clone();
+            answer.as_array().map(Vec::len)
+        };
+        assert_eq!(plan().await, Some(1));
+        work(&line.beside("second", "origin/main"), "one", true);
+        assert_eq!(plan().await, Some(2));
+        let text = line.wakes_with("job-a").await;
+        assert_eq!(text.matches("thread p1/second (one)").count(), 1, "{text}");
+        assert!(!text.contains("p1/first"), "told as the plan was accepted");
+        let text = line.wakes_with("job-b").await;
+        assert!(!text.contains("Other live work"), "{text}");
+    });
+}
+
+#[test]
+fn the_overlap_of_a_submit_from_another_clone_is_read_anew() {
+    run(async {
+        let made = Reviewed::new().await;
+        let (line, orders) = (&made.line, &made.orders);
+        made.reports("logic", Some(&report(&[], "")));
+        line.hosts(&[line.pull(|_| {})], &[]);
+        orders.sweep().await.expect("sweep");
+        let other = format!("{}/other", line.env.dir);
+        git(&line.made.clone, &["clone", "--quiet", ".", &other]);
+        let named = format!("{}.d/github.com/acme/web.git", line.made.origin);
+        reads_as(&other, "https://github.com/acme/web.git", &named);
+        let sql = "UPDATE factory_orders SET repo = ? WHERE id = ?";
+        db(&line.env)
+            .execute(sql, [&other, &line.id])
+            .expect("moved");
+
+        let open = open_pr(8, "third", &["change.txt"]);
+        line.hosts(&[line.pull(|_| {})], &[open]);
+        let said = json!({"checks": "pass", "spec": "as asked", "noThreat": "none"});
+        let listed = orders.submit(&line.thread(), Some(&said)).await;
+        assert_eq!(listed.expect("handed over")["overlaps"][0]["number"], 8);
+    });
+}
+
+#[test]
+fn a_slow_folder_costs_only_the_overlap_that_it_holds() {
+    run(async {
+        let line = Line::new(PROVEN).await;
+        line.plans("1. Change `one`.");
+        work(&line.beside("quick", "origin/main"), "one", true);
+        let slow = line.beside("stuck", "origin/main");
+        work(&slow, "one", true);
+        slow_git(&line, &slow);
+        let orders = line.orders();
+        line.hosts(&[], &[open_pr(8, "third", &["change.txt"])]);
+        orders.sweep().await.expect("sweep");
+        let shown = line.crossed(&orders).await;
+        let found = shown["overlaps"].as_array().expect("what was read").iter();
+        let mut found: Vec<String> = found
+            .map(|entry| format!("{}{}", entry["slug"], entry["number"]))
+            .collect();
+        found.sort();
+        assert_eq!(found, ["\"p1/quick\"null", "null8"], "{shown}");
+        assert_eq!(
+            shown["overlapsUnknown"],
+            json!(["the files of 1 live thread"])
+        );
+        assert!(!shown.to_string().contains("stuck"), "{shown}");
+    });
+}
+
+#[test]
+fn an_overlap_is_never_of_a_host_that_only_ends_like_github() {
+    run(async {
+        for (url, listed) in [
+            ("https://github.com/acme/web.git", true),
+            ("https://notgithub.com/acme/web.git", false),
+        ] {
+            let line = Line::new(PROVEN).await;
+            line.plans("1. Change `one`.");
+            let elsewhere = line.beside("elsewhere", "origin/main");
+            work(&elsewhere, "one", true);
+            let other = format!("{}/other", line.env.dir);
+            git(&line.made.clone, &["clone", "--quiet", ".", &other]);
+            let genuine = "https://github.com/acme/web.git";
+            git(&other, &["remote", "set-url", "origin", genuine]);
+            let sql = "UPDATE threads SET repo = ? WHERE id = 'elsewhere'";
+            db(&line.env).execute(sql, [&other]).expect("moved");
+            let named = format!("{}.d/github.com/acme/web.git", line.made.origin);
+            reads_as(&line.made.clone, url, &named);
+            let orders = line.orders();
+            line.hosts(&[], &[open_pr(8, "third", &["one"])]);
+            orders.sweep().await.expect("sweep");
+            let shown = line.crossed(&orders).await;
+            for name in ["p1/elsewhere", "Change 8"] {
+                assert_eq!(shown.to_string().contains(name), listed, "{url}: {shown}");
+            }
+            if !listed {
+                assert_eq!(shown["overlaps"], Value::Null);
+            }
+        }
+    });
+}
+
+#[test]
+fn an_overlap_names_the_pr_of_a_thread_only_for_a_file_of_that_pr() {
+    run(async {
+        let line = Line::new(PROVEN).await;
+        let orders = line.orders();
+        line.plans("1. Change `one`.");
+        work(&line.beside("tax", "origin/main"), "one", false);
+        let read = async |files: &[&str]| {
+            line.hosts(&[], &[open_pr(8, "fleet/tax", files)]);
+            orders.sweep().await.expect("sweep");
+            line.crossed(&orders).await["overlaps"].clone()
+        };
+        let apart = read(&["docs.md"]).await;
+        assert_eq!(apart[0]["files"], json!(["one"]));
+        assert!(apart[0]["number"].is_null(), "{apart}");
+        assert!(apart[0]["url"].is_null(), "{apart}");
+        let both = read(&["docs.md", "one"]).await;
+        assert_eq!(
+            (&both[0]["thread"], &both[0]["number"]),
+            (&json!("tax"), &json!(8))
+        );
+        assert_eq!(both.as_array().map(Vec::len), Some(1));
+    });
+}
+
+#[test]
+fn a_second_pr_of_a_thread_already_named_is_named_once() {
+    run(async {
+        for opened in [true, false] {
+            let line = Line::new(PROVEN).await;
+            let orders = line.orders();
+            orders.tell_wakes();
+            line.plans("1. Change `one`.");
+            orders.plan(&line.thread()).expect("go");
+            work(&line.beside("tax", "origin/main"), "one", true);
+            let first = open_pr(8, "fleet/tax", &["one"]);
+            let mut second = open_pr(9, "fleet/tax", &["one"]);
+            second["baseRefName"] = json!("release");
+            let opens = async |open: &[Value]| {
+                line.hosts(&[], open);
+                orders.sweep().await.expect("sweep");
+            };
+            opens(if opened {
+                std::slice::from_ref(&first)
+            } else {
+                &[]
+            })
+            .await;
+            let text = line.wakes_with("job-a").await;
+            assert!(text.contains("thread p1/tax"), "{text}");
+            assert_eq!(text.contains("/pull/8"), opened, "{text}");
+            opens(std::slice::from_ref(&first)).await;
+            let text = line.wakes_with("job-b").await;
+            assert!(!text.contains("Other live work"), "the same work: {text}");
+            opens(&[first, second]).await;
+            let text = line.wakes_with("job-c").await;
+            assert_eq!(text.matches("/pull/9 (one)").count(), 1, "{text}");
+            assert!(!text.contains("/pull/8"), "{text}");
+            let text = line.wakes_with("job-d").await;
+            assert!(!text.contains("Other live work"), "{text}");
         }
     });
 }

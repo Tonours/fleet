@@ -5,7 +5,7 @@ use super::look::Pull;
 use super::page::title_of;
 use super::{Orders, last, plan_digest, seen};
 use crate::daemon::prs::clean_text;
-use crate::daemon::reviews::ORIGIN;
+use crate::daemon::threads::github_origin;
 use crate::daemon::threads::relay::plan_text;
 use crate::exec::join_all;
 use crate::storage::db::{Order, OrderFact, PrState, StorageError, ThreadRecord, ThreadState};
@@ -16,6 +16,8 @@ use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
+use tokio::sync::Semaphore;
+use tokio::time::{Instant, timeout_at};
 
 /// How much of it one answer shows, and one wake names. The next wake names the others.
 const ENTRIES: usize = 10;
@@ -25,7 +27,8 @@ const TITLE_CHARS: usize = 120;
 const PATH_CHARS: usize = 200;
 const THREADS: usize = 50;
 const THREADS_AT_ONCE: usize = 8;
-/// How long all of it may take: the CLI waits ten seconds for an answer.
+/// How long all of it may take: the CLI waits ten seconds for an answer. What is not
+/// read by then is unknown, and the rest is told.
 const WITHIN: Duration = Duration::from_secs(5);
 /// How long a list of open PRs is good for. Each minute brings one.
 const OLD_MS: i64 = 300_000;
@@ -176,7 +179,36 @@ struct Other {
     files: BTreeSet<String>,
 }
 
+/// Notes that the agent was told of a PR of a thread, so that another one is news.
+fn with_pr(thread: &str) -> String {
+    format!("{thread}+pr")
+}
+
 impl Other {
+    /// The ids of its threads.
+    fn threads(&self) -> impl Iterator<Item = &String> {
+        self.keys.iter().filter(|key| !key.starts_with('#'))
+    }
+
+    /// Whether the agent was told of it. The first PR of a thread that it was told of is
+    /// the same work, and each other one is news.
+    fn is_told(&self, told: &HashSet<String>) -> bool {
+        let same = |id: &String| {
+            told.contains(id) && (self.pull.is_none() || !told.contains(&with_pr(id)))
+        };
+        let numbered = |(number, _): &(i64, String)| told.contains(&format!("#{number}"));
+        self.pull.as_ref().is_some_and(numbered) || self.threads().any(same)
+    }
+
+    /// What to keep once the agent was told of it.
+    fn marks(&self) -> Vec<String> {
+        let mut marks = self.keys.clone();
+        if self.pull.is_some() {
+            marks.extend(self.threads().map(|id| with_pr(id)));
+        }
+        marks
+    }
+
     fn shown(&self) -> Value {
         let mut shown = json!({
             "kind": if self.thread.is_some() { "thread" } else { "pr" },
@@ -249,10 +281,10 @@ impl Overlaps {
         }
     }
 
-    /// What names the work that `put` shows.
-    pub fn keys(&self) -> Vec<String> {
+    /// What to keep once the agent was told of the work that `put` shows.
+    pub fn marks(&self) -> Vec<String> {
         let shown = self.found.iter().take(ENTRIES);
-        shown.flat_map(|other| other.keys.clone()).collect()
+        shown.flat_map(Other::marks).collect()
     }
 }
 
@@ -270,7 +302,7 @@ fn parts(raw: &str) -> impl Iterator<Item = &str> {
 pub(super) struct News {
     pub order: String,
     pub said: String,
-    pub keys: Vec<String>,
+    pub marks: Vec<String>,
 }
 
 impl Orders {
@@ -281,10 +313,11 @@ impl Orders {
         }
     }
 
-    /// The same for the repository of a folder alone.
-    pub(super) fn ask_open_of(&self, repo: &str) {
-        if let Some(slug) = self.origins.borrow().get(repo)
-            && let Some(listed) = self.opens.borrow_mut().get_mut(slug)
+    /// The same for the repository of a folder alone, whose origin is read anew.
+    pub(super) async fn ask_open_of(&self, repo: &str) {
+        self.origins.borrow_mut().remove(repo);
+        if let Some(slug) = self.origin_of(repo).await
+            && let Some(listed) = self.opens.borrow_mut().get_mut(&slug)
         {
             listed.due = true;
         }
@@ -317,9 +350,7 @@ impl Orders {
         if let Some(known) = self.origins.borrow().get(repo) {
             return Some(known.clone());
         }
-        let args = ["remote", "get-url", "origin"];
-        let origin = self.git(repo, &args).await.ok()?;
-        let slug = ORIGIN.captures(origin.trim())?[1].to_lowercase();
+        let slug = github_origin(&self.git, repo).await?;
         self.origins.borrow_mut().insert(repo.into(), slug.clone());
         Some(slug)
     }
@@ -435,13 +466,12 @@ impl Orders {
         let bases = bases.into_iter().chain(thread.base.clone());
         let bases: Vec<Vec<String>> = bases.map(|base| vec![base]).collect();
         let (files, fork) = self.committed(dir, &bases).await?;
-        let files = own.shares_with(pull, &files);
-        if !files.is_empty()
-            && let Some(onto) = self.stacked(own, dir, &fork).await
-        {
-            return Some(own.shares_with(pull, &self.changed_since(dir, &onto).await?));
-        }
-        Some(files)
+        // Asked first: work on top that undoes the order leaves no difference with the base.
+        let files = match self.stacked(own, dir, &fork).await {
+            Some(onto) => self.changed_since(dir, &onto).await?,
+            None => files,
+        };
+        Some(own.shares_with(pull, &files))
     }
 
     /// The last commit of the order that the branch of a folder holds, when it starts
@@ -463,10 +493,9 @@ impl Orders {
     /// are those of the last look at a PR of its repository.
     pub(super) async fn overlaps(&self, order: &Order) -> Overlaps {
         let turn = self.turn_of(order);
-        let found = match tokio::time::timeout(WITHIN, self.crossing(order)).await {
-            Ok(Ok(found)) => found,
-            Ok(Err(_)) => Overlaps::unread("the record of Fleet"),
-            Err(_) => Overlaps::unread("the other work: reading it took too long"),
+        let found = match self.crossing(order, Instant::now() + WITHIN).await {
+            Ok(found) => found,
+            Err(_) => Overlaps::unread("the record of Fleet"),
         };
         let mut crossed = self.crossed.borrow_mut();
         let known = crossed.insert(order.id.clone(), (turn, found.clone()));
@@ -502,38 +531,53 @@ impl Orders {
         }
     }
 
-    /// The live threads that work in the repository of an order, but on its own branches.
-    async fn threads_beside(&self, order: &Order) -> Result<Vec<ThreadRecord>, StorageError> {
-        let slug = self.origin_of(&order.repo).await;
+    /// The live threads that work in the repository `slug` of an order, but on its own
+    /// branches, and of how many others the repository was not read in time.
+    async fn threads_beside(
+        &self,
+        order: &Order,
+        slug: Option<&String>,
+        by: Instant,
+    ) -> Result<(Vec<ThreadRecord>, usize), StorageError> {
         let mut beside = Vec::new();
+        let mut unread = 0;
         for thread in self.storage.live_repo_threads()? {
             let branch = thread.branch.as_ref();
             if thread.id == order.thread || branch.is_some_and(|on| order.branches.contains(on)) {
                 continue;
             }
             let repo = thread.repo.as_deref().unwrap_or_default();
-            if repo == order.repo || (slug.is_some() && self.origin_of(repo).await == slug) {
+            if repo == order.repo {
                 beside.push(thread);
+            } else if slug.is_some() {
+                match timeout_at(by, self.origin_of(repo)).await {
+                    Ok(other) if other.as_ref() == slug => beside.push(thread),
+                    Ok(_) => {}
+                    Err(_) => unread += 1,
+                }
             }
         }
-        Ok(beside)
+        Ok((beside, unread))
     }
 
-    async fn crossing(&self, order: &Order) -> Result<Overlaps, StorageError> {
+    async fn crossing(&self, order: &Order, by: Instant) -> Result<Overlaps, StorageError> {
         let facts = self.storage.order_facts(&order.id)?;
-        let Some(own) = self.own_files(order, &facts).await else {
+        let own = timeout_at(by, self.own_files(order, &facts)).await;
+        let Some(own) = own.ok().flatten() else {
             return Ok(Overlaps::unread("the folder of this order"));
         };
         let mut unknown = Vec::new();
         if own.unread {
             unknown.push("the plan of this order".into());
         }
-        let mut threads = self.threads_beside(order).await?;
+        let slug = timeout_at(by, self.origin_of(&order.repo)).await;
+        let slug = slug.ok().flatten();
+        let (mut threads, mut unread) = self.threads_beside(order, slug.as_ref(), by).await?;
         if threads.len() > THREADS {
             unknown.push(count(threads.len() - THREADS, "more live thread"));
             threads.truncate(THREADS);
         }
-        let listed = self.origin_of(&order.repo).await.and_then(|slug| {
+        let listed = slug.and_then(|slug| {
             let opens = self.opens.borrow();
             let listed = opens.get(&slug)?;
             let fresh = now_ms() - listed.at < OLD_MS;
@@ -556,33 +600,42 @@ impl Orders {
 
         let mut found: Vec<Other> = Vec::new();
         let mut of_threads = HashSet::new();
-        let mut unread = 0;
-        for some in threads.chunks(THREADS_AT_ONCE) {
-            let read = some.iter().map(async |thread| {
-                let on = |pull: &&&Open| !pull.fork && Some(&pull.branch) == thread.branch.as_ref();
-                let pull = others.iter().find(on).copied();
-                (thread, pull, self.thread_shares(&own, thread, pull).await)
+        let turns = Semaphore::new(THREADS_AT_ONCE);
+        let read = threads.iter().map(async |thread| {
+            let on = |pull: &&&Open| !pull.fork && Some(&pull.branch) == thread.branch.as_ref();
+            let crosses = |pull: &&&Open| !own.shares_with(Some(pull), &pull.files).is_empty();
+            let mut on = others.iter().filter(on);
+            let pull = on.clone().find(crosses).or_else(|| on.next()).copied();
+            let read = async {
+                let _turn = turns.acquire().await;
+                self.thread_shares(&own, thread, pull).await
+            };
+            (thread, pull, timeout_at(by, read).await.unwrap_or_default())
+        });
+        for (thread, pull, (mut files, whole)) in join_all(read.collect()).await {
+            unread += usize::from(!whole);
+            let mut keys = vec![thread.id.clone()];
+            // Its PR is named for a file of that PR, not for one that is in the folder alone.
+            let pull = pull.and_then(|pull| {
+                let theirs = own.shares_with(Some(pull), &pull.files);
+                (!theirs.is_empty()).then_some((pull, theirs))
             });
-            for (thread, pull, (mut files, whole)) in join_all(read.collect()).await {
-                unread += usize::from(!whole);
-                let mut keys = vec![thread.id.clone()];
-                if let Some(pull) = pull {
-                    of_threads.insert(pull.number);
-                    files.extend(own.shares_with(Some(pull), &pull.files));
-                    keys.push(format!("#{}", pull.number));
-                }
-                if !files.is_empty() {
-                    found.push(Other {
-                        keys,
-                        title: clean_text(&title_of(&thread.task).unwrap_or_default(), TITLE_CHARS),
-                        thread: Some((
-                            thread.id.clone(),
-                            format!("{}/{}", thread.project, thread.slug),
-                        )),
-                        pull: pull.map(|pull| (pull.number, pull.url.clone())),
-                        files,
-                    });
-                }
+            if let Some((pull, theirs)) = &pull {
+                of_threads.insert(pull.number);
+                files.extend(theirs.iter().cloned());
+                keys.push(format!("#{}", pull.number));
+            }
+            if !files.is_empty() {
+                found.push(Other {
+                    keys,
+                    title: clean_text(&title_of(&thread.task).unwrap_or_default(), TITLE_CHARS),
+                    thread: Some((
+                        thread.id.clone(),
+                        format!("{}/{}", thread.project, thread.slug),
+                    )),
+                    pull: pull.map(|(pull, _)| (pull.number, pull.url.clone())),
+                    files,
+                });
             }
         }
         if unread > 0 {
@@ -617,10 +670,10 @@ impl Orders {
         Ok(keys)
     }
 
-    /// Keeps that the agent of an order was told of the work that `keys` name. It is no
+    /// Keeps that the agent of an order was told of the work that `marks` name. It is no
     /// fact of the order: the agent reads these, and each voids a read of its PR.
-    pub(super) fn note_told(&self, id: &str, keys: &[String]) {
-        if let Err(error) = self.storage.tell_order(id, keys) {
+    pub(super) fn note_told(&self, id: &str, marks: &[String]) {
+        if let Err(error) = self.storage.tell_order(id, marks) {
             (self.log)(&format!("orders: {id}: {error}"));
         }
     }
@@ -631,9 +684,20 @@ impl Orders {
         let order = self.storage.open_order_of(thread).ok()??;
         plan_digest(&self.storage.order_facts(&order.id).ok()?)?;
         let overlaps = self.overlaps(&order).await;
-        let known = self.storage.order_told(&order.id).ok()?;
-        let new = |other: &&Other| !other.keys.iter().any(|key| known.contains(key));
-        let mut new: Vec<&Other> = overlaps.found.iter().filter(new).collect();
+        let mut told = self.storage.order_told(&order.id).ok()?;
+        let mut new: Vec<&Other> = Vec::new();
+        for other in &overlaps.found {
+            if other.is_told(&told) {
+                // The PR that a known thread opened is known from now on.
+                let marks = other.marks();
+                if !marks.iter().all(|mark| told.contains(mark)) {
+                    self.note_told(&order.id, &marks);
+                    told.extend(marks);
+                }
+            } else {
+                new.push(other);
+            }
+        }
         if new.is_empty() {
             return None;
         }
@@ -649,7 +713,7 @@ impl Orders {
                 "Other live work changes files of your order too: {}. It holds nothing back: {ADVICE}. `fleet order status` lists all of it.",
                 names.join("; ")
             ),
-            keys: new.iter().flat_map(|other| other.keys.clone()).collect(),
+            marks: new.iter().flat_map(|other| other.marks()).collect(),
         })
     }
 }

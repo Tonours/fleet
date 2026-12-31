@@ -148,6 +148,8 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, o
   }, [gone]);
   const listing = listed && !awaited && !gone ? (rows.find(({ id }) => id === picked) ?? first) : undefined;
   const row = listing && detailed(listing, read?.order);
+  /** The other work is read again without a move of the order: the later of the two readings tells it. */
+  const crossed = read && page && Date.parse(read.at) > Date.parse(page.at) ? read.order : row;
   const lines = rows.filter((one) => !outage?.held.includes(one));
   const list = useSlide([view, ...lines.map(({ id }) => id), 'outage', ...(outage?.held ?? []).map(({ id }) => id)].join());
   const memberOf = ({ threadId }: OrderRow): Member | undefined => (threadId ? members.find(({ id }) => id === threadId) : undefined);
@@ -383,6 +385,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, o
             key={row.id}
             order={row}
             full={read?.order}
+            crossed={crossed ?? row}
             state={state}
             member={memberOf(row)}
             by={byOf(row)}

@@ -174,6 +174,8 @@ export function useStill(held: unknown, page: RefObject<HTMLElement | null>, ove
         rows.style.minHeight = `${scroller.clientHeight + still.getBoundingClientRect().top - rows.getBoundingClientRect().top}px`;
         if (!writes()) scroller.scrollTop += moved;
       }
+      /** Keep the scroll range while a shorter list above the hand would force the browser back from the end. */
+      if (still !== rows) rows.style.minHeight = `${rows.offsetHeight}px`;
       at = place();
       scrolled();
     };
@@ -182,6 +184,7 @@ export function useStill(held: unknown, page: RefObject<HTMLElement | null>, ove
     // The request changes height by itself, once it is read, a line under the bar the height of the page, and the owner the width of the window.
     const grows = new ResizeObserver(keep.current);
     for (const part of [scroller, top, rows]) grows.observe(part);
+    if (still !== rows && still.parentElement) grows.observe(still.parentElement);
     return () => {
       grows.disconnect();
       scroller.removeEventListener('scroll', scrolled);

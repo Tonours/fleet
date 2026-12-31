@@ -586,6 +586,42 @@ test('Under a hand on a private list, none of its lines moves while the one over
   }
 });
 
+for (const [initial, ...changes] of [[2, 4, 5], [9, 1]] as const) {
+  test(`A short access list stays under the pointer through ${[initial, ...changes].join(' then ')} blocked sessions`, { tag: '@flow' }, async ({ page }) => {
+    const { chat, holdRequest } = await start(page, { prepare: lists(initial, 1) });
+    await machine(page);
+    const terminals = part(page, 'Terminaux');
+    const row = part(page, 'Accès').getByRole('listitem');
+    const place = async () => Math.round((await row.boundingBox())!.y);
+    await expect(terminals.getByRole('listitem')).toHaveCount(initial);
+    await expect(row).toBeVisible();
+    await scrolls(pane(page), 10_000);
+    await expect(row).toBeInViewport({ ratio: 1 });
+    await row.hover();
+    await expect(pane(page)).toHaveAttribute('data-hand');
+    const before = await place();
+    const seen = await row.evaluateHandle((el) => {
+      const positions: number[] = [];
+      const observer = new ResizeObserver(() => requestAnimationFrame(() => positions.push(Math.round(el.getBoundingClientRect().top))));
+      observer.observe(el.closest('[data-part=lists]')!);
+      return positions;
+    });
+    const expected = [before];
+    await expect.poll(() => seen.jsonValue()).toEqual(expected);
+    for (const blocked of changes) {
+      const again = holdRequest('blockages');
+      await terminals.getByRole('button', { name: 'Relever à nouveau' }).dispatchEvent('click');
+      await expect.poll(again.waiting).toBe(true);
+      chat.blockages.sessions = sessions('iris', now - 60 * minute, ...Array<'blocked'>(blocked).fill('blocked'));
+      again.pass();
+      await expect(terminals.getByRole('listitem')).toHaveCount(blocked);
+      await expect.poll(place).toBe(before);
+      expected.push(before);
+      await expect.poll(() => seen.jsonValue()).toEqual(expected);
+    }
+  });
+}
+
 test('A short list that was asked for stays whole at the end of the page as the list above it grows', { tag: '@flow' }, async ({ page }) => {
   const { holdRequest } = await start(page, { prepare: lists(9, 1) });
   const over = holdRequest('blockages');
@@ -676,6 +712,7 @@ test('Escape closes the detail of an access wherever the keyboard is on the page
     'on nothing': () => detail.getByText('Cette fenêtre n’approuve rien.').click(),
     'in the other list': () => part(page, 'Terminaux').getByRole('button', { name: 'Relever à nouveau' }).focus(),
     'on a work': () => work(page, 'Reparer la ci').focus(),
+    'in the bar': () => source(page).focus(),
   };
   for (const [where, goes] of Object.entries(aside)) {
     await row.click();
@@ -695,6 +732,22 @@ test('Escape closes the detail of an access wherever the keyboard is on the page
   await expect(detail).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(today(page)).toBeVisible();
+});
+
+test('Closing an access from a work keeps that work in view', { tag: '@flow' }, async ({ page }) => {
+  await start(page, { prepare: lists(2, 30) });
+  await machine(page);
+  const access = part(page, 'Accès');
+  await access.getByRole('button', { name: 'api · dépôt 25 sur 30' }).click();
+  const detail = access.getByRole('group', { name: 'Détail exact' });
+  await expect(detail.getByRole('heading')).toBeFocused();
+  const other = work(page, 'Reparer la ci');
+  await other.focus();
+  await expect(other).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press('Escape');
+  await expect(detail).toHaveCount(0);
+  await expect(other).toBeFocused();
+  await expect(other).toBeInViewport({ ratio: 1 });
 });
 
 test('An access that was pressed opens nothing behind what was opened since', { tag: '@flow' }, async ({ page }) => {

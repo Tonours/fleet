@@ -642,8 +642,10 @@ test('G5c · a refusal removes the list and every entry to it', { tag: '@flow' }
   });
   await opening(page).getByRole('button', { name: 'Voir les agents bloqués' }).click();
   await expect(rows(page)).toHaveCount(100);
-  rig.options.refuse = true;
+  const next = rig.holdRequest('blockages');
   await more(page).click();
+  await expect.poll(next.waiting).toBe(true);
+  next.release('refused');
   await expect(view(page)).toHaveCount(0);
   await expect(page.getByRole('button', { name: /agents bloqués/i })).toHaveCount(0);
   expect(await offers(page)).toEqual([]);

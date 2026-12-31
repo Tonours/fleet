@@ -121,7 +121,11 @@ export function useTraversal<List extends { rows: Row[] }, Selection extends { r
     focus.current = undefined;
     const at = document.activeElement;
     /** On a page its owner can be somewhere else by then. */
-    if (!page || !root || at?.contains(root) || root.contains(at)) target?.focus();
+    if (page && root && !at?.contains(root) && !root.contains(at)) {
+      stood.current = undefined;
+      return;
+    }
+    target?.focus();
     const scroller = root?.closest('.scroller');
     if (exact || stood.current === undefined || !target || !scroller) return;
     scroller.scrollTop += target.getBoundingClientRect().top - stood.current;

@@ -478,8 +478,10 @@ test('G5b · a page read before closing or a restart never lands after it', { ta
 test('G5b · a refusal removes the list and every entry to it', { tag: '@flow' }, async ({ page }) => {
   const rig = await start(page, { items: crowd(), adjust: (b) => void (b.needsYou.trust.more = 2) });
   await consult(page, 100);
-  rig.options.refuse = true;
+  const next = rig.holdRequest('access');
   await more(page).click();
+  await expect.poll(next.waiting).toBe(true);
+  next.release('refused');
   await expect(view(page)).toHaveCount(0);
   await expect(page.getByRole('button', { name: /accès par dépôt/i })).toHaveCount(0);
   expect(await offers(page)).toEqual([]);

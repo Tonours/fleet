@@ -1568,10 +1568,10 @@ test.describe('on a phone', () => {
     await page.clock.resume();
     await page.keyboard.press('Escape');
     await expect(menu(page)).toHaveCount(0);
-    // And this one was a tap.
+    // And this one was a tap, that the window hears of just after the time of a finger that stays.
     await page.clock.pauseAt(now + 5 * minute);
     await hand.down(await within(row));
-    await page.clock.fastForward(1_000);
+    await page.clock.fastForward(480);
     await hand.up();
     await page.clock.resume();
     await expect(chosen(page)).toHaveText(/Importer les contacts/);

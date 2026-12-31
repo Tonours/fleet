@@ -208,10 +208,10 @@ export function useDrag(close: () => void) {
 const [stays, still] = [450, 8];
 
 /**
- * A timer that rings so late tells that the window was busy: it may not have heard yet that the finger has left. It waits
- * for so long again. In milliseconds.
+ * A window that was busy when that time ends may not have heard yet that the finger has left: it always listens for the
+ * last of these milliseconds before it answers.
  */
-const [busy, again] = [50, 100];
+const listens = 50;
 
 /**
  * A list that a finger has thrown goes on for so long at most, and tells it this often. One that comes meanwhile only
@@ -246,17 +246,12 @@ export function useHold<What>(takes: (what: What, on: HTMLElement) => void) {
       if (touches.length > 1) return;
       const { clientX, clientY } = touches[0];
       let took = false;
-      let soon: ReturnType<typeof setTimeout>;
-      const wait = (ms: number) => {
-        const over = performance.now() + ms;
-        soon = setTimeout(() => {
-          if (performance.now() - over > busy) return wait(again);
-          if (rolls(currentTarget, timeStamp)) return;
-          took = true;
-          takes(what, currentTarget);
-        }, ms);
+      const answers = () => {
+        if (rolls(currentTarget, timeStamp)) return;
+        took = true;
+        takes(what, currentTarget);
       };
-      wait(stays);
+      let soon = setTimeout(() => (soon = setTimeout(answers, listens)), stays - listens);
       const off = () => clearTimeout(soon);
       finger.current = heed(
         touches[0],

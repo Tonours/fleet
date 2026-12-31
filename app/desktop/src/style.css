@@ -1721,7 +1721,7 @@
       > :is([data-variant], [data-part=late]) { grid-area: auto / 2; min-width: 0 }
     }
     [data-part=late] { display: flex; gap: 0.5rem }
-    @variant under {
+    @media (width < 56.25rem), (pointer: coarse) {
       grid-template-columns: minmax(0, 1fr);
       > [data-variant] { grid-area: auto; justify-self: start; margin-top: 0.75rem; min-height: 2.75rem }
       &[data-command] {
@@ -1970,6 +1970,7 @@
   /* What its act waits for stands over it: the act stays where it was pressed. */
   [data-part=act] > [data-part=waiting-line] { order: 0; flex: none; align-self: stretch; margin: 0; font-size: 0.78125rem; line-height: 1.125rem; @variant under { padding-inline: 0.25rem } }
   .order-way > [data-part=waiting-line] { order: 0; align-self: start; margin: 0 }
+  @variant upright { .order-way > [data-part=waiting-line][role=alert] { min-height: 2lh; align-items: end } }
   [data-part=does] > [data-variant] { min-height: 2.5rem; white-space: normal }
   [data-part=does][data-folds] > [data-variant] { min-height: 3rem; [data-writes] > &:first-child { width: 3rem } }
   /* Without a connection nothing says that an order still goes on. */
@@ -2134,6 +2135,7 @@
   @media (pointer: coarse) {
     :is([data-variant], [data-part=follow-latest]) { min-width: 2.75rem; min-height: 2.75rem }
     [data-part=phone-page] > * > div + div > button { min-height: 3rem }
+    .order-way:not([data-command]) > [data-variant=default] { min-height: 3rem }
     :is(select, input:not([type=checkbox], [type=radio], [type=file], [aria-hidden]), label:has(> :is([type=checkbox], [type=radio]))) { min-height: 2.75rem }
     :is(summary, [role=option]) { padding-block: 0.75rem }
     :is(select, textarea, input):not([hidden]) { font-size: 1rem; line-height: 1.5rem }

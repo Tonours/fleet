@@ -3,7 +3,7 @@ import { beside, day, morning, name } from './beside';
 import { order } from './factory';
 import { entries } from './queue';
 import { awake, confirm, find, here, hide, invitation, journal, machine, menu, open, request, result, seedMessages, sends, source, today, tool, visit } from './rig';
-import { act, look, other, title } from './sheet';
+import { act, look, other, sheet, title } from './sheet';
 import { heard, large, pocket, small } from './phone';
 import { changed, pulls } from './pull';
 import type { Reading } from '../src/desktop';
@@ -277,7 +277,8 @@ const lasting: Record<string, (page: Page) => Promise<Lasting>> = {
   async 'the restart of an order'(page) {
     const { rig } = await factory(page, 'the logic review failed 2 times: no login. Mend it, then `fleet order retry export`');
     await look(page, 'Exporter');
-    return { rig, asks: 'order', row: act(page), act: act(page).getByRole('button', { name: /^(Relanc|Vérifier l’envoi)/ }), high: 48 };
+    const row = sheet(page).getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Relancer la relecture' }) });
+    return { rig, asks: 'order', row, act: row.getByRole('button', { name: /^(Relanc|Vérifier l’envoi)/ }), high: 48 };
   },
   async 'the launch of an improvement'(page) {
     const { rig, view } = await factory(page);

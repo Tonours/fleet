@@ -3,7 +3,7 @@ import { blocks, cases, evidence, factoryPeer, halts, only, order, plain } from 
 import { enlarge, pocket, small, unfit } from './phone';
 import { open } from './rig';
 import { learningStudy, outcome, after as observed } from './factory-learning';
-import type { FullOrder, Improvement, OrderPhase } from '../src/factory';
+import type { FullOrder, Improvement, OrderPage, OrderPhase } from '../src/factory';
 import type { LearningChange } from '../src/learning';
 import type { Member, Reading } from '../src/desktop';
 
@@ -2138,6 +2138,65 @@ test('Factory learning opens the agent of a thread launch without creating an or
   await expect(kept.getByRole('button', { name: 'Voir son agent' })).toBeVisible();
 });
 
+test('Factory learning hides a reused thread from the study details when the board changed projects', { tag: '@flow' }, async ({ page }) => {
+  await factory(page, [], peer => {
+    learned(peer);
+    const item = peer.study!.improvements.at(-1)!;
+    item.work = 'reused';
+    Object.assign(item.learning!, { stage: 'blocked', pruned: false, pr: null });
+    peer.threads.push({
+      id: item.work, slug: 'other', project: 'api', state: 'working', stage: 'code',
+      fact: 'Working', note: null, session: 'other', wake: null, pane: null, activity: null, pr: null,
+    });
+  });
+  await enter(page);
+  await show(page, /^Améliorer/);
+  const kept = decision(page, 'Préserver les cas limites');
+  await kept.locator('summary').first().click();
+  await expect(kept.getByRole('button', { name: /Voir son agent/ })).toHaveCount(0);
+});
+
+test('Factory learning wakes a waiting page when only the launched thread changes', { tag: '@component' }, async () => {
+  const peer = factoryPeer(now);
+  learned(peer);
+  peer.follows = true;
+  const item = peer.study!.improvements[0];
+  item.learning!.route = 'thread';
+  const act = (change: LearningChange) => peer.act({ act: 'learn', id: item.id, revision: item.learning!.revision, change });
+  expect(act({ kind: 'launch' })).toMatchObject({ refused: null });
+  const thread = peer.threads[0];
+  const read = (after?: string) => peer.handle({ after }) as Promise<OrderPage>;
+  const first = await read();
+  expect(first.mark).toBeTruthy();
+  const next = read(first.mark);
+  thread.pr = { number: 7, state: 'OPEN', url: pull.url };
+  const opened = await read();
+  expect(opened.mark).not.toBe(first.mark);
+  expect((await next).study!.improvements[0].learning).toMatchObject({ stage: 'working', pr: 7 });
+  thread.pr.url = null;
+  const changed = await read();
+  expect(changed.mark).not.toBe(opened.mark);
+  thread.state = 'blocked';
+  const blocked = await read(changed.mark);
+  expect(blocked.study!.improvements[0].learning).toMatchObject({ stage: 'blocked', pr: 7 });
+  expect(act({ kind: 'activate' })).toMatchObject({ refused: expect.any(String) });
+  thread.state = 'resolved';
+  const ended = await read(blocked.mark);
+  expect(ended.study!.improvements[0].learning).toMatchObject({ stage: 'unknown', canVerify: false });
+  thread.pr.url = pull.url;
+  const verify = await read(ended.mark);
+  expect(verify.study!.improvements[0].learning).toMatchObject({ stage: 'unknown', canVerify: true });
+  thread.resolution = 'merged';
+  const confirmed = await read(verify.mark);
+  expect(confirmed.study!.improvements[0].learning).toMatchObject({ stage: 'merged' });
+  thread.resolution = null;
+  thread.pr.state = 'MERGED';
+  const merged = await read(confirmed.mark);
+  expect(merged.study!.improvements[0].learning).toMatchObject({ stage: 'merged', pr: 7 });
+  expect(act({ kind: 'activate' })).toMatchObject({ refused: null });
+  expect((await read()).study!.improvements[0].learning).toMatchObject({ stage: 'observing', pr: 7 });
+});
+
 test('Factory learning starts work on the bound target only, through the proposed route', { tag: '@component' }, () => {
   for (const route of ['order', 'thread', 'fleet', 'etabli', null] as const) {
     const peer = factoryPeer(now);
@@ -2200,7 +2259,8 @@ test('Factory learning rejects a missing, early or out-of-scope witness without 
   const active = now - 86400000;
   const repo = '/work/web';
   peer.orders = [
-    order('source', 'delivered', active, { repo }),
+    order('source', 'delivered', now, { repo }),
+    order('discovery', 'delivered', now, { repo }),
     order('early', 'delivered', now, { repo, createdAt: active }),
     order('live', 'building', now, { repo }),
     order('project', 'delivered', now, { repo, project: 'api' }),
@@ -2209,12 +2269,13 @@ test('Factory learning rejects a missing, early or out-of-scope witness without 
     order('valid', 'delivered', now, { repo }),
   ];
   item.evidence[0].id = 'source';
+  peer.studyOrders.set(item.study!, new Set(['source', 'discovery']));
   const verdict = (orders: string[]) => peer.act({
     act: 'learn', id: item.id, revision: 1, change: { kind: 'verdict', verdict: 'harmed', finding: 'A regression.', orders },
   });
   expect(verdict(['valid'])).toMatchObject({ refused: expect.any(String) });
   Object.assign(progress, { activatedAt: active, stage: 'observing' });
-  for (const id of ['missing', 'early', 'live', 'project', 'other', item.work!, 'valid']) {
+  for (const id of ['missing', 'early', 'live', 'project', 'other', item.work!, 'valid', 'discovery', 'source']) {
     expect(verdict(['valid', id])).toMatchObject({ refused: expect.any(String) });
     expect(progress).toMatchObject({ revision: 1, verdict: null, stage: 'observing' });
   }
@@ -2452,12 +2513,55 @@ test('Factory learning rejects restarts that do not follow the abandoned order i
   expect(old.learning).toMatchObject({ restart: 'after-clock-change', restartSource: 'owner' });
 });
 
+test('Factory learning compares the full request and expectations when an order starts again', { tag: '@component' }, async () => {
+  const peer = factoryPeer(now);
+  peer.learning = true;
+  const request = { act: 'start' as const, project: 'api', repo: '/work/api', slug: 'menu', task: 'Menu\nOpen it', expected: 'Opens', mustNotChange: 'Toolbar' };
+  const read = () => peer.handle({ order: 'menu' });
+  const abandon = () => peer.act({ act: 'abandon', id: peer.orders[0].id, reason: 'Retry' });
+  expect(peer.act(request)).toMatchObject({ order: 'menu' });
+  abandon();
+  for (const change of [{ task: 'Menu\nClose it' }, { expected: 'Closes' }, { mustNotChange: 'Sidebar' }]) {
+    peer.act({ ...request, ...change });
+    expect(await read()).toMatchObject({ order: { learning: { restart: null } } });
+    abandon();
+  }
+  peer.act(request);
+  expect(peer.orders[0].id).not.toBe('menu');
+  expect(await read()).toMatchObject({ order: { learning: { restart: peer.orders[0].id, restartSource: 'request' } } });
+});
+
+test('Factory learning recovers the first exact restart after reloading and clearing an owner override', { tag: '@component' }, async () => {
+  const peer = factoryPeer(now);
+  peer.learning = true;
+  const repo = '/work/web';
+  const old = order('o1', 'abandoned', now, { repo, learning: { ...outcome, revision: 1, outcome: 'abandoned', restart: 'o3', restartSource: 'owner' } });
+  peer.orders = [
+    order('o4', 'building', now, { repo }),
+    order('o3', 'planning', now, { repo }),
+    order('o2', 'building', now, { repo, createdAt: old.closedAt! - 1 }),
+    order('other', 'building', now, { repo: '/work/other' }),
+    order('different', 'building', now, { repo }),
+    old,
+    order('earlier', 'building', now, { repo }),
+  ];
+  peer.requestKeys = new Map(peer.orders.map(row => [row.id, ['different', 'o3'].includes(row.id) ? 'changed expectations' : 'same request']));
+  const read = () => peer.handle({ order: old.id });
+  expect(await read()).toMatchObject({ order: { learning: { restart: 'o3', restartSource: 'owner' } } });
+  expect(peer.act({ act: 'learn', id: old.id, revision: 1, change: { kind: 'outcome', cause: 'base', outcome: 'unknown' } }))
+    .toMatchObject({ refused: null });
+  expect(await read()).toMatchObject({ order: { learning: { revision: 2, restart: 'o2', restartSource: 'request' } } });
+});
+
 test('Factory learning separates a restart from a delivered change and leaves automatic matches tentative', { tag: '@flow' }, async ({ page }) => {
   const repo = '/work/web';
-  const old = order('o1', 'abandoned', now - 86400000, { repo, learning: { ...outcome, outcome: 'abandoned', restart: 'o2', restartSource: 'request' } });
+  const old = order('o1', 'abandoned', now - 86400000, { repo, learning: { ...outcome, outcome: 'abandoned' } });
   const possible = order('o2', 'building', now, { repo });
   const confirmed = order('o3', 'planning', now, { repo });
-  const { chat } = await factory(page, [confirmed, possible, old], peer => { peer.learning = true; });
+  const { chat } = await factory(page, [confirmed, possible, old], peer => {
+    peer.learning = true;
+    peer.requestKeys.set(old.id, 'same request').set(possible.id, 'same request');
+  });
   await enter(page);
   await show(page, /^Terminés/);
   const review = view(page).getByRole('region', { name: 'Après l’abandon' });

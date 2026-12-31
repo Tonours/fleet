@@ -47,8 +47,8 @@ function owner(t) {
     free,
     wait: (ms) => void (now += ms),
     step,
-    /** A step up, and the page goes there. */
-    turn: (up, late) => (step(-up, late), one.went(up)),
+    /** A step up, and the page goes there a moment later. */
+    turn: (up, late) => (step(-up, late), (now += 2), one.went(up)),
     key: (key, tag) => act(new KeyboardEvent(key), new Element(tag)),
     press: (tag) => act(new Event('pointerdown'), new Element(tag)),
   };
@@ -140,6 +140,7 @@ for (const [what, goes, does] of [
   ['a page that moves once they go down', false, ({ step, one }) => (step(-4), step(60), one.went(60))],
   ['a wheel left alone since', false, ({ turn, wait }) => (turn(60), wait(500))],
   ['a press since', false, ({ turn, press }) => (turn(60), press('button'))],
+  ['a press, then one notch', false, ({ one, press, turn }) => (one.went(4), press('button'), turn(4))],
   ['a key', true, ({ key, one }) => (key('ArrowUp', 'main'), one.went(40))],
   ['a key, at the first step of the page', true, ({ key, one }) => (key('PageUp', 'main'), one.went(1))],
   ['a key from a field', true, ({ key, one }) => (key('PageUp', 'textarea'), one.went(9))],
@@ -158,10 +159,12 @@ for (const [what, starts, does] of [
   ['once it is pressed', true, () => {}],
   ['until the page goes', false, ({ one }) => one.went(1)],
   ['for a moment only', false, ({ wait }) => wait(150)],
+  ['though a wheel turns, that the page moved before the key', true, ({ step }) => step(-4)],
   ['until another one leads down', false, ({ key }) => key('End', 'main')],
 ])
   test(`a key that leads up is waited for ${what}`, (t) => {
     const act = owner(t);
+    act.one.went(4);
     assert.equal(act.one.starts, false);
     act.key('PageUp', 'textarea');
     does(act);
@@ -180,6 +183,9 @@ for (const [what, goes, does] of [
   ['goes on in a window that was busy', false, ({ turn, wait }) => (wait(600), turn(54, 600))],
   ['stops, and they start again', true, ({ turn, wait }) => (wait(500), turn(60))],
   ['stops, and they start again slowly, a moment later', true, ({ turn, wait }) => (wait(200), turn(4), wait(200), turn(4))],
+  ['stops, and they do on a page that Safari moves before it tells of the wheel', true, ({ one, step, wait }) => (wait(200), one.went(4), step(-4), wait(200), one.went(4))],
+  ['stops, and that wheel turns by one notch', false, ({ one, step, wait }) => (wait(200), one.went(4), step(-4))],
+  ['goes on, then stops, and their next wheel turns by one notch', false, ({ turn, wait }) => (turn(54), wait(200), turn(4))],
 ])
   test(`what they send ends their way up, and that scroll ${what}`, (t) => {
     const act = owner(t);
@@ -189,6 +195,14 @@ for (const [what, goes, does] of [
     does(act);
     assert.equal(act.one.climbs, goes);
   });
+
+test('a move from before what they send says nothing of their next wheel', (t) => {
+  const { one, turn } = owner(t);
+  one.went(4);
+  one.sends();
+  turn(4);
+  assert.equal(one.climbs, false);
+});
 
 test('a page that is gone hears nothing more', (t) => {
   const { one, free, press, step } = owner(t);

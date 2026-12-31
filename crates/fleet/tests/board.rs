@@ -392,6 +392,15 @@ fn shows_for_a_day_a_start_that_no_machine_ran_and_one_unconfirmed_after_a_minut
             "{said}"
         );
     }
+    let since = iso(now() - 2 * MINUTE);
+    let blocked = shown(thread(json!({ "state": "starting", "blocked": since })));
+    let json = board_json(&snap(&blocked), None).unwrap();
+    assert_eq!(json["need"], 1);
+    let said = lines(blocked);
+    assert!(
+        said.contains("Pane blocked") && !said.contains("Starting"),
+        "{said}"
+    );
     let asking = shown(thread(json!({ "questions": [question] })));
     assert_eq!(needs(asking.clone()), 1);
     assert_eq!(board_json(&snap(&asking), None).unwrap()["need"], 1);

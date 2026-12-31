@@ -110,7 +110,7 @@ Limits:
 
 ## Threads on another machine
 
-With a [balancer](configuration.md#several-machines), a thread it started on another machine shows among those of this one, with its PR, and its questions and proposals are among yours. The same commands read and decide them. `fleet topo` adds a line for each one it could not read, and without a topic the starts that have no confirmed thread:
+With a [balancer](configuration.md#several-machines), a thread it started on another machine shows among those of this one, with its PR, and its questions and proposals are among yours. One whose terminal waits for a key shows as `Pane blocked`: open it on its machine. The same commands read and decide them. `fleet topo` adds a line for each one it could not read, and without a topic the starts that have no confirmed thread:
 
 ```
 <project>/<slug> on another machine, <state>

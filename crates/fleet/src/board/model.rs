@@ -237,6 +237,9 @@ pub struct BoardThread {
     /// here; none for a thread of this one.
     #[serde(default)]
     pub open: Option<bool>,
+    /// Since when the terminal of such a thread waits for a key.
+    #[serde(default)]
+    pub blocked: Option<String>,
     pub pr: Option<ThreadPr>,
     pub pr_ready: Option<bool>,
     pub resolution: Option<String>,

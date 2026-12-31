@@ -186,7 +186,7 @@ async fn serve(mini: Rc<Mini>, stream: UnixStream) {
         }
         VIEW if link == Link::Old => Err(CallError::other("unknown method machine-view")),
         VIEW => {
-            let answer = mini.here.view(Some(params));
+            let answer = mini.here.view(Some(params)).await;
             if let Some(hook) = mini.on_view.borrow().as_ref() {
                 hook();
             }

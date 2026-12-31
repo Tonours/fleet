@@ -21,11 +21,12 @@ use fleet::daemon::machine::Machine;
 use fleet::daemon::socket::CallError;
 #[cfg(target_os = "linux")]
 use fleet::storage::db::{NewQuestion, PrState, QuestionFrom, Storage, ThreadPr};
-use fleet::storage::db::{ThreadFields, ThreadState};
+use fleet::storage::db::{SessionOutcome, ThreadFields, ThreadState};
 use machines::{machine, web};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
+use std::rc::Rc;
 use support::{Env, as_session, git, owner, params, setup};
 
 fn ask(env: &Env, dispatch: &str, more: &[(&str, Value)]) -> Value {
@@ -146,6 +147,34 @@ fn offers_no_repo_that_claude_code_would_ask_to_trust_and_offers_it_once_trusted
             let read = here.read(Some(&asked)).await.unwrap();
             assert_eq!(read["target"]["projects"], json!({ "p1": repos }));
         }
+    });
+}
+
+// it: says since when the terminal of a thread waits for a key, while its session is open
+#[test]
+fn says_since_when_the_terminal_of_a_thread_waits_for_a_key_while_its_session_is_open() {
+    run(async {
+        let (project, _) = web();
+        let env = setup(vec![project.clone()]);
+        let mut here = machine(&env, vec![project]);
+        let started = here.start(Some(&ask(&env, "d1", &[]))).await.unwrap();
+        let id = started["started"]["thread"].as_str().unwrap();
+        let session = env.storage.thread(id).unwrap().unwrap().session_id.unwrap();
+        let fleet = env.storage.journal_epoch().unwrap();
+        let asked = json!({ "fleet": fleet, "dispatches": ["d1"] });
+        let blocked = async |here: &Machine| {
+            let view = here.view(Some(&asked)).await.unwrap();
+            view["threads"]["d1"]["blocked"].clone()
+        };
+        assert_eq!(blocked(&here).await, Value::Null);
+        let waits = session.clone();
+        here.blocked_since = Rc::new(move |one| {
+            let since = (one == waits).then_some(0);
+            Box::pin(async move { since })
+        });
+        assert_eq!(blocked(&here).await, "1970-01-01T00:00:00.000Z");
+        env.end_session(&session, SessionOutcome::Ended);
+        assert_eq!(blocked(&here).await, Value::Null);
     });
 }
 

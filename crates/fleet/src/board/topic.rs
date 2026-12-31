@@ -334,7 +334,9 @@ fn thread_fact(thread: &BoardThread, pane: Option<&BoardPane>, clock: &Clock, no
             _ => numbered(number, "Status unavailable"),
         },
         None => match thread.state.as_str() {
-            _ if pane.is_some_and(|pane| pane.state == "blocked") => "Pane blocked".to_string(),
+            _ if thread.blocked.is_some() || pane.is_some_and(|pane| pane.state == "blocked") => {
+                "Pane blocked".to_string()
+            }
             "starting" => "Starting".to_string(),
             "sleeping" => match &thread.limited_until {
                 Some(until) => limited(until, clock, now),
@@ -658,10 +660,15 @@ pub fn topics(snapshot: &Snapshot) -> Topics {
                 .iter()
                 .any(|pane| pane.session == blocked.session)
         });
-        if let (true, Some(blocked)) = (topic.decisions.is_empty(), dialog) {
+        let mut there = topic.members.iter();
+        let there = there.find_map(|member| member.thread.blocked.as_deref());
+        let dialog = dialog
+            .map(|blocked| blocked.since.as_deref())
+            .or(there.map(Some));
+        if let (true, Some(since)) = (topic.decisions.is_empty(), dialog) {
+            topic.age = since.map(|since| age(now, since));
             topic.stage = Stage::Needs;
             topic.fact = "Pane blocked".to_string();
-            topic.age = blocked.since.as_deref().map(|since| age(now, since));
         }
         work.push(topic);
     }

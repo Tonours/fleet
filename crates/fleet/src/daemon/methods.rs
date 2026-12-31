@@ -144,8 +144,9 @@ fn machine_methods(methods: &mut Methods, here: Rc<Machine>) {
     let viewer = Rc::clone(&here);
     methods.insert(
         machine::VIEW.into(),
-        sync_method(Access::OwnerTerminal, move |params, _| {
-            viewer.view(params.as_ref())
+        async_method(Access::OwnerTerminal, move |params, _| {
+            let here = Rc::clone(&viewer);
+            async move { here.view(params.as_ref()).await }
         }),
     );
     let starter = Rc::clone(&here);

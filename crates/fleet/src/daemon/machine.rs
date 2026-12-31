@@ -5,7 +5,7 @@ use super::asks::{Params, record, text};
 use super::board::{add_signals, expire, proposal_row};
 use super::machine_link::MAX_REPLY;
 use super::placement::Reading;
-use super::socket::{CallError, CallResult};
+use super::socket::{CallError, CallResult, LocalFuture};
 use super::threads::{Threads, github_origin};
 use crate::config::schema::{HarnessKind, ProjectCatalog};
 use crate::harness::trust::TrustReader;
@@ -61,6 +61,8 @@ pub const START_FIELDS: [&str; 8] = [
     "harness",
 ];
 
+pub type BlockedSince = Rc<dyn Fn(&str) -> LocalFuture<'static, Option<i64>>>;
+
 pub struct Machine {
     pub threads: Rc<Threads>,
     pub storage: Rc<Storage>,
@@ -69,6 +71,8 @@ pub struct Machine {
     pub proc: PathBuf,
     pub data: PathBuf,
     pub trust: TrustReader,
+    /// Since when the terminal of a session waits for a key, if it still does.
+    pub blocked_since: BlockedSince,
 }
 
 impl Machine {
@@ -168,7 +172,7 @@ impl Machine {
     /// threads that did not fit in the reply. `proposals` are those of every
     /// thread placed here, over or not. With `item`, also the dispatch and the
     /// status of that question or proposal, decided or not.
-    pub fn view(&self, params: Option<&Value>) -> CallResult<Value> {
+    pub async fn view(&self, params: Option<&Value>) -> CallResult<Value> {
         let fields = record(params)?;
         only(&fields, &["fleet", "dispatches", "item"], VIEW)?;
         self.same_fleet(&fields)?;
@@ -209,7 +213,13 @@ impl Machine {
                 threads.insert(*id, Value::Null);
                 continue;
             };
-            let view = thread_view(&rows, thread, questions.get(&thread.id));
+            let mut view = thread_view(&rows, thread, questions.get(&thread.id));
+            let open = thread.session_id.as_deref();
+            let blocked = match open.filter(|_| view["open"] == true) {
+                Some(session) => (self.blocked_since)(session).await,
+                None => None,
+            };
+            view["blocked"] = json!(blocked.map(iso_string));
             let bytes = view.to_string().len();
             if bytes > left {
                 cut.push(*id);

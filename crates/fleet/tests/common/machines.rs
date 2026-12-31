@@ -51,6 +51,7 @@ pub fn machine(env: &Env, projects: Vec<ProjectSpec>) -> Machine {
         proc: proc(dir),
         data: dir.to_path_buf(),
         trust: create_trust_reader(dir.join(".claude.json")),
+        blocked_since: Rc::new(|_| Box::pin(async { None })),
     }
 }
 

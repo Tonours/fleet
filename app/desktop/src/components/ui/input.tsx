@@ -1,6 +1,6 @@
 import type { ComponentProps, KeyboardEvent } from 'react';
 import { cn } from '#lib/utils';
-import { launches } from '../../dialogue';
+import { composing, launches } from '../../dialogue';
 import { actOf } from '../../phone';
 
 /** Shared by every text field and select. */
@@ -9,10 +9,10 @@ export const field =
 
 /**
  * Ctrl or Cmd with Enter presses the act of a field, as a click would, and once when the key is held. Enter alone
- * never launches a form: in the field above it has just started a line.
+ * never launches a form: in the field above it has just started a line. While they compose, it takes a candidate.
  */
 export function actKey(e: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) {
-  if (e.defaultPrevented) return;
+  if (e.defaultPrevented || composing(e.nativeEvent)) return;
   if (launches(e.nativeEvent)) {
     e.preventDefault();
     if (!e.repeat) actOf(e.currentTarget)?.click();

@@ -236,11 +236,17 @@ for (const [name, text] of [['an answer', 'Autre réponse'], ['a message to Flee
     await expect(page.locator('textarea:focus')).toHaveCount(0);
   });
 
-test('Enter in the name of an order launches nothing', { tag: '@flow' }, async ({ page }) => {
+test('Enter in the name of an order launches nothing, and still takes a candidate', { tag: '@flow' }, async ({ page }) => {
   const { chat, view } = await factory(page);
   await view.getByRole('button', { name: 'Nouvel ordre' }).click();
   const form = page.getByRole('form', { name: 'Nouvel ordre' });
   await form.getByLabel('Demande').fill('Réparer la page');
+  const goesOn = await form.getByLabel('Nom').evaluate((el) =>
+    [{ isComposing: true }, { keyCode: 229 }, {}].map((state) =>
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...state })),
+    ),
+  );
+  expect(goesOn).toEqual([true, true, false]);
   await form.getByLabel('Nom').press('Enter');
   await expect(form.getByLabel('Nom')).toHaveValue('reparer-la-page');
   await form.getByLabel('Nom').press('Control+Enter');

@@ -70,7 +70,7 @@ How to read them:
 - **Bounded**: at most 32 binary names and 256 named keys. Unknown or extra keys count as `other`. The kept keys are reloaded at restart, so restarting does not bypass the caps.
 - **Kept 30 days** in UTC hour buckets, with summed duration and maximum. A bucket that starts before the limit and ends after it stays.
 - **Flushed** every 60 s, before a metrics query and at a graceful shutdown. A failed flush keeps the batch and retries without counting twice. A query returns the failure and the timer logs it, rather than showing an empty sample.
-- **Gaps are possible.** An abrupt daemon death can lose the last minute, more when storage was failing or the daemon stalled. The aligned `health.since` and `until` may include time outside the requested window or when the daemon was stopped: they do not prove uninterrupted uptime.
+- **Gaps are possible.** An abrupt daemon death can lose the last minute, more when storage was failing or the daemon stalled. The daemon does not wait for the counters to reach the disk, so a power cut or a kernel crash can also lose those written since the last commit that waited. The aligned `health.since` and `until` may include time outside the requested window or when the daemon was stopped: they do not prove uninterrupted uptime.
 
 ## The service
 

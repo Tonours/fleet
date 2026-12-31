@@ -47,6 +47,7 @@ pub use review_followup::ReviewFollowup;
 mod tech_pr;
 mod thread_prune;
 mod thread_steps;
+mod unsynced;
 pub use journal::{JournalEvent, JournalFilter, JournalPage, wake_label};
 pub use relays::RelayRecord;
 pub use tech_pr::{OwnerPrReview, OwnerReviewState, TechPrMessage, TechPrScan};
@@ -3034,7 +3035,7 @@ impl Storage {
         &self,
         buckets: &BTreeMap<(i64, String), crate::health::Counts>,
     ) -> Result<(), StorageError> {
-        self.with("flush health", |conn| transaction(conn, true, || {
+        self.with_unsynced("flush health", |conn| transaction(conn, true, || {
             for ((hour, key), c) in buckets {
                 execute(conn, "INSERT INTO health_buckets(hour,key,calls,ok,failed,timeouts,cancelled,duration_us,max_us)
                     VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)
@@ -3057,7 +3058,7 @@ impl Storage {
             until.div_euclid(hour) * hour + if until.rem_euclid(hour) == 0 { 0 } else { hour };
         self.with("read health", |conn| {
             let mut result = serde_json::json!({"since":iso_string(floor),"until":iso_string(ceil),
-                "bucketMs":hour,"crashLossBoundMs":crate::health::FLUSH_MS,
+                "bucketMs":hour,"crashLossBoundMs":crate::health::FLUSH_MS,"powerLossBoundMs":null,
                 "host":{},"command":{},"socket":{},"board":{},"runtime":{}});
             let mut stmt = conn.prepare_cached("SELECT key,sum(calls),sum(ok),sum(failed),sum(timeouts),sum(cancelled),sum(duration_us),max(max_us) FROM health_buckets WHERE hour >= ?1 AND hour < ?2 GROUP BY key ORDER BY key")?;
             let mut rows = stmt.query(params![floor,ceil])?;

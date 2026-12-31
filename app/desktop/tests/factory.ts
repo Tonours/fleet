@@ -300,10 +300,8 @@ function threadStage({ pr, state, resolution }: Thread): Progress['stage'] {
 }
 
 function sameCheckout(a: FullOrder, b: FullOrder, keys: ReadonlyMap<string, string>) {
-  if (a.project !== b.project) return false;
   const first = keys.get(a.id);
-  const second = keys.get(b.id);
-  return first == null && second == null ? a.repo === b.repo : first === second;
+  return first != null && a.project === b.project && first === keys.get(b.id);
 }
 
 function checkVerdict(

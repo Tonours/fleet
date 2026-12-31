@@ -6792,9 +6792,11 @@ fn closed(env: &Env, repo: &str, slug: &str, line: Option<&Value>, facts: &[(&st
     let conn = db(env);
     let id = format!("o-{slug}");
     let at = "2026-12-01T00:00:00.000Z";
+    // Each fixture repository represents one known checkout. Tests for
+    // replacements and aliases exercise the real admission path instead.
     conn.execute(
-        "INSERT INTO factory_orders (id, request, project, slug, repo, tier, recipe, recipe_digest, phase, thread, seq, created_at, closed_at)
-         VALUES (?1, ?1, 'p1', ?2, ?3, 'standard', ?4, 'd', 'delivered', ?1, 1, ?5, ?5)",
+        "INSERT INTO factory_orders (id, request, project, slug, repo, tier, recipe, recipe_digest, phase, thread, seq, created_at, closed_at, checkout)
+         VALUES (?1, ?1, 'p1', ?2, ?3, 'standard', ?4, 'd', 'delivered', ?1, 1, ?5, ?5, 'fixture:' || ?3)",
         rusqlite::params![id, slug, repo, recipe.to_string(), at],
     )
     .expect("order");

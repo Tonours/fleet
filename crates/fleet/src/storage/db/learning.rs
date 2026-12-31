@@ -129,6 +129,8 @@ pub(super) fn bind_legacy_checkouts(conn: &Connection) -> Res<()> {
 impl FactoryWork {
     pub(super) fn admit_on(&self, conn: &Connection, thread: &NewThread, at: &str) -> Res<()> {
         let route = self.launch.as_ref().map_or("order", |l| l.route.as_str());
+        // An ordinary order can still run without an identifiable checkout.
+        // Leave its key NULL so it cannot be matched to any other order.
         let checkout = thread
             .repo
             .as_deref()
@@ -275,8 +277,7 @@ pub(super) fn decide_on(
 const FOLLOW_UPS: &str = "
     FROM factory_orders original
     JOIN factory_orders later ON later.project = original.project
-        AND COALESCE(later.checkout, 'path:' || later.repo) =
-            COALESCE(original.checkout, 'path:' || original.repo)
+        AND later.checkout = original.checkout
     WHERE original.id = ?1 AND later.rowid > original.rowid
       AND original.closed_at IS NOT NULL
       AND COALESCE(

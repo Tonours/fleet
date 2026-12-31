@@ -76,7 +76,7 @@ fn abandoned_orders_keep_their_phase_and_only_link_later_work_in_the_same_repo()
         .unwrap();
         conn.execute("UPDATE factory_orders SET created_at='2026-12-02T00:00:00.000Z', closed_at='2026-12-03T00:00:00.000Z' WHERE id IN ('o-n2','o-n3','o-n4')", []).unwrap();
         conn.execute(
-            "UPDATE factory_orders SET repo='another' WHERE id='o-n3'",
+            "UPDATE factory_orders SET repo='another',checkout='fixture:another' WHERE id='o-n3'",
             [],
         )
         .unwrap();
@@ -824,6 +824,17 @@ fn upgraded_work_follows_the_original_order_or_thread_through_activation() {
 }
 
 fn admit_sample(env: &Env, slug: &str, thread_id: &str, repo: &str, project: &str) -> Order {
+    admit_request(env, slug, thread_id, repo, project, &format!("o-{slug}"))
+}
+
+fn admit_request(
+    env: &Env,
+    slug: &str,
+    thread_id: &str,
+    repo: &str,
+    project: &str,
+    request: &str,
+) -> Order {
     let storage = &env.storage;
     let id = format!("o-{slug}");
     let thread = NewThread {
@@ -844,7 +855,7 @@ fn admit_sample(env: &Env, slug: &str, thread_id: &str, repo: &str, project: &st
     };
     let order = NewOrder {
         id: id.clone(),
-        request: id.clone(),
+        request: request.into(),
         tier: "standard".into(),
         recipe: RECIPE.into(),
         recipe_digest: "d".into(),
@@ -852,6 +863,80 @@ fn admit_sample(env: &Env, slug: &str, thread_id: &str, repo: &str, project: &st
     };
     storage.record_order_thread(&thread, &order).unwrap();
     storage.order(&id).unwrap().unwrap()
+}
+
+#[test]
+fn unidentified_checkouts_at_the_same_link_cannot_supply_a_restart_or_follow_up() {
+    use std::os::unix::{ffi::OsStrExt, fs::symlink};
+
+    run(async {
+        let made = Studied::new(0, true, None);
+        let storage = &made.env.storage;
+        let link = Path::new(&made.repo).with_extension("alias");
+        let admit = |slug: &str, name: &[u8]| {
+            let checkout = link.with_file_name(std::ffi::OsStr::from_bytes(name));
+            if let Err(error) = std::fs::create_dir(&checkout) {
+                // APFS rejects this name. A dangling link also lacks a known checkout.
+                assert_eq!(error.raw_os_error(), Some(libc::EILSEQ), "{error}");
+            }
+            symlink(&checkout, &link).unwrap();
+            admit_request(&made.env, slug, slug, link.to_str().unwrap(), "p1", "same")
+        };
+        let original = admit("first", b"first-\xff");
+        assert!(
+            storage
+                .move_order(&original, OrderPhase::Abandoned, "owner", "retry")
+                .unwrap()
+        );
+        std::fs::remove_file(&link).unwrap();
+        let other = admit("second", b"second-\xff");
+        let conn = db(&made.env);
+        conn.execute(
+            "UPDATE factory_orders SET seen=json_object('number',42) WHERE id=?",
+            [&other.id],
+        )
+        .unwrap();
+        assert_eq!(storage.resumed_as(&original).unwrap(), None);
+        assert!(storage.later_pulls(&original).unwrap().is_empty());
+        let link = record(
+            &original.id,
+            0,
+            json!({"kind":"outcome","outcome":"unknown","cause":"base","restart":other.id}),
+        );
+        assert!(why(made.call(link).await).contains("restart"));
+        assert!(assessment(&made.orders, &original.id)["restart"].is_null());
+    });
+}
+
+#[test]
+fn unidentified_checkouts_are_not_comparable_or_valid_verdict_evidence() {
+    run(async {
+        let made = Studied::new(1, true, Some(&[measured("check")]));
+        let launched = work(&made).await;
+        let conn = db(&made.env);
+        conn.execute(
+            "UPDATE factory_orders SET phase='delivered',closed_at=created_at WHERE id=?",
+            [&launched],
+        )
+        .unwrap();
+        let one = proposal(&made).await;
+        made.call(record("i1-1", revision(&one), json!({"kind":"activate"})))
+            .await
+            .unwrap();
+        closed(&made.env, &made.repo, "again", None, &failed("test"));
+        for id in ["o-again", "o-n0"] {
+            conn.execute("UPDATE factory_orders SET checkout=NULL WHERE id=?", [id])
+                .unwrap();
+            let active = proposal(&made).await;
+            assert_eq!(active["learning"]["comparison"]["after"]["ids"], json!([]));
+            let verdict = record(
+                "i1-1",
+                revision(&active),
+                json!({"kind":"verdict","verdict":"ineffective","orders":["o-again"],"finding":"Still fails."}),
+            );
+            assert!(made.call(verdict).await.is_err());
+        }
+    });
 }
 
 #[test]

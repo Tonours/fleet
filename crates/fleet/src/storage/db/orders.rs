@@ -332,7 +332,8 @@ impl Storage {
     }
 
     /// Scan nearest the boundary on each side, even after newer work
-    /// elsewhere has filled the main window. Scope comes from cited orders.
+    /// elsewhere has filled the main window. Only identified checkouts from
+    /// cited orders can establish the scope, even when both paths agree.
     pub(crate) fn comparable_orders(
         &self,
         one: &Improvement,
@@ -374,8 +375,8 @@ impl Storage {
                      AND o.id IS NOT ?2
                      AND (?9 IS NULL OR o.id IN (SELECT value FROM json_each(?9)))
                      AND o.id NOT IN (SELECT value FROM json_each((SELECT orders FROM factory_studies WHERE seq = ?1)))
-                     AND (o.project, COALESCE(o.checkout, 'path:' || o.repo)) IN (
-                        SELECT q.project, COALESCE(q.checkout, 'path:' || q.repo) FROM factory_orders q
+                     AND (o.project, o.checkout) IN (
+                        SELECT q.project, q.checkout FROM factory_orders q
                         JOIN json_each((SELECT body FROM factory_improvements WHERE id = ?4), '$.evidence') e
                         ON q.id = json_extract(e.value, '$.order'))
                      ORDER BY {sort} LIMIT ?5"

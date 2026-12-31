@@ -96,8 +96,10 @@ their closures. A clock change or late cost report leaves that sequence
 intact. Each comparison uses only the projects and checkouts that supplied
 the quotes. Fleet records the checkout when an order starts. Two paths to
 that checkout count together, even if a symlink later changes destination.
-When both records lack a checkout identity, their paths must match exactly.
-Fleet applies the same check when you link an abandoned order to its restart.
+If Fleet cannot identify the checkout at admission or during an upgrade,
+the order stays in the journal. Fleet excludes it from comparisons,
+verdict evidence, follow-up PR suggestions and restart links. A path alone
+cannot establish that two orders used the same checkout.
 
 On upgrade, Fleet uses the session that asked a question to distinguish
 successive uses of a thread ID. For questions without a session it uses the

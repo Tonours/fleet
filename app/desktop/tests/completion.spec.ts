@@ -38,7 +38,10 @@ test('A slash offers the commands of the window and the skills, and a key takes 
 });
 
 for (const [how, take] of [
-  ['a key', (page: Page) => page.keyboard.press('Tab')],
+  ['a key', async (page: Page) => {
+    await active(page).waitFor();
+    await page.keyboard.press('Tab');
+  }],
   ['a press', (page: Page) => list(page).getByRole('option').first().click()],
 ] as const)
   test(`A name completed by ${how} is undone as if it was typed, then all that came before it`, { tag: '@flow' }, async ({ page }) => {
@@ -68,9 +71,11 @@ test('Undo and redo lead back to each name that was completed', { tag: '@flow' }
   await start(page);
   await composer(page).pressSequentially('/pla et /pla');
   for (let i = 0; i < ' et /pla'.length; i++) await page.keyboard.press('ArrowLeft');
+  await active(page).waitFor();
   await page.keyboard.press('Tab');
   await expect(composer(page)).toHaveValue('/plan-implement et /pla');
   for (let i = 0; i < 'et /pla'.length; i++) await page.keyboard.press('ArrowRight');
+  await active(page).waitFor();
   await page.keyboard.press('Tab');
   await expect(composer(page)).toHaveValue('/plan-implement et /plan-implement ');
   for (const keys of ['ControlOrMeta+z', 'ControlOrMeta+z', 'ControlOrMeta+Shift+z', 'x']) await page.keyboard.press(keys);

@@ -1,12 +1,13 @@
 import { X } from 'lucide-react';
-import { memo, useRef } from 'react';
+import { memo, useLayoutEffect, useRef } from 'react';
 import { flushSync } from 'react-dom';
 import { Button } from '#components/ui/button';
 import { Field } from '#components/ui/textarea';
+import { cn } from '#lib/utils';
 import { mostCharacters, numberOf, type Correction } from './correction';
 import type { Desk } from './corrections';
 import { composing } from './dialogue';
-import { lineOf, showRemark } from './inView';
+import { clearing, lineOf, showRemark } from './inView';
 import { limited } from './writing';
 
 /** Whether a finger or a button of the mouse is down. */
@@ -34,6 +35,19 @@ function taken(card: HTMLElement, act: () => void) {
   if (over) page.scrollTop -= scrollHeight - page.scrollHeight;
 }
 
+/** Boxes change height over what one reads, once they have left: the first line that shows does not move for it. */
+export function inPlace(act: () => void) {
+  const held = [...document.querySelectorAll<HTMLElement>('[data-part=agent-pull]')].flatMap((section) => {
+    if (!section.getClientRects().length) return [];
+    const page = section.closest<HTMLElement>('.scroller')!;
+    let first = document.elementFromPoint(section.getBoundingClientRect().left + 1, clearing(page).top + 1)?.closest('[data-line], [data-part=remark]');
+    while (first?.matches('[data-part=remark]')) first = first.nextElementSibling;
+    return first ? [{ page, first, top: first.getBoundingClientRect().top }] : [];
+  });
+  flushSync(act);
+  for (const { page, first, top } of held) page.scrollTop += first.getBoundingClientRect().top - top;
+}
+
 /** To write in a box: the caret is back where it was, and the box shows whole with its line. */
 export function writeIn(card: HTMLElement) {
   card.querySelector('textarea')!.focus({ preventScroll: true });
@@ -47,14 +61,38 @@ export const Figure = ({ n }: { n: number }) => (
   </span>
 );
 
+/** Where a correction is, in words. */
+export const placeOf = ({ file, line }: Correction) => `${file}, ligne ${numberOf(line)}${line.now === undefined ? ' retirée' : ''}`;
+
 /**
  * A correction, under its line. It is a field at rest too: a press puts the caret where it falls, and nothing changes
  * height when one leaves. It has no act: this device keeps each letter, and what sends them all is at the foot of the page.
+ * On its way it can only be read, and once it has left it is no field any more.
  */
 export const Remark = memo(function Remark({ desk, one }: { desk: Desk; one: Correction }) {
   const words = desk.useWords(one.id);
+  const leaves = desk.useLeaves(one.id);
   const card = useRef<HTMLSpanElement>(null);
-  const { n, file, line } = one;
+  const { id, n, sent } = one;
+  /** Its field has left under the keyboard, which goes on from its line. */
+  useLayoutEffect(() => {
+    if (!sent || desk.open.get()?.id !== id) return;
+    desk.open.set(undefined);
+    if (document.activeElement === document.body) lineOf(card.current!)?.focus({ preventScroll: true });
+  }, [sent]);
+  if (sent)
+    return (
+      <span ref={card} data-part="remark" data-remark={id} data-sent>
+        <Figure n={n} />
+        <span data-part="words">
+          <span className="sr-only">
+            Correction {n}, {placeOf(one)} :{' '}
+          </span>
+          <span className="whitespace-pre-wrap">{words.trim()}</span>
+          <span data-part="told">Envoyée à l’agent</span>
+        </span>
+      </span>
+    );
   const left = () => {
     const box = card.current;
     if (!box) desk.leave(one);
@@ -64,6 +102,7 @@ export const Remark = memo(function Remark({ desk, one }: { desk: Desk; one: Cor
     <span
       ref={card}
       data-part="remark"
+      data-remark={id}
       onMouseDown={(e) => {
         if ((e.target as Element).closest('textarea, button')) return;
         e.preventDefault();
@@ -77,8 +116,9 @@ export const Remark = memo(function Remark({ desk, one }: { desk: Desk; one: Cor
       <Field
         rows={2}
         value={words}
+        readOnly={leaves}
         limit={limited(words, { characters: mostCharacters })}
-        aria-label={`Correction ${n}, ${file}, ligne ${numberOf(line)}${line.now === undefined ? ' retirée' : ''}`}
+        aria-label={`Correction ${n}, ${placeOf(one)}`}
         placeholder="Ce qu’il faut changer ici…"
         onChange={(e) => desk.write(one, e.target.value)}
         onKeyDown={(e) => {
@@ -90,7 +130,7 @@ export const Remark = memo(function Remark({ desk, one }: { desk: Desk; one: Cor
       <Button
         variant="ghost"
         size="icon"
-        className="mt-1.75 mr-1.5 size-6 pointer-coarse:-mt-px pointer-coarse:mr-0"
+        className={cn('mt-1.75 mr-1.5 size-6 pointer-coarse:-mt-px pointer-coarse:mr-0', leaves && 'invisible')}
         aria-label={`Retirer la correction ${n}`}
         onClick={() => {
           const over = lineOf(card.current!);

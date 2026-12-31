@@ -58,14 +58,14 @@ export function lineOf(card: Element) {
 }
 
 /**
- * The box of a correction shows whole with its line, 12 px over what is pinned at the foot. With no room for both it is the
- * box, and its end in a page that is lower yet.
+ * The box of a correction shows whole with its line, 12 px from the edge of the page, or over what fades above a foot that is
+ * pinned there. With no room for both it is the box, and its end in a page that is lower yet.
  */
 export function showRemark(card: HTMLElement) {
   const page = card.closest<HTMLElement>('.scroller')!;
   const { top, bottom } = clearing(page);
   const box = card.getBoundingClientRect();
-  const last = box.bottom + 12;
+  const last = box.bottom + (bottom < page.getBoundingClientRect().bottom ? 24 : 12);
   const first = [lineOf(card)?.getBoundingClientRect().top ?? box.top, box.top].find((start) => last - start <= bottom - top);
   brings(page, first ?? last - bottom + top, last);
 }

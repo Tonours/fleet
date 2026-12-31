@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { beside, day, now, portal, search } from './beside';
-import { changed, pulls, table } from './pull';
+import { beside, day, now, portal, search, type Ask } from './beside';
+import { changed, many, pulls, table } from './pull';
+import { poll } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris' });
 test.beforeEach(({ page }) => page.clock.install({ time: now }));
@@ -14,7 +15,7 @@ function written(...today: Parameters<typeof pulls>) {
 async function start(page: Page, pull = written(), size = { width: 1512, height: 944 }) {
   await page.setViewportSize(size);
   const rig = await day(page, pull);
-  await expect(section(page).locator('[data-row]')).toHaveCount(3);
+  await expect(section(page).locator('[data-row]').first()).toBeVisible();
   return { ...rig, pull };
 }
 
@@ -29,6 +30,12 @@ const field = (page: Page, n: number) => boxes(page).getByRole('textbox', { name
 const boxes = (page: Page) => section(page).locator('[data-part=remark]');
 const box = (page: Page, n: number) => boxes(page).filter({ has: page.getByRole('textbox', { name: new RegExp(`^Correction ${n},`) }) });
 const foot = (page: Page) => beside(page).locator('.foot');
+const act = (page: Page, name: string) => foot(page).getByRole('button', { name, exact: true });
+/** What the owner says with the corrections, in the place of a message to their agent. */
+const word = (page: Page) => foot(page).getByRole('textbox');
+const leads = (page: Page, n: number) => foot(page).getByRole('button', { name: new RegExp(`^Voir la correction ${n} :`) });
+/** What is said under the act, or over it. */
+const says = (page: Page) => foot(page).locator('[data-part=waiting-line]');
 const place = async (part: Locator) => (await part.boundingBox())!;
 const top = async (part: Locator) => (await place(part)).y;
 const bottom = async (part: Locator) => {
@@ -43,6 +50,14 @@ async function under(over: Locator, part: Locator) {
 }
 /** The start of a line, which is as long as the longest one: its number stands there, however far the code slides. */
 const number = (on: Locator) => on.locator('[data-part=number]');
+/** Unfolds these rows, the folder before its files. */
+async function unfolds(page: Page, ...rows: string[]) {
+  for (const row of rows) {
+    const details = section(page).locator(`[data-row="${row}"] > details`);
+    if (!(await details.evaluate((el: HTMLDetailsElement) => el.open))) await details.locator('> summary').click();
+    await expect(details).toHaveAttribute('open');
+  }
+}
 /** Puts a line so many pixels under the top of its page. */
 const puts = (on: Locator, under: number) =>
   on.evaluate((line, under) => {
@@ -255,4 +270,311 @@ test('Once its agent has finished no line opens a box, and what was written stay
   await line(page, 10).click();
   await expect(boxes(page)).toHaveCount(1);
   await expect(field(page, 1)).toHaveValue('Garde le jour.');
+});
+
+const head = 'Corrections sur la PR 241, au commit 1111111 :';
+const both = [head, '1. src/rates.ts:43 `day1: rate(1),`\n   Compte-les.', '2. src/rates.ts:9 `const next = { ...all, total };`\n   Garde le jour.\n\n   Et la nuit.'].join('\n\n');
+type Rig = Awaited<ReturnType<typeof start>>;
+/** What its agent has. */
+const has = ({ chat }: Rig) => chat.direct.map(({ message }) => message);
+/** The operation that this device keeps until its receipt. */
+const pending = (page: Page) =>
+  page.evaluate(() => {
+    const [, kept] = Object.entries(localStorage).find(([key]) => key.includes(':corrections:')) ?? [];
+    return kept && (JSON.parse(kept) as { leaving?: { operation: string } }).leaving?.operation;
+  });
+/** The corrections that have left. */
+const gone = (page: Page) => boxes(page).filter({ hasText: 'Envoyée à l’agent' });
+/** Two corrections that wait, the last one with the focus. */
+async function two(page: Page, pull = written()) {
+  const rig = await start(page, pull);
+  await corrects(page, line(page, 43), 'Compte-les.');
+  await line(page, 9).click();
+  await expect(field(page, 2)).toBeFocused();
+  await field(page, 2).fill('Garde le jour.\n\nEt la nuit.');
+  await expect(act(page, 'Renvoyer 2 corrections')).toBeEnabled();
+  return rig;
+}
+/** The reply is lost, and Fleet is asked a second later what it has: the test answers that too. */
+async function lost(page: Page, rig: Rig, press: () => Promise<void>, found: 'pass' | 'offline') {
+  const sent = rig.holdRequest('agent-message');
+  await press();
+  await expect.poll(sent.calls).toBe(1);
+  const operation = await pending(page);
+  sent.release('offline');
+  const read = rig.holdRequest('agent-message');
+  await expect.poll(async () => (await page.clock.runFor(500), read.calls())).toBe(1);
+  if (found === 'pass') read.pass();
+  else read.release(found);
+  return operation;
+}
+
+test('As a box opens the foot is the one that sends it, and nothing moves at the first letter', { tag: '@flow' }, async ({ page }) => {
+  await start(page);
+  await expect(act(page, 'Écrire à l’agent…')).toBeVisible();
+  await line(page, 9).click();
+  await expect(field(page, 1)).toBeFocused();
+  await expect(act(page, 'Renvoyer 1 correction')).toBeDisabled();
+  await expect(act(page, 'Envoyer à Iris')).toHaveCount(0);
+  await expect(word(page)).toHaveAttribute('placeholder', 'Un mot avec ta correction…');
+  await expect(foot(page)).toContainText('Clique une ligne pour en ajouter');
+  const before = [await place(foot(page)), await place(box(page, 1)), await place(word(page))];
+  await page.keyboard.type('G');
+  await expect(act(page, 'Renvoyer 1 correction')).toBeEnabled();
+  expect([await place(foot(page)), await place(box(page, 1)), await place(word(page))]).toEqual(before);
+  await expect(foot(page)).toContainText('Iris la lit tout de suite, puis les contrôles repartent à son prochain commit.');
+  await page.keyboard.press('Backspace');
+  await expect(act(page, 'Renvoyer 1 correction')).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(act(page, 'Envoyer à Iris')).toBeVisible();
+  await expect(word(page)).toHaveAttribute('placeholder', 'Écrire à l’agent…');
+});
+
+test('One message takes every correction with the word under them, and all of it stays on the page', { tag: '@flow' }, async ({ page }) => {
+  const rig = await two(page);
+  await word(page).fill('Le reste me va.');
+  await act(page, 'Renvoyer 2 corrections et un mot').click();
+  await expect.poll(() => rig.chat.direct.map(({ thread, message }) => ({ thread, message }))).toEqual([{ thread: 't0', message: both + '\n\nLe reste me va.' }]);
+  await expect(word(page)).toBeFocused();
+  await expect(word(page)).toHaveValue('');
+  await expect(act(page, 'Envoyer à Iris')).toBeDisabled();
+  await expect(beside(page).locator('article').filter({ hasText: head })).toHaveCount(1);
+  for (const [n, on, words] of [[1, 43, 'Compte-les.'], [2, 9, 'Garde le jour.']] as const) {
+    const card = gone(page).filter({ hasText: words });
+    await under(line(page, on), card);
+    for (const role of ['textbox', 'button'] as const) await expect(card.getByRole(role)).toHaveCount(0);
+    await expect(line(page, on).locator('[data-part=figure]')).toHaveText(String(n));
+  }
+
+  /** The next one goes on from there, and leaves alone, even once the app has started again. */
+  await corrects(page, line(page, 11), 'Rends zéro.', 3);
+  await expect(act(page, 'Renvoyer 1 correction')).toBeEnabled();
+  await page.reload();
+  await expect(boxes(page)).toHaveCount(3);
+  await expect(field(page, 3)).toHaveValue('Rends zéro.');
+  await act(page, 'Renvoyer 1 correction').click();
+  await expect(gone(page)).toHaveCount(3);
+  expect(has(rig).at(-1)).toBe('Correction sur la PR 241, au commit 1111111 :\n\n3. src/rates.ts:11 `return null;`\n   Rends zéro.');
+});
+
+test('Ctrl with Enter sends from the box that one writes in, once, and Enter in the word leads to the act', { tag: '@flow' }, async ({ page }) => {
+  const rig = await two(page);
+  await word(page).fill('Merci.');
+  await page.keyboard.press('Enter');
+  await expect(act(page, 'Renvoyer 2 corrections et un mot')).toBeFocused();
+  await expect(word(page)).toHaveValue('Merci.');
+  const held = rig.holdRequest('agent-message');
+  await field(page, 1).focus();
+  await page.keyboard.down('Control');
+  for (const _ of 'xxx') await page.keyboard.down('Enter');
+  await page.keyboard.up('Enter');
+  await page.keyboard.up('Control');
+  await expect(act(page, 'Envoi…')).toBeVisible();
+  expect(held.calls()).toBe(1);
+  await expect(field(page, 1)).toHaveValue('Compte-les.');
+  await expect(field(page, 1)).toBeFocused();
+  held.pass();
+  await expect(gone(page)).toHaveCount(2);
+  expect(has(rig)).toEqual([both + '\n\nMerci.']);
+  await expect(line(page, 43), 'the box that had the focus is no field any more').toBeFocused();
+});
+
+test('While they leave they are read, another line can be corrected, and the page stays where it is', { tag: '@flow' }, async ({ page }) => {
+  const rig = await two(page);
+  await word(page).fill('Merci.');
+  const held = rig.holdRequest('agent-message');
+  const before = await top(line(page, 9));
+  await act(page, 'Renvoyer 2 corrections et un mot').click();
+  await expect(act(page, 'Envoi…')).toBeFocused();
+  for (const one of [field(page, 1), field(page, 2), word(page)]) await expect(one).toHaveAttribute('readonly');
+  await expect(boxes(page).getByRole('button')).toHaveCount(0);
+  await expect(says(page)).toBeHidden();
+  await page.clock.runFor(3000);
+  await expect(says(page)).toContainText('Fleet n’a pas encore répondu. Tu peux aller ailleurs.');
+  await expect(beside(page).locator('article').filter({ hasText: head })).toHaveCount(0);
+  expect(await top(line(page, 9))).toBeCloseTo(before, 0);
+  await corrects(page, line(page, 11), 'Rends zéro.', 3);
+  held.pass();
+  await expect(act(page, 'Renvoyer 1 correction')).toBeEnabled();
+  await expect(gone(page)).toHaveCount(2);
+  await expect(field(page, 3)).toBeFocused();
+  await expect(field(page, 3)).toHaveValue('Rends zéro.');
+  await expect(word(page)).toHaveValue('');
+  expect(has(rig)).toEqual([both + '\n\nMerci.']);
+});
+
+for (const width of [1512, 1200])
+  test(`The act keeps its place at ${width} px, whatever is said beside it`, { tag: '@flow' }, async ({ page }) => {
+    const rig = await two(page);
+    await page.setViewportSize({ width, height: 944 });
+    const button = foot(page).getByRole('button', { name: /^(Renvoyer 2 corrections|Envoi…)$/ });
+    await expect(button).toBeEnabled();
+    const before = await place(button);
+    const held = rig.holdRequest('agent-message');
+    await button.click();
+    await page.clock.runFor(3000);
+    await expect(says(page)).toContainText('Fleet n’a pas encore répondu.');
+    expect(await top(button)).toBeCloseTo(before.y, 0);
+    held.release('rejected');
+    await expect(says(page)).toHaveText('Pas parti : Fleet l’a refusé. Tes corrections restent ici.');
+    await expect(button).toHaveText(/^Renvoyer/);
+    expect(await place(button)).toEqual(before);
+  });
+
+test('What did not leave says why, stays, and leaves again as the same message until it changes', { tag: '@flow' }, async ({ page }) => {
+  const rig = await two(page);
+  const press = () => act(page, 'Renvoyer 2 corrections').click();
+  const refused = async () => {
+    const held = rig.holdRequest('agent-message');
+    await press();
+    await expect.poll(held.calls).toBe(1);
+    const operation = await pending(page);
+    held.release('rejected');
+    await expect(says(page)).toHaveText('Pas parti : Fleet l’a refusé. Tes corrections restent ici.');
+    return operation;
+  };
+  const operation = await refused();
+  await expect(says(page)).toHaveRole('alert');
+  await expect(act(page, 'Renvoyer 2 corrections')).toBeFocused();
+  expect(await pending(page)).toBeUndefined();
+  expect(await refused()).toBe(operation);
+  await field(page, 1).fill('Compte-les.!');
+  await expect(says(page), 'it is another message from here on').toBeHidden();
+  expect(await refused()).not.toBe(operation);
+  await field(page, 1).fill('Compte-les.');
+  await press();
+  await expect(gone(page)).toHaveCount(2);
+  expect(has(rig)).toEqual([both]);
+});
+
+test('A reply that is lost is no failure when Fleet has the message', { tag: '@flow' }, async ({ page }) => {
+  const rig = await two(page);
+  rig.chat.state.failAck = true;
+  await act(page, 'Renvoyer 2 corrections').click();
+  await expect.poll(() => has(rig)).toEqual([both]);
+  await expect.poll(async () => (await page.clock.runFor(500), gone(page).count())).toBe(2);
+  await expect(says(page)).toBeHidden();
+  expect(has(rig)).toEqual([both]);
+});
+
+test('When nobody knows whether they left, the act verifies it and sends nothing', { tag: '@flow' }, async ({ page }) => {
+  const rig = await two(page);
+  const unsure = 'Hors connexion. Fleet l’a peut-être reçu. Le vérifier ne l’envoie pas une deuxième fois.';
+  const operation = await lost(page, rig, () => act(page, 'Renvoyer 2 corrections').click(), 'offline');
+  await expect(says(page)).toHaveText(unsure);
+  await expect(field(page, 1)).toHaveAttribute('readonly');
+  /** The app starts again: it still has to be known, and it is asked by itself. */
+  const again = rig.holdRequest('agent-message');
+  await page.reload();
+  await expect(field(page, 1)).toHaveValue('Compte-les.');
+  await expect(field(page, 1)).toHaveAttribute('readonly');
+  await expect.poll(async () => (await page.clock.runFor(500), again.calls())).toBe(1);
+  again.release('offline');
+  await expect(says(page)).toHaveText(unsure);
+  await page.clock.runFor(300);
+  await act(page, 'Vérifier l’envoi').click();
+  await expect(says(page)).toHaveText('Pas parti : Fleet ne l’a pas reçu. Tes corrections restent ici.');
+  await expect(field(page, 1)).toBeEditable();
+  expect(has(rig)).toEqual([]);
+  await page.clock.runFor(300);
+  await act(page, 'Renvoyer 2 corrections').click();
+  await expect(gone(page)).toHaveCount(2);
+  expect(rig.chat.direct.map(({ operation, message }) => [operation, message])).toEqual([[operation, both]]);
+});
+
+test('A correction that is too long keeps the others here, and the act leads to it', { tag: '@flow' }, async ({ page }) => {
+  const rig = await two(page);
+  await field(page, 1).fill('é'.repeat(1030));
+  await expect(act(page, 'Correction 1 trop longue')).toBeVisible();
+  await expect(act(page, 'Correction 1 trop longue')).not.toHaveAttribute('data-variant', 'default');
+  await page.setViewportSize({ width: 1512, height: 600 });
+  await puts(line(page, 9), 300);
+  await expect(field(page, 1)).not.toBeInViewport();
+  await act(page, 'Correction 1 trop longue').click();
+  await expect(field(page, 1)).toBeFocused();
+  await expect(box(page, 1)).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press('Control+Enter');
+  await field(page, 1).fill('é'.repeat(1024));
+  await expect(act(page, 'Renvoyer 2 corrections')).toBeEnabled();
+  expect(has(rig)).toEqual([]);
+
+  /** A message holds 8,192 bytes. The code of the lines gives way first, then the act says what is too much. */
+  await word(page).fill('é'.repeat(3100));
+  await expect(act(page, 'Mot trop long')).toBeVisible();
+  await expect(foot(page)).toContainText(/ caractères de trop, 8 Ko au plus/);
+  await act(page, 'Mot trop long').click();
+  await expect(word(page)).toBeFocused();
+  await word(page).fill('é'.repeat(2996));
+  await act(page, 'Renvoyer 2 corrections et un mot').click();
+  await expect(gone(page)).toHaveCount(2);
+  const start = head + '\n\n1. src/rates.ts:43\n   éééé';
+  expect(has(rig)[0].slice(0, start.length)).toBe(start);
+});
+
+for (const folded of ['src/rates.ts', 'src/'])
+  test(`A number leads to its correction, whole with its line, even once ${folded} is folded`, { tag: '@flow' }, async ({ page }) => {
+    const pull = written();
+    if (folded === 'src/') pull.first.files.push(...many(12, 'rien'));
+    await start(page, pull);
+    if (folded === 'src/') await unfolds(page, 'src/', 'src/rates.ts');
+    await corrects(page, line(page, 43), 'Compte-les.');
+    await corrects(page, line(page, 9), 'Garde le jour.', 2);
+    await section(page).locator(`[data-row="${folded}"] > details > summary`).click();
+    await expect(boxes(page)).toHaveCount(0);
+    await leads(page, 1).click();
+    await expect(field(page, 1)).toBeFocused();
+    for (const part of [number(line(page, 43)), box(page, 1)]) await expect(part).toBeInViewport({ ratio: 1 });
+    expect(await bottom(box(page, 1))).toBeLessThanOrEqual(await top(foot(page)));
+    await page.keyboard.press('Home');
+    await leads(page, 2).click();
+    await expect(field(page, 2)).toBeFocused();
+    await leads(page, 1).click();
+    await page.keyboard.type('Oui, ');
+    await expect(field(page, 1), 'the caret is where it was left').toHaveValue('Oui, Compte-les.');
+  });
+
+test('Without Fleet one goes on writing, and nothing leaves by itself', { tag: '@flow' }, async ({ page }) => {
+  const rig = await two(page);
+  rig.state.offline = true;
+  await poll(page);
+  await expect(act(page, 'Renvoyer 2 corrections')).toBeDisabled();
+  await expect(foot(page)).toContainText('Discussion suspendue.');
+  await field(page, 1).fill('Compte-les tous.');
+  await corrects(page, line(page, 11), 'Rends zéro.', 3);
+  await word(page).fill('Merci.');
+  await page.keyboard.press('Control+Enter');
+  await expect(act(page, 'Renvoyer 3 corrections et un mot')).toBeDisabled();
+  rig.state.offline = false;
+  await poll(page);
+  await expect(act(page, 'Renvoyer 3 corrections et un mot')).toBeEnabled();
+  expect(has(rig)).toEqual([]);
+});
+
+/** The agent whose lines are corrected asks this one, and another agent the next. */
+const asks: Ask[] = ['Je garde les prix ?', 'Je garde les filtres ?'].map((text, i) => ({ id: 'q' + i, of: [portal, search][i].id, text, options: ['Oui', 'Non'], minutes: 9 - i }));
+
+test('The page where one corrects stays when the question of its agent is answered', { tag: '@flow' }, async ({ page }) => {
+  await start(page, written({ subjects: [portal, search], asks }));
+  await corrects(page, line(page, 9), 'Garde le jour.');
+  const question = page.locator('#main-pane [data-part=ask-decision]');
+  await question.getByRole('radio').first().check();
+  await question.getByRole('button', { name: 'Envoyer la réponse' }).click();
+  await expect(question).toContainText('Je garde les filtres ?');
+  await expect(field(page, 1)).toHaveValue('Garde le jour.');
+  await expect(line(page, 9)).toBeVisible();
+});
+
+test('One field is live, and the corrections can leave while it is the one for the Chief', { tag: '@flow' }, async ({ page }) => {
+  const rig = await two(page);
+  const chief = page.getByRole('textbox', { name: 'Message à Fleet' }).and(page.locator(':not([inert], [inert] *)'));
+  await expect(chief).toHaveCount(0);
+  await page.getByRole('button', { name: /^Message à Fleet/ }).click();
+  await expect(chief).toBeFocused();
+  await expect(word(page)).toHaveCount(0);
+  await expect(act(page, 'Un mot avec tes corrections…')).toBeVisible();
+  await page.keyboard.press('Control+Enter');
+  expect(has(rig)).toEqual([]);
+  await act(page, 'Renvoyer 2 corrections').click();
+  await expect(gone(page)).toHaveCount(2);
+  expect(has(rig)).toEqual([both]);
 });

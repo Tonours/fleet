@@ -331,6 +331,7 @@ export function PullSection({
     <section
       ref={watch}
       data-part="agent-pull"
+      data-pull={identity(pull)}
       aria-labelledby={holder ? undefined : heading}
       onFocus={({ target }) => {
         held.current = target;

@@ -3,7 +3,7 @@ import type { Reading } from './desktop';
 import type { DecidedItem } from './dialogue';
 import { isWhole, patchLines, type ChangedFile, type Line, type Same } from './pull.ts';
 import { inOneLine, questionAlone } from './question.ts';
-import type { ChatReference } from './writing';
+import { inField, letter, toSend, type ChatReference, type Writing } from './writing.ts';
 
 /** Why the Chief has a message about an agent that works no more. */
 export const agentFinished = 'Son agent a fini.';
@@ -98,8 +98,19 @@ export interface Correction {
 export interface Corrections {
   items: readonly Correction[];
   words: Readonly<Record<string, string>>;
-  /** Those that a message has on its way, with what it says of them: sent again, it is the same. */
-  leaving?: { operation: string; told: string; ids: readonly string[] };
+  leaving?: Leaving;
+}
+
+/** The corrections that a message has on its way. */
+export interface Leaving {
+  operation: string;
+  /** The agent that it goes to. */
+  to: string;
+  ids: readonly string[];
+  /** What it says of them, over the word of the owner. */
+  told: string;
+  /** The commit that was read when it left. */
+  head: string;
 }
 
 /** The most that one of them holds. */
@@ -193,10 +204,11 @@ export const unsentOf = ({ items, words, leaving }: Corrections) =>
   items.filter(({ id, sent }) => !sent && words[id]?.trim() && !leaving?.ids.includes(id));
 
 /** They have left. Those of a version before go: what became of them was told. */
-export function handed({ items, words, leaving }: Corrections): Corrections {
-  const left = items.map((one) => (leaving?.ids.includes(one.id) ? { ...one, sent: one.head } : one));
-  const heads = new Set(left.filter(({ id }) => leaving?.ids.includes(id)).map(({ sent }) => sent));
-  const stay = left.filter(({ sent }) => !sent || heads.has(sent));
+export function handed(state: Corrections): Corrections {
+  const { items, words, leaving } = state;
+  if (!leaving) return state;
+  const { ids, head } = leaving;
+  const stay = items.map((one) => (ids.includes(one.id) ? { ...one, sent: head } : one)).filter(({ sent }) => !sent || sent === head);
   return { items: stay, words: wordsOf(stay, words) };
 }
 
@@ -224,7 +236,7 @@ export function readCorrections(text: string | null): Corrections {
   return {
     items,
     words: wordsOf(items, words as Corrections['words']),
-    ...(holds(leaving, { operation: 'string', told: 'string' }) && Array.isArray(leaving?.ids) && { leaving }),
+    ...(holds(leaving, { operation: 'string', to: 'string', told: 'string', head: 'string' }) && Array.isArray(leaving?.ids) && { leaving }),
   };
 }
 
@@ -247,4 +259,20 @@ export function told(items: readonly Correction[], words: Corrections['words'], 
     return [start, ...(words[id] ?? '').trim().split(/\r?\n/).map((said) => said && '   ' + said)].join('\n');
   });
   return [`Correction${items.length > 1 ? 's' : ''} sur la PR ${pull}, ${commit(head)} :`, ...says].join('\n\n');
+}
+
+/**
+ * The message that takes all those that wait, with the word of the owner under them. When there is no room for the code of
+ * their lines they go without it. Null when it is too long all the same.
+ */
+export function letterBack(state: Corrections, writing: Writing, pull: number, head: string) {
+  const items = unsentOf(state);
+  const word = toSend(writing).trim() ? inField(writing) : '';
+  const about = word ? writing.proposals.at(-1) : undefined;
+  for (const whole of [true, false]) {
+    const says = told(items, state.words, pull, head, whole);
+    const body = letter(about, says, word);
+    if (body !== null) return { body, told: says, ids: items.map(({ id }) => id), word: !!word };
+  }
+  return null;
 }

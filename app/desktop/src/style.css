@@ -1074,19 +1074,29 @@
       margin: var(--pad) 0.625rem 0 0.75rem;
       @media (pointer: coarse) { margin-top: calc(var(--pad) + 0.125rem) }
     }
-    > textarea {
+    > :is(textarea, [data-part=words]) {
       --over: var(--pad);
       --under: var(--pad);
       display: block;
       width: 100%;
       min-width: 0;
-      min-height: calc(2lh + var(--edges));
+      min-height: calc(2lh + 2 * var(--pad));
       padding: var(--over) 0.5rem var(--under) 0;
-      /* With the edge of its card, 12 px from what covers the page. */
-      scroll-margin-bottom: 0.8125rem;
       user-select: text;
     }
+    /* With the edge of its card, 12 px from what covers the page. */
+    > textarea { scroll-margin-bottom: 0.8125rem }
     > small { grid-column: 2; padding-bottom: var(--pad) }
+    /* Once it has left its lines break where they did, and what is said of it ends the last one when there is room. */
+    &[data-sent] {
+      --out: 1.875rem;
+      @media (pointer: coarse) { --out: 2.75rem }
+      border-color: var(--border);
+      background: var(--background);
+      cursor: auto;
+      > [data-part=words] { padding-right: calc(0.5rem + var(--out)); overflow-wrap: anywhere; color: var(--foreground) }
+      [data-part=told] { float: right; margin: 0 calc(-1 * var(--out)) 0 1rem; color: var(--muted-foreground) }
+    }
     .lines & {
       position: sticky;
       z-index: 2;

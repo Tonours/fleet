@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { observedAgents } from '../src/agents.ts';
 import {
-  became, foundAt, handed, inShort, nearOf, nextNumber, readCorrections, sentSubject, takeBack, told, unsentOf, withdrawn, written,
+  became, foundAt, handed, inShort, letterBack, nearOf, nextNumber, readCorrections, sentSubject, takeBack, told, unsentOf, withdrawn, written,
 } from '../src/correction.ts';
 import { patchLines } from '../src/pull.ts';
 import { letter, propose, toSend } from '../src/writing.ts';
@@ -299,7 +299,7 @@ test('this device gives back what it kept, but for a box where nothing was writt
   assert.deepEqual(readCorrections(JSON.stringify(state)), { items: [a], words: { [a.id]: 'Un' } });
   assert.deepEqual(readCorrections(null), { items: [], words: {} });
   for (const wrong of ['{', '[]', 'null', '{"items":3}', '{"items":[{"id":"x"}],"words":{}}']) assert.deepEqual(readCorrections(wrong), { items: [], words: {} }, wrong);
-  const leaves = { ...state, leaving: { operation: 'op', told: 'Correction', ids: [a.id] } };
+  const leaves = { ...state, leaving: { operation: 'op', to: 'iris', told: 'Correction', ids: [a.id], head: first } };
   assert.deepEqual(readCorrections(JSON.stringify(leaves)).leaving, leaves.leaving);
 });
 
@@ -329,13 +329,31 @@ test('a long line is cut in the message, and what it holds never closes its quot
   assert.equal(quoted('   '), '1. src/rates.ts:8');
 });
 
-test('those that left are handed over with the version that was read, and the ones before them go', () => {
+test('those that left are handed over with the version that was read then, and the ones before them go', () => {
   const [old, a, b] = [on(1, { id: 'old', sent: '0'.repeat(40) }), on(at(8)), on(at(9), { n: 2 })];
-  const state = { items: [old, a, b], words: { old: 'Avant', [a.id]: 'Un', [b.id]: 'Deux' }, leaving: { operation: 'op', told: '…', ids: [a.id] } };
-  assert.deepEqual(handed(state), { items: [{ ...a, sent: first }, b], words: { [a.id]: 'Un', [b.id]: 'Deux' } });
+  const leaves = { operation: 'op', to: 'iris', told: '…', ids: [a.id], head: second };
+  const state = { items: [old, a, b], words: { old: 'Avant', [a.id]: 'Un', [b.id]: 'Deux' }, leaving: leaves };
+  assert.deepEqual(handed(state), { items: [{ ...a, sent: second }, b], words: { [a.id]: 'Un', [b.id]: 'Deux' } });
   assert.deepEqual(unsentOf(state).map(({ id }) => id), [b.id], 'the ones on their way wait no more');
-  const again = handed({ ...handed(state), leaving: { operation: 'op2', told: '…', ids: [b.id] } });
-  assert.deepEqual(again.items.map(({ sent }) => sent), [first, first], 'both of this version');
+  const again = handed({ ...handed(state), leaving: { ...leaves, operation: 'op2', ids: [b.id] } });
+  assert.deepEqual(again.items.map(({ sent }) => sent), [second, second], 'both of this version');
+  assert.equal(handed(again), again, 'another window can have said so already');
+});
+
+test('one message takes all those that wait with the word under them, and the code of their lines gives way to them', () => {
+  const [a, b] = [on(at(8)), on(at(9), { n: 2 })];
+  const state = { items: [a, b, on(at(11), { n: 3 })], words: { [a.id]: 'Un', [b.id]: 'Deux' } };
+  const says = (whole) => told([a, b], state.words, 241, first, whole);
+  const leaves = (own, proposals = []) => letterBack(state, { own, proposals }, 241, first);
+  assert.deepEqual(leaves(''), { body: says(), told: says(), ids: [a.id, b.id], word: false });
+  assert.deepEqual(leaves(' \n'), leaves(''), 'a blank says nothing');
+  assert.deepEqual(leaves('Merci.'), { ...leaves(''), body: says() + '\n\nMerci.', word: true });
+  const about = { label: 'le menu', canonical: 'le menu', proposed: 'Finalement, ', text: 'Finalement, ', unfinished: true };
+  assert.deepEqual(leaves('Merci.', [about]), leaves(''), 'nor does a sentence that the app started');
+  assert.equal(leaves('Merci.', [{ ...about, text: 'Finalement, garde-le.' }]).body, `Réf : le menu\n\n${says()}\n\nFinalement, garde-le.`);
+  const room = 8192 - bytes(says(false) + '\n\n');
+  assert.equal(leaves('a'.repeat(room)).body, says(false) + '\n\n' + 'a'.repeat(room));
+  assert.equal(leaves('a'.repeat(room + 1)), null);
 });
 
 test('what became of a line is a fact, or is not known', () => {

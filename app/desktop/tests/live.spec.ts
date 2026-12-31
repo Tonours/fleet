@@ -85,6 +85,8 @@ test('a turn read before the owner stopped it never comes back over its end', { 
   const rig = await writing(page);
   const held = rig.holdRequest('operation');
   await expect.poll(held.waiting).toBe(true);
+  // A read that starts once the turn is stopped cannot be that late.
+  rig.holdRequest('operation');
   const late = structuredClone(rig.chat.turns.at(-1)!);
   await page.getByRole('button', { name: 'Arrêter la réponse' }).click();
   await expect(last(page)).toContainText('Réponse arrêtée.');

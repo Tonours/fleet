@@ -1,13 +1,14 @@
 import { expect, test, type Page } from '@playwright/test';
 import { repositories, type AccessItem } from './access';
 import { entries } from './queue';
-import { choose, faint, filled, find, journal, menu, open, openCheck, places, request, source, tool, unmarked } from './rig';
+import { choose, faint, filled, find, journal, machine, offers, open, openCheck, places, poll, request, source, today, unmarked, visit } from './rig';
 import type { Reading } from '../src/desktop';
 
 const now = Date.parse('2026-12-15T10:00:00Z');
 const secret = '/Users/owner/clients/secret-path';
 const name = 'Accès par dépôt';
-const view = (page: Page) => page.getByRole('dialog', { name });
+/** The list is a part of the page of its machine. */
+const view = (page: Page) => page.getByRole('region', { name: 'Accès', exact: true });
 const rows = (page: Page) => view(page).locator('[data-reference]');
 const more = (page: Page) => view(page).getByRole('button', { name: 'Afficher la suite' });
 const reload = (page: Page) => view(page).getByRole('button', { name: 'Vérifier à nouveau' });
@@ -48,31 +49,23 @@ async function start(
   return { ...rig, access: rig.chat.access };
 }
 
-/** Whether the menu of the bar offers it. */
-async function offered(page: Page) {
-  const found = await (await menu(page)).getByRole('menuitem', { name }).count();
-  await page.keyboard.press('Escape');
-  await expect(page.getByRole('menu')).toHaveCount(0);
-  return found > 0;
-}
-
 async function consult(page: Page, count: number) {
-  await tool(page, name);
+  await find(page, name);
   await expect(rows(page)).toHaveCount(count);
 }
 
 test('G5b · two homonyms read apart, then one opens its exact guidance', { tag: '@flow' }, async ({ page }) => {
   const { access, chat } = await start(page);
   await consult(page, 3);
-  await expect(view(page).getByText('4 accès vérifiés · 3 sans confiance · 0 non vérifié')).toBeInViewport();
-  await expect(view(page).getByText(/Relevé de 11:00/)).toBeInViewport();
+  await expect(view(page).getByText('Claude Code ne fait pas encore confiance à 3 accès.')).toBeInViewport();
+  await expect(view(page).getByText('4 accès vérifiés · relevé de 11:00')).toBeInViewport();
   await expect(rows(page).nth(0)).toContainText('api · dépôt 1 sur 3');
   await expect(rows(page).nth(1)).toContainText('api · dépôt 3 sur 3');
   for (const [at, item] of [[0, 0], [1, 2], [2, 3]]) {
     await expect(rows(page).nth(at)).toContainText('Réf. ' + access.reference(access.items[item]).slice(0, 8));
-    await expect(rows(page).nth(at)).toContainText('11:00');
+    await expect(rows(page).nth(at)).toContainText('Confiance non accordée');
   }
-  await expect(view(page).getByText('3 accès affichés · fin de la liste')).toBeVisible();
+  await expect(more(page)).toHaveCount(0);
 
   const calls = journal(chat);
   await rows(page).nth(1).click();
@@ -81,7 +74,7 @@ test('G5b · two homonyms read apart, then one opens its exact guidance', { tag:
   await expect(view(page).getByText('fleet config show projects/api.md', { exact: true })).toBeVisible();
   await expect(view(page).getByText(/sur ce poste/).first()).toBeVisible();
   // Inspection only: nothing here approves, writes or leads anywhere.
-  await expect(view(page).getByRole('button')).toHaveText(['Fermer', 'Retour à la liste']);
+  await expect(view(page).getByRole('button')).toHaveText(['Retour à la liste']);
   await expect(view(page).getByRole('link')).toHaveCount(0);
   expect(calls).toEqual([
     {
@@ -95,7 +88,7 @@ test('G5b · two homonyms read apart, then one opens its exact guidance', { tag:
   await view(page).getByRole('button', { name: 'Retour à la liste' }).click();
   await expect(rows(page).nth(1)).toBeFocused();
   await page.keyboard.press('Escape');
-  await expect(source(page)).toBeFocused();
+  await expect(today(page)).toHaveAttribute('aria-current', 'page');
   expect(access.calls).toHaveLength(2);
 });
 
@@ -112,7 +105,7 @@ test('G5b · a project without a safe name gives no command', { tag: '@flow' }, 
 test('G5b · the 101st access is reached, and focus continues there', { tag: '@flow' }, async ({ page }) => {
   const { access } = await start(page, { items: crowd() });
   await consult(page, 100);
-  await expect(view(page).getByText('100 accès affichés sur 130')).toBeVisible();
+  await expect(view(page).getByText('100 affichés sur 130')).toBeVisible();
   await more(page).click();
   await expect(rows(page)).toHaveCount(130);
   await expect(rows(page).nth(100)).toBeFocused();
@@ -135,9 +128,12 @@ for (const [title, { items, source }, says, never] of [
   test(`G5b · ${title} reads as exactly that`, { tag: '@flow' }, async ({ page }) => {
     const { access } = await start(page, { items });
     if (source) access.source = source;
-    await tool(page, name);
+    await find(page, name);
     await expect(view(page).getByText(says)).toBeVisible();
+    await expect(view(page).getByText(/relevé de 11:00$/i)).toBeVisible();
     await expect(view(page)).not.toContainText(never);
+    const unread = items.filter(({ trusted }) => trusted === null).length;
+    await expect(view(page).getByText(/^\d+ accès n’(a|ont) pas pu être vérifiés? :/), 'none is left out').toHaveText(unread ? [RegExp(`^${unread} accès`)] : []);
     await expect(rows(page)).toHaveCount(0);
     await expect(reload(page)).toBeVisible();
   });
@@ -145,7 +141,7 @@ for (const [title, { items, source }, says, never] of [
 test('G5b · listed accesses keep the unverified ones in sight', { tag: '@flow' }, async ({ page }) => {
   await start(page, { items: repositories('api', false, null, null) });
   await consult(page, 1);
-  await expect(view(page).getByText('1 accès vérifié · 1 sans confiance · 2 non vérifiés')).toBeInViewport();
+  await expect(view(page).getByText('Claude Code ne fait pas encore confiance à 1 accès.')).toBeInViewport();
   await expect(view(page).getByText(/2 accès n’ont pas pu être vérifiés/)).toBeInViewport();
 });
 
@@ -156,11 +152,11 @@ for (const [absent, says] of [
   test(`G5b · ${absent} on the first page shows no list and waits`, { tag: '@flow' }, async ({ page }) => {
     const { access } = await start(page);
     access.absent = absent;
-    await tool(page, name);
+    await find(page, name);
     await expect(view(page).getByText(says)).toBeVisible();
     await expect(rows(page)).toHaveCount(0);
     await expect(view(page)).not.toContainText(/fait confiance|Aucun dépôt/);
-    await expect(reload(page)).toBeFocused();
+    await expect(view(page).getByRole('heading')).toBeFocused();
     expect(access.calls).toHaveLength(1);
     access.absent = undefined;
     await reload(page).click();
@@ -176,8 +172,14 @@ for (const [absent, says] of [
     await expect(view(page).getByText(says)).toBeInViewport();
     await expect(rows(page)).toHaveCount(100);
     await rows(page).nth(2).click();
+    await expect(view(page).getByRole('listitem').nth(2), 'said beside what was pressed').toContainText(says);
     await expect(view(page).getByRole('heading', { name: 'Confiance non accordée' })).toHaveCount(0);
     expect(access.calls).toHaveLength(3);
+    await reload(page).click();
+    await expect(view(page).getByRole('list')).not.toContainText(says);
+    await expect(view(page).getByText(says)).toBeInViewport();
+    await expect(rows(page)).toHaveCount(100);
+    expect(access.calls).toHaveLength(4);
     access.absent = undefined;
     await more(page).click();
     await expect(rows(page)).toHaveCount(130);
@@ -196,7 +198,7 @@ test('G5b · without the capability nothing new is offered or asked', { tag: '@f
     true,
     { now, eligible: false, prepare: (chat) => void (chat.queue.enabled = true) },
   );
-  expect(await offered(page)).toBe(false);
+  expect(await offers(page)).toEqual([]);
   // Older peers keep their terminal guidance, on the board and in the queue.
   await openCheck(page);
   await expect(request(page)).toContainText('api, à vérifier\u00a0:');
@@ -204,6 +206,9 @@ test('G5b · without the capability nothing new is offered or asked', { tag: '@f
   await find(page, 'Toutes les demandes');
   await expect(queue(page).getByRole('note')).toContainText('fleet control');
   await expect(queue(page).getByRole('button', { name: /accès par dépôt/ })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(await machine(page)).toBeVisible();
+  await expect(view(page)).toHaveCount(0);
   expect(rig.chat.access.calls).toEqual([]);
 });
 
@@ -232,8 +237,10 @@ test('G5b · the partial summary leads to the exact accesses', { tag: '@flow' },
   await expect(rows(page)).toHaveCount(3);
   // The board's count and this one answer two questions: neither corrects the other.
   await expect(view(page)).not.toContainText(/relevé partiel|sur 3 accès du relevé/);
-  await page.keyboard.press('Escape');
-  await expect(link).toBeFocused();
+  await expect(view(page).getByRole('heading')).toBeFocused();
+  await visit(page, 'Fleet');
+  await expect(link).toBeVisible();
+  expect(access.calls).toHaveLength(1);
 });
 
 test('G5b · blocked agents keep their own guidance beside the accesses', { tag: '@flow' }, async ({ page }) => {
@@ -250,7 +257,7 @@ test('G5b · blocked agents keep their own guidance beside the accesses', { tag:
   await expect(opening).toContainText(/Consulte le détail sur ce poste avec fleet control/);
 });
 
-test('G5b · the queue leads to the accesses and back, one private list at a time', { tag: '@flow' }, async ({ page }) => {
+test('G5b · the queue leads to the accesses and back, and each way is a gesture of its own', { tag: '@flow' }, async ({ page }) => {
   const { access, chat } = await start(page, {
     attention: true,
     adjust: (b) => {
@@ -268,20 +275,25 @@ test('G5b · the queue leads to the accesses and back, one private list at a tim
   await expect(rows(page)).toHaveCount(3);
   await expect(queue(page)).toHaveCount(0);
   // Going back is a gesture of its own: it reads the queue again, dated anew.
-  await view(page).getByRole('button', { name: 'Retour aux demandes' }).click();
-  await expect(view(page)).toHaveCount(0);
+  const back = view(page).getByRole('button', { name: 'Retour aux demandes' });
+  await back.click();
   await expect(queue(page).locator('[data-reference]')).toHaveCount(2);
   expect(chat.queue.calls).toHaveLength(2);
   expect(access.calls).toHaveLength(1);
   await page.keyboard.press('Escape');
-  await expect(all).toBeFocused();
+  await expect(back).toBeFocused();
 
-  await all.click();
+  await back.click();
   await apart.getByRole('button', { name: 'Voir les accès par dépôt' }).click();
+  await expect.poll(() => access.calls.length).toBe(2);
   await expect(rows(page)).toHaveCount(3);
-  await page.keyboard.press('Escape');
-  await expect(all).toBeFocused();
+  await expect(queue(page)).toHaveCount(0);
   expect(chat.queue.calls).toHaveLength(3);
+  // Asked for from elsewhere, the page has no way back to a queue that its owner has left.
+  await visit(page, 'Fleet');
+  await machine(page);
+  await expect(rows(page)).toHaveCount(3);
+  await expect(back).toHaveCount(0);
 });
 
 for (const early of [true, false])
@@ -311,12 +323,12 @@ for (const early of [true, false])
       },
     });
     chat.queue.items = entries('unknown', 2, now, 'u');
-    const all = page.getByRole('button', { name: 'Toutes les demandes' });
-    await all.click();
+    await page.getByRole('button', { name: 'Toutes les demandes' }).click();
     await queue(page).getByRole('button', { name: 'Voir les accès par dépôt' }).click();
     await expect(rows(page)).toHaveCount(3);
     await frames('hold');
-    await view(page).getByRole('button', { name: 'Retour aux demandes' }).click();
+    const back = view(page).getByRole('button', { name: 'Retour aux demandes' });
+    await back.click();
     await expect(queue(page).locator('[data-reference]')).toHaveCount(2);
     const dismiss = queue(page).getByRole('button', { name: 'Fermer' });
     await expect(dismiss).not.toBeFocused();
@@ -326,9 +338,9 @@ for (const early of [true, false])
     }
     await page.keyboard.press('Escape');
     await expect(queue(page)).toHaveCount(0);
-    await expect(all).toBeFocused();
+    await expect(back).toBeFocused();
     if (early) await frames('run');
-    await expect(all).toBeFocused();
+    await expect(back).toBeFocused();
   });
 
 test('G5b · after an error the way back still reads nothing by itself', { tag: '@flow' }, async ({ page }) => {
@@ -339,8 +351,11 @@ test('G5b · after an error the way back still reads nothing by itself', { tag: 
   await expect.poll(held.waiting).toBe(true);
   held.release(secret);
   await expect(view(page).getByText(/Hors connexion/)).toBeVisible();
-  await expect(reload(page)).toBeFocused();
-  await page.waitForTimeout(150);
+  await expect(reload(page)).toBeVisible();
+  await expect(view(page).getByRole('button', { name: 'Retour aux demandes' })).toBeVisible();
+  // The board is read again, then once more: the first of them has reached the page.
+  for (let i = 0; i < 2; i++) await poll(page);
+  expect([held.calls(), rig.chat.access.calls.length]).toEqual([1, 0]);
   expect(rig.chat.queue.calls).toHaveLength(1);
   await expect(page.locator('body')).not.toContainText(secret);
 });
@@ -375,6 +390,7 @@ test('G5b · a change between pages ends the list, never page one', { tag: '@flo
   access.items[120].trusted = true;
   await more(page).click();
   await expect(view(page).getByText(/La liste a changé ou expiré/)).toBeVisible();
+  await expect(view(page).locator('p[data-tone=warning]')).toHaveCount(1);
   await expect(rows(page)).toHaveCount(0);
   await expect(reload(page)).toBeFocused();
   expect(access.calls).toHaveLength(2);
@@ -425,14 +441,13 @@ for (const cause of ['a restart', 'another journal', 'a failed board read', 'a l
         await expect.poll(held.waiting).toBe(true);
         held.release('unavailable');
       } else await page.clock.runFor(6_000);
-      if (cause === 'a lost capability' || cause === 'another journal') {
-        await expect(view(page)).toHaveCount(0);
-        expect(await offered(page)).toBe(cause === 'another journal');
-      } else {
+      if (cause === 'a lost capability') await expect(view(page)).toHaveCount(0);
+      else {
         await expect(view(page).getByText(/Fleet a redémarré ou la connexion a changé/)).toBeVisible();
-        await expect(view(page)).not.toContainText('dépôt 1 sur 3');
-        await expect(view(page)).not.toContainText(/accès vérifiés/);
+        await expect(view(page).locator('[data-tone=warning]'), 'the link ended, not the reading').toHaveCount(0);
+        await expect(view(page)).not.toContainText(/dépôt 1 sur 3|accès vérifiés|Confiance non accordée/);
       }
+      if (cause !== 'a failed board read') expect(await offers(page)).toEqual(cause === 'a lost capability' ? [] : [name]);
       expect(access.calls).toHaveLength(asked);
     });
 
@@ -441,13 +456,13 @@ test('G5b · a page read before closing or a restart never lands after it', { ta
   const rig = await start(page);
   const old = rig.access.handle({ epoch: 'demo' });
   const held = rig.holdRequest('access');
-  await tool(page, name);
+  await find(page, name);
   await expect.poll(held.waiting).toBe(true);
   await page.keyboard.press('Escape');
   await expect(view(page)).toHaveCount(0);
-  await expect(source(page)).toBeFocused();
+  await expect(today(page)).toHaveAttribute('aria-current', 'page');
   const next = rig.holdRequest('access');
-  await tool(page, name);
+  await find(page, name);
   await expect.poll(next.waiting).toBe(true);
   held.release(old);
   await page.clock.runFor(150);
@@ -463,27 +478,31 @@ test('G5b · a page read before closing or a restart never lands after it', { ta
 test('G5b · a refusal removes the list and every entry to it', { tag: '@flow' }, async ({ page }) => {
   const rig = await start(page, { items: crowd(), adjust: (b) => void (b.needsYou.trust.more = 2) });
   await consult(page, 100);
-  rig.options.refuse = true;
+  const next = rig.holdRequest('access');
   await more(page).click();
+  await expect.poll(next.waiting).toBe(true);
+  next.release('refused');
   await expect(view(page)).toHaveCount(0);
   await expect(page.getByRole('button', { name: /accès par dépôt/i })).toHaveCount(0);
-  expect(await offered(page)).toBe(false);
+  expect(await offers(page)).toEqual([]);
   await expect(places(page)).toBeVisible();
 });
 
 test('G5b · another source starts empty and names its own host', { tag: '@flow' }, async ({ page }) => {
   const rig = await start(page);
   await consult(page, 3);
-  await page.keyboard.press('Escape');
+  rig.access.calls.length = 0;
+  const held = rig.holdRequest('access');
   await choose(page, 'macbook-work');
   await expect(source(page)).toHaveAccessibleName(/macbook-work, tout est à jour/);
-  await expect(view(page)).toHaveCount(0);
-  rig.access.calls.length = 0;
-  await consult(page, 3);
+  await expect.poll(held.waiting).toBe(true);
+  await expect(view(page)).toHaveText('AccèsVérification des accès…');
+  held.pass();
+  await expect(rows(page)).toHaveCount(3);
   expect(rig.access.calls).toEqual([{ epoch: 'demo' }]);
   await rows(page).first().click();
   await expect(view(page).getByText(/sur macbook-work/).first()).toBeVisible();
-  await expect(view(page)).not.toContainText('ce poste');
+  await expect(page.getByRole('region', { name: 'macbook-work', exact: true })).not.toContainText(/ce poste/i);
 });
 
 for (const changed of ['a repeated row', 'other counts', 'another instant'])
@@ -523,8 +542,9 @@ test('G5b · the checks leave drafts alone, store nothing and show no path', { t
   await expect(view(page).getByRole('heading', { name: 'Confiance non accordée' })).toBeFocused();
   expect(await view(page).innerHTML()).not.toMatch(/\/(Users|home|tmp)\//);
   await page.keyboard.press('Escape');
-  await expect(source(page)).toBeFocused();
-  expect(await page.getByRole('main').evaluate((el) => el.scrollTop)).toBe(top);
+  await expect(rows(page).nth(0), 'it closes the detail first').toBeFocused();
+  await visit(page, 'Fleet');
+  await expect.poll(() => page.getByRole('main').evaluate((el) => el.scrollTop)).toBe(top);
   await expect(editor(page).getByRole('textbox')).toHaveValue('Même présentation');
   expect(await stored()).toBe(before);
   expect(chat.decisions.calls).toEqual([]);
@@ -535,10 +555,6 @@ test('Four repository checks fit together on a large desktop', { tag: '@componen
   await page.setViewportSize({ width: 1920, height: 1080 });
   await start(page, { items: [...repositories('api', false, false, false, false), ...repositories('web', null)] });
   await consult(page, 4);
-  const body = view(page).locator('[data-part=dialog-body]');
-  // With a zero flex basis, macOS WebKit collapses the list to its 64px minimum.
-  await expect(body).toHaveCSS('flex-basis', 'auto');
-  expect(await body.evaluate(el => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
   await expect(rows(page).last()).toBeInViewport({ ratio: 1 });
   await expect(view(page).getByRole('button', { name: 'Vérifier à nouveau' })).toBeInViewport({ ratio: 1 });
 });
@@ -551,27 +567,34 @@ for (const [width, height] of [[900, 650], [1280, 800], [1680, 910]] as const)
       await start(page, { items: [...crowd(), ...repositories('api', null)], attention: true });
       await consult(page, 100);
       const check = async () => {
-        expect(await filled(page)).toEqual([]);
-        expect(await faint(page)).toEqual([]);
-        expect(await faint(page, 'texts')).toEqual([]);
-        // The dialog scrolls once, downwards only.
-        const scrolls = await view(page).evaluate((el) =>
+        await expect.poll(() => filled(page)).toEqual([]);
+        await expect.poll(() => faint(page)).toEqual([]);
+        await expect.poll(() => faint(page, 'texts')).toEqual([]);
+        // The page scrolls once, downwards only.
+        const scrolls = () => page.locator('[data-part=machine]').evaluate((el) =>
           [el, ...el.querySelectorAll('*')]
             .filter((x) => /auto|scroll/.test(getComputedStyle(x).overflowY) && x.scrollHeight > x.clientHeight + 1)
             .map((x) => x.scrollWidth <= x.clientWidth),
         );
-        expect(scrolls.length).toBeLessThanOrEqual(1);
-        expect(scrolls).not.toContain(false);
+        await expect.poll(async () => (await scrolls()).filter((down) => !down)).toEqual([]);
+        await expect.poll(async () => (await scrolls()).length).toBeLessThanOrEqual(1);
       };
       await check();
-      const box = await view(page).boundingBox();
-      await rows(page).nth(1).press('Enter');
-      await expect(view(page).getByRole('heading', { name: 'Confiance non accordée' })).toBeVisible();
-      await check();
-      expect(await unmarked(page)).toEqual([]);
-      await view(page).getByRole('button', { name: 'Retour à la liste' }).click();
-      await expect(rows(page).nth(1)).toBeFocused();
-      // Coming back neither moves the window nor the list under the reader.
-      expect(await view(page).boundingBox()).toEqual(box);
-      await expect(rows(page).nth(1)).toBeInViewport();
+      for (const at of [1, 60]) {
+        const row = rows(page).nth(at);
+        const place = async () => Math.round((await row.boundingBox())!.y);
+        await row.focus();
+        const before = await place();
+        await row.press('Enter');
+        await expect(view(page).getByRole('heading', { name: 'Confiance non accordée' })).toBeInViewport();
+        if (at === 1) {
+          await check();
+          expect(await unmarked(page)).toEqual([]);
+        }
+        await view(page).getByRole('button', { name: 'Retour à la liste' }).click();
+        await expect(row).toBeFocused();
+        // Coming back does not move the list under the reader.
+        await expect.poll(place).toBe(before);
+        await expect(row).toBeInViewport();
+      }
     });

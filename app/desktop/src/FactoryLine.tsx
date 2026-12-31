@@ -3,7 +3,7 @@ import { Disclosure } from '#components/disclosure';
 import { Rail } from '#components/rail';
 import { StatusLabel, StatusMark } from '#components/status-label';
 import { AlertDialog } from '#components/ui/alert-dialog';
-import { Button, type Wait } from '#components/ui/button';
+import { Button, useLate, type Wait } from '#components/ui/button';
 import { Input, verbatim } from '#components/ui/input';
 import { NativeSelect } from '#components/ui/native-select';
 import { Textarea } from '#components/ui/textarea';
@@ -11,7 +11,7 @@ import { failureOf, failures, inSentence, unsent } from './board';
 import type { Scope } from './desktop';
 import { cachePrefix, exchange } from './dialogue';
 import { draftAt, Unkept } from './draft';
-import { line as stations, pieceName, type OrderRow } from './factory';
+import { line as stations, pieceName, type OrderRow, type Study } from './factory';
 import { objections } from './flow';
 import { RuleHistory } from './FactoryRules';
 import {
@@ -81,10 +81,11 @@ interface Sent {
   problem?: string;
   /** Fleet answered that it did not do it. */
   refused?: boolean;
-  /** The line of the order that it is done to, as it was pressed. */
+  /** The line of the order that it is done to, or the study, as it was pressed. */
   row?: OrderRow;
-  /** Fleet has done it, and this is still the line that the list had then. */
-  done?: OrderRow;
+  study?: Study;
+  /** Fleet has done it, and this is still what the list had then. */
+  done?: object;
   /** Whether it goes on, for sure. */
   busy?: boolean;
 }
@@ -98,19 +99,20 @@ const watch = (watcher: () => void) => {
 };
 
 /** What is still to be said of what was sent: once it is done, nothing as soon as the list is read again. */
-const left = (key: string, listed?: OrderRow) => {
+const left = (key: string, listed?: object) => {
   const sent = sends.get(key) ?? nothing;
   return sent.done && sent.done !== listed ? nothing : sent;
 };
 
 /**
  * Sends one act, and says what came of it. Without a reply, the receipt tells. With the `row` of the order that it is
- * done to, who comes back to it finds what it still waits for, and cannot ask it twice. `listed` is its line in the list,
- * another object at each reading.
+ * done to, or with the study, who comes back to it finds what it still waits for, and cannot ask it twice. `listed` is
+ * what the list has of that order, another object at each reading, as the study is.
  */
-export function useAct(scope: Scope, done: (order: string, act: Act) => void, row?: OrderRow, listed = row) {
+export function useAct(scope: Scope, done: (order: string, act: Act) => void, { row, study, listed = study }: { row?: OrderRow; study?: Study; listed?: OrderRow | Study } = {}) {
   const own = useId();
-  const key = row ? cachePrefix(scope) + row.id : own;
+  /** No order can have the name of the study. */
+  const key = row || study ? cachePrefix(scope) + (row?.id ?? ':study') : own;
   const last = useSyncExternalStore(watch, () => left(key, listed));
   const busy = !!last.done || (last.act?.act === 'learn' ? !!last.wait : last.wait?.since !== undefined);
   const sent: Sent = { ...last, busy };
@@ -129,7 +131,7 @@ export function useAct(scope: Scope, done: (order: string, act: Act) => void, ro
     try {
       const { order, refused } = await until(exchange(scope, 'order', act), {
         says,
-        told: (wait) => wait && set({ act, row, wait }),
+        told: (wait) => wait && set({ act, row, study, wait }),
         certain: (error) => certain.includes(String(error)),
         async receipt(since) {
           const orderId = act.act === 'learn' && act.change.kind === 'outcome' ? act.id : row?.id;
@@ -138,7 +140,7 @@ export function useAct(scope: Scope, done: (order: string, act: Act) => void, ro
           return order ? { version: 1 as const, order, refused: null } : undefined;
         },
       });
-      set(order ? (row ? { act, row, done: now.current } : nothing) : { act, problem: `${refusal(refused ?? 'Fleet a refusé')}.`, refused: true });
+      set(order ? (now.current ? { act, row, study, done: now.current } : nothing) : { act, problem: `${refusal(refused ?? 'Fleet a refusé')}.`, refused: true });
       if (order) done(order, act);
       return !!order;
     } catch (error) {
@@ -155,7 +157,7 @@ export function useAct(scope: Scope, done: (order: string, act: Act) => void, ro
 }
 
 /** What ends or stops an order asks why first. The reason, kept at `at`, stays until it is done. */
-function Ends({ name, at, open, toggled, back, variant, off, confirm, children }: { name: string; at: string; open: boolean; toggled: (open: boolean) => void; back: () => HTMLElement | null; variant?: 'default'; off: boolean; confirm: (reason: string) => Promise<boolean>; children: ReactNode }) {
+function Ends({ name, during, sent, at, open, toggled, back, variant, off, confirm, children }: { name: string; during: string; sent: Sent; at: string; open: boolean; toggled: () => void; back: () => HTMLElement | null; variant?: 'default'; off: boolean; confirm: (reason: string) => Promise<boolean>; children: ReactNode }) {
   const draft = draftAt<string>(at);
   const reason = draft.use() ?? '';
   const limit = limited(reason.trim(), { bytes: 1000 });
@@ -168,7 +170,14 @@ function Ends({ name, at, open, toggled, back, variant, off, confirm, children }
       action={name}
       variant={variant}
       disabled={!reason.trim() || !!limit.past || off}
-      confirm={() => confirm(reason.trim()).then((done) => done && draft.get() === reason && draft.set(null))}
+      during={during}
+      wait={sent.wait}
+      problem={sent.problem}
+      confirm={async () => {
+        const done = await confirm(reason.trim());
+        if (done && draft.get() === reason) draft.set(null);
+        return done;
+      }}
     >
       <p className="m-0 text-muted-foreground">{children}</p>
       <label className={`${label} mt-3`}>
@@ -187,39 +196,48 @@ const stops = [
 
 /**
  * What the owner can do of an order that goes on: the act that frees it, and those that stop it, which a menu asks for.
- * The one that was pressed has the place of the first until it is over, with what it waits for.
+ * The one that was pressed, once its question has closed, has the place of the first until it is over, with what it waits for.
  */
 export function useActs({ scope, order, listed, offline, recalled, acted }: { scope: Scope; order: OrderRow; listed: OrderRow; offline: boolean; recalled: boolean; acted: () => void }) {
-  const { wait, busy, problem, row = order, send, of } = useAct(scope, acted, order, listed);
-  const [asked, ask] = useState<(typeof stops)[number]['act']>();
+  const { wait, busy, problem, row = order, send, of } = useAct(scope, acted, { row: order, listed });
+  /** What is asked about, and the `problem` that the page told then: behind its question the page stays as it was. `over` once it was done there, until the list is read again. */
+  const [asked, ask] = useState<{ act: (typeof stops)[number]['act'] | 'over'; problem?: string }>();
+  const late = useLate(asked?.act === 'over');
   const stopping = useRef<HTMLButtonElement>(null);
   const id = useId();
-  const waits = busy || !!wait;
-  const off = offline || waits;
+  const waits = (!asked || late) && (busy || !!wait);
+  const off = offline || busy || !!wait;
   /** While one of them waits they stay as it was pressed: what the order offers since would take its place. */
   const goes = row.closedAt === null && !recalled && !!scope.board.desktop.lines;
   const can = (act: string) => goes && !!row.acts?.includes(act);
+  const may = { suspend: can('suspend'), abandon: goes, over: busy };
   /** Somebody else did it meanwhile. */
-  if (asked === 'suspend' && !can('suspend')) ask(undefined);
+  if (asked && !wait && !may[asked.act]) ask(undefined);
   const contested = objections(row) > 0;
   /** What held it says so still while Fleet reads it again, or once it is put aside: it is not its owner's to lift then. */
   const stuck = goes && row.who === 'owner' && !!row.hold?.includes('`fleet order retry ');
   const stop = stops.find(({ act }) => waits && of(act).act);
   const during = (act: string, word: string) => ({ disabled: off, waiting: of(act).busy && word, wait: of(act).wait });
-  const ends = (act: (typeof stops)[number]['act']) => ({
+  const ends = ({ act, ...words }: (typeof stops)[number]) => ({
+    ...words,
+    sent: of(act),
     at: `${cachePrefix(scope)}order:${order.id}:${act}:draft`,
-    open: asked === act,
-    toggled: (open: boolean) => ask(open ? act : undefined),
+    open: asked?.act === act,
+    toggled: () => ask((was) => (was?.act === 'over' ? was : undefined)),
     back: () => stopping.current,
     off,
-    confirm: (reason: string) => send({ act, id: order.id, reason }),
+    async confirm(reason: string) {
+      const done = await send({ act, id: order.id, reason });
+      if (done) ask((was) => was && { ...was, act: 'over' });
+      return done;
+    },
   });
   return {
     wait,
-    problem,
+    problem: asked ? asked.problem : problem,
     waits,
     frees: stop ? (
-      <Button key={stop.act} ref={stopping} variant="outline" {...during(stop.act, stop.during)}>
+      <Button key={stop.act} ref={stopping} variant="outline" atOnce {...during(stop.act, stop.during)}>
         {stop.name}…
       </Button>
     ) : stuck ? (
@@ -233,13 +251,13 @@ export function useActs({ scope, order, listed, offline, recalled, acted }: { sc
     ) : undefined,
     /** What the first of them does. */
     says: stuck && contested ? <span id={id}>Faire vérifier lance une relecture de plus, sur la version actuelle, par un autre modèle que celui de son agent.</span> : undefined,
-    tools: stops.filter(({ act }) => (act === 'abandon' ? goes : can(act))).map(({ act, name }) => ({ label: `${name}…`, open: () => ask(act), disabled: off })),
-    asks: goes && (
+    tools: stops.filter(({ act }) => may[act]).map(({ act, name }) => ({ label: `${name}…`, open: () => ask({ act, problem }), disabled: off })),
+    asks: (goes || !!wait) && (
       <>
-        <Ends name="Suspendre" variant="default" {...ends('suspend')}>
+        <Ends variant="default" {...ends(stops[0])}>
           Fleet ne réveille plus son agent et ne lance plus de relecture. Ce qui tourne déjà va à son terme. Tu le reprends quand tu veux.
         </Ends>
-        <Ends name="Abandonner" {...ends('abandon')}>
+        <Ends {...ends(stops[1])}>
           Fleet cesse de le suivre. Son agent, sa branche et sa PR restent comme ils sont.
         </Ends>
       </>
@@ -302,7 +320,9 @@ export function LineEditor({ scope, project, offline }: { scope: Scope; project:
   const [read, setRead] = useState<ProjectLine>();
   const [step, setStep] = useState<'edit' | 'review'>('edit');
   const [said, setSaid] = useState<{ tone: 'good' | 'bad'; text: string }>();
-  const [busy, setBusy] = useState(false);
+  /** What is being saved, the line or what puts a proposal aside, and why it was not. */
+  const [sent, setSent] = useState<{ lesson?: string; wait?: Wait; problem?: string }>({});
+  const busy = !!sent.wait;
   const id = useId();
   /** The draft goes once it asks for nothing more than the line as it is now. */
   const settle = ({ workflow, recipe }: ProjectLine) => {
@@ -337,6 +357,7 @@ export function LineEditor({ scope, project, offline }: { scope: Scope; project:
     // Kept once it asks for nothing, it would undo what the line becomes.
     kept.set(JSON.stringify(next) === JSON.stringify(saved) ? null : { revision: base, draft: next });
     setSaid(undefined);
+    if (!busy) setSent({});
   };
   const now: Workflow = written(draft, read.workflow.dismissed);
   const open = opens({ ...read, workflow: now });
@@ -349,39 +370,48 @@ export function LineEditor({ scope, project, offline }: { scope: Scope; project:
     kept.set(null);
     setStep('edit');
     setSaid(undefined);
+    setSent({});
   };
   /** Over `revision`, which is the one that the changes shown were compared with. */
-  async function save(revision: string | null, whole: Workflow = now, done = 'Enregistré. Les prochains ordres suivront cette ligne.') {
+  async function save(revision: string | null, whole: Workflow = now, lesson?: string) {
     if (busy) return;
-    setBusy(true);
+    setSaid(undefined);
     try {
-      const reply = await exchange(scope, 'line', { project, revision: revision ?? undefined, workflow: whole });
+      const reply = await until(exchange(scope, 'line', { project, revision: revision ?? undefined, workflow: whole }), {
+        says: lesson ? 'Fleet écarte cette proposition.' : 'Fleet écrit ces étapes.',
+        told: (wait) => setSent({ lesson, wait }),
+        certain: (error) => certain.includes(String(error)),
+        async receipt() {
+          const line = await exchange(scope, 'line', { project });
+          /** What left can only take the place of the line that it was written over: over another one, Fleet refuses it. */
+          if (line.revision === revision) return undefined;
+          /** One that cannot be read is told as the line without any step. */
+          const same = !line.problem && !changes(line.workflow, whole, line.recipe.wakes).length && JSON.stringify(line.workflow.dismissed) === JSON.stringify(whole.dismissed);
+          return same ? line : { ...line, refused: `order workflow refused: the line of ${project} changed since it was read` };
+        },
+      });
       // Another editor of this line can have gone on writing.
       const later = kept.get();
       if (reply.refused) {
         settle(reply);
-        setSaid({ tone: 'bad', text: `${refusal(reply.refused)}.` });
+        /** With a draft of the line as it was, that is said over the page, with what to do. */
+        setSent({ lesson, problem: kept.get() && reply.revision !== revision ? undefined : `${refusal(reply.refused)}.` });
       } else {
         if (whole === now && later === typed) kept.set(null);
         // Only what a proposal became was saved: the rest of the draft goes on from there.
         else if (whole !== now && later) kept.set({ revision: reply.revision, draft: later.draft });
-        setSaid({ tone: 'good', text: done });
+        setSaid({ tone: 'good', text: lesson ? 'Proposition écartée. Elle ne reviendra pas.' : 'Enregistré. Les prochains ordres suivront cette ligne.' });
       }
       setRead(reply);
       setStep('edit');
     } catch (error) {
-      setSaid({ tone: 'bad', text: unsent(error) ?? `${why(error)}. Rouvre cette ligne pour voir si elle a changé.` });
+      setSent({ lesson, problem: unsent(error) ?? `Pas enregistré : ${inSentence(whyNot(error))}. ${lesson ? 'Rien n’a changé.' : 'Tes changements restent ici.'}` });
     }
-    setBusy(false);
   }
-  const lessons = read.lessons.filter((one) => changes(now, taught(now, one), read.recipe.wakes).length > 0);
+  const lessons = read.lessons.filter((one) => one.id === sent.lesson || changes(now, taught(now, one), read.recipe.wakes).length > 0);
   const refuse = (lesson: Pick<Lesson, 'id'>) =>
     // Alone, on the line as it is saved: a draft beside it is neither sent nor lost.
-    save(
-      read.revision,
-      { ...read.workflow, dismissed: [...read.workflow.dismissed, lesson.id] },
-      'Proposition écartée. Elle ne reviendra pas.',
-    );
+    save(read.revision, { ...read.workflow, dismissed: [...read.workflow.dismissed, lesson.id] }, lesson.id);
   const asks = (gives: readonly string[]) => (
     <ul className="m-0 grid list-none gap-1 p-0 text-sm/5 text-muted-foreground">
       {read.recipe.evidence
@@ -523,10 +553,12 @@ export function LineEditor({ scope, project, offline }: { scope: Scope; project:
       {moved && made.length > 0 && (
         <Problem>Cette ligne a changé depuis ton brouillon. Compare avant d’enregistrer, ou repars de la version actuelle.</Problem>
       )}
+      {!sent.lesson && sent.problem && !made.length && !read.problem && <Problem>{sent.problem}</Problem>}
+      {/* The proposal that it was about can have left the line since. */}
+      {sent.lesson && sent.problem && !lessons.some(({ id }) => id === sent.lesson) && <Problem>{sent.problem}</Problem>}
       <div role="status" className="text-sm/5 empty:hidden">
         {said?.tone === 'good' && <StatusLabel tone="success">{said.text}</StatusLabel>}
       </div>
-      {said?.tone === 'bad' && !moved && <Problem>{said.text}</Problem>}
       {step === 'edit' && read.health && (
         <RuleHistory
           health={read.health}
@@ -547,14 +579,15 @@ export function LineEditor({ scope, project, offline }: { scope: Scope; project:
                   {troubleOf(lesson)} <span className="text-muted-foreground">· {seenIn(lesson)}</span>
                 </span>
                 <span className="text-muted-foreground">{adds(lesson)}</span>
-                <span className="mt-1 flex flex-wrap gap-2">
+                <div className="mt-1 flex flex-wrap gap-2">
                   <Button variant="outline" onClick={() => change(drafted(taught(now, lesson)))}>
                     Ajouter à la ligne
                   </Button>
-                  <Button variant="ghost" disabled={offline || busy || moved} onClick={() => refuse(lesson)}>
+                  <Button variant="ghost" disabled={offline || busy || moved} wait={sent.lesson === lesson.id ? sent.wait : undefined} onClick={() => refuse(lesson)}>
                     Écarter
                   </Button>
-                </span>
+                  {sent.lesson === lesson.id && <WaitingLine wait={sent.wait} problem={sent.problem} />}
+                </div>
               </li>
             ))}
           </ul>
@@ -602,12 +635,12 @@ export function LineEditor({ scope, project, offline }: { scope: Scope; project:
         <div className="sticky bottom-0 flex flex-wrap items-center gap-2 bg-background py-3 thin:py-1">
           {kept.refused() && <Unkept className="w-full thin:sr-only" />}
           {step === 'edit' ? (
-            <Button variant="default" disabled={wrong.length > 0} onClick={() => setStep('review')}>
+            <Button variant="default" disabled={busy || wrong.length > 0} onClick={() => setStep('review')}>
               Revoir {made.length > 1 ? `les ${made.length} changements` : 'le changement'}
             </Button>
           ) : (
             <>
-              <Button variant="default" disabled={offline || busy || wrong.length > 0} onClick={() => save(read.revision)}>
+              <Button variant="default" className="min-w-32!" disabled={offline || busy || wrong.length > 0} during="Enregistrement…" wait={sent.wait} onClick={() => save(read.revision)}>
                 Enregistrer
               </Button>
               <Button variant="outline" disabled={busy} onClick={() => setStep('edit')}>
@@ -618,6 +651,13 @@ export function LineEditor({ scope, project, offline }: { scope: Scope; project:
           <Button variant="ghost" disabled={busy} onClick={drop}>
             {moved ? 'Repartir de la version actuelle' : 'Annuler mes changements'}
           </Button>
+          {!sent.lesson && (
+            <WaitingLine
+              wait={sent.wait}
+              problem={sent.problem}
+              className={step === 'review' ? 'upright:min-h-10 upright:empty:flex upright:empty:invisible' : undefined}
+            />
+          )}
         </div>
       )}
     </article>

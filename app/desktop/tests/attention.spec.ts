@@ -313,7 +313,7 @@ test(
     await page.getByRole('menuitem', { name: 'Ce poste' }).press('Enter');
     const here = page.getByRole('region', { name: 'Ce poste', exact: true });
     await expect(here.getByRole('heading', { level: 1 })).toBeFocused();
-    await expect(here).toContainText('Elle répond.');
+    await expect(here).toContainText('Fleet répond.');
     await expect(here.getByRole('listitem').filter({ hasText: 'GitHub' })).toHaveText('GitHub10:12, plus rien depuis');
   },
 );
@@ -393,7 +393,7 @@ test(
     await machine(page);
     await expect(here).toContainText('Ne répond plus depuis');
     await expect(here).toContainText('Vérifie que le daemon Fleet est lancé sur ce poste');
-    await expect(here).not.toContainText(/Repos confirmé|Elle répond|complet/);
+    await expect(here).not.toContainText(/Repos confirmé|Fleet répond|complet/);
     await expect(here).toContainText('Ton brouillon est gardé.');
     await visit(page, 'Fleet');
 

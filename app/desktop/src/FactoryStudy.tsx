@@ -1,4 +1,4 @@
-import { Fragment, useRef, useState } from 'react';
+import { Fragment, useRef } from 'react';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
 import { Button, useFalls } from '#components/ui/button';
@@ -84,15 +84,17 @@ export function Studied({ scope, study: read, learning, now, offline, acted, sta
   function keep(one: Improvement, work: string, request = one.request) {
     if (isOrder(work)) started(work, titleOf(request) || one.title);
   }
-  const { wait, send, of } = useAct(scope, (work, act) => {
-    acted();
-    const one = act.act === 'improve' && read.improvements.find(({ id }) => id === act.id);
-    if (one) keep(one, work);
-  });
-  const off = offline || !!wait;
   /** It stays as it was pressed until what was asked of it is over: what is read since would move the act that waits. */
-  const [study, show] = useState(read);
-  if (!wait && study !== read) show(read);
+  const { wait, busy, send, of, study = read } = useAct(
+    scope,
+    (work, act) => {
+      acted();
+      const one = act.act === 'improve' && read.improvements.find(({ id }) => id === act.id);
+      if (one) keep(one, work);
+    },
+    { study: read },
+  );
+  const off = offline || busy || !!wait;
   const { last, unread, every, earlier = [] } = study;
   const running = last?.status === 'running';
   const waiting = study.improvements.filter(({ state }) => state === 'open');
@@ -129,7 +131,7 @@ export function Studied({ scope, study: read, learning, now, offline, acted, sta
         {unread > 0 && !running && (
           <>
             <p className="m-0 text-muted-foreground">{ordersOf(unread)} à lire.</p>
-            <Button variant="outline" disabled={off || scope.board.paused} during="Lancement…" wait={of('study').wait} onClick={() => send({ act: 'study' })}>
+            <Button variant="outline" disabled={off || scope.board.paused} waiting={of('study').busy && 'Lancement…'} wait={of('study').wait} onClick={() => send({ act: 'study' })}>
               Analyser maintenant
             </Button>
           </>
@@ -170,10 +172,10 @@ export function Studied({ scope, study: read, learning, now, offline, acted, sta
                         learning && <Decide scope={scope} one={one} progress={one.learning} offline={off} acted={acted} started={(work, request) => keep(one, work, request)} />
                       ) : (
                         <div className="mt-1 flex flex-wrap gap-2">
-                          <Button variant="default" disabled={off || scope.board.paused} atOnce during="Lancement…" wait={of('improve', one.id).wait} onClick={() => send({ act: 'improve', id: one.id })}>
+                          <Button variant="default" disabled={off || scope.board.paused} atOnce waiting={of('improve', one.id).busy && 'Lancement…'} wait={of('improve', one.id).wait} onClick={() => send({ act: 'improve', id: one.id })}>
                             Lancer sur {one.target}
                           </Button>
-                          <Button variant="ghost" disabled={off} wait={of('dismiss', one.id).wait} onClick={() => send({ act: 'dismiss', id: one.id })}>
+                          <Button variant="ghost" disabled={off} waiting={of('dismiss', one.id).busy && 'Un instant…'} wait={of('dismiss', one.id).wait} onClick={() => send({ act: 'dismiss', id: one.id })}>
                             Écarter
                           </Button>
                           <WaitingLine {...of(one.id)} />

@@ -2,6 +2,7 @@ import { AlertDialog as Base } from '@base-ui/react/alert-dialog';
 import { cloneElement, useRef, type ReactElement, type ReactNode } from 'react';
 import { Back } from '../../back';
 import { fades } from '../../fades';
+import { Keyboard } from '../../modal';
 import { Button, useFollowed } from './button';
 
 /**
@@ -46,6 +47,7 @@ export function AlertDialog({
         <Base.Backdrop ref={fades} forceRender className="veil fixed inset-0 z-50 bg-(--scrim)" />
         <Base.Popup className="layer fixed inset-x-0 top-(--above) bottom-(--below) z-50 m-auto flex h-fit max-h-[calc(85vh-var(--above)-var(--below))] w-[min(90vw,30rem)] flex-col rounded-lg border border-transparent text-foreground shadow-overlay">
           <Back close={() => root.current?.close()} />
+          <Keyboard />
           <div data-part="dialog-body" className="min-h-0 overflow-y-auto p-4 wrap-anywhere">
             <Base.Title className="m-0 text-base font-semibold text-foreground">{title}</Base.Title>
             <Base.Description render={<div />} className="mt-3 text-sm">

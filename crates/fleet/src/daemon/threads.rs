@@ -254,6 +254,12 @@ static GITHUB_ORIGIN: LazyLock<Regex> = LazyLock::new(|| {
     )
     .expect("GitHub origin pattern is valid")
 });
+/// The lowercased `owner/name` that the address of a repository on GitHub names.
+pub(super) fn github_slug(url: &str) -> Option<String> {
+    let found = GITHUB_ORIGIN.captures(url.trim())?;
+    Some(found[1].to_lowercase())
+}
+
 /// The lowercased `owner/name` of `repo`'s GitHub origin, if it reads.
 pub async fn github_origin(git: &str, repo: &str) -> Option<String> {
     github_origin_recorded(git, repo, None).await
@@ -420,10 +426,18 @@ type TResult<T> = Result<T, ThreadError>;
 /// Hears the id of what a start put on the record, before its agent starts.
 pub(crate) type Recorded<'a> = &'a dyn Fn(&str) -> CallResult<()>;
 
-/// What a wake tells an agent besides its causes, asked by the id of its thread, with
-/// what to do once it is typed.
+/// What a wake tells an agent besides its causes, asked by the id of its thread.
 pub type NewsFn = Rc<dyn Fn(String) -> Pin<Box<dyn Future<Output = Option<News>>>>>;
-pub type News = (String, Box<dyn FnOnce()>);
+
+/// A list that a wake names as much of as it has room for.
+pub struct News {
+    /// How many entries one wake can name.
+    pub most: usize,
+    /// The line that names the first ones, and counts the others.
+    pub said: Box<dyn Fn(usize) -> String>,
+    /// What to do once a line that names so many of them is typed.
+    pub typed: Box<dyn FnOnce(usize)>,
+}
 
 pub type RememberFn = Rc<dyn Fn(&str, &str, &str, &str) -> CallResult<()>>;
 

@@ -66,10 +66,12 @@ function weakens(found: string[], subject: string): string {
 /** The gravest of it, in a few words: its page names the files, and tells the rest. */
 export const weakness = (found: string[]) => weakens(found.filter((what) => !/^\d+ more$/.test(what)), 'La PR').split('\u00a0:')[0];
 
-/** One other work on the files of an order: how it is called, and these files. */
-const crossingOf = ({ slug, number, title, files, moreFiles }: Overlap) => ({
-  name: [title, slug, number && `PR #${number}`].filter(Boolean).join(' · '),
-  files: [files.join(', '), moreFiles && `et ${moreFiles} de plus`].filter(Boolean).join(' '),
+const filesOf = (files: string[], more?: number) => [files.join(', '), more && `et ${more} de plus`].filter(Boolean).join(' ');
+
+/** One other work on the files of an order: how it is called, and these files. A PR that has only some of them is named beside those. */
+const crossingOf = ({ slug, number, title, files, moreFiles, prFiles, morePrFiles }: Overlap) => ({
+  name: [title, slug, number && !prFiles && `PR #${number}`].filter(Boolean).join(' · '),
+  files: filesOf(files, moreFiles) + (prFiles ? `, dont ${filesOf(prFiles, morePrFiles)} dans la PR #${number}` : ''),
 });
 
 /** The other live work that changes the files of an open order. It holds nothing back. */

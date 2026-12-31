@@ -995,11 +995,14 @@ impl Orders {
     pub(super) async fn look(&self, order: &Order, floors: &Reach) -> Result<Option<Pull>, String> {
         let gh = self.gh.as_deref().ok_or("no [binaries] gh in fleet.toml")?;
         let repo = &order.repo;
-        let origin = self.git(repo, &["remote", "get-url", "origin"]).await?;
+        let (origin, _) = self.read_origin(repo).await?;
         let slug = ORIGIN
             .captures(origin.trim())
             .ok_or_else(|| format!("{repo} has no GitHub origin"))?[1]
             .to_string();
+        if self.anew.borrow_mut().remove(repo) {
+            self.ask_open_of(&slug);
+        }
         let (owner, name) = slug.split_once('/').unwrap_or_default();
         let (owner, name) = (format!("owner={owner}"), format!("name={name}"));
         let (mut now, mut earlier, mut unread) = (Vec::new(), Vec::new(), None);

@@ -346,13 +346,15 @@ pub struct Orders {
     fleet: [PathBuf; 2],
     /// What each open order cost so far, and when it was counted.
     costs: RefCell<HashMap<String, (i64, Value)>>,
-    /// The repository on GitHub of each folder, as `owner/name` in lower case.
+    /// The repository on GitHub of each folder as last read, as `owner/name` in lower case.
     origins: RefCell<HashMap<String, String>>,
+    /// The folders whose next look at a PR reads the open ones of its repository again.
+    anew: RefCell<HashSet<String>>,
     /// The open PRs of each of these repositories.
     opens: RefCell<HashMap<String, overlap::Listed>>,
     /// The other work that crosses each order as last read, and with which list of
     /// open PRs.
-    crossed: RefCell<HashMap<String, (u64, overlap::Overlaps)>>,
+    crossed: RefCell<HashMap<String, (overlap::Source, overlap::Overlaps)>>,
 }
 
 impl Orders {
@@ -386,6 +388,7 @@ impl Orders {
             fleet: tools.fleet,
             costs: RefCell::default(),
             origins: RefCell::default(),
+            anew: RefCell::default(),
             opens: RefCell::default(),
             crossed: RefCell::default(),
             storage,
@@ -1066,7 +1069,7 @@ impl Orders {
                 "this project asks a Threat review of every change: leave `--no-threat` out".into(),
             ));
         }
-        self.ask_open_of(&order.repo).await;
+        self.anew.borrow_mut().insert(order.repo.clone());
         for _ in 0..3 {
             // The order as it was before the read: a step taken meanwhile voids it.
             let order = self.carried(thread, "order submit")?;
@@ -1367,12 +1370,17 @@ impl Orders {
             let orders = orders.clone();
             Box::pin(async move {
                 let news = orders.upgrade()?.news(&thread).await?;
-                let typed: Box<dyn FnOnce()> = Box::new(move || {
-                    if let Some(orders) = orders.upgrade() {
-                        orders.note_told(&news.order, &news.marks);
-                    }
-                });
-                Some((news.said, typed))
+                let news = Rc::new(news);
+                let told = Rc::clone(&news);
+                Some(crate::daemon::threads::News {
+                    most: news.most(),
+                    said: Box::new(move |named| news.said(named)),
+                    typed: Box::new(move |named| {
+                        if let Some(orders) = orders.upgrade() {
+                            orders.note_told(&told.order, &told.marks(named));
+                        }
+                    }),
+                })
             })
         }));
     }

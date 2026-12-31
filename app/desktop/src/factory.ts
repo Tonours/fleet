@@ -61,6 +61,9 @@ export interface Overlap {
   title: string;
   files: string[];
   moreFiles?: number;
+  /** Those that the PR of a thread changes, when it is not all of them. */
+  prFiles?: string[];
+  morePrFiles?: number;
 }
 
 export interface OrderRow {

@@ -652,10 +652,19 @@ pub struct Reach {
     pub open: Vec<String>,
     /// What the project reserves itself, in an open folder too.
     pub kept: Vec<String>,
+    /// Specific relative subpaths unlocked on this order for a Threat review of each version.
+    pub allowed_paths: Vec<String>,
 }
 
 fn lowered(names: &[String]) -> Vec<String> {
     names.iter().map(|name| name.to_lowercase()).collect()
+}
+
+fn matches_prefix(path: &str, prefix: &str) -> bool {
+    path == prefix
+        || path
+            .strip_prefix(prefix)
+            .is_some_and(|rest| rest.starts_with('/'))
 }
 
 impl Reach {
@@ -668,6 +677,7 @@ impl Reach {
             reserved,
             open,
             kept: Vec::new(),
+            allowed_paths: Vec::new(),
         }
     }
 
@@ -680,6 +690,30 @@ impl Reach {
         self
     }
 
+    /// Unlocks extra path-part names or exact relative subpath prefixes for this order,
+    /// requiring a Threat review on every version touching them.
+    pub fn allowing(mut self, extra: &[String]) -> Self {
+        for entry in extra {
+            let trimmed = entry.trim().trim_matches('/');
+            if trimmed.is_empty() {
+                continue;
+            }
+            let lower = trimmed.to_lowercase();
+            if trimmed.contains('/') {
+                if !self.allowed_paths.contains(&lower) {
+                    self.allowed_paths.push(lower);
+                }
+            } else {
+                self.reserved.retain(|name| name.to_lowercase() != lower);
+                self.kept.retain(|name| name.to_lowercase() != lower);
+                if !self.open.iter().any(|name| name.to_lowercase() == lower) {
+                    self.open.push(trimmed.to_string());
+                }
+            }
+        }
+        self
+    }
+
     /// Everything that no order may change, as it is written.
     pub fn all(&self) -> Vec<String> {
         [&self.reserved[..], &self.kept].concat()
@@ -688,8 +722,26 @@ impl Reach {
     /// Says of a path whether an order may change it, when one of its names tells.
     fn rule(&self) -> impl Fn(&str) -> Option<bool> + use<> {
         let [reserved, open, kept] = [&self.reserved, &self.open, &self.kept].map(|of| lowered(of));
+        let allowed_paths = self.allowed_paths.clone();
         move |path| {
             let path = path.to_lowercase();
+            if let Some(prefix) = allowed_paths
+                .iter()
+                .find(|prefix| matches_prefix(&path, prefix))
+            {
+                let tail = path
+                    .strip_prefix(prefix.as_str())
+                    .unwrap_or_default()
+                    .trim_start_matches('/');
+                if !tail.is_empty()
+                    && tail
+                        .split('/')
+                        .any(|part| kept.iter().any(|name| name == part))
+                {
+                    return Some(false);
+                }
+                return Some(true);
+            }
             let at = |names: &[String]| {
                 path.split('/')
                     .position(|part| names.iter().any(|name| name == part))
@@ -722,6 +774,7 @@ impl Reach {
     pub fn named(&self, text: &str) -> Vec<String> {
         let text = text.to_lowercase();
         let open = lowered(&self.open);
+        let allowed_paths = &self.allowed_paths;
         let goes_on = |c: char| c.is_alphanumeric() || ".-_".contains(c);
         // `@scope` is a part of a path, and the sign of `@.claude/a` is none.
         let in_open = |before: &str| {
@@ -732,6 +785,28 @@ impl Reach {
                     .any(|part| open.iter().any(|name| name == part))
             })
         };
+        let in_allowed = |before: &str, name: &str, after: &str, kept: bool| {
+            if allowed_paths.is_empty() {
+                return false;
+            }
+            let start = before
+                .rsplit(|c| !goes_on(c) && !"/@+".contains(c))
+                .next()
+                .unwrap_or_default();
+            let rest = after
+                .split(|c| !goes_on(c) && c != '/')
+                .next()
+                .unwrap_or_default();
+            let token = format!("{start}{name}{rest}");
+            let token = token
+                .trim_start_matches(['@', '+'])
+                .trim_start_matches("./")
+                .trim_end_matches('.');
+            allowed_paths.iter().any(|prefix| {
+                matches_prefix(token, prefix)
+                    && (!kept || prefix.split('/').any(|part| part == name))
+            })
+        };
         let mut seen = HashSet::new();
         let mut written = |name: &&String, kept: bool| {
             let name = name.to_lowercase();
@@ -740,7 +815,10 @@ impl Reach {
                 let whole = !before.ends_with(goes_on)
                     && !after.trim_start_matches('.').starts_with(goes_on);
                 let path = name.contains('.') || before.ends_with('/') || after.starts_with('/');
-                whole && path && (kept || !in_open(before))
+                whole
+                    && path
+                    && !in_allowed(before, &name, after, kept)
+                    && (kept || !in_open(before))
             });
             found && seen.insert(name)
         };
@@ -1082,6 +1160,46 @@ mod tests {
         assert_eq!(
             (raised.as_deref(), opened.as_deref()),
             (Some("scripts/b"), Some(".tools/a"))
+        );
+    }
+
+    #[test]
+    fn allowing_unlocks_subpaths_and_names_for_threat_review_without_opening_siblings() {
+        let reserved = names(&[".claude", "scripts", ".github"]);
+        let floors = Reach::new(reserved, &[])
+            .keeping(&names(&["migrations"]))
+            .allowing(&names(&[
+                ".claude/skills/verify-zendesk",
+                "scripts/db",
+                "scripts",
+            ]));
+        for (path, held, open) in [
+            (".claude/skills/verify-zendesk/SKILL.md", false, true),
+            (".claude/skills/verify-zendesk", false, true),
+            (".claude/skills/verify-zendesk-other/SKILL.md", true, false),
+            (".claude/settings.json", true, false),
+            ("a/.claude/skills/verify-zendesk/SKILL.md", true, false),
+            ("scripts/run.sh", false, true),
+            ("sub/scripts/run.sh", false, true),
+            ("scripts/db/query.sql", false, true),
+            ("scripts/db/migrations/1.sql", true, false),
+            ("scripts/migrations/1.sql", true, false),
+            (".github/workflows/ci.yml", true, false),
+        ] {
+            let raw = format!(":100644 100644 a b M\0{path}\0");
+            let (raised, opened) = floors.touched(&raw);
+            assert_eq!(raised.is_some(), held, "raised: {path}");
+            assert_eq!(opened.is_some(), open, "opened: {path}");
+        }
+        assert!(
+            floors
+                .named("Update .claude/skills/verify-zendesk. Also scripts/run.sh.")
+                .is_empty()
+        );
+        assert_eq!(floors.named("Update .claude/settings.json"), [".claude"]);
+        assert_eq!(
+            floors.named("Update scripts/db/migrations/1.sql"),
+            ["migrations"]
         );
     }
 }

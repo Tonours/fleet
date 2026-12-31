@@ -49,8 +49,8 @@ const TIER: &str = "standard";
 const SCHEMA: i64 = 1;
 /// How a recipe matches the paths that ask for a higher tier, the only way read here.
 const FLOOR_MATCH: &str = "whole-path-part-any-depth-ignore-case";
-/// The one way on for a request that cannot do without a reserved path.
-const WAY_OUT: &str = "ask the owner with `fleet question` to abandon the order, so that this thread carries the change as an ordinary PR: no other answer lifts this";
+/// The ways on for a request that cannot do without a reserved path.
+const WAY_OUT: &str = "ask the owner with `fleet question` either to unlock the path with `fleet order retry <id> --allow <path>` (which enforces a Threat review on every version) or to abandon the order so this thread carries the change as an ordinary PR";
 /// Wakes that brought nothing before the owner is told.
 const WAKES: usize = 3;
 /// One look is one request, so every order is looked at each minute only.
@@ -62,6 +62,8 @@ const SOON: Duration = Duration::from_secs(20);
 const FIRST_LOOK: Duration = Duration::from_secs(10);
 const MAX_RECIPE_BYTES: usize = 65_536;
 const MAX_REASON_BYTES: usize = 1000;
+const MAX_ALLOW_PATHS: usize = 20;
+const MAX_ALLOW_PATH_BYTES: usize = 256;
 /// How much an agent may say of one thing it did.
 const MAX_SAID_BYTES: usize = 8_000;
 /// What it says when it hands a change over; the first two it must.
@@ -151,6 +153,72 @@ fn asked(recipe: &str) -> Result<Asked, String> {
     })
 }
 
+fn asked_with(recipe: &str, facts: &[OrderFact]) -> Result<Asked, String> {
+    let mut asked = asked(recipe)?;
+    let extra = allowed_paths(facts);
+    if !extra.is_empty() {
+        asked.floors = asked.floors.allowing(&extra);
+    }
+    Ok(asked)
+}
+
+fn allowed_paths(facts: &[OrderFact]) -> Vec<String> {
+    let mut paths = Vec::new();
+    for fact in facts.iter().filter(|fact| fact.kind == "retry") {
+        for item in fact.body["allow"].as_array().into_iter().flatten() {
+            if let Some(path) = item.as_str()
+                && !paths.iter().any(|existing| existing == path)
+            {
+                paths.push(path.to_string());
+            }
+        }
+    }
+    paths
+}
+
+fn parse_allow(value: Option<&Value>) -> CallResult<Vec<String>> {
+    let Some(value) = value.filter(|value| !value.is_null()) else {
+        return Ok(Vec::new());
+    };
+    let Some(items) = value.as_array() else {
+        return Err(CallError::range("allow must be an array of paths"));
+    };
+    if items.len() > MAX_ALLOW_PATHS {
+        return Err(CallError::range(format!(
+            "allow takes at most {MAX_ALLOW_PATHS} paths"
+        )));
+    }
+    let mut clean = Vec::new();
+    for item in items {
+        let Some(raw) = item.as_str() else {
+            return Err(CallError::range("allow entries must be strings"));
+        };
+        let trimmed = raw.trim();
+        let path = trimmed.strip_suffix('/').unwrap_or(trimmed);
+        if path.is_empty() || path.len() > MAX_ALLOW_PATH_BYTES || path.contains('\\') {
+            return Err(CallError::refused(format!(
+                "order retry refused: invalid allow path `{raw}`"
+            )));
+        }
+        let valid = !path.starts_with('/')
+            && !path
+                .split('/')
+                .any(|seg| seg.is_empty() || seg == "." || seg == "..")
+            && Path::new(path)
+                .components()
+                .all(|part| matches!(part, Component::Normal(_)));
+        if !valid {
+            return Err(CallError::refused(format!(
+                "order retry refused: allow path `{raw}` must be a clean relative path"
+            )));
+        }
+        if !clean.iter().any(|existing| existing == path) {
+            clean.push(path.to_string());
+        }
+    }
+    Ok(clean)
+}
+
 /// What an order may not touch and what its project adds, as its agent reads it.
 pub(super) fn told(recipe: &str) -> Vec<String> {
     let Ok(asked) = asked(recipe) else {
@@ -161,6 +229,7 @@ pub(super) fn told(recipe: &str) -> Vec<String> {
         reserved,
         open,
         kept,
+        ..
     } = &asked.floors;
     let all = asked.floors.all();
     if !all.is_empty() {
@@ -459,8 +528,9 @@ impl Orders {
     fn started(&self, order: &Order, task: &str, created: bool) -> CallResult<Value> {
         let mut shown = self.summary(order)?;
         shown["created"] = Value::Bool(created);
-        let named =
-            asked(&order.recipe).map_or_else(|_| Vec::new(), |asked| asked.floors.named(task));
+        let facts = self.storage.order_facts(&order.id)?;
+        let named = asked_with(&order.recipe, &facts)
+            .map_or_else(|_| Vec::new(), |asked| asked.floors.named(task));
         if !named.is_empty() {
             shown["reserved"] = json!(format!(
                 "the request names {}, which no order may change, even when it says so: have such a change made outside an order",
@@ -478,7 +548,7 @@ impl Orders {
 
     /// The same on `facts`, the whole record of the order as its caller just read it.
     fn judged_on(&self, order: &Order, facts: &[OrderFact]) -> CallResult<Judged> {
-        let asked = asked(&order.recipe).map_err(|why| {
+        let asked = asked_with(&order.recipe, facts).map_err(|why| {
             CallError::other(format!("order {}: its recipe is unusable: {why}", order.id))
         })?;
         let pull = seen(order);
@@ -579,7 +649,8 @@ impl Orders {
 
     /// Whether what was read still held for the order when it was recorded.
     async fn look_at(&self, order: &Order) -> Result<bool, Look> {
-        let asked = asked(&order.recipe).map_err(Look::Unread)?;
+        let facts = self.storage.order_facts(&order.id)?;
+        let asked = asked_with(&order.recipe, &facts).map_err(Look::Unread)?;
         let pull = self
             .look(order, &asked.floors)
             .await
@@ -594,7 +665,8 @@ impl Orders {
             return Ok(());
         }
         let order = self.known(id)?;
-        let judged = asked(&order.recipe).map_err(Look::Unread);
+        let facts = self.storage.order_facts(&order.id)?;
+        let judged = asked_with(&order.recipe, &facts).map_err(Look::Unread);
         match judged.and_then(|asked| self.settle(&order, &asked, seen(&order))) {
             Err(Look::Storage(error)) => Err(error),
             _ => Ok(()),
@@ -626,7 +698,8 @@ impl Orders {
     pub fn judge_ready(&self) -> CallResult<()> {
         let open = self.storage.open_orders()?.into_iter();
         for order in open.filter(|order| order.phase == OrderPhase::Ready) {
-            if let (Ok(asked), Some(pull)) = (asked(&order.recipe), seen(&order))
+            let facts = self.storage.order_facts(&order.id)?;
+            if let (Ok(asked), Some(pull)) = (asked_with(&order.recipe, &facts), seen(&order))
                 && let Err(Look::Storage(error)) = self.settle(&order, &asked, Some(pull))
             {
                 (self.log)(&format!("orders: {}: {}", order.id, error.message()));
@@ -845,8 +918,8 @@ impl Orders {
             self.settled(&order.id)?;
         }
         let mut answer = json!({ "order": order.id, "plan": digest, "answer": "go" });
-        let named =
-            asked(&order.recipe).map_or_else(|_| Vec::new(), |asked| asked.floors.named(&text));
+        let named = asked_with(&order.recipe, &facts)
+            .map_or_else(|_| Vec::new(), |asked| asked.floors.named(&text));
         if !named.is_empty() {
             answer["reserved"] = json!(format!(
                 "the plan names {}, which no order may change. If the change needs it, build nothing and {WAY_OUT}",
@@ -914,7 +987,7 @@ impl Orders {
             ));
         }
         body["by"] = json!(self.threads.families(thread)?);
-        let asked = asked(&order.recipe).map_err(refused)?;
+        let asked = asked_with(&order.recipe, &facts).map_err(refused)?;
         if !asked.added.steps.is_empty() || fields.contains_key("steps") {
             body["steps"] = asked.added.answered(fields.get("steps")).map_err(refused)?;
         }
@@ -927,6 +1000,7 @@ impl Orders {
             // The order as it was before the read: a step taken meanwhile voids it.
             let order = self.carried(thread, "order submit")?;
             let facts = self.storage.order_facts(&order.id)?;
+            let asked = asked_with(&order.recipe, &facts).map_err(refused)?;
             if review::any(&facts) && body["findings"].is_null() {
                 return Err(refused(
                     "a review ended: say with `--findings` what became of each finding, or that there was none".into(),
@@ -1031,23 +1105,39 @@ impl Orders {
     }
 
     /// Lets the reviewers be asked again once the owner mended why they failed,
-    /// or to check what its agent alone answered. That ask is for the version of
-    /// now, and names the axes that wait for it.
+    /// to check what its agent alone answered, or to unlock reserved paths for this
+    /// order (with mandatory Threat review on every version touching them).
     pub async fn retry(self: &Rc<Self>, params: Option<&Value>) -> CallResult<Value> {
         let fields = record(params)?;
-        only(&fields, &["id"], "order-retry")?;
+        only(&fields, &["id", "allow"], "order-retry")?;
+        let allow = parse_allow(fields.get("allow"))?;
         let order = self.goes_on(&text(&fields, "id")?, "retry")?;
         let (judgement, pull) = self.judged(&order)?;
-        let body = match pull {
+        let mut body = match pull {
             Some(pull) if !judgement.contested.is_empty() => {
                 json!({ "contested": judgement.contested, "change": pull.change })
             }
             _ => json!({}),
         };
+        if !allow.is_empty() {
+            body["allow"] = json!(allow);
+        }
         self.storage
             .step_order(&order, order.phase, "retry", "owner", &body)?;
-        self.settled(&order.id)?;
+        if !allow.is_empty() {
+            let refreshed = self.known(&order.id)?;
+            match self.look_at(&refreshed).await {
+                Ok(held) => self.looked(&order.id, held),
+                Err(Look::Storage(error)) => return Err(error),
+                Err(Look::Unread(why)) => self.unread(&order.id, &why),
+            }
+        } else {
+            self.settled(&order.id)?;
+        }
         self.review_due(&order.id).await?;
+        if !allow.is_empty() {
+            self.drive(&order.id).await?;
+        }
         self.summary(&self.known(&order.id)?)
     }
 
@@ -1231,9 +1321,14 @@ fn next(
         } else {
             format!("; look first at {}", pull.weakened.join(", "))
         };
+        let waivers = match review::chief_waivers(facts) {
+            0 => String::new(),
+            1 => "; includes 1 Chief-approved waiver".into(),
+            n => format!("; includes {n} Chief-approved waivers"),
+        };
         return Ok((
             "owner",
-            format!("merge {} on GitHub{look}{others}", pull.url),
+            format!("merge {} on GitHub{look}{waivers}{others}", pull.url),
         ));
     }
     let work = match judgement.first_missing() {

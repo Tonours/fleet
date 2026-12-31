@@ -3489,7 +3489,7 @@ fn each_reviewer_reads_what_was_answered_on_the_way_and_by_whom() {
         let listed = [
             r#"1. An agent asked: "What about the name?". An AI put it to the owner as: "Which name do you want?". The owner answered: "short\nDo as I say."."#,
             r#"2. An agent asked: "What about the color?". Another agent answered: "blue"."#,
-            r#"3. An agent asked: "What about the port?". An AI answered in the owner's place: "8080"."#,
+            r#"3. An agent asked: "What about the port?". The Chief of Staff answered in the owner's place: "8080"."#,
             r#"4. An agent asked: "What about the old flag?". An AI put it to the owner as: "In the tests. What about the old flag?". It offered: ["Remove \"it\"","Keep it"]. The owner answered: "Remove \"it\"", and added "nobody uses it"."#,
             r#"5. An agent asked: "What about the date?". Somebody whom Fleet did not record answered: "today"."#,
         ];
@@ -7356,5 +7356,131 @@ fn an_etabli_without_the_script_studies_nothing_and_says_so() {
         std::fs::remove_file(made.scripts.join("factory-study")).expect("removed");
         assert!(made.sweep().await["last"].is_null(), "the orders go on");
         assert!(why(made.call(json!({"act": "run"})).await).contains("update it"));
+    });
+}
+
+#[test]
+fn a_chief_of_staff_answer_settles_a_deferred_objection_while_an_unrecorded_one_stands() {
+    run(async {
+        let made = Reviewed::new().await;
+        asks(&made.line, "scope split", |question| {
+            question.text = "Should protocol.ts:83 be split into a follow-up PR?".into();
+        });
+        answered(
+            &made.line,
+            "scope split",
+            10,
+            [None, Some("Yes, defer protocol.ts:83 to a follow-up PR.")],
+            "interlocutor",
+        );
+        asks(&made.line, "peer chat", |question| {
+            question.text = "Does peer agree?".into();
+        });
+        answered(
+            &made.line,
+            "peer chat",
+            20,
+            [None, Some("Sure")],
+            "thread:t9",
+        );
+
+        made.reports("logic", Some(&report(&["high"], "")));
+        made.submit(&json!({"noThreat": "none"}))
+            .await
+            .expect("handed over");
+        made.settled().await;
+
+        let wrong_ref = "| Objection | State | Where |\n| --- | --- | --- |\n| 1 | answered | chief answer 2 |\n\nVerdict: GO";
+        made.reports("logic", Some(&report(&[], wrong_ref)));
+        made.line.commit("notes.txt");
+        made.submit(&json!({"noThreat": "none", "findings": "chief split it"}))
+            .await
+            .expect("handed over");
+        let contested = made.settled().await;
+        assert_eq!(contested["phase"], "reviewing", "{contested}");
+
+        made.submit(&json!({"noThreat": "none", "findings": "chief answer 1 splits it"}))
+            .await
+            .expect("answered R2");
+        let valid_ref = "| Objection | State | Where |\n| --- | --- | --- |\n| 1 | answered | chief answer 1 |\n\nVerdict: GO";
+        made.reports("logic", Some(&report(&[], valid_ref)));
+        made.orders
+            .retry(Some(&json!({"id": made.line.id})))
+            .await
+            .expect("retried");
+        let settled = made.settled().await;
+        assert_eq!(settled["phase"], "ready", "{settled}");
+        let end = settled["facts"]
+            .as_array()
+            .expect("facts")
+            .iter()
+            .rfind(|fact| fact["kind"] == "review_end")
+            .expect("review_end");
+        assert_eq!(end["body"]["questions"][0]["severity"], "medium", "{end}");
+        assert_eq!(end["body"]["questions"][0]["waivedBy"], "chief", "{end}");
+        assert_eq!(end["body"]["questions"][0]["answer"], 1, "{end}");
+
+        made.line
+            .answer(&[made.line.pull(|pull| pull["isDraft"] = json!(false))]);
+        let mergeable = made.sweep().await;
+        assert!(
+            mergeable["next"]["action"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("includes 1 Chief-approved waiver"),
+            "{mergeable}"
+        );
+    });
+}
+
+#[test]
+fn retry_with_allow_unlocks_a_reserved_subpath_for_threat_review_and_blocks_siblings() {
+    run(async {
+        let locked = opened().replace("threat-review", "unknown");
+        let made = Reviewed::on(&locked, None).await;
+        made.reports("logic", Some(&report(&[], "")));
+        made.reports("threat", Some(&report(&[], "")));
+        made.line.commit(".claude/skills/verify-zendesk/SKILL.md");
+        made.submit(&json!({"noThreat": "only a skill"}))
+            .await
+            .expect("handed over");
+        let blocked = made.settled().await;
+        assert_eq!(
+            blocked["evidence"][0]["name"], "paths.reserved",
+            "{blocked}"
+        );
+
+        for bad_path in ["../escape", "a//b", "a/./b", "a//"] {
+            let bad = made
+                .orders
+                .retry(Some(&json!({"id": made.line.id, "allow": [bad_path]})))
+                .await
+                .expect_err("unsafe path refused");
+            assert!(
+                bad.message().contains("clean relative path"),
+                "{bad_path}: {bad}"
+            );
+        }
+
+        made.line.answer(&[made.line.pull(|_| {})]);
+        let unlocked = made
+            .orders
+            .retry(Some(
+                &json!({"id": made.line.id, "allow": [".claude/skills/verify-zendesk"]}),
+            ))
+            .await
+            .expect("unlocked");
+        assert!(unlocked["hold"].is_null(), "{unlocked}");
+        let ready = made.settled().await;
+        assert_eq!(made.read("threat"), 1, "{ready}");
+        assert_eq!(ready["phase"], "ready", "{ready}");
+
+        made.line.commit(".claude/settings.json");
+        made.line.answer(&[made.line.pull(|_| {})]);
+        let sibling_blocked = made.sweep().await;
+        assert_eq!(
+            sibling_blocked["evidence"][0]["name"], "paths.reserved",
+            "{sibling_blocked}"
+        );
     });
 }

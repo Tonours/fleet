@@ -293,10 +293,11 @@ test('A message that may have left is looked for, then sent again as the same on
   await answers(rig, 'timeout', enter);
   await says(page, 'Envoi à vérifier. Vérifier le reçu');
   const operation = await pending(page);
-  await expect(field(page)).not.toBeEditable();
-  await field(page).press('Enter');
+  await page.keyboard.type('Et ensuite ?');
+  await enter();
+  await expect(field(page), 'the next one waits for it').toHaveValue('Et ensuite ?');
   await expect(beside(page).getByRole('button', { name: 'Envoyer à Nora' })).toBeDisabled();
-  await answers(rig, 'timeout', check, () => expect(states(page)).toHaveCount(0));
+  await answers(rig, 'timeout', check, () => expect(states(page)).toHaveText(['À vérifier']));
   await says(page, 'Confirmation indisponible. Vérifier le reçu');
   await check();
   await says(page, missing);
@@ -314,10 +315,32 @@ test('A message that may have left is looked for, then sent again as the same on
   await says(page, calm);
   expect(asked(rig).slice(2)).toEqual([{ operation, message: text }]);
   expect(rig.chat.direct).toHaveLength(1);
-  await expect(field(page)).toHaveValue('');
-  await expect(field(page)).toBeEditable();
+  await expect(field(page)).toHaveValue('Et ensuite ?');
   await expect(field(page)).toBeFocused();
 });
+
+for (const did of ['wrote', 'sent'])
+  test(`A message sent again is the one that the discussion shows, whatever another window ${did} since`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 1512, height: 944 });
+    const rig = await day(page, morning());
+    await writes(page);
+    await field(page).fill(text);
+    await answers(rig, 'timeout', () => page.keyboard.press('Enter'));
+    const operation = await pending(page);
+    /** Even one that is too long to leave. */
+    const other = did === 'sent' ? 'Et le tri ?' : 'Et le tri ? '.repeat(700);
+    const changes: Record<string, string> = { [text]: other, ...(did === 'sent' && { [operation]: 'op-2' }) };
+    await page.evaluate((changes) => {
+      for (const [key, value] of Object.entries(localStorage)) if (changes[value]) localStorage.setItem(key, changes[value]);
+    }, changes);
+    for (const space of [/^Mes PR/, /^Fleet/]) await page.getByRole('navigation', { name: 'Espaces' }).getByRole('button', { name: space }).click();
+    await expect(states(page)).toHaveText(['À vérifier']);
+    await way(page, 'Vérifier le reçu');
+    await way(page, 'Réessayer le même envoi');
+    await expect(states(page)).toHaveText([`${working} 08:45`]);
+    expect(asked(rig).at(-1)).toEqual(did === 'sent' ? { operation: 'op-2', message: other } : { operation, message: text });
+    await expect(field(page)).toHaveValue(did === 'sent' ? '' : other);
+  });
 
 test('A message in doubt is never sent again to an agent that has finished since', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1512, height: 944 });
@@ -372,10 +395,12 @@ test('At rest the field says that a message is not confirmed, and forgets the on
   await page.keyboard.press('Enter');
   await expect.poll(held.waiting).toBe(true);
   await chief(page).click();
-  await expect(atRest(page)).toHaveAccessibleName('Écrire à l’agent : ' + text);
+  await expect(states(page)).toHaveText(['Envoi…']);
   await says(page, '');
   held.release('timeout');
   await says(page, 'Envoi à vérifier.');
+  await expect(states(page)).toHaveText(['À vérifier']);
+  await expect(atRest(page)).toHaveText('Écrire à l’agent…');
 
   await atRest(page).click();
   const checked = rig.holdRequest('agent-message');
@@ -587,7 +612,7 @@ test('The line names what stops a message, and says when a draft is kept', { tag
   expect(asked(rig)).toEqual([]);
 });
 
-test('A pause of Fleet takes the field away with its reason, and gives it back with its text and its caret', { tag: '@flow' }, async ({ page }) => {
+test('A pause of Fleet leaves the field with its text and its caret, and says why nothing leaves', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 944 });
   let paused = false;
   const rig = await day(page, { ...morning(), adjust: (board) => void Object.assign(board, { paused }) });
@@ -597,14 +622,14 @@ test('A pause of Fleet takes the field away with its reason, and gives it back w
   paused = true;
   await poll(page);
   await expect(beside(page)).toContainText('Discussion suspendue jusqu’à la reprise de la connexion et du suivi.');
-  await expect(field(page)).toHaveCount(0);
+  await expect(beside(page).getByRole('button', { name: 'Envoyer à Nora' })).toBeDisabled();
   await page.keyboard.press('Enter');
   paused = false;
   await poll(page);
+  await says(page, calm);
   await expect(field(page)).toHaveValue(text);
   await expect(field(page)).toBeFocused();
   await expect.poll(() => field(page).evaluate((el: HTMLTextAreaElement) => el.selectionStart)).toBe(1);
-  await says(page, calm);
   expect(asked(rig)).toEqual([]);
 });
 

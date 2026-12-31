@@ -641,6 +641,16 @@ mod tests {
         assert_eq!(reply["study"]["diagnostics"]["pilot"]["unknown"], 1);
         let learned = &reply["study"]["improvements"][0]["learning"];
         assert_eq!(learned["canVerify"], false);
+        // A fresh proposal has no comparison after activation and no cited verdict.
+        let mut fresh = first.clone();
+        fresh["study"]["improvements"][0]["learning"]
+            .as_object_mut()
+            .unwrap()
+            .remove("witnesses");
+        let ordinary = crossed(&fresh);
+        let open = &ordinary["study"]["improvements"][0]["learning"];
+        assert_eq!(open["stage"], "open");
+        assert!(open.get("witnesses").is_none());
         let mut legacy = first.clone();
         let old = &mut legacy["study"]["improvements"][0]["learning"];
         old["bound"] = json!(false);

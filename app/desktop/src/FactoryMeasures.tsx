@@ -41,8 +41,10 @@ const pilotText = {
   monitor: 'Le seuil de deux échecs liés au plan n’est pas atteint.',
 };
 
-function labels(counts: Record<string, number>, names: Record<string, string>) {
-  return Object.entries(counts).filter(([, n]) => n > 0).map(([key, n]) => `${names[key] ?? key} (${n})`).join(' · ');
+function labels(counts: Partial<Record<string, number>>, names: Record<string, string>) {
+  return Object.entries(counts)
+    .flatMap(([key, n]) => n !== undefined && n > 0 ? [`${names[key] ?? key} (${n})`] : [])
+    .join(' · ');
 }
 
 function PlanPilot({ pilot }: Pick<Diagnostics, 'pilot'>) {

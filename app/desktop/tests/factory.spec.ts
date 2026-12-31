@@ -2374,12 +2374,13 @@ test('Factory learning rejects restarts that do not follow the abandoned order i
   peer.learning = true;
   peer.orders = [
     order('later', 'building', now, { repo, createdAt: old.closedAt! }),
-    old,
-    order('early', 'building', now, { repo, createdAt: old.closedAt! }),
     order('other', 'building', now, { repo: '/work/other' }),
     order('project', 'building', now, { repo, project: 'api' }),
+    old,
+    order('early', 'building', now, { repo, createdAt: old.closedAt! }),
+    order('before-clock-change', 'building', now, { repo, createdAt: old.closedAt! + 1 }),
   ];
-  for (const restart of ['missing', 'early', 'other', 'project']) {
+  for (const restart of ['missing', 'early', 'before-clock-change', 'other', 'project']) {
     const reply = peer.act({ act: 'learn', id: old.id, revision: 0, change: { kind: 'outcome', cause: 'base', outcome: 'unknown', restart } });
     expect(reply).toMatchObject({ refused: expect.any(String) });
     expect(old.learning).toMatchObject({ revision: 0, restart: null });
@@ -2387,6 +2388,10 @@ test('Factory learning rejects restarts that do not follow the abandoned order i
   const linked = peer.act({ act: 'learn', id: old.id, revision: 0, change: { kind: 'outcome', cause: 'base', outcome: 'unknown', restart: 'later' } });
   expect(linked).toMatchObject({ refused: null });
   expect(old.learning).toMatchObject({ restart: 'later', restartSource: 'owner' });
+  peer.orders.unshift(order('after-clock-change', 'planning', now, { repo, createdAt: old.closedAt! - 1 }));
+  const corrected = peer.act({ act: 'learn', id: old.id, revision: 1, change: { kind: 'outcome', cause: 'base', outcome: 'unknown', restart: 'after-clock-change' } });
+  expect(corrected).toMatchObject({ refused: null });
+  expect(old.learning).toMatchObject({ restart: 'after-clock-change', restartSource: 'owner' });
 });
 
 test('Factory learning separates a restart from a delivered change and leaves automatic matches tentative', { tag: '@flow' }, async ({ page }) => {
@@ -2394,7 +2399,7 @@ test('Factory learning separates a restart from a delivered change and leaves au
   const old = order('o1', 'abandoned', now - 86400000, { repo, learning: { ...outcome, outcome: 'abandoned', restart: 'o2', restartSource: 'request' } });
   const possible = order('o2', 'building', now, { repo });
   const confirmed = order('o3', 'planning', now, { repo });
-  const { chat } = await factory(page, [old, possible, confirmed], peer => { peer.learning = true; });
+  const { chat } = await factory(page, [confirmed, possible, old], peer => { peer.learning = true; });
   await enter(page);
   await show(page, /^Terminés/);
   const review = view(page).getByRole('region', { name: 'Après l’abandon' });

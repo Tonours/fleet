@@ -228,6 +228,23 @@ test('missing factory tables and unrecognized observations never zero-fill or lo
   assert.doesNotMatch(JSON.stringify(next), /private future/);
 });
 
+test('upgrading counts a legacy dismissal once, in its decision week, without inventing a reason', t => {
+  const { config, db } = database(t);
+  factoryTables(db, ['orders', 'order_studies']);
+  db.exec(`INSERT INTO factory_studies(orders, status, started_at, ended_at) VALUES ('[]', 'complete', '2026-11-01', '2026-11-01');
+    INSERT INTO factory_improvements VALUES
+      ('before', 1, '{}', 'dismissed', NULL, '2026-11-01T23:59:59.999Z'),
+      ('legacy', 1, '{}', 'dismissed', NULL, '2026-11-02T00:00:00.000Z'),
+      ('after', 1, '{}', 'dismissed', NULL, '2026-11-09T00:00:00.000Z');`);
+  factoryTables(db, ['learning']);
+  db.exec(`INSERT INTO factory_improvements VALUES ('new', 1, '{}', 'dismissed', NULL, '2026-11-05');
+    INSERT INTO factory_learning(improvement, kind, body, recorded_at) VALUES ('new', 'dismiss', '{"reason":"later"}', '2026-11-05');`);
+  const { decisions, learning } = runWeekly(config, day).factory;
+  assert.equal(decisions.dismissed, 2);
+  assert.equal(learning.dismissals.unspecified, 1);
+  assert.equal(learning.dismissals.later, 1);
+});
+
 test('setting an improvement aside via the original CLI keeps other evidence measurable', t => {
   const { config, db } = database(t);
   factoryTables(db, ['orders', 'order_studies', 'learning']);

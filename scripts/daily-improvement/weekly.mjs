@@ -49,11 +49,18 @@ function learningCounts(rows) {
     json_extract(body, '$.value') AS verdict, json_extract(body, '$.data.summary.status') AS status`);
   const latest = kind => facts.filter(row => row.latest && row.kind === kind);
   const observations = latest('outcome');
+  const dismissals = counts(latest('dismiss'), 'reason', ['fixed', 'false-positive', 'costly', 'alternative', 'later', 'scope', 'unspecified']);
+  // Before schema 106 only the decision survived. Exclude every dismissal
+  // with an event, even when that event belongs to another audit window.
+  dismissals.unspecified += rows('factory_improvements i', 'i.decided_at', `
+    i.state = 'dismissed' AND NOT EXISTS (
+      SELECT 1 FROM factory_learning l WHERE l.improvement = i.id AND l.kind = 'dismiss'
+    )`, '1').length;
   return {
     outcomes: counts(observations, 'outcome', ['corrected', 'reverted', 'escaped', 'clear', 'unknown']),
     causes: counts(observations, 'cause', ['plan', 'execution', 'base', 'ci', 'review', 'changed-request', 'unknown']),
     restarts: observations.filter(row => row.restart).length,
-    dismissals: counts(latest('dismiss'), 'reason', ['fixed', 'false-positive', 'costly', 'alternative', 'later', 'scope', 'unspecified']),
+    dismissals,
     activated: latest('activate').length,
     verdicts: counts(latest('verdict'), 'verdict', ['helped', 'ineffective', 'harmed', 'inconclusive']),
     reports: counts(latest('report'), 'status', ['promising', 'inconclusive', 'regressed', 'no_gain']),

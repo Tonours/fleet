@@ -1549,7 +1549,9 @@ fn a_failed_study_of_one_older_order_still_waits_after_nine_corrections() {
     run(async {
         let made = Studied::new(10, true, Some(&[]));
         dated(&made, &made.repo, "older", "2026-11-30T00:00:00.000Z", &[]);
-        assert_eq!(made.sweep().await["unread"], 1);
+        let initial = made.sweep().await;
+        assert_eq!(initial["last"]["orders"], 10);
+        assert_eq!(initial["unread"], 1);
         std::fs::remove_file(made.scripts.join("study.json")).unwrap();
         made.call(json!({"act":"run"})).await.unwrap();
         assert_eq!(made.settled().await["last"]["status"], "failed");

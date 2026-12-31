@@ -1,6 +1,6 @@
 import type { Act, Effect, Lesson, LineAPI, ProjectLine, Workflow } from '../src/line';
 import type { FullOrder, Improvement, OrderAPI, OrderPage, OrderPhase, OrderRow, Piece, Study, Tally } from '../src/factory';
-import type { LearningChange } from '../src/learning';
+import type { LearningChange, OutcomeRecord } from '../src/learning';
 import type { Member } from '../src/desktop';
 
 type Request = OrderAPI['orders'][0];
@@ -286,6 +286,13 @@ export const row = ({ steps, reviews, answer, missingAtMerge, facts, earlier, le
 
 const refused = (reason: string) => ({ version: 1, order: null, refused: reason });
 
+function assessment(row: FullOrder): OutcomeRecord {
+  return row.learning ?? {
+    revision: 0, outcome: row.phase === 'abandoned' ? 'abandoned' : 'unknown', cause: 'unknown',
+    pr: null, suggestions: [], at: null, source: null, restart: null, restartSource: null, traces: null,
+  };
+}
+
 function checkVerdict(item: Improvement, change: Extract<LearningChange, { kind: 'verdict' }>, orders: FullOrder[]) {
   const active = item.learning?.activatedAt;
   if (active == null) return 'activate the change before assessing its effect';
@@ -354,7 +361,9 @@ export function factoryPeer(now: number) {
     if ('order' in q) {
       if (peer.lost === q.order) return 'timeout';
       const found = peer.orders.find(({ id }) => id === q.order);
-      return found ? { version: 1, at, order: found } : 'rejected';
+      if (!found) return 'rejected';
+      const order = peer.learning && found.closedAt != null ? { ...found, learning: assessment(found) } : found;
+      return { version: 1, at, order };
     }
     const closed = peer.orders.filter(({ closedAt }) => closedAt !== null);
     const from = 'before' in q ? closed.findIndex(({ id }) => id === q.before) + 1 : 0;
@@ -406,19 +415,26 @@ export function factoryPeer(now: number) {
       const item = peer.study?.improvements.find((one) => one.id === id);
       if (change.kind === 'outcome' && !row) return refused(`unknown order ${id}`);
       if (change.kind !== 'outcome' && !item) return refused('no such improvement');
-      const previous = change.kind === 'outcome' ? row?.learning : item?.learning;
-      if (!peer.learning || previous?.revision !== revision) {
+      const prior = change.kind === 'outcome' && row ? assessment(row) : undefined;
+      if (!peer.learning || (prior ?? item?.learning)?.revision !== revision) {
         return { version: 1, order: null, refused: 'the assessment changed, read it again before deciding' };
       }
-      if (change.kind === 'outcome' && row?.learning) {
+      if (change.kind === 'outcome' && row && prior) {
         if (row.closedAt == null) return refused('only a closed order can be assessed');
         if (row.phase === 'abandoned' && (change.outcome !== 'unknown' || change.pr != null)) {
           return refused('an abandoned order cannot have a delivery outcome or follow-up PR');
         }
+        if (row.phase !== 'abandoned' && (change.outcome === 'unknown' || change.outcome === 'clear') &&
+            (change.cause !== 'unknown' || change.pr != null)) {
+          return refused('record the incident before its cause or follow-up PR');
+        }
+        if (change.pr != null && (!Number.isInteger(change.pr) || change.pr < 1 || change.pr > 2147483647 || change.pr === row.pr?.number)) {
+          return refused('give a different, positive follow-up PR number');
+        }
         // The daemon derives this match from the original requests on each
         // read, even after the owner has set and then cleared an override.
-        if (row.learning.restartSource === 'request' && row.learning.restart) {
-          requestMatches.set(row, row.learning.restart);
+        if (prior.restartSource === 'request' && prior.restart) {
+          requestMatches.set(row, prior.restart);
         }
         const restart = change.restart ?? requestMatches.get(row);
         const next = peer.orders.find(order => order.id === restart);
@@ -430,7 +446,7 @@ export function factoryPeer(now: number) {
           }
         }
         row.learning = {
-          ...row.learning, revision: revision + 1, at: now, source: 'owner', cause: change.cause,
+          ...prior, revision: revision + 1, at: now, source: 'owner', cause: change.cause,
           outcome: row.phase === 'abandoned' ? 'abandoned' : change.outcome, pr: change.pr ?? null,
           restart: follows ? next.id : null, restartSource: follows ? (change.restart ? 'owner' : 'request') : null,
         };

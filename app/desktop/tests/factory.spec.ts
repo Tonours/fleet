@@ -2172,6 +2172,46 @@ test('Factory learning opens traces from an older reader without harness or mode
   await expect(review).toContainText('Lectures répétées · 1');
 });
 
+test('Factory learning reads and records a first assessment without a seeded result', { tag: '@component' }, async () => {
+  const peer = factoryPeer(now);
+  const delivered = order('new', 'delivered', now);
+  const abandoned = order('old', 'abandoned', now);
+  const active = order('active', 'building', now);
+  peer.orders = [active, delivered, abandoned];
+  const read = (row: FullOrder) => peer.handle({ order: row.id });
+  expect(await read(delivered)).toEqual({ version: 1, at: new Date(now).toISOString(), order: delivered });
+  peer.learning = true;
+  expect(await read(active)).toEqual({ version: 1, at: new Date(now).toISOString(), order: active });
+  const blank = {
+    revision: 0, cause: 'unknown', source: null, at: null, pr: null, suggestions: [], traces: null, restart: null, restartSource: null,
+  };
+  expect(await read(delivered)).toMatchObject({ order: { learning: { ...blank, outcome: 'unknown' } } });
+  expect(await read(abandoned)).toMatchObject({ order: { learning: { ...blank, outcome: 'abandoned' } } });
+  const save = (id: string, revision: number) => peer.act({
+    act: 'learn', id, revision, change: { kind: 'outcome', outcome: 'clear', cause: 'unknown' },
+  });
+  expect(save(active.id, 0)).toMatchObject({ order: null, refused: expect.any(String) });
+  expect(save(delivered.id, 1)).toMatchObject({ order: null, refused: expect.any(String) });
+  for (const change of [
+    { outcome: 'clear', cause: 'plan' }, { outcome: 'unknown', cause: 'unknown', pr: 17 },
+    { outcome: 'corrected', cause: 'base', pr: 0 }, { outcome: 'corrected', cause: 'base', pr: 2147483648 },
+  ] as const) {
+    expect(peer.act({
+      act: 'learn', id: delivered.id, revision: 0, change: { kind: 'outcome', ...change },
+    })).toMatchObject({ order: null, refused: expect.any(String) });
+    expect(delivered.learning).toBeUndefined();
+  }
+  expect(save(delivered.id, 0)).toMatchObject({ order: delivered.id, refused: null });
+  expect(await read(delivered)).toMatchObject({ order: { learning: { revision: 1, outcome: 'clear', source: 'owner', at: now } } });
+  expect(save(delivered.id, 0)).toMatchObject({ order: null, refused: expect.any(String) });
+  const direct = order('direct', 'abandoned', now);
+  peer.orders.push(direct);
+  expect(peer.act({
+    act: 'learn', id: direct.id, revision: 0, change: { kind: 'outcome', outcome: 'unknown', cause: 'plan' },
+  })).toMatchObject({ order: direct.id, refused: null });
+  expect(direct.learning).toMatchObject({ revision: 1, outcome: 'abandoned', cause: 'plan' });
+});
+
 test('Factory learning records an incident, its cause and a later PR without inferring an outcome', { tag: '@flow' }, async ({ page }) => {
   const prior = order('o1', 'delivered', now, { pr: pull, learning: outcome });
   const { chat } = await factory(page, [prior], (peer) => { peer.learning = true; });

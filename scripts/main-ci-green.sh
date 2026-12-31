@@ -25,7 +25,7 @@ if [ -z "$run" ]; then
 	exit 1
 fi
 if ! gh run watch --repo "$repo" "$run" --exit-status --interval 30; then
-	echo "main-ci-green: CI run $run for $commit did not succeed. Fix it, or re-run its failed jobs." >&2
+	echo "main-ci-green: CI run $run for $commit did not succeed. Fix it, or re-run its failed jobs. If a newer commit cancelled it, re-run all of them." >&2
 	exit 1
 fi
 attempt=$(gh run view --repo "$repo" "$run" --json attempt --jq .attempt)

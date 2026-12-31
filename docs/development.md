@@ -93,7 +93,7 @@ sh scripts/check.sh
 
 The script runs the commands of CI as CI writes them, cheapest first: the format, the helper scripts, clippy, the desktop interface, its native window and its package, then the whole Rust suite. It downloads the npm dependencies and Playwright's Chromium. It stops at the first failure and prints the command to run alone. The secret scan, the visual comparison and the Android package stay in CI.
 
-Each system leaves the checks of the other to CI. On Linux it builds the native window when the packages that the [desktop CI job](../.github/workflows/desktop.yml) lists are installed, and reads the package when `dpkg-deb` is there. Its last lines say what it left out. CI runs the desktop checks for every pull request and every push to `main`.
+Each system leaves the checks of the other to CI. On Linux it builds the native window when the packages that the [desktop CI job](../.github/workflows/desktop.yml) lists are installed, and reads the package when `dpkg-deb` is there. Its last lines say what it left out. CI runs the desktop checks for every pull request, and [on `main`](#ci).
 
 While you work, run the test file of what you change: `cargo nextest run --test <file>` or `cargo test --test <file>`, or `npx playwright test tests/<name>.spec.ts` in `app/desktop` after `npm run build`.
 
@@ -136,7 +136,7 @@ A run on `main` has everything on both systems. A fault that only a Mac shows, i
 
 Deliver a commit whose CI run passed, `macos` and `linux` jobs included. A new commit cancels the PR's earlier run.
 
-On `main`, a run that has started goes to its end, and the newest commit waits for its turn. When several pull requests are merged in a row, the commits between those two have no run and no signed APK of their own. To check one of them, re-run its cancelled run once nothing waits: it would take the place of what does.
+On `main`, a run that has started goes to its end and the newest commit waits for its turn, in one queue for `ci.yml` and another for `desktop.yml`. When several pull requests are merged in a row, a commit between those two can thus miss one run or both, and its signed APK with the second. To check it, re-run all jobs of its cancelled run once nothing waits: it would take the place of what does. GitHub keeps the run that joined the queue last, and after two merges in the same moment that can be the older one: re-run the newest one the same way.
 
 The other workflows:
 
@@ -148,7 +148,7 @@ The other workflows:
 | [`cli-contract.yml`](../.github/workflows/cli-contract.yml) | Daily and on demand | Checks the harness flags fleet passes, as below. |
 | [`release.yml`](../.github/workflows/release.yml) | A pushed `v1.2.3` tag | Builds the binaries and Fleet Desktop for macOS and Linux, and its APK for Android, then publishes the GitHub release with them ([Release](#release)). |
 
-The two desktop workflows follow the rule of `ci.yml`: a new commit replaces the runs of its pull request, and on `main` the one that waits.
+The two desktop workflows follow the rule of `ci.yml`: a new commit replaces the runs of its pull request. On `main`, `desktop.yml` also replaces the one that waits.
 
 `native` compiles without debug information, and its package without the optimizations of a release: CI reads what the package contains, it does not ship it. `release.yml` keeps the profiles of the manifests. The compiled dependencies come from a cache that only the runs of `main` write. A run without it takes longer and checks the same things, and `release.yml` never reads it.
 
@@ -162,7 +162,7 @@ When `desktop` is red, open the summary of the run:
 
 A job that failed keeps the traces of these tests for 7 days, the first failure included, in the artifact `playwright-<job>-<system>-<attempt>`. Read one with `npx playwright show-trace <trace.zip>` in `app/desktop`. Running the failed jobs again is enough for a pull request: the jobs that passed keep their result for the same commit.
 
-`desktop` can be required like the checks of `ci.yml`. It is there for each commit, except one that skips CI (`[skip ci]`) and one that conflicts with the base of its pull request: push one that does neither. A pull request can change the workflow that judges it, as it can for `ci.yml`, so read any change under `.github/` by hand. If you ever revert this verdict, drop the rule first: GitHub would wait for the check for ever.
+`desktop` can be required like the checks of `ci.yml`. It is there for each commit of a pull request, except one that skips CI (`[skip ci]`) and one that conflicts with the base: push one that does neither. A pull request can change the workflow that judges it, as it can for `ci.yml`, so read any change under `.github/` by hand. If you ever revert this verdict, drop the rule first: GitHub would wait for the check for ever.
 
 `android.yml` is outside of `desktop`, and never a check to require: an emulator can fail by itself, and a pull request that leaves the link alone has no such run. Its scripts, in `app/desktop/tests/android`, call the native commands of the app through DevTools, which the APK of a phone keeps closed. Of the screens they only touch the pairing page, by the names that a screen reader finds there. A job that failed keeps the screen and the logs of the phone and of the daemon for 7 days, in the artifact `<image>-<attempt>`.
 

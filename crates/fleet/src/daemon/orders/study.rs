@@ -68,33 +68,35 @@ struct Coverage {
     failed_calls: Option<u32>,
     #[serde(default)]
     harnesses: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "model_labels")]
     requested_models: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "model_labels")]
     effective_models: Vec<String>,
+}
+
+// Labels are optional context. A private or unrecognized label must not
+// erase the counters for an otherwise attributable order.
+fn model_labels<'de, D: serde::Deserializer<'de>>(data: D) -> Result<Vec<String>, D::Error> {
+    let mut labels = Vec::<String>::deserialize(data)?;
+    labels.retain(|s| {
+        !s.is_empty()
+            && s.len() <= 120
+            && !s.starts_with('/')
+            && s.bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"-_.:/@[]".contains(&c))
+            && s.split_once('@').is_none_or(|(_, tag)| !tag.contains('.'))
+    });
+    labels.truncate(12);
+    Ok(labels)
 }
 
 impl Coverage {
     fn valid(&self) -> bool {
-        self.harnesses
-            .iter()
-            .all(|h| matches!(h.as_str(), "codex" | "claude" | "pi"))
-            && [
-                &self.harnesses,
-                &self.requested_models,
-                &self.effective_models,
-            ]
-            .iter()
-            .all(|labels| {
-                labels.len() <= 12
-                    && labels.iter().all(|s| {
-                        !s.is_empty()
-                            && s.len() <= 120
-                            && s.bytes()
-                                .all(|c| c.is_ascii_alphanumeric() || b"-_.:/".contains(&c))
-                            && !s.starts_with('/')
-                    })
-            })
+        self.harnesses.len() <= 12
+            && self
+                .harnesses
+                .iter()
+                .all(|h| matches!(h.as_str(), "codex" | "claude" | "pi"))
     }
 
     /// `none`: the order had its record alone.
@@ -111,6 +113,8 @@ impl Coverage {
 #[derive(Debug, Deserialize)]
 struct Report {
     schema_version: i64,
+    #[serde(skip)]
+    reader: Option<String>,
     status: String,
     reason: Option<String>,
     model: Option<String>,
@@ -352,14 +356,12 @@ impl Orders {
         let fleet = Rc::clone(self);
         let orders = orders.to_vec();
         tokio::task::spawn_local(async move {
-            let reader = super::traces::reader_digest(&script);
             let ran = fleet.run_study(seq, &script, input).await;
             fleet.forget_input(seq);
             let ran = ran.and_then(|report| found(report, &orders, &tools, &bindings));
             fleet.studying.set(false);
             let ended = match ran {
                 Ok((mut body, found)) => {
-                    body["reader"] = json!(reader);
                     body["outcomeRevisions"] = json!(revisions);
                     fleet
                         .storage
@@ -523,10 +525,17 @@ impl Orders {
         ]
         .map(String::from);
         let limit = (2 * DEADLINE_S + 120) * 1_000;
+        let reader = super::traces::reader_digest(script);
         let ran = read_command(&script.to_string_lossy(), &args, limit, None).await;
+        // A concurrent Etabli update leaves the reader version unknown.
+        let reader =
+            reader.filter(|before| super::traces::reader_digest(script).as_ref() == Some(before));
         let read = read_report(&out);
         match (read, ran) {
-            (Ok(report), _) => Ok(report),
+            (Ok(mut report), _) => {
+                report.reader = reader;
+                Ok(report)
+            }
             (Err(_), Err(why)) => Err(why),
             (Err(why), Ok(_)) => Err(why),
         }
@@ -896,7 +905,7 @@ fn found(
     }
     let body = json!({
         "model": report.model, "requestedModel":report.requested, "effectiveModel":report.effective,
-        "effort":report.effort, "runner":report.runner,
+        "effort":report.effort, "runner":report.runner, "reader":report.reader,
         "usage": report.usage,
         "ms": report.duration_ms,
         "partial": partial,

@@ -222,6 +222,31 @@ fn keep_only_named_measurements_and_quotes_from_this_study_up_to_three() {
 }
 
 #[test]
+fn study_guard_refuses_a_non_utf8_checkout_behind_a_valid_link() {
+    use std::os::unix::{ffi::OsStrExt, fs::symlink};
+
+    run(async {
+        let made = Studied::new(1, true, Some(&[improvement("one", "p1")]));
+        made.call(json!({"act":"run"})).await.unwrap();
+        let reply = made.settled().await;
+        assert_eq!(reply["improvements"][0]["learning"]["bound"], true);
+        let link = Path::new(&made.repo);
+        let root = link.with_file_name(std::ffi::OsStr::from_bytes(b"checkout-\xff"));
+        std::fs::rename(link, &root).unwrap();
+        symlink(&root, link).unwrap();
+        assert!(why(made.call(json!({"act":"start","id":"i1-1"})).await).contains("target"));
+        assert_eq!(count(&made.env, "threads"), 0);
+        let unbound = made.call(json!({})).await.unwrap();
+        assert_eq!(unbound["improvements"][0]["learning"]["bound"], false);
+        closed(&made.env, &made.repo, "again", None, &[]);
+        made.call(json!({"act":"run"})).await.unwrap();
+        let reply = made.settled().await;
+        assert_eq!(reply["last"]["status"], "complete");
+        assert_eq!(reply["last"]["refused"], 2);
+    });
+}
+
+#[test]
 fn a_new_checkout_with_the_same_name_needs_a_new_study() {
     run(async {
         let made = Studied::new(1, true, Some(&[improvement("one", "p1")]));
@@ -734,6 +759,77 @@ fn diagnostics_keep_unknowns_out_of_the_denominator_and_count_planned_orders_onl
         assert!((0.34..0.35).contains(&lo));
         made.call(record("o-bare", 0, incident)).await.unwrap();
         assert_eq!(diag().await["pilot"]["decision"], "reopen");
+    });
+}
+
+#[test]
+fn study_guard_keeps_counters_when_model_labels_vary() {
+    run(async {
+        let made = Studied::new(2, true, None);
+        let row = |id: &str, requested: Value, effective: Value| {
+            json!({
+                "order":id, "complete":true, "traces":1, "harnesses":["claude"],
+                "repeatedReads":1, "repeatedCalls":0, "failedCalls":0,
+                "requestedModels":requested,"effectiveModels":effective
+            })
+        };
+        made.answers(
+            &json!([
+                row(
+                    "o-n0",
+                    json!(["provider/model[1m]@beta"]),
+                    json!(["claude-sonnet@20250514"])
+                ),
+                row(
+                    "o-n1",
+                    json!([
+                        "model with spaces",
+                        "sonnet[1m]",
+                        "/home/private",
+                        "someone@example.test"
+                    ]),
+                    json!(["", "x".repeat(121), "ordinary"])
+                )
+            ]),
+            &[],
+        );
+        made.call(json!({"act":"run"})).await.unwrap();
+        let reply = made.settled().await;
+        let metrics = &reply["diagnostics"]["metrics"];
+        assert_eq!(metrics["context"]["eligible"], 2);
+        assert_eq!(metrics["tool"]["eligible"], 2);
+        let body = made.env.storage.last_study().unwrap().unwrap().body;
+        let coverage = &body["coverage"];
+        assert_eq!(
+            coverage["o-n0"]["requestedModels"],
+            json!(["provider/model[1m]@beta"])
+        );
+        assert_eq!(
+            coverage["o-n0"]["effectiveModels"],
+            json!(["claude-sonnet@20250514"])
+        );
+        assert_eq!(coverage["o-n1"]["requestedModels"], json!(["sonnet[1m]"]));
+        assert_eq!(coverage["o-n1"]["effectiveModels"], json!(["ordinary"]));
+    });
+}
+
+#[test]
+fn study_guard_does_not_attribute_a_reader_changed_while_running() {
+    run(async {
+        let made = Studied::new(1, true, Some(&[]));
+        let lib = made.scripts.join("lib");
+        std::fs::create_dir_all(&lib).unwrap();
+        std::fs::write(lib.join("factory-events.mjs"), "initial reader").unwrap();
+        let script = format!("{STUDY}\necho changed > \"$here/lib/factory-events.mjs\"\n");
+        std::fs::write(made.scripts.join("factory-study"), script).unwrap();
+        made.call(json!({"act":"run"})).await.unwrap();
+        let reply = made.settled().await;
+        assert_eq!(reply["last"]["status"], "complete");
+        assert!(reply["last"]["reader"].is_null());
+        closed(&made.env, &made.repo, "again", None, &[]);
+        made.call(json!({"act":"run"})).await.unwrap();
+        let stable = made.settled().await;
+        assert_eq!(stable["last"]["reader"].as_str().unwrap().len(), 64);
     });
 }
 

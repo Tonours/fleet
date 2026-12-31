@@ -46,7 +46,9 @@ impl Launch {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
             Err(_) => return None,
         };
-        let binding = json!([project, root, role, stamp(&meta), git]);
+        // A configured UTF-8 link may resolve to an unrepresentable path.
+        // Refuse the binding without losing bytes in the checkout identity.
+        let binding = json!([project, root.to_str()?, role, stamp(&meta), git]);
         Some((crate::json::sha256_hex(&binding.to_string()), meta.dev()))
     }
 }

@@ -2516,6 +2516,34 @@ test('Factory learning asks the owner to check a migrated target before confirmi
   await expect(item.getByRole('button', { name: 'Confirmer la mise en service' })).toBeEnabled();
 });
 
+test('Factory learning shows the observed model and zero questions before any order follows activation', { tag: '@flow' }, async ({ page }) => {
+  await factory(page, [], peer => {
+    learned(peer);
+    const run = peer.study!.last!;
+    delete run.requestedModel;
+    delete run.effort;
+    run.effectiveModel = 'observed-model';
+    const progress = peer.study!.improvements.at(-1)!.learning!;
+    progress.activatedAt = now;
+    progress.stage = 'observing';
+    progress.comparison!.after = {
+      ...observed, orders: 0, scanned: 0, ids: [], available: [], reviews: 0, submissions: 0,
+      retries: 0, contested: 0, unruled: 0, recurring: [], causes: {}, outcomes: {},
+      elapsed: { known: 0, ms: 0 }, cost: { whole: 0, missing: 0, partial: 0, tokens: 0 },
+      metrics: { attention: { eligible: 0, affected: 0, unknown: 0 } },
+    };
+  });
+  await enter(page);
+  await show(page, /^Améliorer/);
+  await expect(studyPage(page)).toContainText('Exécuté par observed-model.');
+  await expect(studyPage(page)).not.toContainText('Modèle demandé ·');
+  const item = decision(page, 'Préserver les cas limites');
+  await item.locator('summary').first().click();
+  await item.getByText(/^Après activation/).click();
+  await expect(item).toContainText('Questions consignées sur 0 ordre (0)');
+  await expect(item).not.toContainText('Nombre de questions inconnu');
+});
+
 test('Factory learning follows activation and lets the owner correct an evidenced verdict', { tag: '@flow' }, async ({ page }) => {
   await page.clock.install({ time: now });
   const repo = '/work/web';

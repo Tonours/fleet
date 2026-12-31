@@ -16,7 +16,7 @@ function Reading({ sample, metric }: { sample: Sample; metric: Metric }) {
 
 function Totals({ sample }: { sample: Sample }) {
   const { elapsed, cost } = sample;
-  const known = sample.metrics.attention?.eligible;
+  const known = sample.orders === 0 ? 0 : sample.metrics.attention?.eligible || undefined;
   const counts = [
     ['Versions remises', sample.submissions], ['Relectures', sample.reviews],
     ['Relances', sample.retries], ['Contestations', sample.contested],
@@ -24,7 +24,7 @@ function Totals({ sample }: { sample: Sample }) {
   return (
     <p className="m-0 text-sm/5 text-muted-foreground">
       {counts.map(([name, count]) => `${name} (${count})`).join(' · ')}.{' '}
-      {known ? `Questions consignées sur ${ordersOf(known)} (${sample.questions}).` : 'Nombre de questions inconnu.'}
+      {known != null ? `Questions consignées sur ${ordersOf(known)} (${sample.questions}).` : 'Nombre de questions inconnu.'}
       {sample.unruled > 0 && ` ${ordersOf(sample.unruled)} sans contrôle obligatoire établi.`}
       {' '}{elapsed.known > 0 && `Durée cumulée de ${span(elapsed.ms)} pour ${ordersOf(elapsed.known)}. `}
       {cost.whole > 0 && `${number(cost.tokens)} jetons hors cache pour ${ordersOf(cost.whole)}. `}

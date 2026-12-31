@@ -30,6 +30,12 @@ interface Props {
 
 /** What a study read. It stands before what the study proposes. */
 function Read({ run }: { run: StudyRun }) {
+  const requested = run.requestedModel && `Modèle demandé · ${run.requestedModel}`;
+  const details = [
+    [requested, run.effort && `${requested ? 'effort' : 'Effort'} ${run.effort}`].filter(Boolean).join(' · '),
+    run.effectiveModel ? `Exécuté par ${run.effectiveModel}` : requested && 'Modèle exécuté non confirmé',
+    run.reader && `Lecteur ${run.reader.slice(0, 10)}`,
+  ].filter(Boolean);
   return (
     <>
       <dl aria-label="Ce que l’analyse a lu" className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm/5">
@@ -40,13 +46,7 @@ function Read({ run }: { run: StudyRun }) {
           </div>
         ))}
       </dl>
-      {run.requestedModel && (
-        <p className="m-0 text-muted-foreground">
-          Modèle demandé · {run.requestedModel}{run.effort && ` · effort ${run.effort}`}.
-          {' '}{run.effectiveModel ? `Exécuté par ${run.effectiveModel}.` : 'Modèle exécuté non confirmé.'}
-          {run.reader && ` Lecteur ${run.reader.slice(0, 10)}.`}
-        </p>
-      )}
+      {details.length > 0 && <p className="m-0 text-muted-foreground">{details.join('. ')}.</p>}
       {!!run.refused && <p className="m-0 text-muted-foreground">{run.refused === 1 ? 'Une piste écartée' : `${run.refused} pistes écartées`} à la validation.</p>}
       {!!run.partial && (
         <p className="m-0 text-muted-foreground">

@@ -2342,6 +2342,19 @@ test('Factory learning can cite a checkout alias but refuses a different checkou
   expect(cite('alias')).toMatchObject({ refused: null });
 });
 
+test('Factory learning asks the owner to check a migrated target before confirming activation', { tag: '@flow' }, async ({ page }) => {
+  await factory(page, [], peer => {
+    learned(peer);
+    peer.study!.improvements.at(-1)!.learning!.route = null;
+  });
+  await enter(page);
+  await show(page, /^Améliorer/);
+  await studyPage(page).getByRole('button', { name: 'Voir le suivi' }).click();
+  const item = decision(page, 'Préserver les cas limites');
+  await expect(item).toContainText('Vérifie que le travail a bien été fait dans ce dépôt');
+  await expect(item.getByRole('button', { name: 'Confirmer la mise en service' })).toBeEnabled();
+});
+
 test('Factory learning follows activation and lets the owner correct an evidenced verdict', { tag: '@flow' }, async ({ page }) => {
   await page.clock.install({ time: now });
   const repo = '/work/web';
@@ -2361,6 +2374,7 @@ test('Factory learning follows activation and lets the owner correct an evidence
   await studyPage(page).getByRole('button', { name: 'Voir le suivi' }).click();
   await expect(item.locator('summary').first()).toBeFocused();
   await expect(item).toContainText('Agent archivé');
+  await expect(item).not.toContainText('Vérifie que le travail a bien été fait dans ce dépôt');
   await item.getByRole('button', { name: 'Confirmer la mise en service' }).click();
   await expect(item.getByRole('button', { name: 'Dresser le bilan' })).toBeVisible();
   const progress = chat.factory.study!.improvements.at(-1)!.learning!;
@@ -2786,7 +2800,15 @@ test('Factory learning offers an inconclusive verdict after a month without meas
   await expect(item.getByLabel('Ton constat')).not.toHaveAttribute('autocorrect', 'off');
   await item.getByLabel('Effet constaté').selectOption('inconclusive');
   await item.getByLabel('Ton constat').fill('Pas encore assez de commandes comparables.');
-  await item.getByRole('button', { name: 'Enregistrer le bilan' }).click();
+  const save = item.getByRole('button', { name: 'Enregistrer le bilan' });
+  for (const invalid of ['bad_id', 'bad.id', 'Bad-id', 'o-1, o-1']) {
+    await ids.fill(invalid);
+    await expect(item).toContainText('Vérifie les identifiants');
+    await expect(save).toBeDisabled();
+  }
+  await ids.fill('');
+  await expect(item).not.toContainText('Vérifie les identifiants');
+  await save.click();
   await expect(item.getByRole('button', { name: 'Revoir le bilan' })).toBeVisible();
 });
 

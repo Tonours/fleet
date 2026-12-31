@@ -4,7 +4,7 @@
 use super::replay::Report;
 use super::{Orders, learning::Metric, sha256_hex};
 use crate::daemon::socket::{CallError, CallResult};
-use crate::storage::db::{ImprovementState, Learning, Subject};
+use crate::storage::db::{ImprovementState, Learning, ReplayBinding, Subject};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
@@ -109,7 +109,7 @@ impl Orders {
         &self,
         id: &str,
         record: &Learning,
-    ) -> CallResult<(String, String)> {
+    ) -> CallResult<(ReplayBinding, String)> {
         let saved = record.get("report");
         let revision = saved["caseRevision"]
             .as_i64()
@@ -117,14 +117,15 @@ impl Orders {
         let report: Report = serde_json::from_value(saved["data"].clone())
             .map_err(|_| CallError::refused("invalid saved replay"))?;
         report.validate().map_err(CallError::refused)?;
+        let binding = self.storage.replay_binding(id, report.binding.clone())?;
         let case = self.case_for(id, Some(revision))?;
-        if case["binding"] != report.binding {
+        if case["binding"] != binding.digest {
             return Err(CallError::refused(
                 "the observations changed, repeat the experiment",
             ));
         }
         let brief = report.brief();
-        Ok((report.binding, brief))
+        Ok((binding, brief))
     }
 }
 

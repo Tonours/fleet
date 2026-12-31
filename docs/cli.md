@@ -506,8 +506,9 @@ work was removed or cannot be identified, its status stays unknown. During
 the upgrade Fleet resolves symlinks and records the canonical path and inode
 identities of the checkout and its Git metadata, if present, in a fingerprint. When
 creation times are available, Fleet rejects a checkout created after launch.
-Without them, Fleet can detect replacements only from the upgrade onward.
-A missing or changed checkout prevents activation.
+This fingerprint pins the target from the upgrade onward. An older folder
+could already have replaced the original. Check the target yourself before
+confirming activation. A missing or changed checkout prevents activation.
 
 Older open proposals recorded only a project. Fleet cannot infer the
 checkout from the orders quoted in the study, which may concern a different
@@ -523,7 +524,11 @@ recorded at launch, even if the change adds or removes the Fleet manifest.
 The project must still hold the original checkout for activation.
 The reader sees whether the owner edited a brief before launch. The verdict
 applies to the work as launched. A new verdict brings the proposal back to
-the top of recent decisions.
+the top of recent decisions. The owner view also keeps the 20 most recently
+judged improvements visible, even after 20 more launches.
+Orders admitted before schema 109 have no checkout identity. You can still
+correct their outcomes. They cannot establish a restart or a follow-up PR,
+enter a comparison or serve as witnesses for a verdict.
 
 An order can have complete counts even when the reader shortened a long
 digest. A later study with missing traces preserves previous complete counts.
@@ -647,7 +652,10 @@ supported suite and trial arithmetic again. It rejects a task or control
 scored as passed or failed beyond its time limit. An unfinished trial can
 still explain an inconclusive result. These checks cannot authenticate
 who ran the experiment. A changed proposal or measurement can require a new
-export. Importing never starts work, changes a model or confirms an effect.
+export. When you attach a report to a launch, Fleet checks the study's
+observations again as it records the work. If they changed during launch,
+Fleet refuses the launch. Read the study again before retrying. Importing
+never starts work, changes a model or confirms an effect.
 See [how to follow the change](factory.md#check-whether-an-improvement-helped).
 
 ### Reviews of an order

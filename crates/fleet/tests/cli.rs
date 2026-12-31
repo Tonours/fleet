@@ -3157,20 +3157,29 @@ fn factory_experiment_binary_validates_inputs_before_connecting() {
         assert_eq!(out.status, Some(2), "{flags:?} {}", out.stderr);
         assert!(out.stdout.is_empty() && !out.stderr.is_empty());
     }
-    for bad in [
-        "{".into(), "[]".into(), " ".repeat(65537),
+    let invalid_records = [
+        "{".into(),
+        "[]".into(),
+        " ".repeat(65537),
         r#"{"id":"i2-1","revision":0,"change":{"kind":"activate","also":"launch"}}"#.into(),
         r#"{"id":"i2-1","revision":-1,"change":{"kind":"activate"}}"#.into(),
         r#"{"id":"i2-1","id":"i2-2","revision":0,"change":{"kind":"activate"}}"#.into(),
         r#"{"id":"i2-1","revision":0,"change":{"kind":"launch","request":" "}}"#.into(),
         r#"{"id":"i2-1","revision":0,"change":{"kind":"launchLegacy","repo":"/test","route":"order"}}"#.into(),
-        json!({"id":"i2-1","revision":0,"change":{"kind":"launchLegacy","repo":"relative","route":"order","confirmation":"a".repeat(64)}}).to_string(),
-        json!({"id":"i2-1","revision":0,"change":{"kind":"launchLegacy","repo":"/test","route":"fleet","confirmation":"a".repeat(64),"request":"different"}}).to_string(),
+        json!({
+            "id":"i2-1", "revision":0,
+            "change":{"kind":"launchLegacy","repo":"relative","route":"order","confirmation":"a".repeat(64)}
+        }).to_string(),
+        json!({
+            "id":"i2-1", "revision":0,
+            "change":{"kind":"launchLegacy","repo":"/test","route":"fleet","confirmation":"a".repeat(64),"request":"different"}
+        }).to_string(),
         r#"{"id":"o1","revision":0,"change":{"kind":"outcome","outcome":"escaped","cause":"plan","pr":0}}"#.into(),
-    ]{
-        fs::write(&file,bad).unwrap();
-        let out=run(&["--record-file",&file]);
-        assert_eq!(out.status,Some(1),"{}",out.stderr);
+    ];
+    for bad in invalid_records {
+        fs::write(&file, bad).unwrap();
+        let out = run(&["--record-file", &file]);
+        assert_eq!(out.status, Some(1), "{}", out.stderr);
         assert!(out.stdout.is_empty() && !out.stderr.is_empty());
     }
     assert!(socket.requests.lock().unwrap().is_empty());

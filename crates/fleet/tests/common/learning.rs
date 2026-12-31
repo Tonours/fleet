@@ -553,7 +553,9 @@ fn upgrade_learning(env: &Env) {
     db(env)
         .execute_batch(
             "DROP TABLE factory_learning;
-             DROP INDEX factory_orders_open_thread;
+             DROP INDEX factory_orders_thread;
+             DROP TRIGGER factory_session;
+             ALTER TABLE sessions DROP COLUMN factory_order;
              ALTER TABLE questions DROP COLUMN factory_order;
              ALTER TABLE factory_orders DROP COLUMN checkout;
              ALTER TABLE factory_orders DROP COLUMN pruned_owner_questions;
@@ -866,6 +868,46 @@ fn admit_request(
 }
 
 #[test]
+fn migration_cannot_assign_an_older_replacement_to_a_historical_order() {
+    use std::os::unix::fs::symlink;
+
+    run(async {
+        let made = Studied::new(0, true, None);
+        let storage = &made.env.storage;
+        let link = Path::new(&made.repo).with_extension("current");
+        let other = repos();
+        symlink(&made.repo, &link).unwrap();
+        let admit =
+            |slug| admit_request(&made.env, slug, slug, link.to_str().unwrap(), "p1", "same");
+        let original = admit("first");
+        assert!(
+            storage
+                .move_order(&original, OrderPhase::Abandoned, "owner", "retry")
+                .unwrap()
+        );
+        std::fs::remove_file(&link).unwrap();
+        symlink(&other.clone, &link).unwrap();
+        upgrade_learning(&made.env);
+        let replacement = admit("replacement");
+        let conn = db(&made.env);
+        conn.execute(
+            "UPDATE factory_orders SET seen=json_object('number',42) WHERE id=?",
+            [&replacement.id],
+        )
+        .unwrap();
+        assert_eq!(count(&made.env, "factory_orders WHERE checkout IS NULL"), 1);
+        assert!(storage.resumed_as(&original).unwrap().is_none());
+        assert!(storage.later_pulls(&original).unwrap().is_empty());
+        let link = record(
+            &original.id,
+            0,
+            json!({"kind":"outcome","outcome":"unknown","cause":"base","restart":replacement.id}),
+        );
+        assert!(why(made.call(link).await).contains("restart"));
+    });
+}
+
+#[test]
 fn unidentified_checkouts_at_the_same_link_cannot_supply_a_restart_or_follow_up() {
     use std::os::unix::{ffi::OsStrExt, fs::symlink};
 
@@ -991,8 +1033,8 @@ fn comparisons_and_verdicts_use_the_checkout_at_admission_across_alias_changes()
                     .unwrap()
             );
         };
-        admit("n0", &made.repo, "p1");
         upgrade_learning(&made.env);
+        admit("n0", &made.repo, "p1");
         let launched = work(&made).await;
         let current = storage.order(&launched).unwrap().unwrap();
         assert!(
@@ -2211,6 +2253,46 @@ fn a_full_line_keeps_a_proposal_visible_and_reports_exposure_without_removing_a_
             line_of(&made.orders)["workflow"]["guidance"],
             active["guidance"]
         );
+    });
+}
+
+#[test]
+fn a_study_keeps_its_pane_after_a_clock_rollback_but_not_a_predecessors_retained_pane() {
+    run(async {
+        let made = Studied::new(1, true, Some(&[]));
+        let conn = db(&made.env);
+        conn.execute_batch(
+            "UPDATE factory_orders SET created_at='2026-12-01T00:10:00.000Z',
+                closed_at='2026-12-01T00:20:00.000Z';",
+        )
+        .unwrap();
+        let pane = |id, from, to| {
+            conn.execute(
+                "INSERT INTO sessions(id,run_id,kind,harness,cwd,thread,started_at,ended_at,outcome)
+                 VALUES(?1,?2,'pane','codex','/work','o-n0',?3,?4,'ended')",
+                rusqlite::params![id, made.env.run_id, from, to],
+            ).unwrap();
+        };
+        // The predecessor was pruned. Its retained session looks newer.
+        pane(
+            "other",
+            "2026-12-01T00:13:00.000Z",
+            "2026-12-01T00:14:00.000Z",
+        );
+        made.keep_threads();
+        let from = "2026-12-01T00:05:00.000Z";
+        let to = "2026-12-01T00:06:00.000Z";
+        pane("ours", from, to);
+        made.call(json!({"act":"run"})).await.unwrap();
+        let shown = made.settled().await;
+        let asked: Value =
+            serde_json::from_slice(&std::fs::read(made.scripts.join("asked.json")).unwrap())
+                .unwrap();
+        let windows = &asked["orders"][0]["windows"];
+        assert_eq!(windows.as_array().unwrap().len(), 1);
+        assert_eq!(windows[0]["from"], from);
+        assert_eq!(windows[0]["to"], to);
+        assert_eq!(shown["last"]["tools"], json!({"codex":1}));
     });
 }
 
@@ -3706,17 +3788,6 @@ fn a_new_verdict_remains_visible_after_twenty_newer_launch_decisions() {
             .unwrap();
         let active = proposal(&made).await;
         let conn = db(&made.env);
-        conn.execute(
-            "UPDATE factory_improvements SET decided_at='2026-01-01' WHERE id='i1-1'",
-            [],
-        )
-        .unwrap();
-        conn.execute(
-            "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<20)
-             INSERT INTO factory_improvements (id,study,body,state,decided_at)
-             SELECT 'later-'||n.i,1,p.body,'dismissed','2026-02-01' FROM n, factory_improvements p WHERE p.id='i1-1'",
-             [],
-        ).unwrap();
         made.call(record(
             "i1-1",
             revision(&active),
@@ -3726,13 +3797,39 @@ fn a_new_verdict_remains_visible_after_twenty_newer_launch_decisions() {
         ))
         .await
         .unwrap();
+        let verdict = revision(&proposal(&made).await);
+        for n in 1..=20 {
+            let slug = format!("later-{n}");
+            let order = admit_sample(&made.env, &slug, &format!("t-{n}"), &made.repo, "p1");
+            let params = rusqlite::params![slug, order.id, order.created_at];
+            conn.execute(
+                "INSERT INTO factory_improvements (id,study,body,state,work,decided_at)
+                 SELECT ?1,study,json_set(body,'$.slug',?1),'started',?2,?3
+                 FROM factory_improvements WHERE id='i1-1'",
+                params,
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO factory_learning(improvement,kind,body,recorded_at)
+                 SELECT ?1,'launch',json_set(body,'$.id',?2,'$.createdAt',?3),?3
+                 FROM factory_learning WHERE improvement='i1-1' AND kind='launch'",
+                params,
+            )
+            .unwrap();
+            assert!(
+                made.env
+                    .storage
+                    .move_order(&order, OrderPhase::Abandoned, "daemon", "stopped")
+                    .unwrap()
+            );
+        }
         let recent = made.env.storage.improvements(20).unwrap();
-        assert_eq!(recent.len(), 20);
-        assert_eq!(recent[0].id, "i1-1");
-        assert_eq!(
-            proposal(&made).await["learning"]["verdict"]["value"],
-            "inconclusive"
-        );
+        assert_eq!(recent.len(), 21);
+        assert_eq!(recent.last().unwrap().id, "i1-1");
+        let shown = made.call(json!({})).await.unwrap();
+        let rows = shown["improvements"].as_array().unwrap();
+        assert!(rows[..20].iter().all(|row| revision(row) > verdict));
+        assert_eq!(rows[20]["learning"]["verdict"]["value"], "inconclusive");
     });
 }
 

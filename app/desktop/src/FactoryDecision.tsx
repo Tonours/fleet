@@ -109,7 +109,7 @@ function Review({ scope, one, progress, offline, acted, close }: Props & { close
   const sample = progress.comparison?.after;
   const available = [...new Set([...(sample?.ids ?? []), ...(sample?.available ?? [])])].slice(0, 10);
   const ids = evidence.split(/[\s,]+/).filter(Boolean);
-  const valid = ids.length <= 10 && new Set(ids).size === ids.length && ids.every((id) => /^[\w.-]{1,128}$/.test(id));
+  const valid = ids.length <= 10 && new Set(ids).size === ids.length && ids.every((id) => /^[a-z0-9-]{1,128}$/.test(id));
   const limit = limited(finding.trim(), { characters: 2000 });
   const enough = value && finding.trim() && !limit.past && (ids.length > 0 || value === 'inconclusive');
   const stale = progress.revision !== revision;
@@ -141,7 +141,7 @@ function Review({ scope, one, progress, offline, acted, close }: Props & { close
           ))}
         </div>
       )}
-      <WaitingLine wait={wait} problem={stale ? staleDraft : !valid ? 'Vérifie les identifiants. Il en faut au plus dix et chacun ne doit apparaître qu’une fois.' : problem} />
+      <WaitingLine wait={wait} problem={stale ? staleDraft : !valid ? 'Vérifie les identifiants. Utilise des minuscules, des chiffres et des tirets. Indique au plus dix ordres distincts.' : problem} />
       <div className="flex flex-wrap gap-2">
         <Button variant="default" disabled={offline || stale || busy || !enough || !valid}
           wait={wait} during="Enregistrement…" onClick={() => value && send({ act: 'learn', id: one.id, revision, change: { kind: 'verdict', verdict: value, finding: finding.trim(), orders: ids } })}>
@@ -169,6 +169,11 @@ export function Follow(props: Props & { now: string }) {
       </p>
       {(stage === 'merged' || (stage === 'unknown' && progress.canVerify)) && (
         <div className="grid justify-items-start gap-2">
+          {progress.bound && progress.workKind && !progress.route && (
+            <StatusLabel tone="warning">
+              Fleet a identifié le dépôt lors de la mise à jour. Vérifie que le travail a bien été fait dans ce dépôt avant de confirmer.
+            </StatusLabel>
+          )}
           <p className="m-0">
             {!progress.bound ? 'Le dépôt initial est indisponible. Impossible de confirmer la mise en service.'
               : stage === 'unknown' ? 'La dernière lecture de la PR est ancienne. Fleet vérifiera la fusion. Confirme seulement si le changement est déjà utilisé.'

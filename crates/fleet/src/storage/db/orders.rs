@@ -306,6 +306,20 @@ impl Storage {
         })
     }
 
+    /// Session ownership is recorded at insertion. A retained pane of a
+    /// previous thread with the same id belongs to its original admission.
+    pub(crate) fn order_sessions(&self, order: &Order) -> Result<Vec<SessionRecord>, StorageError> {
+        self.with("read order sessions", |conn| {
+            query_all(
+                conn,
+                "SELECT * FROM sessions WHERE thread = ? AND factory_order = ?
+                 ORDER BY started_at, rowid",
+                params![order.thread, order.id],
+                session_row,
+            )
+        })
+    }
+
     /// The open order a thread works on.
     pub fn open_order_of(&self, thread: &str) -> Result<Option<Order>, StorageError> {
         self.with("read order by thread", |conn| {

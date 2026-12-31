@@ -33,7 +33,7 @@ pub(super) fn delete_thread_rows(
     orders::keep_owner_questions(conn, gone, value)?;
     // A work id can be reused after pruning. Preserve the final observation
     // of this launch before either retention path deletes the matching thread.
-    execute(conn,&format!(
+    let receipts = format!(
         "WITH removed AS (SELECT * FROM threads WHERE id IN ({gone}))
          INSERT INTO factory_learning(improvement,kind,body,recorded_at)
          SELECT i.id, 'receipt',json_object('state',t.state,'resolution',t.resolution,
@@ -45,7 +45,8 @@ pub(super) fn delete_thread_rows(
            AND json_extract(l.body,'$.createdAt')=t.created_at
            AND json_extract(l.body,'$.project')=t.project
            AND NOT EXISTS (SELECT 1 FROM factory_learning r WHERE r.improvement=i.id AND r.kind='receipt')"
-    ),params![value,now()])?;
+    );
+    execute(conn, &receipts, params![value, now()])?;
     // Both retention paths can remove source asks. General retention also
     // expires answered asks on live threads. Keep only the terminal status.
     execute(

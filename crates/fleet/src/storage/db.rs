@@ -283,7 +283,7 @@ mod orders;
 pub(crate) use orders::OrderWindow;
 pub use orders::{NewOrder, Order, OrderFact, OrderPhase};
 mod learning;
-pub(crate) use learning::{FactoryWork, Launch};
+pub(crate) use learning::{FactoryWork, Launch, ReplayBinding};
 pub use learning::{Learning, Subject};
 mod studies;
 pub use studies::{Improvement, ImprovementState, Study, StudyStatus};

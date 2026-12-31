@@ -165,6 +165,9 @@ For the optional Fleet Desktop window, follow the [recovery sequence](desktop-re
 **Factory feedback across versions.** Schema 109 adds `factory_learning`.
 Keep the daemon and watchdog together. Existing orders and studies keep their
 evidence. A delivery without a recorded assessment has an unknown outcome.
+Orders admitted before schema 109 lack a verified checkout identity. They
+remain in studies but cannot establish a restart, suggest a follow-up PR,
+or serve as comparison or verdict evidence. A path can change hands.
 An earlier open proposal named only a project. The owner can still read
 or dismiss it. To launch the original brief, [confirm the current checkout
 and route](cli.md#launch-an-older-proposal) in the owner terminal. The

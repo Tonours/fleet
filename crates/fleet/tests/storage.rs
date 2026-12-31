@@ -33,6 +33,8 @@ macro_rules! undo_desktop {
     ($rest:literal) => {
         concat!(
             "DROP TABLE factory_learning; ",
+            "DROP TRIGGER factory_session; ",
+            "ALTER TABLE sessions DROP COLUMN factory_order; ",
             "ALTER TABLE questions DROP COLUMN factory_order; ",
             "DROP TABLE slack_says; ",
             "DROP TABLE dispatches; DROP TABLE dispatch_receipts; DROP TABLE dispatch_past_branches; ",
@@ -10289,7 +10291,7 @@ fn v59_health_upgrade_preserves_populated_sessions_and_wakes() {
     for (table, sql) in before {
         let expected = if table == "sessions" {
             format!(
-                "{}, runtime TEXT, mode TEXT, follow_up INTEGER NOT NULL DEFAULT 0, launch TEXT)",
+                "{}, runtime TEXT, mode TEXT, follow_up INTEGER NOT NULL DEFAULT 0, launch TEXT, factory_order TEXT)",
                 sql.strip_suffix(')').unwrap()
             )
         } else if table == "wakes" {
@@ -10312,6 +10314,14 @@ fn v59_health_upgrade_preserves_populated_sessions_and_wakes() {
             1
         );
     }
+    let order: Option<String> = db
+        .query_row(
+            "SELECT factory_order FROM sessions WHERE id='s-health'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(order.is_none());
     assert_eq!(
         db.query_row::<i64, _, _>("SELECT count(*) FROM health_buckets", [], |r| r.get(0))
             .unwrap(),

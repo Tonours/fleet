@@ -304,8 +304,8 @@ impl Storage {
         })
     }
 
-    /// Keep pending work and unjudged changes visible. A known abandonment
-    /// leaves the display with other old decisions.
+    /// Keep pending work and unjudged changes visible. Recent verdicts
+    /// have their own allowance so a burst of launches cannot displace them.
     pub fn improvements(&self, decided: usize) -> Result<Vec<Improvement>, StorageError> {
         self.with("read improvements", |conn| {
             query_all(
@@ -332,7 +332,10 @@ impl Storage {
                     )
                  )
                  SELECT * FROM history WHERE state = 'open' OR id IN (
-                    SELECT id FROM history WHERE state <> 'open' ORDER BY revision DESC, recent DESC, study DESC, id LIMIT ?)
+                    SELECT id FROM history WHERE state <> 'open' ORDER BY revision DESC, recent DESC, study DESC, id LIMIT ?1)
+                    OR id IN (
+                        SELECT improvement FROM factory_learning WHERE kind='verdict'
+                        GROUP BY improvement ORDER BY MAX(seq) DESC LIMIT ?1)
                     OR id IN (SELECT id FROM pending)
                     OR (work IN (SELECT id FROM threads WHERE state NOT IN ('resolved', 'failed') OR pr_state = 'OPEN')
                         AND NOT EXISTS (SELECT 1 FROM factory_learning l WHERE l.improvement=history.id AND l.kind='launch'))

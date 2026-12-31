@@ -24,7 +24,46 @@ pub(crate) struct Launch {
     pub device: u64,
     pub confirmed_legacy: bool,
     pub edited: bool,
-    pub report: Option<String>,
+    pub report: Option<ReplayBinding>,
+}
+
+/// Preparing a worktree can yield after the report was checked. The
+/// improvement revision alone does not cover changes to the orders it read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReplayBinding {
+    pub digest: String,
+    observations: Observations,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Observations {
+    outcome: i64,
+    fact: i64,
+    coverage: i64,
+}
+
+fn observations(conn: &Connection, id: &str) -> Res<Observations> {
+    // All three sources append in sequence. Only the orders of this
+    // study contribute to its signals, including the ones it did not cite.
+    Ok(conn.query_row(
+        "WITH inputs AS (
+            SELECT o.value FROM factory_improvements i JOIN factory_studies s ON i.study = s.seq,
+                 json_each(s.orders) o WHERE i.id = ?1
+         )
+         SELECT
+            COALESCE((SELECT MAX(seq) FROM factory_learning WHERE order_id IN inputs), 0),
+            COALESCE((SELECT MAX(seq) FROM factory_facts WHERE order_id IN inputs), 0),
+            COALESCE((SELECT MAX(s.seq) FROM factory_studies s, json_each(s.body,'$.coverage') c
+                      WHERE s.status = 'complete' AND c.key IN inputs), 0)",
+        [id],
+        |row| {
+            Ok(Observations {
+                outcome: row.get(0)?,
+                fact: row.get(1)?,
+                coverage: row.get(2)?,
+            })
+        },
+    )?)
 }
 
 impl Launch {
@@ -87,41 +126,38 @@ fn matches_admission(at: u128, created: [Option<SystemTime>; 2]) -> bool {
     })
 }
 
-/// Resolve each recorded path once in migration 109. A later symlink edit
-/// cannot change which orders can witness an improvement.
-pub(super) fn bind_legacy_checkouts(conn: &Connection) -> Res<()> {
+/// Pin the candidate for the owner's activation of work already started.
+/// Never infer the checkout of an earlier order from today's filesystem:
+/// even a directory older than the order could be a different symlink target.
+pub(super) fn pin_legacy_launches(conn: &Connection) -> Res<()> {
     let rows = query_all(
         conn,
-        "SELECT 0, id, project, repo, created_at FROM factory_orders WHERE repo LIKE '/%'
-         UNION ALL
-         SELECT 1, improvement, json_extract(body, '$.project'),
+        "SELECT improvement, json_extract(body, '$.project'),
                 json_extract(body, '$.legacyRepo'), json_extract(body, '$.createdAt')
          FROM factory_learning WHERE kind = 'launch'",
         [],
         |row| {
             Ok((
-                row.get::<_, bool>(0)?,
+                row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?,
                 row.get::<_, String>(3)?,
-                row.get::<_, String>(4)?,
             ))
         },
     )?;
     let mut checkouts = BTreeMap::new();
-    for (launch, id, project, repo, at) in rows {
+    for (id, project, repo, at) in rows {
         let key = checkouts
             .entry((project, repo))
             .or_insert_with_key(|(project, repo)| Checkout::read(project, repo, "project"))
             .as_ref()
             .and_then(|checkout| checkout.at(&at));
-        let sql = if launch {
+        execute(
+            conn,
             "UPDATE factory_improvements SET body = json_set(body, '$.binding', ?)
-             WHERE id = ? AND state = 'started'"
-        } else {
-            "UPDATE factory_orders SET checkout = ? WHERE id = ?"
-        };
-        execute(conn, sql, params![key, id])?;
+             WHERE id = ? AND state = 'started'",
+            params![key, id],
+        )?;
     }
     Ok(())
 }
@@ -148,6 +184,13 @@ impl FactoryWork {
         let Some(launch) = &self.launch else {
             return Ok(());
         };
+        if let Some(report) = &launch.report
+            && observations(conn, &launch.id)? != report.observations
+        {
+            return Err(Failure::Refused(
+                "the observations changed during admission, check the experiment again".into(),
+            ));
+        }
         if !checkout.is_some_and(|one| one.key == launch.binding && one.device == launch.device) {
             return Err(Failure::Refused(
                 "the target changed during admission".into(),
@@ -175,7 +218,8 @@ impl FactoryWork {
         let body = json!({
             "kind": kind, "id": id, "createdAt": at, "route": launch.route,
             "edited": launch.edited, "brief": crate::json::sha256_hex(&thread.task),
-            "project": thread.project, "binding": launch.binding, "report": launch.report,
+            "project": thread.project, "binding": launch.binding,
+            "report": launch.report.as_ref().map(|report| &report.digest),
             "confirmedLegacy": launch.confirmed_legacy,
         });
         if !decide_on(conn, &launch.id, launch.revision, Some(id), &body, at)? {
@@ -286,6 +330,19 @@ const FOLLOW_UPS: &str = "
           later.created_at >= original.closed_at)";
 
 impl Storage {
+    pub(crate) fn replay_binding(
+        &self,
+        id: &str,
+        digest: String,
+    ) -> Result<ReplayBinding, StorageError> {
+        self.with("read the observations for a replay", |conn| {
+            Ok(ReplayBinding {
+                digest,
+                observations: observations(conn, id)?,
+            })
+        })
+    }
+
     /// Only names for the comparison window and the owner's citations.
     pub fn order_labels(&self, ids: &BTreeSet<&str>) -> Result<Value, StorageError> {
         self.with("read order names", |conn| {

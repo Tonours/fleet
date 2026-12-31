@@ -96,11 +96,13 @@ their closures. A clock change or late cost report leaves that sequence
 intact. Each comparison uses only the projects and checkouts that supplied
 the quotes. Fleet records the checkout when an order starts. Two paths to
 that checkout count together, even if a symlink later changes destination.
-If Fleet cannot identify the checkout at admission or during an upgrade,
-the order stays in the journal. Fleet excludes it from comparisons,
+Orders from before schema 109 and newer orders whose checkout Fleet could
+not identify at admission stay in the journal. Fleet excludes them from comparisons,
 verdict evidence, follow-up PR suggestions and restart links. A path alone
 cannot establish that two orders used the same checkout.
 
+Fleet links new sessions to the order when the pane starts. A clock rollback
+cannot hide a matching pane or give it the traces of a previous thread.
 On upgrade, Fleet uses the session that asked a question to distinguish
 successive uses of a thread ID. For questions without a session it uses the
 question time. Once upgraded, Fleet links new questions at creation, even

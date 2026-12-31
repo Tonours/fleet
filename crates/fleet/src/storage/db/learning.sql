@@ -3,14 +3,39 @@
 ALTER TABLE factory_orders ADD COLUMN pruned_owner_questions INTEGER CHECK (pruned_owner_questions >= 0);
 -- Capture the checkout at admission. Resolving a symlink again when the
 -- owner decides a verdict could silently move old evidence to a new repo.
+-- Leave earlier orders NULL: their paths cannot prove a historical match.
 ALTER TABLE factory_orders ADD COLUMN checkout TEXT;
+
+-- A retained session can outlive its thread. Capture the admission while
+-- it is known, even if the clock went backwards before the pane started.
+CREATE INDEX factory_orders_thread ON factory_orders(thread);
+ALTER TABLE sessions ADD COLUMN factory_order TEXT;
+CREATE TRIGGER factory_session AFTER INSERT ON sessions WHEN NEW.thread IS NOT NULL BEGIN
+    UPDATE sessions SET factory_order = (
+        SELECT o.id FROM factory_orders o JOIN threads t ON t.id = o.thread
+            AND t.created_at = o.created_at AND t.project = o.project
+            AND t.slug = o.slug AND t.repo = o.repo
+        WHERE o.thread = NEW.thread AND (o.closed_at IS NULL OR NEW.started_at <= o.closed_at)
+        ORDER BY o.rowid DESC LIMIT 1
+    ) WHERE id = NEW.id;
+END;
+
+-- Older sessions have no recorded admission. The current session is
+-- known directly. Otherwise use the interval of the surviving thread.
+UPDATE sessions AS s SET factory_order = (
+    SELECT o.id FROM factory_orders o JOIN threads t ON t.id = o.thread
+        AND t.created_at = o.created_at AND t.project = o.project
+        AND t.slug = o.slug AND t.repo = o.repo
+    WHERE o.thread = s.thread AND (s.id = t.session_id OR s.started_at >= o.created_at)
+        AND (o.closed_at IS NULL OR s.started_at <= o.closed_at)
+    ORDER BY o.rowid DESC LIMIT 1
+) WHERE thread IN (SELECT thread FROM factory_orders);
 
 -- A thread id can be reused while some of its questions still exist.
 -- Bind each question to the order that was open when it was asked. At
 -- upgrade, a retained answer can belong to a pruned predecessor. The
 -- current session is authoritative even when the clock has moved back.
 -- For older sessions use their start, or the question time if sessionless.
-CREATE INDEX factory_orders_open_thread ON factory_orders(thread) WHERE closed_at IS NULL;
 ALTER TABLE questions ADD COLUMN factory_order TEXT;
 UPDATE questions AS q SET factory_order = (
     SELECT o.id FROM factory_orders o JOIN threads t ON t.id = o.thread
@@ -22,7 +47,7 @@ UPDATE questions AS q SET factory_order = (
             WHEN q.session_id IS NULL THEN q.created_at >= t.created_at
             WHEN q.session_id = t.session_id THEN 1
             ELSE EXISTS (SELECT 1 FROM sessions s WHERE s.id = q.session_id
-                         AND s.thread = t.id AND s.started_at >= t.created_at)
+                         AND s.factory_order = o.id)
         END
     ORDER BY o.rowid DESC LIMIT 1
 ) WHERE q.from_thread IS NOT NULL;

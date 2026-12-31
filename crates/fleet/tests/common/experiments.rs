@@ -332,6 +332,44 @@ console.log(JSON.stringify({type:"result",subtype:"success",total_cost_usd:0.03,
 }
 
 #[test]
+fn factory_experiment_rechecks_observations_in_the_admission_transaction() {
+    run(async {
+        for takes in [true, false] {
+            let (made, case) = study(takes, "rework").await;
+            let mut input: Value = serde_json::from_str(REPORT).unwrap();
+            input["act"] = json!("learn");
+            input["change"]["report"]["metric"] = json!("rework");
+            input["change"]["report"]["binding"] = case["binding"].clone();
+            made.call(input).await.unwrap();
+            let before = proposal(&made).await;
+            let launch = record(
+                "i1-1",
+                revision(&before),
+                json!({"kind":"launch","includeReport":true}),
+            );
+            // Put a correction exactly between preparing the brief and
+            // recording its launch, without depending on worktree timing.
+            let conn = db(&made.env);
+            conn.execute_batch(
+                "CREATE TRIGGER late_correction AFTER INSERT ON threads BEGIN
+                     INSERT INTO factory_learning(order_id,kind,body,recorded_at)
+                     VALUES ('o-n0','outcome',json_object('outcome','clear'),NEW.created_at);
+                 END;",
+            )
+            .unwrap();
+            assert!(why(made.call(launch.clone()).await).contains("observations changed"));
+            assert_eq!(count(&made.env, "threads"), 0);
+            assert_eq!(count(&made.env, "factory_orders"), 1);
+            assert_eq!(count(&made.env, "factory_learning"), 1);
+            assert_eq!(revision(&proposal(&made).await), revision(&before));
+            conn.execute_batch("DROP TRIGGER late_correction").unwrap();
+            made.call(launch).await.unwrap();
+            assert_eq!(count(&made.env, "threads"), 1);
+        }
+    });
+}
+
+#[test]
 fn factory_experiment_observations_can_change_before_import_and_again_before_launch() {
     run(async {
         let made = Studied::new(1, true, Some(&[measured("rework")]));

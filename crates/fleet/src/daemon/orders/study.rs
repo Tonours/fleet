@@ -419,10 +419,9 @@ impl Orders {
                     && t.repo.as_deref() == Some(&order.repo)
             });
             let (request, sessions) = if let Some(thread) = thread {
-                let mut sessions = self.storage.thread_sessions(&thread.id)?;
+                let mut sessions = self.storage.order_sessions(&order)?;
                 sessions.retain(|pane| {
                     pane.outcome != Some(SessionOutcome::SpawnFailed)
-                        && pane.started_at >= order.created_at
                         && Some(&pane.started_at) <= order.closed_at.as_ref()
                 });
                 (thread.task, sessions)

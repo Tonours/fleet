@@ -792,6 +792,26 @@ test('owner feedback has a comprehensible refusal and never reuses a different t
   assert.match(refusal('the observations changed, repeat the experiment'), /essai/);
 });
 
+test('a newer board cannot substitute another project or generation for the launched thread', async () => {
+  const { improvingOf } = await import('../src/factory.ts');
+  const member = { id: 'reused', project: 'api', generation: 'first', state: 'working', pr: { state: 'OPEN', number: 12 } };
+  const board = { desktop: { missions: [{ members: [member] }] } };
+  for (const stage of ['working', 'blocked', 'unknown']) {
+    const learning = { stage, workKind: 'thread', pr: 12 };
+    const one = { state: 'started', target: 'web', work: member.id, learning };
+    const page = { study: { improvements: [one] } };
+    member.project = 'api';
+    assert.deepEqual(improvingOf(page, board), []);
+    member.project = 'web';
+    assert.equal(improvingOf(page, board)[0]?.member, member);
+    learning.workGeneration = 'first';
+    member.generation = 'second';
+    assert.deepEqual(improvingOf(page, board), []);
+    member.generation = 'first';
+    assert.equal(improvingOf(page, board)[0]?.member, member);
+  }
+});
+
 test('witness labels preserve the id for ambiguous names and missing metadata', async () => {
   const { witnessName } = await import('../src/learning.ts');
   const same = { slug: 'menu', project: 'web' };

@@ -651,6 +651,16 @@ mod tests {
         let open = &ordinary["study"]["improvements"][0]["learning"];
         assert_eq!(open["stage"], "open");
         assert!(open.get("witnesses").is_none());
+        assert!(open.get("workGeneration").is_none());
+        let mut started = fresh.clone();
+        let tracked = &mut started["study"]["improvements"][0]["learning"];
+        tracked["stage"] = json!("working");
+        tracked["workKind"] = json!("thread");
+        tracked["workGeneration"] = json!("original");
+        assert_eq!(
+            crossed(&started)["study"]["improvements"][0]["learning"]["workGeneration"],
+            "original"
+        );
         let mut legacy = first.clone();
         let old = &mut legacy["study"]["improvements"][0]["learning"];
         old["bound"] = json!(false);

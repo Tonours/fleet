@@ -2101,8 +2101,12 @@ fn record_question_in(conn: &Connection, question: &NewQuestion) -> Res<(Questio
         "INSERT OR IGNORE INTO questions (id, from_agent, from_thread, project, chain, digest,
              session_id, text, options, status, created_at, factory_order)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?,
-             (SELECT id FROM factory_orders WHERE thread = ?3 AND closed_at IS NULL
-              AND (?4 IS NULL OR project = ?4) AND pruned_owner_questions IS NULL))",
+             (SELECT o.id FROM factory_orders o JOIN threads t ON t.id = o.thread
+                  AND t.created_at = o.created_at AND t.project = o.project
+                  AND t.slug = o.slug AND t.repo = o.repo
+              WHERE o.closed_at IS NULL AND o.pruned_owner_questions IS NULL
+                  AND t.id = ?3 AND (?4 IS NULL OR t.project = ?4)
+              ORDER BY o.rowid DESC LIMIT 1))",
         params![
             question.id,
             from_agent,

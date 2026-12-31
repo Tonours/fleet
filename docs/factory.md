@@ -91,8 +91,10 @@ assessment keeps the previous one and leaves the order journal intact
 
 ### Read the numbers
 
-The overview covers the last 40 closed orders. Each comparison uses only
-the project and repository pairs that supplied the quotes. Among orders
+The overview covers the last 40 closed orders, in the order Fleet recorded
+their closures. A clock change or late cost report leaves that sequence
+intact. Each comparison uses only the project and repository pairs that
+supplied the quotes. Among orders
 that Fleet has never studied, the earliest admission sets the cutoff.
 Reference orders must have closed before that admission.
 Fleet uses the order of admissions and closing events, even when the clock

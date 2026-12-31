@@ -358,6 +358,9 @@ GitHub nothing and moves nothing.
   `dismissed`, `working`, `blocked`, `merged`, `abandoned`, `observing`,
   `evaluated` or `unknown`. The state of the proposal stays separate. Neither
   a requested model nor a missing work identity proves what ran.
+  For a live thread, `workGeneration` matches the desktop member's
+  `generation`. Check the target project and, when supplied, the generation
+  before linking a study to a separately refreshed board.
   A thread that ended with an open PR has stage `unknown`. Where
   `canVerify` is true the owner can request activation. Fleet then verifies
   the original PR on GitHub. Reading a page makes no GitHub request.

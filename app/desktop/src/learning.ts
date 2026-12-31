@@ -149,6 +149,7 @@ export interface Progress {
   needsConfirmation?: boolean;
   route: 'order' | 'thread' | 'etabli' | 'fleet' | null;
   workKind: 'order' | 'thread' | null;
+  workGeneration?: string | null;
   canVerify?: boolean;
   witnesses?: Record<string, { project: string; slug: string }>;
   pr: number | null;

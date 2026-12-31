@@ -177,6 +177,14 @@ pub(super) fn admit_order_on(
     add_fact(conn, &order.id, 2, "phase", "daemon", &planning, at)
 }
 
+// Closure writes the final non-cost fact in the same transaction. An
+// accounting update never moves the order. Rows without facts come last,
+// in admission order, and still have a stable pagination key.
+const CLOSURES: &str = "SELECT o.id, o.rowid AS admitted,
+        COALESCE((SELECT MAX(seq) FROM factory_facts
+                  WHERE order_id = o.id AND kind <> 'cost'), 0) AS ended
+    FROM factory_orders o WHERE o.closed_at IS NOT NULL";
+
 // A missing or replaced thread is unknown. A matching thread without an
 // answer from the owner is a measured zero. Read no question or answer text.
 const OWNER_QUESTIONS: &str = "(SELECT (SELECT count(*) FROM questions q
@@ -301,7 +309,8 @@ impl Storage {
         self.with("read order by thread", |conn| {
             query_one(
                 conn,
-                "SELECT * FROM factory_orders WHERE thread = ? AND closed_at IS NULL",
+                "SELECT * FROM factory_orders WHERE thread = ? AND closed_at IS NULL
+                 ORDER BY rowid DESC LIMIT 1",
                 [thread],
                 order_row,
             )
@@ -396,9 +405,13 @@ impl Storage {
         self.with("read closed orders", |conn| {
             query_all(
                 conn,
-                "SELECT * FROM factory_orders o WHERE closed_at IS NOT NULL
-                    AND (?1 IS NULL OR (closed_at, rowid) < (SELECT closed_at, rowid FROM factory_orders WHERE id = ?1))
-                    ORDER BY closed_at DESC, rowid DESC LIMIT ?2",
+                &format!(
+                    "WITH closed AS ({CLOSURES})
+                     SELECT o.* FROM closed c JOIN factory_orders o ON o.rowid = c.admitted
+                     WHERE ?1 IS NULL OR (c.ended, c.admitted) <
+                         (SELECT ended, admitted FROM closed WHERE id = ?1)
+                     ORDER BY c.ended DESC, c.admitted DESC LIMIT ?2"
+                ),
                 params![before, i64::try_from(limit).unwrap_or(i64::MAX)],
                 order_row,
             )
@@ -420,7 +433,7 @@ impl Storage {
     }
 
     /// Suggestions use recent closures. A rule belongs to the line pinned at
-    /// admission, so take that window before limiting by closure date too.
+    /// admission, so take that window before limiting by closure sequence too.
     /// A long-running order or a clock change can put the two apart.
     pub(crate) fn closed_order_history(
         &self,
@@ -430,16 +443,16 @@ impl Storage {
         self.with("read closed orders of a project", |conn| {
             query_all(
                 conn,
-                "WITH finished AS (
-                    SELECT rowid AS id FROM factory_orders WHERE project = ?1 AND closed_at IS NOT NULL
-                    ORDER BY closed_at DESC, rowid DESC LIMIT ?2
-                 ), admitted AS (
-                    SELECT rowid AS id FROM factory_orders WHERE project = ?1 AND closed_at IS NOT NULL
-                    ORDER BY rowid DESC LIMIT ?2
-                 )
-                 SELECT rowid, * FROM factory_orders WHERE rowid IN (
-                    SELECT id FROM finished UNION SELECT id FROM admitted
-                 ) ORDER BY closed_at DESC, rowid DESC",
+                &format!(
+                    "WITH closed AS ({CLOSURES} AND o.project = ?1), finished AS (
+                        SELECT admitted FROM closed ORDER BY ended DESC, admitted DESC LIMIT ?2
+                     ), started AS (
+                        SELECT admitted FROM closed ORDER BY admitted DESC LIMIT ?2
+                     )
+                     SELECT c.admitted, o.* FROM closed c JOIN factory_orders o ON o.rowid = c.admitted
+                     WHERE c.admitted IN (SELECT admitted FROM finished UNION SELECT admitted FROM started)
+                     ORDER BY c.ended DESC, c.admitted DESC"
+                ),
                 params![project, i64::try_from(limit).unwrap_or(i64::MAX)],
                 |row| Ok((row.get(0)?, order_row(row)?)),
             )

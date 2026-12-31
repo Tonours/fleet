@@ -4,7 +4,7 @@ import { StatusLabel } from '#components/status-label';
 import { Button, useFalls } from '#components/ui/button';
 import { dated } from './board';
 import type { Scope } from './desktop';
-import { orderName, ordersOf, readBy, restsOn, studyOf, studyState, type Improvement, type Study, type StudyRun } from './factory';
+import { improvementAgent, orderName, ordersOf, readBy, restsOn, studyOf, studyState, type Improvement, type Study, type StudyRun } from './factory';
 import { useAct } from './FactoryLine';
 import { Comparison, Experiment, Observations } from './FactoryMeasures';
 import { Decide, Follow } from './FactoryDecision';
@@ -91,6 +91,7 @@ export function Studied({ scope, study: read, learning, now, offline, acted, ope
   const decided = study.improvements.filter(({ state }) => state !== 'open')
     .sort((a, b) => Number(awaitsReview(b.learning, at)) - Number(awaitsReview(a.learning, at)));
   const due = decided.filter((one) => awaitsReview(one.learning, at)).length;
+  const members = scope.board.desktop.missions.flatMap(mission => mission.members);
   const firstDecision = useRef<HTMLDivElement>(null);
   const review = () => {
     const first = firstDecision.current?.querySelector('details');
@@ -186,7 +187,7 @@ export function Studied({ scope, study: read, learning, now, offline, acted, ope
               const legacy = progress?.stage === 'unknown' && !progress.workKind;
               const work = mayLinkWork(progress) ? one.work : null;
               const go = work && progress?.workKind !== 'thread' ? opens(work, progress?.workKind === 'order') : undefined;
-              const see = work && !go && progress?.workKind !== 'order' ? agent(work) : undefined;
+              const see = work && !go && improvementAgent(one, members) ? agent(work) : undefined;
               const became = progress ? `${stageOf(progress)} · ${one.target}`
                 : one.state !== 'started' ? 'écartée' : `${going.includes(one.id) ? 'en cours' : 'lancée'} sur ${one.target}`;
               return (

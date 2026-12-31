@@ -340,6 +340,8 @@ pub(super) struct Progress {
     route: Option<String>,
     work_kind: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    work_generation: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     can_verify: Option<bool>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     witnesses: BTreeMap<String, Witness>,

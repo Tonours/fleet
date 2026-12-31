@@ -51,6 +51,7 @@ struct Work {
     stage: &'static str,
     pr: Option<i64>,
     pruned: bool,
+    generation: Option<String>,
     /// Origin and number of the last open PR of a thread Fleet no longer polls.
     verify: Option<(String, i64)>,
 }
@@ -111,20 +112,22 @@ impl Orders {
             Some("thread") => {
                 let receipt = record.get("receipt");
                 let pruned = !receipt.is_null();
-                let row = if pruned {
-                    receipt.clone()
+                let (row, generation) = if pruned {
+                    (receipt.clone(), None)
                 } else {
                     let Some(thread) = self.storage.thread(id)?.filter(|t| {
                         launch["createdAt"] == t.created_at && launch["project"] == t.project
                     }) else {
                         return Ok(stage("unknown"));
                     };
-                    json!({
+                    let generation = crate::daemon::conversation::agent::generation(&thread);
+                    let row = json!({
                         "state": thread.state, "resolution": thread.resolution,
                         "prState": thread.pr.as_ref().map(|pr| pr.state),
                         "pr": thread.pr.as_ref().map(|pr| pr.number),
                         "prUrl": thread.pr.map(|pr| pr.url),
-                    })
+                    });
+                    (row, Some(generation))
                 };
                 let pr = row["pr"].as_i64();
                 let stage = if pruned && row["prState"] == "OPEN" && row["resolution"] != "merged" {
@@ -144,6 +147,7 @@ impl Orders {
                     stage,
                     pr,
                     pruned,
+                    generation,
                     verify,
                 })
             }
@@ -170,6 +174,7 @@ impl Orders {
         };
         Ok(json!({
             "revision": record.revision, "stage": stage, "workKind": launch["kind"],
+            "workGeneration": work.generation,
             "pr": work.pr, "pruned": work.pruned, "edited": launch["edited"],
             "canVerify": stage == "unknown" && work.verify.is_some() && self.gh.is_some(),
             "reason": record.get("dismiss")["reason"], "activatedAt": active,

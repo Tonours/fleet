@@ -574,6 +574,18 @@ export interface Improving {
   member: Member;
 }
 
+/** A board and a study can be refreshed separately, across reuse of the thread id. */
+export function improvementAgent(one: Improvement, members: readonly Member[]) {
+  const progress = one.learning;
+  if (one.state !== 'started' || !one.work || !mayLinkWork(progress) || progress?.workKind === 'order') return;
+  const member = members.find(({ id }) => id === one.work);
+  if (!member || member.project !== one.target) return;
+  if (progress?.workGeneration && member.generation !== progress.workGeneration) return;
+  if (progress?.stage === 'unknown' && progress.workKind === 'thread'
+    && (member.pr?.number !== progress.pr || member.pr?.state !== 'OPEN')) return;
+  return member;
+}
+
 /**
  * The rules of the orders change through one agent and not through an order, which could not touch them. An agent that
  * left the board says nothing of its PR any more: the study still tells where the improvement was started.
@@ -584,12 +596,8 @@ export function improvingOf(page: OrderPage | undefined, board: Reading): Improv
   const whole = !!board.prs?.groups && board.prs.read >= board.prs.total;
   const left = (member: Member) => member.pr?.state === 'OPEN' && (!whole || !!listedPull(memberPull(member), board));
   return (page?.study?.improvements ?? []).flatMap((one) => {
-    if (!mayLinkWork(one.learning)) return [];
-    if (one.learning?.workKind && (one.learning.workKind !== 'thread' || !['working', 'blocked', 'unknown'].includes(one.learning.stage))) return [];
-    const member = one.state === 'started' ? members.find(({ id }) => id === one.work) : undefined;
-    if (one.learning && !one.learning.workKind && member && member.project !== one.target) return [];
-    if (one.learning?.stage === 'unknown' && one.learning.workKind === 'thread'
-      && (member?.pr?.number !== one.learning.pr || member?.pr?.state !== 'OPEN')) return [];
+    if (one.learning?.workKind && !['working', 'blocked', 'unknown'].includes(one.learning.stage)) return [];
+    const member = improvementAgent(one, members);
     const goes = member && member.pr?.state !== 'MERGED' && (!isFinished(member) || left(member));
     return goes ? [{ one, member }] : [];
   });

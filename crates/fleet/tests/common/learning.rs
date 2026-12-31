@@ -553,6 +553,7 @@ fn upgrade_learning(env: &Env) {
     db(env)
         .execute_batch(
             "DROP TABLE factory_learning;
+             DROP INDEX factory_orders_open_thread;
              ALTER TABLE questions DROP COLUMN factory_order;
              ALTER TABLE factory_orders DROP COLUMN pruned_owner_questions;
              DROP INDEX factory_improvement_work;
@@ -964,6 +965,11 @@ fn both_prune_paths_keep_the_improvement_receipt_after_removal() {
                 waiting: None,
             };
             storage.set_thread_pr(&id, Some(&pr)).unwrap();
+            let live = proposal(&made).await;
+            assert_eq!(
+                live["learning"]["workGeneration"].as_str().unwrap().len(),
+                64
+            );
             let mark = made.orders.page(None).unwrap()["mark"].clone();
             pr.state = PrState::Merged;
             storage.set_thread_pr(&id, Some(&pr)).unwrap();
@@ -990,6 +996,7 @@ fn both_prune_paths_keep_the_improvement_receipt_after_removal() {
             let merged = proposal(&made).await;
             assert_eq!(merged["learning"]["stage"], "merged");
             assert_eq!(merged["learning"]["pr"], 17);
+            assert!(merged["learning"]["workGeneration"].is_null());
             assert!(merged["learning"]["pruned"].as_bool().unwrap());
             made.call(record(
                 "i1-1",
@@ -1126,6 +1133,44 @@ fn closing_an_order_keeps_owner_questions_before_either_prune_path() {
             let last = &facts.last().unwrap().body;
             assert_eq!(last["ownerQuestions"], owners);
             assert!(!last.to_string().contains("private answer"));
+        }
+    });
+}
+
+#[test]
+fn questions_belong_to_the_live_thread_after_a_legacy_id_is_reused() {
+    run(async {
+        let line = Line::new(RECIPE).await;
+        let storage = &line.env.storage;
+        let order = storage.order(&line.id).unwrap().unwrap();
+        // The previous agent was pruned before schema 107 could save its count.
+        // Both orders remain open and the same project reuses its thread id.
+        db(&line.env)
+            .execute(
+                "INSERT INTO factory_orders (rowid,id,request,project,slug,repo,thread,tier,recipe,recipe_digest,phase,seq,created_at)
+                 SELECT rowid - 1,'prior',lower(hex(zeroblob(32))),project,slug,repo,thread,tier,recipe,recipe_digest,phase,seq,'2001-01-01T00:00:00.000Z'
+                 FROM factory_orders WHERE id=?",
+                [&line.id],
+            )
+            .unwrap();
+        asks(&line, "before", |_| {});
+        answered(&line, "before", 1, [None, Some("before")], "owner");
+        upgrade_learning(&line.env);
+        asks(&line, "after", |_| {});
+        answered(&line, "after", 2, [None, Some("after")], "owner");
+        assert_eq!(
+            storage.open_order_of(&order.thread).unwrap().unwrap().id,
+            order.id
+        );
+        for (id, expected) in [(order.id.as_str(), json!(2)), ("prior", Value::Null)] {
+            let current = storage.order(id).unwrap().unwrap();
+            assert!(
+                storage
+                    .move_order(&current, OrderPhase::Delivered, "daemon", "merged")
+                    .unwrap()
+            );
+            let facts = storage.order_facts(id).unwrap();
+            assert_eq!(facts.last().unwrap().body["ownerQuestions"], expected);
         }
     });
 }
@@ -1294,6 +1339,50 @@ fn stalls_without_wake_facts_count_once_per_order_in_diagnostics_and_cases() {
             .unwrap();
         assert_eq!(case["signals"]["eligible"], 3);
         assert_eq!(case["signals"]["affected"], 2);
+    });
+}
+
+#[test]
+fn diagnostics_follow_closing_events_across_clock_changes_and_late_costs() {
+    run(async {
+        let made = Studied::new(0, true, None);
+        // First to start, last to close, with the clock set back.
+        dated(
+            &made,
+            &made.repo,
+            "long",
+            "2001-01-01T00:00:00.000Z",
+            &[("wake", json!({}))],
+        );
+        for n in 0..40 {
+            closed(
+                &made.env,
+                &made.repo,
+                &format!("recent{n}"),
+                None,
+                &[("wake", json!({}))],
+            );
+        }
+        db(&made.env)
+            .execute_batch(
+                "INSERT INTO factory_facts(order_id,source_key,kind,producer,body,observed_at)
+             VALUES ('o-long','stall','stalled','daemon','{}','2001'),
+                    ('o-long','done','phase','daemon','{\"phase\":\"delivered\"}','2001'),
+                    ('o-recent0','cost','cost','daemon','{}','2099');",
+            )
+            .unwrap();
+        let page = made.call(json!({})).await.unwrap();
+        let sample = &page["diagnostics"];
+        assert_eq!(sample["orders"], 40);
+        assert_eq!(sample["truncated"], true);
+        assert_eq!(sample["metrics"]["stall"]["affected"], 1);
+        let storage = &made.env.storage;
+        assert_eq!(storage.closed_orders(None, 1).unwrap()[0].id, "o-long");
+        let rest = storage.closed_orders(Some("o-long"), 40).unwrap();
+        assert_eq!(rest.len(), 40);
+        assert_eq!(rest[0].id, "o-recent39");
+        assert_eq!(rest[39].id, "o-recent0");
+        assert_eq!(storage.closed_orders_of("p1", 1).unwrap()[0].id, "o-long");
     });
 }
 

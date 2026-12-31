@@ -5,13 +5,16 @@ ALTER TABLE factory_orders ADD COLUMN pruned_owner_questions INTEGER CHECK (prun
 -- A thread id can be reused while some of its questions still exist.
 -- Bind each question to the order that was open when it was asked. At
 -- upgrade, only a matching live thread can establish that association.
+CREATE INDEX factory_orders_open_thread ON factory_orders(thread) WHERE closed_at IS NULL;
 ALTER TABLE questions ADD COLUMN factory_order TEXT;
-UPDATE questions AS q SET factory_order = o.id
-FROM factory_orders o JOIN threads t ON t.id = o.thread
-    AND t.created_at = o.created_at AND t.project = o.project
-    AND t.slug = o.slug AND t.repo = o.repo
-WHERE o.closed_at IS NULL AND q.from_thread = t.id
-    AND (q.project IS NULL OR q.project = t.project);
+UPDATE questions AS q SET factory_order = (
+    SELECT o.id FROM factory_orders o JOIN threads t ON t.id = o.thread
+        AND t.created_at = o.created_at AND t.project = o.project
+        AND t.slug = o.slug AND t.repo = o.repo
+    WHERE o.closed_at IS NULL AND q.from_thread = t.id
+        AND (q.project IS NULL OR q.project = t.project)
+    ORDER BY o.rowid DESC LIMIT 1
+) WHERE q.from_thread IS NOT NULL;
 
 CREATE TABLE factory_learning (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,

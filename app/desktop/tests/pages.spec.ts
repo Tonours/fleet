@@ -575,10 +575,11 @@ test('From its title, the keys that read on move the page under it, and nothing 
   const rig = await day(page, { ...afternoon(), asks: [], adjust: undefined, prepare: (chat) => seedMessages(chat, 12) });
   // One long latest message: renders unfolded inside [data-target=top], not in [data-part=past].
   says(rig, 't2', Array.from({ length: 60 }, (_, i) => `Étape ${i + 1}, les filtres marchent.`).join('\n\n'), now - 30_000);
-  const conversation = await spot(transcript(page));
   await opens(page, 'Filtres de recherche');
   const subject = beside(page);
   await expect(subject.getByText('Étape 60')).toBeAttached();
+  await expect(transcript(page)).toContainText('Tour 11');
+  const conversation = await spot(transcript(page));
   for (const [pane, title] of [[subject, name(page)], [subjects(page), subjects(page).getByRole('heading', { level: 2 })]] as const) {
     if (pane !== subject) await every(page);
     const box = pane.locator('.scroller');

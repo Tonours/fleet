@@ -945,7 +945,7 @@ test('The agent that asks now is written to beside its question, which stays', {
   await expect(beside(page).locator('[data-target=top]')).toContainText('On corrige la cause de la panne, ou on retire le test ?');
   await sends(page);
   await expect(line(page)).toHaveCount(0);
-  expect(left(rig)).toEqual([['t0', addressed + 'Finalement, 1']]);
+  await expect.poll(() => left(rig)).toEqual([['t0', addressed + 'Finalement, 1']]);
   expect(rig.chat.decisions.calls, 'no answer left').toEqual([]);
 });
 

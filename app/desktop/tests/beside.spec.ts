@@ -1121,7 +1121,7 @@ test('A message leaves before the thread of its agent is read, and stays in the 
   await expect(live(page)).toHaveValue('Corrige la cause.');
   await page.keyboard.press('Enter');
   await expect(live(page)).toHaveValue('');
-  expect(rig.chat.direct.map(({ thread, message }) => [thread, message])).toEqual([['t0', 'Corrige la cause.']]);
+  await expect.poll(() => rig.chat.direct.map(({ thread, message }) => [thread, message])).toEqual([['t0', 'Corrige la cause.']]);
 });
 
 test('A text that this device refuses to keep stays in the field of its agent', { tag: '@flow' }, async ({ page }) => {

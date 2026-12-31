@@ -2056,6 +2056,7 @@ test('Factory learning directs a legacy launch to the owner terminal and keeps d
 });
 
 test('Factory learning keeps an edited brief on refusal, attaches the selected proof and records a dismissal', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
   const errors: string[] = [];
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
@@ -2098,15 +2099,21 @@ test('Factory learning keeps an edited brief on refusal, attaches the selected p
   await expect(first.getByRole('alert')).toContainText('Relance l’essai');
   await expect(draft).toHaveValue(message);
   chat.factory.refusal = undefined;
+  await page.clock.pauseAt(now + 60_000);
   await first.getByRole('button', { name: 'Lancer sur web' }).click();
   await expect(proposals(page)).toHaveCount(2);
   expect(chat.factory.acted.at(-1)).toEqual({ act: 'learn', id: 'i1-1', revision: 1, change: { kind: 'launch', request: message, includeReport: true } });
+  // The next proposal moved under the pointer. A second press cannot dismiss it.
+  await first.getByRole('button', { name: /Écarter/ }).click();
+  await expect(first.getByLabel('Motif de la décision')).toHaveCount(0);
+  await page.clock.runFor(300);
   await first.getByRole('button', { name: /Écarter/ }).click();
   await expect(first.getByRole('button', { name: 'Confirmer le classement' })).toBeDisabled();
   await first.getByLabel('Motif de la décision').selectOption('later');
   await first.getByRole('button', { name: 'Confirmer le classement' }).click();
   await expect(proposals(page)).toHaveCount(1);
   const kept = decision(page, 'Conserver les exemples de saisie');
+  await page.clock.runFor(300);
   await kept.locator('summary').first().click();
   await expect(kept).toContainText('À revoir plus tard');
   expect(chat.factory.acted.at(-1)).toEqual({ act: 'learn', id: 'i1-2', revision: 1, change: { kind: 'dismiss', reason: 'later' } });
@@ -2388,6 +2395,34 @@ test('Factory learning records an incident, its cause and a later PR without inf
   await review.getByRole('button', { name: 'Enregistrer le résultat' }).click();
   await expect(review).toContainText('Aucun incident constaté');
   expect(chat.factory.acted.at(-1)).toEqual({ act: 'learn', id: 'o1', revision: 1, change: { kind: 'outcome', outcome: 'clear', cause: 'unknown' } });
+});
+
+test('Factory learning reads the order after a lost reply and never sends the outcome twice', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  const prior = order('o1', 'delivered', now, { pr: pull, learning: outcome });
+  const { chat, holdRequest } = await factory(page, [prior], (peer) => { peer.learning = true; });
+  await enter(page);
+  await show(page, /^Terminés/);
+  const review = view(page).getByRole('region', { name: 'Après la livraison' });
+  await review.getByRole('button', { name: 'Noter le résultat' }).click();
+  await review.getByLabel('Résultat observé').selectOption('clear');
+  await page.clock.pauseAt(now + 60_000);
+  const held = holdRequest('order');
+  await review.getByRole('button', { name: 'Enregistrer le résultat' }).click();
+  await expect.poll(held.calls).toBe(1);
+  // The write reached Fleet, but neither the reply nor the first read got back.
+  chat.factory.act({ act: 'learn', id: 'o1', revision: 0, change: { kind: 'outcome', outcome: 'clear', cause: 'unknown' } });
+  chat.factory.lost = 'o1';
+  held.release('offline');
+  const check = review.getByRole('button', { name: 'Vérifier l’envoi' });
+  await expect.poll(async () => { await page.clock.runFor(1000); return check.isVisible(); }).toBe(true);
+  await expect(review.getByLabel('Résultat observé')).toBeDisabled();
+  chat.factory.lost = undefined;
+  await page.clock.runFor(300);
+  await check.click();
+  await expect(review.getByRole('button', { name: 'Corriger le résultat' })).toBeVisible();
+  await expect(review).toContainText('Aucun incident constaté');
+  expect(chat.factory.acted).toHaveLength(1);
 });
 
 test('Factory learning rejects restarts that do not follow the abandoned order in the same repository', { tag: '@component' }, () => {

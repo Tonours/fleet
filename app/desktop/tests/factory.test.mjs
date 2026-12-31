@@ -704,6 +704,45 @@ test('what an act left behind it is told from what was there before', () => {
   assert.deepEqual(['a', 'b', 'c', 'd'].map((id) => found('dismiss', id)), [undefined, 'b', undefined, undefined]);
 });
 
+test('a lost learning reply needs the matching decision on a newer revision', () => {
+  const found = (change, state, fields, revision = 7) => receiptOf(
+    { act: 'learn', id: 'i1-1', revision: 5, change },
+    { study: { improvements: [{ id: 'i1-1', state, work: state === 'started' ? 'work' : null, learning: { revision, ...fields } }] } },
+    1000,
+  );
+  const dismiss = { kind: 'dismiss', reason: 'later' };
+  assert.equal(found(dismiss, 'dismissed', { reason: 'costly' }), undefined);
+  assert.equal(found(dismiss, 'dismissed', { reason: 'later' }, 5), undefined);
+  assert.equal(found(dismiss, 'dismissed', { reason: 'later' }), 'i1-1');
+  assert.equal(found({ kind: 'launch' }, 'dismissed', { reason: 'later' }), undefined);
+  assert.equal(found({ kind: 'launch' }, 'started', { edited: false, reportIncluded: false }), 'work');
+  assert.equal(found({ kind: 'launch', includeReport: true }, 'started', { edited: false, reportIncluded: false }), undefined);
+  assert.equal(found({ kind: 'activate' }, 'started', { activatedAt: null }), undefined);
+  assert.equal(found({ kind: 'activate' }, 'started', { activatedAt: 900 }), 'i1-1');
+  const verdict = { value: 'helped', finding: 'Fewer calls', orders: ['one'] };
+  const change = { kind: 'verdict', verdict: verdict.value, finding: verdict.finding, orders: verdict.orders };
+  assert.equal(found(change, 'started', { verdict }), 'i1-1');
+  for (const other of [{ finding: 'Changed' }, { orders: [] }, { orders: ['two'] }, { value: 'harmed' }]) {
+    assert.equal(found(change, 'started', { verdict: { ...verdict, ...other } }), undefined);
+  }
+});
+
+test('a lost outcome reply can only be verified on the order with the matching owner observation', () => {
+  const change = { kind: 'outcome', cause: 'execution', outcome: 'escaped', pr: 7 };
+  const receipt = (fields, sent = change, id = 'o1', phase = 'delivered') => receiptOf(
+    { act: 'learn', id: 'o1', revision: 4, change: sent },
+    { order: { id, phase, facts: [], learning: { revision: 6, source: 'owner', ...change, ...fields } } }, 1000);
+  assert.equal(receipt({}), 'o1');
+  assert.equal(receipt({}, change, 'o2'), undefined);
+  for (const other of [{ revision: 4 }, { source: null }, { cause: 'unknown' }, { outcome: 'corrected' }, { pr: 8 }]) {
+    assert.equal(receipt(other), undefined);
+  }
+  const restart = { ...change, outcome: 'unknown', pr: undefined, restart: 'o2' };
+  const abandoned = { outcome: 'abandoned', pr: null, restart: 'o2', restartSource: 'owner' };
+  assert.equal(receipt(abandoned, restart, 'o1', 'abandoned'), 'o1');
+  assert.equal(receipt({ ...abandoned, restartSource: 'request' }, restart, 'o1', 'abandoned'), undefined);
+});
+
 test('the Chief is told to write an order as the window reads it', () => {
   const told = daemon('conversation.rs').match(/```ordre[^]*?```/)[0].replace(/\\n/g, '\n');
   assert.match(told, /^```ordre\nprojet: <[^>]+>\ndépôt: <[^>]+>\nnom: <[^>]+>\n\n</);

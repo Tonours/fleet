@@ -41,7 +41,7 @@ const label = 'grid gap-1 text-sm/5';
 const hint = 'text-xs/5 text-muted-foreground';
 const list = new Intl.ListFormat('fr');
 
-export function Problem({ children }: { children?: ReactNode }) {
+function Problem({ children }: { children?: ReactNode }) {
   return (
     <div role="alert" className="text-sm/5 empty:hidden">
       {children && (
@@ -112,7 +112,7 @@ export function useAct(scope: Scope, done: (order: string) => void, row?: OrderR
   const own = useId();
   const key = row ? cachePrefix(scope) + row.id : own;
   const last = useSyncExternalStore(watch, () => left(key, listed));
-  const busy = !!last.done || last.wait?.since !== undefined;
+  const busy = !!last.done || (last.act?.act === 'learn' ? !!last.wait : last.wait?.since !== undefined);
   const sent: Sent = { ...last, busy };
   const now = useRef(listed);
   useEffect(() => void (now.current = listed));
@@ -132,7 +132,8 @@ export function useAct(scope: Scope, done: (order: string) => void, row?: OrderR
         told: (wait) => wait && set({ act, row, wait }),
         certain: (error) => certain.includes(String(error)),
         async receipt(since) {
-          const read = await exchange(scope, 'orders', row ? { order: row.id } : {});
+          const orderId = act.act === 'learn' && act.change.kind === 'outcome' ? act.id : row?.id;
+          const read = await exchange(scope, 'orders', orderId ? { order: orderId } : {});
           const order = receiptOf(act, read, row?.movedAt ?? Date.parse(read.at) - (Date.now() - since));
           return order ? { version: 1 as const, order, refused: null } : undefined;
         },
@@ -141,7 +142,9 @@ export function useAct(scope: Scope, done: (order: string) => void, row?: OrderR
       if (order) done(order);
       return !!order;
     } catch (error) {
-      set({ act, problem: unsent(error) ?? `Pas parti : ${inSentence(whyNot(error))}. ${stays[act.act] ?? 'Rien n’a changé.'}` });
+      const uncertain = act.act === 'learn' && !certain.includes(String(error));
+      set({ act, problem: uncertain ? 'Enregistrement non confirmé. Relis le suivi avant de recommencer.'
+        : unsent(error) ?? `Pas parti : ${inSentence(whyNot(error))}. ${stays[act.act] ?? 'Rien n’a changé.'}` });
       return false;
     }
   }

@@ -7,7 +7,8 @@ import { dated } from './board';
 import type { Scope } from './desktop';
 import type { OrderRow } from './factory';
 import { staleDraft } from './FactoryDecision';
-import { Problem, useAct } from './FactoryLine';
+import { useAct } from './FactoryLine';
+import { WaitingLine } from './waiting-line';
 import { causes, outcomes, type Cause, type Outcome, type OutcomeRecord } from './learning';
 
 interface Props {
@@ -25,7 +26,7 @@ function OutcomeForm({ scope, order, record, offline, acted, close }: Props & { 
   const [cause, setCause] = useState<Cause>(record.cause);
   const [pr, setPr] = useState(record.pr?.toString() ?? '');
   const [restart, setRestart] = useState(record.restartSource === 'owner' ? record.restart ?? '' : '');
-  const { busy, problem, send } = useAct(scope, () => { close(); acted(); });
+  const { busy, wait, problem, send } = useAct(scope, () => { close(); acted(); });
   const incident = !abandoned && result !== 'clear' && result !== 'unknown';
   const stale = record.revision !== revision;
   const number = Number(pr);
@@ -78,11 +79,9 @@ function OutcomeForm({ scope, order, record, offline, acted, close }: Props & { 
           )}
         </div>
       )}
-      <Problem>
-        {stale ? staleDraft : invalid ? 'Indique un numéro positif différent de la PR initiale.' : wrong ? 'Vérifie l’identifiant de la reprise.' : problem}
-      </Problem>
+      <WaitingLine wait={wait} problem={stale ? staleDraft : invalid ? 'Indique un numéro positif différent de la PR initiale.' : wrong ? 'Vérifie l’identifiant de la reprise.' : problem} />
       <div className="flex flex-wrap gap-2">
-        <Button variant="default" disabled={offline || stale || busy || invalid || wrong} during="Enregistrement…" onClick={save}>Enregistrer le résultat</Button>
+        <Button variant="default" disabled={offline || stale || busy || invalid || wrong} wait={wait} during="Enregistrement…" onClick={save}>Enregistrer le résultat</Button>
         <Button variant="ghost" disabled={busy} onClick={close}>Annuler</Button>
       </div>
     </div>

@@ -7,7 +7,8 @@ import { Textarea } from '#components/ui/textarea';
 import { dated } from './board';
 import type { Scope } from './desktop';
 import type { Improvement } from './factory';
-import { Problem, useAct } from './FactoryLine';
+import { useAct } from './FactoryLine';
+import { WaitingLine } from './waiting-line';
 import { awaitsReview, dismissals, verdicts, witnessName, type Dismissal, type Progress, type Verdict } from './learning';
 import { excess } from './writing';
 
@@ -26,7 +27,7 @@ export const staleDraft = 'Ce suivi a changé. Annule ton brouillon pour reparti
 /** Keep the revision from the first edit until acceptance or explicit cancellation. */
 export function Decide({ scope, one, progress, offline, acted }: Props) {
   const [draft, setDraft] = useState<Draft>();
-  const { busy, problem, send } = useAct(scope, acted);
+  const { busy, wait, problem, send } = useAct(scope, acted);
   const closed = busy || offline;
   const stale = draft && draft.revision !== progress.revision;
   const edit = (mode: Draft['mode']) => setDraft({ mode, revision: progress.revision, request: one.request, attach: false, reason: '' });
@@ -76,15 +77,15 @@ export function Decide({ scope, one, progress, offline, acted }: Props) {
           )}
         </>
       )}
-      <Problem>{stale ? staleDraft : problem}</Problem>
+      <WaitingLine wait={wait} problem={stale ? staleDraft : problem} />
       <div className="flex flex-wrap gap-2">
         {draft?.mode === 'dismiss' ? (
           <Button variant="default" disabled={closed || stale || !draft.reason}
-            during="Classement…" onClick={() => draft.reason && send({ act: 'learn', id: one.id, revision, change: { kind: 'dismiss', reason: draft.reason } })}>
+            wait={wait} during="Classement…" onClick={() => draft.reason && send({ act: 'learn', id: one.id, revision, change: { kind: 'dismiss', reason: draft.reason } })}>
             Confirmer le classement
           </Button>
         ) : (
-          <Button variant="default" disabled={closed || scope.board.paused || stale || !progress.bound || !!draft && (!draft.request.trim() || !!extra)} during="Lancement…" onClick={launch}>
+          <Button variant="default" disabled={closed || scope.board.paused || stale || !progress.bound || !!draft && (!draft.request.trim() || !!extra)} wait={wait} during="Lancement…" onClick={launch}>
             Lancer sur {one.target}
           </Button>
         )}
@@ -106,7 +107,7 @@ function Review({ scope, one, progress, offline, acted, close }: Props & { close
   const [value, setValue] = useState<Verdict | ''>(progress.verdict?.value ?? '');
   const [finding, setFinding] = useState(progress.verdict?.finding ?? '');
   const [evidence, setEvidence] = useState(progress.verdict?.orders.join(', ') ?? '');
-  const { busy, problem, send } = useAct(scope, () => { close(); acted(); });
+  const { busy, wait, problem, send } = useAct(scope, () => { close(); acted(); });
   const sample = progress.comparison?.after;
   const available = [...new Set([...(sample?.ids ?? []), ...(sample?.available ?? [])])].slice(0, 10);
   const ids = evidence.split(/[\s,]+/).filter(Boolean);
@@ -143,10 +144,10 @@ function Review({ scope, one, progress, offline, acted, close }: Props & { close
           ))}
         </div>
       )}
-      <Problem>{stale ? staleDraft : !valid ? 'Vérifie les identifiants. Il en faut au plus dix et chacun ne doit apparaître qu’une fois.' : problem}</Problem>
+      <WaitingLine wait={wait} problem={stale ? staleDraft : !valid ? 'Vérifie les identifiants. Il en faut au plus dix et chacun ne doit apparaître qu’une fois.' : problem} />
       <div className="flex flex-wrap gap-2">
         <Button variant="default" disabled={offline || stale || busy || !enough || !valid}
-          during="Enregistrement…" onClick={() => value && send({ act: 'learn', id: one.id, revision, change: { kind: 'verdict', verdict: value, finding: finding.trim(), orders: ids } })}>
+          wait={wait} during="Enregistrement…" onClick={() => value && send({ act: 'learn', id: one.id, revision, change: { kind: 'verdict', verdict: value, finding: finding.trim(), orders: ids } })}>
           Enregistrer le bilan
         </Button>
         <Button variant="ghost" disabled={busy} onClick={close}>Annuler</Button>
@@ -159,7 +160,7 @@ export function Follow(props: Props & { now: string }) {
   const { scope, one, progress, offline, acted, now } = props;
   const { stage, pr, verdict, rollback, activatedAt, judgedAt } = progress;
   const [editing, setEditing] = useState(false);
-  const { busy, problem, send } = useAct(scope, acted);
+  const { busy, wait, problem, send } = useAct(scope, acted);
   const active = stage === 'observing' || stage === 'evaluated';
   const missing = progress.comparison?.after?.unknown;
   return (
@@ -177,10 +178,10 @@ export function Follow(props: Props & { now: string }) {
               : 'La PR est fusionnée. Confirme seulement quand le changement est utilisé. Les ordres démarrés ensuite compteront dans le bilan.'}
           </p>
           <Button variant="default" className="h-auto max-w-full whitespace-normal" disabled={offline || busy || !progress.bound}
-            during="Confirmation…" onClick={() => send({ act: 'learn', id: one.id, revision: progress.revision, change: { kind: 'activate' } })}>
+            wait={wait} during="Confirmation…" onClick={() => send({ act: 'learn', id: one.id, revision: progress.revision, change: { kind: 'activate' } })}>
             {stage === 'unknown' ? 'Vérifier la fusion et confirmer la mise en service' : 'Confirmer la mise en service'}
           </Button>
-          <Problem>{problem}</Problem>
+          <WaitingLine wait={wait} problem={problem} />
         </div>
       )}
       {verdict && (

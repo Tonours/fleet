@@ -97,11 +97,43 @@ export type LineAPI = {
   order: [Act, { version: 1; order: string | null; refused: string | null }];
 };
 
+/** A later revision can be a different owner's decision. Check what was recorded too. */
+function learningReceipt({ id, revision, change }: Extract<Act, { act: 'learn' }>, read: OrderAPI['orders'][1]) {
+  if (change.kind === 'outcome') {
+    if (!('order' in read) || read.order.id !== id) return;
+    const seen = read.order.learning;
+    if (!seen || seen.revision <= revision || seen.source !== 'owner') return;
+    const outcome = read.order.phase === 'abandoned' ? 'abandoned' : change.outcome;
+    const restart = seen.restartSource === 'owner' ? seen.restart : null;
+    if (seen.outcome === outcome && seen.cause === change.cause && seen.pr === (change.pr ?? null) && restart === (change.restart ?? null)) return id;
+    return;
+  }
+  if ('order' in read) return;
+  const one = read.study?.improvements.find((item) => item.id === id);
+  const progress = one?.learning;
+  if (!one || !progress || progress.revision <= revision) return;
+  switch (change.kind) {
+    case 'launch':
+      if (one.state === 'started' && one.work && progress.edited === !!change.request && progress.reportIncluded === !!change.includeReport) return one.work;
+      return;
+    case 'dismiss':
+      return one.state === 'dismissed' && progress.reason === change.reason ? id : undefined;
+    case 'activate':
+      return one.state === 'started' && progress.activatedAt != null ? id : undefined;
+    case 'verdict': {
+      const { verdict } = progress;
+      if (one.state === 'started' && verdict?.value === change.verdict && verdict.finding === change.finding &&
+          verdict.orders.length === change.orders.length && verdict.orders.every((order, i) => order === change.orders[i])) return id;
+    }
+  }
+}
+
 /**
  * What an act left behind it, as its reply would have named it: nothing when Fleet has not done it. What is older is not
  * its receipt: `from` is the last move of its order that the window had read, or the hour of the press for the daemon.
  */
 export function receiptOf(act: Act, read: OrderAPI['orders'][1], from: number): string | undefined {
+  if (act.act === 'learn') return learningReceipt(act, read);
   if ('order' in read) {
     const { id, phase, facts } = read.order;
     const did = act.act === 'abandon' ? phase === 'abandoned' : facts.some(({ kind, by, at }) => kind === act.act && by === 'owner' && at !== null && at > from);

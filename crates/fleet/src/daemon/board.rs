@@ -23,9 +23,9 @@ use crate::sources::review_watch::ReviewWatch;
 use crate::sources::routines::Routines;
 use crate::storage::db::board_rows::BoardRows;
 use crate::storage::db::{
-    OneShotRow, Page, PrState, ProposalRecord, ProposalStatus, QuestionRecord, ReviewRecord,
-    STEP_SAMPLE, SampleKey, SessionKind, SessionRecord, SlackReviewStatus, Storage, StorageError,
-    ThreadRecord, ThreadState, TicketRecord, TicketState, wake_label,
+    DispatchState, OneShotRow, Page, PrState, ProposalRecord, ProposalStatus, QuestionRecord,
+    ReviewRecord, STEP_SAMPLE, SampleKey, SessionKind, SessionRecord, SlackReviewStatus, Storage,
+    StorageError, ThreadRecord, ThreadState, TicketRecord, TicketState, wake_label,
 };
 use crate::time::{iso_string, now_ms};
 use serde_json::{Map, Value, json};
@@ -1208,6 +1208,10 @@ fn render_snapshot(
     if storage.desktop_quiet()? {
         snapshot["desktopQuiet"] = json!(true);
     }
+    let lost = lost_starts(storage, now)?;
+    if !lost.is_empty() {
+        snapshot["lostStarts"] = Value::Array(lost);
+    }
     if let Some(routines) = routines {
         snapshot["routines"] = to_json(&routines);
     }
@@ -1233,6 +1237,32 @@ fn render_snapshot(
         claude_repos,
         targets,
     })
+}
+
+/// How long a start that no machine ran stays on the board.
+const LOST_START_MS: i64 = 86_400_000;
+/// A start still unconfirmed after this long is shown: before its caller is told
+/// to look at the board.
+const UNCONFIRMED_MS: i64 = 45_000;
+
+/// The starts sent to another machine that have no confirmed thread.
+fn lost_starts(storage: &Storage, now: i64) -> Result<Vec<Value>, StorageError> {
+    let mut lost = storage.failed_dispatches(&iso_string(now - LOST_START_MS))?;
+    let late = iso_string(now - UNCONFIRMED_MS);
+    let open = storage.open_dispatches()?.into_iter();
+    lost.extend(open.filter(|one| one.state == DispatchState::Sent && one.created_at <= late));
+    Ok(lost
+        .into_iter()
+        .map(|one| {
+            json!({
+                "project": one.project,
+                "slug": one.slug,
+                "machine": one.machine,
+                "at": one.created_at,
+                "error": one.error,
+            })
+        })
+        .collect())
 }
 
 fn add_signals(rows: &BoardRows, thread: &ThreadRecord, view: &mut Value) {

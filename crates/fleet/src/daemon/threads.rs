@@ -2141,6 +2141,11 @@ fn thread_id() -> String {
     id
 }
 
+/// A new dispatch's id.
+pub(super) fn dispatch_id() -> String {
+    format!("d{}", &thread_id()[1..])
+}
+
 fn restful(status: PaneStatus) -> bool {
     matches!(
         status,
@@ -2530,7 +2535,8 @@ impl Drop for Hold {
 /// How `start_as` ends: `Now` records and launches, `Check` stops before
 /// writing anything (a start being queued), `Item` records the thread queued
 /// start `id` becomes, in the transaction that sets it `started`, `Dispatch`
-/// records the thread another machine asked for with its receipt.
+/// records the thread another machine asked for with its receipt, `TakeOver`
+/// the one that no machine started for that dispatch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum StartMode {
     FollowReview(String),
@@ -2541,6 +2547,7 @@ enum StartMode {
     Order(Box<crate::storage::db::NewOrder>),
     PrEvent(Box<crate::storage::db::SpecialistStart>),
     Dispatch(String),
+    TakeOver(String),
 }
 
 /// Marks a queue pass in flight for as long as it lives, so an early return,

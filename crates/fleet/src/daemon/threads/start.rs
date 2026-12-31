@@ -232,7 +232,7 @@ impl Threads {
     /// Refuses a slug a live thread has, or a resolved thread whose worktree
     /// is kept: that refusal names the kept reason, so the caller picks
     /// another slug.
-    fn slug_free(&self, slug: &str, name: &str) -> CallResult<()> {
+    fn slug_free(&self, slug: &str, name: &str, mode: &StartMode) -> CallResult<()> {
         let holders = self.storage.thread_by_ref(&format!("{slug}/{name}"))?;
         let live = holders
             .iter()
@@ -247,12 +247,13 @@ impl Threads {
                 kept.id,
                 kept.kept.as_deref().unwrap_or("worktree kept")
             ))),
-            (None, None) if self.storage.dispatch_on(slug, name)?.is_some() => {
-                Err(CallError::Refused(format!(
+            (None, None) => match (self.storage.dispatch_on(slug, name)?, mode) {
+                (None, _) => Ok(()),
+                (Some(open), StartMode::TakeOver(own)) if open == *own => Ok(()),
+                (Some(_), _) => Err(CallError::Refused(format!(
                     "thread start refused: {slug}/{name} is already a thread on another machine"
-                )))
-            }
-            (None, None) => Ok(()),
+                ))),
+            },
         }
     }
 
@@ -582,6 +583,34 @@ impl Threads {
             && self.tickets(None, slug).is_empty()
     }
 
+    /// Every check of an owner's start, with nothing written.
+    pub(crate) async fn check_start(self: &Rc<Self>, fields: Params) -> TResult<()> {
+        self.start_as(
+            "owner".into(),
+            None,
+            fields,
+            None,
+            StartMode::Check,
+            None,
+            None,
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// Starts here, for the owner, the thread that no machine started for
+    /// `dispatch`, which gives it its slug.
+    pub(crate) async fn start_instead(
+        self: &Rc<Self>,
+        fields: Params,
+        dispatch: &str,
+    ) -> TResult<ThreadStartResult> {
+        let mode = StartMode::TakeOver(dispatch.to_string());
+        self.start_as("owner".into(), None, fields, None, mode, None, None)
+            .await?
+            .ok_or_else(|| CallError::Other("thread start recorded nothing".into()).into())
+    }
+
     /// A new order's id.
     pub(crate) fn order_id(&self) -> TResult<String> {
         loop {
@@ -899,7 +928,7 @@ impl Threads {
         if mode != StartMode::Check {
             self.reclaim_slug(&slug, &name).await?;
         }
-        self.slug_free(&slug, &name)?;
+        self.slug_free(&slug, &name, &mode)?;
         if let StartMode::PrEvent(guard) = &mode
             && (upstream
                 .as_deref()
@@ -924,7 +953,7 @@ impl Threads {
                 let (head, target) = self
                     .check_pr(repo, branch.as_deref(), pr, expected_repo)
                     .await?;
-                self.slug_free(&slug, &name)?;
+                self.slug_free(&slug, &name, &mode)?;
                 (Some(head), target)
             }
             _ => (branch, None),
@@ -937,7 +966,7 @@ impl Threads {
             _ => None,
         };
         if review.is_some() {
-            self.slug_free(&slug, &name)?;
+            self.slug_free(&slug, &name, &mode)?;
         }
         let tickets = if parent.is_none() && !discussion {
             self.tickets(branch.as_deref(), &name)
@@ -971,7 +1000,7 @@ impl Threads {
                     agent.as_deref(),
                 )
                 .await?;
-            self.slug_free(&slug, &name)?;
+            self.slug_free(&slug, &name, &mode)?;
             self.ticket_free(&tickets, &created_by, &mode)?;
         }
         let parent = match &mode {
@@ -999,13 +1028,15 @@ impl Threads {
                 {
                     return Err(CallError::refused(SUPERSEDED).into());
                 }
-                self.slug_free(&slug, &name)?;
+                self.slug_free(&slug, &name, &mode)?;
                 self.ticket_free(&tickets, &created_by, &mode)?;
                 None
             }
-            StartMode::Check | StartMode::Now | StartMode::Order(_) | StartMode::Dispatch(_) => {
-                parent
-            }
+            StartMode::Check
+            | StartMode::Now
+            | StartMode::Order(_)
+            | StartMode::Dispatch(_)
+            | StartMode::TakeOver(_) => parent,
             StartMode::PrEvent(guard) => {
                 let dir = repo
                     .as_deref()
@@ -1068,7 +1099,7 @@ impl Threads {
                     &guard.head,
                 )
                 .await?;
-                self.slug_free(&slug, &name)?;
+                self.slug_free(&slug, &name, &mode)?;
                 self.ticket_free(&tickets, &created_by, &mode)?;
                 if gated {
                     approved = self
@@ -1080,7 +1111,7 @@ impl Threads {
                             agent.as_deref(),
                         )
                         .await?;
-                    self.slug_free(&slug, &name)?;
+                    self.slug_free(&slug, &name, &mode)?;
                     self.ticket_free(&tickets, &created_by, &mode)?;
                 }
                 parent
@@ -1112,7 +1143,7 @@ impl Threads {
             && mode != StartMode::Check
         {
             self.free_named_branch(dir, named).await?;
-            self.slug_free(&slug, &name)?;
+            self.slug_free(&slug, &name, &mode)?;
             self.ticket_free(&tickets, &created_by, &mode)?;
         }
 
@@ -1266,6 +1297,12 @@ impl Threads {
             let target = pr
                 .zip(pr_target.as_deref())
                 .map(|(n, r)| (n, format!("https://github.com/{r}/pull/{n}")));
+            let taken_over = match &mode {
+                StartMode::TakeOver(dispatch) => {
+                    Some(crate::storage::db::DispatchLink::TakeOver(dispatch))
+                }
+                _ => None,
+            };
             self.storage.record_thread_for(
                 &new_thread,
                 None,
@@ -1274,7 +1311,7 @@ impl Threads {
                 target.as_ref().map(|(n, url)| (*n, url.as_str())),
                 Some((&binding, request)),
                 None,
-                None,
+                taken_over,
             )?
         } else {
             match (&mode, pr, pr_target.as_deref()) {
@@ -1287,6 +1324,9 @@ impl Threads {
                 (StartMode::Dispatch(id), _, _) => {
                     self.storage.record_dispatched_thread(&new_thread, id)?
                 }
+                (StartMode::TakeOver(dispatch), _, _) => self
+                    .storage
+                    .record_taken_over_thread(&new_thread, dispatch)?,
                 (StartMode::PrEvent(guard), _, _) => self
                     .storage
                     .record_specialist_pr_thread(&new_thread, guard)?,
@@ -1320,6 +1360,7 @@ impl Threads {
                 StartMode::Item(item) => format!(" from queued start {item}"),
                 StartMode::Order(order) => format!(" for order {}", order.id),
                 StartMode::Dispatch(id) => format!(" for dispatch {id}"),
+                StartMode::TakeOver(id) => format!(" in place of dispatch {id}"),
                 _ => String::new(),
             }
         ));

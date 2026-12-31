@@ -16,6 +16,7 @@ use super::brief::{BriefDeps, HidIdle, create_briefs};
 use super::call_guard::{named_loop, stall_line, take_slowest_poll};
 use super::callees::{CalleesOptions, create_callees};
 use super::config_files::{ConfigFilesOptions, create_config_files};
+use super::dispatch::{Dispatcher, DispatcherDeps, Pace};
 use super::effects::{EffectsOptions, create_effects};
 use super::exchange::{ContextSizeFn, ExchangeDeps, INTERLOCUTOR, TurnFn, actor, create_exchange};
 use super::interruptions::{InterruptionsOptions, SpendOptions, create_interruptions};
@@ -232,6 +233,8 @@ pub struct DaemonOptions {
     pub thread_pr_sweep_ms: Option<u64>,
     pub thread_sleep_after_ms: Option<u64>,
     pub thread_size_ms: Option<u64>,
+    /// What reaches the machines of `[balancer]`; the system's `ssh` when `None`.
+    pub ssh: Option<PathBuf>,
     pub brief_away_ms: Option<i64>,
     pub restart: Option<Rc<dyn Fn()>>,
     pub cli: Option<PathBuf>,
@@ -276,6 +279,7 @@ impl DaemonOptions {
             thread_pr_sweep_ms: None,
             thread_sleep_after_ms: None,
             thread_size_ms: None,
+            ssh: None,
             brief_away_ms: None,
             restart: None,
             cli: None,
@@ -1120,6 +1124,7 @@ pub struct Daemon {
     effects: Rc<super::effects::Effects>,
     interruptions: Rc<super::interruptions::Interruptions>,
     ladder: Rc<super::ladder::Ladder>,
+    balancer_timer: RefCell<Option<JoinHandle<()>>>,
     routine_watch: Option<Rc<super::routines::RoutineWatch>>,
     tokens: Rc<super::tokens::Tokens>,
     /// The chief's exchange first, then each specialist's.
@@ -1877,9 +1882,9 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                     .iter()
                     .any(|candidate| candidate.slug == project.slug)
             }) {
-                match storage.live_threads(Some(&project.slug), 1) {
-                    Ok(live) if live.total == 0 => {}
-                    Ok(_) => {
+                match storage.has_live_work(&project.slug) {
+                    Ok(false) => {}
+                    Ok(true) => {
                         return format!(
                             "project {} has live threads; resolve them first",
                             project.slug
@@ -2487,6 +2492,25 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         config.binaries.gh.clone(),
         config.github.orgs.clone(),
     ));
+    let machine = Rc::new(super::machine::Machine::new(
+        Rc::clone(&threads),
+        Rc::clone(&storage),
+        board_deps.fleet.projects.clone(),
+        &config.binaries.git,
+        Path::new("/proc"),
+        &options.data_dir,
+    ));
+    let dispatcher = Dispatcher::new(DispatcherDeps {
+        settings: config.balancer.clone(),
+        threads: Rc::clone(&threads),
+        storage: Rc::clone(&storage),
+        projects: board_deps.fleet.projects.clone(),
+        git: config.binaries.git.clone(),
+        here: Rc::clone(&machine),
+        log: Rc::clone(&log),
+        ssh: options.ssh.clone(),
+        pace: Pace::default(),
+    });
     let mut methods = super::methods::socket_methods(super::methods::MethodDeps {
         linear_slot: Rc::clone(&linear_slot),
         orders_slot: Rc::clone(&orders_slot),
@@ -2498,10 +2522,12 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         config: &config,
         config_slot: Rc::clone(&config_slot),
         core: Rc::clone(&core),
+        dispatcher: Rc::clone(&dispatcher),
         exchanges: Rc::clone(&exchanges),
         jobs: Rc::clone(&jobs),
         jump: Rc::clone(&jump),
         log: Rc::clone(&log),
+        machine,
         mode_fn: Rc::clone(&mode_fn),
         options: &options,
         push: push.clone(),
@@ -3484,6 +3510,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
     effects.dispatch();
     interruptions.start();
     ladder.start();
+    let balancer_timer = RefCell::new(Some(dispatcher.follow()));
     let routine_watch = config.sources.routines.as_ref().map(|_| {
         let watch = super::routines::create_routine_watch(super::routines::RoutineWatchOptions {
             storage: Rc::clone(&storage),
@@ -3815,6 +3842,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         effects,
         interruptions,
         ladder,
+        balancer_timer,
         routine_watch,
         tokens,
         exchanges,
@@ -3908,6 +3936,7 @@ impl Daemon {
             self.review_watch_timer.borrow_mut().take(),
             self.routine_timer.borrow_mut().take(),
             self.prune_timer.borrow_mut().take(),
+            self.balancer_timer.borrow_mut().take(),
         ];
         let timers: Vec<_> = timers.into_iter().flatten().collect();
         for timer in &timers {

@@ -1747,6 +1747,49 @@ fn hc_pi_handover_waits_after_a_steer_is_typed_into_its_source() {
 }
 
 #[test]
+fn a_handover_waits_for_the_pass_after_a_steer_typed_at_once() {
+    run(async {
+        let env = setup(vec![claude_project()]);
+        let (_, part) = coordinated(&env, &[("harness", json!("pi"))]).await;
+        let handover = waiting_pi_to_claude(&env, &part).await;
+        env.panes.set_screen("s2", HC_PI_EMPTY);
+        let ask = steer_pi(&env, &part);
+        env.threads.steered(&part);
+        for _ in 0..50 {
+            tokio::task::yield_now().await;
+        }
+        assert!(env.storage.ask(&ask).unwrap().unwrap().typed_at.is_some());
+
+        // The agent has the steer, but does not report its turn yet.
+        env.threads.sweep().await.expect("pass after the steer");
+        assert_eq!(row_state(&env, &handover), DeferredHandoverState::Waiting);
+        assert!(ends(&env).is_empty());
+
+        env.threads.sweep().await.expect("next pass");
+        assert_eq!(row_state(&env, &handover), DeferredHandoverState::Applied);
+    });
+}
+
+#[test]
+fn a_handover_asked_right_after_a_steer_waits_for_its_turn() {
+    run(async {
+        let env = setup(vec![claude_project()]);
+        let (_, part) = coordinated(&env, &[]).await;
+        free(&env);
+        steer_pi(&env, &part);
+        env.threads.steered(&part);
+        for _ in 0..50 {
+            tokio::task::yield_now().await;
+        }
+        let handover = deferred_reply(&env, &part, "in-flight").await;
+        env.threads.sweep().await.expect("pass after the steer");
+        assert_eq!(row_state(&env, &handover), DeferredHandoverState::Waiting);
+        env.threads.sweep().await.expect("next pass");
+        assert_eq!(row_state(&env, &handover), DeferredHandoverState::Applied);
+    });
+}
+
+#[test]
 fn hc_pi_steer_reaches_the_idle_source_while_a_handover_waits_on_a_question() {
     run(async {
         let env = setup(vec![claude_project()]);

@@ -222,10 +222,16 @@ impl Threads {
         );
     }
 
+    /// Types an ask, unless another call typed it, or its agent answered it,
+    /// after the caller listed it.
     pub(super) async fn type_ask(self: &Rc<Self>, ask: &AskRecord, id: &str) -> CallResult<bool> {
         if self.mission_held(id)?
             || self.storage.paused()?
             || self.storage.review_ask_held(&ask.id)?
+            || self
+                .storage
+                .ask(&ask.id)?
+                .is_none_or(|now| now.typed_at.is_some() || now.status != ask.status)
         {
             return Ok(false);
         }
@@ -261,6 +267,7 @@ impl Threads {
             )?;
             self.storage
                 .mark_ask_typed(&ask.id, &iso_string(now_ms()))?;
+            self.typed_into.borrow_mut().insert(id.to_string());
             self.wake(id).await?;
             return Ok(true);
         };
@@ -384,6 +391,7 @@ impl Threads {
             }
             Ok(self.storage.mark_ask_typed(&ask.id, &iso_string(at))?)
         })?;
+        self.typed_into.borrow_mut().insert(id.to_string());
         self.not_typed.borrow_mut().remove(&ask.id);
         self.idle.borrow_mut().remove(id);
         self.log(&format!("thread {id}: ask {} typed", ask.id));

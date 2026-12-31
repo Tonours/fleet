@@ -304,7 +304,8 @@ impl Threads {
     }
 
     /// A top-level thread with no branch and live workers sleeps once idle:
-    /// a worker change, an ask or an answer wakes it.
+    /// a worker change, an ask or an answer wakes it. Another call can hold it
+    /// while its pane is read.
     pub(super) async fn coordinators(self: &Rc<Self>) -> CallResult<()> {
         let children = self.storage.child_threads()?;
         for thread in self.storage.working_threads()? {
@@ -349,7 +350,8 @@ impl Threads {
                 .borrow_mut()
                 .entry(thread.id.clone())
                 .or_insert_with(now_ms);
-            if now_ms() - since < self.sleep_after_ms {
+            if now_ms() - since < self.sleep_after_ms || self.inflight.borrow().contains(&thread.id)
+            {
                 continue;
             }
             let line = format!("thread {} sleeping: waits on its workers", thread.id);

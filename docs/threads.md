@@ -166,7 +166,7 @@ A handover that meets one of six other reasons is recorded instead of refused, a
 - `background`: a Claude pane still runs background work, such as a shell its turn left running (`1 shell still running in the background`);
 - `question`: it waits on a question;
 - `answer`: an answer is not yet typed into it;
-- `in-flight`: another call still holds it after 30 s (`thread <id> is busy; try again` before), or Fleet accepted an ask for delivery to this thread in the current sweep. The deferred handover checks again on the next sweep.
+- `in-flight`: another call still holds it after 30 s (`thread <id> is busy; try again` before), or Fleet delivered an ask to this thread since the last sweep looked at the handovers. The deferred handover checks again on the next sweep.
 
 The relay's handovers and the fallback handback are never recorded: they keep their own refusals. So do the relaunch of a failed thread, the watchdog's handover and a source event step: none of them waits, and each cancels the handover waiting for its thread.
 
@@ -678,7 +678,9 @@ fleet thread steer <thread> --request 'Use the existing parser instead'
 fleet job stop <job-id>
 ```
 
-Your direction becomes a durable owner request. A working Claude thread can
+Your direction becomes a durable owner request. Fleet types it at once when
+the pane can take it and nothing older waits for the thread; otherwise the next
+10 s sweep tries again. A working Claude thread can
 receive it after Fleet checks that its input box is empty, the session is still
 current and Fleet is not paused. Blocked and unknown panes refuse input. Other
 harnesses keep idle delivery. A steer from the chief's Slack run comes from

@@ -376,6 +376,36 @@ async fn owner_reads(socket: &Path, method: &str, params: Value) -> Value {
 }
 
 #[test]
+fn a_steer_over_the_socket_is_typed_without_a_pass() {
+    use common::support::run;
+    use fleet::daemon::daemon::start_daemon;
+    run(async {
+        let fake = platform::fake_herdr();
+        let root = temp_dir();
+        let root = fs::canonicalize(root.path()).unwrap();
+        let herdr = fixtures::bound_herdr(&fake.binary, &fake.dir);
+        let setup = desk(&herdr, &root, None);
+        let mut options = setup.options();
+        options.thread_sweep_ms = Some(3_600_000);
+        let daemon = start_daemon(options).await.unwrap();
+        let send = |method, params| owner_reads(&daemon.socket_path, method, params);
+        let start = json!({"project": "p1", "slug": "login", "task": "Ask first."});
+        send("thread-start", start).await;
+        // A thread goes by its topic too, not only by its id.
+        let steer = json!({"id": "login", "request": "Turn left"});
+        assert_eq!(send("thread-steer", steer).await["queued"], true);
+        let typed = || {
+            let calls = fake.calls().into_iter();
+            calls
+                .filter(|call| call.starts_with(&["agent".into(), "prompt".into()]))
+                .any(|call| call[3].contains("Turn left"))
+        };
+        platform::wait_for(typed, 10_000).await;
+        daemon.stop().await.unwrap();
+    });
+}
+
+#[test]
 fn an_owner_message_is_typed_and_answered_at_once_and_no_shared_read_shows_it() {
     use common::support::{run, tables_with};
     use fleet::daemon::{daemon::start_daemon, shows::hook_refusal, threads::thread_marker};

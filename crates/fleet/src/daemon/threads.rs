@@ -45,7 +45,7 @@ use super::panes::{
 };
 use super::shows::with_settings;
 use super::socket::{CallError, CallResult, LocalFuture};
-use super::tasks::{Done, spawn_eager};
+use super::tasks::{Done, spawn_eager, spawn_tracked};
 use super::thread_context;
 use crate::board::render::clean;
 use crate::config::schema::{
@@ -2481,6 +2481,9 @@ pub struct Threads {
     start_failures: RefCell<HashMap<String, (i64, i64, i64)>>,
     threads_root: String,
     inflight: RefCell<HashSet<String>>,
+    /// Threads an ask was typed into since a pass last applied the handovers:
+    /// their agent may not report its new turn yet.
+    typed_into: RefCell<HashSet<String>>,
     pending: RefCell<Vec<Done>>,
     last_errors: Seen,
     not_typed: Seen,
@@ -2706,6 +2709,7 @@ pub fn create_threads(deps: ThreadDeps) -> Rc<Threads> {
                 .into_owned()
         }),
         inflight: RefCell::new(HashSet::new()),
+        typed_into: RefCell::new(HashSet::new()),
         pending: RefCell::new(Vec::new()),
         last_errors: RefCell::new(HashMap::new()),
         not_typed: RefCell::new(HashMap::new()),

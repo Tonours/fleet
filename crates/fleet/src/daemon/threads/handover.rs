@@ -2,7 +2,7 @@ use super::*;
 
 impl Threads {
     /// `thread-handover`: the handover, or a record of it when the thread is
-    /// busy.
+    /// busy or was just given an ask.
     pub async fn handover(
         self: &Rc<Self>,
         caller: &Caller,
@@ -12,7 +12,8 @@ impl Threads {
             return self.cancel_waiting(caller, params);
         }
         let (id, next, project, by) = self.plan_handover(caller, params, true)?;
-        let wait = if self.inflight.borrow().contains(&id) {
+        let wait = if self.inflight.borrow().contains(&id) || self.typed_into.borrow().contains(&id)
+        {
             HandoverWait::InFlight
         } else {
             let done = self
@@ -297,15 +298,16 @@ impl Threads {
     }
 
     /// Applies each waiting handover whose thread is free again, once.
-    pub(super) async fn apply_handovers(
-        self: &Rc<Self>,
-        asked_threads: &HashSet<String>,
-    ) -> CallResult<()> {
+    pub(super) async fn apply_handovers(self: &Rc<Self>) -> CallResult<()> {
+        let typed_into = self.typed_into.take();
         for row in self.storage.waiting_handovers()? {
             if self.halted() || self.storage.paused()? {
                 return Ok(());
             }
-            if asked_threads.contains(&row.thread) || self.inflight.borrow().contains(&row.thread) {
+            if typed_into.contains(&row.thread)
+                || self.typed_into.borrow().contains(&row.thread)
+                || self.inflight.borrow().contains(&row.thread)
+            {
                 self.storage.set_deferred_waits_on(&row.id, "in-flight")?;
                 continue;
             }

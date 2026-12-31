@@ -25,6 +25,24 @@ use std::time::{Duration, Instant};
 use tempfile::TempDir;
 use tokio::task::LocalSet;
 
+/// A child that starts a grandchild in a session of its own, then exits.
+const ORPHAN: &str = r#"
+const { spawn } = require("node:child_process");
+const parent = `
+const { spawn } = require("node:child_process");
+const child = spawn("sleep", ["60"], { detached: true, stdio: "ignore" });
+console.log(child.pid);
+process.stdin.once("data", () => process.exit(0));
+`;
+let child;
+process.stdin.on("data", () => {
+  if (child) return child.stdin.write("leave");
+  child = spawn(process.execPath, ["-e", parent], { stdio: ["pipe", "inherit", "inherit"] });
+  child.once("exit", () => console.log("left"));
+});
+console.log("ready");
+"#;
+
 async fn local<F: Future>(future: F) -> F::Output {
     LocalSet::new().run_until(future).await
 }
@@ -837,6 +855,47 @@ async fn the_scanner_recovers_after_a_listener_unwinds() {
             .await
             .expect("next scan completes")
             .expect("next scan succeeds");
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn the_scanner_follows_a_real_orphan_that_left_its_session() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::{Command, Stdio};
+
+    local(async {
+        let table: Rc<dyn ProcessTable> = Rc::new(load_native());
+        let scanner = ProcessScanner::with_interval(Rc::clone(&table), 60_000);
+        let other = scanner.add(Rc::new(Tracker::new(Rc::clone(&table), i32::MAX)));
+        let mut root = Command::new(node_path())
+            .args(["-e", ORPHAN])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("start the tree");
+        let mut input = root.stdin.take().expect("stdin");
+        let mut lines = BufReader::new(root.stdout.take().expect("stdout")).lines();
+        let mut next = || lines.next().expect("a line").expect("text");
+        assert_eq!(next(), "ready");
+        scanner.refresh(None).await.expect("scan for another tree");
+
+        let tracker = Rc::new(Tracker::new(Rc::clone(&table), root.id() as i32));
+        let _pane = scanner.add(Rc::clone(&tracker));
+        other.remove();
+        scanner.refresh(None).await.expect("scan the tree");
+        input.write_all(b"fork\n").expect("ask for the orphan");
+        let orphan: i32 = next().parse().expect("a pid");
+        scanner.refresh(None).await.expect("scan the new process");
+        input.write_all(b"leave\n").expect("end its parent");
+        assert_eq!(next(), "left");
+        scanner.refresh(None).await.expect("scan the orphan");
+        let info = process_info(orphan).expect("the orphan runs");
+        assert_ne!(info.ppid, root.id() as i32);
+        assert!(tracker.matches(orphan, info.started_at_ms));
+        tracker.signal(libc::SIGKILL);
+        root.wait().expect("reap the root");
+        wait_for(|| !is_alive(orphan.into()), 1000).await;
     })
     .await;
 }

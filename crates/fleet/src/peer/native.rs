@@ -10,7 +10,7 @@
 //! `discard_input` are the other system calls the crate needs; they live here
 //! to keep `unsafe` out of the other modules.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::CString;
 use std::fmt;
 use std::fs::File;
@@ -59,8 +59,11 @@ impl std::error::Error for NativeError {}
 
 pub type ProcessSnapshot = HashMap<i32, ProcessInfo>;
 pub type SnapshotReader = fn() -> Result<ProcessSnapshot, NativeError>;
+/// Reads the processes that can belong to a tree of the followed ones. It may
+/// leave out the others.
+pub type TreeReader = Box<dyn FnMut(&HashSet<i32>) -> Result<ProcessSnapshot, NativeError> + Send>;
 
-pub type ParentReader = fn() -> Result<std::collections::HashSet<i32>, NativeError>;
+pub type ParentReader = fn() -> Result<HashSet<i32>, NativeError>;
 
 pub trait ProcessTable {
     fn parent_pids(&self) -> Option<ParentReader> {
@@ -90,6 +93,12 @@ pub trait ProcessTable {
     /// Native readers can run without borrowing the local process table.
     fn snapshot_reader(&self) -> Option<SnapshotReader> {
         None
+    }
+
+    /// Keeps what it learned between two reads, so each scanner needs its own.
+    fn tree_reader(&self) -> Option<TreeReader> {
+        let read = self.snapshot_reader()?;
+        Some(Box::new(move |_| read()))
     }
 }
 
@@ -182,6 +191,11 @@ impl ProcessTable for LibcNative {
 
     fn snapshot_reader(&self) -> Option<SnapshotReader> {
         Some(process_snapshot)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn tree_reader(&self) -> Option<TreeReader> {
+        Some(linux::tree_reader())
     }
 }
 

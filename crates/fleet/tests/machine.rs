@@ -16,7 +16,7 @@ mod support;
 use common::support::run;
 #[cfg(target_os = "linux")]
 use common::temp_dir;
-use fleet::config::schema::ProjectSpec;
+use fleet::config::schema::{HarnessKind, ProjectSpec};
 use fleet::daemon::machine::Machine;
 use fleet::daemon::socket::CallError;
 #[cfg(target_os = "linux")]
@@ -25,6 +25,7 @@ use fleet::storage::db::{ThreadFields, ThreadState};
 use machines::{machine, web};
 use serde_json::{Value, json};
 use std::fs;
+use std::path::Path;
 use support::{Env, as_session, git, owner, params, setup};
 
 fn ask(env: &Env, dispatch: &str, more: &[(&str, Value)]) -> Value {
@@ -117,6 +118,34 @@ fn tells_what_the_machine_has_left_what_runs_on_it_and_the_repos_of_the_project(
             .unwrap();
         assert_eq!(target("p1").await["running"], 0, "a sleeping one");
         assert!(here.read(None).await.is_err(), "a project is needed");
+    });
+}
+
+// it: offers no repo that Claude Code would ask to trust, and offers it once trusted
+#[test]
+fn offers_no_repo_that_claude_code_would_ask_to_trust_and_offers_it_once_trusted() {
+    run(async {
+        let (mut project, _) = web();
+        let env = setup(vec![project.clone()]);
+        let asked = json!({ "project": "p1" });
+        let file = Path::new(&env.dir).join(".claude.json");
+        let trusted = |repo: &str, yes: bool| {
+            let config = json!({ "projects": { repo: { "hasTrustDialogAccepted": yes } } });
+            fs::write(&file, config.to_string()).unwrap();
+        };
+        let repo = project.repos[0].clone();
+        for (kind, on, yes, repos) in [
+            (HarnessKind::Claude, "/elsewhere", true, json!([])),
+            (HarnessKind::Claude, &repo, false, json!([])),
+            (HarnessKind::Codex, &repo, false, json!(["acme/web"])),
+            (HarnessKind::Claude, &repo, true, json!(["acme/web"])),
+        ] {
+            trusted(on, yes);
+            project.thread_harness.kind = kind;
+            let here = machine(&env, vec![project.clone()]);
+            let read = here.read(Some(&asked)).await.unwrap();
+            assert_eq!(read["target"]["projects"], json!({ "p1": repos }));
+        }
     });
 }
 

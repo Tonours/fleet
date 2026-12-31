@@ -7,14 +7,15 @@ use super::machine_link::MAX_REPLY;
 use super::placement::Reading;
 use super::socket::{CallError, CallResult};
 use super::threads::{Threads, github_origin};
-use crate::config::schema::ProjectCatalog;
+use crate::config::schema::{HarnessKind, ProjectCatalog};
+use crate::harness::trust::TrustReader;
 use crate::host::load::{self, Load};
 use crate::storage::db::board_rows::BoardRows;
 use crate::storage::db::{QuestionFrom, Receipt, Storage, ThreadRecord};
 use crate::time::{iso_string, now_ms};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 
 pub const READ: &str = "machine-read";
@@ -67,27 +68,10 @@ pub struct Machine {
     pub git: String,
     pub proc: PathBuf,
     pub data: PathBuf,
+    pub trust: TrustReader,
 }
 
 impl Machine {
-    pub fn new(
-        threads: Rc<Threads>,
-        storage: Rc<Storage>,
-        projects: ProjectCatalog,
-        git: &str,
-        proc: &Path,
-        data: &Path,
-    ) -> Self {
-        Self {
-            threads,
-            storage,
-            projects,
-            git: git.to_string(),
-            proc: proc.to_path_buf(),
-            data: data.to_path_buf(),
-        }
-    }
-
     /// This machine as a target for a start in `project`.
     pub async fn reading(&self, name: &str, project: &str) -> CallResult<Reading> {
         Ok(Reading {
@@ -104,13 +88,18 @@ impl Machine {
     }
 
     /// The project with its repos as `owner/name`, or nothing when it is
-    /// unknown here. A repo without a GitHub origin is left out.
+    /// unknown here. A repo without a GitHub origin is left out, and so is one
+    /// that Claude Code would stop on to ask whether it is trusted.
     async fn origins(&self, project: &str) -> BTreeMap<String, Vec<String>> {
         let Some(spec) = self.projects.get(project) else {
             return BTreeMap::new();
         };
+        let untrusted = match spec.thread_harness.kind {
+            HarnessKind::Claude => self.trust.untrusted(&spec.repos),
+            _ => Vec::new(),
+        };
         let mut origins = Vec::new();
-        for repo in &spec.repos {
+        for repo in spec.repos.iter().filter(|repo| !untrusted.contains(repo)) {
             origins.extend(github_origin(&self.git, repo).await);
         }
         BTreeMap::from([(project.to_string(), origins)])

@@ -8,6 +8,7 @@ use crate::support::{Env, git, project_with, repos};
 use crate::{fixtures, platform};
 use fleet::config::schema::ProjectSpec;
 use fleet::daemon::machine::Machine;
+use fleet::harness::trust::create_trust_reader;
 #[cfg(target_os = "linux")]
 use serde_json::{Value, json};
 use std::fs;
@@ -41,15 +42,16 @@ pub fn proc(dir: &Path) -> PathBuf {
 }
 
 pub fn machine(env: &Env, projects: Vec<ProjectSpec>) -> Machine {
-    let proc = proc(Path::new(&env.dir));
-    Machine::new(
-        Rc::clone(&env.threads),
-        Rc::clone(&env.storage),
-        projects.into(),
-        git_path(),
-        &proc,
-        Path::new(&env.dir),
-    )
+    let dir = Path::new(&env.dir);
+    Machine {
+        threads: Rc::clone(&env.threads),
+        storage: Rc::clone(&env.storage),
+        projects: projects.into(),
+        git: git_path().to_string(),
+        proc: proc(dir),
+        data: dir.to_path_buf(),
+        trust: create_trust_reader(dir.join(".claude.json")),
+    }
 }
 
 /// A project `p1` and a real daemon's configuration, on its own fake herdr.
@@ -59,7 +61,7 @@ pub fn installed(root: &Path, herdr: &platform::FakeHerdr, more: &str, repo: &st
     fs::create_dir_all(&project).unwrap();
     Setup::with_fleet(write_fleet(FleetFixture {
         toml: Some(format!(
-            "timezone = \"Europe/Paris\"\n[binaries]\nnode = {:?}\nherdr = {:?}\nclaude = {:?}\n{more}",
+            "timezone = \"Europe/Paris\"\n[binaries]\nnode = {:?}\nherdr = {:?}\nclaude = {:?}\n[homes]\nclaude = {root:?}\n{more}",
             platform::node_path(),
             fixtures::bound_herdr(&herdr.binary, &herdr.dir),
             platform::install_fake_harness(root),

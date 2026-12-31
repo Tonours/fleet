@@ -23,7 +23,7 @@ import {
   subjects,
   texts,
 } from './beside';
-import { afterWorkspaceResize, faint, filled, headline, inSight, poll, request, scrolls, seedMessages, shapes, tab, tinted, unmarked } from './rig';
+import { afterWorkspaceResize, faint, filled, headline, here, inSight, poll, request, scrolls, seedMessages, shapes, tinted, today, unmarked } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris', viewport: { width: 1512, height: 944 } });
 test.beforeEach(({ page }) => page.clock.install({ time: now }));
@@ -189,7 +189,7 @@ test('The digits answer from the page of the one that asks, and from no other na
   await expect(key).toBeHidden();
   await page.keyboard.press('3');
   await page.keyboard.press('1');
-  await expect(headline(page), '1 goes to the question').toBeFocused();
+  await expect(choice(page, 1), '1 goes back to the answer that they chose there').toBeFocused();
   await expect(name(page)).toHaveText('Iris');
   await expect(choice(page, 1)).toBeChecked();
   await page.keyboard.press('2');
@@ -1223,7 +1223,7 @@ test('Escape leaves one thing at a time, and keeps what was picked and written',
   await expect(subjects(page), 'the list was opened before').toHaveCount(0);
   await name(page).focus();
   await page.keyboard.press('Escape');
-  await expect(tab(page, 'Aujourd’hui'), 'nothing is left to close').toHaveAttribute('aria-current', 'page');
+  await expect(today(page), 'nothing is left to close').toHaveAttribute('aria-current', 'page');
   await page.keyboard.press('f');
   await expect(name(page), 'the subject at rest cannot be closed').toHaveText('Reparer la ci');
   await expect(choice(page, 1)).toBeChecked();
@@ -1989,7 +1989,7 @@ for (const [what, dialogue] of [['has nothing to sum up', true], ['has no conver
     await expect(name(page)).toHaveText('Nora');
     for (let i = 0; i < 2; i++) await page.keyboard.press('Escape');
     /** The second one has nothing left to close: it goes to the day. */
-    await expect(tab(page, 'Aujourd’hui')).toHaveAttribute('aria-current', 'page');
+    await expect(here(page)).toHaveText(/^Aujourd’hui/);
     await page.keyboard.press('f');
     await expect(name(page)).toHaveText('Reparer la ci');
     await expect(all).toBeVisible();

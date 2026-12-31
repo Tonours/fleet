@@ -7,6 +7,7 @@ import {
   RETIRED_SCENES,
   SIZES,
   THEMES,
+  WORKS_SCENES,
   detectManifest,
   expectedManifestScenes,
   planComparison,
@@ -64,6 +65,8 @@ test('manifests use stable roles, detect exact navigation layouts and reject unk
   assert.equal(detectManifest(['Fil', 'Avec Fleet', 'Flotte', 'Mes PR', 'Reviews']), MANIFESTS['five-space']);
   assert.equal(detectManifest(['Fleet', 'Mes PR', 'Reviews']), MANIFESTS['three-space']);
   assert.equal(detectManifest(['Aujourd’hui', 'Fleet', 'Mes PR', 'Reviews']), MANIFESTS['four-space']);
+  assert.equal(detectManifest(['Aujourd’hui', 'Fleet', 'Mes PR', 'Reviews'], 'Travaux ouverts'), MANIFESTS['in-hand']);
+  assert.throws(() => detectManifest(['Aujourd’hui', 'Fleet', 'Mes PR'], 'Travaux ouverts'), /Unknown desktop navigation layout/);
   assert.throws(() => detectManifest([]), /Empty navigation/);
   assert.throws(() => detectManifest(['Fleet', 'Mes PR']), /Unknown desktop navigation layout/);
   assert.throws(() => detectManifest(['Mes PR', 'Fleet', 'Reviews']), /Unknown desktop navigation layout/);
@@ -302,4 +305,19 @@ test('the day is added to the three spaces, which are still compared one by one'
   );
   assert.throws(() => planComparison({ baseManifest: MANIFESTS['five-space'], headManifest, baseScenes: expectedManifestScenes(MANIFESTS['five-space']), headScenes }), /Unsupported manifest transition/);
   assert.throws(() => planComparison({ baseManifest, headManifest, baseScenes, headScenes, addedMap: {} }), /Unmapped added scene role: day/);
+});
+
+test('the works in hand are added to the four spaces, which stay behind another bar', () => {
+  const [baseManifest, headManifest] = [MANIFESTS['four-space'], MANIFESTS['in-hand']];
+  assert.deepEqual(headManifest.spaces, baseManifest.spaces);
+  assert.notEqual(headManifest.bar, baseManifest.bar);
+  const [baseScenes, headScenes] = [baseManifest, headManifest].map((manifest) => expectedManifestScenes(manifest, SIZES, THEMES));
+  const plan = planComparison({ baseManifest, headManifest, baseScenes, headScenes });
+  assert.equal(plan.reviewRequired, true);
+  assert.deepEqual(plan.comparable, [...baseScenes].sort());
+  assert.deepEqual(plan.retired, {});
+  assert.deepEqual(Object.keys(plan.added), Object.keys(WORKS_SCENES));
+  assert.equal(plan.added.works.scenes.length, SIZES.length * THEMES.length);
+  const result = evaluateComparison({ plan, repeatCounts: zeroCounts(baseScenes), headRepeatCounts: zeroCounts(headScenes), changeCounts: zeroCounts(plan.comparable) });
+  assert.equal(comparisonExitCode(result), 2);
 });

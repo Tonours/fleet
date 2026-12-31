@@ -62,7 +62,7 @@ export const Caution = ({ tone, children }: { tone: 'warning' | 'destructive'; c
 
 /** What goes on after an act, and whether one can leave. */
 const goesOn: Partial<Record<Act['act'], string>> = {
-  start: 'Fleet écrit ton travail. Tu peux aller ailleurs, il apparaîtra tout seul dans Usine.',
+  start: 'Fleet écrit ton travail. Tu peux aller ailleurs, il apparaîtra tout seul dans son onglet.',
   retry: 'Fleet relance cet ordre. Tu peux aller ailleurs.',
   resume: 'Fleet reprend cet ordre. Tu peux aller ailleurs.',
   study: 'Fleet lance l’analyse. Tu peux aller ailleurs.',

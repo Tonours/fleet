@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { about, open, poll, stopped } from './rig';
+import { about, open, poll, stopped, visit } from './rig';
 import type { Reading } from '../src/desktop';
 import { personal, personalPage } from './personal';
 import { readAt } from './scenario';
@@ -688,7 +688,7 @@ test('G4 · a deliberate jump reveals the draft and returns to the comment after
   await expect(input).toBeFocused();
   expect(await main.evaluate(el => el.scrollTop)).toBe(0);
   await page.setViewportSize({ width: 900, height: 650 });
-  await page.getByRole('button', { name: /^Mes PR/ }).click();
+  await visit(page, 'Mes PR');
   await expect(origin).toBeFocused();
   await expect(origin).toBeInViewport({ ratio: 1 });
   await expect(page.getByText('Faut-il aussi masquer le raccourci ?')).toBeInViewport({ ratio: 1 });
@@ -697,7 +697,7 @@ test('G4 · a deliberate jump reveals the draft and returns to the comment after
   await origin.click();
   await expect(input).toHaveValue('À vérifier');
   await expect(input).toBeFocused();
-  await page.getByRole('button', { name: /^Mes PR/ }).click();
+  await visit(page, 'Mes PR');
   expect(Math.abs(await main.evaluate(el => el.scrollTop) - top)).toBeLessThanOrEqual(1);
   expect(rig.chat.state.dispatches).toBe(0);
 });
@@ -717,12 +717,12 @@ test('G4 · a removed origin never silently opens its neighbour', { tag: '@flow'
   await input.fill('Conserver cette note');
   removed = true;
   await rig.refresh();
-  await page.getByRole('button', { name: /^Mes PR/ }).click();
+  await visit(page, 'Mes PR');
   await expect(page.getByText(/atelier\/portail #42.*absente/)).toBeInViewport();
   await expect(page.getByRole('region', { name: 'Détail GitHub' })).toHaveCount(0);
   await page.getByRole('button', { name: /Navigation mobile/ }).click();
   await expect(page.getByRole('heading', { name: 'Navigation mobile' })).toBeVisible();
-  await page.getByRole('navigation', { name: 'Espaces' }).getByRole('button', { name: /^Fleet/ }).click();
+  await visit(page, 'Fleet');
   await expect(input).toHaveValue('Conserver cette note');
   await expect(about(page)).toContainText('PR #42');
 });
@@ -749,7 +749,7 @@ test('G4 · reflow keeps the same comment when the inspector no longer fits besi
   const before = await offset();
   await page.getByRole('button', { name: 'En parler à Fleet' }).click();
   await page.setViewportSize({ width: 900, height: 650 });
-  await page.getByRole('button', { name: /^Mes PR/ }).click();
+  await visit(page, 'Mes PR');
   await expect(comment).toBeInViewport({ ratio: 1 });
   await expect(comment).toBeFocused();
   expect(Math.abs(await offset() - before)).toBeLessThanOrEqual(1);
@@ -789,7 +789,7 @@ for (const changed of [false, true]) {
       await rig.refresh();
     }
     await page.setViewportSize({ width: 900, height: 650 });
-    await page.getByRole('button', { name: /^Mes PR/ }).click();
+    await visit(page, 'Mes PR');
     if (changed) {
       const warning = page.getByText(/La révision a changé.*commentaire/i);
       await expect(warning).toBeInViewport({ ratio: 1, timeout: 1800 });
@@ -800,7 +800,7 @@ for (const changed of [false, true]) {
       await expect(paragraph).toBeFocused();
       expect(Math.abs(await offset() - original)).toBeLessThanOrEqual(1);
     }
-    await page.getByRole('navigation', { name: 'Espaces' }).getByRole('button', { name: /^Fleet/ }).click();
+    await visit(page, 'Fleet');
     await expect(input).toHaveValue('Revoir la remarque 16.');
     expect(rig.chat.state.dispatches).toBe(0);
   });

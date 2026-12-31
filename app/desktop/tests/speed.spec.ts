@@ -333,17 +333,16 @@ for (const [size, sizes] of Object.entries(SIZES))
         keep('a key', ...(await page.evaluate(() => window.took)).slice(1));
         await field.fill('');
 
-        const space = (name: string) =>
-          page.evaluate((name) => {
-            const door = [...document.querySelectorAll<HTMLElement>('nav button')].find((one) => one.textContent?.startsWith(name))!;
+        const space = (key: string, name: string) =>
+          page.evaluate(([key, name]) => {
             const from = performance.now();
-            door.click();
+            document.body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
             return window.after(from, () => !!document.querySelector('nav [aria-current=page]')?.textContent?.startsWith(name) &&
               !!document.querySelector('[data-part=transcript]')?.getClientRects().length === (name === 'Fleet'));
-          }, name);
+          }, [key, name]);
         for (let turn = 0; turn < 6; turn++) {
-          await space('Mes PR');
-          keep('back to Fleet', await space('Fleet'));
+          await space('p', 'Mes PR');
+          keep('back to Fleet', await space('1', 'Fleet'));
         }
 
         for (let turn = 0; turn < 6; turn++) {

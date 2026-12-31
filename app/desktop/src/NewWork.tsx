@@ -7,7 +7,7 @@ import { Field, Textarea } from '#components/ui/textarea';
 import type { Scope } from './desktop';
 import { cachePrefix, composing, launches } from './dialogue';
 import { draftAt, Unkept } from './draft';
-import { expectationNames, type OrderRow } from './factory';
+import { expectationNames, titleOf, type OrderRow } from './factory';
 import { Caution, Named, useAct, useLine } from './FactoryLine';
 import { opens, slugOf, type Act } from './line';
 import { actOf, onToField } from './phone';
@@ -106,14 +106,14 @@ interface Known {
  * The launch of a work. It is held over its page, which can be left: who comes back finds it on its way, then what came
  * of it.
  */
-export function useLaunch(scope: Scope, started: (order: string) => void) {
+export function useLaunch(scope: Scope, started: (order: string, name: string) => void) {
   const written = writtenAt(scope);
   const typed = useRef<Typed>(null);
   const [sent, setSent] = useState<{ project?: string } & Known>({ projects: [], orders: [] });
   const { send, ...answer } = useAct(scope, (order) => {
     const writtenSince = written.get() !== typed.current;
     if (!writtenSince) written.set(null);
-    started(order);
+    started(order, titleOf(typed.current!.task) || nameOf(typed.current!.slug));
   });
   return {
     ...answer,

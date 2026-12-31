@@ -1,7 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
-import { appWindow, choose, focusMark, menu, open, reviewChoices, source, stopped, talk, tool } from './rig';
+import { appWindow, choose, focusMark, here, menu, open, reviewChoices, source, stopped, talk, tool, visit } from './rig';
 
-const here = (page: Page) => page.getByRole('navigation', { name: 'Espaces' }).locator('[aria-current=page]');
 const help = (page: Page) => page.getByRole('dialog', { name: 'Raccourcis' });
 const letters = (page: Page) => help(page).getByRole('checkbox', { name: /Raccourcis à une touche/ });
 const card = (page: Page) => page.locator('[data-part=ask-decision]');
@@ -49,6 +48,7 @@ test('2.1.4 · single-key shortcuts turn off, and stay off', { tag: '@flow' }, a
   await expect(card(page).getByRole('radio').nth(1)).toBeChecked();
 
   await page.reload();
+  await visit(page, 'Fleet');
   await expect(card(page)).toBeVisible();
   await silent();
 

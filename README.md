@@ -121,7 +121,7 @@ Fleet Desktop is an optional window on the same daemon. Its interface is in Fren
 | **Mes PR** | `2` | See which of your PRs can move and what blocks the others. |
 | **Reviews** | `3` | Handle the PRs that colleagues sent you. |
 
-With [orders](docs/factory.md), **Usine** takes `2`: **Mes PR** has `3` and **Reviews** `4`.
+**Aujourd’hui** comes first along the top, then each work that you open. The other spaces are under **Autres vues**. With [orders](docs/factory.md), **Usine** takes `2`: **Mes PR** has `3` and **Reviews** `4`.
 
 [Install it](#install-fleet-desktop) from the latest release. [Fleet Desktop](docs/desktop.md) is its guide, with a demo on synthetic data that runs without fleet installed.
 

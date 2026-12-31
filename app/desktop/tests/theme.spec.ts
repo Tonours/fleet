@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { personal } from './personal';
 import { entries } from './queue';
-import { choose, faint, filled, find, focusMark, open, plus, seedMessages, shapes, source, tinted, tour, unmarked } from './rig';
+import { choose, faint, filled, find, focusMark, open, places, plus, seedMessages, shapes, source, tinted, today, tour, unmarked, visit } from './rig';
 import { syntheticProfileOption } from './scenario';
 
 /** The colours the system and the top layer really use. */
@@ -265,32 +265,32 @@ test(
     for (const corner of ['0px', '5%'])
       expect(await fault(`${mark} { border-radius: ${corner} !important }`, shapes)).toEqual([expect.stringContaining('coin ' + corner)]);
     // Each one is measured twice: as the window comes, then for a system that asks for more contrast.
-    const search = '[aria-label=Rechercher]:focus-visible';
+    const search = '[aria-label=Chercher]:focus-visible';
     expect(await fault(`${search} { outline: none !important }`, unmarked)).toEqual([
-      'Rechercher · sans anneau',
-      'Rechercher · sans anneau',
+      'Chercher · sans anneau',
+      'Chercher · sans anneau',
     ]);
     for (const line of ['2px solid', '1px dashed'])
-      expect(await fault(`[aria-label=Rechercher] { outline: ${line} var(--ring) !important }`, unmarked)).toEqual([
-        'Rechercher · anneau sans clavier',
-        'Rechercher · anneau sans clavier',
+      expect(await fault(`[aria-label=Chercher] { outline: ${line} var(--ring) !important }`, unmarked)).toEqual([
+        'Chercher · anneau sans clavier',
+        'Chercher · anneau sans clavier',
       ]);
     expect(await fault(`${search} { opacity: 0.5 !important }`, unmarked)).toEqual([
-      expect.stringMatching(/^Rechercher · anneau pâle 2\.\d+$/),
+      expect.stringMatching(/^Chercher · anneau pâle 2\.\d+$/),
     ]);
     expect(await fault(`${search} { outline-color: var(--edge) !important }`, unmarked)).toEqual([
-      expect.stringMatching(/^Rechercher · anneau pâle 1\.\d+$/),
-      'Rechercher · sans anneau',
+      expect.stringMatching(/^Chercher · anneau pâle 1\.\d+$/),
+      'Chercher · sans anneau',
     ]);
     expect(await fault(`${search} { outline-offset: 2rem !important }`, unmarked)).toEqual([
-      'Rechercher · anneau coupé',
-      'Rechercher · anneau coupé',
+      'Chercher · anneau coupé',
+      'Chercher · anneau coupé',
     ]);
     // Whole in a scroller that goes on, a control stays where it is, and the side of its ring stays hidden.
     const goesOn =
       '#spaces { display: flex !important; width: 12rem; padding: 1rem 0 1rem 1rem; overflow-x: auto } #spaces > nav { display: none !important }' +
       '#spaces > button { flex: none !important; width: 11rem !important; margin: 0 !important } #spaces::after { content: ""; flex: none; width: 5rem }';
-    expect(await fault(goesOn, unmarked)).toEqual(['Rechercher · anneau coupé', 'Rechercher · anneau coupé']);
+    expect(await fault(goesOn, unmarked)).toEqual(['Chercher · anneau coupé', 'Chercher · anneau coupé']);
     // The ring of a line is drawn over it, past its two sides.
     expect(await fault('.bleed::after { opacity: 0.5 !important }', unmarked)).toEqual([expect.stringMatching(/ · anneau pâle 2\.\d+$/)]);
     const over = '.bleed { background: #b4b4b4 !important; outline-color: var(--foreground) !important } .bleed::after { opacity: 0.55 !important }';
@@ -311,7 +311,7 @@ for (const [reducedMotion, times] of [
   test(`What the hand leaves takes 100 ms, what arrives takes 180 ms, the keyboard never waits, ${reducedMotion}`, { tag: '@flow' }, async ({ page }) => {
     await page.emulateMedia({ reducedMotion });
     await open(page, undefined, true, true);
-    const search = page.getByRole('button', { name: 'Rechercher' });
+    const search = page.getByRole('button', { name: 'Chercher' });
     const lasts = (el: Element) => getComputedStyle(el).transitionDuration;
     expect(await search.evaluate(lasts)).toBe('0s');
     await search.evaluate((el) => el.setAttribute('data-back', ''));
@@ -378,29 +378,25 @@ test('A dialog rises, a menu comes from the edge it hangs on, and both can be re
   await expect(dialog).toHaveCount(0);
 });
 
-test('The line under a space slides for the pointer alone, and nothing arrives twice', { tag: '@flow' }, async ({ page }) => {
+test('The place that shows has the ground of its page at once, and nothing arrives twice', { tag: '@flow' }, async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await page.addInitScript(() => {
-    const animate = Element.prototype.animate;
-    Element.prototype.animate = function (...how) {
-      if (this.matches('[data-part=here]')) document.body.dataset.slid = String(Number(document.body.dataset.slid ?? 0) + 1);
-      return animate.apply(this, how);
-    };
-  });
   await open(page);
-  const tab = (name: string) => page.getByRole('navigation', { name: 'Espaces' }).getByRole('button', { name, exact: true });
-  /** The window opens on the day, and `open` goes to Fleet by a click. */
-  const opened = await page.evaluate(() => Number(document.body.dataset.slid ?? 0));
-  const slid = () => page.evaluate((opened) => Number(document.body.dataset.slid ?? 0) - opened, opened);
-  await tab('Mes PR').click();
-  expect(await slid()).toBe(1);
-  await tab('Reviews').press('Enter');
-  await expect(tab('Reviews')).toHaveAttribute('aria-current', 'page');
-  expect(await slid()).toBe(1);
-  await tab('Fleet').click();
+  /** What moves is not the shade of the press, which goes back on the place that is left too. */
+  const lit = () =>
+    places(page).evaluate((bar) => ({
+      grounds: [...bar.querySelectorAll('.tab')].map((one) => getComputedStyle(one).backgroundColor === getComputedStyle(document.body).backgroundColor),
+      moves: bar.getAnimations({ subtree: true }).filter((one) => (one.effect as KeyframeEffect).target!.closest('.tab') && Reflect.get(one, 'transitionProperty') !== '--shade').length,
+    }));
+  for (const act of ['click', 'press'] as const) {
+    await visit(page, 'Mes PR');
+    expect(await lit(), 'the day, then a view').toEqual({ grounds: [false, true], moves: 0 });
+    await (act === 'click' ? today(page).click() : today(page).press('Enter'));
+    expect(await lit(), `the day after a ${act}`).toEqual({ grounds: [true], moves: 0 });
+  }
+  await visit(page, 'Fleet');
   await expect(page.locator('.appear').filter({ visible: true })).toHaveCount(0);
-  await tab('Mes PR').click();
-  await tab('Fleet').click();
+  await visit(page, 'Mes PR');
+  await visit(page, 'Fleet');
   const arriving = () =>
     page.evaluate(() => document.getAnimations().filter((one) => one instanceof CSSAnimation && one.animationName === 'appear').length);
   expect(await arriving()).toBe(0);

@@ -359,6 +359,7 @@ export function Reviews({
   loaded,
   jump,
   readAnother,
+  chose,
   talkAbout,
 }: Scope & {
   retry: () => void;
@@ -368,6 +369,8 @@ export function Reviews({
   jump?: { target?: string };
   /** Called when this space shows another review than the last one read. */
   readAnother: () => void;
+  /** The owner chooses another review. */
+  chose: () => void;
   talkAbout?: DiscussionAction;
 }) {
   const desktop = useDesktop();
@@ -510,10 +513,12 @@ export function Reviews({
   function search(text: string) {
     setQuery(text);
     setSelectedPull('');
+    chose();
   }
   function filter(check: boolean) {
     setOnlyCheck(check);
     setSelectedPull('');
+    chose();
   }
   const byState = (attentionCount > 0 || onlyCheck) && (
     <div role="group" aria-label="Filtrer par état" className="flex w-fit max-w-full flex-wrap rounded-md bg-accent p-0.5">
@@ -603,7 +608,10 @@ export function Reviews({
                           size="row"
                           aria-current={activeRow ? 'true' : undefined}
                           className="desk-row"
-                          onClick={() => setSelectedPull(key)}
+                          onClick={() => {
+                            setSelectedPull(key);
+                            if (!activeRow) chose();
+                          }}
                         >
                           <span className="flex items-baseline justify-between gap-2 text-xs text-muted-foreground">
                             <span className="min-w-0">{item.group.repo}</span>

@@ -1,7 +1,7 @@
 import { hand } from './loop';
 
 /** What changes under the pointer. The name of an order gives its press to its line. */
-const shown = 'button:not(.order-pick), a, summary, select, .choice-row, .order-row, [role=option], [role^=menuitem], [role=separator]';
+const shown = 'button:not(.order-pick), a, summary, select, .tab, .choice-row, .order-row, [role=option], [role^=menuitem], [role=separator]';
 const pressable = 'button, a, summary, .choice-row:not(:has(textarea)), [role=option], [role^=menuitem]';
 const off = ':disabled, [aria-disabled=true], :has(> [aria-disabled=true])';
 /** A scroll starts on one of these too: a finger holds it this long before it is a press. */

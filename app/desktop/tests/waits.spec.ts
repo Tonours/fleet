@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { beside, cause, day, morning, name, now as today, place } from './beside';
 import { order } from './factory';
-import { find, open, request } from './rig';
+import { find, open, request, visit } from './rig';
 import type { FullOrder, Improvement, Study } from '../src/factory';
 
 test.use({ timezoneId: 'Europe/Paris' });
@@ -23,7 +23,7 @@ async function factory(page: Page, orders: FullOrder[] = [stopped()], study?: St
     now,
     prepare: ({ factory }) => void Object.assign(factory, { enabled: true, acts: true, orders, study }),
   });
-  await page.getByRole('navigation', { name: 'Espaces' }).getByRole('button', { name: /^Usine/ }).click();
+  await visit(page, 'Usine');
   return rig;
 }
 /** From here on, a test moves the clock of the window by hand. */

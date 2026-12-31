@@ -70,7 +70,7 @@ for (const [width, height] of [
           message: 'Un tour venu d’ailleurs',
         },
       });
-      await rig.refresh();
+      await poll(page);
       await expect(turns.last()).toContainText('Un tour venu d’ailleurs');
       await expect(page.getByText('Messages précédents')).toBeAttached();
       await expect(turns).toHaveCount(20);
@@ -80,8 +80,9 @@ for (const [width, height] of [
       const bottom = await page.locator('[data-part=composer]').evaluate((el) => el.getBoundingClientRect().bottom);
       const mainBottom = await page.getByRole('main').evaluate((el) => el.getBoundingClientRect().bottom);
       expect(Math.abs(bottom - mainBottom)).toBeLessThan(1.5);
-      // Nothing is under the field, at any width.
-      expect(Math.abs(bottom - height)).toBeLessThan(1.5);
+      // Nothing is under the field, at any width, but the bar of a phone.
+      const bar = await page.getByRole('banner').evaluate((el) => el.getBoundingClientRect().top);
+      expect(Math.abs(bottom - (width === 360 ? bar : height))).toBeLessThan(1.5);
 
       // Enter sends directly; Shift+Enter adds a newline.
       await composer(page).fill('Première ligne');

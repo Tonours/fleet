@@ -8,6 +8,7 @@ const RESET_MARGIN_MS: i64 = 5_000;
 thread_local! {
     static PAUSED_UNTIL: Cell<i64> = const { Cell::new(0) };
     static RESETS_AT: Cell<i64> = const { Cell::new(0) };
+    static SECONDARY_UNTIL: Cell<i64> = const { Cell::new(0) };
 }
 
 /// When GitHub said that the hourly budget comes back.
@@ -18,15 +19,21 @@ pub fn resets_at(iso: &str) {
 }
 
 /// A fixed while, or less when the hourly budget is back before it. A secondary
-/// limit has no such time.
+/// limit has no such time, and a refusal of the other kind does not shorten it.
 fn pause_end(secondary: bool) -> i64 {
     let now = now_ms();
-    let reset = RESETS_AT.get();
-    if secondary || reset <= now {
-        now + PAUSE_MS
-    } else {
-        (reset + RESET_MARGIN_MS).min(now + PAUSE_MS)
+    let longest = now + PAUSE_MS;
+    if secondary {
+        SECONDARY_UNTIL.set(longest);
+        return longest;
     }
+    let back = RESETS_AT.get() + RESET_MARGIN_MS;
+    let until = if back > now {
+        back.min(longest)
+    } else {
+        longest
+    };
+    until.max(SECONDARY_UNTIL.get())
 }
 
 pub fn paused() -> bool {

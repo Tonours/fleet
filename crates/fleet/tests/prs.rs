@@ -1267,7 +1267,9 @@ fn reads_github_again_when_its_hourly_budget_is_back() {
     skew_clock(3 * 60_000);
     assert!(gh::paused());
     let _ = gh::checked(spent(), log);
-    skew_clock(66_000);
+    skew_clock(61_000);
+    let _ = gh::checked(spent(), log);
+    skew_clock(5_000);
     assert!(!gh::paused());
 
     let _ = gh::checked(spent(), log);
@@ -1278,6 +1280,7 @@ fn reads_github_again_when_its_hourly_budget_is_back() {
 
     gh::resets_at(&iso_string(now_ms() + 60_000));
     let _ = gh::checked(Err("You have exceeded a secondary rate limit.".into()), log);
+    let _ = gh::checked(spent(), log);
     skew_clock(2 * 60_000);
     assert!(gh::paused());
 }

@@ -295,6 +295,8 @@ test(
     await page.keyboard.press('0');
     for (const width of [360, 390, 1280]) {
       await page.setViewportSize({ width, height: 800 });
+      // The button moves between the day's header and the bar at this breakpoint.
+      await afterWorkspaceResize(page);
       const at = await source(page).locator('[data-part=late-dot]').evaluate((mark) => {
         const name = mark.nextElementSibling!;
         return {

@@ -162,6 +162,9 @@ for (const [name, trigger, what, zIndex, line] of [
     // The page behind it answers.
     await visit(page, 'Mes PR');
     await expect(here(page)).toHaveText(/^Mes PR/);
+    // The view can change before its menu unmounts. Release both paused
+    // fades together, once the menu has left its own picture.
+    await expect(left(page)).toHaveCount(2);
     await letGo(page);
     await expect(left(page)).toHaveCount(0);
     // With less motion asked, nothing is left.

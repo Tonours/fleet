@@ -125,11 +125,29 @@ export function useLarger(field: RefObject<HTMLTextAreaElement | null>, text: st
   const body = said?.body;
   const excerpt = useMemo(() => body && endOf(body), [body]);
   const offered = long.test(text);
+  const grip = useRef<HTMLSpanElement>(null);
   return {
     sent: () => set(0),
     /** For the box. */
     box: {
       'data-larger': large || undefined,
+      /** A tap on the first line still reaches its letter. Only a drag that starts on the grip takes the finger. */
+      onTouchStart({ touches }: TouchEvent) {
+        if (touches.length !== 1 || !grip.current) return;
+        const { clientX: x, clientY: y } = touches[0];
+        const { left, top, right, bottom } = grip.current.getBoundingClientRect();
+        if (x < left || x >= right || y < top || y >= bottom) return;
+        let way = 0;
+        heed(touches[0], (e) => {
+          if (e.type === 'touchcancel' || !field.current) return;
+          if (way < -chosen) turn(true);
+          else if (way > chosen && large) turn(false);
+          else if (way > chosen) field.current.blur();
+        }, ({ clientX, clientY }, e) => {
+          if (e.cancelable) e.preventDefault();
+          way = Math.abs(clientY - y) > Math.abs(clientX - x) ? clientY - y : 0;
+        }, false);
+      },
       onKeyDown(e: KeyboardEvent) {
         if (!large || e.key !== 'Escape' || composing(e.nativeEvent) || !e.currentTarget.contains(e.target as Node)) return;
         e.preventDefault();
@@ -146,20 +164,8 @@ export function useLarger(field: RefObject<HTMLTextAreaElement | null>, text: st
           <span
             aria-hidden
             data-part="grip"
-            className="absolute inset-x-0 top-0 z-1 mx-auto hidden h-5 w-18 touch-none after:absolute after:inset-x-4.5 after:top-1 after:h-1 after:rounded-full after:bg-rest upright:block"
-            onTouchStart={({ touches }: TouchEvent) => {
-              const { clientX: x, clientY: y } = touches[0];
-              let way = 0;
-              if (touches.length > 1) return;
-              heed(touches[0], (e) => {
-                if (e.type === 'touchcancel' || !field.current) return;
-                if (way < -chosen) turn(true);
-                else if (way > chosen && large) turn(false);
-                else if (way > chosen) field.current?.blur();
-              }, ({ clientX, clientY }) => {
-                way = Math.abs(clientY - y) > Math.abs(clientX - x) ? clientY - y : 0;
-              });
-            }}
+            className="absolute inset-x-0 top-0 z-1 mx-auto hidden h-5 w-18 pointer-events-none after:absolute after:inset-x-4.5 after:top-1 after:h-1 after:rounded-full after:bg-rest upright:block"
+            ref={grip}
           />
         )}
         {said && excerpt && (

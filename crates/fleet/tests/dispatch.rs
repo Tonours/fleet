@@ -1403,7 +1403,7 @@ impl Pair {
 /// Starts `one` here, then `two`, which leaves for `mini`.
 #[cfg(target_os = "linux")]
 async fn start_one_here_and_one_there(hub: &std::path::Path) {
-    let stays = params(&[("slug", json!("one")), ("done", json!("it works"))]);
+    let stays = params(&[("slug", json!("one")), ("plan", json!(true))]);
     let leaves = params(&[("slug", json!("two"))]);
     for start in [stays, leaves] {
         let reply = request(hub, "thread-start", start).await;

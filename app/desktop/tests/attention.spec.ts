@@ -20,6 +20,8 @@ import {
 import { personal } from './personal';
 import type { Reading } from '../src/desktop';
 
+test.use({ timezoneId: 'Europe/Paris' });
+
 const nav = (page: Page) => page.getByRole('navigation', { name: 'Espaces' });
 /** How fresh the source is, on its button. */
 const fresh = (page: Page, state: string) =>

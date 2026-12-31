@@ -8,6 +8,7 @@ import {
   choose, faint, filled, find, finish, headline, here, machine, menu, moves, open, poll, pressTool, raw, recall, scrolls, seedMessages, shapes, source, still,
   tinted, unmarked, visit,
 } from './rig';
+import { title as opened } from './sheet';
 
 test.use({ timezoneId: 'Europe/Paris' });
 
@@ -88,7 +89,7 @@ test('The menu leads to the page of a machine: how it is, what it works on, and 
 
 /** What a work opens, the place that it takes in the bar, and what shows it. */
 const opens: [words: string, where: string, shows: (page: Page) => Promise<void>][] = [
-  ['Thème sombre', 'Thème sombre du site', (page) => expect(factory(page).locator('[data-item][aria-current=true]')).toHaveText(/Thème sombre/)],
+  ['Thème sombre', 'Thème sombre du site', (page) => expect(opened(page)).toHaveText('Thème sombre du site')],
   ['Navigation au clavier', 'Navigation au clavier', (page) => expect(name(page)).toHaveText('Navigation au clavier')],
   ['Reparer la ci', 'Fleet', (page) => expect(page.locator('main [data-part=ask-decision]').getByRole('radio').first()).toBeVisible()],
 ];
@@ -666,7 +667,7 @@ test.describe('on a phone', () => {
     await sheet.getByRole('menuitem').first().tap();
     await expect(sheet).toHaveCount(0);
     await expect(pane(page)).toHaveCount(0);
-    await expect(factory(page).locator('[data-item][aria-current=true]')).toContainText('Garder la session ouverte');
+    await expect(opened(page)).toHaveText('Garder la session ouverte');
     await goBack(page);
     await expect(row).toBeFocused();
   });
@@ -710,7 +711,7 @@ test.describe('on a phone', () => {
     await expect.poll(() => names(page)).toHaveLength(11);
     const last = work(page, (await names(page))[10]);
     await last.tap();
-    await expect(factory(page)).toBeVisible();
+    await expect(opened(page)).toBeVisible();
     await goBack(page);
     await expect(last).toBeFocused();
     await expect(last).toBeInViewport({ ratio: 1 });
@@ -727,7 +728,7 @@ test.describe('on a phone', () => {
     chat.factory.orders = [...crowd(9), one('tva', 'building', 'Arrondir la TVA')];
     await expect.poll(() => names(page)).toHaveLength(10);
     await ninth.tap();
-    await expect(factory(page)).toBeVisible();
+    await expect(opened(page)).toBeVisible();
     await goBack(page);
     await expect(ninth).toBeFocused();
     await expect(ninth).toBeInViewport({ ratio: 1 });

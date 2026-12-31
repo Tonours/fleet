@@ -1,0 +1,398 @@
+import { ChevronDown, MessageSquare, X } from 'lucide-react';
+import { useId, useLayoutEffect, useRef, type ReactElement, type ReactNode, type Ref, type RefObject } from 'react';
+import { FootLine } from '#components/foot-line';
+import { StatusLabel, StatusMark } from '#components/status-label';
+import { Stopped } from '#components/stopped';
+import { Button, firstClick, useFalls } from '#components/ui/button';
+import { cn } from '#lib/utils';
+import { AgentField, halts, targetOf, useAgentDialogue } from './AgentDialogue';
+import { movement } from './beside';
+import { dated } from './board';
+import { isFinished, type Member, type Scope } from './desktop';
+import type { AgentTarget } from './dialogue';
+import { asks, cautionOf, flowOf, optionalOf, remarksLeft, weakness, type State } from './flow';
+import { pieceName, remarksOf, sinceOf, span, type FullOrder, type OrderRow } from './factory';
+import type { OrderActs } from './FactoryLine';
+import { Markdown } from './Markdown';
+import { moving } from './motion';
+import { Live, PullButton, Sigil, Since } from './OrderFlow';
+import { Ring } from './Ring';
+import { useStill } from './still';
+import { AtRest, Clamped, Notice, Said } from './Subject';
+import { WaitingLine } from './waiting-line';
+import type { ChatReference } from './writing';
+
+/** What had the focus is gone from the page, or hidden in it. */
+export const adrift = () => document.activeElement === document.body || !document.activeElement?.getClientRects().length;
+
+/** Its agent, in a few words: what it does now, or what it waits for. It can go on with something else once it `gave` all. */
+function doing({ phase, who, tally: { ms } }: OrderRow, { act, mark, word }: State, member?: Member): Pick<State, 'mark' | 'word'> & { gave?: 'rests' | 'goes on' } {
+  if (phase === 'delivered' || act === 'Fusionner') {
+    if (member?.pane?.state === 'working') return { mark: 'running', word: 'Travaille encore', gave: 'goes on' };
+    const work = (['planning', 'building', 'checking', 'reviewing'] as const).reduce((sum, step) => sum + (ms[step] ?? 0), 0);
+    return { mark: 'success', word: work ? `A fini, ${span(work)} en tout` : 'A fini', gave: 'rests' };
+  }
+  if (act === 'Répondre') return { mark, word: 'Attend ta réponse' };
+  if (act === 'Trancher') return { mark: 'warning', word: 'Attend ta décision' };
+  if (who === 'github') return { mark, word: 'Attend les contrôles' };
+  return { mark, word };
+}
+
+interface Props {
+  scope: Scope;
+  /** Says whose talk it is, once the talk has the whole page of a phone. */
+  title: string;
+  order: OrderRow;
+  state: State;
+  /** Its agent, when Fleet sees it. */
+  member?: Member;
+  by: string;
+  skew: number;
+  offline: boolean;
+  shown: boolean;
+  /** Its whole talk is open, in the place of its last words. */
+  whole: boolean;
+  talk: (whole: boolean) => void;
+  /** Goes on with the Chief, with what the owner had written here. */
+  chief?: (words?: Partial<ChatReference>) => void;
+  /** Fleet has the message that the owner sent. */
+  onSent: () => void;
+  /** The page is small: its foot has one line, and its act or its field. */
+  folds: boolean;
+  /** Its foot has an act. */
+  acts: boolean;
+  /** It waits for its reply, or says why it did not leave. */
+  told: boolean;
+  field: RefObject<HTMLTextAreaElement | null>;
+  /** What stays at its top and at its bottom, for who measures them. */
+  head: Ref<HTMLElement>;
+  foot: Ref<HTMLDivElement>;
+  /** Where its talk goes on: at its end, on the page that a phone gives it. */
+  toEnd: () => void;
+  /** What is left to its owner. */
+  children: ReactNode;
+}
+
+/** At the right of an order: who works on it, what they say, and what is left to its owner. */
+export function Margin({ scope, title, order, state, member, by, skew, offline, shown, whole, talk, chief, onSent, folds, acts, told, field, head, foot, toEnd, children }: Props) {
+  const notes = useRef<HTMLDivElement>(null);
+  const still = useStill(notes);
+  const target = targetOf(scope, member?.generation ? { memberId: member.id, generation: member.generation, privateRoot: member.privateRoot ?? null } : null);
+  const open = order.closedAt === null;
+  const late = open && offline;
+  const { mark, word, gave } = late ? { mark: 'muted' as const, word: `${scope.lost ?? 'Hors connexion'}, état ${dated('de', scope.board.at, scope.board.at)}` } : doing(order, state, member);
+  return (
+    <aside aria-label="Son agent" className="order-margin">
+      <header ref={head} className="order-who">
+        <div>
+          {whole && <b data-part="whose">{title}</b>}
+          <b data-part="who">{by}</b>
+          {(target || whole) && (
+            <Button variant="ghost" className="px-2 py-1 text-[0.78125rem]/4.5 font-normal" onClick={() => talk(!whole)}>
+              {whole ? <X aria-hidden className="size-4" /> : <MessageSquare aria-hidden className="size-4" />}
+              {whole ? 'Fermer' : 'Échange'}
+              {whole && <span className="sr-only"> l’échange</span>}
+            </Button>
+          )}
+        </div>
+        <p>
+          <Sigil tone={mark} />
+          <span>{word}</span>
+          {open && !late && gave !== 'goes on' && <Since at={sinceOf(order)} skew={skew} ago={!!gave} />}
+        </p>
+        {open && !late && (order.who === 'agent' || gave === 'goes on') && <Live member={member} skew={skew} />}
+      </header>
+      <Talk
+        key={JSON.stringify(target)}
+        scope={scope}
+        target={target}
+        member={member}
+        name={by}
+        late={late}
+        shown={shown}
+        whole={whole}
+        talk={talk}
+        chief={chief}
+        onSent={onSent}
+        folds={folds}
+        acts={acts}
+        told={told}
+        notes={notes}
+        hold={still.hold}
+        toEnd={() => {
+          still.toEnd();
+          toEnd();
+        }}
+        field={field}
+        foot={foot}
+      >
+        {children}
+      </Talk>
+    </aside>
+  );
+}
+
+/** The words of an agent and the field to it. It holds for one exact agent. A letter draws nothing else again. */
+function Talk({ scope, target, member, name, late, shown, whole, talk, chief, onSent, folds, acts, told, notes, hold, toEnd, field, foot, children }: {
+  scope: Scope;
+  target: AgentTarget | null;
+  name: string;
+  /** Its words are those of an earlier hour. */
+  late: boolean;
+  notes: RefObject<HTMLDivElement | null>;
+  hold: () => void;
+} & Pick<Props, 'member' | 'shown' | 'whole' | 'talk' | 'chief' | 'onSent' | 'folds' | 'acts' | 'told' | 'toEnd' | 'field' | 'foot' | 'children'>) {
+  const now = scope.board.at;
+  const finished = !member || isFinished(member);
+  const stopped = scope.disabled || scope.board.paused ? `${scope.lost ?? 'Fleet en pause'} · Discussion suspendue.` : undefined;
+  const reads = shown && !stopped && !!target;
+  const live = shown && !!target && !finished;
+  const dialogue = useAgentDialogue({
+    scope, target, name, moved: member ? movement(member) : '', shown, reads, often: !finished, onSent, onReferenced() {},
+  });
+  const { entries, earlier, kept, take, pending, call, written, ready } = dialogue;
+  const focus = () => notes.current?.focus({ preventScroll: true });
+  const letters = useRef(written);
+  useLayoutEffect(() => {
+    if (letters.current === written) hold();
+    letters.current = written;
+  });
+  /** A message that leaves shows in the talk, with what becomes of it. */
+  const sent = call === 'send' && pending;
+  useLayoutEffect(() => {
+    if (!sent) return;
+    talk(true);
+    toEnd();
+  }, [sent]);
+  const opened = useRef(whole);
+  useLayoutEffect(() => {
+    if (opened.current === whole) return;
+    opened.current = whole;
+    if (whole) toEnd();
+    if (whole && adrift()) focus();
+    const timed = moving();
+    if (timed) notes.current!.animate([{ opacity: 0.3, translate: '0 8px' }, {}], timed('settle', 'out'));
+  }, [whole]);
+
+  /** What stops the field takes the focus away with it. */
+  useLayoutEffect(() => {
+    if (live) return () => queueMicrotask(() => document.activeElement === document.body && focus());
+  }, [live]);
+
+  const last = entries.filter(({ kind }) => kind === 'said' || kind === 'reply').at(-1);
+  const since = entries.filter(({ kind, time, until }) => kind === 'mine' && (until ?? time) > (last?.time ?? -Infinity));
+  /** A small foot has room for one of them. */
+  const hides = whole ? !told && 'act' : acts && !written && !pending && 'field';
+  return (
+    <>
+      <div
+        ref={notes}
+        role="region"
+        aria-label={whole ? `Échange avec ${name}` : `Ce que dit ${name}`}
+        tabIndex={whole ? 0 : -1}
+        data-whole={whole || undefined}
+        className="order-notes"
+      >
+        <div>
+          {whole && earlier && (
+            <Button variant="outline" className="w-fit" disabled={!!call || !reads} waiting={dialogue.loading && 'Lecture…'} onClick={dialogue.before}>
+              Messages précédents
+            </Button>
+          )}
+          {whole && dialogue.partial && <p className="fact">Historique de travail partiel.</p>}
+          {!whole && late && <p data-part="dated">Ce que tu lis date {dated('de', now, now)}. Son agent continue peut-être.</p>}
+          {whole
+            ? entries.map((entry) => <Said key={entry.key} entry={entry} now={now} past />)
+            : last && (
+                <Clamped text={last.body} label="Tout lire" lines="under:max-h-40">
+                  <Markdown body={last.body} />
+                </Clamped>
+              )}
+          {!whole && since.map((entry) => <Said key={entry.key} entry={entry} now={now} />)}
+          {target ? (
+            <Notice dialogue={dialogue} some={whole ? entries.length > 0 : !!last || since.length > 0} reads={reads} live={live} stopped={stopped} focus={focus} />
+          ) : (
+            member && !finished && <p className="m-0">{stopped ?? 'Discussion indisponible pour ce fil sur cet hôte.'}</p>
+          )}
+        </div>
+      </div>
+      <div
+        ref={foot}
+        className="foot order-foot"
+        data-hides={(folds && hides) || undefined}
+        data-ready={(ready && !pending) || undefined}
+      >
+        {live ? (
+          <AgentField dialogue={dialogue} name={name} field={field} stopped={stopped} write={() => folds && acts && talk(true)} />
+        ) : (
+          target && finished && (pending || kept || chief) && (
+            <>
+              <FootLine>
+                {pending
+                  ? halts(dialogue, focus)
+                  : kept && (
+                      <Stopped cause="Cet agent a fini." kept>
+                        {chief && (
+                          <Button
+                            variant="link"
+                            className="border-0 p-0 text-foreground phone:min-h-11"
+                            onClick={firstClick(() => {
+                              const words = take();
+                              if (words) chief(words);
+                              else focus();
+                            })}
+                          >
+                            Le reprendre avec le Chief
+                          </Button>
+                        )}
+                      </Stopped>
+                    )}
+              </FootLine>
+              {chief && <AtRest words="Demander une suite au Chief…" act={() => chief()} hinted={false} />}
+            </>
+          )
+        )}
+        {children}
+      </div>
+    </>
+  );
+}
+
+/** The one act that is left to the owner of an order, when this window can do it or leads to it. Its `key` names it. */
+export function actOf({ order: { pr }, order, state: { act }, acts: { frees, waits }, answer, blocked }: {
+  order: OrderRow;
+  state: State;
+  acts: OrderActs;
+  /** Leads to the question that its agent asks. */
+  answer?: () => void;
+  /** Leads to what holds every order. */
+  blocked?: () => void;
+}): ReactElement | undefined {
+  if (waits) return frees;
+  if (blocked)
+    return (
+      <Button key="cause" variant="default" onClick={blocked}>
+        Voir ce qui bloque
+      </Button>
+    );
+  if (act === 'Répondre')
+    return asks(order) && answer ? (
+      <Button key="answer" variant="default" onClick={answer}>
+        Répondre
+      </Button>
+    ) : undefined;
+  if (act === 'Fusionner') return pr ? <PullButton key="merge" pr={pr} merge variant="default" /> : undefined;
+  return frees ?? (act === 'Débloquer' && pr ? <PullButton key="pull" pr={pr} merge={false} /> : undefined);
+}
+
+/** An act can leave with the focus: what says where its order is takes it, or the talk that covers it. */
+const leaves = (el: HTMLElement | null) => () => {
+  if (!el?.contains(document.activeElement)) return;
+  const all = [el.closest('[data-part=act]'), el.closest('aside')!.querySelector('.order-notes')] as HTMLElement[];
+  queueMicrotask(() => {
+    for (const one of all) if (document.activeElement === document.body) one.focus({ preventScroll: true });
+  });
+};
+
+/**
+ * What is left to the owner of an order: what it stands on, and its `button`. Where the page is small, one line says it
+ * and opens. Folded, it still says what is not plain.
+ */
+export function Act({ order, state: { act, now, then, word, mark }, acts, missing, button, offline, folds, open, unfold, read, write }: {
+  order: OrderRow;
+  state: State;
+  acts: OrderActs;
+  /** What its merge did not wait for. */
+  missing?: FullOrder['missingAtMerge'];
+  button?: ReactElement;
+  offline: boolean;
+  folds: boolean;
+  open: boolean;
+  unfold: (open: boolean) => void;
+  /** Leads to what its reviews left to read. */
+  read: () => void;
+  /** Opens the talk, to write in it. */
+  write?: () => void;
+}) {
+  const id = useId();
+  const falls = useFalls(button?.key);
+  const closed = order.closedAt !== null;
+  const named = !!(act || button) || closed;
+  /** What comes next is not known without a connection. */
+  if (offline && !named && !acts.problem) return null;
+  const brief = named && folds && !open;
+  const decides = act === 'Fusionner' || act === 'Trancher';
+  const words = brief && act !== 'Débloquer' ? act === 'Trancher' && now : (named || !offline) && `${now} ${then}`;
+  const weak = brief && decides && weakness(order.pr?.weakened ?? []);
+  const optional = decides || closed ? optionalOf(order) : undefined;
+  const caution = decides ? cautionOf(order) : undefined;
+  const left = remarksLeft(order);
+  /** What its act waits for takes their place, unless the owner asks for them. */
+  const shows = !!acts.problem || (folds && open);
+  const points = (
+    <div id={id} data-part="points" data-brief={brief || undefined}>
+      {words && <p>{words}</p>}
+      {!!missing?.length && (
+        <StatusLabel as="p" tone="warning">
+          Fusionné alors qu’il manquait encore ceci : {missing.map(pieceName).join(', ').toLowerCase()}.
+        </StatusLabel>
+      )}
+      {weak && (
+        <StatusLabel as="p" tone="warning">
+          {weak}.
+        </StatusLabel>
+      )}
+      {optional && (
+        <StatusLabel as="p" tone={optional.tone}>
+          {optional.words}.
+        </StatusLabel>
+      )}
+      {caution && (
+        <StatusLabel as="p" tone="warning">
+          {caution}
+        </StatusLabel>
+      )}
+      {!brief && left && (
+        <Button variant="link" className="justify-self-start p-0 text-left text-[0.78125rem]/4.5 font-normal text-(--say)" onClick={read}>
+          {left}
+        </Button>
+      )}
+      {!brief && acts.says && <p>{acts.says}</p>}
+    </div>
+  );
+  return (
+    <section data-part="act" data-step="ready" tabIndex={-1} aria-label={named ? word : 'La suite'}>
+      {named && (
+        <h2>
+          {folds ? (
+            <button type="button" aria-expanded={open} aria-controls={id} onClick={() => unfold(!open)}>
+              <StatusMark tone={mark} />
+              <span>
+                <span>{word}</span> {brief && left && <span className="fact">{remarksOf(order.remarks!)} à lire</span>}
+              </span>
+              <ChevronDown aria-hidden className={cn('ml-auto size-4', open && 'rotate-180')} />
+            </button>
+          ) : (
+            <>
+              <Ring at={flowOf(order).at} tone={mark} />
+              {word}
+            </>
+          )}
+        </h2>
+      )}
+      {shows && points}
+      <WaitingLine wait={acts.wait} problem={acts.problem}>{!shows && points}</WaitingLine>
+      {brief && acts.says && <div className="sr-only">{acts.says}</div>}
+      {button && (
+        <div key={button.key} ref={leaves} data-part="does" data-folds={folds || undefined} data-writes={(folds && !!write) || undefined} onClickCapture={(e) => falls(e) && e.stopPropagation()}>
+          {folds && write && (
+            <Button variant="outline" size="icon" aria-label="Écrire à son agent, et lire tout l’échange" onClick={write}>
+              <MessageSquare aria-hidden className="size-4" />
+            </Button>
+          )}
+          {button}
+        </div>
+      )}
+    </section>
+  );
+}

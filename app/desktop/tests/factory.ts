@@ -60,7 +60,7 @@ const tests = { state: 'missing' as const, why: 'the threat review lists 2 attac
 const unarchived = { state: 'missing' as const, why: 'the plan is not archived with `fleet order archive <path>`' };
 const reserved = { name: 'paths.reserved', state: 'missing' as const, why: 'it changes docs/a.md, which no order may: put it back as it is on main' };
 /** Until it is read again, all that its PR had given is only what an earlier daemon read. */
-const unread = (reviews: Record<string, Omit<Piece, 'name'>>) =>
+export const unread = (reviews: Record<string, Omit<Piece, 'name'>> = {}) =>
   evidence(reviews).map((piece) => (piece.state === 'given' && !piece.name.startsWith('plan.') ? { name: piece.name, state: 'unread' as const } : piece));
 const checked = (reviews: Record<string, Omit<Piece, 'name'>>) => ({
   who: 'github' as const, action: 'checks.required: Tests runs', evidence: evidence({ 'checks.required': { state: 'waiting', why: 'Tests runs' }, ...reviews }),
@@ -326,6 +326,12 @@ function checkVerdict(
     }
   }
 }
+
+/** What the Chief said a moment ago. The name of an order leads to it there. */
+export const said = (reply: string, now: number) => ({
+  ...{ seq: 1, operation: 'said', conversation: 'global', previous: 0, recipient: 'chief-of-staff', profileIdentity: null },
+  ...{ message: 'Où en est l’usine ?', sent: now - 60_000, state: 'answered' as const, reply, finished: now - 50_000 },
+});
 
 /** A synthetic daemon for `desktop-orders`. */
 export function factoryPeer(now: number) {

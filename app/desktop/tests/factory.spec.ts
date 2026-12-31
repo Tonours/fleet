@@ -52,7 +52,7 @@ test('The factory opens on what waits for the owner and shows the way of an orde
   await expect(rows(page)).toHaveText([/Corriger la redirection/, /Exporter les factures/]);
   await expect(view(page).getByRole('heading', { level: 1 })).toHaveText('2 ordres, 1 pour toi depuis 20 min');
   await expect(view(page).getByRole('heading', { level: 2, name: 'Il ne manque que ta fusion.' })).toBeVisible();
-  await expect(view(page)).toContainText('regarde d’abord tests/login.test.ts (deleted).');
+  await expect(view(page)).toContainText('Cette version supprime un fichier de tests : tests/login.test.ts. Commence par là.');
   await expect(steps(page)).toHaveCount(5);
   await expect(steps(page).last()).toHaveAccessibleName(/Fusion, à toi/);
   await expect(steps(page).last()).toHaveAttribute('aria-selected', 'true');
@@ -521,11 +521,35 @@ test('An order to arbitrate says as well that its base requires no check', { tag
   }]);
   await enter(page);
   await expect(view(page).getByRole('heading', { level: 2 })).toHaveText('Seul son agent a répondu à 1 objection grave.');
-  await expect(view(page).getByText('Preuve plus faible : main n’exige aucun contrôle sur GitHub.')).toContainText('Cette PR change sa CI : .github/workflows/ci.yml.');
+  await expect(view(page).getByText('Preuve plus faible : main n’exige aucun contrôle sur GitHub.')).toBeVisible();
+  await expect(view(page).getByText('.github/workflows/ci.yml')).toContainText('Cette version change sa CI : .github/workflows/ci.yml.');
+  await expect.poll(async () => (await view(page).innerText()).split('.github/workflows/ci.yml').length - 1, 'named once').toBe(1);
   await expect(panel(page)).toContainText('La relecture s’est arrêtée sur ce qui suit, et seul son agent y a répondu.');
   await steps(page).nth(2).click();
   await expect(panel(page)).toContainText('Les contrôles qui ont tourné sur cette version passent.');
   await expect(panel(page).getByRole('list', { name: 'Contrôles de la PR' }).getByRole('listitem')).toHaveText(['Tests', 'Deploy · sauté']);
+});
+
+test('An order to arbitrate names the tests that its change weakens before what its owner can do', { tag: '@flow' }, async ({ page }) => {
+  const long = `app/desktop/tests/${'session_expired_'.repeat(5)}after_a_restart.spec.ts`;
+  await factory(page, [{ ...contested, pr: { ...contested.pr!, weakened: ['tests/login.test.ts (deleted)', `${long} (adds \`test.skip\`)`] } }]);
+  await enter(page);
+  const told = view(page).getByText('Cette version supprime un fichier de tests : tests/login.test.ts.');
+  await expect(told).toHaveText(
+    `Arrondir la TVA. Fais vérifier sa réponse, ou fusionne la PR sur GitHub telle quelle. Cette version supprime un fichier de tests : tests/login.test.ts. Elle ajoute de quoi empêcher des tests de tourner : ${long} (test.skip).`,
+  );
+  const act = view(page).getByRole('button', { name: 'Faire vérifier' });
+  for (const text of [1, 2]) {
+    if (text > 1) await enlarge(page, text);
+    for (const [width, height] of [[360, 780], [390, 844], [430, 932], [844, 390], [780, 360], [1280, 900], [1512, 900]]) {
+      await page.setViewportSize({ width, height });
+      await expect(async () => {
+        expect(await told.evaluate((el) => el.scrollWidth - el.clientWidth), `cut at ${width} px, text ${text}`).toBeLessThanOrEqual(0);
+        const [said, sent] = [(await told.boundingBox())!, (await act.boundingBox())!];
+        expect(said.y + said.height <= sent.y || said.x + said.width <= sent.x, `apart from its buttons at ${width} px, text ${text}`).toBe(true);
+      }).toPass();
+    }
+  }
 });
 
 test('An order to arbitrate names the optional checks that failed before what its owner can do', { tag: '@flow' }, async ({ page }) => {

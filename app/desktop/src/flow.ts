@@ -38,17 +38,35 @@ export const objections = ({ hold }: OrderRow) => Number(/^(\d+) blocking object
 const lacking = ({ name, state }: Piece) => /^review\.(?:logic|threat)$/.test(name) && (state === 'missing' || state === 'waiting');
 /** No reviewer reads what answers the last round of a review: its owner does. */
 const ofOwner = (piece: Piece) => isContested(piece) || /, which gives for each a test /.test(piece.why ?? '');
-/** The files of its CI that the PR changes, as the daemon marks them when no check is required. */
-const ownChecks = ({ pr }: OrderRow) => (pr?.weakened ?? []).filter((what) => what.endsWith(' (CI)'));
 
-/** Only the merge is left: its last sentence names the files to look at first. */
-const merges = (order: OrderRow) => order.phase === 'ready' && order.who === 'owner' && !aside(order) && !asks(order);
+/** Its owner decides of the change now: to merge it, or of an objection to it. */
+const decides = (order: OrderRow) => order.who === 'owner' && !aside(order) && !asks(order) && (order.phase === 'ready' || objections(order) > 0);
+const merges = (order: OrderRow) => order.phase === 'ready' && decides(order);
+
+/** How the daemon marks what a change does to the tests and to the CI that vouch for it, five of each at most, then a count. */
+const weaker: [RegExp, string, (files: string, n: number) => string][] = [
+  [/ \(deleted\)$/, '', (files, n) => `supprime ${n > 1 ? `${n} fichiers` : 'un fichier'} de tests\u00a0: ${files}`],
+  [/ \(adds `(.+)`\)$/, ' ($1)', (files) => `ajoute de quoi empêcher des tests de tourner\u00a0: ${files}`],
+  [/^(\d+) more$/, '$1', (n) => `compte ${n} ${Number(n) > 1 ? 'autres points' : 'autre point'} de ce genre`],
+  [/^marks not looked for: its diff cannot be read$/, '', () => 'n’a pas pu être lue en entier\u00a0: regarde si elle empêche des tests de tourner'],
+  [/ \(CI\)$/, '', (files) => `change sa CI\u00a0: ${files.replace(/, (\d+) more$/, ' et $1 de plus')}`],
+  [/^/, '', (files) => `touche à ce qui la vérifie\u00a0: ${files}`],
+];
+/** The same in one sentence for each kind. */
+function weakens(found: string[], subject: string): string {
+  const kinds = found.map((what) => weaker.findIndex(([form]) => form.test(what)));
+  const facts = weaker.flatMap(([form, kept, tell], kind) => {
+    const files = found.filter((_, i) => kinds[i] === kind).map((what) => what.replace(form, kept));
+    return files.length ? [tell(files.join(', '), files.length)] : [];
+  });
+  return facts.map((fact, i) => `${i ? 'Elle' : subject} ${fact}.`).join(' ');
+}
 
 /** What makes the proof of an open order weaker. */
 export function cautionOf(order: OrderRow): string | undefined {
   if (!order.caution || order.closedAt !== null) return undefined;
-  const changed = merges(order) ? [] : ownChecks(order);
-  return [`${say(order.caution)}.`, changed.length > 0 && `Cette PR change sa CI : ${changed.join(', ').replaceAll(' (CI)', '')}.`].filter(Boolean).join(' ');
+  const own = decides(order) ? [] : (order.pr?.weakened ?? []).filter((what) => what.endsWith(' (CI)'));
+  return [`${say(order.caution)}.`, weakens(own, 'Cette PR')].filter(Boolean).join(' ');
 }
 
 /** The piece that the order waits for now, and why it is not there. */
@@ -250,16 +268,16 @@ export function stateOf(order: OrderRow, by: string): State {
   const more = rest.length ? `${rest.join('. ')}.` : '';
   if (order.who === 'owner') {
     if (asks(order)) return { word: 'Une question', mark: 'attention', act: 'Répondre', now: `${by} attend ta réponse.`, then: 'Le travail reprend dès que tu as répondu.' };
+    const weak = weakens(order.pr?.weakened ?? [], 'Cette version');
     if (merges(order)) {
-      const touched = order.pr?.weakened ?? [];
-      const then = touched.length
-        ? `Elle touche ${ownChecks(order).length ? 'à ce qui la vérifie' : 'à des tests'}, regarde d’abord ${touched.join(', ')}.`
+      const then = weak
+        ? `${weak} Commence par là.`
         : `Le plan, les contrôles${order.caution ? '' : ' exigés'} et la relecture sont acquis sur cette version de la PR.`;
-      const doubt = touched.length > 0 || !!optionalOf(order)?.tone;
+      const doubt = !!weak || !!optionalOf(order)?.tone;
       return { word: doubt ? 'Prêt, à regarder' : 'Prêt à fusionner', mark: doubt ? 'warning' : 'attention', act: 'Fusionner', now: 'Il ne manque que ta fusion.', then };
     }
     const left = objections(order);
-    if (left) return { word: few(left, 'objection', 'objections'), mark: 'attention', act: 'Trancher', now, then: more };
+    if (left) return { word: few(left, 'objection', 'objections'), mark: 'attention', act: 'Trancher', now, then: `${more} ${weak}`.trim() };
     const pulls = Number(/^(?:its branch has )?(\d+) open PRs/.exec(order.action)?.[1] ?? 0);
     const stop = pulls ? { word: few(pulls, 'PR ouverte', 'PR ouvertes') } : stops.find(([says]) => says.test(order.action))?.[1];
     return { word: 'À débloquer', mark: 'destructive', act: 'Débloquer', now, then: more, ...stop };

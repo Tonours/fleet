@@ -32,6 +32,7 @@ use std::path::{Path, PathBuf};
 macro_rules! undo_desktop {
     ($rest:literal) => {
         concat!(
+            "DROP TABLE slack_says; ",
             "DROP TABLE dispatches; DROP TABLE dispatch_receipts; ",
             "ALTER TABLE tickets DROP COLUMN order_request; ",
             "DROP TABLE factory_improvements; DROP TABLE factory_studies; ",

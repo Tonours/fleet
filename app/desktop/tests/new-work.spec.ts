@@ -213,7 +213,7 @@ test('A launch whose answer was lost has its page all the same, once Fleet has i
   await expect(act(page)).toHaveAccessibleName('Lancement…');
   await expect(form(page), 'nothing is said of the one that starts').not.toContainText('Déjà lancé');
   held.release('timeout');
-  await expect(row(page, 'Trier la liste')).toBeFocused();
+  await leads(page, 'Trier la liste');
   expect(chat.factory.acted, 'it is not started again').toHaveLength(1);
 });
 

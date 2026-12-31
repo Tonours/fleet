@@ -1616,7 +1616,16 @@ for (const [state, says] of [
     await expect.poll(reads.waiting).toBe(true);
     reads.release({ version: 1, state, operation: null });
     await expect(toldIn(within)).toContainText(says);
-    if (state === 'conflict') await expect(within.getByRole('button', { name: 'Consulter l’opération' })).toBeEnabled();
+    if (state === 'conflict') {
+      const consult = within.getByRole('button', { name: 'Consulter l’opération' });
+      const again = rig.holdRequest('proof', true);
+      await consult.press('Enter');
+      await expect.poll(again.waiting).toBe(true);
+      await expect(toldIn(within)).toHaveCount(0);
+      again.release({ version: 1, state, operation: null });
+      await expect(toldIn(within)).toContainText(says);
+      await expect(consult).toBeEnabled();
+    }
   });
 
 for (const what of ['A publication', 'A request of a review'])

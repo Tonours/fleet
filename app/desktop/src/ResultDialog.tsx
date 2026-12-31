@@ -349,11 +349,12 @@ export function ResultDialog({
           return;
         }
         const first = pending.find((p) => p.operation === q.operation);
-        const entry = (res === found.current && first) || stored || first;
+        const lookup = q.action === 'operation' || res === found.current;
+        const entry = (lookup && first) || stored || first;
         if (res.state === 'unknown' || res.state === 'notObserved') {
           if (entry && res.operation === entry.operation) deferred = entry;
           else if (stored) settle('reserved', stored);
-        } else if (entry && (res !== found.current || res.operation === entry.operation)) {
+        } else if (entry && (!lookup || res.operation === entry.operation || res.state === 'absent')) {
           // A refusal of a retry says nothing about the original attempt.
           const retry = stored && first;
           settle(retry && !res.operation && res.state !== 'uncertain' ? 'absent' : res.state, entry);

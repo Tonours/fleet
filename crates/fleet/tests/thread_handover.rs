@@ -17,7 +17,7 @@ use fleet::storage::db::{
     NewDeferredHandover, NewQuestion, NewWake, PaneFields, QuestionAnswer, QuestionFrom,
     SessionOutcome, ThreadFields, ThreadState, WakeRuleName,
 };
-use fleet::time::skew_clock;
+use fleet::time::{iso_string, now_ms, skew_clock};
 use serde_json::{Value, json};
 use std::rc::Rc;
 use std::time::Duration;
@@ -1735,6 +1735,7 @@ fn hc_pi_handover_waits_after_a_steer_is_typed_into_its_source() {
         assert_eq!(row_state(&env, &handover), DeferredHandoverState::Waiting);
 
         env.panes.set_state("s2", IDLE);
+        skew_clock(30_000);
         env.threads.sweep().await.expect("steered turn finished");
         assert_eq!(row_state(&env, &handover), DeferredHandoverState::Applied);
         assert_eq!(ends(&env), ["s2"]);
@@ -1743,6 +1744,150 @@ fn hc_pi_handover_waits_after_a_steer_is_typed_into_its_source() {
                 .iter()
                 .any(|prompt| prompt.starts_with("fleet: ask"))
         );
+    });
+}
+
+/// Steers `part` and lets Fleet type it. The agent shows no turn yet.
+async fn steered(env: &Env, part: &str) {
+    let ask = steer_pi(env, part);
+    env.threads.steered(part);
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+    }
+    assert!(env.storage.ask(&ask).unwrap().unwrap().typed_at.is_some());
+}
+
+async fn passes(env: &Env, count: usize) {
+    for _ in 0..count {
+        env.threads.sweep().await.expect("pass");
+    }
+}
+
+#[test]
+fn a_handover_waits_30_s_after_a_steer_whatever_its_pane_shows() {
+    run(async {
+        let env = setup(vec![claude_project()]);
+        let (_, part) = coordinated(&env, &[]).await;
+        free(&env);
+        steered(&env, &part).await;
+        let handover = deferred_reply(&env, &part, "in-flight").await;
+        for state in [WORKING, PaneStatus::Gone, IDLE] {
+            env.panes.set_state("s2", state);
+            passes(&env, 1).await;
+            assert_eq!(row_state(&env, &handover), DeferredHandoverState::Waiting);
+        }
+        skew_clock(25_000);
+        passes(&env, 1).await;
+        assert_eq!(row_state(&env, &handover), DeferredHandoverState::Waiting);
+        assert!(ends(&env).is_empty());
+
+        skew_clock(5_000);
+        passes(&env, 1).await;
+        assert_eq!(row_state(&env, &handover), DeferredHandoverState::Applied);
+        assert_eq!(ends(&env), ["s2"]);
+    });
+}
+
+#[test]
+fn an_answer_ends_the_wait_after_a_steer_even_past_its_deadline() {
+    run(async {
+        let env = setup(vec![claude_project()]);
+        let (_, part) = coordinated(&env, &[]).await;
+        free(&env);
+        let ask = steer_pi(&env, &part);
+        env.threads.sweep().await.expect("typed");
+        let handover = deferred_reply(&env, &part, "in-flight").await;
+        let at = iso_string(now_ms());
+        env.storage
+            .expire_asks("9999-12-31T23:59:59.999Z")
+            .expect("expire");
+        assert!(env.storage.answer_ask(&ask, "Done.", "s2", &at).unwrap());
+        passes(&env, 1).await;
+        assert_eq!(row_state(&env, &handover), DeferredHandoverState::Applied);
+    });
+}
+
+#[test]
+fn an_internal_handover_does_not_take_a_thread_from_an_agent_just_steered() {
+    run(async {
+        let env = setup(vec![claude_project()]);
+        let (_, part) = coordinated(&env, &[]).await;
+        free(&env);
+        steered(&env, &part).await;
+        let step = json!({"id": part, "step": "Recover."});
+        assert_eq!(
+            env.threads
+                .handover_now(&owner(), Some(&step))
+                .await
+                .err()
+                .map(|error| error.message().to_string()),
+            Some(format!("thread {part} is busy; try again"))
+        );
+        assert!(ends(&env).is_empty());
+        assert_eq!(env.thread(&part).step, None);
+
+        skew_clock(30_000);
+        env.threads
+            .handover_now(&owner(), Some(&step))
+            .await
+            .expect("handover 30 s later");
+        assert_eq!(ends(&env), ["s2"]);
+    });
+}
+
+#[test]
+fn a_restart_does_not_hand_over_a_thread_whose_agent_was_just_steered() {
+    run(async {
+        let env = setup(vec![claude_project()]);
+        let (_, part) = coordinated(&env, &[]).await;
+        let handover = waiting_handover(&env, &part).await;
+        steered(&env, &part).await;
+        let restarted = (env.restart)(&|_| {});
+        restarted.sweep().await.expect("first pass");
+        assert_eq!(row_state(&env, &handover), DeferredHandoverState::Waiting);
+        assert!(ends(&env).is_empty());
+
+        skew_clock(30_000);
+        restarted.sweep().await.expect("30 s later");
+        assert_eq!(row_state(&env, &handover), DeferredHandoverState::Applied);
+    });
+}
+
+#[test]
+fn a_handover_waits_for_an_agent_that_a_steer_woke_slowly() {
+    run(async {
+        let env = setup(vec![claude_project()]);
+        let (_, part) = coordinated(&env, &[]).await;
+        free(&env);
+        env.threads
+            .sleep_owner(Some(&json!({"id": part})))
+            .await
+            .expect("sleep");
+        *env.panes.start_hook.borrow_mut() = Some(Rc::new(|_| {
+            skew_clock(40_000);
+            None
+        }));
+        steer_pi(&env, &part);
+        env.threads.steered(&part);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while env.thread(&part).state != ThreadState::Working {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the steer wakes the thread");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        assert_eq!(typed_to(&env, "s3").len(), 1);
+        let reply = hand_reply(
+            &env,
+            &as_session("s1"),
+            json!({"id": part, "step": "Next."}),
+        )
+        .await
+        .expect("deferred")
+        .to_value();
+        assert_eq!(reply["waitsOn"], "in-flight");
+        assert_eq!(ends(&env), ["s2"]);
     });
 }
 

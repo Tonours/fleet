@@ -235,6 +235,8 @@ pub struct DaemonOptions {
     pub thread_size_ms: Option<u64>,
     /// What reaches the machines of `[balancer]`; the system's `ssh` when `None`.
     pub ssh: Option<PathBuf>,
+    /// Where the balancer reads this machine's memory; `/proc` when `None`.
+    pub proc: Option<PathBuf>,
     pub brief_away_ms: Option<i64>,
     pub restart: Option<Rc<dyn Fn()>>,
     pub cli: Option<PathBuf>,
@@ -280,6 +282,7 @@ impl DaemonOptions {
             thread_sleep_after_ms: None,
             thread_size_ms: None,
             ssh: None,
+            proc: None,
             brief_away_ms: None,
             restart: None,
             cli: None,
@@ -2497,7 +2500,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         Rc::clone(&storage),
         board_deps.fleet.projects.clone(),
         &config.binaries.git,
-        Path::new("/proc"),
+        options.proc.as_deref().unwrap_or(Path::new("/proc")),
         &options.data_dir,
     ));
     let dispatcher = Dispatcher::new(DispatcherDeps {

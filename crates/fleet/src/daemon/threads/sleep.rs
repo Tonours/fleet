@@ -252,22 +252,27 @@ impl Threads {
         {
             return Ok(());
         }
-        self.doze(thread, session, line).await
+        self.doze(thread, session, line).await?;
+        Ok(())
     }
 
     /// Records `Sleeping` for a thread still `Working`, then ends its session,
-    /// purging the sleep caches when its worktree policy names some.
+    /// purging the sleep caches when its worktree policy names some. Answers
+    /// false and does nothing when an ask was just typed into that session.
     pub(super) async fn doze(
         self: &Rc<Self>,
         thread: &ThreadRecord,
         session: &SessionRecord,
         line: &str,
-    ) -> CallResult<()> {
+    ) -> CallResult<bool> {
+        if self.just_asked(&thread.id, session)? {
+            return Ok(false);
+        }
         self.awake.borrow_mut().remove(&thread.id);
         self.idle.borrow_mut().remove(&thread.id);
         let still = self.storage.thread(&thread.id)?;
         if still.is_none_or(|thread| thread.state != ThreadState::Working) {
-            return Ok(());
+            return Ok(true);
         }
         self.storage.set_thread_state(
             &thread.id,
@@ -276,24 +281,23 @@ impl Threads {
         )?;
         self.log(line);
         if thread.repo.is_none() || self.worktree_policy(thread).sleep_caches.is_empty() {
-            return self.end_asleep(&thread.id, &session.id).await;
+            self.end_asleep(&thread.id, &session.id).await?;
+            return Ok(true);
         }
         match self.panes.end_for_cleanup(session.id.clone()).await {
-            Ok(true) => self.purge_sleep_cache(thread).await,
-            Ok(false) => Ok(()),
-            Err(error) if is_storage(&error) => Err(error),
-            Err(error) => {
-                self.stay_awake(
-                    &thread.id,
-                    &format!(
-                        "thread {}: cannot close its session: {}; the sweep tries again",
-                        thread.id,
-                        short(error.message())
-                    ),
-                );
-                Ok(())
-            }
+            Ok(true) => self.purge_sleep_cache(thread).await?,
+            Ok(false) => {}
+            Err(error) if is_storage(&error) => return Err(error),
+            Err(error) => self.stay_awake(
+                &thread.id,
+                &format!(
+                    "thread {}: cannot close its session: {}; the sweep tries again",
+                    thread.id,
+                    short(error.message())
+                ),
+            ),
         }
+        Ok(true)
     }
 
     fn coordinator_wakes(&self, project: &str) -> bool {
@@ -304,7 +308,8 @@ impl Threads {
     }
 
     /// A top-level thread with no branch and live workers sleeps once idle:
-    /// a worker change, an ask or an answer wakes it.
+    /// a worker change, an ask or an answer wakes it. Another call can hold it
+    /// while its pane is read.
     pub(super) async fn coordinators(self: &Rc<Self>) -> CallResult<()> {
         let children = self.storage.child_threads()?;
         for thread in self.storage.working_threads()? {
@@ -349,7 +354,8 @@ impl Threads {
                 .borrow_mut()
                 .entry(thread.id.clone())
                 .or_insert_with(now_ms);
-            if now_ms() - since < self.sleep_after_ms {
+            if now_ms() - since < self.sleep_after_ms || self.inflight.borrow().contains(&thread.id)
+            {
                 continue;
             }
             let line = format!("thread {} sleeping: waits on its workers", thread.id);

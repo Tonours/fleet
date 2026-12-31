@@ -283,9 +283,7 @@ impl World {
 }
 
 async fn start(balancer: &Dispatcher, more: &[(&str, Value)]) -> CallResult<Value> {
-    let mut fields = vec![("discussion", json!(true))];
-    fields.extend(more.iter().cloned());
-    balancer.start(&owner(), Some(&params(&fields))).await
+    balancer.start(&owner(), Some(&params(more))).await
 }
 
 fn why(result: CallResult<Value>) -> String {
@@ -298,8 +296,8 @@ fn starts_a_thread_on_the_machine_that_has_room_and_answers_as_for_a_start_here(
     run(async {
         let world = World::new();
         let balancer = world.balancer(full());
-        let code = [("discussion", json!(false)), ("model", json!("gpt-5"))];
-        let started = start(&balancer, &code).await.unwrap();
+        let asked = [("model", json!("gpt-5"))];
+        let started = start(&balancer, &asked).await.unwrap();
         assert_eq!(world.threads(), (0, 1));
         assert_eq!(started["outcome"], "started");
         let there = world.mini.env.thread(started["thread"].as_str().unwrap());
@@ -335,13 +333,11 @@ fn keeps_every_other_start_here_without_a_word_to_the_machines() {
             .await
             .unwrap();
         let balancer = world.balancer(full());
-        let done = [
-            ("discussion", json!(false)),
-            ("slug", json!("done")),
-            ("done", json!("the login works")),
-        ];
+        let done = [("slug", json!("done")), ("done", json!("the login works"))];
         start(&balancer, &done).await.unwrap();
-        let asked = params(&[("discussion", json!(true)), ("slug", json!("other"))]);
+        let talk = [("slug", json!("talk")), ("discussion", json!(true))];
+        start(&balancer, &talk).await.unwrap();
+        let asked = params(&[("slug", json!("other"))]);
         let refused = balancer.start(&as_session("nobody"), Some(&asked)).await;
         assert!(refused.is_err(), "not the owner");
         for (more, reason) in [
@@ -352,7 +348,7 @@ fn keeps_every_other_start_here_without_a_word_to_the_machines() {
             let refused = why(start(&balancer, &more).await);
             assert!(refused.contains(reason), "{refused}");
         }
-        assert_eq!(world.threads(), (2, 0));
+        assert_eq!(world.threads(), (3, 0));
 
         let queued = project_with(|project| {
             project.repos = world.project.repos.clone();
@@ -394,18 +390,28 @@ fn starts_here_when_the_machine_is_down_paused_or_full_and_says_nothing_of_it() 
     });
 }
 
-// it: sends nothing once the hub is paused, even during the readings
+// it: sends nothing once the hub is paused or stops, even during the readings
 #[test]
-fn sends_nothing_once_the_hub_is_paused_even_during_the_readings() {
+fn sends_nothing_once_the_hub_is_paused_or_stops_even_during_the_readings() {
     run(async {
-        let world = World::new();
-        let balancer = world.balancer(full());
-        let hub = Rc::clone(&world.hub.storage);
-        let pause: Box<dyn Fn()> = Box::new(move || hub.set_paused(true).unwrap());
-        world.mini.on_read.replace(Some(pause));
-        assert_eq!(why(start(&balancer, &[]).await), "the fleet is paused");
-        assert_eq!((world.threads(), world.open()), ((0, 0), vec![]));
-        assert_eq!(*world.mini.asked.borrow(), [READ]);
+        for (stops, said) in [(false, "the fleet is paused"), (true, "daemon stopped")] {
+            let world = World::new();
+            let balancer = world.balancer(full());
+            let hub = Rc::clone(&world.hub.storage);
+            let threads = Rc::clone(&world.hub.threads);
+            let hook: Box<dyn Fn()> = Box::new(move || {
+                let threads = Rc::clone(&threads);
+                if stops {
+                    tokio::task::spawn_local(async move { threads.stop().await });
+                } else {
+                    hub.set_paused(true).unwrap();
+                }
+            });
+            world.mini.on_read.replace(Some(hook));
+            assert_eq!(why(start(&balancer, &[]).await), said);
+            assert_eq!((world.threads(), world.open()), ((0, 0), vec![]));
+            assert_eq!(*world.mini.asked.borrow(), [READ]);
+        }
     });
 }
 
@@ -743,7 +749,12 @@ fn says_that_a_thread_is_on_another_machine_rather_than_unknown_or_an_older_one_
 
 /// A project `p1` and a real daemon's configuration, on its own fake herdr.
 #[cfg(target_os = "linux")]
-fn installed(root: &Path, herdr: &platform::FakeHerdr, more: &str) -> common::support::Setup {
+fn installed(
+    root: &Path,
+    herdr: &platform::FakeHerdr,
+    more: &str,
+    repo: &str,
+) -> common::support::Setup {
     use common::{FleetFixture, files, project_file_default, write_fleet};
     let project = root.join("p1");
     fs::create_dir_all(&project).unwrap();
@@ -758,7 +769,7 @@ fn installed(root: &Path, herdr: &platform::FakeHerdr, more: &str) -> common::su
         projects: files(&[(
             "p1.md",
             &project_file_default(&format!(
-                "goal: First\ndir: {}\nthreadHarness:\n  kind: claude",
+                "goal: First\ndir: {}\nrepos:\n  - {repo}\nthreadHarness:\n  kind: claude",
                 project.display()
             )),
         )]),
@@ -773,13 +784,20 @@ fn places_a_start_between_two_daemons_and_finds_it_again_after_both_restart() {
     run(async {
         let (hub_root, mini_root) = (temp_dir(), temp_dir());
         let (hub_herdr, mini_herdr) = (platform::fake_herdr(), platform::fake_herdr());
-        let mini = installed(mini_root.path(), &mini_herdr, "");
+        let ((here_project, _), (there_project, _)) = (web(), web());
+        let mini = installed(mini_root.path(), &mini_herdr, "", &there_project.repos[0]);
         let hub = installed(
             hub_root.path(),
             &hub_herdr,
-            "[balancer]\nenabled = true\nthreads = 1\nmin-memory-gb = 1\nmin-disk-gb = 1\n[[balancer.machines]]\nname = \"mini\"\nssh = \"mini\"\nthreads = 4\n",
+            "[balancer]\nenabled = true\nthreads = 1\nmin-memory-gb = 1\nmin-disk-gb = 1\n[[balancer.machines]]\nname = \"mini\"\nssh = \"mini\"\nthreads = 4\ncode = true\n",
+            &here_project.repos[0],
         );
-        let there = start_daemon(mini.options()).await.unwrap();
+        let mini_options = || {
+            let mut options = mini.options();
+            options.proc = Some(machines::proc(mini_root.path()));
+            options
+        };
+        let there = start_daemon(mini_options()).await.unwrap();
         let ssh = mini_root.path().join("ssh");
         let script = format!(
             "#!/bin/sh\nFLEET_SOCKET='{}' exec '{}' machine serve\n",
@@ -791,6 +809,7 @@ fn places_a_start_between_two_daemons_and_finds_it_again_after_both_restart() {
         let options = || {
             let mut options = hub.options();
             options.ssh = Some(ssh.clone());
+            options.proc = Some(machines::proc(hub_root.path()));
             options
         };
         let ask = async |socket: PathBuf, method: &str, params: Value| {
@@ -802,14 +821,15 @@ fn places_a_start_between_two_daemons_and_finds_it_again_after_both_restart() {
             reply["result"].clone()
         };
         let here = start_daemon(options()).await.unwrap();
-        for slug in ["one", "two"] {
-            let start = params(&[("discussion", json!(true)), ("slug", json!(slug))]);
+        let stays = params(&[("slug", json!("one")), ("done", json!("it works"))]);
+        let leaves = params(&[("slug", json!("two"))]);
+        for start in [stays, leaves] {
             ask(here.socket_path.clone(), "thread-start", start).await;
         }
         here.stop().await.unwrap();
         there.stop().await.unwrap();
 
-        let there = start_daemon(mini.options()).await.unwrap();
+        let there = start_daemon(mini_options()).await.unwrap();
         let here = start_daemon(options()).await.unwrap();
         let slugs = |setup: &common::support::Setup| {
             let path = setup.data_dir().join("fleet.sqlite");

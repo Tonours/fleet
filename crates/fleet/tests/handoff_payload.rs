@@ -62,6 +62,7 @@ fn populated_handoff_bytes() {
             relay: None,
             order: None,
             line: Vec::new(),
+            alone: false,
             done_when: None,
         };
         let text = thread_handoff(

@@ -222,10 +222,27 @@ impl Threads {
         );
     }
 
+    /// Whether an ask with no answer yet reached `session` less than
+    /// [`JUST_ASKED_MS`] ago. Its pane cannot tell that the agent read it, so
+    /// nothing closes or clears the session before.
+    pub(super) fn just_asked(&self, id: &str, session: &SessionRecord) -> CallResult<bool> {
+        let typed = self.storage.last_ask_typed(id)?;
+        Ok(typed
+            .filter(|at| *at >= session.started_at)
+            .and_then(|at| parse_ms(&at))
+            .is_some_and(|at| (0..JUST_ASKED_MS).contains(&(now_ms() - at))))
+    }
+
+    /// Types an ask, unless another call typed it, or its agent answered it,
+    /// after the caller listed it.
     pub(super) async fn type_ask(self: &Rc<Self>, ask: &AskRecord, id: &str) -> CallResult<bool> {
         if self.mission_held(id)?
             || self.storage.paused()?
             || self.storage.review_ask_held(&ask.id)?
+            || self
+                .storage
+                .ask(&ask.id)?
+                .is_none_or(|now| now.typed_at.is_some() || now.status != ask.status)
         {
             return Ok(false);
         }

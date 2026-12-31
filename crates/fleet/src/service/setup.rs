@@ -1015,8 +1015,12 @@ pub fn service_options(env: HashMap<String, String>, out: Rc<dyn Fn(&str)>) -> S
             .iana_name()
             .unwrap_or("UTC")
             .to_string(),
-        config_dir: set("FLEET_CONFIG_DIR").map_or_else(default_config_dir, PathBuf::from),
-        data_dir: set("FLEET_DATA_DIR").map_or_else(default_data_dir, PathBuf::from),
+        config_dir: super::agent::resolved(
+            &set("FLEET_CONFIG_DIR").map_or_else(default_config_dir, PathBuf::from),
+        ),
+        data_dir: super::agent::resolved(
+            &set("FLEET_DATA_DIR").map_or_else(default_data_dir, PathBuf::from),
+        ),
         manager: Manager::host(),
         git: "/usr/bin/git".to_string(),
         state_dir: set("HERDR_PLUGIN_STATE_DIR").map_or_else(

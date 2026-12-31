@@ -502,6 +502,7 @@ impl Threads {
                 trusted_reviews = self.review_trust(gh, &cwd, &found, &thread.id).await;
             }
             let mut events = Vec::new();
+            let has_open_order = self.storage.open_order_of(&current.id)?.is_some();
             self.storage.snapshot(true, || -> CallResult<()> {
                 for mut next in pr_wakes(
                     &current.id,
@@ -510,6 +511,16 @@ impl Threads {
                     &project,
                     &trusted_reviews,
                 ) {
+                    if has_open_order
+                        && matches!(
+                            next.rule,
+                            WakeRuleName::ReviewCommented
+                                | WakeRuleName::ChecksPassed
+                                | WakeRuleName::ChecksFailed
+                        )
+                    {
+                        continue;
+                    }
                     if next.rule == WakeRuleName::ReviewCommented
                         && self.delegated_url(&found.url)?
                     {
@@ -553,6 +564,9 @@ impl Threads {
         let Some(thread) = self.storage.thread(id)? else {
             return Ok(true);
         };
+        if self.storage.open_order_of(&thread.id)?.is_some() {
+            return Ok(true);
+        }
         if thread.kind != ThreadKind::Thread
             || !matches!(
                 thread.state,

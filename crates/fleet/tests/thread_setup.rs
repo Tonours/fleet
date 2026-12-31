@@ -400,6 +400,7 @@ fn placed(branch: Option<&str>, kind: ThreadKind) -> Placed {
         relay: None,
         order: None,
         line: Vec::new(),
+        alone: false,
         done_when: None,
     }
 }

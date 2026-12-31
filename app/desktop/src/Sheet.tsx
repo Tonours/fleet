@@ -338,12 +338,14 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
     open(to);
     tell(false);
   };
-  const covered = useRef(whole);
+  const layout = useRef({ whole, sided });
   useLayoutEffect(() => {
-    if (covered.current === whole) return;
-    covered.current = whole;
-    if (!whole) still.toTop(sided ? box.current!.scrollTop : left.current);
-  }, [whole]);
+    const was = layout.current;
+    layout.current = { whole, sided };
+    if (!was.whole) return;
+    if (!whole || (!was.sided && sided)) still.toTop(was.sided ? box.current!.scrollTop : left.current);
+    else if (was.sided && !sided) still.toEnd();
+  }, [whole, sided]);
   /** The field can leave with the talk: who wrote in it goes on from the title. */
   const close = () => {
     flushSync(() => talking(false));

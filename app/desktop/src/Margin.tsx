@@ -197,15 +197,17 @@ function Talk({ scope, target, member, full, name, late, shown, whole, talk, chi
   const lines = whole ? threadOf(dialogue, full) : [];
   const focus = () => notes.current?.focus({ preventScroll: true });
   const letters = useRef(written);
-  /** The lines of the last drawing, once they were read: what stands under them all has just come. */
-  const drawn = useRef<ReadonlySet<string>>(undefined);
+  /** Messages and facts arrive independently. The first reading of either is history. */
+  const drawn = useRef<{ keys: ReadonlySet<string>; messages: boolean; facts: boolean }>(undefined);
   const below = useRef<string>(undefined);
   useLayoutEffect(() => {
     const was = drawn.current;
-    drawn.current = whole && (known || !target) ? new Set(lines.map(({ key }) => key)) : undefined;
-    let first = lines.length;
-    while (was && first > 0 && !was.has(lines[first - 1].key)) first--;
-    const came = lines.slice(first);
+    drawn.current = whole ? { keys: new Set(lines.map(({ key }) => key)), messages: known, facts: !!full } : undefined;
+    const came = was ? lines.filter((line) => {
+      if ('note' in line || was.keys.has(line.key)) return false;
+      if (!('said' in line)) return was.facts;
+      return was.messages && !dialogue.loading;
+    }) : [];
     /** What the owner sends leads to the end by itself. */
     const comes = came.find((line) => !('said' in line && line.said.kind === 'mine'))?.key;
     const gap = lines.findIndex((line) => 'note' in line && line.note === 'gap');

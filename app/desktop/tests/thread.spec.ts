@@ -5,7 +5,7 @@ import type { OrderFact } from '../src/factory';
 import { now, says } from './beside';
 import { bars, pocket, small } from './phone';
 import { caretAt, finish, places, poll, scrolls, today, visit } from './rig';
-import { agent, checking, lineOf, read, ready, reviewing, sheet, title, worker } from './sheet';
+import { agent, checking, lineOf, read, ready, reviewing, sheet, title, worker, works } from './sheet';
 
 test.use({ timezoneId: 'Europe/Paris' });
 
@@ -401,4 +401,90 @@ test('What comes at the end rises there, at once with less motion, and nothing e
   says(rig, worker.id, 'La dernière.', now + 3);
   await expect(row(page, 'La dernière.')).toBeInViewport();
   await expect.poll(() => moves()).toEqual([]);
+});
+
+test('A short reply releases its question before further messages arrive', { tag: '@flow' }, async ({ page }) => {
+  const rig = await talks(page);
+  await field(page).fill('Et demain ?');
+  await field(page).press('Enter');
+  await expect.poll(() => rig.chat.direct.length).toBe(1);
+  Object.assign(rig.chat.direct[0], { received: now, answered: now + 1, reply: 'Oui.' });
+  await expect(row(page, 'Oui.')).toBeInViewport();
+  await atEnd(page);
+  for (let i = 1; i <= 3; i++) {
+    says(rig, worker.id, `Suite ${i}. ${long}`, now + 1 + i);
+    await poll(page);
+    await expect(row(page, `Suite ${i}.`)).toBeVisible();
+    await atEnd(page);
+  }
+});
+
+test('A long answer that arrives after a later event opens on its first line', { tag: '@flow' }, async ({ page }) => {
+  const rig = await talks(page, ready({ facts: [{ kind: 'wake', at: now + 5, by: 'daemon' }] }));
+  await expect(row(page, 'Agent réveillé')).toBeInViewport();
+  says(rig, worker.id, 'En détail. ' + long.repeat(8), now + 1);
+  await expect(row(page, 'En détail.')).toBeVisible();
+  await expect.poll(() => from(page, row(page, 'En détail.'))).toBeGreaterThanOrEqual(0);
+});
+
+test('A first message taller than the empty thread opens at the top', { tag: '@flow' }, async ({ page }) => {
+  const rig = await read(page, ready({ facts: [] }), { subjects: [{ ...worker, said: undefined }] });
+  await open(page);
+  await expect(field(page)).toBeEditable();
+  await expect(rows(page)).toHaveCount(0);
+  says(rig, worker.id, 'En détail. ' + long.repeat(8), now + 1);
+  await expect(row(page, 'En détail.')).toBeVisible();
+  await expect.poll(() => from(page, row(page, 'En détail.'))).toBeGreaterThanOrEqual(0);
+});
+
+test('Messages from the same hour count separately, even across readings', { tag: '@flow' }, async ({ page }) => {
+  const rig = await talks(page);
+  await scrolls(talk(page), 600);
+  says(rig, worker.id, 'Une précision.', now - 1000);
+  await expect(row(page, 'Une précision.')).toBeVisible();
+  await expect(newer(page)).toHaveText('Un nouveau message');
+  says(rig, worker.id, 'Un détail.', now - 2000);
+  await expect(newer(page)).toHaveText('2 nouveaux messages');
+});
+
+test('The thread follows its end in both directions as a phone turns', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 844, height: 390 });
+  const rig = await talks(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await atEnd(page);
+  says(rig, worker.id, 'Après la rotation.', now + 1);
+  await expect(row(page, 'Après la rotation.')).toBeVisible();
+  await atEnd(page);
+  await page.setViewportSize({ width: 844, height: 390 });
+  await atEnd(page);
+  await expect(title(page)).toBeInViewport();
+});
+
+test('A late first reading of the order opens on its latest facts', { tag: '@flow' }, async ({ page }) => {
+  const order = ready({ facts: Array.from({ length: 32 }, (_, i) => ({ kind: 'wake', at: now + i, by: 'daemon' })) });
+  const rig = await works(page, [order]);
+  rig.chat.factory.slow = order.id;
+  await visit(page, 'Usine');
+  await lineOf(page, order.id).click();
+  await open(page);
+  await expect(row(page, 'Les trois corrections')).toBeVisible();
+  await expect(row(page, 'Agent réveillé')).toHaveCount(0);
+  rig.chat.factory.slow = undefined;
+  await expect(row(page, 'Agent réveillé')).toHaveCount(32);
+  await atEnd(page);
+});
+
+test('A taller view clears the count as soon as the new message shows', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 720 });
+  const rig = await talks(page);
+  const el = talk(page);
+  await scrolls(el, await el.evaluate((el) => el.scrollTop - 140));
+  says(rig, worker.id, 'Voici la suite. ' + long.repeat(8), now + 1);
+  await expect(newer(page)).toHaveText('Un nouveau message');
+  const held = rig.holdRequest('agent-stream');
+  await page.setViewportSize({ width: 1440, height: 1150 });
+  await expect(row(page, 'Voici la suite.')).toBeInViewport();
+  await expect.poll(() => under(page)).toBeGreaterThan(0);
+  await expect(newer(page)).toHaveCount(0);
+  held.pass();
 });

@@ -43,7 +43,7 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false, re
   const stand = (row?: string) => {
     const el = box.current!;
     const node = row !== undefined && el.querySelector(`[data-target="${CSS.escape(row)}"]`);
-    return node ? offset(el, node) - covered(el) - 14 : Infinity;
+    return node ? Math.max(0, offset(el, node) - covered(el) - 14) : Infinity;
   };
   /** Its end, or before it the first line that what comes there would take away. */
   const goal = () => {
@@ -129,6 +129,7 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false, re
         if (el.scrollTop !== from + best) el.scrollTop = from + best;
       }
     }
+    if (comes.current !== undefined) asked.current = undefined;
     comes.current = undefined;
     read();
   };

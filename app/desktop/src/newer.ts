@@ -10,29 +10,42 @@ const line = 24;
  */
 export function useNewer(notes: RefObject<HTMLElement | null>, entries: readonly Entry[], open: boolean) {
   const [newer, tell] = useState<{ first: string; count: number }>();
-  /** The hour of the last one that was seen. */
-  const seen = useRef(-Infinity);
+  /** A reply and a line from the terminal can share an hour, or reach the page out of order. */
+  const seen = useRef(new Set<string>());
   const look = () => {
     const talk = notes.current!;
-    const foot = talk.nextElementSibling!.getClientRects();
-    const said = entries.filter(({ kind, time }) => (kind === 'said' || kind === 'reply') && time > seen.current);
-    if (!open) seen.current = said.at(-1)?.time ?? seen.current;
-    else if (said.length && foot.length)
-      for (const { key, time } of said) {
+    const said = entries.filter(({ kind }) => kind === 'said' || kind === 'reply');
+    const read = new Set<string>();
+    const foot = open && talk.nextElementSibling!.getClientRects()[0];
+    let below = false;
+    const rest = said.filter(({ key }) => {
+      if (open && !seen.current.has(key)) {
+        if (below) return true;
         const row = talk.querySelector(`[data-target="${CSS.escape(key)}"]`);
-        if (!row || row.getBoundingClientRect().top + line > foot[0].top) break;
-        seen.current = time;
+        below = !row || !foot || row.getBoundingClientRect().top + line > foot.top;
+        if (below) return true;
       }
-    const rest = said.filter(({ time }) => time > seen.current);
+      read.add(key);
+      return false;
+    });
+    seen.current = read;
     if (rest.length !== (newer?.count ?? 0) || rest[0]?.key !== newer?.first) tell(rest.length ? { first: rest[0].key, count: rest.length } : undefined);
   };
   useLayoutEffect(look);
   const scrolled = useEffectEvent(look);
   useLayoutEffect(() => {
     /** The page scrolls, or its talk in it. */
+    if (!open) return;
     const page = notes.current!.closest('[data-part=sheet]')!;
+    const sizes = new ResizeObserver(scrolled);
+    sizes.observe(page);
+    sizes.observe(notes.current!);
+    sizes.observe(notes.current!.nextElementSibling!);
     page.addEventListener('scroll', scrolled, { capture: true, passive: true });
-    return () => page.removeEventListener('scroll', scrolled, { capture: true });
-  }, []);
+    return () => {
+      sizes.disconnect();
+      page.removeEventListener('scroll', scrolled, { capture: true });
+    };
+  }, [open]);
   return newer;
 }

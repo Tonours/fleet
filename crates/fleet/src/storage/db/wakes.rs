@@ -400,27 +400,23 @@ impl Storage {
         })
     }
 
-    pub fn overlaps_session(
+    /// Earliest competing start per directory, including a handover at `to`.
+    /// Resolve aliases after releasing the database connection.
+    pub fn concurrent_session_dirs(
         &self,
         session: &SessionRecord,
-        forms: &[String],
         to: &str,
-    ) -> Result<bool, StorageError> {
+    ) -> Result<Vec<(String, String)>, StorageError> {
         self.with("check concurrent sessions", |conn| {
-            Ok(conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM sessions WHERE id<>? AND harness=?
-                 AND cwd IN (SELECT value FROM json_each(?))
-                 AND started_at<=? AND (ended_at IS NULL OR ended_at>=?)
-                 AND outcome IS NOT 'spawn-failed')",
-                params![
-                    session.id,
-                    session.harness,
-                    json_text(&forms)?,
-                    to,
-                    session.started_at
-                ],
-                |r| r.get(0),
-            )?)
+            query_all(
+                conn,
+                "SELECT cwd, MIN(started_at) FROM sessions WHERE id<>?1 AND harness=?2
+                 AND cwd IS NOT NULL AND started_at<=?3
+                 AND (ended_at IS NULL OR ended_at>?4 OR (ended_at=?4 AND started_at=?4))
+                 AND outcome IS NOT 'spawn-failed' GROUP BY cwd",
+                params![session.id, session.harness, to, session.started_at],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
         })
     }
 

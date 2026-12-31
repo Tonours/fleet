@@ -5,7 +5,7 @@ use super::{Order, Orders};
 use crate::daemon::socket::CallResult;
 use crate::harness::transcripts::{Budget, TranscriptKind, cwd_forms, study_files};
 use crate::storage::db::SessionOutcome;
-use crate::time::parse_ms;
+use crate::time::{iso_string, parse_ms};
 use serde_json::{Value, json};
 use std::io::Read;
 use std::path::Path;
@@ -97,7 +97,7 @@ impl Orders {
         let Some(closed) = order.closed_at.as_deref() else {
             return Ok((windows, 0));
         };
-        for pane in self.storage.thread_sessions(&order.thread)? {
+        'panes: for pane in self.storage.thread_sessions(&order.thread)? {
             if pane.outcome == Some(SessionOutcome::SpawnFailed)
                 || pane.started_at < order.created_at
                 || pane.started_at.as_str() > closed
@@ -112,15 +112,30 @@ impl Orders {
             };
             let to = pane.ended_at.as_deref().unwrap_or(closed).min(closed);
             let from = pane.started_at.as_str();
+            let Some(end) = parse_ms(to) else {
+                continue;
+            };
             if windows.len() >= 32
                 || from > to
                 || parse_ms(from).is_none()
-                || parse_ms(to).is_none()
                 || !Path::new(cwd).is_absolute()
-                || self.storage.overlaps_session(&pane, &cwd_forms(cwd), to)?
             {
                 continue;
             }
+            let forms = cwd_forms(cwd);
+            let mut handover = None;
+            for (other, start) in self.storage.concurrent_session_dirs(&pane, to)? {
+                if !cwd_forms(&other).iter().any(|path| forms.contains(path)) {
+                    continue;
+                }
+                if start != to || from == to {
+                    continue 'panes;
+                }
+                // The reader includes both endpoints. Give the boundary
+                // millisecond to the pane that is starting there.
+                handover = Some(iso_string(end - 1));
+            }
+            let to = handover.as_deref().unwrap_or(to);
             let launch: Value = pane
                 .launch
                 .as_deref()

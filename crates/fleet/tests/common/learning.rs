@@ -934,6 +934,48 @@ fn a_full_line_keeps_a_proposal_visible_and_reports_exposure_without_removing_a_
 }
 
 #[test]
+fn trace_windows_exclude_aliases_of_a_shared_cwd_and_assign_a_handover_once() {
+    run(async {
+        let made = Studied::new(1, true, Some(&[]));
+        let conn = db(&made.env);
+        conn.execute(
+            "UPDATE factory_orders SET created_at='2026-11-29T00:00:00.000Z'",
+            [],
+        )
+        .unwrap();
+        let real = Path::new(&made.env.dir).join("work");
+        let alias = real.with_file_name("link");
+        std::fs::create_dir_all(&real).unwrap();
+        std::os::unix::fs::symlink(&real, &alias).unwrap();
+        let from = "2026-11-30T00:00:00.000Z";
+        let middle = "2026-11-30T00:01:00.000Z";
+        let end = "2026-11-30T00:02:00.000Z";
+        for (id, harness, cwd, thread, start, stop) in [
+            ("own", "codex", &real, "o-n0", from, end),
+            ("shared", "codex", &alias, "other", from, middle),
+            ("first", "claude", &real, "o-n0", from, middle),
+            ("second", "claude", &alias, "o-n0", middle, end),
+        ] {
+            conn.execute("INSERT INTO sessions(id, run_id,kind,harness,cwd,thread,started_at,ended_at,outcome) VALUES(?1,?2,'pane',?3,?4,?5,?6,?7,'ended')",
+                rusqlite::params![id,made.env.run_id,harness,cwd.to_str().unwrap(),thread,start,stop]).unwrap();
+        }
+        made.call(json!({"act":"run"})).await.unwrap();
+        made.settled().await;
+        let asked: Value =
+            serde_json::from_slice(&std::fs::read(made.scripts.join("asked.json")).unwrap())
+                .unwrap();
+        let order = &asked["orders"][0];
+        let windows = order["windows"].as_array().unwrap();
+        assert_eq!(order["omittedSessions"], 1);
+        assert_eq!(windows.len(), 2);
+        assert!(windows.iter().all(|pane| pane["harness"] == "claude"));
+        assert_eq!(windows[0]["to"], "2026-11-30T00:00:59.999Z");
+        assert_eq!(windows[1]["from"], middle);
+        assert_eq!(windows[1]["to"], end);
+    });
+}
+
+#[test]
 fn study_windows_use_real_session_bounds_and_only_owned_files_with_no_concurrent_session() {
     run(async {
         let made = Studied::new(1, true, Some(&[]));

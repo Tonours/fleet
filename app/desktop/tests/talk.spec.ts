@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
-import { afterWorkspaceResize, drag, headline, journal, open, poll, roll, seedMessages } from './rig';
+import { afterWorkspaceResize, climb, drag, headline, journal, laidOut, lift, open, poll, roll, seedMessages } from './rig';
 
 const composer = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
 const fromEnd = (page: Page) =>
@@ -125,6 +125,123 @@ test('a reader at the end follows a new answer', { tag: '@flow' }, async ({ page
   seedMessages(rig.chat, 13);
   await rig.refresh();
   await expect(turns).toHaveCount(13);
+  await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+});
+
+/** The page keeps the last twenty exchanges: the oldest one leaves as another comes. */
+async function full(page: Page, up = 0) {
+  await laidOut(page);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const rig = await open(page, clock(), true, true, { prepare: (chat) => seedMessages(chat, 24) });
+  const turns = page.locator('[data-part=message]');
+  await expect(turns).toHaveCount(20);
+  await expect(page.locator('[data-part=return]')).toBeAttached();
+  await view(page, 1e6);
+  if (up) await view(page, (await view(page)) - up);
+  return { rig, turns };
+}
+
+for (const [from, up] of [['the end', 0], ['far above it', 600]] as const)
+  test(`what is sent in a full conversation leads down to it, from ${from}`, { tag: '@flow' }, async ({ page }) => {
+    const { turns } = await full(page, up);
+    await composer(page).fill('Classe le dossier.');
+    await composer(page).press('Enter');
+    await expect(turns.first()).toContainText('Tour 5');
+    await expect(turns.last()).toContainText('Classe le dossier.');
+    await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+  });
+
+test('a reader just above the end of a full conversation stays there as an exchange comes', { tag: '@flow' }, async ({ page }) => {
+  const { rig, turns } = await full(page, 100);
+  const read = turns.filter({ hasText: 'Tour 22' });
+  const { y } = (await read.boundingBox())!;
+  seedMessages(rig.chat, 25);
+  await rig.refresh();
+  await expect(turns.first()).toContainText('Tour 5');
+  expect((await read.boundingBox())!.y).toBeCloseTo(y, 0);
+});
+
+/** A reply, as `climb` finds the last one. */
+const reply = '[data-part=message]';
+
+test('an owner who goes up slowly while a reply is written stays there, until they are back at its end', { tag: '@flow' }, async ({ page }) => {
+  await full(page);
+  const main = page.getByRole('main');
+  for (const rest of [700, 0]) {
+    expect(await climb(main, reply, [2, 1], { rest })).toEqual({ by: 12, left: 12 + 2 * 28 });
+    await roll(main, 60, 5);
+  }
+  expect(await climb(main, reply, [0])).toEqual({ by: -28, left: 0 });
+});
+
+test('a key that leads up while a reply is written goes all its way', { tag: '@flow' }, async ({ page }) => {
+  await full(page);
+  expect(await lift(page.getByRole('main'), reply, [0, 1, 9, 30, 60])).toEqual({ by: 100, left: 100 + 5 * 28 });
+});
+
+test('a key that leads up another box does not leave the reply', { tag: '@flow' }, async ({ page }) => {
+  await full(page);
+  expect(await lift(page.getByRole('main'), reply, [0])).toEqual({ by: -28, left: 0 });
+});
+
+test('a wheel that turns back by one notch as it stops does not leave the reply', { tag: '@flow' }, async ({ page }) => {
+  await full(page);
+  expect((await climb(page.getByRole('main'), reply, [1])).left).toBe(0);
+});
+
+test('a wheel turned up where all shows does not leave the reply', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await open(page, clock(), true, true, { prepare: (chat) => seedMessages(chat, 1) });
+  await expect(page.locator(reply)).toHaveCount(1);
+  expect(await fromEnd(page)).toBe(0);
+  const seen = await climb(page.getByRole('main'), reply, [2], { line: 1500 });
+  expect(seen.by).toBeLessThan(-500);
+  expect(seen.left).toBe(0);
+});
+
+test('what comes at the end leaves alone a page that is read above', { tag: '@flow' }, async ({ page }) => {
+  await full(page, 600);
+  /** On a Mac, a page told to stay where it is ends the scroll that a key has begun. */
+  const told = await page.getByRole('main').evaluate(async (el, reply) => {
+    const { get, set } = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop')!;
+    let told = 0;
+    Object.defineProperty(el, 'scrollTop', { configurable: true, get, set: (to) => (told++, set!.call(el, to)) });
+    [...el.querySelectorAll<HTMLElement>(reply)].at(-1)!.style.paddingBottom = '90px';
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    return told;
+  }, reply);
+  expect(told).toBe(0);
+});
+
+test('a reader at the end follows an exchange that is shorter than the one that leaves', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const rig = await open(page, clock(), true, true, {
+    prepare: (chat) => {
+      seedMessages(chat, 20);
+      Object.assign(chat.turns[0], { state: 'answered', reply: 'Un passage de plus.\n\n'.repeat(20), finished: Date.now() });
+    },
+  });
+  const turns = page.locator('[data-part=message]');
+  await expect(turns).toHaveCount(20);
+  await expect(turns.first()).toContainText('Un passage de plus.');
+  await view(page, 1e6);
+  seedMessages(rig.chat, 21);
+  await rig.refresh();
+  await expect(turns.last()).toContainText('Tour 20');
+  await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+});
+
+test('a reply that ends shows to its last line as its steps fold', { tag: '@flow' }, async ({ page }) => {
+  const { rig, turns } = await full(page);
+  const steps = [1, 2, 3, 4, 5, 6].map((n) => ({ id: `s${n}`, kind: 'tool' as const, title: `$ étape ${n}`, status: 'done' as const }));
+  const last = rig.chat.turns.at(-1)!;
+  Object.assign(last, { state: 'pending', reply: null, finished: null, live: { text: 'Je regarde.', steps } });
+  await rig.refresh();
+  await expect(turns.last()).toContainText('étape 6');
+  await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+  Object.assign(last, { state: 'answered', reply: 'Je regarde.' + '\n\nUn passage de plus.'.repeat(3), finished: Date.now(), live: null, steps });
+  await rig.refresh();
+  await expect(turns.last()).toContainText('Un passage de plus.');
   await expect.poll(() => fromEnd(page)).toBeLessThan(2);
 });
 
@@ -441,16 +558,34 @@ test('the scroll bar moves the page before the last step of a scroll does', { ta
   const main = page.getByRole('main');
   await expect(page.locator('[data-part=message]')).toHaveCount(12);
   await composer(page).fill('Classe le dossier.');
-  const rolls = roll(main, -60, 70);
+  const rolls = roll(main, -60, 20);
   await expect.poll(() => fromEnd(page)).toBeGreaterThan(100);
   await composer(page).press('Enter');
   await rolls;
-  /** The wheel asks for 60 px. The bar moves the page by 40 px, and only then does the page do what the wheel asked. */
-  await main.evaluate((el) => el.dispatchEvent(new WheelEvent('wheel', { deltaY: -60, bubbles: true })));
-  await drag(main, -40, 1);
-  await drag(main, -60, 1);
+  /** The wheel asks for its next 8 px. The bar moves the page by 45 px, and only then does the page do what the wheel asked. */
+  await main.evaluate((el) => el.dispatchEvent(new WheelEvent('wheel', { deltaY: -8, bubbles: true })));
+  await drag(main, -45, 1);
+  await main.evaluate((el) => { el.scrollTop -= 8; });
   await page.waitForTimeout(200);
   expect(await fromEnd(page)).toBeGreaterThan(50);
+});
+
+test('a scroll that ends by itself leaves the request in view, once a message waits under it', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 720 });
+  const rig = await open(page, clock(), true, true, { prepare: (chat) => seedMessages(chat, 12) });
+  const main = page.getByRole('main');
+  await expect(page.locator('[data-part=message]')).toHaveCount(12);
+  Object.assign(rig.chat.turns.at(-1)!, { state: 'pending', reply: null, finished: null });
+  await rig.refresh();
+  await expect(page.getByRole('button', { name: 'Mettre en file' })).toBeVisible();
+  await composer(page).fill('Classe le dossier.');
+  /** The key comes with the first step. */
+  await main.evaluate((el) =>
+    el.addEventListener('wheel', () => document.querySelector('form')!.requestSubmit(), { once: true }));
+  const place = await view(page);
+  await roll(main, -60, 30);
+  await expect(composer(page)).toHaveValue('');
+  expect(await view(page)).toBe(place);
 });
 
 test('a message refused while the page scrolls does not hold it back', { tag: '@flow' }, async ({ page }) => {
@@ -527,6 +662,27 @@ test('an owner who goes up as they send is led to what they sent', { tag: '@flow
     addEventListener('keydown', () => { document.querySelector('main')!.scrollTop = 200; }, { capture: true, once: true }));
   await sent(page, rig, () => view(page));
   await expect(rig.turns.last()).toBeInViewport({ ratio: 1 });
+});
+
+test('an owner who goes up as they send a file is led to it, though they press the page meanwhile', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const rig = await open(page, clock(), true, true, { prepare: (chat) => seedMessages(chat, 12) });
+  await expect(page.locator('[data-part=message]')).toHaveCount(12);
+  await page.locator('input[type=file]').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('x') });
+  await composer(page).fill('Lis ces notes.');
+  const saving = rig.holdRequest('save_attachments');
+  /** The browser tells of the scroll a frame after the key, and the press comes sooner. */
+  await page.evaluate(() => {
+    const main = document.querySelector('main')!;
+    addEventListener('keydown', () => { main.scrollTop = 200; }, { capture: true, once: true });
+    addEventListener('keydown', () => main.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })), { once: true });
+  });
+  await composer(page).press('Enter');
+  await expect.poll(saving.waiting).toBe(true);
+  expect(await view(page)).toBe(200);
+  saving.release([{ name: 'notes.txt', mime: 'text/plain', size: 1, path: '/tmp/notes.txt' }]);
+  await expect(composer(page)).toHaveValue('');
+  await expect.poll(() => fromEnd(page)).toBeLessThan(2);
 });
 
 for (const [what, from, to] of [['come', 479, 480], ['leave', 480, 479]] as const)

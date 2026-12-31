@@ -1,5 +1,6 @@
+import { hand } from './hand';
 import { asks, clearing, inView, isPinned, rowOf } from './inView';
-import { momentum } from './momentum';
+import { strut } from './strut';
 
 /** What the page does not show, that a line or a button above the field leads to. */
 export interface Unseen {
@@ -61,12 +62,14 @@ export function createPlace() {
   let goal = 0;
   /** How far up the owner has gone since they sent something. */
   let away = 0;
-  const rolls = momentum();
+  const owner = hand();
+  /** Keeps the page as long as it was while it changes. */
+  let support!: ReturnType<typeof strut>;
   /** What had the keyboard in the request, if it showed, and the room it showed in. */
   let held: HTMLElement | null = null;
   let size = '';
   let frame = 0;
-  /** The next look at a step whose event is still to come. */
+  /** The next look at a page that a key is about to move. */
   let waits = 0;
   let unseen: Unseen = { latest: false, request: false };
   let tell = (_: Unseen) => {};
@@ -119,6 +122,7 @@ export function createPlace() {
     const { under, height } = line(focused ?? foot);
     typed = under + height / 2;
     lines = [...(writes() ? [field] : []), ...(block ? [block] : []), ...items];
+    support.holds();
     cancelAnimationFrame(frame);
     frame = requestAnimationFrame(look);
   }
@@ -163,6 +167,7 @@ export function createPlace() {
   }
 
   function reach() {
+    support.yields();
     const last = news();
     if (follows === 'request') main.scrollTop = top(opening());
     else if (pinned || follows === 'end') main.scrollTop = main.scrollHeight;
@@ -175,14 +180,14 @@ export function createPlace() {
 
   /** The page got shorter than where it was: nobody scrolled it. */
   const cut = () => main.scrollTop < put && main.scrollTop + main.clientHeight >= main.scrollHeight - 1;
+  /** A scroll begun before what they sent left still goes on: the view stays where that message led it. */
+  const drifts = () => owner.holds && follows !== 'lines';
   /** Scrolled a moment ago, its event is still to come. */
-  const unread = () => Math.abs(main.scrollTop - put) > 1 && !cut();
-  /** How far up that was: `away` does not count it yet. */
-  const untold = () => (unread() ? put - main.scrollTop : 0);
-  /** They went up to read since they sent something. */
-  const gone = () => !rolls.carries(untold()) && away + untold() >= 48;
-  /** A scroll begun before what they sent left still goes on. */
-  const drifts = () => rolls.left && rolls.carries(untold()) && follows === 'end' && unread();
+  const unread = () => Math.abs(main.scrollTop - put) > 1 && !cut() && !drifts();
+  /** Where they read from. */
+  const from = () => (unread() ? main.scrollTop : put);
+  /** They went up to read since they sent something. `away` does not count yet what is still to come. */
+  const gone = () => !owner.rests && away + put - from() >= 48;
 
   /** The owner scrolled, or something was brought into view: from there the view follows the end, or only what shows. */
   function moved() {
@@ -191,8 +196,8 @@ export function createPlace() {
      * What a scroll does by itself says nothing of where they want to read, whatever ends it: a key can be the next
      * message. What they scroll from there on counts.
      */
-    if (!rolls.carries(up)) away += up;
-    rolls.scrolled(up);
+    away = owner.rests ? 0 : away + up;
+    owner.went(up);
     const answers = opening().querySelector('[data-part=priority]')?.contains(document.activeElement);
     const able = pinned || (!!news() && !answers);
     /** As far as the page went when the owner sent the view on: what has come under it since is still to follow. */
@@ -201,7 +206,10 @@ export function createPlace() {
       /** The view got there. Who comes back to that place later, by the scroll bar, reads there. */
       goal = 0;
     }
-    follows = able && Math.min(ended, end()) - main.scrollTop < 48 ? 'end' : 'lines';
+    /** What comes next does not take them back, however near the end they still are. */
+    const near = able && !owner.climbs && Math.min(ended, end()) - main.scrollTop < 48;
+    /** Who has left it does not go back there by going up. */
+    follows = near && (up < 0 || follows !== 'lines') ? 'end' : 'lines';
   }
 
   /** The columns came, or left. What was read shows on. A scroll still to come was made in the page as it is now. */
@@ -215,32 +223,34 @@ export function createPlace() {
 
   function hold() {
     if (hidden()) return;
-    /** The page stays where it is until the event of that step comes, or does not. */
-    if (drifts() && rolls.early(untold())) {
+    if (follows !== 'lines' && owner.starts) {
       cancelAnimationFrame(waits);
       waits = requestAnimationFrame(hold);
       return;
     }
-    if (drifts()) {
-      rolls.scrolled(untold());
-      reach();
-      put = main.scrollTop;
-    } else if (unread()) {
+    const at = from();
+    if (unread()) {
       moved();
       const by = main.scrollTop - put;
       /** The owner went there before anything changed: what stood there then holds the view. */
       lines = writes(by) ? [field] : shown(parts, by);
     }
+    support.yields();
     const unfolds = follows !== 'request' && main.querySelector('details[open]:focus-within');
-    /** Only what pushes the end away is followed. A field that gets shorter brings it nearer: nobody moves. */
-    const nearer = follows === 'end' && end() <= ended;
+    /**
+     * At its very end they stay there, whatever comes and leaves. From a little above it, only what pushes the end
+     * away is followed. A field that gets shorter brings it nearer: nobody moves.
+     */
+    const nearer = follows === 'end' && ended - at > 1 && end() <= ended;
     /** In a room of another size, what has the keyboard in the request shows on. */
     const kept = size !== measure() && held === document.activeElement ? held : null;
     if (pinned !== isPinned(opening())) turn();
     else if (follows !== 'lines' && !nearer && !writes() && !unfolds) reach();
     else {
       const line = lines.find(({ el }) => el.isConnected && el.getClientRects().length);
-      if (line) main.scrollTop = (cut() ? put : main.scrollTop) + top(line.el) - line.top;
+      const to = at + (line ? top(line.el) - line.top : 0);
+      /** Told to stay where it is, Safari ends the scroll that a key has begun. */
+      if (main.scrollTop !== to) main.scrollTop = to;
     }
     if (kept) {
       const at = main.scrollTop;
@@ -254,8 +264,7 @@ export function createPlace() {
   /** Something came or left. The opening and the field get their room before the page is drawn, then the view is held. */
   function change(all: MutationRecord[]) {
     if (hidden()) return;
-    const at = cut() ? put : main.scrollTop;
-    if (make()) main.scrollTop = at;
+    make();
     /** What the owner unfolds is no news: from now on the page ends there for them. */
     if (all.some(({ type }) => type === 'attributes')) ended = end();
     hold();
@@ -305,13 +314,14 @@ export function createPlace() {
     start,
     /** The owner goes to what waits. On one page, the view no longer leaves it for what they sent before. */
     request() {
+      owner.acts();
       if (!pinned) away = Infinity;
       request();
     },
     /** The owner sends something, from where they read now. */
     sends() {
-      rolls.sends();
-      away = -untold();
+      owner.sends();
+      away = from() - put;
     },
     /**
      * What they send leaves, from wherever they read: the view goes down to the end, and follows it. On one page
@@ -320,8 +330,7 @@ export function createPlace() {
      */
     leaves() {
       if (hidden() || gone()) return;
-      rolls.leaves();
-      rolls.scrolled(untold());
+      owner.leaves();
       follows = pinned || news() ? 'end' : 'request';
       reach();
       settle();
@@ -335,7 +344,6 @@ export function createPlace() {
      */
     follow(sent = false) {
       if (hidden() || (sent && gone())) return;
-      rolls.scrolled(untold());
       const last = news();
       const begun = last && last.getBoundingClientRect().top < clearing(main).top - 1;
       follows = sent || begun ? 'end' : pinned || last ? 'last' : 'request';
@@ -369,6 +377,7 @@ export function createPlace() {
     },
     attach(conversation: HTMLElement, field: HTMLElement, changed: (unseen: Unseen) => void) {
       [list, main, foot, tell] = [conversation, conversation.closest('main')!, field, changed];
+      support = strut(main, list);
       make();
       start();
       const sizes = new ResizeObserver(hold);
@@ -380,14 +389,14 @@ export function createPlace() {
       for (const act of ['pointerdown', 'focusin']) main.addEventListener(act, touch);
       const aim = (act: Event) => {
         goal = sendsOn(act) ? drawn : 0;
-        if (!(act instanceof WheelEvent)) return rolls.ends();
-        rolls.wheel(act);
-        if (drifts()) hold();
       };
+      const free = owner.attach(main);
       for (const act of ['keydown', 'wheel', 'pointerdown']) main.addEventListener(act, aim, { passive: true });
       return () => {
         cancelAnimationFrame(frame);
         cancelAnimationFrame(waits);
+        free();
+        support.remove();
         sizes.disconnect();
         changes.disconnect();
         main.removeEventListener('scroll', read);

@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import { momentum } from './momentum';
+import { hand } from './hand';
+import { strut } from './strut';
 
 /** Where a row is in what scrolls. */
 const offset = (box: HTMLElement, row: Element) =>
@@ -17,7 +18,10 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false) {
   const away = useRef(false);
   /** Its end, once it was asked for. */
   const follows = useRef<boolean>(undefined);
-  const [rolls] = useState(momentum);
+  const [owner] = useState(hand);
+  /** Keeps it as long as it was while it changes. */
+  const support = useRef<ReturnType<typeof strut>>(undefined);
+  /** The next look at a box that a key is about to move. */
   const waits = useRef(0);
 
   const shows = () => !!box.current?.getClientRects().length;
@@ -26,6 +30,7 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false) {
   const read = () => {
     const el = box.current!;
     if (!shows()) return;
+    support.current?.holds();
     const { top: edge, bottom } = el.getBoundingClientRect();
     const candidates = [...el.querySelectorAll<HTMLElement>('[data-target]')];
     if (!reorder) {
@@ -54,19 +59,19 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false) {
     const { top, end: ended, rows } = place.current;
     if (away.current) el.scrollTop = top;
     away.current = false;
-    /** The owner went up a moment ago, and its event is still to come. */
-    const up = top - el.scrollTop;
-    /** The page stays where it is until the event of that step comes, or does not. */
-    if (follows.current && rolls.carries(up) && rolls.early(up)) {
+    if (follows.current && owner.starts) {
       cancelAnimationFrame(waits.current);
       waits.current = requestAnimationFrame(hold);
       return;
     }
-    if (follows.current && !rolls.carries(up) && up >= 48 && left() >= 48) follows.current = false;
+    /** The owner went up a moment ago, and its event is still to come. */
+    const from = el.scrollTop;
+    const up = top - from;
+    owner.went(up);
+    support.current?.yields();
+    if (follows.current && (owner.climbs || (!owner.holds && up >= 48 && left() >= 48))) follows.current = false;
     /** They came back to the end, as it was or as it is, and that event is still to come. */
     if (follows.current === false && up < 0 && (left() < 48 || Math.abs(ended - el.scrollTop) < 48)) follows.current = true;
-    /** What got shorter was not scrolled. */
-    if (left() > 1) rolls.scrolled(up);
     if (follows.current) el.scrollTop = el.scrollHeight;
     else if (top > 0 && rows.length) {
       const deltas = rows.flatMap(({ row, at }) => {
@@ -85,7 +90,7 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false) {
             bestCount = count;
           }
         }
-        if (best) el.scrollTop += best;
+        if (el.scrollTop !== from + best) el.scrollTop = from + best;
       }
     }
     read();
@@ -96,31 +101,29 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false) {
     const el = box.current!;
     /** An image that loads, a file that unfolds, a column that shows again. */
     const sizes = new ResizeObserver(hold);
-    for (const one of [el, el.firstElementChild!]) sizes.observe(one);
+    const content = el.firstElementChild!;
+    for (const one of [el, content]) sizes.observe(one);
+    support.current = strut(el, content);
     const scrolled = () => {
       const by = el.scrollTop - place.current.top;
-      if (follows.current && shows() && rolls.carries(-by)) return hold();
-      if (shows()) rolls.scrolled(-by);
-      if (follows.current !== undefined && by && shows()) follows.current = left() < 48 && (by > 0 || follows.current);
+      owner.went(-by);
+      if (follows.current && shows() && owner.holds) return hold();
+      if (follows.current !== undefined && by && shows())
+        follows.current = !owner.climbs && left() < 48 && (by > 0 || follows.current);
       read();
     };
     const press = ({ target }: Event) => {
       if ((target as Element).closest('button, summary, a') && follows.current) follows.current = false;
     };
-    const wheel = (act: WheelEvent) => {
-      rolls.wheel(act);
-      if (el.scrollTop < place.current.top - 1 && follows.current) scrolled();
-    };
     el.addEventListener('scroll', scrolled, { passive: true });
     el.addEventListener('click', press);
-    el.addEventListener('wheel', wheel, { passive: true });
-    for (const act of ['keydown', 'pointerdown']) el.addEventListener(act, rolls.ends);
+    const free = owner.attach(el);
     return () => {
       cancelAnimationFrame(waits.current);
+      free();
+      support.current?.remove();
       sizes.disconnect();
       el.removeEventListener('click', press);
-      el.removeEventListener('wheel', wheel);
-      for (const act of ['keydown', 'pointerdown']) el.removeEventListener(act, rolls.ends);
       el.removeEventListener('scroll', scrolled);
     };
   }, []);
@@ -135,8 +138,8 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false) {
     },
     /** It goes to its last line, and to each one that comes after it. */
     toEnd: () => {
-      rolls.sends();
-      rolls.leaves();
+      owner.sends();
+      owner.leaves();
       follows.current = true;
       hold();
     },

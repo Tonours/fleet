@@ -770,6 +770,35 @@ test('A question that its owner opens from the search takes the top at once, eve
   await expect.poll(() => names(group(page, 'Répondre'))).toEqual(['Reparer la ci', 'Filtres de recherche']);
 });
 
+test('A question that came under a hand is no longer counted once its owner opens it', { tag: '@flow' }, async ({ page }) => {
+  const { asks } = await start(page, all(), { ...morning(), asks: [{ ...cause, minutes: 45 }] });
+  await expect(lead(page).getByRole('heading', { name: asked })).toBeVisible();
+  await page.clock.install({ time: now });
+  await work(page, 'Importer les contacts').hover();
+  await drawn(page);
+  asks.push({ ...rule, minutes: 1 });
+  await poll(page);
+  await expect(more(page)).toHaveText('1 travail de plus');
+  await page.clock.pauseAt(now + 10 * minute);
+  await page.keyboard.press('Control+k');
+  await page.getByRole('searchbox').fill('besoin de la même règle');
+  await expect(page.getByRole('option')).toHaveCount(1);
+  await page.keyboard.press('Enter');
+  await expect(lead(page)).toContainText('Deux agents ont besoin de la même règle avant de continuer.');
+  await expect(pane(page)).toHaveAttribute('data-held');
+  await expect(more(page)).toHaveCount(0);
+});
+
+test('Under a hand, what comes next is a work that still waits', { tag: '@flow' }, async ({ page }) => {
+  const { chat } = await start(page, all(), told(nothing));
+  await expect(lead(page)).toContainText('Puis Garder la session ouverte au changement d’onglet et Importer les contacts');
+  await work(page, 'Importer les contacts').hover();
+  await drawn(page);
+  chat.factory.orders = all().slice(1);
+  await expect.poll(() => names(group(page, 'Fusionner'))).toEqual(['(Garder la session ouverte au changement d’onglet)']);
+  await expect(lead(page).getByText(/^Puis /)).toHaveText('Puis Importer les contacts');
+});
+
 test('An outage that comes under a hand is counted, and one that ends keeps its place', { tag: '@flow' }, async ({ page }) => {
   const { chat } = await start(page, all(), told(nothing));
   await expect(lead(page)).toHaveAccessibleName('Fusionner');

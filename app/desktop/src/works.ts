@@ -294,15 +294,16 @@ export interface Held extends Day {
   halted: Kept<Work>[];
   /** The one that was there, as it is now, `left` once Fleet's command is back. One that comes where none was is not here. */
   outage?: Outage & { left?: boolean };
-  /** How many works wait since, that have no row yet. */
+  /** How many works wait since, that have no row yet and do not stand open. */
   more: number;
 }
 
 /**
  * The list while a hand is on it: every row keeps its place, so that the one which is pressed is the one that was aimed
- * at. Its words are the ones of now, where it had some, and the rows that have not left, with `more`, are all that waits.
+ * at. Its words are the ones of now, where it had some, and the rows that have not left, with `more` and the work of the
+ * request that stands `open`, are all that waits.
  */
-export function holding(drawn: Day, now: Day): Held {
+export function holding(drawn: Day, now: Day, open = ''): Held {
   const all = new Map<string, Work>([...now.waits, ...now.going, ...now.halted].map((work) => [work.key, work]));
   const keep = <T extends Work>(rows: readonly T[], still: readonly T[], over: string): Kept<T>[] =>
     rows.map((row) => {
@@ -316,7 +317,7 @@ export function holding(drawn: Day, now: Day): Held {
     going: keep(drawn.going, now.going, 'Terminé'),
     halted: keep(drawn.halted, now.halted, 'Reparti'),
     outage: drawn.outage && (now.outage ?? { ...drawn.outage, left: true }),
-    more: now.waits.filter(({ key }) => !drawn.waits.some((row) => row.key === key)).length,
+    more: now.waits.filter(({ key, asks }) => !asks.includes(open) && !drawn.waits.some((row) => row.key === key)).length,
   };
 }
 

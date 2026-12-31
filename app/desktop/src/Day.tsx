@@ -255,10 +255,10 @@ export function Today({ day, skew, offline, reading, whole, visit, unfolded, hea
   const [drawn, draw] = useState({ day, request: request?.key, top: topOf(day, request) });
   if (hand.on ? request?.chosen && request.key !== drawn.request : drawn.day !== day || drawn.request !== request?.key)
     draw({ day: hand.on ? drawn.day : day, request: request?.key, top: topOf(day, request) });
-  const seen: Held = hand.on ? holding(drawn.day, day) : { ...day, more: 0 };
+  const asked = !hand.on || drawn.request !== undefined ? request : undefined;
+  const seen: Held = hand.on ? holding(drawn.day, day, asked?.key) : { ...day, more: 0 };
   const [groups, unfold] = useState(unfolded.current);
 
-  const asked = !hand.on || drawn.request !== undefined ? request : undefined;
   const outage = asked ? undefined : seen.outage;
   /** The work at the top has no row. The one of a request that got its answer under a hand comes back as a row once the hand has left. */
   const first: Kept<Mine> | undefined = outage ? undefined : seen.waits.find(({ key }) => key === drawn.top);
@@ -266,7 +266,7 @@ export function Today({ day, skew, offline, reading, whole, visit, unfolded, hea
     gesture,
     works: seen.waits.filter((work) => work !== first && work.gesture === gesture),
   }));
-  const next = rows.flatMap(({ works }) => works);
+  const next = rows.flatMap(({ works }) => works).filter(({ left }) => !left);
   const alone = aloneOf(day);
   /** What came since the hand did, and has no place yet. While a request stands open, the line under the bar tells the outage. */
   const came = [

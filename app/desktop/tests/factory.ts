@@ -1,7 +1,7 @@
 import type { Act, Effect, Lesson, LineAPI, ProjectLine, Workflow } from '../src/line';
 import type { FullOrder, Improvement, OrderAPI, OrderPage, OrderPhase, OrderRow, Piece, Study, Tally } from '../src/factory';
 import type { LearningChange, OutcomeRecord, Progress } from '../src/learning';
-import { memberPull, type Member } from '../src/desktop';
+import { memberPull, type Member } from '../src/desktop.ts';
 
 type Request = OrderAPI['orders'][0];
 

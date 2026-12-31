@@ -27,6 +27,7 @@ index|factory_facts_order|factory_facts|CREATE INDEX factory_facts_order ON fact
 index|factory_improvement_work|factory_improvements|CREATE INDEX factory_improvement_work ON factory_improvements(work) WHERE work IS NOT NULL
 index|factory_learning_improvement|factory_learning|CREATE INDEX factory_learning_improvement ON factory_learning(improvement, seq DESC) WHERE improvement IS NOT NULL
 index|factory_learning_order|factory_learning|CREATE INDEX factory_learning_order ON factory_learning(order_id, seq DESC) WHERE order_id IS NOT NULL
+index|factory_orders_open_thread|factory_orders|CREATE INDEX factory_orders_open_thread ON factory_orders(thread) WHERE closed_at IS NULL
 index|factory_orders_request|factory_orders|CREATE UNIQUE INDEX factory_orders_request ON factory_orders(request) WHERE closed_at IS NULL
 index|factory_studies_running|factory_studies|CREATE UNIQUE INDEX factory_studies_running ON factory_studies(status) WHERE status = 'running'
 index|idx_asks_answer_session|asks|CREATE INDEX idx_asks_answer_session ON asks(answer_session_id) WHERE answer_session_id IS NOT NULL

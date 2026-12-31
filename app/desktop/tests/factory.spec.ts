@@ -540,6 +540,30 @@ test('While a version is checked, the step of the review announces what its page
   }
 });
 
+test('A review that is missing since its order was read keeps the other one from being told as the last', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  const both: FullOrder = {
+    ...contested, phase: 'reviewing', who: 'fleet', hold: null, action: 'review.threat: round 1 runs',
+    evidence: evidence({ 'review.logic': only('logic'), 'review.threat': { state: 'waiting', why: 'round 1 runs' } }),
+  };
+  const { chat } = await factory(page, [both]);
+  await enter(page);
+  await steps(page).nth(3).click();
+  await expect(panel(page)).toContainText('Un agent qui n’a rien écrit du changement le relit.');
+  chat.factory.lost = both.id;
+  chat.factory.orders = [{
+    ...both, phase: 'checking', who: 'github', movedAt: now, action: 'checks.required: Tests runs',
+    evidence: evidence({ 'checks.required': { state: 'waiting', why: 'Tests runs' }, 'review.logic': only('logic'), 'review.threat': blocks('threat', 1) }),
+  }];
+  await page.clock.runFor(21_000);
+  await expect(view(page)).toContainText('Le journal et les remarques datent de');
+  await steps(page).nth(3).click();
+  await expect(panel(page)).toContainText('Cette étape vient quand les contrôles passent.');
+  await expect(panel(page)).not.toContainText('La relecture s’est arrêtée');
+  await expect(review(page, 'Logique')).toContainText('A refund of half a cent is rounded up.');
+  await expect(view(page).getByRole('article')).toContainText('Seul son agent a répondu à 1 objection grave.');
+});
+
 test('A version pushed since its order was read is not said to be sent back', { tag: '@flow' }, async ({ page }) => {
   await page.clock.install({ time: now });
   const sent: FullOrder = { ...refused, pr: { ...refused.pr!, head: proposed }, reviews: contested.reviews };
@@ -573,6 +597,8 @@ test('The step of the review says what it still owes while its order waits for i
     order('checked', 'checking', now, held(closed, { 'checks.required': { state: 'waiting', why: 'Tests runs' } })),
     order('due', 'reviewing', now, held(`${failed}. Mend it, then \`fleet order retry due\``, { 'review.threat': { state: 'missing', why: failed } })),
     { ...contested, ...held(closed, { 'review.logic': only('logic') }) },
+    order('late', 'reviewing', now, held(closed, { 'review.logic': only('logic'), 'review.threat': { state: 'missing' } })),
+    order('tests', 'reviewing', now, held(closed, { 'review.logic': only('logic'), 'review.attack_tests': { state: 'missing', why: 'the threat review lists 2 attack tests: keep them in the suite' } })),
   ]);
   await enter(page);
   for (const [name, says, step = 'à toi'] of [
@@ -580,6 +606,8 @@ test('The step of the review says what it still owes while its order waits for i
     ['Ordre checked', 'La relecture n’a plus rien de bloquant contre cette version.', 'à venir'],
     ['Ordre due', 'Un agent qui n’a rien écrit du changement doit le relire.'],
     [contested.title!, 'La relecture s’est arrêtée sur ce qui suit, et seul son agent y a répondu.'],
+    ['Ordre late', 'Cette étape n’est pas allée au bout.'],
+    ['Ordre tests', 'La relecture s’est arrêtée sur ce qui suit, et seul son agent y a répondu.'],
   ]) {
     await rows(page).filter({ hasText: name }).click();
     await view(page).getByRole('tab', { name: `Relecture, ${step}`, exact: true }).click();

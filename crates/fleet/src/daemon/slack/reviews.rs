@@ -962,10 +962,14 @@ impl Slack {
             return Ok(());
         }
         let orphaned = self.orphaned.borrow().contains(item);
-        let Some(result) = self
-            .storage
-            .slack_review(item)?
-            .and_then(|run| run.result)
+        let Some(latest) = self.storage.slack_review(item)? else {
+            return Ok(());
+        };
+        if local && !latest.channel.is_empty() {
+            return Ok(());
+        }
+        let Some(result) = latest
+            .result
             .and_then(|text| serde_json::from_str::<Result>(&text).ok())
         else {
             return Ok(());
@@ -1002,52 +1006,47 @@ impl Slack {
             }
         }
         let mut unavailable = orphaned;
-        let skip_local_error_sources = local && result.is_error() && !self.reaches_slack().await;
-        if skip_local_error_sources {
-            unavailable = true;
-        } else {
-            for source in &sources {
-                match self.reset_review_source(item, source).await? {
-                    Reaction::Pending => return Ok(()),
-                    Reaction::Unavailable => unavailable = true,
-                    Reaction::Done => {}
-                }
+        for source in &sources {
+            match self.reset_review_source(item, source).await? {
+                Reaction::Pending => return Ok(()),
+                Reaction::Unavailable => unavailable = true,
+                Reaction::Done => {}
             }
-            for (channel, ts) in targets {
-                let Some(shown) = self.message_reaction(item, channel, ts)? else {
+        }
+        for (channel, ts) in targets {
+            let Some(shown) = self.message_reaction(item, channel, ts)? else {
+                continue;
+            };
+            if let Some(name) = shown {
+                let reaction = self.react(channel, ts, name).await?;
+                if reaction == Reaction::Pending {
+                    return Ok(());
+                }
+                if !self.review_target_current(item, channel, ts)? {
                     continue;
-                };
-                if let Some(name) = shown {
-                    let reaction = self.react(channel, ts, name).await?;
-                    if reaction == Reaction::Pending {
-                        return Ok(());
-                    }
-                    if !self.review_target_current(item, channel, ts)? {
-                        continue;
-                    }
-                    let removed = self.remove_reaction(channel, ts, "eyes").await?;
-                    if removed == Reaction::Pending {
-                        return Ok(());
-                    }
-                    unavailable |=
-                        reaction == Reaction::Unavailable || removed == Reaction::Unavailable;
                 }
-                // A message adopted from a `Review` button may still carry the
-                // chief's ✅: only an approval keeps one on the anchor.
-                if shown != Some(APPROVED_REACTION)
-                    && channel == run.channel
-                    && ts == run.request_ts
-                    && self
-                        .storage
-                        .slack_inbox(channel, ts)?
-                        .is_some_and(|row| row.kind == SlackInboxKind::Chief)
-                {
-                    let cleared = self.remove_reaction(channel, ts, APPROVED_REACTION).await?;
-                    if cleared == Reaction::Pending {
-                        return Ok(());
-                    }
-                    unavailable |= cleared == Reaction::Unavailable;
+                let removed = self.remove_reaction(channel, ts, "eyes").await?;
+                if removed == Reaction::Pending {
+                    return Ok(());
                 }
+                unavailable |=
+                    reaction == Reaction::Unavailable || removed == Reaction::Unavailable;
+            }
+            // A message adopted from a `Review` button may still carry the
+            // chief's ✅: only an approval keeps one on the anchor.
+            if shown != Some(APPROVED_REACTION)
+                && channel == run.channel
+                && ts == run.request_ts
+                && self
+                    .storage
+                    .slack_inbox(channel, ts)?
+                    .is_some_and(|row| row.kind == SlackInboxKind::Chief)
+            {
+                let cleared = self.remove_reaction(channel, ts, APPROVED_REACTION).await?;
+                if cleared == Reaction::Pending {
+                    return Ok(());
+                }
+                unavailable |= cleared == Reaction::Unavailable;
             }
         }
         if !local
@@ -1068,9 +1067,13 @@ impl Slack {
         {
             unavailable = true;
         }
-        // Its message may have asked again while the verdict was being delivered.
-        if let Some(run) = self.storage.slack_review(item)? {
-            self.settle_followup(&run, &result)?;
+        // Its message may have asked again or been adopted from Slack while
+        // the verdict was being delivered.
+        if let Some(current) = self.storage.slack_review(item)? {
+            if local && !current.channel.is_empty() {
+                return Ok(());
+            }
+            self.settle_followup(&current, &result)?;
         }
         self.storage.finish_slack_review_reaction(
             item,
